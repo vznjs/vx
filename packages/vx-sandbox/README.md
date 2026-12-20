@@ -44,79 +44,84 @@ The full guide, every grant and the report: [Sandboxing](https://vznjs.github.io
 
 ## Requirements
 
-| Platform | Needs                                                                                             |
-| -------- | ------------------------------------------------------------------------------------------------- |
-| Linux    | `bubblewrap` (`bwrap`), `socat`, `strace` and `ripgrep` (`rg`). `vx setup sandbox` installs them. |
-| macOS    | The system sandbox, built in.                                                                     |
+| Platform | Needs                                                                                                    |
+| -------- | -------------------------------------------------------------------------------------------------------- |
+| Linux    | `bubblewrap` (`bwrap`), `socat`, `strace` and `ripgrep` (`rg`). `@vzn/vx-sandbox install` installs them. |
+| macOS    | The system sandbox, built in.                                                                            |
 
-## Set up a machine: `vx setup sandbox`
+## Set up a machine
 
 A sandboxed task needs the OS sandbox on the machine that runs it. One
 step before vx runs sets it up:
 
 ```yaml
 # GitHub Actions
-- run: bun vx setup sandbox
+- run: npx @vzn/vx-sandbox install
 ```
 
 ```yaml
 # GitLab CI: keep the packages where its cache can
 script:
-  - bun vx setup sandbox --debs .vx-setup-debs
+  - npx @vzn/vx-sandbox install --debs .vx-setup-debs
 ```
 
 - On Linux the sandbox is bubblewrap, socat, strace and ripgrep, with
   bwrap allowed its user namespaces.
 - On macOS the sandbox is built in and the step does nothing.
-- The step installs what is missing, by apt-get with sudo, or apk.
+- The step installs what is missing, by apt-get with sudo, or apk. It
+  refreshes only the distribution's own package index, and changes no
+  apt source.
 - It lets bwrap make user namespaces where AppArmor restricts them
   (Ubuntu 24+).
 - Ubuntu 26's `bwrap-userns-restrict` profile is replaced, as it strips
   the namespace the sandbox nests.
-- It proves bwrap starts a sandbox, failing the step if it cannot.
+- It starts a sandbox to prove it works, failing the step if it cannot.
+  In a container (a Docker build forbids user namespaces) it says so and
+  still succeeds.
 
-The packages it fetched stay in `~/.cache/vx/setup-debs`, or in
-`--debs <dir>`, for the job's cache to keep.
+### Keep the packages between jobs
 
-<details>
-<summary>Details: reusing the fetched packages</summary>
-
-- When that directory holds the packages, they install with no index
-  fetch.
-- They are fetched again when they do not install (an older image's) or
-  leave a tool missing (one that image had already).
-- The directory holds a `*` `.gitignore`, so no task's inputs read it.
-- Where `GITHUB_OUTPUT` is set, the step's outputs are `fetched` and
-  `key`. So a cache step saves only what it fetched.
-- `key` is `vx-setup-debs-<RUNNER_OS>-<RUNNER_ARCH>-<image>-<version>`,
-  the runner image's, which the restore prefix below finds.
-
-</details>
-
-Save only from the default branch's own runs:
-
-- The restored debs install as root with `dpkg -i`, which checks no
-  signature.
-- A restore takes the newest key of the prefix.
-- So a pull request's code saving there would reach every later job.
+`--debs <dir>` is where the fetched packages stay (default
+`~/.cache/vx/setup-debs`). Cache that folder with your CI's own cache, keyed by the runner
+image; the command keeps no key and writes no CI output.
 
 ```yaml
-- uses: actions/cache/restore@v5
+# GitHub Actions
+- id: debs
+  run: echo "key=vx-setup-debs-$RUNNER_OS-$RUNNER_ARCH-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+- id: restore
+  uses: actions/cache/restore@v5
   with:
     path: ~/.cache/vx/setup-debs
-    key: vx-setup-debs-${{ runner.os }}-${{ runner.arch }}
+    key: ${{ steps.debs.outputs.key }}
     restore-keys: vx-setup-debs-${{ runner.os }}-${{ runner.arch }}-
-- id: setup
-  run: bun vx setup sandbox
-- if: steps.setup.outputs.fetched == 'true' && github.ref == 'refs/heads/main'
+- run: npx @vzn/vx-sandbox install --debs ~/.cache/vx/setup-debs
+- if: steps.restore.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
   uses: actions/cache/save@v5
   with:
     path: ~/.cache/vx/setup-debs
-    key: ${{ steps.setup.outputs.key }}
+    key: ${{ steps.debs.outputs.key }}
 ```
 
-The verb is this plugin's: it exists where `sandbox()` is declared. Core
-has no `setup` verb.
+- When the folder holds the packages, they install with no index fetch.
+- They are fetched again when they do not install (an older image's) or
+  leave a tool missing.
+- The folder holds a `*` `.gitignore`, so no task's inputs read it.
+- The packages install as root with `dpkg -i`, which checks no
+  signature: save that cache only from your own default branch.
+
+### In a Docker image
+
+The same command runs in a Dockerfile: as root, with no vx and no
+workspace.
+
+```dockerfile
+FROM node:24
+RUN npx @vzn/vx-sandbox install
+```
+
+It is this package's own bin, as `playwright install` is Playwright's.
+It imports nothing from vx and needs no Bun. vx has no `setup` verb.
 
 ## Environment
 
@@ -125,7 +130,6 @@ has no `setup` verb.
 - `CLAUDE_CODE_TMPDIR` (or `CLAUDE_TMPDIR`): the private directory for task temp folders and sockets.
 - `JAVA_TOOL_OPTIONS`: kept as the task's own, beside the sandbox's proxy flags.
 - `VX_DEBUG_STRACE=1`: trace with strace instead of the observer.
-- `GITHUB_OUTPUT`, `RUNNER_OS`, `RUNNER_ARCH`: `vx setup sandbox` on GitHub Actions writes its cache key.
 
 ## How it works
 

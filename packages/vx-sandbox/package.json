@@ -25,6 +25,9 @@
       "import": "./tests/testing.ts"
     }
   },
+  "bin": {
+    "vx-sandbox": "./src/bin.mjs"
+  },
   "files": [
     "index.ts",
     "src",

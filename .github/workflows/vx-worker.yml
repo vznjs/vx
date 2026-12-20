@@ -83,27 +83,31 @@ jobs:
         timeout-minutes: 3
         run: bun install --frozen-lockfile
 
-      # The sandbox runtime, as @vzn/vx-ci sets it up. Its packages are
-      # kept per runner image: a hit installs them with no index fetch
-      # (14 to 52 s of a worker's warm-up, 2026-10-22).
+      # The sandbox runtime. Its packages are kept per runner image, by our
+      # own cache steps (M 2026-12-20: the install only installs): a hit
+      # installs them with no index fetch (14 to 52 s of a worker's warm-up,
+      # 2026-10-22). Led by the image alone, no restore ever matched.
+      - name: Key the sandbox packages
+        id: debs
+        run: echo "key=vx-setup-debs-$RUNNER_OS-$RUNNER_ARCH-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
       - name: Restore the sandbox packages
+        id: restore
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/vx/setup-debs
-          key: vx-setup-debs-${{ runner.os }}-${{ runner.arch }}
+          key: ${{ steps.debs.outputs.key }}
           restore-keys: vx-setup-debs-${{ runner.os }}-${{ runner.arch }}-
       - name: Set up the sandbox
-        id: setup
-        run: bun packages/vx/src/bin.ts setup sandbox
+        run: bun packages/vx-sandbox/src/bin.mjs install --debs ~/.cache/vx/setup-debs
       # `dpkg -i` checks no signature, and a restore takes the newest key
       # of the prefix: only main's own code saves what every later worker
       # installs as root. A worker runs whatever sha it was handed.
       - name: Save the sandbox packages
-        if: steps.setup.outputs.fetched == 'true' && github.ref == 'refs/heads/main' && inputs.sha == github.sha
+        if: runner.os == 'Linux' && steps.restore.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && inputs.sha == github.sha
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/vx/setup-debs
-          key: ${{ steps.setup.outputs.key }}
+          key: ${{ steps.debs.outputs.key }}
 
       # Joins the run, works, and leaves when it ends; one that finds its
       # run over cancels this workflow run, its queued workers with it.

@@ -256,9 +256,9 @@ describe('ci.yml', () => {
     ])
   })
 
-  // `vx setup sandbox` saves under `vx-setup-debs-<RUNNER_OS>-<RUNNER_ARCH>-<image>`
-  // (vx-ci's debsKey): a key led by the image matched no restore, and
-  // every worker fetched again (2026-10-23).
+  // The worker saves under `vx-setup-debs-<RUNNER_OS>-<RUNNER_ARCH>-<image>`:
+  // a key led by the image matched no restore, and every worker fetched
+  // again (2026-10-23).
   it('restores the setup packages by the prefix setup saves them under', () => {
     const restore = worker.steps!.find(
       (s) =>
@@ -267,6 +267,9 @@ describe('ci.yml', () => {
     )!
     expect(restore.with?.['restore-keys']).toBe(
       'vx-setup-debs-${{ runner.os }}-${{ runner.arch }}-',
+    )
+    expect(worker.steps!.find((s) => s.id === 'debs')?.run).toBe(
+      'echo "key=vx-setup-debs-$RUNNER_OS-$RUNNER_ARCH-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"',
     )
   })
 
@@ -379,13 +382,13 @@ describe('vx-worker.yml', () => {
   it('saves the setup packages only from main at main', () => {
     const save = worker.steps!.find((s) => s.uses?.startsWith('actions/cache/save'))!
     expect(save.if).toBe(
-      "steps.setup.outputs.fetched == 'true' && github.ref == 'refs/heads/main' && inputs.sha == github.sha",
+      "runner.os == 'Linux' && steps.restore.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && inputs.sha == github.sha",
     )
   })
 
   // The worker is what a developer would write (2026-10-23: "why vx
-  // runner runs twice?"): the runtime set up by the CI plugin before the
-  // worker starts (owner: "vx setup github", "we should do before"; now `vx setup sandbox`), its
+  // runner runs twice?"): the runtime set up by the sandbox package before the
+  // worker starts (owner: "vx setup github", "we should do before"; now `@vzn/vx-sandbox install`), its
   // packages kept per runner image, and no mount of its own.
   it('is Spotlight off, the package database read ahead, checkout, Bun, install, the sandbox runtime and the worker', () => {
     expect(worker.steps!.map((s) => s.uses?.split('@')[0] ?? s.run)).toEqual([
@@ -395,8 +398,9 @@ describe('vx-worker.yml', () => {
       'oven-sh/setup-bun',
       'bun install --frozen-lockfile',
       'bun install --frozen-lockfile',
+      'echo "key=vx-setup-debs-$RUNNER_OS-$RUNNER_ARCH-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"',
       'actions/cache/restore',
-      'bun packages/vx/src/bin.ts setup sandbox',
+      'bun packages/vx-sandbox/src/bin.mjs install --debs ~/.cache/vx/setup-debs',
       'actions/cache/save',
       'bun packages/vx/src/bin.ts dte worker',
     ])

@@ -1,10 +1,19 @@
-// `vx setup sandbox` (M 2026-12-20: the sandbox plugin's own): a step before vx
-// runs, the plugin's verb, not core's. What it runs, by machine.
+// `@vzn/vx-sandbox install` (M 2026-12-20): a step before vx runs, the
+// package's own bin, not a vx verb. What it runs, by machine.
 import { afterAll, expect, it } from 'bun:test'
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { debsKey, runSetup, setup, type SetupOptions } from '../src/setup.js'
+import { runInstall, setup, type SetupOptions } from '../src/install.mjs'
 
 const made: string[] = []
 afterAll(() => {
@@ -65,20 +74,28 @@ it('macOS has its sandbox built in: nothing runs', async () => {
   expect(m.ran).toEqual([])
 })
 
-it('installs from apt by sudo, keeps the packages and says it fetched them', async () => {
-  const output = path.join(tmp('vx-setup-out-'), 'out')
-  const m = machine({ bins: ['apt-get'], output })
+it('installs from apt by sudo and keeps the packages', async () => {
+  const m = machine({ bins: ['apt-get'] })
   expect(await m.go()).toBe(0)
-  expect(m.ran.filter((c) => c.includes('apt-get'))).toEqual([
-    'sudo apt-get update',
+  const apt = m.ran.filter((c) => c.includes('apt-get'))
+  expect(apt[0]).toStartWith('sudo apt-get update')
+  expect(apt.slice(1)).toEqual([
     `sudo apt-get install -y -o Dir::Cache::Archives=${m.debs} -o APT::Keep-Downloaded-Packages=true bubblewrap socat strace ripgrep`,
   ])
   expect(m.ran.at(-1)).toBe(PROBE)
-  expect(readFileSync(output, 'utf8')).toBe('fetched=true\n')
+})
+
+// M 2026-12-20: one command, the same on a dev machine. It deleted every
+// third-party apt source (Chrome's, Microsoft's) to dodge a stale index:
+// on a dev machine those are the user's. Now only read past.
+it('changes no apt source and no man-db setting of the machine', async () => {
+  const m = machine({ bins: ['apt-get'] })
+  await m.go()
+  expect(m.ran.filter((c) => /\bfind\b|man-db/.test(c))).toEqual([])
 })
 
 // A container's root has no name in Bun's userInfo: `chown -R unknown`
-// failed `vx setup` after a whole install (2026-11-23).
+// failed `@vzn/vx-sandbox install` after a whole install (2026-11-23).
 it('gives the fetched packages back to the job by id, and as root leaves them', async () => {
   const bySudo = machine({ bins: ['apt-get'] })
   await bySudo.go()
@@ -112,7 +129,7 @@ it('fetches anew when the kept packages leave a binary missing', async () => {
     `dpkg -i ${path.join(m.debs, 'bubblewrap.deb')}`,
     `rm -rf ${m.debs}`,
   ])
-  expect(m.ran).toContain('apt-get update')
+  expect(m.ran.some((c) => c.startsWith('apt-get update'))).toBe(true)
 })
 
 it('fetches anew when the kept packages do not install', async () => {
@@ -123,7 +140,7 @@ it('fetches anew when the kept packages do not install', async () => {
     `sudo dpkg -i ${path.join(m.debs, 'bubblewrap.deb')}`,
     `sudo rm -rf ${m.debs}`,
   ])
-  expect(m.ran).toContain('sudo apt-get update')
+  expect(m.ran.some((c) => c.startsWith('sudo apt-get update'))).toBe(true)
 })
 
 // GitLab's debs sit in the checkout (its cache keeps only paths there),
@@ -155,7 +172,10 @@ it('names what is missing when nothing can install it', async () => {
 })
 
 it('lets bwrap make user namespaces where AppArmor restricts them', async () => {
-  const m = machine({ restricted: () => true })
+  const m = machine({
+    restricted: () => true,
+    bins: ['bwrap', 'socat', 'strace', 'rg', 'apparmor_parser'],
+  })
   await m.go()
   expect(m.ran.slice(-3)).toEqual([
     expect.stringMatching(/^sudo cp .*vx-bwrap-\w+\/bwrap\.apparmor \/etc\/apparmor\.d\/bwrap$/),
@@ -196,25 +216,53 @@ it("writes the profile where no one else's file can stand, and removes it", asyn
   expect(existsSync(copied[0]!.from)).toBe(false)
 })
 
-it('fails, named, where bwrap cannot start a sandbox', async () => {
-  const m = machine({ probe: 1 })
-  expect(m.go()).rejects.toThrow('bwrap cannot start a sandbox here (exit 1)')
+// A Docker image's build step (M 2026-12-20: "People can that built into
+// docker image they use"; one command everywhere): root, no apparmor_parser,
+// no user namespace, maybe a restricted host. The packages install, and the
+// step passes, saying bwrap cannot start there.
+it('installs in a Docker build: no AppArmor change, and a sandbox that cannot start is said', async () => {
+  const said: string[] = []
+  const m = machine({
+    bins: ['apt-get'],
+    root: true,
+    restricted: () => true,
+    probe: 1,
+    container: () => true,
+    print: (l) => said.push(l),
+  })
+  expect(await m.go()).toBe(0)
+  expect(m.ran.some((r) => r.startsWith('apt-get install'))).toBe(true)
+  expect(m.ran.filter((r) => r.includes('apparmor'))).toEqual([])
+  expect(m.ran.some((r) => r.startsWith('sudo'))).toBe(false)
+  expect(said.at(-1)).toBe(
+    'installed, but bwrap cannot start a sandbox here (exit 1): where tasks run, the container must allow user namespaces',
+  )
 })
 
-it('sets up only `sandbox`, takes only --debs, and says what is wrong', async () => {
+// Said, not failed, only in a container: on a machine (a CI runner, a dev
+// box) the step names the cause before every sandboxed task fails on it.
+it('fails, named, on a machine where bwrap cannot start a sandbox', async () => {
+  const m = machine({ probe: 1, container: () => false })
+  expect(await m.go().catch((e: Error) => e.message)).toBe(
+    'installed, but bwrap cannot start a sandbox here (exit 1): vx cannot sandbox a task on this machine',
+  )
+})
+
+it('runs only `install`, takes only --debs, and says what is wrong', async () => {
   const cases: [string[], string][] = [
-    [[], 'name what to set up'],
-    [['github'], 'unknown setup: github'],
-    [['--debs', 'x'], 'unknown setup: --debs'],
-    [['sandbox', '--debs'], '--debs needs a directory'],
-    [['sandbox', '--x'], 'unknown argument: --x'],
-    [['sandbox', 'github'], 'unknown argument: github'],
+    [[], 'name a command: install'],
+    [['install-deps'], 'unknown command: install-deps'],
+    [['setup'], 'unknown command: setup'],
+    [['--debs', 'x'], 'unknown command: --debs'],
+    [['install', '--debs'], '--debs needs a directory'],
+    [['install', '--x'], 'unknown argument: --x'],
+    [['install', 'github'], 'unknown argument: github'],
   ]
   for (const [argv, said] of cases) {
-    const err = await runSetup(argv).catch((e: unknown) => e)
+    const err = await runInstall(argv).catch((e: unknown) => e)
     // A usage refusal, as core's are, for a reader of the JSON.
     expect([(err as Error).message, (err as { code?: string }).code]).toEqual([
-      `${said}\nUsage: vx setup sandbox [--debs <dir>]`,
+      `${said}\nUsage: @vzn/vx-sandbox install [--debs <dir>]`,
       'VX_E_USAGE',
     ])
   }
@@ -225,20 +273,43 @@ it('prints its usage for --help and exits 0', async () => {
   const write = process.stdout.write
   process.stdout.write = ((chunk: string) => printed.push(chunk) > 0) as typeof write
   try {
-    for (const argv of [['--help'], ['sandbox', '-h'], ['sandbox', '--debs', 'x', '--help']])
-      expect(await runSetup(argv)).toBe(0)
+    for (const argv of [['--help'], ['install', '-h'], ['install', '--debs', 'x', '--help']])
+      expect(await runInstall(argv)).toBe(0)
   } finally {
     process.stdout.write = write
   }
   expect(printed.map(Bun.stripANSI)).toEqual(
-    Array(3).fill('Usage: vx setup sandbox [--debs <dir>]\n'),
+    Array(3).fill('Usage: @vzn/vx-sandbox install [--debs <dir>]\n'),
   )
 })
 
-// vx-worker.yml restores by `vx-setup-debs-<runner.os>-<runner.arch>-`
-// (ci-workflow.unsafe.test.ts): a key led by the image matched none.
-it('saves packages under the runner OS and arch, then the image', () => {
-  expect(
-    debsKey({ RUNNER_OS: 'Linux', RUNNER_ARCH: 'X64', ImageOS: 'ubuntu26', ImageVersion: '1.2' }),
-  ).toBe('vx-setup-debs-Linux-X64-ubuntu26-1.2')
+// M 2026-12-20: "It should work without vx". The bin and what it imports,
+// copied where no package is installed, answer as they do here.
+it('runs with no vx installed', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'vx-sandbox-bin-'))
+  try {
+    for (const f of ['bin.mjs', 'install.mjs']) {
+      const src = readFileSync(path.join(import.meta.dir, '..', 'src', f), 'utf8')
+      // Node's API alone: `npx` runs it where Bun is not installed.
+      expect([f, /\bBun\.|@vzn\/vx['/]/.test(src)]).toEqual([f, false])
+      cpSync(path.join(import.meta.dir, '..', 'src', f), path.join(dir, f))
+    }
+    mkdirSync(path.join(dir, 'node_modules'))
+    const run = (...args: string[]) => {
+      const p = Bun.spawnSync([process.execPath, path.join(dir, 'bin.mjs'), ...args], { cwd: dir })
+      return [p.exitCode, p.stdout.toString(), p.stderr.toString()]
+    }
+    expect(run('install', '--help')).toEqual([
+      0,
+      'Usage: @vzn/vx-sandbox install [--debs <dir>]\n',
+      '',
+    ])
+    expect(run('setup')).toEqual([
+      1,
+      '',
+      '@vzn/vx-sandbox install: unknown command: setup\nUsage: @vzn/vx-sandbox install [--debs <dir>]\n',
+    ])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

@@ -186,6 +186,6 @@ jobs:
           key: vx-setup-debs-${{ runner.os }}-${{ runner.arch }}
           restore-keys: vx-setup-debs-${{ runner.os }}-${{ runner.arch }}-
       - name: Set up the sandbox
-        run: bun packages/vx/src/bin.ts setup sandbox
+        run: bun packages/vx-sandbox/src/bin.mjs install --debs ~/.cache/vx/setup-debs
       - name: vx pipeline perf
         run: bun packages/vx/src/bin.ts pipeline ${{ github.event_name == 'pull_request' && 'perf-pr' || 'perf' }}

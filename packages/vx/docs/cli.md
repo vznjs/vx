@@ -4040,7 +4040,7 @@ refuses one that is not a version.
   `GH_TOKEN`.
 - `release.github.<os>.upload` reaches `api.github.com` and
   `uploads.github.com`.
-- Every Linux job that runs a task itself runs `vx setup sandbox`
+- Every Linux job that runs a task itself runs `@vzn/vx-sandbox install`
   (`@vzn/vx-sandbox`) before its first `vx run`. A distributed run leaves that
   to its workers.
 - A declared sandbox whose runtime is missing is a hard error, not a

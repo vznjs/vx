@@ -30,11 +30,11 @@ const MEMBERS = [
   'rootFileWriteHint',
 ]
 
-it('is named by its package and fills the sandbox seam and `vx setup sandbox`', () => {
+// Setup is the package's bin, `@vzn/vx-sandbox install`, not a vx verb (M 2026-12-20).
+it('is named by its package and fills the sandbox seam only', () => {
   const p = sandbox()
   expect(p.name).toBe('@vzn/vx-sandbox')
-  expect(Object.keys(p).filter((k) => k !== 'name' && k !== 'dir')).toEqual(['sandbox', 'commands'])
-  expect(Object.keys(p.commands ?? {})).toEqual(['setup'])
+  expect(Object.keys(p).filter((k) => k !== 'name' && k !== 'dir')).toEqual(['sandbox'])
 })
 
 it('answers every call core makes through the seam', () => {

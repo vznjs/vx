@@ -6,7 +6,7 @@
 // platform packages. Every task in this repo declares `exec.sandbox` and a
 // declared sandbox that cannot be built is a hard error, so the rule is the
 // class: a Linux job that runs a vx task installs the runtime first, by
-// @vzn/vx-sandbox's `vx setup sandbox`, the one place that install is written.
+// `@vzn/vx-sandbox install`, the one place that install is written.
 //
 // `.unsafe`: the workflows live at the repo root, which a sandboxed project
 // task may not read (the cross-project law).
@@ -17,7 +17,7 @@ import type { WorkspaceConfig } from '../src/config.ts'
 
 const repo = path.resolve(import.meta.dir, '..', '..', '..')
 const workflowDir = path.join(repo, '.github', 'workflows')
-const SETUP = 'bun packages/vx/src/bin.ts setup sandbox'
+const SETUP = 'bun packages/vx-sandbox/src/bin.mjs install'
 
 interface Step {
   uses?: string
@@ -74,7 +74,7 @@ for (const file of files) {
       continue
     }
     covered.push(`${file}#${name}`)
-    const at = steps.findIndex((s) => s.run === SETUP)
+    const at = steps.findIndex((s) => s.run?.startsWith(SETUP) === true)
     if (at === -1 || at > steps.findIndex(runsVxTask)) missing.push(`${file}#${name}`)
   }
 }
@@ -99,7 +99,10 @@ describe('a Linux CI job that runs a vx task', () => {
   })
 
   it('gets the three binaries the availability probe names, plus strace', () => {
-    const setup = readFileSync(path.join(repo, 'packages', 'vx-sandbox', 'src', 'setup.ts'), 'utf8')
+    const setup = readFileSync(
+      path.join(repo, 'packages', 'vx-sandbox', 'src', 'install.mjs'),
+      'utf8',
+    )
     const absent = ['bubblewrap', 'socat', 'strace', 'ripgrep'].filter((d) => !setup.includes(d))
     expect(absent).toEqual([])
   })

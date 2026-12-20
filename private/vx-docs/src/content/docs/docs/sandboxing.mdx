@@ -209,7 +209,7 @@ build: {
 
 </Steps>
 
-The first sandboxed task, step by step: [Sandbox a task](sandbox-a-task/). On CI, one `vx setup sandbox` step installs the OS sandbox: [Sandbox tasks on CI](sandbox-on-ci/).
+The first sandboxed task, step by step: [Sandbox a task](sandbox-a-task/). On CI, one `@vzn/vx-sandbox install` step installs the OS sandbox: [Sandbox tasks on CI](sandbox-on-ci/).
 
 <Takeaway>sandbox any task: start from `read: ['.']` and its output folder, then add what the report names.</Takeaway>
 
@@ -245,7 +245,7 @@ Each path is one short page, with a real run to compare against.
 
 <CardGrid>
   <LinkCard title="Sandbox a task" href="sandbox-a-task/" description="Install the plugin, box one task, grant what the report names." />
-  <LinkCard title="Sandbox tasks on CI" href="sandbox-on-ci/" description="One vx setup sandbox step on GitHub Actions or GitLab." />
+  <LinkCard title="Sandbox tasks on CI" href="sandbox-on-ci/" description="One @vzn/vx-sandbox install step on GitHub Actions or GitLab." />
   <LinkCard title="Reach the network" href="reach-the-network/" description="Allow the exact hosts a task calls, and test against a dev server." />
   <LinkCard title="Fix a stopped task" href="fix-a-stopped-task/" description="Read the report and grant what the task needs." />
 </CardGrid>
@@ -346,7 +346,7 @@ The [full list](../../schema/sandbox/) lives in the config reference. A grant na
 
 | Platform | Needs |
 | --- | --- |
-| Linux | `bubblewrap` (`bwrap`), `socat` and `ripgrep` (`rg`); `vx setup sandbox` installs them. vx names an undeclared read itself (Linux 5.5), or with `strace`. |
+| Linux | `bubblewrap` (`bwrap`), `socat` and `ripgrep` (`rg`); `@vzn/vx-sandbox install` installs them. vx names an undeclared read itself (Linux 5.5), or with `strace`. |
 | macOS | The system sandbox, built in. Its report can miss a line under load; the refusal never does. |
 
 `vx info` says whether this machine can sandbox.
