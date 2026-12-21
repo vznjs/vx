@@ -1725,7 +1725,20 @@ is-number@5.0.0:
     // CONTROL: the install links the version the lockfile names.
     await rm(link)
     await symlink('../../../node_modules/.store/is-number-npm-5.0.0-60611fb090/package', link)
+    const past = new Date(Date.now() - 60_000)
+    for (const rel of [
+      'yarn.lock',
+      'node_modules',
+      'node_modules/.store',
+      'packages/a/node_modules',
+    ])
+      await utimes(path.join(root, rel), past, past)
     expect(await run(yarn())).toBe('ok')
+    expect(readdirSync(cacheDir).some((f) => f.startsWith('vx-lockfile-installed-'))).toBe(true)
+    // A relink the marker does not see moves past the kept verdict.
+    await rm(link)
+    await symlink('../../../node_modules/.store/is-number-npm-7.0.0-060086935c/package', link)
+    expect(await run(yarn())).toContain("packages/a's is-number is 7.0.0")
   })
 
   // Plug'n'Play writes no node_modules: its record is `.pnp.cjs`, the map

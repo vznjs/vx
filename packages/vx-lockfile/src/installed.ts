@@ -813,7 +813,10 @@ function yarnStoreCompare(lock: import('./yarn.js').Lockfile, root: string): Ver
     // None: no catalog to read.
   }
   const leftOut = new Map<string, string>()
+  // A relink rewrites a workspace's node_modules and no marker.
+  const dirs = [yarnLock().YARNRC]
   for (const [dir, deps] of yarnLock().directVersions(lock, yarnLock().catalogsOf(rc))) {
+    dirs.push(path.posix.join(dir, 'node_modules'))
     const own =
       dir === '.' ||
       statSync(path.join(root, dir, 'node_modules'), { throwIfNoEntry: false }) !== undefined
@@ -826,7 +829,7 @@ function yarnStoreCompare(lock: import('./yarn.js').Lockfile, root: string): Ver
       break
     }
   }
-  return { dirs: [yarnLock().YARNRC], leftOut }
+  return { dirs, leftOut }
 }
 
 /**
