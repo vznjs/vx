@@ -392,7 +392,7 @@ Not checked:
 - a workspace with no root `node_modules` (a fresh clone). Nothing installed can be wrong, and a task that needs a package fails, which saves nothing;
 - a package Yarn 2+ left out. Only an extra counts there, since a platform's optional package is left out too;
 - Yarn's PnP linker;
-- an install by a manager whose record is absent;
+- an install by a manager whose record is absent. Another manager's record there refuses (a switch from npm to pnpm): the run would build its tree under the new lockfile's key;
 - under npm, a workspace's own version: `npm ci` installs it from its package.json, even when a release bump left package-lock.json behind;
 - under `bun()`, a package not from the registry (`file:`, git, a tarball). Its copy's patch tag is still checked when bun.lock patches it, under either linker;
 - under `bun()`, a package the hoisted tree lacks: another platform's optional package, a `--production` install.
