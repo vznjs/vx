@@ -111,6 +111,12 @@ describe('bun(): no install record, so the workspaces’ dependencies as Node re
       ),
     })
     expect(await run(bun())).toBe('ok')
+    // A filtered install that laid the hoisted 7.0.0 without the nested copy
+    // (walk seed 4215): Node finds 7.0.0 for is-odd.
+    await rm(path.join(root, 'node_modules/is-odd/node_modules'), { recursive: true })
+    expect(await run(bun())).toBe(
+      'node_modules was installed from a different bun.lock (is-odd/is-number 6.0.0 is not installed, and Node finds 7.0.0 above it) — run `bun install`',
+    )
   })
 
   it('refuses a workspace whose dependency is another version than the lockfile names', async () => {

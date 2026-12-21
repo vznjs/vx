@@ -1130,11 +1130,31 @@ function bunCompare(lock: import('./bun.js').Lockfile, root: string): Verdict {
     const hoisted = bunLock().hoistedVersions(lock, undefined, deps)
     for (const [dir, version] of hoisted) {
       const installed = at(dir)
-      // Absent: an optional package of another platform, or a `--production` install.
       if (installed !== undefined && installed !== version) {
         return {
           mismatch: `${dir.replaceAll('node_modules/', '')} is ${String(installed)}, the lockfile names ${version}`,
         }
+      }
+      // Absent: an optional package of another platform, or a `--production`
+      // install. But a nested copy missing under an installed package, where
+      // Node then finds another version above it, is a filtered install that
+      // laid the hoisted one without it (Bun 1.4.5, walk seed 4215).
+      if (installed !== undefined) continue
+      const cut = dir.lastIndexOf('/node_modules/')
+      if (cut === -1 || at(dir.slice(0, cut)) === undefined) continue
+      const name = dir.slice(cut + '/node_modules/'.length)
+      for (let d = path.posix.dirname(dir.slice(0, cut)); ; d = path.posix.dirname(d)) {
+        if (path.posix.basename(d) === 'node_modules') continue
+        const above = d === '.' ? `node_modules/${name}` : `${d}/node_modules/${name}`
+        const found = at(above)
+        if (found !== undefined) {
+          if (found !== version)
+            return {
+              mismatch: `${dir.replaceAll('node_modules/', '')} ${version} is not installed, and Node finds ${found} above it`,
+            }
+          break
+        }
+        if (d === '.') break
       }
     }
     // A copy nested in a package the lockfile no longer places there (an
