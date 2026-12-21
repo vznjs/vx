@@ -87,3 +87,16 @@ it('saves no result built from a dependency’s output another task on the worke
   })
   expect(await replayed(['lib#tweak', 'app#build'])).toBe('built\n')
 }, 60_000)
+
+it('saves no result built from a dependency’s source another task on the worker rewrote', async () => {
+  await workspace({
+    'lib/src/a': 'committed\n',
+    'lib/vx.config.mjs': `export default { name: 'lib', tasks: { check: ${task('true', CACHED.replace("'dist/**'", ''))}, format: ${task('echo formatted > src/a', "dependsOn: ['check']")} } }`,
+    'app/src/a': 'a',
+    'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
+      'sleep 1; mkdir -p dist && cat ../lib/src/a > dist/o',
+      `dependsOn: ['lib#check'], ${CACHED}`,
+    )} } }`,
+  })
+  expect(await replayed(['lib#format', 'app#build'])).toBe('committed\n')
+}, 60_000)
