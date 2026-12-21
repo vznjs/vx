@@ -494,6 +494,40 @@ describe('input overlaps end to end', () => {
     }
   }, 30_000)
 
+  it('an ignored output named in workspaceFiles is refused beside a files glob that reads none of it', async () => {
+    const root = await makeWorkspace({ prefix: 'vx-overlap-fields-' })
+    try {
+      const config = (files: string) => `export default { tasks: {
+        build: {
+          exec: { command: 'mkdir -p dist && cp src/a.txt dist/a.txt' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+        },
+        report: {
+          exec: { command: 'cat dist/a.txt > out.txt' },
+          inputs: { files: ${files}, workspaceFiles: ['packages/app/dist/**'] },
+          outputs: { files: ['out.txt'] }, cache: true,
+        },
+      } }`
+      await addProject(root, 'app', {
+        files: { 'src/a.txt': 'A1', '.gitignore': 'dist/\nout.txt\n' },
+        config: config("['src/**']"),
+      })
+      for (const files of ["['src/**']", "['**/*']"]) {
+        await Bun.write(path.join(root, 'packages/app/vx.config.mjs'), config(files))
+        const lock = Bun.spawnSync({
+          cmd: [process.execPath, path.join(import.meta.dir, '..', 'src', 'bin.ts'), 'lock'],
+          cwd: root,
+          stderr: 'pipe',
+          env: { ...process.env, VX_LOCK_REVIEW_FILES: 'false' },
+        })
+        expect([files, lock.exitCode]).toEqual([files, 1])
+        expect(lock.stderr.toString()).toContain('in inputs.workspaceFiles, which matches')
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it("the default build a config's project gets reads `**` beside its tasks' outputs and loads", async () => {
     const root = await makeWorkspace({ prefix: 'vx-upfront-default-', edges: { app: ['lib'] } })
     try {
