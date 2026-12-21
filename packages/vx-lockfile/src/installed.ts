@@ -166,18 +166,14 @@ function npmCompare(lockText: string, markerText: string, root: string): string 
     .map((e) => e['resolved'] as string)
     .filter((t) => t in lock)
   const from = Object.keys(tree).filter((p) => obj(tree[p])['link'] !== true)
+  if (workspaces.every((w) => w in tree)) from.push('')
   // A workspace the record lacks: `-w` left it out, or a pull added it after
   // the install. Either way its task runs: where Node finds a dependency at
   // another version than the lockfile names, it built against that copy
-  // and was saved under the new lockfile's key. One newer than the record,
-  // with package-lock.json, was added: the install was full, root and all.
+  // and was saved under the new lockfile's key.
   const missing = workspaces.filter((w) => !(w in tree))
-  const added = missing.filter(
-    (w) => newerThanRecord(root, 'package-lock.json') && newerThanRecord(root, `${w}/package.json`),
-  )
-  if (added.length === missing.length) from.push('')
   for (const w of missing) {
-    const fields = ['dependencies', 'devDependencies', 'optionalDependencies']
+    const fields = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']
     for (const name of fields.flatMap((f) => Object.keys(obj(obj(lock[w])[f])))) {
       const at = npmLock().resolve(keys, w, name)
       const want = at === undefined ? undefined : obj(lock[at])['version']
@@ -212,16 +208,6 @@ function npmCompare(lockText: string, markerText: string, root: string): string 
     }
   }
   return undefined
-}
-
-/** Whether `file` was written after npm's record; a failed stat says yes. */
-function newerThanRecord(root: string, file: string): boolean {
-  try {
-    const record = statSync(path.join(root, 'node_modules', '.package-lock.json')).mtimeMs
-    return statSync(path.join(root, file)).mtimeMs > record
-  } catch {
-    return true
-  }
 }
 
 /**
