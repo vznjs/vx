@@ -299,21 +299,24 @@ export function affectedRoots(
   // reading the input-is-output refusal advises (`inputs.tasks: []`, files
   // over the dep's outputs).
   for (const [up, id] of outputReaders(nodes, folded, workspaceRoot)) edge(up, id)
-  for (const n of nodes.values()) {
-    if (asked(n) || (passes && passesChanged(n))) {
+  const seed = (is: (n: TaskNode) => boolean): void => {
+    for (const n of nodes.values()) {
+      if (reached.has(n.id) || !is(n)) continue
       reached.add(n.id)
       queue.push(n.id)
     }
-  }
-  for (let i = 0; i < queue.length; i++) {
-    const up = queue[i]!
-    for (const id of dependants.get(up) ?? []) {
-      if (reached.has(id)) continue
-      reached.add(id)
-      through?.set(id, up)
-      queue.push(id)
+    for (let up = queue.shift(); up !== undefined; up = queue.shift()) {
+      for (const id of dependants.get(up) ?? []) {
+        if (reached.has(id)) continue
+        reached.add(id)
+        through?.set(id, up)
+        queue.push(id)
+      }
     }
   }
+  seed(asked)
+  // Last: a task another change reaches too names that one.
+  if (passes) seed(passesChanged)
   const reaches = (id: string): boolean => reached.has(id)
   const kept = ids.filter(reaches)
   if (explain !== undefined) {
