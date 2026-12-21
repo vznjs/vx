@@ -1,5 +1,6 @@
 import { existsSync, realpathSync } from 'node:fs'
 import path from 'node:path'
+import { starPattern } from './star-pattern.js'
 
 /**
  * Every task gets these (`exec/env.ts`), so `hideEnvFromTasks` leaves
@@ -130,10 +131,6 @@ export function envPatternProblem(pattern: string): string | null {
   return null
 }
 
-function patternRegex(pattern: string): RegExp {
-  return new RegExp(`^${pattern.split(/\*+/).map(RegExp.escape).join('[A-Za-z0-9_]*')}$`)
-}
-
 /**
  * The run's variable names and each pattern's matches among them. A run
  * matches each pattern once (`forgetEnvMatches` opens the next run), so its
@@ -163,7 +160,7 @@ export function expandEnvNames(names: readonly string[]): readonly string[] {
     let hits = envMatches.get(name)
     if (hits === undefined) {
       envNamesNow ??= Object.keys(taskEnvSource()).filter((n) => SHELL_NAME.test(n))
-      const re = patternRegex(name)
+      const re = starPattern(name)
       hits = envNamesNow.filter((n) => re.test(n))
       envMatches.set(name, hits)
     }

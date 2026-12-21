@@ -184,7 +184,7 @@ here, itself or in a brace group.
 |                                                                                       | `src/graph/lanes.ts` — the slots running tasks hold (see scheduler.md).                                      |
 |                                                                                       | `src/graph/ready-heap.ts` — the ready queue's heap (see scheduler.md).                                       |
 |                                                                                       | `src/graph/glob-meet.ts` — whether two output globs take a common path (see graph.md § Overlapping outputs). |
-| [`util.md`](./util.md#srcutildependency-spects--turbonx-micro-syntax-parser)          | `src/util/dependency-spec.ts` — shared Turbo/Nx micro-syntax parser.                                         |
+| [`util.md`](./util.md#srcutildependency-spects--turbonx-micro-syntax-parser)          | `src/util/dependency-spec.ts` — Turbo/Nx micro-syntax; `src/util/star-pattern.ts` — `*` matcher.             |
 | [`graph.md`](./graph.md#srcgraphfoldsts--which-dependencies-a-key-folds)              | `src/graph/folds.ts` — which dependencies a key folds (`inputs.tasks`).                                      |
 
 ## Cache cluster

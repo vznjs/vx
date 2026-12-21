@@ -4,6 +4,8 @@
 // graph: the schema parses `inputs.tasks` at load (`vx lock`), and the
 // workspace module cannot import the graph.
 
+import { starPattern } from './star-pattern.js'
+
 export type DependencySpec =
   | { kind: 'self'; task: string; negated: boolean }
   | { kind: 'deps'; task: string; negated: boolean }
@@ -36,9 +38,8 @@ export function isTaskPattern(task: string): boolean {
  * dotted-namespace convention (`build.bun.linux-x64`) needs no escaping by
  * the user.
  */
-export function compileTaskPattern(pattern: string): RegExp {
-  const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')
-  return new RegExp(`^${escaped}$`)
+export function compileTaskPattern(pattern: string): { test(s: string): boolean } {
+  return starPattern(pattern)
 }
 
 // `*` is the matcher's only metacharacter, so a run of them (`**`) matches
