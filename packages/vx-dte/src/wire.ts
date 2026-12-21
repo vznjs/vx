@@ -500,9 +500,16 @@ export async function join(
       return { s }
     })
   } catch (err) {
-    if (err instanceof RelayError) throw err
     const cause = err instanceof Exhausted ? err.cause : err
-    if (cause instanceof RelayError) throw cause
+    const refused =
+      err instanceof RelayError ? err : cause instanceof RelayError ? cause : undefined
+    // Two CI jobs given one VX_DTE_RUN: the relay's "the session has a host" named neither.
+    if (refused?.status === 409 && role === 'orchestrator')
+      throw new RelayError(
+        409,
+        `another orchestrator already runs ${run} on the relay: give each run its own VX_DTE_RUN`,
+      )
+    if (refused !== undefined) throw refused
     // Said as it was: a wait only when one was waited out.
     const why =
       err instanceof Exhausted && (cause as Error).name !== 'TimeoutError'
