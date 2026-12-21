@@ -300,6 +300,8 @@ So a run whose cached tasks key on the lockfile **refuses while `node_modules` i
 
   A workspace it does not name (a pull added it) refuses only its own tasks.
 
+  Yarn 1 then says "Already up-to-date" to a plain install, so the refusal names `yarn install --check-files`.
+
 - Yarn 2+: `node_modules/.yarn-state.yml`. It reads each package installed, then each workspace it lists: its registry dependencies' versions where Node resolves them.
 
   A workspace it does not list (a focus left it out, or a pull added it) is read the same way, for its own tasks only.

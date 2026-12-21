@@ -546,6 +546,7 @@ function yarnClassicCompare(
   root: string,
   workspaces: readonly string[],
   leftOut: Map<string, string>,
+  fix: { cmd?: string },
 ): string | undefined {
   const record = obj(JSON.parse(markerText))
   const tree = obj(record['lockfileEntries'])
@@ -588,7 +589,13 @@ function yarnClassicCompare(
       const found = foundFrom(root, dir, name)
       if (found === undefined || found === want) continue
       const mismatch = `${whose(dir)} ${name} is ${found}, the lockfile names ${want}`
-      if (laidOut) return mismatch
+      if (laidOut) {
+        // Yarn 1 checks its integrity file alone, which names no
+        // workspace's request: a plain install says "Already up-to-date"
+        // and leaves the copy as it was.
+        fix.cmd = 'yarn install --check-files'
+        return mismatch
+      }
       leftOut.set(dir, mismatch)
       break
     }
@@ -1170,7 +1177,8 @@ const INSTALL_CHECKS: Readonly<Record<string, InstallCheck>> = {
       if (!marker!.file.endsWith('.yarn-integrity'))
         return { mismatch: yarnStoreCompare(parsed, root) }
       const leftOut = new Map<string, string>()
-      const mismatch = yarnClassicCompare(parsed, marker!.text, root, workspaces, leftOut)
+      const fix: { cmd?: string } = {}
+      const mismatch = yarnClassicCompare(parsed, marker!.text, root, workspaces, leftOut, fix)
       // A pull that moves only a manifest, or adds a workspace, moves no
       // file read here when yarn.lock held its ranges: the manifests and the
       // folders above them do.
@@ -1182,7 +1190,12 @@ const INSTALL_CHECKS: Readonly<Record<string, InstallCheck>> = {
           d = path.posix.dirname(d)
         }
       }
-      return { mismatch, leftOut, dirs: [...dirs] }
+      return {
+        mismatch,
+        leftOut,
+        dirs: [...dirs],
+        ...(fix.cmd !== undefined && { fix: fix.cmd }),
+      }
     },
   },
   bun: {

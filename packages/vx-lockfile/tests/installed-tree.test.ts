@@ -1437,7 +1437,9 @@ is-number@5.0.0:
   // Yarn 1.22 (walk seed 501): a pull moved a's is-number from 7.0.0 to
   // 5.0.0, which yarn.lock already held for b, so neither yarn.lock nor the
   // record changed. a's task found its installed 7.0.0 and was saved under
-  // the key 5.0.0 names; after `yarn install` every run replayed it.
+  // the key 5.0.0 names; after `yarn install` every run replayed it. A
+  // plain `yarn install` then says "Already up-to-date" and leaves 7.0.0
+  // (walk seed 725), so the refusal names `--check-files`.
   it('refuses a Yarn 1 workspace whose range moved to a version already locked', async () => {
     const entry = (v: string): string =>
       `https://registry.yarnpkg.com/is-number/-/is-number-${v}.tgz#${v}`
@@ -1478,7 +1480,7 @@ is-number@5.0.0:
         '{ "name": "a", "version": "1.0.0", "dependencies": { "is-number": "5.0.0" } }',
     })
     expect(await run(yarn())).toBe(
-      "node_modules was installed from a different yarn.lock (packages/a's is-number is 7.0.0, the lockfile names 5.0.0) — run `yarn install`",
+      "node_modules was installed from a different yarn.lock (packages/a's is-number is 7.0.0, the lockfile names 5.0.0) — run `yarn install --check-files`",
     )
     // CONTROL: the install puts 5.0.0 where a finds it.
     await write({ 'packages/a/node_modules/is-number/package.json': pkg('5.0.0') })
