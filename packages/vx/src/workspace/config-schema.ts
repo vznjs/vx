@@ -918,6 +918,8 @@ function validateExec(exec: unknown, where: string, cache: unknown): void {
   if (retries !== undefined) {
     validateSettingValue(retries, 'run.retries', `${where}.exec.retries`)
   }
+  const allowFailures = (exec as { allowFailures?: unknown }).allowFailures
+  if (allowFailures !== undefined) validateAllowFailures(allowFailures, where)
   const remote = (exec as { remote?: unknown }).remote
   if (remote !== undefined && typeof remote !== 'boolean' && remote !== 'only') {
     throw new UserError(`${where}.exec.remote must be a boolean or 'only' (or omitted)`)
@@ -951,6 +953,29 @@ function validateExec(exec: unknown, where: string, cache: unknown): void {
   const env = (exec as { env?: unknown }).env
   if (env !== undefined) validateExecEnv(env, where)
   validateLongRunning(exec, where, cache, retries)
+}
+
+/**
+ * `exec.allowFailures`: `'*'` or an exit code 1-255, each optionally `!`
+ * to exclude it. Exclusions alone allow nothing, so one names the `'*'`
+ * they need.
+ */
+function validateAllowFailures(list: unknown, where: string): void {
+  const at = `${where}.exec.allowFailures`
+  const shape = `an array of exit codes as strings: '*' for any, '2' for one, '!1' to leave one out`
+  if (!Array.isArray(list)) throw new UserError(`${at} must be ${shape}`)
+  for (const entry of list as unknown[]) {
+    if (typeof entry !== 'string' || !/^!?(\*|[1-9]\d{0,2})$/.test(entry))
+      throw new UserError(`${at} must be ${shape} (got ${JSON.stringify(entry)})`)
+    const code = entry.replace('!', '')
+    if (code !== '*' && Number(code) > 255)
+      throw new UserError(`${at}: ${entry} is no exit code, which runs 1 to 255`)
+    if (entry === '!*') throw new UserError(`${at}: '!*' leaves out every code; drop the list`)
+  }
+  if (list.length > 0 && list.every((e) => (e as string).startsWith('!')))
+    throw new UserError(
+      `${at} only leaves codes out, so it allows nothing: add '*' to allow the rest (['*', ${list.map((e) => `'${e as string}'`).join(', ')}])`,
+    )
 }
 
 /** `exec.env`: what a task's process is given, by name. */
@@ -1140,6 +1165,12 @@ function validateLongRunning(exec: object, where: string, cache: unknown, retrie
       throw new UserError(
         `${where}: \`retries\` is not allowed on a persistent task — persistent tasks ` +
           `don't terminate, so there's no failed exit to retry`,
+      )
+    }
+    if ((exec as { allowFailures?: unknown }).allowFailures !== undefined) {
+      throw new UserError(
+        `${where}: \`allowFailures\` is not allowed on a persistent task — persistent tasks ` +
+          `don't terminate, so there's no exit code to allow`,
       )
     }
   }
@@ -1387,6 +1418,7 @@ const EXEC_FIELDS = new Set([
   'env',
   'timeout',
   'retries',
+  'allowFailures',
   'persistent',
   'interactive',
   'remote',

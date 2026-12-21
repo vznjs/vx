@@ -123,6 +123,8 @@ export type Status =
   | 'restored-local'
   | 'restored-remote'
   | 'failed'
+  /** Failed on a code its `exec.allowFailures` allows: it fails no run. */
+  | 'allowed'
   | 'aborted'
   | 'skipped'
   | 'run'
@@ -159,14 +161,19 @@ export interface Row {
 }
 
 /** The look of a status: work, from the cache, failed, or did not happen. */
-export const statusTone = (s: Status): 'ink' | 'accent' | 'danger' | 'idle' =>
+export const statusTone = (s: Status): 'ink' | 'accent' | 'danger' | 'warn' | 'idle' =>
   s === 'failed'
     ? 'danger'
-    : s === 'aborted' || s === 'skipped' || s === 'noop'
-      ? 'idle'
-      : s === 'up-to-date' || s.startsWith('restored') || s === 'cached'
-        ? 'accent'
-        : 'ink'
+    : s === 'allowed'
+      ? 'warn'
+      : s === 'aborted' || s === 'skipped' || s === 'noop'
+        ? 'idle'
+        : s === 'up-to-date' || s.startsWith('restored') || s === 'cached'
+          ? 'accent'
+          : 'ink'
+
+/** The word vx ends a row's task with. */
+export const statusWord = (s: Status): string => (s === 'allowed' ? 'failed (allowed)' : s)
 
 /** The time as vx prints it. */
 export const showMs = (ms: number): string =>
@@ -181,6 +188,7 @@ export const tally = (rows: Row[]): string => {
     [n('ink'), plan ? 'would run' : 'ran'],
     [n('accent'), 'from cache'],
     [n('danger'), 'failed'],
+    [n('warn'), 'failed (allowed)'],
     [
       n('idle'),
       rows.some((r) => r.status === 'aborted')

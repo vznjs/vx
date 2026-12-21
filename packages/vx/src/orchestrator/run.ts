@@ -252,6 +252,7 @@ import { withRunSettings } from './run-settings.js'
 import { KeyedTasks } from './upstream-inputs.js'
 import { backdateOutputs } from './input-recheck.js'
 import { taskPolicy } from './task-policy.js'
+import { markAllowed } from './allowed-failure.js'
 import { cacheFacts, taskArtifacts } from './task-artifacts.js'
 import { resolveSetting } from '../settings.js'
 
@@ -373,6 +374,8 @@ function refuseRunOptions(options: CoreRunOptions): void {
     refuse('excludeDependencies', exclude, "'all' or an array of task names")
   if (options.failFast !== undefined && typeof options.failFast !== 'boolean')
     refuse('failFast', options.failFast, 'true or false')
+  if (options.allowFailures !== undefined && typeof options.allowFailures !== 'boolean')
+    refuse('allowFailures', options.allowFailures, 'true or false')
   if (options.signal !== undefined && !(options.signal instanceof AbortSignal))
     refuse('signal', options.signal, 'an AbortSignal')
   const { concurrency, retries, timeout } = options
@@ -1653,6 +1656,40 @@ async function runOnBus(
     primeSpares(firstWave)
     // A clear before a command renames into here and unlinks off the slot.
     deferRemovals(path.join(workspaceRoot, '.vx', 'cache', 'trash'))
+    // `exec.allowFailures`: a failure its list allows is marked as the task
+    // ends, before fail-fast reads it; `--allow-failures=false` marks none.
+    const allowing =
+      options.allowFailures === false
+        ? (p: Promise<TaskOutcome>) => p
+        : (p: Promise<TaskOutcome>) => p.then(markAllowed)
+    const runNode = (node: TaskNode, upstream: TaskOutcome[]): Promise<TaskOutcome> => {
+      const skip = platformSkip(node)
+      if (skip !== undefined) return Promise.resolve(skip)
+      // A command that is no probed hit may write anywhere: what was
+      // statted before the graph started proves no hit from here on. A
+      // hit drops them itself when it restores (`restoreHit`).
+      if (node.config.exec !== undefined && !shortCircuit.restoreTier.has(node.id))
+        cache.memo.dropWarm?.()
+      const held = heldBefore.kept.get(node.id)
+      const up = keyUpstream(node, upstream)
+      if (held === undefined) return executeWithDedup(node, up)
+      // Keyed as a started server is: a cached dependant folds its key,
+      // and without it an edit to the server's sources hit stale.
+      return Promise.resolve(serverKey(argsOf(node, up, true, false))).then(async (hash) => {
+        // A dependency-only server whose key moved is replaced, the old
+        // one gone first so the two never hold one port.
+        if (keyedHeld.has(node.id) && (hash === undefined || hash !== held.key)) {
+          heldBefore.kept.delete(node.id)
+          held.handOver()
+          await stopServer(held.child)
+        }
+        const kept = keepServer(node)
+        if (kept !== undefined) return hash === undefined ? kept : { ...kept, hash }
+        // Computed once: the spawn reads it back.
+        if (hash !== undefined) shortCircuit.uncachedKeys.set(node.id, hash)
+        return executeWithDedup(node, up)
+      })
+    }
     const outcomes = await runGraph({
       nodes,
       concurrency,
@@ -1744,34 +1781,7 @@ async function runOnBus(
         thrownSaid.set(node.id, said)
         log.taskStderr(node, said)
       },
-      execute: (node, upstream) => {
-        const skip = platformSkip(node)
-        if (skip !== undefined) return Promise.resolve(skip)
-        // A command that is no probed hit may write anywhere: what was
-        // statted before the graph started proves no hit from here on. A
-        // hit drops them itself when it restores (`restoreHit`).
-        if (node.config.exec !== undefined && !shortCircuit.restoreTier.has(node.id))
-          cache.memo.dropWarm?.()
-        const held = heldBefore.kept.get(node.id)
-        const up = keyUpstream(node, upstream)
-        if (held === undefined) return executeWithDedup(node, up)
-        // Keyed as a started server is: a cached dependant folds its key,
-        // and without it an edit to the server's sources hit stale.
-        return Promise.resolve(serverKey(argsOf(node, up, true, false))).then(async (hash) => {
-          // A dependency-only server whose key moved is replaced, the old
-          // one gone first so the two never hold one port.
-          if (keyedHeld.has(node.id) && (hash === undefined || hash !== held.key)) {
-            heldBefore.kept.delete(node.id)
-            held.handOver()
-            await stopServer(held.child)
-          }
-          const kept = keepServer(node)
-          if (kept !== undefined) return hash === undefined ? kept : { ...kept, hash }
-          // Computed once: the spawn reads it back.
-          if (hash !== undefined) shortCircuit.uncachedKeys.set(node.id, hash)
-          return executeWithDedup(node, up)
-        })
-      },
+      execute: (node, upstream) => allowing(runNode(node, upstream)),
       // A group runs nothing, and a restore-tier hit whose tree is
       // current restores nothing: settled in place, unless a taint may ride it.
       ...(taintSeeds.size === 0
@@ -1900,6 +1910,7 @@ async function runOnBus(
       list.every(
         (o) =>
           isPassStatus(o.status) ||
+          o.allowed === true ||
           (o.status === 'skipped' &&
             (o.otherPlatform !== undefined ||
               (o.blockedBy !== undefined && placements.otherPlatform.has(o.blockedBy)))),

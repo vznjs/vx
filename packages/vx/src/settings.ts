@@ -109,6 +109,13 @@ export const SETTINGS: readonly Setting[] = [
     flag: { verb: 'run', name: '--fail-fast' },
   },
   {
+    path: 'run.allowFailures',
+    kind: { type: 'bool' },
+    default: 'true',
+    doc: "Apply each task's `exec.allowFailures`; `false` makes every failure fail the run.",
+    flag: { verb: 'run', name: '--allow-failures' },
+  },
+  {
     path: 'run.outputLogs',
     kind: { type: 'enum', values: ['full', 'errors-only', 'hash-only', 'none'] },
     default: "`'errors-only'` on CI, else what the run selects",

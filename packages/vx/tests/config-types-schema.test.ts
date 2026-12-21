@@ -54,6 +54,7 @@ const WORKSPACE = [
 ] as const satisfies readonly Keys<WorkspaceConfig>[]
 const PIPELINE = [
   'affected',
+  'allowFailures',
   'branch',
   'cacheConcurrencyDownload',
   'cacheConcurrencyRestore',
@@ -79,6 +80,7 @@ const PIPELINE = [
   'verbosity',
 ] as const satisfies readonly Keys<Pipeline>[]
 const RUN = [
+  'allowFailures',
   'concurrency',
   'failFast',
   'killGrace',
@@ -115,6 +117,7 @@ const TASK = [
   'outputs',
 ] as const satisfies readonly Keys<TaskConfig>[]
 const EXEC = [
+  'allowFailures',
   'command',
   'env',
   'interactive',

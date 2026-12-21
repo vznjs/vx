@@ -680,6 +680,7 @@ upstream by `orchestrator.run` before this function is called.
 ```ts
 export interface SummaryStats {
   failed: number
+  allowed?: number // failed on a code exec.allowFailures allows; not in `failed`
   successful: number
   skipped: number
   aborted?: number // killed by a shutdown signal (final summary only); not in `total`
@@ -899,7 +900,8 @@ is built from, group tasks excluded.
 ```ts
 export interface Tally {
   successful: number
-  failed: number
+  failed: number // failures that fail the run
+  allowed: number // failures exec.allowFailures allows
   skipped: number
   cachedLocal: number // every local hit
   restoredLocal: number // …that wrote the tree

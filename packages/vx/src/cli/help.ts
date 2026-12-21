@@ -291,6 +291,8 @@ export function helpText(pluginCommands: readonly string[] = []): string {
     '      --fail-fast                 Stop at the first failure and kill the tasks',
     '                                  still running (default: a failure skips only',
     '                                  its dependents).',
+    "      --allow-failures=false      Every failure fails the run, each task's",
+    '                                  exec.allowFailures ignored.',
     '      --output-logs <mode>        full | errors-only | hash-only | none, over',
     '                                  the flow default (focused without',
     '                                  --all/--filter/--affected, broad with,',

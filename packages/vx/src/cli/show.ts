@@ -597,6 +597,7 @@ function taskRows(raw: TaskConfig, d: Inherited): ui.FieldRow[] {
   add('dependsOn', list(task.dependsOn))
   add('timeout', exec?.timeout)
   add('retries', exec?.retries)
+  add('allowFailures', list(exec?.allowFailures))
   add('env.passThrough', list(exec?.env?.passThrough))
   add(
     'env.define',

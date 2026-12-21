@@ -218,6 +218,10 @@
                   "const": true,
                   "description": "the command exited 0 and the sandbox's refusals alone failed it; the exit is vx's 1"
                 },
+                "allowed": {
+                  "const": true,
+                  "description": "a failure its exec.allowFailures allows: it fails no run"
+                },
                 "storedDurationMs": {
                   "type": "number",
                   "description": "on a hit: the run time the entry was stored with, the work the hit skipped"

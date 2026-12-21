@@ -72,6 +72,8 @@ export interface Pipeline {
   schedule?: 'most-work' | 'critical-path' | 'direct-dependents' | 'ready-order'
   failFast?: boolean
   retries?: number
+  /** `--allow-failures`: `false` makes every failure fail the run, `exec.allowFailures` ignored. */
+  allowFailures?: boolean
   timeout?: Duration
   branch?: string
   cachePolicy?: string
@@ -134,6 +136,11 @@ export interface RunSettings {
    * Omitted → false: a failure skips only its dependents.
    */
   failFast?: boolean
+  /**
+   * Honour each task's `exec.allowFailures`. `false` makes every failure
+   * fail the run, as a release or a nightly may want. Omitted → true.
+   */
+  allowFailures?: boolean
   /**
    * Graph rules checked by `vx lock` and `vx lock --check`, never by a
    * run. Each is on
@@ -581,6 +588,16 @@ export interface ExecConfig {
    * included.
    */
   retries?: number
+  /**
+   * The exit codes this task may fail with and the run still pass: `['*']`
+   * any code, `['2', '4']` only those, `['*', '!1']` any but 1. The task
+   * still fails (shown as allowed, never cached, its dependants skipped);
+   * only the run's verdict and `--fail-fast` ignore it. A timeout, and a
+   * failure vx itself caused (sandbox, missing outputs, a moved input),
+   * always fails the run. The last attempt's code decides. Not allowed with
+   * `persistent`. `run.allowFailures: false` turns every list off.
+   */
+  allowFailures?: readonly string[]
   /**
    * A long-running task (dev server, watcher, daemon): spawned without
    * waiting for exit, ready at spawn or once `readyWhen` matches a line.

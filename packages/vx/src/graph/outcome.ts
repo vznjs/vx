@@ -305,6 +305,11 @@ interface FailureFacts {
   /** A cache hit whose restore threw: no command ran, and it is in no cache column. */
   restoreFailed?: true
   /**
+   * Its `exec.allowFailures` allows the final attempt's exit code: it still
+   * failed, but neither the run's verdict nor `--fail-fast` counts it.
+   */
+  allowed?: true
+  /**
    * The final attempt's output, both streams, as `encodeOutputLog` stores
    * it, secrets masked, bounded to its first 8 KiB and last 56 KiB.
    */

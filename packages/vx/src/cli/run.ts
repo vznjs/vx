@@ -118,6 +118,7 @@ const SETTING_OPTIONS = [
   ['run.branch', 'branch'],
   ['run.timeout', 'timeout'],
   ['run.retries', 'retries'],
+  ['run.allowFailures', 'allowFailures'],
   ['run.outputLogs', 'outputLogs'],
   ['cache.download', 'download'],
   ['cache.concurrency.download', 'downloadConcurrency'],

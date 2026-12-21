@@ -5,7 +5,10 @@ import { isGroupTask, isKeyFailed, type TaskOutcome } from '../graph/index.js'
 
 export interface Tally {
   successful: number
+  /** Failures that fail the run. */
   failed: number
+  /** Failures `exec.allowFailures` allows: apart from `failed`, in `total`. */
+  allowed: number
   skipped: number
   cachedLocal: number
   /** Hits that materialized files from the local artifact. */
@@ -37,7 +40,7 @@ export interface Tally {
  *   `success` → +successful
  *   `cache-hit` → +successful, +cachedLocal
  *   `cache-hit-remote` → +successful, +cachedRemote
- *   `failed` → +failed
+ *   `failed` → +failed, or +allowed when `exec.allowFailures` allows it
  *   `skipped` → +skipped
  *   `aborted` → +aborted only (no bucket, no total)
  */
@@ -45,6 +48,7 @@ export function tallyOutcomes(outcomes: readonly TaskOutcome[]): Tally {
   const t: Tally = {
     successful: 0,
     failed: 0,
+    allowed: 0,
     skipped: 0,
     cachedLocal: 0,
     restoredLocal: 0,
@@ -73,8 +77,10 @@ export function tallyOutcomes(outcomes: readonly TaskOutcome[]): Tally {
       t.cachedRemote++
       if (o.cache?.restored === true) t.restoredRemote++
       else t.upToDate++
-    } else if (o.status === 'failed') t.failed++
-    else if (o.status === 'skipped') t.skipped++
+    } else if (o.status === 'failed') {
+      if (o.allowed === true) t.allowed++
+      else t.failed++
+    } else if (o.status === 'skipped') t.skipped++
   }
   return t
 }

@@ -764,6 +764,7 @@ export interface ExecConfig {
   env?: ExecEnv
   timeout?: Duration
   retries?: number
+  allowFailures?: readonly string[]
   persistent?: PersistentConfig
   interactive?: boolean
   sandbox?: SandboxConfig
@@ -1891,6 +1892,7 @@ export interface OutcomeView {
   inputMoved?: string
   outputsMissing?: readonly string[]
   sandboxFailed?: true
+  allowed?: true
   blockedBy?: string
   otherPlatform?: { readonly needs: readonly string[]; readonly host: string }
   admissionHeldMs?: number
@@ -2107,6 +2109,7 @@ export interface Pipeline {
   schedule?: 'most-work' | 'critical-path' | 'direct-dependents' | 'ready-order'
   failFast?: boolean
   retries?: number
+  allowFailures?: boolean
   timeout?: Duration
   branch?: string
   cachePolicy?: string
@@ -2851,6 +2854,7 @@ export interface RunOptions {
   retries?: number
   timeout?: number
   failFast?: boolean
+  allowFailures?: boolean
   branch?: string
   schedule?: NonNullable<RunSettings['schedule']>
   excludeDependencies?: 'all' | readonly string[]
@@ -3005,6 +3009,7 @@ export interface RunSettings {
     minLength?: number
   }
   failFast?: boolean
+  allowFailures?: boolean
   rules?: WorkspaceRules
 }
 ```

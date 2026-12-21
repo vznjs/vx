@@ -29,6 +29,8 @@ const NO_COLOR: ColorSupport = { enabled: false }
  *  SAME section, one filling in as the other will print. */
 export interface SummaryStats {
   failed: number
+  /** Failed, and `exec.allowFailures` allows it: no failure of the run. Not in `failed`. */
+  allowed?: number
   /** Ended OK — executed successes AND cache hits. */
   successful: number
   skipped: number
@@ -286,6 +288,8 @@ export function formatSummarySection(
   const runTotal = stats.total + aborted + notRun
   const taskParts: string[] = []
   if (stats.failed > 0) taskParts.push(paint('error', `${stats.failed} failed`, colors, true))
+  const allowed = stats.allowed ?? 0
+  if (allowed > 0) taskParts.push(paint('warn', `${allowed} failed (allowed)`, colors))
   if (stats.successful > 0) taskParts.push(paint('ok', `${stats.successful} success`, colors))
   if (stats.skipped > 0) taskParts.push(paint('warn', `${stats.skipped} skipped`, colors))
   if (aborted > 0) taskParts.push(paint('aborted', `${aborted} aborted`, colors))
@@ -299,6 +303,7 @@ export function formatSummarySection(
   const taskBar = bar(
     [
       { n: stats.failed, style: 'error' },
+      { n: allowed, style: 'warn' },
       { n: stats.successful, style: 'ok' },
       { n: stats.skipped, style: 'warn' },
       { n: aborted, style: 'aborted' },
@@ -607,7 +612,7 @@ export function formatOutcomeTable(
 function tableStatusColor(o: TaskOutcome): Style {
   switch (o.status) {
     case 'failed':
-      return 'error'
+      return o.allowed === true ? 'warn' : 'error'
     case 'skipped':
       return 'warn'
     case 'aborted':
@@ -673,6 +678,7 @@ export function formatRunSummary(
   return formatSummarySection(
     {
       failed: t.failed,
+      ...(t.allowed > 0 ? { allowed: t.allowed } : {}),
       successful: t.successful,
       skipped: t.skipped,
       aborted: t.aborted - notRun,

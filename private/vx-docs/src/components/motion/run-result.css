@@ -146,6 +146,9 @@ vx-run-result {
 .vx-result .rr-fill[data-tone='danger'] {
   background: var(--vx-danger);
 }
+.vx-result .rr-fill[data-tone='warn'] {
+  background: var(--vx-warn);
+}
 .vx-result .rr-ms {
   min-width: 4.5ch;
   font-family: var(--vx-mono);
@@ -268,6 +271,10 @@ vx-run-result[data-play] .rr-fill {
 .vx-table .rt-row[data-tone='danger'] .rt-status {
   border-color: var(--vx-danger);
   color: var(--vx-danger);
+}
+.vx-table .rt-row[data-tone='warn'] .rt-status {
+  border-color: var(--vx-warn);
+  color: var(--vx-warn);
 }
 .vx-table .rt-row[data-tone='idle'] .rt-status {
   border-style: dashed;

@@ -405,6 +405,41 @@ e2e: {
 | --- | --- | --- |
 | `exec.timeout` | stops the task after this long; it fails and is not cached | no limit |
 | `exec.retries` | runs a failed task again, up to this many more times | `0` |
+| `exec.allowFailures` | exit codes this task may fail with while the run still passes | none |
+
+### Let a task fail without failing the run
+
+A deploy to a preview host or an end-to-end suite against a shared service can fail for reasons outside your code. List the exit codes it may fail with:
+
+```ts title="packages/web/vx.config.ts" ins={3}
+'deploy.preview': {
+  dependsOn: ['build'],
+  exec: { command: 'wrangler deploy --env preview', allowFailures: ['*'] },
+},
+```
+
+The task still fails, in amber, and saves nothing. The run exits `0`:
+
+<RunTable
+  rows={[
+    { task: '@demo/web#build', status: 'success', ms: 111 },
+    { task: '@demo/web#deploy.preview', status: 'allowed', ms: 210, error: ['preview host unreachable'] },
+  ]}
+/>
+
+| List | Allows |
+| --- | --- |
+| `['*']` | any exit code |
+| `['2', '4']` | only those codes |
+| `['*', '!1']` | any code but `1` |
+
+- A timeout, a sandbox violation or missing outputs always fail the run.
+- With `retries`, the last attempt's code decides.
+- A task that depends on it is skipped, and that skip fails the run.
+- `--fail-fast` does not stop at an allowed failure.
+- `vx run --allow-failures=false`, or `run.allowFailures: false`, makes every failure count, for a release run.
+
+GitHub Actions shows an allowed failure as a warning, not an error.
 
 <Takeaway>see every broken task in one run, and stop a hung one before it eats your CI minutes.</Takeaway>
 
