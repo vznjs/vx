@@ -212,7 +212,8 @@ const storeId = (entry: string): string =>
 /**
  * Bun records nothing, so each copy bun.lock names is read where its linker
  * put it. Hoisted: each `node_modules` path's version. Isolated: the store
- * (`node_modules/.bun/<name>@<version>`), which Bun never prunes, so a
+ * (`node_modules/.bun/<name>@<version>`): each workspace's and each
+ * installed copy's dependencies must be there. Bun never prunes it, so a
  * version missing beside another of its name is the stale install; a name
  * missing altogether is another platform's. A patched copy carries its
  * patch's tag: a patch edit moves no byte of bun.lock, so the patch files
@@ -261,11 +262,32 @@ function bunCompare(lock: import('./bun.js').Lockfile, root: string): Verdict {
           `node_modules/.bun/${entry}/node_modules/${id.slice(0, id.indexOf('@', 1))}`,
         ])
     }
-    for (const e of lock.packages.values()) {
-      const at = e.id.indexOf('@', 1)
-      if (!SEMVER.test(e.id.slice(at + 1))) continue
-      if (!held.has(e.id) && names.has(e.id.slice(0, at)))
-        return { mismatch: `${e.id} is not installed` }
+    // What the workspaces and each installed copy depend on must be in the
+    // store too. A name missing altogether is another platform's, and so is
+    // what only such a package depends on.
+    const missing = (name: string, ids: Iterable<string>): string | undefined => {
+      if (!names.has(name)) return undefined
+      for (const id of ids) if (held.has(id)) return undefined
+      return [...ids][0]
+    }
+    // A tarball's bundled packages ship inside it, and a platform's package
+    // installs only there: neither has to be in the store.
+    const skipped = new Set(
+      [...lock.packages.values()].filter((e) => e.bundled || e.platform).map((e) => e.id),
+    )
+    for (const deps of bunLock().directVersions(lock).values())
+      for (const [name, version] of deps) {
+        if (skipped.has(`${name}@${version}`)) continue
+        const id = missing(name, [`${name}@${version}`])
+        if (id !== undefined) return { mismatch: `${id} is not installed` }
+      }
+    for (const [from, deps] of bunLock().storeLinks(lock)) {
+      if (!held.has(from)) continue
+      for (const [name, ids] of deps) {
+        if ([...ids].some((i) => skipped.has(i))) continue
+        const id = missing(name, ids)
+        if (id !== undefined) return { mismatch: `${from}'s ${id} is not installed` }
+      }
     }
   }
   const tags = new Map<string, bigint | undefined>()

@@ -382,6 +382,38 @@ describe('bun(): no record, so the copies where its linker put them', () => {
     expect(await run(bun())).toBe('ok')
   })
 
+  // A platform's package installs only there, though another version of
+  // its name may sit in the store: oxfmt 0.74's musl binding on a glibc
+  // host beside 0.68's, left from an earlier install.
+  it("takes a copy's platform package missing beside another version of its name", async () => {
+    const lock = `{
+  "lockfileVersion": 1,
+  "configVersion": 1,
+  "workspaces": {
+    "": { "name": "root" },
+    "packages/a": { "name": "a", "dependencies": { "fmt": "2.0.0" } },
+  },
+  "packages": {
+    "a": ["a@workspace:packages/a"],
+    "fmt": ["fmt@2.0.0", "", { "optionalDependencies": { "bin-musl": "2.0.0" } }, "sha512-f"],
+    "bin-musl": ["bin-musl@2.0.0", "", { "os": "linux", "libc": "musl" }, "sha512-b"],
+  }
+}
+`
+    await write({
+      ...MANIFESTS,
+      'bun.lock': lock,
+      'node_modules/.bun/fmt@2.0.0/node_modules/fmt/package.json': '{}',
+      'node_modules/.bun/bin-musl@1.0.0/node_modules/bin-musl/package.json': '{}',
+    })
+    expect(await run(bun())).toBe('ok')
+    // CONTROL: the same dependency with no platform is the stale install.
+    await write({ 'bun.lock': lock.replace('{ "os": "linux", "libc": "musl" }', '{}') })
+    expect(await run(bun())).toBe(
+      refused('bun.lock', "fmt@2.0.0's bin-musl@2.0.0 is not installed", 'bun'),
+    )
+  })
+
   it('checks nothing with no node_modules', async () => {
     await write({ ...MANIFESTS, 'bun.lock': bunLock('7.0.1') })
     expect(await run(bun())).toBe('ok')
