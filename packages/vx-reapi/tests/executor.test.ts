@@ -52,6 +52,10 @@ describe('outputPathSets', () => {
     expect(sets.outputPaths).toEqual(['dist', 'out.txt'])
   })
 
+  it('a folder with a trailing slash is asked for without it, as REAPI requires', () => {
+    expect(outputPathSets(req(['dist/', './gen//x/']), '').outputPaths).toEqual(['dist', 'gen/x'])
+  })
+
   it('splits the v2.0 legacy pair: literals are files, prefixes are dirs', () => {
     const sets = outputPathSets(req(['dist/**', 'out.txt']), '')
     expect(sets.legacyFiles).toEqual(['out.txt'])

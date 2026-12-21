@@ -426,6 +426,23 @@ describe('materialiseOutputs refuses what lands outside the workspace (L-2)', ()
 })
 
 describe('materialiseOutputs writes only what a declared glob names', () => {
+  it('a folder declared with a trailing slash is written whole', async () => {
+    const result = {
+      output_directories: [
+        {
+          path: 'dist',
+          tree_digest: tree({
+            files: [{ name: 'a.js', digest: blob('a'), is_executable: false }],
+            directories: [],
+            symlinks: [{ name: 'l', target: 'a.js' }],
+          }),
+        },
+      ],
+    }
+    expect(await run(result, req(['dist/']))).toBe('written')
+    expect(await readFile(path.join(cwd, 'dist', 'l'), 'utf8')).toBe('a')
+  })
+
   it('a file or link inside the workspace but outside the declared outputs is not written', async () => {
     await mkdir(path.join(ws, '.git', 'hooks'), { recursive: true })
     await mkdir(path.join(ws, 'other', 'src'), { recursive: true })

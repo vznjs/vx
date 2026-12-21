@@ -1372,7 +1372,7 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
                 ...req.outputs.files
                   .filter(isOutputGlob)
                   .map((g) => (projectRel === '' ? g : `${projectRel}/${g}`)),
-              ].map((g) => normalizeGlob(g))
+              ].map(outputGlob)
               const recorded: DecomposedOutputs = {
                 directories: [],
                 files: (result.output_files ?? []).map((f) => ({
@@ -1651,6 +1651,12 @@ function unwritten(req: ExecuteRequest): Pick<ExecuteResult, 'outputsMissing'> {
 const isOutputGlob = (glob: string): boolean => !glob.startsWith('!')
 
 /**
+ * `dist/` names the folder `dist`. Core's `normalizeGlob` keeps the slash,
+ * which REAPI forbids in an output path, and no path under it matched.
+ */
+const outputGlob = (glob: string): string => normalizeGlob(glob).replace(/\/$/, '')
+
+/**
  * vx declares output GLOBS; REAPI `output_paths` are LITERAL paths. The
  * mapping the design doc prescribes: each glob contributes the deepest
  * literal prefix above its first wildcard (`dist/**` → `dist`,
@@ -1746,7 +1752,7 @@ export function outputPathSets(
   const globs = [
     ...req.outputs.files.filter(isOutputGlob).map(prefix),
     ...req.outputs.workspaceFiles.filter(isOutputGlob).map(rebase),
-  ].map((g) => normalizeGlob(g))
+  ].map(outputGlob)
   const paths = new Set<string>()
   const files = new Set<string>()
   const dirs = new Set<string>()
@@ -1830,7 +1836,7 @@ export async function materialiseOutputs(
       .filter(isOutputGlob)
       .map((g) => (projectRel === '' ? g : `${projectRel}/${g}`)),
     ...(req.outputs?.workspaceFiles ?? []).filter(isOutputGlob),
-  ].map((g) => normalizeGlob(g))
+  ].map(outputGlob)
   const matchers = declared.map((g) => new Bun.Glob(g))
   // Core's restore gate: a `!` take-back, vx's own files and a
   // `node_modules` no glob names are no output either.
