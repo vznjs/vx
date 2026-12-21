@@ -64,6 +64,27 @@ const bunLock = (v: string): string => `{
 const pkg = (v: string): string => `{ "name": "is-number", "version": "${v}" }`
 
 describe('bun(): no install record, so the workspaces’ dependencies as Node resolves them', () => {
+  // Bun 1.4.5, linker = "hoisted" (walk seed 1001): packages/a once had
+  // its own nested is-number; the lockfile now hoists 5.0.0 for it, and
+  // Bun left the nested 7.0.0 in place. `bun install` (even `--force`)
+  // said "no changes", so the refusal names the folder to remove.
+  it('names a nested copy the hoisted linker left behind', async () => {
+    await write({
+      ...MANIFESTS,
+      'bun.lock': bunLock('5.0.0'),
+      'node_modules/is-number/package.json': pkg('5.0.0'),
+      'packages/a/node_modules/is-number/package.json': pkg('7.0.0'),
+    })
+    expect(await run(bun())).toBe(
+      "node_modules was installed from a different bun.lock (packages/a's is-number is 7.0.0, the lockfile names 5.0.0) — run `rm -rf packages/a/node_modules/is-number` and `bun install`",
+    )
+    // CONTROL: under the isolated linker the copy is Bun's to relink.
+    await write({
+      'node_modules/.bun/is-number@5.0.0/node_modules/is-number/package.json': pkg('5.0.0'),
+    })
+    expect(await run(bun())).toContain('5.0.0) — run `bun install`')
+  })
+
   it('refuses a workspace whose dependency is another version than the lockfile names', async () => {
     await write({
       ...MANIFESTS,

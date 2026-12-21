@@ -882,6 +882,10 @@ const VERSION_KEY = /"version"\s*:/g
  */
 function bunCompare(lock: import('./bun.js').Lockfile, root: string): Verdict {
   const dirs = ['node_modules']
+  // Only the isolated linker leaves a store; the hoisted one removes it.
+  const store = path.join(root, 'node_modules', '.bun')
+  const isolated = statSync(store, { throwIfNoEntry: false }) !== undefined
+  let placed: Set<string> | undefined
   const read = new Map<string, string | undefined>()
   const at = (dir: string): string | undefined => {
     if (!read.has(dir)) read.set(dir, versionAt(root, dir))
@@ -899,17 +903,18 @@ function bunCompare(lock: import('./bun.js').Lockfile, root: string): Verdict {
         const installed = at(`${nm}/${name}`)
         if (installed === undefined) continue
         if (installed !== version) {
-          return {
-            mismatch: `${whose(importer)} ${name} is ${String(installed)}, the lockfile names ${version}`,
-          }
+          const mismatch = `${whose(importer)} ${name} is ${String(installed)}, the lockfile names ${version}`
+          // A nested copy the hoisted linker no longer places: Bun 1.4 never
+          // prunes it, and `bun install` (even `--force`) says "no changes".
+          placed ??= isolated ? undefined : new Set(bunLock().hoistedVersions(lock).keys())
+          if (placed !== undefined && nm !== 'node_modules' && !placed.has(`${nm}/${name}`))
+            return { mismatch, fix: `rm -rf ${nm}/${name}\` and \`bun install` }
+          return { mismatch }
         }
         break
       }
     }
   }
-  // Only the isolated linker leaves a store; the hoisted one removes it.
-  const store = path.join(root, 'node_modules', '.bun')
-  const isolated = statSync(store, { throwIfNoEntry: false }) !== undefined
   if (isolated) {
     const verdict = storeCompare(lock, root, store)
     if (verdict !== undefined) return verdict

@@ -323,6 +323,7 @@ Under `bun()`, it reads each installed package's `package.json`:
 - each workspace's registry dependencies, where Node resolves them: its own `node_modules`, then up to the root's;
 - then every registry package bun.lock lists, where the linker put it. So a pull that bumps only a transitive version refuses too.
 - Under the hoisted linker, the key `p/d` sits at `node_modules/p/node_modules/d`. A package's bundled dependencies, which its tarball ships, are left aside.
+- A nested copy there that bun.lock no longer places is one Bun never prunes, so the line names its folder to remove before `bun install`.
 - Under the isolated linker, it reads the store (`node_modules/.bun/<name>@<version>/node_modules`) as Node walks it from the workspaces' links.
 - There each copy's dependency must be linked to the version the lockfile resolves. Bun never prunes the store, so a copy no link reaches is not read.
 - A link in a workspace's `node_modules` to a package bun.lock does not list for it refuses too. A checkout of a bun.lock that drops the dependency leaves one.
