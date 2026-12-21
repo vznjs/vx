@@ -280,6 +280,8 @@ So a run whose cached tasks key on the lockfile **refuses while `node_modules` i
 
   A registry package's do not: a mirror rewrites `resolved`, and an npm 6 lockfile keeps a sha1.
 
+  A workspace it does not list (a pull added it, or `-w` left it out) is read too: where Node finds a dependency of it, the copy must be the lockfile's version.
+
 - pnpm: `node_modules/.pnpm/lock.yaml`, each importer's links and the packages they reach.
 
   Each package's resolution counts too. So a rebuilt local tarball, or a pnpm 12 registry revision at the same version, refuses until installed.
@@ -342,6 +344,8 @@ The install should hold:
 - under Yarn 1, any entry, unless the install recorded `--production` (or `--focus`).
 
 So a `--omit=dev` / `--prod` / `--production` install passes. So does a filtered one (`npm install -w`, `pnpm --filter`), and a pull or checkout after one.
+
+Under npm, unless a workspace it left out finds another version.
 
 Under pnpm's isolated linker, a workspace the filter left out is judged only once it has a `node_modules` of its own.
 

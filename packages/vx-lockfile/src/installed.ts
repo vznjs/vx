@@ -167,6 +167,32 @@ function npmCompare(lockText: string, markerText: string, root: string): string 
     .filter((t) => t in lock)
   const from = Object.keys(tree).filter((p) => obj(tree[p])['link'] !== true)
   if (workspaces.every((w) => w in tree)) from.push('')
+  // A workspace the record lacks: `-w` left it out, or a pull added it after
+  // the install. Either way its task runs: where Node finds a dependency at
+  // another version than the lockfile names, it built against that copy
+  // and was saved under the new lockfile's key.
+  const missing = workspaces.filter((w) => !(w in tree))
+  for (const w of missing) {
+    const fields = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']
+    for (const name of fields.flatMap((f) => Object.keys(obj(obj(lock[w])[f])))) {
+      const at = npmLock().resolve(keys, w, name)
+      const want = at === undefined ? undefined : obj(lock[at])['version']
+      if (typeof want !== 'string') continue
+      for (let d = w; ; d = path.posix.dirname(d)) {
+        const where = d === '.' ? `node_modules/${name}` : `${d}/node_modules/${name}`
+        const found = versionAt(root, where)
+        if (found !== undefined) {
+          if (found !== want) return `${w}'s ${name} is ${found}, the lockfile names ${want}`
+          // One version, other bytes: a git commit or tarball the lockfile moved.
+          const other =
+            tree[where] === undefined ? undefined : otherBytes(obj(lock[at!]), obj(tree[where]))
+          if (other !== undefined) return `${w}'s ${name} is ${other}`
+          break
+        }
+        if (d === '.') break
+      }
+    }
+  }
   for (const p of from) {
     for (const name of Object.keys(obj(obj(lock[p])['dependencies']))) {
       const at = npmLock().resolve(keys, p, name)
