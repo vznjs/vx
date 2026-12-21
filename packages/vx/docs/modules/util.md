@@ -644,7 +644,8 @@ export function parseDependencySpec(
 
 // A task name holding `*` is a PATTERN over task names (`build.*`, `check.*`):
 export function isTaskPattern(task: string): boolean
-export function compileTaskPattern(pattern: string): RegExp // `*` is any characters; anchored
+export function compileTaskPattern(pattern: string): { test(s: string): boolean } // `*` is any characters; whole name; linear (starPattern)
+export function starPattern(pattern: string): { test(s: string): boolean } // the one `*`-only matcher: task, project, package and env names
 
 // Why dependsOn cannot add a parsed entry (bare wildcard, negation, pattern in pkg#task), or null:
 export function dependsOnProblem(raw: string, spec: DependencySpec): string | null

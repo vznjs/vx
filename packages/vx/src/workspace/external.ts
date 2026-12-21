@@ -5,7 +5,7 @@
 // match wins, `!` excludes, `*` the only wildcard and it matches any
 // characters (a scope's `/` too: `@types/*`).
 
-import { UserError } from '../util/index.js'
+import { starPattern, UserError } from '../util/index.js'
 
 /** Whether `name` is in the selection `patterns` make; omitted patterns select every name. */
 export function externalSelects(patterns: readonly string[] | undefined, name: string): boolean {
@@ -23,17 +23,8 @@ const matchers = new Map<string, (name: string) => boolean>()
 function matcherOf(pattern: string): (name: string) => boolean {
   let m = matchers.get(pattern)
   if (m === undefined) {
-    if (!pattern.includes('*')) m = (name) => name === pattern
-    else {
-      const re = new RegExp(
-        `^${pattern
-          .split('*')
-          .map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
-          .join('.*')}$`,
-        's',
-      )
-      m = (name) => re.test(name)
-    }
+    const p = starPattern(pattern)
+    m = (name) => p.test(name)
     matchers.set(pattern, m)
   }
   return m

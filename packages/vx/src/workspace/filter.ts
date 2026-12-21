@@ -22,7 +22,14 @@
 // given, the base set is "all projects" and excluded packages are removed.
 
 import path from 'node:path'
-import { BUN_GLOB_WILDCARDS, hasControl, printable, relPosix, UserError } from '../util/index.js'
+import {
+  BUN_GLOB_WILDCARDS,
+  hasControl,
+  printable,
+  relPosix,
+  starPattern,
+  UserError,
+} from '../util/index.js'
 import type { PackageGraph } from './package-graph.js'
 import { canonicalDir } from './canonical-dir.js'
 import type { ProjectMeta } from './workspace.js'
@@ -404,9 +411,8 @@ function matchSelector(
  * only UNSCOPED packages, and `*core*` would match nothing at all. Task
  * patterns share it: it mirrors the graph's `compileTaskPattern`.
  */
-export function compileNameGlob(pattern: string): RegExp {
-  const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')
-  return new RegExp(`^${escaped}$`)
+export function compileNameGlob(pattern: string): { test(s: string): boolean } {
+  return starPattern(pattern)
 }
 
 /** Each project's config `tags`, by project name. */
