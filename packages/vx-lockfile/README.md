@@ -312,7 +312,7 @@ So a run whose cached tasks key on the lockfile **refuses while `node_modules` i
 
   A workspace it does not list (a focus left it out, or a pull added it) is read the same way, for its own tasks only.
 
-  After a focus, the root and the listed workspaces are not read.
+  After a focus, the root and the listed workspaces are not read. Under `nmHoistingLimits`, which lists only linked workspaces, they are.
 
   Each package's own dependencies are found in the layout the state records: a `resolutions` override can move one to a copy already installed.
 

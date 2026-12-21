@@ -851,7 +851,11 @@ function yarnBerryCompare(
   const full =
     unlisted.size === 0 ||
     (pulled && [...unlisted].every((dir) => newerThanState(root, `${dir}/package.json`)))
-  const skip = (dir: string) => !full && !unlisted.has(dir)
+  // Under `nmHoistingLimits` a full install lists only the workspaces
+  // another one links (walk seed 4832, Yarn 4.19), and none takes its
+  // dependencies from above it: each listed one is read too.
+  const limited = /^nmHoistingLimits:\s*["']?(workspaces|dependencies)/m.test(rc ?? '')
+  const skip = (dir: string) => !full && !limited && !unlisted.has(dir)
   const leftOut = new Map<string, string>()
   const direct = yarnLock().directVersions(lock, catalogs)
   // A pull that adds a patch: the unpatched copy, at the version the patch

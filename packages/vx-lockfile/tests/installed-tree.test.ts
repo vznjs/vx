@@ -1981,6 +1981,34 @@ is-number@5.0.0:
     expect(await run(yarn())).toContain("is-odd 3.0.1's is-number is 6.0.0")
   })
 
+  // Yarn 4.19 under `nmHoistingLimits: workspaces` lists only a workspace
+  // another one links: a full install looked like a focus, so the listed
+  // one, whose own node_modules a checkout left stale, was not read (walk
+  // seed 4832).
+  it('reads a listed workspace under nmHoistingLimits beside unlisted ones', async () => {
+    await write({
+      ...MANIFESTS,
+      'packages/d/package.json': '{ "name": "d", "version": "1.0.0" }',
+      'yarn.lock': `${yarnBerry('5.0.0')}
+"d@workspace:packages/d":
+  version: 0.0.0-use.local
+  resolution: "d@workspace:packages/d"
+  languageName: unknown
+  linkType: soft
+`,
+      'node_modules/.yarn-state.yml': yarnState('5.0.0'),
+      'packages/a/node_modules/is-number/package.json': pkg('7.0.0'),
+      '.yarnrc.yml': 'nodeLinker: node-modules\n',
+    })
+    const old = new Date(Date.now() - 120_000)
+    for (const rel of ['yarn.lock', 'packages/d/package.json'])
+      await utimes(path.join(root, rel), old, old)
+    // CONTROL: unlimited, a listed workspace beside an unlisted one is a focus.
+    expect(await run(yarn())).toBe('ok')
+    await write({ '.yarnrc.yml': 'nodeLinker: node-modules\nnmHoistingLimits: workspaces\n' })
+    expect(await run(yarn())).toContain("packages/a's is-number is 7.0.0, the lockfile names 5.0.0")
+  })
+
   it('refuses a Yarn 2+ package whose dependency an override moved, where Node finds it', async () => {
     const state = yarnState('7.0.0').replace(
       '"root@workspace:."',
