@@ -1366,6 +1366,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'stable-keys',
     'staged-once',
     'stale-hit-memo',
+    'star-pattern',
     'stat-or-absent',
     'stall-watch',
     'status-line',
