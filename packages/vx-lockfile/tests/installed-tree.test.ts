@@ -64,6 +64,27 @@ const bunLock = (v: string): string => `{
 const pkg = (v: string): string => `{ "name": "is-number", "version": "${v}" }`
 
 describe('bun(): no install record, so the workspaces’ dependencies as Node resolves them', () => {
+  // Bun 1.4.5, linker = "hoisted" (walk seed 1001): packages/a once had
+  // its own nested is-number; the lockfile now hoists 5.0.0 for it, and
+  // Bun left the nested 7.0.0 in place. `bun install` (even `--force`)
+  // said "no changes", so the refusal names the folder to remove.
+  it('names a nested copy the hoisted linker left behind', async () => {
+    await write({
+      ...MANIFESTS,
+      'bun.lock': bunLock('5.0.0'),
+      'node_modules/is-number/package.json': pkg('5.0.0'),
+      'packages/a/node_modules/is-number/package.json': pkg('7.0.0'),
+    })
+    expect(await run(bun())).toBe(
+      "node_modules was installed from a different bun.lock (packages/a's is-number is 7.0.0, the lockfile names 5.0.0) — run `rm -rf packages/a/node_modules/is-number` and `bun install`",
+    )
+    // CONTROL: under the isolated linker the copy is Bun's to relink.
+    await write({
+      'node_modules/.bun/is-number@5.0.0/node_modules/is-number/package.json': pkg('5.0.0'),
+    })
+    expect(await run(bun())).toContain('5.0.0) — run `bun install`')
+  })
+
   it('refuses a workspace whose dependency is another version than the lockfile names', async () => {
     await write({
       ...MANIFESTS,
@@ -214,8 +235,9 @@ describe('bun(): no install record, so the workspaces’ dependencies as Node re
     // CONTROL: a link to a version the lockfile does not resolve for a.
     await rm(linkTo)
     await symlink(`../../../${store('7.0.0')}/node_modules/is-number`, linkTo)
+    // npm keeps that link through `npm install`: the line names it to remove.
     expect(await run(npm())).toContain(
-      '(packages/a/node_modules/is-number is installed, and node_modules/.package-lock.json does not list it)',
+      '(packages/a/node_modules/is-number is installed, and node_modules/.package-lock.json does not list it) — run `rm packages/a/node_modules/is-number` and `npm install`',
     )
   })
 
@@ -1437,7 +1459,9 @@ is-number@5.0.0:
   // Yarn 1.22 (walk seed 501): a pull moved a's is-number from 7.0.0 to
   // 5.0.0, which yarn.lock already held for b, so neither yarn.lock nor the
   // record changed. a's task found its installed 7.0.0 and was saved under
-  // the key 5.0.0 names; after `yarn install` every run replayed it.
+  // the key 5.0.0 names; after `yarn install` every run replayed it. A
+  // plain `yarn install` then says "Already up-to-date" and leaves 7.0.0
+  // (walk seed 725), so the refusal names `--check-files`.
   it('refuses a Yarn 1 workspace whose range moved to a version already locked', async () => {
     const entry = (v: string): string =>
       `https://registry.yarnpkg.com/is-number/-/is-number-${v}.tgz#${v}`
@@ -1478,7 +1502,7 @@ is-number@5.0.0:
         '{ "name": "a", "version": "1.0.0", "dependencies": { "is-number": "5.0.0" } }',
     })
     expect(await run(yarn())).toBe(
-      "node_modules was installed from a different yarn.lock (packages/a's is-number is 7.0.0, the lockfile names 5.0.0) — run `yarn install`",
+      "node_modules was installed from a different yarn.lock (packages/a's is-number is 7.0.0, the lockfile names 5.0.0) — run `yarn install --check-files`",
     )
     // CONTROL: the install puts 5.0.0 where a finds it.
     await write({ 'packages/a/node_modules/is-number/package.json': pkg('5.0.0') })

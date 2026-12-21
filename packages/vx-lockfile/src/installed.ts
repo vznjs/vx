@@ -15,6 +15,7 @@
 // identities (Bun's: each workspace's `node_modules` directory, which a
 // relink or a replaced package moves) and a warm run only stats them.
 import {
+  lstatSync,
   readdirSync,
   realpathSync,
   readFileSync,
@@ -101,8 +102,21 @@ function npmCompare(
   markerText: string,
   root: string,
   leftOut = new Map<string, string>(),
+  fix: { cmd?: string } = {},
 ): string | undefined {
   const lock = obj(obj(JSON.parse(lockText))['packages'])
+  // npm 10's install-strategy=linked keeps a dependant's link to the store
+  // through every install, even to a version the lockfile moved off: named
+  // to remove, since `npm install` alone never relinks it.
+  const stale = (p: string): string => {
+    if (
+      statSync(path.join(root, 'node_modules', '.store'), { throwIfNoEntry: false }) !==
+        undefined &&
+      lstatSync(path.join(root, p), { throwIfNoEntry: false })?.isSymbolicLink() === true
+    )
+      fix.cmd = `rm ${p}\` and \`npm install`
+    return p
+  }
   const tree = obj(obj(JSON.parse(markerText))['packages'])
   // The record is not the tree: `npm install --dry-run` (npm 10.9) rewrites
   // it to the new lockfile and installs nothing.
@@ -115,7 +129,7 @@ function npmCompare(
     // package; an install skips the ones for another machine.
     if (installed === undefined && elsewhere(obj(raw))) continue
     if (installed !== version && (installed !== undefined || !stored(p, version))) {
-      return `${p} is ${installed === undefined ? 'not installed' : String(installed)}, node_modules/.package-lock.json names ${String(version)}`
+      return `${stale(p)} is ${installed === undefined ? 'not installed' : String(installed)}, node_modules/.package-lock.json names ${String(version)}`
     }
   }
   // npm 12's install-strategy=linked records the tree it linked: each
@@ -126,7 +140,7 @@ function npmCompare(
   if (!linked) {
     const extra = unlisted(root, tree, lock)
     if (extra !== undefined)
-      return `${extra} is installed, and node_modules/.package-lock.json does not list it`
+      return `${stale(extra)} is installed, and node_modules/.package-lock.json does not list it`
   }
   const have = new Set<string>()
   if (linked) {
@@ -546,6 +560,7 @@ function yarnClassicCompare(
   root: string,
   workspaces: readonly string[],
   leftOut: Map<string, string>,
+  fix: { cmd?: string },
 ): string | undefined {
   const record = obj(JSON.parse(markerText))
   const tree = obj(record['lockfileEntries'])
@@ -588,7 +603,13 @@ function yarnClassicCompare(
       const found = foundFrom(root, dir, name)
       if (found === undefined || found === want) continue
       const mismatch = `${whose(dir)} ${name} is ${found}, the lockfile names ${want}`
-      if (laidOut) return mismatch
+      if (laidOut) {
+        // Yarn 1 checks its integrity file alone, which names no
+        // workspace's request: a plain install says "Already up-to-date"
+        // and leaves the copy as it was.
+        fix.cmd = 'yarn install --check-files'
+        return mismatch
+      }
       leftOut.set(dir, mismatch)
       break
     }
@@ -875,6 +896,10 @@ const VERSION_KEY = /"version"\s*:/g
  */
 function bunCompare(lock: import('./bun.js').Lockfile, root: string): Verdict {
   const dirs = ['node_modules']
+  // Only the isolated linker leaves a store; the hoisted one removes it.
+  const store = path.join(root, 'node_modules', '.bun')
+  const isolated = statSync(store, { throwIfNoEntry: false }) !== undefined
+  let placed: Set<string> | undefined
   const read = new Map<string, string | undefined>()
   const at = (dir: string): string | undefined => {
     if (!read.has(dir)) read.set(dir, versionAt(root, dir))
@@ -892,17 +917,18 @@ function bunCompare(lock: import('./bun.js').Lockfile, root: string): Verdict {
         const installed = at(`${nm}/${name}`)
         if (installed === undefined) continue
         if (installed !== version) {
-          return {
-            mismatch: `${whose(importer)} ${name} is ${String(installed)}, the lockfile names ${version}`,
-          }
+          const mismatch = `${whose(importer)} ${name} is ${String(installed)}, the lockfile names ${version}`
+          // A nested copy the hoisted linker no longer places: Bun 1.4 never
+          // prunes it, and `bun install` (even `--force`) says "no changes".
+          placed ??= isolated ? undefined : new Set(bunLock().hoistedVersions(lock).keys())
+          if (placed !== undefined && nm !== 'node_modules' && !placed.has(`${nm}/${name}`))
+            return { mismatch, fix: `rm -rf ${nm}/${name}\` and \`bun install` }
+          return { mismatch }
         }
         break
       }
     }
   }
-  // Only the isolated linker leaves a store; the hoisted one removes it.
-  const store = path.join(root, 'node_modules', '.bun')
-  const isolated = statSync(store, { throwIfNoEntry: false }) !== undefined
   if (isolated) {
     const verdict = storeCompare(lock, root, store)
     if (verdict !== undefined) return verdict
@@ -1123,7 +1149,8 @@ const INSTALL_CHECKS: Readonly<Record<string, InstallCheck>> = {
     // Its record compares raw entries: the lockfile's own JSON, not the parse.
     compare: (lock, _parse, marker, root) => {
       const leftOut = new Map<string, string>()
-      const mismatch = npmCompare(lock, marker!.text, root, leftOut)
+      const fix: { cmd?: string } = {}
+      const mismatch = npmCompare(lock, marker!.text, root, leftOut, fix)
       // npm 12 reads no npm-shrinkwrap.json: it installs from
       // package-lock.json, so `npm install` never moved the file read here.
       const other = path.join(root, 'package-lock.json')
@@ -1137,7 +1164,7 @@ const INSTALL_CHECKS: Readonly<Record<string, InstallCheck>> = {
           mismatch: `${mismatch}; it matches package-lock.json, which npm 12 installs from in place of npm-shrinkwrap.json`,
           fix: 'git rm npm-shrinkwrap.json` and `vx lock',
         }
-      return { mismatch, leftOut }
+      return { mismatch, leftOut, ...(fix.cmd !== undefined && { fix: fix.cmd }) }
     },
   },
   pnpm: {
@@ -1170,7 +1197,8 @@ const INSTALL_CHECKS: Readonly<Record<string, InstallCheck>> = {
       if (!marker!.file.endsWith('.yarn-integrity'))
         return { mismatch: yarnStoreCompare(parsed, root) }
       const leftOut = new Map<string, string>()
-      const mismatch = yarnClassicCompare(parsed, marker!.text, root, workspaces, leftOut)
+      const fix: { cmd?: string } = {}
+      const mismatch = yarnClassicCompare(parsed, marker!.text, root, workspaces, leftOut, fix)
       // A pull that moves only a manifest, or adds a workspace, moves no
       // file read here when yarn.lock held its ranges: the manifests and the
       // folders above them do.
@@ -1182,7 +1210,12 @@ const INSTALL_CHECKS: Readonly<Record<string, InstallCheck>> = {
           d = path.posix.dirname(d)
         }
       }
-      return { mismatch, leftOut, dirs: [...dirs] }
+      return {
+        mismatch,
+        leftOut,
+        dirs: [...dirs],
+        ...(fix.cmd !== undefined && { fix: fix.cmd }),
+      }
     },
   },
   bun: {
