@@ -1492,7 +1492,10 @@ async function flaggedChanges(
   const proc = spawnGit(
     ['hash-object', '--stdin-paths'],
     workspaceRoot,
-    new TextEncoder().encode(hash.map((e) => `${e.path}\n`).join('')),
+    hashPaths(
+      workspaceRoot,
+      hash.map((e) => e.path),
+    ),
   )
   const [stdout, stderr, exit] = await Promise.all([
     new Response(proc.stdout).text(),
@@ -1700,6 +1703,15 @@ async function gitDiffPaths(
 }
 
 /**
+ * `hash-object --stdin-paths` input. Absolute: it reads a relative path from the
+ * repository root, not the cwd, so a workspace in a subfolder named no file, or
+ * the root's file of that name.
+ */
+function hashPaths(workspaceRoot: string, rels: readonly string[]): Uint8Array {
+  return new TextEncoder().encode(rels.map((r) => `${path.join(workspaceRoot, r)}\n`).join(''))
+}
+
+/**
  * Of the paths listed modified in the working tree, those still holding the
  * base's blob (hashed as `git add` would): only a stat changed.
  */
@@ -1738,7 +1750,10 @@ async function statOnly(
   const proc = spawnGit(
     ['hash-object', '--stdin-paths'],
     workspaceRoot,
-    new TextEncoder().encode(files.map((f) => `${f.rel}\n`).join('')),
+    hashPaths(
+      workspaceRoot,
+      files.map((f) => f.rel),
+    ),
   )
   const [out, exit] = await Promise.all([new Response(proc.stdout).text(), proc.exited])
   if (exit !== 0) return same
