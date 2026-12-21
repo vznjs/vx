@@ -912,11 +912,13 @@ function yarnBerryCompare(
         if (installed !== undefined) {
           if (installed !== version) {
             const mismatch = `${whose(dir)} ${name} is ${installed}, the lockfile names ${version}`
-            // A copy the state does not list is another tool's (a
-            // teammate's `npm install`): Yarn never prunes it, so
-            // `yarn install` alone left the refusal (walk seed 7123, Yarn 4.19).
+            // A copy the state does not list, or lists at another version,
+            // is another tool's (a teammate's `npm install`): Yarn trusts its
+            // state and never relays it, so `yarn install` alone left the
+            // refusal (walk seeds 7123 and 7533, Yarn 4.19).
+            const recorded = at.get(folder)
             if (!unlisted.has(dir))
-              return at.has(folder)
+              return recorded !== undefined && lock.entries.get(recorded)?.version === installed
                 ? { mismatch }
                 : { mismatch, fix: `rm -rf ${folder}\` and \`yarn install` }
             if (!leftOut.has(dir)) leftOut.set(dir, mismatch)
