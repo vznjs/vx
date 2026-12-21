@@ -815,7 +815,7 @@ describe('graph stage', () => {
       )
       expect(said).toBe(
         `${LOCK_REFUSED}${path.join(root, 'packages/a/vx.config.mjs')} (after plugin 'org/typo'): ` +
-          'tasks.build.exec has unknown field "comand" (allowed: command, env, interactive, ' +
+          'tasks.build.exec has unknown field "comand" (allowed: allowFailures, command, env, interactive, ' +
           'persistent, platforms, remote, retries, sandbox, timeout, worker)\n\n  fix  command',
       )
     },

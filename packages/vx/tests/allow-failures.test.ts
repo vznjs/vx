@@ -55,6 +55,7 @@ describe('markAllowed', () => {
       { outputsMissing: ['dist'] },
       { sandboxFailed: true },
       { restoreFailed: true },
+      { fetchFailed: true },
       { sandbox: { violations: 1 } },
     ])
       expect(markAllowed(failed(node(['*']), extra)).allowed).toBeUndefined()
@@ -86,11 +87,13 @@ describe('exec.allowFailures in vx lock', () => {
     expect(refusal('*')).toContain('must be an array of exit codes')
     expect(refusal([2])).toContain('must be an array of exit codes')
     expect(refusal(['0'])).toContain('must be an array of exit codes')
-    expect(refusal(['256'])).toContain('256 is no exit code')
-    expect(refusal(['!*'])).toContain("'!*' leaves out every code")
+    expect(refusal(['256'])).toContain('256 is no exit code, which runs 1 to 255')
+    expect(refusal(['!*'])).toContain(": '!*' leaves out every code; drop the list")
   })
   it('refuses a list that only leaves codes out, naming the * it needs', () => {
-    expect(refusal(['!1'])).toContain("add '*' to allow the rest (['*', '!1'])")
+    expect(refusal(['!1'])).toContain(
+      " only leaves codes out, so it allows nothing: add '*' to allow the rest (['*', '!1'])",
+    )
   })
   it('refuses it on a persistent task', () => {
     expect(refusal(['*'], { persistent: {} })).toContain('not allowed on a persistent task')
@@ -107,6 +110,8 @@ describe('a run with an allowed failure', () => {
         deploy: { exec: { command: 'exit 3', allowFailures: ${allow} } },
         slow: { exec: { command: 'sleep 1' } },
         after: { dependsOn: ['deploy'], exec: { command: 'true' } },
+        ship: { dependsOn: ['deploy'] },
+        'ship.then': { dependsOn: ['ship'], exec: { command: 'true' } },
       } }`,
     )
     gitInitCommit(dir, 'init')
@@ -143,6 +148,21 @@ describe('a run with an allowed failure', () => {
     const r = await runIn(root, ['app#after'])
     expect(r.ok).toBe(false)
     expect(statusOf(r)).toEqual({ 'app#deploy': ['failed', true], 'app#after': ['skipped', false] })
+  }, 60_000)
+
+  it('passes when only a group is skipped behind it', async () => {
+    // `vx run e2e` over an allowed `e2e.*` task: the group runs nothing.
+    root = await workspace(`['*']`)
+    const r = await runIn(root, ['app#ship'])
+    expect(r.ok).toBe(true)
+    expect(statusOf(r)).toEqual({ 'app#deploy': ['failed', true], 'app#ship': ['skipped', false] })
+  }, 60_000)
+
+  it('CONTROL: fails when a task behind that group is skipped', async () => {
+    root = await workspace(`['*']`)
+    const r = await runIn(root, ['app#ship.then'])
+    expect(r.ok).toBe(false)
+    expect(statusOf(r)['app#ship.then']).toEqual(['skipped', false])
   }, 60_000)
 
   it('does not trip --fail-fast: the sibling finishes', async () => {

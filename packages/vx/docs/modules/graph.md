@@ -572,6 +572,8 @@ interface FailureFacts { // failed only
   outputsMissing?: readonly string[] // failed by vx's exit 1: the output globs an exit 0 left matching nothing
   sandboxFailed?: true // failed by vx's exit 1: an exit 0 the sandbox's refusals alone failed
   restoreFailed?: true // a hit whose restore threw; in no cache count
+  fetchFailed?: true // failed by vx's exit 1: a dependency's outputs from another machine could not come here
+  allowed?: true // its exit code is one its `exec.allowFailures` lists: the run passes on it
   failedOutput?: string // failed command: its output log (output-log.ts), first 8 KiB + last 56 KiB, masked
 }
 

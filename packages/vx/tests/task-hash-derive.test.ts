@@ -277,6 +277,7 @@ describe('computeTaskHash — what the config contributes', () => {
       sandbox: {},
       platforms: ['linux-x64'],
       worker: 'ubuntu',
+      allowFailures: ['*'],
     }
     const taskValues: Record<string, unknown> = {
       description: 'what it does',

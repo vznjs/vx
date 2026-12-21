@@ -121,6 +121,7 @@ src/memo/remote-hits.ts
 src/memo/stat-thread.ts
 src/orchestrator/admission.ts
 src/orchestrator/affected-tasks.ts
+src/orchestrator/allowed-failure.ts
 src/orchestrator/attempt-outputs.ts
 src/orchestrator/attempt-request.ts
 src/orchestrator/attempt.ts

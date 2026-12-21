@@ -624,6 +624,7 @@ async function fetchDeferredUpstream(
       exitCode: 1,
       durationMs: 0,
       hash,
+      fetchFailed: true,
       timing: { startNs: taskStartNs, endNs: process.hrtime.bigint() - args.run.runStartHrTimeNs },
     }
   }

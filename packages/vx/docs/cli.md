@@ -1962,8 +1962,9 @@ Default: `run.failFast`, else off.
 - Nothing ever runs on a failed dependency.
 - A task `exec.platforms` skips is no failure, but its dependents are skipped too.
 - A failure its [`exec.allowFailures`](schema.md#allowfailures-optional)
-  allows is `failed (exit 3, allowed)` and fails no run; its dependents
-  are still skipped, and each skip fails the run.
+  allows is `failed (exit 3, allowed)` and fails no run.
+- Its dependents are still skipped, and each skipped task fails the run.
+  A skipped group fails nothing: it runs no command.
 
 **`--fail-fast`** (`run.failFast`):
 
@@ -3063,7 +3064,7 @@ Each key of a pipeline is a `vx run` flag in camelCase: `--fail-fast` is `failFa
 | Group           | Flags                                                                                       |
 | --------------- | ------------------------------------------------------------------------------------------- |
 | scope           | `--filter`, `--affected`, `--exclude-dependencies`, `--branch`                              |
-| running         | `--concurrency`, `--schedule`, `--timeout`, `--retries`, `--fail-fast`                      |
+| running         | `--concurrency`, `--schedule`, `--timeout`, `--retries`, `--fail-fast`, `--allow-failures`  |
 | cache           | `--no-cache`, `--force`, `--cache-policy`, `--cache-dir`, `--cache-download`                |
 | cache transfers | `--cache-concurrency-download`, `--cache-concurrency-upload`, `--cache-concurrency-restore` |
 | output          | `--output-logs`, `--verbosity`, `--dry`, `--format`, `--profile`                            |

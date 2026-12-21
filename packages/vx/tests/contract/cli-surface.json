@@ -55,6 +55,7 @@
     ],
     "pipeline": [
       "--affected",
+      "--allow-failures",
       "--branch",
       "--cache-concurrency-download",
       "--cache-concurrency-restore",
@@ -81,6 +82,7 @@
     "run": [
       "--affected",
       "--all",
+      "--allow-failures",
       "--branch",
       "--cache-concurrency-download",
       "--cache-concurrency-restore",
@@ -120,6 +122,7 @@
     "watch": [
       "--affected",
       "--all",
+      "--allow-failures",
       "--branch",
       "--cache-concurrency-download",
       "--cache-concurrency-restore",
@@ -227,6 +230,12 @@
     "pipeline --affected": [
       "*"
     ],
+    "pipeline --allow-failures": [
+      "0",
+      "1",
+      "false",
+      "true"
+    ],
     "pipeline --branch": [
       "*"
     ],
@@ -311,6 +320,12 @@
     ],
     "run --affected": [
       "*"
+    ],
+    "run --allow-failures": [
+      "0",
+      "1",
+      "false",
+      "true"
     ],
     "run --branch": [
       "*"
@@ -406,6 +421,12 @@
     ],
     "watch --affected": [
       "*"
+    ],
+    "watch --allow-failures": [
+      "0",
+      "1",
+      "false",
+      "true"
     ],
     "watch --branch": [
       "*"
@@ -512,6 +533,7 @@
     "VX_INPUTS_STABILITY_STRATEGY",
     "VX_JIT_TIERED",
     "VX_LOCK_REVIEW_FILES",
+    "VX_RUN_ALLOW_FAILURES",
     "VX_RUN_BRANCH",
     "VX_RUN_CONCURRENCY",
     "VX_RUN_FAIL_FAST",

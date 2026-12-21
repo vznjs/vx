@@ -411,9 +411,8 @@ e2e: {
 
 A deploy to a preview host or an end-to-end suite against a shared service can fail for reasons outside your code. List the exit codes it may fail with:
 
-```ts title="packages/web/vx.config.ts" ins={3}
+```ts title="packages/web/vx.config.ts" ins={2}
 'deploy.preview': {
-  dependsOn: ['build'],
   exec: { command: 'wrangler deploy --env preview', allowFailures: ['*'] },
 },
 ```
@@ -435,7 +434,7 @@ The task still fails, in amber, and saves nothing. The run exits `0`:
 
 - A timeout, a sandbox violation or missing outputs always fail the run.
 - With `retries`, the last attempt's code decides.
-- A task that depends on it is skipped, and that skip fails the run.
+- A task that depends on it is skipped, and that skip fails the run. A group over it passes.
 - `--fail-fast` does not stop at an allowed failure.
 - `vx run --allow-failures=false`, or `run.allowFailures: false`, makes every failure count, for a release run.
 

@@ -972,10 +972,12 @@ function validateAllowFailures(list: unknown, where: string): void {
       throw new UserError(`${at}: ${entry} is no exit code, which runs 1 to 255`)
     if (entry === '!*') throw new UserError(`${at}: '!*' leaves out every code; drop the list`)
   }
-  if (list.length > 0 && list.every((e) => (e as string).startsWith('!')))
+  if (list.length > 0 && list.every((e) => (e as string).startsWith('!'))) {
+    const kept = list.map((e) => `'${e as string}'`).join(', ')
     throw new UserError(
-      `${at} only leaves codes out, so it allows nothing: add '*' to allow the rest (['*', ${list.map((e) => `'${e as string}'`).join(', ')}])`,
+      `${at} only leaves codes out, so it allows nothing: add '*' to allow the rest (['*', ${kept}])`,
     )
+  }
 }
 
 /** `exec.env`: what a task's process is given, by name. */

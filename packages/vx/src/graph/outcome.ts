@@ -305,6 +305,11 @@ interface FailureFacts {
   /** A cache hit whose restore threw: no command ran, and it is in no cache column. */
   restoreFailed?: true
   /**
+   * A dependency's outputs, made on another machine, could not be brought
+   * here, so no command ran. The exit is vx's 1.
+   */
+  fetchFailed?: true
+  /**
    * Its `exec.allowFailures` allows the final attempt's exit code: it still
    * failed, but neither the run's verdict nor `--fail-fast` counts it.
    */

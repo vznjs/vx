@@ -581,7 +581,15 @@ The exit codes this task may fail with while the run still passes: a
 deploy to a preview host, an end-to-end suite against a shared service.
 
 ```ts
-'deploy.preview': { exec: { command: 'wrangler deploy --env preview', allowFailures: ['*'] } }
+import { defineProject } from '@vzn/vx/config'
+
+export default defineProject({
+  tasks: {
+    'deploy.preview': {
+      exec: { command: 'wrangler deploy --env preview', allowFailures: ['*'] },
+    },
+  },
+})
 ```
 
 | Write         | Allows           |
@@ -605,7 +613,8 @@ amber, never cached. Only the run's exit and `--fail-fast` ignore it.
   outputs and an input that moved during the run always fail the run.
 - With [`retries`](#retries-optional), the last attempt's code decides.
 - A task that depends on it, in the same run, is skipped, and that skip
-  fails the run.
+  fails the run. A group over it (`e2e` over `e2e.playwright`) runs
+  nothing, so it passes.
 - `run.allowFailures: false` (`--allow-failures=false`,
   `VX_RUN_ALLOW_FAILURES=false`) ignores every list: any failure fails
   the run.
@@ -3273,6 +3282,8 @@ interface RunSettings {
   timeout?: Duration
   retries?: number
   failFast?: boolean
+  /** Each task's `exec.allowFailures` applies; `false` makes every task failure fail the run. Omitted → true. */
+  allowFailures?: boolean
   /** SIGTERM to SIGKILL, for a task, server or plugin process. Omitted → '2s'. */
   killGrace?: Duration
   /** One plugin's end-of-run flush or teardown, and a remote download's wait for its answer or bytes; '0ms' waits for no flush and bounds no download. Omitted → '3s'. */
@@ -3627,6 +3638,8 @@ interface Pipeline {
   concurrency?: number | `${number}%`
   schedule?: 'most-work' | 'critical-path' | 'direct-dependents' | 'ready-order'
   failFast?: boolean
+  /** `--allow-failures=false`: every task failure fails the run. */
+  allowFailures?: boolean
   retries?: number
   timeout?: Duration
   branch?: string
@@ -3664,6 +3677,7 @@ workspace's own setting (or vx's default) applies.
 | `concurrency`              | `--concurrency`                | a number, or `'50%'`                                                     | `run.concurrency`, else the cores                     | Most tasks running at once.                                                                                                                                             |
 | `schedule`                 | `--schedule`                   | `'most-work'`, `'critical-path'`, `'direct-dependents'`, `'ready-order'` | `run.schedule`, else `'most-work'`                    | Which ready task starts first when workers are short.                                                                                                                   |
 | `failFast`                 | `--fail-fast`                  | `true`                                                                   | `run.failFast`, else off                              | Stop the run at the first failure. Off, a failure skips only its dependents.                                                                                            |
+| `allowFailures`            | `--allow-failures=false`       | `false`                                                                  | `run.allowFailures`, else on                          | `false`: every task failure fails the run, whatever its `exec.allowFailures`.                                                                                           |
 | `retries`                  | `--retries`                    | a number                                                                 | `run.retries`, else `0`                               | Re-runs of a failed task. A task's own `exec.retries` wins.                                                                                                             |
 | `timeout`                  | `--timeout`                    | a duration (`'10m'`)                                                     | `run.timeout`, else none                              | Time limit per task. A task's own `exec.timeout` wins.                                                                                                                  |
 | `branch`                   | `--branch`                     | a branch name (`'main'`)                                                 | git's branch, then the CI's                           | The branch the run records in its history.                                                                                                                              |

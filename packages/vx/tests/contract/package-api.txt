@@ -1132,6 +1132,7 @@ export interface ExecConfig {
   env?: ExecEnv
   timeout?: Duration
   retries?: number
+  allowFailures?: readonly string[]
   persistent?: PersistentConfig
   interactive?: boolean
   sandbox?: SandboxConfig
@@ -1265,6 +1266,8 @@ interface FailureFacts {
   outputsMissing?: readonly string[]
   sandboxFailed?: true
   restoreFailed?: true
+  fetchFailed?: true
+  allowed?: true
   failedOutput?: string
 }
 == type FailureMode (src/history/failure-mode.ts)
@@ -1750,6 +1753,7 @@ export interface OutcomeView {
   inputMoved?: string
   outputsMissing?: readonly string[]
   sandboxFailed?: true
+  allowed?: true
   blockedBy?: string
   otherPlatform?: { readonly needs: readonly string[]; readonly host: string }
   admissionHeldMs?: number
@@ -1829,6 +1833,7 @@ export interface Pipeline {
   schedule?: 'most-work' | 'critical-path' | 'direct-dependents' | 'ready-order'
   failFast?: boolean
   retries?: number
+  allowFailures?: boolean
   timeout?: Duration
   branch?: string
   cachePolicy?: string
@@ -2277,6 +2282,7 @@ export interface RunOptions {
   retries?: number
   timeout?: number
   failFast?: boolean
+  allowFailures?: boolean
   branch?: string
   schedule?: NonNullable<RunSettings['schedule']>
   excludeDependencies?: 'all' | readonly string[]
@@ -2386,6 +2392,7 @@ export interface RunSettings {
     minLength?: number
   }
   failFast?: boolean
+  allowFailures?: boolean
   rules?: WorkspaceRules
 }
 == type RunStage (src/orchestrator/telemetry.ts)

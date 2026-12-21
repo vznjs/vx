@@ -1906,6 +1906,9 @@ async function runOnBus(
     log.runEnd?.()
     const list = fold.outcomes
     // A platform skip, and a skip it blocked, is no failure: the task is not this machine's.
+    // A group an allowed failure blocked is none either: it runs nothing, and
+    // `vx run e2e` over an allowed `e2e.*` task would otherwise always fail.
+    const allowedIds = new Set(list.filter((o) => o.allowed === true).map((o) => o.node.id))
     const ok =
       list.every(
         (o) =>
@@ -1913,7 +1916,9 @@ async function runOnBus(
           o.allowed === true ||
           (o.status === 'skipped' &&
             (o.otherPlatform !== undefined ||
-              (o.blockedBy !== undefined && placements.otherPlatform.has(o.blockedBy)))),
+              (o.blockedBy !== undefined &&
+                (placements.otherPlatform.has(o.blockedBy) ||
+                  (allowedIds.has(o.blockedBy) && isGroupTask(o.node)))))),
       ) && trailing.lost.length === 0
 
     // The summary, artifacts and history all exclude groups through

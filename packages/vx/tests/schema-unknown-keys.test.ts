@@ -163,7 +163,9 @@ describe('an array where an object is expected names the shape, not `unknown fie
   it('a level with no `files` field names its fields and no spelling', () => {
     expect(() =>
       validateProjectConfig({ tasks: { t: { exec: ['true'] } } } as unknown as Config, 'f'),
-    ).toThrow(/tasks\.t\.exec must be an object \(fields: command, .*\), not an array$/)
+    ).toThrow(
+      /tasks\.t\.exec must be an object \(fields: allowFailures, command, .*\), not an array$/,
+    )
   })
 
   it('control: the object spelling validates', () => {

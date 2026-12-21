@@ -14,7 +14,8 @@ export function allowsExit(list: readonly string[], code: number): boolean {
 /**
  * Mark `o` allowed when it failed on its command's own exit and the task's
  * list allows that code. A timeout, and a failure vx made (the sandbox,
- * missing outputs, a moved input, a key or restore that threw), always fails.
+ * missing outputs, a moved input, a key, restore or download that threw),
+ * always fails.
  */
 export function markAllowed(o: TaskOutcome): TaskOutcome {
   if (o.status !== 'failed') return o
@@ -27,6 +28,7 @@ export function markAllowed(o: TaskOutcome): TaskOutcome {
     o.outputsMissing !== undefined ||
     o.sandboxFailed === true ||
     o.restoreFailed === true ||
+    o.fetchFailed === true ||
     isKeyFailed(o) ||
     outputsFailedOf(o) !== undefined ||
     (o.sandbox?.violations ?? 0) > 0
