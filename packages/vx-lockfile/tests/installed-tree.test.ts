@@ -1027,6 +1027,36 @@ describe('pnpm(): node_modules/.pnpm/lock.yaml', () => {
     expect(await run(pnpm(), 'packages/d')).toBe('ok')
   })
 
+  // pnpm 12.18, isolated: a checkout removed packages/d and a later one
+  // brought it back at another version, with no install between. d's
+  // gitignored node_modules stayed, linking the old ms, which its task
+  // built against and saved under the new lockfile's key.
+  it('refuses a workspace back from a checkout with its old node_modules', async () => {
+    const withD = pnpmLock('7.0.0')
+      .replace(
+        '\npackages:\n',
+        '\n  packages/d:\n    dependencies:\n      is-number:\n        specifier: 5.0.0\n        version: 5.0.0\n\npackages:\n',
+      )
+      .replace(
+        '\nsnapshots:\n',
+        '\n  is-number@5.0.0:\n    resolution: {integrity: sha512-5.0.0}\n\nsnapshots:\n',
+      )
+      .concat('\n  is-number@5.0.0: {}\n')
+    await write({
+      ...MANIFESTS,
+      'packages/d/package.json':
+        '{ "name": "d", "version": "1.0.0", "dependencies": { "is-number": "5.0.0" } }',
+      'pnpm-workspace.yaml': 'packages:\n  - packages/*\n',
+      'pnpm-lock.yaml': withD,
+      'node_modules/.pnpm/lock.yaml': pnpmLock('7.0.0'),
+      'node_modules/.modules.yaml': '{\n  "nodeLinker": "isolated"\n}\n',
+      'packages/a/node_modules/is-number/package.json': pkg('7.0.0'),
+      'packages/d/node_modules/is-number/package.json': pkg('4.0.0'),
+    })
+    expect(await run(pnpm(), 'packages/d')).toContain("packages/d's is-number is 4.0.0")
+    expect(await run(pnpm())).toBe('ok')
+  })
+
   // pnpm 11.25/11.28 after a checkout and a filtered install: the record
   // keeps launch-editor@2.14.1 → shell-quote 1.12.0 while the store links
   // the lockfile's 1.10.0, so every run was refused until a full install.
