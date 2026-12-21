@@ -658,7 +658,7 @@ export function probesAfterWrites(
       const folded =
         foldsAll || (folds ??= new Set(foldedDeps(node, nodeOf).map((c) => c.node.id))).has(dep)
       // An uncached writer's writes are not a function of its key.
-      const covers = folded && (!writers.has(dep) || nodeOf(dep).config.cache === true)
+      const covers = folded && !writers.has(dep)
       unfolded = covers ? unfoldedBelow.has(dep) : true
     }
     if (writer) writerBelow.add(id)
