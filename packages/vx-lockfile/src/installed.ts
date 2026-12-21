@@ -1646,7 +1646,10 @@ export async function checkInstalled(
       files.some((f) => statSync(path.join(root, f), { throwIfNoEntry: false }) !== undefined)
     const other = left(RECORDS[manager] ?? [])
       ? undefined
-      : Object.entries(RECORDS).find(([m, files]) => m !== manager && left(files))?.[0]
+      : (Object.entries(RECORDS).find(([m, files]) => m !== manager && left(files))?.[0] ??
+        // Bun's hoisted linker records nothing in node_modules and removes
+        // this manager's record: its lockfile beside the tree names it.
+        (left(['node_modules']) && left(['bun.lock', 'bun.lockb']) ? 'bun' : undefined))
     if (other === undefined) return NONE
     throw new UserError(
       `node_modules was installed by ${other}, not ${manager} — run \`${manager} install\``,

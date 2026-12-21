@@ -1139,6 +1139,16 @@ describe('pnpm(): node_modules/.pnpm/lock.yaml', () => {
     // CONTROL: a tool's cache, or an install no manager recorded, is not judged.
     await rm(path.join(root, 'node_modules', '.package-lock.json'))
     expect(await run(pnpm())).toBe('ok')
+    // Bun's hoisted linker removed pnpm's record and wrote none (walk seed
+    // 4203): its lockfile beside the tree names it.
+    await write({ 'bun.lock': '{}' })
+    expect(await run(pnpm())).toBe(
+      'node_modules was installed by bun, not pnpm — run `pnpm install`',
+    )
+    // CONTROL: a fresh clone that holds bun.lock has nothing installed.
+    await rm(path.join(root, 'node_modules'), { recursive: true })
+    expect(await run(pnpm())).toBe('ok')
+    await rm(path.join(root, 'bun.lock'))
     // CONTROL: pnpm's own file says pnpm installed it (`virtualStoreDir` moves the record).
     await write({ 'node_modules/.package-lock.json': '{}', 'node_modules/.modules.yaml': '{}' })
     expect(await run(pnpm())).toBe('ok')
