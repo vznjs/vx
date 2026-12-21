@@ -15,6 +15,7 @@
 // identities (Bun's: each workspace's `node_modules` directory, which a
 // relink or a replaced package moves) and a warm run only stats them.
 import {
+  lstatSync,
   readdirSync,
   realpathSync,
   readFileSync,
@@ -101,8 +102,21 @@ function npmCompare(
   markerText: string,
   root: string,
   leftOut = new Map<string, string>(),
+  fix: { cmd?: string } = {},
 ): string | undefined {
   const lock = obj(obj(JSON.parse(lockText))['packages'])
+  // npm 10's install-strategy=linked keeps a dependant's link to the store
+  // through every install, even to a version the lockfile moved off: named
+  // to remove, since `npm install` alone never relinks it.
+  const stale = (p: string): string => {
+    if (
+      statSync(path.join(root, 'node_modules', '.store'), { throwIfNoEntry: false }) !==
+        undefined &&
+      lstatSync(path.join(root, p), { throwIfNoEntry: false })?.isSymbolicLink() === true
+    )
+      fix.cmd = `rm ${p}\` and \`npm install`
+    return p
+  }
   const tree = obj(obj(JSON.parse(markerText))['packages'])
   // The record is not the tree: `npm install --dry-run` (npm 10.9) rewrites
   // it to the new lockfile and installs nothing.
@@ -115,7 +129,7 @@ function npmCompare(
     // package; an install skips the ones for another machine.
     if (installed === undefined && elsewhere(obj(raw))) continue
     if (installed !== version && (installed !== undefined || !stored(p, version))) {
-      return `${p} is ${installed === undefined ? 'not installed' : String(installed)}, node_modules/.package-lock.json names ${String(version)}`
+      return `${stale(p)} is ${installed === undefined ? 'not installed' : String(installed)}, node_modules/.package-lock.json names ${String(version)}`
     }
   }
   // npm 12's install-strategy=linked records the tree it linked: each
@@ -126,7 +140,7 @@ function npmCompare(
   if (!linked) {
     const extra = unlisted(root, tree, lock)
     if (extra !== undefined)
-      return `${extra} is installed, and node_modules/.package-lock.json does not list it`
+      return `${stale(extra)} is installed, and node_modules/.package-lock.json does not list it`
   }
   const have = new Set<string>()
   if (linked) {
@@ -1135,7 +1149,8 @@ const INSTALL_CHECKS: Readonly<Record<string, InstallCheck>> = {
     // Its record compares raw entries: the lockfile's own JSON, not the parse.
     compare: (lock, _parse, marker, root) => {
       const leftOut = new Map<string, string>()
-      const mismatch = npmCompare(lock, marker!.text, root, leftOut)
+      const fix: { cmd?: string } = {}
+      const mismatch = npmCompare(lock, marker!.text, root, leftOut, fix)
       // npm 12 reads no npm-shrinkwrap.json: it installs from
       // package-lock.json, so `npm install` never moved the file read here.
       const other = path.join(root, 'package-lock.json')
@@ -1149,7 +1164,7 @@ const INSTALL_CHECKS: Readonly<Record<string, InstallCheck>> = {
           mismatch: `${mismatch}; it matches package-lock.json, which npm 12 installs from in place of npm-shrinkwrap.json`,
           fix: 'git rm npm-shrinkwrap.json` and `vx lock',
         }
-      return { mismatch, leftOut }
+      return { mismatch, leftOut, ...(fix.cmd !== undefined && { fix: fix.cmd }) }
     },
   },
   pnpm: {

@@ -235,8 +235,9 @@ describe('bun(): no install record, so the workspaces’ dependencies as Node re
     // CONTROL: a link to a version the lockfile does not resolve for a.
     await rm(linkTo)
     await symlink(`../../../${store('7.0.0')}/node_modules/is-number`, linkTo)
+    // npm keeps that link through `npm install`: the line names it to remove.
     expect(await run(npm())).toContain(
-      '(packages/a/node_modules/is-number is installed, and node_modules/.package-lock.json does not list it)',
+      '(packages/a/node_modules/is-number is installed, and node_modules/.package-lock.json does not list it) — run `rm packages/a/node_modules/is-number` and `npm install`',
     )
   })
 
