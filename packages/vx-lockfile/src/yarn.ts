@@ -616,6 +616,35 @@ export function directVersions(
 }
 
 /**
+ * The entries a locked package's `name` dependency may install: a root
+ * `resolutions` override's (one naming its range, then one scoped to the
+ * package, then one for any) where one applies, else its range's. Empty
+ * when the file names none, or an override reaches only some packages in
+ * a way not told apart here (a parent's range, `**`).
+ */
+export function dependencyTargets(
+  lock: Lockfile,
+  resolutions: readonly Resolution[],
+  id: string,
+  name: string,
+  range: string,
+): readonly string[] {
+  const parent = lock.entries.get(id)?.name
+  const npm = (r: string) => (r.startsWith('npm:') ? r.slice(4) : r)
+  const of = resolutions.filter(
+    (r) => r.name === name && (r.parent === undefined || r.parent === parent),
+  )
+  // One reaching only some of the packages it names, beyond the
+  // dependency's own range, is not told apart here.
+  if (of.some((r) => r.narrowed !== undefined && r.narrowed.range === undefined)) return []
+  const over =
+    of.find((r) => r.narrowed !== undefined && npm(r.narrowed.range!) === npm(range)) ??
+    of.find((r) => r.narrowed === undefined && r.parent !== undefined) ??
+    of.find((r) => r.narrowed === undefined)
+  return resolveDescriptor(lock, id, name, over?.range ?? range)
+}
+
+/**
  * Each workspace's direct dependencies that resolve to one `patch:` entry:
  * workspace dir → name → that entry's locator. A pull that adds a patch
  * leaves the unpatched copy installed where Yarn installs the patched one,
@@ -788,6 +817,12 @@ export interface Resolution {
   readonly parent: string | undefined
   readonly name: string
   readonly range: string
+  /**
+   * Set when it names a range, of the dependency (`lru-cache@^10.0.1`) or
+   * of its parent (`is-odd@3/is-number`), or `**`: it reaches only some
+   * of what `parent` and `name` match.
+   */
+  readonly narrowed?: { readonly range: string | undefined } | undefined
 }
 
 /**
@@ -816,10 +851,19 @@ export function resolutionsOf(manifest: string | undefined): Resolution[] {
       const at = t.indexOf('@', 1)
       return at === -1 ? t : t.slice(0, at)
     }
-    const name = bare(tokens.at(-1) ?? '')
+    const last = tokens.at(-1) ?? ''
+    const name = bare(last)
     if (name === '' || name === '**') continue
     const parent = tokens.length < 2 || tokens.includes('**') ? undefined : bare(tokens.at(-2)!)
-    out.push({ parent, name, range })
+    const own = name === last ? undefined : last.slice(name.length + 1)
+    const wide =
+      tokens.length > 2 ||
+      tokens.includes('**') ||
+      (tokens.length === 2 && tokens[0] !== bare(tokens[0]!)) ||
+      (own !== undefined && parent !== undefined)
+    if (wide) out.push({ parent, name, range, narrowed: { range: undefined } })
+    else if (own !== undefined) out.push({ parent, name, range, narrowed: { range: own } })
+    else out.push({ parent, name, range })
   }
   return out
 }

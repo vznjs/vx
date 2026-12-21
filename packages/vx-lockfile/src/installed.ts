@@ -773,9 +773,54 @@ function yarnBerryCompare(
       }
     }
   }
+  // Each package's own dependencies where Node finds them in the layout the
+  // state records: a `resolutions` override moving one to a version another
+  // package holds leaves no extra locator either.
+  const wanted = dependencyTargets(lock, root)
+  const workspaceIds = new Set(lock.workspaces.values())
+  for (const [loc, locator] of at) {
+    if (workspaceIds.has(locator)) continue
+    for (const name of lock.entries.get(locator)!.installed.keys()) {
+      for (let d = loc; ; d = path.posix.dirname(d)) {
+        if (path.posix.basename(d) === 'node_modules') continue
+        const installed = at.get(d === '.' ? `node_modules/${name}` : `${d}/node_modules/${name}`)
+        if (installed !== undefined) {
+          const mismatch = wanted(locator, name, installed)
+          if (mismatch !== undefined) return { mismatch }
+          break
+        }
+        if (d === '.') break
+      }
+    }
+  }
   // The catalogs it read: an edit naming another entry, before the install,
   // leaves yarn.lock and the state as they were.
   return { dirs: [yarnLock().YARNRC], leftOut }
+}
+
+/**
+ * Judges a locked package's `name` dependency found at another entry: the
+ * mismatch when the lockfile, under the root manifest's `resolutions`,
+ * names other entries.
+ */
+function dependencyTargets(
+  lock: import('./yarn.js').Lockfile,
+  root: string,
+): (id: string, name: string, found: string) => string | undefined {
+  let manifest: string | undefined
+  try {
+    manifest = readUtf8(path.join(root, 'package.json'))
+  } catch {
+    // None: no override to read.
+  }
+  const resolutions = yarnLock().resolutionsOf(manifest)
+  return (id, name, found) => {
+    const e = lock.entries.get(id)!
+    const want = yarnLock().dependencyTargets(lock, resolutions, id, name, e.installed.get(name)!)
+    if (want.length === 0 || want.includes(found)) return undefined
+    const names = want.map((w) => lock.entries.get(w)!.version).join(', ')
+    return `${e.name} ${e.version}'s ${name} is ${lock.entries.get(found)!.version}, the lockfile names ${names}`
+  }
 }
 
 /**
@@ -784,23 +829,74 @@ function yarnBerryCompare(
  * locator's hash (Yarn's `slugifyLocator`). One no lockfile entry hashes
  * to is another install's; a peer set's copy (`-virtual-`) names none.
  */
-function yarnStoreCompare(lock: import('./yarn.js').Lockfile, root: string): string | undefined {
+function yarnStoreCompare(lock: import('./yarn.js').Lockfile, root: string): Verdict {
   const sha = (s: string): string => new Bun.CryptoHasher('sha512').update(s).digest('hex')
-  const hashes = new Set<string>()
+  const hashes = new Map<string, string>()
   for (const locator of lock.entries.keys()) {
     const at = locator.indexOf('@', 1)
     const ident = locator.slice(0, at)
     const slash = ident.startsWith('@') ? ident.indexOf('/') : -1
     const identHash =
       slash === -1 ? sha(ident) : sha(ident.slice(1, slash) + ident.slice(slash + 1))
-    hashes.add(sha(identHash + locator.slice(at + 1)).slice(0, 10))
+    hashes.set(sha(identHash + locator.slice(at + 1)).slice(0, 10), locator)
   }
-  for (const dir of readdirSync(path.join(root, 'node_modules', '.store'))) {
+  const store = path.join(root, 'node_modules', '.store')
+  const held: [string, string][] = []
+  for (const dir of readdirSync(store)) {
     const m = /-([0-9a-f]{10})$/.exec(dir)
-    if (m === null || dir.endsWith(`-virtual-${m[1]}`) || hashes.has(m[1]!)) continue
-    return `node_modules/.store/${dir} is installed, and the lockfile does not list it`
+    if (m === null || dir.endsWith(`-virtual-${m[1]}`)) continue
+    const id = hashes.get(m[1]!)
+    if (id === undefined)
+      return {
+        mismatch: `node_modules/.store/${dir} is installed, and the lockfile does not list it`,
+      }
+    held.push([dir, id])
   }
-  return undefined
+  // A store folder is named by its own locator alone: a pull that moves what
+  // one of its dependencies resolves to (a `resolutions` override, a bump of
+  // a shared range) to a version the store holds leaves its old link.
+  const wanted = dependencyTargets(lock, root)
+  for (const [dir, id] of held) {
+    for (const name of lock.entries.get(id)!.installed.keys()) {
+      let to: string
+      try {
+        to = readlinkSync(path.join(store, dir, 'node_modules', name))
+      } catch {
+        continue
+      }
+      const found = hashes.get(/-([0-9a-f]{10})\/package$/.exec(to)?.[1] ?? '')
+      const mismatch = found === undefined ? undefined : wanted(id, name, found)
+      if (mismatch !== undefined) return { mismatch }
+    }
+  }
+  // A pull that bumps a version another workspace still uses adds no
+  // package to the store: each workspace's links are what changed, so they
+  // are read where Node finds them (Yarn 4.19, walk seed 2001). One with no
+  // node_modules of its own (a focus left it out) refuses only its tasks.
+  let rc: string | undefined
+  try {
+    rc = readUtf8(path.join(root, yarnLock().YARNRC))
+  } catch {
+    // None: no catalog to read.
+  }
+  const leftOut = new Map<string, string>()
+  // A relink rewrites a workspace's node_modules and no marker.
+  const dirs = [yarnLock().YARNRC]
+  for (const [dir, deps] of yarnLock().directVersions(lock, yarnLock().catalogsOf(rc))) {
+    dirs.push(path.posix.join(dir, 'node_modules'))
+    const own =
+      dir === '.' ||
+      statSync(path.join(root, dir, 'node_modules'), { throwIfNoEntry: false }) !== undefined
+    for (const [name, version] of deps) {
+      const found = foundFrom(root, dir, name)
+      if (found === undefined || found === version) continue
+      const mismatch = `${whose(dir)} ${name} is ${found}, the lockfile names ${version}`
+      if (own) return { mismatch }
+      leftOut.set(dir, mismatch)
+      break
+    }
+  }
+  return { dirs, leftOut }
 }
 
 /**
@@ -1194,8 +1290,7 @@ const INSTALL_CHECKS: Readonly<Record<string, InstallCheck>> = {
       if (marker!.file.endsWith('.yarn-state.yml'))
         return yarnBerryCompare(parsed, marker!.text, root)
       if (marker!.file.startsWith('.pnp.')) return { mismatch: yarnPnpCompare(parsed, marker!) }
-      if (!marker!.file.endsWith('.yarn-integrity'))
-        return { mismatch: yarnStoreCompare(parsed, root) }
+      if (!marker!.file.endsWith('.yarn-integrity')) return yarnStoreCompare(parsed, root)
       const leftOut = new Map<string, string>()
       const fix: { cmd?: string } = {}
       const mismatch = yarnClassicCompare(parsed, marker!.text, root, workspaces, leftOut, fix)
