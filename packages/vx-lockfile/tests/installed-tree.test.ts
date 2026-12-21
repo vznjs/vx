@@ -1482,6 +1482,11 @@ snapshots:
       'packages/a/node_modules/r/package.json': '{ "name": "r", "version": "2.0.0" }',
     })
     expect(await run(pnpm())).toBe('ok')
+    // CONTROL: a patch is the copy's own bytes, not a peer.
+    await write({ 'node_modules/.modules.yaml': modules('1.0.0(patch_hash=p1)(r@1.0.0)') })
+    expect(await run(pnpm())).toContain(
+      "the root's u is 1.0.0(patch_hash=p1)(r@1.0.0), the lockfile names 1.0.0(r@1.0.0)",
+    )
     // CONTROL: another version of it still refuses.
     await write({ 'node_modules/.modules.yaml': modules('0.9.0(r@1.0.0)') })
     expect(await run(pnpm())).toContain(

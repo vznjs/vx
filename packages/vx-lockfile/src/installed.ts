@@ -378,11 +378,25 @@ function npmStore(root: string): (p: string, version: string) => boolean {
  * A package key without its peers: the hoisted linker lays one copy where
  * importers want it with other peers, under the key of one of them, every
  * install alike (walk seed 6519, pnpm 12.18). The copy finds its peers by
- * Node's walk, which its own dependencies' check reads.
+ * Node's walk, which its own dependencies' check reads. Its patch stays.
  */
 const unpeered = (key: string): string => {
   const at = key.indexOf('(')
-  return at === -1 ? key : key.slice(0, at)
+  if (at === -1) return key
+  // Top-level groups, a peer's own peers nested: `(a@1(b@2))(patch_hash=…)`.
+  let out = key.slice(0, at)
+  let depth = 0
+  let start = at
+  for (let i = at; i < key.length; i++) {
+    if (key[i] === '(') {
+      if (depth++ === 0) start = i
+    } else if (key[i] === ')' && --depth === 0) {
+      const group = key.slice(start, i + 1)
+      // A patch is the copy's own bytes, not a peer.
+      if (group.startsWith('(patch_hash=')) out += group
+    }
+  }
+  return out
 }
 
 /** A workspace's dependency in a message; the root's dir is `.`. */
