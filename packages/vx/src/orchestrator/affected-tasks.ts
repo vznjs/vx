@@ -180,7 +180,10 @@ export function affectedRoots(
     }
     // Its own definition moved in the lock: a new task, for a group too.
     const rels = (changes.paths.get(n.projectName) ?? []).filter((r) => !isConfig(r))
-    if (changes.configTasks?.get(n.projectName)?.has(n.taskName) === true) {
+    if (
+      changes.configTasks?.get(n.projectName)?.has(n.taskName) === true ||
+      (group && changes.movedGroups?.get(n.projectName)?.has(n.taskName) === true)
+    ) {
       seeds?.set(n.id, { kind: 'input', file: LOCKFILE_NAME })
       return true
     }
