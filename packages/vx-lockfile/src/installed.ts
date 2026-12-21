@@ -483,6 +483,48 @@ function yarnClassicCompare(
   return undefined
 }
 
+/** Whether `file` was written after Yarn's install state; a failed stat says yes. */
+function newerThanState(root: string, file: string): boolean {
+  try {
+    const state = statSync(path.join(root, 'node_modules', '.yarn-state.yml')).mtimeMs
+    return statSync(path.join(root, file)).mtimeMs > state
+  } catch {
+    return true
+  }
+}
+
+/**
+ * Whether Yarn's install state names yarn.lock as it is now: it keeps its
+ * lockFileChecksum, sha512 of a format number and the text (1 in Yarn 2
+ * and 3, 3 in Yarn 4.19). Undefined when no state tells. An install
+ * writes yarn.lock before .yarn-state.yml; `--mode=update-lockfile` writes
+ * yarn.lock and then this record from it, installing nothing.
+ */
+function installedFrom(root: string): boolean | undefined {
+  let stored: string | undefined
+  let rewritten = false
+  // As Yarn hashes it: the bytes, a byte order mark included.
+  let bytes: Uint8Array | undefined
+  try {
+    const file = path.join(root, '.yarn', 'install-state.gz')
+    const installed = statSync(path.join(root, 'node_modules', '.yarn-state.yml')).mtimeMs
+    const locked = statSync(path.join(root, 'yarn.lock')).mtimeMs
+    rewritten = locked > installed && statSync(file).mtimeMs >= locked
+    bytes = readFileSync(path.join(root, 'yarn.lock'))
+    const state = Bun.gunzipSync(readFileSync(file))
+    stored = /lockFileChecksum[^0-9a-f]{1,8}([0-9a-f]{128})/.exec(
+      new TextDecoder('latin1').decode(state),
+    )?.[1]
+  } catch {
+    // None, or another place (installStatePath): it cannot tell.
+  }
+  if (stored === undefined || bytes === undefined) return undefined
+  for (let format = 0; format < 10; format++)
+    if (new Bun.CryptoHasher('sha512').update(`${format}`).update(bytes).digest('hex') === stored)
+      return rewritten ? undefined : true
+  return false
+}
+
 /**
  * Yarn 2+'s node_modules state: the packages it installed by locator. A
  * locator the lockfile does not resolve to is another install; a missing
@@ -525,17 +567,33 @@ function yarnBerryCompare(
   } catch {
     // None: no catalog to read.
   }
+  const catalogs = yarnLock().catalogsOf(rc)
   // A focused install (`yarn workspaces focus`) lists the root without its
   // dependencies, and the focused workspaces maybe without their dev ones:
   // what Node finds above them is another package's copy (probed on babel,
   // Yarn 4.19). Only a full install, listing every workspace, is checked.
-  for (const id of lock.workspaces.values()) if (!listed.has(id)) return { dirs: [] }
-  const catalogs = yarnLock().catalogsOf(rc)
+  // A workspace a pull added is unlisted too: yarn.lock and its package.json
+  // are newer than the state, and Node found the root's copy at another
+  // version than its own, which built and was saved under the new key.
+  // Yarn's own record of the yarn.lock it installed from decides first: a
+  // checkout or a cache restore moves every mtime.
+  const unlisted = [...lock.workspaces].filter(([, id]) => !listed.has(id)).map(([dir]) => dir)
+  const from = unlisted.length > 0 ? installedFrom(root) : undefined
+  if (from === true) return { dirs: [] }
+  const pulled = from === false || (unlisted.length > 0 && newerThanState(root, 'yarn.lock'))
+  const added = new Set(
+    pulled ? unlisted.filter((dir) => newerThanState(root, `${dir}/package.json`)) : [],
+  )
+  if (added.size === 0 && unlisted.length > 0) return { dirs: [] }
+  // A full install apart from what a pull added is read whole; a focus only
+  // where a pull added a workspace.
+  const skip = (dir: string) => added.size < unlisted.length && !added.has(dir)
   const direct = yarnLock().directVersions(lock, catalogs)
   // A pull that adds a patch: the unpatched copy, at the version the patch
   // names, sits where Yarn installs the patched one, and the lockfile lists
   // both, so neither the version nor an extra locator tells them apart.
   for (const [dir, patched] of yarnLock().directPatches(lock, catalogs)) {
+    if (skip(dir)) continue
     for (const [name, locator] of patched) {
       for (let d = dir; ; d = path.posix.dirname(d)) {
         const installed = at.get(d === '.' ? `node_modules/${name}` : `${d}/node_modules/${name}`)
@@ -551,6 +609,7 @@ function yarnBerryCompare(
     }
   }
   for (const [dir] of lock.workspaces) {
+    if (skip(dir)) continue
     for (const [name, version] of direct.get(dir)!) {
       for (let d = dir; ; d = path.posix.dirname(d)) {
         const installed = versionAt(

@@ -25,7 +25,7 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
-async function write(files: Record<string, string>): Promise<void> {
+async function write(files: Record<string, string | Uint8Array>): Promise<void> {
   for (const [rel, text] of Object.entries(files)) {
     await mkdir(path.dirname(path.join(root, rel)), { recursive: true })
     await writeFile(path.join(root, rel), text)
@@ -1261,6 +1261,109 @@ kleur@4.1.5:
     await write({
       'yarn.lock': rooted,
       'node_modules/.yarn-state.yml': `${state}\n"root@workspace:.":\n  locations:\n    - ""\n`,
+    })
+    expect(await run(yarn())).toBe('ok')
+  })
+
+  // A pull adds workspace a (is-number 7); the root keeps is-number 6. With
+  // no install, Node finds the root's copy from a: it built against 6 and
+  // was saved under the new lockfile's key (Yarn 4.19).
+  it('refuses a Yarn 2+ workspace a pull added where Node finds another version', async () => {
+    const lock = yarnBerry('7.0.0')
+      .replace(
+        '"is-number@npm:7.0.0":',
+        `"is-number@npm:6.0.0":
+  version: 6.0.0
+  resolution: "is-number@npm:6.0.0"
+  checksum: 10c0/6.0.0
+  languageName: node
+  linkType: hard
+
+"is-number@npm:7.0.0":`,
+      )
+      .replace(
+        '  resolution: "root@workspace:."\n',
+        '  resolution: "root@workspace:."\n  dependencies:\n    is-number: "npm:6.0.0"\n',
+      )
+    const before = `${yarnState('6.0.0').replace(/"a@workspace[^]*?\n\n/, '')}`
+    await write({
+      ...MANIFESTS,
+      'node_modules/.yarn-state.yml': before,
+      'node_modules/is-number/package.json': pkg('6.0.0'),
+      'yarn.lock': lock,
+    })
+    const installed = new Date(Date.now() - 60_000)
+    await utimes(path.join(root, 'node_modules/.yarn-state.yml'), installed, installed)
+    expect(await run(yarn())).toBe(
+      "node_modules was installed from a different yarn.lock (packages/a's is-number is 6.0.0, the lockfile names 7.0.0) — run `yarn install`",
+    )
+    // A focus that left a out reads the same, written after a's package.json,
+    // even when a checkout or a cache restore wrote yarn.lock after it.
+    const older = new Date(Date.now() - 120_000)
+    await utimes(path.join(root, 'packages/a/package.json'), older, older)
+    expect(await run(yarn())).toBe('ok')
+    // Nor is a's package.json edited after a focus, with yarn.lock as it was.
+    await utimes(path.join(root, 'packages/a/package.json'), new Date(), new Date())
+    await utimes(path.join(root, 'yarn.lock'), older, older)
+    expect(await run(yarn())).toBe('ok')
+    // The same pull's bump of the root, listed, is read too: a full install.
+    await write({
+      'packages/a/node_modules/is-number/package.json': pkg('7.0.0'),
+      'yarn.lock': lock.replace('is-number: "npm:6.0.0"', 'is-number: "npm:7.0.0"'),
+    })
+    await utimes(path.join(root, 'node_modules/.yarn-state.yml'), installed, installed)
+    expect(await run(yarn())).toBe(
+      "node_modules was installed from a different yarn.lock (the root's is-number is 6.0.0, the lockfile names 7.0.0) — run `yarn install`",
+    )
+    await write({ 'yarn.lock': lock })
+    await rm(path.join(root, 'packages/a/node_modules'), { recursive: true })
+    // Yarn's record of the yarn.lock it installed from, v8-serialized:
+    // lockFileChecksum is sha512 of 3 and the text (Yarn 4.19).
+    const record = async (from: string, at: Date) => {
+      const file = path.join(root, '.yarn/install-state.gz')
+      const sum = new Bun.CryptoHasher('sha512').update(`3${from}`).digest('hex')
+      await write({
+        '.yarn/install-state.gz': Bun.gzipSync(`o"\x10lockFileChecksum"\x80\x01${sum}{`),
+      })
+      await utimes(file, at, at)
+    }
+    // A focus from this yarn.lock, restored with old mtimes onto a checkout,
+    // its record written after build scripts ran.
+    await record(lock, new Date(installed.getTime() + 5_000))
+    expect(await run(yarn())).toBe('ok')
+    // From another yarn.lock: the same pull, whatever the mtimes.
+    await record(yarnBerry('6.0.0'), installed)
+    const checkout = new Date(Date.now() - 90_000)
+    await utimes(path.join(root, 'yarn.lock'), checkout, checkout)
+    expect(await run(yarn())).toBe(
+      "node_modules was installed from a different yarn.lock (packages/a's is-number is 6.0.0, the lockfile names 7.0.0) — run `yarn install`",
+    )
+    // `--mode=update-lockfile` wrote yarn.lock, then the record from it.
+    await utimes(path.join(root, 'packages/a/package.json'), new Date(), new Date())
+    const updated = new Date(Date.now() - 10_000)
+    await utimes(path.join(root, 'yarn.lock'), updated, updated)
+    await record(lock, new Date())
+    expect(await run(yarn())).toBe(
+      "node_modules was installed from a different yarn.lock (packages/a's is-number is 6.0.0, the lockfile names 7.0.0) — run `yarn install`",
+    )
+    // A restore that wrote a record from another yarn.lock after the checkout.
+    await record(yarnBerry('6.0.0'), new Date(Date.now() + 1_000))
+    expect(await run(yarn())).toBe(
+      "node_modules was installed from a different yarn.lock (packages/a's is-number is 6.0.0, the lockfile names 7.0.0) — run `yarn install`",
+    )
+    // Yarn hashes yarn.lock's bytes, a byte order mark included.
+    await write({ 'yarn.lock': `\uFEFF${lock}` })
+    await record(`\uFEFF${lock}`, new Date(installed.getTime() + 5_000))
+    expect(await run(yarn())).toBe('ok')
+    await write({ 'yarn.lock': lock })
+    // A focus after an unrelated pull: what it left out stays unread.
+    await record(yarnBerry('6.0.0'), installed)
+    await utimes(path.join(root, 'packages/a/package.json'), checkout, checkout)
+    expect(await run(yarn())).toBe('ok')
+    // CONTROL: the install puts a's own copy beside it.
+    await write({
+      'node_modules/.yarn-state.yml': `${before}\n"a@workspace:packages/a":\n  locations:\n    - "node_modules/a"\n\n"is-number@npm:7.0.0":\n  locations:\n    - "packages/a/node_modules/is-number"\n`,
+      'packages/a/node_modules/is-number/package.json': pkg('7.0.0'),
     })
     expect(await run(yarn())).toBe('ok')
   })
