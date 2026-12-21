@@ -616,6 +616,25 @@ export function directVersions(
 }
 
 /**
+ * The entries a locked package's `name` dependency may install: a root
+ * `resolutions` override's (scoped to the package before one for any)
+ * where one applies, else its range's. Empty when the file names none.
+ */
+export function dependencyTargets(
+  lock: Lockfile,
+  resolutions: readonly Resolution[],
+  id: string,
+  name: string,
+  range: string,
+): readonly string[] {
+  const parent = lock.entries.get(id)?.name
+  const over =
+    resolutions.find((r) => r.name === name && r.parent !== undefined && r.parent === parent) ??
+    resolutions.find((r) => r.name === name && r.parent === undefined)
+  return resolveDescriptor(lock, id, name, over?.range ?? range)
+}
+
+/**
  * Each workspace's direct dependencies that resolve to one `patch:` entry:
  * workspace dir → name → that entry's locator. A pull that adds a patch
  * leaves the unpatched copy installed where Yarn installs the patched one,

@@ -318,6 +318,8 @@ So a run whose cached tasks key on the lockfile **refuses while `node_modules` i
 
   A bump to a version the store already holds adds nothing there, so each workspace's links are read where Node finds them.
 
+  A store package's own links are read too: an override or a bump can move one to another version the store holds.
+
 - Yarn 2+ under Plug'n'Play: `.pnp.cjs` (or `.pnp.data.json`), each package it maps.
 - Bun 1.4 leaves no record, so `bun()` reads the installed packages themselves (below).
 

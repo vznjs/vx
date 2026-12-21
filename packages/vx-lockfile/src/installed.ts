@@ -786,20 +786,54 @@ function yarnBerryCompare(
  */
 function yarnStoreCompare(lock: import('./yarn.js').Lockfile, root: string): Verdict {
   const sha = (s: string): string => new Bun.CryptoHasher('sha512').update(s).digest('hex')
-  const hashes = new Set<string>()
+  const hashes = new Map<string, string>()
   for (const locator of lock.entries.keys()) {
     const at = locator.indexOf('@', 1)
     const ident = locator.slice(0, at)
     const slash = ident.startsWith('@') ? ident.indexOf('/') : -1
     const identHash =
       slash === -1 ? sha(ident) : sha(ident.slice(1, slash) + ident.slice(slash + 1))
-    hashes.add(sha(identHash + locator.slice(at + 1)).slice(0, 10))
+    hashes.set(sha(identHash + locator.slice(at + 1)).slice(0, 10), locator)
   }
-  for (const dir of readdirSync(path.join(root, 'node_modules', '.store'))) {
+  const store = path.join(root, 'node_modules', '.store')
+  const held: [string, string][] = []
+  for (const dir of readdirSync(store)) {
     const m = /-([0-9a-f]{10})$/.exec(dir)
-    if (m === null || dir.endsWith(`-virtual-${m[1]}`) || hashes.has(m[1]!)) continue
-    return {
-      mismatch: `node_modules/.store/${dir} is installed, and the lockfile does not list it`,
+    if (m === null || dir.endsWith(`-virtual-${m[1]}`)) continue
+    const id = hashes.get(m[1]!)
+    if (id === undefined)
+      return {
+        mismatch: `node_modules/.store/${dir} is installed, and the lockfile does not list it`,
+      }
+    held.push([dir, id])
+  }
+  // A store folder is named by its own locator alone: a pull that moves what
+  // one of its dependencies resolves to (a `resolutions` override, a bump of
+  // a shared range) to a version the store holds leaves its old link.
+  let manifest: string | undefined
+  try {
+    manifest = readUtf8(path.join(root, 'package.json'))
+  } catch {
+    // None: no override to read.
+  }
+  const resolutions = yarnLock().resolutionsOf(manifest)
+  for (const [dir, id] of held) {
+    const e = lock.entries.get(id)!
+    for (const [name, range] of e.deps) {
+      let to: string
+      try {
+        to = readlinkSync(path.join(store, dir, 'node_modules', name))
+      } catch {
+        continue
+      }
+      const found = hashes.get(/-([0-9a-f]{10})\/package$/.exec(to)?.[1] ?? '')
+      if (found === undefined) continue
+      const want = yarnLock().dependencyTargets(lock, resolutions, id, name, range)
+      if (want.length === 0 || want.includes(found)) continue
+      const names = want.map((w) => lock.entries.get(w)!.version).join(', ')
+      return {
+        mismatch: `${e.name} ${e.version}'s ${name} is ${lock.entries.get(found)!.version}, the lockfile names ${names}`,
+      }
     }
   }
   // A pull that bumps a version another workspace still uses adds no
