@@ -1384,6 +1384,27 @@ function overlapOne(rawA: string, rawB: string): boolean {
     const [short, long] = fa.length < fb.length ? [fa, fb] : [fb, fa]
     if (long[short.length] !== '/' || !long.startsWith(short)) return false
   }
+  // Every reader of a shared preset asks the same pairs of globs.
+  let row = overlapMemo.get(rawB)
+  let met = row?.get(rawA)
+  if (met === undefined) {
+    met = overlapPair(rawA, rawB)
+    if (overlapsKept++ >= OVERLAPS_KEPT) {
+      overlapMemo.clear()
+      overlapsKept = 1
+      row = undefined
+    }
+    if (row === undefined) overlapMemo.set(rawB, (row = new Map()))
+    row.set(rawA, met)
+  }
+  return met
+}
+
+const OVERLAPS_KEPT = 100_000
+const overlapMemo = new Map<string, Map<string, boolean>>()
+let overlapsKept = 0
+
+function overlapPair(rawA: string, rawB: string): boolean {
   for (const a of asTrees([rawA])) {
     for (const b of asTrees([rawB])) {
       const la = literalPath(a)
