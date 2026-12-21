@@ -298,6 +298,8 @@ export interface AffectedChanges {
    * 2026-11-25): only the lock it generates is.
    */
   configTasks?: ReadonlyMap<string, ReadonlySet<string>>
+  /** Per project in `whole` by its lock entry, the tasks whose locked config moved: its groups seed by it. */
+  movedGroups?: ReadonlyMap<string, ReadonlySet<string>>
   /**
    * Per project in `whole` only through a lockfile claim, the external
    * dependency names that moved it (`''`: what they all share). A task
@@ -374,8 +376,17 @@ export async function affectedChanges(
   }
   const owners = await pathOwners(args, diff, claimedOwned, perTask)
   if (typeof owners === 'string') return everything(owners)
-  const { owned, whole, otherWhole, paths, dirLinksIn, untrackedIn, untrackedSet, configTasks } =
-    owners
+  const {
+    owned,
+    whole,
+    otherWhole,
+    paths,
+    dirLinksIn,
+    untrackedIn,
+    untrackedSet,
+    configTasks,
+    movedGroups,
+  } = owners
   // The projects only a claim moved, by the names it said moved them.
   const externalOnly = new Map<string, ReadonlySet<string>>()
   for (const [name, moved] of externalMoved)
@@ -443,6 +454,7 @@ export async function affectedChanges(
     ...(untrackedIn.size > 0 ? { untrackedIn } : {}),
     ...(untrackedSet.size > 0 ? { untracked: untrackedSet } : {}),
     ...(configTasks.size > 0 ? { configTasks } : {}),
+    ...(movedGroups.size > 0 ? { movedGroups } : {}),
     ...(externalOnly.size > 0 ? { externalMoved: externalOnly } : {}),
     ...(workspaceKeyed !== undefined ? { workspaceKeyed } : {}),
     ...(workspaceSandboxed !== undefined ? { workspaceSandboxed } : {}),
@@ -929,6 +941,9 @@ async function pathOwners(
   // entry did: those tasks moved, not the whole project (one task's command
   // edited re-ran every sibling).
   const configTasks = new Map<string, Set<string>>()
+  // Of a project moved whole, the tasks that differ: a group has no key of its
+  // own to move with the project, only its definition.
+  const movedGroups = new Map<string, Set<string>>()
   const lockChanged = diffed.paths.includes(LOCKFILE_NAME) || untracked.includes(LOCKFILE_NAME)
   // The lock is what a run reads: an edit it did not move re-keys nothing.
   if (lockChanged) {
@@ -948,6 +963,8 @@ async function pathOwners(
       if (same(key)) continue
       const moved = perTask && before !== null ? movedTasks(before[key], after![key]) : undefined
       owned.add(p.name)
+      if (perTask && moved === undefined)
+        movedGroups.set(p.name, movedOf(before?.[key], after![key]))
       if (moved !== undefined) {
         configTasks.set(p.name, moved)
         continue
@@ -1054,7 +1071,17 @@ async function pathOwners(
   for (const name of lockMoved) if (!claimedOwned.has(name)) claimedOwned.set(name, LOCKFILE_NAME)
   for (const name of edgesMoved)
     if (!claimedOwned.has(name)) claimedOwned.set(name, DEPENDENCIES_LOCK_NAME)
-  return { owned, whole, otherWhole, paths, dirLinksIn, untrackedIn, untrackedSet, configTasks }
+  return {
+    owned,
+    whole,
+    otherWhole,
+    paths,
+    dirLinksIn,
+    untrackedIn,
+    untrackedSet,
+    configTasks,
+    movedGroups,
+  }
 }
 
 /**
@@ -1078,6 +1105,15 @@ function movedTasks(before: unknown, after: unknown): Set<string> | undefined {
   return new Set(
     Object.keys(a.tasks).filter((n) => JSON.stringify(a.tasks[n]) !== JSON.stringify(b.tasks[n])),
   )
+}
+
+/** The tasks of `after` that `before` lacks or holds otherwise. */
+function movedOf(before: unknown, after: unknown): Set<string> {
+  const tasks = (e: unknown) =>
+    (e as { config?: { tasks?: Record<string, unknown> } } | null | undefined)?.config?.tasks ?? {}
+  const b = tasks(before)
+  const a = tasks(after)
+  return new Set(Object.keys(a).filter((n) => JSON.stringify(a[n]) !== JSON.stringify(b[n])))
 }
 
 /** Git's attributes file: its eol and filter rules shape the bytes a checkout writes. */
