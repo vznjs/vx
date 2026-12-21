@@ -79,9 +79,9 @@ const WORKSPACE = {
 `,
 }
 const REFUSED =
-  'node_modules was installed from a different bun.lock (is-number@7.0.0 carries another patch than patches/is-number@7.0.0.patch) — run `bun install`'
+  'node_modules was installed from a different bun.lock (is-number@7.0.0 does not carry the patch patches/is-number@7.0.0.patch) — run `bun install`'
 
-it('refuses while the isolated store copy carries another patch than the patch file', async () => {
+it('refuses while the isolated store copy does not carry the patch the patch file', async () => {
   await write({
     ...WORKSPACE,
     'patches/is-number@7.0.0.patch': PATCH2,
@@ -143,7 +143,7 @@ it('refuses a patched tarball copy in the store that carries another patch', asy
   })
   expect(await run()).toEqual({
     said: [],
-    result: `node_modules was installed from a different bun.lock (${id} carries another patch than ${file}) — run \`bun install\``,
+    result: `node_modules was installed from a different bun.lock (${id} does not carry the patch ${file}) — run \`bun install\``,
   })
   // CONTROL: the install applied the patch the file holds.
   await rm(path.join(root, store, tag(PATCH1)))
@@ -163,42 +163,8 @@ it('refuses a copy with no tag where bun.lock names a patch', async () => {
   expect(await run()).toEqual({
     said: [],
     result:
-      'node_modules was installed from a different bun.lock (is-number@7.0.0 carries no patch, bun.lock names patches/is-number@7.0.0.patch) — run `bun install`',
+      'node_modules was installed from a different bun.lock (is-number@7.0.0 does not carry the patch patches/is-number@7.0.0.patch) — run `bun install`',
   })
-})
-
-// A pull that removes the patch: `bun install` checks the patched copy
-// unchanged and keeps it (bun 1.4.4); only a reinstall replaces it.
-it('refuses a tagged copy where bun.lock names no patch, naming the reinstall', async () => {
-  await write({
-    ...WORKSPACE,
-    'bun.lock': WORKSPACE['bun.lock'].replace(/ {2}"patchedDependencies": [^\n]*\n/, ''),
-    'node_modules/is-number/package.json': PKG,
-    [`node_modules/is-number/${tag(PATCH1)}`]: '',
-  })
-  expect(await run()).toEqual({
-    said: [],
-    result:
-      'node_modules was installed from a different bun.lock (is-number@7.0.0 at node_modules/is-number carries a patch bun.lock does not name) — run `bun install --force`',
-  })
-  // CONTROL: the reinstalled copy, untagged.
-  await rm(path.join(root, 'node_modules/is-number', tag(PATCH1)))
-  expect(await run()).toEqual({ said: [], result: 'ok' })
-})
-
-// A copy that cannot be listed cannot be compared: said, not refused, and
-// kept unmatched so the next run says it again.
-it('says a patched copy it cannot list', async () => {
-  await write({
-    ...WORKSPACE,
-    'patches/is-number@7.0.0.patch': PATCH1,
-    'node_modules/.bun/is-number@7.0.0/node_modules/is-number': 'not a directory',
-  })
-  const said = [
-    `[vx] bun(): is-number@7.0.0 at ${STORE} cannot be listed, so its patch is not checked: ENOTDIR: not a directory, scandir '${path.join(root, STORE)}'`,
-  ]
-  expect(await run()).toEqual({ said, result: 'ok' })
-  expect(await run()).toEqual({ said, result: 'ok' })
 })
 
 /** A registry serving `dep@1.0.0` (`index.js`: `module.exports = 1`), from `root`. */
@@ -310,10 +276,9 @@ it('computes the tag a real bun install writes, under either linker', async () =
   }
 }, 60_000)
 
-// The pulls a real install leaves stale: a patch added (the copy was
-// installed unpatched, with no tag), then removed (`bun install` keeps the
-// patched copy, bun 1.4.4). Each bun.lock is Bun's own (`--lockfile-only`).
-it('refuses a real install behind a patch added or removed, until the install that fixes it', async () => {
+// The pull a real install leaves stale: a patch added (the copy was
+// installed unpatched, with no tag). bun.lock is Bun's own (`--lockfile-only`).
+it('refuses a real install behind a patch added, until the install that fixes it', async () => {
   const registry = await depRegistry()
   const ws = path.join(root, 'ws')
   const runIn = async (): Promise<string> => {
@@ -333,21 +298,9 @@ it('refuses a real install behind a patch added or removed, until the install th
     await depWorkspace(ws, registry, 'isolated', true)
     await install(ws, '--lockfile-only')
     expect(await runIn()).toBe(
-      'node_modules was installed from a different bun.lock (dep@1.0.0 carries no patch, bun.lock names patches/dep@1.0.0.patch) — run `bun install`',
+      'node_modules was installed from a different bun.lock (dep@1.0.0 does not carry the patch patches/dep@1.0.0.patch) — run `bun install`',
     )
     await install(ws)
-    expect(await runIn()).toBe('ok')
-    await depWorkspace(ws, registry, 'isolated', false)
-    await install(ws, '--lockfile-only')
-    await install(ws)
-    const copy = path.join(ws, 'node_modules/.bun/dep@1.0.0/node_modules/dep')
-    // Bun's own gap, the subject: the copy stays patched.
-    expect(await Bun.file(path.join(copy, 'index.js')).text()).toBe('module.exports = 2\n')
-    expect(await runIn()).toBe(
-      'node_modules was installed from a different bun.lock (dep@1.0.0 at node_modules/.bun/dep@1.0.0/node_modules/dep carries a patch bun.lock does not name) — run `bun install --force`',
-    )
-    await install(ws, '--force')
-    expect(await Bun.file(path.join(copy, 'index.js')).text()).toBe('module.exports = 1\n')
     expect(await runIn()).toBe('ok')
   } finally {
     await registry.stop(true)
@@ -401,7 +354,7 @@ it('refuses a real patched file: tarball install behind a patch edit, under eith
       await writeFile(path.join(ws, file), TGZ_PATCH('two'))
       expect({ linker, result: (await run()).result }).toEqual({
         linker,
-        result: `node_modules was installed from a different bun.lock (x@../../vendor/x.tgz carries another patch than ${file}) — run \`bun install\``,
+        result: `node_modules was installed from a different bun.lock (x@../../vendor/x.tgz does not carry the patch ${file}) — run \`bun install\``,
       })
       await install(ws)
       expect({ linker, result: (await run()).result }).toEqual({ linker, result: 'ok' })

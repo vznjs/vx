@@ -265,159 +265,36 @@ These are refused the same way:
 vx refuses to run when `node_modules` is not the install your lockfile names. It tells you which install fixes it:
 
 ```
-node_modules was installed from a different bun.lock (packages/ui's is-number is 7.0.0, the lockfile names 5.0.0) — run `bun install`
+node_modules was installed from a different pnpm-lock.yaml (packages/ui's is-odd is 3.0.0, the lockfile names 3.0.1) — run `pnpm install`
 ```
 
-The key hashes the lockfile, not `node_modules` (only the copies above: `file:` dirs, local tarballs, git deps). Say a `git pull` brings a lockfile change, and you run before the install.
+The key hashes the lockfile, not `node_modules`. Say a `git pull` brings a lockfile change, and you run before the install.
 
-The run would build against the old packages and save the output under the new lockfile's key. After the install that output would replay, to teammates too through a remote cache.
+The run would build against the old packages and save the output under the new lockfile's key. After the install that output would replay.
 
-So a run whose cached tasks key on the lockfile **refuses while `node_modules` is not the install the lockfile names**. It reads the record each manager leaves of its install:
+The check is cheap, the way pnpm checks before `pnpm run`. It reads the record each manager leaves of its install:
 
-- npm: `node_modules/.package-lock.json`, each installed path's version. Under `install-strategy=linked`, each name@version in `node_modules/.store`.
+- npm: `node_modules/.package-lock.json`. Each installed path must be the lockfile's, at its version. Under `install-strategy=linked`, each name@version.
+- pnpm: `node_modules/.pnpm/lock.yaml`. Each importer's dependencies, and each package they reach, must be the lockfile's.
+- Yarn 1: `node_modules/.yarn-integrity`. Each entry must be the lockfile's, and every entry installed, unless the install was `--production` or `--focus`.
+- Yarn 2+: `.yarn/install-state.gz`, under every linker. Its checksum must be yarn.lock's.
+- Bun leaves no record. `bun()` reads each copy where the linker put it: `node_modules/<name>` (hoisted) or the store `node_modules/.bun/<name>@<version>` (isolated). A patched copy must carry its patch's tag.
 
-  There a dependant's own link counts when it is the version the lockfile resolves for its folder.
+**A lockfile no newer than the record is up to date**: two stats, nothing read. Only a newer one (a pull, a checkout) is compared.
 
-  npm keeps a link to another version through `npm install`, so the line names it to remove first.
-
-  A tarball or git dependency's `resolved` and integrity count too, and an npm 12 patch's integrity. So a checkout of an older tarball, git commit or patch refuses.
-
-  A registry package's do not: a mirror rewrites `resolved`, and an npm 6 lockfile keeps a sha1.
-
-  A workspace it does not list (a pull added it, or `-w` left it out) is read too. Where Node finds a dependency of it at another version, only its own tasks are refused.
-
-- pnpm: `node_modules/.pnpm/lock.yaml`, each importer's links and the packages they reach.
-
-  A workspace it does not list (a pull added it, or brought it back over its old node_modules), or one a `--filter` install left out, is read too.
-
-  Where Node finds a dependency of it at another version, only its own tasks are refused.
-
-  Each package's resolution counts too. So a rebuilt local tarball, or a pnpm 12 registry revision at the same version, refuses until installed.
-
-  Where the record and the lockfile name other dependencies for a package, its store links decide: an override can move one to a version already installed.
-
-  Under the hoisted linker, the folders `.modules.yaml` records decide instead, for each workspace's own dependencies too.
-
-  There a copy recorded with other peers than an importer wants passes: the linker lays one copy for both, every install alike.
-
-  `pnpm add`, `update` and `remove` leave the package they replaced in it until a plain `pnpm install`. That leftover counts for nothing.
-
-- Yarn 1: `node_modules/.yarn-integrity`.
-
-  yarn.lock moves only for a range it did not hold, so each workspace's dependencies are read where Node finds them.
-
-  A workspace it does not name (a pull added it) refuses only its own tasks.
-
-  Yarn 1 then says "Already up-to-date" to a plain install, so the refusal names `yarn install --check-files`.
-
-- Yarn 2+: `node_modules/.yarn-state.yml`. It reads each package installed, then each workspace it lists: its registry dependencies' versions where Node resolves them.
-
-  A workspace it does not list (a focus left it out, or a pull added it) is read the same way, for its own tasks only.
-
-  After a focus, the root and the listed workspaces are not read. Under `nmHoistingLimits`, which lists only linked workspaces, they are.
-
-  Each package's own dependencies are found in the layout the state records: a `resolutions` override can move one to a copy already installed.
-
-  The root package.json is watched too: such an override can leave yarn.lock as it was.
-
-  A copy the state does not list, or lists at another version (a teammate's `npm install`), is named to remove first: Yarn never lays it anew.
-
-  An install was full when yarn.lock changed since (`.yarn/install-state.gz` names another, or it is newer) and every unlisted package.json is newer.
-
-  For a dependency the lockfile resolves to a `patch:` entry, it reads the locator installed there. So a pull that adds a patch refuses too.
-
-- Yarn 2+ under `nodeLinker: pnpm`: also its `node_modules/.store`, a directory per package, named by its locator's hash.
-
-  A bump to a version the store already holds adds nothing there, so each workspace's links are read where Node finds them.
-
-  A store package's own links are read too: an override or a bump can move one to another version the store holds.
-
-- Yarn 2+ under Plug'n'Play: `.pnp.cjs` (or `.pnp.data.json`), each package it maps.
-- Bun 1.4 leaves no record, so `bun()` reads the installed packages themselves (below).
+A match is then kept in the cache dir (`vx-lockfile-installed-*.json`) under the files' stat identities, so the next run stats them and compares nothing.
 
 <details><summary>Details</summary>
 
-Under `bun()`, it reads each installed package's `package.json`:
-
-- each workspace's registry dependencies, where Node resolves them: its own `node_modules`, then up to the root's;
-- then every registry package bun.lock lists, where the linker put it. So a pull that bumps only a transitive version refuses too.
-- Under the hoisted linker, the key `p/d` sits at `node_modules/p/node_modules/d`. A package's bundled dependencies, which its tarball ships, are left aside.
-- Under the hoisted linker, a dependency nested where bun.lock places none refuses too, naming the folder: Node finds it first, and Bun never prunes it.
-- A nested copy there that bun.lock no longer places is one Bun never prunes, so the line names its folder to remove before `bun install`.
-- Under the isolated linker, it reads the store (`node_modules/.bun/<name>@<version>/node_modules`) as Node walks it from the workspaces' links.
-- There each copy's dependency must be linked to the version the lockfile resolves. Bun never prunes the store, so a copy no link reaches is not read.
-- A link in a workspace's `node_modules` to a package bun.lock does not list for it refuses too. A checkout of a bun.lock that drops the dependency leaves one.
-- Bun keeps that link through every install, so the line says `rm -rf <workspace>/node_modules && bun install`.
-
-A patch edit moves no byte of bun.lock, which names the patch by path. So `bun()` also reads the `.bun-tag-<hash>` Bun 1.4.4 leaves in each copy it patched.
-
-The tag is the patch file's SHA-1: its first 8 bytes as a little-endian number, in hex.
-
-- A copy with no tag where bun.lock names a patch (a pull that adds one) refuses.
-- So does a copy tagged for another version of the patch.
-- A tagged copy bun.lock names no patch for refuses too, naming `bun install --force`. After a pull that removes a patch, `bun install` keeps the patched copy.
-- A copy whose directory cannot be listed is said, not refused.
-
-npm's record is checked against the tree too. `npm install --dry-run` (npm 10.9) rewrites the record to the new lockfile and installs nothing.
-
-So a package the record lists that the tree lacks, or holds at another version, refuses.
-
-So does a package folder on disk the record leaves out, of a name the lockfile places.
-
-`npm install --package-lock-only` rewrites the record too. A nested copy the new lockfile dropped stays where Node resolves it first.
-
-A generator's own package (`@generated/*`) is no install, so it passes.
-
-A package the record lists for another machine (its `os`, `cpu` or `libc`) passes when the tree lacks it: `npm install --package-lock-only` records every platform's, and an install skips them.
-
-Only what the install put there counts:
-
-- a package the lockfile does not list, or names at another version;
-- a missing package the install should hold.
-
-The install should hold:
-
-- under npm, a production dependency of a package or workspace installed; of the root's own once every workspace is;
-- under pnpm, a production dependency of an importer installed, and a devDependency unless the install was `--prod`;
-- under Yarn 1, any entry, unless the install recorded `--production` (or `--focus`).
-
-So a `--omit=dev` / `--prod` / `--production` install passes. So does a filtered one (`npm install -w`, `pnpm --filter`), and a pull or checkout after one.
-
-A workspace such an install left out refuses only its own tasks, where Node finds a dependency of it at another version.
-
-Under pnpm's isolated linker, a workspace the filter left out is judged only once it has a `node_modules` of its own.
-
-A workspace the lockfile no longer has (a checkout removed it, its `node_modules` stayed) is not judged: pnpm keeps its record after a filtered install.
-
-npm records such a folder extraneous and lays its dependencies there on every install, so it is not judged either.
-
-Where pnpm's record and the lockfile name other dependencies for one package, its links in `node_modules/.pnpm` decide: pnpm 11 keeps the old one in its record after a filtered install relinks it.
-
-Under the global virtual store (`enableGlobalVirtualStore`), every package's links are followed from each workspace instead.
-
-A record another manager wrote after this one's install refuses too, naming `rm -rf node_modules`: after a teammate's `npm install` in a pnpm workspace, pnpm says "Already up to date".
-
-Bun has no record of its own, so its isolated store (`node_modules/.bun`) dates its install.
-
-Under Bun's isolated linker, a folder where Bun links its store is another tool's: the line names `rm -rf <folder>`, since `bun install` says "no changes" over it.
-
 Not checked:
 
-- a workspace with no root `node_modules` (a fresh clone). Nothing installed can be wrong, and a task that needs a package fails, which saves nothing;
-- a package Yarn 2+ left out. Only an extra counts there, since a platform's optional package is left out too;
-- Yarn's PnP linker;
-- an install by a manager whose record is absent. Another manager's record there refuses (npm to pnpm), as does a `bun.lock` beside it: the run would build that tree under the lockfile's key;
+- a package the install lacks. The task that loads it fails, and a failure saves nothing;
+- no record at all: nothing installed, or another manager's install;
 - under npm, a workspace's own version: `npm ci` installs it from its package.json, even when a release bump left package-lock.json behind;
-- under `bun()`, a package not from the registry (`file:`, git, a tarball). Its copy's patch tag is still checked when bun.lock patches it, under either linker;
-- under `bun()`, a package the hoisted tree lacks: another platform's optional package, a `--production` install.
+- under pnpm, a package no importer reaches: `pnpm add` keeps the one it replaced until a plain install;
+- under `bun()`, a name the isolated store lacks altogether: another platform's optional package. Bun never prunes the store, so a version missing beside another of its name is the stale install.
 
-The answer is a pure function of the files compared. So a match is kept in the cache dir (`vx-lockfile-installed-*.json`) under their stat identities.
-
-A warm run stats them and compares nothing. A changed lockfile compares all again.
-
-The root `node_modules` directory is always one: another tool's install (a `bun install` over npm's tree) replaces packages and leaves the record as it was.
-
-Under `bun()` the stat identities are the root's and each workspace's `node_modules` directory, which a relink or a replaced package moves, and each patch file.
+A patch edit moves no byte of bun.lock, so under `bun()` each patch file is part of the kept match too.
 
 A run that parsed a changed lockfile for its key compares from that parse, not a second one.
 

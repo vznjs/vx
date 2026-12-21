@@ -60,6 +60,8 @@ export interface Entry {
   readonly resolution: string
   /** shipped inside its parent's tarball (`bundleDependencies`), not installed from this entry */
   readonly bundled: boolean
+  /** installed only on some machines (`os`, `cpu`, `libc`) */
+  readonly platform: boolean
 }
 
 /** The top-level fields the digest reads per workspace. */
@@ -119,6 +121,7 @@ export function parseLockfile(text: string): Lockfile {
       peers: peerOnly(record(meta) ?? {}),
       resolution: typeof resolution === 'string' ? resolution : '',
       bundled: record(meta)?.['bundled'] === true,
+      platform: ['os', 'cpu', 'libc'].some((k) => record(meta)?.[k] !== undefined),
     })
   }
   // Every top-level field but the two read per workspace, so a field this

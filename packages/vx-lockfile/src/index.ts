@@ -542,26 +542,9 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
     await refuseUnreadable(ctx.workspaceRoot)
     return undefined
   }
-  const importersPerRun = new WeakMap<
-    object,
-    Promise<ReadonlyMap<string, LockfileImporter> | undefined>
-  >()
-  /** The run's importers, named by the manifests where the lockfile names none (Yarn 1). */
-  const importersOf = (ctx: {
-    readonly workspaceRoot: string
-    readonly cacheDir: string
-  }): Promise<ReadonlyMap<string, LockfileImporter> | undefined> => {
-    let importers = importersPerRun.get(ctx)
-    if (importers === undefined) {
-      const manifest = manifestReader(ctx.workspaceRoot, manifests, manager.jsoncManifests === true)
-      importers = readImporters(ctx, manifest).then((read) => read?.importers)
-      importersPerRun.set(ctx, importers)
-    }
-    return importers
-  }
   const settingsPerRun = new WeakMap<object, Promise<Record<string, string>>>()
   const refusedPerRun = new WeakMap<object, Promise<void>>()
-  const installedPerRun = new WeakMap<object, Promise<ReadonlyMap<string, string>>>()
+  const installedPerRun = new WeakMap<object, Promise<void>>()
   return definePlugin(import.meta, {
     fingerprint: {
       files: [...manager.files, ...manager.settings],
@@ -622,42 +605,19 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
         // while node_modules holds another (installed.ts).
         let installed = installedPerRun.get(ctx)
         if (installed === undefined) {
-          installed = Promise.resolve().then(async () => {
-            const verdict = await installCheck().checkInstalled(
+          installed = Promise.resolve().then(() =>
+            installCheck().checkInstalled(
               manager.name,
               ctx.workspaceRoot,
               ctx.cacheDir,
               file,
               digestVersion(),
               PARSE[manager.name]!,
-              async () => [...((await importersOf(ctx))?.keys() ?? [])],
-            )
-            for (const warning of verdict.warnings) ctx.warn(warning)
-            return verdict.leftOut
-          })
+            ),
+          )
           installedPerRun.set(ctx, installed)
         }
-        // A workspace the install left out refuses only its own tasks, and
-        // those of a workspace reaching it: its code loads the wrong copy too.
-        const leftOut = await installed
-        if (leftOut.size > 0) {
-          const member =
-            path.relative(ctx.workspaceRoot, task.projectDir).split(path.sep).join('/') || '.'
-          const links = await importersOf(ctx)
-          const seen = new Set([member])
-          for (const dir of seen) {
-            const refusal = leftOut.get(dir)
-            if (refusal !== undefined) throw new UserError(refusal)
-            const importer = links?.get(dir)
-            if (importer === undefined) continue
-            for (const next of [
-              ...Object.values(importer.deps),
-              ...Object.values(importer.peers),
-              ...(importer.transitive ?? []),
-            ])
-              seen.add(next)
-          }
-        }
+        await installed
         break
       }
       if (deps === undefined) {
