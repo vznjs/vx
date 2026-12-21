@@ -1428,6 +1428,39 @@ snapshots:
     expect(await run(pnpm())).toBe('ok')
   })
 
+  // pnpm 12.18 with `enableGlobalVirtualStore`: the store's folders are
+  // named by a hash of each package's graph, so the links in
+  // node_modules/.pnpm were never there to read (walk seed 2105).
+  it('refuses a package the global virtual store links to the dependency the record names', async () => {
+    const gvs = path.join(root, 'gvs')
+    const at = (name: string, v: string) => path.join(gvs, name, v, `h-${v}`, 'node_modules', name)
+    await write({
+      ...MANIFESTS,
+      'pnpm-workspace.yaml': 'packages:\n  - packages/*\n',
+      'pnpm-lock.yaml': kindOfLock('2.0.0'),
+      'node_modules/.pnpm/lock.yaml': kindOfLock('1.0.0'),
+      'node_modules/.modules.yaml':
+        '{\n  "nodeLinker": "isolated",\n  "virtualStoreDir": "../gvs"\n}\n',
+      'gvs/is-number/5.0.0/h-5.0.0/node_modules/is-number/package.json': pkg('5.0.0'),
+      'gvs/kind-of/1.0.0/h-1.0.0/node_modules/kind-of/package.json':
+        '{ "name": "kind-of", "version": "1.0.0" }',
+      'gvs/kind-of/2.0.0/h-2.0.0/node_modules/kind-of/package.json':
+        '{ "name": "kind-of", "version": "2.0.0" }',
+    })
+    await mkdir(path.join(root, 'packages/a/node_modules'), { recursive: true })
+    await symlink(at('is-number', '5.0.0'), path.join(root, 'packages/a/node_modules/is-number'))
+    await symlink(at('kind-of', '1.0.0'), path.join(root, 'packages/a/node_modules/kind-of'))
+    const link = path.join(path.dirname(at('is-number', '5.0.0')), 'kind-of')
+    await symlink(at('kind-of', '1.0.0'), link)
+    expect(await run(pnpm())).toBe(
+      "node_modules was installed from a different pnpm-lock.yaml (is-number@5.0.0's kind-of is 1.0.0, the lockfile names 2.0.0) — run `pnpm install`",
+    )
+    // CONTROL: the install relinks it.
+    await rm(link)
+    await symlink(at('kind-of', '2.0.0'), link)
+    expect(await run(pnpm())).toBe('ok')
+  })
+
   it('refuses a package the hoisted linker left beside the dependency the record names', async () => {
     const modules = (nested: boolean) =>
       JSON.stringify({

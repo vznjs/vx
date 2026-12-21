@@ -393,6 +393,8 @@ npm records such a folder extraneous and lays its dependencies there on every in
 
 Where pnpm's record and the lockfile name other dependencies for one package, its links in `node_modules/.pnpm` decide: pnpm 11 keeps the old one in its record after a filtered install relinks it.
 
+Under the global virtual store (`enableGlobalVirtualStore`), every package's links are followed from each workspace instead.
+
 A record another manager wrote after this one's install refuses too, naming `rm -rf node_modules`: after a teammate's `npm install` in a pnpm workspace, pnpm says "Already up to date".
 
 Under Bun's isolated linker, a folder where Bun links its store is another tool's: the line names `rm -rf <folder>`, since `bun install` says "no changes" over it.

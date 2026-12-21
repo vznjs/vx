@@ -512,6 +512,20 @@ function pnpmCompare(
       }
     }
   }
+  // The global virtual store (`enableGlobalVirtualStore`) names its folders
+  // by a hash of each package's graph, not by key, so `storeLinks` finds
+  // none: after a lockfile-only override, is-odd still linked the record's
+  // is-number and the build was saved under the new key (walk seed 2105,
+  // pnpm 12.18). Its links decide.
+  const virtualStore = /"virtualStoreDir":\s*"([^"]*)"/.exec(modules)?.[1]
+  if (hoisted === undefined && virtualStore !== undefined && virtualStore !== '.pnpm') {
+    const linked = linkedVersions(
+      root,
+      want,
+      [...tree.importers.keys()].filter((i) => !skipped.has(i)),
+    )
+    if (linked !== undefined) return linked
+  }
   // Only what an importer reaches: `pnpm add`, `update` and `remove` keep
   // the package they replaced in the record until a plain `pnpm install`.
   const linkedAsLockfile = storeLinks(root, want, tree, modules)
@@ -534,6 +548,47 @@ function pnpmCompare(
       const next = linkedAsLockfile(key, reached)
       if (typeof next === 'string') return next
       queue.push(next ?? reached)
+    }
+  }
+  return undefined
+}
+
+/**
+ * Each importer's dependencies and theirs, as Node finds them from the
+ * links: a version other than the lockfile's is the stale install.
+ */
+function linkedVersions(
+  root: string,
+  want: import('./pnpm.js').Lockfile,
+  importers: readonly string[],
+): string | undefined {
+  const seen = new Set<string>()
+  const queue: [from: string, deps: ReadonlyMap<string, string>, who: string][] = []
+  for (const importer of importers) {
+    const deps = want.importers.get(importer)
+    if (deps !== undefined)
+      queue.push([path.join(root, importer, 'node_modules'), deps, whose(importer)])
+  }
+  for (let next = queue.pop(); next !== undefined; next = queue.pop()) {
+    const [from, deps, who] = next
+    for (const [name, version] of deps) {
+      if (/^(link|file|workspace):/.test(version)) continue
+      const key = pnpmLock().snapshotKey(want, name, version)
+      if (!key.startsWith(`${name}@`)) continue
+      let real: string
+      try {
+        real = realpathSync(path.join(from, name))
+      } catch {
+        continue
+      }
+      const found = versionAt(real, '.')
+      const named = key.slice(name.length + 1).replace(/\(.*$/, '')
+      if (found !== undefined && found !== named)
+        return `${who} ${name} is ${found}, the lockfile names ${named}`
+      const reached = want.snapshots.get(key)
+      if (reached === undefined || seen.has(real)) continue
+      seen.add(real)
+      queue.push([real.slice(0, -name.length - 1), reached, `${key}'s`])
     }
   }
   return undefined
