@@ -350,6 +350,7 @@ function pnpmCompare(
   want: import('./pnpm.js').Lockfile,
   markerText: string,
   root: string,
+  leftOut = new Map<string, string>(),
 ): string | undefined {
   const tree = pnpmLock().parseLockfile(markerText)
   // The isolated linker links every installed workspace's dependencies in
@@ -398,6 +399,28 @@ function pnpmCompare(
     )
     for (const name of prod) {
       if (!deps.has(name)) return `${whose(importer)} ${name} ${wanted.get(name)} is not installed`
+    }
+  }
+  // A workspace the record lacks (a pull added it after the install) or a
+  // filtered install left without its own node_modules: Node walks up to a
+  // hoisted copy (`shamefullyHoist`, the hoisted linker), its task built
+  // against that and was saved under the new lockfile's key. Refused, for
+  // its own tasks only.
+  for (const [importer, deps] of want.importers) {
+    if (
+      importer === '.' ||
+      importer === '' ||
+      (tree.importers.has(importer) && !skipped.has(importer))
+    )
+      continue
+    for (const [name, spec] of deps) {
+      const version = registryVersion(spec)
+      if (version === undefined) continue
+      const found = foundFrom(root, importer, name)
+      if (found !== undefined && found !== version) {
+        leftOut.set(importer, `${importer}'s ${name} is ${found}, the lockfile names ${version}`)
+        break
+      }
     }
   }
   // Only what an importer reaches: `pnpm add`, `update` and `remove` keep
@@ -728,6 +751,21 @@ function yarnPnpCompare(
   return undefined
 }
 
+/** The version of `name` Node finds from root-relative `dir`, walking up to the root; none when absent. */
+function foundFrom(root: string, dir: string, name: string): string | undefined {
+  for (let d = dir; ; d = path.posix.dirname(d)) {
+    const found = versionAt(root, d === '.' ? `node_modules/${name}` : `${d}/node_modules/${name}`)
+    if (found !== undefined || d === '.') return found
+  }
+}
+
+/** A pnpm importer's version (`1.2.3(peer@1)`, `alias@1.2.3`) as a manifest says it; none for a link, file or URL. */
+function registryVersion(spec: string): string | undefined {
+  const bare = spec.split('(')[0]!
+  const version = bare.slice(bare.lastIndexOf('@') + 1)
+  return /^\d+\.\d+\.\d+/.test(version) ? version : undefined
+}
+
 /** The version of the package installed at root-relative `dir`; none when absent or unreadable. */
 function versionAt(root: string, dir: string): string | undefined {
   let text: string
@@ -1033,9 +1071,16 @@ const INSTALL_CHECKS: Readonly<Record<string, InstallCheck>> = {
   },
   pnpm: {
     markers: ['node_modules/.pnpm/lock.yaml'],
-    compare: (lock, parse, marker, root) => ({
-      mismatch: pnpmCompare(parse(lock) as import('./pnpm.js').Lockfile, marker!.text, root),
-    }),
+    compare: (lock, parse, marker, root) => {
+      const leftOut = new Map<string, string>()
+      const mismatch = pnpmCompare(
+        parse(lock) as import('./pnpm.js').Lockfile,
+        marker!.text,
+        root,
+        leftOut,
+      )
+      return { mismatch, leftOut }
+    },
   },
   yarn: {
     markers: [

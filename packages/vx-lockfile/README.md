@@ -284,6 +284,10 @@ So a run whose cached tasks key on the lockfile **refuses while `node_modules` i
 
 - pnpm: `node_modules/.pnpm/lock.yaml`, each importer's links and the packages they reach.
 
+  A workspace it does not list (a pull added it, or brought it back over its old node_modules), or one a `--filter` install left out, is read too.
+
+  Where Node finds a dependency of it at another version, only its own tasks are refused.
+
   Each package's resolution counts too. So a rebuilt local tarball, or a pnpm 12 registry revision at the same version, refuses until installed.
 
   `pnpm add`, `update` and `remove` leave the package they replaced in it until a plain `pnpm install`. That leftover counts for nothing.
