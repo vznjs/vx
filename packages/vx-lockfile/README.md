@@ -280,6 +280,8 @@ So a run whose cached tasks key on the lockfile **refuses while `node_modules` i
 
   A registry package's do not: a mirror rewrites `resolved`, and an npm 6 lockfile keeps a sha1.
 
+  A workspace it does not list is read when it and package-lock.json are newer than the record: a pull added it. Node's copy of each dependency must be the lockfile's.
+
 - pnpm: `node_modules/.pnpm/lock.yaml`, each importer's links and the packages they reach.
 
   Each package's resolution counts too. So a rebuilt local tarball, or a pnpm 12 registry revision at the same version, refuses until installed.

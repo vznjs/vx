@@ -166,7 +166,33 @@ function npmCompare(lockText: string, markerText: string, root: string): string 
     .map((e) => e['resolved'] as string)
     .filter((t) => t in lock)
   const from = Object.keys(tree).filter((p) => obj(tree[p])['link'] !== true)
-  if (workspaces.every((w) => w in tree)) from.push('')
+  // A workspace the record lacks: `-w` left it out, or a pull added it after
+  // the install. Then package-lock.json and its package.json are newer than
+  // the record, and Node finds the root's copy, maybe at another version,
+  // which built and was saved under the new lockfile's key.
+  const missing = workspaces.filter((w) => !(w in tree))
+  const added = missing.filter(
+    (w) => newerThanRecord(root, 'package-lock.json') && newerThanRecord(root, `${w}/package.json`),
+  )
+  if (added.length === missing.length) from.push('')
+  for (const w of added) {
+    for (const name of Object.keys(obj(obj(lock[w])['dependencies']))) {
+      const at = npmLock().resolve(keys, w, name)
+      const want = at === undefined ? undefined : obj(lock[at])['version']
+      if (typeof want !== 'string') continue
+      for (let d = w; ; d = path.posix.dirname(d)) {
+        const found = versionAt(
+          root,
+          d === '.' ? `node_modules/${name}` : `${d}/node_modules/${name}`,
+        )
+        if (found !== undefined) {
+          if (found !== want) return `${w}'s ${name} is ${found}, the lockfile names ${want}`
+          break
+        }
+        if (d === '.') break
+      }
+    }
+  }
   for (const p of from) {
     for (const name of Object.keys(obj(obj(lock[p])['dependencies']))) {
       const at = npmLock().resolve(keys, p, name)
@@ -184,6 +210,16 @@ function npmCompare(lockText: string, markerText: string, root: string): string 
     }
   }
   return undefined
+}
+
+/** Whether `file` was written after npm's record; a failed stat says yes. */
+function newerThanRecord(root: string, file: string): boolean {
+  try {
+    const record = statSync(path.join(root, 'node_modules', '.package-lock.json')).mtimeMs
+    return statSync(path.join(root, file)).mtimeMs > record
+  } catch {
+    return true
+  }
 }
 
 /**
