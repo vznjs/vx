@@ -374,6 +374,17 @@ function npmStore(root: string): (p: string, version: string) => boolean {
   }
 }
 
+/**
+ * A package key without its peers: the hoisted linker lays one copy where
+ * importers want it with other peers, under the key of one of them, every
+ * install alike (walk seed 6519, pnpm 12.18). The copy finds its peers by
+ * Node's walk, which its own dependencies' check reads.
+ */
+const unpeered = (key: string): string => {
+  const at = key.indexOf('(')
+  return at === -1 ? key : key.slice(0, at)
+}
+
 /** A workspace's dependency in a message; the root's dir is `.`. */
 const whose = (dir: string): string => (dir === '.' || dir === '' ? "the root's" : `${dir}'s`)
 
@@ -449,7 +460,7 @@ function pnpmCompare(
       if (/^(link|file|workspace):/.test(version)) continue
       const found = hoisted!.find(importer === '' ? '.' : importer, name)
       const key = pnpmLock().snapshotKey(want, name, version)
-      if (found !== undefined && found !== key)
+      if (found !== undefined && unpeered(found) !== unpeered(key))
         return `${whose(importer)} ${name} is ${found.slice(name.length + 1)}, the lockfile names ${version}`
     }
   }
@@ -554,7 +565,7 @@ function storeLinks(
         const next = pnpmLock().snapshotKey(want, name, v)
         for (const from of folders) {
           const found = hoisted.find(from, name)
-          if (found !== undefined && found !== next)
+          if (found !== undefined && unpeered(found) !== unpeered(next))
             return `${key}'s ${name} is ${found.slice(name.length + 1)}, the lockfile names ${v}`
         }
       }
