@@ -294,6 +294,8 @@ So a run whose cached tasks key on the lockfile **refuses while `node_modules` i
 
   Each package's resolution counts too. So a rebuilt local tarball, or a pnpm 12 registry revision at the same version, refuses until installed.
 
+  Where the record and the lockfile name other dependencies for a package, its store links decide: an override can move one to a version already installed.
+
   `pnpm add`, `update` and `remove` leave the package they replaced in it until a plain `pnpm install`. That leftover counts for nothing.
 
 - Yarn 1: `node_modules/.yarn-integrity`.
@@ -311,6 +313,8 @@ So a run whose cached tasks key on the lockfile **refuses while `node_modules` i
   After a focus, the root and the listed workspaces are not read.
 
   Each package's own dependencies are found in the layout the state records: a `resolutions` override can move one to a copy already installed.
+
+  The root package.json is watched too: such an override can leave yarn.lock as it was.
 
   An install was full when yarn.lock changed since (`.yarn/install-state.gz` names another, or it is newer) and every unlisted package.json is newer.
 

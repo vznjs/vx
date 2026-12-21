@@ -479,7 +479,9 @@ function pnpmCompare(
       if (had !== undefined && wanted !== undefined && had !== wanted)
         return `${pkg} is installed from other bytes than the lockfile names`
       seen.add(key)
-      queue.push(linkedAsLockfile(key, reached) ?? reached)
+      const next = linkedAsLockfile(key, reached)
+      if (typeof next === 'string') return next
+      queue.push(next ?? reached)
     }
   }
   return undefined
@@ -491,14 +493,18 @@ function pnpmCompare(
  * same key (`launch-editor@2.14.1`'s shell-quote: 1.12.0 recorded, 1.10.0
  * linked), so every run was refused until an unfiltered install. Where the
  * record and the lockfile disagree on a package's dependencies, its links
- * in `node_modules/.pnpm` decide: the lockfile's, when each one links there.
+ * in `node_modules/.pnpm` decide: the lockfile's, when each one links there,
+ * and a mismatch when one still links to the record's.
  */
 function storeLinks(
   root: string,
   want: import('./pnpm.js').Lockfile,
   tree: import('./pnpm.js').Lockfile,
   modules: string,
-): (key: string, reached: ReadonlyMap<string, string>) => ReadonlyMap<string, string> | undefined {
+): (
+  key: string,
+  reached: ReadonlyMap<string, string>,
+) => ReadonlyMap<string, string> | string | undefined {
   const store = path.join(root, 'node_modules', '.pnpm')
   const max = Number(/"virtualStoreDirMaxLength":\s*(\d+)/.exec(modules)?.[1] ?? 120)
   // pnpm's `depPathToFilename` (lockfile v9 keys): a long or mixed-case
@@ -537,8 +543,19 @@ function storeLinks(
         if (target !== undefined) return undefined
         continue
       }
-      // The walk goes on through the record: a dependency it lacks is unchecked.
       const next = pnpmLock().snapshotKey(want, name, v)
+      // Still linked where the record says: an override (`is-odd>is-number`)
+      // moved to a version installed for another package added no package.
+      if (had !== undefined) {
+        const was = dirOf(pnpmLock().snapshotKey(tree, name, had))
+        if (
+          was !== undefined &&
+          was !== dirOf(next) &&
+          target === path.join(store, was, 'node_modules', name)
+        )
+          return `${key}'s ${name} is ${had}, the lockfile names ${v}`
+      }
+      // The walk goes on through the record: a dependency it lacks is unchecked.
       if (!tree.snapshots.has(next)) return undefined
       const to = dirOf(next)
       if (to === undefined || target !== path.join(store, to, 'node_modules', name))
@@ -793,9 +810,9 @@ function yarnBerryCompare(
       }
     }
   }
-  // The catalogs it read: an edit naming another entry, before the install,
-  // leaves yarn.lock and the state as they were.
-  return { dirs: [yarnLock().YARNRC], leftOut }
+  // The catalogs and overrides it read: an edit naming another entry, before
+  // the install, leaves yarn.lock and the state as they were.
+  return { dirs: [yarnLock().YARNRC, 'package.json'], leftOut }
 }
 
 /**
@@ -880,8 +897,9 @@ function yarnStoreCompare(lock: import('./yarn.js').Lockfile, root: string): Ver
     // None: no catalog to read.
   }
   const leftOut = new Map<string, string>()
-  // A relink rewrites a workspace's node_modules and no marker.
-  const dirs = [yarnLock().YARNRC]
+  // A relink rewrites a workspace's node_modules and no marker; an override
+  // moved to an entry yarn.lock already keys leaves it byte for byte.
+  const dirs = [yarnLock().YARNRC, 'package.json']
   for (const [dir, deps] of yarnLock().directVersions(lock, yarnLock().catalogsOf(rc))) {
     dirs.push(path.posix.join(dir, 'node_modules'))
     const own =

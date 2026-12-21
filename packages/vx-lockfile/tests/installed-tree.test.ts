@@ -1174,9 +1174,7 @@ snapshots:
       expect(await run(pnpm())).toBe('ok')
       // CONTROL: the store still links the old one (a pull with no install).
       await linkTo('1.0.0')
-      expect(await run(pnpm())).toContain(
-        'kind-of@1.0.0 is installed, and the lockfile does not list it',
-      )
+      expect(await run(pnpm())).toContain('kind-of is 1.0.0, the lockfile names 2.0.0')
       // CONTROL: a record lacking the lockfile's version checks nothing past it.
       await linkTo('2.0.0')
       await write({
@@ -1193,6 +1191,70 @@ snapshots:
       )
     })
   }
+
+  // pnpm 12.18: an override (`is-odd>is-number`) moving a dependency to a
+  // version another package already installs, lockfile only: no package is
+  // added, and the store still links the record's (walk seed 3308).
+  it('refuses a package the store links to the dependency the record names', async () => {
+    const lock = (child: string): string => `lockfileVersion: '9.0'
+
+importers:
+
+  .: {}
+
+  packages/a:
+    dependencies:
+      is-number:
+        specifier: 5.0.0
+        version: 5.0.0
+      kind-of:
+        specifier: 1.0.0
+        version: 1.0.0
+
+packages:
+
+  is-number@5.0.0:
+    resolution: {integrity: sha512-5.0.0}
+
+  kind-of@1.0.0:
+    resolution: {integrity: sha512-k1}
+
+  kind-of@2.0.0:
+    resolution: {integrity: sha512-k2}
+
+snapshots:
+
+  is-number@5.0.0:
+    dependencies:
+      kind-of: ${child}
+
+  kind-of@1.0.0: {}
+
+  kind-of@2.0.0: {}
+`
+    const store = path.join(root, 'node_modules', '.pnpm')
+    const link = path.join(store, 'is-number@5.0.0', 'node_modules', 'kind-of')
+    await write({
+      ...MANIFESTS,
+      'pnpm-workspace.yaml': 'packages:\n  - packages/*\n',
+      'pnpm-lock.yaml': lock('2.0.0'),
+      'node_modules/.pnpm/lock.yaml': lock('1.0.0'),
+      'node_modules/.modules.yaml': '{\n  "nodeLinker": "isolated"\n}\n',
+      'packages/a/node_modules/is-number/package.json': pkg('5.0.0'),
+      'packages/a/node_modules/kind-of/package.json': '{ "name": "kind-of", "version": "1.0.0" }',
+    })
+    for (const v of ['1.0.0', '2.0.0'])
+      await mkdir(path.join(store, `kind-of@${v}`, 'node_modules', 'kind-of'), { recursive: true })
+    await mkdir(path.dirname(link), { recursive: true })
+    await symlink('../../kind-of@1.0.0/node_modules/kind-of', link)
+    expect(await run(pnpm())).toBe(
+      "node_modules was installed from a different pnpm-lock.yaml (is-number@5.0.0's kind-of is 1.0.0, the lockfile names 2.0.0) — run `pnpm install`",
+    )
+    // CONTROL: the install relinks it.
+    await rm(link)
+    await symlink('../../kind-of@2.0.0/node_modules/kind-of', link)
+    expect(await run(pnpm())).toBe('ok')
+  })
 
   it('refuses an importer linking another version than the lockfile names', async () => {
     await write({
@@ -1749,6 +1811,7 @@ is-number@5.0.0:
     const past = new Date(Date.now() - 60_000)
     for (const rel of [
       'yarn.lock',
+      'package.json',
       'node_modules',
       'node_modules/.store',
       'packages/a/node_modules',
@@ -1784,6 +1847,16 @@ is-number@5.0.0:
       'yarn.lock': oddLock('is-number@npm:6.0.0, is-number@npm:^6.0.0'),
     })
     expect(await run(yarn())).toBe('ok')
+    // An override from 6 to 7 leaves yarn.lock as it was, past a kept verdict
+    // (Yarn 4.19, walk seed 3005).
+    const to = (v: string) => OVERRIDE.replace('"7.0.0"', `"${v}"`)
+    await write({ 'package.json': to('6.0.0'), 'yarn.lock': oddLock('is-number@npm:6.0.0') })
+    const past = new Date(Date.now() - 60_000)
+    for (const rel of ['yarn.lock', 'package.json', 'node_modules', 'node_modules/.store'])
+      await utimes(path.join(root, rel), past, past)
+    expect(await run(yarn())).toBe('ok')
+    await write({ 'package.json': to('7.0.0') })
+    expect(await run(yarn())).toContain("is-odd 3.0.1's is-number is 6.0.0")
   })
 
   it('refuses a Yarn 2+ package whose dependency an override moved, where Node finds it', async () => {
