@@ -399,6 +399,7 @@ function pnpmCompare(
     // None: judged as hoisted, the safe side.
   }
   const isolated = /"nodeLinker":\s*"isolated"/.test(modules)
+  const hoisted = hoistedAt(modules)
   const skipped = new Set<string>()
   for (const [importer, deps] of tree.importers) {
     const wanted = want.importers.get(importer)
@@ -436,6 +437,16 @@ function pnpmCompare(
     )
     for (const name of prod) {
       if (!deps.has(name)) return `${whose(importer)} ${name} ${wanted.get(name)} is not installed`
+    }
+    // A filtered install can lay a workspace's dependencies from another
+    // lockfile and keep its record: where the hoisted linker put them says
+    // what Node finds (walk seed 3628, pnpm 12.18).
+    for (const [name, version] of hoisted === undefined ? [] : deps) {
+      if (/^(link|file|workspace):/.test(version)) continue
+      const found = hoisted!.find(importer === '' ? '.' : importer, name)
+      const key = pnpmLock().snapshotKey(want, name, version)
+      if (found !== undefined && found !== key)
+        return `${whose(importer)} ${name} is ${found.slice(name.length + 1)}, the lockfile names ${version}`
     }
   }
   // A workspace the record lacks (a pull added it after the install) or a

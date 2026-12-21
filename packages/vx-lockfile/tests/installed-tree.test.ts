@@ -1291,6 +1291,30 @@ snapshots:
     expect(await run(pnpm())).toContain("is-number@5.0.0's kind-of is 1.0.0")
   })
 
+  // pnpm 12.18: a filtered install laid packages/a's is-number from another
+  // lockfile and kept a's record, which agrees with the lockfile checked
+  // out after it (walk seed 3628).
+  it('refuses an importer whose hoisted dependency is another version than its record', async () => {
+    const modules = (at: string) =>
+      JSON.stringify({
+        nodeLinker: 'hoisted',
+        hoistedLocations: { [`is-number@${at}`]: ['packages/a/node_modules/is-number'] },
+      })
+    await write({
+      ...MANIFESTS,
+      'pnpm-workspace.yaml': 'packages:\n  - packages/*\n',
+      'pnpm-lock.yaml': pnpmLock('7.0.0'),
+      'node_modules/.pnpm/lock.yaml': pnpmLock('7.0.0'),
+      'node_modules/.modules.yaml': modules('5.0.0'),
+      'packages/a/node_modules/is-number/package.json': pkg('5.0.0'),
+    })
+    expect(await run(pnpm())).toBe(
+      "node_modules was installed from a different pnpm-lock.yaml (packages/a's is-number is 5.0.0, the lockfile names 7.0.0) — run `pnpm install`",
+    )
+    await write({ 'node_modules/.modules.yaml': modules('7.0.0') })
+    expect(await run(pnpm())).toBe('ok')
+  })
+
   it('refuses an importer linking another version than the lockfile names', async () => {
     await write({
       ...MANIFESTS,
