@@ -124,8 +124,8 @@ export class OutputGuard {
   /**
    * Before attempt `attempt`: clean the declared outputs (before EVERY
    * attempt, so a stale prior-build artifact can't survive into a fresh
-   * run, and a failed attempt's partial outputs can't leak into the next;
-   * gated on WRITES so a `--no-cache` run leaves the user's tree alone).
+   * run, and a failed attempt's partial outputs can't leak into the next),
+   * whatever the cache policy: `--no-cache` cleans too.
    */
   async prepare(attempt: number, held?: ReadonlyMap<string, string>): Promise<void> {
     const { args, policy, cleanArgs, wsCleanArgs } = this

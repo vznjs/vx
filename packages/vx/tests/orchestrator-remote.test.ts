@@ -2101,13 +2101,12 @@ describe('cache layer: hasRemote is the remote-layer signal', () => {
   it(
     'a remote-only write policy with no remote stays clamped inert',
     async () => {
-      // An unclamped `remote:w` made execute-task believe a save would
-      // happen, so it wiped the declared outputs before every exec for a
-      // save that goes NOWHERE: `--no-cache`'s "leave the tree alone".
+      // An unclamped `remote:w` made execute-task plan a save that goes
+      // NOWHERE: the run's policy names no remote axis without a remote.
       const fixture = await makeFixture('vx-remote-e2e-')
       try {
-        const dir = await addProject(fixture.root, 'app', {
-          files: { 'src/in.txt': 'v1', 'stray.txt': 'UNTOUCHED' },
+        await addProject(fixture.root, 'app', {
+          files: { 'src/in.txt': 'v1' },
           config: `
             export default {
               tasks: {
@@ -2119,14 +2118,24 @@ describe('cache layer: hasRemote is the remote-layer signal', () => {
             }
           `,
         })
+        const policies: string[] = []
         const res = await run({
           cwd: fixture.root,
           tasks: ['build'],
           cache: { localRead: true, localWrite: false, remoteRead: true, remoteWrite: true },
           log: silentLogger(fixture),
+          telemetrySinks: [
+            {
+              onRecord: (r) => {
+                const p = (r as { run?: { cachePolicy?: string } }).run?.cachePolicy
+                if (p !== undefined) policies.push(p)
+              },
+            },
+          ],
         })
         expect(res.ok).toBe(true)
-        expect(await Bun.file(path.join(dir, 'stray.txt')).text()).toBe('UNTOUCHED')
+        expect(policies).toContain('local:r,remote:')
+        expect(policies).not.toContain('local:r,remote:rw')
       } finally {
         await rm(fixture.root, { recursive: true, force: true })
       }

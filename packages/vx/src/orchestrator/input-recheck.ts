@@ -371,10 +371,9 @@ export async function uncachedInputHeld(
  * tool judging by mtime (`tsc -b`, make) found itself up to date, passed,
  * and the old bytes were saved under the edit's key. Dated back to just
  * before the run began, they are older than any edit made while it ran.
- * An uncached task's outputs are cleaned as a cached task's are, except
- * where no write axis is on (`--no-cache`): kept there, its next run
- * passed over the old bytes, and a cached dependant saved them under the
- * edit's key.
+ * An uncached task's outputs are cleaned as a cached task's are; one that
+ * keeps them (`outputs.clean: false`) is dated, or its next run passed
+ * over the old bytes and a cached dependant saved them under the edit's key.
  */
 async function backdateKeptOutputs(m: MissRun): Promise<void> {
   const { policy } = m

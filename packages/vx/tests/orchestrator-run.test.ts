@@ -592,9 +592,9 @@ describe('orchestrator e2e — restores, groups, streams, plan and records', () 
   )
 
   it(
-    'does not clean output paths when cache is disabled (--no-cache)',
+    'cleans output paths when cache is disabled (--no-cache)',
     async () => {
-      const dir = await addProject(fixture.root, 'no-cache-no-clean', {
+      const dir = await addProject(fixture.root, 'no-cache-cleans', {
         files: { 'src/x.txt': 'v1' },
         config: `
           export default {
@@ -618,9 +618,10 @@ describe('orchestrator e2e — restores, groups, streams, plan and records', () 
         log: silentLogger(fixture),
       })
       expect(r.outcomes[0]?.status).toBe('success')
-      // --no-cache means "don't manage outputs either" — the user is
-      // debugging, leave their files alone.
-      expect(existsSync(path.join(dir, 'dist/manual.txt'))).toBe(true)
+      // Clearing is running, not caching: a --no-cache run starts from
+      // the outputs a clean build would.
+      expect(existsSync(path.join(dir, 'dist/manual.txt'))).toBe(false)
+      expect(await readFile(path.join(dir, 'dist/a.txt'), 'utf8')).toBe('a\n')
     },
     TIMEOUT,
   )

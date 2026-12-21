@@ -2053,8 +2053,9 @@ each path.
   restored and in the key, even when no `inputs.files` glob reaches it.
 - A run that removes a tracked output saves nothing: no hit could replay
   the removal.
-- `files: []`: no clean. Nor with no cache write (`--no-cache`,
-  `--cache-policy=local:r`). `--force` keeps cache writes on, so it cleans.
+- `files: []`: no clean.
+- Every run cleans, whatever the cache policy: `--no-cache`,
+  `--cache-policy=local:r` and `--force` all clean first.
 - A same-project dependency that writes into `dist/` with no outputs of
   its own (an `ng-packagr` step before a `build` over `dist/**`): the
   clean deletes its files.

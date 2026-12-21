@@ -1070,7 +1070,7 @@ local:r`, `--no-cache`, a failed command, or a check before the key's)
 may never re-check its key, so its kept outputs are always dated so:
 make leaves what a failing recipe wrote. So are a task's that
 `--fail-fast` or Ctrl-C killed, and an uncached task's declared outputs
-it kept (`outputs.clean: false`, or `--no-cache`): a cached dependant
+it kept (`outputs.clean: false`): a cached dependant
 folds its key. Dating only moves a file back: one the
 command never rewrote keeps its older date, or an edit made before the
 run would read as built in. A file
@@ -1902,7 +1902,7 @@ a cache baked read-only into a CI image) serves its hits: the run says
 from it; this run saves nothing and records no history. To save, make
 it writable by this user (a container run as root leaves it root's) or
 pass --cache-dir <path>` once, before any task, then restores what it holds and runs the rest without saving
-it. As with `--no-cache`, a miss's outputs are not cleaned before it runs. An empty one has nothing to serve and fails the run before any task:
+it. A miss's outputs are still cleaned before it runs, as under `--no-cache`. An empty one has nothing to serve and fails the run before any task:
 `cache directory <path> is not writable (EACCES: …)`, with
 `--cache-dir <path>` as the way out. So does one whose entries live in
 the shared store a run with no `VX_CACHE_DIR` filled: `… and holds no
