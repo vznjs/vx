@@ -130,6 +130,7 @@ export const vx: Adapter = {
                         ? { timeout: `${spec.timeout * 1000}ms` }
                         : {}),
                       ...(spec.retries !== undefined ? { retries: spec.retries } : {}),
+                      ...(spec.allowFailure ? { allowFailures: ['*'] } : {}),
                       ...(spec.persistent
                         ? {
                             persistent:

@@ -35,6 +35,7 @@ export const viteTask: Adapter = {
     'task-pattern': 'Dependencies name tasks exactly: no pattern over task names.',
     timeout: 'Vite Task has no per-task time limit.',
     retries: 'Vite Task does not retry a failed task.',
+    'allow-failure': 'No Vite Task task may fail without failing the run.',
     persistent: 'Vite Task has no long-running task it stops when the run ends.',
     ready: 'Vite Task does not hold a task until another prints a ready line.',
     'runtime-inputs': 'Vite Task inputs are files and variables, never a command’s output.',

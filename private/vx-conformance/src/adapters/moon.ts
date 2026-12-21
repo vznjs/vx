@@ -280,6 +280,7 @@ export const moon: Adapter = {
             ...(spec.cache === false ? { cache: false } : {}),
             ...(spec.timeout !== undefined ? { timeout: spec.timeout } : {}),
             ...(spec.retries !== undefined ? { retryCount: spec.retries } : {}),
+            ...(spec.allowFailure ? { allowFailure: true } : {}),
             ...(spec.mutex !== undefined ? { mutex: spec.mutex } : {}),
             // moon refuses a dependant on a server that does not run in CI; its docs enable it.
             // The command is its own shell (moon's fully qualified form), so moon wraps it in no other.

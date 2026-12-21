@@ -732,6 +732,7 @@
   "failure/timeout-reaps-a-grandchild": "major",
   "failure/timeout-reaps-a-backgrounded-child-ignoring-sigterm": "major",
   "failure/retry-passes-a-flaky-task": "critical",
+  "failure/allowed-failure-passes-the-run": "major",
   "failure/retries-exhausted-fail": "critical",
   "failure/retries-unused-on-success": "major",
   "failure/retry-after-a-signal-death": "critical",

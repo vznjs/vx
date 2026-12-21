@@ -42,6 +42,8 @@ export interface TaskSpec {
   timeout?: number
   /** How many more times a failed attempt runs before the task fails. */
   retries?: number
+  /** `true`: the task may fail, on any exit code, and the run still passes. */
+  allowFailure?: true
   /** Seconds the command may print nothing before the tool kills it and fails it. */
   idleTimeout?: number
   /** Tasks sharing this name never run at the same time, whatever else runs beside them. */
@@ -324,6 +326,8 @@ export type Feature =
   | 'timeout-fraction'
   /** Re-running a failed task before failing it. */
   | 'retries'
+  /** A task that may fail without failing the run. */
+  | 'allow-failure'
   /** A long-running task the tool stops when the run ends. */
   | 'persistent'
   /** Holding a persistent task's dependants until it prints a ready line. */

@@ -249,4 +249,23 @@ export default [
       },
     ],
   }),
+
+  defineCase({
+    id: 'failure/allowed-failure-passes-the-run',
+    category: 'failure',
+    kind: 'correctness',
+    title: 'A task allowed to fail runs, fails, and the run still passes',
+    why: 'A deploy to a preview host or an end-to-end suite against a shared service can fail for reasons outside the change. Marking that one task as allowed to fail keeps it from blocking a merge while it still runs and reports. A run that fails anyway leaves the flaky task blocking every merge; a run that skips it hides it.',
+    from: ['allow-failures'],
+    needs: ['allow-failure'],
+    workspace: a({
+      deploy: { command: 'echo tried > tried.txt; exit 3', allowFailure: true, cache: false },
+    }),
+    steps: [
+      {
+        run: 'deploy',
+        expect: { exit: 0, ran: ['a#deploy'], files: { 'packages/a/tried.txt': 'tried\n' } },
+      },
+    ],
+  }),
 ]

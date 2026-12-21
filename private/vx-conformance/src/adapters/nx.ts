@@ -52,6 +52,7 @@ export const nx: Adapter = {
       'Nx selects projects by name, pattern or tag; no selector adds their dependencies or dependents.',
     timeout: 'Nx has no per-task time limit.',
     retries: 'Nx does not retry a failed task.',
+    'allow-failure': 'No Nx task may fail without failing the run.',
     continue: 'Nx never runs a task whose dependency failed.',
     'read-only-cache': 'Nx has no run that reads the cache and writes nothing to it.',
     'dry-run': 'Nx has no run that plans and runs nothing.',
