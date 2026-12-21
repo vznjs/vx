@@ -619,11 +619,27 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
           })
           installedPerRun.set(ctx, installed)
         }
-        // A workspace the install left out refuses only its own tasks.
-        const refusal = (await installed).get(
-          path.relative(ctx.workspaceRoot, task.projectDir).split(path.sep).join('/') || '.',
-        )
-        if (refusal !== undefined) throw new UserError(refusal)
+        // A workspace the install left out refuses only its own tasks, and
+        // those of a workspace reaching it: its code loads the wrong copy too.
+        const leftOut = await installed
+        if (leftOut.size > 0) {
+          const member =
+            path.relative(ctx.workspaceRoot, task.projectDir).split(path.sep).join('/') || '.'
+          const links = await claim.links(ctx)
+          const seen = new Set([member])
+          for (const dir of seen) {
+            const refusal = leftOut.get(dir)
+            if (refusal !== undefined) throw new UserError(refusal)
+            const importer = links?.get(dir)
+            if (importer === undefined) continue
+            for (const next of [
+              ...Object.values(importer.deps),
+              ...Object.values(importer.peers),
+              ...(importer.transitive ?? []),
+            ])
+              seen.add(next)
+          }
+        }
         break
       }
       if (deps === undefined) {

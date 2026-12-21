@@ -648,6 +648,17 @@ describe('npm(): node_modules/.package-lock.json', () => {
     expect(await run(npm(), 'packages/c')).toBe(
       "node_modules was installed from a different package-lock.json (packages/c's ms is 2.1.3, the lockfile names 2.1.2) — run `npm install`",
     )
+    // a, installed, depending on c: a's code loads c's wrong copy too.
+    const dependant = structuredClone(lock)
+    dependant.packages['packages/a'] = {
+      version: '1.0.0',
+      dependencies: { 'is-number': '^6.0.0', c: '1.0.0' },
+    }
+    await write({ 'package-lock.json': JSON.stringify(dependant) })
+    expect(await run(npm())).toBe(
+      'node_modules was installed from a different package-lock.json (node_modules/c is not installed) — run `npm install`',
+    )
+    await write({ 'package-lock.json': JSON.stringify(lock) })
     // CONTROL: the install puts c's own copy beside it.
     await write(
       npmInstall(
@@ -1408,6 +1419,14 @@ kleur@4.1.5:
     const checkout = new Date(Date.now() - 90_000)
     await utimes(path.join(root, 'packages/a/package.json'), checkout, checkout)
     expect(await run(yarn(), '.')).toBe('ok')
+    // The root depending on a: its code loads a's wrong copy too.
+    await write({
+      'yarn.lock': bumped.replace(
+        '"root@workspace:."\n  dependencies:\n',
+        '"root@workspace:."\n  dependencies:\n    a: "workspace:packages/a"\n',
+      ),
+    })
+    expect(await run(yarn(), '.')).toBe(refused("packages/a's"))
     // CONTROL: the install puts a's own copy beside it, and the root's.
     await write({
       'node_modules/.yarn-state.yml': `${before}\n"a@workspace:packages/a":\n  locations:\n    - "node_modules/a"\n\n"is-number@npm:7.0.0":\n  locations:\n    - "packages/a/node_modules/is-number"\n`,
