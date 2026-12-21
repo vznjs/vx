@@ -536,33 +536,41 @@ function yarnClassicCompare(
     if (resolved(d) !== url)
       return `${d} is installed from ${String(url)}, the lockfile names ${resolved(d)}`
   }
-  // A workspace the install did not lay out (a pull added it): yarn.lock
-  // moves only for a new range, so with every range already locked nothing
-  // here changed. Node found the root's hoisted copy, its task built against
-  // it and was saved under the key its range names. Refused, for its own
-  // tasks only.
+  // yarn.lock moves only for a range it did not hold: a pull that adds a
+  // workspace, or moves one's range to a version another workspace already
+  // locks, changes nothing above. Node found the copy the last install laid
+  // out, the task built against it and was saved under the key the new
+  // range names. So each workspace's dependencies are read where Node finds
+  // them. One the install laid out refuses the run; one it did not (named
+  // in no `topLevelPatterns`) only its own tasks.
   const installed = new Set(
     Array.isArray(record['topLevelPatterns']) ? record['topLevelPatterns'].map(String) : [],
   )
+  const production = Array.isArray(record['flags']) && record['flags'].includes('production')
+  const fields = production
+    ? ['dependencies', 'optionalDependencies']
+    : ['dependencies', 'devDependencies', 'optionalDependencies']
   for (const dir of workspaces) {
-    if (dir === '.' || dir === '') continue
     let manifest: Json
     try {
       manifest = obj(JSON.parse(readUtf8(path.join(root, dir, 'package.json'))))
     } catch {
       continue
     }
-    if (installed.has(`${String(manifest['name'])}@${String(manifest['version'])}`)) continue
-    const fields = ['dependencies', 'devDependencies', 'optionalDependencies']
+    const laidOut =
+      dir === '.' ||
+      dir === '' ||
+      installed.has(`${String(manifest['name'])}@${String(manifest['version'])}`)
     for (const [name, range] of fields.flatMap((f) => Object.entries(obj(manifest[f])))) {
       const id = lock.descriptors.get(`${name}@${String(range)}`)
       const want = id === undefined ? undefined : clean(lock.entries.get(id)?.version)
       if (want === undefined) continue
       const found = foundFrom(root, dir, name)
-      if (found !== undefined && found !== want) {
-        leftOut.set(dir, `${dir}'s ${name} is ${found}, the lockfile names ${want}`)
-        break
-      }
+      if (found === undefined || found === want) continue
+      const mismatch = `${whose(dir)} ${name} is ${found}, the lockfile names ${want}`
+      if (laidOut) return mismatch
+      leftOut.set(dir, mismatch)
+      break
     }
   }
   const flags = record['flags']
@@ -1135,9 +1143,10 @@ const INSTALL_CHECKS: Readonly<Record<string, InstallCheck>> = {
         return { mismatch: yarnStoreCompare(parsed, root) }
       const leftOut = new Map<string, string>()
       const mismatch = yarnClassicCompare(parsed, marker!.text, root, workspaces, leftOut)
-      // A workspace a pull added moves no file read here when yarn.lock
-      // held its ranges: the folders above each workspace do.
-      const dirs = new Set<string>()
+      // A pull that moves only a manifest, or adds a workspace, moves no
+      // file read here when yarn.lock held its ranges: the manifests and the
+      // folders above them do.
+      const dirs = new Set<string>(workspaces.map((w) => path.posix.join(w, 'package.json')))
       for (const dir of workspaces) {
         let d = path.posix.dirname(dir)
         while (d !== '.' && d !== '' && !dirs.has(d)) {

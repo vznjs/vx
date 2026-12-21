@@ -294,7 +294,9 @@ So a run whose cached tasks key on the lockfile **refuses while `node_modules` i
 
 - Yarn 1: `node_modules/.yarn-integrity`.
 
-  A workspace it does not name (a pull added it) is read too. Where Node finds a dependency of it at another version, only its own tasks are refused.
+  yarn.lock moves only for a range it did not hold, so each workspace's dependencies are read where Node finds them.
+
+  A workspace it does not name (a pull added it) refuses only its own tasks.
 
 - Yarn 2+: `node_modules/.yarn-state.yml`. It reads each package installed, then each workspace it lists: its registry dependencies' versions where Node resolves them.
 
