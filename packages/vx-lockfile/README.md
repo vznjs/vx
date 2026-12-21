@@ -415,6 +415,8 @@ The answer is a pure function of the files compared. So a match is kept in the c
 
 A warm run stats them and compares nothing. A changed lockfile compares all again.
 
+The root `node_modules` directory is always one: another tool's install (a `bun install` over npm's tree) replaces packages and leaves the record as it was.
+
 Under `bun()` the stat identities are the root's and each workspace's `node_modules` directory, which a relink or a replaced package moves, and each patch file.
 
 A run that parsed a changed lockfile for its key compares from that parse, not a second one.
