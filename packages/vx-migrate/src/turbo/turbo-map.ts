@@ -550,6 +550,15 @@ function declares(meta: PackageMeta, dependency: string): boolean {
   })
 }
 
+/** Every name `declares` answers yes to. */
+function declaredNames(meta: PackageMeta): string[] {
+  const pj = meta.packageJson as unknown as Record<string, unknown>
+  return ['dependencies', 'devDependencies', 'optionalDependencies'].flatMap((field) => {
+    const deps = pj[field]
+    return typeof deps === 'object' && deps !== null ? Object.keys(deps) : []
+  })
+}
+
 /** A script value that can become `exec.command` verbatim. */
 function usableScript(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0
@@ -1301,10 +1310,14 @@ export async function mapTurboWorkspace(
   // `cache: false` does not stop it: a key-only node stores nothing, and
   // Turbo's no-op hashes the package's files cached or not.
   const keyOnly = new Map<string, Set<string>>()
+  const declaredBy = new Map<string, Set<string>>()
+  for (const m of metas)
+    for (const d of declaredNames(m))
+      if (d !== m.name) declaredBy.set(d, (declaredBy.get(d) ?? new Set()).add(m.name))
   for (const meta of metas) {
     const scripts = packageScripts(meta)
     const { defined, defFor } = definitions(meta)
-    const depended = metas.some((m) => m !== meta && declares(m, meta.name))
+    const depended = declaredBy.has(meta.name)
     for (const name of defined) {
       const def = defFor(name)
       const stops = depended && caretNames.has(name) && !(def?.dependsOn ?? []).includes(`^${name}`)
@@ -1813,31 +1826,37 @@ function pruneUnreachedPersistentNotes(
   note: string,
 ): void {
   const byName = new Map(metas.map((m) => [m.name, m]))
-  const below = (name: string): Set<string> => {
-    const seen = new Set<string>()
-    const queue = [name]
-    while (queue.length > 0) {
-      const m = byName.get(queue.pop()!)
-      if (m === undefined) continue
-      for (const d of metas)
-        if (!seen.has(d.name) && d.name !== name && declares(m, d.name)) {
-          seen.add(d.name)
-          queue.push(d.name)
-        }
-    }
-    return seen
-  }
+  const direct = new Map(metas.map((m) => [m.name, declaredNames(m).filter((d) => byName.has(d))]))
   const reached = new Set<string>()
+  // One walk per task name, from every package that waits on it: a walk per
+  // package and task costs the packages cubed.
+  const carets = new Map<string, Set<string>>()
   for (const p of projects)
     for (const t of p.tasks) {
       const deps = t.task?.['dependsOn']
       if (!Array.isArray(deps)) continue
       for (const d of deps) {
         if (typeof d !== 'string') continue
-        if (d.startsWith('^')) for (const q of below(p.name)) reached.add(`${q}#${d.slice(1)}`)
-        else reached.add(d.includes('#') ? d : `${p.name}#${d}`)
+        if (d.startsWith('^')) {
+          const task = d.slice(1)
+          if (!carets.has(task)) carets.set(task, new Set())
+          carets.get(task)!.add(p.name)
+        } else reached.add(d.includes('#') ? d : `${p.name}#${d}`)
       }
     }
+  for (const [task, from] of carets) {
+    const seen = new Set<string>()
+    const queue = [...from]
+    while (queue.length > 0) {
+      const name = queue.pop()!
+      for (const d of direct.get(name) ?? [])
+        if (d !== name && !seen.has(d)) {
+          seen.add(d)
+          reached.add(`${d}#${task}`)
+          queue.push(d)
+        }
+    }
+  }
   for (const p of projects)
     for (const t of p.tasks) {
       if (reached.has(`${p.name}#${t.name}`)) continue
