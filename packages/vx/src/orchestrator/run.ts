@@ -1658,10 +1658,10 @@ async function runOnBus(
     deferRemovals(path.join(workspaceRoot, '.vx', 'cache', 'trash'))
     // `exec.allowFailures`: a failure its list allows is marked as the task
     // ends, before fail-fast reads it; `--allow-failures=false` marks none.
-    const allowing =
-      options.allowFailures === false
-        ? (p: Promise<TaskOutcome>) => p
-        : (p: Promise<TaskOutcome>) => p.then(markAllowed)
+    // A run with no list adds nothing per task.
+    const marks =
+      options.allowFailures !== false &&
+      [...nodes.values()].some((n) => (n.config.exec?.allowFailures?.length ?? 0) > 0)
     const runNode = (node: TaskNode, upstream: TaskOutcome[]): Promise<TaskOutcome> => {
       const skip = platformSkip(node)
       if (skip !== undefined) return Promise.resolve(skip)
@@ -1781,7 +1781,7 @@ async function runOnBus(
         thrownSaid.set(node.id, said)
         log.taskStderr(node, said)
       },
-      execute: (node, upstream) => allowing(runNode(node, upstream)),
+      execute: marks ? (node, upstream) => runNode(node, upstream).then(markAllowed) : runNode,
       // A group runs nothing, and a restore-tier hit whose tree is
       // current restores nothing: settled in place, unless a taint may ride it.
       ...(taintSeeds.size === 0
