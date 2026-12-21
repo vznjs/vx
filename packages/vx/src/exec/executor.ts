@@ -300,8 +300,8 @@ export interface TaskInputs {
   readonly workspaceRuntime: ReadonlyArray<{ readonly command: string; readonly output: string }>
   /**
    * Dependencies whose keys are folded. `outputs` lists each one's declared
-   * output files (workspace-relative POSIX), restored before this task runs,
-   * for an executor shipping an input root. A non-cacheable dependency's are
+   * output files and empty folders (workspace-relative POSIX), restored before
+   * this task runs, for an executor shipping an input root. A non-cacheable dependency's are
    * its outputs on disk; a cacheable one without a local entry lists none.
    */
   readonly upstream: ReadonlyArray<{

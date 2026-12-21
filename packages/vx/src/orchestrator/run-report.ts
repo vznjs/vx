@@ -8,8 +8,8 @@
 import {
   type RemoteTraffic,
   packRunOutputs,
-  resolveOutputs,
-  resolveWorkspaceOutputs,
+  resolveOutputTree,
+  resolveWorkspaceOutputTree,
   runEntryName,
 } from '../cache/index.js'
 import type { CiContext } from './run-context.js'
@@ -43,19 +43,24 @@ export function keepsFailures(where: unknown, ci: boolean): boolean {
 /** Concurrent run-entry writes; more queue. */
 const KEEP_CONCURRENCY = 8
 
-/** The files `node`'s declared outputs match on disk now, workspace-relative and sorted. */
+/**
+ * The files `node`'s declared outputs match on disk now, workspace-relative and
+ * sorted; with `emptyDirs`, the empty folders they match too, as an entry lists.
+ */
 export async function outputsLeft(
   node: TaskNode,
   workspaceRoot: string,
   nestedProjectDirs: string[],
+  emptyDirs = false,
 ): Promise<string[]> {
   const declared = node.config.outputs
   if (declared === undefined) return []
   const [own, ws] = await Promise.all([
-    resolveOutputs({ projectDir: node.projectDir, outputs: declared.files, nestedProjectDirs }),
-    resolveWorkspaceOutputs({ workspaceRoot, outputs: declared.workspaceFiles ?? [] }),
+    resolveOutputTree({ projectDir: node.projectDir, outputs: declared.files, nestedProjectDirs }),
+    resolveWorkspaceOutputTree({ workspaceRoot, outputs: declared.workspaceFiles ?? [] }),
   ])
-  return [...new Set([...own, ...ws].map((p) => relPosix(workspaceRoot, p)))].sort()
+  const left = [own, ws].flatMap((t) => (emptyDirs ? [...t.files, ...t.emptyDirs] : t.files))
+  return [...new Set(left.map((p) => relPosix(workspaceRoot, p)))].sort()
 }
 
 /** Keeps each task's run bytes as it ends, and names them in the run's report. */

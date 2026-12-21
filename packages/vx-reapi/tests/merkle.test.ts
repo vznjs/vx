@@ -201,6 +201,7 @@ describe('an upstream output nested under another upstream Tree graft', () => {
       const dir = decodeDirectory(byHash.get(hash)!)
       for (const f of dir.files) out.push(`${at}${f.name}`)
       for (const s of dir.symlinks) out.push(`${at}${s.name} -> ${s.target}`)
+      if (dir.files.length + dir.symlinks.length + dir.directories.length === 0) out.push(at)
       for (const d of dir.directories) walk(d.digest.hash, `${at}${d.name}/`)
     }
     walk(tree.root.hash, '')
@@ -280,6 +281,17 @@ describe('an upstream output nested under another upstream Tree graft', () => {
       'app/node_modules/liba/index.js',
     ])
     expect(tree.shadowed).toEqual([])
+  })
+
+  it("an upstream's empty folder on this disk is in the tree", async () => {
+    await mkdir(path.join(ws, 'lib', 'dist', 'tmp'), { recursive: true })
+    const tree = await buildInputTree({
+      workspaceRoot: ws,
+      paths: ['lib/dist/tmp'],
+      expected: new Map(),
+      treeGrafts: [install],
+    })
+    expect(listing(tree)).toEqual(['app/node_modules/liba/index.js', 'lib/dist/tmp/'])
   })
 
   it('a declared input under it is still replaced and reported (control)', async () => {

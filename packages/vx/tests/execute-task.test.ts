@@ -2395,7 +2395,7 @@ describe('execute-task — the executor input set is ADDRESSED and ORDERED', () 
           {
             exec: {
               command:
-                'mkdir -p dist ../shared && echo p > dist/lib.js && echo w > ../shared/gen.txt',
+                'mkdir -p dist/tmp ../shared/tmp && echo p > dist/lib.js && echo w > ../shared/gen.txt',
             },
             inputs: { files: ['package.json'] },
             outputs: { files: ['dist/**'], workspaceFiles: ['shared/**'] },
@@ -2433,7 +2433,9 @@ describe('execute-task — the executor input set is ADDRESSED and ORDERED', () 
 
         expect(seen?.inputs?.upstream[0]?.outputs?.slice().sort()).toEqual([
           'proj/dist/lib.js',
+          'proj/dist/tmp',
           'shared/gen.txt',
+          'shared/tmp',
         ])
       } finally {
         await closeBench(b)
@@ -2516,7 +2518,7 @@ describe('execute-task — the executor input set is ADDRESSED and ORDERED', () 
         const producer = node(
           b,
           {
-            exec: { command: 'mkdir -p gen && echo g > gen/out.txt' },
+            exec: { command: 'mkdir -p gen/tmp && echo g > gen/out.txt' },
             inputs: { files: ['package.json'] },
             outputs: { files: ['gen/**'] },
           },
@@ -2545,7 +2547,7 @@ describe('execute-task — the executor input set is ADDRESSED and ORDERED', () 
         )
         await executeTask({ ...baseArgs(b, consumer, log), upstream: [made], executor: capturing })
         expect(seen?.inputs?.upstream.map((u) => [u.taskId, u.outputs])).toEqual([
-          ['proj#gen', ['proj/gen/out.txt']],
+          ['proj#gen', ['proj/gen/out.txt', 'proj/gen/tmp']],
         ])
       } finally {
         await closeBench(b)
