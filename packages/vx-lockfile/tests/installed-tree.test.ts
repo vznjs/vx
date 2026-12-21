@@ -1866,15 +1866,30 @@ is-number@5.0.0:
     expect(await run(yarn())).toBe(
       "node_modules was installed from a different yarn.lock (packages/a's is-number is 7.0.0, the lockfile names 5.0.0) — run `rm -rf packages/a/node_modules/is-number` and `yarn install`",
     )
-    // CONTROL: a copy the state lists is Yarn's own, so the install fixes it.
+    // One the state lists at another version than is there (walk seed 7533):
+    // Yarn trusts its state, and lays nothing anew.
+    const listed = yarnState('5.0.0').replace(
+      '"node_modules/is-number"',
+      '"node_modules/is-number"\n    - "packages/a/node_modules/is-number"',
+    )
+    await write({ 'node_modules/.yarn-state.yml': listed })
+    expect(await run(yarn())).toContain(
+      'run `rm -rf packages/a/node_modules/is-number` and `yarn install`',
+    )
+    // CONTROL: a copy the state lists as what is there is Yarn's own stale
+    // install, which the install fixes.
     await write({
-      'node_modules/.yarn-state.yml': yarnState('5.0.0').replace(
-        '"node_modules/is-number"',
-        '"node_modules/is-number"\n    - "packages/a/node_modules/is-number"',
-      ),
+      'yarn.lock': oddLock('is-number@npm:6.0.0'),
+      'node_modules/.yarn-state.yml': `${yarnState('7.0.0')}
+"is-number@npm:6.0.0":
+  locations:
+    - "packages/a/node_modules/is-number"
+`,
+      'node_modules/is-number/package.json': pkg('7.0.0'),
+      'packages/a/node_modules/is-number/package.json': pkg('6.0.0'),
     })
     expect(await run(yarn())).toBe(
-      "node_modules was installed from a different yarn.lock (packages/a's is-number is 7.0.0, the lockfile names 5.0.0) — run `yarn install`",
+      "node_modules was installed from a different yarn.lock (packages/a's is-number is 6.0.0, the lockfile names 7.0.0) — run `yarn install`",
     )
   })
 

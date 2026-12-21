@@ -320,7 +320,7 @@ So a run whose cached tasks key on the lockfile **refuses while `node_modules` i
 
   The root package.json is watched too: such an override can leave yarn.lock as it was.
 
-  A copy at another version that the state does not list (a teammate's `npm install` nested it) is named to remove first: Yarn never prunes it.
+  A copy the state does not list, or lists at another version (a teammate's `npm install`), is named to remove first: Yarn never lays it anew.
 
   An install was full when yarn.lock changed since (`.yarn/install-state.gz` names another, or it is newer) and every unlisted package.json is newer.
 
