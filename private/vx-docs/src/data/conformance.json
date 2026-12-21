@@ -1250,14 +1250,14 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 1992,
-        "can": 1992,
-        "of": 2061
+        "pass": 1993,
+        "can": 1993,
+        "of": 2062
       },
       "correctness": {
-        "pass": 1657,
-        "can": 1657,
-        "of": 1718
+        "pass": 1658,
+        "can": 1658,
+        "of": 1719
       },
       "efficiency": {
         "pass": 335,
@@ -1270,9 +1270,9 @@
         "of": 295
       },
       "failure": {
-        "pass": 141,
-        "can": 141,
-        "of": 153
+        "pass": 142,
+        "can": 142,
+        "of": 154
       },
       "affected": {
         "pass": 196,
@@ -1319,12 +1319,12 @@
       "all": {
         "pass": 1341,
         "can": 1734,
-        "of": 2061
+        "of": 2062
       },
       "correctness": {
         "pass": 1096,
         "can": 1410,
-        "of": 1718
+        "of": 1719
       },
       "efficiency": {
         "pass": 245,
@@ -1339,7 +1339,7 @@
       "failure": {
         "pass": 54,
         "can": 99,
-        "of": 153
+        "of": 154
       },
       "affected": {
         "pass": 151,
@@ -1386,12 +1386,12 @@
       "all": {
         "pass": 1380,
         "can": 1779,
-        "of": 2061
+        "of": 2062
       },
       "correctness": {
         "pass": 1100,
         "can": 1443,
-        "of": 1718
+        "of": 1719
       },
       "efficiency": {
         "pass": 280,
@@ -1406,7 +1406,7 @@
       "failure": {
         "pass": 81,
         "can": 109,
-        "of": 153
+        "of": 154
       },
       "affected": {
         "pass": 143,
@@ -1453,12 +1453,12 @@
       "all": {
         "pass": 980,
         "can": 1338,
-        "of": 2061
+        "of": 2062
       },
       "correctness": {
         "pass": 822,
         "can": 1123,
-        "of": 1718
+        "of": 1719
       },
       "efficiency": {
         "pass": 158,
@@ -1473,7 +1473,7 @@
       "failure": {
         "pass": 56,
         "can": 79,
-        "of": 153
+        "of": 154
       },
       "affected": {
         "pass": 0,
@@ -1520,12 +1520,12 @@
       "all": {
         "pass": 1070,
         "can": 1359,
-        "of": 2061
+        "of": 2062
       },
       "correctness": {
         "pass": 920,
         "can": 1169,
-        "of": 1718
+        "of": 1719
       },
       "efficiency": {
         "pass": 150,
@@ -1540,7 +1540,7 @@
       "failure": {
         "pass": 54,
         "can": 87,
-        "of": 153
+        "of": 154
       },
       "affected": {
         "pass": 0,
@@ -1585,14 +1585,14 @@
     },
     "moon": {
       "all": {
-        "pass": 1211,
-        "can": 1650,
-        "of": 2061
+        "pass": 1212,
+        "can": 1651,
+        "of": 2062
       },
       "correctness": {
-        "pass": 967,
-        "can": 1359,
-        "of": 1718
+        "pass": 968,
+        "can": 1360,
+        "of": 1719
       },
       "efficiency": {
         "pass": 244,
@@ -1605,9 +1605,9 @@
         "of": 295
       },
       "failure": {
-        "pass": 86,
-        "can": 136,
-        "of": 153
+        "pass": 87,
+        "can": 137,
+        "of": 154
       },
       "affected": {
         "pass": 153,
@@ -27867,6 +27867,42 @@
         },
         "moon": {
           "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "failure/allowed-failure-passes-the-run",
+      "ref": "7ih5pu",
+      "category": "failure",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "A task allowed to fail runs, fails, and the run still passes",
+      "why": "A deploy to a preview host or an end-to-end suite against a shared service can fail for reasons outside the change. Marking that one task as allowed to fail keeps it from blocking a merge while it still runs and reports. A run that fails anyway leaves the flaky task blocking every merge; a run that skips it hides it.",
+      "from": [
+        "allow-failures"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "moon": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "n/a",
+          "detail": "No Turborepo task may fail without failing the run; `--continue` only runs the rest."
+        },
+        "nx": {
+          "status": "n/a",
+          "detail": "No Nx task may fail without failing the run."
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "No Vite Task task may fail without failing the run."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "A failed build fails the Nix run: no build may fail and the run still pass."
         }
       }
     },

@@ -405,6 +405,7 @@ export const nix: Adapter = {
     ready: 'A derivation is a build that ends: nothing waits for a ready line.',
     timeout: 'Nix has no time limit of a build’s own (`timeout` is a setting for every build).',
     retries: 'Nix does not retry a failed build.',
+    'allow-failure': 'A failed build fails the Nix run: no build may fail and the run still pass.',
     'runtime-inputs': 'Evaluation reads files and variables, never a command’s output.',
     'pass-through-env': 'A variable reaches a build only as an attribute, which keys it.',
     'dependency-inputs-off':

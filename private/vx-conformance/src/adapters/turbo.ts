@@ -35,6 +35,8 @@ export const turbo: Adapter = {
     'task-pattern': '`dependsOn` names tasks exactly: no pattern over task names.',
     timeout: 'Turborepo has no per-task time limit.',
     retries: 'Turborepo does not retry a failed task.',
+    'allow-failure':
+      'No Turborepo task may fail without failing the run; `--continue` only runs the rest.',
     ready: 'Turborepo does not hold a task until a persistent one prints a ready line.',
     'runtime-inputs': 'Turborepo inputs are files and variables, never a command’s output.',
     'dependency-inputs-off':
