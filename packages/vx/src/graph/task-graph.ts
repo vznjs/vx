@@ -2071,6 +2071,8 @@ function readsRootedOutputs(
 /** One reader of another task's output: where the reader's glob reaches it, root-relative. */
 interface Overlap {
   reader: TaskNode
+  /** The reader's input field: each is judged alone, as one may name an ignored output the other does not. */
+  field: 'files' | 'workspaceFiles'
   writer: TaskNode
   /** The fixed prefix of each of the reader's globs, per brace alternative, that meets the output. */
   prefixes: string[]
@@ -2305,7 +2307,7 @@ function readsOutputs(
     const rooted =
       writer.anchor === undefined || writer.anchor === '' ? go : `${writer.anchor}/${go}`
     let list = found.get(rooted)
-    if (list?.some((o) => o.reader === reader.node) === true) continue
+    if (list?.some((o) => o.reader === reader.node && o.field === field) === true) continue
     // The part of the output in the reader's folder: `*/src/gen` is the reader's
     // `src/gen`, which its `!src/gen` takes back.
     const mine = at === '' ? go : outputWithin(go, reader.rel!, reader.at!)
@@ -2345,6 +2347,7 @@ function readsOutputs(
       if (list === undefined) found.set(rooted, (list = []))
       list.push({
         reader: reader.node,
+        field,
         writer: writer.node,
         // Every glob that reaches it: `['**/*.js', 'dist/**']` names the
         // ignored `dist` as `{**/*.js,dist/**}` does.
