@@ -48,11 +48,14 @@ interface Verdict {
 interface InstallCheck {
   /** The record the install leaves, root-relative, any one of them; none: Bun. */
   readonly markers?: readonly string[]
+  /** Whether `compare` reads the workspaces' folders: a record that names the ones it laid out (Yarn 1). */
+  readonly workspaces?: (marker: string) => boolean
   readonly compare: (
     lock: string,
     parse: (text: string) => unknown,
     marker: { file: string; text: string } | undefined,
     root: string,
+    workspaces: readonly string[],
   ) => Verdict
 }
 
@@ -520,6 +523,9 @@ function storeLinks(
 function yarnClassicCompare(
   lock: import('./yarn.js').Lockfile,
   markerText: string,
+  root: string,
+  workspaces: readonly string[],
+  leftOut: Map<string, string>,
 ): string | undefined {
   const record = obj(JSON.parse(markerText))
   const tree = obj(record['lockfileEntries'])
@@ -529,6 +535,35 @@ function yarnClassicCompare(
     if (!lock.descriptors.has(d)) return `${d} is installed, and the lockfile does not list it`
     if (resolved(d) !== url)
       return `${d} is installed from ${String(url)}, the lockfile names ${resolved(d)}`
+  }
+  // A workspace the install did not lay out (a pull added it): yarn.lock
+  // moves only for a new range, so with every range already locked nothing
+  // here changed. Node found the root's hoisted copy, its task built against
+  // it and was saved under the key its range names. Refused, for its own
+  // tasks only.
+  const installed = new Set(
+    Array.isArray(record['topLevelPatterns']) ? record['topLevelPatterns'].map(String) : [],
+  )
+  for (const dir of workspaces) {
+    if (dir === '.' || dir === '') continue
+    let manifest: Json
+    try {
+      manifest = obj(JSON.parse(readUtf8(path.join(root, dir, 'package.json'))))
+    } catch {
+      continue
+    }
+    if (installed.has(`${String(manifest['name'])}@${String(manifest['version'])}`)) continue
+    const fields = ['dependencies', 'devDependencies', 'optionalDependencies']
+    for (const [name, range] of fields.flatMap((f) => Object.entries(obj(manifest[f])))) {
+      const id = lock.descriptors.get(`${name}@${String(range)}`)
+      const want = id === undefined ? undefined : clean(lock.entries.get(id)?.version)
+      if (want === undefined) continue
+      const found = foundFrom(root, dir, name)
+      if (found !== undefined && found !== want) {
+        leftOut.set(dir, `${dir}'s ${name} is ${found}, the lockfile names ${want}`)
+        break
+      }
+    }
   }
   const flags = record['flags']
   if (
@@ -1083,6 +1118,7 @@ const INSTALL_CHECKS: Readonly<Record<string, InstallCheck>> = {
     },
   },
   yarn: {
+    workspaces: (marker) => marker.endsWith('.yarn-integrity'),
     markers: [
       'node_modules/.yarn-integrity',
       'node_modules/.yarn-state.yml',
@@ -1090,16 +1126,26 @@ const INSTALL_CHECKS: Readonly<Record<string, InstallCheck>> = {
       '.pnp.cjs',
       '.pnp.data.json',
     ],
-    compare: (lock, parse, marker, root) => {
+    compare: (lock, parse, marker, root, workspaces) => {
       const parsed = parse(lock) as import('./yarn.js').Lockfile
       if (marker!.file.endsWith('.yarn-state.yml'))
         return yarnBerryCompare(parsed, marker!.text, root)
       if (marker!.file.startsWith('.pnp.')) return { mismatch: yarnPnpCompare(parsed, marker!) }
-      return {
-        mismatch: marker!.file.endsWith('.yarn-integrity')
-          ? yarnClassicCompare(parsed, marker!.text)
-          : yarnStoreCompare(parsed, root),
+      if (!marker!.file.endsWith('.yarn-integrity'))
+        return { mismatch: yarnStoreCompare(parsed, root) }
+      const leftOut = new Map<string, string>()
+      const mismatch = yarnClassicCompare(parsed, marker!.text, root, workspaces, leftOut)
+      // A workspace a pull added moves no file read here when yarn.lock
+      // held its ranges: the folders above each workspace do.
+      const dirs = new Set<string>()
+      for (const dir of workspaces) {
+        let d = path.posix.dirname(dir)
+        while (d !== '.' && d !== '' && !dirs.has(d)) {
+          dirs.add(d)
+          d = path.posix.dirname(d)
+        }
       }
+      return { mismatch, leftOut, dirs: [...dirs] }
     },
   },
   bun: {
@@ -1130,16 +1176,18 @@ const NONE: Installed = { warnings: [], leftOut: new Map() }
  * record absent (an install by another tool). `version`: the
  * check's own, so a changed check asks again. `parse`: the lockfile's
  * parser, memoised with the claim's, so a run whose claim parsed this text
- * (a changed lockfile) does not parse it again.
+ * (a changed lockfile) does not parse it again. `workspaces`: their
+ * folders, asked only when the kept verdict is out of date.
  */
-export function checkInstalled(
+export async function checkInstalled(
   manager: string,
   root: string,
   cacheDir: string,
   lockFile: string,
   version: number,
   parse: (text: string) => unknown,
-): Installed {
+  workspaces: () => Promise<readonly string[]>,
+): Promise<Installed> {
   const check = INSTALL_CHECKS[manager]!
   const marker = check.markers?.find((m) => statSync(path.join(root, m), { throwIfNoEntry: false }))
   if (check.markers !== undefined && marker === undefined) return NONE
@@ -1173,6 +1221,8 @@ export function checkInstalled(
   if (Array.isArray(stamp?.dirs) && sigOf(stamp.dirs).sig === stamp.sig)
     return Array.isArray(stamp.leftOut) ? { warnings: [], leftOut: new Map(stamp.leftOut) } : NONE
   const started = Date.now()
+  const folders =
+    marker !== undefined && check.workspaces?.(marker) === true ? await workspaces() : []
   let verdict: Verdict
   try {
     verdict = check.compare(
@@ -1186,6 +1236,7 @@ export function checkInstalled(
             text: marker.endsWith('.store') ? '' : readUtf8(path.join(root, marker)),
           },
       root,
+      folders,
     )
   } catch (err) {
     // The lockfile's own refusal comes from its parse; this is the record's.
