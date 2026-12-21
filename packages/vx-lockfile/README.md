@@ -280,7 +280,7 @@ So a run whose cached tasks key on the lockfile **refuses while `node_modules` i
 
   A registry package's do not: a mirror rewrites `resolved`, and an npm 6 lockfile keeps a sha1.
 
-  A workspace it does not list (a pull added it, or `-w` left it out) is read too: where Node finds a dependency of it, the copy must be the lockfile's version.
+  A workspace it does not list (a pull added it, or `-w` left it out) is read too. Where Node finds a dependency of it at another version, only its own tasks are refused.
 
 - pnpm: `node_modules/.pnpm/lock.yaml`, each importer's links and the packages they reach.
 
@@ -291,7 +291,11 @@ So a run whose cached tasks key on the lockfile **refuses while `node_modules` i
 - Yarn 1: `node_modules/.yarn-integrity`.
 - Yarn 2+: `node_modules/.yarn-state.yml`. It reads each package installed, then each workspace it lists: its registry dependencies' versions where Node resolves them.
 
-  A workspace it does not list is read when its package.json is newer than the state and yarn.lock changed since (`.yarn/install-state.gz` names another, or it is newer): a pull added it.
+  A workspace it does not list (a focus left it out, or a pull added it) is read the same way, for its own tasks only.
+
+  After a focus, the root and the listed workspaces are not read.
+
+  An install was full when yarn.lock changed since (`.yarn/install-state.gz` names another, or it is newer) and every unlisted package.json is newer.
 
   For a dependency the lockfile resolves to a `patch:` entry, it reads the locator installed there. So a pull that adds a patch refuses too.
 
@@ -345,7 +349,7 @@ The install should hold:
 
 So a `--omit=dev` / `--prod` / `--production` install passes. So does a filtered one (`npm install -w`, `pnpm --filter`), and a pull or checkout after one.
 
-Under npm, unless a workspace it left out finds another version.
+A workspace such an install left out refuses only its own tasks, where Node finds a dependency of it at another version.
 
 Under pnpm's isolated linker, a workspace the filter left out is judged only once it has a `node_modules` of its own.
 

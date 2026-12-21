@@ -544,7 +544,7 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
   }
   const settingsPerRun = new WeakMap<object, Promise<Record<string, string>>>()
   const refusedPerRun = new WeakMap<object, Promise<void>>()
-  const installedPerRun = new WeakMap<object, Promise<void>>()
+  const installedPerRun = new WeakMap<object, Promise<ReadonlyMap<string, string>>>()
   return definePlugin(import.meta, {
     fingerprint: {
       files: [...manager.files, ...manager.settings],
@@ -606,19 +606,24 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
         let installed = installedPerRun.get(ctx)
         if (installed === undefined) {
           installed = Promise.resolve().then(() => {
-            for (const warning of installCheck().checkInstalled(
+            const verdict = installCheck().checkInstalled(
               manager.name,
               ctx.workspaceRoot,
               ctx.cacheDir,
               file,
               digestVersion(),
               PARSE[manager.name]!,
-            ))
-              ctx.warn(warning)
+            )
+            for (const warning of verdict.warnings) ctx.warn(warning)
+            return verdict.leftOut
           })
           installedPerRun.set(ctx, installed)
         }
-        await installed
+        // A workspace the install left out refuses only its own tasks.
+        const refusal = (await installed).get(
+          path.relative(ctx.workspaceRoot, task.projectDir).split(path.sep).join('/') || '.',
+        )
+        if (refusal !== undefined) throw new UserError(refusal)
         break
       }
       if (deps === undefined) {
