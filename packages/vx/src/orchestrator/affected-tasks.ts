@@ -180,6 +180,21 @@ export function affectedRoots(
       return defaults.file
     return undefined
   }
+  // The changed paths each `workspaceFiles` list matches, asked once per list:
+  // per task it was every task by every changed file (3.6 s for 4,000 by 10,000).
+  const plain = changes.changed.filter((rel) => !isConfig(rel))
+  const byGlobs = new Map<string, string[]>()
+  const globbed = (task: TaskNode['config']): readonly string[] => {
+    const globs = task.inputs?.workspaceFiles
+    if (globs === undefined || globs.length === 0) return []
+    const key = JSON.stringify(globs)
+    let hit = byGlobs.get(key)
+    if (hit === undefined) {
+      hit = plain.filter((rel) => declaresInput(task, null, rel, changes.dirLinks?.has(rel)))
+      byGlobs.set(key, hit)
+    }
+    return hit
+  }
   const seeded = (n: TaskNode): boolean => {
     const task = n.config
     const keyed = task.inputs !== undefined
@@ -205,11 +220,10 @@ export function affectedRoots(
     // Asked of every node, not only the changed projects' (the
     // `workspaceFiles` owners): a `graph` hook may have given the glob.
     let projectDir: string | undefined
-    const file = changes.changed.find((rel) => {
-      if (isConfig(rel)) return false
-      const untracked = changes.untracked?.has(rel) === true
-      if (untracked) projectDir ??= relPosix(workspaceRoot, n.projectDir)
-      return declaresInput(task, null, rel, changes.dirLinks?.has(rel), untracked, projectDir)
+    const file = globbed(task).find((rel) => {
+      if (changes.untracked?.has(rel) !== true) return true
+      projectDir ??= relPosix(workspaceRoot, n.projectDir)
+      return declaresInput(task, null, rel, changes.dirLinks?.has(rel), true, projectDir)
     })
     const dir =
       file === undefined
