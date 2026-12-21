@@ -550,10 +550,14 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
     return graft.map((g) => {
       const outputs =
         onDisk?.get(g.taskId) ??
+        // Resolved, as an empty folder's row ends in a slash.
         (rows.get(g.hash) ?? []).map((r) =>
-          r.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
-            ? r.path.slice(WORKSPACE_OUTPUT_PREFIX.length)
-            : relPosix(input.workspaceRoot, path.join(g.projectDir, r.path)),
+          relPosix(
+            input.workspaceRoot,
+            r.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
+              ? path.join(input.workspaceRoot, r.path.slice(WORKSPACE_OUTPUT_PREFIX.length))
+              : path.join(g.projectDir, r.path),
+          ),
         )
       return { taskId: g.taskId, hash: g.hash, outputs }
     })
@@ -569,7 +573,8 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
     const onDisk = new Map(
       await Promise.all(
         uncached.map(
-          async (u) => [u.node.id, await outputsLeft(u.node, input.workspaceRoot, [])] as const,
+          async (u) =>
+            [u.node.id, await outputsLeft(u.node, input.workspaceRoot, [], true)] as const,
         ),
       ),
     )
