@@ -64,6 +64,7 @@ import { forgetUndeclaredWrites, taskBinDirs, timeoutOwner } from './task-proces
 import { failServer } from './persistent.js'
 import type { OutcomeTiming, TaskOutcome } from '../graph/index.js'
 import { failedOutputLog } from './output-log.js'
+import { expandGroupUpstream } from './upstream.js'
 import { mayWriteFingerprint, undeclaredWriteReach } from '../sandbox/index.js'
 
 export interface FailedAttempt {
@@ -981,10 +982,8 @@ export function outputsMissingFacts(
 
 /** Fails server `id`'s outcome among `upstream`, through groups: a dependant's view of it. */
 function failCarried(upstream: readonly TaskOutcome[], id: string, code: number): void {
-  for (const o of upstream) {
+  for (const o of expandGroupUpstream(upstream))
     if (o.node.id === id) failServer(new Map([[id, o]]), id, code)
-    else if (o.groupUpstream !== undefined) failCarried(o.groupUpstream, id, code)
-  }
 }
 
 /**
