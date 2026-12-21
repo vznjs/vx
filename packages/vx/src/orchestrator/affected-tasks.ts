@@ -360,6 +360,25 @@ function outputReaders(
     }
     return false
   }
+  // Two patterns whose literal folders part ways share no path: told by
+  // strings, before the full glob question is asked of every pair.
+  const folders = new Map<string, string>()
+  const folderOf = (glob: string): string => {
+    let f = folders.get(glob)
+    if (f === undefined) {
+      const parts = glob.split('/')
+      const wild = parts.findIndex((s) => /[*?{}[\]\\()!]/.test(s))
+      f = `${(wild === -1 ? parts : parts.slice(0, wild)).join('/')}/`
+      if (f === '/') f = ''
+      folders.set(glob, f)
+    }
+    return f
+  }
+  const mayMeet = (a: string, b: string): boolean => {
+    const x = folderOf(a)
+    const y = folderOf(b)
+    return x.startsWith(y) || y.startsWith(x)
+  }
   const at = (globs: readonly string[] | undefined, base: string) =>
     (globs ?? []).filter((g) => !g.startsWith('!')).map((g) => path.posix.join(base, g))
   // Writers by project folder: a `files` read meets only its own project's
@@ -392,7 +411,11 @@ function outputReaders(
     if (reads.length === 0) continue
     const candidates = wide ? all : [...(byRel.get(rel) ?? []), ...anywhere, ...rootWriters]
     for (const w of candidates) {
-      if (w.id === n.id || !reads.some((r) => w.writes.some((o) => outputsOverlap(r, o)))) continue
+      if (
+        w.id === n.id ||
+        !reads.some((r) => w.writes.some((o) => mayMeet(r, o) && outputsOverlap(r, o)))
+      )
+        continue
       const direct = n.deps.includes(w.id)
       if (!direct && !reaches(n.id, w.id, (id) => nodes.get(id)?.deps ?? [])) continue
       if (!reaches(n.id, w.id, (id) => folded.get(id) ?? [])) pairs.push([w.id, n.id])
