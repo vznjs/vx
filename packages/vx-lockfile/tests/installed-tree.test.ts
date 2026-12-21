@@ -1852,6 +1852,32 @@ is-number@5.0.0:
     expect(await run(yarn())).toBe('ok')
   })
 
+  // npm 11 then Yarn 4.19 in one checkout: npm nested a's is-number at
+  // another version, and Yarn, which never prunes a folder its state does
+  // not list, left it: `yarn install` alone never cleared the refusal.
+  it('names a nested copy another tool left beside a Yarn 2+ install', async () => {
+    await write({
+      ...MANIFESTS,
+      'yarn.lock': yarnBerry('5.0.0'),
+      'node_modules/.yarn-state.yml': yarnState('5.0.0'),
+      'node_modules/is-number/package.json': pkg('5.0.0'),
+      'packages/a/node_modules/is-number/package.json': pkg('7.0.0'),
+    })
+    expect(await run(yarn())).toBe(
+      "node_modules was installed from a different yarn.lock (packages/a's is-number is 7.0.0, the lockfile names 5.0.0) — run `rm -rf packages/a/node_modules/is-number` and `yarn install`",
+    )
+    // CONTROL: a copy the state lists is Yarn's own, so the install fixes it.
+    await write({
+      'node_modules/.yarn-state.yml': yarnState('5.0.0').replace(
+        '"node_modules/is-number"',
+        '"node_modules/is-number"\n    - "packages/a/node_modules/is-number"',
+      ),
+    })
+    expect(await run(yarn())).toBe(
+      "node_modules was installed from a different yarn.lock (packages/a's is-number is 7.0.0, the lockfile names 5.0.0) — run `yarn install`",
+    )
+  })
+
   it('refuses a package Yarn 2+ installed that the lockfile does not resolve to', async () => {
     await write({
       ...MANIFESTS,
