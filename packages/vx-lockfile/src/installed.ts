@@ -907,14 +907,18 @@ function yarnBerryCompare(
     if (skip(dir)) continue
     for (const [name, version] of direct.get(dir)!) {
       for (let d = dir; ; d = path.posix.dirname(d)) {
-        const installed = versionAt(
-          root,
-          d === '.' ? `node_modules/${name}` : `${d}/node_modules/${name}`,
-        )
+        const folder = d === '.' ? `node_modules/${name}` : `${d}/node_modules/${name}`
+        const installed = versionAt(root, folder)
         if (installed !== undefined) {
           if (installed !== version) {
             const mismatch = `${whose(dir)} ${name} is ${installed}, the lockfile names ${version}`
-            if (!unlisted.has(dir)) return { mismatch }
+            // A copy the state does not list is another tool's (a
+            // teammate's `npm install`): Yarn never prunes it, so
+            // `yarn install` alone left the refusal (walk seed 7123, Yarn 4.19).
+            if (!unlisted.has(dir))
+              return at.has(folder)
+                ? { mismatch }
+                : { mismatch, fix: `rm -rf ${folder}\` and \`yarn install` }
             if (!leftOut.has(dir)) leftOut.set(dir, mismatch)
           }
           break
