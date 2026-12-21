@@ -613,6 +613,33 @@ describe('--cache-download end to end', () => {
     }
   })
 
+  it('a local consumer of a fetched producer is saved', async () => {
+    const a = await fixture()
+    try {
+      const said: string[] = []
+      const log = {
+        status: (m: string) => said.push(m),
+        error: (m: string) => said.push(m),
+      } as unknown as ReturnType<typeof silent>
+      const use = async (extra: Partial<Parameters<typeof run>[0]>): Promise<string> => {
+        const r = await run({
+          cwd: a.root,
+          tasks: ['use'],
+          projects: ['pkg-b'],
+          log,
+          handleSignals: false,
+          ...extra,
+        })
+        return r.outcomes.find((x) => x.node.id === 'pkg-b#use')!.status
+      }
+      expect(await use({ download: 'none' })).toBe('success')
+      expect(await use({ download: 'none' })).toBe('cache-hit')
+      expect(said.filter((m) => m.includes('changed while it ran'))).toEqual([])
+    } finally {
+      a.cleanup()
+    }
+  })
+
   it('materialisation wipes the declared outputs first: a straggler in out/ is gone', async () => {
     // `restoreHit` cleans before it writes; the deferred path mirrors it so
     // a file the producer no longer emits cannot survive under a fresh
@@ -1266,6 +1293,7 @@ describe('DeferredOutputs', () => {
         nestedDirsByProject: new Map([['app', [nested]]]),
         localWrite: true,
         cache: {
+          memo: {},
           save: async (a: { hash: string; outputFiles: string[] }) =>
             void saved.push({ hash: a.hash, outputFiles: a.outputFiles }),
         } as never,
@@ -1307,7 +1335,10 @@ describe('DeferredOutputs', () => {
       const deferred = registry(graph(producer, consumer), {
         workspaceRoot: root,
         localWrite: true,
-        cache: { save: async (a: { hash?: string }) => void saved.push(`${a.hash}`) } as never,
+        cache: {
+          memo: {},
+          save: async (a: { hash?: string }) => void saved.push(`${a.hash}`),
+        } as never,
       })
       const { hash: _, ...unkeyed } = entry('app#gen', async () => {
         await mkdir(path.join(appDir, 'out'), { recursive: true })
