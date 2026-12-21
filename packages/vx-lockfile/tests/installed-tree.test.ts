@@ -929,6 +929,44 @@ describe('a root dependency is named the root’s', () => {
   })
 })
 
+/** is-number@5.0.0 → kind-of `child`; packages/a links kind-of 1.0.0 too. */
+const kindOfLock = (child: string): string => `lockfileVersion: '9.0'
+
+importers:
+
+  .: {}
+
+  packages/a:
+    dependencies:
+      is-number:
+        specifier: 5.0.0
+        version: 5.0.0
+      kind-of:
+        specifier: 1.0.0
+        version: 1.0.0
+
+packages:
+
+  is-number@5.0.0:
+    resolution: {integrity: sha512-5.0.0}
+
+  kind-of@1.0.0:
+    resolution: {integrity: sha512-k1}
+
+  kind-of@2.0.0:
+    resolution: {integrity: sha512-k2}
+
+snapshots:
+
+  is-number@5.0.0:
+    dependencies:
+      kind-of: ${child}
+
+  kind-of@1.0.0: {}
+
+  kind-of@2.0.0: {}
+`
+
 describe('pnpm(): node_modules/.pnpm/lock.yaml', () => {
   // pnpm 12 under `lockfile.format: v13` writes its record in the v9
   // shape with `lockfileVersion: '13.0'`. Read as v13, it had no importers,
@@ -1196,42 +1234,7 @@ snapshots:
   // version another package already installs, lockfile only: no package is
   // added, and the store still links the record's (walk seed 3308).
   it('refuses a package the store links to the dependency the record names', async () => {
-    const lock = (child: string): string => `lockfileVersion: '9.0'
-
-importers:
-
-  .: {}
-
-  packages/a:
-    dependencies:
-      is-number:
-        specifier: 5.0.0
-        version: 5.0.0
-      kind-of:
-        specifier: 1.0.0
-        version: 1.0.0
-
-packages:
-
-  is-number@5.0.0:
-    resolution: {integrity: sha512-5.0.0}
-
-  kind-of@1.0.0:
-    resolution: {integrity: sha512-k1}
-
-  kind-of@2.0.0:
-    resolution: {integrity: sha512-k2}
-
-snapshots:
-
-  is-number@5.0.0:
-    dependencies:
-      kind-of: ${child}
-
-  kind-of@1.0.0: {}
-
-  kind-of@2.0.0: {}
-`
+    const lock = kindOfLock
     const store = path.join(root, 'node_modules', '.pnpm')
     const link = path.join(store, 'is-number@5.0.0', 'node_modules', 'kind-of')
     await write({
@@ -1254,6 +1257,38 @@ snapshots:
     await rm(link)
     await symlink('../../kind-of@2.0.0/node_modules/kind-of', link)
     expect(await run(pnpm())).toBe('ok')
+  })
+
+  it('refuses a package the hoisted linker left beside the dependency the record names', async () => {
+    const modules = (nested: boolean) =>
+      JSON.stringify({
+        nodeLinker: 'hoisted',
+        hoistedLocations: {
+          'is-number@5.0.0': ['node_modules/is-number'],
+          'kind-of@1.0.0': ['node_modules/kind-of'],
+          ...(nested ? { 'kind-of@2.0.0': ['node_modules/is-number/node_modules/kind-of'] } : {}),
+        },
+      })
+    await write({
+      ...MANIFESTS,
+      'pnpm-workspace.yaml': 'packages:\n  - packages/*\n',
+      'pnpm-lock.yaml': kindOfLock('2.0.0'),
+      'node_modules/.pnpm/lock.yaml': kindOfLock('1.0.0'),
+      'node_modules/.modules.yaml': modules(false),
+      'node_modules/is-number/package.json': pkg('5.0.0'),
+      'node_modules/kind-of/package.json': '{ "name": "kind-of", "version": "1.0.0" }',
+    })
+    expect(await run(pnpm())).toBe(
+      "node_modules was installed from a different pnpm-lock.yaml (is-number@5.0.0's kind-of is 1.0.0, the lockfile names 2.0.0) — run `pnpm install`",
+    )
+    // CONTROL: the install nests 2.0.0 where is-number finds it.
+    await write({ 'node_modules/.modules.yaml': modules(true) })
+    expect(await run(pnpm())).toBe('ok')
+    // A second copy of is-number still finds the old one.
+    const two = JSON.parse(modules(true))
+    two.hoistedLocations['is-number@5.0.0'].push('packages/a/node_modules/is-number')
+    await write({ 'node_modules/.modules.yaml': JSON.stringify(two) })
+    expect(await run(pnpm())).toContain("is-number@5.0.0's kind-of is 1.0.0")
   })
 
   it('refuses an importer linking another version than the lockfile names', async () => {
