@@ -298,6 +298,8 @@ So a run whose cached tasks key on the lockfile **refuses while `node_modules` i
 
   Under the hoisted linker, the folders `.modules.yaml` records decide instead, for each workspace's own dependencies too.
 
+  There a copy recorded with other peers than an importer wants passes: the linker lays one copy for both, every install alike.
+
   `pnpm add`, `update` and `remove` leave the package they replaced in it until a plain `pnpm install`. That leftover counts for nothing.
 
 - Yarn 1: `node_modules/.yarn-integrity`.
