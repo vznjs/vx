@@ -315,6 +315,9 @@ So a run whose cached tasks key on the lockfile **refuses while `node_modules` i
   For a dependency the lockfile resolves to a `patch:` entry, it reads the locator installed there. So a pull that adds a patch refuses too.
 
 - Yarn 2+ under `nodeLinker: pnpm`: also its `node_modules/.store`, a directory per package, named by its locator's hash.
+
+  A bump to a version the store already holds adds nothing there, so each workspace's links are read where Node finds them.
+
 - Yarn 2+ under Plug'n'Play: `.pnp.cjs` (or `.pnp.data.json`), each package it maps.
 - Bun 1.4 leaves no record, so `bun()` reads the installed packages themselves (below).
 

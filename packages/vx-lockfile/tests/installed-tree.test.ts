@@ -1696,6 +1696,38 @@ is-number@5.0.0:
     expect(await run(yarn())).toBe('ok')
   })
 
+  // Yarn 4.19 `nodeLinker: pnpm` (walk seed 2001): a pull bumped a's
+  // is-number to a version the store already held for another workspace,
+  // so the store gained nothing. a still linked the old copy, built against
+  // it and was saved under the new key; after `yarn install` every run
+  // replayed it. Each workspace's link is read where Node finds it.
+  it('refuses a Yarn 2+ pnpm-store workspace linking another version', async () => {
+    const lock = `${yarnBerry('5.0.0')}
+"is-number@npm:7.0.0":
+  version: 7.0.0
+  resolution: "is-number@npm:7.0.0"
+  checksum: 10c0/7.0.0
+  languageName: node
+  linkType: hard
+`
+    await write({
+      ...MANIFESTS,
+      'yarn.lock': lock,
+      'node_modules/.store/is-number-npm-5.0.0-60611fb090/package/package.json': pkg('5.0.0'),
+      'node_modules/.store/is-number-npm-7.0.0-060086935c/package/package.json': pkg('7.0.0'),
+    })
+    await mkdir(path.join(root, 'packages/a/node_modules'), { recursive: true })
+    const link = path.join(root, 'packages/a/node_modules/is-number')
+    await symlink('../../../node_modules/.store/is-number-npm-7.0.0-060086935c/package', link)
+    expect(await run(yarn())).toBe(
+      "node_modules was installed from a different yarn.lock (packages/a's is-number is 7.0.0, the lockfile names 5.0.0) — run `yarn install`",
+    )
+    // CONTROL: the install links the version the lockfile names.
+    await rm(link)
+    await symlink('../../../node_modules/.store/is-number-npm-5.0.0-60611fb090/package', link)
+    expect(await run(yarn())).toBe('ok')
+  })
+
   // Plug'n'Play writes no node_modules: its record is `.pnp.cjs`, the map
   // as a JSON string literal, escaped as Yarn 4.19 escapes it. After a pull
   // that bumped a version, `yarn run` ran the old one.

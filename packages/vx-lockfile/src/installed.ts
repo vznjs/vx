@@ -784,7 +784,7 @@ function yarnBerryCompare(
  * locator's hash (Yarn's `slugifyLocator`). One no lockfile entry hashes
  * to is another install's; a peer set's copy (`-virtual-`) names none.
  */
-function yarnStoreCompare(lock: import('./yarn.js').Lockfile, root: string): string | undefined {
+function yarnStoreCompare(lock: import('./yarn.js').Lockfile, root: string): Verdict {
   const sha = (s: string): string => new Bun.CryptoHasher('sha512').update(s).digest('hex')
   const hashes = new Set<string>()
   for (const locator of lock.entries.keys()) {
@@ -798,9 +798,35 @@ function yarnStoreCompare(lock: import('./yarn.js').Lockfile, root: string): str
   for (const dir of readdirSync(path.join(root, 'node_modules', '.store'))) {
     const m = /-([0-9a-f]{10})$/.exec(dir)
     if (m === null || dir.endsWith(`-virtual-${m[1]}`) || hashes.has(m[1]!)) continue
-    return `node_modules/.store/${dir} is installed, and the lockfile does not list it`
+    return {
+      mismatch: `node_modules/.store/${dir} is installed, and the lockfile does not list it`,
+    }
   }
-  return undefined
+  // A pull that bumps a version another workspace still uses adds no
+  // package to the store: each workspace's links are what changed, so they
+  // are read where Node finds them (Yarn 4.19, walk seed 2001). One with no
+  // node_modules of its own (a focus left it out) refuses only its tasks.
+  let rc: string | undefined
+  try {
+    rc = readUtf8(path.join(root, yarnLock().YARNRC))
+  } catch {
+    // None: no catalog to read.
+  }
+  const leftOut = new Map<string, string>()
+  for (const [dir, deps] of yarnLock().directVersions(lock, yarnLock().catalogsOf(rc))) {
+    const own =
+      dir === '.' ||
+      statSync(path.join(root, dir, 'node_modules'), { throwIfNoEntry: false }) !== undefined
+    for (const [name, version] of deps) {
+      const found = foundFrom(root, dir, name)
+      if (found === undefined || found === version) continue
+      const mismatch = `${whose(dir)} ${name} is ${found}, the lockfile names ${version}`
+      if (own) return { mismatch }
+      leftOut.set(dir, mismatch)
+      break
+    }
+  }
+  return { dirs: [yarnLock().YARNRC], leftOut }
 }
 
 /**
@@ -1194,8 +1220,7 @@ const INSTALL_CHECKS: Readonly<Record<string, InstallCheck>> = {
       if (marker!.file.endsWith('.yarn-state.yml'))
         return yarnBerryCompare(parsed, marker!.text, root)
       if (marker!.file.startsWith('.pnp.')) return { mismatch: yarnPnpCompare(parsed, marker!) }
-      if (!marker!.file.endsWith('.yarn-integrity'))
-        return { mismatch: yarnStoreCompare(parsed, root) }
+      if (!marker!.file.endsWith('.yarn-integrity')) return yarnStoreCompare(parsed, root)
       const leftOut = new Map<string, string>()
       const fix: { cmd?: string } = {}
       const mismatch = yarnClassicCompare(parsed, marker!.text, root, workspaces, leftOut, fix)
