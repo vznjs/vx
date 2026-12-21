@@ -139,8 +139,11 @@ export class OutputGuard {
     // The first attempt under `clean: false` finds its last outputs (tsc's
     // `.tsbuildinfo`).
     // An uncached task cleans too: its outputs are its own, not the cache's.
-    // An additive one never cleans by glob (its upstream's files are there).
-    const clean = cleans && !(additive && !write) && !deferred && !(keepOutputs && attempt === 1)
+    // An additive one never cleans by glob (its upstream's files are there):
+    // its retry removes what the failed attempt added, whatever the cache
+    // policy, as an exclusive task's clean does.
+    const stamps = additive && (write || cleans) && !deferred
+    const clean = cleans && !additive && !deferred && !(keepOutputs && attempt === 1)
     this.committedKept = []
     if (write && !deferred && held !== undefined) {
       // The key folded what git holds for these, not the bytes an earlier
@@ -152,7 +155,7 @@ export class OutputGuard {
         [...held.keys()].map((f) => relPosix(node.projectDir, f)),
       )
     }
-    if (additive && write && !deferred && outputs.length > 0) {
+    if (stamps && outputs.length > 0) {
       const endStamp = span('miss: stamp outputs')
       if (this.stampedBefore === undefined) this.stampedBefore = await stampOutputs(cleanArgs)
       else {
@@ -201,7 +204,7 @@ export class OutputGuard {
         this.committedBefore,
       )
     }
-    if (additive && write && !deferred && wsOutputs.length > 0) {
+    if (stamps && wsOutputs.length > 0) {
       // A root-anchored addition is stamped as the project one above: a
       // glob clean deleted the upstream's files before this task, which
       // reads them, ran.
