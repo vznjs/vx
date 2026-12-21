@@ -451,7 +451,9 @@ export function runSpanAttributes(run: RunContextRecord, summary?: RunSummaryRec
  */
 function pipelineResult(s: RunSummaryRecord): string {
   if (s.exitOk) return 'success'
-  return s.failedCount === 0 && s.abortedCount + (s.notRunCount ?? 0) > 0
+  // An allowed failure failed no run: a stop is still a cancellation.
+  const allowed = s.tasks.filter((t) => t.status === 'failed' && t.allowed === true).length
+  return s.failedCount - allowed === 0 && s.abortedCount + (s.notRunCount ?? 0) > 0
     ? 'cancellation'
     : 'failure'
 }

@@ -1080,13 +1080,14 @@ export function formatTaskRows(
 }
 
 /**
- * A run's failures: an ok run's are all ones `exec.allowFailures` allowed,
- * amber as its footer said them.
+ * A run's failures, as its footer said them: the real ones red, the ones
+ * `exec.allowFailures` allowed amber.
  */
-function failedPart(inv: Pick<InvocationDetail, 'exitOk' | 'failedCount'>): ui.Inline {
-  return inv.exitOk
-    ? ui.tone('warn', ` · ${inv.failedCount} failed (allowed)`)
-    : ui.tone('error', ` · ${inv.failedCount} failed`)
+function failedParts(failedCount: number, allowed: number): ui.Inline[] {
+  return [
+    ...(failedCount - allowed > 0 ? [ui.tone('error', ` · ${failedCount - allowed} failed`)] : []),
+    ...(allowed > 0 ? [ui.tone('warn', ` · ${allowed} failed (allowed)`)] : []),
+  ]
 }
 
 /**
@@ -1140,6 +1141,7 @@ export function formatRunList(
       Partial<Pick<InvocationDetail, 'abortedCount'>>
     id: string
     skipped?: number
+    allowed?: number
   }[],
 ): ui.Block {
   return ui.table(
@@ -1151,13 +1153,13 @@ export function formatRunList(
       { title: 'time', align: 'right' },
       { title: 'command', under: true },
     ],
-    runs.map(({ inv, id, skipped = 0 }) => [
+    runs.map(({ inv, id, skipped = 0, allowed = 0 }) => [
       inv.exitOk ? ui.tone('ok', 'ok') : ui.tone('error', 'FAILED'),
       fmtWhen(inv.startedAt),
       ui.strong(id),
       [
         ui.dim(`${tasksLine(inv.taskCount + (inv.abortedCount ?? 0))} · ${hitsLine(inv)}`),
-        ...(inv.failedCount > 0 ? [failedPart(inv)] : []),
+        ...failedParts(inv.failedCount, allowed),
         ...(skipped > 0 ? [ui.tone('warn', ` · ${skipped} skipped`)] : []),
         ...((inv.abortedCount ?? 0) > 0 ? [ui.tone('warn', ` · ${inv.abortedCount} aborted`)] : []),
       ],
@@ -1432,6 +1434,7 @@ function printRunList(
           inv,
           id: shortRunId(db, inv.runId),
           skipped: skippedIn(db, inv.runId),
+          allowed: allowedIn(db, inv.runId),
         })),
       ),
     ),
@@ -1445,6 +1448,14 @@ function skippedIn(db: Database, runId: string): number {
     db
       .query(`SELECT COUNT(*) AS n FROM runs WHERE run_id = ? AND status = 'skipped'`)
       .get(runId) as { n: number }
+  ).n
+}
+
+function allowedIn(db: Database, runId: string): number {
+  return (
+    db.query(`SELECT COUNT(*) AS n FROM runs WHERE run_id = ? AND allowed = 1`).get(runId) as {
+      n: number
+    }
   ).n
 }
 
@@ -1542,6 +1553,7 @@ function printRun(
   // The run's footer counts each skip: unsaid, "2 tasks · 0 hits · 1
   // failed" read as one passed.
   const skipped = (detail?.tasks ?? []).filter((t) => t.status === 'skipped').length
+  const allowed = (detail?.tasks ?? []).filter((t) => t.allowed === true).length
   const blocks: ui.Block[] = [
     ui.section(
       'Run',
@@ -1560,7 +1572,7 @@ function printRun(
           'tasks',
           [
             ui.dim(`${tasksLine(inv.taskCount + inv.abortedCount)} · ${hitsLine(inv)}`),
-            ...(inv.failedCount > 0 ? [failedPart(inv)] : []),
+            ...failedParts(inv.failedCount, allowed),
             ...(skipped > 0 ? [ui.tone('warn', ` · ${skipped} skipped`)] : []),
             ...(inv.abortedCount > 0 ? [ui.tone('warn', ` · ${inv.abortedCount} aborted`)] : []),
           ],

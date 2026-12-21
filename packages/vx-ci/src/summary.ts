@@ -186,7 +186,7 @@ export function renderJobSummary(summary: RunSummaryRecord, title = 'vx run'): s
   const allowed = failed.filter((t) => t.allowed === true).length
   const notRun = summary.notRunCount ?? 0
   const cancelled =
-    !summary.exitOk && summary.failedCount === 0 && summary.abortedCount + notRun > 0
+    !summary.exitOk && failed.length - allowed === 0 && summary.abortedCount + notRun > 0
   const verdict = summary.exitOk ? '✅' : cancelled ? '⏹️' : '❌'
   const lines: string[] = []
   lines.push(`## ${verdict} ${title}`)

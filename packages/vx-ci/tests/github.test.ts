@@ -115,7 +115,13 @@ describe('renderJobSummary', () => {
       summary(
         [
           task({}),
-          task({ taskId: 'a#deploy', task: 'deploy', status: 'failed', exitCode: 3, allowed: true }),
+          task({
+            taskId: 'a#deploy',
+            task: 'deploy',
+            status: 'failed',
+            exitCode: 3,
+            allowed: true,
+          }),
         ],
         { exitOk: true },
       ),
@@ -124,6 +130,24 @@ describe('renderJobSummary', () => {
     expect(md).toContain('**1** failed (allowed)')
     expect(md).not.toContain('**1** failed ·')
     expect(md).toContain('- **a#deploy** — exit 3 · allowed')
+  })
+
+  it('heads a stopped run with an allowed failure as cancelled', () => {
+    const md = renderJobSummary(
+      summary(
+        [
+          task({
+            taskId: 'a#deploy',
+            task: 'deploy',
+            status: 'failed',
+            exitCode: 3,
+            allowed: true,
+          }),
+        ],
+        { exitOk: false, failedCount: 1, abortedCount: 1 },
+      ),
+    )
+    expect(md).toContain('## ⏹️ vx run')
   })
 
   it('marks a retried or flaky task as the run’s own row does', () => {

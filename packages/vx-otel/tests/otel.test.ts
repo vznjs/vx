@@ -2273,12 +2273,15 @@ describe('the run span says how the run ended', () => {
       await ended(false, 1, [task('aborted')]),
       await ended(false, 0, [], 2),
       await ended(false, 0, []),
+      // An allowed failure failed no run: the stop is what ended it.
+      await ended(false, 1, [{ ...task('failed'), allowed: true }, task('aborted')]),
     ]).toEqual([
       [0, 'success', 1],
       [2, 'failure', 1],
       [2, 'cancellation', 1],
       [2, 'cancellation', 1],
       [2, 'failure', 1],
+      [2, 'cancellation', 1],
     ])
   })
 })
