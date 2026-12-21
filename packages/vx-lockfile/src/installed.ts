@@ -16,6 +16,7 @@
 // relink or a replaced package moves) and a warm run only stats them.
 import {
   readdirSync,
+  realpathSync,
   readFileSync,
   readlinkSync,
   renameSync,
@@ -256,13 +257,32 @@ function unlisted(root: string, tree: Json, lock: Json): string | undefined {
       return []
     }
   }
+  // npm 10's install-strategy=linked records the lockfile's paths and links
+  // each dependant's own copy from node_modules/.store: such a link is the
+  // install when it is the version the lockfile resolves for its folder.
+  const store = statSync(path.join(root, 'node_modules', '.store'), { throwIfNoEntry: false })
+  const keys = { packages: new Set(Object.keys(lock)) }
   for (const dir of dirs) {
     for (const name of names(dir)) {
       const ids = name.startsWith('@') ? names(`${dir}/${name}`).map((n) => `${name}/${n}`) : [name]
       for (const id of ids) {
         const at = `${dir}/${id}`
         // Only a package: a tool's folder or an emptied one is none.
-        if (!(at in tree) && placed.has(id) && versionAt(root, at) !== undefined) return at
+        if (at in tree || !placed.has(id)) continue
+        const found = versionAt(root, at)
+        if (found === undefined) continue
+        if (store?.isDirectory() === true) {
+          const owner = dir === 'node_modules' ? '' : dir.slice(0, -'/node_modules'.length)
+          const want = obj(lock[npmLock().resolve(keys, owner, id) ?? ''])
+          if (want['version'] === found) continue
+          // A workspace, linked to its folder (its own `a -> ..` too).
+          if (
+            want['link'] === true &&
+            realOf(path.join(root, at)) === realOf(path.join(root, String(want['resolved'])))
+          )
+            continue
+        }
+        return at
       }
     }
   }
@@ -792,6 +812,14 @@ function yarnPnpCompare(
     }
   }
   return undefined
+}
+
+const realOf = (p: string): string | undefined => {
+  try {
+    return realpathSync(p)
+  } catch {
+    return undefined
+  }
 }
 
 /** The version of `name` Node finds from root-relative `dir`, walking up to the root; none when absent. */

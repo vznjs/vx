@@ -276,6 +276,8 @@ So a run whose cached tasks key on the lockfile **refuses while `node_modules` i
 
 - npm: `node_modules/.package-lock.json`, each installed path's version. Under `install-strategy=linked`, each name@version in `node_modules/.store`.
 
+  There a dependant's own link counts when it is the version the lockfile resolves for its folder.
+
   A tarball or git dependency's `resolved` and integrity count too, and an npm 12 patch's integrity. So a checkout of an older tarball, git commit or patch refuses.
 
   A registry package's do not: a mirror rewrites `resolved`, and an npm 6 lockfile keeps a sha1.
