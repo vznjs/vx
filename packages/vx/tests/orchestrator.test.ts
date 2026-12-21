@@ -1059,14 +1059,20 @@ describe('orchestrator e2e — keys, inputs and invalidation', () => {
       await run({ cwd: fixture.root, tasks: ['run'], log: silentLogger(fixture) })
       expect(await readFile(path.join(dir, 'runs.txt'), 'utf8')).toBe('x')
 
-      // With --no-cache: command runs again, appends another 'x'.
-      await run({ cwd: fixture.root, tasks: ['run'], cache: NO_CACHE, log: silentLogger(fixture) })
-      expect(await readFile(path.join(dir, 'runs.txt'), 'utf8')).toBe('xx')
+      // With --no-cache: the command runs again, from cleaned outputs.
+      const off = await run({
+        cwd: fixture.root,
+        tasks: ['run'],
+        cache: NO_CACHE,
+        log: silentLogger(fixture),
+      })
+      expect(off.outcomes[0]?.status).toBe('success')
+      expect(await readFile(path.join(dir, 'runs.txt'), 'utf8')).toBe('x')
 
-      // --no-cache also skipped the WRITE: the next default run sees the
-      // previously-cached entry (from the first run) and restores it,
-      // overwriting the file back to 'x'.
-      await run({ cwd: fixture.root, tasks: ['run'], log: silentLogger(fixture) })
+      // --no-cache also skipped the WRITE: the next default run hits the
+      // first run's entry.
+      const next = await run({ cwd: fixture.root, tasks: ['run'], log: silentLogger(fixture) })
+      expect(next.outcomes[0]?.status).toBe('cache-hit')
       expect(await readFile(path.join(dir, 'runs.txt'), 'utf8')).toBe('x')
     },
     TIMEOUT,
@@ -1209,8 +1215,8 @@ describe('orchestrator e2e — keys, inputs and invalidation', () => {
       expect(await readFile(path.join(dir, 'runs.txt'), 'utf8')).toBe('x')
 
       // Change inputs so the next read MISSES; under local:r the miss
-      // executes (appends — writes off means no pre-exec clean) but does
-      // NOT write the entry.
+      // executes (from cleaned outputs: clearing is running, not caching)
+      // but does NOT write the entry.
       await writeFile(path.join(dir, 'src/in.txt'), 'v2')
       const miss = await run({
         cwd: fixture.root,
@@ -1219,10 +1225,10 @@ describe('orchestrator e2e — keys, inputs and invalidation', () => {
         log: silentLogger(fixture),
       })
       expect(miss.outcomes[0]?.status).toBe('success')
-      expect(await readFile(path.join(dir, 'runs.txt'), 'utf8')).toBe('xx')
+      expect(await readFile(path.join(dir, 'runs.txt'), 'utf8')).toBe('x')
 
       // The miss was NOT persisted: re-running with the SAME (v2) inputs
-      // under local:r misses again (no entry to read) and appends again.
+      // under local:r misses again (no entry to read) and runs again.
       // Had the previous miss written the entry, this would be a hit.
       const again = await run({
         cwd: fixture.root,
@@ -1231,7 +1237,7 @@ describe('orchestrator e2e — keys, inputs and invalidation', () => {
         log: silentLogger(fixture),
       })
       expect(again.outcomes[0]?.status).toBe('success')
-      expect(await readFile(path.join(dir, 'runs.txt'), 'utf8')).toBe('xxx')
+      expect(await readFile(path.join(dir, 'runs.txt'), 'utf8')).toBe('x')
     },
     TIMEOUT,
   )

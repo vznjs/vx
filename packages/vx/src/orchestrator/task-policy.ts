@@ -25,9 +25,9 @@ export interface TaskPolicy {
   /** A cached task's outputs are managed for the cache: a write axis is on. */
   readonly write: boolean
   /**
-   * Clean the declared outputs before each attempt, cached or not (outputs
-   * are a task's own, M 2026-12-05): a write axis is on, so a `--no-cache`
-   * run leaves the tree alone.
+   * Clean the declared outputs before each attempt, cached or not and
+   * whatever the cache policy: clearing is running, not caching (M
+   * 2026-12-05, 2026-12-21). Only a remote-only task keeps this disk's.
    */
   readonly cleans: boolean
   /** A passing run is planned to be saved; the save gate decides after it. */
@@ -93,9 +93,7 @@ export function taskPolicy(args: ExecuteArgs): TaskPolicy {
   const cfgOut = cfg.outputs
   const policy = args.run.cachePolicy ?? FULL_CACHE_POLICY
   const cacheable = cfg.cache === true
-  // `--no-cache` (all axes off) leaves the user's tree alone, while `--force`
-  // (reads off, writes on) still wipes and repopulates a clean snapshot. A
-  // remote-only task never touches this machine's disk: restoring
+  // A remote-only task never touches this machine's disk: restoring
   // node_modules onto a dev machine is what the field exists to prevent.
   const remoteOnly = args.remoteOnly === true
   const { foldedTasks, keylessBy } = keylessOf(node, upstream)
@@ -134,7 +132,7 @@ export function taskPolicy(args: ExecuteArgs): TaskPolicy {
     unkeyedUpstream,
     read: willRead,
     write: willWrite,
-    cleans: !remoteOnly && (policy.localWrite || policy.remoteWrite),
+    cleans: !remoteOnly,
     save: willSave,
     deferred: args.download === 'deferred',
     outputs: cfgOut?.files ?? [],

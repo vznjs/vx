@@ -153,7 +153,7 @@ const upstreamOutcome = (id: string, hash: string): TaskOutcome =>
 
 // ===========================================================================
 
-describe('execute-task — the pre-exec output wipe is gated on WRITES, not reads', () => {
+describe('execute-task — the pre-exec output wipe runs under every cache policy', () => {
   beforeEach(async () => {
     fixture = await makeWorkspace()
   })
@@ -162,18 +162,10 @@ describe('execute-task — the pre-exec output wipe is gated on WRITES, not read
   })
 
   it(
-    'a read-only policy (local:r) executes a miss without wiping the output tree',
+    'a read-only policy (local:r) wipes the output tree before a miss runs',
     async () => {
-      // `willWrite` — not `willRead` — gates `cleanOutputs`, and the two axes
-      // are independent. Under `local:r` nothing will be saved, so wiping the
-      // tree would destroy files for a run that stores nothing to put back:
-      // the `--no-cache` "leave the user's tree alone" contract, applied to
-      // every policy whose write axes are off. A `--force` run (reads off,
-      // writes ON) still wipes — that asymmetry is the point, and the row
-      // below pins its half. (It used to point at `orchestrator.test.ts`,
-      // which pins the wipe under the DEFAULT policy — the write axis on
-      // AND the read axis on, so it proves nothing about the asymmetry;
-      // 2026-09-20.)
+      // Clearing is running, not caching (M 2026-12-21): a policy whose
+      // write axes are off still starts the command from clean outputs.
       const dir = await addProject(
         fixture.root,
         'ro',
@@ -194,9 +186,7 @@ describe('execute-task — the pre-exec output wipe is gated on WRITES, not read
       })
       expect(r.ok).toBe(true)
       expect(r.outcomes[0]!.status).toBe('success')
-      // The stray is untouched AND the task's own output landed beside it.
-      expect(lsSorted(path.join(dir, 'dist'))).toEqual(['made.txt', 'stray.txt'])
-      expect(await readFile(path.join(dir, 'dist', 'stray.txt'), 'utf8')).toBe('STRAY')
+      expect(lsSorted(path.join(dir, 'dist'))).toEqual(['made.txt'])
     },
     TIMEOUT,
   )
@@ -1018,13 +1008,10 @@ describe('execute-task — output cleaning across retry attempts', () => {
   )
 
   it(
-    '--no-cache leaves the tree alone BETWEEN attempts too (the debugging contract)',
+    '--no-cache cleans BETWEEN attempts too',
     async () => {
-      // The control for the test above, and the reason the clean is gated
-      // rather than unconditional: with every axis off, the user is debugging
-      // and owns their files. Both attempts' artefacts survive, including the
-      // failed attempt's — which is exactly what someone stepping through a
-      // flaky build wants to inspect.
+      // Clearing is running, not caching (M 2026-12-21): with every axis
+      // off, a failed attempt's partial output still never reaches the next.
       const dir = await addProject(fixture.root, 'nc', FLAKY_BUILD)
 
       const r = await run({
@@ -1036,7 +1023,7 @@ describe('execute-task — output cleaning across retry attempts', () => {
       })
       expect(r.ok).toBe(true)
       expect(r.outcomes[0]!.attempts?.count).toBe(2)
-      expect(lsSorted(path.join(dir, 'dist'))).toEqual(['final.txt', 'partial.txt'])
+      expect(lsSorted(path.join(dir, 'dist'))).toEqual(['final.txt'])
     },
     TIMEOUT,
   )
@@ -3036,7 +3023,7 @@ describe('execute-task edges', () => {
     ]).toEqual(['success', undefined, 1])
   })
 
-  it('a run that writes no cache leaves the workspace outputs alone', async () => {
+  it('a run that writes no cache still cleans the workspace outputs', async () => {
     const stray = path.join(b.root, 'gen', 'keep.txt')
     await mkdir(path.dirname(stray), { recursive: true })
     await writeFile(stray, 'mine')
@@ -3047,7 +3034,7 @@ describe('execute-task edges', () => {
       cache: true,
     } as TaskNode['config']
     await executeTask({ ...baseArgs(b, node(b, cfg), log, { cachePolicy: READ_ONLY }) })
-    expect(await readFile(stray, 'utf8')).toBe('mine')
+    expect(existsSync(stray)).toBe(false)
   })
 
   it('an executor that exits non-zero on the timeout reads as timed out', async () => {

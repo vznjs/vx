@@ -1141,7 +1141,7 @@ twice keeps the last value.
 
 `--no-cache`, `--force`, `--cache-policy`:
 
-- `--no-cache` leaves output globs alone: they are NOT cleaned.
+- `--no-cache` still cleans output globs before a task runs: clearing is running, not caching.
 - `--force` skips cache reads; writes stay on.
 - Under `--force`, this run's outputs replace a key the local cache
   holds, a remote that holds it is not sent it again, and one that
