@@ -45,3 +45,47 @@ it('says each worker of a workflow run that ended with no job', async () => {
     process.env = saved
   }
 }, 30_000)
+
+it('ends at once though a dispatch waits on the API limit', async () => {
+  const saved = { ...process.env }
+  let asked = 0
+  const server = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    fetch(req) {
+      const path = new URL(req.url).pathname
+      if (!path.endsWith('/dispatches')) return new Response(null, { status: 202 })
+      if (++asked > 1) return Response.json({ workflow_run_id: 7 })
+      // The limit is spent; GitHub says when it resets.
+      return Response.json(
+        { message: 'rate limit' },
+        { status: 403, headers: { 'retry-after': '8' } },
+      )
+    },
+  })
+  Object.assign(process.env, {
+    GITHUB_API_URL: `http://127.0.0.1:${server.port}`,
+    GITHUB_REPOSITORY: 'o/r',
+    GITHUB_TOKEN: 'ght',
+  })
+  const adapter = github()
+  try {
+    void adapter.spawn({
+      id: 'small#1',
+      size: 'small',
+      run: 'r1',
+      relay: 'https://relay.test',
+      exited: () => {},
+    } as unknown as WorkerSpawn)
+    while (asked === 0) await Bun.sleep(20)
+    await Bun.sleep(100)
+    // The run is over: its other workers did the work.
+    const at = performance.now()
+    await adapter.close?.()
+    expect(performance.now() - at).toBeLessThan(2_000)
+    expect(asked).toBe(1)
+  } finally {
+    await server.stop(true)
+    process.env = saved
+  }
+}, 30_000)
