@@ -922,7 +922,7 @@ async function resolveKeyInput(
   if (!skipFiles && (cfg.inputs?.workspaceFiles?.length ?? 0) > 0) {
     const wsOids = args.gitFilesCache?.oidsFor(args.workspaceRoot)
     if (wsOids !== undefined && wsOids !== fileHashes) {
-      fileHashes = fileHashes === undefined ? wsOids : new Map([...wsOids, ...fileHashes])
+      fileHashes = fileHashes === undefined ? wsOids : layered(wsOids, fileHashes)
     }
   }
   const taskConfigHash = hashTaskConfig(cfg, args.hashCache)
@@ -952,7 +952,7 @@ async function resolveKeyInput(
   }
   const held = skipFiles ? undefined : await heldOutputs(args, resolved.files)
   if (held === undefined) return { input, listings: resolved.listings }
-  const merged = fileHashes === undefined ? held : new Map([...fileHashes, ...held])
+  const merged = fileHashes === undefined ? held : layered(fileHashes, held)
   return { input: { ...input, fileHashes: merged }, listings: resolved.listings, held }
 }
 
@@ -1005,6 +1005,24 @@ export function heldStat(abs: string): Stats | undefined {
     throw err
   }
 }
+
+/** `over`'s entries before `base`'s, with neither copied: a base holds every file of the workspace. */
+class Layered extends Map<string, string> {
+  constructor(
+    private readonly base: ReadonlyMap<string, string>,
+    private readonly over: ReadonlyMap<string, string>,
+  ) {
+    super()
+  }
+  override get(k: string): string | undefined {
+    return this.over.get(k) ?? this.base.get(k)
+  }
+  override has(k: string): boolean {
+    return this.over.has(k) || this.base.has(k)
+  }
+}
+const layered = (base: ReadonlyMap<string, string>, over: ReadonlyMap<string, string>) =>
+  new Layered(base, over)
 
 const foldedOf = new WeakMap<GitFilesCache, ReadonlySet<string>>()
 
