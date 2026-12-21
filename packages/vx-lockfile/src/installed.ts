@@ -1119,13 +1119,14 @@ export function checkInstalled(
       newest: Math.max(...ids.map((i) => i.mtime)),
     }
   }
-  let stamp: { sig: string; dirs: string[] } | undefined
+  let stamp: { sig: string; dirs: string[]; leftOut?: [string, string][] } | undefined
   try {
     stamp = JSON.parse(readFileSync(stampFile, 'utf8'))
   } catch {
     // None kept yet, or unreadable: compare.
   }
-  if (Array.isArray(stamp?.dirs) && sigOf(stamp.dirs).sig === stamp.sig) return NONE
+  if (Array.isArray(stamp?.dirs) && sigOf(stamp.dirs).sig === stamp.sig)
+    return Array.isArray(stamp.leftOut) ? { warnings: [], leftOut: new Map(stamp.leftOut) } : NONE
   const started = Date.now()
   let verdict: Verdict
   try {
@@ -1159,20 +1160,23 @@ export function checkInstalled(
       `node_modules was installed from a different ${lockFile} (${mismatch}) — run \`${manager} install\``,
     ]),
   )
-  // Kept, a warning would be said once and never again; a left-out
-  // workspace's refusal, never again for its tasks.
-  if (warnings.length > 0 || leftOut.size > 0) return { warnings, leftOut }
+  const verdictOut: Installed = leftOut.size > 0 ? { warnings, leftOut } : NONE
+  // Kept, a warning would be said once and never again.
+  if (warnings.length > 0) return { warnings, leftOut }
   const dirs = [...(verdict.dirs ?? [])]
   const { sig, newest } = sigOf(dirs)
   // A file written within the timestamp's granularity of the compare may
   // have changed after it under the same identity (racy git): not kept.
-  if (newest > started - 1000) return NONE
+  if (newest > started - 1000) return verdictOut
   try {
     const tmp = `${stampFile}.${process.pid}`
-    writeFileSync(tmp, JSON.stringify({ sig, dirs }))
+    writeFileSync(
+      tmp,
+      JSON.stringify(leftOut.size > 0 ? { sig, dirs, leftOut: [...leftOut] } : { sig, dirs }),
+    )
     renameSync(tmp, stampFile)
   } catch {
     // Not kept: the next run compares again.
   }
-  return NONE
+  return verdictOut
 }

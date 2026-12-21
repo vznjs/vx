@@ -638,11 +638,16 @@ describe('npm(): node_modules/.package-lock.json', () => {
         '{ "name": "c", "version": "1.0.0", "devDependencies": { "ms": "2.1.2" } }',
       'package-lock.json': JSON.stringify(lock),
     })
-    // c refuses its own tasks; a's, installed, run.
-    expect(await run(npm(), 'packages/c')).toBe(
-      "node_modules was installed from a different package-lock.json (packages/c's ms is 2.1.3, the lockfile names 2.1.2) — run `npm install`",
-    )
-    expect(await run(npm())).toBe('ok')
+    // c refuses its own tasks; a's, installed, run. A warm run keeps both.
+    const old = new Date(Date.now() - 30_000)
+    await utimes(path.join(root, 'package-lock.json'), old, old)
+    for (let i = 0; i < 2; i++) {
+      expect(await run(npm(), 'packages/c')).toBe(
+        "node_modules was installed from a different package-lock.json (packages/c's ms is 2.1.3, the lockfile names 2.1.2) — run `npm install`",
+      )
+      expect(await run(npm())).toBe('ok')
+    }
+    expect(readdirSync(cacheDir).some((f) => f.startsWith('vx-lockfile-installed-'))).toBe(true)
     // `-w packages/a` after the pull leaves c out the same.
     await utimes(path.join(root, 'node_modules/.package-lock.json'), new Date(), new Date())
     expect(await run(npm(), 'packages/c')).toBe(
