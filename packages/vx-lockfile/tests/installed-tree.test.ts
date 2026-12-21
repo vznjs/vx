@@ -833,6 +833,37 @@ describe('npm(): node_modules/.package-lock.json', () => {
     )
   })
 
+  // npm 10.9: `git rm -r packages/d` left d's gitignored node_modules, and
+  // npm recorded d extraneous, laying ms there on every install without a
+  // record entry. Every run was refused "run `npm install`", which never
+  // cleared it (walk seed 135).
+  it('takes the folder of a removed workspace npm records extraneous', async () => {
+    const lock = JSON.parse(npmLock('7.0.0'))
+    lock.packages['node_modules/ms'] = { version: '2.1.2' }
+    lock.packages['packages/d'] = {
+      version: '1.0.0',
+      extraneous: true,
+      dependencies: { ms: '2.1.3' },
+    }
+    const record = { ...lock, packages: { ...lock.packages } }
+    delete record.packages['']
+    await write({
+      ...MANIFESTS,
+      'package-lock.json': JSON.stringify(lock),
+      ...npmInstall(JSON.stringify(record)),
+      'packages/d/node_modules/ms/package.json': pkg('2.1.3'),
+    })
+    expect(await run(npm())).toBe('ok')
+    // CONTROL: a folder npm does not record extraneous is still read.
+    delete lock.packages['packages/d'].extraneous
+    delete record.packages['packages/d'].extraneous
+    await write({
+      'package-lock.json': JSON.stringify(lock),
+      'node_modules/.package-lock.json': JSON.stringify(record),
+    })
+    expect(await run(npm())).toContain('(packages/d/node_modules/ms is installed, and')
+  })
+
   // `npm install --package-lock-only` (npm 10) rewrites the record too: a
   // nested copy the new lockfile dropped stayed on disk, unlisted, and Node
   // resolved it first. The old tree built and saved under the new key.

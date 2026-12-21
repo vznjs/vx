@@ -389,6 +389,8 @@ Under pnpm's isolated linker, a workspace the filter left out is judged only onc
 
 A workspace the lockfile no longer has (a checkout removed it, its `node_modules` stayed) is not judged: pnpm keeps its record after a filtered install.
 
+npm records such a folder extraneous and lays its dependencies there on every install, so it is not judged either.
+
 Where pnpm's record and the lockfile name other dependencies for one package, its links in `node_modules/.pnpm` decide: pnpm 11 keeps the old one in its record after a filtered install relinks it.
 
 A record another manager wrote after this one's install refuses too, naming `rm -rf node_modules`: after a teammate's `npm install` in a pnpm workspace, pnpm says "Already up to date".

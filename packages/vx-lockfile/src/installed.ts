@@ -260,8 +260,12 @@ function unlisted(root: string, tree: Json, lock: Json): string | undefined {
     if (p === '' || p.startsWith('..')) continue
     // A package's own folder, which a dedupe can empty of record entries; a
     // workspace's link names its folder, listed by the folder's path.
-    if (obj(e)['link'] !== true) dirs.add(`${p}/node_modules`)
     const at = p.lastIndexOf('node_modules/')
+    // A workspace folder a `git rm` left (its gitignored node_modules
+    // stayed): npm 10 records it extraneous and lays its dependencies there
+    // on every install without recording them, and no task resolves from it.
+    const gone = at < 0 && obj(e)['extraneous'] === true
+    if (obj(e)['link'] !== true && !gone) dirs.add(`${p}/node_modules`)
     if (at >= 0) dirs.add(p.slice(0, at + 'node_modules'.length))
   }
   const names = (dir: string): string[] => {
