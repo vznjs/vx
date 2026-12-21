@@ -110,6 +110,22 @@ describe('renderJobSummary', () => {
     expect(md).not.toContain('| Verify |')
   })
 
+  it('counts and marks a failure exec.allowFailures allowed, the run still green', () => {
+    const md = renderJobSummary(
+      summary(
+        [
+          task({}),
+          task({ taskId: 'a#deploy', task: 'deploy', status: 'failed', exitCode: 3, allowed: true }),
+        ],
+        { exitOk: true },
+      ),
+    )
+    expect(md).toContain('## ✅ vx run')
+    expect(md).toContain('**1** failed (allowed)')
+    expect(md).not.toContain('**1** failed ·')
+    expect(md).toContain('- **a#deploy** — exit 3 · allowed')
+  })
+
   it('marks a retried or flaky task as the run’s own row does', () => {
     const md = renderJobSummary(
       summary([

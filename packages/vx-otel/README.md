@@ -127,6 +127,7 @@ It starts after any wait for a machine a remote executor reports (a worker's war
 - On one skipped for its `exec.platforms`, what it needs and this machine's (`vx.task.platforms_needed`, `vx.task.platform_host`).
 - On a server, each dependant's worker ran: `vx.task.carried`.
 - On a timed-out one, `vx.task.timed_out`.
+- On a failure its `exec.allowFailures` allowed, `vx.task.allowed_failure`: it failed no run.
 - On one whose command exited 0 but left a declared output matching no file, those outputs (`vx.task.outputs_missing`). The exit code 1 is vx's.
 - On a sandboxed one, its violation count (`vx.task.sandbox_violations`).
 - On a persistent one that never became ready, why (`vx.task.not_ready`).

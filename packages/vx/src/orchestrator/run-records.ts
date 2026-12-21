@@ -257,6 +257,7 @@ export function runRecordOf(o: RecordedOutcome, input: RunRecordContext): RunRec
   // projection counts its outcome on no key (failure-mode.ts).
   if (blockedBy !== undefined) r.blockedBy = blockedBy
   if (o.timedOut === true) r.timedOut = true
+  if (o.allowed === true) r.allowed = true
   if (o.sandbox?.violations !== undefined) r.sandboxViolations = o.sandbox.violations
   if (o.notReady !== undefined) r.notReady = o.notReady
   if (remoteError !== undefined) r.remoteError = remoteError

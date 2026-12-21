@@ -55,6 +55,7 @@ const RUN_COLUMNS = [
   'blocks',
   'flaky_passes',
   'flaky_failures',
+  'allowed',
 ]
 
 /**
@@ -604,6 +605,7 @@ function bindRun(
     run.blocks ?? null,
     run.flakyPasses ?? null,
     run.flakyFailures ?? null,
+    run.allowed === true ? 1 : null,
   ]
 }
 
@@ -700,6 +702,8 @@ export interface RunRecord {
   timedOut?: true
   sandboxViolations?: number
   notReady?: 'timeout' | 'exited' | 'spawn'
+  /** A failure its `exec.allowFailures` allowed (v61): it failed no run. */
+  allowed?: true
   /** Each remote read or write of its key that failed, `upload: <message>`, `; `-joined. */
   remoteError?: string
   /** The sampled peak cores and mean resident memory of the run. */

@@ -47,6 +47,7 @@ function mkRun(
     ...(args.timedOut !== undefined ? { timedOut: args.timedOut } : {}),
     ...(args.sandboxViolations !== undefined ? { sandboxViolations: args.sandboxViolations } : {}),
     ...(args.notReady !== undefined ? { notReady: args.notReady } : {}),
+    ...(args.allowed !== undefined ? { allowed: args.allowed } : {}),
     ...(args.cached !== undefined ? { cached: args.cached } : {}),
   }
 }
@@ -215,12 +216,22 @@ describe('listRuns', () => {
             notReady: 'exited',
           }),
           mkRun({ hash: 'h3', project: 'p', task: 'plain', status: 'failed', exitCode: 3 }),
+          mkRun({
+            hash: 'h4',
+            project: 'p',
+            task: 'deploy',
+            status: 'failed',
+            exitCode: 3,
+            allowed: true,
+          }),
         ])
         const byTask = new Map(listRuns(indexDb(cache), { project: 'p' }).map((r) => [r.task, r]))
         expect(byTask.get('skip')?.blockedBy).toBe('p#lib')
         expect(byTask.get('slow')?.timedOut).toBe(true)
         expect(byTask.get('box')?.sandboxViolations).toBe(2)
         expect(byTask.get('dev')?.notReady).toBe('exited')
+        expect(byTask.get('deploy')?.allowed).toBe(true)
+        expect(byTask.get('plain')?.allowed).toBe(false)
         const plain = byTask.get('plain')!
         expect([plain.blockedBy, plain.timedOut, plain.sandboxViolations, plain.notReady]).toEqual([
           null,

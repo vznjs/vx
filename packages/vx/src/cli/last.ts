@@ -939,6 +939,7 @@ function reasonParts(
     if (t.sandboxViolations !== null && t.sandboxViolations > 0) {
       parts.push(`${t.sandboxViolations} sandbox violation${t.sandboxViolations === 1 ? '' : 's'}`)
     }
+    if (t.allowed) parts.push('allowed')
   } else if (t.status === 'skipped' && t.blockedBy !== null) {
     // A blocker that is itself a skip is a platform skip: a failure's
     // dependants name the failure, never a skip between. One with no row
@@ -1079,6 +1080,16 @@ export function formatTaskRows(
 }
 
 /**
+ * A run's failures: an ok run's are all ones `exec.allowFailures` allowed,
+ * amber as its footer said them.
+ */
+function failedPart(inv: Pick<InvocationDetail, 'exitOk' | 'failedCount'>): ui.Inline {
+  return inv.exitOk
+    ? ui.tone('warn', ` · ${inv.failedCount} failed (allowed)`)
+    : ui.tone('error', ` · ${inv.failedCount} failed`)
+}
+
+/**
  * The tasks a run started, as its footer's total counts them: an aborted
  * one is in no `taskCount` but keeps its row, so "1 task · 1 failed · 1
  * aborted" sat over a table of two.
@@ -1146,7 +1157,7 @@ export function formatRunList(
       ui.strong(id),
       [
         ui.dim(`${tasksLine(inv.taskCount + (inv.abortedCount ?? 0))} · ${hitsLine(inv)}`),
-        ...(inv.failedCount > 0 ? [ui.tone('error', ` · ${inv.failedCount} failed`)] : []),
+        ...(inv.failedCount > 0 ? [failedPart(inv)] : []),
         ...(skipped > 0 ? [ui.tone('warn', ` · ${skipped} skipped`)] : []),
         ...((inv.abortedCount ?? 0) > 0 ? [ui.tone('warn', ` · ${inv.abortedCount} aborted`)] : []),
       ],
@@ -1549,7 +1560,7 @@ function printRun(
           'tasks',
           [
             ui.dim(`${tasksLine(inv.taskCount + inv.abortedCount)} · ${hitsLine(inv)}`),
-            ...(inv.failedCount > 0 ? [ui.tone('error', ` · ${inv.failedCount} failed`)] : []),
+            ...(inv.failedCount > 0 ? [failedPart(inv)] : []),
             ...(skipped > 0 ? [ui.tone('warn', ` · ${skipped} skipped`)] : []),
             ...(inv.abortedCount > 0 ? [ui.tone('warn', ` · ${inv.abortedCount} aborted`)] : []),
           ],
@@ -1590,7 +1601,7 @@ function printRun(
   // The next command after reading a failed run, with the arguments the
   // run forwarded to the tasks that got them (a failure under `-- --shard
   // 2` is that shard's); a dependency never got them, so its line has none.
-  const failed = (detail?.tasks ?? []).filter((t) => t.status === 'failed')
+  const failed = (detail?.tasks ?? []).filter((t) => t.status === 'failed' && !t.allowed)
   if (failed.length > 0) {
     const dashes = inv.command.indexOf(' -- ')
     const args = dashes === -1 ? '' : inv.command.slice(dashes)

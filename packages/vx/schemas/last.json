@@ -637,6 +637,7 @@
         "wallclockEndNs",
         "blockedBy",
         "timedOut",
+        "allowed",
         "sandboxViolations",
         "notReady",
         "remoteError",
@@ -721,6 +722,10 @@
         "timedOut": {
           "type": ["boolean", "null"],
           "description": "its exec.timeout killed it; null when not recorded"
+        },
+        "allowed": {
+          "type": "boolean",
+          "description": "a failure its exec.allowFailures allowed: it failed no run"
         },
         "sandboxViolations": {
           "type": ["integer", "null"],

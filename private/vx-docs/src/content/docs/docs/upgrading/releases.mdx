@@ -18,6 +18,10 @@ Pick the vx you run, from `vx --version`. The list keeps only the releases after
 
 <Deeper level="details" title="In the next release">
 
+### Mark allowed failures in vx last, otel and vx-ci
+
+The local index resets once (schema v61), so vx last and vx why start over and the next run misses every task once.
+
 ### Install the sandbox with its own bin
 
 `vx setup sandbox` → `@vzn/vx-sandbox install`: one command, with no vx, on a dev machine, CI or in a Dockerfile. It writes no CI cache key; cache its `--debs` folder yourself.

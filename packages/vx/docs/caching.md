@@ -2415,7 +2415,7 @@ keep). The artifacts stay: each is indexed again from its own bytes
 when its task next asks for its key (below).
 
 ```sql
--- src/index-db/schema.ts (SCHEMA_VERSION = 'v60')
+-- src/index-db/schema.ts (SCHEMA_VERSION = 'v61')
 -- With a shared store, entries, entry_stdout, output_files, entry_inputs,
 -- store_meta, task_durations, task_outcomes, blob_sizes, plugin_blobs and remote_hits live in its store.db, attached as `store`; the rest is
 -- the workspace's cache.db. A named cache dir holds all of them.
@@ -2487,7 +2487,8 @@ CREATE TABLE runs (
   output_bytes        INTEGER,          -- v51: its output files' bytes (hit: restored, miss: saved)
   blocks              INTEGER,          -- v51: tasks downstream of it in the run
   flaky_passes        INTEGER,          -- v51: the flaky record its row quoted; NULL = not flaky
-  flaky_failures      INTEGER           -- v51
+  flaky_failures      INTEGER,          -- v51
+  allowed             INTEGER           -- v61: 1 on a failure exec.allowFailures allowed
 );
 
 -- Two indexes, both append-only under a run's inserts: every row of a run
@@ -3055,6 +3056,10 @@ breaking footer).
 
 ### History
 
+- **`SCHEMA_VERSION` v60 → v61** (2026-12-21), `CACHE_VERSION` unmoved:
+  `runs` gained `allowed`, a failure `exec.allowFailures` allowed, so
+  `vx last` shows it amber and names no rerun for it. The index resets
+  once.
 - **`SCHEMA_VERSION` v59 → v60** (2026-12-05), `CACHE_VERSION` unmoved:
   the index gained `key_inputs`, an uncached run's key rows, so `vx why`
   names the input that moved the key of a task that saves no entry. The

@@ -747,6 +747,7 @@ describe('each schema object is its source type', () => {
         wallclockEndNs: true,
         blockedBy: true,
         timedOut: true,
+        allowed: true,
         sandboxViolations: true,
         notReady: true,
         remoteError: true,

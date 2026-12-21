@@ -1154,6 +1154,7 @@ const FULL_TASK: Required<TaskTelemetry> = {
   attempts: 2,
   blockedBy: 'lib#build',
   timedOut: true,
+  allowed: true,
   outputsMissing: ['dist/**', 'types/*.d.ts'],
   carried: true,
   otherPlatform: { needs: ['darwin-arm64'], host: 'linux-x64' },
@@ -1248,6 +1249,7 @@ describe('OTLP losslessness', () => {
     // `probeField?: string`, 2026-09-19).
     expect(Object.keys(FULL_TASK).sort()).toEqual([
       'admissionHeldMs',
+      'allowed',
       'artifactBytes',
       'attempts',
       'blockedBy',
@@ -1442,6 +1444,7 @@ describe('OTLP losslessness', () => {
     expect(a['vx.task.platforms_needed']).toEqual({ values: [{ stringValue: 'darwin-arm64' }] })
     expect(a['vx.task.platform_host']).toBe('linux-x64')
     expect(a['vx.task.timed_out']).toBe(true)
+    expect(a['vx.task.allowed_failure']).toBe(true)
     expect(a['vx.task.outputs_missing']).toEqual({
       values: [{ stringValue: 'dist/**' }, { stringValue: 'types/*.d.ts' }],
     })

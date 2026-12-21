@@ -778,6 +778,8 @@ export interface RecordedRow {
   project: string
   task: string
   status: string
+  /** A failure its `exec.allowFailures` allowed: amber. */
+  allowed?: boolean
   durationMs: number
   /** Null on a cached task's failure: its hit's restore failed. */
   cacheHit: boolean | null
@@ -818,6 +820,7 @@ export function formatRecordedRow(
     ...(r.status === 'failed' && r.cached === true && r.cacheHit === null
       ? { restoreFailed: true }
       : {}),
+    ...(r.status === 'failed' && r.allowed === true ? { allowed: true } : {}),
     cache: {
       ...(r.cacheOff === true ? { off: true } : {}),
       ...(r.restored !== null ? { restored: r.restored } : {}),
