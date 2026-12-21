@@ -1815,6 +1815,18 @@ is-number@5.0.0:
       'yarn.lock': oddLock('is-number@npm:6.0.0, is-number@npm:^6.0.0'),
     })
     expect(await run(yarn())).toBe('ok')
+    // An override of another range, or of a parent's range, is not this one's.
+    const over = (r: object) =>
+      JSON.stringify({ name: 'root', private: true, workspaces: ['packages/*'], resolutions: r })
+    await write({ 'package.json': over({ 'is-number@^5.0.0': '7.0.0' }) })
+    expect(await run(yarn())).toBe('ok')
+    await write({
+      'package.json': over({ 'is-odd@3/is-number': '7.0.0' }),
+      'yarn.lock': oddLock('is-number@npm:6.0.0'),
+    })
+    expect(await run(yarn())).toBe('ok')
+    await write({ 'package.json': over({ 'is-number@^6.0.0': '7.0.0' }) })
+    expect(await run(yarn())).toContain("is-odd 3.0.1's is-number is 6.0.0")
   })
 
   // Plug'n'Play writes no node_modules: its record is `.pnp.cjs`, the map

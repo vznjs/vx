@@ -630,14 +630,17 @@ describe('resolutionsOf', () => {
         'is-odd@3/is-number': '^7',
         '@s/p/@s/d@^1': '2',
         'a/**/b': '1',
+        'lru-cache@^10.0.1': '10.4.3',
       },
     })
+    const wide = { range: undefined }
     expect(resolutionsOf(text)).toEqual([
       { parent: undefined, name: 'is-number', range: '^7' },
       { parent: 'is-odd', name: 'is-number', range: '^7' },
-      { parent: 'is-odd', name: 'is-number', range: '^7' },
-      { parent: '@s/p', name: '@s/d', range: '2' },
-      { parent: undefined, name: 'b', range: '1' },
+      { parent: 'is-odd', name: 'is-number', range: '^7', narrowed: wide },
+      { parent: '@s/p', name: '@s/d', range: '2', narrowed: wide },
+      { parent: undefined, name: 'b', range: '1', narrowed: wide },
+      { parent: undefined, name: 'lru-cache', range: '10.4.3', narrowed: { range: '^10.0.1' } },
     ])
     expect(resolutionsOf('{')).toEqual([])
   })
