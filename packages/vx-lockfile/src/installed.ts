@@ -519,6 +519,7 @@ function storeLinks(
     return `${name.slice(0, max - 33)}_${hash}`
   }
   const local = (v: string): boolean => /^(link|file|workspace):/.test(v)
+  const hoisted = hoistedAt(modules)
   return (key, reached) => {
     const wanted = want.snapshots.get(key)
     if (wanted === undefined) return undefined
@@ -526,6 +527,22 @@ function storeLinks(
       (n) => reached.get(n) !== wanted.get(n),
     )
     if (moved.length === 0) return undefined
+    if (hoisted !== undefined) {
+      // The hoisted linker records where it put each package: Node finds a
+      // dependency walking up from there.
+      const from = hoisted.locations.get(key)?.[0]
+      if (from === undefined) return undefined
+      for (const name of moved) {
+        const [v, had] = [wanted.get(name), reached.get(name)]
+        if (v === undefined || had === undefined || local(v) || local(had)) return undefined
+        const next = pnpmLock().snapshotKey(want, name, v)
+        const found = hoisted.find(from, name)
+        if (found === pnpmLock().snapshotKey(tree, name, had) && found !== next)
+          return `${key}'s ${name} is ${had}, the lockfile names ${v}`
+        if (found !== next || !tree.snapshots.has(next)) return undefined
+      }
+      return wanted
+    }
     const dir = dirOf(key)
     if (dir === undefined) return undefined
     for (const name of moved) {
@@ -563,6 +580,43 @@ function storeLinks(
     }
     return wanted
   }
+}
+
+/**
+ * The hoisted linker's `hoistedLocations` (`.modules.yaml`, JSON): each
+ * snapshot key's folders, and the key Node finds for a name from a folder.
+ */
+function hoistedAt(modules: string):
+  | {
+      locations: ReadonlyMap<string, readonly string[]>
+      find: (from: string, name: string) => string | undefined
+    }
+  | undefined {
+  let raw: unknown
+  try {
+    raw = JSON.parse(modules)
+  } catch {
+    return undefined
+  }
+  const m = obj(raw)
+  if (m['nodeLinker'] !== 'hoisted') return undefined
+  const locations = new Map<string, readonly string[]>()
+  const at = new Map<string, string>()
+  for (const [key, dirs] of Object.entries(obj(m['hoistedLocations']))) {
+    if (!Array.isArray(dirs)) continue
+    const list = dirs.filter((d): d is string => typeof d === 'string')
+    locations.set(key, list)
+    for (const d of list) at.set(d, key)
+  }
+  const find = (from: string, name: string): string | undefined => {
+    for (let d = from; ; d = path.posix.dirname(d)) {
+      if (path.posix.basename(d) === 'node_modules') continue
+      const key = at.get(d === '.' ? `node_modules/${name}` : `${d}/node_modules/${name}`)
+      if (key !== undefined) return key
+      if (d === '.') return undefined
+    }
+  }
+  return { locations, find }
 }
 
 /**

@@ -296,6 +296,8 @@ So a run whose cached tasks key on the lockfile **refuses while `node_modules` i
 
   Where the record and the lockfile name other dependencies for a package, its store links decide: an override can move one to a version already installed.
 
+  Under the hoisted linker, the folders `.modules.yaml` records decide instead.
+
   `pnpm add`, `update` and `remove` leave the package they replaced in it until a plain `pnpm install`. That leftover counts for nothing.
 
 - Yarn 1: `node_modules/.yarn-integrity`.
