@@ -1353,6 +1353,27 @@ __metadata:
     - ""
 `
 
+/** is-odd asks for ^6, keyed by `six`; is-number 7 for a. */
+const oddLock = (six: string): string => `${yarnBerry('7.0.0')}
+"${six}":
+  version: 6.0.0
+  resolution: "is-number@npm:6.0.0"
+  checksum: 10c0/6.0.0
+  languageName: node
+  linkType: hard
+
+"is-odd@npm:3.0.1":
+  version: 3.0.1
+  resolution: "is-odd@npm:3.0.1"
+  dependencies:
+    is-number: "npm:^6.0.0"
+  checksum: 10c0/3.0.1
+  languageName: node
+  linkType: hard
+`
+const OVERRIDE =
+  '{ "name": "root", "private": true, "workspaces": ["packages/*"], "resolutions": { "is-odd/is-number": "7.0.0" } }'
+
 describe('yarn(): node_modules/.yarn-integrity (1) and .yarn-state.yml (2+)', () => {
   it('refuses an entry Yarn 1 installed that the lockfile does not list', async () => {
     await write({
@@ -1742,29 +1763,11 @@ is-number@5.0.0:
   })
 
   it('refuses a Yarn 2+ pnpm-store package linking a dependency an override moved', async () => {
-    const lock = (six: string): string => `${yarnBerry('7.0.0')}
-"${six}":
-  version: 6.0.0
-  resolution: "is-number@npm:6.0.0"
-  checksum: 10c0/6.0.0
-  languageName: node
-  linkType: hard
-
-"is-odd@npm:3.0.1":
-  version: 3.0.1
-  resolution: "is-odd@npm:3.0.1"
-  dependencies:
-    is-number: "npm:^6.0.0"
-  checksum: 10c0/3.0.1
-  languageName: node
-  linkType: hard
-`
     const odd = 'node_modules/.store/is-odd-npm-3.0.1-93c3c3f41b'
     await write({
       ...MANIFESTS,
-      'package.json':
-        '{ "name": "root", "private": true, "workspaces": ["packages/*"], "resolutions": { "is-odd/is-number": "7.0.0" } }',
-      'yarn.lock': lock('is-number@npm:6.0.0'),
+      'package.json': OVERRIDE,
+      'yarn.lock': oddLock('is-number@npm:6.0.0'),
       'node_modules/.store/is-number-npm-6.0.0-30881e83e6/package/package.json': pkg('6.0.0'),
       'node_modules/.store/is-number-npm-7.0.0-060086935c/package/package.json': pkg('7.0.0'),
       [`${odd}/package/package.json`]: '{ "name": "is-odd", "version": "3.0.1" }',
@@ -1778,7 +1781,38 @@ is-number@5.0.0:
     // CONTROL: with no override, ^6 is keyed and the link is Yarn's.
     await write({
       'package.json': MANIFESTS['package.json'],
-      'yarn.lock': lock('is-number@npm:6.0.0, is-number@npm:^6.0.0'),
+      'yarn.lock': oddLock('is-number@npm:6.0.0, is-number@npm:^6.0.0'),
+    })
+    expect(await run(yarn())).toBe('ok')
+  })
+
+  it('refuses a Yarn 2+ package whose dependency an override moved, where Node finds it', async () => {
+    const state = yarnState('7.0.0').replace(
+      '"root@workspace:."',
+      `"is-number@npm:6.0.0":
+  locations:
+    - "node_modules/is-odd/node_modules/is-number"
+
+"is-odd@npm:3.0.1":
+  locations:
+    - "node_modules/is-odd"
+
+"root@workspace:."`,
+    )
+    await write({
+      ...MANIFESTS,
+      'package.json': OVERRIDE,
+      'yarn.lock': oddLock('is-number@npm:6.0.0'),
+      'node_modules/.yarn-state.yml': state,
+      'node_modules/is-number/package.json': pkg('7.0.0'),
+    })
+    expect(await run(yarn())).toBe(
+      "node_modules was installed from a different yarn.lock (is-odd 3.0.1's is-number is 6.0.0, the lockfile names 7.0.0) — run `yarn install`",
+    )
+    // CONTROL: with no override, ^6 is keyed and the nested copy is Yarn's.
+    await write({
+      'package.json': MANIFESTS['package.json'],
+      'yarn.lock': oddLock('is-number@npm:6.0.0, is-number@npm:^6.0.0'),
     })
     expect(await run(yarn())).toBe('ok')
   })

@@ -773,9 +773,54 @@ function yarnBerryCompare(
       }
     }
   }
+  // Each package's own dependencies where Node finds them in the layout the
+  // state records: a `resolutions` override moving one to a version another
+  // package holds leaves no extra locator either.
+  const wanted = dependencyTargets(lock, root)
+  const workspaceIds = new Set(lock.workspaces.values())
+  for (const [loc, locator] of at) {
+    if (workspaceIds.has(locator)) continue
+    for (const name of lock.entries.get(locator)!.installed.keys()) {
+      for (let d = loc; ; d = path.posix.dirname(d)) {
+        if (path.posix.basename(d) === 'node_modules') continue
+        const installed = at.get(d === '.' ? `node_modules/${name}` : `${d}/node_modules/${name}`)
+        if (installed !== undefined) {
+          const mismatch = wanted(locator, name, installed)
+          if (mismatch !== undefined) return { mismatch }
+          break
+        }
+        if (d === '.') break
+      }
+    }
+  }
   // The catalogs it read: an edit naming another entry, before the install,
   // leaves yarn.lock and the state as they were.
   return { dirs: [yarnLock().YARNRC], leftOut }
+}
+
+/**
+ * Judges a locked package's `name` dependency found at another entry: the
+ * mismatch when the lockfile, under the root manifest's `resolutions`,
+ * names other entries.
+ */
+function dependencyTargets(
+  lock: import('./yarn.js').Lockfile,
+  root: string,
+): (id: string, name: string, found: string) => string | undefined {
+  let manifest: string | undefined
+  try {
+    manifest = readUtf8(path.join(root, 'package.json'))
+  } catch {
+    // None: no override to read.
+  }
+  const resolutions = yarnLock().resolutionsOf(manifest)
+  return (id, name, found) => {
+    const e = lock.entries.get(id)!
+    const want = yarnLock().dependencyTargets(lock, resolutions, id, name, e.installed.get(name)!)
+    if (want.length === 0 || want.includes(found)) return undefined
+    const names = want.map((w) => lock.entries.get(w)!.version).join(', ')
+    return `${e.name} ${e.version}'s ${name} is ${lock.entries.get(found)!.version}, the lockfile names ${names}`
+  }
 }
 
 /**
@@ -810,16 +855,9 @@ function yarnStoreCompare(lock: import('./yarn.js').Lockfile, root: string): Ver
   // A store folder is named by its own locator alone: a pull that moves what
   // one of its dependencies resolves to (a `resolutions` override, a bump of
   // a shared range) to a version the store holds leaves its old link.
-  let manifest: string | undefined
-  try {
-    manifest = readUtf8(path.join(root, 'package.json'))
-  } catch {
-    // None: no override to read.
-  }
-  const resolutions = yarnLock().resolutionsOf(manifest)
+  const wanted = dependencyTargets(lock, root)
   for (const [dir, id] of held) {
-    const e = lock.entries.get(id)!
-    for (const [name, range] of e.deps) {
+    for (const name of lock.entries.get(id)!.installed.keys()) {
       let to: string
       try {
         to = readlinkSync(path.join(store, dir, 'node_modules', name))
@@ -827,13 +865,8 @@ function yarnStoreCompare(lock: import('./yarn.js').Lockfile, root: string): Ver
         continue
       }
       const found = hashes.get(/-([0-9a-f]{10})\/package$/.exec(to)?.[1] ?? '')
-      if (found === undefined) continue
-      const want = yarnLock().dependencyTargets(lock, resolutions, id, name, range)
-      if (want.length === 0 || want.includes(found)) continue
-      const names = want.map((w) => lock.entries.get(w)!.version).join(', ')
-      return {
-        mismatch: `${e.name} ${e.version}'s ${name} is ${lock.entries.get(found)!.version}, the lockfile names ${names}`,
-      }
+      const mismatch = found === undefined ? undefined : wanted(id, name, found)
+      if (mismatch !== undefined) return { mismatch }
     }
   }
   // A pull that bumps a version another workspace still uses adds no
