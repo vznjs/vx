@@ -378,7 +378,7 @@ Only what the install put there counts:
 The install should hold:
 
 - under npm, a production dependency of a package or workspace installed; of the root's own once every workspace is;
-- under pnpm, a production dependency of an importer installed;
+- under pnpm, a production dependency of an importer installed, and a devDependency unless the install was `--prod`;
 - under Yarn 1, any entry, unless the install recorded `--production` (or `--focus`).
 
 So a `--omit=dev` / `--prod` / `--production` install passes. So does a filtered one (`npm install -w`, `pnpm --filter`), and a pull or checkout after one.

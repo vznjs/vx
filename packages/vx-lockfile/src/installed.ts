@@ -406,7 +406,8 @@ const whose = (dir: string): string => (dir === '.' || dir === '' ? "the root's"
  * pnpm's current lockfile (`node_modules/.pnpm/lock.yaml`): what each
  * importer it installed links, and every package it installed. A filtered
  * or `--prod` install records less, so only a disagreement, an extra
- * package an importer reaches or a missing production dependency counts.
+ * package an importer reaches or a missing dependency of an included field
+ * counts.
  */
 function pnpmCompare(
   want: import('./pnpm.js').Lockfile,
@@ -424,6 +425,10 @@ function pnpmCompare(
     // None: judged as hoisted, the safe side.
   }
   const isolated = /"nodeLinker":\s*"isolated"/.test(modules)
+  // A pulled devDependency nobody installed: Node found another copy up the
+  // tree, and the build was saved under the new lockfile's key. A `--prod`
+  // install records `devDependencies: false`.
+  const devIncluded = /devDependencies"?:\s*true/.test(modules)
   const hoisted = hoistedAt(modules, root)
   // pnpm 12.18's filtered install under the hoisted linker can keep the
   // folders an earlier install recorded beside its own (walk seed 3638):
@@ -458,13 +463,16 @@ function pnpmCompare(
         return `${whose(importer)} ${name} is installed, and the lockfile does not list it`
       if (w !== version) return `${whose(importer)} ${name} is ${version}, the lockfile names ${w}`
     }
-    const prod = new Set(
+    const needed = new Set(
       (want.sections.get(importer) ?? '')
         .split('\n')
-        .filter((l) => l.startsWith('dependencies\0'))
-        .map((l) => l.slice('dependencies\0'.length)),
+        .filter(
+          (l) =>
+            l.startsWith('dependencies\0') || (devIncluded && l.startsWith('devDependencies\0')),
+        )
+        .map((l) => l.slice(l.indexOf('\0') + 1)),
     )
-    for (const name of prod) {
+    for (const name of needed) {
       if (!deps.has(name)) return `${whose(importer)} ${name} ${wanted.get(name)} is not installed`
     }
     // A filtered install can lay a workspace's dependencies from another

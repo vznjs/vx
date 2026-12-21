@@ -1097,6 +1097,46 @@ describe('pnpm(): node_modules/.pnpm/lock.yaml', () => {
     expect(await run(pnpm())).toContain("packages/a's is-number 5.0.0 is not installed")
   })
 
+  // pnpm 12.18: a pull added a devDependency nobody installed. Node found
+  // the root's other version, and the build was saved under the new
+  // lockfile's key; after `pnpm install` every run kept that build.
+  it('refuses a devDependency a full install would have laid', async () => {
+    const withDev = pnpmLock('5.0.0')
+      .replace(
+        '        version: 5.0.0\n\npackages:\n',
+        '        version: 5.0.0\n    devDependencies:\n      ms:\n        specifier: 2.1.3\n        version: 2.1.3\n\npackages:\n',
+      )
+      .replace(
+        '\nsnapshots:\n',
+        '\n  ms@2.1.3:\n    resolution: {integrity: sha512-ms}\n\nsnapshots:\n',
+      )
+      .concat('\n  ms@2.1.3: {}\n')
+    const modules = (dev: boolean): string =>
+      `{\n  "included": {\n    "dependencies": true,\n    "devDependencies": ${dev},\n    "optionalDependencies": true\n  },\n  "nodeLinker": "isolated"\n}\n`
+    await write({
+      ...MANIFESTS,
+      'packages/a/package.json':
+        '{ "name": "a", "version": "1.0.0", "dependencies": { "is-number": "5.0.0" }, "devDependencies": { "ms": "2.1.3" } }',
+      'pnpm-workspace.yaml': 'packages:\n  - packages/*\n',
+      'pnpm-lock.yaml': withDev,
+      'node_modules/.pnpm/lock.yaml': pnpmLock('5.0.0'),
+      'node_modules/.modules.yaml': modules(true),
+    })
+    await mkdir(path.join(root, 'packages', 'a', 'node_modules'), { recursive: true })
+    expect(await run(pnpm())).toBe(
+      "node_modules was installed from a different pnpm-lock.yaml (packages/a's ms 2.1.3 is not installed) — run `pnpm install`",
+    )
+    // CONTROL: a `--prod` install leaves devDependencies out on purpose.
+    await write({ 'node_modules/.modules.yaml': modules(false) })
+    expect(await run(pnpm())).toBe('ok')
+    // CONTROL: installed.
+    await write({
+      'node_modules/.pnpm/lock.yaml': withDev,
+      'node_modules/.modules.yaml': modules(true),
+    })
+    expect(await run(pnpm())).toBe('ok')
+  })
+
   // pnpm 12.18: a checkout removed packages/b (its gitignored node_modules
   // stayed), and a filtered install kept b's record and what b reached:
   // "ms@2.1.3 is installed, and the lockfile does not list it", while pnpm
