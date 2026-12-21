@@ -1002,6 +1002,29 @@ snapshots:
 `
 
 describe('pnpm(): node_modules/.pnpm/lock.yaml', () => {
+  // A switch from npm (or a teammate's `npm install`) left npm's tree and
+  // no pnpm record: the run built against it, saved under pnpm-lock.yaml's
+  // key, and replayed the old build after `pnpm install`.
+  it("refuses another manager's install it has no record of", async () => {
+    await write({
+      ...MANIFESTS,
+      'pnpm-workspace.yaml': 'packages:\n  - packages/*\n',
+      'pnpm-lock.yaml': pnpmLock('5.0.0'),
+      'node_modules/.package-lock.json': '{}',
+      'node_modules/is-number/package.json': pkg('7.0.0'),
+      'node_modules/.cache/x': '',
+    })
+    expect(await run(pnpm())).toBe(
+      'node_modules was installed by npm, not pnpm — run `pnpm install`',
+    )
+    // CONTROL: a tool's cache, or an install no manager recorded, is not judged.
+    await rm(path.join(root, 'node_modules', '.package-lock.json'))
+    expect(await run(pnpm())).toBe('ok')
+    // CONTROL: pnpm's own file says pnpm installed it (`virtualStoreDir` moves the record).
+    await write({ 'node_modules/.package-lock.json': '{}', 'node_modules/.modules.yaml': '{}' })
+    expect(await run(pnpm())).toBe('ok')
+  })
+
   // pnpm 12 under `lockfile.format: v13` writes its record in the v9
   // shape with `lockfileVersion: '13.0'`. Read as v13, it had no importers,
   // and a node_modules older than the lockfile passed.

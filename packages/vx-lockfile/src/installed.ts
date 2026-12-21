@@ -1486,6 +1486,18 @@ const INSTALL_CHECKS: Readonly<Record<string, InstallCheck>> = {
   },
 }
 
+/**
+ * What each manager's install leaves in `node_modules`, whatever its
+ * settings: pnpm's `.modules.yaml` also under `virtualStoreDir`, Bun's
+ * store only under its isolated linker (its hoisted one leaves nothing).
+ */
+const RECORDS: Readonly<Record<string, readonly string[]>> = {
+  npm: ['node_modules/.package-lock.json'],
+  pnpm: ['node_modules/.modules.yaml', 'node_modules/.pnpm'],
+  yarn: ['node_modules/.yarn-integrity', 'node_modules/.yarn-state.yml'],
+  bun: ['node_modules/.bun'],
+}
+
 /** A file's stat identity; `-` when absent. */
 function identity(file: string): { id: string; mtime: number } {
   const st = statSync(file, { bigint: true, throwIfNoEntry: false })
@@ -1505,7 +1517,8 @@ const NONE: Installed = { warnings: [], leftOut: new Map() }
  * Refuses the run when `node_modules` is not the install `lockFile` names.
  * Not checked: no `node_modules` (nothing installed is wrong; a task that
  * needs a package fails, and a failure saves nothing), or a manager's
- * record absent (an install by another tool). `version`: the
+ * record absent (an install by another tool), unless another manager's
+ * record says which. `version`: the
  * check's own, so a changed check asks again. `parse`: the lockfile's
  * parser, memoised with the claim's, so a run whose claim parsed this text
  * (a changed lockfile) does not parse it again. `workspaces`: their
@@ -1522,7 +1535,20 @@ export async function checkInstalled(
 ): Promise<Installed> {
   const check = INSTALL_CHECKS[manager]!
   const marker = check.markers?.find((m) => statSync(path.join(root, m), { throwIfNoEntry: false }))
-  if (check.markers !== undefined && marker === undefined) return NONE
+  if (check.markers !== undefined && marker === undefined) {
+    // Another manager's install (a switch to this one, or a teammate's
+    // `npm install` in a pnpm workspace): the run built against it and
+    // saved under this lockfile's key, which replayed after the install.
+    const left = (files: readonly string[]): boolean =>
+      files.some((f) => statSync(path.join(root, f), { throwIfNoEntry: false }) !== undefined)
+    const other = left(RECORDS[manager] ?? [])
+      ? undefined
+      : Object.entries(RECORDS).find(([m, files]) => m !== manager && left(files))?.[0]
+    if (other === undefined) return NONE
+    throw new UserError(
+      `node_modules was installed by ${other}, not ${manager} — run \`${manager} install\``,
+    )
+  }
   // Plug'n'Play installs no node_modules: its record is the marker.
   if (
     check.markers === undefined &&
