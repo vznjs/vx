@@ -1284,6 +1284,11 @@ snapshots:
     // CONTROL: the install nests 2.0.0 where is-number finds it.
     await write({ 'node_modules/.modules.yaml': modules(true) })
     expect(await run(pnpm())).toBe('ok')
+    // A second copy of is-number still finds the old one.
+    const two = JSON.parse(modules(true))
+    two.hoistedLocations['is-number@5.0.0'].push('packages/a/node_modules/is-number')
+    await write({ 'node_modules/.modules.yaml': JSON.stringify(two) })
+    expect(await run(pnpm())).toContain("is-number@5.0.0's kind-of is 1.0.0")
   })
 
   it('refuses an importer linking another version than the lockfile names', async () => {

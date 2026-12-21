@@ -530,16 +530,18 @@ function storeLinks(
     if (hoisted !== undefined) {
       // The hoisted linker records where it put each package: Node finds a
       // dependency walking up from there.
-      const from = hoisted.locations.get(key)?.[0]
-      if (from === undefined) return undefined
+      const folders = hoisted.locations.get(key) ?? []
+      if (folders.length === 0) return undefined
       for (const name of moved) {
         const [v, had] = [wanted.get(name), reached.get(name)]
         if (v === undefined || had === undefined || local(v) || local(had)) return undefined
         const next = pnpmLock().snapshotKey(want, name, v)
-        const found = hoisted.find(from, name)
-        if (found === pnpmLock().snapshotKey(tree, name, had) && found !== next)
+        const old = pnpmLock().snapshotKey(tree, name, had)
+        // Each copy finds its own: one still beside the old version refuses.
+        const found = folders.map((from) => hoisted.find(from, name))
+        if (found.some((f) => f === old && f !== next))
           return `${key}'s ${name} is ${had}, the lockfile names ${v}`
-        if (found !== next || !tree.snapshots.has(next)) return undefined
+        if (found.some((f) => f !== next) || !tree.snapshots.has(next)) return undefined
       }
       return wanted
     }
