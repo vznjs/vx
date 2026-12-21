@@ -68,3 +68,16 @@ it('says a token it could not get as that, not as a relay that did not answer', 
   const err = await join(s.url, R, 'orchestrator', null, token).catch((e: unknown) => e)
   expect([(err as Error).message, asked]).toEqual(["GitHub's OIDC token: 403", 1])
 })
+
+// Two jobs given one VX_DTE_RUN: the second was told only "relay join: 409
+// the session has a host" (2026-12-21).
+it('names the run another orchestrator already runs', async () => {
+  const s = serveRelay({ hostname: '127.0.0.1', port: 0 })
+  servers.push(s)
+  const first = await join(s.url, R, 'orchestrator', null, undefined)
+  const err = await join(s.url, R, 'orchestrator', null, undefined).catch((e: unknown) => e)
+  await first.leave()
+  expect((err as Error).message).toBe(
+    `another orchestrator already runs ${R} on the relay: give each run its own VX_DTE_RUN`,
+  )
+})

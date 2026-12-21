@@ -178,6 +178,9 @@ On GitHub Actions, `github()` with a relay names the run itself.
 The run id is a random UUID, so no one can guess a run to open it first or
 join it. vx and the relay refuse any other id.
 
+Each run needs its own id. A second run that names one already running is
+refused, and the error names the id.
+
 `docker()` starts each worker as a container held to its size: `--cpus`
 and `--memory` come from `cpu` and `memory`.
 
