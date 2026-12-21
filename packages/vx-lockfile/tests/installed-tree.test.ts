@@ -192,6 +192,33 @@ describe('bun(): no install record, so the workspaces’ dependencies as Node re
     expect(await run(npm())).toContain('(node_modules/is-number is 5.0.0,')
   })
 
+  // npm 10.9 install-strategy=linked links each dependant's copy from the
+  // store into its own node_modules, and the workspace to itself (`a ->
+  // ..`): the scan for copies the record does not list refused every run
+  // after a plain `npm install`, "packages/a/node_modules/is-number is
+  // installed, and node_modules/.package-lock.json does not list it".
+  it("takes an install-strategy=linked dependant's own links", async () => {
+    const store = (v: string): string => `node_modules/.store/is-number@${v}-9C8BjRcRzDOrS4TE11sgJQ`
+    await write({
+      ...MANIFESTS,
+      'package-lock.json': npmLock('5.0.0'),
+      'node_modules/.package-lock.json': npmTree('5.0.0'),
+      [`${store('5.0.0')}/node_modules/is-number/package.json`]: pkg('5.0.0'),
+      [`${store('7.0.0')}/node_modules/is-number/package.json`]: pkg('7.0.0'),
+    })
+    await mkdir(path.join(root, 'packages/a/node_modules'), { recursive: true })
+    await symlink('..', path.join(root, 'packages/a/node_modules/a'))
+    const linkTo = path.join(root, 'packages/a/node_modules/is-number')
+    await symlink(`../../../${store('5.0.0')}/node_modules/is-number`, linkTo)
+    expect(await run(npm())).toBe('ok')
+    // CONTROL: a link to a version the lockfile does not resolve for a.
+    await rm(linkTo)
+    await symlink(`../../../${store('7.0.0')}/node_modules/is-number`, linkTo)
+    expect(await run(npm())).toContain(
+      '(packages/a/node_modules/is-number is installed, and node_modules/.package-lock.json does not list it)',
+    )
+  })
+
   it('reads a manifest version with a leading v as the version it cleans to', async () => {
     await write({
       ...MANIFESTS,
