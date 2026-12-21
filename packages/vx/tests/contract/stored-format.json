@@ -1,6 +1,6 @@
 {
   "index": {
-    "version": "v60",
+    "version": "v61",
     "layout": [
       "CREATE INDEX invocations_branch  ON invocations(branch)",
       "",
@@ -243,7 +243,8 @@
       "output_bytes        INTEGER,",
       "blocks              INTEGER,",
       "flaky_passes        INTEGER,",
-      "flaky_failures      INTEGER",
+      "flaky_failures      INTEGER,",
+      "allowed             INTEGER",
       ")",
       "",
       "CREATE TABLE schema_meta (",

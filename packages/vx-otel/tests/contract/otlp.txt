@@ -322,6 +322,7 @@ traces.resourceSpans[].scopeSpans[].spans[vx.task].attributes.vx.cache.stored_pe
 traces.resourceSpans[].scopeSpans[].spans[vx.task].attributes.vx.cpu_ms: intValue
 traces.resourceSpans[].scopeSpans[].spans[vx.task].attributes.vx.peak_rss_bytes: intValue
 traces.resourceSpans[].scopeSpans[].spans[vx.task].attributes.vx.task.admission_held_ms: intValue
+traces.resourceSpans[].scopeSpans[].spans[vx.task].attributes.vx.task.allowed_failure: boolValue
 traces.resourceSpans[].scopeSpans[].spans[vx.task].attributes.vx.task.attempts: intValue
 traces.resourceSpans[].scopeSpans[].spans[vx.task].attributes.vx.task.blocked_by: stringValue
 traces.resourceSpans[].scopeSpans[].spans[vx.task].attributes.vx.task.carried: boolValue

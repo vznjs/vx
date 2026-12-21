@@ -619,6 +619,7 @@ export interface RunRecord {
   timedOut?: true
   sandboxViolations?: number
   notReady?: 'timeout' | 'exited' | 'spawn'
+  allowed?: true // v61: a failure its exec.allowFailures allowed
   remoteError?: string // v40: each failed remote read or write of its key, `; `-joined
   peakCores?: number // v43: sampled, most cores one interval burned
   avgRssBytes?: number // v43: sampled, mean resident memory

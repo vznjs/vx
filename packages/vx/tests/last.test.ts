@@ -857,6 +857,17 @@ describe('vx last --list rows', () => {
     expect(row).toContain(ui.paint('error', ' · 2 failed', c))
   })
 
+  // A red run with a real and an allowed failure printed both as "2 failed".
+  it('splits real failures from allowed ones', () => {
+    const c = { enabled: true }
+    const [row] = L(
+      formatRunList([{ inv: inv({ exitOk: false, failedCount: 2 }), id: 'r', allowed: 1 }]),
+      c,
+    ).slice(1)
+    expect(row).toContain(ui.paint('error', ' · 1 failed', c))
+    expect(row).toContain(ui.paint('warn', ' · 1 failed (allowed)', c))
+  })
+
   // `vx run t -- $'a\nb'` recorded a command holding a newline, and its row
   // broke the table in two.
   it('keeps a forwarded arg holding a newline on its row', () => {

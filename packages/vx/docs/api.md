@@ -2916,6 +2916,7 @@ export interface RunRecord {
   timedOut?: true
   sandboxViolations?: number
   notReady?: 'timeout' | 'exited' | 'spawn'
+  allowed?: true
   remoteError?: string
   peakCores?: number
   avgRssBytes?: number
@@ -4023,6 +4024,7 @@ export interface TaskTelemetry {
   blockedBy?: string
   otherPlatform?: { readonly needs: readonly string[]; readonly host: string }
   timedOut?: true
+  allowed?: true
   outputsMissing?: readonly string[]
   sandboxViolations?: number
   notReady?: 'timeout' | 'exited' | 'spawn'

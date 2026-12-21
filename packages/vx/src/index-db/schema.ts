@@ -44,7 +44,7 @@ export const RUNS_VIEW = `CREATE TEMP VIEW IF NOT EXISTS runs AS
     r.blocked_by, r.timed_out, r.sandbox_violations, r.not_ready, r.restored,
     r.remote_error, r.peak_cores, r.avg_rss_bytes, r.placement, r.placement_cores,
     r.placement_memory, r.keyless_by, r.def, r.cpu_share, r.queued_ms,
-    r.output_bytes, r.blocks, r.flaky_passes, r.flaky_failures
+    r.output_bytes, r.blocks, r.flaky_passes, r.flaky_failures, r.allowed
   FROM main.runs r LEFT JOIN main.run_ids k ON k.id = r.run;`
 
 /**
@@ -170,7 +170,9 @@ export function createTables(db: Database, store: 'main' | 'store' = 'main'): vo
       output_bytes        INTEGER,
       blocks              INTEGER,
       flaky_passes        INTEGER,
-      flaky_failures      INTEGER
+      flaky_failures      INTEGER,
+      -- 1 on a failure its exec.allowFailures allowed: it failed no run.
+      allowed             INTEGER
     );
     -- Two whole-table indexes only, and both APPEND: every row of a run carries the
     -- same run and a started_at newer than everything before it, so
@@ -575,7 +577,7 @@ export function pruneHistoryRows(db: Database, cutoff: number): number {
 
 // The index's schema. A mismatch drops and recreates the index: no
 // migrations, so any change to what it stores bumps this.
-export const SCHEMA_VERSION = 'v60'
+export const SCHEMA_VERSION = 'v61'
 
 /**
  * SQL predicate selecting `runs` rows that record an EXECUTION.

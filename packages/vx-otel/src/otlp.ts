@@ -141,6 +141,7 @@ const VX_ATTR = {
   taskPlatformsNeeded: 'vx.task.platforms_needed',
   taskPlatformHost: 'vx.task.platform_host',
   taskTimedOut: 'vx.task.timed_out',
+  taskAllowedFailure: 'vx.task.allowed_failure',
   taskOutputsMissing: 'vx.task.outputs_missing',
   taskSandboxViolations: 'vx.task.sandbox_violations',
   taskNotReady: 'vx.task.not_ready',
@@ -450,7 +451,9 @@ export function runSpanAttributes(run: RunContextRecord, summary?: RunSummaryRec
  */
 function pipelineResult(s: RunSummaryRecord): string {
   if (s.exitOk) return 'success'
-  return s.failedCount === 0 && s.abortedCount + (s.notRunCount ?? 0) > 0
+  // An allowed failure failed no run: a stop is still a cancellation.
+  const allowed = s.tasks.filter((t) => t.status === 'failed' && t.allowed === true).length
+  return s.failedCount - allowed === 0 && s.abortedCount + (s.notRunCount ?? 0) > 0
     ? 'cancellation'
     : 'failure'
 }
@@ -547,6 +550,8 @@ export function taskSpanAttributes(t: TaskTelemetry, run: TaskSpanRunContext): K
   }
   // vx's own deadline killed the task: the 143 is a timeout, not a signal.
   if (t.timedOut === true) attrs.push(boolAttr(VX_ATTR.taskTimedOut, true))
+  // Its `exec.allowFailures` allowed the exit: a failure that failed no run.
+  if (t.allowed === true) attrs.push(boolAttr(VX_ATTR.taskAllowedFailure, true))
   // The command exited 0 and these declared outputs matched no file: the
   // exit code 1 is vx's.
   if (t.outputsMissing !== undefined)

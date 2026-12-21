@@ -55,6 +55,8 @@ The block holds:
   for: `exit 137 (128 + SIGKILL)`, as the run's own frame and `vx last`
   say it.
 - A timeout reads `timed out, exit 143`.
+- A failure its `exec.allowFailures` allowed reads `exit 3 · allowed`, and
+  the counts say `1 failed (allowed)`: the run stays green.
 - A persistent task that never became ready reads
   `never ready (timed out)`.
 - A hit whose restore failed reads `cache restore failed`: a failure,

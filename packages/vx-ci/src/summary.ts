@@ -182,9 +182,11 @@ function codeSpan(raw: string): string {
 /** Render the whole job summary. Deterministic for a given record. */
 export function renderJobSummary(summary: RunSummaryRecord, title = 'vx run'): string {
   const failed = summary.tasks.filter((t) => t.status === 'failed')
+  // Failures `exec.allowFailures` allowed: listed, but they failed no run.
+  const allowed = failed.filter((t) => t.allowed === true).length
   const notRun = summary.notRunCount ?? 0
   const cancelled =
-    !summary.exitOk && summary.failedCount === 0 && summary.abortedCount + notRun > 0
+    !summary.exitOk && failed.length - allowed === 0 && summary.abortedCount + notRun > 0
   const verdict = summary.exitOk ? '✅' : cancelled ? '⏹️' : '❌'
   const lines: string[] = []
   lines.push(`## ${verdict} ${title}`)
@@ -194,7 +196,8 @@ export function renderJobSummary(summary: RunSummaryRecord, title = 'vx run'): s
     `**${summary.tasks.filter(executed).length}** executed`,
     `**${summary.hitCount}** cache hit${summary.hitCount === 1 ? '' : 's'}` +
       (summary.hitCount > 0 ? ` ${hitSplit(summary)}` : ''),
-    ...(summary.failedCount > 0 ? [`**${summary.failedCount}** failed`] : []),
+    ...(failed.length - allowed > 0 ? [`**${failed.length - allowed}** failed`] : []),
+    ...(allowed > 0 ? [`**${allowed}** failed (allowed)`] : []),
     ...(summary.abortedCount > 0 ? [`**${summary.abortedCount}** aborted`] : []),
     ...(notRun > 0 ? [`**${notRun}** not run`] : []),
     // The run played perfectly on what each task took, beside the real time.
@@ -226,7 +229,7 @@ export function renderJobSummary(summary: RunSummaryRecord, title = 'vx run'): s
       const signal = exitSignal(t.exitCode)
       const blocked = blockedBy.get(t.taskId) ?? []
       lines.push(
-        `- **${escapeMarkdownCell(escapeInline(t.taskId))}** — ${t.cacheSource === 'none' ? 'cache restore failed' : t.notReady !== undefined ? `never ready (${t.notReady === 'timeout' ? 'timed out' : t.notReady === 'exited' ? 'exited' : 'spawn failed'}), exit ${t.exitCode}` : t.timedOut === true ? `timed out, exit ${t.exitCode}` : t.outputsMissing !== undefined ? `exited 0, no file matched ${t.outputsMissing.map((g) => escapeMarkdownCell(escapeInline(g))).join(', ')}` : t.exitCode === 0 ? 'cache save failed' : `exit ${t.exitCode}${signal === undefined ? '' : ` (128 + ${signal})`}`}${t.sandboxViolations !== undefined && t.sandboxViolations > 0 ? ` · ${t.sandboxViolations} sandbox violation${t.sandboxViolations === 1 ? '' : 's'}` : ''}${blocked.length > 0 ? ` · blocked ${blocked.join(', ')}` : ''}`,
+        `- **${escapeMarkdownCell(escapeInline(t.taskId))}** — ${t.cacheSource === 'none' ? 'cache restore failed' : t.notReady !== undefined ? `never ready (${t.notReady === 'timeout' ? 'timed out' : t.notReady === 'exited' ? 'exited' : 'spawn failed'}), exit ${t.exitCode}` : t.timedOut === true ? `timed out, exit ${t.exitCode}` : t.outputsMissing !== undefined ? `exited 0, no file matched ${t.outputsMissing.map((g) => escapeMarkdownCell(escapeInline(g))).join(', ')}` : t.exitCode === 0 ? 'cache save failed' : `exit ${t.exitCode}${signal === undefined ? '' : ` (128 + ${signal})`}`}${t.allowed === true ? ' · allowed' : ''}${t.sandboxViolations !== undefined && t.sandboxViolations > 0 ? ` · ${t.sandboxViolations} sandbox violation${t.sandboxViolations === 1 ? '' : 's'}` : ''}${blocked.length > 0 ? ` · blocked ${blocked.join(', ')}` : ''}`,
       )
     }
     lines.push('')

@@ -65,6 +65,8 @@ export interface RunSummaryRow {
   timedOut: boolean | null
   sandboxViolations: number | null
   notReady: 'timeout' | 'exited' | 'spawn' | null
+  /** A failure its `exec.allowFailures` allowed (v61): it failed no run. */
+  allowed: boolean
   /** The task ran with the run's forwarded args (`-- …`): a requested one under a run that had some. */
   forwarded: boolean
   /** Each remote read or write of its key that failed, `upload: <message>`, `; `-joined (v40). */
@@ -110,6 +112,7 @@ export function listRuns(db: Database, args: ListRunsArgs = {}): RunSummaryRow[]
     | 'wallclockStartNs'
     | 'wallclockEndNs'
     | 'timedOut'
+    | 'allowed'
     | 'forwarded'
   > & {
     forwarded: number
@@ -121,6 +124,7 @@ export function listRuns(db: Database, args: ListRunsArgs = {}): RunSummaryRow[]
     wallclockStartNs: number | null
     wallclockEndNs: number | null
     timedOut: number | null
+    allowed: number | null
   }
   const rows = db
     .query(
@@ -131,7 +135,7 @@ export function listRuns(db: Database, args: ListRunsArgs = {}): RunSummaryRow[]
               peak_cores AS peakCores, avg_rss_bytes AS avgRssBytes, placement,
               output_bytes AS outputBytes, blocks,
               wallclock_start_ns AS wallclockStartNs, wallclock_end_ns AS wallclockEndNs,
-              blocked_by AS blockedBy, timed_out AS timedOut,
+              blocked_by AS blockedBy, timed_out AS timedOut, allowed,
               sandbox_violations AS sandboxViolations, not_ready AS notReady,
               forward_args IS NOT NULL AS forwarded, remote_error AS remoteError, attempts,
               queued_ms AS queuedMs
@@ -144,6 +148,7 @@ export function listRuns(db: Database, args: ListRunsArgs = {}): RunSummaryRow[]
     restored: r.restored === null ? null : Boolean(r.restored),
     cached: r.cached === null ? null : Boolean(r.cached),
     timedOut: r.timedOut === null ? null : Boolean(r.timedOut),
+    allowed: r.allowed === 1,
     forwarded: Boolean(r.forwarded),
     wallclockStartNs: r.wallclockStartNs === null ? null : r.wallclockStartNs.toString(),
     wallclockEndNs: r.wallclockEndNs === null ? null : r.wallclockEndNs.toString(),
