@@ -105,12 +105,24 @@ export function affectedRoots(
     return { kind: 'project', file: dir === '' ? rel : path.posix.join(dir, rel) }
   }
   // The builder's `^name` walk (task-graph.ts), keeping only the packages
-  // it passes through: a holder's own node is already in `deps`.
+  // it passes through: a holder's own node is already in `deps`. A package
+  // that lost a matching task is an upstream the key folded at the base, and
+  // no node stands for it now.
   const passesChanged = (n: TaskNode): boolean => {
+    const lost = (name: string, matches: (task: string) => boolean): boolean => {
+      if (changes.removedTasks?.get(name)?.some(matches) !== true) return false
+      seeds?.set(n.id, { kind: 'package', project: name })
+      return true
+    }
     for (const raw of n.config.dependsOn ?? []) {
       const spec = parseDependencySpec(raw, 'dependsOn')
-      if (spec.kind !== 'deps' || spec.negated) continue
+      if (!('task' in spec) || spec.negated) continue
       const re = isTaskPattern(spec.task) ? compileTaskPattern(spec.task) : null
+      const matches = (task: string): boolean => re?.test(task) ?? task === spec.task
+      if (spec.kind !== 'deps') {
+        if (lost(spec.kind === 'cross' ? spec.project : n.projectName, matches)) return true
+        continue
+      }
       const holds = (name: string): boolean => {
         const tasks = Object.keys(projects.get(name)?.config.tasks ?? {})
         return re === null ? tasks.includes(spec.task) : tasks.some((t) => re.test(t))
@@ -121,6 +133,7 @@ export function affectedRoots(
         const target = frontier.pop()!
         if (visited.has(target)) continue
         visited.add(target)
+        if (lost(target, matches)) return true
         if (holds(target)) continue
         // A loaded project without the task folds nothing into the key; the
         // holders past it seed as nodes of their own.
@@ -242,7 +255,8 @@ export function affectedRoots(
   // `workspaceFiles` a `graph` hook may have given is asked: its key moves.
   const touched = new Set<string>([...changes.projects, ...affectedSet])
   // A `^name` walk passes a changed package only when one has no config.
-  const unloaded = [...changes.projects].some((p) => !projects.has(p))
+  const passes =
+    changes.removedTasks !== undefined || [...changes.projects].some((p) => !projects.has(p))
   const wide = changes.changed.length > 0 || changes.nested !== undefined
   const asked = (n: TaskNode): boolean =>
     touched.has(n.projectName) || wsReason !== undefined || movedByWorkspace(n) !== undefined
@@ -272,7 +286,7 @@ export function affectedRoots(
   // over the dep's outputs).
   for (const [up, id] of outputReaders(nodes, folded, workspaceRoot)) edge(up, id)
   for (const n of nodes.values()) {
-    if (asked(n) || (unloaded && passesChanged(n))) {
+    if (asked(n) || (passes && passesChanged(n))) {
       reached.add(n.id)
       queue.push(n.id)
     }
