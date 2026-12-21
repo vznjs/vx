@@ -1318,6 +1318,17 @@ snapshots:
     // CONTROL: the install nests 2.0.0 where is-number finds it.
     await write({ 'node_modules/.modules.yaml': modules(true) })
     expect(await run(pnpm())).toBe('ok')
+    // The record agreeing with the lockfile: a filtered install hoisted
+    // over the nested copy it never laid (walk seed 3810).
+    await write({
+      'node_modules/.pnpm/lock.yaml': kindOfLock('2.0.0'),
+      'node_modules/.modules.yaml': modules(false),
+    })
+    expect(await run(pnpm())).toContain("is-number@5.0.0's kind-of is 1.0.0")
+    await write({
+      'node_modules/.pnpm/lock.yaml': kindOfLock('1.0.0'),
+      'node_modules/.modules.yaml': modules(true),
+    })
     // A second copy of is-number still finds the old one.
     const two = JSON.parse(modules(true))
     two.hoistedLocations['is-number@5.0.0'].push('packages/a/node_modules/is-number')

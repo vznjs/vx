@@ -541,25 +541,34 @@ function storeLinks(
     const moved = [...new Set([...reached.keys(), ...wanted.keys()])].filter(
       (n) => reached.get(n) !== wanted.get(n),
     )
-    if (moved.length === 0) return undefined
     if (hoisted !== undefined) {
       // The hoisted linker records where it put each package: Node finds a
-      // dependency walking up from there.
+      // dependency walking up from there. Each copy finds its own, and one
+      // finding another version than the lockfile names is the stale
+      // install, whatever the record says: a filtered install hoists over a
+      // nested copy it does not lay (walk seed 3810, pnpm 12.18).
       const folders = hoisted.locations.get(key) ?? []
       if (folders.length === 0) return undefined
+      for (const [name, v] of wanted) {
+        if (local(v)) continue
+        const next = pnpmLock().snapshotKey(want, name, v)
+        for (const from of folders) {
+          const found = hoisted.find(from, name)
+          if (found !== undefined && found !== next)
+            return `${key}'s ${name} is ${found.slice(name.length + 1)}, the lockfile names ${v}`
+        }
+      }
+      if (moved.length === 0) return undefined
       for (const name of moved) {
         const [v, had] = [wanted.get(name), reached.get(name)]
         if (v === undefined || had === undefined || local(v) || local(had)) return undefined
         const next = pnpmLock().snapshotKey(want, name, v)
-        const old = pnpmLock().snapshotKey(tree, name, had)
-        // Each copy finds its own: one still beside the old version refuses.
-        const found = folders.map((from) => hoisted.find(from, name))
-        if (found.some((f) => f === old && f !== next))
-          return `${key}'s ${name} is ${had}, the lockfile names ${v}`
-        if (found.some((f) => f !== next) || !tree.snapshots.has(next)) return undefined
+        if (folders.some((from) => hoisted.find(from, name) !== next) || !tree.snapshots.has(next))
+          return undefined
       }
       return wanted
     }
+    if (moved.length === 0) return undefined
     const dir = dirOf(key)
     if (dir === undefined) return undefined
     for (const name of moved) {
