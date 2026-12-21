@@ -457,6 +457,25 @@ describe('npm(): node_modules/.package-lock.json', () => {
     expect(await run(npm())).toContain('node_modules/is-number is 7.0.1, the lockfile names 7.0.0')
   })
 
+  // A teammate's `bun install` (hoisted) over npm's tree replaced
+  // node_modules/ms and left npm's record as it was: the kept match passed
+  // and the run built Bun's tree under package-lock.json's key.
+  it("compares again once another tool replaced a package npm's record names", async () => {
+    await write({
+      ...MANIFESTS,
+      'package-lock.json': npmLock('7.0.0'),
+      ...npmInstall(npmTree('7.0.0')),
+    })
+    const past = new Date(Date.now() - 60_000)
+    for (const rel of ['package-lock.json', 'node_modules/.package-lock.json', 'node_modules']) {
+      await utimes(path.join(root, rel), past, past)
+    }
+    expect(await run(npm())).toBe('ok')
+    await rm(path.join(root, 'node_modules/is-number'), { recursive: true })
+    await write({ 'node_modules/is-number/package.json': pkg('7.0.1') })
+    expect(await run(npm())).toContain('node_modules/is-number is 7.0.1')
+  })
+
   // npm 12 records the linked tree itself: each package once under
   // node_modules/.store, each dependant's path a link to it, none of them a
   // lockfile path. Every run after a good install refused.
@@ -770,6 +789,7 @@ describe('npm(): node_modules/.package-lock.json', () => {
     // c refuses its own tasks; a's, installed, run. A warm run keeps both.
     const old = new Date(Date.now() - 30_000)
     await utimes(path.join(root, 'package-lock.json'), old, old)
+    await utimes(path.join(root, 'node_modules'), old, old)
     for (let i = 0; i < 2; i++) {
       expect(await run(npm(), 'packages/c')).toBe(
         "node_modules was installed from a different package-lock.json (packages/c's ms is 2.1.3, the lockfile names 2.1.2) — run `npm install`",
@@ -1928,6 +1948,7 @@ is-number@5.0.0:
     for (const rel of [
       'yarn.lock',
       'node_modules/.yarn-integrity',
+      'node_modules',
       'packages',
       'package.json',
       'packages/a/package.json',
@@ -1981,6 +2002,7 @@ is-number@5.0.0:
     for (const rel of [
       'yarn.lock',
       'node_modules/.yarn-integrity',
+      'node_modules',
       'packages',
       'package.json',
       'packages/a/package.json',

@@ -1686,8 +1686,10 @@ export async function checkInstalled(
     `vx-lockfile-installed-${manager}-${Bun.hash.xxHash3(root).toString(16)}.json`,
   )
   const sigOf = (dirs: readonly string[]): { sig: string; newest: number } => {
-    const ids = [lockFile, ...(marker === undefined ? [] : [marker]), ...dirs].map((f) =>
-      identity(path.join(root, f)),
+    // `node_modules` itself: another tool's install (a hoisted `bun install`
+    // over npm's tree) replaces packages and leaves this manager's record.
+    const ids = [lockFile, ...(marker === undefined ? [] : [marker]), 'node_modules', ...dirs].map(
+      (f) => identity(path.join(root, f)),
     )
     return {
       sig: [version, ...ids.map((i) => i.id)].join('\0'),
