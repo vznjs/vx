@@ -641,9 +641,11 @@ describe('npm(): node_modules/.package-lock.json', () => {
     expect(await run(npm())).toBe(
       "node_modules was installed from a different package-lock.json (packages/c's ms is 2.1.3, the lockfile names 2.1.2) — run `npm install`",
     )
-    // `-w packages/a` after the pull: the record is newer, c left out.
+    // `-w packages/a` after the pull leaves c out the same.
     await utimes(path.join(root, 'node_modules/.package-lock.json'), new Date(), new Date())
-    expect(await run(npm())).toBe('ok')
+    expect(await run(npm())).toBe(
+      "node_modules was installed from a different package-lock.json (packages/c's ms is 2.1.3, the lockfile names 2.1.2) — run `npm install`",
+    )
     // CONTROL: the install puts c's own copy beside it.
     await write(
       npmInstall(

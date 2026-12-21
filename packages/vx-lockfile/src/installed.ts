@@ -167,15 +167,16 @@ function npmCompare(lockText: string, markerText: string, root: string): string 
     .filter((t) => t in lock)
   const from = Object.keys(tree).filter((p) => obj(tree[p])['link'] !== true)
   // A workspace the record lacks: `-w` left it out, or a pull added it after
-  // the install. Then package-lock.json and its package.json are newer than
-  // the record, and Node finds the root's copy, maybe at another version,
-  // which built and was saved under the new lockfile's key.
+  // the install. Either way its task runs: where Node finds a dependency at
+  // another version than the lockfile names, it built against that copy
+  // and was saved under the new lockfile's key. One newer than the record,
+  // with package-lock.json, was added: the install was full, root and all.
   const missing = workspaces.filter((w) => !(w in tree))
   const added = missing.filter(
     (w) => newerThanRecord(root, 'package-lock.json') && newerThanRecord(root, `${w}/package.json`),
   )
   if (added.length === missing.length) from.push('')
-  for (const w of added) {
+  for (const w of missing) {
     const fields = ['dependencies', 'devDependencies', 'optionalDependencies']
     for (const name of fields.flatMap((f) => Object.keys(obj(obj(lock[w])[f])))) {
       const at = npmLock().resolve(keys, w, name)
