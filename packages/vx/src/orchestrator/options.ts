@@ -99,6 +99,12 @@ export interface RunOptions {
    * workspace's; off, a failure skips only its dependents.
    */
   failFast?: boolean
+  /**
+   * `--allow-failures=false`: every task's `exec.allowFailures` is ignored,
+   * so any failure fails the run. Unset, `VX_RUN_ALLOW_FAILURES`, then the
+   * workspace's; on by default.
+   */
+  allowFailures?: boolean
   /** `--branch`; unset, `VX_RUN_BRANCH`, then git's, then the CI provider's. */
   branch?: string
   /** `run.schedule` from its flag; unset, `VX_RUN_SCHEDULE`, then the workspace's. */

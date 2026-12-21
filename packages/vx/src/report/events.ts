@@ -287,6 +287,8 @@ export interface OutcomeView {
   outputsMissing?: readonly string[]
   /** The command exited 0 and the sandbox's refusals alone failed it (see `TaskOutcome`). */
   sandboxFailed?: true
+  /** A failure its `exec.allowFailures` allows: it fails no run (see `TaskOutcome`). */
+  allowed?: true
   /** A skipped task: the failed (or aborted) task at the root of the block
    *  (see `TaskOutcome`); absent for fail-fast's skip, which nothing blocked. */
   blockedBy?: string
@@ -358,6 +360,7 @@ export function outcomeLabel(
         | 'inputMoved'
         | 'outputsMissing'
         | 'sandboxFailed'
+        | 'allowed'
         | 'blockedBy'
         | 'otherPlatform'
       >,
@@ -380,7 +383,8 @@ export function outcomeLabel(
       violations > 0
     )
       return `failed (exited 0, ${violations} sandbox violation${violations === 1 ? '' : 's'})`
-    return failedLabel(o.exitCode, o.timedOut, violations, o.notReady, o.inputMoved)
+    const label = failedLabel(o.exitCode, o.timedOut, violations, o.notReady, o.inputMoved)
+    return o.allowed === true ? `${label.slice(0, -1)}, allowed)` : label
   }
   if (o.status === 'skipped') return skippedLabel(o)
   return outcomeWord(o)
@@ -511,6 +515,7 @@ export function projectOutcome(outcome: TaskOutcome): OutcomeView {
   if (outcome.inputMoved !== undefined) view.inputMoved = outcome.inputMoved
   if (outcome.outputsMissing !== undefined) view.outputsMissing = outcome.outputsMissing
   if (outcome.sandboxFailed === true) view.sandboxFailed = true
+  if (outcome.allowed === true) view.allowed = true
   if (outcome.blockedBy !== undefined) view.blockedBy = outcome.blockedBy
   if (outcome.otherPlatform !== undefined) view.otherPlatform = outcome.otherPlatform
   if (outcome.cache?.restored !== undefined) view.restored = outcome.cache.restored

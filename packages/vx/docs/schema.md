@@ -369,6 +369,7 @@ interface ExecConfig {
   env?: ExecEnv // optional per-task env layering
   timeout?: Duration // '30s', '2m': before vx SIGTERMs the child (see below)
   retries?: number // max additional attempts after a failure (see below)
+  allowFailures?: readonly string[] // exit codes it may fail with, the run still passing (see below)
   persistent?: PersistentConfig // long-running task (dev server, watcher)
   interactive?: boolean // reads the terminal: a prompt, a REPL (see below)
   sandbox?: SandboxConfig // opt-in OS sandbox for this command
@@ -570,6 +571,56 @@ as flaky still gets one more attempt.
   machines: a task it names flaky is retried the same way.
 - The flaky retry is decided at run time, so it never touches the key.
   `retries: 0` turns it off.
+
+</div>
+</details>
+
+#### `allowFailures` (optional)
+
+The exit codes this task may fail with while the run still passes: a
+deploy to a preview host, an end-to-end suite against a shared service.
+
+```ts
+import { defineProject } from '@vzn/vx/config'
+
+export default defineProject({
+  tasks: {
+    'deploy.preview': {
+      exec: { command: 'wrangler deploy --env preview', allowFailures: ['*'] },
+    },
+  },
+})
+```
+
+| Write         | Allows           |
+| ------------- | ---------------- |
+| `['*']`       | any exit code    |
+| `['2', '4']`  | only those codes |
+| `['*', '!1']` | any code but `1` |
+
+Default: none. The task still fails: shown `failed (exit 3, allowed)` in
+amber, never cached. Only the run's exit and `--fail-fast` ignore it.
+
+<details class="vx-deeper" data-level="3">
+<summary><span class="vx-deeper-badge vx-deeper-details">Details</span> <span class="vx-deeper-title">Every rule</span></summary>
+<div class="vx-deeper-body">
+
+- An entry is `'*'` or a code from 1 to 255, either with `!` before it
+  to leave it out. `vx lock` refuses anything else, and a list of `!`
+  entries alone, naming the `'*'` it needs.
+- A shell's `128 + n` code (`137`) is a code like any other.
+- A `timeout` kill, a [sandbox](#execsandbox-optional) violation, missing
+  outputs and an input that moved during the run always fail the run.
+- With [`retries`](#retries-optional), the last attempt's code decides.
+- A task that depends on it, in the same run, is skipped, and that skip
+  fails the run. A group over it (`e2e` over `e2e.playwright`) runs
+  nothing, so it passes.
+- `run.allowFailures: false` (`--allow-failures=false`,
+  `VX_RUN_ALLOW_FAILURES=false`) ignores every list: any failure fails
+  the run.
+- On GitHub Actions its annotation is a warning, not an error.
+- Not allowed on a `persistent` task: it has no exit.
+- Folded into the task's key, as `retries` is.
 
 </div>
 </details>
@@ -3172,6 +3223,7 @@ The settings come in groups:
 | `run.timeout`                            | `VX_RUN_TIMEOUT`                 | `vx run --timeout`                    | a duration like '500ms', '30s' or '5m', at most 24 days                 | none                                                                          | A task's time limit, for tasks without their own `exec.timeout` (`'30m'`). A task's own `exec.timeout` beats it.                                                                                                                                                                                                                                                                                 |
 | `run.retries`                            | `VX_RUN_RETRIES`                 | `vx run --retries`                    | a non-negative integer                                                  | `0`                                                                           | Re-runs of a failed task, for tasks without their own `exec.retries`. A task's own `exec.retries` beats it.                                                                                                                                                                                                                                                                                      |
 | `run.failFast`                           | `VX_RUN_FAIL_FAST`               | `vx run --fail-fast`                  | true or false                                                           | `false`                                                                       | Stop the run at the first failure, killing the tasks still running; off, a failure skips only its dependents.                                                                                                                                                                                                                                                                                    |
+| `run.allowFailures`                      | `VX_RUN_ALLOW_FAILURES`          | `vx run --allow-failures`             | true or false                                                           | `true`                                                                        | Apply each task's `exec.allowFailures`; `false` makes every failure fail the run.                                                                                                                                                                                                                                                                                                                |
 | `run.outputLogs` (variable or flag only) | `VX_RUN_OUTPUT_LOGS`             | `vx run --output-logs`                | one of 'full', 'errors-only', 'hash-only', 'none'                       | `'errors-only'` on CI, else what the run selects                              | Which task output the run prints. Chosen before the workspace loads, so flag and env only.                                                                                                                                                                                                                                                                                                       |
 | `run.killGrace`                          | `VX_RUN_KILL_GRACE`              | —                                     | a duration like '500ms', '30s' or '5m', at most 24 days                 | `'2s'`                                                                        | How long a task, server or plugin's process may take to exit after SIGTERM (a timeout, a stop, the run's end) before vx sends SIGKILL.                                                                                                                                                                                                                                                           |
 | `run.pluginTimeout`                      | `VX_RUN_PLUGIN_TIMEOUT`          | —                                     | a duration like '500ms', '30s' or '5m', at most 24 days                 | `'3s'`                                                                        | How long one plugin's end-of-run flush or teardown may take before the run ends without it, and how long a remote cache download may wait for its answer or between its bytes before it is a miss; an entry another machine of the run saved is asked again past a stall or a broken-off body for ten of these; `'0ms'` waits for no flush or teardown not already done, and bounds no download. |
@@ -3230,6 +3282,8 @@ interface RunSettings {
   timeout?: Duration
   retries?: number
   failFast?: boolean
+  /** Each task's `exec.allowFailures` applies; `false` makes every task failure fail the run. Omitted → true. */
+  allowFailures?: boolean
   /** SIGTERM to SIGKILL, for a task, server or plugin process. Omitted → '2s'. */
   killGrace?: Duration
   /** One plugin's end-of-run flush or teardown, and a remote download's wait for its answer or bytes; '0ms' waits for no flush and bounds no download. Omitted → '3s'. */
@@ -3584,6 +3638,8 @@ interface Pipeline {
   concurrency?: number | `${number}%`
   schedule?: 'most-work' | 'critical-path' | 'direct-dependents' | 'ready-order'
   failFast?: boolean
+  /** `--allow-failures=false`: every task failure fails the run. */
+  allowFailures?: boolean
   retries?: number
   timeout?: Duration
   branch?: string
@@ -3621,6 +3677,7 @@ workspace's own setting (or vx's default) applies.
 | `concurrency`              | `--concurrency`                | a number, or `'50%'`                                                     | `run.concurrency`, else the cores                     | Most tasks running at once.                                                                                                                                             |
 | `schedule`                 | `--schedule`                   | `'most-work'`, `'critical-path'`, `'direct-dependents'`, `'ready-order'` | `run.schedule`, else `'most-work'`                    | Which ready task starts first when workers are short.                                                                                                                   |
 | `failFast`                 | `--fail-fast`                  | `true`                                                                   | `run.failFast`, else off                              | Stop the run at the first failure. Off, a failure skips only its dependents.                                                                                            |
+| `allowFailures`            | `--allow-failures=false`       | `false`                                                                  | `run.allowFailures`, else on                          | `false`: every task failure fails the run, whatever its `exec.allowFailures`.                                                                                           |
 | `retries`                  | `--retries`                    | a number                                                                 | `run.retries`, else `0`                               | Re-runs of a failed task. A task's own `exec.retries` wins.                                                                                                             |
 | `timeout`                  | `--timeout`                    | a duration (`'10m'`)                                                     | `run.timeout`, else none                              | Time limit per task. A task's own `exec.timeout` wins.                                                                                                                  |
 | `branch`                   | `--branch`                     | a branch name (`'main'`)                                                 | git's branch, then the CI's                           | The branch the run records in its history.                                                                                                                              |

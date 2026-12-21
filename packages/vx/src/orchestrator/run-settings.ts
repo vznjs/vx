@@ -13,6 +13,7 @@ const FROM_OPTIONS = {
   timeout: 'run.timeout',
   retries: 'run.retries',
   failFast: 'run.failFast',
+  allowFailures: 'run.allowFailures',
   download: 'cache.download',
   downloadConcurrency: 'cache.concurrency.download',
   uploadConcurrency: 'cache.concurrency.upload',

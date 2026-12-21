@@ -461,6 +461,7 @@ export interface RunOptions {
   retries?: number // run.retries; a task's exec.retries beats it
   timeout?: number // run.timeout in ms; a task's exec.timeout beats it
   failFast?: boolean // --fail-fast: the first failure kills the running tasks
+  allowFailures?: boolean // --allow-failures=false: every exec.allowFailures ignored
   branch?: string // --branch; unset, VX_RUN_BRANCH, git's, then CI's
   schedule?: NonNullable<RunSettings['schedule']> // run.schedule
   excludeDependencies?: 'all' | readonly string[]

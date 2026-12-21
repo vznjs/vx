@@ -377,6 +377,7 @@ A pipeline is a saved `vx run` over every project. Each key is its `vx run` flag
 | `schedule` | `'most-work'`, `'critical-path'`, `'direct-dependents'`, `'ready-order'` | Which ready task starts first. Default `'most-work'`. |
 | `failFast` | `true` | Stop the run at the first failure. |
 | `retries` | `1` | Re-runs of a failed task. Default `0`. |
+| `allowFailures` | `false` | Every failure fails the run, each task's `exec.allowFailures` ignored. |
 | `timeout` | `'10m'` | Time limit per task. Default none. |
 | `branch` | `'nightly'` | The branch the run records in history. Default: git's. |
 | `cachePolicy` | `'local:rw,remote:r'` | What each cache may read and write. |

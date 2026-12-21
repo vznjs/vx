@@ -14,6 +14,7 @@ import {
 const ZERO: Tally = {
   successful: 0,
   failed: 0,
+  allowed: 0,
   skipped: 0,
   cachedLocal: 0,
   restoredLocal: 0,

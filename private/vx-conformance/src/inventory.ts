@@ -46,6 +46,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'affected-weak-stat',
     'affected-workspace-files',
     'affected-workspace-plugin',
+    'allow-failures',
     'archive-restore-fuzz',
     'artifact-roundtrip',
     'bare-name-default-build',

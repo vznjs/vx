@@ -1693,6 +1693,7 @@ describe('parseRunArgs', () => {
     expect([...documentedFlags('run')].sort()).toEqual([
       '--affected',
       '--all',
+      '--allow-failures',
       '--branch',
       '--cache-concurrency-download',
       '--cache-concurrency-restore',

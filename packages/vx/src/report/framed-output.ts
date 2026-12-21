@@ -426,7 +426,7 @@ function cell(text: string, color: Style | '', width: number, colors: ColorSuppo
 function statusOf(o: TaskOutcome): { word: string; color: Style } {
   switch (o.status) {
     case 'failed':
-      return FAILED
+      return o.allowed === true ? ALLOWED : FAILED
     case 'skipped':
       return SKIPPED
     default:
@@ -436,6 +436,8 @@ function statusOf(o: TaskOutcome): { word: string; color: Style } {
 // One each, never one per row: callers only read them.
 const FAILED: { word: string; color: Style } = { word: 'failed', color: 'error' }
 const SKIPPED: { word: string; color: Style } = { word: 'skipped', color: 'warn' }
+/** A failure its `exec.allowFailures` allows: failed, amber, failing no run. */
+const ALLOWED: { word: string; color: Style } = { word: 'failed', color: 'warn' }
 const SUCCEEDED: { word: string; color: Style } = { word: 'success', color: 'ok' }
 
 /** Whether the task ran its command: a hit whose restore failed did not, nor a task with no key. */
@@ -1315,7 +1317,7 @@ function formatStatusTag(o: TaskOutcome, colors: ColorSupport): string {
   const word = outcomeLabel(o)
   switch (o.status) {
     case 'failed':
-      return paint('error', word, colors, true)
+      return o.allowed === true ? paint('warn', word, colors) : paint('error', word, colors, true)
     case 'skipped':
       return paint('warn', word, colors)
     case 'aborted':

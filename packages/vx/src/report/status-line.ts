@@ -95,11 +95,13 @@ export function formatFailureLine(
   colors: ColorSupport = NO_COLOR,
   cacheWord: 'miss' | 'no-cache' | 'kept' | '' = 'miss',
   cells: RowCells = {},
+  /** Its `exec.allowFailures` allows it: amber, as it fails no run. */
+  allowed = false,
 ): string {
   return formatTaskRow(
     durationMs,
     'failed',
-    'error',
+    allowed ? 'warn' : 'error',
     cacheWord,
     '',
     paintPinnedId(id, colors),

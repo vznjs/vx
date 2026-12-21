@@ -448,7 +448,8 @@ class GraphRun {
   }
 
   private finishOne(id: string, outcome: TaskOutcome, released = false): void {
-    if (this.failFast && outcome.status === 'failed') this.tripFailFast()
+    if (this.failFast && outcome.status === 'failed' && outcome.allowed !== true)
+      this.tripFailFast()
     this.outcomes.set(id, outcome)
     // A dormant server is asked again: the dispatch settles it once its
     // last dependant is in.

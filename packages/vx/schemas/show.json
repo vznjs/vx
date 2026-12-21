@@ -113,6 +113,11 @@
               "type": "integer",
               "description": "max additional attempts after a failure"
             },
+            "allowFailures": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "the exit codes it may fail with and the run still pass: '*', a code, '!code' to leave one out"
+            },
             "env": {
               "type": "object",
               "description": "the variables it sees",

@@ -1076,6 +1076,7 @@ vx run test --filter @demo/web --retries 2 --fail-fast
 | `--cache-dir <path>`               | `VX_CACHE_DIR` / `cache.dir` / `~/.cache/vx/stores/<id>` | Where the local cache lives, for this run.                                                                                      |
 | `--retries <n>`                    | `run.retries`, else `0`                                  | Runs a failed task up to `n` more times.                                                                                        |
 | `--fail-fast`                      | `run.failFast`, else off                                 | Stops the whole run at the first failure.                                                                                       |
+| `--allow-failures=false`           | `run.allowFailures`, else on                             | Every failure fails the run, each `exec.allowFailures` ignored.                                                                 |
 | `--timeout <duration>`             | `run.timeout`, else none                                 | Kills a task that runs longer: `30s`, `10m`.                                                                                    |
 | `--output-logs <mode>`             | `VX_RUN_OUTPUT_LOGS`, else by the run's flow             | How much task output prints: `full`, `errors-only`, `hash-only`, `none`.                                                        |
 | `--cache-download <mode>`          | `cache.download`, else `all`                             | Which remote-run outputs come back here: `all`, `toplevel`, `none`.                                                             |
@@ -1176,6 +1177,11 @@ twice keeps the last value.
 
 - Kills the tasks still running.
 - Off, a failure skips only its dependents. See [Failure propagation](#failure-propagation----fail-fast).
+
+`--allow-failures=false`:
+
+- Ignores every task's `exec.allowFailures`: any failure fails the run.
+- `--allow-failures=true` and `VX_RUN_ALLOW_FAILURES` set it too.
 
 `--timeout <duration>`:
 
@@ -1955,6 +1961,10 @@ Default: `run.failFast`, else off.
   `vx why` repeats it.
 - Nothing ever runs on a failed dependency.
 - A task `exec.platforms` skips is no failure, but its dependents are skipped too.
+- A failure its [`exec.allowFailures`](schema.md#allowfailures-optional)
+  allows is `failed (exit 3, allowed)` and fails no run.
+- Its dependents are still skipped, and each skipped task fails the run.
+  A skipped group fails nothing: it runs no command.
 
 **`--fail-fast`** (`run.failFast`):
 
@@ -1968,6 +1978,7 @@ Default: `run.failFast`, else off.
   own exit, failed or passed.
 - Everything not yet started (cache restores included) completes as skipped.
 - A server that dies after it became ready stops the run the same way.
+- A failure `exec.allowFailures` allows stops nothing.
 
 Executors:
 
@@ -3053,7 +3064,7 @@ Each key of a pipeline is a `vx run` flag in camelCase: `--fail-fast` is `failFa
 | Group           | Flags                                                                                       |
 | --------------- | ------------------------------------------------------------------------------------------- |
 | scope           | `--filter`, `--affected`, `--exclude-dependencies`, `--branch`                              |
-| running         | `--concurrency`, `--schedule`, `--timeout`, `--retries`, `--fail-fast`                      |
+| running         | `--concurrency`, `--schedule`, `--timeout`, `--retries`, `--fail-fast`, `--allow-failures`  |
 | cache           | `--no-cache`, `--force`, `--cache-policy`, `--cache-dir`, `--cache-download`                |
 | cache transfers | `--cache-concurrency-download`, `--cache-concurrency-upload`, `--cache-concurrency-restore` |
 | output          | `--output-logs`, `--verbosity`, `--dry`, `--format`, `--profile`                            |
@@ -7106,6 +7117,7 @@ VX_RUN_CONCURRENCY=4 vx run build --all
 | `VX_RUN_TIMEOUT`                  | [`run.timeout`](schema.md#settings)                | A task's time limit, for tasks without their own `exec.timeout` (`'30m'`).                                                                                                                                                                                                                                                                                                                       |
 | `VX_RUN_RETRIES`                  | [`run.retries`](schema.md#settings)                | Re-runs of a failed task, for tasks without their own `exec.retries`.                                                                                                                                                                                                                                                                                                                            |
 | `VX_RUN_FAIL_FAST`                | [`run.failFast`](schema.md#settings)               | Stop the run at the first failure, killing the tasks still running; off, a failure skips only its dependents.                                                                                                                                                                                                                                                                                    |
+| `VX_RUN_ALLOW_FAILURES`           | [`run.allowFailures`](schema.md#settings)          | Apply each task's `exec.allowFailures`; `false` makes every failure fail the run.                                                                                                                                                                                                                                                                                                                |
 | `VX_RUN_OUTPUT_LOGS`              | [`run.outputLogs`](schema.md#settings)             | Which task output the run prints. Chosen before the workspace loads, so flag and env only.                                                                                                                                                                                                                                                                                                       |
 | `VX_RUN_KILL_GRACE`               | [`run.killGrace`](schema.md#settings)              | How long a task, server or plugin's process may take to exit after SIGTERM (a timeout, a stop, the run's end) before vx sends SIGKILL.                                                                                                                                                                                                                                                           |
 | `VX_RUN_PLUGIN_TIMEOUT`           | [`run.pluginTimeout`](schema.md#settings)          | How long one plugin's end-of-run flush or teardown may take before the run ends without it, and how long a remote cache download may wait for its answer or between its bytes before it is a miss; an entry another machine of the run saved is asked again past a stall or a broken-off body for ten of these; `'0ms'` waits for no flush or teardown not already done, and bounds no download. |

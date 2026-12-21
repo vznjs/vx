@@ -313,7 +313,7 @@ export function defaultLogger(
   // literal, an integer and a signal name); only the title carries user input.
   const failedNote = (node: TaskNode, outcome: TaskOutcome): string =>
     view.gha === true && outcome.status === 'failed'
-      ? `::error title=${ghaProperty(node.id)}::${outcomeLabel(outcome)}\n`
+      ? `::${outcome.allowed === true ? 'warning' : 'error'} title=${ghaProperty(node.id)}::${outcomeLabel(outcome)}\n`
       : ''
 
   // All stdout goes through the writer so the status line never interleaves
@@ -339,6 +339,8 @@ export function defaultLogger(
   let runContext: RunContext | undefined
   let done = 0
   let failed = 0
+  // Failures `exec.allowFailures` allows: counted apart, as they fail no run.
+  let allowedFailed = 0
   let startedAtMs = Date.now()
   let ticker: ReturnType<typeof setInterval> | null = null
   let statusDead = !writer.enabled
@@ -570,6 +572,7 @@ export function defaultLogger(
         : formatSummarySection(
             {
               failed,
+              ...(allowedFailed > 0 ? { allowed: allowedFailed } : {}),
               successful: succeeded + upToDate + restoredLocal + restoredRemote,
               skipped: skippedCount,
               total: total - stopped - notRun,
@@ -580,7 +583,7 @@ export function defaultLogger(
               restoredRemote,
               saved,
               notSaved,
-              miss: succeeded + failed - noCache - restoreFailed - keyFailed,
+              miss: succeeded + failed + allowedFailed - noCache - restoreFailed - keyFailed,
               noCache,
               ...(restoreFailed > 0 ? { restoreFailed } : {}),
               left: total - done - stopped - notRun,
@@ -860,14 +863,21 @@ export function defaultLogger(
   const usualMsOf = (id: string): number | null | undefined =>
     runContext?.usual === undefined ? undefined : (runContext.usual(id) ?? null)
   const failureRow = (node: TaskNode, outcome: TaskOutcome): string =>
-    formatFailureLine(node.id, outcome.durationMs, colors, cacheWordOf(outcome), {
-      ...executedCells(outcome, blocksOf(node.id)),
-      // A failed restore ran no command: nothing to compare.
-      ...(outcome.restoreFailed === true
-        ? {}
-        : { usual: usualCell(outcome.durationMs, usualMsOf(node.id), colors) }),
-      ...(onPath.has(node.id) ? { critical: true } : {}),
-    }) + flakyNote(outcome, colors)
+    formatFailureLine(
+      node.id,
+      outcome.durationMs,
+      colors,
+      cacheWordOf(outcome),
+      {
+        ...executedCells(outcome, blocksOf(node.id)),
+        // A failed restore ran no command: nothing to compare.
+        ...(outcome.restoreFailed === true
+          ? {}
+          : { usual: usualCell(outcome.durationMs, usualMsOf(node.id), colors) }),
+        ...(onPath.has(node.id) ? { critical: true } : {}),
+      },
+      outcome.allowed === true,
+    ) + flakyNote(outcome, colors)
 
   const taskChunk = (node: TaskNode, chunk: string, err: boolean): void => {
     if (discardsOutput) return
@@ -1271,7 +1281,8 @@ export function defaultLogger(
     if (!quiet) {
       done++
       if (outcome.status === 'failed') {
-        failed++
+        if (outcome.allowed === true) allowedFailed++
+        else failed++
         if (outcome.restoreFailed === true) restoreFailed++
         else if (isKeyFailed(outcome)) keyFailed++
         else if (ranNoCache(outcome)) noCache++

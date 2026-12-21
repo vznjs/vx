@@ -73,6 +73,7 @@ const ARGV: Readonly<Record<string, readonly string[]>> = {
   '--stats': [],
   '--live': [],
   '--limit': ['2'],
+  '--allow-failures': ['false'],
 }
 /** A flag that only rides with another on one verb: `last --branch` needs `--stats`, `--follow` needs `--live`. */
 const VERB_ARGV: Readonly<Record<string, readonly string[]>> = {

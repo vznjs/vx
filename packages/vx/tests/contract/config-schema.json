@@ -14,6 +14,7 @@
         "watch"
       ],
       "run": [
+        "allowFailures",
         "concurrency",
         "failFast",
         "killGrace",
@@ -40,6 +41,7 @@
       "history": ["retention"],
       "pipelines.*": [
         "affected",
+        "allowFailures",
         "branch",
         "cacheConcurrencyDownload",
         "cacheConcurrencyRestore",
@@ -100,7 +102,7 @@
       },
       "run": {
         "ok": ["<absent>", "{}", "<seed>"],
-        "$CONFIG: `run` must be an object (fields: concurrency, schedule, timeout, retries, failFast, killGrace, pluginTimeout, logs, secrets, rules)": [
+        "$CONFIG: `run` must be an object (fields: concurrency, schedule, timeout, retries, failFast, allowFailures, killGrace, pluginTimeout, logs, secrets, rules)": [
           "null",
           "true",
           "false",
@@ -131,7 +133,7 @@
           "[\"A=B\"]",
           "[\"A*\"]"
         ],
-        "$CONFIG: `run` has unknown field \"x\" (allowed: concurrency, failFast, killGrace, logs, pluginTimeout, retries, rules, schedule, secrets, timeout)": [
+        "$CONFIG: `run` has unknown field \"x\" (allowed: allowFailures, concurrency, failFast, killGrace, logs, pluginTimeout, retries, rules, schedule, secrets, timeout)": [
           "{\"x\":\"y\"}"
         ]
       },
@@ -475,6 +477,40 @@
         "$CONFIG: `run.failFast` must be true or false (got [\"A*\"])": ["[\"A*\"]"],
         "$CONFIG: `run.failFast` must be true or false (got {})": ["{}"],
         "$CONFIG: `run.failFast` must be true or false (got {\"x\":\"y\"})": ["{\"x\":\"y\"}"]
+      },
+      "run.allowFailures": {
+        "ok": ["<absent>", "true", "false"],
+        "$CONFIG: `run.allowFailures` must be true or false (got null)": ["null"],
+        "$CONFIG: `run.allowFailures` must be true or false (got 0)": ["0"],
+        "$CONFIG: `run.allowFailures` must be true or false (got 1)": ["1"],
+        "$CONFIG: `run.allowFailures` must be true or false (got 1.5)": ["1.5"],
+        "$CONFIG: `run.allowFailures` must be true or false (got -1)": ["-1"],
+        "$CONFIG: `run.allowFailures` must be true or false (got 65536)": ["65536"],
+        "$CONFIG: `run.allowFailures` must be true or false (got 2147483648)": ["2147483648"],
+        "$CONFIG: `run.allowFailures` must be true or false (got \"\")": ["\"\""],
+        "$CONFIG: `run.allowFailures` must be true or false (got \"x\")": ["\"x\""],
+        "$CONFIG: `run.allowFailures` must be true or false (got \"(\")": ["\"(\""],
+        "$CONFIG: `run.allowFailures` must be true or false (got \"30d\")": ["\"30d\""],
+        "$CONFIG: `run.allowFailures` must be true or false (got \"10G\")": ["\"10G\""],
+        "$CONFIG: `run.allowFailures` must be true or false (got \"10\")": ["\"10\""],
+        "$CONFIG: `run.allowFailures` must be true or false (got [])": ["[]"],
+        "$CONFIG: `run.allowFailures` must be true or false (got [\"x\"])": ["[\"x\"]"],
+        "$CONFIG: `run.allowFailures` must be true or false (got [\"\"])": ["[\"\"]"],
+        "$CONFIG: `run.allowFailures` must be true or false (got [1])": ["[1]"],
+        "$CONFIG: `run.allowFailures` must be true or false (got [3000])": ["[3000]"],
+        "$CONFIG: `run.allowFailures` must be true or false (got [\"/x\"])": ["[\"/x\"]"],
+        "$CONFIG: `run.allowFailures` must be true or false (got [\"!/x\"])": ["[\"!/x\"]"],
+        "$CONFIG: `run.allowFailures` must be true or false (got [\"../x\"])": ["[\"../x\"]"],
+        "$CONFIG: `run.allowFailures` must be true or false (got [\"!x\"])": ["[\"!x\"]"],
+        "$CONFIG: `run.allowFailures` must be true or false (got [\"!!x\",\"y\"])": [
+          "[\"!!x\",\"y\"]"
+        ],
+        "$CONFIG: `run.allowFailures` must be true or false (got [\".\"])": ["[\".\"]"],
+        "$CONFIG: `run.allowFailures` must be true or false (got [\"**\"])": ["[\"**\"]"],
+        "$CONFIG: `run.allowFailures` must be true or false (got [\"A=B\"])": ["[\"A=B\"]"],
+        "$CONFIG: `run.allowFailures` must be true or false (got [\"A*\"])": ["[\"A*\"]"],
+        "$CONFIG: `run.allowFailures` must be true or false (got {})": ["{}"],
+        "$CONFIG: `run.allowFailures` must be true or false (got {\"x\":\"y\"})": ["{\"x\":\"y\"}"]
       },
       "run.killGrace": {
         "ok": ["<absent>", "\"2s\""],
@@ -2793,7 +2829,7 @@
         "$CONFIG: `pipelines.pr.tasks` must be a non-empty array of task names, like ['lint', 'test']": [
           "{}"
         ],
-        "$CONFIG: `pipelines.pr` has unknown field \"x\" (allowed: affected, branch, cacheConcurrencyDownload, cacheConcurrencyRestore, cacheConcurrencyUpload, cacheDir, cacheDownload, cachePolicy, concurrency, dry, env, excludeDependencies, failFast, filter, force, format, noCache, outputLogs, profile, retries, schedule, tasks, timeout, verbosity)": [
+        "$CONFIG: `pipelines.pr` has unknown field \"x\" (allowed: affected, allowFailures, branch, cacheConcurrencyDownload, cacheConcurrencyRestore, cacheConcurrencyUpload, cacheDir, cacheDownload, cachePolicy, concurrency, dry, env, excludeDependencies, failFast, filter, force, format, noCache, outputLogs, profile, retries, schedule, tasks, timeout, verbosity)": [
           "{\"x\":\"y\"}"
         ]
       },
@@ -3482,6 +3518,50 @@
         ],
         "$CONFIG: `pipelines.pr.retries` must be a non-negative integer (got {})": ["{}"],
         "$CONFIG: `pipelines.pr.retries` must be a non-negative integer (got {\"x\":\"y\"})": [
+          "{\"x\":\"y\"}"
+        ]
+      },
+      "pipelines.*.allowFailures": {
+        "ok": ["<absent>", "true", "false"],
+        "$CONFIG: `pipelines.pr.allowFailures` must be true or false (got null)": ["null"],
+        "$CONFIG: `pipelines.pr.allowFailures` must be true or false (got 0)": ["0"],
+        "$CONFIG: `pipelines.pr.allowFailures` must be true or false (got 1)": ["1"],
+        "$CONFIG: `pipelines.pr.allowFailures` must be true or false (got 1.5)": ["1.5"],
+        "$CONFIG: `pipelines.pr.allowFailures` must be true or false (got -1)": ["-1"],
+        "$CONFIG: `pipelines.pr.allowFailures` must be true or false (got 65536)": ["65536"],
+        "$CONFIG: `pipelines.pr.allowFailures` must be true or false (got 2147483648)": [
+          "2147483648"
+        ],
+        "$CONFIG: `pipelines.pr.allowFailures` must be true or false (got \"\")": ["\"\""],
+        "$CONFIG: `pipelines.pr.allowFailures` must be true or false (got \"x\")": ["\"x\""],
+        "$CONFIG: `pipelines.pr.allowFailures` must be true or false (got \"(\")": ["\"(\""],
+        "$CONFIG: `pipelines.pr.allowFailures` must be true or false (got \"30d\")": ["\"30d\""],
+        "$CONFIG: `pipelines.pr.allowFailures` must be true or false (got \"10G\")": ["\"10G\""],
+        "$CONFIG: `pipelines.pr.allowFailures` must be true or false (got \"10\")": ["\"10\""],
+        "$CONFIG: `pipelines.pr.allowFailures` must be true or false (got [])": ["[]"],
+        "$CONFIG: `pipelines.pr.allowFailures` must be true or false (got [\"x\"])": ["[\"x\"]"],
+        "$CONFIG: `pipelines.pr.allowFailures` must be true or false (got [\"\"])": ["[\"\"]"],
+        "$CONFIG: `pipelines.pr.allowFailures` must be true or false (got [1])": ["[1]"],
+        "$CONFIG: `pipelines.pr.allowFailures` must be true or false (got [3000])": ["[3000]"],
+        "$CONFIG: `pipelines.pr.allowFailures` must be true or false (got [\"/x\"])": ["[\"/x\"]"],
+        "$CONFIG: `pipelines.pr.allowFailures` must be true or false (got [\"!/x\"])": [
+          "[\"!/x\"]"
+        ],
+        "$CONFIG: `pipelines.pr.allowFailures` must be true or false (got [\"../x\"])": [
+          "[\"../x\"]"
+        ],
+        "$CONFIG: `pipelines.pr.allowFailures` must be true or false (got [\"!x\"])": ["[\"!x\"]"],
+        "$CONFIG: `pipelines.pr.allowFailures` must be true or false (got [\"!!x\",\"y\"])": [
+          "[\"!!x\",\"y\"]"
+        ],
+        "$CONFIG: `pipelines.pr.allowFailures` must be true or false (got [\".\"])": ["[\".\"]"],
+        "$CONFIG: `pipelines.pr.allowFailures` must be true or false (got [\"**\"])": ["[\"**\"]"],
+        "$CONFIG: `pipelines.pr.allowFailures` must be true or false (got [\"A=B\"])": [
+          "[\"A=B\"]"
+        ],
+        "$CONFIG: `pipelines.pr.allowFailures` must be true or false (got [\"A*\"])": ["[\"A*\"]"],
+        "$CONFIG: `pipelines.pr.allowFailures` must be true or false (got {})": ["{}"],
+        "$CONFIG: `pipelines.pr.allowFailures` must be true or false (got {\"x\":\"y\"})": [
           "{\"x\":\"y\"}"
         ]
       },
@@ -4445,6 +4525,7 @@
       "": ["name", "tags", "tasks"],
       "tasks.*": ["cache", "dependsOn", "description", "exec", "inputs", "outputs"],
       "tasks.*.exec": [
+        "allowFailures",
         "command",
         "env",
         "interactive",
@@ -4754,7 +4835,7 @@
         "$CONFIG: tasks.t.exec must be an object — a command is { exec: { command: \"10\" } }": [
           "\"10\""
         ],
-        "$CONFIG: tasks.t.exec must be an object (fields: command, env, interactive, persistent, platforms, remote, retries, sandbox, timeout, worker), not an array": [
+        "$CONFIG: tasks.t.exec must be an object (fields: allowFailures, command, env, interactive, persistent, platforms, remote, retries, sandbox, timeout, worker), not an array": [
           "[]",
           "[\"x\"]",
           "[\"\"]",
@@ -4771,7 +4852,7 @@
           "[\"A*\"]"
         ],
         "$CONFIG: tasks.t.exec.command must be a non-empty string": ["{}"],
-        "$CONFIG: tasks.t.exec has unknown field \"x\" (allowed: command, env, interactive, persistent, platforms, remote, retries, sandbox, timeout, worker)": [
+        "$CONFIG: tasks.t.exec has unknown field \"x\" (allowed: allowFailures, command, env, interactive, persistent, platforms, remote, retries, sandbox, timeout, worker)": [
           "{\"x\":\"y\"}"
         ]
       },
@@ -6159,6 +6240,67 @@
         "$CONFIG: tasks.c.exec.retries must be a non-negative integer (got {})": ["{}"],
         "$CONFIG: tasks.c.exec.retries must be a non-negative integer (got {\"x\":\"y\"})": [
           "{\"x\":\"y\"}"
+        ]
+      },
+      "tasks.*.exec.allowFailures": {
+        "ok": ["<absent>", "[]", "[\"*\",\"!1\"]"],
+        "$CONFIG: tasks.c.exec.allowFailures must be an array of exit codes as strings: '*' for any, '2' for one, '!1' to leave one out": [
+          "null",
+          "true",
+          "false",
+          "0",
+          "1",
+          "1.5",
+          "-1",
+          "65536",
+          "2147483648",
+          "\"\"",
+          "\"x\"",
+          "\"(\"",
+          "\"30d\"",
+          "\"10G\"",
+          "\"10\"",
+          "{}",
+          "{\"x\":\"y\"}"
+        ],
+        "$CONFIG: tasks.c.exec.allowFailures must be an array of exit codes as strings: '*' for any, '2' for one, '!1' to leave one out (got \"x\")": [
+          "[\"x\"]"
+        ],
+        "$CONFIG: tasks.c.exec.allowFailures must be an array of exit codes as strings: '*' for any, '2' for one, '!1' to leave one out (got \"\")": [
+          "[\"\"]"
+        ],
+        "$CONFIG: tasks.c.exec.allowFailures must be an array of exit codes as strings: '*' for any, '2' for one, '!1' to leave one out (got 1)": [
+          "[1]"
+        ],
+        "$CONFIG: tasks.c.exec.allowFailures must be an array of exit codes as strings: '*' for any, '2' for one, '!1' to leave one out (got 3000)": [
+          "[3000]"
+        ],
+        "$CONFIG: tasks.c.exec.allowFailures must be an array of exit codes as strings: '*' for any, '2' for one, '!1' to leave one out (got \"/x\")": [
+          "[\"/x\"]"
+        ],
+        "$CONFIG: tasks.c.exec.allowFailures must be an array of exit codes as strings: '*' for any, '2' for one, '!1' to leave one out (got \"!/x\")": [
+          "[\"!/x\"]"
+        ],
+        "$CONFIG: tasks.c.exec.allowFailures must be an array of exit codes as strings: '*' for any, '2' for one, '!1' to leave one out (got \"../x\")": [
+          "[\"../x\"]"
+        ],
+        "$CONFIG: tasks.c.exec.allowFailures must be an array of exit codes as strings: '*' for any, '2' for one, '!1' to leave one out (got \"!x\")": [
+          "[\"!x\"]"
+        ],
+        "$CONFIG: tasks.c.exec.allowFailures must be an array of exit codes as strings: '*' for any, '2' for one, '!1' to leave one out (got \"!!x\")": [
+          "[\"!!x\",\"y\"]"
+        ],
+        "$CONFIG: tasks.c.exec.allowFailures must be an array of exit codes as strings: '*' for any, '2' for one, '!1' to leave one out (got \".\")": [
+          "[\".\"]"
+        ],
+        "$CONFIG: tasks.c.exec.allowFailures must be an array of exit codes as strings: '*' for any, '2' for one, '!1' to leave one out (got \"**\")": [
+          "[\"**\"]"
+        ],
+        "$CONFIG: tasks.c.exec.allowFailures must be an array of exit codes as strings: '*' for any, '2' for one, '!1' to leave one out (got \"A=B\")": [
+          "[\"A=B\"]"
+        ],
+        "$CONFIG: tasks.c.exec.allowFailures must be an array of exit codes as strings: '*' for any, '2' for one, '!1' to leave one out (got \"A*\")": [
+          "[\"A*\"]"
         ]
       },
       "tasks.*.inputs": {
