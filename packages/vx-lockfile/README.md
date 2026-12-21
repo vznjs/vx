@@ -343,7 +343,9 @@ The install should hold:
 - under pnpm, a production dependency of an importer installed;
 - under Yarn 1, any entry, unless the install recorded `--production` (or `--focus`).
 
-So a `--omit=dev` / `--prod` / `--production` install passes. So does a filtered one (`npm install -w`, `pnpm --filter`), and a pull or checkout after one, unless npm left out a workspace that finds another version.
+So a `--omit=dev` / `--prod` / `--production` install passes. So does a filtered one (`npm install -w`, `pnpm --filter`), and a pull or checkout after one.
+
+Under npm, unless a workspace it left out finds another version.
 
 Under pnpm's isolated linker, a workspace the filter left out is judged only once it has a `node_modules` of its own.
 
