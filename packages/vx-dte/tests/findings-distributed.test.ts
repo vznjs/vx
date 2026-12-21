@@ -505,3 +505,38 @@ it('D3: a faulted Mac worker of a size with max 1 is replaced, a Linux worker on
     await h.stop()
   }
 }, 30_000)
+
+// D6: gitlab() cannot see a worker's job end, so the refusal is all the run hears.
+it('D6: a started worker refused for its tree counts as a failed start', async () => {
+  const { h, asked, ends, run } = await rig([['lin', 'small']], [['small', 9, 2]], [])
+  try {
+    run('lin')
+    const refusedAll = new Set<string>()
+    const end = performance.now() + 6000
+    while (performance.now() < end && !ends.has('lin')) {
+      for (const id of asked)
+        if (!refusedAll.has(id)) {
+          refusedAll.add(id)
+          const w = await join(
+            h.served.url,
+            R,
+            'worker',
+            { v: 1, cores: 2, memory: 100, tree: 'other', id, platform: PLAT['small'] },
+            undefined,
+          )
+          // It exits on the refusal, as `vx dte worker` does.
+          for (let i = 0; i < 20; i++) {
+            const got = await w.poll()
+            if (got.some((m) => (m.body as { type: string }).type === 'refused')) break
+          }
+          await w.leave()
+        }
+      await Bun.sleep(20)
+    }
+    expect(refusedAll.size).toBeGreaterThan(0)
+    // Three more tries, as for any failed start, then the run says why.
+    expect(ends.get('lin')).toMatch(/^failed: no worker could start/)
+  } finally {
+    await h.stop()
+  }
+}, 30_000)
