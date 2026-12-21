@@ -212,7 +212,6 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'vx-lockfile/bun-patch-installed',
     'vx-lockfile/closure-per-project',
     'vx-lockfile/external-per-name',
-    'vx-lockfile/yarn-patch-installed',
     'vx-lockfile/deleted-project',
     'vx-lockfile/dependency-names',
     'vx-lockfile/extra-in-project',

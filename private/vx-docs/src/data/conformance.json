@@ -32,7 +32,6 @@
         "submodule-unchecked-config",
         "task-typo-verb",
         "uncached-workspace-output-key",
-        "vx-lockfile/yarn-patch-installed",
         "vx-lockfile/ignored-member",
         "vx-lockfile/installed-layout",
         "vx-lockfile/sparse-checkout",
