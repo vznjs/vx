@@ -85,6 +85,34 @@ describe('bun(): no install record, so the workspaces’ dependencies as Node re
     expect(await run(bun())).toContain('5.0.0) — run `bun install`')
   })
 
+  // Bun 1.4.5 hoisted (walk seed 4006): an override moved is-odd's
+  // is-number to the hoisted 7.0.0, lockfile only. The nested 6.0.0 stays
+  // where Node finds it first, and no workspace names is-odd's dependency.
+  it('names a copy nested in a package where the lockfile places none', async () => {
+    const lock = bunLock('7.0.0').replace(
+      '"is-number": ["is-number@7.0.0"',
+      '"is-odd": ["is-odd@3.0.1", "", { "dependencies": { "is-number": "^6.0.0" } }, "sha512-odd"],\n    "is-number": ["is-number@7.0.0"',
+    )
+    await write({
+      ...MANIFESTS,
+      'bun.lock': lock,
+      'node_modules/is-number/package.json': pkg('7.0.0'),
+      'node_modules/is-odd/package.json': '{ "name": "is-odd", "version": "3.0.1" }',
+      'node_modules/is-odd/node_modules/is-number/package.json': pkg('6.0.0'),
+    })
+    expect(await run(bun())).toBe(
+      'node_modules was installed from a different bun.lock (is-odd/is-number 6.0.0 is installed, and the lockfile does not list it) — run `rm -rf node_modules/is-odd/node_modules/is-number` and `bun install`',
+    )
+    // CONTROL: the lockfile nests it there.
+    await write({
+      'bun.lock': lock.replace(
+        '"is-number": ["is-number@7.0.0"',
+        '"is-odd/is-number": ["is-number@6.0.0", "", {}, "sha512-6.0.0"],\n    "is-number": ["is-number@7.0.0"',
+      ),
+    })
+    expect(await run(bun())).toBe('ok')
+  })
+
   it('refuses a workspace whose dependency is another version than the lockfile names', async () => {
     await write({
       ...MANIFESTS,
@@ -1313,6 +1341,14 @@ snapshots:
     )
     await write({ 'node_modules/.modules.yaml': modules('7.0.0') })
     expect(await run(pnpm())).toBe('ok')
+    // pnpm 12.18 after a filtered install over another (walk seed 3638):
+    // two versions recorded in one folder.
+    const two = JSON.parse(modules('7.0.0'))
+    two.hoistedLocations['is-number@5.0.0'] = ['packages/a/node_modules/is-number']
+    await write({ 'node_modules/.modules.yaml': JSON.stringify(two) })
+    expect(await run(pnpm())).toBe(
+      'node_modules was installed from a different pnpm-lock.yaml (is-number@7.0.0 and is-number@5.0.0 are both recorded at packages/a/node_modules/is-number) — run `pnpm install`',
+    )
   })
 
   it('refuses an importer linking another version than the lockfile names', async () => {

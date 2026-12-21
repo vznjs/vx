@@ -400,6 +400,10 @@ function pnpmCompare(
   }
   const isolated = /"nodeLinker":\s*"isolated"/.test(modules)
   const hoisted = hoistedAt(modules)
+  // pnpm 12.18's filtered install under the hoisted linker can keep the
+  // folders an earlier install recorded beside its own (walk seed 3638):
+  // what is there is not known.
+  if (hoisted?.twice !== undefined) return hoisted.twice
   const skipped = new Set<string>()
   for (const [importer, deps] of tree.importers) {
     const wanted = want.importers.get(importer)
@@ -603,6 +607,8 @@ function hoistedAt(modules: string):
   | {
       locations: ReadonlyMap<string, readonly string[]>
       find: (from: string, name: string) => string | undefined
+      /** Two keys it places in one folder: the record of a filtered install over another. */
+      twice?: string
     }
   | undefined {
   let raw: unknown
@@ -615,11 +621,17 @@ function hoistedAt(modules: string):
   if (m['nodeLinker'] !== 'hoisted') return undefined
   const locations = new Map<string, readonly string[]>()
   const at = new Map<string, string>()
+  let twice: string | undefined
   for (const [key, dirs] of Object.entries(obj(m['hoistedLocations']))) {
     if (!Array.isArray(dirs)) continue
     const list = dirs.filter((d): d is string => typeof d === 'string')
     locations.set(key, list)
-    for (const d of list) at.set(d, key)
+    for (const d of list) {
+      const other = at.get(d)
+      if (other !== undefined && other !== key)
+        twice ??= `${other} and ${key} are both recorded at ${d}`
+      at.set(d, key)
+    }
   }
   const find = (from: string, name: string): string | undefined => {
     for (let d = from; ; d = path.posix.dirname(d)) {
@@ -629,7 +641,7 @@ function hoistedAt(modules: string):
       if (d === '.') return undefined
     }
   }
-  return { locations, find }
+  return twice === undefined ? { locations, find } : { locations, find, twice }
 }
 
 /**
@@ -1114,12 +1126,33 @@ function bunCompare(lock: import('./bun.js').Lockfile, root: string): Verdict {
     const verdict = storeCompare(lock, root, store)
     if (verdict !== undefined) return verdict
   } else {
-    for (const [dir, version] of bunLock().hoistedVersions(lock)) {
+    const deps = new Map<string, readonly string[]>()
+    const hoisted = bunLock().hoistedVersions(lock, undefined, deps)
+    for (const [dir, version] of hoisted) {
       const installed = at(dir)
       // Absent: an optional package of another platform, or a `--production` install.
       if (installed !== undefined && installed !== version) {
         return {
           mismatch: `${dir.replaceAll('node_modules/', '')} is ${String(installed)}, the lockfile names ${version}`,
+        }
+      }
+    }
+    // A copy nested in a package the lockfile no longer places there (an
+    // override, or a bump, moved it to the hoisted one): Node finds it first,
+    // and Bun 1.4.5 never prunes it (walk seed 4006).
+    for (const [dir, names] of deps) {
+      // Most hoisted packages nest nothing: one stat spares a read per name.
+      if (
+        names.length === 0 ||
+        statSync(path.join(root, dir, 'node_modules'), { throwIfNoEntry: false }) === undefined
+      )
+        continue
+      for (const name of names) {
+        const nested = `${dir}/node_modules/${name}`
+        if (hoisted.has(nested) || at(nested) === undefined) continue
+        return {
+          mismatch: `${nested.replaceAll('node_modules/', '')} ${String(at(nested))} is installed, and the lockfile does not list it`,
+          fix: `rm -rf ${nested}\` and \`bun install`,
         }
       }
     }

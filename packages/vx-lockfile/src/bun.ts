@@ -326,6 +326,8 @@ export function hoistedVersions(
   lock: Lockfile,
   /** Also a non-registry package whose id this keeps (a patched `file:` tarball): its version is the id's spec. */
   also?: (id: string) => boolean,
+  /** Filled with each dir's dependency names, peers left out. */
+  deps?: Map<string, readonly string[]>,
 ): Map<string, string> {
   // A tarball's bundled packages are its own, nested ones too: npm 11.21
   // ships @sigstore/protobuf-specs 0.5.1 where bun.lock names 0.5.2.
@@ -350,6 +352,11 @@ export function hoistedVersions(
       levels = levels.slice(2)
     }
     out.set(base + levels.map((l) => `node_modules/${l}`).join('/'), version)
+    // A tarball that bundles its dependencies nests copies bun.lock lists nowhere.
+    if (!bundlers.has(levels0.join('/')))
+      deps?.set(base + levels.map((l) => `node_modules/${l}`).join('/'), [
+        ...[...e.deps.keys()].filter((n) => !e.peers.has(n)),
+      ])
   }
   return out
 }
