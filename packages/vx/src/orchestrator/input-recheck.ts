@@ -40,6 +40,7 @@ import { commandWriteReach } from '../sandbox/index.js'
 import { isPlaceholder } from '../util/index.js'
 import { type InputFact, movedInput } from './task-hash.js'
 import { forgetUndeclaredWrites } from './task-process.js'
+import { expandGroupUpstream } from './upstream.js'
 
 /** What the re-check found; read by the outcome. */
 export interface KeyCheck {
@@ -515,12 +516,9 @@ function readRows(
 export async function upstreamOutputsHeld(m: MissRun, check: KeyCheck): Promise<boolean> {
   const { args } = m
   if (args.executor.capabilities?.remote === true) return true
-  const deps: TaskOutcome[] = []
-  const add = (o: TaskOutcome): void => {
-    if (o.groupUpstream !== undefined) o.groupUpstream.forEach(add)
-    else if (isPassStatus(o.status) && o.hash !== undefined) deps.push(o)
-  }
-  args.upstream.forEach(add)
+  const deps = expandGroupUpstream(args.upstream).filter(
+    (o) => isPassStatus(o.status) && o.hash !== undefined,
+  )
   if (deps.length === 0) return true
   const { memo } = args.run.cache
   const { node } = args

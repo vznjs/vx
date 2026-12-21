@@ -52,6 +52,7 @@ import { backdateOutputs } from './input-recheck.js'
 import { entryHolds } from './miss-save.js'
 import { decodeOutputLog } from './output-log.js'
 import { taskPolicy } from './task-policy.js'
+import { expandGroupUpstream } from './upstream.js'
 
 export interface RestoreHitArgs {
   args: ExecuteArgs
@@ -636,11 +637,7 @@ const seenOf = new WeakMap<object, Map<string, TaskOutcome>>()
 export function noteUpstreams(args: ExecuteArgs): void {
   let seen = seenOf.get(args.run)
   if (seen === undefined) seenOf.set(args.run, (seen = new Map()))
-  const add = (o: TaskOutcome): void => {
-    if (o.groupUpstream !== undefined) o.groupUpstream.forEach(add)
-    else seen.set(o.node.id, o)
-  }
-  args.upstream.forEach(add)
+  for (const o of expandGroupUpstream(args.upstream)) seen.set(o.node.id, o)
 }
 
 /**
@@ -780,11 +777,7 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
   }
   const ids = new Set(node.addsToOutputsOf)
   const deps = new Map<string, TaskOutcome>()
-  const add = (o: TaskOutcome): void => {
-    if (o.groupUpstream !== undefined) o.groupUpstream.forEach(add)
-    else if (ids.has(o.node.id)) deps.set(o.node.id, o)
-  }
-  args.upstream.forEach(add)
+  for (const o of expandGroupUpstream(args.upstream)) if (ids.has(o.node.id)) deps.set(o.node.id, o)
   // One it adds to beyond its direct upstreams (gen → mid → post, post's
   // files inside gen's tree): as a task between them saw it end.
   for (const id of ids) {
