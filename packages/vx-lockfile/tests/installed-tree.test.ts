@@ -1401,6 +1401,99 @@ snapshots:
     )
   })
 
+  // pnpm 12.18's hoisted linker lays one copy of a package two importers
+  // want with other peers: the lockfile names b's `u@1.0.0(r@2.0.0)`, the
+  // folder holds the root's `u@1.0.0(r@1.0.0)`, every install alike (walk
+  // seed 6519). Refused, no install ever passed.
+  it('takes a hoisted copy recorded with other peers', async () => {
+    const lock = `lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      r:
+        specifier: 1.0.0
+        version: 1.0.0
+      u:
+        specifier: 1.0.0
+        version: 1.0.0(r@1.0.0)
+
+  packages/a:
+    dependencies:
+      r:
+        specifier: 2.0.0
+        version: 2.0.0
+      u:
+        specifier: 1.0.0
+        version: 1.0.0(r@2.0.0)
+
+packages:
+
+  r@1.0.0:
+    resolution: {integrity: sha512-r1}
+
+  r@2.0.0:
+    resolution: {integrity: sha512-r2}
+
+  u@1.0.0:
+    resolution: {integrity: sha512-u1}
+    peerDependencies:
+      r: '*'
+
+snapshots:
+
+  r@1.0.0: {}
+
+  r@2.0.0: {}
+
+  u@1.0.0(r@1.0.0):
+    dependencies:
+      r: 1.0.0
+
+  u@1.0.0(r@2.0.0):
+    dependencies:
+      r: 2.0.0
+`
+    const modules = (u: string) =>
+      JSON.stringify({
+        nodeLinker: 'hoisted',
+        hoistedLocations: {
+          'r@1.0.0': ['node_modules/r'],
+          'r@2.0.0': ['packages/a/node_modules/r'],
+          [`u@${u}`]: ['node_modules/u'],
+        },
+      })
+    await write({
+      'package.json':
+        '{ "name": "root", "private": true, "dependencies": { "r": "1.0.0", "u": "1.0.0" } }',
+      'packages/a/package.json':
+        '{ "name": "a", "version": "1.0.0", "dependencies": { "r": "2.0.0", "u": "1.0.0" } }',
+      'pnpm-workspace.yaml': 'packages:\n  - packages/*\n',
+      'pnpm-lock.yaml': lock,
+      'node_modules/.pnpm/lock.yaml': lock,
+      'node_modules/.modules.yaml': modules('1.0.0(r@1.0.0)'),
+      'node_modules/r/package.json': '{ "name": "r", "version": "1.0.0" }',
+      'node_modules/u/package.json': '{ "name": "u", "version": "1.0.0" }',
+      'packages/a/node_modules/r/package.json': '{ "name": "r", "version": "2.0.0" }',
+    })
+    expect(await run(pnpm())).toBe('ok')
+    // CONTROL: a patch is the copy's own bytes, not a peer.
+    await write({ 'node_modules/.modules.yaml': modules('1.0.0(patch_hash=p1)(r@1.0.0)') })
+    expect(await run(pnpm())).toContain(
+      "the root's u is 1.0.0(patch_hash=p1)(r@1.0.0), the lockfile names 1.0.0(r@1.0.0)",
+    )
+    // CONTROL: another version of it still refuses.
+    await write({ 'node_modules/.modules.yaml': modules('0.9.0(r@1.0.0)') })
+    expect(await run(pnpm())).toContain(
+      "the root's u is 0.9.0(r@1.0.0), the lockfile names 1.0.0(r@1.0.0)",
+    )
+  })
+
   it('refuses an importer linking another version than the lockfile names', async () => {
     await write({
       ...MANIFESTS,

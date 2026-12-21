@@ -374,6 +374,31 @@ function npmStore(root: string): (p: string, version: string) => boolean {
   }
 }
 
+/**
+ * A package key without its peers: the hoisted linker lays one copy where
+ * importers want it with other peers, under the key of one of them, every
+ * install alike (walk seed 6519, pnpm 12.18). The copy finds its peers by
+ * Node's walk, which its own dependencies' check reads. Its patch stays.
+ */
+const unpeered = (key: string): string => {
+  const at = key.indexOf('(')
+  if (at === -1) return key
+  // Top-level groups, a peer's own peers nested: `(a@1(b@2))(patch_hash=…)`.
+  let out = key.slice(0, at)
+  let depth = 0
+  let start = at
+  for (let i = at; i < key.length; i++) {
+    if (key[i] === '(') {
+      if (depth++ === 0) start = i
+    } else if (key[i] === ')' && --depth === 0) {
+      const group = key.slice(start, i + 1)
+      // A patch is the copy's own bytes, not a peer.
+      if (group.startsWith('(patch_hash=')) out += group
+    }
+  }
+  return out
+}
+
 /** A workspace's dependency in a message; the root's dir is `.`. */
 const whose = (dir: string): string => (dir === '.' || dir === '' ? "the root's" : `${dir}'s`)
 
@@ -449,7 +474,7 @@ function pnpmCompare(
       if (/^(link|file|workspace):/.test(version)) continue
       const found = hoisted!.find(importer === '' ? '.' : importer, name)
       const key = pnpmLock().snapshotKey(want, name, version)
-      if (found !== undefined && found !== key)
+      if (found !== undefined && unpeered(found) !== unpeered(key))
         return `${whose(importer)} ${name} is ${found.slice(name.length + 1)}, the lockfile names ${version}`
     }
   }
@@ -554,7 +579,7 @@ function storeLinks(
         const next = pnpmLock().snapshotKey(want, name, v)
         for (const from of folders) {
           const found = hoisted.find(from, name)
-          if (found !== undefined && found !== next)
+          if (found !== undefined && unpeered(found) !== unpeered(next))
             return `${key}'s ${name} is ${found.slice(name.length + 1)}, the lockfile names ${v}`
         }
       }
