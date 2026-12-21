@@ -397,6 +397,8 @@ Under the global virtual store (`enableGlobalVirtualStore`), every package's lin
 
 A record another manager wrote after this one's install refuses too, naming `rm -rf node_modules`: after a teammate's `npm install` in a pnpm workspace, pnpm says "Already up to date".
 
+Bun has no record of its own, so its isolated store (`node_modules/.bun`) dates its install.
+
 Under Bun's isolated linker, a folder where Bun links its store is another tool's: the line names `rm -rf <folder>`, since `bun install` says "no changes" over it.
 
 Not checked:

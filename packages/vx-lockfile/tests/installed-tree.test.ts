@@ -153,6 +153,33 @@ describe('bun(): no install record, so the workspaces’ dependencies as Node re
     expect(await run(bun())).toBe('ok')
   })
 
+  // Bun 1.4.5, isolated (walk seed 377): a teammate's `npm install`
+  // followed a's link into Bun's store and nested is-odd's is-number 6.0.0
+  // in is-odd's own folder there, past the override to 7.0.0. Bun's links
+  // were all as the lockfile names, so the run built npm's tree.
+  it("refuses another manager's install over the isolated store", async () => {
+    await write({
+      ...MANIFESTS,
+      'bun.lock': bunLock('5.0.0'),
+      'node_modules/.bun/is-number@5.0.0/node_modules/is-number/package.json': pkg('5.0.0'),
+      'node_modules/.package-lock.json': '{}',
+    })
+    await mkdir(path.join(root, 'packages/a/node_modules'), { recursive: true })
+    await symlink(
+      '../../../node_modules/.bun/is-number@5.0.0/node_modules/is-number',
+      path.join(root, 'packages/a/node_modules/is-number'),
+    )
+    const at = (f: string, s: number) => utimes(path.join(root, f), s, s)
+    await at('node_modules/.bun', 1_000_000)
+    await at('node_modules/.package-lock.json', 2_000_000)
+    expect(await run(bun())).toBe(
+      'node_modules was installed by npm after bun — run `rm -rf node_modules` and `bun install`',
+    )
+    // CONTROL: npm's record from before Bun's install.
+    await at('node_modules/.bun', 3_000_000)
+    expect(await run(bun())).toBe('ok')
+  })
+
   // Hoisted: a workspace with no copy of its own loads the root's.
   it('reads the copy up the tree when the workspace has none', async () => {
     await write({

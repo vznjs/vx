@@ -1655,8 +1655,12 @@ export async function checkInstalled(
   // Another manager's install over this one's (a teammate's `npm install`
   // in a pnpm workspace) leaves this one's record as it was, and pnpm then
   // says "Already up to date": the run built npm's tree under the key.
-  if (marker !== undefined) {
-    const since = statSync(path.join(root, marker), { throwIfNoEntry: false })?.mtimeMs ?? 0
+  // Bun has no marker (its hoisted linker leaves nothing); its isolated
+  // store dates its install.
+  const dated =
+    marker ?? RECORDS[manager]?.find((f) => statSync(path.join(root, f), { throwIfNoEntry: false }))
+  if (dated !== undefined) {
+    const since = statSync(path.join(root, dated), { throwIfNoEntry: false })?.mtimeMs ?? 0
     const later = Object.entries(RECORDS).find(
       ([m, files]) =>
         m !== manager &&
