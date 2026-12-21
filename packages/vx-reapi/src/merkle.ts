@@ -149,10 +149,20 @@ export interface TreeGraft {
  * the graph self-consistent regardless of who produced it — file digests are
  * untouched (content-addressed, already in the CAS).
  */
-function canonicaliseTree(
-  graft: TreeGraft,
-  known: Map<string, Directory>,
-): { root: Digest; blobs: Blob[] } {
+/** Each upstream Tree's canonical form, by its decoded root: every dependant grafts the same one. */
+const canonicalTrees = new WeakMap<Directory, CanonicalTree>()
+
+interface CanonicalTree {
+  root: Digest
+  blobs: Blob[]
+  /** Its directories by canonical digest. */
+  known: Map<string, Directory>
+}
+
+function canonicaliseTree(graft: TreeGraft): CanonicalTree {
+  const had = canonicalTrees.get(graft.root)
+  if (had !== undefined) return had
+  const known = new Map<string, Directory>()
   // Keyed by the worker's own bytes first: a child re-encoded by US matches its
   // parent's reference only when both encoders agree byte for byte, and one
   // that does not (a field order, a `node_properties` our decoder drops) stayed
@@ -189,7 +199,9 @@ function canonicaliseTree(
     known.set(digest.hash, canonical)
     return digest
   }
-  return { root: rebuild(graft.root), blobs }
+  const canonical = { root: rebuild(graft.root), blobs, known }
+  canonicalTrees.set(graft.root, canonical)
+  return canonical
 }
 
 /** File-system reads `buildInputTree` keeps in flight. */
@@ -256,10 +268,10 @@ export async function buildInputTree(args: {
   // A graft's directories by canonical digest, and the nodes opened from
   // them: another upstream's output under a Tree graft is inserted into it,
   // never dropped by it (prisma's client under install's node_modules).
-  const known = new Map<string, Directory>()
+  const known: ReadonlyMap<string, Directory>[] = []
   const fromGraft = new WeakSet<DirNode>()
   const opened = (raw: Digest, at: string): Directory => {
-    const dir = known.get(raw.hash)
+    const dir = known.find((k) => k.has(raw.hash))?.get(raw.hash)
     if (dir === undefined) {
       throw new Error(
         `vx-reapi: cannot add an upstream output under ${at}: the upstream Tree that holds it does not list it`,
@@ -418,7 +430,8 @@ export async function buildInputTree(args: {
   )
   for (const graft of treeGrafts) {
     const { node, leaf } = insertAt(graft.path)
-    const canonical = canonicaliseTree(graft, known)
+    const canonical = canonicaliseTree(graft)
+    known.push(canonical.known)
     for (const b of canonical.blobs) {
       if (!seen.has(b.digest.hash)) {
         seen.add(b.digest.hash)

@@ -675,6 +675,19 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
   ].join('\0')
   const recordFor = (key: string): Digest => execDigestFor(shape === '' ? key : `${key}\0${shape}`)
   const ranHere = new Map<string, Digest | null>()
+  // An upstream's Tree by its digest, read and decoded once a run: every
+  // dependant of one install read and re-encoded its whole node_modules.
+  const upstreamTrees = new Map<string, Promise<ReturnType<typeof decodeTreeWithBytes> | null>>()
+  const upstreamTree = (d: Digest): Promise<ReturnType<typeof decodeTreeWithBytes> | null> => {
+    let read = upstreamTrees.get(d.hash)
+    if (read === undefined) {
+      read = client.readBlob(d).then((b) => (b === null ? null : decodeTreeWithBytes(b)))
+      upstreamTrees.set(d.hash, read)
+      // quiet: handed to every asker; forgotten, so a later task asks again
+      read.then((t) => t === null && upstreamTrees.delete(d.hash), () => upstreamTrees.delete(d.hash))
+    }
+    return read
+  }
   const executor: TaskExecutor = {
     name: 'vx/reapi',
     capabilities: {
@@ -981,8 +994,8 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
               }))
               const trees = await Promise.all(
                 (record.output_directories ?? []).map(async (d): Promise<TreeGraft | null> => {
-                  const treeBlob = await client.readBlob(d.tree_digest)
-                  if (treeBlob === null) {
+                  const decodedTree = await upstreamTree(d.tree_digest)
+                  if (decodedTree === null) {
                     // Raced an eviction between the completeness check and this
                     // read; on this branch no local copy exists, so the loss is
                     // real and silently dropping the graft is the same wrong-result
@@ -991,7 +1004,6 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
                       `upstream ${up.taskId} tree ${d.tree_digest.hash.slice(0, 12)} evicted from CAS — re-run it (e.g. --force)`,
                     )
                   }
-                  const decodedTree = decodeTreeWithBytes(treeBlob)
                   if (decodedTree.root === undefined) return null
                   return {
                     path: d.path,
