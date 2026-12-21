@@ -619,6 +619,22 @@ describe('overlapping outputs: a dependant that passes on a retry', () => {
   )
 
   it(
+    "--no-cache removes a failed attempt's addition too: clearing is running",
+    async () => {
+      ws = await workspace('A1', 'B1', configWith('echo partial > dist/partial.js'))
+      const r = await run({
+        cwd: ws.root,
+        tasks: ['post'],
+        log: silent,
+        cacheFlags: { noCache: true },
+      })
+      expect(statusOf(r)).toEqual({ build: 'success', post: 'success' })
+      expect(tree(ws.app)).toEqual(want)
+    },
+    TIMEOUT,
+  )
+
+  it(
     'a failed attempt that changed a found file: the retry saves nothing',
     async () => {
       ws = await workspace('A1', 'B1', configWith('echo bad > dist/a.js'))
