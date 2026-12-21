@@ -176,7 +176,8 @@ function npmCompare(lockText: string, markerText: string, root: string): string 
   )
   if (added.length === missing.length) from.push('')
   for (const w of added) {
-    for (const name of Object.keys(obj(obj(lock[w])['dependencies']))) {
+    const fields = ['dependencies', 'devDependencies', 'optionalDependencies']
+    for (const name of fields.flatMap((f) => Object.keys(obj(obj(lock[w])[f])))) {
       const at = npmLock().resolve(keys, w, name)
       const want = at === undefined ? undefined : obj(lock[at])['version']
       if (typeof want !== 'string') continue

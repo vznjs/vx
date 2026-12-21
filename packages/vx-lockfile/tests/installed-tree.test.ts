@@ -616,10 +616,11 @@ describe('npm(): node_modules/.package-lock.json', () => {
     const before = wsLock({ 'is-number': '^6.0.0' })
     const lock = structuredClone(before) as { packages: Record<string, unknown> }
     lock.packages['node_modules/c'] = { resolved: 'packages/c', link: true }
-    lock.packages['packages/c'] = { version: '1.0.0', dependencies: { ms: '2.1.2' } }
+    lock.packages['packages/c'] = { version: '1.0.0', devDependencies: { ms: '2.1.2' } }
     lock.packages['packages/c/node_modules/ms'] = {
       version: '2.1.2',
       resolved: 'https://r/ms-2.1.2.tgz',
+      dev: true,
     }
     const full = [
       ...A_ONLY,
@@ -634,7 +635,7 @@ describe('npm(): node_modules/.package-lock.json', () => {
     await write({
       ...WS_MANIFESTS,
       'packages/c/package.json':
-        '{ "name": "c", "version": "1.0.0", "dependencies": { "ms": "2.1.2" } }',
+        '{ "name": "c", "version": "1.0.0", "devDependencies": { "ms": "2.1.2" } }',
       'package-lock.json': JSON.stringify(lock),
     })
     expect(await run(npm())).toBe(
