@@ -3585,9 +3585,45 @@ function listedDirs(listed: readonly string[]): Set<string> {
   return dirs
 }
 
+/**
+ * The directories of `listedDirs` a prefix reaches: under it, or on the way to
+ * it. Told from the listing's order, never by asking every directory of the
+ * workspace once per task.
+ */
+const reachedDirsMemo = new WeakMap<
+  readonly string[],
+  { sorted?: string[]; byPrefix: Map<string, readonly string[]> }
+>()
+function reachedDirs(listed: readonly string[], prefix: string): readonly string[] {
+  let memo = reachedDirsMemo.get(listed)
+  if (memo === undefined) reachedDirsMemo.set(listed, (memo = { byPrefix: new Map() }))
+  let out = memo.byPrefix.get(prefix)
+  if (out !== undefined) return out
+  const known = listedDirs(listed)
+  if (prefix === '') out = [...known]
+  else {
+    const sorted = (memo.sorted ??= [...known].sort())
+    const dirs: string[] = []
+    for (let i = prefix.lastIndexOf('/'); i > 0; i = prefix.lastIndexOf('/', i - 1))
+      if (known.has(prefix.slice(0, i))) dirs.push(prefix.slice(0, i))
+    if (known.has(prefix)) dirs.push(prefix)
+    const under = `${prefix}/`
+    for (let i = lowerBoundOf(sorted, under); sorted[i]?.startsWith(under) === true; i++)
+      dirs.push(sorted[i]!)
+    out = dirs
+  }
+  memo.byPrefix.set(prefix, out)
+  return out
+}
+
 function reaches(prefixes: readonly string[], rel: string): boolean {
   return prefixes.some(
-    (p) => (p === '.' && rel === '') || p === '' || rel === p || rel.startsWith(`${p}/`) || p.startsWith(`${rel}/`),
+    (p) =>
+      (p === '.' && rel === '') ||
+      p === '' ||
+      rel === p ||
+      rel.startsWith(`${p}/`) ||
+      p.startsWith(`${rel}/`),
   )
 }
 
@@ -3632,7 +3668,9 @@ function addedTo(
     if (existsOnDisk(path.resolve(l.root, lit))) candidates.push(lit)
   }
   const known = listedDirs(l.listed)
-  for (const dir of known) {
+  const dirs = new Set([''])
+  for (const p of l.prefixes) for (const d of reachedDirs(l.listed, p)) dirs.add(d)
+  for (const dir of dirs) {
     // The root holds every prefix: `gen/**` over a `gen/` that held no listed
     // file is reached through it.
     const reached = reaches(l.prefixes, dir)
