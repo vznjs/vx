@@ -1283,6 +1283,13 @@ async function parentsOfRemovedNested(
     if (dirToName.get(dir) !== undefined) continue
     const lock = await baseLock()
     if (lock === null || !Object.hasOwn(lock, key)) continue
+    let parent: string | undefined
+    for (let d = path.dirname(dir); parent === undefined; d = path.dirname(d)) {
+      parent = dirToName.get(d)?.name
+      if (path.dirname(d) === d) break
+    }
+    // No project above it took its files, or one already found did: git is not asked.
+    if (parent === undefined || out.has(parent)) continue
     // Git, not the disk, says whether its files stayed: ignored leftovers
     // (node_modules/, dist/) keep a removed or moved directory on a dev
     // machine and not on a clean checkout.
@@ -1295,13 +1302,7 @@ async function parentsOfRemovedNested(
       '--',
       `:(literal)${key}/`,
     ])
-    if (kept.length === 0) continue
-    let parent: string | undefined
-    for (let d = path.dirname(dir); parent === undefined; d = path.dirname(d)) {
-      parent = dirToName.get(d)?.name
-      if (path.dirname(d) === d) break
-    }
-    if (parent !== undefined) out.add(parent)
+    if (kept.length > 0) out.add(parent)
   }
   return out
 }
