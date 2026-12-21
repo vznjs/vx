@@ -1184,6 +1184,11 @@ function bunCompare(lock: import('./bun.js').Lockfile, root: string): Verdict {
           placed ??= isolated ? undefined : new Set(bunLock().hoistedVersions(lock).keys())
           if (placed !== undefined && nm !== 'node_modules' && !placed.has(`${nm}/${name}`))
             return { mismatch, fix: `rm -rf ${nm}/${name}\` and \`bun install` }
+          // The isolated linker links each one from its store: a folder there
+          // is another tool's (a teammate's `npm install`), and `bun install`
+          // says "no changes" over it (walk seed 132, Bun 1.4.5).
+          if (isolated && !lstatSync(path.join(root, nm, name)).isSymbolicLink())
+            return { mismatch, fix: `rm -rf ${nm}/${name}\` and \`bun install` }
           return { mismatch }
         }
         break

@@ -393,6 +393,8 @@ Where pnpm's record and the lockfile name other dependencies for one package, it
 
 A record another manager wrote after this one's install refuses too, naming `rm -rf node_modules`: after a teammate's `npm install` in a pnpm workspace, pnpm says "Already up to date".
 
+Under Bun's isolated linker, a folder where Bun links its store is another tool's: the line names `rm -rf <folder>`, since `bun install` says "no changes" over it.
+
 Not checked:
 
 - a workspace with no root `node_modules` (a fresh clone). Nothing installed can be wrong, and a task that needs a package fails, which saves nothing;

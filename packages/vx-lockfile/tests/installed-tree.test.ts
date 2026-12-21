@@ -78,10 +78,16 @@ describe('bun(): no install record, so the workspaces’ dependencies as Node re
     expect(await run(bun())).toBe(
       "node_modules was installed from a different bun.lock (packages/a's is-number is 7.0.0, the lockfile names 5.0.0) — run `rm -rf packages/a/node_modules/is-number` and `bun install`",
     )
-    // CONTROL: under the isolated linker the copy is Bun's to relink.
+    // CONTROL: under the isolated linker a link into the store is Bun's to relink.
     await write({
       'node_modules/.bun/is-number@5.0.0/node_modules/is-number/package.json': pkg('5.0.0'),
+      'node_modules/.bun/is-number@7.0.0/node_modules/is-number/package.json': pkg('7.0.0'),
     })
+    await rm(path.join(root, 'packages/a/node_modules/is-number'), { recursive: true })
+    await symlink(
+      '../../../node_modules/.bun/is-number@7.0.0/node_modules/is-number',
+      path.join(root, 'packages/a/node_modules/is-number'),
+    )
     expect(await run(bun())).toContain('5.0.0) — run `bun install`')
   })
 
@@ -119,6 +125,9 @@ describe('bun(): no install record, so the workspaces’ dependencies as Node re
     )
   })
 
+  // Bun 1.4.5, isolated (walk seed 132): a teammate's `npm install` laid
+  // folders where Bun links its store. `bun install`, even `--force`, said
+  // "no changes" over them, so the refusal names the folder to remove.
   it('refuses a workspace whose dependency is another version than the lockfile names', async () => {
     await write({
       ...MANIFESTS,
@@ -127,8 +136,18 @@ describe('bun(): no install record, so the workspaces’ dependencies as Node re
       'packages/a/node_modules/is-number/package.json': pkg('7.0.0'),
     })
     expect(await run(bun())).toBe(
+      "node_modules was installed from a different bun.lock (packages/a's is-number is 7.0.0, the lockfile names 5.0.0) — run `rm -rf packages/a/node_modules/is-number` and `bun install`",
+    )
+    // Bun's own link to another version: `bun install` relinks it.
+    await rm(path.join(root, 'packages/a/node_modules/is-number'), { recursive: true })
+    await symlink(
+      '../../../node_modules/.bun/is-number@7.0.0/node_modules/is-number',
+      path.join(root, 'packages/a/node_modules/is-number'),
+    )
+    expect(await run(bun())).toBe(
       "node_modules was installed from a different bun.lock (packages/a's is-number is 7.0.0, the lockfile names 5.0.0) — run `bun install`",
     )
+    await rm(path.join(root, 'packages/a/node_modules/is-number'))
     // CONTROL: the install the lockfile names.
     await write({ 'packages/a/node_modules/is-number/package.json': pkg('5.0.0') })
     expect(await run(bun())).toBe('ok')
