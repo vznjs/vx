@@ -3556,6 +3556,10 @@ function reachOf(entries: readonly string[]): { prefixes: string[]; literals: st
   for (const p of asTrees(positive)) {
     if (isLiteralPattern(p)) continue
     const prefix = staticPrefix(p)
+    if (!p.includes('/') && !p.includes('**')) {
+      prefixes.add('.')
+      continue
+    }
     prefixes.add(prefix === '.' ? '' : prefix)
   }
   return {
@@ -3583,7 +3587,7 @@ function listedDirs(listed: readonly string[]): Set<string> {
 
 function reaches(prefixes: readonly string[], rel: string): boolean {
   return prefixes.some(
-    (p) => p === '' || rel === p || rel.startsWith(`${p}/`) || p.startsWith(`${rel}/`),
+    (p) => (p === '.' && rel === '') || p === '' || rel === p || rel.startsWith(`${p}/`) || p.startsWith(`${rel}/`),
   )
 }
 

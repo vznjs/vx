@@ -1315,7 +1315,16 @@ export function outputCovers(glob: string, file: string): boolean {
   )
 }
 
+const overlapMemo = new Map<string, Map<string, boolean>>()
 function overlapOne(rawA: string, rawB: string): boolean {
+  let row = overlapMemo.get(rawB)
+  if (row === undefined) overlapMemo.set(rawB, (row = new Map()))
+  let hit = row.get(rawA)
+  if (hit === undefined) row.set(rawA, (hit = overlapPair(rawA, rawB)))
+  return hit
+}
+
+function overlapPair(rawA: string, rawB: string): boolean {
   for (const a of asTrees([rawA])) {
     for (const b of asTrees([rawB])) {
       const la = literalPath(a)
