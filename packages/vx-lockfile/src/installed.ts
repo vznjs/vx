@@ -399,7 +399,7 @@ function pnpmCompare(
     // None: judged as hoisted, the safe side.
   }
   const isolated = /"nodeLinker":\s*"isolated"/.test(modules)
-  const hoisted = hoistedAt(modules)
+  const hoisted = hoistedAt(modules, root)
   // pnpm 12.18's filtered install under the hoisted linker can keep the
   // folders an earlier install recorded beside its own (walk seed 3638):
   // what is there is not known.
@@ -534,7 +534,7 @@ function storeLinks(
     return `${name.slice(0, max - 33)}_${hash}`
   }
   const local = (v: string): boolean => /^(link|file|workspace):/.test(v)
-  const hoisted = hoistedAt(modules)
+  const hoisted = hoistedAt(modules, root)
   return (key, reached) => {
     const wanted = want.snapshots.get(key)
     if (wanted === undefined) return undefined
@@ -612,7 +612,10 @@ function storeLinks(
  * The hoisted linker's `hoistedLocations` (`.modules.yaml`, JSON): each
  * snapshot key's folders, and the key Node finds for a name from a folder.
  */
-function hoistedAt(modules: string):
+function hoistedAt(
+  modules: string,
+  root: string,
+):
   | {
       locations: ReadonlyMap<string, readonly string[]>
       find: (from: string, name: string) => string | undefined
@@ -642,11 +645,24 @@ function hoistedAt(modules: string):
       at.set(d, key)
     }
   }
+  // pnpm 12.18's filtered install can empty a nested folder it keeps
+  // recording (walk seeds 3619, 4423): a nested copy is looked for on disk,
+  // and Node walks on past one that is gone. A root-level copy is trusted.
+  const there = new Map<string, boolean>()
+  const present = (dir: string): boolean => {
+    let seen = there.get(dir)
+    if (seen === undefined) {
+      seen = statSync(path.join(root, dir, 'package.json'), { throwIfNoEntry: false }) !== undefined
+      there.set(dir, seen)
+    }
+    return seen
+  }
   const find = (from: string, name: string): string | undefined => {
     for (let d = from; ; d = path.posix.dirname(d)) {
       if (path.posix.basename(d) === 'node_modules') continue
-      const key = at.get(d === '.' ? `node_modules/${name}` : `${d}/node_modules/${name}`)
-      if (key !== undefined) return key
+      const dir = d === '.' ? `node_modules/${name}` : `${d}/node_modules/${name}`
+      const key = at.get(dir)
+      if (key !== undefined && (d === '.' || present(dir))) return key
       if (d === '.') return undefined
     }
   }

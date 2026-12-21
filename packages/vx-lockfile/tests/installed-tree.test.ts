@@ -1311,6 +1311,8 @@ snapshots:
       'node_modules/.modules.yaml': modules(false),
       'node_modules/is-number/package.json': pkg('5.0.0'),
       'node_modules/kind-of/package.json': '{ "name": "kind-of", "version": "1.0.0" }',
+      'node_modules/is-number/node_modules/kind-of/package.json':
+        '{ "name": "kind-of", "version": "2.0.0" }',
     })
     expect(await run(pnpm())).toBe(
       "node_modules was installed from a different pnpm-lock.yaml (is-number@5.0.0's kind-of is 1.0.0, the lockfile names 2.0.0) — run `pnpm install`",
@@ -1318,6 +1320,14 @@ snapshots:
     // CONTROL: the install nests 2.0.0 where is-number finds it.
     await write({ 'node_modules/.modules.yaml': modules(true) })
     expect(await run(pnpm())).toBe('ok')
+    // A filtered install emptied the nested folder it still records (walk
+    // seed 4423): Node finds the hoisted 1.0.0.
+    await rm(path.join(root, 'node_modules/is-number/node_modules/kind-of'), { recursive: true })
+    expect(await run(pnpm())).toContain("is-number@5.0.0's kind-of is 1.0.0")
+    await write({
+      'node_modules/is-number/node_modules/kind-of/package.json':
+        '{ "name": "kind-of", "version": "2.0.0" }',
+    })
     // The record agreeing with the lockfile: a filtered install hoisted
     // over the nested copy it never laid (walk seed 3810).
     await write({
