@@ -179,12 +179,14 @@ function npmCompare(lockText: string, markerText: string, root: string): string 
       const want = at === undefined ? undefined : obj(lock[at])['version']
       if (typeof want !== 'string') continue
       for (let d = w; ; d = path.posix.dirname(d)) {
-        const found = versionAt(
-          root,
-          d === '.' ? `node_modules/${name}` : `${d}/node_modules/${name}`,
-        )
+        const where = d === '.' ? `node_modules/${name}` : `${d}/node_modules/${name}`
+        const found = versionAt(root, where)
         if (found !== undefined) {
           if (found !== want) return `${w}'s ${name} is ${found}, the lockfile names ${want}`
+          // One version, other bytes: a git commit or tarball the lockfile moved.
+          const other =
+            tree[where] === undefined ? undefined : otherBytes(obj(lock[at!]), obj(tree[where]))
+          if (other !== undefined) return `${w}'s ${name} is ${other}`
           break
         }
         if (d === '.') break

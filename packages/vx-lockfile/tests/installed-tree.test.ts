@@ -655,6 +655,27 @@ describe('npm(): node_modules/.package-lock.json', () => {
     expect(await run(npm())).toBe('ok')
   })
 
+  it("refuses a left-out workspace's git dependency at another commit", async () => {
+    const git = (sha: string) => ({ version: '2.1.3', resolved: `git+ssh://git@h/ms.git#${sha}` })
+    const before = wsLock({ 'is-number': '^6.0.0' })
+    const lock = structuredClone(before) as { packages: Record<string, unknown> }
+    lock.packages['node_modules/ms'] = git('def')
+    lock.packages['node_modules/c'] = { resolved: 'packages/c', link: true }
+    lock.packages['packages/c'] = {
+      version: '1.0.0',
+      dependencies: { ms: 'git+ssh://git@h/ms.git' },
+    }
+    lock.packages['packages/c/node_modules/ms'] = git('abc')
+    await write({
+      ...WS_MANIFESTS,
+      'package-lock.json': JSON.stringify(lock),
+      ...npmInstall(wsTree(lock, [...A_ONLY, 'node_modules/ms'])),
+    })
+    expect(await run(npm())).toBe(
+      "node_modules was installed from a different package-lock.json (packages/c's ms is git+ssh://git@h/ms.git#def, the lockfile names git+ssh://git@h/ms.git#abc) — run `npm install`",
+    )
+  })
+
   // `npm install --package-lock-only` (npm 9-10) writes every optional
   // platform package into the record, installed or not: each run after it
   // was refused until `npm install`.
