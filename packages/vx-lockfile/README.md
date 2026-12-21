@@ -389,6 +389,8 @@ A workspace the lockfile no longer has (a checkout removed it, its `node_modules
 
 Where pnpm's record and the lockfile name other dependencies for one package, its links in `node_modules/.pnpm` decide: pnpm 11 keeps the old one in its record after a filtered install relinks it.
 
+A record another manager wrote after this one's install refuses too, naming `rm -rf node_modules`: after a teammate's `npm install` in a pnpm workspace, pnpm says "Already up to date".
+
 Not checked:
 
 - a workspace with no root `node_modules` (a fresh clone). Nothing installed can be wrong, and a task that needs a package fails, which saves nothing;

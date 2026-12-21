@@ -1005,6 +1005,28 @@ describe('pnpm(): node_modules/.pnpm/lock.yaml', () => {
   // A switch from npm (or a teammate's `npm install`) left npm's tree and
   // no pnpm record: the run built against it, saved under pnpm-lock.yaml's
   // key, and replayed the old build after `pnpm install`.
+  // pnpm 12.18 then npm 11 in one checkout: npm rewrote the tree (a's ms
+  // hoisted at another version) and left pnpm's record, and `pnpm install`
+  // said "Already up to date". The run built npm's tree under the key.
+  it("refuses another manager's install over this one's", async () => {
+    await write({
+      ...MANIFESTS,
+      'pnpm-workspace.yaml': 'packages:\n  - packages/*\n',
+      'pnpm-lock.yaml': pnpmLock('5.0.0'),
+      'node_modules/.pnpm/lock.yaml': pnpmLock('5.0.0'),
+      'node_modules/.package-lock.json': '{}',
+    })
+    const at = (f: string, s: number) => utimes(path.join(root, f), s, s)
+    await at('node_modules/.pnpm/lock.yaml', 1_000_000)
+    await at('node_modules/.package-lock.json', 2_000_000)
+    expect(await run(pnpm())).toBe(
+      'node_modules was installed by npm after pnpm — run `rm -rf node_modules` and `pnpm install`',
+    )
+    // CONTROL: npm's record from before pnpm's install.
+    await at('node_modules/.pnpm/lock.yaml', 3_000_000)
+    expect(await run(pnpm())).toBe('ok')
+  })
+
   it("refuses another manager's install it has no record of", async () => {
     await write({
       ...MANIFESTS,

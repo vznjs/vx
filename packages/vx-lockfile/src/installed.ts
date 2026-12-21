@@ -1574,6 +1574,23 @@ export async function checkInstalled(
       `node_modules was installed by ${other}, not ${manager} — run \`${manager} install\``,
     )
   }
+  // Another manager's install over this one's (a teammate's `npm install`
+  // in a pnpm workspace) leaves this one's record as it was, and pnpm then
+  // says "Already up to date": the run built npm's tree under the key.
+  if (marker !== undefined) {
+    const since = statSync(path.join(root, marker), { throwIfNoEntry: false })?.mtimeMs ?? 0
+    const later = Object.entries(RECORDS).find(
+      ([m, files]) =>
+        m !== manager &&
+        files.some(
+          (f) => (statSync(path.join(root, f), { throwIfNoEntry: false })?.mtimeMs ?? 0) > since,
+        ),
+    )?.[0]
+    if (later !== undefined)
+      throw new UserError(
+        `node_modules was installed by ${later} after ${manager} — run \`rm -rf node_modules\` and \`${manager} install\``,
+      )
+  }
   // Plug'n'Play installs no node_modules: its record is the marker.
   if (
     check.markers === undefined &&
