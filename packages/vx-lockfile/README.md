@@ -310,6 +310,8 @@ So a run whose cached tasks key on the lockfile **refuses while `node_modules` i
 
   After a focus, the root and the listed workspaces are not read.
 
+  Each package's own dependencies are found in the layout the state records: a `resolutions` override can move one to a copy already installed.
+
   An install was full when yarn.lock changed since (`.yarn/install-state.gz` names another, or it is newer) and every unlisted package.json is newer.
 
   For a dependency the lockfile resolves to a `patch:` entry, it reads the locator installed there. So a pull that adds a patch refuses too.
