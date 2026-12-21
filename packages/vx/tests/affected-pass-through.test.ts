@@ -72,10 +72,13 @@ function plan(...args: string[]): Map<string, string> {
 }
 
 /** After an edit to `rel`: did app#lint's key move, and did `--affected` select it? */
-async function afterEdit(rel: string): Promise<{ moved: boolean; selected: boolean }> {
+async function afterEdit(
+  rel: string,
+  text = 'y\n',
+): Promise<{ moved: boolean; selected: boolean }> {
   const before = plan('--all').get('app#lint')
   if (before === undefined) throw new Error('app#lint is not planned')
-  await Bun.write(path.join(root, rel), 'y\n')
+  await Bun.write(path.join(root, rel), text)
   await lock(root)
   git(root, 'commit', '-qam', `edit ${rel}`)
   return {
@@ -97,6 +100,20 @@ describe('--affected through a passed-through ^name', () => {
     'an edit to the holder past it moves the key and selects the task',
     async () => {
       expect(await afterEdit('pkgs/lib/src/a.ts')).toEqual({ moved: true, selected: true })
+    },
+    TIMEOUT,
+  )
+
+  // The upstream is gone, so no node seeds: the key folded it at the base.
+  it(
+    'the holder past it dropping the task moves the key and selects the task',
+    async () => {
+      expect(
+        await afterEdit(
+          'pkgs/lib/vx.config.mjs',
+          `export default { tasks: { t: { exec: { command: 'true' } } } }\n`,
+        ),
+      ).toEqual({ moved: true, selected: true })
     },
     TIMEOUT,
   )
