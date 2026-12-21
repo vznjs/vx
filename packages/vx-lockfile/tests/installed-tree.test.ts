@@ -1341,6 +1341,123 @@ kleur@4.1.5:
     expect(await run(yarn())).toBe('ok')
   })
 
+  // Yarn 1.22: a pull added packages/d asking for is-number 5.0.0, which
+  // yarn.lock already held for another workspace, so the lockfile and its
+  // record stayed as they were. d's task found the root's hoisted 7.0.0,
+  // built against it and was saved; after `yarn install` every run replayed
+  // the 7.0.0 build. The record names the workspaces it laid out.
+  it('refuses a Yarn 1 workspace a pull added where Node finds another version', async () => {
+    const entry = (v: string): string =>
+      `https://registry.yarnpkg.com/is-number/-/is-number-${v}.tgz#${v}`
+    const both = `${yarnClassic('7.0.0')}
+is-number@5.0.0:
+  version "5.0.0"
+  resolved "${entry('5.0.0')}"
+  integrity sha512-5.0.0
+`
+    const record = (workspaces: string[]): string =>
+      JSON.stringify({
+        systemParams: 'linux-x64-127',
+        flags: [],
+        topLevelPatterns: [...workspaces, 'is-number@5.0.0', 'is-number@7.0.0'],
+        lockfileEntries: { 'is-number@5.0.0': entry('5.0.0'), 'is-number@7.0.0': entry('7.0.0') },
+      })
+    await write({
+      ...MANIFESTS,
+      'packages/b/package.json':
+        '{ "name": "b", "version": "1.0.0", "dependencies": { "is-number": "5.0.0" } }',
+      'packages/d/package.json':
+        '{ "name": "d", "version": "1.0.0", "dependencies": { "is-number": "5.0.0" } }',
+      'yarn.lock': both,
+      'node_modules/.yarn-integrity': record(['a@1.0.0', 'b@1.0.0']),
+      'node_modules/is-number/package.json': pkg('7.0.0'),
+      'packages/b/node_modules/is-number/package.json': pkg('5.0.0'),
+    })
+    expect(await run(yarn(), 'packages/d')).toBe(
+      "node_modules was installed from a different yarn.lock (packages/d's is-number is 7.0.0, the lockfile names 5.0.0) — run `yarn install`",
+    )
+    // CONTROL: the workspaces the install laid out run.
+    expect(await run(yarn())).toBe('ok')
+    // A verdict kept from before d came still reads d: its folder is new.
+    await rm(path.join(root, 'packages', 'd'), { recursive: true })
+    await rm(cacheDir, { recursive: true })
+    await mkdir(cacheDir, { recursive: true })
+    const past = new Date(Date.now() - 60_000)
+    for (const rel of [
+      'yarn.lock',
+      'node_modules/.yarn-integrity',
+      'packages',
+      'package.json',
+      'packages/a/package.json',
+      'packages/b/package.json',
+    ])
+      await utimes(path.join(root, rel), past, past)
+    expect(await run(yarn())).toBe('ok')
+    expect(readdirSync(cacheDir).some((f) => f.startsWith('vx-lockfile-installed-'))).toBe(true)
+    await write({
+      'packages/d/package.json':
+        '{ "name": "d", "version": "1.0.0", "dependencies": { "is-number": "5.0.0" } }',
+    })
+    expect(await run(yarn(), 'packages/d')).toContain("packages/d's is-number is 7.0.0")
+    // CONTROL: once installed, d is in the record.
+    await write({
+      'node_modules/.yarn-integrity': record(['a@1.0.0', 'b@1.0.0', 'd@1.0.0']),
+      'packages/d/node_modules/is-number/package.json': pkg('5.0.0'),
+    })
+    expect(await run(yarn(), 'packages/d')).toBe('ok')
+  })
+
+  // Yarn 1.22 (walk seed 501): a pull moved a's is-number from 7.0.0 to
+  // 5.0.0, which yarn.lock already held for b, so neither yarn.lock nor the
+  // record changed. a's task found its installed 7.0.0 and was saved under
+  // the key 5.0.0 names; after `yarn install` every run replayed it.
+  it('refuses a Yarn 1 workspace whose range moved to a version already locked', async () => {
+    const entry = (v: string): string =>
+      `https://registry.yarnpkg.com/is-number/-/is-number-${v}.tgz#${v}`
+    await write({
+      ...MANIFESTS,
+      'packages/b/package.json':
+        '{ "name": "b", "version": "1.0.0", "dependencies": { "is-number": "5.0.0" } }',
+      'yarn.lock': `${yarnClassic('7.0.0')}
+is-number@5.0.0:
+  version "5.0.0"
+  resolved "${entry('5.0.0')}"
+  integrity sha512-5.0.0
+`,
+      'node_modules/.yarn-integrity': JSON.stringify({
+        systemParams: 'linux-x64-127',
+        flags: [],
+        topLevelPatterns: ['a@1.0.0', 'b@1.0.0', 'is-number@5.0.0', 'is-number@7.0.0'],
+        lockfileEntries: { 'is-number@5.0.0': entry('5.0.0'), 'is-number@7.0.0': entry('7.0.0') },
+      }),
+      'node_modules/is-number/package.json': pkg('7.0.0'),
+      'packages/b/node_modules/is-number/package.json': pkg('5.0.0'),
+    })
+    const past = new Date(Date.now() - 60_000)
+    for (const rel of [
+      'yarn.lock',
+      'node_modules/.yarn-integrity',
+      'packages',
+      'package.json',
+      'packages/a/package.json',
+      'packages/b/package.json',
+    ])
+      await utimes(path.join(root, rel), past, past)
+    expect(await run(yarn())).toBe('ok')
+    expect(readdirSync(cacheDir).some((f) => f.startsWith('vx-lockfile-installed-'))).toBe(true)
+    // The pull: a's manifest alone moves, past the kept verdict.
+    await write({
+      'packages/a/package.json':
+        '{ "name": "a", "version": "1.0.0", "dependencies": { "is-number": "5.0.0" } }',
+    })
+    expect(await run(yarn())).toBe(
+      "node_modules was installed from a different yarn.lock (packages/a's is-number is 7.0.0, the lockfile names 5.0.0) — run `yarn install`",
+    )
+    // CONTROL: the install puts 5.0.0 where a finds it.
+    await write({ 'packages/a/node_modules/is-number/package.json': pkg('5.0.0') })
+    expect(await run(yarn())).toBe('ok')
+  })
+
   it('refuses a package Yarn 2+ installed that the lockfile does not resolve to', async () => {
     await write({
       ...MANIFESTS,

@@ -293,6 +293,11 @@ So a run whose cached tasks key on the lockfile **refuses while `node_modules` i
   `pnpm add`, `update` and `remove` leave the package they replaced in it until a plain `pnpm install`. That leftover counts for nothing.
 
 - Yarn 1: `node_modules/.yarn-integrity`.
+
+  yarn.lock moves only for a range it did not hold, so each workspace's dependencies are read where Node finds them.
+
+  A workspace it does not name (a pull added it) refuses only its own tasks.
+
 - Yarn 2+: `node_modules/.yarn-state.yml`. It reads each package installed, then each workspace it lists: its registry dependencies' versions where Node resolves them.
 
   A workspace it does not list (a focus left it out, or a pull added it) is read the same way, for its own tasks only.
