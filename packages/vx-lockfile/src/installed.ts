@@ -41,6 +41,8 @@ interface Verdict {
   readonly warnings?: readonly string[]
   /** The install that fixes a mismatch, when not the manager's plain one. */
   readonly fix?: string
+  /** Workspaces the install left out, each with its mismatch: refused only for their own tasks. */
+  readonly leftOut?: ReadonlyMap<string, string>
 }
 
 interface InstallCheck {
@@ -90,7 +92,12 @@ function otherBytes(want: Json, have: Json): string | undefined {
  * other workspaces nor the root's own; `--omit=dev`, a platform's optional
  * package).
  */
-function npmCompare(lockText: string, markerText: string, root: string): string | undefined {
+function npmCompare(
+  lockText: string,
+  markerText: string,
+  root: string,
+  leftOut = new Map<string, string>(),
+): string | undefined {
   const lock = obj(obj(JSON.parse(lockText))['packages'])
   const tree = obj(obj(JSON.parse(markerText))['packages'])
   // The record is not the tree: `npm install --dry-run` (npm 10.9) rewrites
@@ -168,13 +175,14 @@ function npmCompare(lockText: string, markerText: string, root: string): string 
   const from = Object.keys(tree).filter((p) => obj(tree[p])['link'] !== true)
   if (workspaces.every((w) => w in tree)) from.push('')
   // A workspace the record lacks: `-w` left it out, or a pull added it after
-  // the install. Either way its task runs: where Node finds a dependency at
-  // another version than the lockfile names, it built against that copy
-  // and was saved under the new lockfile's key.
+  // the install. Where Node finds a dependency of it at another version than
+  // the lockfile names, its task built against that copy and was saved
+  // under the new lockfile's key: refused, for its own tasks only.
   const missing = workspaces.filter((w) => !(w in tree))
   for (const w of missing) {
     const fields = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']
     for (const name of fields.flatMap((f) => Object.keys(obj(obj(lock[w])[f])))) {
+      if (leftOut.has(w)) break
       const at = npmLock().resolve(keys, w, name)
       const want = at === undefined ? undefined : obj(lock[at])['version']
       if (typeof want !== 'string') continue
@@ -182,11 +190,14 @@ function npmCompare(lockText: string, markerText: string, root: string): string 
         const where = d === '.' ? `node_modules/${name}` : `${d}/node_modules/${name}`
         const found = versionAt(root, where)
         if (found !== undefined) {
-          if (found !== want) return `${w}'s ${name} is ${found}, the lockfile names ${want}`
           // One version, other bytes: a git commit or tarball the lockfile moved.
           const other =
-            tree[where] === undefined ? undefined : otherBytes(obj(lock[at!]), obj(tree[where]))
-          if (other !== undefined) return `${w}'s ${name} is ${other}`
+            found !== want || tree[where] === undefined
+              ? undefined
+              : otherBytes(obj(lock[at!]), obj(tree[where]))
+          if (found !== want)
+            leftOut.set(w, `${w}'s ${name} is ${found}, the lockfile names ${want}`)
+          else if (other !== undefined) leftOut.set(w, `${w}'s ${name} is ${other}`)
           break
         }
         if (d === '.') break
@@ -597,23 +608,23 @@ function yarnBerryCompare(
   // A focused install (`yarn workspaces focus`) lists the root without its
   // dependencies, and the focused workspaces maybe without their dev ones:
   // what Node finds above them is another package's copy (probed on babel,
-  // Yarn 4.19). Only a full install, listing every workspace, is checked.
-  // A workspace a pull added is unlisted too: yarn.lock and its package.json
-  // are newer than the state, and Node found the root's copy at another
-  // version than its own, which built and was saved under the new key.
-  // Yarn's own record of the yarn.lock it installed from decides first: a
-  // checkout or a cache restore moves every mtime.
-  const unlisted = [...lock.workspaces].filter(([, id]) => !listed.has(id)).map(([dir]) => dir)
-  const from = unlisted.length > 0 ? installedFrom(root) : undefined
-  if (from === true) return { dirs: [] }
-  const pulled = from === false || (unlisted.length > 0 && newerThanState(root, 'yarn.lock'))
-  const added = new Set(
-    pulled ? unlisted.filter((dir) => newerThanState(root, `${dir}/package.json`)) : [],
+  // Yarn 4.19). So those are read only after a full install. A workspace it
+  // does not list (a focus left it out, or a pull added it) is read always:
+  // where Node finds the root's copy at another version, its task built
+  // against it and was saved under the new key. A full install apart from
+  // what a pull added lists the rest: yarn.lock changed since it (Yarn's
+  // own record says so first; a checkout or cache restore moves every
+  // mtime), and each unlisted workspace's package.json is newer.
+  const unlisted = new Set(
+    [...lock.workspaces].filter(([, id]) => !listed.has(id)).map(([dir]) => dir),
   )
-  if (added.size === 0 && unlisted.length > 0) return { dirs: [] }
-  // A full install apart from what a pull added is read whole; a focus only
-  // where a pull added a workspace.
-  const skip = (dir: string) => added.size < unlisted.length && !added.has(dir)
+  const from = unlisted.size > 0 ? installedFrom(root) : undefined
+  const pulled = from === false || (from === undefined && newerThanState(root, 'yarn.lock'))
+  const full =
+    unlisted.size === 0 ||
+    (pulled && [...unlisted].every((dir) => newerThanState(root, `${dir}/package.json`)))
+  const skip = (dir: string) => !full && !unlisted.has(dir)
+  const leftOut = new Map<string, string>()
   const direct = yarnLock().directVersions(lock, catalogs)
   // A pull that adds a patch: the unpatched copy, at the version the patch
   // names, sits where Yarn installs the patched one, and the lockfile lists
@@ -624,10 +635,11 @@ function yarnBerryCompare(
       for (let d = dir; ; d = path.posix.dirname(d)) {
         const installed = at.get(d === '.' ? `node_modules/${name}` : `${d}/node_modules/${name}`)
         if (installed !== undefined) {
-          if (installed !== locator)
-            return {
-              mismatch: `${whose(dir)} ${name} is ${installed}, the lockfile names ${locator}`,
-            }
+          if (installed !== locator) {
+            const mismatch = `${whose(dir)} ${name} is ${installed}, the lockfile names ${locator}`
+            if (!unlisted.has(dir)) return { mismatch }
+            if (!leftOut.has(dir)) leftOut.set(dir, mismatch)
+          }
           break
         }
         if (d === '.') break
@@ -643,10 +655,11 @@ function yarnBerryCompare(
           d === '.' ? `node_modules/${name}` : `${d}/node_modules/${name}`,
         )
         if (installed !== undefined) {
-          if (installed !== version)
-            return {
-              mismatch: `${whose(dir)} ${name} is ${installed}, the lockfile names ${version}`,
-            }
+          if (installed !== version) {
+            const mismatch = `${whose(dir)} ${name} is ${installed}, the lockfile names ${version}`
+            if (!unlisted.has(dir)) return { mismatch }
+            if (!leftOut.has(dir)) leftOut.set(dir, mismatch)
+          }
           break
         }
         if (d === '.') break
@@ -655,7 +668,7 @@ function yarnBerryCompare(
   }
   // The catalogs it read: an edit naming another entry, before the install,
   // leaves yarn.lock and the state as they were.
-  return { dirs: [yarnLock().YARNRC] }
+  return { dirs: [yarnLock().YARNRC], leftOut }
 }
 
 /**
@@ -1000,7 +1013,8 @@ const INSTALL_CHECKS: Readonly<Record<string, InstallCheck>> = {
     markers: ['node_modules/.package-lock.json'],
     // Its record compares raw entries: the lockfile's own JSON, not the parse.
     compare: (lock, _parse, marker, root) => {
-      const mismatch = npmCompare(lock, marker!.text, root)
+      const leftOut = new Map<string, string>()
+      const mismatch = npmCompare(lock, marker!.text, root, leftOut)
       // npm 12 reads no npm-shrinkwrap.json: it installs from
       // package-lock.json, so `npm install` never moved the file read here.
       const other = path.join(root, 'package-lock.json')
@@ -1014,7 +1028,7 @@ const INSTALL_CHECKS: Readonly<Record<string, InstallCheck>> = {
           mismatch: `${mismatch}; it matches package-lock.json, which npm 12 installs from in place of npm-shrinkwrap.json`,
           fix: 'git rm npm-shrinkwrap.json` and `vx lock',
         }
-      return { mismatch }
+      return { mismatch, leftOut }
     },
   },
   pnpm: {
@@ -1057,6 +1071,13 @@ function identity(file: string): { id: string; mtime: number } {
     : { id: `${st.ino}:${st.size}:${st.mtimeNs}`, mtime: Number(st.mtimeMs) }
 }
 
+/** What a run is told: warnings, and the workspaces whose own tasks are refused, by folder. */
+export interface Installed {
+  readonly warnings: readonly string[]
+  readonly leftOut: ReadonlyMap<string, string>
+}
+const NONE: Installed = { warnings: [], leftOut: new Map() }
+
 /**
  * Refuses the run when `node_modules` is not the install `lockFile` names.
  * Not checked: no `node_modules` (nothing installed is wrong; a task that
@@ -1073,16 +1094,16 @@ export function checkInstalled(
   lockFile: string,
   version: number,
   parse: (text: string) => unknown,
-): readonly string[] {
+): Installed {
   const check = INSTALL_CHECKS[manager]!
   const marker = check.markers?.find((m) => statSync(path.join(root, m), { throwIfNoEntry: false }))
-  if (check.markers !== undefined && marker === undefined) return []
+  if (check.markers !== undefined && marker === undefined) return NONE
   // Plug'n'Play installs no node_modules: its record is the marker.
   if (
     check.markers === undefined &&
     statSync(path.join(root, 'node_modules'), { throwIfNoEntry: false }) === undefined
   )
-    return []
+    return NONE
   // Beside cache.db, as vx-migrate keeps its Nx graph: machine-local, and
   // per root, since a cache dir may be shared.
   const stampFile = path.join(
@@ -1098,13 +1119,14 @@ export function checkInstalled(
       newest: Math.max(...ids.map((i) => i.mtime)),
     }
   }
-  let stamp: { sig: string; dirs: string[] } | undefined
+  let stamp: { sig: string; dirs: string[]; leftOut?: [string, string][] } | undefined
   try {
     stamp = JSON.parse(readFileSync(stampFile, 'utf8'))
   } catch {
     // None kept yet, or unreadable: compare.
   }
-  if (Array.isArray(stamp?.dirs) && sigOf(stamp.dirs).sig === stamp.sig) return []
+  if (Array.isArray(stamp?.dirs) && sigOf(stamp.dirs).sig === stamp.sig)
+    return Array.isArray(stamp.leftOut) ? { warnings: [], leftOut: new Map(stamp.leftOut) } : NONE
   const started = Date.now()
   let verdict: Verdict
   try {
@@ -1132,19 +1154,29 @@ export function checkInstalled(
     )
   }
   const warnings = verdict.warnings ?? []
+  const leftOut = new Map(
+    [...(verdict.leftOut ?? [])].map(([dir, mismatch]) => [
+      dir,
+      `node_modules was installed from a different ${lockFile} (${mismatch}) — run \`${manager} install\``,
+    ]),
+  )
+  const verdictOut: Installed = leftOut.size > 0 ? { warnings, leftOut } : NONE
   // Kept, a warning would be said once and never again.
-  if (warnings.length > 0) return warnings
+  if (warnings.length > 0) return { warnings, leftOut }
   const dirs = [...(verdict.dirs ?? [])]
   const { sig, newest } = sigOf(dirs)
   // A file written within the timestamp's granularity of the compare may
   // have changed after it under the same identity (racy git): not kept.
-  if (newest > started - 1000) return []
+  if (newest > started - 1000) return verdictOut
   try {
     const tmp = `${stampFile}.${process.pid}`
-    writeFileSync(tmp, JSON.stringify({ sig, dirs }))
+    writeFileSync(
+      tmp,
+      JSON.stringify(leftOut.size > 0 ? { sig, dirs, leftOut: [...leftOut] } : { sig, dirs }),
+    )
     renameSync(tmp, stampFile)
   } catch {
     // Not kept: the next run compares again.
   }
-  return []
+  return verdictOut
 }

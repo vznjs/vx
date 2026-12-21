@@ -544,7 +544,7 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
   }
   const settingsPerRun = new WeakMap<object, Promise<Record<string, string>>>()
   const refusedPerRun = new WeakMap<object, Promise<void>>()
-  const installedPerRun = new WeakMap<object, Promise<void>>()
+  const installedPerRun = new WeakMap<object, Promise<ReadonlyMap<string, string>>>()
   return definePlugin(import.meta, {
     fingerprint: {
       files: [...manager.files, ...manager.settings],
@@ -606,19 +606,40 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
         let installed = installedPerRun.get(ctx)
         if (installed === undefined) {
           installed = Promise.resolve().then(() => {
-            for (const warning of installCheck().checkInstalled(
+            const verdict = installCheck().checkInstalled(
               manager.name,
               ctx.workspaceRoot,
               ctx.cacheDir,
               file,
               digestVersion(),
               PARSE[manager.name]!,
-            ))
-              ctx.warn(warning)
+            )
+            for (const warning of verdict.warnings) ctx.warn(warning)
+            return verdict.leftOut
           })
           installedPerRun.set(ctx, installed)
         }
-        await installed
+        // A workspace the install left out refuses only its own tasks, and
+        // those of a workspace reaching it: its code loads the wrong copy too.
+        const leftOut = await installed
+        if (leftOut.size > 0) {
+          const member =
+            path.relative(ctx.workspaceRoot, task.projectDir).split(path.sep).join('/') || '.'
+          const links = await claim.links(ctx)
+          const seen = new Set([member])
+          for (const dir of seen) {
+            const refusal = leftOut.get(dir)
+            if (refusal !== undefined) throw new UserError(refusal)
+            const importer = links?.get(dir)
+            if (importer === undefined) continue
+            for (const next of [
+              ...Object.values(importer.deps),
+              ...Object.values(importer.peers),
+              ...(importer.transitive ?? []),
+            ])
+              seen.add(next)
+          }
+        }
         break
       }
       if (deps === undefined) {

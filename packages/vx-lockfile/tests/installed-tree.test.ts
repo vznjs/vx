@@ -32,10 +32,10 @@ async function write(files: Record<string, string | Uint8Array>): Promise<void> 
   }
 }
 
-/** The run's refusal for `a`'s task, or `ok`. */
-async function run(plugin: ReturnType<typeof bun>): Promise<string> {
+/** The run's refusal for a task of `project` (`a`'s by default), or `ok`. */
+async function run(plugin: ReturnType<typeof bun>, project = 'packages/a'): Promise<string> {
   try {
-    await lockedKey(plugin, root, cacheDir, path.join(root, 'packages', 'a'))
+    await lockedKey(plugin, root, cacheDir, path.join(root, project))
     return 'ok'
   } catch (err) {
     return err instanceof Error ? err.message : String(err)
@@ -638,14 +638,32 @@ describe('npm(): node_modules/.package-lock.json', () => {
         '{ "name": "c", "version": "1.0.0", "devDependencies": { "ms": "2.1.2" } }',
       'package-lock.json': JSON.stringify(lock),
     })
-    expect(await run(npm())).toBe(
-      "node_modules was installed from a different package-lock.json (packages/c's ms is 2.1.3, the lockfile names 2.1.2) — run `npm install`",
-    )
+    // c refuses its own tasks; a's, installed, run. A warm run keeps both.
+    const old = new Date(Date.now() - 30_000)
+    await utimes(path.join(root, 'package-lock.json'), old, old)
+    for (let i = 0; i < 2; i++) {
+      expect(await run(npm(), 'packages/c')).toBe(
+        "node_modules was installed from a different package-lock.json (packages/c's ms is 2.1.3, the lockfile names 2.1.2) — run `npm install`",
+      )
+      expect(await run(npm())).toBe('ok')
+    }
+    expect(readdirSync(cacheDir).some((f) => f.startsWith('vx-lockfile-installed-'))).toBe(true)
     // `-w packages/a` after the pull leaves c out the same.
     await utimes(path.join(root, 'node_modules/.package-lock.json'), new Date(), new Date())
-    expect(await run(npm())).toBe(
+    expect(await run(npm(), 'packages/c')).toBe(
       "node_modules was installed from a different package-lock.json (packages/c's ms is 2.1.3, the lockfile names 2.1.2) — run `npm install`",
     )
+    // a, installed, depending on c: a's code loads c's wrong copy too.
+    const dependant = structuredClone(lock)
+    dependant.packages['packages/a'] = {
+      version: '1.0.0',
+      dependencies: { 'is-number': '^6.0.0', c: '1.0.0' },
+    }
+    await write({ 'package-lock.json': JSON.stringify(dependant) })
+    expect(await run(npm())).toBe(
+      'node_modules was installed from a different package-lock.json (node_modules/c is not installed) — run `npm install`',
+    )
+    await write({ 'package-lock.json': JSON.stringify(lock) })
     // CONTROL: the install puts c's own copy beside it.
     await write(
       npmInstall(
@@ -671,7 +689,7 @@ describe('npm(): node_modules/.package-lock.json', () => {
       'package-lock.json': JSON.stringify(lock),
       ...npmInstall(wsTree(lock, [...A_ONLY, 'node_modules/ms'])),
     })
-    expect(await run(npm())).toBe(
+    expect(await run(npm(), 'packages/c')).toBe(
       "node_modules was installed from a different package-lock.json (packages/c's ms is git+ssh://git@h/ms.git#def, the lockfile names git+ssh://git@h/ms.git#abc) — run `npm install`",
     )
   })
@@ -1311,12 +1329,16 @@ kleur@4.1.5:
     )
     await write({ 'yarn.lock': both, '.yarnrc.yml': '' })
     // A focused install lists only the workspaces it installed, the root
-    // always, without its dependencies: not checked.
+    // always, without its dependencies: not checked. One it left out
+    // refuses its own tasks where Node finds another version.
     await write({
       'node_modules/is-number/package.json': pkg('6.0.0'),
       'node_modules/.yarn-state.yml': yarnState('6.0.0').replace(/"a@workspace[^]*?\n\n/, ''),
     })
-    expect(await run(yarn())).toBe('ok')
+    expect(await run(yarn(), '.')).toBe('ok')
+    expect(await run(yarn())).toBe(
+      "node_modules was installed from a different yarn.lock (packages/a's is-number is 6.0.0, the lockfile names 7.0.0) — run `yarn install`",
+    )
     // The root is listed by every focus, its dependencies not installed:
     // its is-number found is the focused workspace's (probed on babel).
     const rooted = both.replace(
@@ -1329,7 +1351,7 @@ kleur@4.1.5:
       'yarn.lock': rooted,
       'node_modules/.yarn-state.yml': `${state}\n"root@workspace:.":\n  locations:\n    - ""\n`,
     })
-    expect(await run(yarn())).toBe('ok')
+    expect(await run(yarn(), '.')).toBe('ok')
   })
 
   // A pull adds workspace a (is-number 7); the root keeps is-number 6. With
@@ -1353,6 +1375,10 @@ kleur@4.1.5:
         '  resolution: "root@workspace:."\n  dependencies:\n    is-number: "npm:6.0.0"\n',
       )
     const before = `${yarnState('6.0.0').replace(/"a@workspace[^]*?\n\n/, '')}`
+    const refused = (whose: string) =>
+      `node_modules was installed from a different yarn.lock (${whose} is-number is 6.0.0, the lockfile names 7.0.0) — run \`yarn install\``
+    // The same pull bumps the root, which the state lists.
+    const bumped = lock.replace('is-number: "npm:6.0.0"', 'is-number: "npm:7.0.0"')
     await write({
       ...MANIFESTS,
       'node_modules/.yarn-state.yml': before,
@@ -1361,29 +1387,12 @@ kleur@4.1.5:
     })
     const installed = new Date(Date.now() - 60_000)
     await utimes(path.join(root, 'node_modules/.yarn-state.yml'), installed, installed)
-    expect(await run(yarn())).toBe(
-      "node_modules was installed from a different yarn.lock (packages/a's is-number is 6.0.0, the lockfile names 7.0.0) — run `yarn install`",
-    )
-    // A focus that left a out reads the same, written after a's package.json,
-    // even when a checkout or a cache restore wrote yarn.lock after it.
-    const older = new Date(Date.now() - 120_000)
-    await utimes(path.join(root, 'packages/a/package.json'), older, older)
-    expect(await run(yarn())).toBe('ok')
-    // Nor is a's package.json edited after a focus, with yarn.lock as it was.
-    await utimes(path.join(root, 'packages/a/package.json'), new Date(), new Date())
-    await utimes(path.join(root, 'yarn.lock'), older, older)
-    expect(await run(yarn())).toBe('ok')
-    // The same pull's bump of the root, listed, is read too: a full install.
-    await write({
-      'packages/a/node_modules/is-number/package.json': pkg('7.0.0'),
-      'yarn.lock': lock.replace('is-number: "npm:6.0.0"', 'is-number: "npm:7.0.0"'),
-    })
-    await utimes(path.join(root, 'node_modules/.yarn-state.yml'), installed, installed)
-    expect(await run(yarn())).toBe(
-      "node_modules was installed from a different yarn.lock (the root's is-number is 6.0.0, the lockfile names 7.0.0) — run `yarn install`",
-    )
-    await write({ 'yarn.lock': lock })
-    await rm(path.join(root, 'packages/a/node_modules'), { recursive: true })
+    // a refuses its own tasks; the root's, listed and installed, run.
+    expect(await run(yarn())).toBe(refused("packages/a's"))
+    expect(await run(yarn(), '.')).toBe('ok')
+    // A full install apart from a: the root is read too.
+    await write({ 'yarn.lock': bumped })
+    expect(await run(yarn(), '.')).toBe(refused("the root's"))
     // Yarn's record of the yarn.lock it installed from, v8-serialized:
     // lockFileChecksum is sha512 of 3 and the text (Yarn 4.19).
     const record = async (from: string, at: Date) => {
@@ -1395,44 +1404,42 @@ kleur@4.1.5:
       await utimes(file, at, at)
     }
     // A focus from this yarn.lock, restored with old mtimes onto a checkout,
-    // its record written after build scripts ran.
-    await record(lock, new Date(installed.getTime() + 5_000))
-    expect(await run(yarn())).toBe('ok')
-    // From another yarn.lock: the same pull, whatever the mtimes.
-    await record(yarnBerry('6.0.0'), installed)
-    const checkout = new Date(Date.now() - 90_000)
-    await utimes(path.join(root, 'yarn.lock'), checkout, checkout)
-    expect(await run(yarn())).toBe(
-      "node_modules was installed from a different yarn.lock (packages/a's is-number is 6.0.0, the lockfile names 7.0.0) — run `yarn install`",
-    )
+    // its record written after build scripts ran: the root, listed without
+    // its dependencies, is not read; a, left out, still refuses its own.
+    await record(bumped, new Date(installed.getTime() + 5_000))
+    expect(await run(yarn(), '.')).toBe('ok')
+    expect(await run(yarn())).toBe(refused("packages/a's"))
     // `--mode=update-lockfile` wrote yarn.lock, then the record from it.
-    await utimes(path.join(root, 'packages/a/package.json'), new Date(), new Date())
     const updated = new Date(Date.now() - 10_000)
     await utimes(path.join(root, 'yarn.lock'), updated, updated)
-    await record(lock, new Date())
-    expect(await run(yarn())).toBe(
-      "node_modules was installed from a different yarn.lock (packages/a's is-number is 6.0.0, the lockfile names 7.0.0) — run `yarn install`",
-    )
-    // A restore that wrote a record from another yarn.lock after the checkout.
-    await record(yarnBerry('6.0.0'), new Date(Date.now() + 1_000))
-    expect(await run(yarn())).toBe(
-      "node_modules was installed from a different yarn.lock (packages/a's is-number is 6.0.0, the lockfile names 7.0.0) — run `yarn install`",
-    )
+    await record(bumped, new Date())
+    expect(await run(yarn(), '.')).toBe(refused("the root's"))
     // Yarn hashes yarn.lock's bytes, a byte order mark included.
-    await write({ 'yarn.lock': `\uFEFF${lock}` })
-    await record(`\uFEFF${lock}`, new Date(installed.getTime() + 5_000))
-    expect(await run(yarn())).toBe('ok')
-    await write({ 'yarn.lock': lock })
-    // A focus after an unrelated pull: what it left out stays unread.
+    await write({ 'yarn.lock': `\uFEFF${bumped}` })
+    await record(`\uFEFF${bumped}`, new Date(installed.getTime() + 5_000))
+    expect(await run(yarn(), '.')).toBe('ok')
+    // A focus after an unrelated pull: a's package.json older than the state.
+    await write({ 'yarn.lock': bumped })
     await record(yarnBerry('6.0.0'), installed)
+    const checkout = new Date(Date.now() - 90_000)
     await utimes(path.join(root, 'packages/a/package.json'), checkout, checkout)
-    expect(await run(yarn())).toBe('ok')
-    // CONTROL: the install puts a's own copy beside it.
+    expect(await run(yarn(), '.')).toBe('ok')
+    // The root depending on a: its code loads a's wrong copy too.
+    await write({
+      'yarn.lock': bumped.replace(
+        '"root@workspace:."\n  dependencies:\n',
+        '"root@workspace:."\n  dependencies:\n    a: "workspace:packages/a"\n',
+      ),
+    })
+    expect(await run(yarn(), '.')).toBe(refused("packages/a's"))
+    // CONTROL: the install puts a's own copy beside it, and the root's.
     await write({
       'node_modules/.yarn-state.yml': `${before}\n"a@workspace:packages/a":\n  locations:\n    - "node_modules/a"\n\n"is-number@npm:7.0.0":\n  locations:\n    - "packages/a/node_modules/is-number"\n`,
       'packages/a/node_modules/is-number/package.json': pkg('7.0.0'),
+      'yarn.lock': lock,
     })
     expect(await run(yarn())).toBe('ok')
+    expect(await run(yarn(), '.')).toBe('ok')
   })
 
   // `nodeLinker: pnpm` writes no .yarn-state.yml: its record is the store,
