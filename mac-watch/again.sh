@@ -28,3 +28,11 @@ build() { # <tool> <dir>
     case $T in vx) o=$(bun $VX run build --all 2>&1);; turbo) o=$(npx turbo run build 2>&1);; nx) o=$(npx nx run-many -t build 2>&1);; esac
     echo "$T $n rc $? $(echo "$o" | grep -o -i 'local 1[^ ]*\|1 cached\|existing outputs match\|local cache\|1 miss' | head -1) => $(cd packages/a && find dist -type f | sort | tr '\n' ' ')"; done; }
 for r in /tmp/apfs2 /Volumes/EX/w; do for t in vx turbo nx; do echo "#### $t $r"; (build $t $r-$t); done; done
+cat > /tmp/d.mjs <<'X'
+import * as fs from 'node:fs'; const d=process.argv[2]+'/t'; const z=ms=>new Promise(r=>setTimeout(r,ms))
+fs.mkdirSync(d,{recursive:true}); const st=(p,t)=>{const s=fs.statSync(p,{bigint:true});console.log(t.padEnd(26),'ino',s.ino,'mtime',s.mtimeNs,'ctime',s.ctimeNs,'size',s.size)}
+st(d,'dir new');await z(2500);fs.writeFileSync(d+'/f','1');st(d,'dir, file added');st(d+'/f','file');await z(2500);fs.writeFileSync(d+'/f','2');st(d+'/f','file, same size written');fs.utimesSync(d+'/f',1e9,1e9);st(d+'/f','file, old mtime set');await z(2500);fs.renameSync(d+'/f',d+'/g');st(d,'dir, file renamed');st(d+'/g','file renamed');await z(2500);fs.unlinkSync(d+'/g');st(d,'dir, file removed');fs.chmodSync(d,0o755)
+X
+cd /tmp; for d in /tmp/apfs /Volumes/EX/p; do echo "## times $d"; bun /tmp/d.mjs $d; done
+S="$(dirname "$VX")/../../../mac-watch/srcwalk.py"
+for r in /tmp /Volumes/EX; do echo "#### sources $r"; for s in 1 2 3 4 5 6; do python3 "$S" "$VX" $r $s 25 2>&1 | cut -c1-900 & [ $((s%3)) = 0 ] && wait; done; done
