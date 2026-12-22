@@ -540,3 +540,83 @@ it('D6: a started worker refused for its tree counts as a failed start', async (
     await h.stop()
   }
 }, 30_000)
+
+/** `a` and `b` on a worker each, `x` after both; `a`'s command ends, and its worker says so (`ran`) while it saves. */
+async function saving(cached: string[], ran: boolean) {
+  const r = await rig(
+    [
+      ['a', 'small'],
+      ['b', 'small'],
+      ['x', 'small'],
+    ],
+    [['small', 2, 1]],
+    [],
+    { x: ['a', 'b'] },
+    cached,
+  )
+  const { h, asked, run } = r
+  run('a')
+  run('b')
+  await until(() => asked.length >= 2)
+  const one = await h.worker(1, asked[0], PLAT['small'])
+  const two = await h.worker(1, asked[1], PLAT['small'])
+  const [t1] = (await one.batches()).flat()
+  const [t2] = (await two.batches()).flat()
+  expect([t1, t2].sort()).toEqual(['a', 'b'])
+  if (ran) await one.say({ type: 'ran', task: t1, startedAt: Date.now() - 50, ranAt: Date.now() })
+  await Bun.sleep(300)
+  await one.finish(t1!)
+  await until(() => r.ends.has(t1!))
+  return { ...r, one, two, t2: t2! }
+}
+
+// critical-distributed-run-waits-forever-after-a-worker-saves
+for (const ran of [false, true])
+  it(`a task after two uncached ones runs, the first's worker ${ran ? 'said its command ended, then saved' : 'only said it ended'}`, async () => {
+    const { h, asked, ends, run, one, two, t2 } = await saving(['x'], ran)
+    let over = false
+    const work = async (w: Awaited<ReturnType<typeof h.worker>>): Promise<void> => {
+      for (;;) {
+        const got = await w.poll().catch(() => undefined)
+        if (got === undefined || over) return
+        for (const { body } of got) {
+          const m = body as { type: string; tasks?: SentOrder[] }
+          if (m.type === 'exit') return void (await w.leave())
+          for (const t of m.type === 'batch' ? m.tasks! : [])
+            setTimeout(() => void w.finish(t.task).catch(() => {}), 20)
+        }
+      }
+    }
+    try {
+      await two.finish(t2)
+      await until(() => ends.has(t2))
+      run('x')
+      void work(one)
+      void work(two)
+      const joined = new Set(asked)
+      // 15 s: past the 10 s a task waits for the worker holding its files
+      await until(() => {
+        for (const id of asked)
+          if (!joined.has(id)) void (joined.add(id), h.worker(1, id, PLAT['small']).then(work))
+        return ends.has('x')
+      }, 15_000)
+      expect(ends.get('x')).toBe('passed')
+    } finally {
+      over = true
+      await h.stop()
+    }
+  }, 40_000)
+
+// major-distributed-idle-worker-kept-to-the-end
+for (const ran of [false, true])
+  it(`an idle worker no task needs is let go, ${ran ? 'having said its command ended, then saved' : 'having only said it ended'}`, async () => {
+    const { h, one } = await saving(['a', 'b', 'x'], ran)
+    try {
+      let exited = false
+      void one.types().then((t) => (exited = t.includes('exit')))
+      await until(() => exited, 3000)
+      expect(exited).toBe(true)
+    } finally {
+      await h.stop()
+    }
+  }, 40_000)
