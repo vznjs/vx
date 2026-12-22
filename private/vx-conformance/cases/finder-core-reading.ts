@@ -1056,4 +1056,38 @@ export default [
       },
     ],
   }),
+  defineCase({
+    id: 'inputs/finder-non-utf8-root-input-behind-an-uncached-task',
+    category: 'inputs',
+    kind: 'correctness',
+    title: 'An edit to a root input whose name is not UTF-8 is seen behind an uncached task too',
+    why: 'A file from an old system may carry a name that is not UTF-8. It is an input like any other. A tool that refuses it on one run and leaves it out on the next replays the old build after an edit, with no word about it.',
+    from: FROM,
+    workspace: {
+      projects: {
+        tools: { tasks: { prep: { command: 'true', inputs: [], cache: false } } },
+        a: {
+          tasks: {
+            build: {
+              command: 'mkdir -p dist && cat ../../shared/* > dist/all',
+              dependsOn: ['tools#prep'],
+              inputs: ['src/**'],
+              rootInputs: ['shared/**'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'src/i': '1' },
+        },
+      },
+      files: { 'shared/ok': 'o' },
+    },
+    // A tool may refuse such a name, on every run: then nothing is built.
+    steps: [
+      { sh: `printf bad1 > "shared/$(printf 'x\\377y')" && git add -A && git commit -qm bad` },
+      { run: 'build', projects: ['a'], expect: {} },
+      { sh: `printf bad2 > "shared/$(printf 'x\\377y')"` },
+      { run: 'build', projects: ['a'], expect: {} },
+      { sh: 'test "$(cat packages/a/dist/all 2>/dev/null)" != obad1' },
+    ],
+  }),
 ]
