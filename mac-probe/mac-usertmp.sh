@@ -14,6 +14,6 @@ open('a/vx.config.mjs','w').write("export default { tasks: { t: { exec: { comman
 P
 vx lock >/dev/null 2>&1; ok=0; : > /tmp/al; for i in 1 2 3 4; do rm -rf a/dist; if vx run a#t --output-logs full > /tmp/o 2>&1; then ok=$((ok+1)); else cat /tmp/o >> /tmp/al; fi; done
 echo "$1: $ok of 4"; \grep -E "deny|vx: |rror|mktemp" /tmp/al | sed -E 's/\([0-9]+\) deny/ deny/;s/(xcrun_db|NSIRD|tmp\.)[^ ,]*/\1/g' | sort | uniq -c | sort -rn | cut -c1-240 | head -5; }
-all(){ t mktemp 'f=$(mktemp) && echo x > "$f" && cat "$f"'; t "mktemp -d" 'd=$(mktemp -d) && echo x > "$d/a"'; t "mktemp -t" 'f=$(mktemp -t abc) && echo x > "$f"'; t "swift program" 'mkdir -p dist && bin/tswift'
+all(){ t mktemp 'f=$(mktemp) && echo x > "$f" && cat "$f"'; t "mktemp -d" 'd=$(mktemp -d) && echo x > "$d/a"'; t "mktemp -t" 'f=$(mktemp -t abc) && echo x > "$f"'; t "swift program" 'mkdir -p dist && bin/tswift' "machLookup: ['com.apple.DiskArbitration.diskarbitrationd','com.apple.CoreServices.coreservicesd']"
 t pkgbuild "mkdir -p dist/r && cp src/m.c dist/r/ && pkgbuild --root dist/r --identifier x.y --version 1 dist/x.pkg" "machLookup: ['com.apple.DiskArbitration.diskarbitrationd','com.apple.CoreServices.coreservicesd']"; }
 all; echo "===== with the trial fix"; python3 "$H/mac-usertmp.py" "$CO"; all; ls "$(getconf DARWIN_USER_TEMP_DIR)" | \grep vx
