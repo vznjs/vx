@@ -4,7 +4,7 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { FILE_HASH_RACY_MS, racyWindowMs } from '../memo/index.js'
+import { FILE_HASH_RACY_MS, clockOffset, onClockNow, racyWindowMs } from '../memo/index.js'
 import { filesBehind } from '../cache/index.js'
 import { commandWindows, isPlaceholder, type CommandWindows } from '../orchestrator/index.js'
 import { printable, xxh3 } from '../util/index.js'
@@ -213,7 +213,9 @@ export class ChangeJudge {
   /** The paths the last judgement found changed. */
   changed: readonly string[] = []
   /** The last cycle's window, its start on the mtime clock (`fsClockNow`); a write inside it is the run's own. */
-  lastCycle: { start: number; end: number } | undefined
+  lastCycle: { start: number; end: number; offset?: number } | undefined
+  /** The clock's offset at the arm (`onClockNow`). */
+  private readonly armedOffset = clockOffset()
   /**
    * The cycle the last change-finding judgement started: from that
    * judgement on the mtime clock, until the loop sets `to` when its run
@@ -402,9 +404,11 @@ export class ChangeJudge {
   // second cycle (macOS CI, 2026-11-12). A pending re-read still needs a
   // cycle, so then only the arm counts, as before.
   private readSince(): number {
-    const ran = this.lastCycle?.start
-    if (ran === undefined || this.ctx.rereadPending?.() === true) return this.ctx.armedAt
-    return Math.max(this.ctx.armedAt, ran - racyWindowMs(ran, FILE_HASH_RACY_MS))
+    const armed = onClockNow(this.ctx.armedAt, this.armedOffset)
+    const last = this.lastCycle
+    if (last === undefined || this.ctx.rereadPending?.() === true) return armed
+    const ran = last.offset === undefined ? last.start : onClockNow(last.start, last.offset)
+    return Math.max(armed, ran - racyWindowMs(last.start, FILE_HASH_RACY_MS))
   }
 
   // Git lists a nested repository (a submodule, a vendored clone) as one

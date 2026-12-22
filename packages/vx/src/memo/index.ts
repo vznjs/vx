@@ -8,8 +8,12 @@ export {
   FILE_HASH_RACY_MS,
   FS_CLOCK_TICK_MS,
   clockDir,
+  clockOffset,
+  onClockNow,
+  sourceClockDir,
   fsClockNow,
   measureFsClockLag,
+  noticeClockStep,
   racyWindowMs,
   stampGrainMs,
 } from './fs-clock.js'
