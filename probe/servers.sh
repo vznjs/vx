@@ -4,12 +4,18 @@ set -uo pipefail
 D=$RUNNER_TEMP/srv; mkdir -p "$D"; cd "$D"; DOC=$GITHUB_WORKSPACE/private/vx-docs/src/content/docs/docs/servers/index.mdx
 awk '/^```yaml title="compose.yaml"/{p=1;next} /^```/{p=0} p' "$DOC" > compose.yaml
 awk '/^```ini title=".env"/{p=1;next} /^```/{p=0} p' "$DOC" > .env
+python3 - <<'P'
+import re
+s=open('compose.yaml').read()
+s=re.sub(r'environment: \[(.*)\]',lambda m:'environment: ['+', '.join("'%s'"%x for x in m[1].split(', '))+']',s)
+open('compose.yaml','w').write(s)
+P
 W=$GITHUB_REPOSITORY:probe-real.yml
 sed -i -e "s#acme/app:ci.yml#$W#g; s#acme/app:vx-worker.yml#$W#g" -e 's#https://dte.example.com#http://localhost:8080#; s#https://cache.example.com#http://localhost:8081#; s#https://history.example.com#http://localhost:8082#' \
  -e "s#^S3_ENDPOINT=.*#S3_ENDPOINT=http://172.17.0.1:9000#; s#^S3_ACCESS_KEY_ID=.*#S3_ACCESS_KEY_ID=minioadmin#; s#^S3_SECRET_ACCESS_KEY=.*#S3_SECRET_ACCESS_KEY=minioadmin#" .env
 cat .env
 docker run -d --name minio -p 9000:9000 --entrypoint sh quay.io/minio/minio -c 'mkdir -p /data/vx-cache && minio server /data'
-echo "### up"; docker compose up -d 2>&1 | tail -8; sleep 12
+echo "### up"; docker compose up -d --quiet-pull 2>&1 | tail -8; sleep 12
 docker compose ps; docker compose logs 2>&1 | tail -20
 for p in 8080 8081 8082; do echo "-- $p"; curl -s -m5 http://localhost:$p/v1/capabilities; echo; done
 curl -s http://localhost:8080/v1/sessions/$(uuidgen)/socket; echo
@@ -43,6 +49,6 @@ echo "### all three replaced"; (cd "$D"; docker compose down 2>&1 | tail -3; doc
 echo "### server away"; (cd "$D"; docker compose stop cache history 2>&1 | tail -2); wipe; npx vx run build --all; echo "exit $?"
 (cd "$D"; docker compose start cache history; sleep 40; docker compose ps; docker compose logs --tail 30)
 echo "### bun servers as the docs say"; cd "$D"; set -a; . ./.env; set +a
-ALLOW=$CACHE_ALLOW AUDIENCE=$CACHE_AUDIENCE S3_ENDPOINT=http://localhost:9000 timeout 20 bunx @vzn/vx-cache-server --port 9081 & ALLOW=$HISTORY_ALLOW AUDIENCE=x timeout 20 bunx @vzn/vx-history-server --db vx-history.sqlite --port 9082 & ALLOW=$DTE_ALLOW AUDIENCE=x timeout 20 bunx @vzn/vx-dte-server --port 9080 &
+ALLOW=$CACHE_ALLOW AUDIENCE=$CACHE_AUDIENCE S3_ENDPOINT=http://localhost:9000 timeout 20 bunx @vzn/vx-cache-server --port 9081 & ALLOW=$HISTORY_ALLOW AUDIENCE=http://localhost:9082 timeout 20 bunx @vzn/vx-history-server --db vx-history.sqlite --port 9082 & ALLOW=$DTE_ALLOW AUDIENCE=http://localhost:9080 timeout 20 bunx @vzn/vx-dte-server --port 9080 &
 sleep 14; for p in 9080 9081 9082; do curl -s -m5 http://localhost:$p/v1/capabilities; echo; done; wait
 true
