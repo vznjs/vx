@@ -19,14 +19,7 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { repo: novu, ref: e54fd2f55 }
-          - { repo: strapi, ref: e54fd2f55 }
-          - { repo: tanstack-router, ref: e54fd2f55 }
           - { repo: calcom, ref: e54fd2f55 }
-          - { repo: react-email, ref: e54fd2f55 }
-          - { repo: refine, ref: e54fd2f55 }
-          - { repo: payload, ref: e54fd2f55 }
-          - { repo: tanstack-query, ref: e54fd2f55 }
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -51,5 +44,6 @@ jobs:
         if: always()
         run: |
           cd ~/.vx-nightly/${{ matrix.repo }}
+          VX_CACHE_DIR=.vx/cache ~/.vx-nightly/vx lock 2>&1 | tail -60 || true
           for f in .vx-bench-vx-*.log; do echo "=== $f"; tail -c 12000 "$f"; done
           git status --short | head -20
