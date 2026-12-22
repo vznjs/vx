@@ -446,6 +446,69 @@ const distRewritten = (id: string, title: string, deep: boolean) =>
     ],
   })
 
+/**
+ * lib's `src/shared` links to a folder of the repository; a file in it is edited while the app
+ * builds on lib, whose own build came from the cache, and put back. `linked: false`: the folder is lib's own.
+ */
+const linkedUnderEdited = (id: string, title: string, linked: boolean) => {
+  const file = linked ? 'shared/c.txt' : 'packages/lib/src/shared/c.txt'
+  return defineCase({
+    id,
+    category: 'cache',
+    kind: 'correctness',
+    title,
+    why: 'Packages share icons, schemas or snippets through a link to one folder. An app that bundles the package from source reads the file as it is at that moment. Stored under the text from before the edit, the build comes back once the edit is undone.',
+    from: ['upstream-input-moved'],
+    workspace: {
+      projects: {
+        lib: {
+          tasks: {
+            build: {
+              command: 'mkdir -p dist && cat src/shared/c.txt > dist/o.txt',
+              inputs: ['src/**'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'src/a.txt': 'A\n', '.gitignore': 'dist/\n' },
+        },
+        app: {
+          deps: ['lib'],
+          tasks: {
+            build: {
+              command: `mkdir -p dist ../../${MEET} && touch ../../${MEET}/started && ${hold('changed')} && cat src/a.txt ../lib/src/shared/c.txt > dist/o.txt`,
+              dependsOn: ['^build'],
+              inputs: ['src/**'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'src/a.txt': '1\n', '.gitignore': 'dist/\n' },
+        },
+        dev: {
+          tasks: {
+            build: {
+              command: `mkdir -p ../../${MEET} && ${hold('started')} && printf 'MID\n' > ../../${file} && touch ../../${MEET}/changed`,
+              cache: false,
+            },
+          },
+        },
+      },
+    },
+    steps: [
+      { write: { [file]: 'old\n' } },
+      ...(linked ? [{ link: { 'packages/lib/src/shared': '../../../shared' } }] : []),
+      { commit: 'shared' },
+      { run: 'build', projects: ['lib'], expect: { exit: 0 } },
+      { run: 'build', expect: { exit: 0, files: { [APP]: '1\nMID\n' } } },
+      { write: { [file]: 'old\n', 'packages/app/dist': null } },
+      {
+        run: 'build',
+        projects: ['app'],
+        expect: { exit: 0, files: { [APP]: '1\nold\n' } },
+      },
+    ],
+  })
+}
+
 /** A dev server's source edited while a cached e2e test behind it runs, and put back once the run is over. */
 const serverEdited = (id: string, title: string, edited: boolean) =>
   defineCase({
@@ -629,6 +692,17 @@ export default [
   serverEdited(
     'cache/finder-server-source-unedited-mid-test',
     'A test against a dev server whose source nobody edits gives the same result again',
+    false,
+  ),
+  linkedUnderEdited(
+    'cache/finder-linked-folder-of-a-package-edited-mid-run-not-replayed',
+    'A file behind a linked folder of a package, edited while an app builds on it, does not come back in the app',
+    true,
+  ),
+  // The control: the folder is the package's own.
+  linkedUnderEdited(
+    'cache/finder-own-folder-of-a-package-edited-mid-run-not-replayed',
+    'A package’s source edited while an app builds on it does not come back in the app',
     false,
   ),
 ]
