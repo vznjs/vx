@@ -8,7 +8,7 @@
 
 import type { Database } from 'bun:sqlite'
 import { lazyStatement, isIndexFull, isIndexLocked } from '../index-db/index.js'
-import { lstatSync, readlinkSync } from 'node:fs'
+import { lstatSync, readlinkSync, statSync } from 'node:fs'
 import { open } from 'node:fs/promises'
 import path from 'node:path'
 
@@ -391,7 +391,9 @@ export class FileHashStore {
     let bytes: Uint8Array
     try {
       const file = Bun.file(filePath)
-      const size = file.size
+      // Not `file.size`: 0 when the stat fails, and `bytes()` then answers an
+      // empty file, whose digest the memo kept under the file's real stat.
+      const size = statSync(filePath).size
       if (size > STREAM_HASH_BYTES) {
         const streamed = await this.hashStream(filePath, size)
         if (streamed !== undefined) return streamed
