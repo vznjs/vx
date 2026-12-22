@@ -512,7 +512,7 @@ async function clearHeld(
     t === named
       ? vxCacheEntries(t).map((e) => path.join(t, e))
       : linked && t === own
-        ? [...vxCacheEntries(t), 'compiled', 'first-commit']
+        ? [...vxCacheEntries(t), 'compiled', 'committed', 'first-commit', 'kept']
             .map((e) => path.join(t, e))
             .filter((e) => existsSync(e))
         : [t]

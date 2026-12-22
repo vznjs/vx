@@ -56,6 +56,7 @@ function fake(f: Fake = {}): { m: MissRun; ran: Attempts; warned: string[] } {
       workspaceRoot: '/ws',
       cache: { hasRemote: false } as unknown as CacheLayer,
       runStartHrTimeNs: 0n,
+      runStartedAtMs: Date.now(),
       keyedProjects: () => new Set(),
       // `'unchecked'` keeps the re-check off the disk: the key holds unless
       // the describe already disagreed.

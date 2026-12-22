@@ -36,6 +36,7 @@ src/cache/save.ts
 src/cache/scoped-cache.ts
 src/cache/store-index.ts
 src/cache/tar-stream.ts
+src/cache/unswept.ts
 src/cache/zstd.ts
 src/cli/cache.ts
 src/cli/completions.ts
@@ -128,6 +129,8 @@ src/orchestrator/attempt-request.ts
 src/orchestrator/attempt.ts
 src/orchestrator/cached-task.ts
 src/orchestrator/command-windows.ts
+src/orchestrator/committed-notes.ts
+src/orchestrator/default-build-order.ts
 src/orchestrator/deferred-outputs.ts
 src/orchestrator/doctor.ts
 src/orchestrator/download-policy.ts
@@ -135,13 +138,16 @@ src/orchestrator/excluded-keys.ts
 src/orchestrator/execute-args.ts
 src/orchestrator/execute-task.ts
 src/orchestrator/fingerprint-watch.ts
+src/orchestrator/found-outputs.ts
 src/orchestrator/graph-memo.ts
 src/orchestrator/graph-stage.ts
 src/orchestrator/held-servers.ts
 src/orchestrator/hit-restore.ts
 src/orchestrator/index.ts
 src/orchestrator/input-recheck.ts
+src/orchestrator/kept-notes.ts
 src/orchestrator/keyed-projects.ts
+src/orchestrator/late-servers.ts
 src/orchestrator/live-usage.ts
 src/orchestrator/local-executor.ts
 src/orchestrator/local-floor.ts
@@ -178,6 +184,7 @@ src/orchestrator/run-settings.ts
 src/orchestrator/run-stop.ts
 src/orchestrator/run.ts
 src/orchestrator/save-lane.ts
+src/orchestrator/settle-unswept.ts
 src/orchestrator/shell-verdict.ts
 src/orchestrator/signals.ts
 src/orchestrator/stable-keys.ts

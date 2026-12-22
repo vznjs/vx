@@ -162,6 +162,27 @@ describe('vx run inside a task', () => {
     }
   }, 30_000)
 
+  // A terminal, an editor or `tmux` a task opened outlives the run and keeps
+  // its variables: every `vx run` in it was refused for good.
+  it('is allowed once the vx that started the task is gone', async () => {
+    await addProject(
+      root,
+      'app',
+      `export default { tasks: { lint: { exec: { command: 'echo lint' } } } }`,
+    )
+    const gone = Bun.spawn(['true'])
+    await gone.exited
+    const from = (pid: number) => ({
+      VX_RUN_WORKSPACE: root,
+      VX_RUN_TASK: 'app#term',
+      VX_RUN_TREE: `${pid}.x.1`,
+    })
+    const after = await runVx(root, ['lint', '--all'], from(gone.pid))
+    expect([after.code, after.text]).toEqual([0, expect.not.stringContaining('inside its own')])
+    const during = await runVx(root, ['lint', '--all'], from(process.pid))
+    expect([during.code, during.text]).toEqual([1, expect.stringContaining('inside its own')])
+  }, 30_000)
+
   // An empty marker is unset, as every empty VX_* variable is: resolved,
   // '' named the cwd, so a run from the root was refused as nested (and
   // the run lock's check refused it the same way).

@@ -1,5 +1,6 @@
 import { lstatSync, type Stats, statfsSync } from 'node:fs'
 import path from 'node:path'
+import { notedCommitted } from './committed-notes.js'
 import type { InputStability, TaskConfig } from '../config.js'
 import {
   type FoldMemo,
@@ -51,6 +52,7 @@ import {
   taskEnvSource,
   UserError,
   xxh3hex,
+  machineParallelism,
 } from '../util/index.js'
 import { VERSION } from '../version.js'
 import { outputsLeft } from './run-report.js'
@@ -292,7 +294,7 @@ async function taskHash(args: ComputeHashArgs): Promise<string> {
       return known
     }
     const key = await derive()
-    folds.set(args.node.id, probe, key)
+    if (filesToken(inputsArgs(args)) === token) folds.set(args.node.id, probe, key)
     return key
   } finally {
     end()
@@ -372,7 +374,9 @@ export async function keyOrDescribe(
   const end = span('task hash')
   try {
     const described = await describeTaskInputs(args)
-    if (folds !== undefined && token !== undefined)
+    // A listing dropped while a runtime probe ran (a server or a task beside
+    // it) had the files read as they are now: the token names what they were.
+    if (folds !== undefined && token !== undefined && filesToken(inputsArgs(unrowed)) === token)
       folds.set(
         args.node.id,
         probe ?? FOLD_PARTS.token(FOLD_MEMO_VERSION, { head: described.head(), files: token })!,
@@ -423,7 +427,7 @@ async function knownIdentities(
  * Moves every remembered fold: bump it when what a token stands for
  * changes, as when `resolveFiles` picks other files from the same records.
  */
-const FOLD_MEMO_VERSION = 'fold-memo-v1'
+const FOLD_MEMO_VERSION = 'fold-memo-v2'
 
 /** A task's fold up to its files (`foldHead`) and the token of the files it would resolve. */
 const FOLD_PARTS = memoParts<{ head: bigint; files: string }>({
@@ -728,6 +732,32 @@ export async function movedInput(
   return undefined
 }
 
+/**
+ * Beside `first`, the other inputs written during the command, or gone since.
+ * Under `byBytes` (`strategy: 'mutable'`) one rewritten with its own bytes is
+ * none.
+ */
+export async function movedWith(
+  first: InputFact,
+  facts: readonly InputFact[],
+  cache: CacheLayer,
+  commandFrom: number,
+  byBytes: boolean,
+): Promise<string[]> {
+  const out: string[] = []
+  for (const f of facts) {
+    if (f.path === first.path || f.digest === ABSENT_INPUT) continue
+    const ctimeMs = heldStat(f.path)?.ctimeMs
+    if (ctimeMs !== undefined) {
+      if (!writtenDuring(ctimeMs, commandFrom, f.ctimeMs)) continue
+      if (byBytes && (await cache.memo.hashFile(f.path).catch(() => undefined)) === f.digest)
+        continue
+    }
+    out.push(f.path)
+  }
+  return out
+}
+
 /** Linux statfs magics of file systems whose stamps a server's clock sets. */
 const NETWORK_FS = new Set([
   0x6969, // nfs
@@ -870,6 +900,37 @@ function inputsArgs(args: ComputeHashArgs): ResolveInputsArgs {
   }
 }
 
+/**
+ * Start each task's probes at once, for keys taken one after another: a cached
+ * run and a plan waited for one project's command before the next one's began.
+ * The answers land in the run's memo; a probe that fails is that key's to say.
+ * A task's worth per core: 1,000 packages asking `node -v` each started 1,000.
+ */
+export function askProbes(
+  nodes: Iterable<TaskNode>,
+  argsOf: (node: TaskNode) => ComputeHashArgs,
+): void {
+  const asking = [...nodes].filter(({ config: { inputs } }) =>
+    [inputs?.runtime, inputs?.workspaceRuntime].some((c) => (c?.length ?? 0) > 0),
+  )
+  let next = 0
+  const lane = async (): Promise<void> => {
+    while (next < asking.length) await ask(asking[next++]!)
+  }
+  const ask = async (node: TaskNode): Promise<void> => {
+    const { runtime, workspaceRuntime } = node.config.inputs!
+    await resolveInputs({
+      ...inputsArgs(argsOf(node)),
+      inputs: {
+        files: [],
+        ...(runtime !== undefined ? { runtime } : {}),
+        ...(workspaceRuntime !== undefined ? { workspaceRuntime } : {}),
+      },
+    }).catch(() => {})
+  }
+  for (let i = Math.min(asking.length, machineParallelism()); i > 0; i--) void lane()
+}
+
 /** How long a task waits on its probes: its timeout, `exec.timeout` beating the run's. */
 function probeTimeoutOf(
   cfg: TaskConfig,
@@ -956,7 +1017,7 @@ async function resolveKeyInput(
   if (!skipFiles && (cfg.inputs?.workspaceFiles?.length ?? 0) > 0) {
     const wsOids = args.gitFilesCache?.oidsFor(args.workspaceRoot)
     if (wsOids !== undefined && wsOids !== fileHashes) {
-      fileHashes = fileHashes === undefined ? wsOids : new Map([...wsOids, ...fileHashes])
+      fileHashes = fileHashes === undefined ? wsOids : layered(wsOids, fileHashes)
     }
   }
   const taskConfigHash = hashTaskConfig(cfg, args.hashCache)
@@ -986,7 +1047,7 @@ async function resolveKeyInput(
   }
   const held = skipFiles ? undefined : await heldOutputs(args, files)
   if (held === undefined) return { input, listings: resolved.listings }
-  const merged = fileHashes === undefined ? held : new Map([...fileHashes, ...held])
+  const merged = fileHashes === undefined ? held : layered(fileHashes, held)
   return { input: { ...input, fileHashes: merged }, listings: resolved.listings, held }
 }
 
@@ -1027,11 +1088,24 @@ async function heldOutputs(
 }
 
 /**
+ * As `heldOutputs`, for a task whose inputs nothing described (uncached, or
+ * under `--no-cache`): a clean before a run is the run's, not the cache's.
+ */
+export async function heldOutputsUnkeyed(
+  args: ComputeHashArgs,
+): Promise<ReadonlyMap<string, string> | undefined> {
+  const staged = args.gitFilesCache?.stagedOids
+  return staged === undefined || staged.size === 0
+    ? undefined
+    : heldOutputs(args, [...staged.keys()])
+}
+
+/**
  * A tracked file's lstat, or undefined where none can be: under a folder that
  * became a link to itself (ELOOP) too. A tracked `src/d/e` there failed the
  * key "internal error ... ELOOP" (2026-11-29); it is no proof of anything.
  */
-function heldStat(abs: string): Stats | undefined {
+export function heldStat(abs: string): Stats | undefined {
   try {
     return lstatOrAbsent(abs)
   } catch (err) {
@@ -1039,6 +1113,24 @@ function heldStat(abs: string): Stats | undefined {
     throw err
   }
 }
+
+/** `over`'s entries before `base`'s, with neither copied: a base holds every file of the workspace. */
+class Layered extends Map<string, string> {
+  constructor(
+    private readonly base: ReadonlyMap<string, string>,
+    private readonly over: ReadonlyMap<string, string>,
+  ) {
+    super()
+  }
+  override get(k: string): string | undefined {
+    return this.over.get(k) ?? this.base.get(k)
+  }
+  override has(k: string): boolean {
+    return this.over.has(k) || this.base.has(k)
+  }
+}
+const layered = (base: ReadonlyMap<string, string>, over: ReadonlyMap<string, string>) =>
+  new Layered(base, over)
 
 const foldedOf = new WeakMap<GitFilesCache, ReadonlySet<string>>()
 
@@ -1060,9 +1152,28 @@ function foldedIdentities(
     if (st?.isFile() === true)
       probes.push({ ino: st.ino, ctimeMs: st.ctimeMs, rel: relPosix(workspaceRoot, abs), oid })
   }
-  proven = memo.foldedStamps?.(probes) ?? new Set<string>()
+  proven = new Set([
+    ...(memo.foldedStamps?.(probes) ?? []),
+    ...notedCommitted(workspaceRoot, probes),
+  ])
   foldedOf.set(run, proven)
   return proven
+}
+
+/**
+ * Whether `abs` held bytes a user left there as the run started: changed
+ * from what git holds, and by no task of ours (`foldedIdentities`).
+ */
+export function editedByHand(
+  run: GitFilesCache,
+  memo: CacheLayer['memo'],
+  workspaceRoot: string,
+  abs: string,
+): boolean {
+  if (!run.stagedOids.has(abs)) return false
+  const rel = `${relPosix(workspaceRoot, abs)}\0`
+  for (const p of foldedIdentities(run, memo, workspaceRoot)) if (p.startsWith(rel)) return false
+  return true
 }
 
 /**

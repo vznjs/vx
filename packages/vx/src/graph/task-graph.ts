@@ -1965,16 +1965,16 @@ function collide(
  */
 export function outputTakenBack(output: string, negatives: readonly string[]): boolean {
   if (negatives.length === 0) return false
-  const neg = asTrees(negatives)
+  const neg = takers(negatives)
   const taken = (t: string): boolean =>
-    neg.some(
-      (n) =>
-        n === t ||
-        covers(n, t) ||
-        (isLiteralPattern(t)
-          ? // `!**/gen/**` takes back the folder `src/gen` as `!src/gen/**` does.
-            taskGlob(n).match(t) || (n.endsWith('/**') && within(n, `${t}/**`))
-          : within(n, t)),
+    neg.forms.has(t) ||
+    (neg.root && covers('**', t)) ||
+    underOne(neg.dirs, staticPrefix(t)) ||
+    neg.wild.some((n) =>
+      isLiteralPattern(t)
+        ? // `!**/gen/**` takes back the folder `src/gen` as `!src/gen/**` does.
+          taskGlob(n).match(t) || (n.endsWith('/**') && within(n, `${t}/**`))
+        : within(n, t),
     )
   return braceAlternatives(output).every((alt) => {
     const trees = asTrees([alt])
@@ -2018,6 +2018,45 @@ function within(wide: string, narrow: string): boolean {
     )
   }
   return at(0, 0)
+}
+
+interface Takers {
+  size: number
+  forms: ReadonlySet<string>
+  /** One takes back the whole root. */
+  root: boolean
+  /** The directories the others take back whole. */
+  dirs: ReadonlySet<string>
+  /** Those with a wildcard before their end: each is matched. */
+  wild: readonly string[]
+}
+
+/** A list is asked about every output of its project: its patterns are read once. */
+const takersOf = new WeakMap<readonly string[], Takers>()
+
+function takers(negatives: readonly string[]): Takers {
+  const had = takersOf.get(negatives)
+  if (had !== undefined && had.size === negatives.length) return had
+  const trees = asTrees(negatives)
+  const whole = trees.filter((n) => !WHOLE_ROOT.has(normalizeGlob(n)))
+  const made: Takers = {
+    size: negatives.length,
+    forms: new Set(trees),
+    root: whole.length < trees.length,
+    dirs: new Set(whole.flatMap((n) => wholeSubtreePrefixes([n])?.[0] ?? [])),
+    wild: whole.filter((n) => !isLiteralPattern(n) && wholeSubtreePrefixes([n]) === null),
+  }
+  takersOf.set(negatives, made)
+  return made
+}
+
+/** Is `p`, or a directory above it, in `dirs`? */
+function underOne(dirs: ReadonlySet<string>, p: string): boolean {
+  if (dirs.size === 0) return false
+  for (let at = p; ; at = at.slice(0, at.lastIndexOf('/'))) {
+    if (dirs.has(at)) return true
+    if (!at.includes('/')) return false
+  }
 }
 
 /**

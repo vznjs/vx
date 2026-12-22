@@ -50,7 +50,7 @@ export function tieredReverseDepCount(
   if (!linked) for (const id of exec.keys()) counts.set(id, 0)
   let feeds = false
   for (const node of exec.values()) {
-    const weight = 1 + counts.get(node.id)!
+    const weight = own(node) + counts.get(node.id)!
     for (const dep of node.deps) {
       if (!restoreTier.has(dep) || !nodes.has(dep)) continue
       counts.set(dep, (counts.get(dep) ?? 0) + weight)
@@ -191,6 +191,9 @@ function topoOrder({ offset, dependents, indegree }: DependentLists): {
   return { topo, tail }
 }
 
+/** What a task weighs: a group runs nothing, so nothing waits on it but what it gates. */
+const own = (node: TaskNode): number => (node.config.exec === undefined ? 0 : 1)
+
 /** Set bits in a 32-bit word (SWAR popcount). */
 function popcount(v: number): number {
   v = v - ((v >>> 1) & 0x55555555)
@@ -199,15 +202,12 @@ function popcount(v: number): number {
 }
 
 /**
- * For each task, how many other tasks are transitively blocked on it. The
+ * For each task, how many other tasks (groups run nothing and count for none)
+ * are transitively blocked on it. The
  * highest go first: they unlock the most work and minimize idle workers at the
  * end. Nx ranks by direct dependents only.
  */
-export function computeReverseDepCount(
-  nodes: ReadonlyMap<string, TaskNode>,
-  /** Count only these dependents (the exec tier); every one when absent. */
-  counted?: ReadonlyMap<string, unknown>,
-): Map<string, number> {
+export function computeReverseDepCount(nodes: ReadonlyMap<string, TaskNode>): Map<string, number> {
   // Exact transitive counts need closure sets (diamonds double-count when
   // summed). String sets are O(N²) and took 8.5s on 1,090 packages; bitsets
   // are O(E·N/32) over N²/8 bits (3,270 tasks ≈ 1.3 MB), single-digit ms.
@@ -237,9 +237,8 @@ export function computeReverseDepCount(
   }
   const words = (tail + 31) >>> 5
   const mask = new Uint32Array(words)
-  if (counted === undefined) mask.fill(0xffffffff)
-  else
-    for (let t = 0; t < tail; t++) if (counted.has(ids[topo[t]!]!)) mask[t >>> 5]! |= 1 << (t & 31)
+  for (let t = 0; t < tail; t++)
+    if (own(nodes.get(ids[topo[t]!]!)!) > 0) mask[t >>> 5]! |= 1 << (t & 31)
 
   // Reverse-topo sweeps, one per block of `span` words, counts summed over
   // blocks. All rows of all words (11.5 MB at 9,603 tasks) missed cache on
@@ -282,6 +281,7 @@ export function computeReverseDepCount(
  * The ready-queue baseline a workspace may pick in place of the default
  * (`schedule` in.vx/workspace.ts). Each ranks with no timings; a `schedule`
  * plugin's weights still sort above it, and it breaks their ties.
+ * A group weighs nothing itself: what waits behind it counts.
  *   - `most-work`: transitive dependents (`computeReverseDepCount`), the default.
  *   - `critical-path`: steps on the longest chain of dependents below a task.
  *   - `direct-dependents`: direct dependents only, Nx's rule.
@@ -309,12 +309,41 @@ export function strategyPriorities(
     }
   }
   if (strategy === 'direct-dependents') {
-    for (const id of nodes.keys()) out.set(id, dependents.get(id)?.length ?? 0)
+    // The tasks behind a group stand in its place, each group walked once.
+    const behind = new Map<string, ReadonlySet<string>>()
+    const direct = (id: string): ReadonlySet<string> => {
+      const waiting = new Set<string>()
+      for (const d of dependents.get(id) ?? []) {
+        if (own(nodes.get(d)!) > 0) waiting.add(d)
+        else for (const t of behind.get(d)!) waiting.add(t)
+      }
+      return waiting
+    }
+    for (const id of dependentsFirst(nodes, dependents)) {
+      const waiting = direct(id)
+      out.set(id, waiting.size)
+      if (own(nodes.get(id)!) === 0) behind.set(id, waiting)
+    }
+    for (const id of nodes.keys()) if (!out.has(id)) out.set(id, 0)
     return out
   }
   // Longest chain below each task, dependents first: a task's depth is one
-  // more than its deepest dependent's. Iterative, as a deep chain would
-  // overflow a recursive walk.
+  // more than its deepest dependent's, a group's the same.
+  for (const id of dependentsFirst(nodes, dependents)) {
+    let depth = 0
+    for (const d of dependents.get(id) ?? [])
+      depth = Math.max(depth, out.get(d)! + own(nodes.get(d)!))
+    out.set(id, depth)
+  }
+  for (const id of nodes.keys()) if (!out.has(id)) out.set(id, 0)
+  return out
+}
+
+/** Each task after every task that waits on it. Iterative: a deep chain overflows a recursive walk. */
+function* dependentsFirst(
+  nodes: ReadonlyMap<string, TaskNode>,
+  dependents: ReadonlyMap<string, readonly string[]>,
+): Generator<string> {
   const left = new Map<string, number>()
   const ready: string[] = []
   for (const id of nodes.keys()) {
@@ -324,9 +353,7 @@ export function strategyPriorities(
   }
   while (ready.length > 0) {
     const id = ready.pop()!
-    let depth = 0
-    for (const d of dependents.get(id) ?? []) depth = Math.max(depth, out.get(d)! + 1)
-    out.set(id, depth)
+    yield id
     for (const dep of nodes.get(id)!.deps) {
       if (!nodes.has(dep)) continue
       const n = left.get(dep)! - 1
@@ -334,8 +361,6 @@ export function strategyPriorities(
       if (n === 0) ready.push(dep)
     }
   }
-  for (const id of nodes.keys()) if (!out.has(id)) out.set(id, 0)
-  return out
 }
 
 /**

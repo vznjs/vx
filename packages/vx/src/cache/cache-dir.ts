@@ -336,7 +336,9 @@ const VX_OWN = new Set([
   'cache.db-wal',
   'cache.db-shm',
   'compiled',
+  'committed',
   'first-commit',
+  'kept',
 ])
 
 // What marks a project or workspace directory: a vx config, the workspace file,
