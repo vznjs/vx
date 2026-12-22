@@ -395,6 +395,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'init',
     'init-global-berry',
     'init-lockfile-plugin.unsafe',
+    'init-no-global.unsafe',
     'init-next-task',
     'init-no-manifest',
     'inspect-no-create',

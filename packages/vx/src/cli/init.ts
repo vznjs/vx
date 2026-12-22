@@ -333,8 +333,9 @@ async function install(
   pkgRoot: string | null,
   dry: boolean,
   plugins: readonly string[] = [],
-): Promise<string[]> {
-  if (VERSION === '0.0.0') return []
+  hasProject = pkgRoot !== null,
+): Promise<{ ran: string[]; noGlobal?: string }> {
+  if (VERSION === '0.0.0') return { ran: [] }
   const version = initVersion(await targetVersion(undefined, 'vx init'))
   const steps = initInstalls(
     version,
@@ -344,7 +345,9 @@ async function install(
     process.execPath,
     plugins,
   )
-  if (dry) return steps.map((s) => s.argv.join(' '))
+  if (dry) return { ran: steps.map((s) => s.argv.join(' ')) }
+  const ran: string[] = []
+  let noGlobal: string | undefined
   for (const s of steps) {
     const bin = Bun.which(s.argv[0]!, { PATH: process.env['PATH'] ?? '' })
     if (bin === null) {
@@ -370,6 +373,12 @@ async function install(
       said += text
     }
     const code = await proc.exited
+    // A global folder that is not this user's (a system Node, no `pnpm setup`)
+    // stops nothing where the project gets a vx of its own.
+    if (code !== 0 && s.cwd === null && hasProject) {
+      noGlobal = `no global vx: ${s.argv.join(' ')} failed (exit ${code})`
+      continue
+    }
     if (code !== 0) {
       const missing = notServed(said)
       const tooYoung =
@@ -387,8 +396,15 @@ async function install(
           : `vx init: the npm registry does not serve ${missing} yet (404), as a release can take minutes to reach it; run the same vx init command again`,
       )
     }
+    ran.push(s.argv.join(' '))
   }
-  return steps.map((s) => s.argv.join(' '))
+  return { ran, ...(noGlobal === undefined ? {} : { noGlobal }) }
+}
+
+/** What starts a project's own bin, with its own manager. */
+function binRunner(pkgRoot: string): string {
+  const manager = projectManager(pkgRoot, process.execPath)
+  return { npm: 'npx', pnpm: 'pnpm exec', yarn: 'yarn', bun: 'bunx' }[manager]
 }
 
 /** Before anything is installed or written: what init writes imports a plugin. */
@@ -641,7 +657,7 @@ async function starter(
       : null
   if (plugin === 'yarn') refusePlugAndPlay(pkgRoot!)
   const plugins = plugin === null ? [] : ['@vzn/vx-lockfile']
-  const installs = args.json === true || args.dry ? await install(pkgRoot, true, plugins) : []
+  const installs = args.json === true || args.dry ? (await install(pkgRoot, true, plugins)).ran : []
   const ext = args.mjs ? 'mjs' : 'ts'
   const config = `vx.config.${ext}`
   const files: { path: string; contents: string }[] = []
@@ -724,7 +740,8 @@ async function starter(
     return 0
   }
   for (const f of files) refuseSymlink(path.join(root, f.path), root)
-  const ran = await install(pkgRoot, false, plugins)
+  const { ran, noGlobal } = await install(pkgRoot, false, plugins)
+  if (noGlobal !== undefined) notes.push(`${noGlobal}; the project's own runs`)
   if (ran.length > 0) rows.push(['installed', ...ran])
   for (const f of files) {
     await writeNoFollow(path.join(root, f.path), f.contents, root).catch(
@@ -742,11 +759,14 @@ async function starter(
   // The lock that follows loads the workspace file just written.
   workspaceFileWritten()
   const lock = await lockAfterMigration(root)
+  // With no global vx, the lines to type start the project's own.
+  const own = (line: string): string =>
+    noGlobal === undefined ? line : line.replace(/\bvx (?=lock|run)/g, `${binRunner(pkgRoot!)} vx `)
   rows.push(['lock', lock.code === 0 ? lock.said.replace(/^locked /, '') : 'not written'], null, [
     'next',
     lock.code === 0
-      ? await runNext(root, kept, noGit, gitInit, next)
-      : `fix the above, then vx lock and ${next}`,
+      ? own(await runNext(root, kept, noGit, gitInit, next))
+      : own(`fix the above, then vx lock and ${next}`),
   ])
   ui.print('out', ui.report(`vx init ${VERSION}`, rows))
   // A run reads only the lock: init without one is not done, as vx-migrate exits.
@@ -835,7 +855,10 @@ async function migrate(dirs: readonly string[], args: InitArgs): Promise<number>
   const root = dirs.find(adoptsFrom)
   if (root !== undefined) refusePlugAndPlay(root)
   // vx-migrate installs the project's own vx.
-  if (!args.dry) await install(null, false)
+  if (!args.dry) {
+    const { noGlobal } = await install(null, false, [], true)
+    if (noGlobal !== undefined) ui.say('warn', `vx init: ${noGlobal}; the project's own runs`)
+  }
   // An exact version: `bun x` may answer `@latest` from its cache.
   const latest =
     VERSION === '0.0.0' ? 'latest' : initVersion(await targetVersion(undefined, 'vx init'))

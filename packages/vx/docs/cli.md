@@ -1852,7 +1852,7 @@ Progress and notifications:
 Links:
 
 - Terminals known to open OSC 8 links: Ghostty, iTerm2 3.1+, WezTerm,
-  VS Code, kitty, Konsole, VTE terminals, and the one `WT_SESSION` names.
+  kitty, Konsole, VTE terminals, and the one `WT_SESSION` names.
 - Never inside tmux or screen.
 - There, a failed task's frame links each path that names a file from the
   task's project, else from the workspace root: `src/a.ts:12:5`,
@@ -4397,7 +4397,6 @@ The path names the install:
 | pnpm global            | `…/pnpm/global/…`, `$PNPM_HOME/global/<n>`             | `pnpm add -g @vzn/vx@<v>`                      |
 | bun global             | `~/.bun/install/global`, `$BUN_INSTALL/install/global` | `bun add -g @vzn/vx@<v>`                       |
 | yarn global            | `…/yarn/global/…`                                      | `yarn global add @vzn/vx@<v>`                  |
-| mise                   | `…/mise/installs/npm-…`                                | `mise use -g npm:@vzn/vx@<v>`                  |
 | a project's dependency | the package.json that lists `@vzn/vx`                  | its manager's add, same field                  |
 
 A pnpm 11+ global, or a project under `enableGlobalVirtualStore`, runs from
@@ -4606,7 +4605,8 @@ devDependency with your workspace's own package manager.
 - Under pnpm, a plain `pnpm install` follows, as `vx upgrade` does.
 - The latest version is read from the registry that manager is
   configured for ([Which registry](#which-registry)).
-- A failed install stops init.
+- A failed install stops init. A failed global one does not where the
+  project has its own vx: the `next` line then starts that one.
 - Yarn's Plug'n'Play is refused before anything is written: plugins load
   from `node_modules`. Set `nodeLinker: node-modules` in `.yarnrc.yml`.
 - Before the first install there is no lockfile, so init declares the
@@ -7401,8 +7401,6 @@ The `cache` legend reads per layer: `local 1✓ 1∅ 2↓ 1↑ · remote 3↓ 4�
 - With several remotes, a task one of them restored is `↓`, whatever another answered.
 - `✗` is not a remote the run turned off (a refused token, no answer).
   That is the run's, on the `warn` row, and its tasks count as the others.
-- `12 success (1 on a retry: p7#test)`: a task that failed and passed when
-  run again. It names three at most.
 - `tasks     1 failed · 3 success · 4 total`: a pipe with no colour (an
   agent's shell) gets no bars, only each row's legend.
 - The region stays through vx's closing steps, worker rows gone. The
