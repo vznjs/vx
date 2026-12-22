@@ -54,6 +54,7 @@ const {
   UserError,
   xxh3hex,
   toRealPath,
+  atOrUnder,
   unique,
 } = sandboxHost
 
@@ -523,6 +524,12 @@ export const runtimeOwn = new Set<string>()
 const SOCKETS =
   /^(?:srt-obs-[^/]+(?:\/s[0-9a-f]+\.sock)?|srt-mux-\d+-[0-9a-z]+\.sock|claude-(?:http|socks)-[0-9a-f]+\.sock)$/
 
+/** Whether a read deny covers the host's temp directory. */
+export function deniesTemp(denied: readonly string[]): boolean {
+  const tmp = toRealPath(os.tmpdir())
+  return denied.some((d) => atOrUnder(tmp, toRealPath(d)))
+}
+
 export function runtimeBinds(wrapped: string): string[] {
   const tmp = toRealPath(os.tmpdir()) + path.sep
   const out: string[] = []
@@ -836,6 +843,12 @@ export async function initSandbox(own?: SessionNeeds): Promise<void> {
   }
   // Before SRT starts, so the very first task already has one.
   await mkdir(sandboxTmpdir(), { recursive: true })
+  // bwrap mounts by the real path: a socket named through a link has no
+  // folder to be mounted in.
+  if (process.platform === 'linux') {
+    const tmp = os.tmpdir()
+    if (toRealPath(tmp) !== tmp) process.env['TMPDIR'] = toRealPath(tmp)
+  }
   const { SandboxManager, NetworkConfigSchema } = await loadSrt()
   assertDomains(NetworkConfigSchema, opts.allowedDomains ?? [], opts.deniedDomains ?? [])
   scopedDenyScan = process.platform === 'linux' && canScopeDenyScan(process.cwd())

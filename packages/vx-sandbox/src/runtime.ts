@@ -118,6 +118,7 @@ import {
   type SrtTaskConfig,
   wrapForTask,
   runtimeBinds,
+  deniesTemp,
   runAllowsHosts,
   runAllowed,
   afterCommand,
@@ -427,13 +428,17 @@ async function wrapIn(
   if (args.config.hermetic === true) {
     const reads = await hermeticReads()
     filesystem.denyRead.push(...reads.deny)
-    allowRead.push(...reads.allow, ...runtimeOwn)
+    allowRead.push(...reads.allow)
     // A program is run by the path PATH gave it, and SRT restores no link
     // that leaves its hidden top folder (`/usr/bin/setsid -> /bin/busybox`)
     // nor a linked folder on the way (`/run/current-system/sw/bin/bash`):
     // those are laid as links.
     if (process.platform === 'linux') links.push(...hermeticLinks(reads.allow, reads.spelled))
   }
+  // The host's temp directory in the workspace: a deny hides the runtime's
+  // sockets there, as a hermetic task's does.
+  const hidesOwn = args.config.hermetic === true || deniesTemp(filesystem.denyRead)
+  if (hidesOwn) allowRead.push(...runtimeOwn)
   // A socket the task was granted is there for it, hidden folder or not.
   if (process.platform === 'linux' && Array.isArray(args.config.unixSockets))
     allowRead.push(...args.config.unixSockets.filter((p) => isSocket(p)).flatMap(bothSpellings))
@@ -529,8 +534,12 @@ async function wrapIn(
       : { command: taggedCommand, forwards: false, traced: false, trace: undefined }
   // The tag leads: SRT keys a record by the wrap's first 100 characters,
   // and the proxy wait below is the same ~360 for every task.
+  // The runtime's own shells are bash, which warns on the task's stderr of an
+  // `LC_ALL` this machine lacks: they start without it, the command with it.
+  const locale = process.platform === 'linux' ? args.env['LC_ALL'] : undefined
   const inner = [
     process.platform === 'linux' ? `: 'vx-${tag}';` : '',
+    locale ? `export LC_ALL=${shellQuote(locale)} 2>/dev/null;` : '',
     ports.length > 0 ? portBridgeInner(ports, tag) : '',
     reach.length > 0 ? reachBridgeInner(reach, tag, hostHasIpv6(), later) : '',
     process.platform === 'linux' && SandboxManager.getLinuxHttpSocketPath() !== undefined
@@ -583,7 +592,7 @@ async function wrapIn(
         ? seatbeltBrackets(customConfig, baselines.allowRead)
         : customConfig,
   )
-  if (process.platform === 'linux' && args.config.hermetic === true) {
+  if (process.platform === 'linux' && hidesOwn) {
     const own = runtimeBinds(wrapped).filter((p) => !runtimeOwn.has(p))
     if (own.length > 0) {
       for (const p of own) runtimeOwn.add(p)
@@ -703,6 +712,7 @@ async function wrapIn(
   if (process.platform === 'linux') wrapped = withDevices(wrapped, args.config)
   if (process.platform === 'linux' && !hostHasIpv6())
     wrapped = `SOCAT_DEFAULT_LISTEN_IP=4 ${wrapped}`
+  if (locale) wrapped = `LC_ALL= ${wrapped}`
   if (bridged) {
     spawnHostBridges(tag)
     if (ports.length > 0) await hostBridgesListen(ports, tag)
