@@ -454,14 +454,11 @@ export function excludeSiblingOutputs(
   tasks.forEach((t, index) => {
     const inputs = inputsOf(t)
     if (inputs === undefined) return
-    // Kept beside the list, which grows by one `!` per writer.
-    let selects = positive(inputs.files)
-    const listed = new Set(inputs.files)
     for (const w of writers) {
       if (w.index === index) continue
       for (const out of w.files) {
-        if (listed.has(`!${out}`)) continue
-        const read = selects.filter(
+        if (inputs.files.includes(`!${out}`)) continue
+        const read = positive(inputs.files).filter(
           (g) =>
             outputsOverlap(g, out) &&
             (!isLiteralPattern(g) || !isFile(dir, g) || outputCovers(out, g)),
@@ -494,7 +491,7 @@ export function excludeSiblingOutputs(
         // a literal above. With no edge a `!` would cancel the glob, a `!`
         // the user never wrote that `vx lock` refuses (Nx, an output git
         // does not ignore): the reader runs uncached.
-        const inside = selects.filter((g) => globTakenBack(g, [out]) !== null)
+        const inside = positive(inputs.files).filter((g) => globTakenBack(g, [out]) !== null)
         // `{src,dist}/**` beside `dist/**`: dropped whole, src left the key.
         const part = inside.find((g) => globTakenBack(g, [out]) === 'part')
         const reached = reaches(tasks, index, w.index)
@@ -515,9 +512,8 @@ export function excludeSiblingOutputs(
         }
         if (inside.length > 0) {
           inputs.files = inputs.files.filter((g) => !inside.includes(g))
-          selects = positive(inputs.files)
           // Its `!` entries alone select nothing, which `vx lock` refuses.
-          if (selects.length === 0) inputs.files = []
+          if (positive(inputs.files).length === 0) inputs.files = []
           // A no-op with nothing left to key is a group: its dependsOn.
           const rest = inputs as Record<string, unknown>
           const material = ['workspaceFiles', 'env', 'runtime', 'workspaceRuntime']
@@ -528,10 +524,7 @@ export function excludeSiblingOutputs(
           )
             unkey(t.task!)
         }
-        if (selects.length > 0) {
-          inputs.files.push(`!${out}`)
-          listed.add(`!${out}`)
-        }
+        if (positive(inputs.files).length > 0) inputs.files.push(`!${out}`)
       }
     }
   })
@@ -556,16 +549,9 @@ function isFile(dir: string | undefined, path: string): boolean {
   }
 }
 
-/** Each list's tasks by name: asked per pair, so built once per list. */
-const indexOf = new WeakMap<readonly GeneratedTask[], Map<string, number>>()
-
 /** Does a same-project `dependsOn` path lead from task `from` to task `to`? */
 function reaches(tasks: readonly GeneratedTask[], from: number, to: number): boolean {
-  let byName = indexOf.get(tasks)
-  if (byName === undefined || byName.size !== tasks.length) {
-    byName = new Map(tasks.map((t, i) => [t.name, i]))
-    indexOf.set(tasks, byName)
-  }
+  const byName = new Map(tasks.map((t, i) => [t.name, i]))
   const seen = new Set([from])
   const queue = [from]
   for (let i = queue.shift(); i !== undefined; i = queue.shift()) {

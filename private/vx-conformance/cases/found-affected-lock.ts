@@ -264,7 +264,7 @@ export default [
         app: {
           tasks: {
             gen: {
-              command: 'tr a-z A-Z < schema/s.txt > src/routes.gen.txt',
+              command: 'mkdir -p src && tr a-z A-Z < schema/s.txt > src/routes.gen.txt',
               inputs: ['schema/**'],
               outputs: ['src/routes.gen.txt'],
             },
@@ -332,7 +332,7 @@ export default [
         app: {
           tasks: {
             css: {
-              command: 'cp style/a.scss src/app.css',
+              command: 'mkdir -p src && cp style/a.scss src/app.css',
               inputs: ['style/**'],
               outputs: ['src/*.css'],
             },
