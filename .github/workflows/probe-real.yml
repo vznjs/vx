@@ -18,7 +18,24 @@ jobs:
       fail-fast: false
       matrix:
         r:
-          - { name: tldraw, url: 'https://github.com/tldraw/tldraw', pm: yarn, plug: turbo }
+          - { name: fumadocs, url: 'https://github.com/fuma-nama/fumadocs', pm: pnpm, plug: turbo }
+          - { name: xstate, url: 'https://github.com/statelyai/xstate', pm: pnpm, plug: turbo }
+          - { name: t3-env, url: 'https://github.com/t3-oss/t3-env', pm: pnpm, plug: turbo }
+          - { name: create-t3, url: 'https://github.com/t3-oss/create-t3-app', pm: pnpm, plug: turbo }
+          - { name: streamdown, url: 'https://github.com/vercel/streamdown', pm: pnpm, plug: turbo }
+          - { name: liveblocks, url: 'https://github.com/liveblocks/liveblocks', pm: pnpm, plug: turbo }
+          - { name: drizzle, url: 'https://github.com/drizzle-team/drizzle-orm', pm: pnpm, plug: turbo }
+          - { name: inngest, url: 'https://github.com/inngest/inngest-js', pm: pnpm, plug: turbo }
+          - { name: flags, url: 'https://github.com/vercel/flags', pm: pnpm, plug: turbo }
+          - { name: workflow, url: 'https://github.com/vercel/workflow', pm: pnpm, plug: turbo }
+          - { name: radix, url: 'https://github.com/radix-ui/primitives', pm: pnpm, plug: turbo }
+          - { name: langfuse, url: 'https://github.com/langfuse/langfuse', pm: pnpm, plug: turbo }
+          - { name: ts-form, url: 'https://github.com/TanStack/form', pm: pnpm, plug: turbo }
+          - { name: ts-table, url: 'https://github.com/TanStack/table', pm: pnpm, plug: turbo }
+          - { name: semver, url: 'https://github.com/jscutlery/semver', pm: pnpm, plug: turbo }
+          - { name: nx-console, url: 'https://github.com/nrwl/nx-console', pm: pnpm, plug: turbo }
+          - { name: mf, url: 'https://github.com/module-federation/core', pm: pnpm, plug: turbo }
+          - { name: mastra, url: 'https://github.com/mastra-ai/mastra', pm: pnpm, plug: turbo }
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
