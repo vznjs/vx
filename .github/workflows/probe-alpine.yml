@@ -6,25 +6,9 @@ on:
 permissions:
   contents: read
 jobs:
-  versions:
+  hermetic:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        v: ['3.19', '3.20', '3.21', '3.22', '3.23', '3.24', '3.25']
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          docker run --rm -v "$PWD:/repo" -w /repo node:24-alpine${{ matrix.v }} sh -c '
-            true' 2>/dev/null; IMG=alpine:${{ matrix.v }}
-          docker run --rm -v "$PWD:/repo" -w /repo $IMG sh -c '
-            cat /etc/alpine-release; apk add --no-cache bash git python3 curl procps nodejs npm libstdc++ libgcc >/dev/null; apk info musl 2>/dev/null | head -1; nm -D /lib/ld-musl-x86_64.so.1 2>/dev/null | grep renameat2; grep -c renameat2 /lib/ld-musl-x86_64.so.1
-            mkdir /b; cd /b; npm pack @oven/bun-linux-x64-musl@1.4.5 >/dev/null 2>&1; tar xzf *.tgz; cp package/bin/bun /usr/local/bin/bun; bun --version; cd /repo; bun install --ignore-scripts 2>&1 | tail -1
-            echo "=== restore"; python3 probe/musl-restore.py /repo /usr/local/bin/bun 12; echo "=== guard"; bash probe/busybox-guard.sh /repo'
-  sandbox:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -32,14 +16,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: probe
-        run: |
+      - run: |
           docker run --rm --privileged -v "$PWD:/repo" -w /repo "${{ matrix.image }}" sh -c '
-            if command -v apk >/dev/null; then cat /etc/alpine-release; apk add --no-cache bash git python3 curl procps bubblewrap socat strace ripgrep nodejs npm jq >/dev/null; else apt-get update >/dev/null; apt-get install -y git python3 curl procps bubblewrap socat strace ripgrep nodejs npm jq >/dev/null; fi
+            if command -v apk >/dev/null; then apk add --no-cache bash git bubblewrap socat strace ripgrep >/dev/null; else apt-get update >/dev/null; apt-get install -y git bubblewrap socat strace ripgrep >/dev/null; fi
             git config --global --add safe.directory "*"; git config --global user.name a; git config --global user.email a@a; bun install --ignore-scripts 2>&1 | tail -1
-            echo "=== truncate"; TMPDIR=/tmp bash probe/truncate-refused.sh /repo
-            echo "=== sandbox suites"; cd packages/vx; export VX_REQUIRE_SANDBOX=1
-            mkdir -p /tmp/o; ls tests/*sandbox*.unsafe.test.ts tests/observe-helper.unsafe.test.ts tests/restore*.test.ts | xargs -P 4 -I{} sh -c "timeout 600 bun test --timeout 60000 ./{} > /tmp/o/\$(basename {}) 2>&1"
-            grep -ahE "^ *[0-9]+ (pass|skip|fail)$" /tmp/o/* | awk "{a[\$2]+=\$1}END{for(k in a)print k,a[k]}"
-            grep -a "^(fail)" /tmp/o/* | sort -u | cut -c1-230
-            echo "=== errors"; grep -ahE -A14 "^(error|SyntaxError)" /tmp/o/* | cut -c1-220 | head -700'
+            bash probe/hermetic-alpine.sh /repo
+            if command -v apk >/dev/null; then echo "##### with coreutils, util-linux, grep"; apk add --no-cache coreutils util-linux-misc grep dash >/dev/null; ls -la /usr/bin/setsid /bin/setsid; bash probe/hermetic-alpine.sh /repo 2>&1 | sed -n "/== hermetic/,/== bwrap/p"; fi'
