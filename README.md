@@ -39,7 +39,8 @@ bunx @vzn/vx init
 workspace root. In a Turborepo or Nx workspace it converts that config too.
 
 You need [Bun](https://bun.com) 1.4.5 or later for `bunx`. vx itself is a
-prebuilt binary for Linux (glibc, not Alpine's musl) and macOS.
+prebuilt binary for macOS and for Linux with glibc. On Alpine, vx runs with
+your installed Bun.
 
 ## A task is one command
 

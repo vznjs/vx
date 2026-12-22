@@ -112,7 +112,13 @@ A publish needs the token in `~/.npmrc`, a credential store vx denies by default
 publish: {
   exec: {
     command: 'npm publish',
-    sandbox: { allow: { read: ['.', '~/.npmrc'], network: ['registry.npmjs.org'] } },
+    sandbox: {
+      allow: {
+        read: ['.', '~/.npmrc'],
+        write: ['~/.npm/_cacache/'],
+        network: ['registry.npmjs.org'],
+      },
+    },
   },
 },
 ```

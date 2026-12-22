@@ -24,19 +24,18 @@ flip: {
 
 ```sh frame="terminal"
 $ vx run packages/a#flip
-└─ packages/a#flip ── (10ms) failed (exit 1)
+└─ packages/a#flip ── (19ms) failed (exit 1)
 $ vx run packages/a#flip
-└─ packages/a#flip ── (11ms) success
+└─ packages/a#flip ── (14ms) success
 $ vx run packages/a#flip --force
-└─ packages/a#flip ── (12ms) failed (exit 1) flaky - passed 1× before
-$ vx run packages/a#flip --force
-└─ packages/a#flip ── (11ms) success flaky - failed 2× before
+vx: retrying packages/a#flip (attempt 2/2) after exit 1
+└─ packages/a#flip ── (36ms) success flaky - failed 1× before · 2 attempts
 ```
 
-The first failure isn't flaky: that key had never passed. The second
-is, because the same key passed before.
+The first failure isn't flaky: that key had never passed. The third run
+fails on a key that passed before, so vx tries it once more.
 
-<small>Linux x64 · vx 69617eb · 2026-10-23 · local history only</small>
+<small>Linux x64 · 2026-12-22 · local history only</small>
 
 ## When vx says flaky
 
@@ -82,7 +81,7 @@ The note sits on the task's row:
 a `failureMode`:
 
 ```json
-{"taskId":"packages/a#flip","runs":4,"successRate":0.5,"failureMode":"flaky-fatal"}
+{"taskId":"packages/a#flip","runs":3,"successRate":0.67,"failureMode":"flaky-fatal"}
 {"taskId":"packages/a#e2e","runs":1,"successRate":1,"failureMode":"flaky-recoverable"}
 ```
 

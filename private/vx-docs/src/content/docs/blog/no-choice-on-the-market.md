@@ -32,7 +32,7 @@ vx's %bench.vx.warm%, Nx's daemon off as in CI. Source:
 | Tool      | In one line                                                                 |
 | --------- | --------------------------------------------------------------------------- |
 | Turborepo | runs and caches tasks from one `turbo.json`; remote cache over an open API  |
-| Nx        | a project graph, `affected` and plugins; distribution and flaky detection in Nx Cloud |
+| Nx        | a project graph, `affected` and plugins; distribution in Nx Cloud |
 | vx        | runs and caches; where a task runs and where artifacts live are plugins     |
 
 Both got a lot right. Turborepo's `dependsOn` syntax and pnpm-style

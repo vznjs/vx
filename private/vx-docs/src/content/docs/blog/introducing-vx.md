@@ -92,7 +92,7 @@ Nothing is guessed. If a file is not in `inputs`, it is not part of
 the key. See [Tasks](../../docs/tasks/) and
 [Explicit over magical](../explicit-over-magical/).
 
-## The sandbox proves the inputs
+## The sandbox shows what a task reads
 
 Leave `README.md` out of the sandbox and the task cannot see it. The
 run fails and prints the fix:
@@ -124,7 +124,7 @@ A failed task is never cached, so the mistake never reaches the cache.
 The sandbox runs on Linux and macOS.
 
 [Sandboxing](../../docs/sandboxing/) covers every grant.
-[The sandbox catches the input you forgot to declare](../the-sandbox/)
+[The sandbox names every file you did not grant](../the-sandbox/)
 shows more cases.
 
 ## A cache that says why

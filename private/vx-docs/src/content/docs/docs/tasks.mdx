@@ -463,7 +463,7 @@ waits on `dev`. It stops the server when the rest of the run ends.
 | --- | --- | --- |
 | `exec.persistent` | a server or watcher; `readyWhen` is a regex for the ready line | [Dev servers](../dev-servers/) |
 | `exec.interactive` | a prompt, a REPL, a TUI; runs alone, never cached | |
-| `exec.platforms` | only these machines: `linux-x64`, `linux-arm64`, `darwin-x64`, `darwin-arm64`; skipped elsewhere | |
+| `exec.platforms` | only these machines: `linux-x64`, `linux-arm64`, `darwin-x64`, `darwin-arm64`; skipped elsewhere. Each keeps its own cache entry | [Outputs that differ by machine](../remote-cache/#outputs-that-differ-by-machine) |
 | `exec.sandbox` | only the files and network you allow | [Sandboxing](../sandboxing/) |
 | `exec.remote` | `false` keeps it on this machine; `'only'` never runs it here | [Remote execution](../remote-execution/) |
 | `exec.worker` | the worker type to run on, such as `'ubuntu'` | [Distributed task execution](../distributed-task-execution/) |
@@ -570,14 +570,18 @@ export default defineProject({
       dependsOn: ['lint', '^build'],
       exec: {
         command: 'playwright test',
-        env: { define: { CI: '1' }, passThrough: ['HOME'], secret: ['SENTRY_AUTH_TOKEN'] },
+        env: { define: { CI: '1' }, passThrough: ['HOME', 'SENTRY_AUTH_TOKEN'], secret: ['SENTRY_AUTH_TOKEN'] },
         timeout: '10m',
         retries: 1,
         platforms: ['linux-x64', 'darwin-arm64'],
         remote: false,
         worker: 'ubuntu',
         sandbox: {
-          allow: { read: ['.'], write: ['test-results'], network: ['localhost:4173'] },
+          allow: {
+            read: ['.', '../../tsconfig.base.json'],
+            write: ['test-results/', '../../reports/web-e2e/'],
+            network: ['localhost:4173'],
+          },
           deny: { network: ['*.analytics.example.com'] },
           ignore: { read: ['/etc/ssl/**'] },
         },

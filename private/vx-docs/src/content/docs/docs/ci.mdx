@@ -239,7 +239,7 @@ Pick a file. The tasks light up as `vx pipeline pr` ran them:
 
 <AffectedPicker />
 
-Two steps decide. **Affected** picks the tasks; then the **cache** skips each one whose inputs did not change.
+Two steps decide. **Affected** picks the tasks the edit reaches; the **cache** answers those they wait on.
 
 <Quiz q="A pull request edits packages/ui/src/index.ts. Does @demo/web#test run?">
   Yes. `@demo/web#test` depends on `@demo/ui#build` (`^build`), and that build is affected. Only

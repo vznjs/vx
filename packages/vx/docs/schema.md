@@ -20,8 +20,9 @@ The TypeScript types live in `src/config.ts` and are re-exported from
 │   ├── projects.lock      (`vx lock`: configs, each task once; committed)
 │   ├── dependencies.lock        (`vx lock`: edges and digests per project; committed)
 │   ├── .gitattributes           (both locks `linguist-generated eol=lf`; written when missing)
-│   ├── .gitignore               (`/cache`; written by `vx init` and the cache when missing)
-│   └── cache/                   (machine-local state; the only part git ignores)
+│   ├── .gitignore               (`/cache`, `/tmp`; written by `vx init` and the cache when missing)
+│   ├── cache/                   (machine-local state; git ignores it)
+│   └── tmp/                     (a run's scratch files; git ignores it)
 └── <any>/<dir>/
     ├── vx.config.ts             (this directory is a project; its tasks)
     └── vx.lock.json             (`vx lock`: its resolved config, pretty, for review)
@@ -657,7 +658,7 @@ Default: `true`.
   on this machine.
 - `@vzn/vx-dte` lifts that pin: each worker starts the server once, beside
   its dependants, and this machine never does.
-- A server with a `sandbox` or `exec.remote: false` still stays here.
+- A server with `exec.remote: false` still stays here.
 - `sandbox: { … }` pins a task here, and its dependants: the sandbox runs
   on this machine, and a boundary a worker does not enforce would pass
   without checking anything.
@@ -904,9 +905,8 @@ agent: {
   artifact went), and that task runs once it is ready.
 - A dependant whose key the server's writes could change is not probed
   ahead of it, so there the server still starts.
-- That is a dependant in the server's own project whose inputs the
-  server's write grants reach, or any there that reads or writes a file of
-  the project when the server is not sandboxed.
+- That is any dependant in the server's own project that reads or writes
+  a file of the project.
 - One keyed on `files: []` with no outputs, such as a server on top of
   it, is probed.
 - `vx run --dry` says so: such a server is `not started` (`not-started` in
@@ -1341,6 +1341,7 @@ inputs?: InputsConfig
 | `runtime`          | a command's output, run in the project folder |
 | `workspaceRuntime` | a command's output, run once at the root      |
 | `tasks`            | which dependencies' keys count                |
+| `external`         | which of the project's external dependencies  |
 | `stability`        | what an input edited during the run does      |
 
 Default: none. A task without `inputs` has no key, and `cache` needs one.
@@ -1914,8 +1915,8 @@ interface TaskOutputs {
 
 - `outputs` on a task with no `cache`: dependants' sandbox reads work the
   same. Nothing is saved or restored.
-- vx cleans them before each run, as for a cached task. `clean: false`
-  opts out, and `--no-cache` leaves them.
+- vx cleans them before each run, as for a cached task, `--no-cache`
+  included. `clean: false` opts out.
 - `clean: false` keeps the outputs on a miss (or any run of an uncached task) instead of deleting them first,
   for a tool that reads its own last output (an incremental build's state
   file).
@@ -2205,6 +2206,9 @@ Default: `false`. Caching is opt-in.
 Runs the command in an OS sandbox: it may touch only what you grant, and
 a touch you did not grant fails the task. Omit it and the command runs
 unsandboxed.
+
+The workspace declares what runs it, `plugins: [sandbox()]`
+from `@vzn/vx-sandbox`.
 
 ```ts
 exec: {
@@ -3242,7 +3246,7 @@ The settings come in groups:
 | `cache.concurrency.download`             | `VX_CACHE_CONCURRENCY_DOWNLOAD`  | `vx run --cache-concurrency-download` | an integer ≥ 1                                                          | min(96, max(cores × 3, 64))                                                   | Remote downloads at once.                                                                                                                                                                                                                                                                                                                                                                        |
 | `cache.concurrency.upload`               | `VX_CACHE_CONCURRENCY_UPLOAD`    | `vx run --cache-concurrency-upload`   | an integer ≥ 1                                                          | min(96, max(cores × 3, 64))                                                   | Uploads at once, per remote.                                                                                                                                                                                                                                                                                                                                                                     |
 | `cache.concurrency.restore`              | `VX_CACHE_CONCURRENCY_RESTORE`   | `vx run --cache-concurrency-restore`  | an integer ≥ 1                                                          | twice `run.concurrency`                                                       | Local hits restoring outputs at once.                                                                                                                                                                                                                                                                                                                                                            |
-| `cache.download`                         | `VX_CACHE_DOWNLOAD`              | `vx run --cache-download`             | one of 'all', 'toplevel', 'none'                                        | `'all'`                                                                       | Which remote hits land on disk: every one, only the requested tasks, or none.                                                                                                                                                                                                                                                                                                                    |
+| `cache.download`                         | `VX_CACHE_DOWNLOAD`              | `vx run --cache-download`             | one of 'all', 'toplevel', 'none'                                        | `'all'`                                                                       | Which outputs of a remotely run task land here: all, only the requested tasks', or none.                                                                                                                                                                                                                                                                                                         |
 | `inputs.stability.strategy`              | `VX_INPUTS_STABILITY_STRATEGY`   | —                                     | one of 'immutable', 'mutable', 'unchecked'                              | `'immutable'`                                                                 | What a write to an input during the command means for the save, for tasks without their own. A task's own `inputs.stability.strategy` beats it.                                                                                                                                                                                                                                                  |
 | `inputs.stability.severity`              | `VX_INPUTS_STABILITY_SEVERITY`   | —                                     | one of 'warn', 'error'                                                  | `'warn'`                                                                      | Whether a skipped save warns or fails the task, for tasks without their own. A task's own `inputs.stability.severity` beats it.                                                                                                                                                                                                                                                                  |
 | `outputs.clean`                          | —                                | —                                     | true or false                                                           | `true`                                                                        | Remove a task's declared outputs before it runs on a miss, for tasks without their own. A task's own `outputs.clean` beats it.                                                                                                                                                                                                                                                                   |
@@ -3335,7 +3339,7 @@ interface CacheSettings {
 - `'direct-dependents'`: the one the most tasks wait on directly starts first.
 - `'ready-order'`: the one that became ready first starts first.
 - Each strategy loses some graph shape the others win. Only the strategy named is computed; any other value is refused.
-- `plugins: [history()]`: a `schedule` plugin's weights (`@vzn/vx-history`) still sort first, and the strategy breaks their ties.
+- `plugins: [vxHistory()]`: a `schedule` plugin's weights (`@vzn/vx-history`) still sort first, and the strategy breaks their ties.
 - `run.schedule` is never in a cache key.
 
 </div>
@@ -3383,7 +3387,7 @@ interface CacheSettings {
 - `'remote:x'` is refused before any task, naming `cache.policy`.
 - The policy alone decides whether a layer is written; the cache scope never does.
 - Whatever the policy, a lookup asks the local cache first, then each remote in the order the plugins declare them.
-- `cache: { download: 'toplevel' }`: only the requested tasks' remote hits land on this machine. `'all'` (the default) lands every one, `'none'` none (`cli.md` § `--cache-download`).
+- `cache: { download: 'toplevel' }`: of the tasks that ran on another machine, only the requested ones' outputs land here. `'all'` (the default) lands every one, `'none'` none (`cli.md` § `--cache-download`).
 - `cache: { concurrency: { download: 64, upload: 64 } }`: remote downloads at once, and uploads at once per remote.
 - Their default is min(96, max(cores × 3, 64)): a transfer waits on the network, not a core.
 - `cache: { concurrency: { restore: 16 } }`: local hits writing their outputs at once. The default is twice `run.concurrency`.
@@ -3536,7 +3540,7 @@ interface CacheSettings {
 - `output`: return a `Logger` that draws the run in place of vx's own, or decline.
 - `setup` and `teardown`: run around the run.
 - `commands`: `{ verb: { description, run } }`, asked for a verb core does not know.
-- First-party plugins: `@vzn/vx-otel`, `@vzn/vx-ci`, `@vzn/vx-reapi`, `@vzn/vx-lockfile`, `@vzn/vx-history`, `@vzn/vx-migrate`.
+- First-party plugins: `@vzn/vx-otel`, `@vzn/vx-ci`, `@vzn/vx-reapi`, `@vzn/vx-lockfile`, `@vzn/vx-history`, `@vzn/vx-migrate`, `@vzn/vx-sandbox`, `@vzn/vx-cache`, `@vzn/vx-dte`.
 - `otel()` with no OTLP endpoint declines every capability and costs nothing: a run with no active plugin is byte-identical to one with none declared.
 - Plugins observe, route and execute; they never change what a task is.
 - `plugins: [{ name: 'p' }]` is refused: the loader checks each setting by its kind and each plugin for a name and at least one capability, and throws a `UserError` on malformed input.

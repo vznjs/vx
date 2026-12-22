@@ -86,8 +86,8 @@ A crashed server makes `vx` exit 1.
 ## What it costs elsewhere
 
 A server runs on this machine, and so does everything that depends on
-it, since a remote worker can't reach your laptop's port. A sandboxed
-server gets the same walls, but no violation report.
+it, since a remote worker can't reach your laptop's port. A
+server is never sandboxed.
 
 Servers aren't cached. Their dependents can be: `e2e`'s key includes
 `dev`'s key, so a server config change runs the tests again. If every

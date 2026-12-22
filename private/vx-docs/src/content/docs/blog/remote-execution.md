@@ -72,7 +72,7 @@ worker.
 ```ts
 install: {
   exec: { command: 'bun install --frozen-lockfile', remote: 'only' },
-  inputs: { files: ['package.json', 'bun.lock'] },
+  inputs: { files: ['package.json', 'bun.lock'], workspaceFiles: ['packages/*/package.json'] },
   outputs: { files: ['node_modules/**'] },
   cache: true,
 },

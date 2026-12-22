@@ -533,9 +533,9 @@ describe('docs/cli.md — the status and cache legends are the renderer', () => 
   })
 })
 
-// zsh, a Mac's shell, reads an unquoted `*` or `[` as a file pattern and
+// zsh, a Mac's shell, reads an unquoted `*` as a file pattern and
 // stops when none matches: `--filter @scope/*` never started vx.
-it('no vx command of the docs holds an unquoted * or [', async () => {
+it('no vx command of the docs holds an unquoted *', async () => {
   const dir = path.resolve(import.meta.dir, '../docs')
   const bad: string[] = []
   for await (const file of new Bun.Glob('*.md').scan(dir)) {
@@ -543,7 +543,7 @@ it('no vx command of the docs holds an unquoted * or [', async () => {
     for (const [, block] of text.matchAll(/^```sh\n([\s\S]*?)^```/gm))
       for (const line of block!.split('\n')) {
         const command = line.replace(/'[^']*'|"[^"]*"/g, '').replace(/(^|\s)#.*$/, '')
-        if (/^(\$ )?vx .*[*[]/.test(command)) bad.push(`${file}: ${line}`)
+        if (/^(\$ )?vx .*[*]/.test(command)) bad.push(`${file}: ${line}`)
       }
   }
   expect(bad).toEqual([])

@@ -389,8 +389,9 @@ A task with no `cache: true` is keyed on its `inputs` all the same, so a cached 
 One that declares no `inputs` has no key, and every task behind it misses. `inputs: { files: [] }` still gives a key.
 
 - **Always in it:** the keys of the tasks it depends on, the task's config, the arguments after `--`.
-- **In, with a lockfile plugin:** the package's `package.json` and its own dependencies from the lockfile ([Lockfiles](../lockfiles/)).
+- **In, with a lockfile plugin:** the package's own dependencies from the lockfile ([Lockfiles](../lockfiles/)).
 - **In, when you say so:** a tool's version. `inputs.workspaceRuntime: ['node -v']` runs once per run at the root; `runtime` runs in the package.
+- **In, when you say so:** the machine's platform, for a task that sets [`exec.platforms`](../remote-cache/#outputs-that-differ-by-machine).
 - **Out, when you say so:** a dependency only for order, `inputs.tasks: []`, as the [dev task](../dev-servers/) does.
 - **Excluded unless named:** files git ignores, an ignored `node_modules` included. A broad glob like `src/**` skips them.
 - **Named, they are in:** an exact path or a glob whose fixed part git ignores (`.env.local`, `node_modules/.prisma/client/**`) keys them.
@@ -406,7 +407,7 @@ Every part, in order: [Caching in depth](in-depth/).
 
 <Deeper level="details" title="What happens to outputs">
 
-- Declared outputs are emptied before every run that writes the cache.
+- Declared outputs are emptied before every run, `--no-cache` included.
 - A hit rewrites only the files that differ from the entry.
 - Then it removes the files the entry does not hold, so `dist/` ends as the cache stored it.
 - A hit that finds the outputs already as stored writes nothing: **up-to-date**.

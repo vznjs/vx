@@ -1,4 +1,4 @@
-# `@vzn/vx` — technical documentation
+# `@vzn/vx` — technical documentation
 
 vx is a task orchestrator with a content-addressed build cache, shipped
 as one self-contained binary. It is not tied to one language: JavaScript

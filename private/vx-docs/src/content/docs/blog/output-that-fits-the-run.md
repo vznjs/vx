@@ -6,7 +6,7 @@ authors:
 tags:
   - dx
   - ci
-excerpt: 'One task shows all its output. Many tasks show one line each for what ran. CI shows everything. You can always pick.'
+excerpt: 'One task shows all its output. Many tasks show one line each for what ran. CI prints what failed. You can always pick.'
 ---
 
 vx prints as much as the run needs. Ten tasks, one edit, and you see
@@ -33,7 +33,7 @@ The seven cache hits print nothing.
 | --------------- | -------------------------------------------------- |
 | one task        | its full output, live, like running it directly   |
 | many tasks      | one line per task that ran; failures replay in full above the summary |
-| `CI` is truthy  | every frame                                        |
+| `CI` is truthy  | only the failed tasks' output                      |
 
 ## Pick a mode yourself
 
@@ -49,7 +49,9 @@ success packages/b#build e8c0e9d5b1f5d0c9
 …
 ```
 
-The status and cache words that start a line say how the task ended
+A cache hit's line starts with `up-to-date`.
+
+In the other views, a row's status and cache words say how the task ended
 and where its result came from. The status word's colour carries the
 outcome.
 
@@ -66,8 +68,8 @@ outcome.
 ## A report for the pull request
 
 Add `github()` from [@vzn/vx-ci](../results-on-github/) to
-`.vx/workspace.ts`. Each run on GitHub Actions then writes a job summary
-and a check on the commit.
+`.vx/workspace.ts`. Each run on GitHub Actions then writes a job
+summary.
 
 ## The run as a timeline
 

@@ -95,7 +95,7 @@ vx show @demo/admin#test
   ]}
 />
 
-No `vx.config.ts` names `test`. Your plugin wrote it, and `npm()` added `package.json`, as it does for every task.
+No `vx.config.ts` names `test`. Your plugin wrote it.
 
 </Frame>
 <Frame title="4. Run it">
@@ -824,7 +824,12 @@ The first plugin returning a `Logger` draws; the rest are not asked. Its `ctx` h
 
 <Diagram {...executorChoice} />
 
-This one runs every `e2e` task under `nice`. Look at four lines: `accepts` picks the tasks, `withForwardArgs` adds what you typed after `--`, `detached` gives the shell its own process group, and `req.signal` stops it:
+This one runs every `e2e` task under `nice`. Look at four lines:
+
+- `accepts` picks the tasks
+- `withForwardArgs` adds what you typed after `--`
+- `detached` gives the shell its own process group
+- `req.signal` stops it
 
 ```ts
 import { definePlugin, withForwardArgs, type ExecuteResult, type VxPlugin } from '@vzn/vx'

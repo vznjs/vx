@@ -197,15 +197,13 @@ describe('the configure guide names the essential allowlist', () => {
 
 // The remote-execution guide is the CI page's section now.
 describe("comparison.md's Turborepo cache-skip cell", () => {
-  // It called Turbo's --no-cache deprecated; Turbo 2.10.13 and 2.11.7 document
-  // it as `--cache-policy=local:r,remote:r`, and a --no-cache run after a cached one
+  // It called Turbo's --no-cache deprecated; Turbo 2.11.17 documents it as
+  // `--cache=local:r,remote:r`, and refuses vx's own `--cache-policy`; and a --no-cache run after a cached one
   // replayed the hit (J-110).
   it('names the spec that skips both, and what --force and --no-cache each skip', () => {
     const doc = readFileSync(path.resolve(import.meta.dir, '..', 'docs', 'comparison.md'), 'utf8')
     const cell = /^\| skip cache reads\+writes +\| ([^|]*?) +\|/m.exec(doc)![1]
-    expect(cell).toBe(
-      '`--cache-policy=local:,remote:` (`--force` skips reads, `--no-cache` writes)',
-    )
+    expect(cell).toBe('`--cache=local:,remote:` (`--force` skips reads, `--no-cache` writes)')
   })
 })
 
@@ -318,14 +316,14 @@ describe('the configure guide states the concurrency default `vx help` states', 
 // table and sample moved with it.
 describe("comparison.md's Nx flag cells", () => {
   // Nx 23.2.1's `run-many --help` marks `--all` "[deprecated]" (run-many
-  // takes every project when no -p is given), and `--outputStyle` "defines
-  // how Nx emits outputs tasks logs": no per-run JSON summary (J-112).
-  it('every-project is implicit, and Nx writes no JSON summary', () => {
+  // takes every project when no -p is given). Every run of Nx 24.1.1 leaves
+  // `run.json` in its cache folder.
+  it('every-project is implicit, and Nx writes run.json', () => {
     const doc = readFileSync(path.resolve(import.meta.dir, '..', 'docs', 'comparison.md'), 'utf8')
     const nx = (row: string) =>
       new RegExp(`^\\| ${row} +\\|[^|]*\\| ([^|]*?) +\\|`, 'm').exec(doc)![1]
     expect(nx('recursive \\(every project\\)')).toBe('implicit (no `-p`); `--all` deprecated')
-    expect(nx('per-run JSON summary')).toBe('—')
+    expect(nx('per-run JSON summary')).toBe("`run.json` in Nx's cache folder")
   })
 })
 
@@ -2236,10 +2234,10 @@ describe('the install pages name the libc the Linux binary needs', () => {
     expect(targets).toEqual(['linux-x64', 'linux-arm64', 'darwin-x64', 'darwin-arm64'])
     const flat = (p: string) => readFileSync(p, 'utf8').replace(/\s+/g, ' ')
     expect(flat(path.resolve(import.meta.dir, '..', '..', '..', 'README.md'))).toContain(
-      "prebuilt binary for Linux (glibc, not Alpine's musl) and macOS",
+      'prebuilt binary for macOS and for Linux with glibc. On Alpine, vx runs with your installed Bun.',
     )
     expect(flat(path.join(GUIDES, 'workspace.mdx'))).toContain(
-      "on Linux with glibc (not Alpine's musl) or macOS",
+      'The release binary needs glibc, and neither Node nor Bun. On Alpine, install Bun and vx runs with it.',
     )
     expect(flat(path.join(DOCS, 'blog', 'one-binary.md'))).toContain(
       "Linux (glibc, not Alpine's musl) and macOS",
@@ -2261,10 +2259,10 @@ describe('the sandbox pitch claims what the sandbox does', () => {
       'a workspace file the task did not declare is out of its reach, so it cannot poison the cache.',
     )
     expect(flat(path.join(DOCS, 'docs', 'sandboxing.mdx'))).toContain(
-      'so an undeclared input cannot hide in the cache.',
+      'only the workspace files you grant exist, so a read you did not expect fails the task',
     )
     expect(flat(path.join(DOCS, 'blog', 'the-sandbox.md'))).toContain(
-      'the only workspace files it can touch, and fails the run on an undeclared one of its own.',
+      'the only workspace files it can touch, and fails the run on any other.',
     )
   })
 })
@@ -2281,7 +2279,7 @@ describe('the README says what Ctrl-C reaches', () => {
       "**Clean exits:** Ctrl-C reaps each task's process group.",
     )
     expect(flat(path.join(GUIDES, 'dev-servers.mdx'))).toContain(
-      "A daemon a task starts with `setsid` and an empty environment (`env -i`) outlives Ctrl-C: vx finds a task's processes by a variable in their environment.",
+      "vx finds a task's processes by a variable in their environment. One started with `setsid` and `env -i` has none, so it stays.",
     )
   })
 })

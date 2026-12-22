@@ -105,7 +105,7 @@ export function createForecast(
 ### View resolution (priority order)
 
 1. Explicit `--output-logs` → that mode.
-2. Truthy `CI` env (`CI=0` and `CI=false`, in any case, excluded) → `full`.
+2. On CI (any provider vx knows, or a truthy `CI`) → `errors-only`.
 3. CLI-detected flow (`RunOptions.flow`) → `focused` or `broad`.
 4. Nothing (programmatic callers) → `full`.
 
@@ -933,10 +933,10 @@ The implementation is intentionally simple — one fold, one counter
 record. Adding a new outcome status means adding one branch here and
 every consumer stays in sync.
 
-### Why this lives in `orchestrator/` and not `graph/`
+### Why this lives in `report/` and not `graph/`
 
 `TaskOutcome` (and the scheduler that produces it) live in `graph/`,
-but the tally is a presentation-layer concern — the footer consumes it. Keeping it under `orchestrator/` keeps the
+but the tally is a presentation-layer concern — the footer consumes it. Keeping it under `report/` keeps the
 graph layer scheduler-only.
 
 ### Tests

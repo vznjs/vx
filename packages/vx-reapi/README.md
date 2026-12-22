@@ -245,7 +245,7 @@ it.
   file was restored.
 - The input root holds exactly the files the key hashed.
 - Core keys no package file. So a project's `package.json` is in the root
-  only as a listed input (`@vzn/vx-lockfile` lists it on every cached task).
+  only as a listed input.
 - A file over 1 MiB is hashed as it streams past, and held by path, not its
   bytes.
 - So an action's inputs cost a buffer, not their size, while it waits on
@@ -702,7 +702,7 @@ The answer is the design doc's §7.4 recipe, `exec.remote: 'only'`:
 ```ts
 install: {
   exec: { command: 'bun install --frozen-lockfile', remote: 'only' },
-  inputs: { files: ['package.json', 'bun.lock'] },
+  inputs: { files: ['package.json', 'bun.lock'], workspaceFiles: ['packages/*/package.json'] },
   outputs: { files: ['node_modules/**'] },
   cache: true,
 },

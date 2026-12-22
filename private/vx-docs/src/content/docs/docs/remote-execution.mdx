@@ -136,12 +136,13 @@ vx keeps these here on its own, and every task that depends on them:
 <div slot="right">
 
 - `exec.remote: false`
-- no `cache: true`
 - a dev server (`persistent`)
 - a sandboxed task (`exec.sandbox`)
 
 </div>
 </Compare>
+
+A task with no `cache: true` runs here too, but tasks that depend on it can still go to the pool.
 
 <Takeaway>keep deploys and local-only tasks home, and send the rest away.</Takeaway>
 
@@ -152,7 +153,7 @@ A worker starts empty: no `node_modules`. Make the install a task that runs **on
 ```ts title="vx.config.ts" mark={3}
 install: {
   exec: { command: 'npm ci', remote: 'only' },
-  inputs: { files: ['package.json', 'bun.lock', 'packages/*/package.json'] },
+  inputs: { files: ['package.json', 'package-lock.json'], workspaceFiles: ['packages/*/package.json'] },
   outputs: { files: ['node_modules/**'] },
   cache: true,
 },

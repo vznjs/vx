@@ -359,9 +359,7 @@ All of watch mode: [`vx watch`](../../cli/watch/).
   timeout.
 - **A server outlives a `kill -9` of vx.** Nothing runs after `kill -9`,
   except a server that exits when its stdin closes (esbuild `--watch`).
-- **A daemon outlives Ctrl-C.** A daemon a task starts with `setsid` and an empty environment
-  (`env -i`) outlives Ctrl-C: vx finds a task's processes by a variable
-  in their environment.
+- **A daemon outlives Ctrl-C.** vx finds a task's processes by a variable in their environment. One started with `setsid` and `env -i` has none, so it stays.
 
 </Deeper>
 

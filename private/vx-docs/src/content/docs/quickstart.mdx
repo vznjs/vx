@@ -16,8 +16,8 @@ import { Report, RunResult, RunTable, Verdict, WhyChain, quickstartRuns } from '
 In five minutes your build runs once, then skips itself until your code changes.
 
 <Aside title="What you need">
-  macOS or Linux with glibc (not Alpine's musl), Git, and the JavaScript runtime and package manager
-  you already use to build with vite.
+  macOS or Linux, Git, and the JavaScript runtime and package manager you already use to build with
+  vite. The prebuilt binary needs glibc; on Alpine, install Bun and vx runs with it.
 </Aside>
 
 ```sh
@@ -271,7 +271,7 @@ vx run build
 
 `vx info` prints it. The workspace's run history sits in `.vx/cache`.
 
-Once the repository has a commit, the saved outputs sit in `~/.cache/vx/stores/<workspace id>`, shared by every checkout of this workspace. Before that, they sit in `.vx/cache` too.
+The saved outputs sit in `~/.cache/vx/stores/<workspace id>`, shared by every checkout. Before the first commit, they sit in `.vx/cache`.
 
 To share the cache with CI and your team, see [Remote cache](../docs/remote-cache/).
 

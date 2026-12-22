@@ -54,9 +54,11 @@ file before it orders the run, and writes each task's median time after:
 - uses: actions/cache@v4
   with:
     path: .vx-timings.json
-    key: vx-timings-${{ github.run_id }}
-    restore-keys: vx-timings-
+    key: vx-timings-${{ github.job }}-${{ strategy.job-index }}-${{ github.run_id }}-${{ github.run_attempt }}
+    restore-keys: vx-timings-${{ github.job }}-${{ strategy.job-index }}-
 ```
+
+The key names the job: GitHub writes a key once, so jobs that share one keep only the first file.
 
 Add the file to `.gitignore`, or a task with `**` inputs gets a new key
 each time it changes. vx warns if git doesn't ignore it.

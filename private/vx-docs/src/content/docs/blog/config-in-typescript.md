@@ -100,8 +100,8 @@ A config may read `process.env`, the clock or the network, but only
 once, when [`vx lock`](../lock-and-frozen/) runs it. No run runs the
 config again.
 
-`bunx @vzn/vx-migrate` also reads `turbo.json` or an Nx graph. A
-`globalDependencies` list becomes a preset file and its import. Schema:
+`bunx @vzn/vx-migrate` also reads `turbo.json` or an Nx graph. Global
+files are not carried: each task gets a `TODO` to list what it reads. Schema:
 [Configuration schema](../../schema/).
 
 More at [vznjs.github.io/vx](https://vznjs.github.io/vx/).

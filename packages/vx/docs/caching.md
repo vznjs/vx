@@ -937,8 +937,8 @@ remote executor's own store.
 
 The CLI maps three flags to a policy (precedence: start all-on → apply
 `--cache-policy` → `--no-cache` forces all off → `--force` forces both reads
-off): `--no-cache` = everything off (no read, no write, no output
-clean); `--force` = reads off / writes on (re-execute, outputs cleaned;
+off): `--no-cache` = everything off (no read, no write; outputs are
+still cleaned); `--force` = reads off / writes on (re-execute, outputs cleaned;
 a key already stored, locally or in a remote, is kept as it is); `--cache-policy=<spec>` = explicit per-layer control.
 Off CI, unless a spec names the remote, `remoteWrite` starts off: a key
 holds only declared inputs, so a laptop's undeclared tool or file could
@@ -1249,8 +1249,7 @@ task, right after `describeTaskInputs` and before the command, whether
 or not it saves, and once per new key of an uncached task with inputs
 run on this machine, servers aside (they decide `--affected`, watch and
 `vx why` for it). It is said too when every wildcard glob matched nothing
-and only literal files did (`scr/**` beside the `package.json` a
-lockfile plugin appends), naming the wildcard globs.
+and only literal files did (`scr/**` beside `package.json`), naming the wildcard globs.
 One entry whose path is on disk only in the other Unicode form (`café`
 typed composed, the file decomposed, as macOS names files) is said
 alone beside inputs that matched: it keyed nothing, so an edit of that
@@ -1423,10 +1422,6 @@ takes back is off the wipe, the artifact and the restore alike.
 Skipped when:
 
 - `outputs.files` is empty (nothing declared as output).
-- The task's `willWrite` is false — no write axis is enabled (e.g.
-  `--no-cache`, or a read-only `--cache-policy=local:r`). The user is debugging
-  and managing the tree, so vx leaves it alone. `--force` keeps writes
-  on, so it DOES clean (the saved snapshot must be clean).
 - `outputs.clean` is `false` (on the task, else the workspace's
   `outputs.clean`): the command sees last run's outputs (tsc's
   `.tsbuildinfo`). You opt out of the clean-tree guarantee: the save
@@ -2359,8 +2354,8 @@ output like `dist/back\slash` caches and restores as written.
 **Key properties:** one entry is one artifact — a row of `artifacts`
 when small, else one file, so eviction is one delete in the rows'
 transaction or a single unlink; no per-entry manifest, no separate
-`logs/` tree; and local + remote layers transport the exact same
-tar.zst bytes end-to-end, wherever the local copy lives.
+`logs/` tree; and every remote takes the same tar.zst bytes, packed from
+the local copy when an upload needs them.
 The artifact is the record and the index its inventory
 (2026-10-06): a lookup reads the row first, and a key with no row whose
 `<hash>.tar.zst` is on disk (a `SCHEMA_VERSION` drop, a deleted
@@ -2392,9 +2387,9 @@ reads a row's last use as `accessed_at` plus an hour too: an entry used
 within `--older-than` is never pruned, and one may stay up to an hour past
 it (`tests/cache.test.ts` › "an entry used within the age limit is never
 pruned").
-Captured stdout is stored twice on purpose: in the artifact (so it
-survives the remote round-trip) and in the `entries` row (so a local
-hit replays it with pure SQL, never decompressing the artifact).
+Captured output is stored once, in `store.db`'s `entry_stdout`, so a local
+hit replays it with pure SQL. An upload packs it into the artifact beside
+the outputs.
 
 ### SQLite tables
 
@@ -2894,10 +2889,10 @@ moat.
 - **Index queries are fast.** Stats (`SELECT COUNT(*) FROM entries`),
   TTL pruning (`WHERE accessed_at < ?`), per-task lookup
   (`WHERE hash = ?`) all hit a B-tree.
-- **A hit costs SQL, not decompression.** Metadata + stdout live in
-  the row; the artifact is only opened when outputs actually restore.
-- **One artifact = one wire payload.** The same tar.zst bytes serve
-  local storage and the remote round-trip — no repacking.
+- **A hit costs SQL, not decompression.** Metadata and output live in
+  the index; the artifact is only opened when outputs actually restore.
+- **One artifact = one wire payload.** Every remote gets one tar.zst per
+  entry, whatever form the local copy has.
 - **One handle, one schema-meta sentinel.** An older schema drops
   and recreates every table but `schema_meta` (alpha) — there's no migration code to maintain.
 
@@ -2912,10 +2907,12 @@ moat.
 - **Cache read** is three indexed `SELECT`s (the `entries` row, which
   joins whether the artifact is inline, its `output_files` and its
   `output_dirs`), plus a `stat` of the artifact when it is a file.
-  Restore is a tar.zst extract, skipped entirely when the on-disk
+  Restore copies the entry's files (a tar.zst extract for one kept as
+  `.tar.zst`), skipped entirely when the on-disk
   tree already matches. `accessed_at` bumps (only rows over an hour
   old) are batched into one UPDATE at flush time.
-- **Cache write** is one in-process tar.zst pack + one SQLite
+- **Cache write** is one copy of the outputs (a tar.zst pack for a small
+  entry, or with `cache.store.decompress: false`) + one SQLite
   transaction, which holds a small artifact's bytes itself; a large one
   adds a temp write and an atomic rename. Hashing dominates the run; storage itself
   is cheap. The remote upload (if any) is backgrounded.
