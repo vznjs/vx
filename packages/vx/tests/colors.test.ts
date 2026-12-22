@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { detectColors, paint } from '../src/ui/index.js'
 import { restoreEnv } from './helpers/env.js'
@@ -34,6 +35,39 @@ describe('paint', () => {
   // project was in the run: an escape pair around no cell.
   it('paints no escape pair around empty text', () => {
     expect(paint('ok', '', { enabled: true }, true)).toBe('')
+  })
+})
+
+// GitLab's job log and macOS's Terminal read `38;2;234;179;8` as five codes,
+// 8 being "hidden": every word vx wrote in yellow was gone.
+describe('24-bit colour', () => {
+  const module = path.resolve(import.meta.dir, '..', 'src', 'ui', 'index.ts')
+  const script = `
+    const { paint } = await import(${JSON.stringify(module)})
+    const { underlined } = await import(${JSON.stringify(path.join(path.dirname(module), 'theme.ts'))})
+    const c = { enabled: true }
+    console.log(paint('warn', 'x', c) + underlined(paint('ok', 'y', c), c))
+  `
+  const painted = (env: Record<string, string>): string => {
+    const { COLORTERM: _, GITHUB_ACTIONS: __, FORCE_COLOR: ___, ...rest } = process.env
+    return Bun.spawnSync([process.execPath, '-e', script], {
+      env: { ...rest, ...env },
+    }).stdout.toString()
+  }
+
+  it('goes only where the reader says it knows it; elsewhere 256 colours', () => {
+    for (const env of [{}, { GITLAB_CI: 'true' }, { FORCE_COLOR: '1' }, { COLORTERM: 'yes' }]) {
+      const out = painted(env as Record<string, string>)
+      expect(out).not.toMatch(/[345]8;2;/)
+      expect(out).toMatch(/\[38;5;\d+mx/)
+    }
+    for (const env of [
+      { COLORTERM: 'truecolor' },
+      { COLORTERM: '24bit' },
+      { GITHUB_ACTIONS: 'true' },
+      { FORCE_COLOR: '3' },
+    ])
+      expect(painted(env as Record<string, string>)).toContain('[38;2;234;179;8mx')
   })
 })
 
@@ -76,6 +110,7 @@ describe('detectColors', () => {
   // generic `CI` and the CIs that set none too (only four vendors did).
   it('paints a piped log on every CI, unless NO_COLOR or FORCE_COLOR=0', () => {
     const piped = { isTTY: false } as NodeJS.WriteStream
+    process.env['TERM'] = 'xterm'
     const on = { TF_BUILD: 'True', JENKINS_URL: 'https://ci.example/', TEAMCITY_VERSION: '2025.1' }
     expect(
       CI_VARS.map((v) => {
@@ -93,6 +128,21 @@ describe('detectColors', () => {
     delete process.env['FORCE_COLOR']
     process.env['NO_COLOR'] = '1'
     expect(detectColors(piped).enabled).toBe(false)
+  })
+
+  // Jenkins prints a colour code as text unless its AnsiColor plugin is on,
+  // which sets TERM: every line of vx's log was full of `[38;2;…m`.
+  it('is plain on Jenkins unless TERM says the log paints', () => {
+    const piped = { isTTY: false } as NodeJS.WriteStream
+    process.env['JENKINS_URL'] = 'https://ci.example/'
+    const enabled = (term: string | undefined): boolean => {
+      if (term === undefined) delete process.env['TERM']
+      else process.env['TERM'] = term
+      return detectColors(piped).enabled
+    }
+    expect([undefined, '', 'dumb', 'xterm'].map(enabled)).toEqual([false, false, false, true])
+    process.env['FORCE_COLOR'] = '1'
+    expect(enabled(undefined)).toBe(true)
   })
 
   // `CLICOLOR_FORCE=1` (bixense.com/clicolors, read by ls, CMake, Ninja)

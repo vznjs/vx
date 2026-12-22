@@ -18,7 +18,7 @@
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "bin": {
-    "vx-migrate": "./src/bin.ts",
+    "vx-migrate": "./src/bin.cjs",
     "nx-exec": "./src/nx-exec.cjs",
     "nx-env": "./src/nx-env.cjs"
   },

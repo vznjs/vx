@@ -193,13 +193,23 @@ export default {
 }
 `,
     )
+    let env: Record<string, string> = {}
     const show = (...args: string[]): string =>
       Bun.spawnSync({
         cmd: [process.execPath, BIN, 'show', ...args],
         cwd: ws,
-        env: { ...process.env },
+        env: { ...process.env, ...env },
         stdout: 'pipe',
       }).stdout.toString()
+    // The stability variables beat the workspace's value and the task's own.
+    env = { VX_INPUTS_STABILITY_STRATEGY: 'immutable', VX_INPUTS_STABILITY_SEVERITY: 'error' }
+    for (const t of ['a#tsc', 'a#own']) {
+      expect(show(t)).toContain(
+        '  inputs.stability.strategy  immutable (VX_INPUTS_STABILITY_STRATEGY)\n' +
+          '  inputs.stability.severity  error (VX_INPUTS_STABILITY_SEVERITY)\n',
+      )
+    }
+    env = {}
     expect([show('a#tsc'), show('a#own')]).toEqual([
       [
         gradientRule({ enabled: false }, 'a#tsc'),

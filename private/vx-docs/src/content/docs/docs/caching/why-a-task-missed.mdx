@@ -78,7 +78,7 @@ vx shows a hash of each value, never the value itself.
 
 The command in `vx.config.ts` became `vite build --minify false`:
 
-<WhyChain path={['config', '@demo/ui#build']} verdict={'cache key changed: config'} changes={[{ kind: 'config', name: 'config', before: 'e47ffa458aad2c6b', after: 'b5cea63a07bf16fc' }]} todo={"the task's evaluated config changed (its vx.config, a file it imports, or .vx/workspace.ts: a plugin that shapes it, such as sandbox(), or an outputs.clean or inputs.stability default it inherits); `vx show @demo/ui#build` prints it as it is now"} />
+<WhyChain path={['config', '@demo/ui#build']} verdict={'cache key changed: config'} changes={[{ kind: 'config', name: 'config', before: 'e47ffa458aad2c6b', after: 'b5cea63a07bf16fc' }]} todo={"the task's evaluated config changed (its vx.config, a file it imports, or .vx/workspace.ts: a plugin that shapes it, such as sandbox(), an outputs.clean or inputs.stability default it inherits, or VX_INPUTS_STABILITY_STRATEGY); `vx show @demo/ui#build` prints it as it is now"} />
 
 `vx show @demo/ui#build` prints the task's current config.
 

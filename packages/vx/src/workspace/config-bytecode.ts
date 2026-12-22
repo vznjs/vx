@@ -159,12 +159,13 @@ export function loadedModules(root: string): Set<string> {
 /**
  * The source file a stack frame inside a bundle (`…/workspace-<hash>.js:<line>:<col>`)
  * came from, or undefined: a plugin's throw named the bundle, a file its
- * author never wrote. Read off the `// <path>` line Bun writes above each
- * file, matched to the one recorded input it ends; the line is the bundle's,
- * so only the file is named.
+ * author never wrote. The file is read off the `// <path>` line Bun writes
+ * above each, matched to the one recorded input it ends; the line is the one
+ * line of that file with the bundle line's text, and is left out where none
+ * or several have it. A kept source map would cost every build for this.
  */
 export function bundledSource(site: string): string | undefined {
-  const at = /^(.+\/workspace-[0-9a-f]+)\.js:(\d+):\d+$/.exec(site)
+  const at = /^(.+\/workspace-[0-9a-f]+)\.js:(\d+):(\d+)$/.exec(site)
   if (at === null) return undefined
   try {
     const manifest = JSON.parse(readFileSync(`${at[1]}.json`, 'utf8')) as Manifest
@@ -175,10 +176,29 @@ export function bundledSource(site: string): string | undefined {
       if (rel === undefined || rel.startsWith('@bun')) continue
       // The nearest file line is the one: an earlier file would be the wrong one.
       const hits = files.filter((f) => f.endsWith(`/${rel}`))
-      return hits.length === 1 ? hits[0] : undefined
+      if (hits.length !== 1) return undefined
+      const line = sourceLine(hits[0]!, lines.at(-1)!, Number(at[3]))
+      return line === undefined ? hits[0] : `${hits[0]}:${line}`
     }
   } catch {
     // gone or rewritten since: the bundle's own site stands
+  }
+  return undefined
+}
+
+/** The number of the one line of `file` that holds `built`, else its text from `column` on. */
+function sourceLine(file: string, built: string, column: number): number | undefined {
+  // What the transpiler may write otherwise: spacing, quotes, a last `;`.
+  const bare = (s: string): string =>
+    s
+      .replace(/\s+/g, '')
+      .replaceAll("'", '"')
+      .replace(/[;,]+$/, '')
+  const source = readFileSync(file, 'utf8').split('\n').map(bare)
+  for (const text of [bare(built), bare(built.slice(column - 1))]) {
+    if (text.length < 4) continue
+    const at = source.flatMap((l, i) => (l.includes(text) ? [i + 1] : []))
+    if (at.length === 1) return at[0]
   }
   return undefined
 }

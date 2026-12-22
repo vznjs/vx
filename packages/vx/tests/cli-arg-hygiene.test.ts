@@ -373,11 +373,10 @@ describe('vx cache clean value parsing', () => {
 // project, and one read as a value flag ate the next word.
 describe('a boolean flag given a value', () => {
   it('--all=true and --all=false are refused, naming --all', () => {
-    for (const spelling of ['--all=true', '--all=false']) {
-      expect(parseRunArgs(['build', spelling]).error).toBe(
-        `unknown flag: ${spelling} (did you mean --all?)`,
-      )
-    }
+    expect(['--all=true', '--all=false'].map((f) => parseRunArgs(['build', f]).error)).toEqual([
+      'unknown flag: --all=true (did you mean --all?)',
+      'unknown flag: --all=false (--all takes no value; leave it out to keep it off)',
+    ])
     expect(parseRunArgs(['build', '--all']).all).toBe(true)
   })
 })

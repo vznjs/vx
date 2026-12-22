@@ -118,6 +118,7 @@ run(
     'build',
     '--compile',
     '--no-compile-autoload-dotenv',
+    '--compile-exec-argv=--define=process.env.NODE_ENV:process.env.NODE_ENV',
     '--no-compile-autoload-bunfig',
     '--compile-autoload-package-json',
     '--compile-autoload-tsconfig',
@@ -193,6 +194,29 @@ if (probe.exitCode !== 0 || probed !== 'unset') {
   )
 }
 console.log(`${path.relative(root, out)} leaves a workspace .env out of its environment`)
+
+// Bun 1.4.5 compiled with --no-compile-autoload-dotenv writes "development"
+// over the text `process.env.NODE_ENV` of every file it imports while the
+// variable is unset: a config's `?? 'production'` locked a development build.
+const nodeEnv = workspace(
+  'node-env',
+  oneProject(
+    `export default { name: 'a', tasks: { probe: { exec: { command: \`echo "mode=\${process.env.NODE_ENV ?? 'production'}"\` } } } }\n`,
+  ),
+)
+git(nodeEnv, 'init', '-q')
+const { NODE_ENV: _, ...noNodeEnv } = env
+const modeLock = spawn([out, 'lock'], nodeEnv, noNodeEnv)
+const mode = spawn([out, 'run', 'a#probe', '--output-logs=full'], nodeEnv, noNodeEnv)
+rmSync(nodeEnv, { recursive: true, force: true })
+const modeOut = text(modeLock.stderr) + text(mode.stdout) + text(mode.stderr)
+const got3 = /^mode=(\S+)$/m.exec(modeOut)?.[1]
+if (mode.exitCode !== 0 || got3 !== 'production') {
+  fail(
+    `binary gave a config a NODE_ENV nobody set: got ${got3} (exit ${mode.exitCode}), expected production\n${modeOut}`,
+  )
+}
+console.log(`${path.relative(root, out)} leaves an unset NODE_ENV unset in a config`)
 
 // A compiled Bun resolves an on-disk package by its root `index.*` alone
 // unless built with --compile-autoload-package-json: `main` and `exports`

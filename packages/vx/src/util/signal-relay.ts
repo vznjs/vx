@@ -7,14 +7,13 @@
 // mid-cleanup (vercel/turborepo#14972). The parent says it relays through
 // the environment; vx takes the mark out at start, so no task inherits it.
 //
-// A parent that sets no mark relays too: Bun's package-bin runner (`bun vx
-// run`, the form the docs use) passes on every SIGINT, in a terminal's
-// foreground as well, so one Ctrl-C reached vx twice, 0.2 ms apart, and vx
-// SIGKILLed every task with no summary. Such a parent is a launcher: it heard
-// the same stop, so it sits in vx's process group (a shell's job runs in a
-// group of its own), and it ran vx for its own command line, so its arguments
-// end with vx's. Its copy follows within a millisecond; a person's second
-// Ctrl-C comes a key press later.
+// A parent that sets no mark relays too: Bun's runner (`bun vx run`, or `bun
+// run <script>` whose script starts vx) passes on every SIGINT, in a
+// terminal's foreground as well, so one Ctrl-C reached vx twice, 0.2 ms apart,
+// and vx SIGKILLed every task with no summary. Such a parent heard the same
+// stop, so it sits in vx's process group (a shell's job runs in a group of its
+// own). Its copy follows within a millisecond; a person's second Ctrl-C comes
+// a key press later.
 
 import { readFileSync } from 'node:fs'
 
@@ -44,14 +43,14 @@ export function stopActedOn(): void {
 /**
  * Whether `signal`, after `earlier`, is the relayed copy of one stop. A
  * marked parent outside the terminal's foreground relays every stop; any
- * other copy comes from a launcher parent within `COPY_WINDOW_MS`. A repeat
+ * other copy comes from a parent in vx's group within `COPY_WINDOW_MS`. A repeat
  * after that is the user's own and still means "now"; so is a different
  * signal.
  */
 export function relayedCopy(signal: string, earlier: string | undefined): boolean {
   if (signal !== earlier) return false
   if (takeSignalRelay() && !inForeground()) return true
-  return performance.now() - stoppedAt < COPY_WINDOW_MS && launchedByParent()
+  return performance.now() - stoppedAt < COPY_WINDOW_MS && parentInGroup()
 }
 
 function inForeground(): boolean {
@@ -59,24 +58,10 @@ function inForeground(): boolean {
   return pgid !== undefined && pgid === tpgid
 }
 
-function launchedByParent(): boolean {
+/** Whether vx's parent is in its process group, so that one stop reached both. */
+function parentInGroup(): boolean {
   const own = processFields(process.pid, 'pgid')?.[0]
-  if (own === undefined || own !== processFields(process.ppid, 'pgid')?.[0]) return false
-  const args = process.argv.slice(2)
-  try {
-    if (process.platform === 'linux') {
-      const parent = readFileSync(`/proc/${process.ppid}/cmdline`, 'utf8').split('\0')
-      if (parent.at(-1) === '') parent.pop()
-      return parent.length > args.length && args.every((a, i) => parent.at(i - args.length) === a)
-    }
-    // -ww: never cut to a terminal's width.
-    const ps = Bun.spawnSync(['ps', '-ww', '-o', 'args=', '-p', String(process.ppid)], {
-      env: { PATH: process.env['PATH'] ?? '' },
-    })
-    return ` ${ps.stdout.toString().trim()}`.endsWith(['', ...args].join(' '))
-  } catch {
-    return false
-  }
+  return own !== undefined && own === processFields(process.ppid, 'pgid')?.[0]
 }
 
 /** A process's group and its terminal's foreground group, as `ps` names them. */

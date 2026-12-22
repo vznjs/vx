@@ -421,6 +421,24 @@ describe('vx init in a repo with a package.json and no Turbo or Nx', () => {
     ]).toEqual([PROJECT, true, false])
   })
 
+  // The topmost package.json held git hooks alone: init wrote npm() there,
+  // and the pnpm workspace below had no edges, so `^build` replayed old builds.
+  it('takes the workspace it stands in over a package.json above that declares none', async () => {
+    const root = await tmp('vx-init-nested-')
+    await writeFile(path.join(root, 'package.json'), '{"name":"hooks"}\n')
+    const sub = path.join(root, 'frontend')
+    await mkdir(path.join(sub, 'packages', 'a'), { recursive: true })
+    await writeFile(path.join(sub, 'package.json'), '{"name":"frontend"}\n')
+    await writeFile(path.join(sub, 'pnpm-workspace.yaml'), "packages: ['packages/*']\n")
+    await writeFile(path.join(sub, 'packages', 'a', 'package.json'), '{"name":"a"}\n')
+    const r = await vx(path.join(sub, 'packages', 'a'), ['init'])
+    expect([r.code, r.err]).toEqual([0, ''])
+    expect([existsSync(path.join(sub, '.vx')), existsSync(path.join(root, '.vx'))]).toEqual([
+      true,
+      false,
+    ])
+  })
+
   it('names the root it writes at when that is not the working directory', async () => {
     // From a directory below the root the report listed `vx.config.ts`
     // with no word that it lands in a parent (a stray ~/package.json too).
@@ -600,7 +618,14 @@ describe('initInstalls', () => {
       initInstalls('1.2.3', 'bun/1.4', '/r', '1.2.3', '/bin/bun', ['@vzn/vx-lockfile']),
     ).toEqual([
       {
-        argv: ['npm', 'install', '@vzn/vx@1.2.3', '@vzn/vx-lockfile@1.2.3', '--save-dev'],
+        argv: [
+          'npm',
+          'install',
+          '@vzn/vx@1.2.3',
+          '@vzn/vx-lockfile@1.2.3',
+          '--save-dev',
+          '--include=dev',
+        ],
         cwd: '/r',
       },
     ])

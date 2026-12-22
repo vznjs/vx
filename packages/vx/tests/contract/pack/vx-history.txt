@@ -8,3 +8,4 @@ src/history-view.ts
 src/index.ts
 src/packing.ts
 src/timings-file.ts
+types/index.d.ts

@@ -1822,6 +1822,32 @@ refuses every write and raises no event more, and a task printing live
 held the run forever (`tests/bin-reader-gone.test.ts`).
 `tests/out-pace.test.ts`, `tests/memory-ceiling-output.unsafe.test.ts`.
 
+### util/unread-terminal
+
+```ts
+// Writes to a terminal return at once; what it refuses waits in a queue.
+export function neverBlock(stream: NodeJS.WriteStream): void
+// Whether the terminal still holds a write back: the live region skips a redraw.
+export function terminalFull(stream: object): boolean
+// Once every queue is written; bin.ts waits on it before it exits.
+export function terminalsWritten(): Promise<void>
+// A stop came: vx ends without a reader that left.
+export function stopForNoReader(): void
+```
+
+A terminal nobody reads (a closed browser tab, a stalled ssh link) takes
+about 64 KiB, then holds its writer inside `write(2)`. That is vx's one
+thread: no task started and no stop signal was seen.
+
+- The live region calls `neverBlock` on stdout and stderr. It opens the
+  terminal again, non-blocking, so the shell's own handle stays as it was.
+- A slow reader still holds the tasks back, as `out-pace` does.
+- A terminal that takes nothing for 5 s holds nobody back. The oldest
+  output goes once 8 MiB wait.
+- The run stays until a reader comes back and takes the rest. A stop ends it.
+
+`tests/unread-terminal.unsafe.test.ts`.
+
 ## `src/util/which.ts` — a tool's absolute path, found once
 
 ### Purpose

@@ -224,15 +224,13 @@ export const SETTINGS: readonly Setting[] = [
     path: 'inputs.stability.strategy',
     kind: { type: 'enum', values: ['immutable', 'mutable', 'unchecked'] },
     default: "'immutable'",
-    doc: 'What a write to an input during the command means for the save, for tasks without their own.',
-    task: 'inputs.stability.strategy',
+    doc: "What a write to an input during the command means for the save, for tasks without their own; the variable beats a task's own.",
   },
   {
     path: 'inputs.stability.severity',
     kind: { type: 'enum', values: ['warn', 'error'] },
     default: "'warn'",
-    doc: 'Whether a skipped save warns or fails the task, for tasks without their own.',
-    task: 'inputs.stability.severity',
+    doc: "Whether a skipped save warns or fails the task, for tasks without their own; the variable beats a task's own.",
   },
   {
     path: 'outputs.clean',

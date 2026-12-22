@@ -133,6 +133,8 @@ export interface Stop {
   when: string
   /** The runner was started with this signal ignored, as `nohup` starts it. */
   ignored?: true
+  /** The runner's parent, in the same process group, passes the signal on too, as `npm run` and `bun run` do. */
+  relayed?: true
   /** Workspace-relative file whose appearance, after the first signal, sends the signal again: a second Ctrl-C. */
   again?: string
 }
@@ -204,6 +206,11 @@ export type Step =
       openStdin?: true
       /** The runner's output stream is a full disk (`/dev/full`): every write it makes fails. */
       fullStdout?: true
+      /**
+       * The runner writes to a terminal whose reader stops once `when` exists: a closed browser tab, a stalled ssh link.
+       * It reads on once `until` exists; a run that has not made it within 20 s fails.
+       */
+      unread?: { when: string; until: string }
       expect: Expect
     }
   /** Write files (workspace-relative); `null` deletes. */

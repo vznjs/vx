@@ -127,7 +127,7 @@ const SHAPES: ReadonlyArray<[source: string, name: string]> = [
   ['vx-sandbox/request.ts', 'SandboxRunUnion'],
   ['cache/git-inputs.ts', 'GitEnumeration'],
   ['cli/upgrade.ts', 'SignedRelease'],
-  ['cli/upgrade.ts', 'ManagedInstall'],
+  ['cli/upgrade.ts', 'GlobalInstall'],
   ['cli/watch-fs.ts', 'ArmedWatcher'],
   ['cli/watch-set.ts', 'ConfigSweep'],
   ['cli/watch-judge.ts', 'JudgeContext'],

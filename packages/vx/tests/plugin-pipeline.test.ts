@@ -552,7 +552,7 @@ describe('project stage', () => {
       await pkg('a', build)
       await workspace([pluginSource('org/boom', `{ project() { throw new Error('nope') } }`)])
       await expect(planRun({ cwd: root, tasks: ['build'], log: silent() })).rejects.toThrow(
-        /plugin 'org\/boom' failed in project: nope/,
+        /plugin 'org\/boom' failed in project on 'a': nope/,
       )
     },
     TIMEOUT,

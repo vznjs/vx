@@ -112,7 +112,6 @@ describe('terminalLinks', () => {
     for (const env of [
       { TERM_PROGRAM: 'ghostty' },
       { TERM_PROGRAM: 'WezTerm' },
-      { TERM_PROGRAM: 'vscode' },
       { TERM_PROGRAM: 'iTerm.app', TERM_PROGRAM_VERSION: '3.1.0' },
       { WT_SESSION: 'x' },
       { KITTY_WINDOW_ID: '1' },
@@ -126,6 +125,8 @@ describe('terminalLinks', () => {
     for (const env of [
       {},
       { TERM_PROGRAM: 'Apple_Terminal' },
+      // Its own search opens the line; a link opened no file in a browser.
+      { TERM_PROGRAM: 'vscode', VTE_VERSION: '7600' },
       { TERM_PROGRAM: 'iTerm.app', TERM_PROGRAM_VERSION: '3.0.15' },
       { VTE_VERSION: '4803' },
       { TERM_PROGRAM: 'tmux', KITTY_WINDOW_ID: '1' },

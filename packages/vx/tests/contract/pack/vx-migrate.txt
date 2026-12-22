@@ -4,6 +4,7 @@ index.ts
 package.json
 src/adopt.ts
 src/adoption-plugin.ts
+src/bin.cjs
 src/bin.ts
 src/dependency-rules.ts
 src/dotenv-probe.ts
@@ -50,3 +51,14 @@ src/turbo/turbo-map.ts
 src/turbo/turbo-reads.ts
 src/workspace-notes.ts
 src/workspace-plugins.ts
+types/index.d.ts
+types/nx-cache/index.d.ts
+types/nx/index.d.ts
+types/nx/nx-map.d.ts
+types/package-fs.d.ts
+types/packages.d.ts
+types/tracked-outputs.d.ts
+types/turbo-cache/index.d.ts
+types/turbo-cache/oidc.d.ts
+types/turbo-cache/scope.d.ts
+types/turbo/index.d.ts

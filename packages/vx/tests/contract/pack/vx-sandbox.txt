@@ -28,3 +28,4 @@ src/task-proxy.ts
 src/tmp.ts
 src/trace.ts
 src/violations.ts
+types/index.d.ts

@@ -23,3 +23,7 @@ src/record-outputs.ts
 src/returned-outputs.ts
 src/tree.ts
 src/wire.ts
+types/cache.d.ts
+types/index.d.ts
+types/merkle.d.ts
+types/wire.d.ts

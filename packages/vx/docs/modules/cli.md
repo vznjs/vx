@@ -1352,7 +1352,7 @@ the wire until it is added here. For tooling —
 
 ### Purpose
 
-`vx upgrade [TAG]` brings vx to a release the way it was installed. A
+`vx upgrade [TAG]` brings vx to a release. A
 compiled binary installed by hand reads its platform package
 (`@vzn/vx-<os>-<arch>`) from the npm registry the user configured
 (`cli/registry.ts`: `.npmrc`, bunfig, npmjs.org last, with that
@@ -1361,9 +1361,12 @@ signature over `name@version:integrity` against npm's key pinned here,
 verifies the tarball's SHA-512 against that integrity, extracts
 `package/vx` and renames it over the current executable. The signature
 is what proves the bytes are npm's: the host serving the tarball cannot
-make it (2026-10-13; pnpm/get checks the same). A vx a package
-manager installed is upgraded by that manager (`managedInstall`,
-`upgradeArgv`); vx never installs Node or a package manager.
+make it (2026-10-13; pnpm/get checks the same). In a project it
+writes the version into each `package.json` that lists vx or a plugin and
+nothing else (`upgradeProject`, M 2026-12-22): no install, lockfile or
+catalog. A global a package manager installed goes through that manager
+(`managedInstall`, `upgradeManaged`); vx never installs Node or a package
+manager.
 
 Handed off by a global vx (`VX_HANDED_OFF` names it), the project's vx
 moves both to one version: its own install first, then the global
@@ -1415,36 +1418,47 @@ export async function replaceBinary(
   fetchBinary: () => Promise<Uint8Array | null>, // runs after the write check
   starts?: (dest: string) => boolean, // false puts the previous binary back (item 1097)
 ): Promise<boolean> // false: nothing to install
-export interface ManagedInstall {
+// a global in its package manager's tree
+export interface GlobalInstall {
   manager: 'npm' | 'pnpm' | 'bun' | 'yarn'
-  scope: 'global' | 'project'
-  cwd: string
-  field?: 'dependencies' | 'devDependencies' | 'optionalDependencies'
-  plugins?: string[] // the @vzn/vx-* plugins the same package.json lists from the registry
+  scope: 'global'
+  cwd: string // '' for one not installed yet
 }
-export function managedInstall(execPath: string, cwd: string): ManagedInstall | null
+// a dependency of cwd's package.json
+export interface ProjectInstall {
+  scope: 'project'
+  cwd: string
+}
+// a global, or the install `vx init` runs in a project
+export type ManagedInstall =
+  | GlobalInstall
+  | (ProjectInstall & {
+      manager: GlobalInstall['manager']
+      field?: 'dependencies' | 'devDependencies' | 'optionalDependencies'
+      plugins?: string[]
+    })
+export function managedInstall(execPath: string, cwd: string): GlobalInstall | ProjectInstall | null
 // the version `tag` names, else the registry's latest; `vx init` asks it too (verb prefixes refusals)
 export async function targetVersion(tag: string | undefined, verb?: string): Promise<string>
+// the add `vx init` runs in a project, or a global's
 export function upgradeArgv(install: ManagedInstall, version: string): string[] // core and plugins pinned to `version`, one install; a catalogued one is left to the install
-// `text` with `pkg` at `version` in `catalog` ('' the default), comments and range kept; undefined when absent
-export function setYamlCatalog(
-  text: string,
-  catalog: string,
-  pkg: string,
-  version: string,
-): string | undefined
-// the catalogued (`catalog:`) core and plugins set in their catalog file (pnpm-workspace.yaml, .yarnrc.yml,
-// Bun's root package.json), so the install moves every member; the file, or undefined when none is catalogued
-export function setCatalogs(install: ManagedInstall, version: string): string | undefined
-// `latest` on the four below: `version` is the registry's latest, refused below `current`
-// runs that argv; a plugin behind `version` runs it even when core is at it
-export async function upgradeManaged(
-  install: ManagedInstall,
+// `latest` on the five below: `version` is the registry's latest, refused below `current`
+// writes `version` into the project's package.json files, runs nothing
+export async function upgradeProject(
+  install: ProjectInstall,
   version: string,
   current?: string,
   step?: string,
   latest?: boolean,
-): Promise<boolean>
+): Promise<void>
+// runs the global's own manager; false: already there
+export function upgradeManaged(
+  install: GlobalInstall,
+  version: string,
+  current?: string,
+  step?: string,
+  latest?: boolean,
+): boolean
 // the binary at `dest` to `spec`; `current` itself answers `already at` with no network
 export async function upgradeBinary(
   dest: string,
@@ -1465,7 +1479,7 @@ export async function upgradeGlobal(
 export async function upgradeBoth(
   from: string,
   dest: string,
-  install: ManagedInstall | null,
+  install: GlobalInstall | ProjectInstall | null,
   version: string,
   latest: boolean,
   key?: SigningKey,
@@ -1504,14 +1518,12 @@ A host the box cannot reach is one line naming the host and the step
 - A binary under `node_modules` is a package manager's: global trees by
   path (`<prefix>/lib/node_modules`, `pnpm/global`, `.bun/install/global`,
   `yarn/global`), a project by the package.json that lists `@vzn/vx`
-  (the tree's root, else the nearest above cwd), its manager by lockfile,
-  then `packageManager`. A `bunx` cache is refused.
+  (the tree's root, else the nearest above cwd). A `bunx` cache is refused.
 - `latest` below the running vx is refused on every install path, by
   one function (`refuseOlderLatest`); a version named by `TAG` goes
   back. A package manager's install went down to it with exit 0.
-- Core and every `@vzn/vx-*` plugin beside it move in one install to one
-  release (2026-10-16); a plugin in another field is refused before
-  anything runs.
+- Core and every `@vzn/vx-*` plugin move to one release (2026-10-16), in
+  every project's `package.json`, each pin keeping its form.
 - The compiled path against the real registry stays manual (proven
   2026-10-13: `@vzn/vx-<os>-<arch>@0.0.635` for all four targets verified,
   extracted, and the linux-x64 binary answered `vx 0.0.635`).

@@ -26,7 +26,8 @@ import {
 import type { AffectedReason } from './affected-tasks.js'
 import type { HistoryProvider } from '../history/index.js'
 import { hostPlatform } from '../exec/index.js'
-import { secretMask } from '../util/index.js'
+import { relPosix, secretMask } from '../util/index.js'
+import { dependsOnSiblingOutputs, foldedBy, topoOrder } from './stable-keys.js'
 import {
   askProbes,
   type ComputeHashArgs,
@@ -91,14 +92,17 @@ export interface PlannedTask {
  * (a restore is a tar extract, near-instant next to execution).
  */
 export interface PlanPrediction {
-  /** Predicted wall-clock: the longest dependency chain of would-run cost. */
+  /**
+   * Predicted wall-clock: the longest dependency chain of would-run cost, or
+   * this machine's share of the work spread over its workers when longer.
+   */
   wallMs: number
   /** Total predicted execution across would-run tasks (the CPU-time story). */
   workMs: number
   /** Would-run tasks with NO history — their cost is unknown and counted as
    *  0, so wallMs/workMs are lower bounds when this is > 0. */
   unknownCount: number
-  /** The would-run tasks with history along the chain `wallMs` measures,
+  /** The would-run tasks with history along the longest chain,
    *  dependencies first; empty when nothing with history would run. */
   criticalPath: string[]
 }
@@ -142,6 +146,8 @@ export interface PlanArgs {
   /** When provided, per-task p50s are attached and `RunPlan.predicted` is
    *  computed. Failing open: a history error yields a plan without them. */
   history?: HistoryProvider
+  /** Tasks this machine runs at once: what `predicted.wallMs` spreads its work over. */
+  concurrency?: number
   /** Placement lookup (`placement.ts`): >1 executor declared, or a `noop` task. */
   executorOf?: (id: string) => string | undefined
   /**
@@ -250,6 +256,9 @@ export async function plan(args: PlanArgs): Promise<RunPlan> {
     await Promise.all(Array.from({ length: Math.min(pending.length, networkConcurrency()) }, one))
   }
 
+  for (const id of keyedAfterRebuild(args.nodes, args.workspaceRoot, cacheStatusById))
+    cacheStatusById.set(id, 'miss')
+
   if (args.restorable !== undefined) {
     const restoreTier = new Set(
       [...args.restorable].filter((id) => {
@@ -316,13 +325,82 @@ export async function plan(args: PlanArgs): Promise<RunPlan> {
         const p50 = p50s.get(t.node.id)
         if (p50 !== undefined) t.p50Ms = p50
       }
-      return mark({ tasks, predicted: predictPlan(tasks), ...downgradeField(args) })
+      return mark({
+        tasks,
+        predicted: predictPlan(tasks, args.concurrency ?? Infinity),
+        ...downgradeField(args),
+      })
     } catch {
       // Failing open: prediction is a nicety — a broken history read must
       // never break `--dry`.
     }
   }
   return mark({ tasks, ...downgradeField(args) })
+}
+
+/**
+ * The hits whose key is not the run's: the task reads an output of one that
+ * would run and leaves that one's key out (`inputs.tasks`), so its key was
+ * taken from the old bytes. A task folding such a key goes with it.
+ */
+function keyedAfterRebuild(
+  nodes: ReadonlyMap<string, TaskNode>,
+  workspaceRoot: string,
+  statusOf: ReadonlyMap<string, CacheStatus>,
+): Set<string> {
+  const moved = new Set<string>()
+  if (![...nodes.values()].some((n) => n.config.inputs?.tasks !== undefined)) return moved
+  for (const id of topoOrder(nodes)) {
+    const node = nodes.get(id)!
+    const status = statusOf.get(id)
+    if (status === 'miss') continue
+    const deps = node.deps.filter((d) => moved.has(d))
+    const asKeys = new Map(deps.map((d) => [d, d]))
+    const upstream = keyUpstream(
+      node,
+      deps.map((d) => keyedOutcome(nodes.get(d)!, d)),
+    )
+    if (deps.some(foldedBy(node, upstream, asKeys))) {
+      moved.add(id)
+      continue
+    }
+    if (status !== 'hit-local' && status !== 'hit-remote') continue
+    if (node.config.inputs?.tasks === undefined) continue
+    const outputsOf = new Map<string, string[]>()
+    const dirs = new Map<string, string>()
+    let atRoot = false
+    for (const up of upstreamOf(node, nodes)) {
+      if (statusOf.get(up.id) !== 'miss' && !moved.has(up.id)) continue
+      const out = up.config.outputs
+      if ((out?.workspaceFiles?.length ?? 0) > 0) atRoot = true
+      if ((out?.files?.length ?? 0) === 0) continue
+      dirs.set(up.projectName, relPosix(workspaceRoot, up.projectDir))
+      outputsOf.set(up.projectName, [...(outputsOf.get(up.projectName) ?? []), ...out!.files!])
+    }
+    if (outputsOf.size === 0 && !atRoot) continue
+    const written = { wide: undefined, outputsOf }
+    if (dependsOnSiblingOutputs(node, new Set(outputsOf.keys()), atRoot, dirs, written))
+      moved.add(id)
+  }
+  for (const id of moved) {
+    const status = statusOf.get(id)
+    if (status !== 'hit-local' && status !== 'hit-remote') moved.delete(id)
+  }
+  return moved
+}
+
+/** Every task `node` waits for, directly or through another. */
+function upstreamOf(node: TaskNode, nodes: ReadonlyMap<string, TaskNode>): Set<TaskNode> {
+  const seen = new Set<TaskNode>()
+  const queue = [node]
+  for (let n = queue.pop(); n !== undefined; n = queue.pop())
+    for (const d of n.deps) {
+      const dep = nodes.get(d)
+      if (dep === undefined || seen.has(dep)) continue
+      seen.add(dep)
+      queue.push(dep)
+    }
+  return seen
 }
 
 /**
@@ -387,9 +465,11 @@ function wouldRun(t: PlannedTask): boolean {
  * topological order — no recursion, so a pathologically deep chain can't
  * overflow the stack. Hits + groups cost 0; a would-run task with no
  * history also costs 0 (counted in `unknownCount`, making the totals
- * honest lower bounds).
+ * honest lower bounds). The wall is no shorter than this machine's tasks
+ * spread over its workers, as the live forecast says; another executor's
+ * tasks wait for none of them.
  */
-function predictPlan(tasks: PlannedTask[]): PlanPrediction {
+function predictPlan(tasks: PlannedTask[], workers: number): PlanPrediction {
   const cost = (t: PlannedTask): number => (wouldRun(t) ? (t.p50Ms ?? 0) : 0)
   const byId = new Map(tasks.map((t) => [t.node.id, t]))
   const dependents = new Map<string, string[]>()
@@ -435,14 +515,23 @@ function predictPlan(tasks: PlannedTask[]): PlanPrediction {
     }
   }
   let workMs = 0
+  let hereMs = 0
   let unknownCount = 0
   for (const t of tasks) {
     if (!wouldRun(t)) continue
     if (t.p50Ms === undefined) unknownCount++
-    else workMs += t.p50Ms
+    else {
+      workMs += t.p50Ms
+      if (t.executor === undefined || t.executor === 'local') hereMs += t.p50Ms
+    }
   }
   const criticalPath: string[] = []
   for (let id = end; id !== undefined; id = via.get(id))
     if (cost(byId.get(id)!) > 0) criticalPath.push(id)
-  return { wallMs, workMs, unknownCount, criticalPath: criticalPath.reverse() }
+  return {
+    wallMs: Math.max(wallMs, Math.round(hereMs / workers)),
+    workMs,
+    unknownCount,
+    criticalPath: criticalPath.reverse(),
+  }
 }

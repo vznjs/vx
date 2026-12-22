@@ -57,6 +57,7 @@ export {
 } from './project-loader.js'
 export {
   branchCacheScope,
+  baseBranchEnvRefusal,
   cacheScopeEnvError,
   cacheScopeError,
   configuredBaseBranch,

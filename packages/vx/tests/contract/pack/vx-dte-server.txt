@@ -9,4 +9,9 @@ src/proof.ts
 src/relay.ts
 src/serve.ts
 src/worker.ts
+types/index.d.ts
+types/proof.d.ts
+types/relay.d.ts
+types/serve.d.ts
+types/worker.d.ts
 wrangler.jsonc

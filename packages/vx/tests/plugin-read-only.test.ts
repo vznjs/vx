@@ -129,7 +129,7 @@ it("a project hook cannot move a project into another's directory", async () => 
     ),
   )
   const r = run({ cwd: root, tasks: ['build'], log, handleSignals: false })
-  await expect(r).rejects.toThrow(/plugin 'org\/mover' failed in project: .*read-?only/i)
+  await expect(r).rejects.toThrow(/plugin 'org\/mover' failed in project on '[ab]': .*read-?only/i)
   expect(readFileSync(path.join(a, 'dist/a'), 'utf8')).toBe('a\n')
 })
 
@@ -137,7 +137,7 @@ it('a project hook cannot empty the project list', async () => {
   await twoProjects(true)
   await plugins(pluginSource('org/emptier', `{ project(config, ctx) { ctx.projects.length = 0 } }`))
   const r = run({ cwd: root, tasks: ['build'], log, handleSignals: false })
-  await expect(r).rejects.toThrow(/plugin 'org\/emptier' failed in project: /)
+  await expect(r).rejects.toThrow(/plugin 'org\/emptier' failed in project on '[ab]': /)
 })
 
 it("a telemetry sink's edit reaches neither core nor the next sink", async () => {

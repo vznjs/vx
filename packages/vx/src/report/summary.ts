@@ -91,6 +91,8 @@ export type CacheBucket =
 export interface TaskBucket {
   task: string
   bucket: CacheBucket
+  /** Another machine ran it: its log and outputs travelled through the remote. */
+  away?: true
 }
 
 /** A finished task's own cache bucket; none for a group, a skip or an abort. */
@@ -128,7 +130,8 @@ type Buckets = Record<CacheBucket | RemoteState, number>
  * The cache bar's segments, each task in one. With layers named, a saved task
  * leaves the misses, and a task with remote traffic leaves its own bucket for
  * its strongest remote state: a failed read or write, then an upload still
- * running, then one that landed. Without, the plain legend's buckets.
+ * running, then one that landed. A task a remote restored stays its hit, and an
+ * uncached one another machine ran stays uncached. Without layers, the plain legend's buckets.
  */
 function cacheBuckets(stats: SummaryStats, layers: RunContext['cache']): Buckets {
   const saved = layers === undefined ? 0 : (stats.saved ?? 0)
@@ -157,6 +160,10 @@ function cacheBuckets(stats: SummaryStats, layers: RunContext['cache']): Buckets
     if (from === undefined) continue
     const state: RemoteState =
       k.failures.length > 0 ? 'remoteFailed' : k.uploading > 0 ? 'uploading' : 'uploaded'
+    // Another remote's failure cost it nothing: one of them had the entry.
+    if (from.bucket === 'restoredRemote') continue
+    // What travelled is its log and outputs between the run's machines, no save.
+    if (from.bucket === 'noCache' && from.away === true && state !== 'remoteFailed') continue
     const prior = moved.get(from.task)
     if (prior === undefined) b[from.bucket]--
     if (prior === undefined || REMOTE_RANK[state] > REMOTE_RANK[prior]) moved.set(from.task, state)
@@ -725,13 +732,18 @@ export function formatRunSummary(
   )
 }
 
+/** `o`'s entry in `SummaryStats.buckets`. */
+export function taskBucket(o: TaskOutcome, bucket: CacheBucket): TaskBucket {
+  return { task: o.node.id, bucket, ...(o.placement?.where === undefined ? {} : { away: true }) }
+}
+
 /** Each finished task's cache bucket by its key and by its id. */
 function bucketsOf(outcomes: readonly TaskOutcome[]): Map<string, TaskBucket> {
   const out = new Map<string, TaskBucket>()
   for (const o of outcomes) {
     const bucket = cacheBucketOf(o)
     if (bucket === undefined) continue
-    const entry = { task: o.node.id, bucket }
+    const entry = taskBucket(o, bucket)
     if (o.hash !== undefined) out.set(o.hash, entry)
     out.set(o.node.id, entry)
   }

@@ -29,6 +29,7 @@ import {
 } from './status-line.js'
 import {
   cacheBucketOf,
+  taskBucket,
   formatSummarySection,
   neverStarted,
   ranUnsaved,
@@ -1061,8 +1062,15 @@ export function defaultLogger(
     },
     runEnd() {
       // A long run says it ended where the user is not looking. Once:
-      // the status is dead after the first runEnd.
-      if (signals.notify && !statusDead && !tail && Date.now() - startedAtMs >= NOTIFY_AFTER_MS) {
+      // the status is dead after the first runEnd. Not for a stopped one:
+      // the tasks it left were announced as done.
+      if (
+        signals.notify &&
+        !stopping &&
+        !statusDead &&
+        !tail &&
+        Date.now() - startedAtMs >= NOTIFY_AFTER_MS
+      ) {
         const escape = notifyEscape(
           failed > 0
             ? `vx: ${failed} of ${total} task${total === 1 ? '' : 's'} failed`
@@ -1307,7 +1315,7 @@ export function defaultLogger(
       // task was held for the run and never read.
       const bucket = runContext?.cache?.remote === true ? cacheBucketOf(outcome) : undefined
       if (bucket !== undefined) {
-        const entry = { task: node.id, bucket }
+        const entry = taskBucket(outcome, bucket)
         if (outcome.hash !== undefined) buckets.set(outcome.hash, entry)
         buckets.set(node.id, entry)
       }

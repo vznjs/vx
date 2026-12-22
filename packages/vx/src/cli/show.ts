@@ -37,7 +37,7 @@ import {
   type ProjectEntry,
   type ProjectMeta,
 } from '../workspace/index.js'
-import { runRules } from '../settings.js'
+import { envName, runRules, settingEnv } from '../settings.js'
 
 interface ShowArgs {
   target?: string
@@ -217,7 +217,11 @@ export async function showCmd(args: readonly string[]): Promise<number> {
   const wsConfig = workspaceOfDiscovery(metas)?.workspaceConfig
   const d: Inherited = {
     clean: wsConfig?.outputs?.clean,
-    strategy: wsConfig?.inputs?.stability?.strategy,
+    stability: wsConfig?.inputs?.stability,
+    env: {
+      strategy: settingEnv('inputs.stability.strategy') as InputStability['strategy'],
+      severity: settingEnv('inputs.stability.severity') as InputStability['severity'],
+    },
   }
 
   if (parsed.target === undefined) {
@@ -338,25 +342,34 @@ function projectDir(root: string, meta: ProjectMeta): string {
 }
 
 /**
- * The workspace `outputs.clean` and `inputs.stability.strategy` a task inherits
- * where it sets none: a run folds and obeys them as the task's own.
+ * The workspace `outputs.clean` and `inputs.stability` a task inherits where it
+ * sets none, and the stability variables, which beat the task's own: a run
+ * folds and obeys them as the task's own.
  */
-type Inherited = { clean: boolean | undefined; strategy: InputStability['strategy'] | undefined }
+type Inherited = {
+  clean: boolean | undefined
+  stability: InputStability | undefined
+  env: { [K in keyof InputStability]?: InputStability[K] | undefined }
+}
 
 function inheriting(raw: TaskConfig, d: Inherited): TaskConfig {
   let task = raw
   if (d.clean !== undefined && task.outputs && task.outputs.clean === undefined)
     task = { ...task, outputs: { ...task.outputs, clean: d.clean } }
   const inputs = task.inputs
-  if (
-    d.strategy !== undefined &&
-    task.exec !== undefined &&
-    inputs !== undefined &&
-    inputs.stability?.strategy === undefined
-  )
+  if (task.exec === undefined || inputs === undefined) return task
+  const strategy = d.env.strategy ?? inputs.stability?.strategy ?? d.stability?.strategy
+  const severity = d.env.severity ?? inputs.stability?.severity ?? d.stability?.severity
+  if (strategy !== undefined || severity !== undefined)
     task = {
       ...task,
-      inputs: { ...inputs, stability: { ...inputs.stability, strategy: d.strategy } },
+      inputs: {
+        ...inputs,
+        stability: {
+          ...(strategy === undefined ? {} : { strategy }),
+          ...(severity === undefined ? {} : { severity }),
+        },
+      },
     }
   return task
 }
@@ -629,11 +642,16 @@ function taskRows(raw: TaskConfig, d: Inherited): ui.FieldRow[] {
     add('inputs.external', list(inputs.external))
     add('inputs.runtime', list(inputs.runtime))
     add('inputs.workspaceRuntime', list(inputs.workspaceRuntime))
-    add(
-      'inputs.stability.strategy',
-      inherited(inputs.stability?.strategy, raw.inputs?.stability?.strategy),
-    )
-    add('inputs.stability.severity', inputs.stability?.severity)
+    for (const k of ['strategy', 'severity'] as const) {
+      const v = inputs.stability?.[k]
+      const path = `inputs.stability.${k}`
+      add(
+        path,
+        exec !== undefined && d.env[k] !== undefined
+          ? `${v} (${envName(path)})`
+          : inherited(v, raw.inputs?.stability?.[k]),
+      )
+    }
   }
   const outputs = task.outputs
   if (outputs !== undefined) {

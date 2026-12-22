@@ -275,7 +275,7 @@ function run(): string {
       const r = Bun.spawnSync({
         cmd: [process.execPath, path.join(VZN, 'vx/src/bin.ts'), 'run', 'build', '--all'],
         cwd: root,
-        env: { ...process.env, HOME: home, FORCE_COLOR: '1', NO_COLOR: undefined, CI: undefined },
+        env: { ...process.env, HOME: home, FORCE_COLOR: '3', NO_COLOR: undefined, CI: undefined },
       })
       if (r.exitCode !== 0) throw new Error(`${pass} run failed: ${r.stderr.toString()}`)
       // The source checkout reports version 0.0.0; the rule keeps its width.

@@ -166,6 +166,7 @@ async function planUnit(args: {
   downloadDowngrades?: ReadonlyArray<{ taskId: string; reason: string }>
   executorOf?: (id: string) => string | undefined
   restorable?: ReadonlySet<string>
+  concurrency?: number
 }): Promise<RunPlan> {
   return plan({
     nodes: args.nodes,
@@ -175,6 +176,7 @@ async function planUnit(args: {
     gitFilesCache: seededGitCache(),
     ...(args.cachePolicy !== undefined ? { cachePolicy: args.cachePolicy } : {}),
     ...(args.history !== undefined ? { history: args.history } : {}),
+    ...(args.concurrency !== undefined ? { concurrency: args.concurrency } : {}),
     ...(args.downloadOf !== undefined ? { downloadOf: args.downloadOf } : {}),
     ...(args.executorOf !== undefined ? { executorOf: args.executorOf } : {}),
     ...(args.restorable !== undefined ? { restorable: args.restorable } : {}),
@@ -409,6 +411,29 @@ describe('plan() — time prediction', () => {
     })
     // Each task also carries its own p50 for the per-line `~eta`.
     expect(p.tasks.find((t) => t.node.id === 'a#right')!.p50Ms).toBe(200)
+  })
+
+  // 40 tasks of 0.5 s with nothing between them: `~520ms wall`, whatever
+  // --concurrency said, for a run of 20 s on one worker.
+  it('wallMs is no shorter than the work spread over the workers', async () => {
+    const wall = async (
+      concurrency: number,
+      executorOf?: (id: string) => string,
+    ): Promise<number> => {
+      const p = await planUnit({
+        nodes: makeNodes(diamond),
+        cache: stubCache(() => null).layer,
+        history: stubHistory(diamondP50).provider,
+        concurrency,
+        ...(executorOf === undefined ? {} : { executorOf }),
+      })
+      expect(p.predicted!.criticalPath).toEqual(['a#root', 'a#right', 'a#join'])
+      return p.predicted!.wallMs
+    }
+    expect([await wall(1), await wall(2)]).toEqual([380, 330])
+    // Another executor's tasks wait for no worker here.
+    expect(await wall(1, () => 'farm')).toBe(330)
+    expect(await wall(1, () => 'local')).toBe(380)
   })
 
   it('the chain takes the MAX over a task’s deps, not the last one it reads', async () => {

@@ -24,6 +24,9 @@ Telemetry `cacheSource` of a task with no cache: `miss` → `no-cache` (`TELEMET
 ### Make a pool task see and save what a run here does
 
 Every cached task misses once. An executor plugin's request lists every task below in `inputs.upstream`, in order, and the sources the key covers in `inputs.folded`. `CacheKeyInput.upstreamGraft` → removed.
+### Write package.json only, run no install
+
+In a project, vx upgrade writes the new version into package.json only. After it, install with your package manager, then run vx lock. A catalog is left as it is.
 
 ### Drop the migration from Vite Task
 

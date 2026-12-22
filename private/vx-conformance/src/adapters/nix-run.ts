@@ -131,13 +131,14 @@ const build = Bun.spawn(
     ...(Number.isFinite(idle) ? ['--max-silent-time', String(idle)] : []),
     ...(req.verify ? ['--check'] : []),
   ],
-  { stdout: 'inherit', stderr: 'pipe' },
+  // On a terminal nix writes there itself: read here, it would wait for this process.
+  { stdout: 'inherit', stderr: process.stderr.isTTY ? 'inherit' : 'pipe' },
 )
 let log = ''
 let line = ''
 const decoder = new TextDecoder()
 const ran = path.join(root, '.ran')
-for await (const chunk of build.stderr) {
+for await (const chunk of build.stderr ?? []) {
   process.stderr.write(chunk)
   const text = decoder.decode(chunk, { stream: true })
   log += text

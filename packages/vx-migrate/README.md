@@ -1190,7 +1190,7 @@ It is the one command a repo needs. `pnpm dlx @vzn/vx-migrate` in a pnpm repo wo
 - Under pnpm, a plain `pnpm install` follows each add or remove.
 - pnpm's `add` can leave a peer set linked that its new lockfile no longer names, which the lockfile plugin refuses.
 - A package the root both lists and has installed at vx-migrate's own version is left alone. Any other is installed at that version.
-- So is every other `@vzn/vx-*` plugin the root lists from the registry: one install moves them together, as `vx upgrade` does.
+- So is every other `@vzn/vx-*` plugin the root lists from the registry: one install moves them together.
 - Native removes a listed `@vzn/vx-migrate` when nothing written needs it.
 - That means no `nx-exec` / `nx-env` task, and no `turboCache()` or `nxCache()` left in the workspace file.
 - The removal commands are `pnpm remove` (`-w` in a pnpm workspace), `yarn remove` (`-W` on Yarn 1), `bun remove`, and `npm uninstall`.

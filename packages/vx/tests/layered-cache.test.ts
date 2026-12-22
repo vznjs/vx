@@ -608,7 +608,12 @@ describe('LayeredCache', () => {
       )
       expect([entry?.stdout, gets]).toEqual(['compiling…', 4])
       // The one key's failures are not more requests, nor its row's once it landed.
-      expect(local.traffic.keys.get('h-home')?.failures ?? []).toEqual([])
+      // A worker saved it there: the footer counts it as the remote's save.
+      expect(local.traffic.keys.get('h-home')).toEqual({
+        uploading: 0,
+        landed: true,
+        failures: [],
+      })
       layered.close()
       local = new Cache(cacheDir, undefined, undefined, undefined, undefined, undefined, TAR_STORE)
       expect(errors.map((e) => e.message)).toEqual([

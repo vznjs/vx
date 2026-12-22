@@ -158,8 +158,10 @@ describe.skipIf(NODE === null)('npm launcher', () => {
     await launcherReady()
     const r = run(['--version'], ['/usr/bin', '/bin'])
     expect(r.code).toBe(1)
-    expect(r.err).toContain(`vx: no prebuilt binary for ${KEY}.`)
-    expect(r.err).toContain(`@vzn/vx-${KEY} optionalDependency, or install Bun (>=1.4.5)`)
+    // It said no binary exists for a platform vx ships for, and to reinstall,
+    // which a lockfile written on another platform undoes every time.
+    expect(r.err).toContain(`vx: @vzn/vx-${KEY} is not installed`)
+    expect(r.err).toContain('remove node_modules and the\n  lockfile, then install.')
   })
 
   it('with no platform package but bun on PATH, runs the shipped source through bun', async () => {

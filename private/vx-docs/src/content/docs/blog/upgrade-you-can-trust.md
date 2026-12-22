@@ -6,7 +6,7 @@ authors:
 tags:
   - security
   - dx
-excerpt: 'vx upgrade checks npm’s registry signature and the SHA-512 before it replaces anything, upgrades an npm, pnpm, bun or yarn install through that package manager, and swaps back if the new binary does not start.'
+excerpt: 'vx upgrade checks npm’s registry signature and the SHA-512 before it replaces anything, only writes package.json in a project, and swaps back if the new binary does not start.'
 ---
 
 `vx upgrade` swaps the binary you run only after every check passes.
@@ -28,17 +28,18 @@ npm signs each release with a key vx pins. A server that swaps the file
 cannot make that signature. No network or a captive portal prints one
 line: nothing was replaced.
 
-## A package manager install upgrades through it
+## In a project it writes package.json
 
 ```sh frame="terminal"
 $ vx upgrade
 › vx upgrade  0.0.635 → 0.0.640
 
-  pnpm add @vzn/vx@0.0.640 --save-dev in /repo
+  written to package.json
+  now install, then run vx lock
 ```
 
-If npm, pnpm, bun or yarn installed vx, that manager runs the upgrade.
-In a project, `package.json` and the lockfile change together.
+vx changes the version and stops there. Your package manager installs it
+and updates the lockfile, as for any other dependency.
 
 ## Each repo runs the vx it pins
 

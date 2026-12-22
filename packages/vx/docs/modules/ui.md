@@ -35,6 +35,8 @@ colour, the bytes a test or `grep` reads.
 - `kit.ts`: what the façade exports as `ui` (components and streams, no
   live region).
 - `live-region.ts`: the run's bottom region (`createOutputWriter`).
+- `shared-terminal.ts`: while the region is up, every other write to the
+  terminal (a plugin's `console.log`, `ui.say`) goes above it.
 - `ansi.ts`: reading a task's own escapes (`hasEscape`, `leavesStyle`,
   `styleWatch` for a log read back in pieces, `endStyle`, `STYLE_END`,
   `lastRedraw`).
@@ -149,9 +151,9 @@ export function sayLine(tone: Tone, line: string, verb?: string): void // lineNo
 - Five levels, one look each, brightest first (`Style` in `theme.ts`):
   1 outcome, a tone (its glyph and status word bold); 2 name, a title
   (violet bold), an id's hues, a command (bold); 3 value, the fact
-  (slate-300); 4 meta, a label, unit, hint or count (dim); 5 chrome, a
+  (the terminal's own text colour); 4 meta, a label, unit, hint or count (dim); 5 chrome, a
   rule (quiet grey). A plain string takes the level of where it sits: a
-  field's value or a sentence is a value. No line reads plain white.
+  field's value or a sentence is a value. No line is left unpainted.
 - Text is printed with every control byte but a tab and a line break as
   `\xNN`: a notice quotes paths and names, and one holding `ESC ]0;`
   retitled the terminal. An inline carries no escape of its own.

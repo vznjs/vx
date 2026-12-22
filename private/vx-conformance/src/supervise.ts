@@ -23,6 +23,7 @@ interface Options {
     signal: NodeJS.Signals
     when: string
     ignored?: boolean
+    relayed?: boolean
     again?: string
     waitMs?: number
     /** Absolute globs of directories mirroring the workspace, where `when` and `again` may appear first. */
@@ -33,6 +34,8 @@ interface Options {
   openStdin?: boolean
   /** The tool's stdout is `/dev/full`, where every write fails. */
   fullStdout?: boolean
+  /** The tool's output is a terminal; its reader stops at `when` and reads on at `until`. */
+  unread?: { when: string; until: string; mirrors?: string[] }
 }
 
 // What the tool leaves behind is re-parented here, not to the host's init,
@@ -55,11 +58,32 @@ if (process.platform === 'linux') {
 const [json, ...argv] = process.argv.slice(2)
 const opts: Options = JSON.parse(json!)
 const stop = opts.stop
+const unread = opts.unread
+
+// A script runner in front of the tool: the stop reaches both, and it passes
+// its own on, late enough for the kernel not to merge the two. As with `npm
+// run build`, its command line does not hold the tool's.
+const relay = (signal: string): string => `const { RELAYED, ...env } = process.env
+const tool = Bun.spawn(JSON.parse(RELAYED), { env, stdio: ['inherit', 'inherit', 'inherit'] })
+process.on('${signal}', () => setTimeout(() => tool.kill('${signal}'), 5))
+await tool.exited
+process.exit(tool.exitCode ?? 1)`
+
+// The terminal's reader, a process of its own so that it alone can be stopped.
+const READER = `const { RELAYED, ...env } = process.env
+env.TERM = 'xterm-256color'
+const tool = Bun.spawn(JSON.parse(RELAYED), { env, terminal: { cols: 120, rows: 40, data: (_t, d) => process.stdout.write(d) } })
+await tool.exited
+process.exit(tool.exitCode ?? 1)`
 
 // `nohup` hands the tool the signal ignored, which an exec keeps.
 const cmd = stop?.ignored
   ? ['sh', '-c', `trap '' ${stop.signal.slice(3)}; exec "$@"`, 'sh', ...argv]
-  : argv
+  : stop?.relayed
+    ? [process.execPath, '-e', relay(stop.signal)]
+    : unread
+      ? [process.execPath, '-e', READER]
+      : argv
 const proc = Bun.spawn(cmd, {
   stdio: [
     opts.openStdin ? 'pipe' : 'ignore',
@@ -67,6 +91,7 @@ const proc = Bun.spawn(cmd, {
     'inherit',
   ],
   detached: true,
+  ...(stop?.relayed || unread ? { env: { ...process.env, RELAYED: JSON.stringify(argv) } } : {}),
 })
 
 /** Whether a workspace file a task makes exists, in the tree or in a mirror of it. */
@@ -101,6 +126,25 @@ if (stop) {
       await Bun.sleep(20)
     }
     signal()
+  }
+}
+
+let heldUp = false
+if (unread) {
+  const until = async (file: string, ms: number): Promise<boolean> => {
+    const deadline = Date.now() + ms
+    while (!seen(file, unread.mirrors)) {
+      if (proc.exitCode !== null || proc.signalCode !== null || Date.now() > deadline) return false
+      await Bun.sleep(20)
+    }
+    return true
+  }
+  if (await until(unread.when, 30_000)) {
+    process.kill(proc.pid, 'SIGSTOP')
+    heldUp = !(await until(unread.until, 20_000))
+    if (heldUp)
+      console.log(`conformance: ${unread.until} was not made while nobody read the terminal`)
+    process.kill(proc.pid, 'SIGCONT')
   }
 }
 
@@ -146,4 +190,4 @@ if (opts.left) {
 }
 
 const signo = proc.signalCode ? constants.signals[proc.signalCode as NodeJS.Signals] : undefined
-process.exit(signo !== undefined ? 128 + signo : (proc.exitCode ?? 1))
+process.exit(heldUp ? 1 : signo !== undefined ? 128 + signo : (proc.exitCode ?? 1))

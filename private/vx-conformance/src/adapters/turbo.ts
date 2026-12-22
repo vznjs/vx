@@ -48,6 +48,7 @@ export const turbo: Adapter = {
     'report-memory': 'The run summary gives no task’s peak memory.',
     'report-output-bytes': 'The run summary lists a task’s output files, never their size.',
   },
+  plain: ['--ui=stream'],
   env: { TURBO_TELEMETRY_DISABLED: '1', DO_NOT_TRACK: '1', NO_COLOR: '1' },
   async configure(dir, given, command) {
     const ws = optionalAsOutputs(given)

@@ -440,6 +440,17 @@ describe('a config importing what no node_modules provides', () => {
     )
   })
 
+  it("under Yarn's Plug'n'Play names the linker, not an install that changes nothing", async () => {
+    await writeFile(path.join(dir, '.pnp.cjs'), '')
+    try {
+      await expect(loadProjectConfig(path.join(dir, 'vx.config.mjs'))).rejects.toThrow(
+        "cannot find 'nope-pkg': Yarn's Plug'n'Play makes no node_modules, where vx finds plugins; set nodeLinker: node-modules in .yarnrc.yml, then run yarn install",
+      )
+    } finally {
+      await rm(path.join(dir, '.pnp.cjs'))
+    }
+  })
+
   it('is refused before the evaluation, naming the install', async () => {
     // No node_modules anywhere above (the temp dir): the shape Bun would
     // auto-install. The refusal is vx's own — its suffix is the proof it

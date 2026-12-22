@@ -37,7 +37,7 @@ describe('vx why — a config change', () => {
     const r = vx(root, 'why', 'app#build')
     expect({ code: r.code, err: r.err }).toEqual({ code: 0, err: '' })
     expect(r.out.split('\n').filter((l) => l.startsWith('  config    '))).toEqual([
-      "  config    the task's evaluated config changed (its vx.config, a file it imports, or .vx/workspace.ts: a plugin that shapes it, such as sandbox(), or an outputs.clean or inputs.stability default it inherits); `vx show app#build` prints it as it is now",
+      "  config    the task's evaluated config changed (its vx.config, a file it imports, or .vx/workspace.ts: a plugin that shapes it, such as sandbox(), an outputs.clean or inputs.stability default it inherits, or VX_INPUTS_STABILITY_STRATEGY); `vx show app#build` prints it as it is now",
     ])
     // Three vx processes: past bun's 5 s default on a loaded macOS runner.
   }, 60_000)
@@ -64,7 +64,7 @@ describe('vx why — a config change', () => {
       expect(vx(ws, 'run', 'build', '--all').code).toBe(0)
       const r = vx(ws, 'why', 'app#build')
       expect(r.out.split('\n').filter((l) => l.startsWith('  config    '))).toEqual([
-        "  config    the task's evaluated config changed (its vx.config, a file it imports, or .vx/workspace.ts: a plugin that shapes it, such as sandbox(), or an outputs.clean or inputs.stability default it inherits); `vx show app#build` prints it as it is now",
+        "  config    the task's evaluated config changed (its vx.config, a file it imports, or .vx/workspace.ts: a plugin that shapes it, such as sandbox(), an outputs.clean or inputs.stability default it inherits, or VX_INPUTS_STABILITY_STRATEGY); `vx show app#build` prints it as it is now",
       ])
     } finally {
       await rm(ws, { recursive: true, force: true })

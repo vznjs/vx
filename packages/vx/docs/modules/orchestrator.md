@@ -2349,6 +2349,7 @@ export interface PlanArgs {
   gitFilesCache?: GitFilesCache
   hashCache?: HashCache // the run's memo — the same keys the run would derive
   history?: HistoryProvider // p50s and the prediction; absent, no footer
+  concurrency?: number // the run's workers, for the predicted wall time
   executorOf?: (id: string) => string | undefined // placement labels (`orchestrator.md`)
   restorable?: ReadonlySet<string> // what the run would restore ahead of its deps on a local hit
   otherPlatform?: ReadonlyMap<string, readonly string[]> // tasks `exec.platforms` leave this machine out of, each → its platforms
@@ -2374,6 +2375,9 @@ Piggybacks on `runGraph` with `concurrency: 1` and a planning
    remote that cannot batch, or whose batch failed, costs one
    round-trip (or timeout) for the plan, not one per key
    (`tests/dry-remote-failfast.test.ts`).
+   A hit that reads an output of a task the plan calls a miss, and
+   leaves that task's key out (`inputs.tasks`), becomes a miss: its key
+   was taken from the old bytes (`tests/plan-rebuilt-input.test.ts`).
 3. Group tasks short-circuit to `'group'`. A persistent task is keyed
    as on the live path and reads `'no-cache'`; the plan and the run must
    key it alike, or `--dry` calls its dependants misses under a key the
