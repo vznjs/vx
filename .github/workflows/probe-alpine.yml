@@ -1,0 +1,38 @@
+name: probe-alpine
+on:
+  push:
+    branches: [claude/project-thread-26gtby]
+permissions:
+  contents: read
+jobs:
+  npm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker run --rm -v "$PWD/probe:/probe:ro" node:24-alpine sh /probe/alpine-npm.sh
+      - if: always()
+        run: docker run --rm -v "$PWD/probe:/probe:ro" node:22-alpine sh /probe/alpine-npm.sh
+  core:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['oven/bun:1.4.5-alpine', 'oven/bun:1.4.5']
+    steps:
+      - uses: actions/checkout@v4
+      - name: probe
+        run: |
+          docker run --rm --privileged -v "$PWD:/repo" -w /repo -e IMG="${{ matrix.image }}" "${{ matrix.image }}" sh -c '
+            if command -v apk >/dev/null; then cat /etc/alpine-release; apk add --no-cache bash git python3 curl procps bubblewrap socat strace ripgrep >/dev/null; else apt-get update >/dev/null; apt-get install -y git python3 curl procps bubblewrap socat strace ripgrep >/dev/null; fi
+            git config --global --add safe.directory "*"; bun install --ignore-scripts 2>&1 | tail -2
+            echo "=== guard"; bash probe/busybox-guard.sh /repo
+            echo "=== restore"; python3 probe/musl-restore.py /repo "$(which bun)" 16
+            echo "=== truncate"; bash probe/truncate-refused.sh /repo
+            echo "=== sandbox suites"; cd packages/vx
+            export VX_REQUIRE_SANDBOX=1 GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@a GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@a
+            mkdir -p /tmp/o; seq 10 | xargs -P 4 -I{} sh -c "timeout 900 bun test --timeout 60000 \$(bun scripts/test-shard.ts {} 10 --unsafe) > /tmp/o/{} 2>&1"
+            grep -ahE "^ *[0-9]+ (pass|skip|fail)$" /tmp/o/* | awk "{a[\$2]+=\$1}END{for(k in a)print k,a[k]}"
+            grep -ah "^(fail)" /tmp/o/* | sort -u | cut -c1-230
+            echo "=== errors"; grep -ahE -A12 "^(error|SyntaxError)" /tmp/o/* | cut -c1-220 | head -400'
