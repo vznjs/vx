@@ -1488,6 +1488,7 @@ Paths start at the project folder. vx always leaves out what git ignores, its ow
 - An ignored input is hashed from disk and never stored or restored. A missing one is no input until it exists.
 - An ignored input's bytes differ per machine, so machines with different files miss each other's shared entries.
 - `**` or `src/**` (over a `src` holding a file git lists) still skips ignored files, so it never walks `node_modules`.
+- One exception: an ignored file in the `outputs` of a dependency that `inputs.tasks` leaves out is hashed. So `src/**` reads a generated `src/app.css` under a `*.css` rule.
 - An ignored file never selects a task under `--affected` on its own: only what git sees does. `vx watch` re-runs on an edit there.
 
 **Always left out**

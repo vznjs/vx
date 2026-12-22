@@ -103,7 +103,8 @@ import type { VxPlugin } from './plugin.js'
 import { graphCounts, memoGraph, type GraphMemo } from './graph-memo.js'
 import { askIgnoredOutputs, gatedOutputs } from './stable-keys.js'
 import { cacheRefs, currentBranch, resolveCacheScope } from './run-context.js'
-import { createHashCache, type HashCache } from './task-hash.js'
+import { unkeyedWriters } from './unkeyed-outputs.js'
+import { createHashCache, type HashCache, setUnkeyedWriters } from './task-hash.js'
 import { type Logger, warnOf } from '../report/index.js'
 import type { CoreRunOptions, RunOptions } from './options.js'
 import { resolveSetting, runRules, settingEnv } from '../settings.js'
@@ -364,6 +365,7 @@ export async function prepareRunLocked(
         }),
       overlap: outputsOverlap,
     })
+    setUnkeyedWriters(hashCache, unkeyedWriters(nodes, workspaceRoot))
     const git = await enumerateGit(options, ws, store, asked, graph, hashCache, countDependents)
     const keyOnly = await applyKeyStages(
       options,

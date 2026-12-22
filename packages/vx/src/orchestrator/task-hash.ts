@@ -55,6 +55,7 @@ import {
 import { VERSION } from '../version.js'
 import { outputsLeft } from './run-report.js'
 import { taskTimeoutMs, timeoutOwner } from './task-process.js'
+import { writtenInputs } from './unkeyed-outputs.js'
 import { expandGroupUpstream, filterUpstreamHashes } from './upstream.js'
 
 /**
@@ -107,6 +108,30 @@ export function inputStrategiesOf(hashCache: HashCache): InputStrategies | undef
 
 /** The run's timeout (`run.timeout`), for a task without `exec.timeout`: it bounds probes too. */
 const runTimeouts = new WeakMap<HashCache, number>()
+
+/** Each task's unfolded dependencies whose outputs it reads (`unkeyedWriters`). */
+const writersOf = new WeakMap<HashCache, ReadonlyMap<string, readonly TaskNode[]>>()
+
+/** Set once the run's graph is whole, before any key is taken. */
+export function setUnkeyedWriters(
+  hashCache: HashCache,
+  writers: ReadonlyMap<string, readonly TaskNode[]> | undefined,
+): void {
+  if (writers === undefined) writersOf.delete(hashCache)
+  else writersOf.set(hashCache, writers)
+}
+
+function unkeyedWritersOf(args: ComputeHashArgs): readonly TaskNode[] | undefined {
+  return args.hashCache === undefined ? undefined : writersOf.get(args.hashCache)?.get(args.node.id)
+}
+
+/**
+ * The token of a task's files, or undefined where git's listing is not all of
+ * them: a file an unfolded dependency wrote that git ignores moves no token.
+ */
+function tokenOf(args: ComputeHashArgs): string | undefined {
+  return unkeyedWritersOf(args) === undefined ? filesToken(inputsArgs(args)) : undefined
+}
 
 /** Set once the run's settings are resolved, before any key is taken. */
 export function setRunTimeout(hashCache: HashCache, ms: number | undefined): void {
@@ -254,7 +279,7 @@ async function taskHash(args: ComputeHashArgs): Promise<string> {
       return key
     }
     const folds = args.captureInto === undefined ? args.hashCache?.folds : undefined
-    const token = folds === undefined ? undefined : filesToken(inputsArgs(args))
+    const token = folds === undefined ? undefined : tokenOf(args)
     if (folds === undefined || token === undefined) return await derive()
     const taken = tokenSnapshots(args)
     // The files fold last, so a fold up to them seeded into their token
@@ -330,7 +355,7 @@ export async function keyOrDescribe(
   if (isKeyless(args.node.config)) return { hash: keylessHash(args.node.id) }
   const folds = args.hashCache?.folds
   const { captureInto: _rows, ...unrowed } = args
-  const token = folds === undefined ? undefined : filesToken(inputsArgs(unrowed))
+  const token = folds === undefined ? undefined : tokenOf(unrowed)
   const taken = token === undefined ? undefined : tokenSnapshots(args)
   let probe: string | undefined
   // A task with no fold remembered (every task of a first run) resolves
@@ -878,6 +903,16 @@ async function resolveKeyInput(
   })
 
   if (!skipFiles) noteKeySnapshots(args.node, listedSnapshots(args, resolved.listings))
+  const writers = skipFiles ? undefined : unkeyedWritersOf(args)
+  let files = resolved.files
+  if (writers !== undefined) {
+    const { node, workspaceRoot, nestedProjectDirs } = args
+    const listed = new Set(files)
+    const unlisted = (await writtenInputs(node, writers, workspaceRoot, nestedProjectDirs)).filter(
+      (f) => !listed.has(f),
+    )
+    if (unlisted.length > 0) files = [...files, ...unlisted].sort()
+  }
 
   const upstreamPairs = filterUpstreamHashes(
     args.upstream,
@@ -938,7 +973,7 @@ async function resolveKeyInput(
     envValues: resolved.envValues,
     runtimeValues: resolved.runtimeValues,
     workspaceRuntimeValues: resolved.workspaceRuntimeValues,
-    inputFiles: resolved.files,
+    inputFiles: files,
     workspaceRoot: args.workspaceRoot,
     upstreamHashes,
     upstreamIds,
@@ -949,7 +984,7 @@ async function resolveKeyInput(
     ...(args.node.platform !== undefined ? { platform: args.node.platform } : {}),
     ...(args.captureInto !== undefined ? { captureInto: args.captureInto } : {}),
   }
-  const held = skipFiles ? undefined : await heldOutputs(args, resolved.files)
+  const held = skipFiles ? undefined : await heldOutputs(args, files)
   if (held === undefined) return { input, listings: resolved.listings }
   const merged = fileHashes === undefined ? held : new Map([...fileHashes, ...held])
   return { input: { ...input, fileHashes: merged }, listings: resolved.listings, held }
