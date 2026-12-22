@@ -7,7 +7,7 @@ printf '.vx/cache\nnode_modules\ndist\n' > .gitignore
 cat > .vx/workspace.ts <<'X'
 import { defineWorkspace } from '@vzn/vx'
 import { sandbox } from '@vzn/vx-sandbox'
-export default defineWorkspace({ projects: ['packages/*'], plugins: [sandbox()] })
+export default defineWorkspace({ plugins: [sandbox()] })
 X
 t(){ cat > packages/a/vx.config.ts <<X
 import { defineProject } from '@vzn/vx'
