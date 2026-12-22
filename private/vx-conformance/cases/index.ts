@@ -21,6 +21,7 @@ import graphPattern from './graph-pattern.ts'
 import graphSelect from './graph-select.ts'
 import graphShape from './graph-shape.ts'
 import graph from './graph.ts'
+import inputGaps from './input-gaps.ts'
 import inputsAMore from './inputs-a-more.ts'
 import inputsBMore from './inputs-b-more.ts'
 import inputsGlobs from './inputs-globs.ts'
@@ -159,6 +160,7 @@ export const CASES: Case[] = [
   ...minedNixFunc2,
   ...minedIssues2,
   ...minedMoonVt,
+  ...inputGaps,
 ]
 
 /** Each case's {@link Severity}, by id: what a failure of it costs a user. */
