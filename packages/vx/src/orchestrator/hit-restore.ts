@@ -630,19 +630,31 @@ function heldFor(args: ExecuteArgs): Held | undefined {
 /** The upstream outcomes each task of a run with an overlapping pair saw, by run, then task id. */
 const seenOf = new WeakMap<object, Map<string, TaskOutcome>>()
 
+function seenIn(args: ExecuteArgs): Map<string, TaskOutcome> {
+  let seen = seenOf.get(args.run)
+  if (seen === undefined) seenOf.set(args.run, (seen = new Map()))
+  return seen
+}
+
+/** Notes a task's own outcome: a hit after it restored first, and saw none. */
+export function noteEnded(args: ExecuteArgs, outcome: TaskOutcome): TaskOutcome {
+  seenIn(args).set(outcome.node.id, outcome)
+  return outcome
+}
+
 /**
  * Notes the upstream outcomes a task saw, in a run with an overlapping
  * pair, for a dependant further down that adds to one of them
  * (`upstreamHeld`).
  */
 export function noteUpstreams(args: ExecuteArgs): void {
-  let seen = seenOf.get(args.run)
-  if (seen === undefined) seenOf.set(args.run, (seen = new Map()))
+  const seen = seenIn(args)
   const add = (o: TaskOutcome): void => {
     if (o.groupUpstream !== undefined) o.groupUpstream.forEach(add)
     else seen.set(o.node.id, o)
   }
-  args.upstream.forEach(add)
+  // A hit restored before its dependencies ended has none of them yet.
+  for (const o of args.upstream) if (o !== undefined) add(o)
 }
 
 /**
