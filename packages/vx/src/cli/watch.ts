@@ -21,6 +21,7 @@ import {
   commandWindows,
   fingerprintClaims,
   forwardedSignal,
+  forwardSuspends,
   nestedRunRefusal,
   runCore as runOrchestrator,
   type HeldPersistent,
@@ -28,6 +29,7 @@ import {
   shellQuote,
 } from '../orchestrator/index.js'
 import {
+  type AffectedChanges,
   DEPENDENCIES_LOCK_NAME,
   findWorkspaceRoot,
   LOCKFILE_NAME,
@@ -36,7 +38,7 @@ import {
 } from '../workspace/index.js'
 import { type CliLoadOptions, discoverCliProjects, loadCliWorkspace } from './workspace-config.js'
 import { resolveSetting } from '../settings.js'
-import { lockedExtras } from './watch-filter.js'
+import { gitDirtyMeanwhile, lockedExtras } from './watch-filter.js'
 import { watchCycle } from './watch-cycle.js'
 import { startedIgnoring, stopForNoReader, UserError } from '../util/index.js'
 import * as ui from '../ui/index.js'
@@ -44,11 +46,13 @@ import { sayNotice } from '../ui/index.js'
 import { sweepConfigs, watchedProjects } from './watch-set.js'
 import { KeptResults } from './watch-kept.js'
 import {
+  type AffectedScope,
   fenceDirs,
   type InitialCycle,
   type InitialRun,
   indexStamp,
   lockStamp,
+  noteAffected,
   runWatchLoop,
   sayAllCached,
 } from './watch-loop.js'
@@ -72,6 +76,13 @@ export function watchRefusal(parsed: RunArgs): string | null {
     return 'vx watch: --verbosity is not supported in watch mode (it reports a single run)'
   }
   return null
+}
+
+const NO_CHANGES: AffectedChanges = {
+  projects: new Set(),
+  changed: [],
+  paths: new Map(),
+  whole: new Set(),
 }
 
 export async function watchCmd(args: readonly string[]): Promise<number> {
@@ -122,8 +133,33 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
     handleSignals: false,
     signal: stop.signal,
     // Its own: the deletes below and each cycle's additions stay off the resolved run's.
-    handoff: { ...resolved.handoff, holdPersistent: true, watch: true },
+    handoff: {
+      ...resolved.handoff,
+      holdPersistent: true,
+      watch: true,
+      kept: new Map(),
+      secretAnswers: new Map(),
+    },
   }
+  const affected: AffectedScope | undefined =
+    resolved.affected === undefined
+      ? undefined
+      : {
+          ran: new Set(),
+          now: async () => {
+            const again = await resolveRunOptions(parsed, cwd, parsed.tasks, 'watch')
+            // The branch's own changes are gone (undone, or the base moved to
+            // them): what ran before stays.
+            if ('nothingSelected' in again) return { affected: NO_CHANGES }
+            // A broken config or lock: the cycle's run refuses with it.
+            if ('error' in again) return {}
+            const outright = again.handoff?.selectedOutright
+            return {
+              affected: again.affected ?? NO_CHANGES,
+              ...(outright !== undefined ? { handoff: { selectedOutright: outright } } : {}),
+            }
+          },
+        }
   // Every cycle's `invocations` row names the verb, as `vx run`'s does;
   // run()'s process.argv fallback put the bin's absolute path there, so
   // `vx last --list` showed `$ /…/bin.ts watch build` beside `$ vx run build`.
@@ -148,6 +184,9 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
     return 0
   }
   process.on('SIGTERM', () => stop.abort('SIGTERM'))
+  /** The servers held between cycles. */
+  const holds: { now: HeldPersistent | undefined } = { now: undefined }
+  forwardSuspends(() => [...(holds.now?.servers.values() ?? [])].map((s) => s.child))
   // A task runs in its own session (exec/kill-tree.ts): the terminal
   // closing reaches the loop alone, and the loop passes it on — unless vx
   // was started with it ignored (nohup).
@@ -206,6 +245,25 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
       ? [...all]
       : all.filter((p) => named.has(p.name) || (named.has('//') && path.resolve(p.dir) === rootDir))
   const scope = inScope(allProjects)
+  // A package renamed in place keeps its place in the scope: `--filter ./apps/web`
+  // named the folder, and resolved once to a name, it lost it at the re-lock.
+  const scopeDirs = new Map(
+    named === undefined ? [] : scope.map((p): [string, string] => [p.name, p.dir]),
+  )
+  const renameScope = (all: readonly ProjectMeta[]): void => {
+    if (named === undefined || opts.projects === undefined) return
+    const names = new Set(all.map((p) => p.name))
+    for (const [name, dir] of scopeDirs) {
+      if (names.has(name) || !opts.projects.includes(name)) continue
+      const now = all.find((p) => p.dir === dir)
+      if (now === undefined) continue
+      scopeDirs.delete(name)
+      scopeDirs.set(now.name, dir)
+      named.delete(name)
+      named.add(now.name)
+      opts.projects = opts.projects.map((p) => (p === name ? now.name : p))
+    }
+  }
 
   // Initial run — same code path as `vx run`.
   //
@@ -234,6 +292,7 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
     windows: commandWindows(),
     lock: lockStamp(workspaceRoot),
     index: indexStamp(workspaceRoot),
+    dirty: gitDirtyMeanwhile(workspaceRoot),
   }
   const initial: InitialCycle = {
     cycle: watchCycle(
@@ -263,6 +322,7 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
   initial.held = runOrchestrator(initial.cycle.opts).then(
     async (run) => {
       kept.record(run.outcomes)
+      noteAffected(affected, run.outcomes)
       drifted = run.outcomes.find((o) => o.cache?.unkeyed === true)?.node.id
       keys = new Map(
         run.outcomes.flatMap((o) => (o.hash === undefined ? [] : [[o.node.id, o.hash]])),
@@ -324,8 +384,7 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
     failed?: string,
   ): Promise<void> {
     // `--affected`'s diff is the tree at start; judged again, it held every
-    // later edit out of the scope it picked. A cycle is an edit, and the
-    // cache keys decide what in the scope it re-runs.
+    // later edit out of the scope it picked. Each cycle takes it anew.
     delete opts.affected
     delete opts.handoff?.selectedOutright
 
@@ -337,9 +396,11 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
     // `dependencies.lock` alone, and the keys come from it.
     const claimsOf = (plugins: Parameters<typeof fingerprintClaims>[0]): Set<string> =>
       new Set([...fingerprintClaims(plugins).keys(), LOCKFILE_NAME, DEPENDENCIES_LOCK_NAME])
+    holds.now = held
     await runWatchLoop({
       opts,
-      held,
+      affected,
+      holds,
       initial,
       initialRun,
       tasks: openingTasks,
@@ -366,6 +427,7 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
       // it only as a dependency of it.
       rediscover: async () => {
         const all = await discoverCliProjects(workspaceRoot, load)
+        renameScope(all)
         const sweep = await sweepConfigs(all, workspaceRoot, load, opts.tasks)
         const now = await watchedProjects(workspaceRoot, all, inScope(all), load, sweep.staged)
         const wsNow = await loadCliWorkspace(workspaceRoot, quiet)

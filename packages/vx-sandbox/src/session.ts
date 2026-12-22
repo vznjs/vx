@@ -151,6 +151,9 @@ async function probeUncached(weakerNested: boolean): Promise<SandboxAvailability
   // SRT checks the scan command its live config names, and once that is
   // vx's no-scan file (B-92) a process `exit` hook may have removed it
   // while the process goes on: name one that is there.
+  // So with the socat wrapper, which a cleaned temp folder takes from under a
+  // `vx watch`.
+  for (const socat of [...socatWrappers.keys()]) envCutSocat(socat)
   const deps = SandboxManager.checkDependencies(
     noScan === undefined ? undefined : { command: scanCommandAgain() },
   )

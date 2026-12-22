@@ -515,14 +515,20 @@ const reaches =
  * The files under `dir` a linked directory keys, relative and `/`-separated,
  * sorted: every regular file and link at any depth. A link is listed, never
  * entered (`behindLink` follows it), so a loop of directories ends. Under
- * a link's bounds a directory of another project is not entered.
+ * a link's bounds a directory of another project is not entered. With
+ * `linksOnly` the links alone, which watch arms the targets of.
  */
-export function filesBehind(dir: string): string[] {
-  return walkBehind(dir, undefined)
+export function filesBehind(dir: string, linksOnly = false): string[] {
+  return walkBehind(dir, undefined, undefined, linksOnly)
 }
 
 /** The files under `dir` a link keys: not an output of the task (`ownOutput`). */
-function walkBehind(dir: string, bounds: LinkBounds | undefined, spelled?: string): string[] {
+function walkBehind(
+  dir: string,
+  bounds: LinkBounds | undefined,
+  spelled?: string,
+  linksOnly = false,
+): string[] {
   const files: string[] = []
   const walk = (abs: string, rel: string): void => {
     let entries
@@ -536,7 +542,7 @@ function walkBehind(dir: string, bounds: LinkBounds | undefined, spelled?: strin
       if (e.isDirectory()) {
         const child = path.join(abs, e.name)
         if (!skipped(childRel) && !otherProject(bounds, child)) walk(child, childRel)
-      } else if (e.isFile() || e.isSymbolicLink()) {
+      } else if ((e.isFile() && !linksOnly) || e.isSymbolicLink()) {
         const child = path.join(abs, e.name)
         // `dist/a.js` under `dist/*.js`, reached through `dist -> build`.
         const own =

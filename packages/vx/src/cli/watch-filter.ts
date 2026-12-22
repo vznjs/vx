@@ -5,6 +5,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import {
+  checkIgnoreSync,
   asTrees,
   braceAlternatives,
   dropTracked,
@@ -106,16 +107,18 @@ export function makeWatchIgnore(
     const containers = globs.flatMap(outputContainers)
     return [abs, outputMatcher(globs), containers, linkedContainers(abs, containers)] as const
   })
+  const declaredAt = byDir(declared)
+  const linkedOnes = declared.filter(([, , , linked]) => linked.length > 0)
   // A path some task takes as an INPUT is never an output to ignore, even when
   // another task declares it one: an in-place formatter declaring `src/**` hid
   // every `src` edit from a `build` watched beside it, and no cycle ran.
-  const read = taskReads(inputs)
+  const read = byDir(taskReads(inputs))
   // A directory the poller skips is one whose files it never samples: an
   // output container that also holds inputs (tsc's `.js` beside `.ts`,
   // `src/**/*.js` out of `src/**/*.ts`) is walked, or `--poll` never saw
   // the edit the native watcher ran.
   const mayHoldInput = (abs: string): boolean =>
-    read.some(([dir, , , , reaches, trees]) => {
+    read(abs).some(([dir, , , , reaches, trees]) => {
       if (abs !== dir && !abs.startsWith(dir + path.sep)) return false
       const rel = abs
         .slice(dir.length + 1)
@@ -153,7 +156,7 @@ export function makeWatchIgnore(
   // `src/node_modules`) never reached it, and walking every package to drop
   // its events is the cost the skip spares.
   const namesModules = (abs: string, dir: boolean): boolean =>
-    read.some(([base, globs, not, containers, reaches, trees]) => {
+    read(abs).some(([base, globs, not, containers, reaches, trees]) => {
       if (!abs.startsWith(base + path.sep)) return false
       const rel = abs
         .slice(base.length + 1)
@@ -197,7 +200,7 @@ export function makeWatchIgnore(
     if (isInput(abs)) return false
     if (dir && (mayHoldInput(abs) || holdsTracked(abs))) return false
     if (isTracked(abs)) return false
-    for (const [dir, isOutput, containers] of declared) {
+    for (const [dir, isOutput, containers] of declaredAt(abs)) {
       if (!abs.startsWith(dir + path.sep)) continue
       const rel = abs
         .slice(dir.length + 1)
@@ -209,7 +212,7 @@ export function makeWatchIgnore(
     // `dist -> out` under `dist/**`: the clean, save and restore follow the
     // link, so a write in `out/` is the task's own. Heard there, or by the
     // link's arm at its target, it started one more cycle per build.
-    for (const [, isOutput, containers, linked] of declared)
+    for (const [, isOutput, containers, linked] of linkedOnes)
       for (const [target, link] of linked) {
         if (abs !== target && !abs.startsWith(target + path.sep)) continue
         const rest = abs
@@ -276,9 +279,35 @@ function taskReads(inputs: ReadonlyMap<string, ReadonlyArray<readonly string[]>>
   )
 }
 
-function inputMatcher(read: ReturnType<typeof taskReads>): (abs: string) => boolean {
+/**
+ * The rows whose directory (their first field) holds `abs`, found by its own
+ * folders: asked of every row, a poll over 1,500 projects spent nine tenths of
+ * its time on other projects' tasks.
+ */
+function byDir<T extends readonly [dir: string, ...rest: unknown[]]>(
+  rows: readonly T[],
+): (abs: string) => readonly T[] {
+  const at = new Map<string, T[]>()
+  for (const row of rows) {
+    const same = at.get(row[0])
+    if (same === undefined) at.set(row[0], [row])
+    else same.push(row)
+  }
+  return (abs) => {
+    let found: T[] = []
+    for (let p = abs; ; p = path.dirname(p)) {
+      const here = at.get(p)
+      if (here !== undefined) found = found.length === 0 ? here : [...found, ...here]
+      if (p === path.dirname(p)) return found
+    }
+  }
+}
+
+type TaskRead = ReturnType<typeof taskReads>[number]
+
+function inputMatcher(read: (abs: string) => readonly TaskRead[]): (abs: string) => boolean {
   return (abs) =>
-    read.some(([dir, globs, not, containers]) => {
+    read(abs).some(([dir, globs, not, containers]) => {
       if (!abs.startsWith(dir + path.sep)) return false
       const rel = abs
         .slice(dir.length + 1)
@@ -294,7 +323,7 @@ function inputMatcher(read: ReturnType<typeof taskReads>): (abs: string) => bool
 export function makeInputMatcher(
   inputs: ReadonlyMap<string, ReadonlyArray<readonly string[]>>,
 ): (abs: string) => boolean {
-  return inputMatcher(taskReads(inputs))
+  return inputMatcher(byDir(taskReads(inputs)))
 }
 
 /**
@@ -670,35 +699,104 @@ export function gitFiles(
   return { listed: files, tracked, links, dirty: modified }
 }
 
-/**
- * The untracked files and the tracked ones git finds modified, asked again
- * once the watchers are armed: an edit after `gitFiles` answered and before
- * an arm heard nothing reached neither. No `--cached`: only the dirty.
- */
-export function gitDirty(workspaceRoot: string): Set<string> | undefined {
-  let proc: ReturnType<typeof Bun.spawnSync>
+/** A folder whose own `.gitignore` is `*`, as a tool marks its cache or virtual environment. */
+function ignoresItself(dir: string): boolean {
   try {
-    proc = Bun.spawnSync({
+    const lines = fs.readFileSync(path.join(dir, '.gitignore'), 'utf8').split('\n')
+    return (
+      lines
+        .filter((l) => l.trim() !== '' && !l.startsWith('#'))
+        .join()
+        .trim() === '*'
+    )
+  } catch {
+    return false
+  }
+}
+
+/** The folders git ignores whole (`.venv`, `target`), absolute: no key sees inside one no input names. */
+export function gitIgnoredDirs(workspaceRoot: string): Set<string> {
+  try {
+    const proc = Bun.spawnSync({
       cmd: [
         executablePath('git'),
         ...gitCaseArgs(workspaceRoot),
         'ls-files',
         '-z',
-        '--modified',
         '--others',
+        '--ignored',
         '--exclude-standard',
+        '--directory',
       ],
       env: gitEnv(),
       cwd: workspaceRoot,
       stdout: 'pipe',
       stderr: 'ignore',
     })
+    if (proc.exitCode !== 0) return new Set()
+    // Git lists a folder whose every file is ignored too, and a new file there may not be.
+    const dirs = proc.stdout
+      .toString()
+      .split('\0')
+      .filter((p) => p.endsWith('/'))
+      .map((p) => p.slice(0, -1))
+    const itself = checkIgnoreSync(workspaceRoot, dirs, true)
+    if (itself === null) return new Set()
+    return new Set(
+      dirs
+        .map((p) => ({ p, abs: path.join(workspaceRoot, p) }))
+        .filter(({ p, abs }) => itself.has(p) || ignoresItself(abs))
+        .map(({ abs }) => abs),
+    )
+  } catch {
+    return new Set()
+  }
+}
+
+/**
+ * The untracked files and the tracked ones git finds modified, asked again
+ * once the watchers are armed: an edit after `gitFiles` answered and before
+ * an arm heard nothing reached neither. No `--cached`: only the dirty.
+ */
+export function gitDirty(workspaceRoot: string): Set<string> | undefined {
+  try {
+    const proc = Bun.spawnSync(dirtyCommand(workspaceRoot))
+    return proc.exitCode === 0 ? dirtyPaths(workspaceRoot, proc.stdout) : undefined
   } catch {
     return undefined
   }
-  if (proc.exitCode !== 0) return undefined
+}
+
+/** `gitDirty` beside the first run, which waits for none of it. */
+export async function gitDirtyMeanwhile(workspaceRoot: string): Promise<Set<string> | undefined> {
+  try {
+    const proc = Bun.spawn(dirtyCommand(workspaceRoot))
+    const listed = await new Response(proc.stdout).arrayBuffer()
+    return (await proc.exited) === 0 ? dirtyPaths(workspaceRoot, listed) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+const dirtyCommand = (workspaceRoot: string) => ({
+  cmd: [
+    executablePath('git'),
+    ...gitCaseArgs(workspaceRoot),
+    'ls-files',
+    '-z',
+    '--modified',
+    '--others',
+    '--exclude-standard',
+  ],
+  env: gitEnv(),
+  cwd: workspaceRoot,
+  stdout: 'pipe' as const,
+  stderr: 'ignore' as const,
+})
+
+function dirtyPaths(workspaceRoot: string, listed: ArrayBuffer | Uint8Array): Set<string> {
   const out = new Set<string>()
-  for (const p of new TextDecoder('utf-8', { ignoreBOM: true }).decode(proc.stdout).split('\0'))
+  for (const p of new TextDecoder('utf-8', { ignoreBOM: true }).decode(listed).split('\0'))
     if (p.length > 0 && !p.endsWith('/')) out.add(path.join(workspaceRoot, p))
   return out
 }
@@ -732,7 +830,7 @@ export function gitTracks(workspaceRoot: string, abs: string): boolean {
   }
 }
 
-function isLink(abs: string): boolean {
+export function isLink(abs: string): boolean {
   try {
     return fs.lstatSync(abs).isSymbolicLink()
   } catch {

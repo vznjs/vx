@@ -199,7 +199,7 @@ import {
   terminateChildren,
   unlessStopped,
 } from './signals.js'
-import { CYCLE_INTERRUPT, runStop, stoppedUploadsMs } from './run-stop.js'
+import { CYCLE_KEEP_STARTING, endsCycle, runStop, stoppedUploadsMs } from './run-stop.js'
 import {
   hasPooledExecutor,
   placeTasks,
@@ -239,6 +239,7 @@ import {
   hasEnded,
   disposeServers,
   failServer,
+  forgetServer,
   holdServers,
   keyedServers,
   onServerExit,
@@ -247,8 +248,9 @@ import {
   stopServer,
   takeExitNotes,
   takeHeldServers,
+  starting,
 } from './persistent.js'
-import { serverKey } from './persistent-task.js'
+import { awaitStarted, serverKey } from './persistent-task.js'
 import {
   type GraphHistory,
   isDistributionGraph,
@@ -258,7 +260,13 @@ import {
 } from './run-artifacts.js'
 import { createSaveLane } from './save-lane.js'
 import { commandWindows } from './command-windows.js'
-import type { CoreRunOptions, HeldPersistent, RunOptions, RunSummary } from './options.js'
+import type {
+  CoreRunOptions,
+  HeldPersistent,
+  RunOptions,
+  RunSummary,
+  ServerOut,
+} from './options.js'
 import { withRunSettings } from './run-settings.js'
 import { KeyedTasks } from './upstream-inputs.js'
 import { backdateOutputs } from './input-recheck.js'
@@ -743,6 +751,7 @@ async function runOnBus(
     undefined,
     undefined,
     terminal === null ? undefined : () => terminal.holdStatus(),
+    options.handoff?.secretAnswers,
   )
   const remotesClosed = await openRemotes(prepared.remotes, ciContext.ci, secrets)
   // Each plugin measure's last (`ctx.measure`), kept with the run's history.
@@ -785,6 +794,9 @@ async function runOnBus(
   // up; the rest go now, before anything binds their ports. A stop meanwhile
   // ends the run here, having run nothing.
   const heldBefore = takeHeldServers(options.handoff?.keep?.servers, nodes, options.forwardArgs)
+  // The kept servers whose key moved since they started: for good, since the
+  // process may still be on its way back when the edit is undone.
+  const outrun = new Set<string>()
   const keyedHeld: ReadonlySet<string> =
     options.handoff?.holdPersistent === true ? keyedServers(nodes) : new Set()
   for (const server of heldBefore.kept.values()) server.out.bus = bus
@@ -1685,6 +1697,8 @@ async function runOnBus(
         exitCode: 0,
         durationMs: 0,
         timing: { startNs: at, endNs: at },
+        // Up since an earlier cycle: what ran against it stands (watch-kept.ts).
+        cache: { kept: true },
       }
     }
     let lockBroken: boolean | undefined
@@ -1767,13 +1781,41 @@ async function runOnBus(
       return Promise.resolve(serverKey(argsOf(node, up, true, false))).then(async (hash) => {
         // A dependency-only server whose key moved is replaced, the old
         // one gone first so the two never hold one port.
-        if (keyedHeld.has(node.id) && (hash === undefined || hash !== held.key)) {
+        if (
+          keyedHeld.has(node.id) &&
+          (hash === undefined ? held.spared !== true : hash !== held.key)
+        ) {
           heldBefore.kept.delete(node.id)
           held.handOver()
           await stopServer(held.child)
         }
+        const { reason } = stop.signal
+        // A stop while its key was read: not taken, so the earlier run stops it.
+        if (
+          stop.signal.aborted &&
+          heldBefore.kept.has(node.id) &&
+          (!endsCycle(reason) || (reason !== CYCLE_KEEP_STARTING && starting.has(held.child)))
+        )
+          return { node, status: 'aborted', exitCode: 0, durationMs: 0 }
+        // Still starting as the last cycle ended: this one waits on it.
+        const boot = starting.get(held.child)
         const kept = keepServer(node)
-        if (kept !== undefined) return hash === undefined ? kept : { ...kept, hash }
+        // A requested server stays up past its own key and may still serve the
+        // old source, so a dependant is not saved under the new one.
+        if (kept !== undefined) {
+          if (hash !== held.key) {
+            outrun.add(node.id)
+            taintSeeds.add(node.id)
+          }
+          const up = hash === undefined ? kept : { ...kept, hash }
+          if (boot === undefined) return up
+          const o = await awaitStarted(up, held.child, boot, stop.signal, {
+            startNs: runStartHrTimeNs,
+            log,
+          })
+          if (o.status === 'failed') persistentRegistry.delete(node.id)
+          return o
+        }
         // Computed once: the spawn reads it back.
         if (hash !== undefined) shortCircuit.uncachedKeys.set(node.id, hash)
         return executeWithDedup(node, up)
@@ -1839,7 +1881,10 @@ async function runOnBus(
         }
         if (cacheOff) (o.cache ??= {}).off = true
         const root = taintedRan.get(o.node.id)
-        if (root !== undefined && o.blockedBy === undefined) o.taintedBy = root
+        if (root !== undefined && o.blockedBy === undefined) {
+          o.taintedBy = root
+          if (outrun.has(root)) o.serverOutrun = true
+        }
         taint.settled(o)
         closure.settle(o)
         judgeFlaky(o)
@@ -2000,16 +2045,25 @@ async function runOnBus(
     const hold =
       options.handoff?.holdPersistent === true &&
       !tornDown &&
-      (!stop.signal.aborted || stop.signal.reason === CYCLE_INTERRUPT)
+      (!stop.signal.aborted || endsCycle(stop.signal.reason))
     // A stop already signalled every server once and waits out its grace:
     // a SIGTERM here, while a server ran its cleanup, cut it short.
     await Promise.all(servers.stopping)
+    // A dependency that failed this cycle keeps a requested server from
+    // starting, and is no reason to stop the one already up.
+    for (const id of heldBefore.kept.keys())
+      if (!keyedHeld.has(id) && outcomes.get(id)?.blockedBy !== undefined)
+        keepServer(nodes.get(id)!)
+    const spared = new Set(stop.booting)
+    if (stop.signal.reason === CYCLE_KEEP_STARTING)
+      for (const c of persistentRegistry.values()) if (starting.has(c)) spared.add(c)
     const { keepAlive, crashed: crashedPersistent } = await disposeServers({
       registry: persistentRegistry,
       nodes,
       outcomes,
       keep: (foreground || hold) && !tornDown,
       hold,
+      spared,
       keyed: keyedHeld,
       endedBeforeStop: stop.endedBeforeStop,
     })
@@ -2424,10 +2478,11 @@ async function runOnBus(
         persistent: holdServers(keepAlive, {
           forwardArgs: options.forwardArgs,
           outOf: serverOut.outOf,
-          keyOf: (id) => (keyedHeld.has(id) ? outcomes.get(id)?.hash : undefined),
+          keyOf: (id) => (outrun.has(id) ? undefined : outcomes.get(id)?.hash),
           // `vx watch dev | head`: the reader's EPIPE stops the watch as this
           // run prints its "running" list, and the kill it sends is no crash.
-          stopped: () => stop.signal.aborted && stop.signal.reason !== CYCLE_INTERRUPT,
+          stopped: () => stop.signal.aborted && !endsCycle(stop.signal.reason),
+          spared,
         }),
       }
     }
@@ -2515,6 +2570,8 @@ async function runOnBus(
     // released here. Idempotent; safe even if installPlugins threw.
     disposePlugins?.()
     telemetry?.dispose()
+    for (const { child } of options.handoff?.keep?.servers.values() ?? [])
+      if (hasEnded(child)) forgetServer(child)
     // No-op after the normal path's teardown; on a throw, the only one.
     await teardown()
     // No-op after the normal close. On a throw this is the only close, and it
@@ -2537,20 +2594,18 @@ async function runOnBus(
  * Where each server's output goes. A cell of its own per server: a later
  * watch cycle that keeps the server points it at that cycle's bus
  * (`RunHandoff.keep`). What a server writes between ready and its logged
- * outcome is held: renderers keep pre-outcome output for a frame a ready
+ * outcome is held, in its cell, for one ready only in a later cycle: renderers keep pre-outcome output for a frame a ready
  * server never prints, so its first lines were lost.
  */
 function serverOutputs(bus: EventBus, log: Logger) {
-  const outs = new Map<string, { bus: EventBus }>()
-  const sinceReady = new Map<string, RunEvent[]>()
+  const outs = new Map<string, ServerOut>()
   return {
     log(id: string): Logger {
-      const out = { bus }
+      const out: ServerOut = { bus }
       outs.set(id, out)
       const emit = (event: RunEvent): void => {
-        const held = sinceReady.get(id)
-        if (held === undefined) out.bus.emit(event)
-        else held.push(event)
+        if (out.sinceReady === undefined) out.bus.emit(event)
+        else out.sinceReady.push(event)
       }
       return {
         ...log,
@@ -2560,22 +2615,22 @@ function serverOutputs(bus: EventBus, log: Logger) {
     },
     /** The server matched `readyWhen`: what it writes now waits for its outcome. */
     ready(id: string): void {
-      sinceReady.set(id, [])
+      const out = outs.get(id)
+      if (out !== undefined) out.sinceReady = []
     },
     /** Its outcome is logged: what it held goes out. */
     release(id: string): void {
-      if (sinceReady.size === 0) return
-      const held = sinceReady.get(id)
-      if (held === undefined) return
-      sinceReady.delete(id)
-      const out = outs.get(id) ?? { bus }
+      const out = outs.get(id)
+      const held = out?.sinceReady
+      if (out === undefined || held === undefined) return
+      delete out.sinceReady
       for (const event of held) out.bus.emit(event)
     },
     /** A server an earlier run held writes through its own cell. */
-    adopt(id: string, out: { bus: EventBus }): void {
+    adopt(id: string, out: ServerOut): void {
       outs.set(id, out)
     },
-    outOf: (id: string): { bus: EventBus } => outs.get(id) ?? { bus },
+    outOf: (id: string): ServerOut => outs.get(id) ?? { bus },
   }
 }
 

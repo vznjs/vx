@@ -504,6 +504,15 @@ function unchangedKeyNote(
     prev.runId !== null &&
     !recordedTasks(db, prev.runId).has(prev.blockedBy)
   ) {
+    // Nor does a `vx watch` cycle record a server an earlier one started: it
+    // stays up past an edit of its own source (`TaskOutcome.serverOutrun`).
+    const command = (
+      db.query('SELECT command FROM invocations WHERE run_id = ?').get(prev.runId) as {
+        command: string
+      } | null
+    )?.command
+    if (command?.startsWith('vx watch') === true && !command.includes('--exclude-dependencies'))
+      return `cache key unchanged — the previous run on this key used ${prev.blockedBy}, a server started before its last edit, so it saved nothing and there was nothing to hit`
     return `cache key unchanged — the previous run on this key built on a dependency it left out (${prev.blockedBy}, --exclude-dependencies), so it saved nothing and there was nothing to hit`
   }
   // The previous run executed and passed but wrote nothing: before the

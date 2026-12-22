@@ -440,7 +440,7 @@ restoreTier, … })` runs the DAG two-tier. Each ready node invokes
       elsewhere skips only its dependants; `--fail-fast` stops them) and
       the process
       blocks at the very end (after the summary), streaming what they
-      write, until the first of them exits — then
+      write, until the last of them exits or the first fails — then
       one status line names it and its code, the others are torn down
       the same way, and a non-zero exit fails the run. Ctrl-C reaps
       them; an embedder aborts through `RunOptions.signal`.

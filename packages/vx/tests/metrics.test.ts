@@ -1244,6 +1244,7 @@ describe('whyDidThisRerunQuery', () => {
       prevBlockedBy?: [string, boolean]
       /** A warning the previous run kept. */
       prevWarning?: string
+      prevCommand?: string
     }): string =>
       (() => {
         let note = ''
@@ -1277,6 +1278,7 @@ describe('whyDidThisRerunQuery', () => {
               startedAt: 1000,
               failedCount: setup.failed?.[0] ?? 0,
               ...(setup.prevPolicy === undefined ? {} : { cachePolicy: setup.prevPolicy }),
+              ...(setup.prevCommand === undefined ? {} : { command: setup.prevCommand }),
             }),
           })
           runHistory(cache).recordRunBundle({
@@ -1393,6 +1395,12 @@ describe('whyDidThisRerunQuery', () => {
     // miss, and a prune named an eviction that never happened.
     expect(verdict({ prevBlockedBy: ['pkg#build', false], entryAt: 2500 })).toBe(
       'cache key unchanged — the previous run on this key built on a dependency it left out (pkg#build, --exclude-dependencies), so it saved nothing and there was nothing to hit',
+    )
+    // A watch cycle records no row for a server it kept, older than its key.
+    expect(
+      verdict({ prevBlockedBy: ['pkg#dev', false], prevCommand: 'vx watch pkg#test pkg#dev' }),
+    ).toBe(
+      'cache key unchanged — the previous run on this key used pkg#dev, a server started before its last edit, so it saved nothing and there was nothing to hit',
     )
     // A blocker that run recorded is no left-out dependency: it built on a
     // result that was not saved (a server that died under it). This blamed

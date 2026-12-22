@@ -1993,6 +1993,7 @@ export class SecretBroker {
     store?: SecretStore,
     terminal?: SecretTerminal,
     quiet?: () => () => void, // erases the live region until the release; run.ts: the terminal logger's holdStatus
+    answers?: Map<string, Promise<string>>, // what the terminal answered, "no" included: `vx watch` hands every cycle the same, so it asks once
   )
   for(plugin: string): PluginSecrets
   closePrompts(): void

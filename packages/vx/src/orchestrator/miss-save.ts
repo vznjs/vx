@@ -569,12 +569,15 @@ export type UnsavedArgs = Pick<
  * save's: resolved and marked the same way. Returns their bytes, the
  * row's `outputs`: blank, an unsaved miss read as one that wrote nothing.
  */
-export async function markUnsaved(a: UnsavedArgs): Promise<{ bytes: number; thin: boolean }> {
+export async function markUnsaved(
+  a: UnsavedArgs,
+): Promise<{ bytes: number; thin: boolean; files: string[] }> {
   const { outputFiles, wsOutputFiles } = await resolveUnsaved(a)
   markWritten(a, outputFiles, wsOutputFiles)
   return {
     bytes: sizeOf(a.node.projectDir, outputFiles) + sizeOf(a.workspaceRoot, wsOutputFiles),
     thin: thinOutputs(a, outputFiles, wsOutputFiles),
+    files: [...outputFiles, ...wsOutputFiles],
   }
 }
 
@@ -601,7 +604,7 @@ function thinOutputs(
  */
 export async function markWrittenOutputs(
   a: UnsavedArgs & Pick<SaveMissArgs, 'hash' | 'cache'>,
-): Promise<{ thin: boolean }> {
+): Promise<{ thin: boolean; files: string[] }> {
   const { outputFiles, wsOutputFiles } = await resolveUnsaved(a)
   markWritten(a, outputFiles, wsOutputFiles)
   a.cache.memo.stampUnstored?.(
@@ -612,7 +615,10 @@ export async function markWrittenOutputs(
     statsOf(wsOutputFiles),
     true,
   )
-  return { thin: thinOutputs(a, outputFiles, wsOutputFiles) }
+  return {
+    thin: thinOutputs(a, outputFiles, wsOutputFiles),
+    files: [...outputFiles, ...wsOutputFiles],
+  }
 }
 
 /** An unsaved miss nothing reads after: only the bytes of its outputs, its row's `outputs`. */
@@ -623,7 +629,7 @@ export async function unsavedOutputBytes(
   return sizeOf(a.node.projectDir, outputFiles) + sizeOf(a.workspaceRoot, wsOutputFiles)
 }
 
-async function resolveUnsaved(
+export async function resolveUnsaved(
   a: Pick<UnsavedArgs, 'node' | 'workspaceRoot' | 'nestedProjectDirs' | 'outputs' | 'wsOutputs'>,
 ): Promise<{ outputFiles: string[]; wsOutputFiles: string[] }> {
   const endResolve = span('miss: resolve outputs')

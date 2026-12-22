@@ -428,8 +428,8 @@ function outputReaders(
 
 /**
  * The requested tasks `--affected` keeps, in their order: one the user named
- * (`pkg#task`), one in a project another include selected outright, and one
- * whose closure the change reaches.
+ * (`pkg#task`), one in a project another include selected outright, one an
+ * earlier cycle of the watch ran, and one whose closure the change reaches.
  */
 export function keptByAffected<R extends { project: string; task: string }>(
   nodes: ReadonlyMap<string, TaskNode>,
@@ -438,7 +438,11 @@ export function keptByAffected<R extends { project: string; task: string }>(
   projects: ReadonlyMap<string, ProjectEntry>,
   packageGraph: PackageGraph,
   workspaceRoot: string,
-  keep: { named?: ReadonlySet<string>; outright?: ReadonlySet<string> } = {},
+  keep: {
+    named?: ReadonlySet<string>
+    outright?: ReadonlySet<string>
+    before?: ReadonlySet<string> | undefined
+  } = {},
   explain?: AffectedExplain,
 ): R[] {
   const ids = requested.map((r) => `${r.project}#${r.task}`)
@@ -454,7 +458,7 @@ export function keptByAffected<R extends { project: string; task: string }>(
           ? 'selected'
           : null
     if (why !== null) explain?.reasons.set(id, { kind: why })
-    return why !== null || reached.has(id)
+    return why !== null || reached.has(id) || keep.before?.has(id) === true
   })
 }
 

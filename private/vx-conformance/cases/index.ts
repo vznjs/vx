@@ -63,6 +63,7 @@ import minedSandbox from './mined-sandbox.ts'
 import minedConfig from './mined-config.ts'
 import minedPipeline from './mined-pipeline.ts'
 import minedWatch from './mined-watch.ts'
+import watchLinks from './watch-links.ts'
 import minedAffected from './mined-affected.ts'
 import minedSelect from './mined-select.ts'
 import minedEnv from './mined-env.ts'
@@ -147,6 +148,7 @@ export const CASES: Case[] = [
   ...minedConfig,
   ...minedPipeline,
   ...minedWatch,
+  ...watchLinks,
   ...minedAffected,
   ...minedSelect,
   ...minedEnv,

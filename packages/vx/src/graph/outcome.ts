@@ -280,6 +280,8 @@ interface OutcomeBase {
    * verdict reads it.
    */
   taintedBy?: string
+  /** `taintedBy` is a server `vx watch` kept past its own key: the result stands while the watch keeps both. */
+  serverOutrun?: true
   /**
    * When the run keeps its bytes in a remote, a task that ran and saved no
    * entry: its whole output as `encodeOutputLog` stores it, secrets masked.

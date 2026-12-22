@@ -2114,5 +2114,16 @@
   "outputs/link-through-another-link-replayed": "major",
   "outputs/replay-puts-a-folder-in-place-of-a-committed-link": "critical",
   "outputs/replay-adds-a-folder-under-a-read-only-one": "major",
-  "outputs/replayed-dependency-is-not-newer-than-its-dependant": "major"
+  "outputs/replayed-dependency-is-not-newer-than-its-dependant": "major",
+  "watch/linked-folder-replaced-still-watched": "major",
+  "watch/folder-made-again-beside-its-link": "major",
+  "watch/link-target-made-later-reruns": "major",
+  "watch/link-inside-a-linked-folder-reruns": "major",
+  "watch/ignored-link-an-input-names-reruns": "major",
+  "watch/deleted-output-of-an-uncached-task-comes-back": "major",
+  "watch/edit-undone-during-the-run-reruns": "major",
+  "watch/root-uncached-task-not-rerun-by-a-package-edit": "major",
+  "watch/library-typo-leaves-server-up": "major",
+  "watch/slow-server-not-restarted-by-edits-elsewhere": "major",
+  "watch/pass-against-an-old-server-is-not-reused": "critical"
 }

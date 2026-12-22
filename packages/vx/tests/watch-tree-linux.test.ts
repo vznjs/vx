@@ -72,6 +72,32 @@ describe.skipIf(process.platform !== 'linux')('the recursive arm on Linux', () =
     }
   })
 
+  // Each folder gone compared itself with every watch left: a build that
+  // clears 20,000 output folders stood still for many seconds under watch.
+  it('a tree removed costs each folder its own watch, not a look at all of them', async () => {
+    const N = 600
+    const t = await armed(async (dir) => {
+      for (let i = 0; i < N; i++) await mkdir(path.join(dir, 'out', String(i)), { recursive: true })
+    })
+    let compared = 0
+    const startsWith = String.prototype.startsWith
+    const spy = vi.spyOn(String.prototype, 'startsWith').mockImplementation(function (
+      this: string,
+      ...args: [string, number?]
+    ) {
+      compared++
+      return startsWith.apply(this, args)
+    })
+    try {
+      await rm(path.join(t.dir, 'out'), { recursive: true })
+      await until(() => t.seen.includes('out'), 'the folder gone')
+      expect(compared).toBeLessThan(N * 50)
+    } finally {
+      spy.mockRestore()
+      await t.end()
+    }
+  })
+
   it('a directory moved within the tree reports under its new name only', async () => {
     const t = await armed(async (dir) => {
       await mkdir(path.join(dir, 'old/sub'), { recursive: true })

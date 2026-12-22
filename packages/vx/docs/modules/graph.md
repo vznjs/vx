@@ -562,6 +562,7 @@ interface OutcomeBase { // every status; a group exists only when it holds a val
   placement?: OutcomePlacement
   groupUpstream?: readonly TaskOutcome[] // a group's own dependency outcomes; never folded
   taintedBy?: string // ran behind a failure (`always`) or a dropped dependency: its root; set by run() before any observer hears it, so no flaky verdict reads it
+  serverOutrun?: true // `taintedBy` is a server `vx watch` kept past its own key: the result stands while the watch keeps both
   runLog?: string // run keeps bytes in a remote and this task saved no entry: its whole output log, masked
 }
 

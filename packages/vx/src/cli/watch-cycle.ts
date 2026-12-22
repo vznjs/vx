@@ -5,7 +5,7 @@
 // the loop starts the next one; a cycle running any other work is never
 // stopped.
 
-import { CYCLE_INTERRUPT, type CoreRunOptions } from '../orchestrator/index.js'
+import { CYCLE_INTERRUPT, CYCLE_KEEP_STARTING, type CoreRunOptions } from '../orchestrator/index.js'
 import { createEventBus, hearsReplay, type RunEvent } from '../report/index.js'
 
 export interface WatchCycle {
@@ -15,8 +15,13 @@ export interface WatchCycle {
   waitsOnReadiness(): boolean
   /** The project directories of every server this cycle started, ready or not. */
   startedServerDirs(): string[]
-  /** Stop the run's own work as a SIGTERM would, sparing the servers it was handed; watch keeps going. */
-  interrupt(): void
+  /** The projects the servers not yet ready are in, and those of every task they depend on. */
+  waitingProjects(): Set<string>
+  /**
+   * Stop the run's own work as a SIGTERM would, sparing the servers that are up
+   * and, with `keepStarting`, those still starting; watch keeps going.
+   */
+  interrupt(keepStarting?: boolean): void
   readonly interrupted: boolean
   /** The run's task count, once it has started. */
   readonly tasks: number | undefined
@@ -33,10 +38,14 @@ export function watchCycle(
   // id → persistent; a group task has no process and holds nothing up.
   const active = new Map<string, boolean>()
   const started = new Set<string>()
+  // id → what it depends on, of every task heard.
+  const deps = new Map<string, readonly string[]>()
   let tasks: number | undefined
   const waitsOnReadiness = (): boolean =>
     active.size > 0 && [...active.values()].every((persistent) => persistent)
   const hear = (e: RunEvent): void => {
+    if (e.kind === 'task:start') deps.set(e.node.id, e.node.deps)
+    else if (e.kind === 'task:complete') deps.set(e.outcome.node.id, e.outcome.node.deps)
     if (e.kind === 'run:start') tasks = e.info.total
     else if (e.kind === 'task:start' && e.node.config.exec !== undefined) {
       active.set(e.node.id, e.node.config.exec.persistent !== undefined)
@@ -50,7 +59,13 @@ export function watchCycle(
     opts: { ...opts, bus, footer: false, signal: AbortSignal.any([stop, own.signal]) },
     waitsOnReadiness,
     startedServerDirs: () => [...started],
-    interrupt: () => own.abort(CYCLE_INTERRUPT),
+    waitingProjects: () => {
+      const ids = new Set(active.keys())
+      for (const id of ids) for (const d of deps.get(id) ?? []) ids.add(d)
+      return new Set([...ids].map((id) => id.slice(0, id.lastIndexOf('#'))))
+    },
+    interrupt: (keepStarting) =>
+      own.abort(keepStarting === true ? CYCLE_KEEP_STARTING : CYCLE_INTERRUPT),
     get interrupted() {
       return own.signal.aborted
     },

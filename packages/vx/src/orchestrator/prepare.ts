@@ -947,6 +947,7 @@ async function buildGraph(
       {
         named: new Set(scope.tasks.filter((t) => t.includes('#'))),
         outright: new Set(options.handoff?.selectedOutright),
+        before: options.handoff?.affectedBefore,
       },
       options.handoff?.affectedReasons && { reasons: options.handoff?.affectedReasons },
     )

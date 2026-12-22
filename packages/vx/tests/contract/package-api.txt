@@ -1470,7 +1470,8 @@ export interface HeldServer {
   child: ReturnType<typeof Bun.spawn>
   config: string
   key?: string
-  out: { bus: EventBus }
+  spared?: true
+  out: ServerOut
   handOver(): void
 }
 == type HistoryProvider (src/history/history.ts)
@@ -1782,6 +1783,7 @@ interface OutcomeBase {
   placement?: OutcomePlacement
   groupUpstream?: readonly TaskOutcome[]
   taintedBy?: string
+  serverOutrun?: true
   runLog?: string
 }
 == type OutcomeCache (src/graph/outcome.ts)
@@ -2810,6 +2812,11 @@ export interface SecretUnavailable extends Error {
 }
 == type SecretUnavailableReason (src/util/secrets.ts)
 export type SecretUnavailableReason = 'not-found' | 'no-terminal' | 'declined' | 'store-unavailable'
+== type ServerOut (src/orchestrator/options.ts)
+export interface ServerOut {
+  bus: EventBus
+  sinceReady?: RunEvent[]
+}
 == type ServerSpec (src/exec/executor.ts)
 export interface ServerSpec {
   readonly taskId: string

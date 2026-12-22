@@ -166,16 +166,13 @@ export const vx: Adapter = {
                     },
                   }
                 : {}),
-              ...(run !== undefined &&
-              files &&
-              (spec.outputs || spec.rootOutputs) &&
-              spec.cache !== false
+              ...(run !== undefined && files && (spec.outputs || spec.rootOutputs)
                 ? {
                     outputs: {
                       files: spec.outputs ?? [],
                       ...(spec.rootOutputs ? { workspaceFiles: spec.rootOutputs } : {}),
                     },
-                    cache: true,
+                    ...(spec.cache !== false ? { cache: true } : {}),
                   }
                 : {}),
             },

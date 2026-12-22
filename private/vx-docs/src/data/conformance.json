@@ -1,6 +1,6 @@
 {
   "coverage": {
-    "ported": 412,
+    "ported": 414,
     "rest": {
       "pending": [
         "worktree-resave",
@@ -42,7 +42,8 @@
         "vx-lockfile/sparse-checkout",
         "watch-cache-dir-change",
         "watch-edit-before-keys",
-        "watch-reach",
+        "watch-ignored-folder",
+        "watch-server-kept",
         "watch-server-boot-writes",
         "workspace-file-broken"
       ],
@@ -1075,6 +1076,7 @@
         "watch-ignore-submodule",
         "watch-judge-extras-link",
         "watch-judge-fifo",
+        "watch-judge-unheard",
         "watch-judge-large-file",
         "watch-judge-label",
         "watch-judge-retry",
@@ -1294,19 +1296,19 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 2047,
-        "can": 2047,
-        "of": 2116
+        "pass": 2058,
+        "can": 2058,
+        "of": 2127
       },
       "correctness": {
-        "pass": 1703,
-        "can": 1703,
-        "of": 1764
+        "pass": 1713,
+        "can": 1713,
+        "of": 1774
       },
       "efficiency": {
-        "pass": 344,
-        "can": 344,
-        "of": 352
+        "pass": 345,
+        "can": 345,
+        "of": 353
       },
       "graph": {
         "pass": 289,
@@ -1354,26 +1356,26 @@
         "of": 150
       },
       "watch": {
-        "pass": 127,
-        "can": 127,
-        "of": 127
+        "pass": 138,
+        "can": 138,
+        "of": 138
       }
     },
     "turbo": {
       "all": {
-        "pass": 1368,
-        "can": 1785,
-        "of": 2116
+        "pass": 1371,
+        "can": 1794,
+        "of": 2127
       },
       "correctness": {
-        "pass": 1119,
-        "can": 1452,
-        "of": 1764
+        "pass": 1121,
+        "can": 1460,
+        "of": 1774
       },
       "efficiency": {
-        "pass": 249,
-        "can": 333,
-        "of": 352
+        "pass": 250,
+        "can": 334,
+        "of": 353
       },
       "graph": {
         "pass": 190,
@@ -1421,26 +1423,26 @@
         "of": 150
       },
       "watch": {
-        "pass": 109,
-        "can": 124,
-        "of": 127
+        "pass": 112,
+        "can": 133,
+        "of": 138
       }
     },
     "nx": {
       "all": {
-        "pass": 1403,
-        "can": 1830,
-        "of": 2116
+        "pass": 1405,
+        "can": 1841,
+        "of": 2127
       },
       "correctness": {
-        "pass": 1120,
-        "can": 1486,
-        "of": 1764
+        "pass": 1122,
+        "can": 1496,
+        "of": 1774
       },
       "efficiency": {
         "pass": 283,
-        "can": 344,
-        "of": 352
+        "can": 345,
+        "of": 353
       },
       "graph": {
         "pass": 229,
@@ -1488,26 +1490,26 @@
         "of": 150
       },
       "watch": {
-        "pass": 99,
-        "can": 127,
-        "of": 127
+        "pass": 101,
+        "can": 138,
+        "of": 138
       }
     },
     "vite-task": {
       "all": {
         "pass": 998,
         "can": 1373,
-        "of": 2116
+        "of": 2127
       },
       "correctness": {
         "pass": 838,
         "can": 1154,
-        "of": 1764
+        "of": 1774
       },
       "efficiency": {
         "pass": 160,
         "can": 219,
-        "of": 352
+        "of": 353
       },
       "graph": {
         "pass": 173,
@@ -1557,24 +1559,24 @@
       "watch": {
         "pass": 0,
         "can": 0,
-        "of": 127
+        "of": 138
       }
     },
     "nix": {
       "all": {
         "pass": 1088,
         "can": 1393,
-        "of": 2116
+        "of": 2127
       },
       "correctness": {
         "pass": 937,
         "can": 1200,
-        "of": 1764
+        "of": 1774
       },
       "efficiency": {
         "pass": 151,
         "can": 193,
-        "of": 352
+        "of": 353
       },
       "graph": {
         "pass": 102,
@@ -1624,24 +1626,24 @@
       "watch": {
         "pass": 0,
         "can": 0,
-        "of": 127
+        "of": 138
       }
     },
     "moon": {
       "all": {
         "pass": 1242,
         "can": 1705,
-        "of": 2116
+        "of": 2127
       },
       "correctness": {
         "pass": 991,
         "can": 1405,
-        "of": 1764
+        "of": 1774
       },
       "efficiency": {
         "pass": 251,
         "can": 300,
-        "of": 352
+        "of": 353
       },
       "graph": {
         "pass": 180,
@@ -1691,7 +1693,7 @@
       "watch": {
         "pass": 0,
         "can": 0,
-        "of": 127
+        "of": 138
       }
     }
   },
@@ -55775,6 +55777,423 @@
         "moon": {
           "status": "n/a",
           "detail": "`moon run` runs once: moon has no watch mode."
+        }
+      }
+    },
+    {
+      "id": "watch/linked-folder-replaced-still-watched",
+      "ref": "bi77ra",
+      "category": "watch",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "Edits behind a source link are still heard after the linked folder was replaced",
+      "why": "A generator that clears its folder, or a branch switch, takes the shared folder away and puts another in its place. The link still leads there, so the next save in it changes the build. A watch that listens to the folder that went stays green on the old output until someone restarts it.",
+      "from": [
+        "watch-linked-replaced"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 3,
+          "detail": "phase 2: after 30 s: did not run app#build"
+        },
+        "nx": {
+          "status": "fail",
+          "step": 3,
+          "detail": "phase 2: after 30 s: did not run app#build"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "`vp run` has no watch mode."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build has no watch mode."
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "`moon run` runs once: moon has no watch mode."
+        }
+      }
+    },
+    {
+      "id": "watch/folder-made-again-beside-its-link",
+      "ref": "ywmlji",
+      "category": "watch",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "Edits in a source folder made again are heard when a link beside it leads there",
+      "why": "A project often keeps a `latest` link beside the versions it names. The version folder is generated again, and the next save in it must build as it does without the link. A watch that goes deaf there gives no sign: it says it is watching and serves the old build.",
+      "from": [
+        "watch-linked-replaced"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "`vp run` has no watch mode."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build has no watch mode."
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "`moon run` runs once: moon has no watch mode."
+        }
+      }
+    },
+    {
+      "id": "watch/link-target-made-later-reruns",
+      "ref": "uudsyn",
+      "category": "watch",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "The file a source link leads to is heard when it is made after the watch started",
+      "why": "A package commits a link to a file each developer makes, such as a local config. The watch is already running when they make it. From then on the build reads the file, so making it and editing it are both edits. Unheard, the build keeps the output of the missing file.",
+      "from": [
+        "watch-linked-replaced"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 3,
+          "detail": "phase 2: after 30 s: did not run app#build"
+        },
+        "nx": {
+          "status": "fail",
+          "step": 3,
+          "detail": "phase 2: after 30 s: did not run app#build"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "`vp run` has no watch mode."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build has no watch mode."
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "`moon run` runs once: moon has no watch mode."
+        }
+      }
+    },
+    {
+      "id": "watch/link-inside-a-linked-folder-reruns",
+      "ref": "y3z7wq",
+      "category": "watch",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "An edit is heard behind a link that lies in a linked source folder",
+      "why": "Shared folders are often made of links themselves. The task opens the file through its own folder, so the file is its input however many links lead there. A watch that follows only the first link misses the save, and the output stays on the old text.",
+      "from": [
+        "watch-linked-input"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 3,
+          "detail": "phase 2: after 30 s: did not run app#build"
+        },
+        "nx": {
+          "status": "fail",
+          "step": 3,
+          "detail": "phase 2: after 30 s: did not run app#build"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "`vp run` has no watch mode."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build has no watch mode."
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "`moon run` runs once: moon has no watch mode."
+        }
+      }
+    },
+    {
+      "id": "watch/ignored-link-an-input-names-reruns",
+      "ref": "up91li",
+      "category": "watch",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "Editing the root .env a package links to reruns the task that names it as input",
+      "why": "The package lists `.env` in its inputs, and `.env` is a git-ignored link to the one at the root. An edit of that file changes the build. Whether git tracks the link says nothing about whether the task reads it, and the user saves the file expecting the build to follow.",
+      "from": [
+        "watch-linked-input"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 2,
+          "detail": "phase 2: after 30 s: did not run app#build"
+        },
+        "nx": {
+          "status": "fail",
+          "step": 2,
+          "detail": "phase 2: after 30 s: did not run app#build"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "`vp run` has no watch mode."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build has no watch mode."
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "`moon run` runs once: moon has no watch mode."
+        }
+      }
+    },
+    {
+      "id": "watch/deleted-output-of-an-uncached-task-comes-back",
+      "ref": "gfrz36",
+      "category": "watch",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "A build that reads generated files does not run without one that was deleted",
+      "why": "An uncached generator writes two files and the build reads both. One is deleted while the watch runs, then the build’s own source is saved. Skipping the generator because its sources stand still builds the app without the file, under a green run.",
+      "from": [
+        "watch-reach"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 1,
+          "detail": "phase 3: after 30 s: packages/app/dist/out.txt is \"a2\\ns1\\n\", expected \"a2\\ns1\\ns1\\n\""
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "`vp run` has no watch mode."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build has no watch mode."
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "`moon run` runs once: moon has no watch mode."
+        }
+      }
+    },
+    {
+      "id": "watch/edit-undone-during-the-run-reruns",
+      "ref": "b3pnsk",
+      "category": "watch",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "A task that read an edit undone while it ran runs again",
+      "why": "Saving an edit and undoing it while a test runs is everyday work. The test read the version that is gone, so its result belongs to no file on disk. Without another run the watch shows a pass or a failure for code nobody has.",
+      "from": [
+        "watch-loop-edit-undone"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "fail",
+          "step": 1,
+          "detail": "phase 3: after 30 s: packages/a/seen.txt is \"three\\n\", expected \"two\\n\""
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "`vp run` has no watch mode."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build has no watch mode."
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "`moon run` runs once: moon has no watch mode."
+        }
+      }
+    },
+    {
+      "id": "watch/root-uncached-task-not-rerun-by-a-package-edit",
+      "ref": "ojk0lm",
+      "category": "watch",
+      "kind": "efficiency",
+      "severity": "major",
+      "title": "Saving a file in a package does not run an uncached task of the root again",
+      "why": "A generator at the root reads one schema and is not cached. A save in a package changes nothing it reads. Run again on every save, it makes each cycle of the watch as slow as the generator.",
+      "from": [
+        "watch-reach"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "fail",
+          "step": 1,
+          "detail": "phase 2: ran root#gen, expected it replayed or left out"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "`vp run` has no watch mode."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build has no watch mode."
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "`moon run` runs once: moon has no watch mode."
+        }
+      }
+    },
+    {
+      "id": "watch/library-typo-leaves-server-up",
+      "ref": "0fpey9",
+      "category": "watch",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "A typo in a library does not stop the dev server that uses it",
+      "why": "The library’s build fails for as long as the typo is there. The server still serves the last good build, and picks up the next one itself. A watch that stops it on the failure drops every open page and its state for a mistake that is fixed a second later.",
+      "from": [
+        "held-persistent"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 1,
+          "detail": "phase 3: after 30 s: packages/lib/dist/out.txt is \"lib1\\n\", expected \"lib2\\n\""
+        },
+        "nx": {
+          "status": "fail",
+          "step": 1,
+          "detail": "phase 3: after 30 s: packages/lib/dist/out.txt is \"lib1\\n\", expected \"lib2\\n\""
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "`vp run` has no watch mode. Vite Task has no long-running task it stops when the run ends."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build has no watch mode. A derivation is a build that ends: Nix has no long-running task."
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "`moon run` runs once: moon has no watch mode."
+        }
+      }
+    },
+    {
+      "id": "watch/slow-server-not-restarted-by-edits-elsewhere",
+      "ref": "frdwgi",
+      "category": "watch",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "A dev server still starting is not started again by a save in another package",
+      "why": "A backend can take ten seconds or more to come up. Started from nothing at each save elsewhere, it stays down for as long as the developer keeps working, and nothing says why.",
+      "from": [
+        "watch-ready-interrupt"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "n/a",
+          "detail": "Turborepo does not hold a task until a persistent one prints a ready line."
+        },
+        "nx": {
+          "status": "fail",
+          "step": 1,
+          "detail": "phase 2: after 30 s: packages/lib/dist/out.txt is \"lib1\\n\", expected \"lib2\\n\""
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "`vp run` has no watch mode. Vite Task has no long-running task it stops when the run ends. Vite Task does not hold a task until another prints a ready line."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build has no watch mode. A derivation is a build that ends: Nix has no long-running task. A derivation is a build that ends: nothing waits for a ready line."
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "`moon run` runs once: moon has no watch mode. A `wait` dependency waits for the persistent task to start, never for a line it prints."
+        }
+      }
+    },
+    {
+      "id": "watch/pass-against-an-old-server-is-not-reused",
+      "ref": "fkvept",
+      "category": "watch",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "A test that met the server before it had the new code is run again later",
+      "why": "A watch over a dev server and the tests that ask it runs the tests again after a save. A server that does not reload itself still answers with the old code. Saved as the result for the new code, that answer comes back green on every later run.",
+      "from": [
+        "held-persistent"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "n/a",
+          "detail": "Turborepo does not hold a task until a persistent one prints a ready line."
+        },
+        "nx": {
+          "status": "fail",
+          "step": 1,
+          "detail": "phase 2: after 30 s: did not run app#dev"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "`vp run` has no watch mode. Vite Task has no long-running task it stops when the run ends. Vite Task does not hold a task until another prints a ready line."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build has no watch mode. A derivation is a build that ends: Nix has no long-running task. A derivation is a build that ends: nothing waits for a ready line. nix-build builds the attributes it is named: no filter picks them."
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "`moon run` runs once: moon has no watch mode. A `wait` dependency waits for the persistent task to start, never for a line it prints."
         }
       }
     },

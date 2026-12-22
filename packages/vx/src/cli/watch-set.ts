@@ -153,19 +153,17 @@ export async function sweepConfigs(
       // A runtime probe reads what it likes too, git-ignored files included:
       // turbo()'s `.env` probe keys `.env.local`, and its edit re-ran nothing.
       if (
-        task.exec !== undefined &&
-        task.exec.persistent === undefined &&
-        (task.inputs === undefined || (task.inputs.runtime?.length ?? 0) > 0)
+        task.exec?.persistent === undefined &&
+        (task.inputs === undefined
+          ? task.exec !== undefined
+          : (task.inputs.runtime?.length ?? 0) > 0)
       )
         uncached.add(dir)
       // Its workspace-root twin reads from the root: turbo()'s root `.env` probe.
-      if (
-        task.exec !== undefined &&
-        task.exec.persistent === undefined &&
-        (task.inputs?.workspaceRuntime?.length ?? 0) > 0
-      )
+      if (task.exec?.persistent === undefined && (task.inputs?.workspaceRuntime?.length ?? 0) > 0)
         uncached.add(workspaceRoot)
-      if (task.inputs !== undefined && task.exec !== undefined) {
+      // A no-op task's too: what depends on it folds its key.
+      if (task.inputs !== undefined) {
         const named = namedOutright(task)
         for (const rel of named.files) namedIgnored.add(path.join(dir, rel))
         for (const rel of named.workspaceFiles) namedIgnored.add(path.join(workspaceRoot, rel))

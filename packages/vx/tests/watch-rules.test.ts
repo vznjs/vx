@@ -802,6 +802,34 @@ describe.skipIf(!probeDelivered)("armWatcher drops another arm's probe", () => {
  * regression here.
  */
 describe('pollWatcher', () => {
+  it('rests longer than it looks, however long a look takes', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'vx-poll-rest-'))
+    await mkdir(path.join(dir, 'src'))
+    let looks = 0
+    // Asked once a look, for `src`: 30 ms each, as a big tree on a slow mount.
+    const w = pollWatcher(
+      dir,
+      true,
+      () => {},
+      5,
+      () => {
+        looks++
+        const until = performance.now() + 30
+        while (performance.now() < until);
+        return true
+      },
+    )
+    try {
+      await Bun.sleep(1_000)
+      // A look every 5 ms of rest was ~28 of them, a whole core.
+      expect(looks).toBeGreaterThan(1)
+      expect(looks).toBeLessThan(8)
+    } finally {
+      w.close()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
   const settle = async (seen: string[], want: string): Promise<void> => {
     const start = Date.now()
     while (!seen.includes(want) && Date.now() - start < 3000) await Bun.sleep(10)
@@ -968,6 +996,35 @@ describe('pollWatcher', () => {
       await rm(dir, { recursive: true, force: true })
     }
   })
+
+  // sshfs, some NFS, ext4 with small inodes: a second save in one second
+  // carried the first one's time, and was never built.
+  it('hears a second save in one second where file times are whole seconds', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'vx-poll-coarse-'))
+    const file = path.join(dir, 'a.txt')
+    await writeFile(file, '1')
+    const second = Math.floor(Date.now() / 1000) * 1000
+    const stat = fs.statSync
+    const coarse = vi
+      .spyOn(fs, 'statSync')
+      .mockImplementation(((p: string) =>
+        Object.assign(stat(p), { mtimeMs: second, ctimeMs: second })) as typeof fs.statSync)
+    let heard = 0
+    const w = pollWatcher(dir, true, () => heard++, 20)
+    try {
+      await writeFile(file, '2')
+      const start = Date.now()
+      while (heard === 0 && Date.now() - start < 5_000) await Bun.sleep(20)
+      expect(heard).toBe(1)
+      await writeFile(file, '333')
+      while (heard === 1 && Date.now() - start < 8_000) await Bun.sleep(20)
+      expect(heard).toBe(2)
+    } finally {
+      w.close()
+      coarse.mockRestore()
+      await rm(dir, { recursive: true, force: true })
+    }
+  }, 20_000)
 
   it('stops reporting once closed', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'vx-poll-close-'))
@@ -1205,4 +1262,37 @@ it('a directory not there yet is placed by its nearest ancestor that is', () => 
   }
   expect(realDir('/ws/apps/web/site', fake)).toBe('/real/ws/apps/web/site')
   expect(realDir('/ws/apps', fake)).toBe('/real/ws/apps')
+})
+
+describe('the filter with projects inside projects', () => {
+  it('judges a path by every project above it, and by no other', () => {
+    const ignore = makeWatchIgnore(
+      '/w/.vx/cache',
+      new Map([
+        ['/w', ['out/**']],
+        ['/w/a', ['dist/**']],
+        ['/w/a/b', ['gen/**']],
+      ]),
+      new Map([
+        ['/w', [['a/b/gen/kept.ts']]],
+        ['/w/a', [['src/**']]],
+        ['/w/a/b', [['**/*.ts']]],
+        ['/w/ab', [['dist/**']]],
+      ]),
+    )
+    const heard = (file: string): boolean => !ignore('/w', file)
+    expect(
+      ['out/x', 'a/dist/x', 'a/b/gen/x', 'a/b/gen/kept.ts', 'a/b/gen/o.ts', 'ab/dist/x', 'a/x'].map(
+        (f) => [f, heard(f)],
+      ),
+    ).toEqual([
+      ['out/x', false],
+      ['a/dist/x', false],
+      ['a/b/gen/x', false],
+      ['a/b/gen/kept.ts', true],
+      ['a/b/gen/o.ts', true],
+      ['ab/dist/x', true],
+      ['a/x', true],
+    ])
+  })
 })
