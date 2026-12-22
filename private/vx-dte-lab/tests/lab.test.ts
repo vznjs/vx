@@ -5,6 +5,8 @@ import { play } from '../src/play.ts'
 import { read, report } from '../src/report.ts'
 import { BEST, type BestCase } from '../src/benchmark.ts'
 import { score } from '../src/score.ts'
+import { solve } from '../src/solve.ts'
+import { solveApart } from '../src/solve-apart.ts'
 import { stress } from '../src/stress.ts'
 import { FORMAT, starter, type Scenario, type SimTask } from '../src/scenario.ts'
 import { cannotRun, metrics, place, settle, type Schedule } from '../src/schedule.ts'
@@ -214,3 +216,17 @@ it('no planner run that keeps the rules beats a stored best run', () => {
   })
   expect(beaten.map((x) => `${x.name} [${x.change}]`)).toEqual([])
 }, 60_000)
+
+it('searches on a thread of its own, ended by an edit', async () => {
+  expect(await solveApart(two, 50_000, [], new AbortController().signal)).toEqual(
+    JSON.parse(JSON.stringify(solve(two, 50_000))),
+  )
+  const edit = new AbortController()
+  const wide: Scenario = {
+    ...two,
+    tasks: Array.from({ length: 40 }, (_, i) => t(`p${i}#t`, i > 5 ? [`p${i - 6}#t`] : [], 7 + i)),
+  }
+  const search = solveApart(wide, 1e9, [], edit.signal)
+  setTimeout(() => edit.abort(), 50)
+  await expect(search).rejects.toThrow('stopped')
+})

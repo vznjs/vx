@@ -218,8 +218,11 @@ function setCores(size: string, cpu: number): void {
 
 let timer: ReturnType<typeof setTimeout> | undefined
 let seq = 0
+/** The search for the best run now going: an edit or another case ends it. */
+let search = new AbortController()
 function schedulePlay(): void {
   clearTimeout(timer)
+  search.abort()
   timer = setTimeout(() => void plan(), 150)
 }
 
@@ -240,9 +243,18 @@ async function plan(): Promise<void> {
 /** The best run for the scenario now, unless an edit came since (`at`, the play it follows). */
 async function solveNow(at: number): Promise<void> {
   const body = { ...st.scenario, ...(st.mine === undefined ? {} : { expected: st.mine }) }
-  const solved = await fetch('/api/solve', { method: 'POST', body: JSON.stringify(body) })
-  if (at !== seq || !solved.ok) return
-  st.best = (await solved.json()) as State['best']
+  search.abort()
+  search = new AbortController()
+  const best = await fetch('/api/solve', {
+    method: 'POST',
+    body: JSON.stringify(body),
+    signal: search.signal,
+  })
+    .then(async (r) => (r.ok ? ((await r.json()) as State['best']) : undefined))
+    // quiet: ended by the edit that starts the next
+    .catch(() => undefined)
+  if (at !== seq || best === undefined) return
+  st.best = best
   drawRun()
 }
 
