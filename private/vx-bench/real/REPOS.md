@@ -209,7 +209,7 @@ Benched: `build` over the repo's own `build` filter (`@calcom/web...`),
   registry they could not reach, under either tool.
 - `.env` is the repo's `.env.example` with `SKIP_DB_MIGRATIONS=1` and
   the two secrets `next.config.ts` refuses empty, linked into
-  `apps/web` (`prepare` in nightly.ts).
+  `apps/web` (`prepare` in repos.ts).
 
 ### resend/react-email — 1531a395bf8e8e6dd3b61a7ce9afd03551c5b18b
 

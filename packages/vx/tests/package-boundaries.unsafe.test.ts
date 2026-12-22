@@ -29,7 +29,7 @@
 //         packages/ did not, and `@vzn/vx#lint.oxfmt` went red on #431
 //         (2026-09-16). Every config ignores every masked name.
 
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'bun:test'
 
@@ -68,6 +68,19 @@ async function packageSrcDirs(): Promise<{ name: string; src: string }[]> {
 }
 
 describe('package boundaries', () => {
+  // `bun install --frozen-lockfile` passes on a missing one, so CI stayed
+  // green while every fresh clone's `bun install` changed bun.lock.
+  it('bun.lock records the bin of every package', () => {
+    const lock = Bun.JSONC.parse(readFileSync(path.join(CORE, '..', '..', 'bun.lock'), 'utf8')) as {
+      workspaces: Record<string, { bin?: unknown }>
+    }
+    for (const [dir, { bin }] of Object.entries(lock.workspaces)) {
+      const file = path.join(CORE, '..', '..', dir, 'package.json')
+      const pkg = JSON.parse(readFileSync(file, 'utf8')) as { bin?: unknown }
+      expect({ dir, bin }).toEqual({ dir, bin: pkg.bin })
+    }
+  })
+
   it('every packages/*/src and private/*/src imports vx only via the bare @vzn/vx specifier', async () => {
     const dirs = await packageSrcDirs()
     expect(dirs.length).toBeGreaterThan(0)

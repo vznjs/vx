@@ -1553,6 +1553,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'module-surface-drift',
     'no-old-names.unsafe',
     'npm-pack.unsafe',
+    'fuzz-keys.unsafe',
     'output-doc-drift',
     'oxlint-skips-node-modules.unsafe',
     'package-boundaries.unsafe',
