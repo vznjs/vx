@@ -11,7 +11,6 @@ import {
   readFileSync,
   readSync,
   readlinkSync,
-  readSync,
   renameSync,
   rmSync,
   type Stats,
