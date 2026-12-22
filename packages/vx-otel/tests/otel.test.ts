@@ -597,6 +597,24 @@ function summaryFor(run: RunContextRecord, tasks: TaskTelemetry[]): RunSummaryRe
   }
 }
 
+function taskSpans(calls: { url: string; body: Record<string, unknown> }[]) {
+  return calls
+    .filter((c) => c.url.endsWith('/v1/traces'))
+    .flatMap(
+      (c) =>
+        (
+          c.body as {
+            resourceSpans: {
+              scopeSpans: {
+                spans: { name: string; startTimeUnixNano: string; endTimeUnixNano: string }[]
+              }[]
+            }[]
+          }
+        ).resourceSpans[0]!.scopeSpans[0]!.spans,
+    )
+    .filter((s) => s.name === 'vx.task')
+}
+
 describe('OtelSink end-to-end', () => {
   function driveOneTask(sink: OtelSink): void {
     sink.onRecord({
@@ -735,6 +753,113 @@ describe('OtelSink end-to-end', () => {
     const startOf = (id: string) =>
       spans.find((s) => s.attributes.some((a) => a.value.stringValue === id))!.startTimeUnixNano
     expect([startOf('a#build'), startOf('a#lint')]).toEqual(['4000000000', '1000000000'])
+  })
+
+  // Sent once its save landed: counted back from that record, the span began
+  // as late as the save was long.
+  it("a save after the command does not push the span's start back", async () => {
+    const { cfg, calls } = mkConfig()
+    const sink = new OtelSink(cfg)
+    const rec = (r: Record<string, unknown>) =>
+      sink.onRecord({ v: 3, runId: 'r', ...r } as TelemetryRecord)
+    rec({ kind: 'run.start', run: RUN, total: 1, ts: 10_000, startedAt: 10_000 })
+    rec({ kind: 'task.start', taskId: 'a#build', project: 'a', task: 'build', ts: 11_000 })
+    rec({
+      kind: 'task.end',
+      taskId: 'a#build',
+      project: 'a',
+      task: 'build',
+      cacheSource: 'miss',
+      exitCode: 0,
+      status: 'success',
+      ts: 19_000,
+      durationMs: 1000,
+      queuedMs: 1000,
+      // Ran from 2 s to 3 s of the run, then saved for 6 s.
+      wallclockStartNs: '2000000000',
+      wallclockEndNs: '3000000000',
+    })
+    sink.onRunSummary(summaryFor(RUN, []))
+    await sink.flush()
+    const [span] = taskSpans(calls)
+    expect([span!.startTimeUnixNano, span!.endTimeUnixNano]).toEqual(['12000000000', '19000000000'])
+  })
+
+  it('a task that starts and ends in one millisecond has a span longer than zero', async () => {
+    const { cfg, calls } = mkConfig()
+    const sink = new OtelSink(cfg)
+    const rec = (r: Record<string, unknown>) =>
+      sink.onRecord({ v: 3, runId: 'r', ...r } as TelemetryRecord)
+    rec({ kind: 'run.start', run: RUN, total: 1, ts: 5, startedAt: 5 })
+    rec({ kind: 'task.start', taskId: 'a#build', project: 'a', task: 'build', ts: 7 })
+    rec({
+      kind: 'task.end',
+      taskId: 'a#build',
+      project: 'a',
+      task: 'build',
+      cacheSource: 'local',
+      exitCode: 0,
+      status: 'success',
+      ts: 7,
+      durationMs: 0,
+    })
+    sink.onRunSummary(summaryFor(RUN, []))
+    await sink.flush()
+    const [span] = taskSpans(calls)
+    expect([span!.startTimeUnixNano, span!.endTimeUnixNano]).toEqual(['7000000', '7001000'])
+  })
+
+  // Two requests in flight at once land in either order, and Prometheus
+  // refuses the older of them.
+  it("live, the last task's metrics ride with the run's, in one request", async () => {
+    const { cfg, calls } = mkConfig({ live: true, liveBatchMs: 60_000 })
+    const sink = new OtelSink(cfg)
+    driveOneTask(sink)
+    await sink.flush()
+    const names = calls
+      .filter((c) => c.url === 'https://c/v1/metrics')
+      .map((c) =>
+        (
+          c.body as {
+            resourceMetrics: { scopeMetrics: { metrics: { name: string }[] }[] }[]
+          }
+        ).resourceMetrics[0]!.scopeMetrics[0]!.metrics.map((m) => m.name),
+      )
+    expect(names).toHaveLength(1)
+    expect(names[0]).toContain('vx.tasks.total')
+    expect(names[0]).toContain('vx.task.duration')
+  })
+
+  it('OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=cumulative sends the counts cumulative', async () => {
+    const temporality = async (preference?: string) => {
+      const { calls, cfg } = mkConfig()
+      const config = resolveOtelConfig(
+        {},
+        {
+          OTEL_EXPORTER_OTLP_ENDPOINT: 'https://c',
+          ...(preference === undefined
+            ? {}
+            : { OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE: preference }),
+        },
+      )!
+      const sink = new OtelSink({ ...config, post: cfg.post })
+      driveOneTask(sink)
+      await sink.flush()
+      const body = calls.find((c) => c.url === 'https://c/v1/metrics')!.body as {
+        resourceMetrics: {
+          scopeMetrics: { metrics: { sum?: { aggregationTemporality: number } }[] }[]
+        }[]
+      }
+      return new Set(
+        body.resourceMetrics[0]!.scopeMetrics[0]!.metrics.flatMap((m) =>
+          m.sum === undefined ? [] : [m.sum.aggregationTemporality],
+        ),
+      )
+    }
+    expect(await temporality('Cumulative')).toEqual(new Set([2]))
+    // CONTROL: unset, and the spec's other value.
+    expect(await temporality()).toEqual(new Set([1]))
+    expect(await temporality('delta')).toEqual(new Set([1]))
   })
 
   it("charts each task: its totals at the end, and its tree's CPU usage and memory as it ran", async () => {
@@ -1330,7 +1455,7 @@ describe('OTLP losslessness', () => {
       restoredLocalCount: 1,
       restoredRemoteCount: 1,
       exitOk: false,
-      tasks: [],
+      tasks: [{ ...FULL_TASK, status: 'failed', allowed: true }],
       uploads: { count: 5, bytes: 9000, ms: 120, failed: 1 },
     }
     const a = attrMap(runSpanAttributes(RUN, summary) as never)
@@ -1345,6 +1470,7 @@ describe('OTLP losslessness', () => {
     expect(a['vx.run.duration_ms']).toBe('9000')
     expect(a['vx.run.task_count']).toBe('7')
     expect(a['vx.run.failed_count']).toBe('1')
+    expect(a['vx.run.allowed_failure_count']).toBe('1')
     expect(a['vx.run.aborted_count']).toBe('4')
     expect(a['vx.run.not_run_count']).toBe('2')
     expect(a['vx.run.hit_count']).toBe('3')
@@ -1752,7 +1878,7 @@ describe('OTLP envelopes, exactly', () => {
       endedAt: 1000,
       totalDurationMs: 1234,
       taskCount: 8,
-      failedCount: 1,
+      failedCount: 3,
       abortedCount: 0,
       hitCount: 6,
       hitLocalCount: 4,
@@ -1764,6 +1890,8 @@ describe('OTLP envelopes, exactly', () => {
       tasks: [
         { ...FULL_TASK, storedDurationMs: 700 },
         { ...FULL_TASK, storedDurationMs: 50 },
+        { ...FULL_TASK, storedDurationMs: 0, status: 'failed', allowed: true },
+        { ...FULL_TASK, storedDurationMs: 0, status: 'failed', allowed: true },
       ],
     }
     // Item 927: each count is the run's own, a DELTA from the run's start;
@@ -1790,7 +1918,11 @@ describe('OTLP envelopes, exactly', () => {
               scope: { name: 'vx', version: '1.2.3' },
               metrics: [
                 sum('vx.tasks.total', [point(8)]),
-                sum('vx.tasks.failed', [point(1)]),
+                // An alert on failures must be able to leave out the allowed ones.
+                sum('vx.tasks.failed', [
+                  point(1, [{ key: 'allowed', value: { boolValue: false } }]),
+                  point(2, [{ key: 'allowed', value: { boolValue: true } }]),
+                ]),
                 sum('vx.tasks.cache_hits', [
                   point(4, [{ key: 'source', value: { stringValue: 'local' } }]),
                   point(2, [{ key: 'source', value: { stringValue: 'remote' } }]),
