@@ -68,6 +68,8 @@ ECDSA SHA-256 signature by that key of
 switchboard-proof\0GET\0<path and query>\0<ms>\0<nonce>\0
 ```
 
+`<path and query>` is as the relay is asked it, from `/v1` on: a proxy that
+serves the relay under a path takes that path off, and it is not signed.
 `<ms>` is when it was made, within two minutes of the relay's clock, and
 `<nonce>` 16 to 64 base64url characters the relay takes once; else `403`.
 So only the side holding the private key acts as the host, and a leaked

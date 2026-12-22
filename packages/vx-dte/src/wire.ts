@@ -220,7 +220,10 @@ export async function join(
   /** `dte({ headers })`: on every dial, the redials included. */
   extra: Readonly<Record<string, string>> = {},
 ): Promise<Participant> {
-  const base = `${relay.replace(/\/+$/, '')}/v1/sessions/${encodeURIComponent(run)}/`
+  const under = relay.replace(/\/+$/, '')
+  const base = `${under}/v1/sessions/${encodeURIComponent(run)}/`
+  // A proxy that serves the relay under a path takes it off, so the relay is asked, and signed for, from `/v1` on.
+  const prefix = new URL(under).pathname.replace(/\/$/, '').length
   const auth = bearer(token, extra)
   // The orchestrator signs each request by a key the relay keeps from its join.
   const prover =
@@ -229,7 +232,7 @@ export async function join(
     const h = await auth()
     if (prover !== undefined) {
       const { pathname, search } = new URL(url)
-      h[PROOF_HEADER] = await prover.proof(method, pathname + search, body)
+      h[PROOF_HEADER] = await prover.proof(method, pathname.slice(prefix) + search, body)
     }
     return h
   }

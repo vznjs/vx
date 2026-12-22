@@ -121,3 +121,30 @@ it('reaches the relay through the proxy the environment names, NO_PROXY’s host
     proxy.close()
   }
 }, 30_000)
+
+// Behind nginx's `location /dte/ { proxy_pass http://relay/; }`: the run signed `/dte/v1/…`, the relay was asked
+// `/v1/…`, and every run was refused as not signed by its key.
+it('joins a relay a proxy serves under a path', async () => {
+  const relay = await serveRelay({ port: 0, hostname: '127.0.0.1', auth: false } as never)
+  servers.push(relay)
+  const proxy = createServer()
+  proxy.on('upgrade', (req, socket, head) => {
+    const up = connect(Number(new URL(relay.url).port), '127.0.0.1', () => {
+      const lines = req.rawHeaders.flatMap((h, i) =>
+        i % 2 === 0 ? [`${h}: ${req.rawHeaders[i + 1]}`] : [],
+      )
+      up.write(`GET ${req.url!.replace(/^\/dte/, '')} HTTP/1.1\r\n${lines.join('\r\n')}\r\n\r\n`)
+      up.write(head)
+      up.pipe(socket).pipe(up)
+    })
+    up.on('error', () => socket.destroy())
+    socket.on('error', () => up.destroy())
+  })
+  await new Promise<void>((ok) => proxy.listen(0, '127.0.0.1', ok))
+  servers.push({ url: '', stop: async () => void proxy.close() })
+  const at = `http://127.0.0.1:${(proxy.address() as { port: number }).port}/dte/`
+  const o = await join(at, R, 'orchestrator', null, undefined)
+  const w = await join(at, R, 'worker', null, undefined)
+  await o.send(w.id, 'hi')
+  expect((await w.poll()).map((m) => m.body)).toEqual(['hi'])
+})
