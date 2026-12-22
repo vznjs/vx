@@ -96,7 +96,8 @@ function endsOnStop(
 }
 
 const judged = (i: ArtifactInfo): i is { size: number; durationMs: number } =>
-  i.size !== undefined && i.durationMs !== undefined
+  // 0 is a remote that gave no time (`durationOf`): nothing says the task is quick.
+  i.size !== undefined && (i.durationMs ?? 0) > 0
 
 /** How often a task waiting on its download weighs running instead. */
 const JUDGE_EVERY_MS = 25

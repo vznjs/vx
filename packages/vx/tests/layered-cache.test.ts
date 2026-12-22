@@ -327,6 +327,35 @@ describe('LayeredCache', () => {
     expect(next?.source).toBe('local')
   })
 
+  it('get() after a pull whose remote gave no task time waits for the next one too', async () => {
+    await saveSample(makeLayered(), 'h-untimed')
+    await wipeLocal()
+    const { get } = remote.layer
+    // A body the pace check sees half of: 60 ms are left at 60 ms in.
+    remote.layer.get = async (hash) => {
+      const got = await get(hash)
+      if (!got) return null
+      const bytes = await got.body.bytes()
+      const half = bytes.length >> 1
+      const stream = new ReadableStream<Uint8Array>({
+        async start(c) {
+          c.enqueue(bytes.subarray(0, half))
+          await Bun.sleep(120)
+          c.enqueue(bytes.subarray(half))
+          c.close()
+        },
+      })
+      return { body: new Response(stream), durationMs: undefined }
+    }
+    for (const pull of ['first', 'second']) {
+      await local.discard('h-untimed')
+      const layered = makeLayered()
+      layered.remoteKnown(['h-untimed'])
+      const hit = await layered.get('h-untimed', { taskId: 'pkg#build', command: 'x' })
+      expect([pull, hit?.source]).toEqual([pull, 'remote'])
+    }
+  })
+
   it('get() degrades a corrupt remote artifact to a miss instead of throwing', async () => {
     // The remote "has" the hash, but the body is not a zstd artifact —
     // a truncated/garbage upload from another writer. The layered cache
