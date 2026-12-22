@@ -1,48 +1,15 @@
-// What every task folds from pnpm-workspace.yaml, apart from the lockfile
-// parser: a warm run reads the settings on every key, and loading pnpm.ts
-// for them cost ~1.5 ms a run.
+// What pnpm's settings say of how its lockfile reads, apart from the
+// lockfile parser: every run asks, and loading pnpm.ts for it cost ~1.5 ms.
+// No setting is keyed or watched.
 import path from 'node:path'
-import { type Json, readUtf8, record, stable } from './json.js'
-
-/** What pnpm-lock.yaml records per project: its effect keys through the snapshots a project reaches. */
-const RECORDED = new Set([
-  'patchedDependencies',
-  'overrides',
-  'catalog',
-  'catalogs',
-  'packageExtensions',
-  'ignoredOptionalDependencies',
-])
-
-/**
- * pnpm-workspace.yaml as every task folds it: without `patchedDependencies`,
- * `overrides`, `packageExtensions`, `ignoredOptionalDependencies` and the
- * catalogs, whose effect the lockfile records per
- * project (pnpm 10+ keeps them here). Undefined for a file that does not
- * parse to a mapping, folded whole.
- */
-export function workspaceSettings(text: string): string | undefined {
-  let doc: unknown
-  try {
-    doc = Bun.YAML.parse(text)
-  } catch {
-    return undefined
-  }
-  const map = record(doc)
-  if (map === undefined) return undefined
-  const rest: Json = {}
-  for (const [k, v] of Object.entries(map)) {
-    if (!RECORDED.has(k)) rest[k] = v
-  }
-  return `pnpm-workspace\0${stable(rest)}`
-}
+import { type Json, readUtf8, record } from './json.js'
 
 /**
  * The local files pnpm-workspace.yaml's `include` delegates settings to
  * (pnpm 12.15+), as written: `./` or `../` paths, root-relative. A config
  * dependency source is not one: the env lockfile records it.
  */
-export function includedFiles(text: string): string[] {
+function includedFiles(text: string): string[] {
   // Most files name none: no second YAML parse on every run's settings read.
   if (!text.includes('include')) return []
   let doc: unknown
@@ -103,37 +70,8 @@ export function sharedWorkspaceLockfile(
 }
 
 /**
- * The root manifest (`file`: package.json, package.json5 or package.yaml)
- * as every task folds it: only its `pnpm` field,
- * which pnpm reads install settings from (`onlyBuiltDependencies`,
- * `supportedArchitectures`, …) and the lockfile records none of, without
- * the patches, overrides and extensions it does record. Its dependencies are the
- * lockfile's to record. Undefined for a file that does not parse to a
- * mapping, folded whole.
- */
-export function packageSettings(text: string, file: string): string | undefined {
-  let doc: unknown
-  try {
-    doc = file.endsWith('.yaml')
-      ? Bun.YAML.parse(text)
-      : file.endsWith('.json5')
-        ? Bun.JSON5.parse(text)
-        : JSON.parse(text)
-  } catch {
-    return undefined
-  }
-  const map = record(doc)
-  if (map === undefined) return undefined
-  const rest: Json = {}
-  for (const [k, v] of Object.entries(record(map['pnpm']) ?? {})) {
-    if (!RECORDED.has(k)) rest[k] = v
-  }
-  return `pnpm-package\0${stable(rest)}`
-}
-
-/**
- * Whether pnpm lays node_modules out hoisted: `nodeLinker` in
- * pnpm-workspace.yaml or `node-linker` in `.npmrc` says `hoisted`. That
+ * Whether pnpm lays node_modules out hoisted: `nodeLinker` (pnpm 12 also
+ * takes `{ type }`) in pnpm-workspace.yaml or `node-linker` in `.npmrc` says `hoisted`. That
  * install keeps one copy per `name@version` and ignores the lockfile's
  * peer variants; `isolated` (the default) and `pnp` keep each variant.
  */
@@ -143,7 +81,8 @@ export function hoistedLinker(
 ): boolean {
   if (workspaceYaml !== undefined) {
     try {
-      if (record(Bun.YAML.parse(workspaceYaml))?.['nodeLinker'] === 'hoisted') return true
+      const linker = record(Bun.YAML.parse(workspaceYaml))?.['nodeLinker']
+      if ((record(linker)?.['type'] ?? linker) === 'hoisted') return true
     } catch {}
   }
   return npmrc !== undefined && /^[ \t]*node-linker[ \t]*=[ \t]*["']?hoisted\b/m.test(npmrc)

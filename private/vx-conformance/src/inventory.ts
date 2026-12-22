@@ -746,6 +746,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'vx-lockfile/unknown-options',
     'vx-lockfile/yarn',
     'vx-lockfile/yarn-bound-descriptor',
+    'vx-lockfile/yarn-catalog-affected',
     'vx-lockfile/yarn-catalog-precise',
     'vx-lockfile/yarn-classic-link-workspace',
     'vx-lockfile/yarn-classic-root-deps',

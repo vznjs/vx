@@ -220,7 +220,7 @@ Entries apply in order and the last match wins, as in `inputs.tasks`. `*` matche
 
 - The names are the ones `package.json` declares, in any dependency field, of this project or the root.
 - A workspace package is a name like any other: it brings what that package depends on. Its own files reach the key through `dependsOn`.
-- The lockfile's install-wide settings (overrides, patches no package names) and the install settings files stay in every key, `[]` included.
+- The lockfile's install-wide settings (overrides, patches no package names) stay in every key, `[]` included.
 - `package.json` keys the task only when its `inputs.files` cover it (`**` does), and then whole: a range edit there re-runs it. A lockfile-only update moves only the names that changed.
 - `--affected` selects the task only when a name it lists moved.
 - `vx lock` refuses a name no `package.json` declares (a typo, a package only another depends on), a `!` entry that takes nothing back, and a list starting with `!`.
@@ -318,17 +318,14 @@ and default are in [every plugin option](../../docs/plugins/#pnpm-bun-npm-yarn).
 
 Every project's key also holds the root's own dependencies.
 
-### Install settings in every key
+### What stays out of the key
 
-A project's `package.json` keys a task only when its `inputs.files` cover it: `**` does,
-`src/**` does not. Each plugin adds its manager's install settings to every key:
+- **Package manager settings:** `.npmrc`, `bunfig.toml`, `.yarnrc.yml` and `pnpm-workspace.yaml`.
 
-| Plugin | Install settings in the key |
-| --- | --- |
-| `pnpm()` | `pnpm-workspace.yaml` except `patchedDependencies`, `overrides` and the catalogs (the lockfile records their effect per project), `.npmrc`, the root manifest's `pnpm` field |
-| `bun()` | `bunfig.toml`, `.npmrc` |
-| `npm()` | `.npmrc` |
-| `yarn()` | `.yarnrc.yml`, `.yarnrc` and `.npmrc` (yarn 1), the root `package.json`'s `workspaces.nohoist`, `installConfig`, `resolutions`, and its dependency ranges (yarn 1) or the field each dependency sits in (Yarn 2+) |
+  A registry token your CI writes there rebuilds nothing. A task that reads one lists it in its inputs.
+- **`package.json`:** it keys a task only when the task's `inputs.files` cover it. `**` does, `src/**` does not.
+
+  `yarn()` adds the root's `resolutions` and dependency ranges, which `yarn.lock` does not record.
 
 ### Edge rules
 

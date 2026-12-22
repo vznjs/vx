@@ -44,9 +44,44 @@ async function locked(root: string): Promise<string> {
     const r = Bun.spawnSync({ cmd, cwd: root, env })
     if (r.exitCode !== 0) throw new Error(`${cmd[1]}: ${new TextDecoder().decode(r.stderr)}`)
   }
+  return readLocks(root)
+}
+
+async function readLocks(root: string): Promise<string> {
   const read = (f: string) => readFile(path.join(root, '.vx', f), 'utf8')
   return `${await read('projects.lock')}\n${await read('dependencies.lock')}`
 }
+
+// `workspaces: ["packages/**"]` and a build that writes dist/cjs/package.json:
+// `vx lock` refused the lockfile as out of date, and the install it asked
+// for wrote the build output into it.
+it('a gitignored manifest a build wrote after the install refuses nothing', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'vx-lockfile-built-manifest-'))
+  made.push(root)
+  await writeFile(
+    path.join(root, 'package.json'),
+    JSON.stringify({ name: 'ws', private: true, workspaces: ['packages/**'] }),
+  )
+  await writeFile(path.join(root, '.gitignore'), 'node_modules\ndist\n')
+  await member(root, 'a')
+  await Bun.write(
+    path.join(root, '.vx/workspace.mjs'),
+    localWorkspaceSource(['bun()'], `import { bun } from ${JSON.stringify(PLUGIN_INDEX)}\n`),
+  )
+  Bun.spawnSync({ cmd: ['git', 'init', '-q'], cwd: root })
+  commitAll(root)
+  const before = await locked(root)
+  const lock = (): string => {
+    const r = Bun.spawnSync({ cmd: [process.execPath, CORE_BIN, 'lock'], cwd: root })
+    return r.exitCode === 0 ? 'ok' : new TextDecoder().decode(r.stderr)
+  }
+  await member(root, 'a/dist/cjs')
+  expect(lock()).toBe('ok')
+  expect(await readLocks(root)).toBe(before)
+  // CONTROL: one no .gitignore names is a workspace the lockfile lacks.
+  await member(root, 'a/out')
+  expect(lock()).toContain('it does not list the workspace packages/a/out')
+}, 30_000)
 
 it('a gitignored, untracked member is no project; a force-added one is', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'vx-lockfile-ignored-member-'))

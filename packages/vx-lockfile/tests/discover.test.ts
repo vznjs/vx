@@ -380,6 +380,26 @@ describe('discover', () => {
     expect(got.find((p) => p.dir === 'packages/e')?.name).toBe('e')
   })
 
+  it('yarn(): an excluded folder takes the packages below it with it (Yarn 2+)', async () => {
+    // Yarn 4 installs none of `packages/skip/**` under `!packages/skip`: vx
+    // lock asked for the install that had just run.
+    const c = CASES.find((c) => c.name === 'yarn')!
+    await writeFile(path.join(root, c.file), c.text)
+    const globs = ['packages/**', '!packages/skip']
+    const metas = await projects({
+      root: { name: 'root', workspaces: globs, devDependencies: { b: '*' } },
+    })
+    await mkdir(path.join(root, 'packages/skip/deep'), { recursive: true })
+    await writeFile(path.join(root, 'packages/skip/deep/package.json'), '{"name":"deep"}')
+    expect(await discover(c.make(), metas)).toEqual(EXPECTED)
+    // CONTROL: a sibling is a workspace the lockfile lacks.
+    await mkdir(path.join(root, 'packages/skipped/deep'), { recursive: true })
+    await writeFile(path.join(root, 'packages/skipped/deep/package.json'), '{"name":"deep2"}')
+    await expect(discover(c.make(), metas)).rejects.toThrow(
+      'does not list the workspace packages/skipped/deep',
+    )
+  })
+
   for (const c of CASES) {
     const workspaces = async (): Promise<void> => {
       if (c.name === 'pnpm') {
