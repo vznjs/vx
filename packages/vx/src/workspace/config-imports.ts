@@ -590,73 +590,92 @@ function realDirOf(file: string): string {
   return realPath(path.dirname(file))
 }
 
+/** One local import of a file: `walk` is false for a file that is missing for now. */
+export interface ImportEdge {
+  target: string
+  walk: boolean
+  isStatic: boolean
+}
+
+/** The local imports `source`, the text of `file`, names, in its order. */
+function importEdges(file: string, source: string, memo: LookupMemo): ImportEdge[] {
+  let specs: Array<{ path: string; kind: string }>
+  try {
+    specs = scanner(TS_EXT.has(path.extname(file)) ? 'ts' : 'js').scanImports(source)
+  } catch {
+    // A source the parser refuses (mid-edit) keeps the imports a plain match
+    // sees: watching too few files is the failure this prevents.
+    specs = [...source.matchAll(/\bfrom\s*['"]([^'"]+)['"]|\bimport\s*['"]([^'"]+)['"]/g)].map(
+      (m) => ({ path: (m[1] ?? m[2])!, kind: 'import-statement' }),
+    )
+  }
+  const out: ImportEdge[] = []
+  let dir: string | undefined
+  for (const { path: spec, kind } of specs) {
+    const isStatic = kind === 'import-statement'
+    let t: ReturnType<typeof localTarget>
+    try {
+      dir ??= realDirOf(file)
+      t = localTarget(spec, dir, memo)
+    } catch {
+      continue
+    }
+    if (t === undefined) continue
+    if (!('file' in t)) {
+      // Missing for now, still imported: its config fails until it is back,
+      // and leaving it out made `vx watch` deaf to its return. Named as
+      // written, not walked.
+      for (const target of t.named) out.push({ target, walk: false, isStatic })
+      continue
+    }
+    const target = realpathOr(t.file)
+    if (!target.split(path.sep).includes('node_modules')) out.push({ target, walk: true, isStatic })
+  }
+  return out
+}
+
 /**
  * Every file a config imports by local specifier, transitively, outside
  * `node_modules`, the config excluded: what `vx watch` watches (a shared preset
  * outside the project changed a run and no watcher saw it). An unreadable file
  * ends its branch; an unresolvable import is listed by the names it would have.
  * `configSource` is the config's if already read; `read` reads the rest.
- * `statics` gets the files reached by static imports alone.
+ * `statics` gets the files reached by static imports alone. `edges` keeps each
+ * imported file's own imports for the round's other configs: a preset's 200
+ * modules were scanned and resolved again for each of 2,000 configs.
  */
 export async function configImports(
   configPath: string,
   configSource?: string,
   read: (file: string) => Promise<string> = (file) => Bun.file(file).text(),
   statics?: Set<string>,
+  edges: Map<string, ImportEdge[]> = new Map(),
 ): Promise<string[]> {
   const seen = new Set<string>([configPath])
   const memo = lookupMemo()
   const out: string[] = []
   const queue = [configPath]
-  let given = configSource
   while (queue.length > 0) {
     const file = queue.shift()!
-    let source: string
-    try {
-      source = given ?? (await read(file))
-    } catch {
-      continue
-    } finally {
-      given = undefined
-    }
-    let specs: Array<{ path: string; kind: string }>
-    try {
-      specs = scanner(TS_EXT.has(path.extname(file)) ? 'ts' : 'js').scanImports(source)
-    } catch {
-      // A source the parser refuses (mid-edit) keeps the imports a plain match
-      // sees: watching too few files is the failure this prevents.
-      specs = [...source.matchAll(/\bfrom\s*['"]([^'"]+)['"]|\bimport\s*['"]([^'"]+)['"]/g)].map(
-        (m) => ({ path: (m[1] ?? m[2])!, kind: 'import-statement' }),
-      )
-    }
-    const fromStatic = statics !== undefined && (file === configPath || statics.has(file))
-    let dir: string | undefined
-    for (const { path: spec, kind } of specs) {
-      let t: ReturnType<typeof localTarget>
+    let found = edges.get(file)
+    if (found === undefined) {
       try {
-        dir ??= realDirOf(file)
-        t = localTarget(spec, dir, memo)
+        const source = (file === configPath ? configSource : undefined) ?? (await read(file))
+        // Asked again: configs load together, and another may have scanned it since.
+        found = edges.get(file) ?? importEdges(file, source, memo)
       } catch {
         continue
       }
-      if (t === undefined) continue
-      if (!('file' in t)) {
-        // Missing for now, still imported: its config fails until it is back,
-        // and leaving it out made `vx watch` deaf to its return. Named as
-        // written, not walked.
-        for (const missing of t.named) {
-          if (seen.has(missing)) continue
-          seen.add(missing)
-          out.push(missing)
-        }
-        continue
-      }
-      const resolved = realpathOr(t.file)
-      if (seen.has(resolved) || resolved.split(path.sep).includes('node_modules')) continue
-      seen.add(resolved)
-      out.push(resolved)
-      queue.push(resolved)
-      if (fromStatic && kind === 'import-statement') statics.add(resolved)
+      if (file !== configPath) edges.set(file, found)
+    }
+    const fromStatic = statics !== undefined && (file === configPath || statics.has(file))
+    for (const { target, walk, isStatic } of found) {
+      if (seen.has(target)) continue
+      seen.add(target)
+      out.push(target)
+      if (!walk) continue
+      queue.push(target)
+      if (fromStatic && isStatic) statics.add(target)
     }
   }
   return out
