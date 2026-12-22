@@ -23,6 +23,6 @@ jobs:
       - run: |
           cd mac-probe
           T() { l=$1; shift; echo "::group::$*"; perl -e 'alarm shift; exec @ARGV' "$l" "$@" 2>&1 | tail -c 60000; echo "::endgroup::"; }
-          T 600 python3 macdup.py /Users/runner/vxsrc
-          T 500 python3 mac-escape.py /Users/runner/vxsrc
+          mkdir -p /tmp/web; echo '{"private":true}' >/tmp/web/package.json; (cd /tmp/web; npm i --no-audit --no-fund --silent vite vitest typescript eslint jest esbuild rollup webpack webpack-cli next react react-dom)
+          T 1300 python3 web-follow.py /Users/runner/vxsrc /tmp/web
         env: { GITHUB_ACTIONS: '', CI: '' }
