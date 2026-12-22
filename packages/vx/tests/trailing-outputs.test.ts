@@ -242,3 +242,70 @@ for (const mode of ['saved', 'lost'] as const) {
     30_000,
   )
 }
+
+// With a remote, and so in every distributed run, a cached dependant's key
+// was not taken up front: each step of a chain waited for a download the
+// main job alone needed (12-22).
+it('a cached dependant starts before the files are here, on an empty store and on a warm one', async () => {
+  const root = await makeWorkspace({ prefix: 'vx-trailing-chain-' })
+  const said = path.join(root, 'said.log')
+  try {
+    const far = `{
+  cache: () => ({ has: async () => null, get: async () => null, put: async () => {} }),
+  executor() { return {
+  name: 'far',
+  capabilities: { remote: true },
+  execute: async (req) => {
+    const { appendFileSync, writeFileSync } = await import('node:fs')
+    appendFileSync(${JSON.stringify(said)}, req.taskId + '\\n')
+    const done = { exitCode: 0, durationMs: 1, stdout: '', stderr: '', violations: [] }
+    if (req.download !== 'trailing') return done
+    const landed = new Promise((ok) =>
+      setTimeout(() => {
+        writeFileSync(req.cwd + '/made.txt', 'M')
+        appendFileSync(${JSON.stringify(said)}, 'landed\\n')
+        ok()
+      }, 300),
+    )
+    return { ...done, outputs: { kind: 'trailing', landed } }
+  },
+} } }`
+    await Bun.write(
+      path.join(root, '.vx/workspace.mjs'),
+      localWorkspaceSource([pluginSource('org/far', far)]),
+    )
+    const cached = `exec: { command: 'true' }, inputs: { files: ['src.txt'] }, outputs: { files: ['made.txt'] }, cache: true`
+    await addProject(root, 'tools', {
+      config: `export default { tasks: { make: { ${cached} } } }`,
+    })
+    await addProject(root, 'app', {
+      config: `export default { tasks: { use: { ${cached}, dependsOn: ['tools#make'] } } }`,
+    })
+    for (const p of ['tools', 'app'])
+      await Bun.write(path.join(root, 'packages', p, 'src.txt'), '1')
+    for (const store of ['empty', 'warm']) {
+      await Bun.write(path.join(root, 'packages/tools/src.txt'), store)
+      const p = Bun.spawnSync({
+        cmd: [
+          process.execPath,
+          path.resolve(import.meta.dir, 'helpers', 'vx-locked.ts'),
+          'run',
+          'use',
+          '--all',
+        ],
+        cwd: root,
+        stdout: 'pipe',
+        stderr: 'pipe',
+        env: { ...process.env, NO_COLOR: '1', CI: '' },
+      })
+      expect([store, p.exitCode, p.stderr.toString()]).toEqual([store, 0, expect.any(String)])
+      expect([store, readFileSync(said, 'utf8').trim().split('\n')]).toEqual([
+        store,
+        ['tools#make', 'app#use', 'landed', 'landed'],
+      ])
+      await rm(said)
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}, 30_000)

@@ -1265,10 +1265,18 @@ async function runOnBus(
       [...nodes.values()].some(
         (n) => n.config.exec?.persistent !== undefined && !n.requested && n.surfaced !== true,
       )
+    const placedElsewhere = [...placements.executors.values()].some(
+      (e) => e.capabilities?.remote === true,
+    )
     // A remote may still hold what an empty local store does not: the
     // prefetch asks it, and no confirmed miss warms the sandbox early.
     if (coldLocal && !remote && sandboxed.length > 0) prewarm()
-    else if ((!coldLocal || askForServers) && shouldShortCircuit(nodes, policy)) {
+    else if (
+      // A task on another machine is done before its files are here only where
+      // its dependants' keys are taken: cold, each waited for a download.
+      (!coldLocal || askForServers || placedElsewhere) &&
+      shouldShortCircuit(nodes, policy)
+    ) {
       shortCircuit = await step('vx:keys', () =>
         startLocalShortCircuit({
           nodes,
@@ -1489,7 +1497,10 @@ async function runOnBus(
         ? {
             trailable: trailable(
               nodes,
-              (id) => shortCircuit.preProbed.has(id) || shortCircuit.uncachedKeys.has(id),
+              (id) =>
+                shortCircuit.preProbed.has(id) ||
+                shortCircuit.uncachedKeys.has(id) ||
+                shortCircuit.remoteAsk.has(id),
               (id) => placements.executors.get(id)?.capabilities?.remote === true,
             ),
           }
