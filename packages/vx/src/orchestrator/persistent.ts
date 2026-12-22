@@ -579,11 +579,13 @@ function holdAll(
   registry: ReadonlyMap<string, Child>,
   nodes: ReadonlyMap<string, TaskNode>,
   keyed: ReadonlySet<string>,
+  outcomes: ReadonlyMap<string, TaskOutcome>,
 ): KeepAlive {
   const out: KeepAlive = { nodes: [], children: [] }
   for (const [id, child] of registry) {
     const node = nodes.get(id)!
-    if (keyed.has(id) && keyBlind(node)) continue
+    // Started on files its key does not describe: the next cycle's key may be the same.
+    if (keyed.has(id) && (keyBlind(node) || outcomes.get(id)?.cache?.unkeyed === true)) continue
     out.nodes.push(node)
     out.children.push(child)
   }
@@ -625,7 +627,7 @@ export async function disposeServers(args: {
   // while its key is unchanged: `vx watch e2e` over its db and api booted
   // the stack again every edit.
   const keepAlive = args.hold
-    ? holdAll(registry, args.nodes, args.keyed)
+    ? holdAll(registry, args.nodes, args.keyed, outcomes)
     : selectKeepAlive(registry, args.nodes, args.keep)
   const crashed = (
     await shutdownPersistent(registry, keepAlive.children, undefined, serverUsers(args.nodes))

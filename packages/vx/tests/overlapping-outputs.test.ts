@@ -7,7 +7,7 @@
 // compares the tree under `dist` byte for byte with a COLD run of the same
 // sources in a fresh workspace, which is the design note's acceptance:
 // whatever the cache did, the tree is what the two commands produce.
-import { rm, writeFile } from 'node:fs/promises'
+import { readdir, rm, writeFile } from 'node:fs/promises'
 import { cpSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
@@ -635,13 +635,31 @@ describe('overlapping outputs: a dependant that passes on a retry', () => {
   )
 
   it(
-    'a failed attempt that changed a found file: the retry saves nothing',
+    'a failed attempt that changed, removed or replaced a found file: the retry finds it as it was',
     async () => {
-      ws = await workspace('A1', 'B1', configWith('echo bad > dist/a.js'))
-      expect((await run({ cwd: ws.root, tasks: ['post'], log: silent })).ok).toBe(true)
-      const warm = await run({ cwd: ws.root, tasks: ['post'], log: silent })
-      expect(statusOf(warm)).toEqual({ build: 'cache-hit+restored', post: 'success' })
-      expect(tree(ws.app)).toEqual(want)
+      for (const failing of [
+        'echo bad > dist/a.js',
+        'rm dist/a.js',
+        'rm dist/a.js && mkdir dist/a.js && echo x > dist/a.js/x',
+        'rm -rf dist',
+      ]) {
+        ws = await workspace(
+          'A1',
+          'B1',
+          configWith(failing).replace('echo b >', 'cp dist/a.js seen; echo b >'),
+        )
+        expect((await run({ cwd: ws.root, tasks: ['post'], log: silent })).ok).toBe(true)
+        expect(await Bun.file(path.join(ws.app, 'seen')).text()).toBe('A1')
+        expect(tree(ws.app)).toEqual(want)
+        await rm(path.join(ws.app, 'dist'), { recursive: true })
+        const warm = await run({ cwd: ws.root, tasks: ['post'], log: silent })
+        expect(statusOf(warm)).toEqual({ build: 'cache-hit+restored', post: 'cache-hit+restored' })
+        expect(tree(ws.app)).toEqual(want)
+        // The copies kept for the retry are gone with it.
+        const left = await readdir(path.join(ws.root, '.vx', 'tmp')).catch(() => [])
+        expect(left.filter((n) => /-f[0-9a-z]+$/.test(n))).toEqual([])
+        await rm(ws.root, { recursive: true, force: true })
+      }
     },
     TIMEOUT,
   )
@@ -1034,10 +1052,10 @@ describe('overlapping outputs: a hit takes away what another entry of its own le
     TIMEOUT,
   )
 
-  // Not its own as an entry left it: a file the upstream wrote, a hit puts
-  // back, so the removal still saves nothing.
+  // An earlier run's file goes before the command, whatever it holds by
+  // then, as an exclusive task's clean removes it.
   it(
-    'a run removing a file its entries hold but someone rewrote saves nothing',
+    "an earlier run's file someone rewrote is gone before the command, which saves",
     async () => {
       root = await additive({ prefix: 'vx-ovl-left-' })
       const app = await addProject(root, 'app', {
@@ -1048,12 +1066,18 @@ describe('overlapping outputs: a hit takes away what another entry of its own le
       await writeFile(path.join(app, 'dist', 'x', 'm'), 'hand')
       await rm(path.join(app, 'xs', 'm'))
       await writeFile(path.join(app, 'xs', 'n'), 'N')
+      const want: Array<[string, string]> = [
+        ['dist/a.o', 'A'],
+        ['dist/x/n', 'N'],
+      ]
       expect(statusOf(await run({ cwd: root, tasks: ['extra'], log: silent })).extra).toBe(
         'success',
       )
+      expect(tree(app)).toEqual(want)
       expect(statusOf(await run({ cwd: root, tasks: ['extra'], log: silent })).extra).toBe(
-        'success',
+        'cache-hit',
       )
+      expect(tree(app)).toEqual(want)
     },
     TIMEOUT,
   )
@@ -1748,3 +1772,42 @@ describe('overlapping outputs: a landing from another machine', () => {
     TIMEOUT,
   )
 })
+
+it(
+  'a hit restored before its dependency ended, in a run with an additive pair',
+  async () => {
+    // The dependency's outcome is not there yet: read as one, the task ended
+    // in an internal error on this run and every one after it.
+    const task = (command: string, dependsOn: string) =>
+      `{ dependsOn: [${dependsOn}], exec: { command: '${command}' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true }`
+    const root = await additive({ prefix: 'vx-ovl-early-' })
+    const lib = await addProject(root, 'lib', {
+      files: { 'src/a': 'L' },
+      config: `export default { tasks: { build: ${task('mkdir -p dist && cp src/a dist/lib.js', '')} } }`,
+    })
+    const app = await addProject(root, 'app', {
+      files: { 'src/a': 'A' },
+      config: `export default { tasks: {
+        build: ${task('mkdir -p dist && cat src/a ../lib/dist/lib.js > dist/app.js', "'lib#build'")},
+        types: ${task('cp src/a dist/app.d.ts', "'build'")},
+      } }`,
+    })
+    try {
+      expect((await run({ cwd: root, tasks: ['types'], log: silent })).ok).toBe(true)
+      const built = [tree(lib), tree(app)]
+      for (let i = 0; i < 2; i++) {
+        await rm(path.join(lib, 'dist'), { recursive: true })
+        await rm(path.join(app, 'dist'), { recursive: true })
+        const again = await run({ cwd: root, tasks: ['types'], log: silent })
+        expect([again.ok, again.outcomes.map((o) => o.status.startsWith('cache-hit'))]).toEqual([
+          true,
+          [true, true, true],
+        ])
+        expect([tree(lib), tree(app)]).toEqual(built)
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+  TIMEOUT,
+)

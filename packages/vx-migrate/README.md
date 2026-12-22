@@ -4,7 +4,7 @@ Website: <https://vznjs.github.io/vx/> · this plugin: <https://vznjs.github.io/
 
 This package moves a repo to [`@vzn/vx`](https://vznjs.github.io/vx/). It has zero dependencies.
 
-It reads Turborepo, Nx, Vite Task or plain `package.json` scripts. It holds four tools:
+It reads Turborepo, Nx or plain `package.json` scripts. It holds four tools:
 
 - **`turbo()`**: a temporary start for a Turbo repo. It fills vx's tasks from `turbo.json` and each package's scripts until you write native config.
 - **`nx()`**: the same temporary start for an Nx repo, filled from Nx's resolved project graph.
@@ -17,8 +17,8 @@ It reads Turborepo, Nx, Vite Task or plain `package.json` scripts. It holds four
 - `turbo()` fills vx's `project` stage until the migrator writes native config.
 - Under `nx()`, executor targets (`@nx/js:tsc`, `@nx/vite:build`, your own) run as themselves through **`nx-exec`**, one executor per process.
 - `nx()` and `nx-exec` use the repo's own `nx`, versions 22 to 24 (an optional peer dependency).
-- `bunx @vzn/vx-migrate` reads your `turbo.json`, an exported Nx project graph, or vite-plus's `run.tasks` (Vite Task, `vp run`).
-- With none of those, it reads each package's `package.json` scripts.
+- `bunx @vzn/vx-migrate` reads your `turbo.json` or an exported Nx project graph.
+- With neither, it reads each package's `package.json` scripts.
 - It runs without a workspace file, so it is your first command, not your second.
 - `vx init` runs it in a repo with a `turbo.json`, `turbo.jsonc`, `nx.json`, an exported Nx graph or Lerna on Nx.
 - `turboCache()` speaks Turbo's `/v8/artifacts` API, so any such server works, Vercel's hosted cache included.
@@ -283,7 +283,7 @@ Rules:
 - So `!$TURBO_ROOT$/packages/a/src/gen/**` is `!src/gen/**`.
 - A list whose every positive a negation takes back (`gen`, `!**`) selects nothing; `vx lock` refuses it.
 - A file the list names beside a `!` that takes it back (`src/a.ts` beside `!src/**`) is a wrong vx config. `vx lock` refuses it and names the file.
-- That holds for outputs and `$TURBO_ROOT$/` entries too, and in nx() and vite-task. Narrow the `!` or drop the file.
+- That holds for outputs and `$TURBO_ROOT$/` entries too, and in nx(). Narrow the `!` or drop the file.
 - Beside `$TURBO_DEFAULT$`, `!src/gen` takes back the whole folder, as in any vx glob.
 - An input wholly inside the task's own literal output (`lib` in both) is dropped with a todo: vx cleans the outputs before the task runs.
 
@@ -1131,12 +1131,11 @@ It is a bridge: the bare command that replaces it in native config pays none of 
 `bunx @vzn/vx-migrate` writes your vx config from what the repo already has.
 
 ```bash
-bunx @vzn/vx-migrate           # auto-detect: turbo.json, .nx/workspace-data/project-graph.json, nx.json or lerna.json, then vite-plus, else package.json scripts
+bunx @vzn/vx-migrate           # auto-detect: turbo.json, .nx/workspace-data/project-graph.json, nx.json or lerna.json, else package.json scripts
 bunx @vzn/vx-migrate --dry     # print the generated files + the report instead of writing
 bunx @vzn/vx-migrate --force   # overwrite existing vx.config.*
 bunx @vzn/vx-migrate --from nx # disambiguate when both runners are checked in
-bunx @vzn/vx-migrate --from vite-task # Vite Task beside turbo.json or Nx
-bunx @vzn/vx-migrate --from scripts   # package.json scripts beside any of them
+bunx @vzn/vx-migrate --from scripts   # package.json scripts beside either of them
 bunx @vzn/vx-migrate --native  # write vx.config.ts files without asking
 bunx @vzn/vx-migrate --keep    # keep turbo.json / nx.json as the source: turbo() or nx(), with its plugins
 bunx @vzn/vx-migrate --help    # the usage, exit 0
@@ -1360,46 +1359,6 @@ The CLI reads the **resolved** project graph only, through the same mapper `nx()
 - Example: an `implicitDependencies: ["!a"]` that breaks a manifest cycle.
 - There its `^target` becomes the explicit edges Nx draws, since vx's `^` would follow the manifest and bring the cycle back.
 
-### Vite Task
-
-Vite Task is detected when the root `package.json` lists `vite-plus`, after turbo.json and Nx.
-
-vite-plus is a whole toolchain, so a repo with either of those runs its tasks there. `--from vite-task` picks Vite Task anyway.
-
-There is no live plugin, so `--keep` is refused.
-
-- Each package's `vite.config.*` (in vite-plus's file order) is loaded by Bun as `vp run` sees it. A function config is called in build mode.
-- Its `run` block is mapped with the package's `package.json` scripts, which `vp run` runs too.
-- The root package's tasks and scripts (`vp run -w`) make it a project when it has a `name`.
-- A command that opens with `vp run` (or `vpr`) is inlined as Vite Task inlines it.
-- `vp run x`, `pkg#x`, `-r x`, `-w x` and `-F <name> x` are `dependsOn` edges.
-- `-r` is an edge to each package with `x`, the task's own reference pruned.
-- When one of those packages depends on another, `-r` or `-F` stays in the command with a TODO: Vite Task runs them dependencies first, and edges hold no order between them.
-- The task runs nothing when nothing follows them: a no-op task of its `cache.input`, or a group with none. Its `cache` and outputs are dropped.
-- The edges run in parallel where Vite Task ran a chain in order.
-- Any other form stays in the command with a TODO: `--parallel`, `-t`, forwarded arguments (anything after the task name, a flag too), or a `vp run` after another command.
-- So does a command with `||`, `;`, `&`, a subshell or a backtick outside quotes: Vite Task runs it whole in a shell, so what runs after a failure differs.
-- A quoted `&&` (`echo "a&&b"`) is never a cut.
-- A `vp run` behind an env prefix (`MODE=ci vp run x`) stays in the command with a TODO.
-- Vite Task passes its default untracked env (`CI`, `GITHUB_*`, `VERCEL_*`, `*_TOKEN` and the rest) to every task; vx passes only the names a task lists, so the report notes it.
-
-| Vite Task                                                  | vx                                                                                                                                                                                                                                                                                                          |
-| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `command` (a string, or an array run in order)             | `exec.command`, the array joined with `&&`; `command: []` is a group task                                                                                                                                                                                                                                   |
-| `cwd`                                                      | `cd <cwd> && ` before the command                                                                                                                                                                                                                                                                           |
-| `dependsOn: 'x'` / `'pkg#x'`                               | the same                                                                                                                                                                                                                                                                                                    |
-| `dependsOn: { task, from }`                                | `^task`; when a member listed under a field `from` leaves out also has the task, the explicit `pkg#task` edges, since `^` follows every field                                                                                                                                                               |
-| `cache.input` / `cache.output` globs                       | `inputs.files` / `outputs.files`; `base: 'workspace'` → `workspaceFiles`, a root task's too; a `**` glued to text (`src/**.ts`), which vx refuses, widens an input to `**/*` and runs an output's task uncached, with a todo; so does a bare `.`; an empty one, or one that leaves the workspace, is a todo |
-| two tasks over one output, or a reader of another's output | as Turbo's: the later task uncached, or the output taken back from the reader, each with a todo                                                                                                                                                                                                             |
-| an input wholly inside the task's own literal output       | dropped, with a todo: vx cleans the outputs before the task runs                                                                                                                                                                                                                                            |
-| a `!` input or output with no positive glob under its base | taken back from the other base's globs, as Vite Task does; an input with no positive glob at all takes back from `**/*`, since core refuses a list of negations alone                                                                                                                                       |
-| omitted or `{ auto: true }` (traced files)                 | no `cache: true`, with a TODO: vx infers no inputs or outputs                                                                                                                                                                                                                                               |
-| `cache.env`                                                | `inputs.env`, which the task also sees; a `*` entry kept as written, matched by each run; a name sh cannot carry (`A-B`) is a todo; a `!` entry drops its literal, and is a TODO when a kept pattern still matches it                                                                                       |
-| `cache.untrackedEnv`                                       | `exec.env.passThrough`, wildcards as `cache.env`                                                                                                                                                                                                                                                            |
-| `cache: false`, root `run.cache` `false` / `tasks: false`  | no `cache: true`                                                                                                                                                                                                                                                                                            |
-| a `package.json` script                                    | a task, uncached; with root `run.cache.scripts` a TODO for its cache                                                                                                                                                                                                                                        |
-| `run.enablePrePostScripts` (default `true`)                | a script's `pre<name>` / `post<name>` joined into its command; `false` keeps them tasks of their own                                                                                                                                                                                                        |
-
 ### package.json scripts
 
 Where no runner's config is the source (or under `--from scripts`), each package's `package.json` scripts become its `vx.config.ts`.
@@ -1528,7 +1487,7 @@ import type { ProjectConfig } from '@vzn/vx/config'
 - They are read past a launcher's `--package <name>` / `-p <name>` (`pnpm dlx --package netlify-cli netlify dev`).
 - A script whose name no task may carry (`lint#fix`, `^up`; the schema's rule) is left out with a TODO.
 - Written, it would make a config every later command refuses.
-- So is a Turbo task, Nx target or Vite Task task of such a name, under `turbo()` and `nx()` as well as in the written configs.
+- So is a Turbo task or Nx target of such a name, under `turbo()` and `nx()` as well as in the written configs.
 - A `__proto__` script is written as a computed key, since a literal `__proto__:` sets the prototype.
 
 </details>
@@ -1539,7 +1498,7 @@ import type { ProjectConfig } from '@vzn/vx/config'
 - The report lists the kept ones under `kept`, so a half-adopted workspace adopts the rest.
 - An existing `.vx/workspace.*` in any extension the loader reads (`.mts` included) is kept.
 - `--force` REPLACES a package's config of another extension (`replaced` in the report). Otherwise the loader would choose between two by its order.
-- A Turbo, Nx or Vite Task migration still refuses an existing config.
+- A Turbo or Nx migration still refuses an existing config.
 
 **Hooks.** Two npm conventions are mapped rather than copied, because copying them loses behaviour.
 

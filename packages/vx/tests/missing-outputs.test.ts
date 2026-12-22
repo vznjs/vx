@@ -66,6 +66,10 @@ describe('a declared literal output that matches no files', () => {
           inputs: { files: ['src/**'] }, outputs: { files: ['typo/main.js'] }, cache: true },
         wild: { exec: { command: 'true' },
           inputs: { files: ['src/**'] }, outputs: { files: ['lost1/**', 'lost2/**'] }, cache: true },
+        route: { exec: { command: "mkdir -p kept 'app/[id]' && echo x > kept/a.js && echo x > 'app/[id]/out.js'" },
+          inputs: { files: ['src/**'] }, outputs: { files: ['kept/**', 'app/[id]/out.js'] }, cache: true },
+        classOnly: { exec: { command: 'mkdir -p kept2 && echo x > kept2/a.js' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['kept2/**', 'cls/[ab]/out.js'] }, cache: true },
         partial: { exec: { command: 'echo x > partial.info' },
           inputs: { files: ['src/**'] }, outputs: { files: ['emit/a.js', 'emit/**', 'partial.info'] }, cache: true },
         literal: { exec: { command: 'mkdir -p lib && echo x > lib/a.js' },
@@ -121,6 +125,21 @@ describe('a declared literal output that matches no files', () => {
   })
   afterEach(async () => {
     await rm(root, { recursive: true, force: true })
+  })
+
+  it('fails on a folder named with brackets, typed as it reads, beside an output that matched', async () => {
+    // A class whose literal reading is not on disk stays an optional glob.
+    expect(await runTask('classOnly')).toMatchObject({ ok: true, saved: true, lines: [] })
+    // `app/[id]/out.js` is a class (`app/i`, `app/d`): the task was saved
+    // without the file it wrote, and a hit on another machine restored none.
+    const r = await runTask('route')
+    expect(r).toMatchObject({ ok: false, status: 'failed' })
+    expect(r.lines).toEqual([
+      expect.stringContaining(
+        'outputs matched no files (app/[id]/out.js) — the command exited 0 but never wrote it, so the task fails and nothing is cached',
+      ),
+    ])
+    expect(r.lines[0]).toContain('app/[id]/out.js exists: write app/\\[id\\]/out.js to name it')
   })
 
   it('fails the task, names the pattern, and caches nothing', async () => {

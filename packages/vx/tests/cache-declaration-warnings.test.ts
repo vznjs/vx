@@ -83,6 +83,11 @@ describe('cache declarations that match nothing', () => {
           inputs: { files: ['src/**'] }, outputs: { files: ['gen/**'] }, cache: true },
         // Uncached: its inputs still decide --affected, watch and vx why.
         uncachedlost: { exec: { command: 'true' }, inputs: { files: ['lib/**'] } },
+        // No command: its key is its inputs, so nothing matched is a key that never moves.
+        nocmdlost: { inputs: { files: ['lib/**'] } },
+        nocmdfound: { inputs: { files: ['src/**'], workspaceFiles: ['packages/app/src/*.js'] } },
+        behind: { dependsOn: ['nocmdlost', 'nocmdfound'], exec: { command: 'true' },
+          inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true },
         // A deliberate cached no-op: empty outputs say nothing.
         noop: { exec: { command: 'true' },
           inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true },
@@ -167,6 +172,13 @@ describe('cache declarations that match nothing', () => {
     await rm(path.join(root, 'packages/app/gen'), { recursive: true })
     expect(await runTask('dirsonly')).toEqual([])
     expect(existsSync(path.join(root, 'packages/app/gen/a/b'))).toBe(true)
+  })
+
+  it('a task without a command names its input glob that matches nothing, once per key', async () => {
+    expect(await runTask('behind')).toEqual([
+      "[vx] app#nocmdlost: inputs matched no files (lib/**) — the key will not change when this project's source does",
+    ])
+    expect(await runTask('behind')).toEqual([])
   })
 
   // `vendor -> ../../lib` was listed by the link's name, which `vendor/**`

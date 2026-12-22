@@ -21,6 +21,7 @@ import { resolveUnsaved } from './miss-save.js'
 import { decodeOutputLog } from './output-log.js'
 import type { ExecuteArgs } from './execute-task.js'
 import type { TaskPolicy } from './task-policy.js'
+import { expandGroupUpstream } from './upstream.js'
 
 /**
  * Whether a cycle's outcome may stand for the next cycles while its key
@@ -54,7 +55,6 @@ export function keepsOutcome(o: TaskOutcome): boolean {
  * outputs), so nothing built on it is kept.
  */
 function ranHere(o: TaskOutcome): boolean {
-  if (o.groupUpstream !== undefined) return o.groupUpstream.some(ranHere)
   return (o.status === 'success' || o.status === 'failed') && o.cache?.kept !== true
 }
 
@@ -102,7 +102,8 @@ export async function keptOutcome(
   startNs: bigint,
 ): Promise<TaskOutcome | undefined> {
   const last = args.run.kept?.get(args.node.id)
-  if (last === undefined || last.hash !== hash || args.upstream.some(ranHere)) return undefined
+  if (last === undefined || last.hash !== hash || expandGroupUpstream(args.upstream).some(ranHere))
+    return undefined
   // A pass whose outputs were deleted since is not the same files on disk:
   // kept, it left them gone and its dependant read nothing.
   if (last.status === 'success' && policy.outputs.length + policy.wsOutputs.length > 0) {
