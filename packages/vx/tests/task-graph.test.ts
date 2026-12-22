@@ -16,6 +16,7 @@ import {
 import type { ProjectEntry } from '../src/workspace/index.js'
 import { DEFAULT_BUILD } from '../src/graph/default-build.js'
 import { foldedDeps } from '../src/graph/folds.js'
+import { standInsOf } from '../src/graph/stand-ins.js'
 import { splitTaskId, UserError } from '../src/util/index.js'
 
 function project(name: string, tasks: Record<string, TaskConfig>): ProjectEntry {
@@ -2076,5 +2077,35 @@ describe('many missing `pkg#task` targets collected at once', () => {
       'p199#build: dependsOn zzz-199#build, but no project is named zzz-199',
     )
     expect(walks).toBeLessThan(400)
+  })
+})
+
+describe('a ring of packages with default builds', () => {
+  const ring = (n: number, tasks: string[]) => {
+    const names = Array.from({ length: n }, (_, i) => `p${i}`)
+    const t: TaskConfig = { ...cmd('t'), dependsOn: ['^build'], inputs: { files: ['a'], tasks } }
+    const nodes = buildTaskGraph({
+      projects: projects(...names.map((p) => project(p, { build: DEFAULT_BUILD, t }))),
+      packageGraph: packageGraph(
+        Object.fromEntries(names.map((p, i) => [p, [names[(i + 1) % n]!, names[(i + 7) % n]!]])),
+      ),
+      requested: [{ project: 'p0', task: 't' }],
+    })
+    return { nodes, top: nodes.get('p0#t')! }
+  }
+
+  it('the first build past the edge selects every one behind it', () => {
+    // p1 and p7 are p0's own dependencies: the walk goes past both.
+    const { nodes, top } = ring(40, ['p1#build', 'p7#build'])
+    const folded = foldedDeps(top, (id) => nodes.get(id)!).map((c) => c.node.id)
+    expect(folded.length).toBe(39)
+  })
+
+  it('an edge names the one before it, not the whole way', () => {
+    // Written out in full, 800 packages took 4.6 GB.
+    const { top } = ring(200, ['^build'])
+    const names = Object.values(standInsOf(top)!).flat()
+    expect(top.deps).toHaveLength(199)
+    expect(names.length).toBeLessThan(200)
   })
 })

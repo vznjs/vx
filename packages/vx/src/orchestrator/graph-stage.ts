@@ -93,14 +93,25 @@ export async function applyGraphStage(
   }
   // A hook may rebuild a node, which drops what its edges stand in for, or
   // remove an edge a record names: re-attach each by id, less what is gone.
+  // Past a removed edge, a record names what that one stood in for.
   for (const [id, before] of standIns) {
     const n = nodes.get(id)
     if (n === undefined) continue
+    const deps = new Set(n.deps)
     const kept: Record<string, string[]> = {}
     for (const [edge, past] of Object.entries(before)) {
-      if (!n.deps.includes(edge)) continue
-      const still = past.filter((p) => n.deps.includes(p))
-      if (still.length > 0) kept[edge] = still
+      if (!deps.has(edge)) continue
+      const still = new Set<string>()
+      const seen = new Set<string>()
+      const open = [...past]
+      while (open.length > 0) {
+        const p = open.pop()!
+        if (seen.has(p)) continue
+        seen.add(p)
+        if (deps.has(p)) still.add(p)
+        else open.push(...(before[p] ?? []))
+      }
+      if (still.size > 0) kept[edge] = [...still]
     }
     setStandIns(n, kept)
   }
