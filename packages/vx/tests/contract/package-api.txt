@@ -1182,6 +1182,7 @@ export interface ExecuteResult extends RunResult {
   readonly changed?: readonly string[]
   readonly outputsMissing?: readonly string[]
   readonly outputsMissingFacts?: OutputsMissingFacts
+  readonly replayed?: { readonly ranMs?: number }
   readonly where?: string
   readonly queuedMs?: number
   readonly deadServers?: readonly {

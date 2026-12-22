@@ -412,6 +412,8 @@ interface Fake {
   failMaterialize?: boolean
   failProducer?: boolean
   deferAlways?: boolean
+  /** It answers from its own store: nothing ran. */
+  replayed?: { ranMs?: number }
   /** A pause before the fetch writes: no window of the producer's own command can cover it. */
   materializeDelayMs?: number
 }
@@ -515,7 +517,7 @@ async function fixture(
                if (fake.failProducer === true) {
                  return { exitCode: 7, durationMs: 1, stdout: '', stderr: 'boom', violations: [] }
                }
-               const base = { exitCode: 0, durationMs: 1, stdout: '', stderr: '', violations: [] }
+               const base = { exitCode: 0, durationMs: 1, stdout: '', stderr: '', violations: [], ...(fake.replayed && { replayed: fake.replayed }) }
                if (req.download === 'deferred' || fake.deferAlways === true) {
                  return { ...base, outputs: { kind: 'deferred', materialize: async () => {
                    fake.materialized.push(req.taskId)
@@ -604,6 +606,36 @@ describe('--cache-download end to end', () => {
       })
       expect(again.outcomes[0]!.status).toBe('success')
       expect(fake().executed.length).toBe(2)
+    } finally {
+      a.cleanup()
+    }
+  })
+
+  // Counted as a run of 1 ms, its usual time became 1 ms, and `vx why` said
+  // the save had failed.
+  it('a task an executor answers from its own store is a remote hit', async () => {
+    const a = await fixture()
+    try {
+      const gen = async () => {
+        const r = await run({
+          cwd: a.root,
+          tasks: ['gen'],
+          projects: ['pkg-a'],
+          download: 'none',
+          log: silent(),
+          handleSignals: false,
+        })
+        return r.outcomes[0]!
+      }
+      expect((await gen()).status).toBe('success')
+      fake().replayed = { ranMs: 3000 }
+      const again = await gen()
+      expect([again.status, again.cache?.stored, again.cache?.deferred]).toEqual([
+        'cache-hit-remote',
+        { durationMs: 3000 },
+        true,
+      ])
+      expect(fake().materialized).toEqual([])
     } finally {
       a.cleanup()
     }

@@ -713,6 +713,7 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
                 })
           if (printed !== null) {
             const [priorStdout, priorStderr] = printed
+            const ranMs = workerMs(prior)
             // Delivered whatever `capture` says, as on the execute path below:
             // a deferred producer saves nothing, so its replay had printed
             // nothing at all. Only once the replay has landed, so a replay that
@@ -725,6 +726,7 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
               stdout: req.capture.stdout === false ? '' : priorStdout,
               stderr: req.capture.stderr === false ? '' : priorStderr,
               violations: [],
+              replayed: ranMs === undefined ? {} : { ranMs },
               ...(deferRecord
                 ? { outputs: { kind: 'deferred' as const, materialize: () => fromRecord() } }
                 : req.remoteOnly === true
@@ -1374,6 +1376,8 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
                 append(recorded.files, split.files)
                 append(recorded.symlinks, split.symlinks)
               }
+              // How long it ran, for the run that replays it.
+              const ran = timesOf(result)
               const record: ActionResult = {
                 exit_code: 0,
                 ...(out.digest === undefined ? {} : { stdout_digest: out.digest }),
@@ -1383,6 +1387,7 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
                 output_files: recorded.files,
                 output_directories: recorded.directories,
                 output_symlinks: recorded.symlinks,
+                ...(ran === undefined ? {} : { execution_metadata: ran }),
               }
               ranHere.set(cacheKey, record)
               await client
@@ -1456,12 +1461,25 @@ function ranFor(
 ): Pick<ExecuteResult, 'durationMs' | 'queuedMs'> {
   const elapsed = (Bun.nanoseconds() - started) / 1e6
   const waited = executingAt === undefined ? 0 : (executingAt - started) / 1e6
-  const from = timestampMs(result?.execution_metadata?.execution_start_timestamp)
-  const to = timestampMs(result?.execution_metadata?.execution_completed_timestamp)
-  const ran = from !== undefined && to !== undefined && to >= from ? to - from : elapsed - waited
+  const ran = workerMs(result) ?? elapsed - waited
   const durationMs = Math.round(Math.min(ran, elapsed))
   const queuedMs = Math.round(Math.min(waited, elapsed - durationMs))
   return { durationMs, ...(queuedMs > 0 ? { queuedMs } : {}) }
+}
+
+/** How long the command ran on its worker, by the worker's own clock. */
+function workerMs(result: ActionResult | undefined): number | undefined {
+  const from = timestampMs(result?.execution_metadata?.execution_start_timestamp)
+  const to = timestampMs(result?.execution_metadata?.execution_completed_timestamp)
+  return from !== undefined && to !== undefined && to >= from ? Math.round(to - from) : undefined
+}
+
+function timesOf(result: ActionResult): ActionResult['execution_metadata'] {
+  const { execution_start_timestamp: from, execution_completed_timestamp: to } =
+    result.execution_metadata ?? {}
+  return from && to
+    ? { execution_start_timestamp: from, execution_completed_timestamp: to }
+    : undefined
 }
 
 function timestampMs(t: { seconds?: string | number; nanos?: number } | undefined | null) {

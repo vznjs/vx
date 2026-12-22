@@ -672,7 +672,7 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   hit would have matched; held in memory for the attempt and never
   persisted (`env`/`runtime` values may be secrets — `entry_inputs` stores
   digests only).
-- `ExecuteResult extends RunResult { violations; outputs?; changed?; outputsMissing?; outputsMissingFacts?; deadServers?; where?; queuedMs? }` —
+- `ExecuteResult extends RunResult { violations; outputs?; changed?; outputsMissing?; outputsMissingFacts?; replayed?; deadServers?; where?; queuedMs? }` —
   `outputs` is `{ kind: 'disk' }` or `{ kind: 'deferred'; materialize }`
   (outputs left remote, fetched only if a local consumer needs them), or,
   to a `trailing` request alone, `{ kind: 'trailing'; landed }`: on their
@@ -685,6 +685,9 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
 { wroteNone?; folderAsFile?; bracket? }`, from `outputsMissingFacts()`
   read there) says why, as a run here does: this machine's disk lacks
   what the command wrote.
+  `replayed` says nothing ran: the result is an earlier run's, from the
+  executor's own store. Core counts the task as a remote hit, so the look's
+  few milliseconds never become its usual time.
   A `servers` executor names in `deadServers` each server of the request
   that failed where it ran (`{ taskId, exitCode, began }`): core fails
   that server's row, and with `began: false` (it died or never became

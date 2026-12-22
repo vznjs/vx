@@ -489,6 +489,12 @@ export interface ExecuteResult extends RunResult {
    */
   readonly outputsMissingFacts?: OutputsMissingFacts
   /**
+   * Nothing ran: an earlier run's result, from the executor's own store. Core
+   * counts the task as a remote hit, so these milliseconds never become its
+   * usual time. `ranMs` is how long the command took when it did run.
+   */
+  readonly replayed?: { readonly ranMs?: number }
+  /**
    * Which machine ran the command (a REAPI worker id, a pool member). Absent:
    * this host. Reaches telemetry, the row and frame (`<id>@<where>`) and
    * history.

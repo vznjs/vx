@@ -436,7 +436,7 @@ There are TWO deadlines, and the split matters:
 | option          | covers                                                                                | default                      |
 | --------------- | ------------------------------------------------------------------------------------- | ---------------------------- |
 | `metaTimeoutMs` | Capabilities, GetActionResult, UpdateActionResult, FindMissingBlobs, QueryWriteStatus | `min(callTimeoutMs, 15 000)` |
-| `callTimeoutMs` | Batch{Read,Update}Blobs, Split/SpliceBlob; a ByteStream transfer with no byte moving | `30 000`                     |
+| `callTimeoutMs` | Batch{Read,Update}Blobs, Split/SpliceBlob; a ByteStream transfer with no byte moving  | `30 000`                     |
 
 - A control-plane message is small and bounded: a healthy server answers in
   single-digit milliseconds.
@@ -745,6 +745,8 @@ What happens, all verified live against a NativeLink scheduler and worker
   worker's platform, not the laptop's.
 - It runs once per lockfile change, ever: repeats are met from an execution
   record the plugin keeps under the task's vx cache key.
+- Such a repeat counts as a remote hit, so the install's usual time stays the
+  time it really took.
 - Its outputs **never land on the submitter's disk**: not materialised, not
   restored.
 - The local `node_modules` a developer installed is never cleaned.

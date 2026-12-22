@@ -80,6 +80,24 @@ it('the time is what the command took, and the wait is apart', async () => {
   expect(res.queuedMs).toBeGreaterThanOrEqual(390)
 })
 
+it('a run answered from its record says nothing ran, and how long it took when it did', async () => {
+  rig.fake.onExecute = () => ({
+    response: {
+      result: {
+        exit_code: 0,
+        execution_metadata: {
+          execution_start_timestamp: stamp(1000),
+          execution_completed_timestamp: stamp(4000),
+        },
+      },
+    },
+  })
+  const task = { cacheKey: 'k-replayed', remoteOnly: true }
+  expect((await rig.run(task)).replayed).toBeUndefined()
+  const before = rig.count('Execute')
+  expect([(await rig.run(task)).replayed, rig.count('Execute')]).toEqual([{ ranMs: 3000 }, before])
+})
+
 it('CI, FORCE_COLOR and NO_COLOR reach the worker as they reach a task here', async () => {
   await rig.run({ env: { CI: 'true', NO_COLOR: '1', HOME: '/home/me' } })
   const action = rig.fake.calls.filter((c) => c.method === 'Execute').at(-1)!.request[

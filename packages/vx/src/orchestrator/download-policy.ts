@@ -78,9 +78,7 @@ export function deferralEligibility(
     // the same reason vx refuses to infer inputs by tracing. It can `cat` a
     // producer's output (or path-escape its project to do it), and its
     // stdout is folded into the key, so its answer would differ by whether
-    // the bytes were fetched. Deferral makes that sharper than it already
-    // was: it deliberately skips the output clean, so a stale prior build
-    // is exactly what such a command would sample. Nothing defers in a run
+    // the bytes were fetched. Nothing defers in a run
     // that declares one — worse than nothing would be a key that moves with
     // a transfer flag.
     if ((inputs?.runtime?.length ?? 0) > 0 || (inputs?.workspaceRuntime?.length ?? 0) > 0) {
