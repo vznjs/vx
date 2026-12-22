@@ -425,8 +425,8 @@ function underHeads(snapshot: readonly string[], heads: readonly string[]): read
 
 const sortedMemo = new WeakMap<readonly string[], readonly string[]>()
 
-/** Past this many, a directory is asked alone, when it is: most never are. */
-const BATCHED_DIRS = 256
+/** Past this many, a directory is asked alone, when it is: one git each, so the bound is only for memory. */
+const BATCHED_DIRS = 100_000
 
 /**
  * The directories `newFilesIgnored` can be asked of and has not been: each
