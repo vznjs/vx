@@ -1057,6 +1057,65 @@ export default [
     ],
   }),
   defineCase({
+    id: 'cache/finder-server-for-cached-tests-not-started-behind-a-root-output',
+    category: 'cache',
+    kind: 'efficiency',
+    title:
+      'A server only a cached test needs is not started when a cached build before it writes to the root',
+    why: 'A server is started only to serve the tasks that need it. Here everything replays from the cache, so nothing needs it. One of the replayed builds puts its files in a shared folder at the root of the repository. That folder has nothing to do with the test or the server, and booting the server costs its whole start-up time on every run.',
+    from: FROM,
+    needs: ['persistent'],
+    workspace: {
+      projects: {
+        api: {
+          tasks: {
+            dev: {
+              command: 'touch up; echo boot >> ../../boots.log; sleep 60',
+              persistent: true,
+              inputs: [],
+            },
+          },
+        },
+        lib: {
+          tasks: {
+            build: {
+              command:
+                'mkdir -p ../../dist/packages/lib && cp src/a.txt ../../dist/packages/lib/o.txt',
+              inputs: ['src/**'],
+              outputs: [],
+              rootOutputs: ['dist/packages/lib/**'],
+            },
+          },
+          files: { 'src/a.txt': 'lib\n' },
+        },
+        web: {
+          tasks: {
+            e2e: {
+              command:
+                'until [ -e ../api/up ]; do sleep 0.05; done; mkdir -p dist && cat src/a.txt > dist/out.txt',
+              dependsOn: ['api#dev', 'lib#build'],
+              inputs: ['src/**'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'src/a.txt': 'web\n' },
+        },
+      },
+    },
+    steps: [
+      {
+        run: 'e2e',
+        projects: ['web'],
+        expect: { exit: 0, ran: ['api#dev', 'web#e2e'], within: 30 },
+      },
+      {
+        run: 'e2e',
+        projects: ['web'],
+        expect: { exit: 0, notRan: ['api#dev', 'web#e2e'], within: 30 },
+      },
+    ],
+  }),
+  defineCase({
     id: 'inputs/finder-non-utf8-root-input-behind-an-uncached-task',
     category: 'inputs',
     kind: 'correctness',

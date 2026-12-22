@@ -2096,6 +2096,7 @@
   "sandbox/finder-root-generator-into-a-package": "critical",
   "cache/finder-server-for-cached-tests-not-started-behind-a-root-task": "major",
   "cache/finder-server-for-cached-tests-not-started-behind-an-uncached-task": "major",
+  "cache/finder-server-for-cached-tests-not-started-behind-a-root-output": "major",
   "inputs/finder-non-utf8-root-input-behind-an-uncached-task": "major",
   "outputs/finder-replay-keeps-an-edit-to-a-committed-page-a-root-task-updates": "major"
 }
