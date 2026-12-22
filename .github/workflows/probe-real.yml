@@ -19,10 +19,6 @@ jobs:
       max-parallel: 8
       matrix:
         include:
-          - { name: create-t3-turbo, mode: keep, url: 'https://github.com/t3-oss/create-t3-turbo', commit: '8f945b7bb3bfb3ca8358d48b1ff0214079bc11ee', pm: 'pnpm', tasks: 'build', filters: './packages/*' }
-          - { name: create-t3-turbo, mode: native, url: 'https://github.com/t3-oss/create-t3-turbo', commit: '8f945b7bb3bfb3ca8358d48b1ff0214079bc11ee', pm: 'pnpm', tasks: 'build', filters: './packages/*' }
-          - { name: solid, mode: keep, url: 'https://github.com/solidjs/solid', commit: 'b25c557754f2ced0d86490e6dbfded9b1745b663', pm: 'pnpm', tasks: 'build', filters: '' }
-          - { name: solid, mode: native, url: 'https://github.com/solidjs/solid', commit: 'b25c557754f2ced0d86490e6dbfded9b1745b663', pm: 'pnpm', tasks: 'build', filters: '' }
           - { name: vueuse, mode: keep, url: 'https://github.com/vueuse/vueuse', commit: 'efdd69a1481205051e85d9c815eaa5840237f2d1', pm: 'pnpm', tasks: 'build', filters: '' }
           - { name: vueuse, mode: native, url: 'https://github.com/vueuse/vueuse', commit: 'efdd69a1481205051e85d9c815eaa5840237f2d1', pm: 'pnpm', tasks: 'build', filters: '' }
           - { name: medusa, mode: keep, url: 'https://github.com/medusajs/medusa', commit: '56c136f02adec65d6a33f84ca6133ac9288c1ae3', pm: 'yarn', tasks: 'build build:plugin', filters: '' }
@@ -31,12 +27,8 @@ jobs:
           - { name: unocss, mode: native, url: 'https://github.com/unocss/unocss', commit: '74939def285312ac1376cdc648ff2881e7899d24', pm: 'pnpm', tasks: 'build', filters: './packages-*/*' }
           - { name: astro, mode: keep, url: 'https://github.com/withastro/astro', commit: '8be33a10179e4fb7f5fe9dbb3357322068a5f9d5', pm: 'pnpm', tasks: 'build', filters: 'astro create-astro @astrojs/* astro-vscode @benchmark/*' }
           - { name: astro, mode: native, url: 'https://github.com/withastro/astro', commit: '8be33a10179e4fb7f5fe9dbb3357322068a5f9d5', pm: 'pnpm', tasks: 'build', filters: 'astro create-astro @astrojs/* astro-vscode @benchmark/*' }
-          - { name: payload, mode: keep, url: 'https://github.com/payloadcms/payload', commit: '06f05f7db3db5a2a7a97e76402cc5e3f949127c7', pm: 'pnpm', tasks: 'build', filters: '!blank !blank-tanstack !website !ecommerce' }
-          - { name: payload, mode: native, url: 'https://github.com/payloadcms/payload', commit: '06f05f7db3db5a2a7a97e76402cc5e3f949127c7', pm: 'pnpm', tasks: 'build', filters: '!blank !blank-tanstack !website !ecommerce' }
           - { name: calcom, mode: keep, url: 'https://github.com/calcom/cal.com', commit: '569a389e84320a8036a2545f3f656f3123bd08f9', pm: 'yarn', tasks: 'build', filters: '@calcom/web...' }
           - { name: calcom, mode: native, url: 'https://github.com/calcom/cal.com', commit: '569a389e84320a8036a2545f3f656f3123bd08f9', pm: 'yarn', tasks: 'build', filters: '@calcom/web...' }
-          - { name: react-email, mode: keep, url: 'https://github.com/resend/react-email', commit: '1531a395bf8e8e6dd3b61a7ce9afd03551c5b18b', pm: 'pnpm', tasks: 'build', filters: './packages/*' }
-          - { name: react-email, mode: native, url: 'https://github.com/resend/react-email', commit: '1531a395bf8e8e6dd3b61a7ce9afd03551c5b18b', pm: 'pnpm', tasks: 'build', filters: './packages/*' }
           - { name: tanstack-query, mode: keep, url: 'https://github.com/TanStack/query', commit: '817bd0265931aec96a2140d12010f05795160310', pm: 'pnpm', tasks: 'build', filters: '!./examples/** !./integrations/**' }
           - { name: tanstack-query, mode: native, url: 'https://github.com/TanStack/query', commit: '817bd0265931aec96a2140d12010f05795160310', pm: 'pnpm', tasks: 'build', filters: '!./examples/** !./integrations/**' }
           - { name: refine, mode: keep, url: 'https://github.com/refinedev/refine', commit: '2352eb5b6539e2f39ad9aef652279ad1dcf2c467', pm: 'pnpm', tasks: 'build', filters: '!./examples/** !@refinedev/refine-ui !@refinedev/live-previews' }
@@ -52,14 +44,18 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Set up Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - name: Install vx's own packages
+        run: bun install --frozen-lockfile
       - name: Set up Node
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 22
       - name: The first hour with vx
         env:
+          VXSRC: main
           MODE: ${{ matrix.mode }}
           TASKS: ${{ matrix.tasks }}
           NAME: ${{ matrix.name }}

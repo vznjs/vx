@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # first-hour.sh <name> <url> <commit> <pm> <filters>; tasks in $TASKS, vx init mode in $MODE (keep|native)
-set -uo pipefail
+set -ufo pipefail
 name=$1 url=$2 commit=$3 pm=$4; filters=${5:-}
 W=$RUNNER_TEMP/$name; OUT=$RUNNER_TEMP/out; mkdir -p "$W" "$OUT"; cd "$W"
 git init -q; git remote add origin "$url"; git fetch -q --depth 1 origin "$commit"; git checkout -q FETCH_HEAD
@@ -10,12 +10,15 @@ case $pm in yarn) inst="yarn install";; *) inst="pnpm install --frozen-lockfile"
 if [ "$name" = calcom ]; then cp .env.example .env; echo SKIP_DB_MIGRATIONS=1 >> .env; sed -i -e 's/^NEXTAUTH_SECRET=$/NEXTAUTH_SECRET=benchbenchbenchbenchbenchbench12/' -e 's/^CALENDSO_ENCRYPTION_KEY=$/CALENDSO_ENCRYPTION_KEY=benchbenchbenchbenchbenchbench12/' .env; ln -sf ../../.env apps/web/.env; fi
 echo "### install"; $inst > "$OUT/install.log" 2>&1; echo "exit $?"; tail -5 "$OUT/install.log"
 git add -A; git -c user.name=p -c user.email=p@example.com commit -qm start --no-verify
+sed -i '/^minimumReleaseAge:/d' pnpm-workspace.yaml 2>/dev/null; [ -f .npmrc ] && sed -i '/minimum-release-age/d' .npmrc; [ -f .yarnrc.yml ] && sed -i '/npmMinimalAgeGate/d' .yarnrc.yml && printf 'npmMinimalAgeGate: 0\n' >> .yarnrc.yml
+git -c user.name=p -c user.email=p@example.com commit -qam age --no-verify
 extra=(); [ "$MODE" = keep ] && extra=(--keep)
 echo "### vx init ${extra[*]:-}"; bunx @vzn/vx init "${extra[@]}" < /dev/null > "$OUT/init.log" 2>&1; echo "exit $?"
 grep -vE '^(Progress|Packages|\+)' "$OUT/init.log" | cut -c1-400 | tail -70
 echo "### tree"; git status --short | grep -v 'vx.config' | head -20; echo "configs $(git status --short -uall | grep -c vx.config)"
 cat .vx/workspace.ts
-VX="$W/node_modules/.bin/vx"; [ -x "$VX" ] || VX="bunx @vzn/vx"
+cd "$W"; for l in vx vx-migrate vx-lockfile vx-history vx-ci; do t=$W/node_modules/@vzn/$l; echo "$l $(test -e "$t" && echo installed || echo MISSING)"; rm -rf "$t"; mkdir -p "$W/node_modules/@vzn"; ln -s "$GITHUB_WORKSPACE/packages/$l" "$t"; done
+VX="bun $GITHUB_WORKSPACE/packages/vx/src/bin.ts"; [ "$VXSRC" = release ] && VX="bunx @vzn/vx"
 args=(); for f in $filters; do args+=(--filter "$f"); done; [ ${#args[@]} = 0 ] && args=(--all)
 list() { git ls-files -o -i --exclude-standard | grep -vE '(^|/)(node_modules|\.vx|\.turbo|\.nx|\.yarn)/' | sort; }
 echo "### lock"; $VX lock 2>&1 | cut -c1-500 | tail -40
