@@ -213,6 +213,11 @@ export interface RunHandoff {
    * not `affected` reaches them.
    */
   selectedOutright?: readonly string[]
+  /**
+   * Task ids `affected` never drops: what a watch's earlier cycles ran, whose
+   * edit may be undone or committed since.
+   */
+  affectedBefore?: ReadonlySet<string>
   /** Filled with why `--affected` kept each requested task; `planRun` (`--dry`) passes it. */
   affectedReasons?: Map<string, AffectedReason>
   /**

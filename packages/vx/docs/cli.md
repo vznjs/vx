@@ -2677,7 +2677,8 @@ Every other flag is `vx run`'s ([Flags](#flags)).
 - A new project's folder is watched from before that cycle runs, so an edit made during it queues.
 - A config added and not locked is no project yet.
 - With no lock at start, the first cycle fails saying so, and the watch waits for one.
-- Under `--filter` or `--affected` the scope is the one resolved at start. A new project joins it only as a dependency of it.
+- Under `--filter` the scope is the one resolved at start. A new project joins it only as a dependency of it.
+- Under `--affected` each cycle compares with the base again: it runs what the branch and your edits reach, and what an earlier cycle ran.
 
 **Folders removed and made again**
 
@@ -2782,9 +2783,8 @@ Every other flag is `vx run`'s ([Flags](#flags)).
 
 **What a cycle runs**
 
-- Each cycle runs with the same options, save one: the `--affected` diff is read once, for the initial run.
-- A later cycle runs the requested task in every project of the scope fixed at start, and the cache keys decide what executes.
-- Asking the startup diff again would keep an edit made since out of every cycle.
+- Each cycle runs with the same options. It runs the requested task in every project of the scope, and the cache keys decide what executes.
+- `--affected` is read again for each cycle, so an edit made since the start counts.
 - A task no key can answer for (an uncached one, or a cached one that failed) keeps the last cycle's result. Its row says `kept`.
 - A kept failure's frame shows the output of the run that failed, so its reason stays in view.
 - That holds when its key is the one it ran under and no path that started the cycle lies in its project.

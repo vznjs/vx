@@ -1,8 +1,8 @@
-// `vx watch --affected` end to end: the diff picks the scope once, at
-// start; a later cycle is an edit, and the cache keys decide what runs.
+// `vx watch --affected` end to end: each cycle diffs anew, so it runs what
+// the branch and the edits so far reach, and what an earlier cycle ran.
 // Fixture and markers: `helpers/watch-loop.ts`.
 
-import { writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { describe, expect, it } from 'bun:test'
 import { lock } from './helpers/orchestrator.js'
@@ -47,4 +47,49 @@ describe('vx watch --affected (e2e)', () => {
     await Bun.sleep(SETTLE_MS)
     expect({ cycles: w.cycles(), runs: await executions(f.log) }).toEqual({ cycles: 1, runs: 1 })
   }, 40_000)
+  it('a save runs what the branch and the edits reach, no other project', async () => {
+    const project = (name: string) => path.join(f.root, 'packages', name)
+    for (const name of ['b', 'c']) {
+      await mkdir(path.join(project(name), 'src'), { recursive: true })
+      await writeFile(path.join(project(name), 'src', 'a.txt'), '1\n')
+      await writeFile(path.join(project(name), 'package.json'), JSON.stringify({ name }))
+      await writeFile(
+        path.join(project(name), 'vx.config.mjs'),
+        `export default { tasks: { build: {
+          exec: { command: 'cat src/a.txt > out.txt; echo ${name} >> ${f.log}' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] }, cache: true,
+        } } }\n`,
+      )
+    }
+    const git = gitIn(f.root)
+    await lock(f.root)
+    git('add', '-A')
+    git('commit', '-q', '-m', 'init')
+    const src = (name: string) => path.join(project(name), 'src', 'a.txt')
+    await writeFile(src('b'), '2\n')
+
+    f.watch = startWatch(f.root, ['--affected=HEAD'])
+    const w = f.watch
+    const ran = async () => (await readFile(f.log, 'utf8').catch(() => '')).split('\n').slice(0, -1)
+    await until(() => w.out().includes('watching '), 'the watching marker')
+    expect(await ran()).toEqual(['b'])
+
+    await writeFile(src('b'), '3\n')
+    await until(() => w.cycles() === 1, 'the cycle the save starts')
+    await Bun.sleep(SETTLE_MS)
+    expect(await ran()).toEqual(['b', 'b'])
+
+    // A project the branch never touched joins by the edit.
+    await writeFile(src('c'), '2\n')
+    await until(() => w.cycles() === 2, 'the cycle in c')
+    await Bun.sleep(SETTLE_MS)
+    expect(await ran()).toEqual(['b', 'b', 'c'])
+
+    // Undone, nothing of c differs from HEAD, yet its output is the edit's.
+    await writeFile(src('c'), '1\n')
+    await until(() => w.cycles() === 3, 'the cycle that undoes it')
+    await Bun.sleep(SETTLE_MS)
+    expect(await readFile(path.join(project('c'), 'out.txt'), 'utf8')).toBe('1\n')
+    expect(await ran()).toEqual(['b', 'b', 'c', 'c'])
+  }, 60_000)
 })

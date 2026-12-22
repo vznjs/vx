@@ -140,8 +140,26 @@ export interface InitialCycle {
   failed?: string
 }
 
+/** `vx watch --affected`: what the branch and the edits so far reach. */
+export interface AffectedScope {
+  /** The requested tasks the runs so far kept. */
+  readonly ran: Set<string>
+  /** `--affected`'s diff of the tree as it is now. */
+  readonly now: () => Promise<Pick<CoreRunOptions, 'affected' | 'handoff'>>
+}
+
+/** Note the requested tasks a run kept, for the cycles after it. */
+export function noteAffected(
+  scope: AffectedScope | undefined,
+  outcomes: readonly { node: { id: string; requested?: boolean } }[],
+): void {
+  if (scope === undefined) return
+  for (const o of outcomes) if (o.node.requested === true) scope.ran.add(o.node.id)
+}
+
 interface WatchLoopArgs {
   opts: CoreRunOptions
+  affected?: AffectedScope | undefined
   /** The persistent tasks the initial run left running; the next cycle stops them before it starts. */
   held: HeldPersistent | undefined
   /** The initial run, still in flight: the loop's first cycle. */
@@ -811,11 +829,16 @@ class WatchLoop {
     // and the dev tool reloads. The run stops the others before its graph.
     const before = this.held
     const kept = this.kept.forCycle(changes.changed, this.allDirs, workspaceRoot)
+    const scope = this.args.affected
+    const diff = scope === undefined ? undefined : await untimed(scope.now)
     const current = watchCycle(
       {
         ...opts,
+        ...(diff?.affected !== undefined ? { affected: diff.affected } : {}),
         handoff: {
           ...opts.handoff,
+          ...diff?.handoff,
+          ...(scope !== undefined ? { affectedBefore: scope.ran } : {}),
           ...(kept ? { kept } : {}),
           ...(before ? { keep: before } : {}),
           ...(judged ? { commandWindows: judged.windows } : {}),
@@ -827,6 +850,7 @@ class WatchLoop {
     this.current = current
     const cycle = await runOrchestrator(current.opts)
     this.kept.record(cycle.outcomes)
+    noteAffected(scope, cycle.outcomes)
     changes.drifted(
       cycle.outcomes.flatMap((o) =>
         o.cache?.driftedInput === undefined ? [] : [o.cache.driftedInput],
