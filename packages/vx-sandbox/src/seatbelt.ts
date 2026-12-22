@@ -238,9 +238,19 @@ export function macProfileRules(c: ResolvedSandboxConfig): string[] {
     }
   }
   for (const name of c.machLookup ?? []) {
-    rules.push(`(allow mach-lookup (global-name "${sbplToken(name, 'allow.machLookup')}"))`)
+    rules.push(`(allow mach-lookup ${machService(name, 'allow.machLookup')})`)
+  }
+  // A service a task offers is for its own processes, which look it up.
+  for (const name of c.machRegister ?? []) {
+    rules.push(`(allow mach-register mach-lookup ${machService(name, 'allow.machRegister')})`)
   }
   return rules
+}
+
+/** A mach service by name, or by how its name starts (`org.example.*`). */
+function machService(name: string, field: string): string {
+  if (!name.endsWith('*')) return `(global-name "${sbplToken(name, field)}")`
+  return `(global-name-regex #"^${sbplToken(name.slice(0, -1), field).replaceAll('.', '\\.')}")`
 }
 
 /**
@@ -418,6 +428,11 @@ function regexLiteral(p: string): string {
   return p.replace(/[.^$+{}()|*?[\]]/g, (ch) => `[${ch}]`)
 }
 
+/** Names one pattern holds: macOS refuses the whole profile from about 150 on. */
+const WALLS_A_RULE = 50
+/** Short enough that 50 stay under that limit, and read the same in a pattern. */
+const PLAIN_NAME = /^[A-Za-z0-9._@-]{1,24}$/
+
 /**
  * macOS: the walls a glob grant reaches, denied at the profile's tail
  * (SBPL is last-match-wins). SRT re-emits a wall's deny after the allows
@@ -427,6 +442,10 @@ function regexLiteral(p: string): string {
  * task's or a baseline's (a linked dependency), is carved out: on Linux
  * too it binds. Reads deny the data, not the metadata, as SRT's own wall
  * denies do: a walk may still stat the directory.
+ *
+ * Walls beside each other share a rule: macOS reads the profile again at
+ * every start, in time that grows with the square of its rules (Intel,
+ * 1,000 walls: 963 ms with a rule each, 96 ms by 50 names).
  */
 export function darwinWallRules(
   c: Pick<ResolvedSandboxConfig, 'wallsReached' | 'allowRead' | 'allowWrite'>,
@@ -434,8 +453,16 @@ export function darwinWallRules(
 ): string[] {
   const rules: string[] = []
   const deny = (op: string, walls: readonly string[], literals: readonly string[]): void => {
+    const beside = new Map<string, string[]>()
     for (const w of walls) {
       const at = `(subpath "${sbplResolvedPath(w, 'wall')}")`
+      if (PLAIN_NAME.test(path.basename(w)) && !literals.some((l) => atOrUnder(l, w))) {
+        const dir = path.dirname(w)
+        const list = beside.get(dir)
+        if (list === undefined) beside.set(dir, [w])
+        else list.push(w)
+        continue
+      }
       const kept = literals
         .filter((l) => atOrUnder(l, w))
         .map((l) => `(require-not (subpath "${sbplResolvedPath(l, 'grant')}"))`)
@@ -445,6 +472,16 @@ export function darwinWallRules(
           : `(deny ${op} (require-all ${at} ${kept.join(' ')}))`,
       )
     }
+    for (const [dir, all] of beside)
+      for (let i = 0; i < all.length; i += WALLS_A_RULE) {
+        const group = all.slice(i, i + WALLS_A_RULE)
+        const names = group.map((w) => regexLiteral(path.basename(w))).join('|')
+        rules.push(
+          group.length === 1
+            ? `(deny ${op} (subpath "${sbplResolvedPath(group[0]!, 'wall')}"))`
+            : `(deny ${op} (regex #"^${dir === '/' ? '' : regexLiteral(dir)}/(${names})(/|$)"))`,
+        )
+      }
   }
   // A baseline is a name the filesystem handed back, never a pattern: a
   // bracket in it does not make it a glob.

@@ -1155,7 +1155,7 @@ export interface Ended {
   stdout: string
   stderr: string
   ranMs: number
-  /** Linux: the tree's use, looked at while it ran (`watchTree`). */
+  /** The tree's use, looked at while it ran (`watchTree`). */
   looked: TreeUsage | undefined
   /** Something of the group outlived the command. */
   left: boolean
@@ -1165,12 +1165,21 @@ export interface Ended {
   signs: StderrSigns
 }
 
+/** A wait's use with the most its processes were seen to hold together. */
+function wholeTree(
+  used: { cpuMs?: number; peakRssBytes?: number },
+  looked: TreeUsage | undefined,
+): { cpuMs?: number; peakRssBytes?: number } {
+  if (looked === undefined) return used
+  return { ...used, peakRssBytes: Math.max(used.peakRssBytes ?? 0, looked.rssBytes) }
+}
+
 /** Read the command's streams until it exits, then let its group and bridges go. */
 async function awaitAttempt(args: SandboxedRunArgs, spawned: Spawned, tag: string): Promise<Ended> {
   const { proc, pipes } = spawned
   args.liveChildren?.add(proc)
   args.onSpawn?.(proc.pid)
-  const watch = process.platform === 'linux' ? watchTree(proc.pid) : undefined
+  const watch = watchTree(proc.pid)
   const timeout = armTimeout(proc, args.timeoutMs)
   const armedAt = runTime()
   const ac = new AbortController()
@@ -1216,7 +1225,7 @@ async function awaitAttempt(args: SandboxedRunArgs, spawned: Spawned, tag: strin
   // As runCommand: a shell killed by a signal takes its group at once.
   if (proc.signalCode !== null && !stoppedAtExit) sweepDeadShell(proc, false)
   const ranMs = Math.round(runTime() - armedAt)
-  const looked = watch?.stop()
+  const looked = watch.stop()
   await timeout.settle()
   let cut = false
   if (timeout.timedOut()) ac.abort()
@@ -1623,9 +1632,10 @@ async function runSandboxedOnce(args: SandboxedRunArgs): Promise<AttemptResult> 
     // 300 MB vx: 353 MB; B-3). So the tree is looked at while it runs
     // (`watchTree`), for its peak, and vx's observer in the box says
     // the CPU at the command's end (`cpuInBox`).
-    // macOS's `sandbox-exec` execs the command, so its usage is the task's.
+    // macOS's `sandbox-exec` execs the command, so its usage is the task's:
+    // the CPU whole, the peak its largest process's alone.
     ...(process.platform !== 'linux'
-      ? resourceUsageToCpuRss(proc.resourceUsage())
+      ? wholeTree(resourceUsageToCpuRss(proc.resourceUsage()), looked)
       : {
           ...(looked === undefined && denials.cpuMs === undefined
             ? {}

@@ -8,6 +8,7 @@ import { srtDefaultWritePaths } from './deny-scan.js'
 import {
   tracedCalls,
   hiddenReadsOutside,
+  keptOnMac,
   observedWrites,
   refusedWritesOutside,
 } from './violations.js'
@@ -119,6 +120,7 @@ export async function addHints(
       violations.push(outsideNote)
     }
   }
+  violations.push(...keptOnMac(violations, args.config, args.cwd))
   if (upstreamWrites.size > 0)
     violations.push(upstreamWritesHint([...upstreamWrites], args.reportWithin))
 

@@ -398,6 +398,7 @@ export function resolveSandboxConfig(
   }
   if (a.localBinding !== undefined) r.localBinding = a.localBinding
   if (a.machLookup !== undefined) r.machLookup = a.machLookup
+  if (a.machRegister !== undefined) r.machRegister = a.machRegister
   if (a.pty !== undefined) r.pty = a.pty
   if (a.gitConfig !== undefined) r.gitConfig = a.gitConfig
   if (cfg.weakerWhenNested !== undefined) r.weakerWhenNested = cfg.weakerWhenNested
@@ -428,6 +429,8 @@ export function resolveSandboxConfig(
       ...(cfg.ignore.write ? { write: cfg.ignore.write.map(anchor) } : {}),
       ...(cfg.ignore.systemInfo ? { systemInfo: [...cfg.ignore.systemInfo] } : {}),
       ...(cfg.ignore.network ? { network: [...(cfg.ignore.network as string[])] } : {}),
+      ...(cfg.ignore.machLookup ? { machLookup: [...cfg.ignore.machLookup] } : {}),
+      ...(cfg.ignore.operations ? { operations: [...cfg.ignore.operations] } : {}),
     }
   }
   return r

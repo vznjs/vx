@@ -2272,6 +2272,7 @@ export interface ResolvedSandboxConfig {
   unixSockets?: true | readonly string[]
   localBinding?: boolean | readonly number[]
   machLookup?: readonly string[]
+  machRegister?: readonly string[]
   pty?: boolean
   gitConfig?: boolean
   rootWrite?: {
@@ -2289,6 +2290,8 @@ export interface ResolvedSandboxConfig {
     write?: readonly string[]
     systemInfo?: readonly string[]
     network?: readonly string[]
+    machLookup?: readonly string[]
+    operations?: readonly string[]
   }
 }
 == type RunContext (src/report/summary.ts)
@@ -2622,6 +2625,9 @@ export interface SandboxFix {
   network?: string[]
   systemInfo?: string[]
   machLookup?: string[]
+  machRegister?: string[]
+  unixSockets?: string[]
+  localBinding?: true
   withheld?: string[]
 }
 == type SandboxGrants (src/config.ts)
@@ -2633,6 +2639,7 @@ export interface SandboxGrants {
   unixSockets?: true | readonly string[]
   localBinding?: boolean | readonly number[]
   machLookup?: readonly string[]
+  machRegister?: readonly string[]
   pty?: boolean
   gitConfig?: boolean
   writeRoot?: boolean
@@ -2643,6 +2650,8 @@ export interface SandboxIgnore {
   write?: readonly string[]
   systemInfo?: readonly string[]
   network?: readonly string[]
+  machLookup?: readonly string[]
+  operations?: readonly string[]
 }
 == type SandboxRequest (src/sandbox/types.ts)
 export interface SandboxRequest {

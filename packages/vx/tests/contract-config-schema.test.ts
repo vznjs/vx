@@ -192,6 +192,7 @@ const LEVEL_TYPES: Record<'workspace' | 'project', Record<string, string[]>> = {
       unixSockets: true,
       localBinding: true,
       machLookup: true,
+      machRegister: true,
       pty: true,
       gitConfig: true,
       writeRoot: true,
@@ -201,6 +202,8 @@ const LEVEL_TYPES: Record<'workspace' | 'project', Record<string, string[]>> = {
       write: true,
       network: true,
       systemInfo: true,
+      machLookup: true,
+      operations: true,
     }),
     'tasks.*.exec.sandbox.deny': keys<SandboxDenials>({ network: true }),
     'tasks.*.inputs': keys<InputsConfig>({
@@ -303,6 +306,7 @@ function projectSeed(): Record<string, unknown> {
     unixSockets: ['/run/x.sock'],
     localBinding: [3000],
     machLookup: ['com.apple.x'],
+    machRegister: ['org.example.*'],
     pty: true,
     gitConfig: false,
     writeRoot: false,
@@ -312,6 +316,8 @@ function projectSeed(): Record<string, unknown> {
     write: grants.write,
     network: grants.network,
     systemInfo: grants.systemInfo,
+    machLookup: grants.machLookup,
+    operations: ['iokit-open*'],
   }
   return {
     name: 'web',

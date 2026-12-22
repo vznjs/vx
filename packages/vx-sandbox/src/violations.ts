@@ -7,6 +7,7 @@
 import { existsSync, lstatSync, readlinkSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { bindableReads, bindableWrites, cutLinks } from './binds.js'
+import { keptByName } from './deny-scan.js'
 import { sandboxHost } from '@vzn/vx'
 import type { ResolvedSandboxConfig, SandboxViolation, SandboxedRunArgs } from '@vzn/vx'
 
@@ -948,11 +949,19 @@ function matchesIgnore(
   v: SandboxViolation,
   ignore: NonNullable<ResolvedSandboxConfig['ignore']>,
 ): boolean {
-  if (v.target === undefined || v.ignorable === undefined) return false
+  if (v.ignorable === undefined) {
+    // Named as the report prints it, with or without what it was on.
+    const m = MAC_DENY_RE.exec(v.line)
+    if (m === null) return false
+    const said = m[2] === undefined ? [m[1]!] : [m[1]!, `${m[1]} ${m[2]}`]
+    return (ignore.operations ?? []).some((pat) =>
+      said.some((s) => pat === s || new Bun.Glob(pat).match(s)),
+    )
+  }
+  if (v.target === undefined) return false
   const proxy = PROXY_DENY_RE.test(v.line)
   for (const which of v.ignorable) {
-    // The config has no `ignore.machLookup`.
-    const listed = which === 'machLookup' ? undefined : ignore[which]
+    const listed = ignore[which]
     if (listed === undefined) continue
     const patterns = proxy ? listed.map(hostKey) : listed
     const subject = which === 'read' || which === 'write' ? (v.path ?? v.target) : v.target
@@ -966,6 +975,9 @@ function matchesIgnore(
   return false
 }
 
+/** A seatbelt record: the operation, and what it was on where it names one. */
+const MAC_DENY_RE = /deny\(\d+\)\s+(\S+)(?:\s+(.+?))?\s*$/
+
 /**
  * Split a seatbelt record into the pieces the filters need. A record with
  * no path (a `system-info` probe) keeps its target — it is not a boundary
@@ -974,16 +986,16 @@ function matchesIgnore(
 function describeMacViolation(line: string): Partial<SandboxViolation> {
   const proxy = PROXY_DENY_RE.exec(line)
   if (proxy !== null) return { target: hostKey(proxy[1]!), ignorable: ['network'] }
-  const m = /deny\(\d+\)\s+(\S+)\s+(.+?)\s*$/.exec(line)
-  if (m === null) return {}
-  const [op, target] = [m[1]!, m[2]!]
+  const m = MAC_DENY_RE.exec(line)
+  if (m?.[2] === undefined) return {}
+  const [op, target] = [m[1]!, m[2]]
   const which = op.startsWith('file-read')
     ? 'read'
     : op.startsWith('file-write')
       ? 'write'
       : op === 'system-info' || op === 'sysctl-read'
         ? 'systemInfo'
-        : op === 'mach-lookup'
+        : op === 'mach-lookup' || op === 'mach-register'
           ? 'machLookup'
           : op.startsWith('network')
             ? 'network'
@@ -1373,6 +1385,36 @@ export function keptReadOnly(
     )
       hit.add(abs)
   }
+  return keptLines(hit, walls, cwd, gitConfigGranted)
+}
+
+/** macOS: as `keptReadOnly`, from the refused writes themselves. */
+export function keptOnMac(
+  violations: readonly SandboxViolation[],
+  config: Pick<ResolvedSandboxConfig, 'allowWrite' | 'gitConfig'>,
+  cwd: string,
+): SandboxViolation[] {
+  const granted = (p: string): boolean =>
+    config.allowWrite.some((g) => atOrUnder(p, toRealPath(g)) || new Bun.Glob(g).match(p))
+  const hit = new Set<string>()
+  for (const v of violations)
+    if (
+      v.path !== undefined &&
+      v.ignorable?.[0] === 'write' &&
+      MAC_DENY_RE.test(v.line) &&
+      keptByName(v.path, config.gitConfig === true) &&
+      granted(v.path)
+    )
+      hit.add(v.path)
+  return keptLines(hit, [], cwd, config.gitConfig === true)
+}
+
+function keptLines(
+  hit: ReadonlySet<string>,
+  walls: readonly string[],
+  cwd: string,
+  gitConfigGranted: boolean,
+): SandboxViolation[] {
   if (hit.size === 0) return []
   const walled = [...hit].filter((abs) => walls.some((w) => atOrUnder(abs, w)))
   // A repository's own `.git/config` is the one kept file a grant lifts:

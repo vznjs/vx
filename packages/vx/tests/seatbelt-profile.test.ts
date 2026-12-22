@@ -161,6 +161,20 @@ describe('macProfileRules, capability by capability', () => {
     ['an empty unixSockets list', { unixSockets: [] }, []],
     ['machLookup', { machLookup: ['com.x'] }, ['(allow mach-lookup (global-name "com.x"))']],
     [
+      'a mach service by the start of its name',
+      { machLookup: ['com.x.*'] },
+      ['(allow mach-lookup (global-name-regex #"^com\\.x\\."))'],
+    ],
+    // Its own processes look up the service a task offers.
+    [
+      'machRegister',
+      { machRegister: ['com.x', 'org.y.*'] },
+      [
+        '(allow mach-register mach-lookup (global-name "com.x"))',
+        '(allow mach-register mach-lookup (global-name-regex #"^org\\.y\\."))',
+      ],
+    ],
+    [
       'weakerNetworkIsolation',
       { weakerNetworkIsolation: true },
       ['(allow mach-lookup (global-name "com.apple.trustd.agent"))'],
@@ -185,11 +199,15 @@ describe('macProfileRules, capability by capability', () => {
     expect([
       refused({ systemInfo: ['hw")(allow default)("'] }),
       refused({ machLookup: ['com.x")'] }),
+      refused({ machLookup: ['*'] }),
+      refused({ machRegister: ['a*b'] }),
       refused({ unixSockets: ['/tmp/a"b.sock'] }),
       refused({ unixSockets: ['/tmp/../etc/x.sock'] }),
     ]).toEqual([
       `allow.systemInfo: 'hw")(allow default)("' is not a valid name — use only letters, digits, '.', '_' and '-'`,
       `allow.machLookup: 'com.x")' is not a valid name — use only letters, digits, '.', '_' and '-'`,
+      `allow.machLookup: '' is not a valid name — use only letters, digits, '.', '_' and '-'`,
+      `allow.machRegister: 'a*b' is not a valid name — use only letters, digits, '.', '_' and '-'`,
       `allow.unixSockets: '/tmp/a"b.sock' is not a valid path — it may hold no quote, backslash, control character or '..'`,
       `allow.unixSockets: '/tmp/../etc/x.sock' is not a valid path — it may hold no quote, backslash, control character or '..'`,
     ])
@@ -242,6 +260,32 @@ describe('darwinWallRules', () => {
       '(deny file-read-data (subpath "/w/out/c"))',
       '(deny file-write* (subpath "/w/out/c"))',
     ])
+  })
+
+  // macOS reads the profile in time that grows with the square of its
+  // rules: a root task beside 1,000 packages started 2 s later (12-22).
+  it('names walls beside each other in one rule, 50 at most', () => {
+    const walls = Array.from({ length: 120 }, (_, i) => `/w/packages/p${i}.js`)
+    const rules = darwinWallRules(
+      {
+        allowRead: ['/w/**', '/w/packages/p3.js/src'],
+        allowWrite: [],
+        wallsReached: {
+          read: [...walls, "/w/packages/it's".replace("'", '+'), '/w/.git'],
+          write: [],
+        },
+      },
+      [],
+    )
+    // 119 in three, the one with a grant inside, the odd name, `.git`.
+    expect(rules).toHaveLength(6)
+    const patterns = rules.flatMap((r) => /regex #"([^"]+)"/.exec(r)?.[1] ?? [])
+    const shut = (p: string): boolean => patterns.some((re) => new RegExp(re).test(p))
+    expect(walls.filter((w) => !shut(w))).toEqual(['/w/packages/p3.js'])
+    expect(shut('/w/packages/p7.js/a/b')).toBe(true)
+    expect(
+      ['/w/packages', '/w/packages/p7.jsx', '/w/packages/p7xjs', '/w/x/p7.js'].some(shut),
+    ).toBe(false)
   })
 
   it('CONTROL: no wall reached is no rule', () => {

@@ -201,12 +201,13 @@ exec: {
       unixSockets?: true | string[]
       localBinding?: boolean | readonly number[]
       machLookup?: string[]   // macOS
+      machRegister?: string[] // macOS
       pty?: boolean
       gitConfig?: boolean
       writeRoot?: boolean     // the root's own project: the root bound writable, its walls kept back
     },
     deny?: { network?: string[] },
-    ignore?: { read?, write?, systemInfo?, network? }, // what to leave out of the report
+    ignore?: { read?, write?, systemInfo?, network?, machLookup?, operations? }, // what to leave out of the report
     weakerWhenNested?: boolean,       // Linux
     weakerNetworkIsolation?: boolean, // macOS
     hermetic?: boolean,               // refuse reads outside the workspace too

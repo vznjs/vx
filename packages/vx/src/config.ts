@@ -460,7 +460,8 @@ export interface SandboxConfig {
    * ignore: { write: ['*.bun-build'] } // bun --compile stages a random temp name in the cwd
    * ```
    *
-   * A denial is classed read, write, systemInfo or network.
+   * A denial is classed read, write, systemInfo, network, machLookup or,
+   * for the rest, by its operation.
    */
   ignore?: SandboxIgnore
   /**
@@ -486,6 +487,10 @@ export interface SandboxIgnore {
   write?: readonly string[]
   systemInfo?: readonly string[]
   network?: readonly string[]
+  /** macOS: services it asked for or offered, by name (`['com.apple.dock.*']`). */
+  machLookup?: readonly string[]
+  /** macOS: any other refused operation, as the report names it (`['iokit-open*']`). */
+  operations?: readonly string[]
 }
 
 export interface SandboxGrants {
@@ -521,8 +526,13 @@ export interface SandboxGrants {
    * bridged to the host's loopback; on macOS the host already sees them.
    */
   localBinding?: boolean | readonly number[]
-  /** macOS: Mach service names the task may look up. */
+  /** macOS: Mach service names the task may look up; `*` at the end takes any that start so. */
   machLookup?: readonly string[]
+  /**
+   * macOS: Mach service names the task may offer and its processes look
+   * up, as `machLookup` spells them (`['org.example.*']`).
+   */
+  machRegister?: readonly string[]
   /** Acquire a TTY. Rare outside interactive tools. */
   pty?: boolean
   /** Write to `.git/config`. Most build tools should not. */

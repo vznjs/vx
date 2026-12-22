@@ -817,6 +817,20 @@
               "description": "macOS service names to add to exec.sandbox.allow.machLookup",
               "items": { "type": "string" }
             },
+            "machRegister": {
+              "type": "array",
+              "description": "macOS service names to add to exec.sandbox.allow.machRegister",
+              "items": { "type": "string" }
+            },
+            "unixSockets": {
+              "type": "array",
+              "description": "socket paths to add to exec.sandbox.allow.unixSockets",
+              "items": { "type": "string" }
+            },
+            "localBinding": {
+              "type": "boolean",
+              "description": "true: set exec.sandbox.allow.localBinding, it listened on a port"
+            },
             "withheld": {
               "type": "array",
               "description": "credential paths it denied and left out of the grants",

@@ -109,6 +109,12 @@ function isHit(rel: string, gitConfig: boolean): boolean {
   return !gitConfig && inGit && segs[segs.length - 1] === 'config'
 }
 
+/** Whether a write grant leaves an absolute path read-only by its name, itself or as a folder. */
+export function keptByName(abs: string, gitConfig = false): boolean {
+  const rel = abs.slice(1)
+  return isHit(rel, gitConfig) || isHit(`${rel}/x`, gitConfig)
+}
+
 /** The names a hit can lie under, by path component, in SRT's order. */
 const DIRECTORY_NAMES = [...DANGEROUS_DIRS, '.git/hooks', '.git/config', '.git/HEAD'].map((n) =>
   lower(n).split('/'),

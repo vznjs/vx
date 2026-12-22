@@ -4550,6 +4550,7 @@
         "gitConfig",
         "localBinding",
         "machLookup",
+        "machRegister",
         "network",
         "pty",
         "read",
@@ -4559,7 +4560,14 @@
         "writeRoot"
       ],
       "tasks.*.exec.sandbox.deny": ["network"],
-      "tasks.*.exec.sandbox.ignore": ["network", "read", "systemInfo", "write"],
+      "tasks.*.exec.sandbox.ignore": [
+        "machLookup",
+        "network",
+        "operations",
+        "read",
+        "systemInfo",
+        "write"
+      ],
       "tasks.*.exec.persistent": ["readyWhen"],
       "tasks.*.inputs": [
         "env",
@@ -5273,7 +5281,7 @@
           "[\"A=B\"]",
           "[\"A*\"]"
         ],
-        "$CONFIG: tasks.t.exec.sandbox.allow has unknown field \"x\" (allowed: gitConfig, localBinding, machLookup, network, pty, read, systemInfo, unixSockets, write, writeRoot)": [
+        "$CONFIG: tasks.t.exec.sandbox.allow has unknown field \"x\" (allowed: gitConfig, localBinding, machLookup, machRegister, network, pty, read, systemInfo, unixSockets, write, writeRoot)": [
           "{\"x\":\"y\"}"
         ]
       },
@@ -5554,6 +5562,45 @@
           "{\"x\":\"y\"}"
         ]
       },
+      "tasks.*.exec.sandbox.allow.machRegister": {
+        "ok": [
+          "<absent>",
+          "[]",
+          "[\"x\"]",
+          "[\"/x\"]",
+          "[\"!/x\"]",
+          "[\"../x\"]",
+          "[\"!x\"]",
+          "[\"!!x\",\"y\"]",
+          "[\".\"]",
+          "[\"**\"]",
+          "[\"A=B\"]",
+          "[\"A*\"]",
+          "[\"org.example.*\"]"
+        ],
+        "$CONFIG: tasks.t.exec.sandbox.allow.machRegister must be an array of non-empty strings": [
+          "null",
+          "true",
+          "false",
+          "0",
+          "1",
+          "1.5",
+          "-1",
+          "65536",
+          "2147483648",
+          "\"\"",
+          "\"x\"",
+          "\"(\"",
+          "\"30d\"",
+          "\"10G\"",
+          "\"10\"",
+          "[\"\"]",
+          "[1]",
+          "[3000]",
+          "{}",
+          "{\"x\":\"y\"}"
+        ]
+      },
       "tasks.*.exec.sandbox.allow.pty": {
         "ok": ["<absent>", "true", "false"],
         "$CONFIG: tasks.t.exec.sandbox.allow.pty must be a boolean": [
@@ -5765,7 +5812,7 @@
           "[\"A=B\"]",
           "[\"A*\"]"
         ],
-        "$CONFIG: tasks.t.exec.sandbox.ignore has unknown field \"x\" (allowed: network, read, systemInfo, write)": [
+        "$CONFIG: tasks.t.exec.sandbox.ignore has unknown field \"x\" (allowed: machLookup, network, operations, read, systemInfo, write)": [
           "{\"x\":\"y\"}"
         ]
       },
@@ -5902,6 +5949,84 @@
           "[\"vfs.disk-space\"]"
         ],
         "$CONFIG: tasks.t.exec.sandbox.ignore.systemInfo must be an array of non-empty strings": [
+          "null",
+          "true",
+          "false",
+          "0",
+          "1",
+          "1.5",
+          "-1",
+          "65536",
+          "2147483648",
+          "\"\"",
+          "\"x\"",
+          "\"(\"",
+          "\"30d\"",
+          "\"10G\"",
+          "\"10\"",
+          "[\"\"]",
+          "[1]",
+          "[3000]",
+          "{}",
+          "{\"x\":\"y\"}"
+        ]
+      },
+      "tasks.*.exec.sandbox.ignore.machLookup": {
+        "ok": [
+          "<absent>",
+          "[]",
+          "[\"x\"]",
+          "[\"/x\"]",
+          "[\"!/x\"]",
+          "[\"../x\"]",
+          "[\"!x\"]",
+          "[\"!!x\",\"y\"]",
+          "[\".\"]",
+          "[\"**\"]",
+          "[\"A=B\"]",
+          "[\"A*\"]",
+          "[\"com.apple.x\"]"
+        ],
+        "$CONFIG: tasks.t.exec.sandbox.ignore.machLookup must be an array of non-empty strings": [
+          "null",
+          "true",
+          "false",
+          "0",
+          "1",
+          "1.5",
+          "-1",
+          "65536",
+          "2147483648",
+          "\"\"",
+          "\"x\"",
+          "\"(\"",
+          "\"30d\"",
+          "\"10G\"",
+          "\"10\"",
+          "[\"\"]",
+          "[1]",
+          "[3000]",
+          "{}",
+          "{\"x\":\"y\"}"
+        ]
+      },
+      "tasks.*.exec.sandbox.ignore.operations": {
+        "ok": [
+          "<absent>",
+          "[]",
+          "[\"x\"]",
+          "[\"/x\"]",
+          "[\"!/x\"]",
+          "[\"../x\"]",
+          "[\"!x\"]",
+          "[\"!!x\",\"y\"]",
+          "[\".\"]",
+          "[\"**\"]",
+          "[\"A=B\"]",
+          "[\"A*\"]",
+          "[\"iokit-open*\"]"
+        ],
+        "$CONFIG: tasks.t.exec.sandbox.ignore.operations must be an array of non-empty strings": [
           "null",
           "true",
           "false",

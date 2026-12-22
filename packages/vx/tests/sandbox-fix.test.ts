@@ -4,6 +4,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import type { SandboxViolation } from '../src/exec/index.js'
 import {
+  keptOnMac,
   nestedWritesHint,
   othersOutputsHint,
   rootFileWriteHint,
@@ -11,7 +12,7 @@ import {
   type OutputOwner,
 } from '@vzn/vx-sandbox/testing'
 import { CREDENTIAL_STORES } from '@vzn/vx-sandbox/testing'
-import { homeSpelling } from '../src/sandbox/paths.js'
+import { homeSpelling, toRealPath } from '../src/sandbox/paths.js'
 import { refusedWrites } from '@vzn/vx-sandbox/testing'
 import { validateProjectConfig } from '../src/workspace/config-schema.js'
 
@@ -238,6 +239,43 @@ describe('sandboxFix', () => {
       ])
     },
   )
+
+  // macOS names no host in a socket's record: `remote:*` pasted as a host
+  // was refused by `vx lock`.
+  it("names a grant for a socket's record only where one follows from it", () => {
+    const at = (line: string, target: string) =>
+      sandboxFix([v(`deny(1) ${line} ${target}`, ['network'], target)], dir, dir)
+    expect(at('network-outbound', 'remote:*:443')).toBeUndefined()
+    expect(at('network-outbound', '/private/var/run/mDNSResponder')).toBeUndefined()
+    expect(at('network-outbound', '/tmp/db.sock')).toEqual({ unixSockets: ['/tmp/db.sock'] })
+    expect(at('network-outbound', 'remote:localhost:5432')).toEqual({ network: ['localhost:5432'] })
+    expect(at('network-bind', 'local:*:0')).toEqual({ localBinding: true })
+    expect(at('network-inbound', 'local:*:80')).toEqual({ localBinding: true })
+  })
+
+  it('names a service a task offers without its process id', () => {
+    const denial = (op: string, name: string) => v(`deny(1) ${op} ${name}`, ['machLookup'], name)
+    expect(
+      sandboxFix(
+        [denial('mach-register', 'org.x.Server.6672'), denial('mach-lookup', 'com.y.1')],
+        dir,
+        dir,
+      ),
+    ).toEqual({ machRegister: ['org.x.Server.*'], machLookup: ['com.y.1'] })
+  })
+
+  // `git init` in a granted folder was told to grant that folder again.
+  it('grants no write to a file the sandbox keeps, and says so', () => {
+    const p = path.join(toRealPath(dir), 'dist/g/.git/hooks/commit-msg.sample')
+    const denial = v(`deny(1) file-write-create ${p}`, ['write'], p)
+    expect(sandboxFix([denial], dir, dir)).toBeUndefined()
+    const kept = (allowWrite: string[]) =>
+      keptOnMac([denial], { allowWrite }, dir).map((h) => [h.hint, h.line])
+    expect(kept([path.join(toRealPath(dir), 'dist')])).toEqual([
+      [true, expect.stringMatching(/dist\/g\/\.git\/hooks\/commit-msg\.sample.*no grant makes/)],
+    ])
+    expect(kept([])).toEqual([])
+  })
 
   it('grants the folder once a respelled negation takes it back', () => {
     const denial = v('deny(1) file-write-create', ['write'], path.join(dir, 'src/gen.js'))

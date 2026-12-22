@@ -261,7 +261,7 @@ Each path is one short page, with a real run to compare against.
 sandbox: {
   allow: { /* what the task may do, below */ },
   deny: { network: [] },
-  ignore: { read: [], write: [], systemInfo: [], network: [] },
+  ignore: { read: [], write: [], systemInfo: [], network: [], machLookup: [], operations: [] },
   hermetic: false,
   weakerWhenNested: false,
   weakerNetworkIsolation: false,
@@ -272,7 +272,7 @@ sandbox: {
 | --- | --- |
 | `allow` | What the task may read, write and reach. Every key below. Default: nothing. |
 | `deny` | Hosts refused even when `allow.network` matches them. Takes `network` only. Default: none. |
-| `ignore` | Violations left out of the report, by `read`, `write`, `systemInfo`, `network`. Grants nothing. Default: none. |
+| `ignore` | Violations left out of the report, by `read`, `write`, `systemInfo`, `network`, `machLookup`, or `operations` for any other (macOS). Grants nothing. Default: none. |
 | `hermetic` | Refuse reads outside the workspace too, except `allow.read` and the shell. Default: `false`. |
 | `weakerWhenNested` | Linux: a weaker sandbox when vx itself runs in a container or sandbox. Without it, nesting fails the task. Default: `false`. |
 | `weakerNetworkIsolation` | macOS: the task may ask the system to check certificates. A host in `allow.network` brings it. Default: `false`. |
@@ -293,7 +293,8 @@ Every key starts closed: no paths, no hosts, `false`.
 | `localBinding` | `true` to bind localhost ports (Linux needs no grant); a port list also makes them reachable from outside. `localBinding: [5173]` |
 | `unixSockets` | `true`, or socket paths (Linux: any path). `unixSockets: ['/var/run/docker.sock']` |
 | `systemInfo` | system info names a tool asks for. `systemInfo: ['vfs.disk-space']` |
-| `machLookup` | macOS services a tool looks up. `machLookup: ['com.apple.FSEvents']` |
+| `machLookup` | macOS services a tool looks up; a `*` at the end takes any that start so. `machLookup: ['com.apple.FSEvents']` |
+| `machRegister` | macOS services a tool offers to its own processes, as a browser does. `machRegister: ['org.chromium.*']` |
 | `pty` | a terminal, for a tool that needs one. `pty: true` |
 | `gitConfig` | write `.git/config` of a repository inside a write grant, for this task only. The workspace's own `.git` stays read-only. `gitConfig: true` |
 | `writeRoot` | write anywhere in the workspace root, for a task of the root's own project (a `make` writing objects beside its sources). Linux only. `.git`, `.vx` and the other projects stay read-only. `writeRoot: true` |

@@ -2245,7 +2245,8 @@ exec: {
 | `allow.systemInfo`       | `string[]`            | `[]`    | macOS: sysctl names it may read (`['vfs.disk-space']`).                                                                                                                                                                                                                                                                                                                                                             |
 | `allow.unixSockets`      | `true \| string[]`    | none    | Unix sockets it may open (Docker, ssh-agent, a database): `true` for all, or paths as `read` takes them (`['~/.docker/run/docker.sock']`). Linux allows any path once granted.                                                                                                                                                                                                                                      |
 | `allow.localBinding`     | `boolean \| number[]` | `false` | Ports on localhost it may listen on: `true`, or a list (`[4173]`), which also exposes those ports to your machine.                                                                                                                                                                                                                                                                                                  |
-| `allow.machLookup`       | `string[]`            | `[]`    | macOS: mach service names it may look up (`['com.apple.FSEvents']`).                                                                                                                                                                                                                                                                                                                                                |
+| `allow.machLookup`       | `string[]`            | `[]`    | macOS: mach service names it may look up (`['com.apple.FSEvents']`); a `*` at the end takes any that start so.                                                                                                                                                                                                                                                                                                      |
+| `allow.machRegister`     | `string[]`            | `[]`    | macOS: mach service names it may offer to its own processes (`['org.example.*']`).                                                                                                                                                                                                                                                                                                                                  |
 | `allow.pty`              | `boolean`             | `false` | `true` lets it open a terminal (a TTY).                                                                                                                                                                                                                                                                                                                                                                             |
 | `allow.gitConfig`        | `boolean`             | `false` | `true` lets it write `.git/config` of a repository inside a write grant (a project that is its own repository). The workspace's own `.git` stays read-only.                                                                                                                                                                                                                                                         |
 | `allow.writeRoot`        | `boolean`             | `false` | `true` lets a task of the workspace root's own project write anywhere in the root (a `make` writing objects beside its sources); `.git`, `.vx`, the other projects and shell, editor and agent config files stay read-only, and one of those the task makes fails it. A folder holding a project (`packages/`) cannot be moved or given new entries; its other folders stay writable. Linux only: macOS refuses it. |
@@ -2255,6 +2256,8 @@ exec: {
 | `ignore.read`            | `string[]`            | `[]`    | Paths of refused reads to leave out, and of a dependency's undeclared files read (`['~/.cache/probe']`).                                                                                                                                                                                                                                                                                                            |
 | `ignore.write`           | `string[]`            | `[]`    | Paths of refused writes to leave out (`['*.bun-build']`).                                                                                                                                                                                                                                                                                                                                                           |
 | `ignore.systemInfo`      | `string[]`            | `[]`    | macOS: sysctl names of refused reads to leave out (`['hw.memsize']`).                                                                                                                                                                                                                                                                                                                                               |
+| `ignore.machLookup`      | `string[]`            | `[]`    | macOS: mach service names of refused lookups and offers to leave out (`['com.apple.dock.*']`).                                                                                                                                                                                                                                                                                                                      |
+| `ignore.operations`      | `string[]`            | `[]`    | macOS: any other refused operation to leave out, as the report names it (`['iokit-open*', 'hid-control']`).                                                                                                                                                                                                                                                                                                         |
 | `ignore.network`         | `string[]`            | `[]`    | Refused connections to leave out, as `'<host>:<port>'` (`['telemetry.example.com:443']`).                                                                                                                                                                                                                                                                                                                           |
 | `hermetic`               | `boolean`             | `false` | `true`: outside the workspace it reads only what `allow.read` names, so a tool on the machine cannot be used unseen.                                                                                                                                                                                                                                                                                                |
 | `weakerWhenNested`       | `boolean`             | `false` | Linux: `true` lets the sandbox run where vx itself runs in a container or another sandbox; the task then sees the host's `/proc`.                                                                                                                                                                                                                                                                                   |
@@ -2287,7 +2290,8 @@ interface SandboxGrants {
   systemInfo?: readonly string[] // sysctl names, e.g. 'vfs.disk-space'; each grants system-info and sysctl-read (macOS)
   unixSockets?: true | readonly string[] // AF_UNIX bind/connect, all or by path (Linux: any path)
   localBinding?: boolean | readonly number[] // bind localhost ports (macOS: and reach any; Linux binds in the task's own network, no grant needed); a list also exposes them to the host (a port the host or another running task already holds fails the task)
-  machLookup?: readonly string[] // mach global-names (macOS)
+  machLookup?: readonly string[] // mach global-names (macOS); a trailing `*` takes any that start so
+  machRegister?: readonly string[] // mach global-names it may offer, its own processes look up (macOS)
   pty?: boolean // acquire a TTY
   gitConfig?: boolean // write .git/config of a repository inside a write grant (this task only)
   writeRoot?: boolean // write anywhere in the workspace root; the root's own project only; .git, .vx and other projects stay read-only
@@ -2298,6 +2302,8 @@ interface SandboxIgnore {
   write?: readonly string[]
   systemInfo?: readonly string[]
   network?: readonly string[] // '<host>:<port>'
+  machLookup?: readonly string[] // mach global-names (macOS)
+  operations?: readonly string[] // any other refused operation, as the report names it (macOS)
 }
 ```
 
@@ -2717,8 +2723,9 @@ list names)`, and the `fix:` line names `localhost:<port>`.
 **Ignoring a report**
 
 - `ignore: { read: ['~/.cache/probe'] }`: patterns per class a refusal
-  is reported in, `read`, `write`, `systemInfo` or `network`, the class
-  of the grant that would have allowed it.
+  is reported in: `read`, `write`, `systemInfo`, `network`, `machLookup`.
+- `ignore: { operations: ['iokit-open*'] }`: a refusal no grant covers,
+  by the operation the report names, with or without what it was on.
 - `ignore: { env: [] }` is refused: any other class name is.
 - An ignored touch is still refused; only the report leaves it out.
 
@@ -3968,6 +3975,8 @@ export default defineProject({
             writeRoot: false,
             systemInfo: ['hw.memsize'],
             machLookup: ['com.apple.SecurityServer'],
+            // The browser's processes find each other through a service it offers.
+            machRegister: ['org.chromium.*'],
           },
           weakerNetworkIsolation: false,
           weakerWhenNested: false,

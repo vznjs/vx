@@ -1491,8 +1491,8 @@ export async function runCommand(opts: RunOptions): Promise<RunResult> {
   const late =
     opts.signal?.aborted === true ? stopLate(proc, stopSignal(opts.signal.reason)) : undefined
   opts.onSpawn?.(proc.pid)
-  // Linux: the tree sampled while running has the task's own live sum.
-  const watch = process.platform === 'linux' ? watchTree(proc.pid) : undefined
+  // The tree sampled while running has the task's own live sum.
+  const watch = watchTree(proc.pid)
   const timeout = armTimeout(proc, opts.timeoutMs)
   const ac = new AbortController()
   const [out, err] = pipes.streams(proc)
@@ -1534,7 +1534,7 @@ export async function runCommand(opts: RunOptions): Promise<RunResult> {
   if (proc.signalCode !== null && !stoppedAtExit) sweepDeadShell(proc, false)
   // Stopped at the exit, before any return below: a watch left on kept
   // its timer reading /proc for the rest of the run.
-  const looked = watch?.stop()
+  const looked = watch.stop()
   restoreModes?.()
   await timeout.settle()
   let cut = false

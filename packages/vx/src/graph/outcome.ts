@@ -229,6 +229,12 @@ export interface SandboxFix {
   systemInfo?: string[]
   /** macOS: services the task looked up. */
   machLookup?: string[]
+  /** macOS: services the task offered to its own processes. */
+  machRegister?: string[]
+  /** Unix sockets it opened. */
+  unixSockets?: string[]
+  /** It listened on a port of this machine. */
+  localBinding?: true
   /** Credential paths denied and left out of the grants: an agent applies the fix as given. */
   withheld?: string[]
 }

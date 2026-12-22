@@ -1205,15 +1205,13 @@ describe('sandbox refusals the sweep found unheld (item 653)', () => {
       { ignore: { network: true } },
       `${W}.sandbox.ignore.network must be an array of non-empty strings`,
     ],
-    // A denial is classed read, write, systemInfo or network: every other
-    // grant name loaded here and silenced nothing (D-4).
-    ...['machLookup', 'unixSockets', 'localBinding', 'pty', 'gitConfig'].map(
-      (f): [string, unknown, string] => [
-        `ignore.${f}`,
-        { ignore: { [f]: ['x'] } },
-        `${W}.sandbox.ignore has unknown field "${f}" (allowed: network, read, systemInfo, write)`,
-      ],
-    ),
+    // Every grant name no denial is classed as loaded here and silenced
+    // nothing (D-4).
+    ...['unixSockets', 'localBinding', 'pty', 'gitConfig'].map((f): [string, unknown, string] => [
+      `ignore.${f}`,
+      { ignore: { [f]: ['x'] } },
+      `${W}.sandbox.ignore has unknown field "${f}" (allowed: machLookup, network, operations, read, systemInfo, write)`,
+    ]),
   ]
   for (const f of ['read', 'write']) {
     it(`refuses a NUL byte in allow.${f} at the boundary`, () => {

@@ -47,6 +47,7 @@ export interface ResolvedSandboxConfig {
   unixSockets?: true | readonly string[]
   localBinding?: boolean | readonly number[]
   machLookup?: readonly string[]
+  machRegister?: readonly string[]
   pty?: boolean
   gitConfig?: boolean
   /**
@@ -77,6 +78,8 @@ export interface ResolvedSandboxConfig {
     write?: readonly string[]
     systemInfo?: readonly string[]
     network?: readonly string[]
+    machLookup?: readonly string[]
+    operations?: readonly string[]
   }
 }
 
