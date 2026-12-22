@@ -1,4 +1,6 @@
 {
+  "watch/finder-ignored-env-link-edit-reruns": "major",
+  "watch/finder-ignored-env-file-edit-reruns": "major",
   "cache/finder-uncached-generator-behind-a-build-with-a-command": "critical",
   "cache/finder-uncached-generator-behind-a-commandless-build": "critical",
   "cache/finder-uncached-generator-in-a-project-with-no-build": "critical",

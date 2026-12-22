@@ -90,6 +90,44 @@ const saves = (id: string, workspace: WorkspaceSpec) =>
     ],
   })
 
+const dotenv = (id: string, link: boolean) =>
+  defineCase({
+    id,
+    category: 'watch',
+    kind: 'correctness',
+    title: 'A watch builds again when a git-ignored .env its task names is edited',
+    why: 'The package names `.env` in its inputs, so an edit of it changes the build. Whether the file is there itself or as a link to the one at the workspace root changes nothing for the user: they save the file and expect the build to follow.',
+    from: FROM,
+    workspace: {
+      projects: {
+        app: {
+          tasks: {
+            build: {
+              command: 'mkdir -p dist && cat .env src/a.txt > dist/o.txt',
+              inputs: ['src/**', '.env'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'src/a.txt': 'a\n', '.gitignore': 'dist/\n.env\n' },
+        },
+      },
+      files: { '.env': 'A=1\n' },
+    },
+    steps: [
+      link ? { link: { 'packages/app/.env': '../../.env' } } : { sh: 'cp .env packages/app/.env' },
+      {
+        watch: 'build',
+        phases: [
+          { expect: { files: { [APP]: 'A=1\na\n' } } },
+          {
+            write: { [link ? '.env' : 'packages/app/.env']: 'A=2\n' },
+            expect: { files: { [APP]: 'A=2\na\n' } },
+          },
+        ],
+      },
+    ],
+  })
+
 const BY_HAND: TaskSpec = { dependsOn: ['^build', 'generate'], inputs: ['**'] }
 
 export default [
@@ -168,4 +206,7 @@ export default [
       { run: 'build', expect: { exit: 0, files: { [APP]: '2\ns1\ns1\n' } } },
     ],
   }),
+  dotenv('watch/finder-ignored-env-link-edit-reruns', true),
+  // The control: the same file, no link.
+  dotenv('watch/finder-ignored-env-file-edit-reruns', false),
 ]
