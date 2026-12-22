@@ -1,0 +1,122 @@
+diff --git a/packages/vx-migrate/src/glob-grammar.ts b/packages/vx-migrate/src/glob-grammar.ts
+index 14422fac6..b43408170 100644
+--- a/packages/vx-migrate/src/glob-grammar.ts
++++ b/packages/vx-migrate/src/glob-grammar.ts
+@@ -22,9 +22,10 @@ export function minimatchToVx(glob: string, negated: boolean): string | null {
+     const alts = body.split('|')
+     if (alts.some((a) => /[{},]/.test(a))) return '\0'
+     if (kind === '?') return `{${alts.join(',')},}`
+-    if (kind === '@') return `{${alts.join(',')}}`
++    const one = alts.length === 1 ? alts[0]! : `{${alts.join(',')}}`
++    if (kind === '@') return one
+     if (!negated || kind === '!') return '\0'
+-    return kind === '+' ? `{${alts.join(',')}}` : `{${alts.join(',')},}`
++    return kind === '+' ? one : `{${alts.join(',')},}`
+   })
+   return out.includes('\0') || /[?@+*!]\(/.test(out) ? null : out
+ }
+diff --git a/packages/vx-migrate/src/nx/nx-map.ts b/packages/vx-migrate/src/nx/nx-map.ts
+index 542d9fde7..a864443ad 100644
+--- a/packages/vx-migrate/src/nx/nx-map.ts
++++ b/packages/vx-migrate/src/nx/nx-map.ts
+@@ -43,6 +43,7 @@ import {
+   excludeSiblingOutputs,
+   excludeWorkspaceOutputs,
+   resolveSharedOutputs,
++  uncachedOutputs,
+   resolveSharedWorkspaceOutputs,
+   wildcardOutput,
+   wildcardTodo,
+@@ -1296,7 +1297,7 @@ function buildTask(
+       outputs['workspaceFiles'] = withoutTakenBackBut(wsOutFiles, namedOut, negOut)
+     task['outputs'] = outputs
+     task['cache'] = true
+-  }
++  } else uncachedOutputs.set(task, outFiles)
+ 
+   const generated: GeneratedTask = { name: variant.name, todos, task }
+   if (cacheEnabled && readsDependents)
+diff --git a/packages/vx-migrate/src/shared-outputs.ts b/packages/vx-migrate/src/shared-outputs.ts
+index dbbd817f0..465be1016 100644
+--- a/packages/vx-migrate/src/shared-outputs.ts
++++ b/packages/vx-migrate/src/shared-outputs.ts
+@@ -242,12 +242,55 @@ function takenBack(c: Cached, g: string): boolean {
+ const hits = (k: Cached, ga: string, gb: string): boolean =>
+   !k.back.has(gb) && outputsOverlap(ga, gb)
+ 
++/** What an uncached task declares it writes; its config carries no outputs, so no clash was seen. */
++export const uncachedOutputs = new WeakMap<object, string[]>()
++
++/**
++ * A cached task that adds to a tree a task before it wrote (ngrx's `build`
++ * after `build-package`, both `dist`): its clean would delete that work, so
++ * it runs uncached and cleans nothing.
++ */
++function keepEarlierWork(tasks: GeneratedTask[]): void {
++  const writes = tasks.map((t, i) => ({
++    index: i,
++    files:
++      cachedOutputs(t, i)?.files ??
++      (t.task === null ? [] : (uncachedOutputs.get(t.task) ?? []).filter((g) => !g.startsWith('!'))),
++  }))
++  tasks.forEach((t, i) => {
++    const c = cachedOutputs(t, i)
++    if (c === null) return
++    for (const w of writes) {
++      if (w.index === i) continue
++      const pair = w.files
++        .flatMap((ga) => c.files.map((gb) => [ga, gb] as const))
++        .find(
++          ([ga, gb]) =>
++            outputsOverlap(ga, gb) &&
++            !separable(ga, gb) &&
++            !c.neg.some((n) => outputCovers(n, ga)) &&
++            !(isLiteralPattern(ga) && TSBUILDINFO.test(ga)) &&
++            !(isLiteralPattern(gb) && TSBUILDINFO.test(gb)),
++        )
++      if (pair === undefined || !reaches(tasks, i, w.index)) continue
++      uncache(t.task!)
++      t.todos.push(
++        `declares the output ${sharing(pair[1], pair[0], JSON.stringify(tasks[w.index]!.name))} and runs after it — ` +
++          "vx cleans a cached task's outputs before it runs, which would delete that task's work; " +
++          'this one runs uncached. Give it its own output path to cache it.',
++      )
++      return
++    }
++  })
++}
++
+ /**
+  * Uncache every task whose declared outputs overlap a keeper's, in place,
+  * and return the tasks. Deterministic: keepers are chosen in declaration
+  * order, so the same graph maps the same way every run.
+  */
+ export function resolveSharedOutputs(tasks: GeneratedTask[]): GeneratedTask[] {
++  keepEarlierWork(tasks)
+   const cached: Cached[] = []
+   tasks.forEach((t, i) => {
+     const c = cachedOutputs(t, i)
+diff --git a/packages/vx-migrate/src/turbo/turbo-map.ts b/packages/vx-migrate/src/turbo/turbo-map.ts
+index afba3442f..f759b7fe1 100644
+--- a/packages/vx-migrate/src/turbo/turbo-map.ts
++++ b/packages/vx-migrate/src/turbo/turbo-map.ts
+@@ -38,6 +38,7 @@ import {
+   excludeSiblingOutputs,
+   excludeWorkspaceOutputs,
+   resolveSharedOutputs,
++  uncachedOutputs,
+   resolveSharedWorkspaceOutputs,
+   uncache,
+   unkey,
+@@ -2310,7 +2311,10 @@ function buildTask(
+   // Turbo keys every task on its inputs, cached or not, and a dependant
+   // folds that key: an uncached task's inputs still move its dependants.
+   task['inputs'] = inputs
+-  if (!cacheEnabled) return { name, todos, task, uses }
++  if (!cacheEnabled) {
++    uncachedOutputs.set(task, [...(def.outputs ?? [])])
++    return { name, todos, task, uses }
++  }
+ 
+   const outFiles: string[] = []
+   const zeroed = new Set<string>()

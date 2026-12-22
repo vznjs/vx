@@ -18,26 +18,36 @@ jobs:
       fail-fast: false
       matrix:
         r:
-          - { name: ngp, url: 'https://github.com/ng-primitives/ng-primitives', pm: pnpm, plug: nx }
-          - { name: tldraw, url: 'https://github.com/tldraw/tldraw', pm: pnpm, plug: nx }
-          - { name: hono, url: 'https://github.com/honojs/middleware', pm: pnpm, plug: nx }
-          - { name: sentry, url: 'https://github.com/getsentry/sentry-javascript', pm: pnpm, plug: nx }
-          - { name: remotion, url: 'https://github.com/remotion-dev/remotion', pm: pnpm, plug: nx }
-          - { name: taiga, url: 'https://github.com/taiga-family/taiga-ui', pm: pnpm, plug: nx }
-          - { name: nx-dotnet, url: 'https://github.com/nx-dotnet/nx-dotnet', pm: pnpm, plug: nx }
-          - { name: rxangular, url: 'https://github.com/rx-angular/rx-angular', pm: pnpm, plug: nx }
-          - { name: angular-three, url: 'https://github.com/angular-threejs/angular-three', pm: pnpm, plug: nx }
-          - { name: testing-library, url: 'https://github.com/testing-library/angular-testing-library', pm: pnpm, plug: nx }
-          - { name: novu, url: 'https://github.com/novuhq/novu', pm: pnpm, plug: nx }
-          - { name: redwood, url: 'https://github.com/cedarjs/cedar', pm: pnpm, plug: nx }
-          - { name: aws-pt, url: 'https://github.com/awslabs/nx-plugin-for-aws', pm: pnpm, plug: nx }
-          - { name: lingui, url: 'https://github.com/lingui/js-lingui', pm: pnpm, plug: nx }
-          - { name: million, url: 'https://github.com/TanStack/router', pm: pnpm, plug: nx }
-          - { name: code-pushup, url: 'https://github.com/code-pushup/cli', pm: pnpm, plug: nx }
-          - { name: nx-extend, url: 'https://github.com/TriPSs/nx-extend', pm: pnpm, plug: nx }
-          - { name: docusign, url: 'https://github.com/zenstackhq/zenstack', pm: pnpm, plug: nx }
-          - { name: mikro, url: 'https://github.com/nestjs/nest-cli', pm: pnpm, plug: nx }
-          - { name: form, url: 'https://github.com/TanStack/form', pm: pnpm, plug: nx }
+          - { name: ngp, url: 'https://github.com/ng-primitives/ng-primitives', pm: pnpm, plug: nx, trial: 0 }
+          - { name: ngrx, url: 'https://github.com/ngrx/platform', pm: pnpm, plug: nx, trial: 0 }
+          - { name: transloco, url: 'https://github.com/jsverse/transloco', pm: pnpm, plug: nx, trial: 0 }
+          - { name: lerna, url: 'https://github.com/lerna/lerna', pm: pnpm, plug: nx, trial: 0 }
+          - { name: analog, url: 'https://github.com/analogjs/analog', pm: pnpm, plug: nx, trial: 0 }
+          - { name: ngxtension, url: 'https://github.com/ngxtension/ngxtension-platform', pm: pnpm, plug: nx, trial: 0 }
+          - { name: nx-dotnet, url: 'https://github.com/nx-dotnet/nx-dotnet', pm: pnpm, plug: nx, trial: 0 }
+          - { name: rxangular, url: 'https://github.com/rx-angular/rx-angular', pm: pnpm, plug: nx, trial: 0 }
+          - { name: angular-three, url: 'https://github.com/angular-threejs/angular-three', pm: pnpm, plug: nx, trial: 0 }
+          - { name: typescript-eslint, url: 'https://github.com/typescript-eslint/typescript-eslint', pm: pnpm, plug: nx, trial: 0 }
+          - { name: ngp-fix, url: 'https://github.com/ng-primitives/ng-primitives', pm: pnpm, plug: nx, trial: 1 }
+          - { name: ngrx-fix, url: 'https://github.com/ngrx/platform', pm: pnpm, plug: nx, trial: 1 }
+          - { name: transloco-fix, url: 'https://github.com/jsverse/transloco', pm: pnpm, plug: nx, trial: 1 }
+          - { name: lerna-fix, url: 'https://github.com/lerna/lerna', pm: pnpm, plug: nx, trial: 1 }
+          - { name: analog-fix, url: 'https://github.com/analogjs/analog', pm: pnpm, plug: nx, trial: 1 }
+          - { name: ngxtension-fix, url: 'https://github.com/ngxtension/ngxtension-platform', pm: pnpm, plug: nx, trial: 1 }
+          - { name: nx-dotnet-fix, url: 'https://github.com/nx-dotnet/nx-dotnet', pm: pnpm, plug: nx, trial: 1 }
+          - { name: rxangular-fix, url: 'https://github.com/rx-angular/rx-angular', pm: pnpm, plug: nx, trial: 1 }
+          - { name: angular-three-fix, url: 'https://github.com/angular-threejs/angular-three', pm: pnpm, plug: nx, trial: 1 }
+          - { name: typescript-eslint-fix, url: 'https://github.com/typescript-eslint/typescript-eslint', pm: pnpm, plug: nx, trial: 1 }
+          - { name: sentry, url: 'https://github.com/getsentry/sentry-javascript', pm: pnpm, plug: nx, trial: 0 }
+          - { name: novu, url: 'https://github.com/novuhq/novu', pm: pnpm, plug: nx, trial: 0 }
+          - { name: cedar, url: 'https://github.com/cedarjs/cedar', pm: pnpm, plug: nx, trial: 0 }
+          - { name: aws-pt, url: 'https://github.com/awslabs/nx-plugin-for-aws', pm: pnpm, plug: nx, trial: 0 }
+          - { name: code-pushup, url: 'https://github.com/code-pushup/cli', pm: pnpm, plug: nx, trial: 0 }
+          - { name: nx-extend, url: 'https://github.com/TriPSs/nx-extend', pm: pnpm, plug: nx, trial: 0 }
+          - { name: tldraw, url: 'https://github.com/tldraw/tldraw', pm: pnpm, plug: nx, trial: 0 }
+          - { name: hono, url: 'https://github.com/honojs/middleware', pm: pnpm, plug: nx, trial: 0 }
+          - { name: zenstack, url: 'https://github.com/zenstackhq/zenstack', pm: pnpm, plug: nx, trial: 0 }
+          - { name: remotion, url: 'https://github.com/remotion-dev/remotion', pm: pnpm, plug: nx, trial: 0 }
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -54,7 +64,8 @@ jobs:
       - name: Probe
         env:
           TASKS: build
-          KEEPDIR: ${{ matrix.r.name == 'ngp' && 'dist' || '' }}
+          TRIAL: ${{ matrix.r.trial }}
+          KEEPDIR: ${{ startsWith(matrix.r.name, 'ngp') && 'dist' || '' }}
           NAME: ${{ matrix.r.name }}
           URL: ${{ matrix.r.url }}
           PM: ${{ matrix.r.pm }}
