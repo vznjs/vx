@@ -251,6 +251,7 @@ import type { CoreRunOptions, HeldPersistent, RunOptions, RunSummary } from './o
 import { withRunSettings } from './run-settings.js'
 import { KeyedTasks } from './upstream-inputs.js'
 import { backdateOutputs } from './input-recheck.js'
+import { clearKeptNotes } from './kept-notes.js'
 import { taskPolicy } from './task-policy.js'
 import { markAllowed } from './allowed-failure.js'
 import { cacheFacts, taskArtifacts } from './task-artifacts.js'
@@ -1859,6 +1860,7 @@ async function runOnBus(
       const p = taskPolicy(dep)
       await backdateOutputs(dep, p.outputs, p.wsOutputs)
     }
+    clearKeptNotes(keyedTasks)
     stop.graphDone()
     reprioritize = undefined
     graphOver = true
