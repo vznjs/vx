@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import {
+  allowedCores,
   cgroupCpuQuota,
   cgroupMemoryLimitBytes,
   machineMemoryBytes,
@@ -181,5 +182,17 @@ describe('the machine as this process may use it', () => {
     expect(machineMemoryBytes()).toBeGreaterThan(0)
     expect(machineParallelism()).toBeLessThanOrEqual(Math.max(1, navigator.hardwareConcurrency))
     expect(machineParallelism()).toBeGreaterThanOrEqual(1)
+  })
+})
+
+describe('allowedCores', () => {
+  it.skipIf(process.platform !== 'linux')('counts the cores the kernel lets it run on', () => {
+    const known = Math.max(1, navigator.hardwareConcurrency)
+    file('status', `Name:\tvx\nCpus_allowed_list:\t0-${os.cpus().length - 1}\n`)
+    expect(allowedCores(path.join(root, 'status'))).toBe(Math.max(known, os.cpus().length))
+    // Cores the machine could hold are not cores it has.
+    file('status', 'Cpus_allowed_list:\t0-1023\n')
+    expect(allowedCores(path.join(root, 'status'))).toBe(Math.max(known, os.cpus().length))
+    expect(allowedCores(path.join(root, 'absent'))).toBe(known)
   })
 })

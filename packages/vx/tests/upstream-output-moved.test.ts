@@ -80,7 +80,7 @@ it('a dependency output a checkout puts back mid-run leaves the dependant unsave
   await writeFile(path.join(marks, 'go'), '')
   expect((await running).ok).toBe(true)
   expect(status.filter((l) => l.includes('changed while it ran'))).toEqual([
-    '[vx] app#build: an output of lib#build changed while it ran (the task itself, a checkout, a stash, another process) — the result stands, but is not saved under a key that names the bytes it was built from',
+    '[vx] app#build: an output of lib#build changed while it ran (the task itself, a checkout, a stash, another process): `packages/lib/dist/o` — the result stands, but is not saved under a key that names the bytes it was built from',
   ])
 
   // Before the fix: app#build was up-to-date here and kept lib's old bytes.
@@ -210,7 +210,7 @@ it.skipIf(!rawNamesWork())(
     expect((await running).ok).toBe(true)
     expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('OTHER\n')
     expect(status.filter((l) => l.includes('changed while it ran'))).toEqual([
-      '[vx] app#build: an output of lib#build changed while it ran (the task itself, a checkout, a stash, another process) — the result stands, but is not saved under a key that names the bytes it was built from',
+      '[vx] app#build: an output of lib#build changed while it ran (the task itself, a checkout, a stash, another process): `packages/lib/dist/cur` — the result stands, but is not saved under a key that names the bytes it was built from',
     ])
   },
   30_000,
@@ -355,7 +355,7 @@ it('a dependant that deletes its dependency output is named among the causes', a
   await writeFile(path.join(root, '.gitignore'), '.vx/cache/\ndist/\n')
   expect((await run({ cwd: root, tasks: ['build'], log: logger })).ok).toBe(true)
   expect(status.filter((l) => l.includes('changed while it ran'))).toEqual([
-    '[vx] app#build: an output of lib#build changed while it ran (the task itself, a checkout, a stash, another process) — the result stands, but is not saved under a key that names the bytes it was built from',
+    '[vx] app#build: an output of lib#build changed while it ran (the task itself, a checkout, a stash, another process): `packages/lib/dist/junk` — the result stands, but is not saved under a key that names the bytes it was built from',
   ])
 }, 30_000)
 

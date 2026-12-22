@@ -123,6 +123,7 @@ function baseArgs(b: Bench, n: TaskNode, log: Logger, run: Partial<RunContext> =
       workspaceRoot: b.root,
       cache: b.cache,
       runStartHrTimeNs: process.hrtime.bigint(),
+      runStartedAtMs: Date.now(),
       keyedProjects: () => new Set<string>(),
       ...run,
     },

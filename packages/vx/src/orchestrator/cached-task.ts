@@ -337,7 +337,12 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
     }
   }
   if (isLocalExecutor(args.executor)) await noteKept(args)
-  const ran = await runAttempts(m, wallclockStartNs)
+  let ran: Awaited<ReturnType<typeof runAttempts>>
+  try {
+    ran = await runAttempts(m, wallclockStartNs)
+  } finally {
+    m.guard.dropFound()
+  }
   m.guard.noteLeft()
   if ('outcome' in ran) return ran.outcome
   // A failure saves no entry: its key's rows are kept as an uncached task's,

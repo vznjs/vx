@@ -37,8 +37,7 @@ export async function noteKept(args: ExecuteArgs): Promise<void> {
   try {
     mkdirSync(dir, { recursive: true })
     // The run's start: the key was taken before this, and an edit since then is not in it.
-    const ranMs = Number(process.hrtime.bigint() - args.run.runStartHrTimeNs) / 1e6
-    writeFileSync(file, String(Date.now() - ranMs))
+    writeFileSync(file, String(args.run.runStartedAtMs))
   } catch {
     // A tree vx cannot write: the run goes on as it did without a note.
   }

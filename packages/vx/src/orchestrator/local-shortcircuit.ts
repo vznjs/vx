@@ -44,7 +44,13 @@
 import { normalizeGlob, relPosix, span, staticPrefix } from '../util/index.js'
 import type { CacheEntry, CacheLayer, GitFilesCache } from '../cache/index.js'
 import type { TaskNode } from '../graph/index.js'
-import { deriveStableKeys, literalPrefix, rederiveKeys } from './stable-keys.js'
+import {
+  deriveStableKeys,
+  literalPrefix,
+  rederiveKeys,
+  type StableKey,
+  topoOrder,
+} from './stable-keys.js'
 import { readRunDelta, readRunKeys, runKeysToken, writeRunDelta, writeRunKeys } from './run-keys.js'
 import type { HashCache, UpfrontGroupKey } from './task-hash.js'
 import { getContext } from './remote-prefetch.js'
@@ -74,6 +80,8 @@ export interface ShortCircuitArgs {
    * none started.
    */
   remoteOnly?: ReadonlySet<string> | undefined
+  /** Told the candidates' keys before any is looked up (`settleUnswept`). */
+  settle?: ((keys: readonly StableKey[]) => Promise<void>) | undefined
 }
 
 /** Per-task result of the up-front probe. `hit` null = a confirmed
@@ -198,6 +206,7 @@ export async function startLocalShortCircuit(args: ShortCircuitArgs): Promise<Sh
   // graph — the probes parallelize at the run's concurrency.
   // A layer with a batched `get` answers every probe in a couple of
   // queries; the pool below is for layers without one.
+  await args.settle?.(candidates)
   if (args.cache.getMany !== undefined) {
     try {
       const endProbe = span('probe')
@@ -247,6 +256,25 @@ export async function startLocalShortCircuit(args: ShortCircuitArgs): Promise<Sh
   await Promise.all(Array.from({ length: workers }, () => pump()))
 
   return { preProbed, restoreTier, uncachedKeys, groupKeys, remoteAsk }
+}
+
+/**
+ * The tasks above an uncached command no sandbox holds to its project: it may
+ * delete or rewrite what one of them restored before it ran (`rm -rf
+ * packages/*\/dist`).
+ */
+export function aboveUnheld(nodes: ReadonlyMap<string, TaskNode>): ReadonlySet<string> {
+  const above = new Set<string>()
+  const unheld = new Set<string>()
+  for (const n of nodes.values()) {
+    const { exec, cache } = n.config
+    if (exec !== undefined && cache !== true && exec.persistent === undefined && !exec.sandbox)
+      unheld.add(n.id)
+  }
+  if (unheld.size === 0) return above
+  for (const id of topoOrder(nodes))
+    if (nodes.get(id)!.deps.some((d) => unheld.has(d) || above.has(d))) above.add(id)
+  return above
 }
 
 /** `a/b/c` → `a`, `a/b`. */

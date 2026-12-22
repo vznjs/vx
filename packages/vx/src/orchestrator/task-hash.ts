@@ -268,7 +268,7 @@ async function taskHash(args: ComputeHashArgs): Promise<string> {
       return known
     }
     const key = await derive()
-    folds.set(args.node.id, probe, key)
+    if (filesToken(inputsArgs(args)) === token) folds.set(args.node.id, probe, key)
     return key
   } finally {
     end()
@@ -348,7 +348,9 @@ export async function keyOrDescribe(
   const end = span('task hash')
   try {
     const described = await describeTaskInputs(args)
-    if (folds !== undefined && token !== undefined)
+    // A listing dropped while a runtime probe ran (a server or a task beside
+    // it) had the files read as they are now: the token names what they were.
+    if (folds !== undefined && token !== undefined && filesToken(inputsArgs(unrowed)) === token)
       folds.set(
         args.node.id,
         probe ?? FOLD_PARTS.token(FOLD_MEMO_VERSION, { head: described.head(), files: token })!,
@@ -399,7 +401,7 @@ async function knownIdentities(
  * Moves every remembered fold: bump it when what a token stands for
  * changes, as when `resolveFiles` picks other files from the same records.
  */
-const FOLD_MEMO_VERSION = 'fold-memo-v1'
+const FOLD_MEMO_VERSION = 'fold-memo-v2'
 
 /** A task's fold up to its files (`foldHead`) and the token of the files it would resolve. */
 const FOLD_PARTS = memoParts<{ head: bigint; files: string }>({
@@ -704,6 +706,32 @@ export async function movedInput(
   return undefined
 }
 
+/**
+ * Beside `first`, the other inputs written during the command, or gone since.
+ * Under `byBytes` (`strategy: 'mutable'`) one rewritten with its own bytes is
+ * none.
+ */
+export async function movedWith(
+  first: InputFact,
+  facts: readonly InputFact[],
+  cache: CacheLayer,
+  commandFrom: number,
+  byBytes: boolean,
+): Promise<string[]> {
+  const out: string[] = []
+  for (const f of facts) {
+    if (f.path === first.path || f.digest === ABSENT_INPUT) continue
+    const ctimeMs = heldStat(f.path)?.ctimeMs
+    if (ctimeMs !== undefined) {
+      if (!writtenDuring(ctimeMs, commandFrom, f.ctimeMs)) continue
+      if (byBytes && (await cache.memo.hashFile(f.path).catch(() => undefined)) === f.digest)
+        continue
+    }
+    out.push(f.path)
+  }
+  return out
+}
+
 /** Linux statfs magics of file systems whose stamps a server's clock sets. */
 const NETWORK_FS = new Set([
   0x6969, // nfs
@@ -843,6 +871,29 @@ function inputsArgs(args: ComputeHashArgs): ResolveInputsArgs {
           projectFilesCache: args.hashCache.projectFiles,
         }
       : {}),
+  }
+}
+
+/**
+ * Start each task's probes at once, for keys taken one after another: a cached
+ * run and a plan waited for one project's command before the next one's began.
+ * The answers land in the run's memo; a probe that fails is that key's to say.
+ */
+export function askProbes(
+  nodes: Iterable<TaskNode>,
+  argsOf: (node: TaskNode) => ComputeHashArgs,
+): void {
+  for (const node of nodes) {
+    const { runtime, workspaceRuntime } = node.config.inputs ?? {}
+    if ((runtime?.length ?? 0) + (workspaceRuntime?.length ?? 0) === 0) continue
+    void resolveInputs({
+      ...inputsArgs(argsOf(node)),
+      inputs: {
+        files: [],
+        ...(runtime !== undefined ? { runtime } : {}),
+        ...(workspaceRuntime !== undefined ? { workspaceRuntime } : {}),
+      },
+    }).catch(() => {})
   }
 }
 
@@ -990,6 +1041,19 @@ async function heldOutputs(
       held.set(abs, oid)
   }
   return held.size > 0 ? held : undefined
+}
+
+/**
+ * As `heldOutputs`, for a task whose inputs nothing described (uncached, or
+ * under `--no-cache`): a clean before a run is the run's, not the cache's.
+ */
+export async function heldOutputsUnkeyed(
+  args: ComputeHashArgs,
+): Promise<ReadonlyMap<string, string> | undefined> {
+  const staged = args.gitFilesCache?.stagedOids
+  return staged === undefined || staged.size === 0
+    ? undefined
+    : heldOutputs(args, [...staged.keys()])
 }
 
 /**

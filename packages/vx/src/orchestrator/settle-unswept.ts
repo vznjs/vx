@@ -1,0 +1,112 @@
+import { lstat } from 'node:fs/promises'
+import type { Cache } from '../cache/index.js'
+import type { TaskNode } from '../graph/index.js'
+import { outputMatcher, relPosix } from '../util/index.js'
+import { outputHeld, outputPath } from './input-recheck.js'
+import { type StableKey, topoOrder } from './stable-keys.js'
+import { type ComputeHashArgs, describeTaskInputs } from './task-hash.js'
+
+export interface SettleArgs extends Pick<ComputeHashArgs, 'gitFilesCache' | 'hashCache'> {
+  localCache: Cache
+  keys: readonly StableKey[]
+  nodes: ReadonlyMap<string, TaskNode>
+  workspaceRoot: string
+  nestedDirsByProject: ReadonlyMap<string, string[]>
+}
+
+/**
+ * The last look a killed run of this workspace never took at what lies under
+ * its saves (`cache/unswept.ts`), for the entries this run asks for: one with
+ * nothing under it written since that run began is any run's to take, as
+ * nothing could have been edited and put back. The others are built again.
+ */
+export async function settleUnswept(args: SettleArgs): Promise<void> {
+  const { localCache, nodes, workspaceRoot } = args
+  const left = localCache.unsweptOf(
+    workspaceRoot,
+    args.keys.map((k) => k.hash),
+  )
+  if (left.size === 0) return
+  const since = Math.min(...left.values())
+  const hashOf = new Map(args.keys.map((k) => [k.node.id, k.hash]))
+  const under = new Set<string>()
+  const stack = args.keys.flatMap((k) => (left.has(k.hash) ? k.node.deps : []))
+  while (stack.length > 0) {
+    const id = stack.pop()!
+    if (under.has(id)) continue
+    under.add(id)
+    stack.push(...(nodes.get(id)?.deps ?? []))
+  }
+  const written = new Set<string>()
+  await Promise.all(
+    [...under].map(async (id) => {
+      const node = nodes.get(id)!
+      const moved =
+        asksCommand(node) ||
+        (await inputWrittenSince(args, node, since)) ||
+        (await outputMoved(args, node, hashOf.get(id)))
+      if (moved) written.add(id)
+    }),
+  )
+  for (const id of topoOrder(nodes))
+    if (under.has(id) && nodes.get(id)!.deps.some((d) => written.has(d))) written.add(id)
+  localCache.passSwept(
+    args.keys
+      .filter(
+        ({ hash, node }) =>
+          left.has(hash) && !asksCommand(node) && !node.deps.some((d) => written.has(d)),
+      )
+      .map((k) => k.hash),
+  )
+}
+
+/** Its answer then is not known: only that it is the key's again. */
+function asksCommand(node: TaskNode): boolean {
+  const inputs = node.config.inputs
+  return (inputs?.runtime?.length ?? 0) > 0 || (inputs?.workspaceRuntime?.length ?? 0) > 0
+}
+
+async function inputWrittenSince(
+  args: SettleArgs,
+  node: TaskNode,
+  since: number,
+): Promise<boolean> {
+  if (node.config.inputs === undefined) return false
+  const { facts } = await describeTaskInputs({
+    node,
+    upstream: [],
+    workspaceRoot: args.workspaceRoot,
+    cache: args.localCache,
+    nestedProjectDirs: args.nestedDirsByProject.get(node.projectName) ?? [],
+    gitFilesCache: args.gitFilesCache,
+    hashCache: args.hashCache,
+  })
+  // A task of the run wrote those: `outputMoved` answers for them.
+  const outputs = [...args.nodes.values()]
+    .filter((n) => n.projectName === node.projectName)
+    .flatMap((n) => n.config.outputs?.files ?? [])
+  const output = outputMatcher(outputs)
+  for (const { path, behindCtimes } of facts) {
+    if (output(relPosix(node.projectDir, path))) continue
+    const st = await lstat(path).catch(() => undefined)
+    if (st === undefined || st.ctimeMs >= since) return true
+    if (behindCtimes !== undefined)
+      for (const at of behindCtimes.values()) if (at >= since) return true
+  }
+  return false
+}
+
+async function outputMoved(
+  args: SettleArgs,
+  node: TaskNode,
+  hash: string | undefined,
+): Promise<boolean> {
+  if (hash === undefined) return false
+  const rows = args.localCache.memo.loadOutputFilesBatch([hash]).get(hash) ?? []
+  for (const r of rows) {
+    if (r.path.endsWith('/')) continue
+    const abs = outputPath(r, node.projectDir, args.workspaceRoot)
+    if (!outputHeld(r, abs, await lstat(abs).catch(() => undefined))) return true
+  }
+  return false
+}

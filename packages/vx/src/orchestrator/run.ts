@@ -46,6 +46,7 @@ import {
   primeSpares,
   signalExitCode,
   VX_RUN_TASK_ENV,
+  outerRunEnded,
   VX_RUN_WORKSPACE_ENV,
   type DistributionGraph,
   type MachineReport,
@@ -130,6 +131,7 @@ import {
 import { type PreparedKey, prepareKey } from './cached-task.js'
 import { admitTasks, taintTracker } from './admission.js'
 import {
+  restoreAgain,
   settleProbedHit,
   unkeyedGroupOutcome,
   type ExecuteArgs,
@@ -137,7 +139,7 @@ import {
 } from './execute-task.js'
 import { executeArgsOf } from './execute-args.js'
 import { excludedTaint } from './excluded-keys.js'
-import { dependedOn, keyUpstream } from './upstream.js'
+import { dependedOn, keyUpstream, laterWritersOf, tasksUnder } from './upstream.js'
 import { createLiveUsage } from './live-usage.js'
 import {
   busLogger,
@@ -147,6 +149,8 @@ import {
   type DefaultLogger,
   type EventBus,
   formatOutcomeTable,
+  hearsReplay,
+  replayHeard,
   formatPersistentList,
   formatRunSummary,
   type Logger,
@@ -209,12 +213,15 @@ import {
 } from './run-context.js'
 import { startRemotePrefetch } from './remote-prefetch.js'
 import {
+  aboveUnheld,
   restoreTierExclusions,
   startLocalShortCircuit,
   type ShortCircuit,
 } from './local-shortcircuit.js'
+import { settleUnswept } from './settle-unswept.js'
 import { deriveStableKeys, probesAfterWrites } from './stable-keys.js'
 import { askRemote, serversToHold } from './held-servers.js'
+import { type LateServers, lateServers } from './late-servers.js'
 
 import { writeRunFailures } from './run-failures.js'
 import {
@@ -430,12 +437,18 @@ export async function runCore(options: CoreRunOptions): Promise<RunSummary> {
   const render = terminalSubscriber(
     terminal === null ? sink : colors.enabled ? terminalOutput(sink) : plainOutput(sink),
   )
+  if (terminal !== null) hearsReplay(render, (node) => terminal.showsReplay(node))
   let unsubscribeTerminal = bus.subscribe(render)
   // What the run warned of, no task's: the footer repeats it (`warn`).
   const warned: string[] = []
-  const unsubscribeWarned = bus.subscribe((e) => {
-    if (e.kind === 'run:status' && 'warn' in e) warned.push(e.line)
-  })
+  const unsubscribeWarned = bus.subscribe(
+    hearsReplay(
+      (e) => {
+        if (e.kind === 'run:status' && 'warn' in e) warned.push(e.line)
+      },
+      () => false,
+    ),
+  )
   const detach = (): void => {
     unsubscribeTerminal()
     unsubscribeWarned()
@@ -690,6 +703,7 @@ async function runOnBus(
   // One run id per invocation, on every task, so analytics can group by run.
   const runId = ulid()
   prepared.localCache.runId = runId
+  prepared.localCache.sweepsFor(prepared.workspaceRoot, lockAskedAt?.ms ?? wallNow())
   // A killed run's restore staging (`.vx/tmp/<pid>-<x>`), once per run.
   sweepStaging(prepared.workspaceRoot)
   const head = captureGitContext(prepared.workspaceRoot)
@@ -1260,6 +1274,7 @@ async function runOnBus(
     // Behind a remote, a server's dependants need their keys up front even
     // on an empty store: the remote may hold them all, and then the server
     // never starts (`held-servers.ts`).
+    let late: LateServers | undefined
     const askForServers =
       remote &&
       policy.remoteRead &&
@@ -1285,8 +1300,34 @@ async function runOnBus(
           gitFilesCache,
           hashCache,
           concurrency,
+          settle: (keys) =>
+            settleUnswept({
+              localCache: prepared.localCache,
+              keys,
+              nodes,
+              workspaceRoot,
+              nestedDirsByProject,
+              gitFilesCache,
+              hashCache,
+            }),
         }),
       )
+      if (!coldLocal)
+        late = await lateServers(
+          {
+            nodes,
+            cache,
+            workspaceRoot,
+            claimedFiles: fingerprintWatch.names,
+            forwardArgs: options.forwardArgs,
+            nestedDirsByProject,
+            gitFilesCache,
+            hashCache,
+          },
+          cache,
+          shortCircuit,
+          placements.remoteOnly,
+        )
       // A confirmed miss runs too.
       if (!remote && sandboxed.some((n) => shortCircuit.preProbed.get(n.id)?.hit === null))
         prewarm()
@@ -1357,6 +1398,7 @@ async function runOnBus(
       trailing,
       cacheDir,
       runStartHrTimeNs,
+      runStartedAtMs: endedAtMsAtStart,
       staleTrees: new Map(),
       persistentRegistry,
       liveChildren,
@@ -1399,6 +1441,7 @@ async function runOnBus(
       deferredSaves,
       preparedKeys,
       trailingSaves,
+      replayHeard: (node) => replayHeard(bus, node),
       commandWindows: windows,
       ...(options.handoff?.kept !== undefined ? { kept: options.handoff.kept } : {}),
       keyedTasks,
@@ -1625,7 +1668,7 @@ async function runOnBus(
             rows.done(o)
           },
     )
-    unfold = bus.subscribe(fold.subscriber)
+    unfold = bus.subscribe(hearsReplay(fold.subscriber, () => false))
     // A dependency-only server stops once no task left uses it, freeing its
     // cores; not under a hold, whose next cycle may reuse it.
     const servers = serverRelease({
@@ -1691,6 +1734,7 @@ async function runOnBus(
         return executeWithDedup(node, up)
       })
     }
+    const unheld = shortCircuit.restoreTier.size > 0 ? aboveUnheld(nodes) : new Set<string>()
     const outcomes = await runGraph({
       nodes,
       concurrency,
@@ -1750,6 +1794,7 @@ async function runOnBus(
         log.taskComplete(o.node, o)
         serverOut.release(o.node.id)
         demand.finished(o.node.id)
+        late?.finished(o)
         servers.release(o.node.id)
         // A server that dies while the graph runs is no longer running:
         // its pin stayed `running` under the line naming its exit.
@@ -1816,14 +1861,29 @@ async function runOnBus(
       // Confirmed stable local hits the scheduler runs ahead of their deps as
       // slot backfill. Empty when the short-circuit did not fire.
       restoreTier: shortCircuit.restoreTier,
-      ...(askForServers
+      ...(unheld.size > 0
         ? {
-            heldServers: askRemote(
-              serversToHold(nodes, shortCircuit.restoreTier, shortCircuit.remoteAsk),
-              nodes,
-              shortCircuit,
-              cache,
-            ),
+            beforeRelease: (node) => {
+              const probed = shortCircuit.preProbed.get(node.id)
+              if (!unheld.has(node.id) || probed?.hit == null || stop.signal.aborted)
+                return undefined
+              return restoreAgain(argsOf(node, [], true, false), { ...probed, hit: probed.hit })
+            },
+          }
+        : {}),
+      ...(askForServers || late !== undefined
+        ? {
+            heldServers: new Map([
+              ...(late?.held ?? []),
+              ...(askForServers
+                ? askRemote(
+                    serversToHold(nodes, shortCircuit.restoreTier, shortCircuit.remoteAsk),
+                    nodes,
+                    shortCircuit,
+                    cache,
+                  )
+                : []),
+            ]),
           }
         : {}),
     })
@@ -1835,9 +1895,13 @@ async function runOnBus(
     for (const l of trailing.lost)
       warnOf(log)(`[vx] ${l.id} ran, and its files did not come back to this machine: ${l.message}`)
     // Every save has landed: the inputs under them, once more (upstream-inputs.ts).
-    const removed = await keyedTasks.sweep(scope, log, (askers) =>
-      movedProbes([hashCache.runtime, hashCache.workspaceRuntime], askers),
+    const removed = await keyedTasks.sweep(
+      scope,
+      log,
+      (askers) => movedProbes([hashCache.runtime, hashCache.workspaceRuntime], askers),
+      outcomes,
     )
+    prepared.localCache.swept()
     // The footer said `↑` for an entry the sweep took back.
     for (const id of removed) {
       const c = outcomes.get(id)?.cache
@@ -3063,14 +3127,15 @@ export function nestedRunRefusal(workspaceRoot: string, verb: string): UserError
  */
 export function ownRunTask(workspaceRoot: string): string | undefined {
   const outerRoot = process.env[VX_RUN_WORKSPACE_ENV] || undefined
-  if (outerRoot === undefined || canonical(outerRoot) !== canonical(workspaceRoot)) return undefined
+  if (outerRoot === undefined || outerRunEnded()) return undefined
+  if (canonical(outerRoot) !== canonical(workspaceRoot)) return undefined
   return process.env[VX_RUN_TASK_ENV] || '<unknown>'
 }
 
 /** By task id, the dependants that add into its outputs, in the run or not; nothing when no pair overlaps. */
-function overlappingOf(nodes: ReadonlyMap<string, TaskNode>): {
-  overlapping?: ReadonlyMap<string, readonly TaskNode[]>
-} {
+function overlappingOf(
+  nodes: ReadonlyMap<string, TaskNode>,
+): Pick<RunContext, 'overlapping' | 'laterWriters'> {
   const adders = new Map<string, TaskNode[]>()
   const add = (up: string, n: TaskNode): void => {
     const list = adders.get(up)
@@ -3081,7 +3146,16 @@ function overlappingOf(nodes: ReadonlyMap<string, TaskNode>): {
     for (const up of n.addsToOutputsOf ?? []) add(up, n)
     for (const outside of n.outsideAdders ?? []) add(n.id, outside)
   }
-  return adders.size === 0 ? {} : { overlapping: adders }
+  if (adders.size === 0) return {}
+  // Only a miss asks.
+  let later: ReadonlyMap<string, readonly TaskNode[]> | undefined
+  return {
+    overlapping: adders,
+    laterWriters: {
+      of: (id) => (later ??= laterWritersOf(nodes)).get(id) ?? [],
+      under: (id) => tasksUnder(nodes, id),
+    },
+  }
 }
 
 /**

@@ -64,6 +64,7 @@ function args(over: ArgsOver = {}): ExecuteArgs {
       workspaceRoot: '/ws',
       cache: { hasRemote: false } as unknown as CacheLayer,
       runStartHrTimeNs: 0n,
+      runStartedAtMs: Date.now(),
       keyedProjects: () => new Set(),
       ...over.run,
     },

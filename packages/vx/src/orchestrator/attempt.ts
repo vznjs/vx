@@ -24,7 +24,7 @@ import {
   sandboxReads,
 } from '../sandbox/index.js'
 import { isLocalExecutor, localExecutor } from './local-executor.js'
-import { inputFilesOf } from './task-hash.js'
+import { heldOutputsUnkeyed, inputFilesOf } from './task-hash.js'
 import { hashArgsOf } from './execute-args.js'
 import {
   asTrees,
@@ -67,6 +67,7 @@ import { forgetUndeclaredWrites, taskBinDirs, timeoutOwner } from './task-proces
 import { failServer } from './persistent.js'
 import type { OutcomeTiming, TaskOutcome } from '../graph/index.js'
 import { failedOutputLog } from './output-log.js'
+import { expandGroupUpstream } from './upstream.js'
 import { mayWriteFingerprint, undeclaredWriteReach } from '../sandbox/index.js'
 
 export interface FailedAttempt {
@@ -248,6 +249,7 @@ export async function runAttempts(
     // A known flake gets the one retry its config did not ask for; a
     // timeout always fails, and a task whose key names nothing (no cache
     // block, or keyed on a keyless upstream) has no record to know it by.
+    // None over a found file it changed: no copy was kept to start from.
     if (
       a.exitCode !== 0 &&
       m.attempt === 1 &&
@@ -256,7 +258,8 @@ export async function runAttempts(
       policy.cacheable &&
       policy.keylessBy === undefined &&
       args.run.failFast?.aborted !== true &&
-      args.run.knownFlaky?.(node, hash) === true
+      args.run.knownFlaky?.(node, hash) === true &&
+      m.guard.foundIntact()
     )
       maxAttempts = 2
     if (
@@ -335,9 +338,11 @@ async function runAttempt(
   const described = m.inputs.described
   // Its throw (a name vx cannot clear) fails the task before this attempt's
   // command: no exit of its own to name.
-  await outputsStep('clean', m.attempt > 1 ? prior!.exitCode : 1, spentMs, () =>
-    m.guard.prepare(m.attempt, described?.held),
-  )
+  await outputsStep('clean', m.attempt > 1 ? prior!.exitCode : 1, spentMs, async () => {
+    if (described === undefined && m.attempt === 1)
+      m.heldUnkeyed = await heldOutputsUnkeyed(hashArgsOf(args))
+    await m.guard.prepare(m.attempt, described?.held ?? m.heldUnkeyed)
+  })
   // What the attempt before this one left, put back if this one is
   // withdrawn: it stands, with its output and its refusals.
   const standing = { stream: stream.snapshot(), violations: sandbox.violations }
@@ -983,10 +988,8 @@ export function outputsMissingFacts(
 
 /** Fails server `id`'s outcome among `upstream`, through groups: a dependant's view of it. */
 function failCarried(upstream: readonly TaskOutcome[], id: string, code: number): void {
-  for (const o of upstream) {
+  for (const o of expandGroupUpstream(upstream))
     if (o.node.id === id) failServer(new Map([[id, o]]), id, code)
-    else if (o.groupUpstream !== undefined) failCarried(o.groupUpstream, id, code)
-  }
 }
 
 /**

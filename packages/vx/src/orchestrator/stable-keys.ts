@@ -35,6 +35,7 @@ import {
   undeclaredWriteReach,
 } from '../sandbox/index.js'
 import {
+  askProbes,
   computeGroupHash,
   computeTaskHash,
   type HashCache,
@@ -158,6 +159,10 @@ function hashInputs(
 export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<StableKey[]> {
   const order = topoOrder(args.nodes)
   const late = probesAfterWrites(args.nodes, args.workspaceRoot)
+  askProbes(
+    order.flatMap((id) => (late.has(id) ? [] : [args.nodes.get(id)!])),
+    (n) => hashInputs(args, n, []),
+  )
   const keyById = args.keys ?? new Map<string, string>()
   const unstableById = new Set<string>()
   // Transitive-upstream output producers in topo order, the stability gate's
@@ -926,7 +931,7 @@ export function literalPrefix(glob: string): string {
 }
 
 /** Per glob string, which the configs bound: every task repeats a few. */
-export const literalPrefixes = new Map<string, string>()
+const literalPrefixes = new Map<string, string>()
 
 /** What the stability gate reads of a set of project names. */
 interface ProjectNames extends Iterable<string> {
@@ -1032,7 +1037,7 @@ class Union {
   }
 }
 
-function topoOrder(nodes: ReadonlyMap<string, TaskNode>): string[] {
+export function topoOrder(nodes: ReadonlyMap<string, TaskNode>): string[] {
   const indegree = new Map<string, number>()
   const dependents = new Map<string, string[]>()
   for (const node of nodes.values()) {

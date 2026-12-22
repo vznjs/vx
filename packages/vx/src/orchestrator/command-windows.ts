@@ -35,6 +35,8 @@ export interface CommandWindows {
     /** A second task whose own window is no writer of interest (the asking dependant). */
     asker?: string,
   ): string | undefined
+  /** Every task whose command, restore or fetch may write `file` and ran at some point in [from, to]. */
+  writersDuring(file: string, from: number, to: number): string[]
   /**
    * Whether any command, restore or fetch whose reach covers `dir` (one in
    * `dir` or a directory above it, or one reaching the workspace) was
@@ -62,6 +64,13 @@ interface Reach {
   open: number
   closedTo: number
 }
+
+const mayHaveWritten = (w: Window, file: string, from: number, to: number): boolean =>
+  w.from <= to &&
+  w.to >= from &&
+  (w.reach === 'workspace' ||
+    (w.reach === 'project' && file.startsWith(w.projectDir + path.sep)) ||
+    w.roots.some((d) => file === d || file.startsWith(d + path.sep)))
 
 export function commandWindows(): CommandWindows {
   const windows: Window[] = []
@@ -125,15 +134,15 @@ export function commandWindows(): CommandWindows {
     },
     writerDuring(self, file, from, to, asker) {
       for (const w of windows) {
-        if (w.id === self || w.id === asker || w.from > to || w.to < from) continue
-        if (
-          w.reach === 'workspace' ||
-          (w.reach === 'project' && file.startsWith(w.projectDir + path.sep)) ||
-          w.roots.some((d) => file === d || file.startsWith(d + path.sep))
-        )
-          return w.id
+        if (w.id === self || w.id === asker) continue
+        if (mayHaveWritten(w, file, from, to)) return w.id
       }
       return undefined
+    },
+    writersDuring(file, from, to) {
+      const ids = new Set<string>()
+      for (const w of windows) if (mayHaveWritten(w, file, from, to)) ids.add(w.id)
+      return [...ids]
     },
     reachedSince(dir, from, _to, anyRoots = false) {
       if (overlaps(wide, from) || (anyRoots && overlaps(rooted, from))) return true

@@ -43,6 +43,7 @@ import {
   zstdEncoder,
 } from './zstd.js'
 import { WalCheckpointer } from './checkpointer.js'
+import { markUnswept } from './unswept.js'
 import { declaredName, treePlan, usageOfEntry } from './restore.js'
 import {
   NO_INDEX,
@@ -884,6 +885,7 @@ export async function writeArtifactAndIndex(
       scanned.exec?.peakRssBytes ?? null,
       ix.runId ?? null,
     )
+    markUnswept(ix)
     if (stdoutBlob === null) deleteStdout.run(hash)
     else upsertStdout.run(hash, stdoutBlob)
     outputBytes = outputs.replaceFileRows(hash, outputFileRows)

@@ -38,6 +38,7 @@ import * as lookup from './lookup.js'
 import * as restoring from './restore.js'
 import * as saving from './save.js'
 import * as pruning from './prune.js'
+import * as unswept from './unswept.js'
 import {
   DEFAULT_STORE,
   type SchemaReset,
@@ -118,7 +119,7 @@ function ownHasher(memo: TaskMemo): memo is LocalMemo {
 }
 
 /**
- * The hashes of every entry this machine holds for `taskId`: an additive task's
+ * The hashes of every entry this machine holds for `taskId`, newest first: an additive task's
  * miss reads their rows to tell its own files from what it found. A layer with
  * no local index answers none.
  */
@@ -130,7 +131,9 @@ export function taskEntryHashes(layer: CacheLayer, taskId: string): string[] {
   return guard(ix, () =>
     (
       ix.db
-        .query('SELECT hash FROM entries WHERE project = ? AND task = ?')
+        .query(
+          'SELECT hash FROM entries WHERE project = ? AND task = ? ORDER BY created_at DESC, rowid DESC',
+        )
         .all(project, task) as Array<{ hash: string }>
     ).map((r) => r.hash),
   )
@@ -275,6 +278,25 @@ export class Cache implements CacheLayer {
   }
   set runId(runId: string | undefined) {
     this.ix.runId = runId
+  }
+
+  /**
+   * This run looks at the inputs under its saves once more at its end: until
+   * `swept`, no other run takes what it saves (`unswept.ts`).
+   */
+  sweepsFor(root: string, sinceMs: number): void {
+    this.ix.sweeps = { root, sinceMs, marked: false }
+  }
+  swept(): void {
+    unswept.swept(this.ix)
+  }
+  /** Of `hashes`, each entry a run of `root` that is over left unlooked at → when that run began. */
+  unsweptOf(root: string, hashes: readonly string[]): Map<string, number> {
+    return unswept.unsweptOf(this.ix, root, hashes)
+  }
+  /** Their inputs held: any run may take them. */
+  passSwept(hashes: readonly string[]): void {
+    unswept.passSwept(this.ix, hashes)
   }
 
   /** What the remotes said they hold, across runs (remote-hits.ts). */

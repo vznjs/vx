@@ -7,6 +7,7 @@
 // so the two cannot drift. Stale-hit-critical: a line moved here changes
 // which bytes a green run replays. The mirror of miss-save.ts.
 
+import { renameSync } from 'node:fs'
 import path from 'node:path'
 import {
   type CacheEntry,
@@ -53,6 +54,7 @@ import { noteKept } from './kept-notes.js'
 import { entryHolds } from './miss-save.js'
 import { decodeOutputLog } from './output-log.js'
 import { taskPolicy } from './task-policy.js'
+import { expandGroupUpstream } from './upstream.js'
 
 export interface RestoreHitArgs {
   args: ExecuteArgs
@@ -424,6 +426,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
           foundRels = [...tree.files, ...(tree.findSpecial?.() ?? [])].map((f) =>
             relPosix(node.projectDir, f),
           )
+          respell(node.projectDir, foundRels, heldRels)
           const blocking = inTheWay(foundRels, heldRels)
           staleRels = notHeld(foundRels, heldRels).filter((f) => !blocking.has(f))
           const dirs = splitDirs(node.projectDir, tree.emptyDirs, heldRels)
@@ -444,6 +447,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
           foundWsRels = [...tree.files, ...(tree.findSpecial?.() ?? [])].map((f) =>
             relPosix(args.run.workspaceRoot, f),
           )
+          respell(args.run.workspaceRoot, foundWsRels, heldWsRels)
           const blocking = inTheWay(foundWsRels, heldWsRels)
           staleWsRels = notHeld(foundWsRels, heldWsRels).filter((f) => !blocking.has(f))
           const dirs = splitDirs(args.run.workspaceRoot, tree.emptyDirs, heldWsRels)
@@ -613,7 +617,17 @@ export function upstreamUnsure(args: ExecuteArgs): ((abs: string) => boolean) | 
   return heldFor(args)?.unsure
 }
 
+/**
+ * Whether an upstream this task adds to holds a file, a later task's
+ * additions left out: before a run, those are an earlier run's.
+ */
+export function upstreamOwns(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
+  return heldFor(args)?.upstreams
+}
+
 interface Held {
+  /** Held by an upstream, or committed. */
+  readonly upstreams: (abs: string) => boolean
   readonly held: (abs: string) => boolean
   readonly unsure: (abs: string) => boolean
   /** Held by an upstream, or by an entry of a dependant that adds to this task: never a stray. */
@@ -649,12 +663,29 @@ export function noteEnded(args: ExecuteArgs, outcome: TaskOutcome): TaskOutcome 
  */
 export function noteUpstreams(args: ExecuteArgs): void {
   const seen = seenIn(args)
-  const add = (o: TaskOutcome): void => {
-    if (o.groupUpstream !== undefined) o.groupUpstream.forEach(add)
-    else seen.set(o.node.id, o)
-  }
   // A hit restored before its dependencies ended has none of them yet.
-  for (const o of args.upstream) if (o !== undefined) add(o)
+  const there = args.upstream.filter((o) => (o as TaskOutcome | undefined) !== undefined)
+  for (const o of expandGroupUpstream(there)) seen.set(o.node.id, o)
+}
+
+/**
+ * The files the entries of `above` hold: tasks up to date or landed here this
+ * run. A later writer's entry that a pool or a worker saved names its
+ * upstream's files too.
+ */
+export function heldAbove(args: ExecuteArgs, above: ReadonlySet<string>): ReadonlySet<string> {
+  const held = new Set<string>()
+  const outcomes = [...(seenOf.get(args.run)?.values() ?? [])].filter((o) => above.has(o.node.id))
+  const read = args.run.cache.memo.loadOutputFilesBatch(
+    outcomes.flatMap((o) => (isCacheHit(o.status) && o.hash !== undefined ? [o.hash] : [])),
+  )
+  for (const o of outcomes)
+    for (const row of laidRows(args.run.cache, o.node.id) ?? read.get(o.hash ?? '') ?? []) {
+      const ws = row.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
+      const rel = ws ? row.path.slice(WORKSPACE_OUTPUT_PREFIX.length) : row.path
+      held.add(path.join(ws ? args.run.workspaceRoot : o.node.projectDir, rel))
+    }
+  return held
 }
 
 /**
@@ -794,11 +825,8 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
   }
   const ids = new Set(node.addsToOutputsOf)
   const deps = new Map<string, TaskOutcome>()
-  const add = (o: TaskOutcome): void => {
-    if (o.groupUpstream !== undefined) o.groupUpstream.forEach(add)
-    else if (ids.has(o.node.id)) deps.set(o.node.id, o)
-  }
-  args.upstream.forEach(add)
+  const there = args.upstream.filter((o) => (o as TaskOutcome | undefined) !== undefined)
+  for (const o of expandGroupUpstream(there)) if (ids.has(o.node.id)) deps.set(o.node.id, o)
   // One it adds to beyond its direct upstreams (gen → mid → post, post's
   // files inside gen's tree): as a task between them saw it end.
   for (const id of ids) {
@@ -833,8 +861,9 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
       const rel = ws ? row.path.slice(WORKSPACE_OUTPUT_PREFIX.length) : row.path
       const at = path.join(ws ? args.run.workspaceRoot : d.node.projectDir, stripTrailingSlash(rel))
       held.add(at)
-      // A directory row holds what lies under it (a linked directory).
-      if (rel.endsWith('/') || row.mode === LINK_MODE) dirs.push(at + path.sep)
+      // A linked directory holds what lies under it. A plain one was empty
+      // when it was saved: a file in it now is another task's.
+      if (row.mode === LINK_MODE) dirs.push(at + path.sep)
     }
   }
   const projCommitted = committedFiles(args.run.gitFilesCache, node.projectDir)
@@ -858,6 +887,7 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
     return f
   }
   return {
+    upstreams: (abs) => sure(abs) || byGlobs(abs),
     held: (abs) => sure(abs) || isAddition(abs) || byGlobs(abs),
     kept: (abs) => sure(abs) || byGlobs(abs) || (isAddition(abs) && addersHold(abs)),
     unsure: (abs) => {
@@ -1120,7 +1150,8 @@ function hitOutcome(restore: RestoreHitArgs, restored: boolean): TaskOutcome {
   const { args, hash, hit, cacheOpStart, taskStartNs } = restore
   const { node, log } = args
   // Read here, once: a local entry reads its log from the index on access.
-  const stored = hit.stdout
+  const stored =
+    hit.exitCode === 0 && args.run.replayHeard?.(node) === false ? undefined : hit.stdout
   if (stored) {
     // An entry saved before masking, or by another machine, can hold a
     // secret-named variable's value. Asked only of a hit that prints.
@@ -1194,8 +1225,56 @@ const prefixMemo = new Map<string, readonly string[] | null>()
  * replaces `Out.txt`: the two are one file, and removing the found name
  * after the restore would remove the restored one.
  */
-const fold: (rel: string) => string =
-  process.platform === 'darwin' ? (rel) => rel.normalize('NFC').toLowerCase() : (rel) => rel
+const fold: (rel: string) => string = process.platform === 'darwin' ? foldCase : (rel) => rel
+
+export function foldCase(rel: string): string {
+  return rel.normalize('NFC').toLowerCase()
+}
+
+/**
+ * The folders found under another spelling than the entry's (`dist/button`
+ * for its `dist/Button`), parents first, each as it is once those above it are
+ * renamed.
+ */
+export function misspelt(
+  found: readonly string[],
+  held: readonly string[],
+  key: (rel: string) => string,
+): Array<[from: string, to: string]> {
+  const folders = (rels: readonly string[]): Set<string> => {
+    const out = new Set<string>()
+    for (const r of rels)
+      for (let i = r.indexOf('/'); i !== -1; i = r.indexOf('/', i + 1)) out.add(r.slice(0, i))
+    return out
+  }
+  const wanted = new Map<string, string>()
+  const own = folders(held)
+  for (const d of own) wanted.set(key(d), d)
+  const out: Array<[string, string]> = []
+  for (const d of folders(found)) {
+    const to = wanted.get(key(d))
+    if (to === undefined || own.has(d)) continue
+    const from = path.posix.join(path.posix.dirname(to), path.posix.basename(d))
+    if (from !== to) out.push([from, to])
+  }
+  return out.sort(([, a], [, b]) => a.length - b.length)
+}
+
+/**
+ * A disk that takes `Button` and `button` for one name keeps the first
+ * spelling, and a file restored into it leaves the folder's: the tree held a
+ * name its build never wrote, missing on a disk that tells them apart.
+ */
+function respell(root: string, found: readonly string[], held: readonly string[]): void {
+  if (process.platform !== 'darwin') return
+  for (const [from, to] of misspelt(found, held, fold)) {
+    try {
+      renameSync(path.join(root, from), path.join(root, to))
+    } catch {
+      // Two folders, on a disk that tells them apart: neither is the other's.
+    }
+  }
+}
 
 /**
  * The found outputs a rename cannot replace: a file where the entry needs a
