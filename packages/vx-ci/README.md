@@ -171,8 +171,10 @@ For example, a push to `feat-x` in `acme/app` names `acme/app:feat-x`.
 - A merge queue's run (`merge_group`) is trusted, whatever its
   `gh-readonly-queue/...` branch: no scope.
 - It is compared with `merge_group.base_sha`.
-- A pull request also names its base commit (`pull_request.base.sha`),
-  the base of a bare `--affected`.
+- A pull request also names its base commit, the base of a bare `--affected`:
+  the commit its merge checkout was made on, so what others merged since it
+  was opened is not run again. With the head checked out instead, it is the
+  event's `pull_request.base.sha`.
 
 </details>
 

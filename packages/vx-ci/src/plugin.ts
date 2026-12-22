@@ -39,7 +39,14 @@ export function github(options: GithubPluginOptions = {}): VxPlugin | undefined 
   return definePlugin(import.meta, {
     async config(workspace, ctx) {
       if (options.cacheScope === false) return
-      ctx.setBranch(await githubBranch(process.env, workspace.baseBranch, (m) => ctx.warn(m)))
+      ctx.setBranch(
+        await githubBranch(
+          process.env,
+          workspace.baseBranch,
+          (m) => ctx.warn(m),
+          ctx.workspaceRoot,
+        ),
+      )
     },
     telemetry(ctx) {
       const file = options.summaryFile ?? process.env['GITHUB_STEP_SUMMARY']
