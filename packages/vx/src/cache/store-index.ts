@@ -76,7 +76,7 @@ function lockedIndex(dbFile: string, err: unknown): UserError | undefined {
   )
 }
 
-const BUSY_TIMEOUT_MS = 5000
+export const BUSY_TIMEOUT_MS = 5000
 
 /**
  * Switch `schema` to WAL, waiting out another opener as `busy_timeout` does
@@ -308,6 +308,8 @@ export class StoreIndex {
   readonly inspecting: boolean
   /** Why this process cannot write into `cacheDir`, or `null`; decided at open. */
   readonly writeBlocked: string | null
+  /** A save waited out the index's lock: until one gets through, writes wait briefly. */
+  lockStuck = false
   /** The index is in memory: nothing on disk to read. */
   readonly empty: boolean
   readonly dbFile: string

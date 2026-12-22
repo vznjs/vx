@@ -42,9 +42,11 @@ import {
   zstdContentSize,
   zstdEncoder,
 } from './zstd.js'
+import { isIndexLocked } from '../index-db/index.js'
 import { WalCheckpointer } from './checkpointer.js'
 import { declaredName, treePlan, usageOfEntry } from './restore.js'
 import {
+  BUSY_TIMEOUT_MS,
   NO_INDEX,
   StoreIndex,
   guard,
@@ -930,6 +932,9 @@ export function indexInBatch(ix: StoreIndex, write: () => void): Promise<void> {
   })
 }
 
+/** A write's wait once a save of this run has waited `BUSY_TIMEOUT_MS` in vain. */
+const STUCK_LOCK_TIMEOUT_MS = 50
+
 export function flushIndex(ix: StoreIndex): void {
   const batch = ix.indexQueue
   if (batch.length === 0) return
@@ -962,8 +967,18 @@ export function flushIndex(ix: StoreIndex): void {
       })
       .immediate()
   } catch (err) {
+    // Waited out once: whoever holds the lock is stuck, and every later save of
+    // the run waited as long again (200 tasks took 178 s for 2 s).
+    if (!ix.lockStuck && isIndexLocked(err)) {
+      ix.lockStuck = true
+      ix.db.exec(`PRAGMA busy_timeout = ${STUCK_LOCK_TIMEOUT_MS}`)
+    }
     for (let i = 0; i < batch.length; i++) batch[i]!.settle(failed.get(i) ?? err)
     return
+  }
+  if (ix.lockStuck) {
+    ix.lockStuck = false
+    ix.db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
   }
   if (ix.checkpoints === 'armed') startCheckpointer(ix)
   for (let i = 0; i < batch.length; i++) batch[i]!.settle(failed.get(i))
