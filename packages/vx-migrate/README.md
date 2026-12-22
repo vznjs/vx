@@ -359,7 +359,7 @@ Rules:
 - Another is a first segment no tracked top-level entry matches (tldraw's `dist-*/**`).
 - An output may cover the package's own `package.json` (trpc's client build lists it: the build rewrites `exports`).
 - Then `!package.json` takes the manifest back and the task keeps its cache, in `turbo()` as in `nx()`. Otherwise vx would delete it before every run.
-- The build rewrites a file it may list as an input (`@vzn/vx-lockfile` lists `package.json`).
+- The build rewrites a file it may list as an input.
 - So the Turbo mapping also sets `inputs.stability: { strategy: 'mutable' }`, and an identical rewrite counts as unchanged.
 - The same holds for an output that covers the package's vx.config.
 - `turbo()` and `nx()` check the config the package has, and `vx-migrate` the one it writes. So sanity's `*.js` shims stay cached beside none.
