@@ -586,24 +586,11 @@ export class KeyedTasks {
       for (const { args } of this.savedHere) askers.add(args.node.id)
       const probed = await probesMoved(askers)
       if (probed.size > 0) {
+        const over = this.builtOver(probed.keys())
         const by = new Map<string, string[]>()
         for (const { args, hash } of this.savedHere) {
           const id = args.node.id
-          let hit = probed.has(id) ? id : undefined
-          if (hit === undefined) {
-            const seen = new Set<string>()
-            const todo = [...this.folded(args.node)]
-            while (todo.length > 0 && hit === undefined) {
-              const up = todo.pop()!
-              if (seen.has(up)) continue
-              seen.add(up)
-              if (probed.has(up)) hit = up
-              else {
-                const node = this.nodes.get(up)
-                if (node !== undefined) todo.push(...this.folded(node))
-              }
-            }
-          }
+          const hit = probed.has(id) ? id : over.get(id)
           if (hit === undefined) continue
           gone.add(hash)
           await discard.call(run.cache, hash).then(
@@ -650,22 +637,11 @@ export class KeyedTasks {
     }
     end()
     if (moved.size === 0) return removed
+    const over = this.builtOver(moved.keys())
     const dropped = new Map<string, string[]>()
     for (const { args, hash } of this.savedHere) {
       if (gone.has(hash)) continue
-      const seen = new Set<string>()
-      const todo = [...this.folded(args.node)]
-      let hit: string | undefined
-      while (todo.length > 0 && hit === undefined) {
-        const id = todo.pop()!
-        if (seen.has(id)) continue
-        seen.add(id)
-        if (moved.has(id)) hit = id
-        else {
-          const node = this.nodes.get(id)
-          if (node !== undefined) todo.push(...this.folded(node))
-        }
-      }
+      const hit = over.get(args.node.id)
       if (hit === undefined) continue
       await discard.call(run.cache, hash).then(
         () => removed.add(args.node.id),
@@ -689,6 +665,33 @@ export class KeyedTasks {
       )
     }
     return removed
+  }
+
+  /**
+   * Each task whose key folds one of `ids`, transitively, with the one that
+   * reached it first: one walk up from them. A walk down from every saved
+   * entry was tasks² (12 s at the end of an 8,000-task run).
+   */
+  private builtOver(ids: Iterable<string>): Map<string, string> {
+    const foldedBy = new Map<string, string[]>()
+    for (const node of this.nodes.values()) {
+      for (const id of this.folded(node)) {
+        const by = foldedBy.get(id)
+        if (by === undefined) foldedBy.set(id, [node.id])
+        else by.push(node.id)
+      }
+    }
+    const over = new Map<string, string>()
+    const queue: [id: string, from: string][] = [...ids].map((id) => [id, id])
+    for (let i = 0; i < queue.length; i++) {
+      const [id, from] = queue[i]!
+      for (const up of foldedBy.get(id) ?? []) {
+        if (over.has(up)) continue
+        over.set(up, from)
+        queue.push([up, from])
+      }
+    }
+    return over
   }
 
   /** The tasks `node`'s key folds (`inputs.tasks`): one it does not fold answers for nothing in it. */
