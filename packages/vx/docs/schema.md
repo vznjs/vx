@@ -4020,10 +4020,10 @@ It applies to the whole run. To stop caching one task, leave `cache: true` out o
 vx checks every config when it loads and stops with a plain message, no stack trace. When the field is in a file, it shows the file at that line with a caret under the field:
 
 ```ansi
-[38;2;239;68;68m✗[0m [1mvx lock[0m  [38;2;203;213;225mlock not written[0m
+[38;2;239;68;68m✗[0m [1mvx lock[0m  [39mlock not written[0m
 
   [1mpackages/app/vx.config.ts:6:15[0m
-  [38;2;203;213;225mtasks.build.exec has unknown field "comand"[0m
+  [39mtasks.build.exec has unknown field "comand"[0m
   [2mallowed: command, env, interactive, persistent, platforms, remote, retries, sandbox, timeout, worker[0m
 
   [2m  4 |[0m   tasks: {

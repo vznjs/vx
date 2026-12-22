@@ -24,7 +24,7 @@ const HUE: Record<Style, string> = {
   remote: '#2563eb', // blue-600
   heading: '#a78bfa', // violet-400: the brand's first stop
   term: '#22d3ee', // cyan-400: a flag, a selector, an example to type
-  value: '#cbd5e1', // slate-300: the fact, one step under a name
+  value: '', // the terminal's own text colour, light or dark: `paint`
   muted: '',
   strong: '',
   label: '',
@@ -152,6 +152,8 @@ export interface PaintOptions {
   bold?: boolean
   dim?: boolean
   underline?: boolean
+  /** The terminal's own text colour (SGR 39): a light grey was unreadable on a light one. */
+  own?: boolean
 }
 
 /** `text` in a raw hue (an identity, a gradient stop) and modifiers. Inside src/ui only. */
@@ -167,6 +169,7 @@ export function paintHex(
   if (opts.bold) prefix += BOLD
   if (opts.dim) prefix += DIM
   if (opts.underline) prefix += UNDERLINE
+  if (opts.own) prefix += '\x1b[39m'
   if (hex) prefix += ansiFor(hex)
   return prefix === '' ? text : `${prefix}${text}${RESET}`
 }
@@ -188,6 +191,8 @@ export function paint(style: Style, text: string, c: ColorSupport, bold = false)
   switch (style) {
     case 'plain':
       return text
+    case 'value':
+      return paintHex('', text, c, { own: true, bold })
     case 'muted':
       return paintHex('', text, c, { dim: true })
     case 'strong':
