@@ -1,6 +1,7 @@
 // The site as markdown for agents (src/llms/pages.ts): each `.md` page's
 // links reach another `.md` page, and llms.txt walks the docs in the
 // sidebar's reading order.
+import path from 'node:path'
 import { describe, expect, it, mock } from 'bun:test'
 
 await mock.module('astro:content', () => ({ getCollection: async () => [] }))
@@ -51,6 +52,58 @@ describe('a page as markdown', () => {
     expect(md).not.toMatch(/import |<\/?(Aside|CardGrid|LinkCard)/)
     expect(md).toContain('**Hint**')
     expect(md).toContain(`- [CI](${BASE}docs/ci.md): Run on CI.`)
+  })
+
+  // An agent read `<InstallVx />` where a person reads the commands.
+  it('gives the install commands, a run and a refusal in words', () => {
+    const md = pageMarkdown(
+      page(
+        'quickstart',
+        [
+          "import InstallVx from '../InstallVx.astro'",
+          "import PmAdd from '../PmAdd.astro'",
+          "import RunTable from '../RunTable.astro'",
+          "import Verdict from '../Verdict.astro'",
+          '',
+          '<InstallVx />',
+          '',
+          '<PmAdd pkgs="vitest" dev />',
+          '',
+          '<RunTable',
+          '  rows={[',
+          "    { task: 'a#b', status: 'up-to-date', ms: 5, why: 'a } in a string' },",
+          '  ]}',
+          '/>',
+          '',
+          "<Verdict by=\"vx run\" say={'no lock'} fix={'vx lock'} />",
+          '',
+          'A `<Name>` in text stays.',
+        ].join('\n'),
+      ),
+      BASE,
+      ids,
+    )
+    expect(md).toContain('```sh\nnpm install -g @vzn/vx\n```')
+    expect(md).toContain('```sh\nbun add -d vitest\n```')
+    expect(md).toContain('- `a#b` up-to-date 5 ms, a } in a string')
+    expect(md).toContain('✗ vx run  no lock\n  fix  vx lock\n')
+    expect(md).toContain('A `<Name>` in text stays.')
+    expect(md).not.toMatch(/<(?!Name>)[A-Z]/)
+  })
+
+  it('leaves no component of any page as a tag', async () => {
+    const dir = path.resolve(import.meta.dir, '../src/content/docs')
+    const left: string[] = []
+    for await (const file of new Bun.Glob('**/*.mdx').scan(dir)) {
+      const body = (await Bun.file(path.join(dir, file)).text()).replace(
+        /^---\n[\s\S]*?\n---\n/,
+        '',
+      )
+      const md = pageMarkdown(page(file.replace(/\.mdx$/, ''), body), BASE, ids)
+      const said = md.split(/^[ \t]*```[\s\S]*?^[ \t]*```/m).join('')
+      left.push(...[...said.matchAll(/^\s*<\/?[A-Z]\w*/gm)].map((m) => `${file}: ${m[0].trim()}`))
+    }
+    expect(left).toEqual([])
   })
 })
 
