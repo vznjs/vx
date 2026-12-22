@@ -208,7 +208,7 @@ function keyedBy(globs: readonly string[]): (rel: string) => boolean {
   return (rel) => take(rel) && !drop(rel)
 }
 
-type EntryOf = (v: SandboxViolation) => 'file' | 'dir' | 'missing'
+type EntryOf = (v: SandboxViolation) => 'file' | 'dir' | 'link' | 'missing'
 
 /**
  * What a violation's path was when the task ended: as its executor reported
@@ -217,13 +217,14 @@ type EntryOf = (v: SandboxViolation) => 'file' | 'dir' | 'missing'
  * task's violations repeat a path per syscall.
  */
 function entriesOnce(): EntryOf {
-  const known = new Map<string, 'file' | 'dir' | 'missing'>()
+  const known = new Map<string, ReturnType<EntryOf>>()
   return (v) => {
     if (v.entry !== undefined) return v.entry
     let e = known.get(v.path!)
     if (e === undefined) {
       const st = lstatOrAbsent(v.path!)
-      e = st === undefined ? 'missing' : st.isDirectory() ? 'dir' : 'file'
+      if (st === undefined) e = 'missing'
+      else e = st.isDirectory() ? 'dir' : st.isSymbolicLink() ? 'link' : 'file'
       known.set(v.path!, e)
     }
     return e
@@ -691,7 +692,7 @@ export function sandboxFix(
       v.line.includes(' = a link or move ') ||
       v.line.startsWith('rename') ||
       // A link itself, removed or replaced: a grant naming it binds where it leads.
-      lstatOrAbsent(v.path)?.isSymbolicLink() === true
+      entryOf(v) === 'link'
     ) {
       // A link or node the task makes: a literal grant has vx make an empty
       // file there first, and `ln -s src lnk` then failed "File exists". Its
@@ -779,7 +780,7 @@ export function sandboxFix(
 function besideNested(
   v: SandboxViolation,
   nested: readonly string[],
-  entryOf: ReturnType<typeof entriesOnce>,
+  entryOf: EntryOf,
 ): string | undefined {
   if (process.platform !== 'linux' || v.path === undefined || nested.length === 0) return undefined
   const isDir = v.line.startsWith('mkdir') || entryOf(v) === 'dir'

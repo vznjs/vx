@@ -238,6 +238,8 @@ describe('darwinWallRules', () => {
     ).toEqual([
       '(deny file-read-data (require-all (subpath "/w/packages/b") (require-not (subpath "/w/packages/b/src")) (require-not (subpath "/w/packages/b/node_modules"))))',
       '(deny file-read-data (subpath "/w/.git"))',
+      // A write grant reads too, so its wall denies both.
+      '(deny file-read-data (subpath "/w/out/c"))',
       '(deny file-write* (subpath "/w/out/c"))',
     ])
   })
@@ -268,8 +270,14 @@ describe('darwinAncestorRules', () => {
     ])
   })
 
-  it('CONTROL: never the anchor itself, nor above it', () => {
-    expect(darwinAncestorRules({ allowRead: ['/w/x'], allowWrite: [] }, ['/w'])).toEqual([])
+  it('lists the anchor for a grant in it, and nothing above', () => {
+    // As on Linux: `ls` of the repository root names what is granted there.
+    expect(darwinAncestorRules({ allowRead: ['/w/x'], allowWrite: [] }, ['/w'])).toEqual([
+      '(allow file-read-data (literal "/w"))',
+    ])
+    expect(darwinAncestorRules({ allowRead: ['/w/x/y'], allowWrite: [] }, ['/w'])).toEqual([
+      '(allow file-read-data (literal "/w/x"))',
+    ])
   })
 
   it('matches a regex special in the head as itself', () => {
@@ -336,6 +344,7 @@ describe('darwinWallRules carve-outs', () => {
       ),
     ).toEqual([
       '(deny file-read-data (require-all (subpath "/w/packages/b") (require-not (subpath "/w/packages/b"))))',
+      '(deny file-read-data (require-all (subpath "/w/out/c") (require-not (subpath "/w/out/c/gen"))))',
       '(deny file-write* (require-all (subpath "/w/out/c") (require-not (subpath "/w/out/c/gen"))))',
     ])
   })
@@ -395,6 +404,7 @@ describe('the walls a darwin config reaches', () => {
       resolveSandboxConfig({ allow: { read: [grant], write: [grant] } }, dir, [wall]),
     )
     expect(darwinWallRules(r, [])).toEqual([
+      `(deny file-read-data (require-all (subpath "${wall}") (require-not (subpath "${wall}/src"))))`,
       `(deny file-write* (require-all (subpath "${wall}") (require-not (subpath "${wall}/src"))))`,
     ])
   })

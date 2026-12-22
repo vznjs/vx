@@ -453,7 +453,7 @@ export function darwinWallRules(
   deny(
     'file-read-data',
     [...new Set([...(c.wallsReached?.read ?? []), ...(c.wallsReached?.write ?? [])])],
-    [...named(c.allowRead), ...named(c.allowWrite), ...baseAllowRead],
+    [...new Set([...named(c.allowRead), ...named(c.allowWrite), ...baseAllowRead])],
   )
   deny('file-write*', c.wallsReached?.write ?? [], named(c.allowWrite))
   return rules
