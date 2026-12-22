@@ -1,0 +1,1 @@
+{"private":true,"dependencies":{"start-server-and-test":"*","concurrently":"*","npm-run-all":"*","npm-run-all2":"*","tree-kill":"*","pidtree":"*"}}
