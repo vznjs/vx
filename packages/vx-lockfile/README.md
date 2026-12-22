@@ -91,9 +91,9 @@ The file is `pnpm-lock.yaml`, lockfile v5, v6, v9 and v13.
 - It walks importers to snapshots, transitively.
 - Each dependency counts by the name it is installed under and by what it resolves to. So two aliases swapping targets re-key.
 - Each package counts by name, version **and resolved peers**: `foo@1(react@18)` is not `foo@1(react@19)`.
-- Under `nodeLinker: hoisted` in `pnpm-workspace.yaml`, or `node-linker=hoisted` in `.npmrc`, it counts every variant of `foo@1`. That install keeps one copy per version and ignores the variants.
+- Under `nodeLinker: hoisted` in `pnpm-workspace.yaml` (pnpm 12's `nodeLinker: { type: hoisted }` too), or `node-linker=hoisted` in `.npmrc`, it counts every variant of `foo@1`. That install keeps one copy per version and ignores the variants.
 - So there, a's react bump re-keys b when both reach `foo@1`.
-- A linker set on the command line, in the environment or in a user `.npmrc` is not seen.
+- A linker set on the command line, in the environment, in `.pnpmfile.cjs` or in a user `.npmrc` is not seen.
 - Each package also counts by its resolution and the `patchedDependencies` entry pnpm applies to it.
 - That entry is keyed `name@version`, a version range such as `name@<=7.0.0`, or `name`, in that precedence.
 - A `link:` hashes the linked importer's reach.
@@ -114,7 +114,8 @@ The file is `pnpm-lock.yaml`, lockfile v5, v6, v9 and v13.
 - pnpm 10.x and 11 write such a file: the env lockfile (`configDependencies`, the package manager's own install) comes ahead of the project's.
 - v13 (`lockfile.format: v13`, pnpm 12.20+) writes no peer suffix. One entry per `name@version` lists its peers.
 - `pnpm()` resolves each v13 peer from the dependant's scope, as pnpm installs it. That includes a peer its own dependency asks for (`below`).
-- So a v13 file keys each project exactly as the same workspace's v9 file.
+- A v13 peer variant can list dependencies of its own. They count for the projects that install that variant.
+- So a v13 file keys each project as the same workspace's v9 file does. Where it does not say which variant a project gets, every candidate counts.
 - Its `settings`' `overrides`, `catalogs` and `patchedDependencies` are read per project, as v9's top-level ones.
 - A CRLF file reads as its LF form, `settings` and `ignoredOptionalDependencies` included.
 - A workspace's own `version` is not in pnpm-lock.yaml (`link:../b`). So a bump of it re-keys only that workspace.
@@ -254,9 +255,9 @@ A lockfile-migration commit hits the base side, where no install helps. The refu
 These are refused the same way:
 
 - A lockfile holding git merge conflict markers. It names two installs at once, and yarn classic's format parsed one side of it without a word.
-- A `pnpm-lock.yaml` whose importer or package names a dependency it has no entry for: `snapshots` in v9, `packages` in v5/v6. A `link:` needs none.
+- A v5 or v6 `pnpm-lock.yaml` that names a dependency it has no entry for, or a v9 one whose `snapshots` are all gone. A `link:` needs none.
 
-  pnpm refuses it too ("Broken lockfile"). Read as a leaf, that package's own dependencies would be in no key.
+  A v9 file that lost single entries (a merge can drop them) is read, as pnpm 11 and 12 install from it. Each lost entry counts by its name. Repairing the file re-keys only the projects that reach it.
 
 - A `pnpm-lock.yaml` or berry `yarn.lock` cut short: an entry, or its `dependencies`, that is not a mapping. Read as an entry with no dependencies, it left everything below it out of the key.
 
@@ -275,7 +276,7 @@ The run would build against the old packages and save the output under the new l
 The check is cheap, the way pnpm checks before `pnpm run`. It reads the record each manager leaves of its install:
 
 - npm: `node_modules/.package-lock.json`. Each installed path must be the lockfile's, at its version. Under `install-strategy=linked`, each name@version.
-- pnpm: `node_modules/.pnpm/lock.yaml`. Each importer's dependencies, and each package they reach, must be the lockfile's.
+- pnpm: `node_modules/.pnpm/lock.yaml`. Each importer's dependencies, and each package they reach, must be the lockfile's. A v13 lockfile names no peer variant, so there the versions alone.
 - Yarn 1: `node_modules/.yarn-integrity`. Each entry must be the lockfile's, and every entry installed, unless the install was `--production` or `--focus`.
 - Yarn 2+: `.yarn/install-state.gz`, under every linker. Its checksum must be yarn.lock's.
 - Bun leaves no record. `bun()` reads each copy where the linker put it: `node_modules/<name>` (hoisted) or the store `node_modules/.bun/<name>@<version>` (isolated). A patched copy must carry its patch's tag.
@@ -290,6 +291,7 @@ Not checked:
 
 - a package the install lacks. The task that loads it fails, and a failure saves nothing;
 - no record at all: nothing installed, or another manager's install;
+- under npm, a run that an install script starts (`"prepare": "vx run build"`): npm writes its record after those scripts;
 - under npm, a workspace's own version: `npm ci` installs it from its package.json, even when a release bump left package-lock.json behind;
 - under pnpm, a package no importer reaches: `pnpm add` keeps the one it replaced until a plain install;
 - under `bun()`, a name the isolated store lacks altogether: another platform's optional package. Bun never prunes the store, so a version missing beside another of its name is the stale install.
@@ -306,7 +308,9 @@ Some files change the install without changing the lockfile. Each plugin hashes 
 
 For example, pnpm's `node-linker`, bun's `linker = "isolated"`, a registry in `.npmrc` or Yarn's `nodeLinker` lays `node_modules` out anew under a byte-identical lockfile.
 
-Each plugin owns its manager's files and hashes each present file whole into every task. A change to one selects every project under `--affected`:
+Each plugin owns its manager's files and hashes each present file into every task. A change to one selects every project under `--affected`.
+
+What only signs in does not count. A CI job can write its own registry token into `.npmrc`, `bunfig.toml` or `.yarnrc.yml` and still hit the cache:
 
 | Plugin   | Settings                                                                                                                                                                                     |
 | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -314,6 +318,14 @@ Each plugin owns its manager's files and hashes each present file whole into eve
 | `bun()`  | `bunfig.toml`, `.npmrc`                                                                                                                                                                      |
 | `npm()`  | `.npmrc`                                                                                                                                                                                     |
 | `yarn()` | `.yarnrc.yml`, `.yarnrc` and `.npmrc` (yarn 1), the root `package.json`'s `workspaces.nohoist`, `installConfig`, `resolutions`, `dependencies`, `devDependencies` and `optionalDependencies` |
+
+Left out of the key:
+
+- `.npmrc`: `_authToken`, `_auth`, `_password`, `username`, `email`, `certfile`, `keyfile`, `tokenHelper` and `always-auth`, for a registry or on their own, with comments and blank lines;
+- `bunfig.toml`: the `token`, `username` and `password` of `install.registry` and of each scope;
+- `.yarnrc.yml`: `npmAuthToken` and `npmAuthIdent`, at the top, per registry and per scope.
+
+A file that holds nothing else counts as no file.
 
 A file has one owner. So two of these plugins that share a settings file cannot be declared together: `pnpm()` and `bun()` both own `.npmrc`.
 
@@ -335,7 +347,7 @@ From the root manifest (`package.json`, `package.json5` or `package.yaml`) it ad
 
 The field's `overrides`, `packageExtensions` and `patchedDependencies` are left aside. A root dependency edit is the lockfile's.
 
-`yarn()` hashes `.yarnrc.yml` without `catalog` and `catalogs`. The digest resolves each workspace's `catalog:` range through them to the yarn.lock entry it names.
+`yarn()` hashes `.yarnrc.yml` without its sign-in, `catalog` and `catalogs`. The digest resolves each workspace's `catalog:` range through them to the yarn.lock entry it names.
 
 So a catalog bump re-keys only the projects that reach the package.
 
@@ -399,7 +411,7 @@ The edges are read from the same memo as the digests. There are these kinds:
 
     The file then no longer says who links whom. So every project's key holds every importer's reach, and a `link:` the file leaves out is no stale lockfile.
 
-  - pnpm `file:` to an injected workspace package's directory: `dependenciesMeta.<name>.injected`, or `injectWorkspacePackages` with `dedupeInjectedDeps: false`.
+  - pnpm `file:` to an injected workspace package's directory, under its own name or another: `dependenciesMeta.<name>.injected`, or `injectWorkspacePackages` with `dedupeInjectedDeps: false`.
 
     The dependant waits for the package's build. It reads pnpm's copy in `node_modules/.pnpm`, which pnpm re-syncs at install, not after a build vx runs.
 
@@ -407,7 +419,10 @@ The edges are read from the same memo as the digests. There are these kinds:
 
     Otherwise the dependant builds against the old copy, keyed as that copy.
 
-  - bun's `workspace:` entries: a `workspace:` path or alias, and an `npm:` alias Bun links to the workspace package, by the spec it records;
+  - bun's `workspace:` entries: a `workspace:` path or alias, and an `npm:` alias Bun links to the workspace package, by the spec it records.
+
+    A package named in two sections is the workspace one when `devDependencies` or `optionalDependencies` says `workspace:`;
+
   - bun's `link:` entries to a workspace's directory;
   - npm's `link: true` entries;
   - yarn berry's workspace entries and `link:` / `portal:` paths.
@@ -472,6 +487,12 @@ The edges are read from the same memo as the digests. There are these kinds:
 
   A trailing `**` matches zero directories: `!**/fixtures/**` leaves out `packages/fixtures`.
 
+  Under `npm()` a later glob brings back what a `!` one left out: `["packages/**", "!packages/examples/**", "packages/examples/lib"]` has `lib`.
+
+  Under `yarn()` (Yarn 2+) `!packages/skip` leaves out the packages below it too.
+
+  A manifest in a gitignored folder does not count: `dist/cjs/package.json` that a build wrote is no missing workspace.
+
   An entry pnpm leaves out by design does not count: an optional dependency its `ignoredOptionalDependencies` names.
 
   Either case would lose edges: the package would build beside what it depends on and hit with old content.
@@ -510,7 +531,7 @@ These edges are what was installed. So they differ from a guess over manifest ra
 
 - pnpm installs a plain range (`^2.0.0`, `*`, `catalog:`) from the registry unless it is `workspace:`;
 - yarn packs a `file:` directory as a copy. That is no edge: Yarn neither links nor re-syncs it;
-- bun installs `dependencies` over a devDependency of the same key.
+- bun installs `dependencies` over a devDependency of the same key, unless that one says `workspace:`.
 
 They are the only package edges vx has: core reads none from a `package.json`.
 

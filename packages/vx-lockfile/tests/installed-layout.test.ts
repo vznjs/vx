@@ -163,6 +163,9 @@ describe('pnpm(): nodeLinker hoisted', () => {
   it('reads the linker from pnpm-workspace.yaml or .npmrc', () => {
     expect(hoistedLinker('nodeLinker: hoisted\n', undefined)).toBe(true)
     expect(hoistedLinker(undefined, 'node-linker = hoisted\n')).toBe(true)
+    // pnpm 12's object form: read as no linker, a's react moved no key of b.
+    expect(hoistedLinker('nodeLinker:\n  type: hoisted\n', undefined)).toBe(true)
+    expect(hoistedLinker('nodeLinker:\n  type: isolated\n', undefined)).toBe(false)
     expect(hoistedLinker('nodeLinker: isolated\n', 'registry=x\n')).toBe(false)
     expect(hoistedLinker('nodeLinker: pnp\n', undefined)).toBe(false)
     expect(hoistedLinker(undefined, undefined)).toBe(false)

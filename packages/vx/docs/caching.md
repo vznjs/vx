@@ -159,7 +159,8 @@ over (in order):
    this repo declares `bun()`. Each also claims its manager's install
    settings (`pnpm()`: `pnpm-workspace.yaml` with the local files its `include` names, `.npmrc`, the root `package.json`'s `pnpm` field; `bun()`:
    `bunfig.toml`, `.npmrc`; `npm()`: `.npmrc`; `yarn()`: `.yarnrc.yml`, `.yarnrc`, `.npmrc`, the root `package.json`'s `workspaces.nohoist`, `installConfig`, `resolutions` and dependency ranges)
-   and folds each whole into every task. The key folds the lockfile,
+   and folds each into every task, all but what only signs in (a
+   registry's token or password). The key folds the lockfile,
    never `node_modules`, so a run after a `git pull` that brought a
    lockfile change, with no install, would save a build made against the
    old packages under the new lockfile's key; each plugin refuses such a
@@ -1572,7 +1573,7 @@ A task's cache becomes invalid when any of these change:
 | Edit a file in the task's `inputs.files` set                                                                                             | step 11 of key derivation                                                                                                                                                                               |
 | Edit a file in the task's `inputs.workspaceFiles` set (root-anchored; may live in ANY project's dir — the documented boundary exception) | step 11 — resolved workspace files join the same input-file list                                                                                                                                        |
 | Any package manager updates a lockfile (`pnpm`, `npm`, `yarn`, `bun`)                                                                    | step 9 — the `key` material of the plugin that claims it (`@vzn/vx-lockfile`: only the projects whose dependency closure moved); **NOT a trigger** with no such plugin, since core keys no package file |
-| Edit an install setting (`.npmrc`, `bunfig.toml`, `pnpm-workspace.yaml`, `.yarnrc.yml`, `.yarnrc`)                                       | step 9 — the claiming lockfile plugin folds it whole into every task; **NOT a trigger** without one                                                                                                     |
+| Edit an install setting (`.npmrc`, `bunfig.toml`, `pnpm-workspace.yaml`, `.yarnrc.yml`, `.yarnrc`)                                       | step 9 — the claiming lockfile plugin folds it into every task, less its registry sign-in; **NOT a trigger** without one                                                                                |
 | Edit `package.json`'s `workspaces` field                                                                                                 | membership: a project that joins or leaves changes which projects exist and which nested dirs its parent's globs exclude (step 11)                                                                      |
 | Edit the project's `package.json` (dep / version / scripts change)                                                                       | step 11 — when a task's inputs list it (`**` does); a dependency change re-keys through the lockfile; **NOT a trigger** otherwise                                                                       |
 | Edit the task's `vx.config.ts`                                                                                                           | step 3 (task config hash)                                                                                                                                                                               |

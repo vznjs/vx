@@ -792,6 +792,7 @@ plugin, a root `bun.lock` is a root file like any other.
 - Only a plugin that cannot tell selects everything.
 - `@vzn/vx-lockfile` selects everything for the install settings it
   claims: `.npmrc`, `bunfig.toml`, `pnpm-workspace.yaml`, `.yarnrc.yml`, `.yarnrc`.
+  An edit to a registry's token or password alone selects nothing.
 - A changed lockfile is digested on both sides.
 - Each side is memoized by its bytes' hash, so a side this machine has
   seen is not parsed again.

@@ -92,14 +92,36 @@ const whose = (dir: string): string => (dir === '.' || dir === '' ? "the root's"
 const sameMap = (a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>): boolean =>
   a.size === b.size && [...a].every(([k, v]) => b.get(k) === v)
 
+/** A version, or a snapshot's key, without its peers; the patch it carries stays. */
+const unpeered = (v: string): string => /^[^(]*(?:\(patch_hash=[^)]*\))?/.exec(v)![0]
+
+/** Each package's dependencies over all its peer variants, by snapshot key less its peers. */
+function unpeeredSnapshots(lock: import('./pnpm.js').Lockfile): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>()
+  for (const [key, deps] of lock.snapshots) {
+    const id = unpeered(key)
+    const all = out.get(id) ?? new Set()
+    for (const [name, version] of deps)
+      all.add(unpeered(pnpmLock().snapshotKey(lock, name, version)))
+    out.set(id, all)
+  }
+  return out
+}
+
 /**
  * pnpm's current lockfile: each importer it installed, and every package
  * they reach, as the lockfile names them. Only what an importer reaches:
  * `pnpm add` keeps the package it replaced in the record until a plain
- * install. A workspace the lockfile no longer lists is left out.
+ * install. A workspace the lockfile no longer lists is left out. A v13
+ * lockfile names no peer variant and the record does, so there the
+ * versions alone are compared: a variant read otherwise refused every run
+ * after a good install.
  */
 function pnpmCompare(want: import('./pnpm.js').Lockfile, recordText: string): string | undefined {
   const have = pnpmLock().parseLockfile(recordText)
+  const loose =
+    Number.parseInt(want.version, 10) >= 13 ? { snapshots: unpeeredSnapshots(want) } : undefined
+  const id = loose === undefined ? (v: string): string => v : unpeered
   const queue: ReadonlyMap<string, string>[] = []
   for (const [importer, deps] of have.importers) {
     const wanted = want.importers.get(importer)
@@ -108,7 +130,8 @@ function pnpmCompare(want: import('./pnpm.js').Lockfile, recordText: string): st
       const w = wanted.get(name)
       if (w === undefined)
         return `${whose(importer)} ${name} is installed, and the lockfile does not list it`
-      if (w !== version) return `${whose(importer)} ${name} is ${version}, the lockfile names ${w}`
+      if (id(w) !== id(version))
+        return `${whose(importer)} ${name} is ${version}, the lockfile names ${w}`
     }
     queue.push(deps)
   }
@@ -120,9 +143,15 @@ function pnpmCompare(want: import('./pnpm.js').Lockfile, recordText: string): st
       if (reached === undefined || seen.has(key)) continue
       seen.add(key)
       const wanted = want.snapshots.get(key)
-      if (wanted === undefined) return `${key} is installed, and the lockfile does not list it`
-      if (!sameMap(reached, wanted))
-        return `${key}'s dependencies are not the ones the lockfile names`
+      const listed = loose === undefined ? wanted !== undefined : loose.snapshots.has(id(key))
+      if (!listed) return `${key} is installed, and the lockfile does not list it`
+      const same =
+        loose === undefined
+          ? sameMap(reached, wanted!)
+          : [...reached].every(([n, v]) =>
+              loose.snapshots.get(id(key))!.has(id(pnpmLock().snapshotKey(have, n, v))),
+            )
+      if (!same) return `${key}'s dependencies are not the ones the lockfile names`
       // One key, other bytes: a local tarball rebuilt keeps its version.
       const paren = key.indexOf('(')
       const pkg = have.resolutions.has(key) || paren === -1 ? key : key.slice(0, paren)
@@ -359,6 +388,14 @@ function identity(file: string): string {
   return st === undefined ? '-' : `${st.ino}:${st.size}:${st.mtimeNs}`
 }
 
+/** Whether an install script npm runs started this process, not `npm run`, `npm pack` or `npm publish`. */
+function inNpmInstall(env: Readonly<Record<string, string | undefined>>): boolean {
+  return (
+    /^(?:(?:pre|post)?install|(?:pre|post)?prepare)$/.test(env['npm_lifecycle_event'] ?? '') &&
+    !/^(?:run(?:-script)?|pack|publish)$/.test(env['npm_command'] ?? '')
+  )
+}
+
 /**
  * Refuses the run when `node_modules` is not the install `lockFile` names.
  * Not checked: no record (nothing installed, or another tool's install),
@@ -374,6 +411,9 @@ export function checkInstalled(
   version: number,
   parse: (text: string) => unknown,
 ): void {
+  // npm writes its record after the workspaces' install scripts: a run one
+  // of them starts sees the last install's, and a refusal undoes this one.
+  if (manager === 'npm' && inNpmInstall(process.env)) return
   const check = INSTALL_CHECKS[manager]!
   const lockStat = statSync(path.join(root, lockFile), { throwIfNoEntry: false })
   if (lockStat === undefined) return

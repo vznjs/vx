@@ -512,7 +512,6 @@ export function manifestLinks(lock: Lockfile, root: string): string[] {
  * which hit once an install re-synced it. Empty for any other dependency.
  */
 function fileCopies(lock: Lockfile, dir: string, name: string, version: string): string[] {
-  if (!version.startsWith('file:')) return []
   const at = fileTarget(lock, version)
   if (at === undefined || importerAt(lock, at) === dir) return []
   const own = joinPosix(dir, `node_modules/${name}`)!
@@ -566,6 +565,18 @@ function buildGraph(lock: Lockfile, files: ReadonlyMap<string, string>): Graph {
   for (const dir of lock.importers.keys()) {
     node(importerNode(dir), `${importerNode(dir)}\nsections\0${lock.sections.get(dir)}`)
   }
+  let byPackage: Map<string, number[]> | undefined
+  /** Every peer variant's node, by package. */
+  const variants = (): Map<string, number[]> => {
+    if (byPackage === undefined) {
+      byPackage = new Map()
+      for (const key of lock.snapshots.keys()) {
+        const id = packageKey(key)
+        byPackage.set(id, [...(byPackage.get(id) ?? []), index.get(key)!])
+      }
+    }
+    return byPackage
+  }
   const link = (from: number, by: string, dir: string, name: string, version: string): void => {
     if (version.startsWith('link:')) {
       const target = linkTarget(dir, version)
@@ -578,12 +589,20 @@ function buildGraph(lock: Lockfile, files: ReadonlyMap<string, string>): Graph {
       return
     }
     const key = snapshotKey(lock, name, version)
-    // pnpm refuses a dependency with no entry ("Broken lockfile",
-    // ERR_PNPM_LOCKFILE_MISSING_DEPENDENCY); made a leaf, a file cut after
-    // `snapshots:` keyed every project on versions alone.
     const i = index.get(key)
-    if (i === undefined) throw new Error(`pnpm-lock.yaml: no entry for ${key}, which ${by} names`)
-    edges[from]!.push(i)
+    if (i !== undefined) {
+      edges[from]!.push(i)
+      return
+    }
+    // pnpm 11 and 12 install a v9 file that lost an entry (a merge git
+    // resolved): what the entry named is in no install, and the mark moves
+    // the key once the file is whole. Older formats' pnpm refuses it, and a
+    // file cut after `snapshots:` would key every project on versions alone.
+    if (Number.parseInt(lock.version, 10) < 9 || lock.snapshots.size === 0)
+      throw new Error(`pnpm-lock.yaml: no entry for ${key}, which ${by} names`)
+    const id = packageKey(key)
+    material[from] += `\nno entry\0${key}\0${lock.resolutions.get(id) ?? ''}`
+    edges[from]!.push(...(variants().get(id) ?? []))
   }
   // A node folds the names it asks for as well as where they land: by
   // its edges alone, two aliases swapping targets (`foo: npm:x`, `bar:
@@ -623,10 +642,13 @@ function buildGraph(lock: Lockfile, files: ReadonlyMap<string, string>): Graph {
 
 /**
  * The root-relative directory a `file:` version installs from: v9 and v6
- * append resolved peers as `(peer@1)`, v5 as `_peer@1`.
+ * append resolved peers as `(peer@1)`, v5 as `_peer@1`. Under another name
+ * than the package's own, v9 puts that first (`lib@file:packages/lib`):
+ * read as no `file:`, an injected workspace package was no dependency.
  */
 function fileTarget(lock: Lockfile, version: string): string | undefined {
-  let rel = version.slice('file:'.length)
+  let rel = /^(?:(?:@[^/@]+\/)?[^@/:]+@)?file:(.*)$/.exec(version)?.[1]
+  if (rel === undefined) return undefined
   const paren = rel.indexOf('(')
   if (paren !== -1) rel = rel.slice(0, paren)
   else if (Number.parseInt(lock.version, 10) < 6) {
@@ -660,11 +682,7 @@ export function importerLinks(lock: Lockfile): ReadonlyMap<string, LockfileImpor
     const links: Record<string, string> = {}
     for (const [name, version] of deps) {
       const link = version.startsWith('link:')
-      const at = link
-        ? joinPosix(dir, version.slice('link:'.length))
-        : version.startsWith('file:')
-          ? fileTarget(lock, version)
-          : undefined
+      const at = link ? joinPosix(dir, version.slice('link:'.length)) : fileTarget(lock, version)
       const target =
         at === undefined ? undefined : link ? linkedImporter(lock, at, dir) : importerAt(lock, at)
       if (target !== undefined && target !== dir) links[name] = target

@@ -1,6 +1,7 @@
 // What every task folds from the root package.json under yarn(), apart
 // from the lockfile parser, which a warm run need not load for it.
 import { record, stable, type Json } from './json.js'
+import { yarnrcSignedOut } from './sign-in.js'
 
 /**
  * The root package.json as every task folds it: `workspaces.nohoist`
@@ -47,10 +48,11 @@ export function packageSettings(text: string, berry = false): string | undefined
  * `.yarnrc.yml` as every task folds it: without `catalog` and `catalogs`,
  * which the digest reads to resolve each workspace's `catalog:` range to
  * the yarn.lock entry it names, so a catalog bump re-keys only the
- * projects reaching that package. Undefined for a file that does not
- * parse to a mapping, folded whole.
+ * projects reaching that package, and without its sign-in. Undefined for
+ * a file that does not parse to a mapping, folded whole; '' for one that
+ * says nothing else.
  */
-export function yarnrcSettings(text: string): string | undefined {
+export function yarnrcSettings(text: string, catalogs = false): string | undefined {
   let doc: unknown
   try {
     doc = Bun.YAML.parse(text)
@@ -60,8 +62,8 @@ export function yarnrcSettings(text: string): string | undefined {
   const map = record(doc)
   if (map === undefined) return undefined
   const rest: Json = {}
-  for (const [k, v] of Object.entries(map)) {
-    if (k !== 'catalog' && k !== 'catalogs') rest[k] = v
+  for (const [k, v] of Object.entries(yarnrcSignedOut(map))) {
+    if (catalogs || (k !== 'catalog' && k !== 'catalogs')) rest[k] = v
   }
-  return `yarnrc\0${stable(rest)}`
+  return Object.keys(rest).length === 0 ? '' : `yarnrc\0${stable(rest)}`
 }

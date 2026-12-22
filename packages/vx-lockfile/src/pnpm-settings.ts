@@ -132,8 +132,8 @@ export function packageSettings(text: string, file: string): string | undefined 
 }
 
 /**
- * Whether pnpm lays node_modules out hoisted: `nodeLinker` in
- * pnpm-workspace.yaml or `node-linker` in `.npmrc` says `hoisted`. That
+ * Whether pnpm lays node_modules out hoisted: `nodeLinker` (pnpm 12 also
+ * takes `{ type }`) in pnpm-workspace.yaml or `node-linker` in `.npmrc` says `hoisted`. That
  * install keeps one copy per `name@version` and ignores the lockfile's
  * peer variants; `isolated` (the default) and `pnp` keep each variant.
  */
@@ -143,7 +143,8 @@ export function hoistedLinker(
 ): boolean {
   if (workspaceYaml !== undefined) {
     try {
-      if (record(Bun.YAML.parse(workspaceYaml))?.['nodeLinker'] === 'hoisted') return true
+      const linker = record(Bun.YAML.parse(workspaceYaml))?.['nodeLinker']
+      if ((record(linker)?.['type'] ?? linker) === 'hoisted') return true
     } catch {}
   }
   return npmrc !== undefined && /^[ \t]*node-linker[ \t]*=[ \t]*["']?hoisted\b/m.test(npmrc)

@@ -48,11 +48,17 @@ describe('install settings', () => {
       expect(await key(plugin)).toBeUndefined()
       const seen = new Set<string>()
       for (const file of c.settings) {
-        await writeFile(path.join(root, file), `# ${file} v1\n`)
+        const text = (v: number): string =>
+          file === '.npmrc'
+            ? `registry=https://v${v}.example/\n`
+            : file === 'bunfig.toml'
+              ? `[install]\nregistry = "https://v${v}.example/"\n`
+              : `# ${file} v${v}\n`
+        await writeFile(path.join(root, file), text(1))
         const one = await key(plugin)
         expect(Object.keys(one ?? {})).toContain(file)
         seen.add(JSON.stringify(one))
-        await writeFile(path.join(root, file), `# ${file} v2\n`)
+        await writeFile(path.join(root, file), text(2))
         seen.add(JSON.stringify(await key(plugin)))
       }
       // Each write moved the key.
@@ -69,6 +75,91 @@ describe('install settings', () => {
       expect(await c.make().fingerprint!.affected(change, ctx)).toBeUndefined()
     })
   }
+})
+
+// CI writes a token that lives for one job into the repo's settings: every
+// job missed on every task.
+describe('what only signs in is no install setting', () => {
+  const TOKENS = `# written by CI
+//npm.example.com/:_authToken=one
+//npm.example.com/:always-auth=true
+_auth = "eA=="
+email=ci@example.com
+
+`
+  const cases: [string, () => VxPlugin, string, string, string, string][] = [
+    ...[npm, pnpm, bun, yarn].map(
+      (make): [string, () => VxPlugin, string, string, string, string] => [
+        make.name,
+        make,
+        '.npmrc',
+        TOKENS,
+        'registry=https://npm.example.com/\nnode-linker=hoisted\n',
+        'registry=https://npm.example.org/\nnode-linker=hoisted\n',
+      ],
+    ),
+    [
+      'bun',
+      bun,
+      'bunfig.toml',
+      '',
+      '[install.registry]\nurl = "https://a/"\n[install.scopes]\nx = { url = "https://b/" }\n',
+      '[install.registry]\nurl = "https://a/"\n[install.scopes]\nx = { url = "https://c/" }\n',
+    ],
+    [
+      'yarn',
+      yarn,
+      '.yarnrc.yml',
+      'npmAuthToken: one\nnpmAuthIdent: x\n',
+      'npmRegistries:\n  //a:\n    npmAlwaysAuth: true\n',
+      'npmRegistries:\n  //b:\n    npmAlwaysAuth: true\n',
+    ],
+  ]
+  /** `text` with a sign-in, `token` in it. */
+  const signed = (file: string, text: string, token: string): string =>
+    file === '.npmrc'
+      ? `${text}//npm.example.com/:_authToken=${token}\n`
+      : file === 'bunfig.toml'
+        ? text
+            .replace('url = "https://a/"', `url = "https://a/"\ntoken = "${token}"`)
+            .replace(/(\{ url = "[^"]*")/, `$1, username = "x", password = "${token}"`)
+        : `${text}    npmAuthToken: ${token}\nnpmAuthToken: ${token}\n`
+  for (const [name, make, file, alone, text, other] of cases) {
+    it(`${name}(): ${file}`, async () => {
+      const at = async (content: string): Promise<string> => {
+        await writeFile(path.join(root, file), content)
+        return JSON.stringify(await key(make()))
+      }
+      const bytes = (s: string): Uint8Array => new TextEncoder().encode(s)
+      const ctx = { workspaceRoot: root, cacheDir: root, warn() {}, projects: [] }
+      const affected = (before: string | null, after: string) =>
+        make().fingerprint!.affected(
+          { file, before: before === null ? null : bytes(before), after: bytes(after) },
+          ctx,
+        )
+      const none = JSON.stringify(await key(make()))
+      const [one, two] = ['one', 'two'].map((t) => signed(file, text, t)) as [string, string]
+      expect(one).toContain('one')
+      expect(await at(one)).toBe(await at(two))
+      expect(await affected(one, two)).toEqual([])
+      if (alone !== '') {
+        // A file that says nothing else is no file.
+        expect(await at(alone)).toBe(none)
+        expect(await affected(null, alone)).toEqual([])
+      }
+      // CONTROL: another registry is another install.
+      expect(await at(one)).not.toBe(await at(signed(file, other, 'one')))
+      expect(await affected(text, other)).toBeUndefined()
+    })
+  }
+
+  it('yarn(): a catalog edit still selects every project under --affected', async () => {
+    const bytes = (v: number): Uint8Array =>
+      new TextEncoder().encode(`catalog:\n  a: ${v}\nnpmAuthToken: t${v}\n`)
+    const ctx = { workspaceRoot: root, cacheDir: root, warn() {}, projects: [] }
+    const change = { file: '.yarnrc.yml', before: bytes(1), after: bytes(2) }
+    expect(await yarn().fingerprint!.affected(change, ctx)).toBeUndefined()
+  })
 })
 
 // pnpm 12.15+ reads settings from the local files pnpm-workspace.yaml's

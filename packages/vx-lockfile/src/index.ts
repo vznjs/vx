@@ -61,6 +61,7 @@ const yarnLock = (): typeof import('./yarn.js') => load('./yarn.js')
 const pnpmBlocks = (): typeof import('./pnpm-blocks.js') => load('./pnpm-blocks.js')
 const pnpmSettings = (): typeof import('./pnpm-settings.js') => load('./pnpm-settings.js')
 const yarnSettings = (): typeof import('./yarn-settings.js') => load('./yarn-settings.js')
+const signIn = (): typeof import('./sign-in.js') => load('./sign-in.js')
 const installCheck = (): typeof import('./installed.js') => load('./installed.js')
 
 export interface LockfileOptions {
@@ -140,7 +141,8 @@ interface Manager {
   readonly settings: readonly string[]
   /**
    * A settings file's bytes as the key folds them, where the lockfile
-   * records part of what it says per project; undefined folds them whole.
+   * records part of what it says per project or a part only signs in;
+   * undefined folds them whole, and '' as no file.
    */
   readonly settingsText?: (file: string, text: string, root?: string) => string | undefined
   /**
@@ -179,6 +181,8 @@ interface Manager {
   readonly unrecorded?: (
     patterns: readonly string[],
   ) => (name: string, pkg: Record<string, unknown>) => boolean
+  /** The workspace globs as the manager reads them, where a `!` one says more or less than it matches. */
+  readonly memberGlobs?: (globs: readonly string[]) => readonly string[]
   /** The manager reads package.json as JSONC (trailing commas, comments): bun does. */
   readonly jsoncManifests?: true
   /** The file names a manifest may have (default `package.json` alone). */
@@ -255,7 +259,7 @@ const MANAGERS = {
           )
         : file.startsWith('package.')
           ? pnpmSettings().packageSettings(text, file)
-          : undefined,
+          : signIn().npmrcSettings(text),
     includes: (file, text) =>
       file === 'pnpm-workspace.yaml'
         ? pnpmSettings()
@@ -290,6 +294,8 @@ const MANAGERS = {
     member: (pkg) => typeof pkg['name'] === 'string' && pkg['name'] !== '',
     extraFiles: (t) => [...bunLock().patchFiles(t), ...bunLock().fileDeps(bunParse(t))],
     settings: ['bunfig.toml', '.npmrc'],
+    settingsText: (file, text) =>
+      file === '.npmrc' ? signIn().npmrcSettings(text) : signIn().bunfigSettings(text),
     jsoncManifests: true,
   },
   npm: {
@@ -307,7 +313,9 @@ const MANAGERS = {
       }
       return out
     },
+    memberGlobs: (globs) => npmLock().memberGlobs(globs),
     settings: ['.npmrc'],
+    settingsText: (_file, text) => signIn().npmrcSettings(text),
   },
   yarn: {
     name: 'yarn',
@@ -379,6 +387,9 @@ const MANAGERS = {
       for (const [dir, id] of lock.workspaces) out.set(dir, lock.entries.get(id)!.deps)
       return out
     },
+    // An excluded folder takes the packages below it with it (Yarn 2+).
+    memberGlobs: (globs) =>
+      globs.flatMap((g) => (g.startsWith('!') ? [g, `${g.replace(/\/+$/, '')}/**`] : [g])),
     // `.yarnrc` is Yarn 1's: `ignore-scripts true` there changes the install
     // under an unchanged yarn.lock (probed, yarn 1.22). Yarn 1 reads an
     // option `.yarnrc` leaves unset from `.npmrc`: `production=true` there
@@ -393,11 +404,13 @@ const MANAGERS = {
         ? yarnSettings().packageSettings(text, root !== undefined && yarnBerry(root))
         : file === '.yarnrc.yml'
           ? yarnSettings().yarnrcSettings(text)
-          : undefined,
-    affectedText: (file, text, root) =>
-      file === 'package.json'
-        ? yarnSettings().packageSettings(text, root !== undefined && yarnBerry(root))
-        : undefined,
+          : file === '.npmrc'
+            ? signIn().npmrcSettings(text)
+            : undefined,
+    affectedText: (file, text, root): string | undefined =>
+      file === '.yarnrc.yml'
+        ? yarnSettings().yarnrcSettings(text, true)
+        : MANAGERS.yarn.settingsText(file, text, root),
     async manifestImporters(t, root, manifest) {
       const lock = yarnParse(t)
       if (lock.generation !== 'classic') return undefined
@@ -405,7 +418,9 @@ const MANAGERS = {
       const manifests = new Map<string, Record<string, unknown>>()
       if (pkg !== null) manifests.set('.', pkg)
       // Yarn 1 takes no `!` glob: it links the directory anyway.
-      const globs = globsOf(pkg).filter((g) => typeof g !== 'string' || !g.startsWith('!'))
+      const globs = globsOf(pkg).filter(
+        (g): g is string => typeof g === 'string' && !g.startsWith('!'),
+      )
       for (const dir of await workspaceDirs(root, globs)) {
         const m = await manifest(path.join(root, dir))
         if (m !== null) manifests.set(dir, m)
@@ -553,9 +568,9 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
       affected: (change, ctx) => {
         const claim = claimsAt(ctx.workspaceRoot, true).find((c) => c.file === change.file)?.claim
         if (claim !== undefined) return claim.fingerprint.affected(change, ctx)
-        // An added or removed file moves every install.
+        // An added or removed file moves every install, unless it says nothing.
         const folded = (bytes: Uint8Array | null): string | undefined => {
-          if (bytes === null) return undefined
+          if (bytes === null) return ''
           const text = new TextDecoder().decode(bytes)
           return manager.affectedText !== undefined
             ? manager.affectedText(change.file, text, ctx.workspaceRoot)
@@ -636,9 +651,11 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
     async discover(ctx) {
       const manifest = manifestReader(ctx.workspaceRoot, manifests, manager.jsoncManifests === true)
       // The staleness check's walk overlaps the lockfile read.
-      const dirs = workspaceGlobs(ctx.workspaceRoot, manager.name, manifest).then((globs) =>
-        workspaceDirs(ctx.workspaceRoot, globs, manager.skippedDirs, manifests),
-      )
+      const dirs = workspaceGlobs(ctx.workspaceRoot, manager.name, manifest).then((list) => {
+        const globs = list.filter((g): g is string => typeof g === 'string')
+        const read = manager.memberGlobs?.(globs) ?? globs
+        return workspaceDirs(ctx.workspaceRoot, read, manager.skippedDirs, manifests)
+      })
       dirs.catch(() => {})
       const read = await readImporters(ctx, manifest)
       if (read === undefined) {
@@ -687,6 +704,7 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
           manifest,
           manager.member,
           linksUnrecorded,
+          (d) => machineLocal(ctx.workspaceRoot, d, manifests),
           optional.length > 0 ? manager.unrecorded?.(optional) : undefined,
         )
         if (missing.length > 0) {
@@ -833,6 +851,7 @@ async function readSettings(
       )
     }
     const text = settingsText?.(file, new TextDecoder().decode(bytes), workspaceRoot)
+    if (text === '') continue
     out[file] = Bun.hash
       .xxHash3(text ?? bytes)
       .toString(16)
@@ -1093,29 +1112,36 @@ async function workspaceGlobs(
  */
 async function workspaceDirs(
   root: string,
-  globs: readonly unknown[],
+  globs: readonly string[],
   skipped: readonly string[] = ['node_modules'],
   names: readonly string[] = ['package.json'],
 ): Promise<string[]> {
   const manifest = names.length === 1 ? names[0] : `{${names.join(',')}}`
-  const strip = (p: string): string => p.replace(/^\.\//, '').replace(/\/+$/, '')
-  const excluded = globs
-    .filter((p): p is string => typeof p === 'string' && p.startsWith('!'))
-    // Matched as the manager does, over `<glob>/package.json`: a `**`
-    // ending a negated glob matches zero directories, so `!**/fixtures/**`
-    // leaves out `packages/fixtures` itself, as pnpm and npm install it.
-    .map((p) => new Bun.Glob(`${strip(p.slice(1))}/package.json`))
+  const excluded = matcherOf(globs.filter((p) => p.startsWith('!')).map((p) => p.slice(1)))
   const dirs = new Set<string>()
   for (const pattern of globs) {
-    if (typeof pattern !== 'string' || pattern.startsWith('!')) continue
-    const glob = new Bun.Glob(`${strip(pattern)}/${manifest}`)
+    if (pattern.startsWith('!')) continue
+    const glob = new Bun.Glob(`${stripped(pattern)}/${manifest}`)
     for await (const file of glob.scan({ cwd: root, onlyFiles: true })) {
       const dir = path.dirname(file).split(path.sep).join('/')
       if (dir === '.' || dir.split('/').some((seg) => skipped.includes(seg))) continue
-      if (!excluded.some((g) => g.match(`${dir}/package.json`))) dirs.add(dir)
+      if (!excluded(dir)) dirs.add(dir)
     }
   }
   return [...dirs].sort()
+}
+
+const stripped = (glob: string): string => glob.replace(/^\.\//, '').replace(/\/+$/, '')
+
+/**
+ * Whether one of the globs names a directory. Matched as the manager does,
+ * over `<glob>/package.json`: a `**` ending a glob matches zero
+ * directories, so `!**\/fixtures/**` leaves out `packages/fixtures` itself,
+ * as pnpm and npm install it.
+ */
+function matcherOf(globs: readonly string[]): (dir: string) => boolean {
+  const list = globs.map((g) => new Bun.Glob(`${stripped(g)}/package.json`))
+  return (dir) => list.some((g) => g.match(`${dir}/package.json`))
 }
 
 /**
@@ -1132,6 +1158,7 @@ async function staleness(
   manifest: (dir: string) => Promise<Record<string, unknown> | null>,
   member: ((pkg: Record<string, unknown>) => boolean) | undefined,
   linksUnrecorded: boolean,
+  ignoredDirs: (dirs: readonly string[]) => Promise<ReadonlySet<string>>,
   unrecorded?: (name: string, pkg: Record<string, unknown>) => boolean,
 ): Promise<string[]> {
   const dirOf = (importer: string): string => (importer === '.' ? root : path.join(root, importer))
@@ -1145,11 +1172,16 @@ async function staleness(
     const n = (await manifest(dirOf(d)))?.['name']
     if (typeof n === 'string') names.add(n)
   }
+  const unlisted: string[] = []
   for (const d of dirs) {
     if (importers.has(d)) continue
     const pkg = await manifest(dirOf(d))
-    if (pkg === null || member?.(pkg) !== false) missing.push(`the workspace ${d}`)
+    if (pkg === null || member?.(pkg) !== false) unlisted.push(d)
   }
+  // A manifest a build wrote (`dist/cjs/package.json`) is no workspace the
+  // lockfile lacks: refused, the install that was asked for added it.
+  const ignored = unlisted.length === 0 ? undefined : await ignoredDirs(unlisted)
+  for (const d of unlisted) if (ignored?.has(d) !== true) missing.push(`the workspace ${d}`)
   for (const [importer, deps] of recorded) {
     const pkg = await manifest(dirOf(importer))
     if (pkg === null) continue

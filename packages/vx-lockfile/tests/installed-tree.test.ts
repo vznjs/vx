@@ -202,7 +202,63 @@ const PNPM = {
   'packages/a/package.json': '{ "name": "a", "dependencies": { "is-odd": "3.0.1" } }',
 }
 
+describe('npm(): a run its own install starts', () => {
+  const KEYS = ['npm_lifecycle_event', 'npm_command'] as const
+  const saved = KEYS.map((k) => process.env[k])
+  afterEach(() => {
+    KEYS.forEach((k, i) => {
+      if (saved[i] === undefined) delete process.env[k]
+      else process.env[k] = saved[i]
+    })
+  })
+
+  // npm writes its record after the workspaces' scripts: `prepare: vx run
+  // build` was refused on every pulled bump, and npm rolled the install back.
+  it('is not held to the record npm has yet to write', async () => {
+    await write({ ...MANIFESTS, 'node_modules/.package-lock.json': npmRecord('7.0.0') })
+    await aged('node_modules/.package-lock.json')
+    await write({ 'package-lock.json': npmLock('7.0.1') })
+    const from = async (event: string, command: string): Promise<string> => {
+      process.env['npm_lifecycle_event'] = event
+      process.env['npm_command'] = command
+      return run(npm())
+    }
+    for (const event of ['prepare', 'postinstall']) expect(await from(event, 'install')).toBe('ok')
+    // CONTROL: the same script run by hand, and any other script.
+    for (const [event, command] of [
+      ['prepare', 'run-script'],
+      ['prepare', 'run'],
+      ['build', 'run-script'],
+      ['prepare', 'publish'],
+    ] as const)
+      expect(await from(event, command)).toContain('node_modules/is-number is 7.0.0')
+  })
+})
+
 describe('pnpm(): node_modules/.pnpm/lock.yaml', () => {
+  // The record names peer variants and a v13 lockfile does not: a variant
+  // read otherwise refused every run, and no install rewrote the record.
+  it('compares a v13 lockfile by version, not by peer variant', async () => {
+    const v13 = (number: string): string => `{
+  "lockfileVersion": "13.0",
+  "projects": { ".": {}, "packages/a": { "dependencies": { "is-odd": "3.0.1" } } },
+  "packages": {
+    "is-number@${number}": { "integrity": "sha512-${number}" },
+    "is-odd@3.0.1": { "integrity": "sha512-odd3.0.1", "dependencies": { "is-number": "${number}" } },
+  },
+}
+`
+    const record = pnpmLock('6.0.0')
+      .replace('version: 3.0.1', 'version: 3.0.1(peer@1.0.0)')
+      .replace('is-odd@3.0.1:\n    dependencies', 'is-odd@3.0.1(peer@1.0.0):\n    dependencies')
+    await write({ ...PNPM, 'node_modules/.pnpm/lock.yaml': record })
+    await aged('node_modules/.pnpm/lock.yaml')
+    await write({ 'pnpm-lock.yaml': v13('6.0.0') })
+    expect(await run(pnpm())).toBe('ok')
+    await write({ 'pnpm-lock.yaml': v13('6.0.1') })
+    expect(await run(pnpm())).toContain('node_modules was installed from a different pnpm-lock')
+  })
+
   it('refuses a pulled bump of a direct dependency until the install', async () => {
     await write({ ...PNPM, 'node_modules/.pnpm/lock.yaml': pnpmLock('6.0.0', '3.0.0') })
     await aged('node_modules/.pnpm/lock.yaml')
