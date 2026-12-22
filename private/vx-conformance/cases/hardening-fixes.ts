@@ -56,6 +56,40 @@ const lateWriter = (): TaskSpec => ({
 
 export default [
   defineCase({
+    id: 'inputs/generated-file-excluded-by-a-wildcard-runs',
+    category: 'inputs',
+    kind: 'correctness',
+    title: 'A build that leaves generated files out of its inputs with a wildcard runs and replays',
+    why: 'A code generator writes src/routes.gen.txt, and the build after it keys on the sources without the generated ones, `!src/**/*.gen.txt`, the usual spelling. A tool that reads the pair as a conflict refuses a correct config, and nothing runs.',
+    from: ['hardening-findings'],
+    workspace: {
+      projects: {
+        app: {
+          tasks: {
+            gen: {
+              command: 'tr a-z A-Z < schema/s.txt > src/routes.gen.txt',
+              inputs: ['schema/**'],
+              outputs: ['src/routes.gen.txt'],
+            },
+            build: {
+              command: 'mkdir -p dist && cat src/a.txt src/routes.gen.txt > dist/o.txt',
+              dependsOn: ['gen'],
+              inputs: ['src/**', '!src/**/*.gen.txt'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'schema/s.txt': 'one\n', 'src/a.txt': 'a\n', '.gitignore': 'dist/\n' },
+        },
+      },
+    },
+    steps: [
+      { run: 'build', expect: { exit: 0, files: { [APP_OUT]: 'a\nONE\n' } } },
+      { write: { 'packages/app/dist': null } },
+      { run: 'build', expect: { exit: 0, files: { [APP_OUT]: 'a\nONE\n' } } },
+    ],
+  }),
+
+  defineCase({
     id: 'cache/dependency-input-edited-mid-run-not-replayed',
     category: 'cache',
     kind: 'correctness',
