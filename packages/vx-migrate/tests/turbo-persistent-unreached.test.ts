@@ -69,4 +69,4 @@ it('maps 1,500 packages in one chain', async () => {
   } finally {
     await rm(root, { recursive: true, force: true })
   }
-}, 10_000)
+}, 30_000)

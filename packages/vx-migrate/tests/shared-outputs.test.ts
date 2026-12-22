@@ -688,12 +688,12 @@ it('unkeying a no-op leaves a group, not an empty task', () => {
 })
 
 // One task per test file is a common Nx shape: every pair of a package's
-// globs was matched, 30 s for these where one second does.
-it('maps a package of a thousand tasks with an output each', () => {
-  const many = Array.from({ length: 1_000 }, (_, i) => ({
+// globs was matched, over a minute for these.
+it('maps a package of 1,500 tasks with an output each', () => {
+  const many = Array.from({ length: 1_500 }, (_, i) => ({
     ...task(`t${i}`, [`reports/${i}.xml`]),
   }))
   for (const t of many) (t.task!['inputs'] as { files: string[] }).files = ['src/**']
   const out = excludeSiblingOutputs(resolveSharedOutputs(many))
   expect(out.every((t) => t.task!['cache'] === true && t.todos.length === 0)).toBe(true)
-}, 5_000)
+}, 30_000)
