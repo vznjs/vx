@@ -2109,3 +2109,44 @@ describe('a ring of packages with default builds', () => {
     expect(names.length).toBeLessThan(200)
   })
 })
+
+describe('`^name` few packages declare, asked for by every one', () => {
+  const chain = (n: number, cyclic = false) => {
+    let reads = 0
+    const names = Array.from({ length: n }, (_, i) => `p${i}`)
+    const edges = packageGraph(
+      Object.fromEntries(
+        names.map((p, i) => [p, i > 0 ? [`p${i - 1}`] : cyclic ? [`p${n - 1}`] : []]),
+      ),
+    )
+    const t: TaskConfig = { ...cmd('t'), dependsOn: ['^gen'] }
+    const nodes = buildTaskGraph({
+      projects: projects(
+        ...names.map((p, i) => project(p, i === 0 ? { gen: cmd('g'), t } : { t })),
+      ),
+      packageGraph: {
+        ...edges,
+        directDeps: (name) => {
+          reads++
+          return edges.directDeps(name)
+        },
+      },
+      requested: names.map((p) => ({ project: p, task: 't' })),
+    })
+    return { nodes, reads }
+  }
+
+  it('reads each package a few times, not once per package above it', () => {
+    const { nodes, reads } = chain(5000)
+    expect(nodes.get('p4999#t')!.deps).toEqual(['p0#gen'])
+    expect(nodes.get('p0#t')!.deps).toEqual([])
+    expect(reads).toBeLessThan(5000 * 8)
+  })
+
+  it('every package on a circle finds the one holder, itself left out', () => {
+    const { nodes } = chain(50, true)
+    expect(nodes.get('p49#t')!.deps).toEqual(['p0#gen'])
+    expect(nodes.get('p1#t')!.deps).toEqual(['p0#gen'])
+    expect(nodes.get('p0#t')!.deps).toEqual([])
+  })
+})

@@ -35,6 +35,7 @@ import { isDefaultBuild } from './default-build.js'
 import { foldedDeps, isGroupTask } from './folds.js'
 import { globsMeet } from './glob-meet.js'
 import type { TaskOutcome } from './outcome.js'
+import { type HoldersBelow, nearestHolders } from './nearest-holders.js'
 import { addStandIn } from './stand-ins.js'
 
 export interface TaskNode {
@@ -752,13 +753,21 @@ export function buildTaskGraph(options: BuildGraphOptions): Map<string, TaskNode
     }
   }
 
+  // The nearest holders of a name or pattern below each package, by the name.
+  const holderLists = new Map<string, HoldersBelow>()
+  function holdersOf(task: string, holds: (project: string) => boolean): HoldersBelow {
+    let below = holderLists.get(task)
+    if (below === undefined) holderLists.set(task, (below = nearestHolders(packageGraph, holds)))
+    return below
+  }
+
   // `^task` or `^build.*`: the nearest holders below the declaring project.
   //
   // Nearest-holder frontier (Turbo and Nx parity): walk the package graph from
   // this project's deps; each path stops at the FIRST package declaring the
   // task, whose own dependsOn covers the rest. Packages without it are passed
-  // through. `visited` dedupes and ends package cycles, and is seeded with the
-  // declaring project: a task never depends on itself.
+  // through (`nearestHolders`). The declaring project, met again round a package
+  // cycle, is left out: a task never depends on itself.
   //
   // With a pattern, a holder declares at least one match and gets edges to all
   // of them; holder-ness is declaration, so it stops the walk even when
@@ -778,9 +787,12 @@ export function buildTaskGraph(options: BuildGraphOptions): Map<string, TaskNode
         'VX_E_DEPENDS_ON',
       )
     }
-    const visited = new Set<string>([projectName])
     if (!isTaskPattern(task)) {
-      const held = walkHolders(frame, task, visited, projectName)
+      const holders = holdersOf(task, (p) => declaresTask(projects, p, task))(projectName)
+      // Past a default build on a cycle the walk goes on, naming what it passed.
+      const held = holders.some((p) => p !== projectName && isCycleBuild(p, task))
+        ? walkHolders(frame, task, new Set([projectName]), projectName)
+        : holders.filter((p) => p !== projectName && visit(frame, p, task, false)).length > 0
       if (!held && !declaredAnywhere(projectName, task)) {
         if (undeclaredDeps === undefined) throw undeclaredDepsError(id, task, declared ?? [])
         undeclaredDeps(id, task)
@@ -789,17 +801,11 @@ export function buildTaskGraph(options: BuildGraphOptions): Map<string, TaskNode
     }
     // A pattern that matches nothing stays legal, as `build.*` does.
     const re = compileTaskPattern(task)
-    const frontier = [...packageGraph.directDeps(projectName)]
-    while (frontier.length > 0) {
-      const target = frontier.pop()!
-      if (visited.has(target)) continue
-      visited.add(target)
-      const names = Object.keys(projects.get(target)?.config.tasks ?? {}).filter((n) => re.test(n))
-      if (names.length === 0) {
-        frontier.push(...packageGraph.directDeps(target))
-        continue
-      }
-      for (const name of names) {
+    const matching = (p: string): string[] =>
+      Object.keys(projects.get(p)?.config.tasks ?? {}).filter((n) => re.test(n))
+    for (const target of holdersOf(task, (p) => matching(p).length > 0)(projectName)) {
+      if (target === projectName) continue
+      for (const name of matching(target)) {
         visit(frame, target, name, false)
         goPast(frame, target, name, new Set([projectName, target]))
       }
