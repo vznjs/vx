@@ -986,8 +986,12 @@ export interface RemoteCacheLayer {
   get(
     hash: string,
   ): Promise<{ body: Blob | Response; durationMs: number | undefined } | null | undefined>
-  /** Store an artifact (fire-and-forget from LayeredCache's PoV). File-backed when local holds it. A held key keeps its bytes unless `replace`. `false`: nothing sent, nothing failed; no upload counted. */
-  put(hash: string, body: Blob, meta: { durationMs: number; replace?: true }): Promise<void | false>
+  /** Store an artifact (fire-and-forget from LayeredCache's PoV). File-backed when local holds it. A held key keeps its bytes unless `replace`. `false`: nothing sent, nothing failed; no upload counted. `{ refused }`: the same, and no later try would take it (its size), said as the reason. */
+  put(
+    hash: string,
+    body: Blob,
+    meta: { durationMs: number; replace?: true },
+  ): Promise<void | false | { readonly refused: string }>
   /** Optional: the run found `hash` in no remote and a `put` follows; a wire that checks first can skip it. */
   missing?(hash: string): void
 }
@@ -1242,6 +1246,7 @@ export class RemoteLane {
     fresh?: boolean,
   ): Promise<{ body: Blob | Response; durationMs?: number } | null | undefined> // undefined: no answer
   upload(hash, durationMs, body: () => { body: Blob; release? }, tally): void
+  readonly refused: Map<string, string> // why the remote takes none of these entries, ever
   distrust(hash: string): void // its bytes here did not read back: uploaded again, held or not
   drain(): Promise<void>
   stop(): void // no upload starts; drain and reads stop waiting
