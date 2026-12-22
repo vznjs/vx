@@ -27,10 +27,10 @@ git add -A; git -c user.name=p -c user.email=p@example.com commit -qm vx --no-ve
 list > "$OUT/before.txt"
 for n in 1 2 3; do echo "### run $n"; timeout 2400 $VX run $TASKS "${args[@]}" > "$OUT/run$n.log" 2>&1; echo "exit $?"
  if [ $n = 1 ]; then grep -E '\[vx\]|✗|failed' "$OUT/run1.log" | cut -c1-600 | head -40; fi
- grep -nE '^\s+(projects|tasks|cache|info|time) ' "$OUT/run$n.log" | tail -6; [ $n != 1 ] && grep '\[vx\]' "$OUT/run$n.log" | cut -c1-400 | head; done
-echo "### tail of run 1"; tail -60 "$OUT/run1.log" | cut -c1-300
+ grep -aE '^ +([0-9]+ (success|failed|skipped|up)|local [0-9]|time )' "$OUT/run$n.log" | tail -4; [ $n != 1 ] && grep '\[vx\]' "$OUT/run$n.log" | cut -c1-400 | head; done
+mkdir -p "$GITHUB_WORKSPACE/keep"; cp "$OUT"/*.log "$OUT"/h1 "$OUT"/h2 "$OUT"/*.txt .vx/projects.lock "$GITHUB_WORKSPACE/keep/" 2>/dev/null; echo "### tail of run 1"; tail -60 "$OUT/run1.log" | cut -c1-300
 list > "$OUT/after.txt"; echo "### changed tracked files"; git status --short | head
 echo "### outputs removed, then restored"; comm -13 "$OUT/before.txt" "$OUT/after.txt" > "$OUT/made.txt"; wc -l < "$OUT/made.txt"
 (while read -r f; do [ -f "$f" ] && [ ! -L "$f" ] && sha1sum "$f"; done < "$OUT/made.txt") > "$OUT/h1"; xargs -d '\n' rm -f < "$OUT/made.txt"
-timeout 2400 $VX run $TASKS "${args[@]}" > "$OUT/run4.log" 2>&1; echo "exit $?"; grep -E '^\s+(tasks|cache|time) ' "$OUT/run4.log"
+timeout 2400 $VX run $TASKS "${args[@]}" > "$OUT/run4.log" 2>&1; echo "exit $?"; grep -aE '^ +([0-9]+ (success|failed|skipped|up)|local [0-9]|time )' "$OUT/run4.log"
 (while read -r f; do [ -f "$f" ] && [ ! -L "$f" ] && sha1sum "$f"; done < "$OUT/made.txt") > "$OUT/h2"; diff "$OUT/h1" "$OUT/h2" | cut -c1-200 | awk '{print $1}' | sort | uniq -c; diff "$OUT/h1" "$OUT/h2" | awk '{print $1,$3}' | sed -E 's#(([^/]*/){3}).*#\1#' | sort | uniq -c | sort -rn | head -20
