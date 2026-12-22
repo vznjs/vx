@@ -782,7 +782,7 @@ describe('vx lock prints a config refusal with its frame', () => {
       expect(err.match(/^✗ vx lock {2}also refused$/gm)).toHaveLength(4)
       for (const name of ['b', 'c', 'd', 'e'])
         expect(err).toContain(`packages/${name}/vx.config.mjs:1:60`)
-      expect(err).toContain('✗ vx lock  2 more configs refused; fix these, then run vx lock again')
+      expect(err).toContain('✗ vx lock  2 more refusals; fix these, then run vx lock again')
     } finally {
       await rm(root, { recursive: true, force: true })
     }
@@ -835,7 +835,7 @@ describe('vx lock prints a config refusal with its frame', () => {
       })
       expect(r.exitCode).toBe(1)
       const err = r.stderr.toString()
-      expect(err).toContain('✗ vx lock  34 more configs refused; fix these, then run vx lock again')
+      expect(err).toContain('✗ vx lock  34 more refusals; fix these, then run vx lock again')
       // Before: one ask per task built alone, 41.
       const asks = (await Bun.file(log).text()).split('\n').filter(Boolean)
       expect(asks.length).toBeLessThanOrEqual(2)

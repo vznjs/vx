@@ -876,7 +876,7 @@ function notWritten(
   for (const g of rest.slice(0, ALSO_SHOWN)) say(g, 'also refused')
   const more = rest.slice(ALSO_SHOWN).reduce((n, g) => n + Math.max(1, g.usedBy.length), 0)
   if (more > 0)
-    sayNotice('error', 'vx lock', `${more} more configs refused; fix these, then run vx lock again`)
+    sayNotice('error', 'vx lock', `${more} more refusals; fix these, then run vx lock again`)
 }
 
 /** Names shown per note: a turbo() repo can have hundreds of bare projects. */
