@@ -1,5 +1,5 @@
 // Open vx bugs found by reading core, 22 December 2026: vx fails the first
-// four and the watch case on main e54fd2f. Kept on a branch so each can be
+// four, the watch case and the linked --affected case on main e54fd2f. Kept on a branch so each can be
 // compared with other tools; the file joins the suite with the fixes.
 import { defineCase, type TaskSpec, type WorkspaceSpec } from '../src/spec.ts'
 
@@ -130,6 +130,47 @@ const dotenv = (id: string, link: boolean) =>
 
 const BY_HAND: TaskSpec = { dependsOn: ['^build', 'generate'], inputs: ['**'] }
 
+/** a reads a shared folder through a link; a file there may itself be a link. */
+const linked = (id: string, chained: boolean) =>
+  defineCase({
+    id,
+    title: chained
+      ? 'An edit of a file that a link in a linked folder leads to selects the reader'
+      : 'An edit of a file in a linked folder selects the reader',
+    workspace: {
+      projects: {
+        a: {
+          tasks: { test: { command: 'cat src/cfg/base.txt', inputs: ['src/**'], outputs: [] } },
+          files: { 'src/a.txt': 'a\n' },
+        },
+        b: {
+          tasks: { test: { command: 'true', inputs: ['src/**'], outputs: [] } },
+          files: { 'src/b.txt': 'b\n' },
+        },
+      },
+      files: {
+        'shared/cfg/own.txt': 'o\n',
+        [chained ? 'shared/base.txt' : 'shared/cfg/base.txt']: '1\n',
+      },
+    },
+    steps: [
+      {
+        link: {
+          'packages/a/src/cfg': '../../../shared/cfg',
+          ...(chained ? { 'shared/cfg/base.txt': '../base.txt' } : {}),
+        },
+      },
+      { commit: 'links' },
+      { write: { [chained ? 'shared/base.txt' : 'shared/cfg/base.txt']: '2\n' } },
+      { commit: 'edit' },
+      {
+        affected: 'test',
+        base: 'HEAD~1',
+        expect: { exit: 0, ran: ['a#test'], notRan: ['b#test'] },
+      },
+    ],
+  })
+
 export default [
   reaches(
     'cache/finder-uncached-generator-behind-a-commandless-build',
@@ -209,4 +250,7 @@ export default [
   dotenv('watch/finder-ignored-env-link-edit-reruns', true),
   // The control: the same file, no link.
   dotenv('watch/finder-ignored-env-file-edit-reruns', false),
+  linked('affected/finder-link-inside-a-linked-folder-selects-the-reader', true),
+  // The control: the linked folder holds the file itself.
+  linked('affected/finder-file-inside-a-linked-folder-selects-the-reader', false),
 ]
