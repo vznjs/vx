@@ -95,12 +95,16 @@
       "type": "object",
       "description": "the worker count a run defaults to, and where it comes from",
       "additionalProperties": false,
-      "required": ["count", "source", "cores", "cpuQuota"],
+      "required": ["count", "source", "plugin", "cores", "cpuQuota"],
       "properties": {
         "count": { "type": "integer", "description": "the worker count" },
         "source": {
-          "enum": ["env", "workspace", "cgroup", "cores"],
-          "description": "env: VX_RUN_CONCURRENCY; workspace: run.concurrency; cgroup: the CPU quota; cores: the CPU count"
+          "enum": ["env", "workspace", "plugin", "cgroup", "cores"],
+          "description": "env: VX_RUN_CONCURRENCY; workspace: run.concurrency; plugin: a plugin's config hook; cgroup: the CPU quota; cores: the CPU count"
+        },
+        "plugin": {
+          "type": ["string", "null"],
+          "description": "under source plugin: the plugin that set it; else null"
         },
         "cores": { "type": "integer", "description": "the cores this process may use" },
         "cpuQuota": {

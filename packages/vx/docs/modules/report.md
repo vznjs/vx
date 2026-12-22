@@ -961,6 +961,10 @@ run removes on its way out (`orchestrator.md`).
 - `createEventBus(): EventBus` — synchronous, order-preserving fan-out
   (`emit(event)`, `subscribe(subscriber)` returning a disposer); its
   subscribers are `RunEventSubscriber`s, `(event: RunEvent) => void`.
+- `hearsReplay(subscriber, uses)` marks a subscriber that reads only some
+  hits' replayed output, and `replayHeard(bus, node)` asks whether anyone
+  reads this one's: a hit nobody shows (a warm run of many tasks) reads no
+  log. A subscriber not marked hears all.
 - `busLogger(bus)` — `Logger`-shaped facade that emits events. Its
   `warn` is a `run:status` with `warn: true`, which `terminalSubscriber`
   hands to the sink's `warn` (stderr in the default logger).

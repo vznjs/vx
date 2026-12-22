@@ -86,6 +86,27 @@ export interface EventBus {
   subscribe(subscriber: RunEventSubscriber): () => void
 }
 
+const replayOf = new WeakMap<RunEventSubscriber, (node: TaskNode) => boolean>()
+const heardOn = new WeakMap<EventBus, (node: TaskNode) => boolean>()
+
+/** Name the tasks whose hit's replayed output `subscriber` uses; one with none named uses every task's. */
+export function hearsReplay(
+  subscriber: RunEventSubscriber,
+  uses: (node: TaskNode) => boolean,
+): RunEventSubscriber {
+  replayOf.set(subscriber, uses)
+  return subscriber
+}
+
+/**
+ * Whether anything on `bus` uses a passing hit's replayed output. Read,
+ * masked and spooled for a view that drops it, 1,000 hits' logs took half of
+ * an up-to-date run.
+ */
+export function replayHeard(bus: EventBus, node: TaskNode): boolean {
+  return heardOn.get(bus)?.(node) ?? true
+}
+
 export function createEventBus(): EventBus {
   // Replaced, never mutated: an emit walks the list it started with, so a
   // subscriber that unsubscribes itself (an embedder's `off()` on `run:end`) no
@@ -93,7 +114,7 @@ export function createEventBus(): EventBus {
   // missed `run:end`. A subscriber added during an emit hears the next event,
   // not this one.
   let subscribers: readonly RunEventSubscriber[] = []
-  return {
+  const bus: EventBus = {
     emit(event) {
       // Synchronous and in subscription order: the terminal renderer
       // needs a stdout chunk before the task's completion block. A
@@ -115,6 +136,8 @@ export function createEventBus(): EventBus {
       }
     },
   }
+  heardOn.set(bus, (node) => subscribers.some((s) => replayOf.get(s)?.(node) ?? true))
+  return bus
 }
 
 /**
