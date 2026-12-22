@@ -3,9 +3,12 @@
 import {
   accessSync,
   chmodSync,
+  closeSync,
   constants,
   lstatSync,
+  openSync,
   readFileSync,
+  readSync,
   readlinkSync,
   renameSync,
   type Stats,
@@ -372,6 +375,8 @@ interface CopySource {
   /** A link row's text as kept, undefined where it does not match its row. */
   link(r: OutputFileRow): string | undefined
   bytes(rel: string): Uint8Array
+  /** Whether the file at `abs`, of the row's size, holds the row's bytes. */
+  same(abs: string, rel: string): boolean
   /** Writes `rel`'s bytes at `to`, answering how many. */
   write(to: string, rel: string): Promise<number>
   /** Whether `rel`'s source still stands: an ENOENT then is the destination's. */
@@ -408,6 +413,7 @@ function treeSource(hash: string, tree: string, ino: number): CopySource {
       return keptLink(to, r)
     },
     bytes: (rel) => readFileSync(path.join(tree, rel)),
+    same: (abs, rel) => sameFiles(abs, path.join(tree, rel)),
     // Per file, not `fs.promises.cp` of the tree (7× slower) nor a Worker (its
     // start costs more than the copies). A tree file's type is asked first: a
     // FIFO at its place (damage at rest) would hang the copy's open. An lstat:
@@ -429,6 +435,37 @@ function treeSource(hash: string, tree: string, ino: number): CopySource {
   }
 }
 
+const COMPARE_BYTES = 1 << 20
+let compareA: Buffer | undefined
+let compareB: Buffer | undefined
+
+/** Two files of one size, a piece at a time: read whole, a 2 GB output took 4 GB. */
+function sameFiles(a: string, b: string): boolean {
+  compareA ??= Buffer.allocUnsafe(COMPARE_BYTES)
+  compareB ??= Buffer.allocUnsafe(COMPARE_BYTES)
+  const fa = openSync(a, 'r')
+  try {
+    const fb = openSync(b, 'r')
+    try {
+      for (let at = 0; ;) {
+        const n = readSync(fa, compareA, 0, COMPARE_BYTES, at)
+        if (n === 0) return readSync(fb, compareB, 0, 1, at) === 0
+        for (let got = 0; got < n;) {
+          const m = readSync(fb, compareB, got, n - got, at + got)
+          if (m === 0) return false
+          got += m
+        }
+        if (compareA.compare(compareB, 0, n, 0, n) !== 0) return false
+        at += n
+      }
+    } finally {
+      closeSync(fb)
+    }
+  } finally {
+    closeSync(fa)
+  }
+}
+
 /** Bytes already checked against the artifact's sum, read in the snapshot that read its rows. */
 function inlineSource(
   art: { files: ReadonlyMap<string, Uint8Array>; links: ReadonlyMap<string, string> },
@@ -440,6 +477,7 @@ function inlineSource(
       return to === undefined ? undefined : keptLink(Buffer.from(to), r)
     },
     bytes: (rel) => art.files.get(rel)!,
+    same: (abs, rel) => readFileSync(abs).equals(art.files.get(rel)!),
     write: (to, rel) => Bun.write(to, art.files.get(rel)!, { createPath: false }),
     holds: () => true,
     swapped: () => false,
@@ -642,7 +680,7 @@ async function copyTree(
     if (st?.isFile() !== true || st.nlink !== 1 || st.size !== r.size) return false
     // An empty one may be a write grant's placeholder: kept, it reads as one.
     if (r.size === 0 && isPlaceholder(abs)) return false
-    if (!readFileSync(abs).equals(src.bytes(r.path))) return false
+    if (!src.same(abs, r.path)) return false
     if ((st.mode & 0o7777) !== restoredMode(r.mode)) chmodSync(abs, restoredMode(r.mode))
     replaced.delete(r.path)
     dated.set(`outputs/${r.path}`, Math.floor(st.mtimeMs))
