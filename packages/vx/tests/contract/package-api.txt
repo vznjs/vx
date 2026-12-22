@@ -18,6 +18,7 @@ export class Cache implements CacheLayer {
   set runId(runId: string | undefined)
   sweepsFor(root: string, sinceMs: number): void
   swept(): void
+  readsUnswept(): void
   unsweptOf(root: string, hashes: readonly string[]): Map<string, number>
   passSwept(hashes: readonly string[]): void
   get remoteHits(): RemoteHits

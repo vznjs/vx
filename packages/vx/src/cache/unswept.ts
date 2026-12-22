@@ -21,9 +21,17 @@ export interface RunRow {
   unswept: number | null
 }
 
+/**
+ * The runs of this process that have saved and not looked yet → their root: two
+ * at once on one root share their tasks (`RunOptions.inflight`), and the one that
+ * waited for the other's save takes it.
+ */
+const live = new Map<string, string>()
+
 /** Whether an entry is one only its own run may take. */
 export function unsweptElsewhere(ix: StoreIndex, row: RunRow): boolean {
-  return row.unswept === 1 && row.run_id !== ix.runId
+  if (row.unswept !== 1 || row.run_id === ix.runId || ix.readsUnswept) return false
+  return ix.sweeps === undefined || live.get(row.run_id!) !== ix.sweeps.root
 }
 
 /** In a save's transaction, until one commits (`flushIndex` sets `marked`): any may roll back. */
@@ -33,12 +41,19 @@ export function markUnswept(ix: StoreIndex): void {
   ix.db
     .query('INSERT INTO store_meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING')
     .run(UNSWEPT_PREFIX + ix.runId, JSON.stringify({ root: sweeps.root, sinceMs: sweeps.sinceMs }))
+  live.set(ix.runId, sweeps.root)
 }
 
 export function swept(ix: StoreIndex): void {
   const marked = ix.sweeps?.marked === true
-  ix.sweeps = undefined
+  leave(ix)
   if (marked) forget(ix, ix.runId!)
+}
+
+/** The run ends, having looked or not. */
+export function leave(ix: StoreIndex): void {
+  ix.sweeps = undefined
+  if (ix.runId !== undefined) live.delete(ix.runId)
 }
 
 function forget(ix: StoreIndex, runId: string): void {

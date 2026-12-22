@@ -188,6 +188,7 @@ function closeStore(ix: StoreIndex): void {
   }
   if (ix.checkpoints instanceof WalCheckpointer) ix.checkpoints.terminate()
   ix.checkpoints = undefined
+  unswept.leave(ix)
   closeDb(ix.db)
 }
 
@@ -289,6 +290,10 @@ export class Cache implements CacheLayer {
   }
   swept(): void {
     unswept.swept(this.ix)
+  }
+  /** Each key asked is one a run named (a worker's), so what it saved is taken before that look. */
+  readsUnswept(): void {
+    this.ix.readsUnswept = true
   }
   /** Of `hashes`, each entry a run of `root` that is over left unlooked at → when that run began. */
   unsweptOf(root: string, hashes: readonly string[]): Map<string, number> {
