@@ -32,7 +32,15 @@
 // failure (hints.ts).
 
 import path from 'node:path'
-import { closeSync, mkdirSync, openSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  closeSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { rm, unlink } from 'node:fs/promises'
 import { applySeccompPath, observePath } from './seccomp-helper.js'
 import { type ArgsProfile, collapseArgsProfile, expandArgsProfile } from './args-profile.js'
@@ -43,6 +51,9 @@ import {
   buildCustomConfig,
   type TaskSandboxConfig,
   linkedWriteBinds,
+  readViews,
+  wholeFirst,
+  withReadViews,
   punchedLinks,
   cutReads,
   withPunchedLinks,
@@ -50,6 +61,8 @@ import {
   withRootWalls,
   withCwd,
   withEntries,
+  withDevices,
+  withFolderModes,
   widenedEntries,
   withLinkedWrites,
   stagedOutputs,
@@ -71,6 +84,8 @@ import {
 } from './violations.js'
 import {
   type TraceForm,
+  cpuInBox,
+  leftInBox,
   ownGroupCommand,
   withoutRuntimeObserver,
   observerRefusedIn,
@@ -93,6 +108,8 @@ import {
   releaseBridges,
   type SrtModule,
   hermeticReads,
+  hermeticLinks,
+  leavesTop,
   runtimeOwn,
   hostHelpers,
   bothSpellings,
@@ -117,7 +134,9 @@ import {
 import {
   bridgedPorts,
   bridgesGone,
+  portsDown,
   portsHeld,
+  watchReached,
   hostBridges,
   portDialScript,
   portDialScriptText,
@@ -158,6 +177,7 @@ const {
   drainOrAbort,
   lineEnds,
   POST_EXIT_CUT_LINE,
+  executablePath,
   shellQuote,
   withForwardArgs,
   signalExitCode,
@@ -291,6 +311,57 @@ export async function wrapSandboxedCommand(
   }
 }
 
+function isSocket(p: string): boolean {
+  try {
+    return statSync(p).isSocket()
+  } catch {
+    return false
+  }
+}
+
+/** What a task reaches without the runtime's proxy: this machine, the address servers bind included. */
+const LOOPBACK_NAMES = 'localhost,127.0.0.1,::1,0.0.0.0,::'
+
+let darwinTemp: string | undefined
+/** The user's own temp folder, which `mktemp` and Cocoa's safe saves ask the system for, past TMPDIR. */
+function darwinUserTemp(): string {
+  darwinTemp ??= toRealPath(
+    Bun.spawnSync(['getconf', 'DARWIN_USER_TEMP_DIR']).stdout.toString().trim(),
+  ).replace(/\/$/, '')
+  return darwinTemp
+}
+
+/** What those two make there, by name: 10 random characters, and `TemporaryItems/NSIRD_<program>_<random>`. */
+function darwinTempRules(): string[] {
+  const t = darwinUserTemp().replace(/[.^$+{}()|*?[\]]/g, '[$&]')
+  // What stands there already is another program's, or the workspace itself
+  // (`cd "$(mktemp -d)"`), which this rule would open whole.
+  const others = readdirSync(darwinUserTemp())
+    .filter((name) => /^[\w.-]+[.][A-Za-z0-9]{10}$/.test(name))
+    .map((name) => ` (require-not (subpath "${darwinUserTemp()}/${name}"))`)
+    .join('')
+  return [
+    `(allow file-read* file-write* (require-all (regex #"^${t}/[A-Za-z0-9_.-]+[.]${'[A-Za-z0-9]'.repeat(10)}(/.*)?$")${others}) (regex #"^${t}/xcrun_db"))`,
+    `(allow file-read* file-write* (regex #"^${t}/TemporaryItems(/NSIRD_[^/]+(/.*)?)?$"))`,
+  ]
+}
+
+/**
+ * The command, or, for one the wrap could not hold, a line that runs it
+ * from a file. The wrap quotes the command again at each level it passes,
+ * where a `'` ends as some 150 bytes, and all of it must fit in one
+ * argument of 128 KiB: 350 quoted file names after `--` were refused.
+ */
+function besideTheLine(command: string, tag: string, tmp: string): string {
+  const quotes = command.split("'").length - 1
+  const bytes = Buffer.byteLength(command)
+  // One too long for any `sh -c` is refused here too, as it is unsandboxed.
+  if (bytes + quotes * 150 < 32_768 || bytes >= 128 * 1024) return command
+  const file = path.join(tmp, `vx-command-${tag}.sh`)
+  writeFileSync(file, command)
+  return `eval "$(${shellQuote(executablePath('cat'))} ${shellQuote(file)})"`
+}
+
 async function wrapIn(
   args: Parameters<typeof wrapSandboxedCommand>[0],
   SandboxManager: SrtModule['SandboxManager'],
@@ -302,12 +373,12 @@ async function wrapIn(
   // TMP and TEMP pass through from the host, whose temp directory the
   // sandbox mounts read-only: a tool reading them failed to write there.
   const alsoTmp = ['TMP', 'TEMP'].filter((name) => args.env[name] !== undefined)
-  const inTmp = `export TMPDIR=${shellQuote(tmp)}; ${alsoTmp
-    .map((name) => `export ${name}="$TMPDIR"; `)
-    .join('')}${javaToolOptionsFix(
+  const inTmp = `export TMPDIR=${shellQuote(tmp)}; export NO_PROXY=${LOOPBACK_NAMES} no_proxy=${LOOPBACK_NAMES}; ${
+    process.platform === 'darwin' ? 'export TMPPREFIX="$TMPDIR/zsh"; ' : ''
+  }${alsoTmp.map((name) => `export ${name}="$TMPDIR"; `).join('')}${javaToolOptionsFix(
     process.env['JAVA_TOOL_OPTIONS'],
     args.env['JAVA_TOOL_OPTIONS'],
-  )}${userCommand}`
+  )}${process.platform === 'linux' ? besideTheLine(userCommand, tag, tmp) : userCommand}`
   const taggedCommand = `: 'vx-${tag}'; ${inTmp}`
 
   const baselines = canonicalBaselines(args)
@@ -315,6 +386,7 @@ async function wrapIn(
   // tracer judges what the task reads there: with none, it would be read unseen.
   const customConfig = buildCustomConfig(args, {
     ...baselines,
+    dir: baselines.cwd,
     ...(args.trace === undefined ? { cwd: undefined } : {}),
   })
   const filesystem = customConfig.filesystem!
@@ -356,7 +428,15 @@ async function wrapIn(
     const reads = await hermeticReads()
     filesystem.denyRead.push(...reads.deny)
     allowRead.push(...reads.allow, ...runtimeOwn)
+    // A program is run by the path PATH gave it, and SRT restores no link
+    // that leaves its hidden top folder (`/usr/bin/setsid -> /bin/busybox`)
+    // nor a linked folder on the way (`/run/current-system/sw/bin/bash`):
+    // those are laid as links.
+    if (process.platform === 'linux') links.push(...hermeticLinks(reads.allow, reads.spelled))
   }
+  // A socket the task was granted is there for it, hidden folder or not.
+  if (process.platform === 'linux' && Array.isArray(args.config.unixSockets))
+    allowRead.push(...args.config.unixSockets.filter((p) => isSocket(p)).flatMap(bothSpellings))
   const helpers = hostHelpers()
   filesystem.denyRead.push(...helpers.dirs)
   allowRead.push(...helpers.files)
@@ -427,9 +507,11 @@ async function wrapIn(
     )
   }
   const bridged = ports.length > 0 || reach.length > 0
+  let later: readonly number[] = []
   if (bridged) {
     hostBridges.set(tag, { ports, reach, procs: [] })
     writeFileSync(portDialScript(tag), portDialScriptText())
+    later = watchReached(tag, portsDown(reach))
   }
   const grouped =
     process.platform === 'linux'
@@ -450,7 +532,7 @@ async function wrapIn(
   const inner = [
     process.platform === 'linux' ? `: 'vx-${tag}';` : '',
     ports.length > 0 ? portBridgeInner(ports, tag) : '',
-    reach.length > 0 ? reachBridgeInner(reach, tag, hostHasIpv6()) : '',
+    reach.length > 0 ? reachBridgeInner(reach, tag, hostHasIpv6(), later) : '',
     process.platform === 'linux' && SandboxManager.getLinuxHttpSocketPath() !== undefined
       ? proxyBridgeWait()
       : '',
@@ -479,6 +561,21 @@ async function wrapIn(
       throw err
     }
   }
+  const viewed =
+    process.platform === 'linux'
+      ? await readViews(
+          allowRead,
+          [
+            ...filesystem.allowWrite,
+            ...filesystem.denyRead,
+            ...(filesystem.denyWrite ?? []),
+            ...links.map(([, at]) => at),
+          ],
+          baselines.cwd,
+          tag,
+        )
+      : { views: [], reads: allowRead }
+  if (viewed.views.length > 0) allowRead.splice(0, allowRead.length, ...viewed.reads)
   let wrapped = await wrap(
     process.platform === 'linux'
       ? literalReadPaths(customConfig)
@@ -494,6 +591,7 @@ async function wrapIn(
       wrapped = await wrap(literalReadPaths(customConfig))
     }
   }
+  if (process.platform === 'linux') wrapped = wholeFirst(wrapped, customConfig)
   if (runAllowsHosts) {
     try {
       wrapped = await ownProxy(SandboxManager, wrapped, inner, tag, args.config, runAllowed)
@@ -505,8 +603,29 @@ async function wrapIn(
   }
   if (process.platform === 'darwin') {
     const rules = [
+      ...darwinTempRules(),
+      '(allow system-fsctl (fsctl-command (_IO "h" 47)) (fsctl-command (_IO "A" 20)))',
+      // macOS's own bash (3.2) writes a here-document to the system temp
+      // folders and never to $TMPDIR; refused there, it falls to the cwd.
+      '(allow file-write* (literal "/private/tmp") (literal "/private/var/tmp"))',
+      '(allow file-read* file-write* (regex #"^/private/(var/)?tmp/sh-thd-[0-9]+$"))',
+      // What the CPU can do, read by Bun on an Intel Mac at every start.
+      '(allow sysctl-read (sysctl-name "hw.l3cachesize") (sysctl-name-prefix "hw.optional."))',
+      // `sysctl -n hw.ncpu`: the command asks how a fact is printed and named first.
+      '(allow sysctl-read (sysctl-name-prefix "sysctl.oidfmt.") (sysctl-name-prefix "sysctl.name.") (sysctl-name "sysctl.name2oid"))',
+      // /usr/libexec/java_home asks how well this CPU runs a kind of program; the question counts as a write.
+      '(allow sysctl-read sysctl-write (sysctl-name "kern.grade_cputype"))',
+      // The machine's own DNS and proxy settings: Node's dns, curl, Java, Go. No egress.
+      '(allow mach-lookup (global-name "com.apple.SystemConfiguration.configd") (global-name "com.apple.SystemConfiguration.DNSConfiguration"))',
+      // Whether a disk is there and what a file is: asked by every program on Apple's own library.
+      '(allow mach-lookup (global-name "com.apple.CoreServices.coreservicesd") (global-name "com.apple.DiskArbitration.diskarbitrationd"))',
       ...macProfileRules(args.config),
       ...darwinGrantRules(args.config, baselines.allowRead, baselines.denyRead),
+      // A granted link is granted as the link too: its target alone left the
+      // link's own readlink refused, and the fix line named the target again.
+      ...[...laidLinks(args.config)]
+        .filter((l) => !/['"\\\n]/.test(l))
+        .map((l) => `(allow file-read* (literal "${l}"))`),
     ]
     try {
       if (rules.length > 0) wrapped = injectProfileRules(wrapped, rules)
@@ -536,7 +655,8 @@ async function wrapIn(
   // A link vx binds as a file for its own programs (`bothSpellings`: a
   // hermetic task's `/usr/bin/sh`) is there already: bwrap refuses a link
   // over it, and a grant spelled through it failed the task.
-  const bound = new Set(allowRead)
+  const crossing = new Set(links.filter(([, at]) => leavesTop(at)).map(([, at]) => at))
+  const bound = new Set(allowRead.filter((r) => !crossing.has(r)))
   const laid = links.filter(
     ([, at], i) => !bound.has(at) && links.findIndex(([, a]) => a === at) === i,
   )
@@ -544,7 +664,14 @@ async function wrapIn(
   let unmasked: string[] = []
   if (process.platform === 'linux' && args.config.rootWrite !== undefined) {
     try {
-      ;({ wrapped: rooted, unmasked } = withRootWalls(wrapped, args.config.rootWrite, allowRead))
+      ;({ wrapped: rooted, unmasked } = withRootWalls(wrapped, args.config.rootWrite, allowRead, {
+        tag,
+        mounts: [...viewed.views.map(([, at]) => at), ...(args.config.globEntries ?? [])],
+        links: [
+          ...laid.map(([, at]) => at),
+          ...(args.config.linkedWrites ?? []).map((l) => l.link),
+        ],
+      }))
     } catch (err) {
       releaseBridges(tag)
       afterCommand(SandboxManager)
@@ -560,12 +687,28 @@ async function wrapIn(
       (gitGranted ? 'GIT_DISCOVERY_ACROSS_FILESYSTEM=${GIT_DISCOVERY_ACROSS_FILESYSTEM-1} ' : '') +
       `exec ${readOnlyMasks(withEntries(withCwd(withPunchedLinks(withLinkedWrites(rooted, linkedWriteBinds(args.config.linkedWrites)), laid), cwdDenied ? baselines.cwd : undefined), args.config.globEntries), scratch, args.config.rootWrite?.root)}`
   }
+  // As root, bwrap lays read-only covers in the task's /proc (/proc/irq,
+  // /proc/bus), and the kernel mounts no second /proc for the runtime's inner
+  // pid namespace beside a covered one: the command kept the outer /proc,
+  // where no program finds itself or its children, and a tool stopping a
+  // server by its process tree waited for it for ever. One uncovered /proc in
+  // the namespace is enough for the kernel, and the `--dev /dev` laid after
+  // hides it from the task.
+  if (
+    process.platform === 'linux' &&
+    process.geteuid?.() === 0 &&
+    wrapped.includes(' --proc /proc')
+  )
+    wrapped = wrapped.replace(' --dev /dev ', ' --tmpfs /dev --bind /proc /dev/proc --dev /dev ')
+  if (process.platform === 'linux') wrapped = withDevices(wrapped, args.config)
   if (process.platform === 'linux' && !hostHasIpv6())
     wrapped = `SOCAT_DEFAULT_LISTEN_IP=4 ${wrapped}`
   if (bridged) {
     spawnHostBridges(tag)
     if (ports.length > 0) await hostBridgesListen(ports, tag)
   }
+  wrapped = withReadViews(wrapped, viewed.views)
+  if (process.platform === 'linux') wrapped = withFolderModes(wrapped)
   const staged = stagedOutputs(wrapped, {
     cwd: baselines.cwd,
     allowRead: filesystem.allowRead!,
@@ -813,6 +956,8 @@ interface Prepared {
   widened: Map<string, Set<string>>
   /** `widened`, plus each directory bound for a glob, judged as a widened one (`refusedWrites`). */
   heldEntries: Map<string, Set<string>>
+  /** `bindableWrites` of the write grants as the command started. */
+  writeBinds: readonly string[]
   /** `widened`, plus each glob's directory no read grant shows: whose reads are judged. */
   readJudged: Map<string, Set<string>>
   /** Its grants reach another task's output with no edge: its granted reads were traced for it. */
@@ -889,8 +1034,19 @@ async function prepareAttempt(
     const entries = heldEntries.get(dir)
     if (entries !== undefined) readJudged.set(dir, entries)
   }
+  // Judged as bound: a task that removed its own output folder made its
+  // grant read as a file's after the run, and its bind the whole project.
+  const writeBinds = bindableWrites(args.config.allowWrite)
   return {
-    prepared: { wrap, widened, heldEntries, readJudged, othersTraced, startedAt: Date.now() },
+    prepared: {
+      wrap,
+      widened,
+      heldEntries,
+      readJudged,
+      othersTraced,
+      writeBinds,
+      startedAt: Date.now(),
+    },
   }
 }
 
@@ -1099,6 +1255,10 @@ async function awaitAttempt(args: SandboxedRunArgs, spawned: Spawned, tag: strin
 
 /** Every denial the attempt recorded, and those of them its config reports. */
 export interface Denials {
+  /** The command left programs of its group running, which the box's end killed. */
+  left: boolean
+  /** Linux: the CPU the command used, as the observer said at its end (`cpuInBox`). */
+  cpuMs: number | undefined
   recorded: SandboxViolation[]
   violations: SandboxViolation[]
   /** The baselines' reads and the task's own. */
@@ -1153,7 +1313,7 @@ async function attemptDenials(
   const macViolations =
     process.platform === 'darwin'
       ? records.filter((v) => {
-          const touched = /deny\(\d+\)\s+file-write-times\s+(\/.*?)\s*$/.exec(v.line)?.[1]
+          const touched = /deny\(\d+\)\s+file-write(?:-times|\*)\s+(\/.*?)\s*$/.exec(v.line)?.[1]
           return touched === undefined || !readableUnder(touched, grantedRead)
         })
       : []
@@ -1179,7 +1339,7 @@ async function attemptDenials(
     process.platform === 'linux'
       ? refusedWrites(
           writeRecords,
-          [...bindableWrites(args.config.allowWrite), ...held.dirs],
+          [...prepared.writeBinds, ...held.dirs],
           [...scratch, ...held.globs],
           [...baselines.allowRead, ...bindableReads(args.config.allowRead)],
           { entries: prepared.heldEntries, granted: args.config.allowWrite },
@@ -1221,7 +1381,7 @@ async function attemptDenials(
           ...(failed
             ? removedMounts(
                 writeRecords,
-                [...bindableWrites(args.config.allowWrite), ...held.dirs],
+                [...prepared.writeBinds, ...held.dirs],
                 prepared.wrap.staged,
                 args.cwd,
                 prepared.wrap.stageable,
@@ -1259,6 +1419,8 @@ async function attemptDenials(
   })
   const listed = prepared.wrap.observed ? listedFolders(trace) : []
   return {
+    left: leftInBox(trace),
+    cpuMs: cpuInBox(trace),
     recorded,
     violations,
     grantedRead,
@@ -1385,6 +1547,7 @@ async function runSandboxedOnce(args: SandboxedRunArgs): Promise<AttemptResult> 
       SandboxManager.getSandboxViolationStore(),
       srtCommand,
       observerSocket(wrapped),
+      wrapped,
     )
     started = spawnAttempt(args, prepared.wrap, takeRecords, SandboxManager, start)
     if (!('result' in started)) ended = await awaitAttempt(args, started.spawned, tag)
@@ -1448,7 +1611,7 @@ async function runSandboxedOnce(args: SandboxedRunArgs): Promise<AttemptResult> 
     ...(typeof proc.signalCode === 'string' ? { signal: proc.signalCode } : {}),
     ...(timeout.timedOut() ? { timedOut: true } : {}),
     ...(timeout.sigkilled() ? { killedAfterGrace: true } : {}),
-    ...(ended.left ? { leftRunning: true } : {}),
+    ...(ended.left || denials.left ? { leftRunning: true } : {}),
     ...(ended.exitedBeforeStop ? { exitedBeforeStop: true as const } : {}),
     // Linux: the task's CPU and peak never reach this wait. bwrap runs it
     // in a pid namespace (`--unshare-pid`), and what the namespace's
@@ -1456,13 +1619,17 @@ async function runSandboxedOnce(args: SandboxedRunArgs): Promise<AttemptResult> 
     // read 2 ms under it and 510 without the flag, and the peak read was
     // vx's own high-water mark, inherited at exec (a sandboxed `true` from a
     // 300 MB vx: 353 MB; B-3). So the tree is looked at while it runs
-    // (`watchTree`); a task over before the first look reports nothing.
+    // (`watchTree`), for its peak, and vx's observer in the box says
+    // the CPU at the command's end (`cpuInBox`).
     // macOS's `sandbox-exec` execs the command, so its usage is the task's.
     ...(process.platform !== 'linux'
       ? resourceUsageToCpuRss(proc.resourceUsage())
-      : looked === undefined
-        ? {}
-        : { cpuMs: looked.cpuMs, peakRssBytes: looked.rssBytes }),
+      : {
+          ...(looked === undefined && denials.cpuMs === undefined
+            ? {}
+            : { cpuMs: Math.max(looked?.cpuMs ?? 0, denials.cpuMs ?? 0) }),
+          ...(looked === undefined ? {} : { peakRssBytes: looked.rssBytes }),
+        }),
     ranMs: ended.ranMs,
     mountGone: exitCode !== 0 && (signs.mountGone || BWRAP_MOUNT_GONE.test(signs.partial)),
     tracerFailed:

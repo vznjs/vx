@@ -1078,13 +1078,13 @@ describe('commandWriteReach and mayWriteFingerprint — where a command may writ
     )
 
   it('a cached task reaches what an uncached one does; a group nothing', () => {
-    expect(commandWriteReach(node({ exec: { command: 'x' }, ...cached }), ws)).toBe('project')
-    expect(commandWriteReach(sandboxed(), ws)).toBe('none')
-    expect(commandWriteReach(sandboxed(['dist/**']), ws)).toBe('project')
-    expect(commandWriteReach(sandboxed(['../lib/gen/**']), ws)).toBe('workspace')
-    expect(commandWriteReach(node({}), ws)).toBe('none')
+    expect(commandWriteReach(node({ exec: { command: 'x' }, ...cached }), ws, [])).toBe('project')
+    expect(commandWriteReach(sandboxed(), ws, [])).toBe('none')
+    expect(commandWriteReach(sandboxed(['dist/**']), ws, [])).toBe('project')
+    expect(commandWriteReach(sandboxed(['../lib/gen/**']), ws, [])).toBe('workspace')
+    expect(commandWriteReach(node({}), ws, [])).toBe('none')
     // What item 743's forget reads is unchanged: a cached task is held to its outputs.
-    expect(undeclaredWriteReach(node({ exec: { command: 'x' }, ...cached }), ws)).toBe('none')
+    expect(undeclaredWriteReach(node({ exec: { command: 'x' }, ...cached }), ws, [])).toBe('none')
   })
 
   it('the claimed files sit at the root: only the root project, or a grant over one', () => {

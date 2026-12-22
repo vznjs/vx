@@ -344,31 +344,49 @@ describe('undeclaredWriteReach — where a task may have written that nothing de
       },
     })
 
+  // Every package lies in the root project's folder: a root generator
+  // granted `packages/app/src/` replayed the app's old build (2026-12-22).
+  it('a grant into a project inside its own folder reaches past the project', () => {
+    const root = (write: string[]) =>
+      ({ ...sandboxed(write), projectDir: ws }) as unknown as TaskNode
+    const inside = ['/ws/packages/app', '/ws/packages/lib']
+    expect(undeclaredWriteReach(root(['packages/app/src/']), ws, inside)).toBe('workspace')
+    expect(undeclaredWriteReach(root(['packages/app/']), ws, inside)).toBe('workspace')
+    expect(undeclaredWriteReach(root(['packages/*/gen/']), ws, inside)).toBe('workspace')
+    // Its own folder, and one above a project, which the walls keep out.
+    for (const own of ['dist/', 'packages/', './', './**'])
+      expect(undeclaredWriteReach(root([own]), ws, inside)).toBe('project')
+    const nested = ['/ws/packages/app/examples/one']
+    expect(undeclaredWriteReach(sandboxed(['examples/one/gen/']), ws, nested)).toBe('workspace')
+    expect(undeclaredWriteReach(sandboxed(['dist/']), ws, nested)).toBe('project')
+  })
+
   it('a cached task is held to its declared outputs; a group runs nothing', () => {
     expect(
       undeclaredWriteReach(
         node({ exec: { command: 'x' }, inputs: {}, outputs: { files: [] }, cache: true }),
         ws,
+        [],
       ),
     ).toBe('none')
-    expect(undeclaredWriteReach(node({}), ws)).toBe('none')
+    expect(undeclaredWriteReach(node({}), ws, [])).toBe('none')
   })
 
   it('an unsandboxed uncached task may have written anywhere in its project', () => {
-    expect(undeclaredWriteReach(node({ exec: { command: 'x' } }), ws)).toBe('project')
+    expect(undeclaredWriteReach(node({ exec: { command: 'x' } }), ws, [])).toBe('project')
   })
 
   it('a sandbox bounds it by its write grants', () => {
-    expect(undeclaredWriteReach(sandboxed(), ws)).toBe('none')
-    expect(undeclaredWriteReach(sandboxed([]), ws)).toBe('none')
-    expect(undeclaredWriteReach(sandboxed(['dist/**']), ws)).toBe('project')
-    expect(undeclaredWriteReach(sandboxed(['out.txt']), ws)).toBe('project')
-    expect(undeclaredWriteReach(sandboxed(['../lib/gen/**']), ws)).toBe('workspace')
-    expect(undeclaredWriteReach(sandboxed(['/ws/shared/x']), ws)).toBe('workspace')
-    expect(undeclaredWriteReach(sandboxed(['../../..']), ws)).toBe('workspace')
-    expect(undeclaredWriteReach(sandboxed(['~/.cache/tool/**']), ws)).toBe('none')
-    expect(undeclaredWriteReach(sandboxed(['/elsewhere/**']), ws)).toBe('none')
-    expect(undeclaredWriteReach(sandboxed(['/elsewhere/**', 'dist/**']), ws)).toBe('project')
+    expect(undeclaredWriteReach(sandboxed(), ws, [])).toBe('none')
+    expect(undeclaredWriteReach(sandboxed([]), ws, [])).toBe('none')
+    expect(undeclaredWriteReach(sandboxed(['dist/**']), ws, [])).toBe('project')
+    expect(undeclaredWriteReach(sandboxed(['out.txt']), ws, [])).toBe('project')
+    expect(undeclaredWriteReach(sandboxed(['../lib/gen/**']), ws, [])).toBe('workspace')
+    expect(undeclaredWriteReach(sandboxed(['/ws/shared/x']), ws, [])).toBe('workspace')
+    expect(undeclaredWriteReach(sandboxed(['../../..']), ws, [])).toBe('workspace')
+    expect(undeclaredWriteReach(sandboxed(['~/.cache/tool/**']), ws, [])).toBe('none')
+    expect(undeclaredWriteReach(sandboxed(['/elsewhere/**']), ws, [])).toBe('none')
+    expect(undeclaredWriteReach(sandboxed(['/elsewhere/**', 'dist/**']), ws, [])).toBe('project')
   })
 })
 

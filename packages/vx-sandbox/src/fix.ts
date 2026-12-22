@@ -26,6 +26,7 @@ const {
   braceAlternatives,
   grantPrefix,
   isLiteralPattern,
+  isUnderAny,
   lstatOrAbsent,
   statOrAbsent,
   normalizeGlob,
@@ -172,12 +173,15 @@ function altReadsDir(g: string, dir: string): boolean {
  * keys what is in it, where a glob with no fixed prefix (`**`) reaches no
  * ignored file.
  */
-function namesDir(g: string, dir: string): boolean {
+function namesDir(g: string, dir: string, ignored?: (dir: string) => boolean): boolean {
   if (g.startsWith('!')) return false
   return braceAlternatives(g).some((alt) => {
     const a = normalizeGlob(alt).replace(/\/+$/, '')
     const p = isLiteralPattern(a) ? a : staticPrefix(a).replace(/^\.$/, '')
-    return p !== '' && (p === dir || dir.startsWith(`${p}/`) || p.startsWith(`${dir}/`))
+    return (
+      p !== '' &&
+      (p === dir || (dir.startsWith(`${p}/`) && ignored?.(p) !== false) || p.startsWith(`${dir}/`))
+    )
   })
 }
 
@@ -253,6 +257,8 @@ function readsWhole(g: string, dir: string): boolean {
 
 /** The task proxy's refusals an `allow.network` entry cannot lift (task-proxy.ts). */
 const REFUSED_ANYWAY = /\((?:host is on the deny list|malformed host)\)$/
+/** Its refusal of a name that leads to this machine: the address, as an entry spells it. */
+const LED_HERE = /\(resolved to (\S+), an address of this machine\)$/
 /** The task proxy's refusal of a loopback host on a port no entry names. */
 const LOOPBACK_REFUSED = /\(a loopback host is reached only on a port the list names\)$/
 
@@ -283,16 +289,28 @@ interface Owners {
   of: (abs: string) => string | undefined
   /** As `of`, for a read: a dependency's output is no other task's. */
   ofRead: (abs: string) => string | undefined
+  /** Whether a dependency declares it, or a directory of it. */
+  ofDependency: (abs: string) => boolean
   /** Whether a dependency whose key the reader's folds already declares it. */
   folded: (abs: string) => boolean
   /** Whether a write grant, as the fix spells it from the project, reaches into an owned output. */
   reached: (grant: string) => boolean
 }
 
+/** `keyedBy` a task's outputs, compiled once a run and only when asked. */
+const outputMatchers = new WeakMap<readonly string[], (rel: string) => boolean>()
+function outputsOf(files: readonly string[]): (rel: string) => boolean {
+  return (rel) => {
+    let holds = outputMatchers.get(files)
+    if (holds === undefined) outputMatchers.set(files, (holds = keyedBy(files)))
+    return holds(rel)
+  }
+}
+
 function ownersIn(others: readonly OutputOwner[], dirs: Dirs): Owners {
   const matchers = others.map((o) => ({
     id: o.id,
-    holds: keyedBy(o.files),
+    holds: outputsOf(o.files),
     dep: o.dependency,
     folded: o.folded === true,
   }))
@@ -312,6 +330,7 @@ function ownersIn(others: readonly OutputOwner[], dirs: Dirs): Owners {
   return {
     of: (abs) => match(abs, () => true)?.id,
     ofRead: (abs) => match(abs, (m) => m.dep !== true)?.id,
+    ofDependency: (abs) => match(abs, (m) => m.dep === true) !== undefined,
     folded: (abs) => match(abs, (m) => m.folded) !== undefined,
     reached: (grant) => {
       if (heads.length === 0 || !inProject(grant) || !(grant === '.' || grant.endsWith('/')))
@@ -328,6 +347,23 @@ export interface OthersOutputs {
   of: (abs: string) => { id: string; dependency: boolean } | undefined
   /** Whether a folder grant there (absolute) would reach into one. */
   reached: (dir: string) => boolean
+}
+
+/**
+ * Whether a path is a dependency's declared output. `upstream` names a glob's
+ * folder whole (`packages` of `packages/*\/build/**`), and a write beside the
+ * outputs there was called one; who owns what, where known, tells them apart.
+ */
+export function upstreamAt(
+  upstream: readonly string[],
+  others: readonly OutputOwner[],
+  workspaceRoot: string,
+): (abs: string) => boolean {
+  if (upstream.length === 0) return () => false
+  const ups = new Set(upstream.map(toRealPath))
+  const root = toRealPath(workspaceRoot)
+  const owners = ownersIn(others, { project: root, root })
+  return (abs) => isUnderAny(abs, ups) && (others.length === 0 || owners.ofDependency(abs))
 }
 
 export function othersOutputsAt(
@@ -382,13 +418,13 @@ export function othersOutputsHint(
 ): SandboxViolation | undefined {
   const dirs = { project: toRealPath(projectDir), root: toRealPath(workspaceRoot) }
   const owners = ownersIn(others, dirs)
-  const ups = upstream.map(toRealPath)
+  const inUpstream = upstreamAt(upstream, others, workspaceRoot)
   const entryOf = entriesOnce()
   const hit = new Map<string, string>()
   for (const v of violations) {
     const want = kind === 'write' ? 'write' : 'read'
     if (v.hint === true || v.path === undefined || kindOf(v, entryOf) !== want) continue
-    if (ups.some((u) => atOrUnder(v.path!, u))) continue
+    if (inUpstream(v.path)) continue
     const id = kind === 'write' ? owners.of(v.path) : owners.ofRead(v.path)
     if (id !== undefined && !hit.has(v.path)) hit.set(v.path, id)
   }
@@ -521,6 +557,7 @@ export function sandboxFix(
     write: new Set(),
     network: new Set(),
     systemInfo: new Set(),
+    machLookup: new Set(),
     withheld: new Set(),
   }
   // Canonical, as a violation's path is: macOS holds `/var` for `/private/var`.
@@ -528,13 +565,14 @@ export function sandboxFix(
   const outDirs = outputDirs(outputs, dirs)
   const files = inputs?.files ?? []
   const readsInput = (dir: string): boolean =>
-    files.some((g) => readsDir(g, dir) && (namesDir(g, dir) || ignored?.(dir) !== true)) &&
+    files.some((g) => readsDir(g, dir) && (namesDir(g, dir, ignored) || ignored?.(dir) !== true)) &&
     !files.some((g) => dropsDir(g, dir))
   const listsProject = reads.some((g) => readsWhole(g, dirs.project))
   const output = keyedBy(outputs?.files ?? [])
   let stores: string[] | undefined
   const entryOf = entriesOnce()
   const owners = ownersIn(others, dirs)
+  const inUpstream = upstreamAt(upstream, others, workspaceRoot)
   // What each widened write grant was made for: one reaching into another
   // task's output is narrowed back to the files themselves.
   const madeFor = new Map<string, string[]>()
@@ -605,8 +643,12 @@ export function sandboxFix(
     // reached as `localhost`; `0.0.0.0` or `::ffff:7f00:1` alone, a lock refused.
     if (kind === 'network' && LOOPBACK_REFUSED.test(v.line))
       fix.network.add(`localhost:${/:(\d+)$/.exec(v.target)?.[1]}`)
+    // The name is granted already: what holds it back is where it leads.
+    else if (kind === 'network' && LED_HERE.test(v.line))
+      fix.network.add(LED_HERE.exec(v.line)![1]!)
     else if (kind === 'network') fix.network.add(v.target.replace(/:\d+$/, ''))
     else if (kind === 'systemInfo') fix.systemInfo.add(v.target)
+    else if (kind === 'machLookup') fix.machLookup.add(v.target.replace(/ \(.*\)$/, ''))
     else if (v.path === undefined) continue
     else if (isCredential(v.path, (stores ??= credentialStoresOf(os.homedir()))))
       fix.withheld.add(grantPath(v.path, dirs))
@@ -637,17 +679,19 @@ export function sandboxFix(
             'read',
           ),
         )
-    } else if (upstream.some((u) => atOrUnder(v.path!, toRealPath(u)))) continue
+    } else if (inUpstream(v.path)) continue
     else if (owners.of(v.path) !== undefined) continue
     // A nested project's folder is walled: `vx lock` refuses any write
     // grant there, and a test that built its fixture projects was told
     // to grant each, then refused (`nestedWritesHint` says what is).
-    else if (inNested(v.path)) continue
+    else if (inNested(v.path) || besideNested(v, nested, entryOf)) continue
     else if (rootFile(v, dirs)) continue
     else if (
       (/^(?:symlink|link|mknod)/.test(v.line) && entryOf(v) === 'missing') ||
       v.line.includes(' = a link or move ') ||
-      v.line.startsWith('rename')
+      v.line.startsWith('rename') ||
+      // A link itself, removed or replaced: a grant naming it binds where it leads.
+      lstatOrAbsent(v.path)?.isSymbolicLink() === true
     ) {
       // A link or node the task makes: a literal grant has vx make an empty
       // file there first, and `ln -s src lnk` then failed "File exists". Its
@@ -728,6 +772,22 @@ export function sandboxFix(
 }
 
 /**
+ * Linux: a refused write of a file whose folder holds a nested project. A
+ * file's grant binds its folder, and `'.'` names it: the next run refused
+ * either, so the note names a pattern (`nestedWritesHint`).
+ */
+function besideNested(
+  v: SandboxViolation,
+  nested: readonly string[],
+  entryOf: ReturnType<typeof entriesOnce>,
+): string | undefined {
+  if (process.platform !== 'linux' || v.path === undefined || nested.length === 0) return undefined
+  const isDir = v.line.startsWith('mkdir') || entryOf(v) === 'dir'
+  const dir = isDir ? v.path : path.dirname(v.path)
+  return nested.map(toRealPath).find((w) => w !== dir && atOrUnder(w, dir))
+}
+
+/**
  * The note for writes refused in a project nested in this one: its folder
  * is walled, so no grant reaches it (astro's sitemap tests built their
  * fixture projects, and the fix line granted each, which `vx lock` refused).
@@ -745,17 +805,38 @@ export function nestedWritesHint(
   const dirs = { project: toRealPath(projectDir), root: toRealPath(workspaceRoot) }
   // Deepest first: a project nested in a nested one is named itself.
   const walls = nested.map(toRealPath).sort((a, b) => b.length - a.length)
-  const ups = upstream.map(toRealPath)
+  const inUpstream = upstreamAt(upstream, others, workspaceRoot)
   const owners = ownersIn(others, dirs)
   const entryOf = entriesOnce()
   const hit = new Set<string>()
+  let beside: { file: string; wall: string } | undefined
   for (const v of violations) {
     if (v.hint === true || v.path === undefined || kindOf(v, entryOf) !== 'write') continue
-    if (ups.some((u) => atOrUnder(v.path!, u)) || owners.of(v.path) !== undefined) continue
+    if (inUpstream(v.path) || owners.of(v.path) !== undefined) continue
     const wall = walls.find((w) => atOrUnder(v.path!, w))
     if (wall !== undefined) hit.add(wall)
+    else if (beside === undefined && !rootFile(v, dirs)) {
+      const near = besideNested(v, nested, entryOf)
+      if (near !== undefined) beside = { file: v.path, wall: near }
+    }
   }
-  if (hit.size === 0) return undefined
+  if (hit.size === 0) {
+    if (beside === undefined) return undefined
+    const ext = path.extname(beside.file)
+    const like = path.join(
+      path.dirname(beside.file),
+      ext === '' ? `${path.basename(beside.file)}*` : `*${ext}`,
+    )
+    return {
+      timestamp: new Date(),
+      hint: true,
+      line:
+        `vx: the task wrote \`${grantPath(beside.file, dirs)}\` beside another project ` +
+        `(\`${grantPath(beside.wall, dirs)}/\`), and a grant of the file or its folder would open that ` +
+        `project too. Grant a pattern, which does not: ` +
+        `\`allow: { write: ['${path.relative(dirs.project, like)}'] }\`.`,
+    }
+  }
   const named = [...hit].sort().map((w) => `${grantPath(w, dirs)}/`)
   const shown = named.slice(0, 3).join(', ')
   const more = named.length > 3 ? ` and ${named.length - 3} more` : ''

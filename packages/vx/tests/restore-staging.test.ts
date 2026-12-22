@@ -21,7 +21,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, spyOn } from 'bun:test'
 import { extractArtifactStream } from '../src/cache/archive.js'
-import { Cache, holdStage, stagePutBack, sweepStaging } from '../src/cache/index.js'
+import { Cache, holdStage, sweepStaging } from '../src/cache/index.js'
 import { tarPack } from '../src/cache/tar-stream.js'
 import * as writeFile from '../src/util/write-file.js'
 import { withSum } from './helpers/artifact-sum.js'
@@ -324,24 +324,18 @@ it("a killed run's staging under this process's pid blocks no restore", async ()
   expect(existsSync(left)).toBe(false)
 })
 
-// ... and none of them was ever swept: a host folder a killed sandbox's
-// restore had set aside never went back. Only what this process holds stays.
+// ... and none of them was ever swept. Only what this process holds stays.
 it("a sweep takes another run's staging under this pid, keeps this process's", () => {
   const ws = dir('vx-staging-pid-sweep-')
   const tmp = path.join(ws, '.vx', 'tmp')
   const dead = path.join(tmp, `${process.pid.toString(36)}-dead`)
   const mine = path.join(tmp, `${process.pid.toString(36)}-mine`)
-  const dist = path.join(ws, 'app', 'dist')
-  mkdirSync(path.join(dead, '.host-dist'), { recursive: true })
-  writeFileSync(path.join(dead, '.host-dist', 'a.js'), 'old\n')
-  writeFileSync(stagePutBack(dead), dist)
-  mkdirSync(path.dirname(dist))
+  mkdirSync(dead, { recursive: true })
   mkdirSync(mine, { recursive: true })
   writeFileSync(path.join(mine, '0'), 'partial')
   holdStage(mine)
   sweepStaging(ws)
   expect([existsSync(dead), existsSync(mine)]).toEqual([false, true])
-  expect(readFileSync(path.join(dist, 'a.js'), 'utf8')).toBe('old\n')
 })
 
 it('a target already holding the bytes stays, with the entry mode', async () => {

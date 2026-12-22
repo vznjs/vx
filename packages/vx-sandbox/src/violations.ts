@@ -21,6 +21,7 @@ const {
   toRealPath,
   wildcardAt,
   lstatOrAbsent,
+  statOrAbsent,
   printable,
 } = sandboxHost
 
@@ -488,6 +489,46 @@ export function deniedCalls(text: string, cwd?: string, reads = false): DeniedCa
   return out
 }
 
+const calls = new WeakMap<object, { trace: string; calls: DeniedCall[] }>()
+
+/** `deniedCalls` with the reads, once for the notes and judgements of one attempt (`of`). */
+export function tracedCalls(trace: string, of: { readonly cwd: string }): DeniedCall[] {
+  const known = calls.get(of)
+  if (known?.trace === trace) return known.calls
+  const made = deniedCalls(trace, of.cwd, true)
+  calls.set(of, { trace, calls: made })
+  return made
+}
+
+/**
+ * Where a path the task named led as it named it (the observer's `R`
+ * lines), when the links it went through no longer lead there: a test
+ * that links the project's files into its temp folder removes the links
+ * before it ends, and a refused write through one was dropped as a write
+ * to that folder.
+ */
+export function ledTo(trace: string): (p: string) => string {
+  const led = new Map<string, string>()
+  for (const m of trace.matchAll(/^R "((?:[^"\\]|\\.)*)" "(.*)"$/gm))
+    led.set(path.posix.normalize(cStringPath(m[1]!)), cStringPath(m[2]!))
+  if (led.size === 0) return (p) => p
+  const real = realPathOnce()
+  // A `..` after a link climbs from where the link led, as the kernel walks it.
+  const walked = (p: string): string => {
+    let at = '/'
+    for (const part of p.split('/'))
+      if (part === '..') at = path.dirname(real(at))
+      else if (part !== '' && part !== '.') at = path.join(at, part)
+    return at
+  }
+  return (p) => {
+    const raw = led.get(p)
+    if (raw === undefined) return p
+    const to = walked(raw)
+    return real(p) === real(to) ? p : to
+  }
+}
+
 /** Distinct calls `parseStraceViolations` judges between yields to the event loop. */
 const JUDGED_PER_TURN = 500
 
@@ -533,10 +574,9 @@ export function observedWrites(
   const under = (p: string, prefix: string): boolean =>
     p === prefix || p.startsWith(prefix.endsWith('/') ? prefix : `${prefix}/`)
   const out: string[] = []
-  for (const line of trace.split('\n')) {
-    const m = /^W (\S+) "(.*)"$/.exec(line)
-    if (m === null) continue
-    const p = path.posix.normalize(cStringPath(m[2]!))
+  const led = ledTo(trace)
+  for (const m of trace.matchAll(/^W (\S+) "(.*)"$/gm)) {
+    const p = led(path.posix.normalize(cStringPath(m[2]!)))
     if (
       permitted !== undefined &&
       !under(p, permitted.within) &&
@@ -546,6 +586,13 @@ export function observedWrites(
     out.push(`deny ${m[1]} ${p}`)
   }
   return out
+}
+
+/** vx is root, and the file is another user's: what root reads anywhere but in the sandbox. */
+function foreignOwner(p: string): number | undefined {
+  if (process.geteuid?.() !== 0) return undefined
+  const uid = statOrAbsent(p)?.uid
+  return uid === 0 ? undefined : uid
 }
 
 export async function parseStraceViolations(
@@ -668,11 +715,12 @@ export async function parseStraceViolations(
   // What each path on a link chain is, read once for the whole trace.
   const links = new Map<string, string | null>()
   const laid = laidLinks(args.config)
-  for (const { syscall, rawPath, errno, dir, read, writes } of deniedCalls(
-    text,
-    baselines.cwd,
-    widened.size > 0,
-  )) {
+  const real = realPathOnce(false)
+  const led = ledTo(text)
+  const all = args.cwd === baselines.cwd ? tracedCalls(text, args) : undefined
+  for (const { syscall, rawPath, errno, dir, read, writes } of all ??
+    deniedCalls(text, baselines.cwd, true)) {
+    if (read === true && widened.size === 0) continue
     // A suite's log repeats a call by the thousand, each judged by sync
     // stats: a test shard's 44,788 calls held the event loop 2.9 s, and a
     // DTE worker that quiet for two heartbeats was lost (main, 2026-10-25).
@@ -681,10 +729,10 @@ export async function parseStraceViolations(
     if (judged.has(call)) continue
     judged.add(call)
     if (judged.size % JUDGED_PER_TURN === 0) await new Promise((r) => setImmediate(r))
-    const lexical = absolutize(rawPath, dir ?? baselines.cwd)
+    const lexical = led(absolutize(rawPath, dir ?? baselines.cwd))
     const abs = READLINKS.has(syscall)
-      ? path.join(toRealPath(path.dirname(lexical)), path.basename(lexical))
-      : toRealPath(lexical)
+      ? path.join(real(path.dirname(lexical)), path.basename(lexical))
+      : real(lexical)
     // Only report paths under the workspace-root deny anchor — system
     // libs / /proc / /sys / etc. probes are not interesting violations.
     // A link there to a host file is the exception: the link is hidden
@@ -696,6 +744,17 @@ export async function parseStraceViolations(
     if (!anchored && hid === undefined) continue
     // Skip paths the user explicitly allowed (and their descendants).
     const via = hid?.holder
+    if (via === undefined && errno === 'EACCES' && syscall === 'openat' && writes !== true) {
+      const owner = foreignOwner(abs)
+      if (owner !== undefined) {
+        const line =
+          `openat(${printable(rawPath)}) = -1 EACCES  [${printable(abs)}]: granted, but it is private to user ` +
+          `${owner}, and vx runs as root, which in the sandbox may open its own private files only`
+        if (!out.some((v) => v.line === line))
+          out.push({ line, timestamp: new Date(), ignorable: ['read'] })
+        continue
+      }
+    }
     if (heldBy(abs, allowAbs, denyAnchors) && via === undefined) continue
     // A grant bound as its children around a wall still grants the
     // directory: a file missing there is the task's own missing file. A
@@ -734,18 +793,18 @@ export async function parseStraceViolations(
     seen.add(key)
     // The line is printed verbatim, and the trace's `\033` is decoded: a
     // denied file named `ESC ]0;…` retitled the terminal.
-    const [said, real] = [printable(rawPath), printable(abs)]
+    const [said, shown] = [printable(rawPath), printable(abs)]
     const v: SandboxViolation =
       read === true
         ? {
-            line: `${syscall}(${said}) read under a write grant's directory, granted no read  [${real}]`,
+            line: `${syscall}(${said}) read under a write grant's directory, granted no read  [${shown}]`,
             timestamp: new Date(),
             target: abs,
             path: abs,
             ignorable: ['read'],
           }
         : {
-            line: `${syscall}(${said}) = -1 ${errno}  [${real}]`,
+            line: `${syscall}(${said}) = -1 ${errno}  [${shown}]`,
             timestamp: new Date(),
             target: abs,
             path: abs,
@@ -892,11 +951,17 @@ function matchesIgnore(
   if (v.target === undefined || v.ignorable === undefined) return false
   const proxy = PROXY_DENY_RE.test(v.line)
   for (const which of v.ignorable) {
-    const listed = ignore[which]
+    // The config has no `ignore.machLookup`.
+    const listed = which === 'machLookup' ? undefined : ignore[which]
     if (listed === undefined) continue
     const patterns = proxy ? listed.map(hostKey) : listed
     const subject = which === 'read' || which === 'write' ? (v.path ?? v.target) : v.target
-    if (patterns.some((pat) => pat === subject || new Bun.Glob(pat).match(subject))) return true
+    // An entry with no port is every port, as in `allow.network`.
+    const host = proxy ? subject.replace(/:\d+$/, '') : subject
+    if (
+      patterns.some((pat) => [subject, host].some((s) => pat === s || new Bun.Glob(pat).match(s)))
+    )
+      return true
   }
   return false
 }
@@ -918,9 +983,11 @@ function describeMacViolation(line: string): Partial<SandboxViolation> {
       ? 'write'
       : op === 'system-info' || op === 'sysctl-read'
         ? 'systemInfo'
-        : op.startsWith('network')
-          ? 'network'
-          : undefined
+        : op === 'mach-lookup'
+          ? 'machLookup'
+          : op.startsWith('network')
+            ? 'network'
+            : undefined
   return {
     target,
     ...(target.startsWith('/') ? { path: toRealPath(target) } : {}),
@@ -968,10 +1035,17 @@ export function reportableViolations(
     own ??= (opts.own ?? []).map(toRealPath)
     return !own.some((d) => atOrUnder(v.path!, d))
   }
+  // A write the task's own glob grants and no mount holds (the folder is
+  // outside the project): the file is gone, whatever folder it was for.
+  const lost = (opts.config.writeGlobs ?? []).map((g) => new Bun.Glob(g))
+  const lostGranted = (v: SandboxViolation): boolean =>
+    v.path !== undefined && v.line.includes(SCRATCH_LOST) && lost.some((g) => g.match(v.path!))
   const sealed = sealedWrite(opts.sealed)
   return filterIgnored(
     loopbackNoise(
-      describe(violations).filter((v) => (reported(v) && !sealed(v)) || landedOutside(v)),
+      describe(violations).filter(
+        (v) => (reported(v) && !sealed(v)) || landedOutside(v) || lostGranted(v),
+      ),
       opts.config,
     ),
     opts.config.ignore,
@@ -1020,7 +1094,10 @@ export function refusedWritesOutside(
   }
   // `mkdir -p ~/.cache/tool` is refused at each directory on its way;
   // the one it wanted is the deepest.
-  return [...paths].filter((p) => ![...paths].some((q) => q !== p && atOrUnder(q, p)))
+  const above = new Set<string>()
+  for (const p of paths)
+    for (let d = path.dirname(p); !above.has(d); d = path.dirname(d)) above.add(d)
+  return [...paths].filter((p) => !above.has(p))
 }
 
 /**
@@ -1220,7 +1297,11 @@ export function removedMounts(
   // Each folder its own advice: its contents, or, where claiming it whole
   // would stage it, `<it>/**` in outputs.
   const could = new Set(stageable().map((d) => real(d)))
+  const parents = new Set<string>()
   const advice = [...hit].map((abs) => {
+    // The delete may lie in a tool or a test's helper, where no command can change.
+    const parent = path.dirname(abs)
+    if (parent !== home && atOrUnder(parent, home)) parents.add(`'${path.relative(home, parent)}/'`)
     if (lstatOrAbsent(abs)?.isDirectory() !== true) return `write over \`${shown(abs)}\``
     // Pasted as is: `rm -rf my out/*` removes `my` and all of `out`.
     const at = /^[\w./@+-]+$/.test(shown(abs))
@@ -1236,7 +1317,10 @@ export function removedMounts(
   const line =
     `vx: the task removed or replaced ${[...hit].map((a) => `\`${shown(a)}\``).join(', ')}, ` +
     'which the sandbox mounts in place for a write grant; a mount cannot be removed, so the ' +
-    `call failed. Instead, ${advice.join('; ')}.`
+    `call failed. Instead, ${advice.join('; ')}` +
+    (parents.size === 0
+      ? '.'
+      : `, or grant the folder above: \`allow: { write: [${[...parents].join(', ')}] }\`.`)
   return [{ line, timestamp: new Date(), hint: true }]
 }
 
@@ -1381,6 +1465,9 @@ const MOVES = /^(?:rename|link)/
 const OPEN_EITHER = /^openat2$/
 /** The calls that change only a path's timestamps. */
 const TIMES = /^(?:utimensat|utimes|futimesat|utime)$/
+/** What `refusedWrites` says of a write no mount held. */
+const SCRATCH_LOST = "a write into the sandbox's scratch, gone when the task ended"
+
 /** The plain opens a write-intent record names (no `openat2`: `OPEN_EITHER`). */
 const OPENS = /^(?:open|openat)$/
 
@@ -1497,6 +1584,7 @@ export function refusedWrites(
   // What the sandbox lays: a link in a folder outside it is not there.
   const mounted = new Set([...binds, ...readable.map((r) => real(absolutize(r)))])
   const links = new Map<string, string | null>()
+  const shown = new Set(readable.map((r) => real(absolutize(r))))
   for (const record of records) {
     const m = /^deny (\S+) (\/.*)$/s.exec(record)
     if (m === null) continue
@@ -1565,6 +1653,9 @@ export function refusedWrites(
     const either =
       OPEN_EITHER.test(syscall) && host?.truncated?.has(raw) !== true && hid === undefined
     if (!bound && either && inSandbox(abs, binds, readable)) continue
+    // A copy step that tries a hard link first: refused across the mounts,
+    // it linked nothing, and its source is a file the task may read.
+    if (!bound && moveSource && syscall.startsWith('link') && isUnderAny(abs, shown)) continue
     // A timestamp change there met the read-only bind too: no byte and no
     // time moved. `tsc -b` touches an up-to-date dependency's buildinfo when
     // its sources are newer (a branch switched and back, the dependency a
@@ -1628,7 +1719,7 @@ export function refusedWrites(
   for (const [abs, { syscall, raw }] of left) {
     if (seen.has(`${syscall}|${abs}|`)) continue
     out.push({
-      line: `${syscall}(${raw}) = a write into the sandbox's scratch, gone when the task ended  [${abs}]`,
+      line: `${syscall}(${raw}) = ${SCRATCH_LOST}  [${abs}]`,
       timestamp: new Date(),
       target: abs,
       path: abs,

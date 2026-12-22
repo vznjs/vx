@@ -192,35 +192,53 @@ export function toRealPath(p: string): string {
  * realpath each held vx's loop 2.6 s; on a busy 4-core CI worker that
  * passed the relay's 6 s silence and lost the worker (CI run 46013136782).
  */
-export function realPathOnce(): (p: string) => string {
+export function realPathOnce(throughDangling = true): (p: string) => string {
   const known = new Map<string, string>()
   // Paths that are not there: nothing below one is a link.
   const absent = new Set<string>()
   const real = (p: string, hops = 0): string => {
     let r = known.get(p)
     if (r !== undefined) return r
-    try {
-      r = realpathSync(p)
-    } catch {
-      const parent = path.dirname(p)
-      if (parent === p) r = p
+    const parent = path.dirname(p)
+    if (parent === p) r = p
+    else {
+      // By its folder, which thousands of missing files share: a realpath
+      // walks every folder of a path, and a miss walked them all again.
+      const above = real(parent, hops)
+      const st = absent.has(parent) ? undefined : lstatHere(p)
+      if (st === undefined) {
+        absent.add(p)
+        r = path.join(above, path.basename(p))
+      } else if (process.platform === 'linux' && !st.isSymbolicLink())
+        r = path.join(above, path.basename(p))
       else {
-        const above = real(parent, hops)
-        // A dangling link: a write through it creates its target, where it
-        // is judged. Kept as the link, `esc -> /tmp/x` was a write in the
-        // project, and the fix granted `esc`, which a lock refuses.
-        const link = absent.has(parent) || hops >= 40 ? null : readlinkOrNull(p)
-        if (link !== null) r = real(path.resolve(parent, link), hops + 1)
-        else {
-          absent.add(p)
-          r = path.join(above, path.basename(p))
+        try {
+          r = realpathSync(p)
+        } catch {
+          // A dangling link: a write through it creates its target, where it
+          // is judged. Kept as the link, `esc -> /tmp/x` was a write in the
+          // project, and the fix granted `esc`, which a lock refuses.
+          const link = throughDangling && hops < 40 ? readlinkOrNull(p) : null
+          r =
+            link !== null
+              ? real(path.resolve(parent, link), hops + 1)
+              : path.join(above, path.basename(p))
         }
       }
     }
     known.set(p, r)
     return r
   }
-  return (p) => real(p)
+  return real
+}
+
+/** `p` itself; nothing for one that is not there or may not be looked at. */
+function lstatHere(p: string): ReturnType<typeof lstatOrAbsent> {
+  try {
+    return lstatOrAbsent(p)
+  } catch {
+    return undefined
+  }
 }
 
 function readlinkOrNull(p: string): string | null {
@@ -246,11 +264,11 @@ export function atOrUnder(p: string, dir: string): boolean {
 }
 
 export function isUnderAny(abs: string, allow: Set<string>): boolean {
-  if (allow.has(abs)) return true
-  for (const a of allow) {
-    if (atOrUnder(abs, a)) return true
+  // By the path's own folders: a big workspace has thousands of grants and outputs.
+  for (let at = abs; ; at = path.dirname(at)) {
+    if (allow.has(at)) return true
+    if (at === path.dirname(at)) return false
   }
-  return false
 }
 
 /**

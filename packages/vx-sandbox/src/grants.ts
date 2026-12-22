@@ -177,7 +177,7 @@ function readLinkSpellings(
     const away = !atOrUnder(next, wsRoot) && path.dirname(next) !== path.sep
     if (
       (inside
-        ? atOrUnder(next, home) || (hermetic && away)
+        ? atOrUnder(next, wsRoot) || (hermetic && away)
         : !atOrUnder(next, home) && path.dirname(next) !== path.sep) &&
       !out.some((o) => o.at === next)
     )
@@ -809,7 +809,18 @@ export function inputFolders(
         continue
       }
       if (wildcardAt(head) === -1) {
-        if (negated.some((n) => atOrUnder(n, head) || atOrUnder(head, n))) continue
+        if (negated.some((n) => atOrUnder(n, head) || atOrUnder(head, n))) {
+          // `!packages/*/dist/**` takes a part of each project: its folder is
+          // still the grant, where one per file was a line of 69,000 characters
+          // that failed again on the next new file.
+          const whole = negated.map((n) => globOf(n.replace(/\/\*\*$/, '')))
+          const back = globs.map((n) => path.resolve(base, n.slice(1)).replace(/\/\*\*$/, ''))
+          const parts = nested.filter(
+            (d) => atOrUnder(d, head) && !back.includes(d) && !whole.some((n) => n.match(d)),
+          )
+          heads.push((f) => parts.find((d) => atOrUnder(f, d) && f !== d))
+          continue
+        }
         heads.push((f) => (atOrUnder(f, head) && f !== head ? head : undefined))
         continue
       }

@@ -81,6 +81,7 @@ export interface StableKey {
 function projectWriteGlobs(
   nodes: ReadonlyMap<string, TaskNode>,
   workspaceRoot: string,
+  nestedDirsByProject: ReadonlyMap<string, string[]>,
 ): { outputsOf: Map<string, string[]>; boundedWriters: Set<string> } {
   const outputsOf = new Map<string, string[]>()
   const boundedWriters = new Set<string>()
@@ -90,7 +91,8 @@ function projectWriteGlobs(
     let files = (n.config.outputs?.files ?? []).flatMap(outputAlternatives)
     if (
       n.config.exec?.sandbox !== undefined &&
-      undeclaredWriteReach(n, workspaceRoot) === 'project'
+      undeclaredWriteReach(n, workspaceRoot, nestedDirsByProject.get(n.projectName) ?? []) ===
+        'project'
     ) {
       const granted = grantedWriteGlobs(n)
       if (granted !== undefined) {
@@ -183,7 +185,11 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
   const projects = new ProjectIndex(args.nodes)
   const outputProjectsById = new Map<string, ProjectSet>()
   const wideById = new Map<string, ProjectSet>()
-  const { outputsOf, boundedWriters } = projectWriteGlobs(args.nodes, args.workspaceRoot)
+  const { outputsOf, boundedWriters } = projectWriteGlobs(
+    args.nodes,
+    args.workspaceRoot,
+    args.nestedDirsByProject,
+  )
   const readableOf = readableOutputs(outputsOf, args.nodes, args.workspaceRoot, args.gitFilesCache)
   const rewritersById = new Map<string, ProjectSet>()
   const unfoldedById = new Map<string, ProjectSet>()
@@ -231,7 +237,11 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
         // An uncached producer declares no outputs, yet a same-project reader
         // after it (`tasks: []` decouples the key, not the order) read what it
         // wrote: the up-front key was the pre-producer one (turborepo#13788).
-        const reach = undeclaredWriteReach(depNode, args.workspaceRoot)
+        const reach = undeclaredWriteReach(
+          depNode,
+          args.workspaceRoot,
+          args.nestedDirsByProject.get(depNode.projectName) ?? [],
+        )
         if (reach === 'project') {
           outputs.add(depNode.projectName)
           if (!boundedWriters.has(dep)) wideUnion.add(depNode.projectName)
@@ -262,7 +272,13 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
       // The cached twin: a formatter rewriting its own input ahead of a reader
       // that folds no key of it replayed seed B's build under seed A on the
       // fourth run, the same way.
-      const rewrites = cached ? commandWriteReach(depNode, args.workspaceRoot) : 'none'
+      const rewrites = cached
+        ? commandWriteReach(
+            depNode,
+            args.workspaceRoot,
+            args.nestedDirsByProject.get(depNode.projectName) ?? [],
+          )
+        : 'none'
       const rewritesWs =
         cached &&
         (rewrites === 'workspace' ||
@@ -617,7 +633,7 @@ export function probesAfterWrites(
   const writers = new Set<string>()
   for (const n of nodes.values()) {
     if (
-      commandWriteReach(n, workspaceRoot) !== 'none' ||
+      commandWriteReach(n, workspaceRoot, []) !== 'none' ||
       (n.config.outputs?.files.length ?? 0) > 0 ||
       (n.config.outputs?.workspaceFiles?.length ?? 0) > 0
     )

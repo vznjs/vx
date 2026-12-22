@@ -57,6 +57,9 @@ export function seatbeltBrackets(
     const at = name.replaceAll('[', '[[]')
     return [at, `${at}/**/*`]
   }
+  const writes = fs.allowWrite
+    .filter((p) => seatbeltSpells(p, 'write', false))
+    .map((p) => patternOnly(literal(p)))
   return {
     ...config,
     filesystem: {
@@ -66,7 +69,7 @@ export function seatbeltBrackets(
         .filter((p) => seatbeltSpells(p, 'write', false))
         .map((p) => patternOnly(literal(p))),
       ...(fs.allowRead !== undefined
-        ? { allowRead: [...new Set(fs.allowRead.flatMap(read))] }
+        ? { allowRead: [...new Set([...fs.allowRead.flatMap(read), ...writes])] }
         : {}),
     },
   }
@@ -374,6 +377,8 @@ export function darwinAncestorRules(
     const cut = head.lastIndexOf('/')
     const top = named !== undefined ? path.dirname(named) : head.slice(0, cut) || '/'
     for (let d = top; inside(d); d = path.dirname(d)) literals.add(d)
+    // A grant of a file in the root itself: the root's listing goes with it.
+    if (anchors.includes(top)) literals.add(top)
     // A negated class is no grant on macOS (`seatbeltSpells`): no listing below it.
     if (named !== undefined || g.includes('\\') || NEGATED_CLASS.test(g)) continue
     let re = top === '/' ? '' : regexLiteral(top)
@@ -442,7 +447,11 @@ export function darwinWallRules(
   // A baseline is a name the filesystem handed back, never a pattern: a
   // bracket in it does not make it a glob.
   const named = (grants: readonly string[]): string[] => grants.flatMap((g) => namedPath(g) ?? [])
-  deny('file-read-data', c.wallsReached?.read ?? [], [...named(c.allowRead), ...baseAllowRead])
+  deny(
+    'file-read-data',
+    [...new Set([...(c.wallsReached?.read ?? []), ...(c.wallsReached?.write ?? [])])],
+    [...named(c.allowRead), ...named(c.allowWrite), ...baseAllowRead],
+  )
   deny('file-write*', c.wallsReached?.write ?? [], named(c.allowWrite))
   return rules
 }

@@ -8,7 +8,7 @@ import { lstat, mkdir, readdir, realpath, rm, stat, writeFile } from 'node:fs/pr
 import { homedir, tmpdir } from 'node:os'
 import path from 'node:path'
 import { bindableWrites, globDir, punchWalls } from './binds.js'
-import { initSandbox, probeSandbox, resetSandbox } from './session.js'
+import { cuts, initSandbox, probeSandbox, resetSandbox, takeSession } from './session.js'
 import { taskTmpRoot } from './tmp.js'
 import { dependencyReadLinks, resolveSandboxConfig, throughLinks } from './grants.js'
 import { thrownReason } from './probe.js'
@@ -152,8 +152,12 @@ export function prepareSandbox(nodes: Iterable<SandboxedNode>): SandboxArmer | n
     },
     arm() {
       pending ??= (async () => {
+        takeSession()
+        const before = cuts
         try {
           const avail = await probeSandbox({ weakerNested })
+          // Stopped: vx is on its way out, and what starts now outlives it.
+          if (cuts !== before) return
           if (!avail.available) throw new UserError(`sandbox not available: ${avail.reason}`)
           await initSandbox({
             allowedDomains: domains,
@@ -331,10 +335,10 @@ export async function sandboxRequestFor(
     for (const dir of new Set([...links.keyedGranted, ...byGrant]))
       reached.push({ dir, nested: nestedOf(dir).map(toRealPath) })
   }
-  const depDirs = [
-    ...links.granted.flatMap((g) => punchWalls(g, linkedWalls)),
-    ...dependencyOutputs,
-  ]
+  const depFolderLinks = folderLinks(dependencyOutputs)
+  const laidAt = new Set(depFolderLinks.map((l) => l.at))
+  const depBinds = dependencyOutputs.filter((p) => !laidAt.has(p))
+  const depDirs = [...links.granted.flatMap((g) => punchWalls(g, linkedWalls)), ...depBinds]
   // bwrap cannot --bind a path that does not exist: the bind silently
   // becomes a no-op and writes to it appear to succeed but never land.
   // Pre-create what the task said it will write — after the grants are
@@ -397,7 +401,7 @@ export async function sandboxRequestFor(
     await sweepPlaceholders(placeholders)
     throw err
   }
-  const depLinks = dependencyReadLinks(dependencyOutputs, workspaceRoot).filter(
+  const depLinks = [...dependencyReadLinks(depBinds, workspaceRoot), ...depFolderLinks].filter(
     (l) => !config.linkedReads?.some((o) => o.at === l.at),
   )
   if (depLinks.length > 0)
@@ -536,7 +540,7 @@ export async function dependencyReads(
       }
     }
   }
-  if (total > DEPENDENCY_BIND_BYTES) {
+  if (process.platform !== 'linux' && total > DEPENDENCY_BIND_BYTES) {
     const most = [...bytesBy].sort((a, b) => b[1] - a[1]).map(([id]) => id)
     throw new UserError(
       `exec.sandbox: the outputs of ${most.slice(0, 3).join(', ')} lie among other files, so ` +
@@ -585,15 +589,14 @@ async function outputBinds(
   const { isOutput } = links
   const st = await lstat(abs).catch(() => undefined)
   if (st === undefined) return undefined
-  if (st.isDirectory() || (st.isSymbolicLink() && (await linkedDirIn(abs, base))))
-    return {
-      ...outputDirBinds(
-        abs,
-        rel,
-        st.isSymbolicLink() ? { ...links, head: { real: toRealPath(abs), rel } } : links,
-      ),
-      dir: true,
-    }
+  if (st.isDirectory()) return { ...outputDirBinds(abs, rel, links), dir: true }
+  if (st.isSymbolicLink() && (await linkedDirIn(abs, base))) {
+    const real = toRealPath(abs)
+    const found = outputDirBinds(abs, rel, { ...links, head: { real, rel } })
+    // Bound whole, on Linux: the folder itself, and the link laid to it.
+    const both = found.whole && process.platform === 'linux'
+    return { ...found, binds: both ? [real, abs] : found.binds, dir: true }
+  }
   const whole = isOutput(rel)
   return {
     binds: !whole
@@ -665,7 +668,8 @@ function linksToOutput(abs: string, rel: string, links: OutputLinks): boolean {
       head !== undefined && atOrUnder(real, head.real)
         ? path.posix.join(head.rel, path.relative(head.real, real).split(path.sep).join('/'))
         : path.relative(home, real).split(path.sep).join('/')
-    return links.isOutput(spelled) && isFile(real)
+    // A folder's link is laid as a link (`folderLinks`), Linux only.
+    return links.isOutput(spelled) && (isFile(real) || process.platform === 'linux')
   }
   return false
 }
@@ -677,6 +681,20 @@ function linksToOutput(abs: string, rel: string, links: OutputLinks): boolean {
  */
 function linkAt(abs: string): string {
   return path.join(toRealPath(path.dirname(abs)), path.basename(abs))
+}
+
+/**
+ * The links to a folder among a dependency's outputs (`dist/latest -> v2`),
+ * to be laid as links: bound, one would grant every file of its target,
+ * those the outputs leave out too.
+ */
+function folderLinks(reads: readonly string[]): Array<{ at: string; text: string }> {
+  if (process.platform !== 'linux') return []
+  return reads.flatMap((at) =>
+    lstatOrAbsent(at)?.isSymbolicLink() === true && !isFile(at)
+      ? [{ at, text: readlinkSync(at) }]
+      : [],
+  )
 }
 
 function isFile(p: string): boolean {
@@ -982,7 +1000,13 @@ async function prepareOutputsForBind(
       // file at the link's target in another project (item 1003).
       if (await lstat(abs).catch(() => undefined)) continue
       await mkdir(path.dirname(abs), { recursive: true })
-      await writeFile(abs, '', { flag: 'wx' })
+      try {
+        await writeFile(abs, '', { flag: 'wx' })
+      } catch (err) {
+        // Another task of this run, with the same grant, made it since the look above.
+        if ((err as NodeJS.ErrnoException).code === 'EEXIST') continue
+        throw err
+      }
       const made = { path: abs, mtimeMs: (await lstat(abs)).mtimeMs }
       placeholders.push(made)
       notePlaceholder(abs, made.mtimeMs)
@@ -1094,7 +1118,7 @@ function wallOff(
     throw new UserError(
       `exec.sandbox.allow.write: the grant binding ${bind} would make ${wall} writable — another ` +
         `project's directory, .git or vx's own. A file grant binds its directory; ` +
-        `grant a directory of the task's own instead, such as "dist/".`,
+        `grant a directory of the task's own instead, such as "dist/", or a pattern, such as "*.log".`,
     )
   }
   const reads: string[] = []

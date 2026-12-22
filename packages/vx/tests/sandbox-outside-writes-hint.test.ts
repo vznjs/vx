@@ -5,7 +5,11 @@ import { realpathSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test'
-import { othersOutputsAt } from '@vzn/vx-sandbox/testing'
+import {
+  othersOutputsAt,
+  refusedWritesOutside,
+  resolveSandboxConfig,
+} from '@vzn/vx-sandbox/testing'
 import { outsideWritesHint } from '@vzn/vx-sandbox/testing'
 
 describe('the refused outside writes hint', () => {
@@ -30,6 +34,24 @@ describe('the refused outside writes hint', () => {
       'If the task needs them, grant their directories, e.g. ' +
         "`allow: { write: ['~/.config/go/telemetry/local/', '~/.cache/'] }`.",
     )
+  })
+
+  // Compared pair by pair, 20,000 refused writes froze the run for seconds.
+  it('names the deepest of nested refusals alone, of any number', () => {
+    const at = (p: string) => `${home}/out/${p}`
+    const files = Array.from({ length: 20_000 }, (_, i) => at(`d${i % 50}/f${i}`))
+    const started = performance.now()
+    const got = refusedWritesOutside(
+      [`${home}/out`, at('d0'), at('d'), ...files].map((p) => ({
+        line: `mkdir(${p}) = a write no grant covers  [${p}]`,
+        timestamp: new Date(),
+        path: p,
+        ignorable: ['write'],
+      })),
+      { within: path.join(base, 'ws', 'app'), config: resolveSandboxConfig({}, base), skip: [] },
+    )
+    expect(got).toEqual([at('d'), ...files])
+    expect(performance.now() - started).toBeLessThan(5_000)
   })
 
   it('never grants home itself, and folds a grant under another', () => {
