@@ -423,7 +423,8 @@ export function formatSummarySection(
         ...n(b.remoteFailed, '\u2717', 'error'),
         ...n(b.uploading, '\u21e1', 'info'),
       ]
-      if (layers.remote && remote.length > 0)
+      // A hit from the executor's own store counts with no remote cache too.
+      if ((layers.remote || b.restoredRemote > 0) && remote.length > 0)
         cacheParts.push(`${dim('remote')} ${remote.join(' ')}`)
       if (b.miss > 0) cacheParts.push(paint('error', `${b.miss} miss`, colors))
       if (b.notSaved > 0) cacheParts.push(paint('warn', `${b.notSaved} not saved`, colors))
