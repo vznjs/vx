@@ -2271,7 +2271,9 @@ export class Orchestrator extends RunReport<Worker> {
     const nested = node === undefined ? [] : nestedIn(nodes!, node.projectDir, this.o.root)
     const empty: string[] = []
     const under = await outputFiles(this.o.root, project, job.req.outputs, empty)
-    const { cleared } = leftUnder(under, trackedPastLinks(this.o.root, tree.files), nested, held)
+    const { workspaceFiles } = job.req.outputs
+    const tracked = trackedPastLinks(this.o.root, tree.files)
+    const { cleared } = leftUnder(under, tracked, nested, held, workspaceFiles)
     for (const f of cleared) await removeLeft(path.join(this.o.root, f))
     await pruneDirs(this.o.root, project, job.req.outputs, nested, cleared, empty, (dir) =>
       held.some((h) => h(`${dir}/x`)),

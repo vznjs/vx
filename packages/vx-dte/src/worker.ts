@@ -529,7 +529,13 @@ async function serve(
     const empty: string[] = []
     const under = await outputFiles(opts.root, d.project, d.outputs, empty)
     if (under.length === 0 && empty.length === 0) return
-    const { cleared } = leftUnder(under, trackedPastLinks(opts.root, tracked), d.nested, [])
+    const { cleared } = leftUnder(
+      under,
+      trackedPastLinks(opts.root, tracked),
+      d.nested,
+      [],
+      d.outputs.workspaceFiles,
+    )
     // Asked at each file: a restore begun meanwhile laid its files there.
     const another = (f: string): boolean => [...holds].some(([k, held]) => k !== d.key && held(f))
     const left: string[] = []
@@ -622,7 +628,13 @@ async function serve(
       cleared,
       held: upstreams,
       committed,
-    } = leftUnder(under, trackedPastLinks(opts.root, tracked), m.nested, upstream)
+    } = leftUnder(
+      under,
+      trackedPastLinks(opts.root, tracked),
+      m.nested,
+      upstream,
+      m.outputs.workspaceFiles,
+    )
     // An upstream's file it leaves as it found it is not its entry's: one
     // saved there replayed the upstream's old bytes over its new ones on a
     // hit that did not fold the upstream's key.
