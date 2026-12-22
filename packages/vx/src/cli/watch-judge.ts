@@ -265,6 +265,8 @@ export class ChangeJudge {
   // such cycle starts from the idle timer (CI: the storm ran, the notice never
   // came).
   private readonly streak = { abs: '', n: 0 }
+  /** The same, by folder, where each cycle's file is another one: a log named by its time. */
+  private readonly filesIn = { dir: '', n: 0 }
   private readonly noticed = new Set<string>()
   /** The inputs the last cycle's run moved under its keys (`drifted`). */
   private driftedLast = new Set<string>()
@@ -720,8 +722,17 @@ export class ChangeJudge {
     const byServer = this.ctx.held()
     if (!this.writtenDuringLastCycle(firstAbs, true)) {
       this.streak.n = 0
+      this.filesIn.n = 0
       return named
     }
+    const dir = path.dirname(firstAbs)
+    this.filesIn.n =
+      this.streak.abs === firstAbs || !fs.existsSync(firstAbs)
+        ? 0
+        : this.filesIn.dir === dir
+          ? this.filesIn.n + 1
+          : 1
+    this.filesIn.dir = dir
     this.streak.n = this.streak.abs === firstAbs ? this.streak.n + 1 : 1
     this.streak.abs = firstAbs
     if (this.streak.n >= 3 && !this.noticed.has(firstAbs)) {
@@ -740,6 +751,15 @@ export class ChangeJudge {
               this.ctx.input?.(firstAbs) === true
               ? `vx watch: ${first} has started 3 cycles in a row, written during the cycle before each, and a task's inputs name it. If you are saving it as the runs go, nothing is wrong; if a task rewrites it every run, declare it in outputs or add it to .gitignore.\n`
               : `vx watch: ${first} has started 3 cycles in a row, written by the cycle before each — a task rewrites it every run. Declare it in outputs (an output never starts a cycle) or add it to .gitignore (a git-ignored path never does); until then every run re-runs.\n`,
+        'out',
+      )
+    }
+    if (this.filesIn.n >= 3 && !this.noticed.has(dir) && !this.tracked(firstAbs)) {
+      this.noticed.add(dir)
+      const at = printable(`${path.relative(this.ctx.workspaceRoot, dir)}${path.sep}`)
+      ui.say(
+        'warn',
+        `vx watch: files in ${at} have started 3 cycles in a row, written ${byServer ? 'while a server was running' : 'during the cycle before each'}. If a task writes them, declare them in outputs or add them to .gitignore; until then every run re-runs.\n`,
         'out',
       )
     }

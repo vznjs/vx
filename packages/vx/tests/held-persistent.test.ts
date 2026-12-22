@@ -388,12 +388,14 @@ it('a held run keeps a dependency-only server while its key is unchanged', async
   const app = await addProject(root, 'app', {
     config: `export default { tasks: {
       db: { inputs: { files: ['db.txt'] }, exec: { command: 'echo READY; exec sleep 30', persistent: { readyWhen: 'READY' } } },
+      cfg: { inputs: { files: [], workspaceFiles: ['cfg.yml'] }, exec: { command: 'echo READY; exec sleep 30', persistent: { readyWhen: 'READY' } } },
       mq: { exec: { command: 'echo up >> ../../mq.log; echo READY; exec sleep 30', persistent: { readyWhen: 'READY' } } },
       web: { inputs: { files: ['web.txt'] }, exec: { command: 'echo READY; exec sleep 30', persistent: { readyWhen: 'READY' } } },
-      e2e: { dependsOn: ['db', 'mq'], exec: { command: 'true' } },
+      e2e: { dependsOn: ['db', 'cfg', 'mq'], exec: { command: 'true' } },
     } }`,
     files: { 'db.txt': 'v1', 'web.txt': 'v1' },
   })
+  writeFileSync(path.join(root, 'cfg.yml'), 'v1')
   const quiet: Logger = { status() {}, taskStdout() {}, taskStderr() {}, taskComplete() {} }
   const cycle = async (keep?: HeldPersistent) => {
     const r = await run({
@@ -419,6 +421,10 @@ it('a held run keeps a dependency-only server while its key is unchanged', async
     all.push(await cycle(all[0]))
     const [db2, , web2] = pids(all[1]!)
     expect([db2 === db1, web2 === web1]).toEqual([true, true])
+    // One that reads only root files has a key too.
+    const cfg = all.map((h) => h.servers.get('app#cfg')!.child)
+    expect(cfg[1]).toBe(cfg[0]!)
+    writeFileSync(path.join(root, 'cfg.yml'), 'v2')
     writeFileSync(path.join(app, 'db.txt'), 'v2')
     writeFileSync(path.join(app, 'web.txt'), 'v2')
     const old = all[1]!.servers.get('app#db')!.child
@@ -429,6 +435,7 @@ it('a held run keeps a dependency-only server while its key is unchanged', async
       old.signalCode ?? old.exitCode,
       web3 === web1,
     ]).toEqual([true, 'SIGTERM', true])
+    expect(all[2]!.servers.get('app#cfg')!.child).not.toBe(cfg[0]!)
     expect(readFileSync(path.join(root, 'mq.log'), 'utf8')).toBe('up\nup\nup\n')
   } finally {
     for (const h of all.reverse()) await h.stop()

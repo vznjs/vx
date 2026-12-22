@@ -100,7 +100,8 @@ export function keyedServers(nodes: ReadonlyMap<string, TaskNode>): ReadonlySet<
 
 /** No input file: no key sees an edit to what it serves, so no hold may keep it. */
 function keyBlind(node: TaskNode): boolean {
-  return (node.config.inputs?.files?.length ?? 0) === 0
+  const inputs = node.config.inputs
+  return (inputs?.files?.length ?? 0) + (inputs?.workspaceFiles?.length ?? 0) === 0
 }
 
 const NONE: string[] = []

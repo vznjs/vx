@@ -234,7 +234,7 @@ export interface LockSettings {
 export interface WatchSettings {
   /** Poll for changes from the start instead of the OS watcher. */
   poll?: boolean
-  /** Wait this long after the last change before re-running (at most 1 s after the first). Omitted → `'150ms'`. */
+  /** Wait this long after the last change before re-running (at most 1 s after the first, or this long where it is more). Omitted → `'150ms'`. */
   debounce?: Duration
   /** How often a polling watch looks at the files; less often where one look is slow. Omitted → `'250ms'`. */
   pollInterval?: Duration

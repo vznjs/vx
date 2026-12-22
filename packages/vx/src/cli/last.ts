@@ -30,7 +30,7 @@ import {
   currentBranch,
   hasHook,
   type LiveSnapshot,
-  liveSocketPath,
+  liveSocketPaths,
   exitSignal,
   ownRunTask,
   runFailures,
@@ -735,9 +735,9 @@ async function printLive(
     }
   }
   const open = new OpenLines()
-  try {
-    await Bun.connect({
-      unix: liveSocketPath(root),
+  const ask = async (unix: string): Promise<unknown> =>
+    Bun.connect({
+      unix,
       socket: {
         open(sock) {
           sock.write(follow ? 'follow\n' : 'snapshot\n')
@@ -758,10 +758,17 @@ async function printLive(
         },
       },
     })
-  } catch {
-    // ENOENT, ECONNREFUSED: no run listens there (a killed run's socket).
-    none()
+  let asked = false
+  for (const at of liveSocketPaths(root)) {
+    try {
+      await ask(at)
+      asked = true
+      break
+    } catch {
+      // ENOENT, ECONNREFUSED: no run listens there (a killed run's socket).
+    }
   }
+  if (!asked) none()
   const timer = follow
     ? undefined
     : setTimeout(() => settle(snapshot !== undefined), LIVE_ANSWER_MS)

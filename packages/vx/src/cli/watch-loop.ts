@@ -111,6 +111,19 @@ function targetOf(link: string): { real: string; dir: boolean } | undefined {
   }
 }
 
+/** Where a dangling link leads. */
+function awayTarget(link: string): string | undefined {
+  try {
+    let at = link
+    // To a link that dangles in turn: the last one names what is missing.
+    for (let hops = 0; hops < 40 && isLink(at); hops++)
+      at = realDir(path.resolve(fs.realpathSync(path.dirname(at)), fs.readlinkSync(at))) ?? at
+    return at
+  } catch {
+    return undefined
+  }
+}
+
 /** A plan asked only for its keys asks no store. */
 const KEYS_ONLY = { localRead: false, localWrite: false, remoteRead: false, remoteWrite: false }
 
@@ -338,6 +351,8 @@ class WatchLoop {
   /** The folders git ignores whole, and those of them no arm entered (`gitSkips`). */
   private ignoredDirs: Set<string>
   private readonly skippedDirs = new Set<string>()
+  /** The folders links a key reads lead to. */
+  private linkedDirs: readonly string[] = []
   /** What existed and was tracked at the arm, so a file born and gone since is no deletion and a tracked one is the user's edit (watch-judge.ts). */
   private readonly atArm: ReturnType<typeof gitFiles>
   private isIgnoredPath: ReturnType<typeof makeWatchIgnore>
@@ -390,8 +405,14 @@ class WatchLoop {
   private readonly staleNamed = new Map<string, number>()
   private readonly linkArms = new Map<
     string,
-    { link: string; label: string; target: string; handle: WatchHandle }
+    { link: string; label: string; target: string; held: string; handle: WatchHandle }
   >()
+  /** Per folder above a linked one: each child that leads there, as it was, and the links that need it. */
+  private aboveLinks: ReadonlyMap<
+    string,
+    ReadonlyMap<string, { id: string; links: ReadonlyMap<string, string> }>
+  > = new Map()
+  private readonly aboveLinkArms = new Map<string, WatchHandle>()
   private links: Set<string>
   /** Under `--affected`, every path a judgement found changed (`withEdits`). */
   private readonly edits = new Set<string>()
@@ -657,7 +678,7 @@ class WatchLoop {
         sayNotice(
           'warn',
           'vx watch',
-          `${printable(path.relative(this.workspaceRoot, abs))} changed; runs read the lock, so run \`vx lock\` to apply it`,
+          `${printable(path.relative(this.workspaceRoot, abs))} changed; runs read the lock: if its tasks changed, run \`vx lock\` to apply it`,
         )
   }
 
@@ -668,15 +689,19 @@ class WatchLoop {
     changes.sawEvent(abs)
     if (this.running) return this.interruptIfWaiting()
     if (this.debounceTimer) {
-      if (performance.now() - this.windowOpened >= DEBOUNCE_MAX_MS) return
       clearTimeout(this.debounceTimer)
     } else this.windowOpened = performance.now()
-    this.debounceTimer = setTimeout(() => {
-      this.debounceTimer = null
-      if (this.running) return
-      const first = changes.judge()
-      if (first !== undefined) void this.cycle(first)
-    }, debounceMs())
+    const wait = debounceMs()
+    const left = this.windowOpened + Math.max(DEBOUNCE_MAX_MS, wait) - performance.now()
+    this.debounceTimer = setTimeout(
+      () => {
+        this.debounceTimer = null
+        if (this.running) return
+        const first = changes.judge()
+        if (first !== undefined) void this.cycle(first)
+      },
+      Math.min(wait, left),
+    )
   }
 
   /** A cycle failed: `start` on the mtime clock, its end now. */
@@ -983,6 +1008,8 @@ class WatchLoop {
     if (
       this.namedReach().some(near) ||
       this.configImportFiles.some(near) ||
+      // Behind a link a key reads every file, ignored or not.
+      this.linkedDirs.some((d) => isIn(d, abs)) ||
       this.allDirs.some((p) => p === abs || isIn(abs, p)) ||
       // A task with no key reads what it likes in its project.
       [...this.uncached].some((p) => near(p) && !this.fenced(p, abs))
@@ -1024,6 +1051,7 @@ class WatchLoop {
     const dir = path.dirname(abs)
     if (this.streamedAncestors.has(dir)) this.ancestorEvent(dir, path.basename(abs))
     if (this.streamedImports.has(dir)) this.importEvent(dir, path.basename(abs))
+    this.aboveLinkEvent(path.dirname(path.join(this.realRoot, filename)), path.basename(abs))
     for (const [extra, isDir] of this.streamedExtras)
       if (abs === extra || (isDir && abs.startsWith(extra + path.sep))) this.extraEvent(extra, abs)
   }
@@ -1306,14 +1334,23 @@ class WatchLoop {
   }
 
   /** The targets of the links in the folder `real`, and in theirs: the key follows each (`behindLink`). */
-  private targetsBehind(real: string, found: Map<string, boolean>): void {
+  private targetsBehind(
+    real: string,
+    found: Map<string, boolean>,
+    away: (target: string) => void,
+  ): void {
     for (const rel of filesBehind(real, true)) {
       const inner = path.join(real, rel)
       if (this.isDeclaredOutput(inner)) continue
       const t = targetOf(inner)
-      if (t === undefined || found.has(t.real)) continue
+      if (t === undefined) {
+        const target = awayTarget(inner)
+        if (target !== undefined) away(target)
+        continue
+      }
+      if (found.has(t.real)) continue
       found.set(t.real, t.dir)
-      if (t.dir) this.targetsBehind(t.real, found)
+      if (t.dir) this.targetsBehind(t.real, found, away)
     }
   }
 
@@ -1325,6 +1362,7 @@ class WatchLoop {
    * links in it; each event names the link. Re-read when a link comes or goes.
    */
   private armLinks(): void {
+    const away: { link: string; label: string; target: string }[] = []
     const want = new Map<
       string,
       { link: string; label: string; target: string; dir: boolean; at: string }
@@ -1340,28 +1378,38 @@ class WatchLoop {
       // Outside every watched project only a declared workspace input keys it:
       // a repository may hold thousands of links no task reads.
       if (proj === undefined && !this.workspaceWide) continue
-      // Dangling: its target string is all the key reads, and the link's own arm hears that.
       const t = targetOf(link)
-      if (t === undefined) continue
-      if (proj === undefined && !this.rootInputReaches(link, t.dir)) continue
+      if (proj === undefined && !this.rootInputReaches(link, t?.dir ?? true)) continue
       const label =
         proj === undefined
           ? `root ${path.relative(this.workspaceRoot, link)}`
           : `${proj.name} ${path.relative(proj.dir, link)}`
+      if (t === undefined) {
+        // The key reads its target string, until what it leads to is there.
+        const target = awayTarget(link)
+        if (target !== undefined) away.push({ link, label, target })
+        if (!this.changes.pending.has(link)) this.changes.seed(link)
+        continue
+      }
       const targets = new Map([[t.real, t.dir]])
-      if (t.dir && !this.isOwnOutput(link)) this.targetsBehind(t.real, targets)
+      if (t.dir && !this.isOwnOutput(link))
+        this.targetsBehind(t.real, targets, (target) => away.push({ link, label, target }))
       for (const [target, dir] of targets)
         want.set(`${link}\0${target}`, { link, label, target, dir, at: path.basename(target) })
     }
+    this.linkedDirs = [...want.values()].filter((w) => w.dir).map((w) => w.target)
     for (const [key, armed] of this.linkArms) {
-      if (want.has(key)) continue
+      // By its folder too: one removed and put back keeps its path, and the arm on
+      // the one that went hears nothing.
+      if (want.has(key) && !this.stale(armed.held)) continue
       armed.handle.close()
       this.linkArms.delete(key)
     }
     for (const [key, { link, label, target, dir, at: name }] of want) {
       if (this.linkArms.has(key)) continue
       try {
-        const handle = this.arm(dir ? target : path.dirname(target), dir, (filename) => {
+        const held = dir ? target : path.dirname(target)
+        const handle = this.arm(held, dir, (filename) => {
           if (!dir && filename !== name) return
           // A declared output behind it is no input (cache/linked-inputs.ts):
           // `www -> dist` re-ran the task on its own write, without end.
@@ -1371,13 +1419,74 @@ class WatchLoop {
           if (dir && isLink(at)) this.reread = true
           this.trigger(label, link)
         })
-        this.linkArms.set(key, { link, label, target, handle })
+        this.linkArms.set(key, { link, label, target, held, handle })
+        this.armedAs.set(held, inodeOf(held) ?? '')
         // One heard and not judged yet is an edit: recorded here it read as seen.
         if (!this.changes.pending.has(link)) this.changes.seed(link)
       } catch (err) {
         sayCannot(`cannot watch ${target}`, err)
       }
     }
+    this.armAboveLinks(want.values(), away)
+  }
+
+  /** Hears a folder a link leads to, or one above it, go and come back. */
+  private armAboveLinks(
+    here: Iterable<{ link: string; label: string; target: string; dir: boolean }>,
+    away: Iterable<{ link: string; label: string; target: string }>,
+  ): void {
+    const above = new Map<string, Map<string, { id: string; links: Map<string, string> }>>()
+    const climb = (link: string, label: string, from: string): void => {
+      // Up to the first folder that holds the workspace too: one that moves takes both.
+      for (let at = from; !(this.realRoot + path.sep).startsWith(at + path.sep);) {
+        const dir = path.dirname(at)
+        if (dir === at) return
+        const names = above.get(dir) ?? new Map()
+        above.set(dir, names)
+        const name = path.basename(at)
+        const child = names.get(name) ?? { id: inodeOf(at) ?? '', links: new Map<string, string>() }
+        names.set(name, child)
+        child.links.set(link, label)
+        at = dir
+      }
+    }
+    for (const { link, label, target, dir } of here)
+      climb(link, label, dir ? target : path.dirname(target))
+    for (const { link, label, target } of away) climb(link, label, target)
+    this.aboveLinks = above
+    const streamed = (dir: string): boolean =>
+      this.inStream(path.join(this.workspaceRoot, path.relative(this.realRoot, dir)))
+    for (const [dir, handle] of this.aboveLinkArms) {
+      if (above.has(dir) && !this.stale(dir)) continue
+      handle.close()
+      this.aboveLinkArms.delete(dir)
+    }
+    const armed: string[] = []
+    for (const dir of above.keys()) {
+      const id = inodeOf(dir)
+      if (this.aboveLinkArms.has(dir) || id === undefined || streamed(dir)) continue
+      try {
+        this.aboveLinkArms.set(
+          dir,
+          this.arm(dir, false, (filename) => this.aboveLinkEvent(dir, filename)),
+        )
+        this.armedAs.set(dir, id)
+        armed.push(dir)
+      } catch (err) {
+        sayCannot(`cannot watch ${dir}`, err)
+      }
+    }
+    // One that came or went before its arm was there sent no event.
+    for (const dir of armed)
+      for (const name of above.get(dir)!.keys()) this.aboveLinkEvent(dir, name)
+  }
+
+  private aboveLinkEvent(dir: string, name: string): void {
+    const child = this.aboveLinks.get(dir)?.get(name)
+    if (child === undefined || child.id === (inodeOf(path.join(dir, name)) ?? '')) return
+    for (const [link, label] of child.links) this.trigger(label, link)
+    // Now, not at the next re-read: an edit in the new folder comes any moment.
+    this.armLinks()
   }
 
   /**

@@ -48,6 +48,7 @@ export function ownRunTask(workspaceRoot: string): string | undefined // the tas
 export function shouldShortCircuit(nodes, policy): boolean
 export function invocationCommand(line: readonly string[] | string): string // the args after `--` as `<n arguments>`; a string is split as sh splits words
 export function runLockPath(workspaceRoot: string, dir?: string): string // the lock directory
+export function liveSocketPaths(workspaceRoot: string, lockDir?: string): string[] // that one, then each run's that outlives its lock with a server
 export function liveSocketPath(workspaceRoot: string, lockDir?: string): string // `<lock>.sock`: the run in progress answers `vx last --live` there
 export interface LiveSnapshot {
   live: { runId; command; pid; startedAt; elapsedMs }

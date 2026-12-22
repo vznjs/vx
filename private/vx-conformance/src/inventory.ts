@@ -1458,6 +1458,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'watch-judge-extras-link',
     'watch-judge-fifo',
     'watch-judge-unheard',
+    'watch-linked-replaced',
     'watch-judge-large-file',
     'watch-judge-label',
     'watch-judge-properties',

@@ -312,7 +312,9 @@ export function armWatcher(
   const watcher: WatchHandle =
     recursive && process.platform === 'linux'
       ? treeWatcher(dir, listener, skipDir, onLimit, gitSkips)
-      : fs.watch(dir, { recursive, persistent: true }, (_event, filename) => listener(filename))
+      : process.platform === 'linux'
+        ? watchFolder(dir, listener).handle
+        : fs.watch(dir, { recursive, persistent: true }, (_event, filename) => listener(filename))
   const probe = path.join(dir, WATCH_PROBE)
   const ready = (async (): Promise<boolean> => {
     // The probe is subject to the very race it detects: a write that lands in
@@ -373,6 +375,64 @@ const LOOK_AGAIN_MS = 50
  * A `node_modules` is entered where `skipDir` keeps it: an input names a
  * path there, or git tracks a file there (watch-filter.ts).
  */
+interface FolderWatch {
+  id: string
+  watcher: fs.FSWatcher
+  readonly arms: Set<{ onEvent: (name: string | null) => void; onLost: () => void }>
+}
+const folderWatches = new Map<string, FolderWatch>()
+const folderId = (st: fs.Stats): string => `${st.dev}:${st.ino}:${st.birthtimeMs}`
+
+/**
+ * One Linux `fs.watch` a path, shared by every arm on it. Bun keys its watches
+ * by path: while one is open on a folder since replaced, a second on that path
+ * succeeds and never fires (1.4.5). So the arm that finds the folder replaced
+ * opens it again for all of them. `id` is the folder the watch holds.
+ */
+function watchFolder(
+  dir: string,
+  onEvent: (name: string | null) => void,
+  onLost: () => void = () => {},
+): { id: string; handle: WatchHandle } {
+  // Before the watch: a folder replaced between the two is found replaced later.
+  const id = folderId(fs.statSync(dir))
+  const old = folderWatches.get(dir)
+  let at = old
+  if (at === undefined || at.id !== id) {
+    old?.watcher.close()
+    folderWatches.delete(dir)
+    const arms: FolderWatch['arms'] = old?.arms ?? new Set()
+    try {
+      const watcher = fs.watch(dir, { persistent: true }, (_event, name) => {
+        for (const arm of [...arms]) arm.onEvent(name)
+      })
+      watcher.on('error', () => {
+        for (const arm of [...arms]) arm.onLost()
+      })
+      at = { id, watcher, arms }
+    } catch (err) {
+      for (const arm of [...arms]) arm.onLost()
+      throw err
+    }
+    folderWatches.set(dir, at)
+  }
+  const { arms } = at
+  const arm = { onEvent, onLost }
+  arms.add(arm)
+  return {
+    id,
+    handle: {
+      close(): void {
+        if (!arms.delete(arm) || arms.size > 0) return
+        const now = folderWatches.get(dir)
+        if (now?.arms !== arms) return
+        now.watcher.close()
+        folderWatches.delete(dir)
+      },
+    },
+  }
+}
+
 function treeWatcher(
   root: string,
   listener: (filename: string) => void,
@@ -386,16 +446,15 @@ function treeWatcher(
     if (gitSkips(rel)) return true
     return segments.includes('node_modules') && skipDir(rel)
   }
-  const watchers = new Map<string, fs.FSWatcher>()
+  const watchers = new Map<string, WatchHandle>()
   // Which directory each watch holds: inotify follows the inode, so a name
   // removed and made again before its event is handled stats as a
   // directory still, and the watch on the deleted one heard nothing more.
   // The birth time too: a freed inode number goes to the next directory.
   const held = new Map<string, string>()
-  const idOf = (st: fs.Stats): string => `${st.dev}:${st.ino}:${st.birthtimeMs}`
   const holds = (rel: string, abs: string): boolean => {
     try {
-      return held.get(rel) === idOf(fs.statSync(abs))
+      return held.get(rel) === folderId(fs.statSync(abs))
     } catch {
       return false
     }
@@ -439,7 +498,7 @@ function treeWatcher(
       if (closed || watchers.has(child) || !watchers.has(rel)) return
       let st: fs.Stats
       try {
-        st = fs.statSync(path.join(root, child))
+        st = fs.lstatSync(path.join(root, child))
       } catch {
         return
       }
@@ -450,9 +509,8 @@ function treeWatcher(
   const watchDir = (rel: string, report: boolean): void => {
     if (closed || watchers.has(rel)) return
     const abs = rel === '' ? root : path.join(root, rel)
-    let w: fs.FSWatcher
     try {
-      w = fs.watch(abs, { persistent: true }, (_event, name) => {
+      const onEvent = (name: string | null): void => {
         if (name == null || typeof name !== 'string' || name === '' || name === '.') return
         // A watched directory's removal comes from its own watch under its
         // own name: `dist` gone read as `dist/dist`, a path that never was.
@@ -466,19 +524,24 @@ function treeWatcher(
         if (skips(child)) return
         let st: fs.Stats
         try {
-          st = fs.statSync(path.join(abs, name))
+          // A link's folder is the link's own arm: a second watch on it here kept Bun
+          // on the old folder once it was replaced.
+          st = fs.lstatSync(path.join(abs, name))
         } catch {
           drop(child)
           lookAgain(rel, name)
           return
         }
-        if (!st.isDirectory()) return
+        if (!st.isDirectory()) return drop(child)
         if (watchers.has(child)) {
-          if (held.get(child) === idOf(st)) return
+          if (held.get(child) === folderId(st)) return
           drop(child)
         }
         watchDir(child, true)
-      })
+      }
+      const { id, handle } = watchFolder(abs, onEvent, () => drop(rel))
+      watchers.set(rel, handle)
+      held.set(rel, id)
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code
       const limit = code === 'ENOSPC' || code === 'EMFILE'
@@ -501,18 +564,11 @@ function treeWatcher(
       }
       return
     }
-    w.on('error', () => drop(rel))
-    watchers.set(rel, w)
     if (rel !== '') {
       const up = path.posix.dirname(rel)
       const kids = below.get(up)
       if (kids === undefined) below.set(up, new Set([rel]))
       else kids.add(rel)
-    }
-    try {
-      held.set(rel, idOf(fs.statSync(abs)))
-    } catch {
-      held.set(rel, '')
     }
     let entries: fs.Dirent[]
     try {

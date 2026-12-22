@@ -238,6 +238,25 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
       ? [...all]
       : all.filter((p) => named.has(p.name) || (named.has('//') && path.resolve(p.dir) === rootDir))
   const scope = inScope(allProjects)
+  // A package renamed in place keeps its place in the scope: `--filter ./apps/web`
+  // named the folder, and resolved once to a name, it lost it at the re-lock.
+  const scopeDirs = new Map(
+    named === undefined ? [] : scope.map((p): [string, string] => [p.name, p.dir]),
+  )
+  const renameScope = (all: readonly ProjectMeta[]): void => {
+    if (named === undefined || opts.projects === undefined) return
+    const names = new Set(all.map((p) => p.name))
+    for (const [name, dir] of scopeDirs) {
+      if (names.has(name) || !opts.projects.includes(name)) continue
+      const now = all.find((p) => p.dir === dir)
+      if (now === undefined) continue
+      scopeDirs.delete(name)
+      scopeDirs.set(now.name, dir)
+      named.delete(name)
+      named.add(now.name)
+      opts.projects = opts.projects.map((p) => (p === name ? now.name : p))
+    }
+  }
 
   // Initial run — same code path as `vx run`.
   //
@@ -398,6 +417,7 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
       // it only as a dependency of it.
       rediscover: async () => {
         const all = await discoverCliProjects(workspaceRoot, load)
+        renameScope(all)
         const sweep = await sweepConfigs(all, workspaceRoot, load, opts.tasks)
         const now = await watchedProjects(workspaceRoot, all, inScope(all), load, sweep.staged)
         const wsNow = await loadCliWorkspace(workspaceRoot, quiet)

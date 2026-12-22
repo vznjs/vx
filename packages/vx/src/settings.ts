@@ -290,7 +290,7 @@ export const SETTINGS: readonly Setting[] = [
     path: 'watch.debounce',
     kind: { type: 'duration', timer: true },
     default: "'150ms'",
-    doc: '`vx watch` waits this long after the last change before it re-runs (at most 1 s after the first).',
+    doc: '`vx watch` waits this long after the last change before it re-runs (at most 1 s after the first, or this long where it is more).',
   },
   {
     path: 'watch.pollInterval',

@@ -12,6 +12,10 @@
 // and keeps up: one that falls a megabyte behind is let go, so a stuck
 // reader never holds the run's memory or its event loop.
 //
+// A run that holds its server past the lock still listens: the next run
+// moves its socket aside (`asideOf`) and takes the path, and a reader that
+// finds no run at the path asks the ones aside.
+//
 // The path is left with the lock, before the run's last steps, and a
 // follower stays attached through `run:done`.
 //
@@ -19,7 +23,8 @@
 // snapshot as one JSON line; a follower then gets each `WireEvent` as a
 // line until `run:done`, and the run closes the connection.
 
-import { statSync, unlinkSync } from 'node:fs'
+import { readdirSync, renameSync, statSync, unlinkSync } from 'node:fs'
+import path from 'node:path'
 import type { Socket, UnixSocketListener } from 'bun'
 import { isGroupTask, type TaskNode } from '../graph/index.js'
 import {
@@ -59,6 +64,37 @@ export function liveSocketPath(workspaceRoot: string, lockDir?: string): string 
 /** The live socket beside the run lock at `lockPath`. */
 export function liveSocketOf(lockPath: string): string {
   return `${lockPath}.sock`
+}
+
+/** Where the socket `ino` goes when a later run takes `socketPath`. */
+function asideOf(socketPath: string, ino: number): string {
+  return `${socketPath.slice(0, -'sock'.length)}${ino.toString(36)}`
+}
+
+/** Every socket a run of `workspaceRoot` may answer on: the lock holder's, then the servers' runs aside, newest first. */
+export function liveSocketPaths(workspaceRoot: string, lockDir?: string): string[] {
+  const at = liveSocketPath(workspaceRoot, lockDir)
+  const dir = path.dirname(at)
+  const base = path.basename(at, 'sock')
+  let aside: string[] = []
+  try {
+    aside = readdirSync(dir)
+      .filter((n) => n.startsWith(base) && n !== path.basename(at))
+      .map((n) => path.join(dir, n))
+  } catch {
+    // No run made the folder yet.
+  }
+  const born = new Map(aside.map((p) => [p, statSync(p, { throwIfNoEntry: false })?.ctimeMs ?? 0]))
+  return [at, ...aside.sort((a, b) => born.get(b)! - born.get(a)!)]
+}
+
+/** Drop the socket at `p` unless a run still answers there. */
+async function dropDead(p: string): Promise<void> {
+  try {
+    ;(await Bun.connect({ unix: p, socket: { data() {} } })).end()
+  } catch {
+    unlinkIfOurs(p, inodeOf(p))
+  }
 }
 
 /** A follower this far behind is let go. */
@@ -104,10 +140,13 @@ function inodeOf(p: string): number {
 
 /**
  * A run serving its server past the lock (run.ts) leaves the path only if it
- * is still its own: a later run took the path when it took the lock.
+ * is still its own: a later run moved its socket aside.
  */
 function unlinkIfOurs(p: string, ino: number): void {
-  if (inodeOf(p) !== ino) return
+  if (inodeOf(p) !== ino) {
+    if (p.endsWith('.sock')) unlinkIfOurs(asideOf(p, ino), ino)
+    return
+  }
   try {
     unlinkSync(p)
   } catch {
@@ -233,11 +272,15 @@ export function serveLive(opts: {
   })
 
   let listener: UnixSocketListener<Peer> | undefined
-  try {
-    unlinkSync(opts.socketPath)
-  } catch {
-    // None there: the usual case.
-  }
+  const before = inodeOf(opts.socketPath)
+  if (before !== -1)
+    try {
+      const aside = asideOf(opts.socketPath, before)
+      renameSync(opts.socketPath, aside)
+      void dropDead(aside)
+    } catch {
+      // Gone since.
+    }
   try {
     const made = Bun.listen<Peer>({
       unix: opts.socketPath,

@@ -67,7 +67,7 @@ export { exitSignal, shellQuote } from '../exec/index.js'
 export { forwardedSignal, forwardSuspends } from './signals.js'
 // `vx cache clean` waits for a run on the workspace before it evicts.
 export { acquireRunLock, holdLockFiles } from './run-lock.js'
-export { type LiveSnapshot, liveSocketPath } from './run-live.js'
+export { type LiveSnapshot, liveSocketPath, liveSocketPaths } from './run-live.js'
 export type { RunPlan, PlannedTask, PlanPrediction, CacheStatus } from './plan.js'
 export {
   cacheFacts,

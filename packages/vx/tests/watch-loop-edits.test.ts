@@ -281,4 +281,24 @@ describe('vx watch loop (e2e)', () => {
     }
     expect(await readFile(path.join(f.dir, 'dist', 'out.txt'), 'utf8')).toBe('a2\n')
   }, 40_000)
+
+  // Past the second, the last event still waited the whole setting: 2 s held
+  // the edit for 3.
+  it('a debounce over a second bounds the wait itself', async () => {
+    f.watch = startWatch(f.root, ['--all'], { VX_WATCH_DEBOUNCE: '1500ms' })
+    const w = f.watch
+    await until(() => w.out().includes('watching '), 'the watching marker')
+    await initialOnly(w, f.log)
+    const start = performance.now()
+    const save = (): Promise<void> =>
+      writeFile(path.join(f.dir, 'src', 'a.txt'), `${performance.now()}\n`)
+    const writer = setInterval(() => void save(), 50)
+    try {
+      await save()
+      await until(() => w.cycles() >= 1, 'the cycle under the writer')
+      expect(performance.now() - start).toBeLessThan(2_300)
+    } finally {
+      clearInterval(writer)
+    }
+  }, 40_000)
 })
