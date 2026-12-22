@@ -598,20 +598,25 @@ async function runOnBus(
   let prepared: PreparedRun
   try {
     for (;;) {
-      try {
-        prepared = await step('vx:load', () => prepareRunLocked(options, log, takeRunLock, true))
+      // The sentinel is caught inside the step: a load thrown away is no failed row.
+      const loaded = await step('vx:load', () =>
+        prepareRunLocked(options, log, takeRunLock, true).catch((err: unknown) => {
+          if (err === LOADED_BEFORE_WAIT) return undefined
+          throw err
+        }),
+      )
+      if (loaded !== undefined) {
+        prepared = loaded
         break
-      } catch (err) {
-        // The load before the lock (the worktree's file list, the lock files,
-        // the configs, the CLI's own discovery among them) is as old as the
-        // wait: a file saved while another run held the turn was not in it,
-        // and this run called its task up to date over the old output. Loaded
-        // again, holding the turn; what the user selected stands.
-        if (err !== LOADED_BEFORE_WAIT) throw err
-        if (options.handoff !== undefined) {
-          const { discovered: _, staged: __, ...handoff } = options.handoff
-          options = { ...options, handoff }
-        }
+      }
+      // The load before the lock (the worktree's file list, the lock files,
+      // the configs, the CLI's own discovery among them) is as old as the
+      // wait: a file saved while another run held the turn was not in it,
+      // and this run called its task up to date over the old output. Loaded
+      // again, holding the turn; what the user selected stands.
+      if (options.handoff !== undefined) {
+        const { discovered: _, staged: __, ...handoff } = options.handoff
+        options = { ...options, handoff }
       }
     }
   } catch (err) {
@@ -1892,6 +1897,10 @@ async function runOnBus(
     for (const id of servers.released) terminal?.serverStopped(id)
     for (const id of persistentRegistry.keys())
       if (!keepAlive.nodes.some((n) => n.id === id)) terminal?.serverStopped(id)
+    // A Ctrl-C stopped the asked-for servers too.
+    if (stop.signal.aborted)
+      for (const [i, n] of keepAlive.nodes.entries())
+        if (hasEnded(keepAlive.children[i]!)) terminal?.serverStopped(n.id)
     // A `setup` hook may have written: what was stat'ed before it proves no hit.
     if (prepared.plugins.some((p) => p.setup !== undefined)) prepared.localCache.memo.dropWarm()
 
