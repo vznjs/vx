@@ -27,7 +27,7 @@ import {
   ui,
   type PluginOptionKinds,
 } from '@vzn/vx'
-import type { CommandContext } from '@vzn/vx'
+import type { AdmitContext, CommandContext } from '@vzn/vx'
 import path from 'node:path'
 import type { HistoryRow } from './history-view.js'
 import { type Budgets, Packing, type ResourceEstimate } from './packing.js'
@@ -808,13 +808,19 @@ export function vxHistory(options: VxHistoryOptions = {}): VxPlugin {
   if (options.resources !== false || options.reservations !== undefined) {
     // Read on the first admit: every config evaluation runs this factory,
     // and the default budget is cgroup reads on Linux.
-    let memoryMb: number | undefined
-    hooks.admit = (task, ctx) =>
-      packing.admit(
-        task.id,
-        ctx.running.map((r) => r.id),
-        { cpus: ctx.concurrency, memory: (memoryMb ??= memoryBudgetMb(options)) },
-      )
+    let budgets: Budgets | undefined
+    let asked: AdmitContext | undefined
+    let running: readonly string[] = []
+    hooks.admit = (task, ctx) => {
+      // Core hands one context for as long as the same tasks run.
+      if (ctx !== asked) {
+        asked = ctx
+        running = ctx.running.map((r) => r.id)
+      }
+      if (budgets?.cpus !== ctx.concurrency)
+        budgets = { cpus: ctx.concurrency, memory: budgets?.memory ?? memoryBudgetMb(options) }
+      return packing.admit(task.id, running, budgets)
+    }
   }
   return definePlugin(import.meta, hooks)
 }

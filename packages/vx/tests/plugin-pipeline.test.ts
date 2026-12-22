@@ -2209,3 +2209,32 @@ describe('plugin-host, called directly', () => {
     expect(folded.map((f) => f.node.id)).toEqual(['a#build', 'b#build'])
   })
 })
+
+// Each end asks about every ready task again: a context built per ask made
+// 8,000 ready tasks under a memory budget cost 40 s of vx's own time.
+it('admit is asked with one context while the same tasks run', () => {
+  const nodes = new Map(['a', 'b', 'c'].map((id) => [id, { id, deps: [] } as unknown as TaskNode]))
+  const asked: { ctx: object; running: string[] }[] = []
+  const admit = buildAdmission(
+    [
+      testPlugin('org/gate', {
+        admit: (_task, ctx) => {
+          asked.push({ ctx, running: ctx.running.map((r) => r.id) })
+          return false
+        },
+      }),
+    ],
+    nodes,
+    4,
+    () => {},
+  )!
+  const running = new Set(['a'])
+  admit('b', running)
+  admit('c', running)
+  running.add('b')
+  admit('c', running)
+  running.delete('a')
+  admit('c', running)
+  expect(asked.map((a) => a.running)).toEqual([['a'], ['a'], ['a', 'b'], ['b']])
+  expect(new Set(asked.map((a) => a.ctx)).size).toBe(3)
+})

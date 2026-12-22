@@ -29,6 +29,7 @@ import {
 import { PLATFORMS, type ProjectConfig, type WorkspaceConfig } from '../config.js'
 import { checkGraph, type GraphRules, type OutcomeTiming, type TaskNode } from '../graph/index.js'
 import type {
+  AdmitContext,
   CacheContext,
   DiscoverContext,
   ExecutorContext,
@@ -846,17 +847,32 @@ export function buildAdmission(
   if (answering.length === 0) return undefined
   const broken = new Set<VxPlugin>()
   const overridden = new Set<VxPlugin>()
+  // One context for as long as the same tasks run: each end asks about every
+  // ready task again, and a context a refusal cost 8,000 ready tasks 40 s.
+  let ids: readonly string[] = []
+  let ctx: AdmitContext = Object.freeze({ running: Object.freeze([]), concurrency })
+  const sameRunning = (running: ReadonlySet<string>): boolean => {
+    if (running.size !== ids.length) return false
+    let i = 0
+    for (const r of running) if (r !== ids[i++]) return false
+    return true
+  }
   return (id, running) => {
     // The scheduler asks only about ids in this same map, so the lookup always
     // lands: an unknown-id arm here was deleted with the whole core suite
     // green. Read-only: the key is derived, and a hook's edit ran under it.
     const task = readOnly(nodes.get(id)!)
-    const ctx = {
-      running: [...running].flatMap((r) => {
-        const node = nodes.get(r)
-        return node === undefined ? [] : [readOnly(node)]
-      }),
-      concurrency,
+    if (!sameRunning(running)) {
+      ids = [...running]
+      ctx = Object.freeze({
+        running: Object.freeze(
+          ids.flatMap((r) => {
+            const node = nodes.get(r)
+            return node === undefined ? [] : [readOnly(node)]
+          }),
+        ),
+        concurrency,
+      })
     }
     for (const plugin of answering) {
       if (broken.has(plugin)) continue

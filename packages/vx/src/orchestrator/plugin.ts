@@ -574,7 +574,8 @@ export interface AdmitContext {
   /**
    * The tasks holding a worker here now, in dispatch order. A persistent task
    * leaves at ready: counted, it would hold its dependants with no completion
-   * left to ask again.
+   * left to ask again. The same tasks are the same `ctx` from ask to ask, so
+   * a policy may keep what it summed of them by it.
    */
   readonly running: readonly TaskNode[]
   /** The run's worker count — the ceiling the count gate already applies. */
