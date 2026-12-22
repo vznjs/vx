@@ -63,6 +63,7 @@ import {
   wholeSubtreePrefixes,
   withoutWorkspaceBins,
   writableUnder,
+  checkIgnoreSync,
 } from '../util/index.js'
 import {
   GitFilesCache,
@@ -3740,7 +3741,8 @@ function addedTo(
       }
     }
   }
-  if (!candidates.some((c) => mayHoldNew(l, c, keyFiles, vxOwn))) return undefined
+  if (!candidates.some((c) => mayHoldNew(l, c, keyFiles, vxOwn) && !ignoredFolder(l.root, c)))
+    return undefined
   for (const rel of runGitLsFiles(l.root, listingEnv(l.root, l.workspaceRoot)).files) {
     if (!candidates.some((c) => c === '' || rel === c || rel.startsWith(`${c}/`))) continue
     if (isInstalledPath(rel) || l.nested(rel)) continue
@@ -3750,6 +3752,27 @@ function addedTo(
   }
   return undefined
 }
+
+/**
+ * Whether git ignores the folder `rel` whole: it lists nothing new in one, and
+ * a file added with `-f` is in the listing. Asked once a folder: each task above
+ * a no-op task listed its project again for a new `coverage/`.
+ */
+function ignoredFolder(root: string, rel: string): boolean {
+  if (rel === '') return false
+  const abs = path.resolve(root, rel)
+  if (ignoredFolders.has(abs)) return true
+  try {
+    if (!lstatSync(abs).isDirectory()) return false
+  } catch {
+    return false
+  }
+  if (checkIgnoreSync(root, [`${rel}/`])?.has(`${rel}/`) !== true) return false
+  ignoredFolders.add(abs)
+  return true
+}
+
+const ignoredFolders = new Set<string>()
 
 /**
  * One sweep's reads of input folders (`withDirReads`): each folder stat'd
