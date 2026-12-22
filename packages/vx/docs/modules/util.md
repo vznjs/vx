@@ -714,6 +714,8 @@ paths, output file paths, etc.).
 ```ts
 export function toPosix(p: string): string
 export function relPosix(from: string, to: string): string
+// A path as a JS string literal a config can take
+export const jsString: (p: string) => string
 // `HOME`, else the user database's home, else undefined (a uid with no passwd entry and no HOME)
 export function homeDir(): string | undefined
 // An absolute `$XDG_CACHE_HOME`, else `~/Library/Caches` (macOS) or `~/.cache`; undefined with no home
