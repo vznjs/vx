@@ -749,7 +749,18 @@ export class OutputIndex {
     if (stamps.size > 0) this.pendingStamps.set(hash, stamps)
     // Another checkout re-saved the key since this one's save: its rows hold
     // its files' times, and every dependant here read these files as moved.
-    if (saved !== undefined && current === undefined && !this.held.has(hash)) {
+    // Rows naming other files or sizes are another build's: judged by them.
+    const theirs = new Map(rows.map((r) => [r.path, r]))
+    if (
+      saved !== undefined &&
+      current === undefined &&
+      !this.held.has(hash) &&
+      saved.rows.length === rows.length &&
+      saved.rows.every((r) => {
+        const t = theirs.get(r.path)
+        return t !== undefined && t.size === r.size && t.mode === r.mode
+      })
+    ) {
       this.stamped.set(
         hash,
         saved.rows.map((r): StampedRow => {
