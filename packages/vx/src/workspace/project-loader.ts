@@ -26,7 +26,9 @@ import {
 import {
   configImports,
   hasEsmExport,
-  type ImportEdge,
+  type ImportRound,
+  importRound,
+  mayImportLocal,
   unprovidedBareImports,
 } from './config-imports.js'
 import { readOnce, unreadable } from './load-reads.js'
@@ -404,20 +406,21 @@ function refuseUnprovided(source: string, file: string, configPath: string, kind
 /** What one load learned of the files its configs share, each asked once. */
 interface SharedReads {
   texts: Map<string, Promise<string>>
-  edges: Map<string, ImportEdge[]>
+  round: ImportRound
   /** Scripts whose bare imports all resolve. */
   provided: Set<string>
 }
 
 function sharedReads(): SharedReads {
-  return { texts: new Map(), edges: new Map(), provided: new Set() }
+  return { texts: new Map(), round: importRound(), provided: new Set() }
 }
 
-const RELATIVE_IMPORT = /["']\.\.?\//
 const SCRIPT = /\.[cm]?[jt]sx?$/
+/** What a config imports as an object it could change: a script, or data. */
+const SHARED = /\.([cm]?[jt]sx?|jsonc?|toml|ya?ml)$/
 
 /**
- * The same refusal for each script the config reaches by relative import
+ * The same refusal for each script of the workspace the config reaches
  * (`--no-install` covers only the shebang). Only source evaluation pays.
  * `reads` keeps each file's text for the load's other configs; `statics` gets
  * the statically imported scripts.
@@ -429,13 +432,13 @@ async function refuseUnprovidedClosure(
   reads: SharedReads,
   statics?: Set<string>,
 ): Promise<void> {
-  if (!RELATIVE_IMPORT.test(source)) return
+  if (!mayImportLocal(source)) return
   const read = (file: string): Promise<string> => {
     let text = reads.texts.get(file)
     if (text === undefined) reads.texts.set(file, (text = Bun.file(file).text()))
     return text
   }
-  for (const file of await configImports(configPath, source, read, statics, reads.edges)) {
+  for (const file of await configImports(configPath, source, read, statics, reads.round)) {
     if (!SCRIPT.test(file) || reads.provided.has(file)) continue
     const text = await read(file).catch(() => null)
     if (text === null || reads.provided.has(file)) continue
@@ -614,8 +617,8 @@ async function watchSharedModules(
     prepared.map(async ({ configPath, bytes }) => {
       if (loadedConfigs.has(configPath)) return undefined
       const text = new TextDecoder().decode(bytes)
-      // No relative import, no module to share: its own load checks it, as before.
-      if (!RELATIVE_IMPORT.test(text)) return undefined
+      // No local import, no module to share: its own load checks it, as before.
+      if (!mayImportLocal(text)) return undefined
       const own = new Set<string>()
       try {
         refuseUnprovided(text, configPath, configPath, 'Project')
@@ -634,7 +637,7 @@ async function watchSharedModules(
     if (own === undefined) return
     checked.add(configPath)
     for (const file of own) {
-      if (!SCRIPT.test(file)) continue
+      if (!SHARED.test(file)) continue
       const list = owners.get(file)
       if (list === undefined) owners.set(file, [configPath])
       else list.push(configPath)
