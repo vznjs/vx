@@ -3783,8 +3783,11 @@ function mayHoldNew(
       return true
     }
     for (const e of entries) {
-      if (++seen > KNOWN_WALK_NAMES) return true
       const r = `${atRel}/${e.name}`
+      // A folder no input reaches holds none: 400 tasks each reading its own
+      // folder of one `gen/` walked them all, and past the cap each ran git.
+      if (e.isDirectory() && !reaches(l.prefixes, r)) continue
+      if (++seen > KNOWN_WALK_NAMES) return true
       const abs = path.join(at, e.name)
       if (e.isDirectory()) {
         if (e.name !== 'node_modules' && !l.nested(`${r}/`)) stack.push([abs, r])
