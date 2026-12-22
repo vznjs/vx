@@ -291,7 +291,7 @@ Not checked:
 
 - a package the install lacks. The task that loads it fails, and a failure saves nothing;
 - no record at all: nothing installed, or another manager's install;
-- under npm, a run that an install script starts (`"prepare": "vx run build"`): npm writes its record after those scripts;
+- under npm, a run that an install script starts (`"prepare": "vx run build"`): npm writes its record after those scripts. Start vx from that script itself: through another `npm run`, vx cannot tell that an install is running;
 - under npm, a workspace's own version: `npm ci` installs it from its package.json, even when a release bump left package-lock.json behind;
 - under pnpm, a package no importer reaches: `pnpm add` keeps the one it replaced until a plain install;
 - under `bun()`, a name the isolated store lacks altogether: another platform's optional package. Bun never prunes the store, so a version missing beside another of its name is the stale install.
@@ -323,7 +323,8 @@ Left out of the key:
 
 - `.npmrc`: `_authToken`, `_auth`, `_password`, `username`, `email`, `certfile`, `keyfile`, `tokenHelper` and `always-auth`, for a registry or on their own, with comments and blank lines;
 - `bunfig.toml`: the `token`, `username` and `password` of `install.registry` and of each scope;
-- `.yarnrc.yml`: `npmAuthToken` and `npmAuthIdent`, at the top, per registry and per scope.
+- `.yarnrc.yml`: `npmAuthToken` and `npmAuthIdent`, at the top, per registry and per scope;
+- in `.npmrc` and `bunfig.toml`: the user and password inside an address (`https://user:token@host/`).
 
 A file that holds nothing else counts as no file.
 

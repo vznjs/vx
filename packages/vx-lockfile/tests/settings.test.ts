@@ -102,7 +102,7 @@ email=ci@example.com
       'bun',
       bun,
       'bunfig.toml',
-      '',
+      '[install.registry]\ntoken = "one"\n[install.scopes]\ns = { token = "one" }\n',
       '[install.registry]\nurl = "https://a/"\n[install.scopes]\nx = { url = "https://b/" }\n',
       '[install.registry]\nurl = "https://a/"\n[install.scopes]\nx = { url = "https://c/" }\n',
     ],
@@ -110,7 +110,7 @@ email=ci@example.com
       'yarn',
       yarn,
       '.yarnrc.yml',
-      'npmAuthToken: one\nnpmAuthIdent: x\n',
+      'npmAuthToken: one\nnpmRegistries:\n  //a:\n    npmAuthIdent: x\nnpmScopes:\n  s:\n    npmAuthToken: one\n',
       'npmRegistries:\n  //a:\n    npmAlwaysAuth: true\n',
       'npmRegistries:\n  //b:\n    npmAlwaysAuth: true\n',
     ],
@@ -142,11 +142,12 @@ email=ci@example.com
       expect(one).toContain('one')
       expect(await at(one)).toBe(await at(two))
       expect(await affected(one, two)).toEqual([])
-      if (alone !== '') {
-        // A file that says nothing else is no file.
-        expect(await at(alone)).toBe(none)
-        expect(await affected(null, alone)).toEqual([])
-      }
+      // A file that says nothing else is no file.
+      expect(await at(alone)).toBe(none)
+      expect(await affected(null, alone)).toEqual([])
+      // Signed in through the address itself.
+      if (text.includes('https://'))
+        expect(await at(text.replaceAll('https://', 'https://user:one@'))).toBe(await at(text))
       // CONTROL: another registry is another install.
       expect(await at(one)).not.toBe(await at(signed(file, other, 'one')))
       expect(await affected(text, other)).toBeUndefined()
