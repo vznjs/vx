@@ -1,7 +1,7 @@
 // Open vx bugs found by reading core, 22 December 2026: vx fails the first
 // four, the watch case and the linked --affected case on main e54fd2f. Kept on a branch so each can be
 // compared with other tools; the file joins the suite with the fixes.
-import { defineCase, MEET, type TaskSpec, type WorkspaceSpec } from '../src/spec.ts'
+import { defineCase, MEET, type Step, type TaskSpec, type WorkspaceSpec } from '../src/spec.ts'
 
 const SCHEMA = '../../../outside/schema'
 const GEN = 'packages/ui/src/gen.txt'
@@ -134,9 +134,13 @@ const BY_HAND: TaskSpec = { dependsOn: ['^build', 'generate'], inputs: ['**'] }
 const linked = (id: string, chained: boolean) =>
   defineCase({
     id,
+    category: 'affected',
+    kind: 'correctness',
     title: chained
       ? 'An edit of a file that a link in a linked folder leads to selects the reader'
       : 'An edit of a file in a linked folder selects the reader',
+    why: 'Packages share a config folder through a link. Selecting by change has to follow the link, or an edit of the shared file tests none of the packages that read it.',
+    from: FROM,
     workspace: {
       projects: {
         a: {
@@ -228,7 +232,8 @@ const watched = (id: string, chained: boolean) =>
 const upgraded = (id: string, how: 'affected' | 'watch', direct: boolean) =>
   defineCase({
     id,
-    ...(how === 'watch' ? { category: 'watch' as const, kind: 'correctness' as const } : {}),
+    category: how,
+    kind: 'correctness',
     title:
       how === 'affected'
         ? 'Moving a shared `current` link to a new version selects its readers'
@@ -263,7 +268,7 @@ const upgraded = (id: string, how: 'affected' | 'watch', direct: boolean) =>
       },
       { commit: 'links' },
       ...(how === 'watch'
-        ? [
+        ? ([
             {
               watch: 'build',
               phases: [
@@ -276,8 +281,8 @@ const upgraded = (id: string, how: 'affected' | 'watch', direct: boolean) =>
                 },
               ],
             },
-          ]
-        : [
+          ] satisfies Step[])
+        : ([
             {
               link: direct
                 ? { 'packages/a/src/cfg': '../../../shared/v2' }
@@ -289,7 +294,7 @@ const upgraded = (id: string, how: 'affected' | 'watch', direct: boolean) =>
               base: 'HEAD~1',
               expect: { exit: 0, ran: ['a#build'], notRan: ['b#build'] },
             },
-          ]),
+          ] satisfies Step[])),
     ],
   })
 
@@ -509,6 +514,65 @@ const linkedUnderEdited = (id: string, title: string, linked: boolean) => {
   })
 }
 
+/**
+ * A committed source of lib is deleted while another task of the package runs, before the package's test
+ * starts, and restored once the run is over. lib's own build came from the cache. `kept`: nothing is deleted.
+ */
+const deletedWhileWaiting = (id: string, title: string, kept: boolean) =>
+  defineCase({
+    id,
+    category: 'cache',
+    kind: 'correctness',
+    title,
+    why: 'A file is deleted by mistake, or moved out of the way for a moment, while a run goes. A task that starts after it works without the file. Stored under the sources from before, that result comes back once the file is restored.',
+    from: ['upstream-input-moved'],
+    workspace: {
+      projects: {
+        lib: {
+          tasks: {
+            build: {
+              command: 'mkdir -p dist && cat src/*.txt > dist/o.txt',
+              inputs: ['src/**'],
+              outputs: ['dist/**'],
+            },
+            generate: {
+              command: `mkdir -p ../../${MEET} && touch ../../${MEET}/started && ${hold('changed')}`,
+              inputs: ['schema'],
+              cache: false,
+            },
+          },
+          files: { 'src/a.txt': 'A\n', 'src/b.txt': 'B\n', schema: 's\n', '.gitignore': 'dist/\n' },
+        },
+        app: {
+          deps: ['lib'],
+          tasks: {
+            build: {
+              command: 'mkdir -p dist && cat src/a.txt ../lib/src/*.txt > dist/o.txt',
+              dependsOn: ['^build', 'lib#generate'],
+              inputs: ['src/**'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'src/a.txt': '1\n', '.gitignore': 'dist/\n' },
+        },
+        dev: {
+          tasks: {
+            build: {
+              command: `mkdir -p ../../${MEET} && ${hold('started')} && sleep 0.3 && ${kept ? 'true' : 'rm ../../packages/lib/src/b.txt'} && touch ../../${MEET}/changed`,
+              cache: false,
+            },
+          },
+        },
+      },
+    },
+    steps: [
+      { run: 'build', projects: ['lib'], expect: { exit: 0 } },
+      { run: 'build', expect: { exit: 0, files: { [APP]: kept ? '1\nA\nB\n' : '1\nA\n' } } },
+      { write: { 'packages/lib/src/b.txt': 'B\n', 'packages/app/dist': null } },
+      { run: 'build', projects: ['app'], expect: { exit: 0, files: { [APP]: '1\nA\nB\n' } } },
+    ],
+  })
+
 /** A dev server's source edited while a cached e2e test behind it runs, and put back once the run is over. */
 const serverEdited = (id: string, title: string, edited: boolean) =>
   defineCase({
@@ -704,5 +768,16 @@ export default [
     'cache/finder-own-folder-of-a-package-edited-mid-run-not-replayed',
     'A package’s source edited while an app builds on it does not come back in the app',
     false,
+  ),
+  deletedWhileWaiting(
+    'cache/finder-source-deleted-before-a-dependant-starts-not-replayed',
+    'A package’s source deleted before an app builds on it, and restored later, is not missing from the app',
+    false,
+  ),
+  // The control: nothing is deleted.
+  deletedWhileWaiting(
+    'cache/finder-source-kept-before-a-dependant-starts',
+    'An app built on a package while another of its tasks runs gives the same build again',
+    true,
   ),
 ]
