@@ -20,7 +20,7 @@ import { isPermissionError, UserError } from '../util/index.js'
  * vouches no OID for (LFS and other filtered files, untracked ones) held
  * every byte at once, ~650 MiB over the floor for four 150 MiB files.
  */
-const STREAM_HASH_BYTES = 8 * 1024 * 1024
+const STREAM_HASH_BYTES = 256 * 1024
 /** Files hashed at once in a batch: a run's misses, each up to one stream's buffers. */
 const HASH_WIDTH = 32
 /** What one streamed file holds at a time. */
@@ -380,6 +380,22 @@ export class FileHashStore {
     return out
   }
 
+  private reading = 0
+  private readonly waiting: (() => void)[] = []
+
+  /** `readHash`, at most HASH_WIDTH files at once: a key asks for all of its files together. */
+  private async hashFileFromDisk(filePath: string): Promise<string> {
+    if (this.reading >= HASH_WIDTH) await new Promise<void>((go) => this.waiting.push(go))
+    else this.reading++
+    try {
+      return await this.readHash(filePath)
+    } finally {
+      const next = this.waiting.shift()
+      if (next === undefined) this.reading--
+      else next()
+    }
+  }
+
   /**
    * Git blob OID of the file's bytes:
    * `hex(HASH("blob " + byteLength + "\0" + content))`, where HASH is
@@ -387,7 +403,7 @@ export class FileHashStore {
    * the same value the index stores. Computed in-process — no git
    * spawn per file.
    */
-  private async hashFileFromDisk(filePath: string): Promise<string> {
+  private async readHash(filePath: string): Promise<string> {
     let bytes: Uint8Array
     try {
       const file = Bun.file(filePath)
@@ -409,6 +425,9 @@ export class FileHashStore {
     return this.hashBytes(bytes, filePath)
   }
 
+  /** Free buffers of `hashStream`, at most one per file hashed at once. */
+  private readonly buffers: Buffer[] = []
+
   /**
    * `hashBytes` of `file` read a chunk at a time. The blob header names the
    * size before the bytes, so a file that grew or shrank under the read
@@ -418,8 +437,9 @@ export class FileHashStore {
     const hasher = new Bun.CryptoHasher(this.objectFormat ?? this.detectObjectFormat(filePath))
     hasher.update(`blob ${size}\0`)
     // One buffer reused: a Bun.file stream read ahead ~40 MiB a file.
-    const buf = Buffer.allocUnsafe(STREAM_CHUNK_BYTES)
     const fh = await open(filePath, 'r')
+    // Reused across files: one a file was freed only by a later collection.
+    const buf = this.buffers.pop() ?? Buffer.allocUnsafe(STREAM_CHUNK_BYTES)
     try {
       let read = 0
       for (;;) {
@@ -431,6 +451,7 @@ export class FileHashStore {
       }
       return read === size ? hasher.digest('hex') : undefined
     } finally {
+      this.buffers.push(buf)
       await fh.close()
     }
   }
