@@ -299,13 +299,15 @@ export function affectedRoots(
   // reading the input-is-output refusal advises (`inputs.tasks: []`, files
   // over the dep's outputs).
   for (const [up, id] of outputReaders(nodes, folded, workspaceRoot)) edge(up, id)
+  let next = 0
   const seed = (is: (n: TaskNode) => boolean): void => {
     for (const n of nodes.values()) {
       if (reached.has(n.id) || !is(n)) continue
       reached.add(n.id)
       queue.push(n.id)
     }
-    for (let up = queue.shift(); up !== undefined; up = queue.shift()) {
+    while (next < queue.length) {
+      const up = queue[next++]!
       for (const id of dependants.get(up) ?? []) {
         if (reached.has(id)) continue
         reached.add(id)
