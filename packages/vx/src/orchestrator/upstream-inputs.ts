@@ -39,11 +39,13 @@ import {
   FS_CLOCK_TICK_MS,
   fsClockNow,
   LINK_MODE,
+  noticeClockStep,
   racyWindowMs,
   stampGrainMs,
 } from '../memo/index.js'
 import {
   firstThree,
+  lstatOrAbsent,
   outputMatcher,
   printable,
   relPosix,
@@ -1093,6 +1095,7 @@ const ownRewrite = (k: Keyed, dependant: ExecuteArgs, file: string, ctimeMs: num
  * by its ctime alone: `movedInput` would hash none of them. One lstat each.
  */
 function unwritten(facts: readonly InputFact[], at: number, ctimeOf: CtimeOf): boolean {
+  noticeClockStep()
   for (const f of facts) {
     if (f.behind !== undefined) return false
     const ctimeMs = ctimeOf(f.path)
@@ -1225,6 +1228,14 @@ function goneSinceKey(
  */
 function addedOf(k: Keyed, added = k.added, reads?: DirReads): string | undefined {
   if (added === undefined) return undefined
+  // One found before and still there answers again: each task above it asks, and
+  // a listing apiece was tasks squared in `git ls-files`.
+  if (
+    k.addedFile !== undefined &&
+    k.addedFile !== k.args.node.projectDir &&
+    lstatOrAbsent(k.addedFile) !== undefined
+  )
+    return k.addedFile
   let f: string | undefined
   try {
     f = withDirReads(reads, () => added())

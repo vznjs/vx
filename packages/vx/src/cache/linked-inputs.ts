@@ -296,6 +296,18 @@ function takenBackUnder(neg: readonly string[], rel: string): string | undefined
   )
 }
 
+const dirsOf = new WeakMap<readonly ProjectAt[], ReadonlyMap<string, ProjectAt>>()
+
+/** The deepest project holding the real path `real`, by its folders, never a scan of the projects. */
+function ownerOf(projects: readonly ProjectAt[], real: string): ProjectAt | undefined {
+  let byDir = dirsOf.get(projects)
+  if (byDir === undefined) dirsOf.set(projects, (byDir = new Map(projects.map((p) => [p.dir, p]))))
+  for (let at = real; ; at = path.dirname(at)) {
+    const p = byDir.get(at)
+    if (p !== undefined || at === path.dirname(at)) return p
+  }
+}
+
 /**
  * A file behind a walked link in another project that a task the key folds
  * declares: that task's key holds it. Walked, the default build keyed
@@ -303,7 +315,7 @@ function takenBackUnder(neg: readonly string[], rel: string): string | undefined
  */
 function foldedDeclares(bounds: LinkBounds | undefined, real: string): boolean {
   if (bounds === undefined) return false
-  const owner = bounds.projects.find((p) => within(p.dir, real))
+  const owner = ownerOf(bounds.projects, real)
   if (owner === undefined || owner.dir === bounds.own) return false
   const rel = relPosix(owner.dir, real)
   return (
@@ -322,7 +334,7 @@ function foldedDeclares(bounds: LinkBounds | undefined, real: string): boolean {
  */
 function otherProject(bounds: LinkBounds | undefined, real: string): boolean {
   if (bounds === undefined) return false
-  const owner = bounds.projects.find((p) => within(p.dir, real))
+  const owner = ownerOf(bounds.projects, real)
   if (owner === undefined || owner.dir === bounds.own) return false
   const declared = reachOf(bounds.run, bounds.taskId).get(owner.dir)
   const rel = relPosix(owner.dir, real)

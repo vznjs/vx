@@ -111,9 +111,22 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   noteTracked(scopes: readonly string[], absPaths: readonly string[]): void
   noteTrackedLater(scopes: readonly string[], absPaths: () => Iterable<string>): void
   noteTrackedSorted(scopes: readonly string[], base: string, rels: readonly string[]): void
+  trackedUnder(
+    root: string,
+    heads: readonly string[] | undefined,
+    key: string,
+    takes: (rel: string) => boolean,
+  ): readonly string[]
+  unlistedRecords(root: string, rels: readonly string[]): string | undefined
+  trackedRecords(root: string, files: readonly string[]): string | undefined
   committedIn(dir: string): (abs: string) => boolean
   enumeratedAtMs: number | undefined
+  noteGitMarks(root: string): void
+  switchedSince(sinceMs: number): boolean
   ignoredOutputs: ReadonlySet<string>
+  underIgnoredOutput(rel: string): boolean
+  knownIgnored(abs: string): boolean
+  noteIgnored(root: string, rels: readonly string[]): void
   setIgnored(root: string, paths: readonly string[]): void
   newFilesIgnored(dir: string): boolean
   answerNewFilesIgnored(dirs: readonly string[], ignored: (dir: string) => boolean): void
@@ -157,7 +170,20 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   setOids(projectDir: string, oids: Map<string, string>): void
   setLazyOids(projectDir: string, build: () => Map<string, string>): void
   absPaths(snapshot: readonly string[]): Array<string | undefined>
-  snapshotFor(projectDir: string, inputGlobs: readonly Bun.Glob[]): readonly string[] | undefined
+  relisted(
+    dir: string,
+    list: () => Promise<GitLsResult>,
+    take: (ls: GitLsResult) => void,
+  ): Promise<void>
+    (this.movesOf.get(dir) ?? 0) + (this.movesOf.get('') ?? 0)
+  snapshotFor(
+    projectDir: string,
+    inputGlobs: readonly Bun.Glob[],
+    excluded: (rel: string) => boolean = takesNothingBack,
+  ): readonly string[] | undefined
+    readonly string[],
+    Map<(rel: string) => boolean, Map<Bun.Glob, number>>
+  >()
   override set(key: string, value: readonly string[]): this
   override delete(key: string): boolean
   override clear(): void
@@ -1404,6 +1430,15 @@ export interface GitContext {
   commitSha: string | null
   branch: string | null
   dirty: boolean | null
+}
+== type GitLsResult (src/cache/git-inputs.ts)
+export interface GitLsResult {
+  files: string[]
+  oids: Map<string, string>
+  links: string[]
+  flagged: Set<string>
+  gitlinks: Set<string>
+  undecodable: string[]
 }
 == type GlobPattern (src/exec/executor.ts)
 export interface GlobPattern {
@@ -2826,6 +2861,7 @@ export interface StoreMemo {
     holds?: (files: readonly string[]) => boolean,
   ): Promise<void>
   recordOutputStamps(hash: string, projectDir: string, workspaceRoot: string): void
+  settleResaved(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined
   stampUnstored(
     hash: string,
     projectDir: string,
@@ -2983,6 +3019,7 @@ export interface TaskMemo {
     holds?: (files: readonly string[]) => boolean,
   ): Promise<void>
   recordOutputStamps?(hash: string, projectDir: string, workspaceRoot: string): void
+  settleResaved?(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined
   stampUnstored?(
     hash: string,
     projectDir: string,

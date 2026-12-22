@@ -407,7 +407,9 @@ Every part, in order: [Caching in depth](in-depth/).
 
 <Deeper level="details" title="What happens to outputs">
 
-- Declared outputs are emptied before every run, `--no-cache` included.
+- Declared outputs are cleared before every run, `--no-cache` included.
+- `dist` removes the folder itself, so `cp -r public dist` gives the same tree each time.
+- `dist/**` and `dist/*` remove only what is inside. Write it so for a folder you mount or watch.
 - A hit rewrites only the files that differ from the entry.
 - Then it removes the files the entry does not hold, so `dist/` ends as the cache stored it.
 - A hit that finds the outputs already as stored writes nothing: **up-to-date**.

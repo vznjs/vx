@@ -482,6 +482,7 @@ export function gatedOutputs(
   for (const n of nodes.values()) {
     const inputs = n.config.inputs?.files
     const outputs = outputsOf.get(n.projectName)
+    // A no-op's inputs too: `**` of vx's own `build` covers the package's outputs.
     if (inputs === undefined || outputs === undefined) continue
     let back: string[] | undefined
     let rel: string | undefined

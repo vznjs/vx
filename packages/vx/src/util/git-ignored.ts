@@ -627,7 +627,10 @@ export function ignoredByGlobs(
       if (e.name === 'vx.lock.json' || e.name.startsWith('vx.lock.json.tmp-')) continue
       const abs = path.join(base, rel)
       keyed ??= new Set(files.map((f) => f.path))
-      if (keyed.has(relPosix(root, abs)) || found.some(([a]) => a === abs)) continue
+      // A link on the way is keyed as itself, with what lies behind it.
+      let at = relPosix(root, abs)
+      while (at !== '.' && !keyed.has(at)) at = path.posix.dirname(at)
+      if (at !== '.' || found.some(([a]) => a === abs)) continue
       found.push([abs, rel, glob])
     }
   }

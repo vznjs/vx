@@ -5,11 +5,13 @@ import {
   chmodSync,
   closeSync,
   constants,
+  fstatSync,
   lstatSync,
   openSync,
   readFileSync,
   readSync,
   readlinkSync,
+  readSync,
   renameSync,
   rmSync,
   type Stats,
@@ -63,6 +65,7 @@ import {
   rowAncestors,
   wideDirMode,
 } from '../memo/index.js'
+import { tarEntries } from './tar-stream.js'
 import { decodedTar, decodedTarBytes } from './zstd.js'
 import {
   StoreIndex,
@@ -233,6 +236,62 @@ export async function restoreOutputs(
       `${failed.message}; ${ix.write ? 'dropped it' : 'left it (this cache is read-only)'}`,
       failed,
     )
+  }
+}
+
+/**
+ * Whether the stored entry holds, for each of `rows`' files, the bytes the file
+ * at `fileOf` has now. Read in full: the same names and sizes prove nothing of
+ * a build that writes a random id. Any failure to read either is a no.
+ */
+export async function storedHere(
+  ix: StoreIndex,
+  hash: string,
+  rows: readonly OutputFileRow[],
+  fileOf: (rel: string) => string,
+): Promise<boolean> {
+  try {
+    const left = new Set(
+      rows.filter((r) => !r.path.endsWith('/') && r.mode !== LINK_MODE).map((r) => r.path),
+    )
+    if (left.size === 0) return true
+    const blob = guard(ix, () => ix.selectBlob.get(hash)) as { bytes: Uint8Array } | null
+    const tree = treePathOf(ix, hash)
+    const tar =
+      blob === null && lstatOrAbsent(tree) !== undefined
+        ? packArtifactStream(treePlan(ix, hash, tree, rows))
+        : await decodedTar(blob?.bytes ?? Bun.file(tarPath(ix, hash)), hash, ix.artifactCeiling)
+    for await (const e of tarEntries(tar)) {
+      const rel = e.name.startsWith('outputs/') ? e.name.slice('outputs/'.length) : e.name
+      if (left.delete(rel)) {
+        if (!(await holds(fileOf(rel), e.body))) return false
+      } else for await (const _ of e.body);
+    }
+    return left.size === 0
+  } catch {
+    return false
+  }
+}
+
+/** Whether `file` holds exactly the bytes of `body`. */
+async function holds(file: string, body: AsyncIterable<Uint8Array>): Promise<boolean> {
+  const fd = openSync(file, 'r')
+  try {
+    let at = 0
+    for await (const chunk of body) {
+      const here = Buffer.allocUnsafe(chunk.byteLength)
+      let got = 0
+      while (got < here.length) {
+        const n = readSync(fd, here, got, here.length - got, at + got)
+        if (n === 0) return false
+        got += n
+      }
+      if (!here.equals(chunk)) return false
+      at += got
+    }
+    return fstatSync(fd).size === at
+  } finally {
+    closeSync(fd)
   }
 }
 

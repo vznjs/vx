@@ -13,6 +13,7 @@ import {
   owedIfStranded,
   relPosix,
   restorableOutput,
+  setProjectRels,
   rootedGlob,
   type SecretBroker,
   thrownMessage,
@@ -36,6 +37,7 @@ import {
   type ResolvedRemote,
   applyGitEnumeration,
   gitPathspecs,
+  rootOutputHeads,
   MAX_SCOPED_PATHSPECS,
   startGitEnumeration,
   checkBlobSizes,
@@ -346,6 +348,10 @@ export async function prepareRunLocked(
       [...nodes.values()].some((n) => (n.config.outputs?.workspaceFiles?.length ?? 0) > 0)
         ? (await load.everyProject()).projects
         : load.projects
+    setProjectRels(
+      workspaceRoot,
+      [...everyLoaded.values()].map((p) => relPosix(workspaceRoot, p.dir)),
+    )
     setLinkedOutputClash(workspaceRoot, {
       tasks: (projectDir) => {
         for (const p of load.projects.values()) {
@@ -472,7 +478,10 @@ async function startWorkspace(options: CoreRunOptions, log: Logger, planning: bo
   // Before any racy window is judged: a file system behind this process's clock
   // dated a mid-command edit before the command (fs-clock.ts). A plan makes
   // no cache dir.
-  measureFsClockLag(planning ? clockDir(cacheDir, workspaceRoot) : cacheDir)
+  measureFsClockLag(
+    planning ? clockDir(cacheDir, workspaceRoot) : cacheDir,
+    path.join(workspaceRoot, '.vx'),
+  )
   // Asked now, read when the cache opens: a repository with no remote is
   // named by its root commit, a git spawn the discovery below overlaps.
   const storeRoot = options.cacheDir ? null : resolveStoreRoot(workspaceRoot, workspaceConfig)
@@ -1055,11 +1064,20 @@ async function enumerateGit(
     if ((n.config.inputs?.workspaceFiles?.length ?? 0) > 0) usesWorkspaceInputs = true
   }
   const projectDirs = [...graphDirs]
+  // A committed file under root outputs is in the key (`resolveInputs`).
+  const rootHeads = usesWorkspaceInputs
+    ? []
+    : rootOutputHeads([...nodes.values()].map((n) => n.config))
   const enumerating =
     git.started ??
     startGitEnumeration(
       workspaceRoot,
-      gitPathspecs(workspaceRoot, projectDirs, usesWorkspaceInputs),
+      gitPathspecs(
+        workspaceRoot,
+        projectDirs,
+        usesWorkspaceInputs || rootHeads === undefined,
+        rootHeads,
+      ),
     )
   // While git walks: the gate's pass over every task cost 2-8 ms at
   // 1,000 projects when it ran before the spawn.

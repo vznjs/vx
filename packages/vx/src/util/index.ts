@@ -77,6 +77,7 @@ export {
   outputExcluded,
   restorableOutput,
   restorableOutputDir,
+  setProjectRels,
   treeRoot,
   firstThree,
   printable,

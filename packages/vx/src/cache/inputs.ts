@@ -70,6 +70,8 @@ import {
   relistedFilesDigest,
   lowerBoundOf,
   newFilesIgnoredIn,
+  type GitLsResult,
+  listGitFiles,
   runGitLsFiles,
 } from './git-inputs.js'
 import { FILE_HASH_RACY_MS, racyWindowMs } from '../memo/index.js'
@@ -214,8 +216,12 @@ export function filesToken(
 ): string | undefined {
   const cache = args.gitFilesCache
   if (cache === undefined) return undefined
-  const ws = workspaceFilesToken(args.workspaceRoot, args.inputs?.workspaceFiles, cache)
-  if (ws === undefined) return undefined
+  const declared = workspaceFilesToken(args.workspaceRoot, args.inputs?.workspaceFiles, cache)
+  if (declared === undefined) return undefined
+  const committed = committedRootOutputs(args)
+  const own = cache.trackedRecords(args.workspaceRoot, committed)
+  if (own === undefined) return undefined
+  const ws = own === '' ? declared : `${declared}\0own\0${own}`
   const plan = filesPlan(args.inputs?.files, args.ownOutputs)
   if (plan === null) {
     // Only workspace files: a project fold of none.
@@ -224,7 +230,7 @@ export function filesToken(
       : `${args.workspaceRoot}\0${filesMemoKey(args.projectDir, { positive: [], negative: [] }, args.ownOutputs, args.ownWorkspaceOutputs ?? [], args.nestedProjectDirs)}\0-${ws}`
   }
   const snapshot =
-    cache.snapshotFor(args.projectDir, plan.positiveGlobs) ??
+    cache.snapshotFor(args.projectDir, plan.positiveGlobs, plan.isExcluded) ??
     projectListing(args.projectDir, args.workspaceRoot, cache).files
   const digest = cache.filesDigest(args.projectDir, snapshot)
   if (
@@ -238,48 +244,61 @@ export function filesToken(
 /**
  * The `workspaceFiles` half of {@link filesToken}: '' for none, undefined when
  * git cannot vouch for what it lists, else the declaration and a digest of
- * every workspace path its globs may take in. A path git answers nothing for is
- * read from disk (`ignoredReach`), which no digest covers.
+ * every workspace path its globs may take in. A path git answers nothing for
+ * (`ignoredReach`: an optional or ignored `.env`) is named by its own state.
  */
 function workspaceFilesToken(
   workspaceRoot: string,
   declared: readonly string[] | undefined,
   cache: GitFilesCache,
 ): string | undefined {
-  if (declared === undefined || declared.length === 0) return ''
+  const plan = wsPlanOf(declared)
+  if (plan === undefined) return ''
+  const { key } = plan
+  const snapshot = workspaceSnapshot(workspaceRoot, plan.globs, cache).files
+  const unlisted = ignoredReach(plan.reach, snapshot, { dir: workspaceRoot, cache })
+  const beside = unlisted.length === 0 ? '' : cache.unlistedRecords(workspaceRoot, unlisted)
+  if (beside === undefined) return undefined
+  const digest = cache.declarationDigest(workspaceRoot, snapshot, key, plan.takes, plan.heads)
+  return digest === undefined ? undefined : `\0ws\0${key}\0${digest}${beside}`
+}
+
+interface WsPlan {
+  key: string
+  globs: Bun.Glob[]
+  reach: ReturnType<typeof reachOf>
+  takes: (rel: string) => boolean
+  heads: string[] | undefined
+}
+
+const wsPlans = new Map<string, WsPlan>()
+const wsPlanOfList = new WeakMap<readonly string[], WsPlan>()
+
+/** A `workspaceFiles` list, compiled once; undefined for one with no positive entry, which lists nothing. */
+function wsPlanOf(declared: readonly string[] | undefined): WsPlan | undefined {
+  if (declared === undefined || declared.length === 0) return undefined
+  const known = wsPlanOfList.get(declared)
+  if (known !== undefined) return known
   const key = JSON.stringify(declared)
+  const positive = declared.filter((e) => !e.startsWith('!'))
   let plan = wsPlans.get(key)
-  if (plan === undefined) {
-    const positive = declared.filter((e) => !e.startsWith('!'))
+  if (plan === undefined && positive.length > 0) {
     const isPositive = throughLinks(positive, anyTaskGlob(asTrees(positive)))
     const mayHold = mayHoldMatch(positive)
     plan = {
-      positive,
+      key,
       globs: asTrees(positive).map(globFor),
       reach: reachOf(positive),
       takes: (rel) => isPositive(rel) || mayHold(rel),
       heads: headsOf(positive),
     }
+  }
+  if (plan !== undefined) {
     wsPlans.set(key, plan)
+    wsPlanOfList.set(declared, plan)
   }
-  // No positive entry lists no workspace file (`resolveWorkspaceFiles`).
-  if (plan.positive.length === 0) return ''
-  const snapshot = workspaceSnapshot(workspaceRoot, plan.globs, cache).files
-  if (ignoredReach(plan.reach, snapshot, { dir: workspaceRoot, cache }).length > 0) return undefined
-  const digest = cache.declarationDigest(workspaceRoot, snapshot, key, plan.takes, plan.heads)
-  return digest === undefined ? undefined : `\0ws\0${key}\0${digest}`
+  return plan
 }
-
-const wsPlans = new Map<
-  string,
-  {
-    positive: string[]
-    globs: Bun.Glob[]
-    reach: { prefixes: string[]; literals: string[] }
-    takes: (rel: string) => boolean
-    heads: string[] | undefined
-  }
->()
 
 /**
  * Each entry's fixed head: every path it takes in lies at, under or above one.
@@ -303,6 +322,38 @@ function headsOf(positive: readonly string[]): string[] | undefined {
     heads.push(head)
   }
   return heads
+}
+
+/** The files git tracks that a task's `outputs.workspaceFiles` take, absolute and sorted. */
+function committedRootOutputs(
+  args: Pick<ResolveInputsArgs, 'workspaceRoot' | 'ownWorkspaceOutputs' | 'gitFilesCache'>,
+): readonly string[] {
+  const outputs = args.ownWorkspaceOutputs ?? []
+  if (outputs.length === 0) return []
+  // Compiled for the first tracked file there: most root outputs hold none.
+  let takes: ((rel: string) => boolean) | undefined
+  let never: ((rel: string) => boolean) | undefined
+  return (args.gitFilesCache ?? new GitFilesCache()).trackedUnder(
+    args.workspaceRoot,
+    headsOf(splitNegations(outputs).positive),
+    JSON.stringify(outputs),
+    (rel) =>
+      (takes ??= outputMatcher(outputs))(rel) &&
+      !(never ??= outputExcluded(outputs, 'workspace'))(rel),
+  )
+}
+
+/** Where each task's `outputs.workspaceFiles` may lie, root-relative; undefined for anywhere. */
+export function rootOutputHeads(tasks: Iterable<TaskConfig>): string[] | undefined {
+  const heads = new Set<string>()
+  for (const { outputs } of tasks) {
+    const files = outputs?.workspaceFiles ?? []
+    if (files.length === 0) continue
+    const own = headsOf(splitNegations(files).positive)
+    if (own === undefined) return undefined
+    for (const h of own) heads.add(h)
+  }
+  return [...heads]
 }
 
 /** Everything below the git snapshot that decides `resolveFiles`' result. */
@@ -355,6 +406,12 @@ export async function resolveInputs(args: ResolveInputsArgs): Promise<ResolvedIn
     // Dedupe: with the project at the workspace root, a path can arrive through
     // both lists and must fold once.
     if (wsFiles.length > 0) files = mergeSorted(projectFiles, wsFiles)
+  }
+  if ((args.ownWorkspaceOutputs?.length ?? 0) > 0 && args.skipFiles !== true) {
+    // Under its root outputs a committed file is an input, as one under
+    // `outputs.files` is: left out, a hit wrote the old bytes over a commit.
+    const own = committedRootOutputs(args).filter((abs) => inputOnDisk(abs, args.gitFilesCache))
+    if (own.length > 0) files = mergeSorted(files, own)
   }
   // A task declaring neither skips the fan-out.
   const runtimeDecl = args.inputs?.runtime ?? []
@@ -422,7 +479,18 @@ function projectListing(
   workspaceRoot: string,
   cache: GitFilesCache | undefined,
 ): { files: readonly string[]; undecodable: ReadonlySet<string> } {
-  const ls = runGitLsFiles(projectDir, listingEnv(projectDir, workspaceRoot))
+  return keepListing(
+    projectDir,
+    cache,
+    runGitLsFiles(projectDir, listingEnv(projectDir, workspaceRoot)),
+  )
+}
+
+function keepListing(
+  projectDir: string,
+  cache: GitFilesCache | undefined,
+  ls: GitLsResult,
+): { files: readonly string[]; undecodable: ReadonlySet<string> } {
   const kept = relist(cache, projectDir, ls.files)
   const undecodable = noteUndecodable(cache, projectDir, ls.undecodable)
   if (cache !== undefined && ls.undecodable.length === 0) {
@@ -432,6 +500,46 @@ function projectListing(
     )
   }
   return { files: ls.files, undecodable }
+}
+
+/**
+ * The listings a task's key is about to ask for, taken off the thread that
+ * starts tasks; undefined when the run's own still stand.
+ */
+export function listInputsAhead(
+  args: Pick<ResolveInputsArgs, 'projectDir' | 'workspaceRoot' | 'inputs' | 'ownOutputs'> & {
+    gitFilesCache: GitFilesCache | undefined
+  },
+): Promise<unknown> | undefined {
+  const { projectDir, workspaceRoot, gitFilesCache: cache } = args
+  if (cache === undefined) return undefined
+  let ahead: Promise<void> | undefined
+  const plan = filesPlan(args.inputs?.files, args.ownOutputs)
+  if (
+    plan !== null &&
+    cache.snapshotFor(projectDir, plan.positiveGlobs, plan.isExcluded) === undefined
+  )
+    ahead = cache.relisted(
+      projectDir,
+      () => listGitFiles(projectDir, listingEnv(projectDir, workspaceRoot)),
+      (ls) => void keepListing(projectDir, cache, ls),
+    )
+  const ws = wsPlanOf(args.inputs?.workspaceFiles)
+  if (
+    ws === undefined ||
+    (projectDir === workspaceRoot && ahead !== undefined) ||
+    cache.snapshotFor(workspaceRoot, ws.globs) !== undefined
+  )
+    return ahead
+  const root = cache.relisted(
+    workspaceRoot,
+    () => listGitFiles(workspaceRoot),
+    (ls) => {
+      relist(cache, workspaceRoot, ls.files)
+      noteUndecodable(cache, workspaceRoot, ls.undecodable)
+    },
+  )
+  return ahead === undefined ? root : Promise.all([ahead, root])
 }
 
 /**
@@ -545,6 +653,7 @@ function resolveWorkspaceFiles(args: {
       !own(rel),
     nested: () => false,
     ...reachOf(positive),
+    git: args.gitFilesCache,
   }
   // Two levels: the declaration's files over the snapshot, shared by every task
   // declaring it, then the task's outputs taken out. Keyed by project too,
@@ -583,17 +692,23 @@ function resolveWorkspaceFiles(args: {
       ownsAny || heads !== undefined
         ? all.filter((abs) => !own(relPosix(args.workspaceRoot, abs)) && linked(abs))
         : all
-    refuseUndecodable(kept, undecodable, args.workspaceRoot, 'workspaceFiles')
+    // The absent too: with no index OID to vouch for it, such a name was not
+    // found on disk and left the key unsaid.
+    refuseUndecodable(
+      [...kept, ...listing.missing],
+      undecodable,
+      args.workspaceRoot,
+      'workspaceFiles',
+    )
     if (reach.length === 0) return kept
     // Outside the memo: an ignored file written mid-run leaves the snapshot as
     // it was.
-    isPositive ??= throughLinks(positive, anyTaskGlob(asTrees(positive)))
-    const accept = isPositive
+    const named = namingIgnored(positive, reach)
     const extra = ignoredInputs(
       args.workspaceRoot,
       reach,
       (rel) =>
-        accept(rel) &&
+        named.takes(rel) &&
         !excludedByDeclaration(rel) &&
         !own(rel) &&
         !linkTakenBack(negative, excludedByDeclaration, rel, path.join(args.workspaceRoot, rel)),
@@ -630,7 +745,11 @@ async function resolveWorkspaceFilesOver(
   const files = candidates
     .filter((abs) => {
       if (oids?.has(abs) === true || inputOnDisk(abs, args.gitFilesCache)) return true
-      if (args.gitFilesCache?.presentAtSnapshot(abs) === true) missing.push(abs)
+      if (
+        args.gitFilesCache?.presentAtSnapshot(abs) === true ||
+        args.gitFilesCache?.undecodableNames.has(abs) === true
+      )
+        missing.push(abs)
       return false
     })
     .sort()
@@ -709,8 +828,8 @@ function isInputOnDisk(abs: string): boolean {
   try {
     const st = lstatSync(abs)
     return st.isFile() || st.isSymbolicLink()
-  } catch {
-    return false
+  } catch (err) {
+    return notThere(err)
   }
 }
 
@@ -723,8 +842,8 @@ function inputOnDisk(abs: string, run: GitFilesCache | undefined): boolean {
   let st
   try {
     st = run.statOf(abs)
-  } catch {
-    return false
+  } catch (err) {
+    return notThere(err)
   }
   return st !== undefined && (st.isFile() || st.isSymbolicLink())
 }
@@ -1287,6 +1406,12 @@ function treeOf(
   if (asked === 'later') tree.findSpecial = findSpecial
   return tree
 }
+
+/**
+ * NFS keeps a removed file that a program still has open as `.nfs…` until it
+ * is closed: nobody's output, and nobody can remove it (EBUSY).
+ */
+const NFS_KEPT = /(?:^|\/)\.nfs[0-9a-f]{16,}$/
 
 async function scanOutputs(
   args: {
@@ -2539,11 +2664,40 @@ function keptCommitted(
   return true
 }
 
+/** False for a path that is not there; a failed look (EIO, ESTALE) left the file out of the key. */
+function notThere(err: unknown): false {
+  if (LEADS_NOWHERE.has((err as NodeJS.ErrnoException).code ?? '')) return false
+  throw err
+}
+
+const LEADS_NOWHERE = new Set(['ENOENT', 'ENOTDIR', 'ELOOP', 'EACCES', 'ENAMETOOLONG'])
+
+/**
+ * The real path of `p`, null when it leads nowhere. Any other failure throws:
+ * read as "leads outside", one ESTALE on a network share dropped a folder's
+ * files from the saved entry.
+ */
 function realOrNull(p: string): string | null {
   try {
     return realpathOf(p)
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code ?? ''
+    // macOS refuses a folder this user may not read, which Linux names: its
+    // parent and its own name say the same, for a folder that is no link.
+    if (code === 'EACCES' && isDirectory(p)) {
+      const parent = realOrNull(path.dirname(p))
+      return parent === null ? null : path.join(parent, path.basename(p))
+    }
+    if (LEADS_NOWHERE.has(code)) return null
+    throw err
+  }
+}
+
+function isDirectory(p: string): boolean {
+  try {
+    return lstatOrAbsent(p)?.isDirectory() === true
   } catch {
-    return null
+    return false
   }
 }
 
@@ -2779,6 +2933,7 @@ interface FilesPlan {
   literals: string[]
   /** The directories a positive entry reaches; see `InputListing`. */
   prefixes: string[]
+  below: (rel: string) => boolean
   /**
    * Whether a project-relative path is an input by the declaration alone. Each
    * path is matched once per plan.
@@ -3112,11 +3267,27 @@ export function declaresInput(
       return true
     }
   }
+  if (
+    !untracked &&
+    workspaceRel !== null &&
+    (task.outputs?.workspaceFiles?.length ?? 0) > 0 &&
+    rootOutputMatcher(task.outputs!.workspaceFiles!)(workspaceRel)
+  )
+    return true
   const ws = inputs.workspaceFiles
   if (workspaceRel === null || ws === undefined || ws.length === 0) return false
   if (!workspaceMatcher(ws)(workspaceRel, dirLink)) return false
   // As for `files`: under its own outputs the key folds only a tracked path.
   return !untracked || !ownWorkspaceOutput(task, workspaceRel, projectDir)
+}
+
+const rootOutputMatchers = new WeakMap<readonly string[], (rel: string) => boolean>()
+
+/** `outputMatcher`, once per task: `--affected` asks it of every changed path. */
+function rootOutputMatcher(globs: readonly string[]): (rel: string) => boolean {
+  let m = rootOutputMatchers.get(globs)
+  if (m === undefined) rootOutputMatchers.set(globs, (m = outputMatcher(globs)))
+  return m
 }
 
 /** Asked only of an untracked path a `workspaceFiles` glob matched: rare, so not memoised. */
@@ -3209,25 +3380,45 @@ export function committedOutputOids(
   files: readonly string[],
   staged: ReadonlyMap<string, string>,
 ): Map<string, string> | undefined {
-  const outputs = task.outputs?.files
-  if (outputs === undefined || outputs.length === 0) return undefined
+  const outputs = task.outputs?.files ?? []
+  const rootOutputs = task.outputs?.workspaceFiles ?? []
+  if (outputs.length === 0 && rootOutputs.length === 0) return undefined
   const plan = filesPlan(task.inputs?.files, outputs)
-  if (plan === null) return undefined
   const base = projectDir.endsWith(path.sep) ? projectDir : projectDir + path.sep
   let out: Map<string, string> | undefined
   const ws = task.inputs?.workspaceFiles
   const named = ws === undefined || ws.length === 0 ? undefined : workspaceMatcher(ws)
+  const offer = (abs: string): void => {
+    const rel = abs.startsWith(base) ? abs.slice(base.length) : undefined
+    if (rel !== undefined && plan?.isPositive(rel) === true && !plan.isExcluded(rel)) return
+    if (named?.(relPosix(workspaceRoot, abs), false) === true) return
+    if (files[lowerBoundOf(files, abs)] !== abs && !files.includes(abs)) return
+    ;(out ??= new Map()).set(abs, staged.get(abs)!)
+  }
   // The changed set is a handful of files beside a task's thousands: each is
   // asked whether it is an own output first, then found among the inputs.
-  for (const [abs, oid] of staged) {
-    if (!abs.startsWith(base)) continue
-    const rel = abs.slice(base.length)
-    if (!ownOnly(plan, rel) || (plan.isPositive(rel) && !plan.isExcluded(rel))) continue
-    if (named?.(relPosix(workspaceRoot, abs), false) === true) continue
-    if (files[lowerBoundOf(files, abs)] !== abs && !files.includes(abs)) continue
-    ;(out ??= new Map()).set(abs, oid)
+  const names = sortedKeys(staged)
+  if (plan !== null && outputs.length > 0)
+    for (let i = lowerBoundOf(names, base); names[i]?.startsWith(base) === true; i++)
+      if (ownOnly(plan, names[i]!.slice(base.length))) offer(names[i]!)
+  if (rootOutputs.length > 0) {
+    const takes = outputMatcher(rootOutputs)
+    for (const abs of names) if (takes(relPosix(workspaceRoot, abs))) offer(abs)
   }
   return out
+}
+
+const keysOf = new WeakMap<ReadonlyMap<string, string>, string[]>()
+
+/**
+ * The keys of `map` in order, taken once: 9,000 tasks each looked through
+ * 15,000 changed files. A map that grew or shrank since is taken again.
+ */
+function sortedKeys(map: ReadonlyMap<string, string>): readonly string[] {
+  let keys = keysOf.get(map)
+  if (keys === undefined || keys.length !== map.size)
+    keysOf.set(map, (keys = [...map.keys()].sort()))
+  return keys
 }
 
 /** `FilesPlan.ownOnly`, memoised: asked only of a path `inPlan` refused. */
@@ -3283,7 +3474,7 @@ async function resolveFiles(
     args.ownWorkspaceOutputs,
     args.nestedProjectDirs,
   )
-  let gitFiles = args.gitFilesCache?.snapshotFor(args.projectDir, positiveGlobs)
+  let gitFiles = args.gitFilesCache?.snapshotFor(args.projectDir, positiveGlobs, isExcluded)
   let undecodable = args.gitFilesCache?.undecodableNames
   if (gitFiles !== undefined) {
     const memo = args.projectFilesCache?.get(memoKey)
@@ -3407,6 +3598,23 @@ async function resolveFiles(
   }
 }
 
+/**
+ * What of `positive` reaches the ignored files under `reach`: each entry on
+ * its own, as `braceAlternatives` splits them. By the whole declaration,
+ * `['**', 'gen/*.ts']` took every ignored file in `gen`.
+ */
+function namingIgnored(
+  positive: readonly string[],
+  reach: readonly string[],
+): { takes: (rel: string) => boolean; mayHold: (rel: string) => boolean } {
+  const heads = new Set(reach)
+  const named = positive.flatMap(braceAlternatives).filter((g) => {
+    const own = reachOf([g])
+    return [...own.literals, ...own.prefixes].some((h) => heads.has(h))
+  })
+  return { takes: throughLinks(named, anyTaskGlob(asTrees(named))), mayHold: mayHoldMatch(named) }
+}
+
 /** The resolved files, plus the gitignored ones the declaration names outright. */
 function withIgnored(
   projectDir: string,
@@ -3418,11 +3626,17 @@ function withIgnored(
   cache: GitFilesCache | undefined,
 ): string[] {
   if (reach.length === 0) return [...resolved]
+  const named = namingIgnored(plan.positive, reach)
   const extra = ignoredInputs(
     projectDir,
     reach,
-    (rel) => inPlan(plan, rel, path.join(projectDir, rel)) && !nested(rel) && !ownWsOutput(rel),
     (rel) =>
+      named.takes(rel) &&
+      inPlan(plan, rel, path.join(projectDir, rel)) &&
+      !nested(rel) &&
+      !ownWsOutput(rel),
+    (rel) =>
+      named.mayHold(rel) &&
       plan.mayHold(rel) &&
       !excludedBeneath(plan.isExcluded, rel) &&
       !plan.ownOutput(rel) &&
@@ -3460,8 +3674,10 @@ function listingFor(
       !ownWsOutput(rel),
     nested,
     prefixes: plan.prefixes,
+    below: plan.below,
     literals: plan.literals,
     holdsNone: plan.holdsNone,
+    git: args.gitFilesCache,
   }
 }
 
@@ -3536,6 +3752,8 @@ export interface InputListing {
   nested: (rel: string) => boolean
   /** Root-relative directories a positive entry reaches, `''` for the root. */
   prefixes: readonly string[]
+  /** Whether an entry can match below the directory `rel`: `packages/*\/package.json` cannot in `packages/a/src`. */
+  below: (rel: string) => boolean
   /** The literal entries, each naming one path. */
   literals: readonly string[]
   /**
@@ -3543,9 +3761,17 @@ export interface InputListing {
    * `rel` (its own output folder): a name added there needs no `git ls-files`.
    */
   holdsNone?: (rel: string) => boolean
+  /** What the run knows of git: what it ignores, and whether it switched branches. */
+  git?:
+    | Pick<GitFilesCache, 'underIgnoredOutput' | 'knownIgnored' | 'noteIgnored' | 'switchedSince'>
+    | undefined
 }
 
-function reachOf(entries: readonly string[]): { prefixes: string[]; literals: string[] } {
+function reachOf(entries: readonly string[]): {
+  prefixes: string[]
+  literals: string[]
+  below: (rel: string) => boolean
+} {
   // Each alternative names what it would alone: whole, `{gen/a.txt,gen/b.txt}`
   // had no fixed prefix.
   const positive = entries.flatMap(braceAlternatives)
@@ -3557,6 +3783,7 @@ function reachOf(entries: readonly string[]): { prefixes: string[]; literals: st
   }
   return {
     prefixes: [...prefixes],
+    below: belowOf(positive),
     literals: positive.map(normalizeGlob).filter(isLiteralPattern).map(stripTrailingSlash),
   }
 }
@@ -3577,6 +3804,70 @@ function listedDirs(listed: readonly string[]): Set<string> {
   listedDirsMemo.set(listed, dirs)
   return dirs
 }
+
+/** `InputListing.below` for `positive`, one memo for every task declaring the same entries. */
+function belowOf(positive: readonly string[]): (rel: string) => boolean {
+  const key = JSON.stringify(positive)
+  const memo = belowMemo.get(key)
+  if (memo !== undefined) return memo
+  let globs: string[][] | undefined
+  const known = new Map<string, boolean>()
+  const below = (rel: string): boolean => {
+    let hit = known.get(rel)
+    if (hit === undefined) {
+      globs ??= asTrees(positive.map(normalizeGlob)).map((g) => g.split('/'))
+      const dir = rel.split('/')
+      hit = globs.some((g) => reachesBelow(g, dir))
+      known.set(rel, hit)
+    }
+    return hit
+  }
+  belowMemo.set(key, below)
+  return below
+}
+
+const belowMemo = new Map<string, (rel: string) => boolean>()
+
+/**
+ * The listed folders `l`'s entries reach, and the root: one walk for every
+ * task with the same entries, and only of what lies under or on the way to
+ * their fixed prefixes. Asking each folder of the workspace was tasks x folders.
+ */
+function reachedDirs(l: InputListing): readonly string[] {
+  let memo = reachedMemo.get(l.listed)
+  if (memo === undefined) {
+    const known = listedDirs(l.listed)
+    reachedMemo.set(l.listed, (memo = { sorted: [...known].sort(), byEntries: new Map() }))
+  }
+  const { sorted, byEntries } = memo
+  let dirs = byEntries.get(l.below)
+  if (dirs !== undefined) return dirs
+  const known = listedDirs(l.listed)
+  const found = new Set([''])
+  for (const prefix of l.prefixes) {
+    if (prefix === '') {
+      for (const dir of sorted) found.add(dir)
+      break
+    }
+    if (known.has(prefix)) found.add(prefix)
+    for (let i = prefix.lastIndexOf('/'); i > 0; i = prefix.lastIndexOf('/', i - 1))
+      if (known.has(prefix.slice(0, i))) found.add(prefix.slice(0, i))
+    const under = `${prefix}/`
+    for (let i = lowerBoundOf(sorted, under); sorted[i]?.startsWith(under) === true; i++)
+      found.add(sorted[i]!)
+  }
+  dirs = [...found].filter((dir) => dir === '' || l.below(dir))
+  byEntries.set(l.below, dirs)
+  return dirs
+}
+
+const reachedMemo = new WeakMap<
+  readonly string[],
+  { sorted: readonly string[]; byEntries: Map<InputListing['below'], readonly string[]> }
+>()
+
+const listingReaches = (l: InputListing, rel: string): boolean =>
+  reaches(l.prefixes, rel) && (rel === '' || l.below(rel))
 
 function reaches(prefixes: readonly string[], rel: string): boolean {
   return prefixes.some(
@@ -3625,11 +3916,12 @@ function addedTo(
     if (existsOnDisk(path.resolve(l.root, lit))) candidates.push(lit)
   }
   const known = listedDirs(l.listed)
-  for (const dir of known) {
+  let movedDir: string | undefined
+  for (const dir of reachedDirs(l)) {
     // The root holds every prefix: `gen/**` over a `gen/` that held no listed
     // file is reached through it.
-    const reached = reaches(l.prefixes, dir)
-    if (dir !== '' && (!reached || l.nested(`${dir}/`))) continue
+    const reached = dir !== '' || listingReaches(l, dir)
+    if (dir !== '' && l.nested(`${dir}/`)) continue
     const abs = dir === '' ? l.root : path.resolve(l.root, dir)
     let entries
     let moved
@@ -3637,6 +3929,7 @@ function addedTo(
       const st = dirStat(abs)
       if (st === undefined) continue
       moved = !before(st.ctimeMs, listedAt)
+      if (moved && reached) movedDir ??= abs
       if (quick && !moved) continue
       // Unmoved, only its folders are asked: the same ones while its ctime holds.
       entries = moved ? dirEntries(abs) : subdirsOf(abs, st.ctimeMs)
@@ -3649,7 +3942,7 @@ function addedTo(
       const rel = dir === '' ? e.name : `${dir}/${e.name}`
       if (e.isDirectory()) {
         if (known.has(rel) || e.name === 'node_modules' || l.nested(`${rel}/`)) continue
-        if (!reaches(l.prefixes, rel) || l.holdsNone?.(rel) === true) continue
+        if (!listingReaches(l, rel) || l.holdsNone?.(rel) === true || ignoredPath(l, rel)) continue
         // An unlisted directory this one did not gain: a name added in it, or
         // below, moved only its own ctime (an empty `src/gen/` the command
         // or an editor wrote into).
@@ -3665,21 +3958,55 @@ function addedTo(
             dirLinkInput(path.resolve(abs, e.name), undefined))) &&
         !l.nested(rel) &&
         !isInstalledPath(rel) &&
-        !keyFiles.has(path.resolve(abs, e.name))
+        !keyFiles.has(path.resolve(abs, e.name)) &&
+        !ignoredPath(l, rel)
       ) {
         candidates.push(rel)
       }
     }
   }
-  if (!candidates.some((c) => mayHoldNew(l, c, keyFiles, vxOwn))) return undefined
-  for (const rel of runGitLsFiles(l.root, listingEnv(l.root, l.workspaceRoot)).files) {
+  if (!candidates.some((c) => mayHoldNew(l, c, keyFiles, vxOwn)))
+    // A name that came and went: a tool's own temp file as a rule, but a file
+    // of the other branch when git switched there and back.
+    return movedDir !== undefined && l.git?.switchedSince(listedAt) === true ? movedDir : undefined
+  const env = listingEnv(l.root, l.workspaceRoot)
+  const byName =
+    candidates.length <= MAX_ASKED_PATHS && candidates.every((c) => ownedByRoot(l.root, c))
+  const { files } = runGitLsFiles(l.root, env, byName ? candidates : undefined)
+  for (const rel of files) {
     if (!candidates.some((c) => c === '' || rel === c || rel.startsWith(`${c}/`))) continue
     if (isInstalledPath(rel) || l.nested(rel)) continue
     const abs = path.resolve(l.root, rel)
     if (!l.isInput(rel) && !(l.linked(rel) && dirLinkInput(abs, undefined))) continue
     if (!keyFiles.has(abs) && isInputOnDisk(abs) && !vxOwn(abs)) return abs
   }
+  // Folders git named nothing in: ignored, as a rule. The next task asks not.
+  l.git?.noteIgnored(
+    l.root,
+    candidates.filter(
+      (c) =>
+        c !== '' &&
+        !files.some((f) => f.startsWith(`${c}/`)) &&
+        isDirectory(path.resolve(l.root, c)),
+    ),
+  )
   return undefined
+}
+
+/** Paths one `git ls-files` is asked for by name; past it, the whole folder is listed. */
+const MAX_ASKED_PATHS = 500
+
+/** Whether git ignores the root-relative `rel` whole, as far as the run knows. */
+const ignoredPath = (l: InputListing, rel: string): boolean =>
+  l.git !== undefined &&
+  (l.git.underIgnoredOutput(relPosix(l.workspaceRoot, path.join(l.root, rel))) ||
+    l.git.knownIgnored(path.join(l.root, rel)))
+
+/** Whether `root`'s git answers for `rel`: no repository of its own at it or on the way. */
+function ownedByRoot(root: string, rel: string): boolean {
+  for (let at = rel; at !== ''; at = at.slice(0, Math.max(0, at.lastIndexOf('/'))))
+    if (existsOnDisk(path.join(root, at, '.git'))) return false
+  return rel !== ''
 }
 
 /**
@@ -3786,15 +4113,19 @@ function mayHoldNew(
       return true
     }
     for (const e of entries) {
-      if (++seen > KNOWN_WALK_NAMES) return true
       const r = `${atRel}/${e.name}`
+      // A folder no input reaches holds none: 400 tasks each reading its own
+      // folder of one `gen/` walked them all, and past the cap each ran git.
+      if (e.isDirectory() && !listingReaches(l, r)) continue
+      if (++seen > KNOWN_WALK_NAMES) return true
       const abs = path.join(at, e.name)
       if (e.isDirectory()) {
-        if (e.name !== 'node_modules' && !l.nested(`${r}/`)) stack.push([abs, r])
+        if (e.name !== 'node_modules' && !l.nested(`${r}/`) && !ignoredPath(l, r))
+          stack.push([abs, r])
         continue
       }
       if (keyFiles.has(abs) || vxOwn(abs) || isInstalledPath(r) || l.nested(r)) continue
-      if (l.isInput(r) || (e.isSymbolicLink() && l.linked(r))) return true
+      if ((l.isInput(r) || (e.isSymbolicLink() && l.linked(r))) && !ignoredPath(l, r)) return true
     }
   }
   return false
@@ -3824,7 +4155,7 @@ function unlistedMoved(l: InputListing, abs: string, rel: string, listedAt: numb
     for (const e of entries) {
       if (!e.isDirectory() || e.name === 'node_modules') continue
       const r = `${atRel}/${e.name}`
-      if (!l.nested(`${r}/`) && reaches(l.prefixes, r)) stack.push([path.join(at, e.name), r])
+      if (!l.nested(`${r}/`) && listingReaches(l, r)) stack.push([path.join(at, e.name), r])
     }
   }
   return false
@@ -3859,7 +4190,7 @@ async function scanUnion(
   const roots = special === undefined ? undefined : new Set<string>()
   const dirs = special === undefined ? undefined : new Set<string>()
   const take = (rel: string): void => {
-    if (nested(rel) || excluded(rel)) return
+    if (nested(rel) || excluded(rel) || NFS_KEPT.test(rel)) return
     const abs = path.resolve(cwd, rel)
     const st = lstatOrAbsent(abs)
     if (st !== undefined && (st.isFile() || st.isSymbolicLink())) {
@@ -3867,7 +4198,9 @@ async function scanUnion(
       if (st.isSymbolicLink()) links.push(abs)
     } else if (st?.isDirectory() === true) {
       dirs?.add(abs)
-      if (emptyDirs !== undefined && readdirSync(abs).length === 0) emptyDirs.add(abs)
+      // A directory whose content a `!` leaves to another task is that task's.
+      if (emptyDirs !== undefined && !excluded(`${rel}/x`) && readdirSync(abs).length === 0)
+        emptyDirs.add(abs)
     } else if (st === undefined && rel.includes('\ufffd')) refuseUndecodableOutput(abs, clearing)
   }
   // A `<dir>/**` walk never yields its root, so an empty one would not be
@@ -3979,17 +4312,43 @@ async function scanUnion(
   // was empty.
   if (links.length > 0) {
     const sorted = [...matches].sort()
+    const holdsUnder = (dir: string): boolean =>
+      sorted[lowerBoundOf(sorted, `${dir}/`)]?.startsWith(`${dir}/`) === true
     for (const link of links) {
-      if (literals.has(link) && walkedHeads.has(link)) {
+      if (!(literals.has(link) && walkedHeads.has(link)) && !holdsUnder(link)) continue
+      const target = linkTarget(link)
+      if (target === undefined || !(holdsUnder(target) || emptyDirs?.has(target) === true)) {
         matches.delete(link)
         continue
       }
-      const under = `${link}/`
-      const at = sorted.findIndex((m) => m >= under)
-      if (at !== -1 && sorted[at]!.startsWith(under)) matches.delete(link)
+      const through = `${link}/`
+      // `rel/*.txt` names only some of what the link reaches: followed, then.
+      let whole = true
+      for (const m of matches)
+        if (m.startsWith(through) && !matches.has(`${target}/${m.slice(through.length)}`)) {
+          whole = false
+          break
+        }
+      if (!whole) {
+        matches.delete(link)
+        continue
+      }
+      // `current -> rel/2` beside `rel/**`: the files are outputs by their own
+      // names, so the link is one too. Followed, a hit wrote through it into
+      // another version's folder.
+      for (const set of [matches, dirs, emptyDirs])
+        for (const m of set ?? []) if (m.startsWith(through)) set!.delete(m)
     }
   }
   return matches
+}
+
+/** Where the link `abs` leads, spelled from its folder as `abs` spells it; undefined where nothing is. */
+function linkTarget(abs: string): string | undefined {
+  const real = realOrNull(abs)
+  const dir = realOrNull(path.dirname(abs))
+  if (real === null || dir === null) return undefined
+  return path.resolve(path.dirname(abs), path.relative(dir, real))
 }
 
 /** The refusal of an output directory this user cannot list, by its path from `cwd`. */

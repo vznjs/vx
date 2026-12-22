@@ -256,12 +256,7 @@ function describePlugins(
   return `${plugins.length} — ${parts.join('; ')}`
 }
 
+/** Not `untrackedCache`: git uses it for no `status` that names ignored files, as vx's does. */
 function renderGitStatusCache(c: InfoFacts['gitStatusCache']): string {
-  if (c === null) return '(unknown)'
-  if (c.fsmonitor && c.untrackedCache) return 'fsmonitor + untrackedCache on'
-  const missing = [
-    ...(c.fsmonitor ? [] : ['core.fsmonitor']),
-    ...(c.untrackedCache ? [] : ['core.untrackedCache']),
-  ]
-  return `${missing.join(', ')} off`
+  return c === null ? '(unknown)' : `core.fsmonitor ${c.fsmonitor ? 'on' : 'off'}`
 }
