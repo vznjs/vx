@@ -86,7 +86,7 @@ export const DESCRIPTIONS: Readonly<Record<string, string>> = {
   'plugins/vx-lockfile/':
     'bun(), pnpm(), npm() and yarn() read your lockfile, so each task is keyed on its own dependencies and an install re-runs only what it changed.',
   'plugins/vx-migrate/':
-    'Move a Turborepo, Nx, Vite Task or package.json scripts repo to vx with one command, or run it on vx as it is while you try vx.',
+    'Move a Turborepo, Nx or package.json scripts repo to vx with one command, or run it on vx as it is while you try vx.',
   'plugins/vx-otel/':
     'Send every vx run, its tasks, metrics and logs to any OpenTelemetry backend over OTLP.',
   'plugins/vx-sandbox/':

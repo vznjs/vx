@@ -18,13 +18,37 @@ Pick the vx you run, from `vx --version`. The list keeps only the releases after
 
 <Deeper level="details" title="In the next release">
 
+### Drop the migration from Vite Task
+
+`vx-migrate --from vite-task` → removed; a repo with `vite-plus` migrates from its package.json scripts.
+
+</Deeper>
+
+</div>
+
+<div data-release="v0.0.670">
+
+## v0.0.670
+
 ### Mark allowed failures in vx last, otel and vx-ci
 
 The local index resets once (schema v61), so vx last and vx why start over and the next run misses every task once.
 
-### Install the sandbox with its own bin
+</div>
+
+<div data-release="v0.0.669">
+
+## v0.0.669
+
+### Install the sandbox with the package's own bin
 
 `vx setup sandbox` → `@vzn/vx-sandbox install`: one command, with no vx, on a dev machine, CI or in a Dockerfile. It writes no CI cache key; cache its `--debs` folder yourself.
+
+</div>
+
+<div data-release="v0.0.668">
+
+## v0.0.668
 
 ### Name what vx setup sets up
 
@@ -34,9 +58,15 @@ The local index resets once (schema v61), so vx last and vx why start over and t
 
 `vx lock` refuses a task that sets `exec.sandbox` when no plugin in `.vx/workspace.ts` runs a sandbox: declare `sandbox()` from `@vzn/vx-sandbox`, or drop `exec.sandbox`.
 
-### Declare the sandbox plugin
+### Run exec.sandbox from the @vzn/vx-sandbox plugin
 
 `exec.sandbox` runs sandboxed only with `sandbox()` from `@vzn/vx-sandbox` in `plugins`; without it a task runs unsandboxed. `vx setup github|gitlab` is `vx setup`, from that plugin.
+
+</div>
+
+<div data-release="v0.0.666">
+
+## v0.0.666
 
 ### Drop the undeclared tool-state guard
 
@@ -66,7 +96,7 @@ A sandbox glob grant gives a folder it matches, not its contents. On Linux `read
 
 Write `src/**` for a folder's contents.
 
-### Let an affected answer name the moved dependencies
+### Key a task on the dependencies inputs.external names
 
 `FingerprintClaim.affected` returns Iterable&lt;string | ExternalMoved>, not Iterable&lt;string>.
 
@@ -84,13 +114,25 @@ The local index resets once (schema v60), so vx last and vx why start over and t
 
 `local()` and `LocalOptions` are gone from `@vzn/vx-dte`. To start workers on your machine, use `docker()`; on CI, use `github()` or `gitlab()`.
 
+</div>
+
+<div data-release="v0.0.664">
+
+## v0.0.664
+
 ### vx last lists aborted tasks
 
 Nothing to do. `vx last` lists a task that a stop or `--fail-fast` killed, with the same `aborted` status the run shows. A plugin that reads history rows can see `status: 'aborted'` there.
 
-### `WorkerRuntime.probe` takes the task's own PATH
+### Run runtime probes on the PATH exec.env.define sets
 
 `WorkerRuntime.probe` takes an optional fourth argument, path; answerRuntime an optional definedPath.
+
+</div>
+
+<div data-release="v0.0.663">
+
+## v0.0.663
 
 ### Runs read the lock only, never a config
 
@@ -107,6 +149,20 @@ Turbo's `futureFlags.githubActionsRemoteBaseRefFallback` is not read.
 A task with no `exec` and empty `inputs` is refused. Add `exec`, or drop `inputs` to make it a group.
 
 The `cache`, `outputs` and `inputs.stability` refusals of such a task name `exec`.
+
+<Deeper level="details" title="For plugin authors and server hosts">
+
+### A task with empty inputs needs exec: the JavaScript API
+
+`defineProject` types require `exec` beside a literal empty `inputs` list. `Cache.orphanStats()` also returns `missing` and `missingBytes`. `AffectedReason.kind` gains `'always'`.
+
+</Deeper>
+
+</div>
+
+<div data-release="v0.0.662">
+
+## v0.0.662
 
 ### Both locks have new versions, and vx lock refuses more
 
@@ -127,16 +183,6 @@ Declare it there, or take the link back (`!src/a`) and name its files in `inputs
 A plugin's `setup` that returns a value fails, and a `teardown` that returns one is warned. Close it in `teardown` and return nothing.
 
 ui.Column's object form has an optional `align`: a plugin that reads `column.align` handles `undefined`.
-
-<Deeper level="details" title="For plugin authors and server hosts">
-
-### A task with empty inputs needs exec: the JavaScript API
-
-`defineProject` types require `exec` beside a literal empty `inputs` list. `Cache.orphanStats()` also returns `missing` and `missingBytes`. `AffectedReason.kind` gains `'always'`.
-
-</Deeper>
-
-</Deeper>
 
 </div>
 

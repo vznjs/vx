@@ -22,7 +22,7 @@ export const MENU: Partial<Record<SectionId, MenuLink[]>> = {
     },
     { label: 'CI', href: 'docs/ci/', line: 'GitHub Actions, GitLab, affected runs.' },
     {
-      label: 'Migrate from Turbo, Nx or Vite Task',
+      label: 'Migrate from Turbo or Nx',
       href: 'docs/migrate/',
       line: 'Convert your config in one command.',
     },
