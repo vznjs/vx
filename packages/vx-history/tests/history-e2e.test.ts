@@ -490,6 +490,7 @@ describe('vx-history plugin end to end', () => {
       const r = Bun.spawnSync({
         cmd: [process.execPath, CORE_BIN, 'history', '--format', 'json'],
         cwd: root,
+        env: { ...process.env, NO_COLOR: '1' },
       })
       const { tasks } = JSON.parse(r.stdout.toString()) as {
         tasks: { id: string; runs: number; p50DurationMs: number | null }[]

@@ -94,6 +94,30 @@ describe('a server that is up', () => {
     expect(p.admit('app#e2e2', ['app#e2e'], budgets)).toBe(false)
   })
 
+  it("keeps it into the next run of `vx watch`, until the server's config changes", () => {
+    const next = (g: Map<string, TaskNode>) => {
+      const p = packed(600)
+      p.begin()
+      p.order([...g.values()], new Map())
+      return p
+    }
+    expect(next(graph).admit('lib#b', ['lib#a'], budgets)).toBe(false)
+    // Its own task, asked again, takes no second room.
+    expect(next(graph).admit('app#dev', ['lib#a', 'lib#b'], budgets)).toBe(true)
+    const p = next(graph)
+    expect(p.admit('lib#a', ['app#dev'], budgets)).toBe(true)
+    p.finished(graph.get('app#dev')!, false)
+    expect(p.admit('lib#b', ['lib#a'], budgets)).toBe(true)
+    const edited = new Map(graph)
+    edited.set('app#dev', {
+      ...graph.get('app#dev')!,
+      config: { exec: { command: 'y', persistent: {} } },
+    } as unknown as TaskNode)
+    expect(next(edited).admit('lib#b', ['lib#a'], budgets)).toBe(true)
+    edited.delete('app#dev')
+    expect(next(edited).admit('lib#b', ['lib#a'], budgets)).toBe(true)
+  })
+
   it('gives it back once nothing needs it, as core stops it then', () => {
     const p = packed(600)
     p.finished(graph.get('app#e2e')!, true)
@@ -123,12 +147,6 @@ describe('a server that is up', () => {
     const q = packed(600, asked)
     q.finished(asked.get('app#e2e')!, true)
     expect(q.admit('lib#b', ['lib#a'], budgets)).toBe(false)
-  })
-
-  it('one run’s servers are not the next run’s', () => {
-    const p = packed(600)
-    p.begin()
-    expect(p.admit('lib#b', ['lib#a'], budgets)).toBe(true)
   })
 })
 

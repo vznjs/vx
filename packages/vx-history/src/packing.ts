@@ -57,8 +57,12 @@ export class Packing {
   private nodes: readonly TaskNode[] = []
   private chains: ReadonlyMap<string, number> | undefined
   private readonly done = new Set<string>()
-  /** Servers that got ready: out of the running tasks, and still in memory. */
-  private readonly servers = new Set<string>()
+  /**
+   * Servers that got ready: out of the running tasks, and still in memory. Each
+   * with its config, as `vx watch` keeps one up into its next run while that is
+   * the same.
+   */
+  private readonly servers = new Map<string, string>()
   /** Who still needs each server or group, dropped from the end as they finish. */
   private dependants: Map<string, { requested: boolean; needing: TaskNode[] }> | undefined
   private held: string | undefined
@@ -73,12 +77,15 @@ export class Packing {
     this.nodes = nodes
     this.chains = chains
     this.dependants = undefined
+    if (this.servers.size === 0) return
+    const configs = new Map(nodes.map((n) => [n.id, n.config]))
+    for (const [id, config] of this.servers)
+      if (JSON.stringify(configs.get(id)) !== config) this.servers.delete(id)
   }
 
-  /** A run begins: one plugin serves every run of `vx watch`. */
+  /** A run begins: one plugin serves every run of `vx watch`, and its servers outlive each. */
   begin(): void {
     this.done.clear()
-    this.servers.clear()
     this.dependants = undefined
     this.held = undefined
     this.left = undefined
@@ -87,9 +94,10 @@ export class Packing {
   finished(node: TaskNode, ok: boolean): void {
     this.done.add(node.id)
     if (ok && node.config.exec?.persistent !== undefined && this.reservations.has(node.id))
-      this.servers.add(node.id)
+      this.servers.set(node.id, JSON.stringify(node.config))
+    else this.servers.delete(node.id)
     this.left?.take(node.id)
-    for (const s of this.servers) if (!this.serves(s)) this.servers.delete(s)
+    for (const s of this.servers.keys()) if (!this.serves(s)) this.servers.delete(s)
   }
 
   admit(id: string, running: readonly string[], budgets: Budgets): boolean {
@@ -100,7 +108,12 @@ export class Packing {
       return true
     }
     if (this.held === id) this.held = undefined
-    const beside = this.servers.size === 0 ? running : [...this.servers, ...running]
+    // Up since the last run: its memory is counted already.
+    if (this.servers.has(id)) return true
+    const beside =
+      this.servers.size === 0
+        ? running
+        : [...this.servers.keys(), ...running.filter((r) => !this.servers.has(r))]
     if (admits(id, beside, this.reservations, budgets))
       // Not into the room a held task waits for.
       return (
