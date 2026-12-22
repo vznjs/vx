@@ -15,9 +15,9 @@ export default defineProject({ tasks: { t: { inputs: { files: ['src/**'] }, exec
 X
 }
 git init -q; vx(){ bun "$R/packages/vx/src/bin.ts" "$@"; }
-t '{}'; vx lock >/dev/null 2>&1 || vx lock; git add -A; git commit -qm x; echo "== plain sandbox"; vx run a#t --force 2>&1 | grep -vE '^ *$' | head -12
-t '{ hermetic: true }'; vx lock >/dev/null; echo "== hermetic"; vx run a#t --force 2>&1 | grep -vE '^ *$' | head -20
+t '{}'; vx lock >/dev/null 2>&1 || vx lock; git add -A; git commit -qm x; echo "== plain sandbox"; vx run packages/a#t --force 2>&1 | grep -vE '^ *$' | head -12
+t '{ hermetic: true }'; vx lock >/dev/null; echo "== hermetic"; vx run packages/a#t --force 2>&1 | grep -vE '^ *$' | head -20
 rm -rf /tmp/w; mkdir -p /tmp/w; B=$(command -v bwrap); printf '#!/bin/bash\nprintf "%%s\\n" "$@" > /tmp/w/$$\nexec %s "$@"\n' "$B" > /tmp/w/bwrap; chmod +x /tmp/w/bwrap
-PATH=/tmp/w:$PATH vx run a#t --force >/dev/null 2>&1; cd /tmp/w; for f in [0-9]*; do grep -q setsid $f && { echo "== bwrap args"; grep -v seccomp $f | tr '\n' ' ' | sed 's/ --/\n--/g' | grep -vE "chdir|setenv" | cut -c1-200 | head -90; break; }; done
+PATH=/tmp/w:$PATH vx run packages/a#t --force >/dev/null 2>&1; cd /tmp/w; for f in [0-9]*; do grep -q setsid $f && { echo "== bwrap args"; grep -v seccomp $f | tr '\n' ' ' | sed 's/ --/\n--/g' | grep -vE "chdir|setenv" | cut -c1-200 | head -90; break; }; done
 echo "== links"; ls -la /usr/bin/setsid /bin/busybox /bin/sh /lib/ld-musl* /usr/lib/ld-musl* 2>&1; ls -ld /bin /lib /sbin
 echo "== ldd of several"; ldd /bin/bash /usr/bin/strace /usr/bin/socat 2>&1 | head -20; echo "-- strace alone"; ldd "$(command -v strace)"
