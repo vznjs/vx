@@ -1,4 +1,4 @@
-import { readFileSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
 import type { ProjectConfig, WorkspaceConfig } from '../config.js'
 import {
@@ -29,6 +29,7 @@ import {
   type ImportRound,
   importRound,
   mayImportLocal,
+  packageOf,
   unprovidedBareImports,
 } from './config-imports.js'
 import { readOnce, unreadable } from './load-reads.js'
@@ -493,7 +494,13 @@ export function configLoadError(err: unknown, configPath: string, kind: string):
     return new UserError(`${kind} config ${configPath}: ${what}: ${message}`)
   }
   if (name === 'ResolveMessage') {
-    const spec = /Cannot find (?:package|module) ['"]([^'"]+)['"]/.exec(message)?.[1]
+    const named = /Cannot find (?:package|module) ['"]([^'"]+)['"]/.exec(message)?.[1]
+    // The message names the package alone where its `exports` lack the subpath.
+    const { specifier } = err as { specifier?: unknown }
+    const spec =
+      named !== undefined && typeof specifier === 'string' && specifier.startsWith(`${named}/`)
+        ? specifier
+        : named
     const what = spec === undefined ? message.replace(BUST_QUERY, '') : `cannot find '${spec}'`
     // The package the specifier names (`@vzn/vx-otel/x` → `@vzn/vx-otel`): a
     // missing plugin was told to install core.
@@ -501,7 +508,9 @@ export function configLoadError(err: unknown, configPath: string, kind: string):
       spec?.startsWith('@vzn/vx') === true
         ? `; add ${spec.split('/').slice(0, 2).join('/')} to the workspace's devDependencies and install`
         : ''
-    return new UserError(`${kind} config ${configPath}: ${what}${hint}`)
+    return new UserError(
+      `${kind} config ${configPath}: ${what}${hint || (spec === undefined ? '' : unbuiltNote(spec, configPath))}`,
+    )
   }
   if (name === 'BuildMessage') {
     const pos = (err as { position?: BuildPosition | null }).position ?? {}
@@ -518,6 +527,45 @@ export function configLoadError(err: unknown, configPath: string, kind: string):
     return new UserError(`${kind} config ${where}: ${message}`)
   }
   return null
+}
+
+/**
+ * What an installed package is missing, when an import of it did not resolve:
+ * a workspace package with `exports: './dist/index.js'` before its build.
+ */
+function unbuiltNote(spec: string, configPath: string): string {
+  if (/^[./]/.test(spec)) return ''
+  const pkg = packageOf(spec)
+  for (let dir = path.dirname(configPath); ; dir = path.dirname(dir)) {
+    const at = path.join(dir, 'node_modules', pkg)
+    let manifest: { exports?: unknown; module?: unknown; main?: unknown }
+    try {
+      manifest = JSON.parse(readFileSync(path.join(at, 'package.json'), 'utf8')) ?? {}
+    } catch {
+      if (dir === path.dirname(dir)) return ''
+      continue
+    }
+    const sub = `.${spec.slice(pkg.length)}`
+    const { exports } = manifest
+    const listed: Record<string, unknown> =
+      typeof exports === 'object' && Object.keys(exports ?? {}).some((k) => k.startsWith('.'))
+        ? (exports as Record<string, unknown>)
+        : { '.': exports ?? manifest.module ?? manifest.main }
+    if (exports !== undefined && !(sub in listed))
+      return Object.keys(listed).some((k) => k.includes('*'))
+        ? ''
+        : ` — ${pkg} is installed, but its package.json exports no "${sub}"`
+    const file = targets(listed[sub]).find((t) => !existsSync(path.join(at, t)))
+    return file === undefined
+      ? ''
+      : ` — ${pkg} is installed, but its ${file} is not there: build it first, or export its source`
+  }
+}
+
+/** Each file an `exports` entry may lead to, whatever the condition. */
+function targets(entry: unknown): string[] {
+  if (typeof entry === 'string') return [entry]
+  return entry !== null && typeof entry === 'object' ? Object.values(entry).flatMap(targets) : []
 }
 
 /**
@@ -1482,8 +1530,9 @@ export async function loadWorkspaceConfig(root: string): Promise<WorkspaceConfig
         ? err
         : loadFailure(err, configPath, 'Workspace')
     }
-    if (mod.plugins?.some(isSkippedPlugin) === true)
-      mod = { ...mod, plugins: mod.plugins.filter((p) => !isSkippedPlugin(p)) }
+    // `find`, not `some`, which steps over a hole (`[a(), , b()]`).
+    if ((mod.plugins?.findIndex(isSkippedPlugin) ?? -1) >= 0)
+      mod = { ...mod, plugins: mod.plugins!.filter((p) => !isSkippedPlugin(p)) }
     // Set by a load that succeeded: a failed one may have left nothing in
     // the registry, and its fix must not be refused.
     if (since === undefined) workspaceLoadedAt.set(configPath, startedAt)

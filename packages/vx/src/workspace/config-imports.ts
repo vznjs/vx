@@ -48,7 +48,7 @@ export function hasEsmExport(source: string, loader: 'ts' | 'js'): boolean {
 }
 
 /** The package a bare specifier names: `@scope/name` or the first segment. */
-function packageOf(spec: string): string {
+export function packageOf(spec: string): string {
   const parts = spec.split('/')
   return spec.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0]!
 }

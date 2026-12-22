@@ -89,6 +89,11 @@ describe('a brace of one alternative', () => {
     expect(refusal({ files: ['src/**', '.gitignore', '.github/**'] })).toBe('accepted')
   })
 
+  it('an exclusion of .git, which git leaves out anyway, is accepted', () => {
+    expect(refusal({ files: ['src/**', '!.git', '!.git/**'] })).toBe('accepted')
+    expect(refusal({ files: [], workspaceFiles: ['src/**', '!.git/**'] })).toBe('accepted')
+  })
+
   it('control: the escaped form selects the braces, two alternatives select both', async () => {
     expect(await resolve({ files: ['src/\\{b\\}.ts'] })).toEqual(['pkg/src/{b}.ts'])
     expect(await resolve({ files: ['src/{b,c}.ts'] })).toEqual(['pkg/src/b.ts', 'pkg/src/c.ts'])

@@ -466,11 +466,37 @@ export function isSkippedPlugin(p: unknown): p is undefined | null | false {
   return p === undefined || p === null || p === false
 }
 
+/**
+ * `['a', , 'b']`: the array checks skip a hole, and the code past them reads
+ * it. A project config's is refused by the JSON rule.
+ */
+function assertNoHole(value: unknown, where: string, configPath: string): void {
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      if (!(i in value))
+        throw new UserError(
+          `${configPath}: \`${where}[${i}]\` is empty: remove the comma that leaves it out`,
+        )
+      assertNoHole(value[i], `${where}[${i}]`, configPath)
+    }
+  } else if (plainObject(value)) {
+    let fields: [string, unknown][] = []
+    try {
+      fields = Object.entries(value)
+    } catch {
+      // quiet: a proxy's trap; the field's own check says so
+    }
+    for (const [k, v] of fields) assertNoHole(v, `${where}.${k}`, configPath)
+  }
+}
+
 export function validateWorkspace(config: WorkspaceConfig, configPath: string): void {
   // No JSON-data rule here, unlike `validateProjectConfig`: `plugins` holds
   // objects of functions by design, the file is evaluated in-process on
   // every load (never through the config worker), and no key folds its JSON.
   assertKnownFields(config, WORKSPACE_FIELDS, configPath)
+  for (const [key, value] of Object.entries(config))
+    if (key !== 'plugins') assertNoHole(value, key, configPath)
   for (const group of SETTING_GROUPS) {
     if (config[group] !== undefined) validateSettingsAt(config[group], group, configPath)
   }
@@ -2059,7 +2085,8 @@ function assertInputGlob(glob: string, where: string): void {
         `or ${JSON.stringify(glob.replace(m[0], `\\{${inner}\\}`))} for the braces themselves.`,
     )
   }
-  if (glob.replace(/^!/, '').split('/').includes('.git')) {
+  // `!.git` asks for what git does already.
+  if (!glob.startsWith('!') && glob.split('/').includes('.git')) {
     throw new UserError(
       `${where}: "${glob}" names a path under .git, which git never lists, so it keys nothing — ` +
         `inputs are the workspace's files`,
