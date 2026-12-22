@@ -124,7 +124,7 @@ Bun.spawn = (cmd, opts) => {
 
   it('a run that spawns no task starts no guard', async () => {
     // The guard is the price of a spawn, not of a run: a warm run pays
-    // nothing. A preload logs every Bun.spawn's argv0; the guard's is
+    // nothing. A preload logs every Bun.spawn's name; the guard's $0 is
     // `vx-group-guard`.
     const log = path.join(root, 'spawns.log')
     const preload = path.join(root, 'log-spawns.ts')
@@ -133,7 +133,7 @@ Bun.spawn = (cmd, opts) => {
       `import { appendFileSync } from 'node:fs'
 const spawn = Bun.spawn
 Bun.spawn = (cmd, opts) => {
-  appendFileSync(${JSON.stringify(log)}, String(opts?.argv0 ?? cmd[0]) + '\\n')
+  appendFileSync(${JSON.stringify(log)}, String(cmd.at(-1) === 'vx-group-guard' ? cmd.at(-1) : (opts?.argv0 ?? cmd[0])) + '\\n')
   return spawn(cmd, opts)
 }
 `,
