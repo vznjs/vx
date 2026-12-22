@@ -171,6 +171,56 @@ const linked = (id: string, chained: boolean) =>
     ],
   })
 
+/** a's folder links to a shared one; `chained`: the file itself is a link in there. */
+const watched = (id: string, chained: boolean) =>
+  defineCase({
+    id,
+    category: 'watch',
+    kind: 'correctness',
+    title: chained
+      ? 'Watch hears an edit of a file that a link in a linked folder leads to'
+      : 'Watch hears an edit of a file in a linked folder',
+    why: 'The task reads the file through its own folder, so its inputs hold it. A save there must rerun the task while watch is on.',
+    from: FROM,
+    workspace: {
+      projects: {
+        a: {
+          tasks: {
+            build: {
+              command: 'mkdir -p dist && cat src/cfg/base.txt > dist/o.txt',
+              inputs: ['src/**'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'src/a.txt': 'a\n', '.gitignore': 'dist/\n' },
+        },
+      },
+      files: {
+        'shared/cfg/own.txt': 'o\n',
+        [chained ? 'shared/base.txt' : 'shared/cfg/base.txt']: '1\n',
+      },
+    },
+    steps: [
+      {
+        link: {
+          'packages/a/src/cfg': '../../../shared/cfg',
+          ...(chained ? { 'shared/cfg/base.txt': '../base.txt' } : {}),
+        },
+      },
+      { commit: 'links' },
+      {
+        watch: 'build',
+        phases: [
+          { expect: { files: { 'packages/a/dist/o.txt': '1\n' } } },
+          {
+            write: { [chained ? 'shared/base.txt' : 'shared/cfg/base.txt']: '2\n' },
+            expect: { files: { 'packages/a/dist/o.txt': '2\n' } },
+          },
+        ],
+      },
+    ],
+  })
+
 export default [
   reaches(
     'cache/finder-uncached-generator-behind-a-commandless-build',
@@ -253,4 +303,6 @@ export default [
   linked('affected/finder-link-inside-a-linked-folder-selects-the-reader', true),
   // The control: the linked folder holds the file itself.
   linked('affected/finder-file-inside-a-linked-folder-selects-the-reader', false),
+  watched('watch/finder-link-inside-a-linked-folder-reruns', true),
+  watched('watch/finder-file-inside-a-linked-folder-reruns', false),
 ]

@@ -1,4 +1,6 @@
 {
+  "watch/finder-link-inside-a-linked-folder-reruns": "major",
+  "watch/finder-file-inside-a-linked-folder-reruns": "major",
   "affected/finder-link-inside-a-linked-folder-selects-the-reader": "major",
   "affected/finder-file-inside-a-linked-folder-selects-the-reader": "major",
   "watch/finder-ignored-env-link-edit-reruns": "major",
