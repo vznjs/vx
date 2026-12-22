@@ -525,25 +525,26 @@ describe('migrateScripts', () => {
     expect(notes({ name: 'r', scripts: { lint: 'eslint .' } })).toEqual([
       'r (the workspace root) not mapped: its scripts run the workspace; declare its own tasks in its vx.config by hand',
     ])
-    // vuejs/core: a nameless root's vx.config is skipped, so the note says
-    // to name it first; an empty name is no name.
-    const nameless =
-      'package.json (the workspace root) not mapped: its scripts run the workspace; declare its own tasks in its vx.config by hand, after giving its package.json a "name"'
-    expect(notes({ scripts: { lint: 'eslint .' } })).toEqual([nameless])
-    expect(notes({ name: '', scripts: { lint: 'eslint .' } })).toEqual([nameless])
     expect(notes({ name: 'r', scripts: { lint: '' } })).toEqual([])
     expect(notes({ name: 'r', scripts: [] })).toEqual([])
     expect(notes({ name: 'r' })).toEqual([])
     expect(notes()).toEqual([])
-    // D-87, react: a nameless root whose scripts would map says so, and
-    // how many; a hook rides with its script and is not counted.
-    const at = (outside: Record<string, unknown>) =>
-      migrateScripts([meta], outside, '/w').notes.filter((n) => n.includes('the workspace root'))
-    expect(at({ scripts: { prelint: 'echo', lint: 'eslint .', dev: 'pnpm -r dev' } })).toEqual([
-      'package.json (the workspace root) not mapped: it has no "name", and vx names a project by it; give it one and run `vx-migrate` again to map 1 of its scripts (lint)',
-    ])
-    // CONTROL: nothing that would map keeps the old note.
-    expect(at({ scripts: { dev: 'pnpm -r dev' } })).toEqual([nameless])
+    // A root without a name is `//`, mapped like any other (react's 30
+    // scripts, vuejs/core's); an empty name is no name.
+    for (const name of [{}, { name: '' }]) {
+      const plan = migrateScripts(
+        [meta],
+        { ...name, scripts: { prelint: 'echo', lint: 'eslint .', dev: 'pnpm -r dev' } },
+        '/w',
+      )
+      expect(plan.projects.find((p) => p.dir === '/w')).toMatchObject({
+        name: '//',
+        tasks: [{ name: 'lint' }],
+      })
+      expect(plan.notes.filter((n) => n.includes('the workspace root'))[0]).toStartWith(
+        'package.json (the workspace root): its scripts that check the whole workspace are its tasks',
+      )
+    }
   })
 
   it('a cycle of builds waits on the builds outside it, never on `^build` (nuxt)', () => {
@@ -2535,19 +2536,17 @@ describe('vx init on a workspace with no scripts', () => {
     }
   })
 
-  it('names the root when a single package has no name (M-54)', async () => {
+  it('maps a single package without a name (M-54)', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'vx-init-nameless-root-'))
     try {
       await writeFile(
         path.join(root, 'package.json'),
         JSON.stringify({ private: true, scripts: { build: 'tsc' } }),
       )
-      const lines = (await vx(root, ['init', '--dry'])).out.split('\n')
-      expect(row(lines.join('\n'), 'note').filter((l) => l.startsWith('not mapped'))).toEqual([
-        'not mapped: the root — its package.json has no "name", and vx names a project by it; give it one and run `vx-migrate` again',
-      ])
-      // The scripts exist: the headline said there were none (M-59).
-      expect(row(lines.join('\n'), 'tasks')).toEqual(['none: no package.json script became a task'])
+      const out = (await vx(root, ['init', '--dry'])).out
+      expect(row(out, 'files')).toContain('vx.config.ts')
+      expect(out).toContain('//#build')
+      expect(out).not.toContain('not mapped')
     } finally {
       await rm(root, { recursive: true, force: true })
     }

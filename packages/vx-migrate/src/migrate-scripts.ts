@@ -947,11 +947,14 @@ export function migrateScripts(
   const lifecycleBuilds: [string, string, string][] = []
   // The rest check the whole workspace (`lint: oxlint.`, `test: vitest`): `vx run
   // lint` found no project in remix, wagmi or element-plus. Such a script maps
-  // onto the root, when the root has a name (vx skips a nameless one's config),
-  // no config of its own, and no member declares the task, so `--all` never
+  // onto the root, when it has no config of its own and no member declares the task, so `--all` never
   // runs one check twice.
   const outsideName =
-    typeof outside?.['name'] === 'string' && outside['name'] !== '' ? outside['name'] : undefined
+    outside === undefined
+      ? undefined
+      : typeof outside['name'] === 'string' && outside['name'] !== ''
+        ? outside['name']
+        : '//'
   // insomnia's root is named as its `packages/insomnia`: a root config made it
   // a project, and every later run was refused for the duplicate.
   const clash = outsideName === undefined ? undefined : metas.find((m) => m.name === outsideName)
@@ -1070,16 +1073,12 @@ export function migrateScripts(
   const rootName =
     root !== undefined && !runsAny(scriptsOf(root))
       ? undefined
-      : (root?.name ??
-        (outsideRuns
-          ? typeof outside?.['name'] === 'string' && outside['name'] !== ''
-            ? outside['name']
-            : 'package.json'
-          : undefined))
+      : (root?.name ?? (outsideRuns ? outsideName : undefined))
+  const rootLabel = rootName === '//' ? 'package.json' : rootName
   if (rootName !== undefined && rootMapped > 0) {
     const { runs, shared } = leftOut(rootMeta!)
     notes.push(
-      `${rootName} (the workspace root): its scripts that check the whole workspace are its tasks` +
+      `${rootLabel} (the workspace root): its scripts that check the whole workspace are its tasks` +
         (runs.length > 0
           ? `; left out as running the members (${membersExample(rootMeta && rootManager(rootMeta.dir, hookMemo))}, a runner): ${listed(runs)}`
           : '') +
@@ -1092,19 +1091,9 @@ export function migrateScripts(
     notes.push(
       `${clash.name} (the workspace root) not mapped: ${relPosix(outsideDir, clash.dir)} has the same "name", and vx names a project by it; rename the root's and run \`vx-migrate\` again to map ${would.length} of its scripts (${would.slice(0, 8).join(', ')}${would.length > 8 ? ', …' : ''})`,
     )
-  } else if (rootName === 'package.json' && outsideDir !== undefined && unnamedMaps().length > 0) {
-    // react's nameless root: "its scripts run the workspace" was not why, and
-    // 30 of its scripts (`build`, `lint`, `test`) map once it has a name.
-    const would = unnamedMaps()
-    notes.push(
-      `package.json (the workspace root) not mapped: it has no "name", and vx names a project by it; give it one and run \`vx-migrate\` again to map ${would.length} of its scripts (${would.slice(0, 8).join(', ')}${would.length > 8 ? ', …' : ''})`,
-    )
   } else if (rootName !== undefined && !(rootKept && mapsOf(root) > 0)) {
-    // A nameless root's vx.config is skipped (vx names projects by their
-    // manifest's name), so the hand-written one needs a name first (vuejs/core).
     notes.push(
-      `${rootName} (the workspace root) not mapped: its scripts ${rootLeftOut()}; declare its own tasks in its vx.config by hand` +
-        (rootName === 'package.json' ? ', after giving its package.json a "name"' : ''),
+      `${rootLabel} (the workspace root) not mapped: its scripts ${rootLeftOut()}; declare its own tasks in its vx.config by hand`,
     )
   }
   const mapped = metas.filter((m) => m !== root)

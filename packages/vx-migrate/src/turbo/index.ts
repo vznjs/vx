@@ -254,10 +254,13 @@ const textOf = (file: string): Promise<string> =>
  * `turbo.json` / `turbo.jsonc`, every package manifest, the root's,
  * `.yarnrc.yml`, `.npmrc`, `pnpm-workspace.yaml` and the microfrontends configs.
  */
-async function run(root: string, projects: readonly ProjectMeta[]): Promise<AdoptionRun> {
-  const dirs = [root, ...projects.map((m) => m.dir)]
-  const [metas, configs, yarnrc, rootManifest, hookConfigs] = await Promise.all([
-    withManifests(projects),
+async function run(root: string, all: readonly ProjectMeta[]): Promise<AdoptionRun> {
+  // Turborepo runs no script of a member without a name.
+  const metas = (await withManifests(all)).filter(
+    (m) => m.packageJson.name || path.resolve(m.dir) === path.resolve(root),
+  )
+  const dirs = [root, ...metas.map((m) => m.dir)]
+  const [configs, yarnrc, rootManifest, hookConfigs] = await Promise.all([
     Promise.all(
       dirs.flatMap((d) => ['turbo.json', 'turbo.jsonc'].map((f) => textOf(path.join(d, f)))),
     ),

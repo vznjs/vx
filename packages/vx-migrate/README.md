@@ -1403,11 +1403,9 @@ For example, `"build": "tsc -b"` becomes a `build` task that runs `tsc -b` after
 
 - The single-project message starts `package.json declares no workspaces …`.
 - A workspace whose globs match no `package.json` gets a note naming them.
-- A nameless member, or two sharing a name, is matched and named on its own line instead.
+- Two members sharing a name are matched, and named on their own line instead.
 - So is a member directory whose name is not valid UTF-8, its bytes escaped, since no path names it.
 - That line reads `packages/x\xff: the directory's name is not valid UTF-8, so its package.json cannot be read — rename it`.
-- When such skipped scripts are all there is, the report's `tasks` row reads `none: no package.json script became a task`.
-- It does not say there are none.
 - `pnpm-workspace.yaml` may list the members while the root `package.json`'s `workspaces` lists other globs.
 - Then the note names the unread list: pnpm reads only the yaml, while bun, npm and yarn read `package.json`.
 
@@ -1562,7 +1560,7 @@ import type { ProjectConfig } from '@vzn/vx/config'
 - Examples: `pnpm -r build`, `--filter`, `-C` (pnpm's `pn` alias included), Yarn's `--cwd` and `yarn workspace <name>`, npm's `--prefix`.
 - Also npm's and Yarn's workspace flags, a `cd` into or above a member, turbo, nx, lerna, `vp run`, and vx itself.
 - The rest check the whole workspace (`lint: oxlint .`, `test: vitest`). They become the root's own tasks, in a root vx.config.
-- That needs a root `"name"` (vx skips a nameless root's config) and no root config of its own.
+- That needs no root config of its own. A root without a `"name"` is the project `//`.
 - A single-package repo's root is its project, and maps.
 
 <details><summary>Details</summary>
@@ -1579,7 +1577,6 @@ import type { ProjectConfig } from '@vzn/vx/config'
 - With nothing mapped, it names the root whenever it has a script that is no lifecycle hook (`postinstall`, `prepare`).
 - That holds whether the root is a member or not; pnpm's root is not.
 - It says why: its scripts run the workspace, or share a member's task name (listed), or both.
-- It tells a root with no `"name"` to add one first (vuejs/core), naming the scripts that would then map (react).
 - It tells a root whose `"name"` a member also carries to rename it (insomnia).
 - A root config would make the workspace refuse every run for the duplicate.
 - A lone root beside a `lerna.json` (Lerna-classic: packages listed there, not in `workspaces`) gets a note naming the `workspaces` globs to add.
@@ -1587,9 +1584,9 @@ import type { ProjectConfig } from '@vzn/vx/config'
 
 </details>
 
-**Members' scripts.** A member whose package.json has no `name` is no project.
+**Members' scripts.** A member whose package.json has no `name` is a project named by its path, such as `packages/demo`.
 
-- One with a script is named in the report, to be given a name (remix's `packages/component/bench`).
+- In a Turborepo repo it is left out and named in the report, as Turborepo runs no package without a name. `turbo()` leaves it out too.
 - A member's script that runs another member's work keeps its command, and gets a TODO naming that part.
 - Examples: `pnpm -C ../pinia run build`, `yarn workspace <name>`, `-r` / `--filter`, npm's `-w`.
 - Also a `cd`, `-C`, `--cwd` or `--prefix` into another member.
