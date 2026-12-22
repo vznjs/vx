@@ -1,0 +1,152 @@
+--- a/packages/vx-sandbox/src/bridges.ts
++++ b/packages/vx-sandbox/src/bridges.ts
+@@ -201,32 +201,120 @@
+   return port.toString(16).toUpperCase().padStart(4, '0')
+ }
+ 
++/** Where the host says which reached ports have a server: `+ 5432`, `- 5432`, one a line. */
++function reachStateSocket(tag: string): string {
++  return path.join(taskTmpdir(tag), `vx-reach-${tag}.sock`)
++}
++
+ /**
+  * The task's side of a reached loopback port (`network: ['localhost:4173']`),
+  * in front of the user command: a listener on the port in the task's own
+  * namespace (127.0.0.1, and ::1 where the host has IPv6: a client that
+  * resolves `localhost` to ::1 first is refused there otherwise), relaying
+- * each connection to the unix socket the host's side holds, with a retry
+- * as the host's side of a port bridge has. Then a wait, bounded at ~5 s
+- * as `proxyBridgeWait`'s, until each listens: the client dials at once.
++ * each connection to the unix socket the host's side holds. It listens only
++ * while something on the host does (`watchReached`): a step that waits for
++ * a port saw it open with no server there, and the tests after it failed.
++ * The command starts once the first word from the host is acted on, at most
++ * ~5 s as `proxyBridgeWait`'s.
+  */
+ export function reachBridgeInner(ports: readonly number[], tag: string, ipv6: boolean): string {
+-  const listens = ports.flatMap((p) => {
++  const grep = tool('grep')
++  const sleep = tool('sleep')
++  const listening = (p: number): string =>
++    `${grep} -qsE ':${procNetPort(p)} [0-9A-F]+:0000 0A' /proc/net/tcp`
++  const cases = ports.map((p) => {
+     const to = shellQuote(`UNIX-CONNECT:${reachBridgeSocket(tag, p)},retry=40,interval=0.25`)
+-    return [
+-      `${tool('socat')} TCP4-LISTEN:${p},bind=127.0.0.1,fork,reuseaddr ${to} >/dev/null 2>&1 &`,
++    const listens = [
++      `${tool('socat')} TCP4-LISTEN:${p},bind=127.0.0.1,fork,reuseaddr ${to} >/dev/null 2>&1 & l${p}=$!;`,
+       ...(ipv6
+         ? [
+-            `${tool('socat')} TCP6-LISTEN:${p},bind=[::1],ipv6only=1,fork,reuseaddr ${to} >/dev/null 2>&1 &`,
++            `${tool('socat')} TCP6-LISTEN:${p},bind=[::1],ipv6only=1,fork,reuseaddr ${to} >/dev/null 2>&1 & l${p}="$l${p} $!";`,
+           ]
+         : []),
+-    ]
++    ].join(' ')
++    return (
++      `+${p}) [ -n "$l${p}" ] || { ${listens} i=0; until ${listening(p)}; do [ $i -ge 500 ] && break; i=$((i+1)); ${sleep} 0.01; done; };; ` +
++      `-${p}) [ -z "$l${p}" ] || { kill $l${p}; l${p}=; };;`
++    )
+   })
+-  const waits = ports.map(
+-    (p) =>
+-      `( i=0; until ${tool('grep')} -qsE ':${procNetPort(p)} [0-9A-F]+:0000 0A' /proc/net/tcp; do [ $i -ge 500 ] && break; i=$((i+1)); ${tool('sleep')} 0.01; done );`,
++  const ready = shellQuote(`${reachStateSocket(tag)}.set`)
++  return (
++    `${tool('socat')} -u ${shellQuote(`UNIX-CONNECT:${reachStateSocket(tag)},retry=40,interval=0.05`)} STDOUT 2>/dev/null | ` +
++    `( trap 'kill $(jobs -p) 2>/dev/null' EXIT; while read -r w; do case $w in ${cases.join(' ')} =) : > ${ready};; esac; done ) & ` +
++    `trap 'kill $(jobs -p) 2>/dev/null' EXIT; ` +
++    `( i=0; until [ -e ${ready} ]; do [ $i -ge 500 ] && break; i=$((i+1)); ${sleep} 0.01; done );`
+   )
+-  return `${listens.join(' ')} trap 'kill $(jobs -p) 2>/dev/null' EXIT; ${waits.join(' ')}`
++}
++
++/** The ports of `ports` some listener on this machine's loopback holds, from /proc/net. */
++function served(ports: readonly number[]): Set<number> {
++  const loop = /^(0100007F|0{8}|0{32}|0{24}01000000|0{16}FFFF00000100007F)$/
++  const held = new Set<string>()
++  for (const file of ['/proc/net/tcp', '/proc/net/tcp6']) {
++    let table: string
++    try {
++      table = readFileSync(file, 'utf8')
++    } catch {
++      continue
++    }
++    for (const line of table.split('\n')) {
++      const f = line.trim().split(/\s+/)
++      if (f[3] !== '0A' || f[1] === undefined) continue
++      const [addr, port] = f[1].split(':')
++      if (loop.test(addr!)) held.add(port!)
++    }
++  }
++  return new Set(ports.filter((p) => held.has(procNetPort(p))))
++}
++
++const reachWatches = new Map<string, () => void>()
++
++/**
++ * Tells the task's side which reached ports have a server, as it connects
++ * and on each change, read ten times a second. Where /proc is not this
++ * process's own every port reads as served, as before.
++ */
++function watchReached(ports: readonly number[], tag: string): void {
++  const now = (): Set<number> => (procfsIsOwn() ? served(ports) : new Set(ports))
++  const readers = new Set<{ write(s: string): unknown }>()
++  let last = now()
++  const socket = reachStateSocket(tag)
++  const server = Bun.listen({
++    unix: socket,
++    socket: {
++      open(s) {
++        readers.add(s)
++        s.write([...last].map((p) => `+${p}\n`).join('') + '=\n')
++      },
++      close(s) {
++        readers.delete(s)
++      },
++      data() {},
++    },
++  })
++  unlinkOnExit(socket)
++  const timer = setInterval(() => {
++    const next = now()
++    const said = ports
++      .filter((p) => next.has(p) !== last.has(p))
++      .map((p) => `${next.has(p) ? '+' : '-'}${p}\n`)
++      .join('')
++    last = next
++    if (said !== '') for (const s of readers) s.write(said)
++  }, 100)
++  timer.unref()
++  reachWatches.set(tag, () => {
++    clearInterval(timer)
++    server.stop(true)
++    for (const f of [socket, `${socket}.set`]) {
++      try {
++        unlinkSync(f)
++      } catch {
++        // never made, or gone
++      }
++      liveTempFiles.delete(f)
++    }
++  })
+ }
+ 
+ /**
+@@ -347,6 +435,7 @@
+ 
+ export function spawnHostBridges(tag: string): void {
+   const { ports, reach, procs } = hostBridges.get(tag)!
++  if (reach.length > 0) watchReached(reach, tag)
+   const argvs = [
+     ...ports.map((p) => portBridgeHostArgv(tag, p)),
+     ...reach.map((p) => reachBridgeHostArgv(tag, p)),
+@@ -395,6 +484,8 @@
+     // quiet: a front that will not close holds only its own socket, gone with the tmpdir
+     void front.close().catch(() => undefined)
+   }
++  reachWatches.get(tag)?.()
++  reachWatches.delete(tag)
+   const bridges = hostBridges.get(tag)
+   if (bridges === undefined) return
+   hostBridges.delete(tag)

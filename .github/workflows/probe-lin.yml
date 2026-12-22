@@ -2,28 +2,20 @@ name: probe-lin
 on:
   push:
     branches: [claude/project-thread-8rojhb]
-    paths: [mac-probe/lin.txt]
+    paths: [mac-probe/run45.txt]
 permissions:
   contents: read
 jobs:
   lin:
-    runs-on: ${{ matrix.os }}
-    strategy: { fail-fast: false, matrix: { os: [ubuntu-22.04, ubuntu-24.04, ubuntu-24.04-arm, ubuntu-22.04-arm, ubuntu-26.04] } }
-    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
         with: { persist-credentials: false }
       - uses: oven-sh/setup-bun@v2
         with: { bun-version: 1.4.5 }
       - run: |
-          sudo mkdir -p /home/user; sudo ln -s "$PWD" /home/user/vx
-          bun install --frozen-lockfile >/dev/null 2>&1 || bun install | tail -5
-          printf "#!/bin/sh\nexec bun /home/user/vx/packages/vx/src/bin.ts \"\$@\"\n" | sudo tee /usr/local/bin/vx >/dev/null; sudo chmod +x /usr/local/bin/vx; uname -rm; head -2 /etc/os-release; nproc; free -m | sed -n 2p; cat /proc/sys/kernel/yama/ptrace_scope
-      - run: time bun packages/vx-sandbox/src/bin.mjs install
-      - run: |
-          bwrap --version; strace --version | head -1
-          cd mac-probe
-          T() { l=$1; shift; echo "::group::$*"; timeout "$l" "$@" 2>&1 | tail -c 60000; echo "::endgroup::"; }
-          T 150 python3 twin.py 1 25
-          T 100 python3 mac-escape.py /home/user/vx
+          bun install --frozen-lockfile >/dev/null 2>&1; node packages/vx-sandbox/src/bin.mjs install 2>&1 | tail -1
+          mkdir -p ~/b; printf '#!/bin/sh\nexec bun %s/packages/vx/src/bin.ts "$@"\n' "$PWD" > ~/b/vx; chmod +x ~/b/vx; export PATH=~/b:$PATH
+          bash mac-probe/reached-late.sh "$PWD"; git apply mac-probe/reached-port-trial.patch; echo PATCHED; bash mac-probe/reached-late.sh "$PWD"
         env: { GITHUB_ACTIONS: '', CI: '' }
