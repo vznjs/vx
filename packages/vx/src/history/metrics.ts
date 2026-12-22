@@ -1342,7 +1342,10 @@ export function inputWriters(
       if (e.kind !== 'file' || e.change === 'removed') continue
       // Another task's output: its own rewrite is still the task's to fix.
       if (savers.get(e.name)?.some((t) => t !== owner.taskId) === true) continue
-      const writers = writersOf(e.name)
+      let writers = writersOf(e.name)
+      // Its own output: a neighbour running at that moment wrote none of it.
+      if (writers !== null && savers.get(e.name)?.includes(owner.taskId) === true)
+        writers = [owner.taskId]
       if (writers !== null) out.push({ taskId: owner.taskId, file: e.name, writers })
     }
   }

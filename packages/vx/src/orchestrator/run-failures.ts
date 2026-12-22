@@ -1,6 +1,6 @@
 // A failed run's task output and the files it names, so an agent reads why
 // a task failed without the terminal (`vx last --format json`). Rows of
-// cache.db's `failures` (cache/run-notes.ts), the newest 50 failed runs kept.
+// cache.db's `failures` (cache/run-notes.ts), the newest 50 failed runs kept, up to 8 MB.
 
 import type { Database } from 'bun:sqlite'
 import { indexDb, type Cache, storedLog } from '../cache/index.js'

@@ -1,9 +1,9 @@
 // `vx last --stats [<task>]`: per-task numbers over the recent history
 // window, the ones the scheduler and `--dry` read, from the terminal.
-import { rm } from 'node:fs/promises'
+import { mkdir, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { afterAll, beforeAll, expect, it } from 'bun:test'
-import { addProject, makeWorkspace } from './helpers/workspace.js'
+import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'
 
 const BIN = path.resolve(import.meta.dir, 'helpers', 'vx-locked.ts')
 
@@ -82,6 +82,46 @@ it('--stats --format json lists every task in the window, sorted by id', () => {
     ],
   })
 })
+
+// The window is this checkout's; the flake is on the repo's record, which a
+// run and `vx info` read: the run said flaky and the table said stable.
+it('a task that flaked on a key another worktree passed is not stable', async () => {
+  const main = await makeWorkspace({ prefix: 'vx-last-stats-wt-', git: 'commit' })
+  const wt = `${main}-wt`
+  const home = `${main}-home`
+  await mkdir(home)
+  try {
+    await addProject(
+      main,
+      'a',
+      `export default { tasks: { flip: { exec: { command: 'test ! -e ../../red' }, inputs: { files: ['package.json'] }, outputs: { files: [] }, cache: true } } }\n`,
+    )
+    const git = gitIn(main)
+    git('add', '-A')
+    git('commit', '-qm', 'x')
+    git('worktree', 'add', '-q', wt)
+    const at = (cwd: string, ...args: string[]) => {
+      const p = Bun.spawnSync({
+        cmd: [process.execPath, BIN, ...args],
+        cwd,
+        // The store both share, under a home of their own.
+        env: { ...process.env, NO_COLOR: '1', HOME: home, VX_CACHE_DIR: undefined },
+      })
+      return { code: p.exitCode, out: p.stdout.toString() }
+    }
+    expect(at(main, 'run', 'flip', '--all').code).toBe(0)
+    await Bun.write(path.join(wt, 'red'), '')
+    expect(at(wt, 'run', 'flip', '--all', '--force').code).toBe(1)
+    const { stats } = JSON.parse(at(wt, 'last', '--stats', '--format', 'json').out) as {
+      stats: { runs: number; failureMode: string }[]
+    }
+    expect(stats.map((s) => [s.runs, s.failureMode])).toEqual([[1, 'flaky-fatal']])
+  } finally {
+    await rm(main, { recursive: true, force: true })
+    await rm(wt, { recursive: true, force: true })
+    await rm(home, { recursive: true, force: true })
+  }
+}, 60_000)
 
 it('a task id narrows to that task, a task name to it in every project', () => {
   const ids = (target: string) =>

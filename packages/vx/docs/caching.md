@@ -2095,7 +2095,7 @@ stripped, secrets masked, the first 8 KiB and last 56 KiB; `dir`, its
 project's directory from the root, `.` for the root; `input_moved`, the
 input that changed while it ran; `locations` and `sandbox_fix` JSON),
 written at run end only when a task failed with
-output or a moved input; the newest 50 failed runs are kept. A refused
+output or a moved input; the newest 50 failed runs, up to 8 MB, are kept. A refused
 write (a full disk) costs only that output, never the run's verdict.
 
 `<hash>` is the 16-hex xxh3 key. The `workspace-outputs/` namespace is

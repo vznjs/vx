@@ -344,7 +344,7 @@ cache.db's `failures` (caching.md § Schema), through
 `history/run-notes.ts`:
 
 ```ts
-writeRunFailures(cache, runId, outcomes, warn): void // at run end; only when an outcome carries failedOutput or inputMoved; newest 50 failed runs kept; a refused write warns
+writeRunFailures(cache, runId, outcomes, warn): void // at run end; only when an outcome carries failedOutput or inputMoved; newest 50 failed runs, up to 8 MB, kept; a refused write warns
 runFailures(db, runId?): RunFailures | null // default the latest failed run; a failed task with no kept row reads output ''
 taskLog(db, taskId, runId?): TaskLog | null // default the latest run that recorded the task
 

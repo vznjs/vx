@@ -9,6 +9,8 @@ import { afterEach, beforeEach, expect, it } from 'bun:test'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
 import { type Logger } from '../src/report/index.js'
 import { run } from './helpers/orchestrator.js'
+import { markSecretRows } from '../src/orchestrator/miss-inputs.js'
+import { secretMask } from '../src/util/index.js'
 
 const SECRET = 'supersecretvalue123'
 const PAT = 'patvalue456789'
@@ -84,3 +86,22 @@ it("a failed probe's output is masked on --dry's stderr", async () => {
   expect(err).toBe(said(path.join(root, 'packages', 'app')))
   expect(out.includes(SECRET) || out.includes(PAT)).toBe(false)
 }, 30_000)
+
+// `POSTGRES_PASSWORD=postgres` beside `packages/postgres`: `vx why` named
+// `***#build` and `packages/***/x`, and an edit read as one file gone and
+// another new when the variable was set in one run and not in the other.
+it('a kept key row masks the command of a probe, never a path or a task', () => {
+  const rows = [
+    { kind: 'file', name: `packages/${PAT}/x.ts`, hash: '1' },
+    { kind: 'upstream', name: `${PAT}#build`, hash: '2' },
+    { kind: 'runtime', name: `curl -u ${PAT}`, hash: '3' },
+    { kind: 'ws-runtime', name: `echo ${PAT}`, hash: '4' },
+  ]
+  markSecretRows(rows, undefined, { mask: secretMask([{ GH_PAT: PAT }], ['GH_PAT']) })
+  expect(rows.map((r) => r.name)).toEqual([
+    `packages/${PAT}/x.ts`,
+    `${PAT}#build`,
+    'curl -u ***',
+    'echo ***',
+  ])
+})

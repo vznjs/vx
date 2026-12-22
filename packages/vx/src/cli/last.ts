@@ -10,6 +10,9 @@ import {
   expandHits,
   failuresTrimmed,
   type FailureMode,
+  failureModeOf,
+  type FlakyTask,
+  flakyTasks,
   getInvocation,
   getRun,
   type InvocationDetail,
@@ -397,6 +400,7 @@ async function printStats(
   const provider = new LocalHistoryProvider(db, undefined, branch, defs)
   const matches = (id: string): boolean =>
     target === undefined || (target.includes('#') ? id === target : splitTaskId(id)[1] === target)
+  const flaky = new Map(flakyTasks(db).map((f) => [f.taskId, f]))
   const stats: TaskStats[] = [...(await provider.loadAll())]
     .filter(([id]) => matches(id))
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
@@ -407,7 +411,9 @@ async function printStats(
       p99DurationMs: h.forecastP99DurationMs ?? null,
       successRate: h.successRate,
       hitRate: h.hitRate,
-      failureMode: h.failureMode,
+      // The window is this checkout's; a flake is known to every checkout
+      // of the repo, as a run and `vx info` say it.
+      failureMode: h.failureMode === 'stable' ? sharedMode(flaky.get(taskId)) : h.failureMode,
       maxPeakRssBytes: h.maxPeakRssBytes ?? null,
       maxCpuParallelism: h.maxCpuParallelism ?? null,
     }))
@@ -459,6 +465,14 @@ async function printStats(
   ui.print('out', ui.section('Task stats', formatStats(stats)))
   return 0
 }
+
+const sharedMode = (f: FlakyTask | undefined): FailureMode =>
+  f === undefined
+    ? 'stable'
+    : failureModeOf(
+        { total: f.passes + f.failures, failures: f.failures, retried: 0 },
+        () => f.keys,
+      )
 
 /**
  * `vx last --stats`'s table. On a terminal too narrow for every column, cpu,
@@ -1279,6 +1293,9 @@ export async function lastCmd(args: readonly string[]): Promise<number> {
   }
 }
 
+const noSuchRun = (id: string): string =>
+  `vx last: no recorded run ${id} (vx last --list shows recent runs)`
+
 /** `--log <task>`: the task's own output from a run, or why vx kept none. */
 async function printLog(
   db: Database,
@@ -1295,6 +1312,8 @@ async function printLog(
     // Asked only after the lookup: a stopped run keeps its task rows but
     // no invocations header (item 854), so its log must still be found.
     if (noRuns() && new LocalHistoryProvider(db).recentTaskIds().length === 0) throw noRunsYet()
+    if (parsed.runId !== undefined && known === null)
+      throw new UserError(noSuchRun(parsed.runId), 'VX_E_NO_HISTORY')
     // A task that ran, but not in the run named: listed back as a pick,
     // it read as recorded there. Said as `vx why --run` says it.
     // One cut off on its first run has no row anywhere, but is declared.
@@ -1389,7 +1408,7 @@ async function printLog(
               ? // Pruning is named only when it happened: a run within the
                 // kept window lost the output some other way.
                 failuresTrimmed(db, log.runId)
-                ? `${log.taskId} ended failed, and vx kept no output for it: it keeps the newest 50 failed runs`
+                ? `${log.taskId} ended failed, and vx kept no output for it: it keeps the newest 50 failed runs, up to 8 MB`
                 : `${log.taskId} ended failed, and this run kept no output for it`
               : log.status === 'aborted'
                 ? `${log.taskId} was aborted before it ended, and vx keeps no output for a killed task`
@@ -1499,7 +1518,7 @@ function pickInvocation(
         : parsed.runId?.includes('#') === true
           ? `vx last: ${parsed.runId} is a task, not a run id — \`vx last --log ${shellQuote(parsed.runId)}\` prints its output, \`vx last --stats ${shellQuote(parsed.runId)}\` its durations`
           : parsed.runId !== undefined
-            ? `vx last: no recorded run ${parsed.runId} (vx last --list shows recent runs)`
+            ? noSuchRun(parsed.runId)
             : 'vx last: no recorded runs yet — run something first',
       'VX_E_NO_HISTORY',
     )

@@ -274,13 +274,15 @@ export function markSecretRows(
         c.hash = MASKED + c.hash
   // A runtime probe's row is named by its command, which a TS config may
   // build from `process.env`: the run history stored it and `vx why`
-  // printed it.
+  // printed it. No other name is masked: paths and task ids are in git, and
+  // one holding a weak password (`packages/postgres`) read as another file.
   const nameSecrets = captured.length > 0 ? secrets.mask : null
   if (nameSecrets !== null) {
     // Two probes that differ only by a secret mask to one name, and a row
     // is stored once per name: numbered, the second's change still shows.
     const seen = new Set(captured.map((c) => `${c.kind}\0${c.name}`))
     for (const c of captured) {
+      if (c.kind !== 'runtime' && c.kind !== 'ws-runtime') continue
       const masked = nameSecrets.mask(c.name)
       if (masked === c.name) continue
       let name = masked

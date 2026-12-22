@@ -6449,7 +6449,7 @@ log in its cache entry, so a passing task's log reads too.
   one store at once: it holds the later run's output.
 - No log kept: an uncached task that passed, a cached one its run did
   not save (`not saved` in the footer), a skip, or a failed task past the
-  newest 50 failed runs. Only then does stderr name the 50.
+  newest 50 failed runs, up to 8 MB. Only then does stderr name the limits.
 - Then stdout is empty and stderr says so, exit 0.
 - `c#after did not run: c#gate blocked it (vx last --log c#gate)`: a
   skip names what blocked it.
@@ -6507,7 +6507,7 @@ vx last --stats test               # test, in every project
 | pass rate    | share of runs that passed                      |
 | hit rate     | share of runs served from cache                |
 | failure mode | `stable`, `flaky-recoverable` or `flaky-fatal` |
-| peak RSS     | the largest peak memory of a passing run       |
+| peak RSS     | the largest peak memory of a run               |
 | cpu          | the mean CPU parallelism of passing runs       |
 
 <details class="vx-deeper" data-level="3">
@@ -6517,10 +6517,11 @@ vx last --stats test               # test, in every project
 - p50 and p99 read one set of timings, the ones the forecast reads: the
   task's last five on the branch, else on any branch.
 - A hit counts what its producing run used.
-- Peak RSS and cpu leave out failed runs: one may stop early, so its use
-  is not what the task needs to pass.
-- A task with only failed runs shows `—` there; its run's own table shows
-  what it used.
+- Cpu leaves out failed runs: one may stop early, so its use is not what
+  the task needs to pass. A task with only failed runs shows `—` there.
+- Peak RSS counts them: a task that ran out of memory needed that much.
+- Failure mode counts a flake any checkout of the repository recorded, as
+  a run and `vx info` do.
 - Units match the run grid: `3.6MB`, cpu `127%`, `—` where unknown.
 - On a narrow terminal, columns go in this order: cpu, peak RSS, p99, hit
   rate, failure mode, runs. Task, p50 and pass rate stay.
@@ -6685,7 +6686,8 @@ milliseconds.
 - History keeps every run until a bounded `vx cache clean` drops what is
   over 30 days old.
 - `steps`, `warnings` and `failures` keep the newest 50 runs that had
-  any.
+  any; `failures` also keeps at most 8 MB of output, the newest run's
+  always.
 - The tables are vx's own and change with `SCHEMA_VERSION`. Read
   `sqlite_schema` rather than assume.
 
@@ -6764,7 +6766,7 @@ reads why without the terminal.
 - It never names inputs: a grant is access, never the key.
 - `inputMoved`: the input that changed during the run, for a task failed
   by `inputs.stability.severity: 'error'`.
-- These live in cache.db's `failures` rows, the newest 50 failed runs.
+- These live in cache.db's `failures` rows, the newest 50 failed runs, up to 8 MB.
 - Past those, or when the write was refused, a failed row reads
   `output: ''` and `locations: []`.
 
