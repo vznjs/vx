@@ -1310,13 +1310,13 @@ describe('parseMigrateArgs', () => {
   it('positionals error', () => {
     expect(parseMigrateArgs(['turbo']).error).toContain('turbo')
   })
-  // Turbo and Nx (2026-10-01), Vite Task (YA-1), the scripts `vx init`
-  // mapped (2026-10-14): lage and wireit are refused.
-  it('--from takes turbo, nx, vite-task or scripts; any other name is refused', () => {
+  // Turbo, Nx and the scripts `vx init` mapped (2026-10-14). No migration from
+  // Vite Task or moon (M 2026-12-22); lage and wireit are refused too.
+  it('--from takes turbo, nx or scripts; any other name is refused', () => {
     expect(parseMigrateArgs(['--from', 'scripts']).from).toBe('scripts')
-    for (const v of ['lage', 'wireit', 'package.json'])
+    for (const v of ['vite-task', 'moon', 'lage', 'wireit', 'package.json'])
       expect(parseMigrateArgs(['--from', v]).error).toBe(
-        `--from must be turbo, nx, vite-task or scripts (got ${v})`,
+        `--from must be turbo, nx or scripts (got ${v})`,
       )
   })
   // As core's flags say it: `--format=` read "(got )" and a last `--format` "(got nothing)".
@@ -1328,8 +1328,8 @@ describe('parseMigrateArgs', () => {
     ).toEqual([
       '--format requires a value: pretty or json',
       '--format requires a value: pretty or json',
-      '--from requires a value: turbo, nx, vite-task or scripts',
-      '--from requires a value: turbo, nx, vite-task or scripts',
+      '--from requires a value: turbo, nx or scripts',
+      '--from requires a value: turbo, nx or scripts',
     ])
   })
 })
@@ -1524,15 +1524,15 @@ describe('vx migrate (nx) — a server target is persistent', () => {
 
 describe('the writer: what the sweep found unheld', () => {
   const USAGE =
-    'usage: vx-migrate [--from turbo|nx|vite-task|scripts] [--native|--keep]\n' +
+    'usage: vx-migrate [--from turbo|nx|scripts] [--native|--keep]\n' +
     '                  [--no-install] [--dry [--format json]] [--force] [--mjs]'
 
   // `--help` printed the synopsis alone: what each flag does was in the README only.
   const HELP = [
     USAGE,
     '',
-    'Write vx config from turbo.json, an Nx graph, Vite Task or package.json scripts.',
-    '  --from <source>  turbo | nx | vite-task | scripts, if several are checked in.',
+    'Write vx config from turbo.json, an Nx graph or package.json scripts.',
+    '  --from <source>  turbo | nx | scripts, if several are checked in.',
     '  --native         Write a vx.config.ts per package (no question).',
     '  --keep           Turbo or Nx: only .vx/workspace.ts, with turbo() or nx().',
     '  --no-install     Install nothing and skip vx lock.',

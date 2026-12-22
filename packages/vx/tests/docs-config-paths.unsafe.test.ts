@@ -37,8 +37,6 @@ const NOT_CONFIG = new Set([
   // vx info's JSON field.
   'sandbox.untraced',
   'sandbox.plugin',
-  // Vite Task's.
-  'run.tasks',
 ])
 
 /** Pages about other tools' configs, or vx's history and internals. */

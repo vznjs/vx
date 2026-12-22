@@ -53,13 +53,6 @@ export function nxBareGroups(glob: string): string | null {
 /** A segment (or brace arm) holding `**` and other text: `**.ts`, `a**`. */
 const glued = (seg: string): boolean => seg.includes('**') && /[^*]/.test(seg)
 
-/** Does `glob` glue `**` to other text, which core refuses? */
-export const hasGluedGlobstar = (glob: string): boolean =>
-  glob
-    .replace(/^!/, '')
-    .split(/[/{},]/)
-    .some(glued)
-
 /**
  * A glued `**` as minimatch and Nx's matcher (globset, literal separator)
  * read it: `*`, one level.
@@ -176,7 +169,7 @@ function mayOverlap(a: string, b: string): boolean {
 
 /**
  * A negation takes back what a positive glob under either base matched
- * (vite-plus 1.8.0, turbo 2.11.13), and core refuses a list of them alone:
+ * (turbo 2.11.13), and core refuses a list of them alone:
  * one with no positive glob under its base moves to the other, a workspace
  * one as the part that matches under the package (dropped when none does).
  * In place; `pkgDir` is `''` for the root.
