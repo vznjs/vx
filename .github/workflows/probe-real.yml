@@ -18,14 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         r:
-          - { name: ngp-fix2, url: 'https://github.com/ng-primitives/ng-primitives', pm: pnpm, plug: nx, trial: 1 }
-          - { name: ngrx-fix2, url: 'https://github.com/ngrx/platform', pm: pnpm, plug: nx, trial: 1 }
-          - { name: transloco-fix2, url: 'https://github.com/jsverse/transloco', pm: pnpm, plug: nx, trial: 1 }
-          - { name: lerna-fix2, url: 'https://github.com/lerna/lerna', pm: pnpm, plug: nx, trial: 1 }
-          - { name: analog-fix2, url: 'https://github.com/analogjs/analog', pm: pnpm, plug: nx, trial: 1 }
-          - { name: nx-dotnet-fix2, url: 'https://github.com/nx-dotnet/nx-dotnet', pm: pnpm, plug: nx, trial: 1 }
-          - { name: typescript-eslint-fix2, url: 'https://github.com/typescript-eslint/typescript-eslint', pm: pnpm, plug: nx, trial: 1 }
-          - { name: spartan-fix2, url: 'https://github.com/spartan-ng/spartan', pm: pnpm, plug: nx, trial: 1 }
+          - { name: rxangular, url: 'https://github.com/rx-angular/rx-angular' }
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,10 +35,53 @@ jobs:
       - name: Probe
         env:
           TASKS: build
-          TRIAL: ${{ matrix.r.trial }}
-          KEEPDIR: ${{ startsWith(matrix.r.name, 'ngp') && 'dist' || '' }}
+          KEEPDIR: dist
           NAME: ${{ matrix.r.name }}
           URL: ${{ matrix.r.url }}
-          PM: ${{ matrix.r.pm }}
-          PLUG: ${{ matrix.r.plug }}
-        run: bash probe/versus.sh "$NAME" "$URL" "$PM" "$PLUG"
+        run: bash probe/versus.sh "$NAME" "$URL" yarn nx
+
+  plain:
+    name: ${{ matrix.r.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        r:
+          - { name: react-router, url: 'https://github.com/remix-run/react-router' }
+          - { name: tiptap, url: 'https://github.com/ueberdosis/tiptap' }
+          - { name: floating-ui, url: 'https://github.com/floating-ui/floating-ui' }
+          - { name: vueuse, url: 'https://github.com/vueuse/vueuse' }
+          - { name: graphql-yoga, url: 'https://github.com/graphql-hive/graphql-yoga' }
+          - { name: slate, url: 'https://github.com/ianstormtaylor/slate' }
+          - { name: changesets, url: 'https://github.com/changesets/changesets' }
+          - { name: milkdown, url: 'https://github.com/Milkdown/milkdown' }
+          - { name: conform, url: 'https://github.com/edmundhung/conform' }
+          - { name: wxt, url: 'https://github.com/wxt-dev/wxt' }
+          - { name: lexical, url: 'https://github.com/facebook/lexical' }
+          - { name: shikijs, url: 'https://github.com/shikijs/shiki' }
+          - { name: elk, url: 'https://github.com/unovue/reka-ui' }
+          - { name: vitest, url: 'https://github.com/vitest-dev/vitest' }
+          - { name: hocuspocus, url: 'https://github.com/ueberdosis/hocuspocus' }
+          - { name: prosekit, url: 'https://github.com/prosekit/prosekit' }
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+      - name: Install
+        run: bun install --frozen-lockfile
+      - name: Probe
+        env:
+          TASKS: build
+          NAME: ${{ matrix.r.name }}
+          URL: ${{ matrix.r.url }}
+        run: bash probe/plain.sh "$NAME" "$URL" "" ""

@@ -37,10 +37,26 @@ index 542d9fde7..2f5244a65 100644
    const generated: GeneratedTask = { name: variant.name, todos, task }
    if (cacheEnabled && readsDependents)
 diff --git a/packages/vx-migrate/src/shared-outputs.ts b/packages/vx-migrate/src/shared-outputs.ts
-index dbbd817f0..bf7adcd0e 100644
+index dbbd817f0..0fffe3e6d 100644
 --- a/packages/vx-migrate/src/shared-outputs.ts
 +++ b/packages/vx-migrate/src/shared-outputs.ts
-@@ -242,12 +242,66 @@ function takenBack(c: Cached, g: string): boolean {
+@@ -227,8 +227,13 @@ function apart(dir: string, other: string): boolean {
+  * `dist-x.tsbuildinfo` no tool writes: tldraw's 35 build-types ran
+  * uncached. Both are one segment, and the tree's owner declares `X/**` too.
+  */
+-function besideTree(a: Cached, ga: string, b: Cached, gb: string): boolean {
+-  const root = (c: Cached, g: string) => c.files.includes(`${g}/**`)
++function besideTree(
++  a: Pick<Cached, 'files'>,
++  ga: string,
++  b: Pick<Cached, 'files'>,
++  gb: string,
++): boolean {
++  const root = (c: Pick<Cached, 'files'>, g: string) => c.files.includes(`${g}/**`)
+   const named = (g: string) => !g.includes('/') && /[^*?]/.test(g)
+   return ga !== gb && named(ga) && named(gb) && (root(a, ga) || root(b, gb))
+ }
+@@ -242,12 +247,71 @@ function takenBack(c: Cached, g: string): boolean {
  const hits = (k: Cached, ga: string, gb: string): boolean =>
    !k.back.has(gb) && outputsOverlap(ga, gb)
  
@@ -74,8 +90,9 @@ index dbbd817f0..bf7adcd0e 100644
 +  tasks.forEach((t, i) => {
 +    if (t.task === null || t.task['cache'] === undefined) return
 +    const mine = writes[i]!
-+    const clashes = (ga: string, gb: string): boolean =>
++    const clashes = (theirs: string[], ga: string, own: string[], gb: string): boolean =>
 +      outputsOverlap(ga, gb) &&
++      !besideTree({ files: theirs }, ga, { files: own }, gb) &&
 +      !separable(ga, gb) &&
 +      !mine.neg.some((n) => outputCovers(n, ga)) &&
 +      !(isLiteralPattern(ga) && TSBUILDINFO.test(ga)) &&
@@ -83,8 +100,12 @@ index dbbd817f0..bf7adcd0e 100644
 +    for (const [j, w] of writes.entries()) {
 +      if (j === i) continue
 +      const pair = (['own', 'ws'] as const)
-+        .flatMap((k) => w[k].flatMap((ga) => mine[k].map((gb) => [ga, gb] as const)))
-+        .find(([ga, gb]) => clashes(ga, gb))
++        .flatMap((k) =>
++          w[k].flatMap((ga) =>
++            mine[k].filter((gb) => clashes(w[k], ga, mine[k], gb)).map((gb) => [ga, gb] as const),
++          ),
++        )
++        .at(0)
 +      if (pair === undefined || !reaches(tasks, i, j)) continue
 +      uncache(t.task)
 +      t.todos.push(
