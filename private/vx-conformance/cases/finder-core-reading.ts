@@ -1192,4 +1192,45 @@ export default [
       },
     ],
   }),
+  defineCase({
+    id: 'outputs/finder-node-modules-inside-a-root-output-come-back',
+    category: 'outputs',
+    kind: 'correctness',
+    title:
+      'The node_modules a build puts inside its folder at the repository root come back with it',
+    why: 'A server build puts the packages it needs in a `node_modules` folder inside its output, as Next standalone and Nuxt do. Here the output is `dist/apps/web` at the root of the repository. A replay that leaves that folder out hands over a server that cannot start, or one that runs with the packages of another build.',
+    from: FROM,
+    workspace: {
+      projects: {
+        web: {
+          tasks: {
+            build: {
+              command:
+                'd=../../dist/apps/web/server && mkdir -p $d/node_modules/dep && cp src/a.txt $d/node_modules/dep/index.txt && cp src/a.txt $d/app.txt',
+              inputs: ['src/**'],
+              outputs: [],
+              rootOutputs: ['dist/apps/web/**'],
+            },
+          },
+          files: { 'src/a.txt': 'v1\n' },
+        },
+      },
+    },
+    steps: [
+      { run: 'build', expect: { exit: 0 } },
+      { write: { 'packages/web/src/a.txt': 'v2\n' } },
+      { run: 'build', expect: { exit: 0 } },
+      { write: { 'packages/web/src/a.txt': 'v1\n' } },
+      {
+        run: 'build',
+        expect: {
+          exit: 0,
+          files: {
+            'dist/apps/web/server/app.txt': 'v1\n',
+            'dist/apps/web/server/node_modules/dep/index.txt': 'v1\n',
+          },
+        },
+      },
+    ],
+  }),
 ]
