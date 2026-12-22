@@ -5526,7 +5526,7 @@ the JSON keeps them absolute.
 | `cache versions`   | the key prefix and index schema a bug report needs       |
 | `cache entries`    | how many entries, and their size                         |
 | `task runs (24h)`  | task runs in the last day, and how many were hits        |
-| `flaky tasks`      | tasks that failed on inputs they had passed on           |
+| `flaky tasks`      | tasks that failed, passed and failed on the same inputs  |
 | `sandbox`          | whether the sandbox can start here                       |
 | `settings`         | settings a variable, the workspace or a plugin changed   |
 | `orphans`          | cache files the index has no row for                     |
@@ -5620,8 +5620,8 @@ unreported`: the sandbox works but cannot report the reads it denies.
 
 - `flaky tasks` is the standing list a run's flaky notes add to, most
   failures first, with the outcomes over those keys.
-- A task is listed when its history holds a cache key that failed after
-  it had passed.
+- A task is listed when its history holds a cache key that failed,
+  passed and failed again.
 - The history is all of it: a run never prunes it, and a bounded
   `vx cache clean` drops what is over 30 days old.
 - A cache hit counts as a pass: it replayed one.
@@ -7546,17 +7546,18 @@ history alone:
             [38;2;34;197;94msuccess[0m [2mmiss[0m      [2m+124ms[0m   [38;2;203;213;225m914ms[0m   [2m60%[0m  [2m132MB[0m      [2m0B[0m       [2m0[0m [2mlocal[0m          [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;96;165;250mtest[0m [2mflaky - failed 1× before · 2 attempts[0m
 ```
 
-A task is flaky when the same cache key failed after it had passed, or
-when it passed only on a retry in this run.
+A task is flaky when the same cache key failed, passed and failed again,
+or when it passed only on a retry in this run.
 
 <details class="vx-deeper" data-level="3">
 <summary><span class="vx-deeper-badge vx-deeper-details">Details</span> <span class="vx-deeper-title">Every rule</span></summary>
 <div class="vx-deeper-body">
 
-- This run counts. A cache hit is a pass: it replayed one.
+- This run counts. A cache hit does not: it replays an earlier pass.
 - A retry: `exec.retries` or `--retries`.
 - A failure on a key that never passed is a break, with no note. Every
   retry of it failed too.
+- One failure after a pass is no flake either: a service may be down.
 - A changed input that fails is what a red run usually means.
 - The first pass after only failures is a recovery (a missing tool
   installed), not a flake.
@@ -7565,8 +7566,8 @@ when it passed only on a retry in this run.
   as one.
 - "After" is when each task started, not when a worktree sharing the
   record wrote it.
-- Only tasks with `cache: true` are judged: "same inputs, red after
-  green" is a claim only declared inputs can back.
+- Only tasks with `cache: true` are judged: "same inputs, another
+  result" is a claim only declared inputs can back.
 - A task without them keys on its config alone. If it needed a retry,
   its row says only `2 attempts`.
 - It is judged as the task finishes, so the row carries it.

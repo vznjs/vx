@@ -45,14 +45,14 @@ export interface HistoryProvider {
 export class EmptyHistoryProvider implements HistoryProvider {}
 
 // failure-mode.ts, not history.ts:
-/** A task whose SAME cache key failed after it had passed — the definition
+/** A task whose SAME cache key failed, passed and failed again — the definition
  *  of flaky, answered from local history with no service. Named in a
  *  run's footer, listed by `vx info`. */
 export interface FlakyTask {
   taskId: string
   project: string
   task: string
-  keys: number // distinct keys that failed after a pass
+  keys: number // distinct keys that failed, passed and failed again
   passes: number
   failures: number
 }
@@ -252,9 +252,10 @@ The same rule, applied at the end of every run and by the doctor:
   (`{ project, task, hash, status, attempts }`): the run's executed, keyed,
   cache-declaring outcomes (`run.ts` builds the list; a hit, a skip, a
   group or a task with no `cache: true` is not one), judged BEFORE the
-  run's own rows land. A failure on a key that passed before, a pass on
-  a key that already failed after a pass, or a within-run retry is a
-  `FlakyFinding` (a first pass after only failures is a recovery)
+  run's own rows land. A failure on a key that failed and passed before, a
+  pass on a key that already failed again, or a within-run retry is a
+  `FlakyFinding` (a pass after only failures is a recovery, a failure after
+  only passes may be a break, and a hit replays a pass that may be older)
   with the key's outcome counts, this run folded in. `run.ts` judges each
   task as it finishes, so its row carries the note (`flakyNote`).
 - Both read the shared store's flaky record, `task_outcomes` (v38), not
@@ -268,10 +269,11 @@ The same rule, applied at the end of every run and by the doctor:
   recorded_at order, not row order.
 - `knownFlaky(db, project, task, hash)` — asked by the retry loop
   (`execute-task.ts`) after a failure only, so a green run never reads it:
-  this key passed before, or a key of the task failed after it passed, or
+  this key failed and passed before, or a key of the task failed again
+  after that, or
   a pass took a retry. True gives a task with no `retries` one more
   attempt.
-- `flakyTasks(db)` — every task with a key that failed after a pass in the whole
+- `flakyTasks(db)` — every task with a key that failed, passed and failed again in the whole
   retained history, most failures first: the `vx info` row. A pass that
   took a retry is one `success` row; its failed attempts count as
   failures, so it counts on its own. One pass over `task_outcomes` picks

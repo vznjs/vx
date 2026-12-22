@@ -109,6 +109,9 @@ it('a task that flaked on a key another worktree passed is not stable', async ()
       })
       return { code: p.exitCode, out: p.stdout.toString() }
     }
+    await Bun.write(path.join(main, 'red'), '')
+    expect(at(main, 'run', 'flip', '--all').code).toBe(1)
+    await rm(path.join(main, 'red'))
     expect(at(main, 'run', 'flip', '--all').code).toBe(0)
     await Bun.write(path.join(wt, 'red'), '')
     expect(at(wt, 'run', 'flip', '--all', '--force').code).toBe(1)

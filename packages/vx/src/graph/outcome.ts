@@ -240,8 +240,8 @@ export interface OutcomeAttempts {
   /** Each failed attempt's output, as `failedOutput` encodes it: what `vx last --log` shows. */
   outputs?: readonly string[]
   /**
-   * This run proved it flaky: its key failed after it had passed (this run's
-   * included) or it passed only on a retry.
+   * This run proved it flaky: its key failed, passed and failed again (this
+   * run's included) or it passed only on a retry.
    */
   flaky?: { passes: number; failures: number }
 }

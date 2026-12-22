@@ -544,10 +544,18 @@ describe('LocalHistoryProvider', () => {
   it('takes the flakiness signal from the same window as the rates', async () => {
     const cache = makeCache()
     try {
-      // Key K passed and then failed — the definitional flake — but both rows
+      // Key K failed, passed and failed — the definitional flake — but its rows
       // sit outside a 2-invocation window; inside it, one failure on its own
       // key is a legitimate break.
       recordAsInvocations(cache, [
+        mkRun({
+          hash: 'K',
+          project: 'pkg',
+          task: 'test',
+          status: 'failed',
+          durationMs: 10,
+          startedAt: 500,
+        }),
         mkRun({
           hash: 'K',
           project: 'pkg',
@@ -585,9 +593,9 @@ describe('LocalHistoryProvider', () => {
       expect(
         (await new LocalHistoryProvider(db, 2).loadFor(['pkg#test'])).get('pkg#test')!.failureMode,
       ).toBe('stable')
-      // Control: the whole history sees K fail after it passed.
+      // Control: the whole history sees K fail again after it passed.
       expect(
-        (await new LocalHistoryProvider(db, 4).loadFor(['pkg#test'])).get('pkg#test')!.failureMode,
+        (await new LocalHistoryProvider(db, 5).loadFor(['pkg#test'])).get('pkg#test')!.failureMode,
       ).not.toBe('stable')
     } finally {
       cache.close()

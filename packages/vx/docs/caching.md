@@ -2803,7 +2803,7 @@ CREATE UNIQUE INDEX task_durations_remote
   ON task_durations(sha, project, task) WHERE source = 'remote';
 
 -- v38: the flaky record (failure-mode.ts), in the store so a key that
--- passed in one worktree and failed in another is flaky in both. Every
+-- failed and passed in one worktree and failed in another is flaky in both. Every
 -- executed success or failure that names its key (keyed, cached, not run
 -- behind a failure), and a key's first hit: a later hit replays a pass on
 -- record, so a warm run on passed keys writes no row (one index probe,

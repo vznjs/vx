@@ -145,7 +145,7 @@ export interface InfoFacts {
   hits24h: number
   /** Of `hits24h`, the hits that restored outputs; the rest were up to date. */
   restored24h: number
-  /** Tasks the retained history shows failing on a key that had passed. */
+  /** Tasks the retained history shows failing again on a key that failed and passed. */
   flakyTasks: FlakyTask[]
   lockfile: boolean
   /** Why a run refuses the lock that is there; null when it reads it (or there is none). */
@@ -444,7 +444,7 @@ async function collectWorkspaceInfo(
     runs24h: stats.runCountLast24h,
     hits24h: stats.hitCountLast24h,
     restored24h: stats.restoredCountLast24h,
-    // A key that failed after it had passed — the history's definition of flaky, over
+    // A key that failed, passed and failed again — the history's definition of flaky, over
     // the 30 days it keeps. A run names its own findings in its footer;
     // this is the workspace's standing list.
     flakyTasks: flaky,

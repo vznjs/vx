@@ -67,7 +67,7 @@ describe('flaky-task detection (e2e)', () => {
   })
 
   it(
-    'a pass, then a failure on the same key: its row and vx info say so',
+    'a failure, a pass and a failure on the same key: its row and vx info say so',
     async () => {
       const red = await vx(root, ['run', 'test', '--all'])
       expect(red.code).toBe(1)
@@ -229,7 +229,11 @@ describe('a failure that is not the task of its key', () => {
         const back = await forced(root)
         expect([back.code, back.text.includes('flaky')]).toEqual([0, false])
         expect(await flaky(root)).toEqual([])
-        // CONTROL: the program is there and exits 127 itself.
+        // CONTROL: the program is there and exits 127 itself, twice.
+        await writeFile(path.join(root, 'red'), '')
+        expect((await forced(root)).text).not.toContain('flaky')
+        await unlink(path.join(root, 'red'))
+        expect((await forced(root)).code).toBe(0)
         await writeFile(path.join(root, 'red'), '')
         expect((await forced(root)).text).toContain('flaky - passed')
         expect(await flaky(root)).toEqual(['app#check'])

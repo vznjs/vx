@@ -250,7 +250,8 @@ beforeAll(async () => {
   expect(vx(['run', 'lib#stamp']).code).toBe(0)
   expect(vx(['run', 'build', '--filter', 'app...']).code).toBe(0)
   expect(vx(['run', 'fail', '--filter', 'app...']).code).toBe(1)
-  // One key that passed, then failed: a flaky task for \`vx info\`.
+  // One key that failed, passed and failed: a flaky task for \`vx info\`.
+  expect(vx(['run', 'lib#flaky']).code).toBe(1)
   await writeFile(path.join(root, 'flag'), '')
   expect(vx(['run', 'lib#flaky']).code).toBe(0)
   await unlink(path.join(root, 'flag'))

@@ -101,8 +101,8 @@ const isHit = (r: RunRecord): boolean => r.cacheHit === true
  * Of a JSON array of hashes, those the record holds a pass of: one index
  * probe each (0.6 ms for 1,000; a join reading every row of each key was
  * 5.7 ms at 20 runs of history). A hit's row is kept only when its key has
- * none: a hit replays a pass, and the first is what a later failure
- * relapses from (an entry adopted from its artifact, or older than the
+ * none: a hit replays a pass, and the first is what a later failure's note
+ * counts (an entry adopted from its artifact, or older than the
  * record, has no executed row). By hash alone, as the entry it replays is.
  */
 const PASSED_HASHES = `

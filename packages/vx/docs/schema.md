@@ -560,8 +560,8 @@ as flaky still gets one more attempt.
   keys.
 - With neither set, a task the run history knows as **flaky** gets one
   more attempt when it fails.
-- Flaky means: its key passed before, or one of its keys failed after it
-  passed, or a pass took a retry.
+- Flaky means: its key failed and passed before, or one of its keys failed,
+  passed and failed again, or a pass took a retry.
 - The run history keeps that until a bounded `vx cache clean` drops what
   is over 30 days old.
 - Only a cached task has that record, and a timeout always fails.

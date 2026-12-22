@@ -74,15 +74,15 @@ const hitsOf = (runId: string, n: number, startedAtMs = T): RunHits => ({
   ...encodeHits([batchOf(n)]),
 })
 
-const failed = (i: number, runId: string): RunRecord => ({
+const failed = (i: number, runId: string, startedAt = T + 50): RunRecord => ({
   hash: hashOf(i),
   project: `p${i}`,
   task: 'build',
   status: 'failed',
   exitCode: 1,
   durationMs: 5,
-  startedAt: T + 50,
-  endedAt: T + 55,
+  startedAt,
+  endedAt: startedAt + 5,
   runId,
   wallclockStartNs: 1n,
   wallclockEndNs: 2n,
@@ -195,7 +195,7 @@ it("writes a failed key's entry into the flaky record as its pass, before the fa
 
 // Worktrees share the flaky record: a pass one keeps packed can reach it
 // after another worktree's later failure of the key, and still precedes it.
-it('reads a key that failed after a pass written out late as flaky', () => {
+it('reads a key that failed again after a pass written late as flaky', () => {
   // Three levels under the test's own directory, as `~/.cache/vx/stores/<id>`: the
   // store refuses a home it does not own alone, and one level up from
   // `<tmp>/<dir>` is a shared `/tmp` (1777), so both fell back to their own.
@@ -204,9 +204,10 @@ it('reads a key that failed after a pass written out late as flaky', () => {
     new Cache(path.join(dir, name), undefined, undefined, undefined, undefined, store)
   const a = open('a')
   const b = open('b')
-  runHistory(a).recordRuns([], undefined, hitsOf('run-1', 4))
-  runHistory(b).recordRuns([failed(2, 'run-2')])
-  expandHits(indexDb(a))
+  runHistory(b).recordRuns([failed(2, 'run-0', T), failed(2, 'run-2')])
+  runHistory(a).recordRuns([
+    { ...failed(2, 'run-1', T + 20), status: 'success', exitCode: 0, cacheHit: false },
+  ])
   expect(knownFlaky(indexDb(b), 'p2', 'build', 'another-key')).toBe(true)
   a.close()
   b.close()
@@ -214,6 +215,8 @@ it('reads a key that failed after a pass written out late as flaky', () => {
 
 it('reads a key with an entry as passed', () => {
   const cache = new Cache(path.join(dir, 'cache'))
+  runHistory(cache).recordRuns([failed(3, 'run-0', T)])
+  expect(knownFlaky(indexDb(cache), 'p3', 'build', hashOf(3))).toBe(false)
   entryOf(indexDb(cache), 3, T + 1)
   runHistory(cache).recordRuns([], undefined, hitsOf('run-1', 4))
   expect(knownFlaky(indexDb(cache), 'p3', 'build', hashOf(3))).toBe(true)
@@ -228,14 +231,14 @@ it('writes a remote hit into the flaky record as the run keeps it', () => {
   expect(
     all(indexDb(cache), 'SELECT project, status, recorded_at AS at FROM task_outcomes'),
   ).toEqual([{ project: 'p1', status: 'cache-hit-remote', at: T + 1 }])
-  expect(knownFlaky(indexDb(cache), 'p1', 'build', hashOf(1))).toBe(true)
   cache.close()
 })
 
-// Its hits stay kept, and a key that failed after them still relapsed.
+// Its hits stay kept, and a key that failed again after its pass still relapsed.
 it('writes an evicted entry into the flaky record as its pass', async () => {
   const cache = new Cache(path.join(dir, 'cache'))
   const db = indexDb(cache)
+  runHistory(cache).recordRuns([failed(2, 'run-0', T - 7_300_000)])
   entryOf(db, 2, T - 7_200_000)
   runHistory(cache).recordRuns([], undefined, hitsOf('run-1', 4))
   await cache.prune({ maxBytes: 1 << 30 })

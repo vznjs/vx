@@ -27,7 +27,9 @@ export type FailureMode = 'stable' | 'flaky-recoverable' | 'flaky-fatal'
  * `source` (`runs`, or a relation with its `id`, `project`, `task`, `hash`,
  * `status`, `cache_hit`, `cached` columns) with how often it failed, how often it
  * passed — an executed success or a cache hit, which replays a success —
- * and how often it failed AFTER its first pass (`relapses`). A task with
+ * whether it passed AFTER a failure (`recovered`), and how often it failed
+ * after that (`relapses`). A hit is no such pass: it replays one that may be
+ * older than the failure. A task with
  * no `cache: true` keys on its config alone and runs every time, so its key
  * says nothing about its inputs: no reader counts it, as no run's row
  * calls it flaky. Nor is a row that names a `blocked_by`: it ran behind a
@@ -55,26 +57,31 @@ function keyOutcomesSql(source: string, where = ''): string {
       : 'id'
   return `SELECT project, task, hash, SUM(failed) AS failures, SUM(passed) AS passes,
        SUM(retried) AS retried_failures,
-       SUM(CASE WHEN failed = 1 AND seq > first_pass THEN 1 ELSE 0 END) AS relapses
-       FROM (SELECT project, task, hash, seq, failed, passed, retried,
-           MIN(CASE WHEN passed = 1 THEN seq END) OVER (PARTITION BY project, task, hash) AS first_pass
+       recovery IS NOT NULL AS recovered,
+       SUM(CASE WHEN failed = 1 AND seq > recovery THEN 1 ELSE 0 END) AS relapses
+       FROM (SELECT *, MIN(CASE WHEN (retried > 0 OR seq > first_failure) AND ran = 1 THEN seq END)
+           OVER (PARTITION BY project, task, hash) AS recovery
+         FROM (SELECT *, MIN(CASE WHEN failed = 1 THEN seq END)
+             OVER (PARTITION BY project, task, hash) AS first_failure
          FROM (SELECT project, task, hash, ${seq} AS seq,
              CASE WHEN status = 'failed' THEN 1 ELSE 0 END AS failed,
+             CASE WHEN status = 'success'${source === OUTCOMES ? '' : ' AND cache_hit IS NOT 1'}
+               THEN 1 ELSE 0 END AS ran,
              CASE WHEN status = 'success' AND attempts > 1 THEN attempts - 1 ELSE 0 END AS retried,
              CASE WHEN status = 'success' OR status IN ${HIT_STATUSES}${source === OUTCOMES ? '' : ' OR cache_hit = 1'}
                THEN 1 ELSE 0 END AS passed
            FROM ${source}
-           WHERE ${keyed}${where}))
+           WHERE ${keyed}${where})))
        GROUP BY project, task, hash`
 }
 
 /**
  * Per-key outcome subquery: the distinct cache keys under `source` that
- * FAILED AFTER THEY HAD PASSED — the definitional flake: identical inputs,
- * a green result, then a red one. A failure whose key never succeeded is a
- * legitimate break (a changed input that fails), and failures that end in
- * a first pass are a recovery (a missing tool installed, a service brought
- * up): neither is flakiness. One projection of the rule serves the
+ * FAILED, PASSED AND FAILED AGAIN (M 2026-12-22), the rule the history server
+ * keeps too. A failure whose key never succeeded is a legitimate break (a
+ * changed input that fails), failures that end in a pass are a recovery (a
+ * missing tool installed, a service brought up), and one failure after a pass
+ * may be the first of a break (that service down): none is flakiness. One projection of the rule serves the
  * all-time query below and the windowed one in `history.ts`.
  */
 export function mixedOutcomeKeysSql(source: string, where = ''): string {
@@ -95,7 +102,7 @@ export function mixedOutcomeKeyCount(db: Database, project: string, task: string
 
 /**
  * The verdict. Flaky requires a NONDETERMINISM signal: a within-run retry,
- * or a cache key that failed after it had passed (`mixedKeys`). Failures
+ * or a cache key that failed, passed and failed again (`mixedKeys`). Failures
  * alone — each on its own key — are legitimate breaks, however many there
  * are. `mixedKeys` is a thunk so a task that never failed is stable without
  * the key count being computed at all.
@@ -152,9 +159,9 @@ const keyOf = (c: { project: string; task: string; hash: string }): string =>
 
 /**
  * Which of this run's executed tasks are flaky, judged BEFORE the run's own
- * rows are recorded: a failure on a key that has passed before, a pass on a
- * key that already did so, or a pass that took a within-run retry. A first pass after only
- * failures is a recovery, not a flake. The counts fold this run in.
+ * rows are recorded: a failure on a key that failed and then passed before, a
+ * pass on a key that already did so, or a pass that took a within-run retry.
+ * A pass after only failures is a recovery, not a flake. The counts fold this run in.
  *
  * The cost follows the run's colour. No candidate (every task a hit or a
  * skip): no query. A green miss: one probe of the `task_outcomes_hash`
@@ -186,7 +193,10 @@ export function detectFlaky(db: Database, candidates: readonly FlakyCandidate[])
     db,
     suspects.filter((c) => c.status === 'failed').map((c) => c.hash),
   )
-  const counts = new Map<string, { passes: number; failures: number; relapses: number }>()
+  const counts = new Map<
+    string,
+    { passes: number; failures: number; recovered: number; relapses: number }
+  >()
   chunked(suspects, (chunk) => {
     const rows = db
       .query(keyOutcomesSql(OUTCOMES, ` AND hash IN (${chunk.map(() => '?').join(', ')})`))
@@ -196,15 +206,15 @@ export function detectFlaky(db: Database, candidates: readonly FlakyCandidate[])
       hash: string
       passes: number
       failures: number
+      recovered: number
       relapses: number
     }[]
-    for (const r of rows)
-      counts.set(keyOf(r), { passes: r.passes, failures: r.failures, relapses: r.relapses })
+    for (const r of rows) counts.set(keyOf(r), r)
   })
   const out: FlakyFinding[] = []
   for (const c of suspects) {
-    const before = counts.get(keyOf(c)) ?? { passes: 0, failures: 0, relapses: 0 }
-    const relapsed = c.status === 'failed' ? before.passes > 0 : before.relapses > 0
+    const before = counts.get(keyOf(c)) ?? { passes: 0, failures: 0, recovered: 0, relapses: 0 }
+    const relapsed = (c.status === 'failed' ? before.recovered : before.relapses) > 0
     // A retry proves nothing until one attempt passes: every attempt
     // failing on a key that never passed is a break, as `flakyTasks` reads it.
     const retriedPass = c.status === 'success' && c.attempts > 1
@@ -218,37 +228,30 @@ export function detectFlaky(db: Database, candidates: readonly FlakyCandidate[])
 
 /**
  * Whether a task that just failed on `hash` is known to be flaky: this key
- * passed before (the failure itself is the flake), or the retained history
- * holds a key of the task that failed after it passed, or a pass that took
- * a retry. Asked only after a failure, so a green run never reads it.
+ * failed and passed before (the failure itself is the flake), or the retained
+ * history holds a key of the task that failed again after that, or a pass that
+ * took a retry. Asked only after a failure, so a green run never reads it.
  */
 export function knownFlaky(db: Database, project: string, task: string, hash: string): boolean {
   // A kept hit is a pass of its key, which its entry stands for; another
   // key's went into the record before its failure did.
   recordEntryPasses(db, [hash])
-  const passed = db
-    .query(
-      `SELECT 1 FROM ${OUTCOMES} WHERE hash = ? AND project = ? AND task = ?
-       AND (status = 'success' OR status IN ${HIT_STATUSES}) LIMIT 1`,
-    )
-    .get(hash, project, task)
-  if (passed !== null) return true
   const flaked = db
     .query(
       `SELECT 1 FROM (${keyOutcomesSql(OUTCOMES, ' AND project = ? AND task = ?')})
-       WHERE relapses > 0 OR retried_failures > 0 LIMIT 1`,
+       WHERE relapses > 0 OR retried_failures > 0 OR (recovered AND hash = ?) LIMIT 1`,
     )
-    .get(project, task)
+    .get(project, task, hash)
   return flaked !== null
 }
 
-/** One task the recorded history shows failing on a key that had passed. */
+/** One task the recorded history shows failing again on a key that failed and passed. */
 export interface FlakyTask {
   /** `project#task`. */
   taskId: string
   project: string
   task: string
-  /** Distinct cache keys that failed after they had passed. */
+  /** Distinct cache keys that failed, passed and failed again. */
   keys: number
   /** Outcomes over those keys. */
   passes: number
@@ -256,7 +259,7 @@ export interface FlakyTask {
 }
 
 /**
- * Every task with a key that failed after it had passed anywhere in the retained history
+ * Every task with a key that failed, passed and failed again in the retained history
  * (until a bounded clean's `pruneHistoryRows`), most failures first: the
  * doctor's list. A pass that took a retry mixes its key on its own: it is
  * one `success` row whose failed attempts count as failures (`vx info`
