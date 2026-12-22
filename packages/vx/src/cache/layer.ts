@@ -203,6 +203,8 @@ export interface CacheGetContext {
    * input or a git hook. Absent, names are not checked.
    */
   outputs?: DeclaredOutputs
+  /** `getSaved` alone: the one copy asked for (`CacheLayer.copyOf`), read off a remote where the local store holds another. */
+  copy?: string
 }
 
 /** A task's declared outputs, as its config spells them. */
@@ -233,6 +235,9 @@ export interface IngestMeta {
   /** See `CacheGetContext.outputs`: the names the artifact may carry. */
   outputs?: DeclaredOutputs
 }
+
+/** An entry no remote can take, whatever is tried: its reason is the entry's own. */
+export class NeverSent extends Error {}
 
 /**
  * Bytes that are not the artifact their key names: they do not decompress or
@@ -422,6 +427,11 @@ export interface CacheLayer {
    */
   share?(hash: string): Promise<boolean>
   /**
+   * The local entry uploaded as `as`, a key of this run alone, whatever the
+   * run's policy says of the remotes (`TaskArtifacts.shareAs`).
+   */
+  shareAs?(hash: string, as: string): Promise<boolean>
+  /**
    * The local entry uploaded over each written remote's copy, which another
    * machine found corrupt (`TaskArtifacts.resend`). True when one took it.
    */
@@ -431,6 +441,10 @@ export interface CacheLayer {
    * it, or already held it; undefined when this run sent it to none.
    */
   uploaded?(hash: string): Promise<boolean | undefined>
+  /** Names the copy of entry `hash` the local store holds: two builds under one key differ. */
+  copyOf?(hash: string): Promise<string | undefined>
+  /** Why no remote can ever take entry `hash`, once its upload found out: its size, not a fault. */
+  refused?(hash: string): string | undefined
   /** Optional batched `get`; without it the short-circuit probes hash by hash. */
   getMany?(
     hashes: readonly string[],

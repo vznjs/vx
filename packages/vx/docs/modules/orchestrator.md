@@ -83,16 +83,25 @@ export interface TaskArtifacts {
   // True once a remote the run reads holds it: this machine's entry uploaded
   // to those it writes when none does. Another machine reads the remotes alone.
   share(key: string): Promise<boolean>
+  // This machine's entry `key` uploaded as `as`, a key of this run alone, whatever
+  // the policy says: how files travel under a read-only policy or `--force`.
+  shareAs?(key: string, as: string): Promise<boolean>
+  // Names the copy of `key` held here: two builds of one key differ, and a
+  // restore given `ArtifactTask.copy` lays that one or none.
+  copyOf?(key: string): Promise<string | undefined>
   // This machine's entry sent over the remotes' copy another machine found corrupt.
   resend(key: string): Promise<boolean>
   // Whether a remote it writes took what `save` uploaded; undefined when it writes none.
   uploaded?(key: string): Promise<boolean | undefined>
+  // After a false: why no remote can ever take it (its size, over a limit).
+  refused?(key: string): Promise<string | undefined>
 }
 // What a machine that runs the run's tasks reads its cache under
 // (`ExecutorContext.cacheFacts`, `CommandContext.artifactsFor`).
 export interface CacheFacts {
   refs: readonly string[]
   lent: Readonly<Record<string, string>> // plugin name → its remote's `lend` token
+  remote?: boolean // whether the run has a remote at all
   expiresAt?: number
 }
 

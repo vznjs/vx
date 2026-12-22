@@ -42,6 +42,10 @@ export interface ArtifactTask {
    * upstream's, which an additive task builds on, not its entry's.
    */
   readonly others?: ReadonlySet<string>
+  /** `outputs.clean: false`: a restore leaves its earlier entries' files. */
+  readonly keep?: boolean
+  /** The copy a restore lays (`TaskArtifacts.copyOf`), and no other build of the key: null when no cache holds it. */
+  readonly copy?: string
 }
 
 /** What a task's run left besides its files: its output, and its time and usage. */
@@ -90,6 +94,18 @@ export interface TaskArtifacts {
    */
   share(key: string): Promise<boolean>
   /**
+   * This machine's entry `key` uploaded as entry `as`, whatever the run's
+   * policy says of the remotes: where `share` finds none it may write, the
+   * run's other machines restore it under `as`, a key only this run knows.
+   */
+  shareAs?(key: string, as: string): Promise<boolean>
+  /**
+   * Names the copy of entry `key` this machine holds, the same on every
+   * machine that took it: two builds of one key differ. Undefined when it
+   * holds none.
+   */
+  copyOf?(key: string): Promise<string | undefined>
+  /**
    * This machine's entry `key` uploaded over each written remote's copy,
    * which another machine of the run found corrupt. True when one took it.
    */
@@ -100,6 +116,11 @@ export interface TaskArtifacts {
    * run reads the remotes alone, so false there means only this one has it.
    */
   uploaded?(key: string): Promise<boolean | undefined>
+  /**
+   * Once `uploaded` said false: why no remote can ever take entry `key` (its
+   * size, over a limit), or undefined where the upload only failed.
+   */
+  refused?(key: string): Promise<string | undefined>
 }
 
 export function taskArtifacts(cache: CacheLayer, workspaceRoot: string): TaskArtifacts {
@@ -155,9 +176,12 @@ export function taskArtifacts(cache: CacheLayer, workspaceRoot: string): TaskArt
           )
         },
         outputs: task.outputs,
+        ...(task.copy === undefined ? {} : { copy: task.copy }),
       }
       const entry = await (cache.getSaved ? cache.getSaved(key, ctx) : cache.get(key, ctx))
       if (entry === null) return null
+      // The remote held another build too.
+      if (task.copy !== undefined && (await cache.copyOf?.(key)) !== task.copy) return null
       await cache.restoreOutputs(key, task.projectDir, workspaceRoot, task.outputs)
       // Stamped as a hit's restore stamps them: the run's save of an
       // additive task saves a found file only when an entry's stamped row
@@ -183,6 +207,7 @@ export function taskArtifacts(cache: CacheLayer, workspaceRoot: string): TaskArt
       // task left here is not this one's: an additive task's caller spares
       // what its upstream's glob covers, so under DTE it stayed beside the
       // new files and the run's save kept it (2026-12-03). As a hit does.
+      if (task.keep === true) return decodeOutputLog(entry.stdout)
       const prefix = WORKSPACE_OUTPUT_PREFIX
       const left = ownLeftovers(
         { cache, taskId: task.id, projectDir: task.projectDir, workspaceRoot },
@@ -211,6 +236,9 @@ export function taskArtifacts(cache: CacheLayer, workspaceRoot: string): TaskArt
     },
 
     share: (key) => cache.share?.(key) ?? Promise.resolve(false),
+    shareAs: (key, as) => cache.shareAs?.(key, as) ?? Promise.resolve(false),
+    copyOf: (key) => cache.copyOf?.(key) ?? Promise.resolve(undefined),
+    refused: async (key) => cache.refused?.(key),
     resend: (key) => cache.resend?.(key) ?? Promise.resolve(false),
     uploaded: (key) => cache.uploaded?.(key) ?? Promise.resolve(undefined),
   }
@@ -227,11 +255,17 @@ export interface CacheFacts {
   readonly refs: readonly string[]
   /** Plugin name → the token its remote's `lend` gave. */
   readonly lent: Readonly<Record<string, string>>
+  /** Whether the run has a remote at all, the one way another machine's files come back. */
+  readonly remote?: boolean
   /** Epoch ms: the first lent token's end, before which to ask again. */
   readonly expiresAt?: number
 }
 
-/** The run's `CacheFacts`: each readable remote's `lend`, asked now; one that throws lends nothing, said. */
+/**
+ * The run's `CacheFacts`: each remote's `lend`, asked now; one that throws
+ * lends nothing, said. One the policy keeps from being read (`--force`) too:
+ * what the run's own machines make still travels through it.
+ */
 export async function cacheFacts(
   remotes: readonly ResolvedRemote[],
   refs: readonly string[],
@@ -240,7 +274,7 @@ export async function cacheFacts(
   let expiresAt: number | undefined
   await Promise.all(
     remotes.map(async (r) => {
-      if (r.plugin === undefined || r.remote.lend === undefined || !r.read) return
+      if (r.plugin === undefined || r.remote.lend === undefined) return
       // Through a promise, and checked: a plugin's synchronous throw skipped
       // the catch and rejected every remote's answer, and a `null` or a
       // numeric token met `.token` as a TypeError.
@@ -272,5 +306,10 @@ export async function cacheFacts(
       if (got.expiresAt !== undefined) expiresAt = Math.min(expiresAt ?? Infinity, got.expiresAt)
     }),
   )
-  return { refs, lent, ...(expiresAt === undefined ? {} : { expiresAt }) }
+  return {
+    refs,
+    lent,
+    remote: remotes.length > 0,
+    ...(expiresAt === undefined ? {} : { expiresAt }),
+  }
 }

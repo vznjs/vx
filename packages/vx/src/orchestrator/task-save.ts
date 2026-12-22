@@ -66,7 +66,7 @@ export async function saveVerdict(
     policy.save &&
     nothingLeftRunning(m, ran) &&
     (await keyStillTrue(m, ran.result, check)) &&
-    (await upstreamOutputsHeld(m, check)) &&
+    (await upstreamOutputsHeld(m, ran.result, check)) &&
     (await upstreamInputsHeld(m, check)) &&
     (await noServerDied(m))
   ) {
@@ -89,7 +89,7 @@ export async function saveVerdict(
     check.movedFails === undefined &&
     (args.noDependants !== true || policy.stability.severity === 'error')
   )
-    await upstreamOutputsHeld(m, check)
+    await upstreamOutputsHeld(m, ran.result, check)
   if (!policy.cacheable || policy.remoteOnly || policy.deferred) return { kind: 'none' }
   return args.noDependants === true ? { kind: 'count' } : { kind: 'mark' }
 }

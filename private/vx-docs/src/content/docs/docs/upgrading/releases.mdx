@@ -18,6 +18,10 @@ Pick the vx you run, from `vx --version`. The list keeps only the releases after
 
 <Deeper level="details" title="In the next release">
 
+### End a distributed run as a run here ends
+
+A CI job whose `dte()` names a relay fails when it gets no OIDC token (a pull request from a fork, a job with no `id-token: write`). Leave `relay` out of `dte()` and set `VX_DTE_RELAY` only in the jobs that distribute; set but empty, it does not turn distribution off. A remote cache layer's `put` may answer `{ refused }`: why it can never take the entry.
+
 ### Drop the migration from Vite Task
 
 `vx-migrate --from vite-task` → removed; a repo with `vite-plus` migrates from its package.json scripts.

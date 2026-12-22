@@ -62,6 +62,8 @@ export interface WorkerSpawn {
   readonly workspaceRoot: string
   /** The commit of the tracked files as the run saw them at its start, whose tree a worker must check out. */
   readonly commit: string
+  /** The commit this checkout is on, for a CI's workers to fetch, when tracked files changed since (absent: `commit`). */
+  readonly head?: string
   /**
    * The run's cache directory, absolute, when the workspace names one
    * (`cache.dir`, `VX_CACHE_DIR`, `--cache-dir`): an adapter starting workers on this
@@ -331,14 +333,20 @@ export function dte(options: DteOptions = {}) {
   // An adapter's run in its own CI with a relay names itself: the CI file
   // sets nothing (2026-10-23: "super simple" CI).
   let made: string | undefined
-  /** Each task's sends under the run's id, across the runs `vx watch` makes. */
-  const sent = new Map<string, number>()
   const runOf = (): string | undefined =>
     givenRun() ??
     (relayOf() === undefined
       ? undefined
       : (made ??=
           adapter?.keyless === true && onGitHub() ? crypto.randomUUID() : adapter?.runId?.()))
+  /** A GitHub job told to distribute that cannot prove itself ran every task itself, unsaid. */
+  const refuseTokenless = (): void => {
+    if (process.env['GITHUB_ACTIONS'] !== 'true' || adapter?.keyless !== true) return
+    if (relayOf() === undefined || onGitHub()) return
+    throw new UserError(
+      'dte(): this job has no OIDC token, which a distributed run proves itself with: add `permissions: id-token: write` to the job. GitHub gives none to a pull request from a fork or Dependabot. For a job that should not distribute, leave relay out of dte() and set VX_DTE_RELAY only in the pipeline that does',
+    )
+  }
   if (adapter !== undefined && typeof adapter.spawn !== 'function') {
     throw new UserError('dte(): adapter is an adapter, such as github()')
   }
@@ -381,6 +389,9 @@ export function dte(options: DteOptions = {}) {
   let namesCache = false
   // `pipelines.main`'s tasks: what `vx dte init` offers main to run.
   let mainTasks: string | undefined
+  // What else its files follow: the default branch, and whether tasks may be sandboxed.
+  let baseBranch: string | undefined
+  let sandboxed = false
   let peaks: ReadonlyMap<string, TaskResources> = new Map()
   /** `measures.ts`, loaded with the orchestrator: a run that is not distributed loads none of it. */
   let measures: typeof import('./measures.js') | undefined
@@ -470,7 +481,8 @@ export function dte(options: DteOptions = {}) {
       )
       return 0
     }
-    const { askTasks, managerOf, originOf, writeInit } = await import('./init.js')
+    const { askTasks, defaultBranchOf, managerOf, originOf, unversionedPnpm, writeInit } =
+      await import('./init.js')
     // CI reads its files at the repository's root; a workspace in a
     // subdirectory got them in its own, which no CI reads (2026-10-25).
     const git = (arg: string): string =>
@@ -489,6 +501,9 @@ export function dte(options: DteOptions = {}) {
         ...(s.runsOn === undefined ? {} : { runsOn: s.runsOn }),
       })),
       manager: managerOf(root),
+      unversioned: unversionedPnpm(root),
+      branch: defaultBranchOf(root, baseBranch),
+      sandbox: sandboxed,
       tasks: askTasks(mainTasks),
       ...originOf(root),
     })
@@ -588,6 +603,8 @@ export function dte(options: DteOptions = {}) {
       namesCache = workspace.cache?.dir !== undefined
       const main = workspace.pipelines?.['main']?.tasks
       mainTasks = main === undefined || main.length === 0 ? undefined : main.join(' ')
+      baseBranch = process.env['VX_BASE_BRANCH'] || workspace.baseBranch
+      sandboxed = (workspace.plugins ?? []).some((p) => p && p.name === '@vzn/vx-sandbox')
     },
 
     measures(graph) {
@@ -599,7 +616,7 @@ export function dte(options: DteOptions = {}) {
 
     setup(ctx) {
       // A run that is not distributed subscribes nothing.
-      if (runOf() === undefined) return
+      if (runOf() === undefined) return refuseTokenless()
       // What the run learned so far, as each task ends: the last before
       // the run's end is in by then, where a history plugin sends it.
       const report = (): void => {
@@ -774,7 +791,7 @@ export function dte(options: DteOptions = {}) {
         else secret = seal.runSecret()
       }
       proof ??= seal.secretProof(secret!)
-      const { commit, tree } = await snapshot(ctx.workspaceRoot)
+      const { commit, tree, head } = await snapshot(ctx.workspaceRoot)
       if (tree === '') throw new UserError('dte(): a DTE run needs a git commit')
       const untracked = await untrackedWorkspace(ctx.workspaceRoot, tree)
       if (untracked !== undefined)
@@ -836,7 +853,6 @@ export function dte(options: DteOptions = {}) {
         artifacts: ctx.artifacts,
         cacheFacts: () => ctx.cacheFacts(),
         run,
-        sent,
         keyOf: (id) => keys.get(id),
         planner: () => plannerOf(),
         spawn: (size) => spawnSize(size),
@@ -887,6 +903,7 @@ export function dte(options: DteOptions = {}) {
           id,
           workspaceRoot: ctx.workspaceRoot,
           commit,
+          ...(head === commit ? {} : { head }),
           ...(namesCache ||
           process.env['VX_CACHE_DIR'] ||
           ctx.cacheDir !== path.join(ctx.workspaceRoot, '.vx', 'cache')

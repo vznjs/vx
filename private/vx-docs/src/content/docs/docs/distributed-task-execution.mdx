@@ -152,7 +152,7 @@ mac: {
 
 ### GitLab
 
-`gitlab()` triggers a pipeline of your `.gitlab-ci.yml` for each wave of workers, with the job's own `CI_JOB_TOKEN`. `vx dte init` writes the file.
+`gitlab()` triggers a pipeline of your `.gitlab-ci.yml` for each wave of workers, with the job's own `CI_JOB_TOKEN`. `vx dte init` writes the file, which needs GitLab 19.0 or later.
 
 ```ts title=".vx/workspace.ts"
 dte({
@@ -248,6 +248,8 @@ Names use letters, digits, `_` and `-`.
 
 `github()` needs `GITHUB_TOKEN` with `actions: write`, and `id-token: write` for its workers.
 
+With `relay` in `dte()`, every CI job distributes its `vx run`, and a job without a token fails and says so. If some jobs should not distribute, such as a release, leave `relay` out and set `VX_DTE_RELAY` in the pipeline that distributes.
+
 **Environment variables:**
 
 | Variable | Read by | Means |
@@ -265,7 +267,7 @@ Names use letters, digits, `_` and `-`.
 | `exec.worker` | runs only on that worker type. An unknown type stops the run before any task starts |
 | `exec.platforms` | runs only on a machine of one of these platforms |
 | `exec.remote: false` | still runs on a worker: no task runs on your CI job |
-| `exec.sandbox` | the same sandbox, built on the worker |
+| `exec.sandbox` | the same sandbox, built on the worker, which [installs it first](../sandboxing/sandbox-on-ci/) |
 | `exec.timeout` | counts from the task's start on its worker, not from the wait |
 
 </Deeper>

@@ -64,6 +64,11 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
     ...(m.inputs.inputs !== undefined ? { inputs: m.inputs.inputs } : {}),
     ...(policy.cacheable ? { cacheKey: m.hash } : {}),
     ...(policy.unsaved ? { unsaved: true } : {}),
+    ...(m.inputs.described?.held !== undefined
+      ? { committedOutputs: m.inputs.described.held }
+      : {}),
+    ...(policy.keepOutputs ? { keepOutputs: true } : {}),
+    ...(policy.stability.strategy === 'immutable' ? {} : { rewrites: policy.stability.strategy }),
     ...(policy.remoteOnly ? { remoteOnly: true } : {}),
     ...(node.platform !== undefined ? { platform: node.platform } : {}),
     ...(node.worker !== undefined ? { worker: node.worker } : {}),

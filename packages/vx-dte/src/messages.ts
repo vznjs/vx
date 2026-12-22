@@ -30,12 +30,21 @@ export interface DepOrder {
   task: string
   /** Where its entry is: its cache key, or the run key it was saved under. */
   key: string
+  /** The copy of `key` the run took (`TaskArtifacts.copyOf`): a worker that kept its cache may hold an older build of it. */
+  copy?: string
   /** Workspace-relative. */
   project: string
   outputs: { files: string[]; workspaceFiles: string[] }
   /** Projects nested in its project, workspace-relative: their files are none of its outputs. */
   nested: string[]
 }
+
+/**
+ * The settings a worker applies itself, from its own environment and its
+ * checkout's `.vx/workspace`: given to the run's alone, a worker's upload
+ * limit refused what the run allowed. A task's own travel in its order.
+ */
+export const SETTINGS = ['VX_CACHE_ARTIFACT_CEILING', 'VX_RUN_KILL_GRACE'] as const
 
 /** One task a worker is sent. */
 export interface RunOrder {
@@ -55,10 +64,21 @@ export interface RunOrder {
   /** The tasks it depends on, transitively, whose files the worker does not hold yet. */
   deps: DepOrder[]
   /**
-   * Its upstreams whose run the run took ran on this worker, with their
-   * declared outputs: a file they wrote is no stray or edit of its own.
+   * Its upstreams whose run the run took ran on this worker, by name: a file
+   * they wrote is no stray or edit of its own.
    */
-  made?: Pick<DepOrder, 'task' | 'project' | 'outputs'>[]
+  made?: string[]
+  /** The tasks it depends on itself, of `deps` and `made`: their files are held to what they left here. */
+  direct?: string[]
+  /**
+   * The projects whose files its key may fold; absent, any file's. A tracked
+   * file another task changed elsewhere is no reason to save it under `runKey`.
+   */
+  keyedUnder?: string[]
+  /** `ExecuteRequest.rewrites`. */
+  rewrites?: 'mutable' | 'unchecked'
+  /** Outputs to put back to the commit's bytes first: workspace-relative path to git blob, as its key folds them. */
+  committed?: Record<string, string>
   /** Workspace-relative projects inside `project`, whose files are not its outputs. */
   nested: string[]
   command: string
@@ -75,6 +95,8 @@ export interface RunOrder {
   timeoutMs?: number
   /** Its files may come to the orchestrator after its `end`, which then carries its output (`log`). */
   trail?: true
+  /** Nothing in the run reads its files, this machine included: one no remote can take is no failure. */
+  spare?: true
   outputs: { files: string[]; workspaceFiles: string[] }
   /** Its recorded peak: the worker starts it when that much is free. */
   cores: number
@@ -159,6 +181,8 @@ export type ToWorker =
       type: 'welcome'
       name: string
       cache: CacheFacts
+      /** The run's `SETTINGS` its environment names, by variable. */
+      settings?: Record<string, string>
     }
   /** The run's remotes lent again, before the last tokens end. */
   | { type: 'cache'; cache: CacheFacts }
@@ -258,6 +282,10 @@ export type PartList = (typeof PART_LISTS)[number]
 /** A result as JSON carries it: its output stays in the cache entry, and a violation's time is a string. */
 export type WiredResult = Omit<ExecuteResult, 'violations' | 'outputs' | 'stdout' | 'stderr'> & {
   violations?: (Omit<ExecuteResult['violations'][number], 'timestamp'> & { timestamp: string })[]
+  /** The copy of its entry it saved (`DepOrder.copy`). */
+  copy?: string
+  /** Why its files reached no other machine, of a `spare` order: the result stands. */
+  unsent?: string
   /** The share of a core each runnable thread got on the worker while it ran (`ExecuteResult.machine.cpuShare`). */
   cpuShare?: number
   /** Workspace-relative files under its outputs the task removed (an upstream's, a committed one): this machine removes them too. */

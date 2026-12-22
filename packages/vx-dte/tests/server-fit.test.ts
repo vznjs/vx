@@ -64,3 +64,21 @@ it('with no look free of dependants, charges them all and learns no base', () =>
   fit.sample('db', ['a'], 1, 1000, false)
   expect(fit.take('a')).toBeCloseTo(1000, 0)
 })
+
+// A server that compiles for 6 s and then idles was booked 2.45 cores in
+// every later run, its tests one at a time.
+it('learns nothing of a server’s start, first or again', () => {
+  const fit = serverFit()
+  const start = () => {
+    for (let i = 0; i < 6; i++) fit.sample('db', [], 3, 1000, false)
+    // The first look with a test still spans the start's end.
+    fit.sample('db', ['a'], 3, 1000, false)
+  }
+  start()
+  expect(fit.bases()).toEqual({})
+  for (let i = 0; i < 20; i++) fit.sample('db', [], 0.5, 1000, false)
+  expect(fit.bases().db).toBeCloseTo(0.5, 1)
+  fit.gone('db')
+  start()
+  expect(fit.bases().db).toBeCloseTo(0.5, 1)
+})

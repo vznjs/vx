@@ -30,6 +30,7 @@ export class Cache implements CacheLayer {
   async prefetch(_hash: string, _ctx?: CacheGetContext): Promise<boolean>
   async get(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
   getIngested(hash: string): Promise<CacheEntry | null>
+  async copyOf(hash: string): Promise<string | undefined>
   getSaved(hash: string): Promise<CacheEntry | null>
   holdsNothing(): boolean
   async getMany(
@@ -64,6 +65,10 @@ export class Cache implements CacheLayer {
   get localWritesEnabled(): boolean
   packArtifactBytes(args: SaveArgs): Promise<Uint8Array>
   async pinArtifact(hash: string): Promise<{ body: Blob; release: () => Promise<void> }>
+  async pinArtifactAs(
+    hash: string,
+    as: string,
+  ): Promise<{ body: Blob; release: () => Promise<void> }>
   recordInputs(hash: string, components: readonly TaskInputComponent[]): void
   async ingest(hash: string, body: Blob | Response, meta: IngestMeta): Promise<void>
   checkpointOffThread(): void
@@ -573,6 +578,11 @@ export function pruneOrphanPersistentNotes(
 export function quoteTsLiteral(s: string): string
 == function reachDigests (src/orchestrator/lockfile-claim.ts)
 export function reachDigests(g: ReachGraph): string[]
+== function reachedFolders (src/orchestrator/miss-save.ts)
+export function reachedFolders(
+  set: OutputSet,
+  saved: Pick<ReadonlySet<string>, 'has'> | null,
+): ReachedFolder[]
 == function realPathOnce (src/sandbox/paths.ts)
 export function realPathOnce(): (p: string) => string
 == function refuseUnknownOptions (src/orchestrator/plugin.ts)
@@ -689,6 +699,8 @@ export function unique(arr: readonly string[]): string[]
 export function unmountable(dir: string): { why: string; rest: string } | null
 == function watchTree (src/exec/proc-sample.ts)
 export function watchTree(pid: number): { stop(): TreeUsage | undefined }
+== function wholeTreeOf (src/orchestrator/miss-save.ts)
+export function wholeTreeOf(glob: string, folder: string): string
 == function why (src/ui/components.ts)
 export function why(line: Inline): Block
 == function wildcardAt (src/sandbox/paths.ts)
@@ -700,6 +712,8 @@ export function workerRuntime(opts: {
   readonly root: string
   readonly onServer?: (taskId: string, pid: number | undefined) => void
 }): WorkerRuntime
+== function writeIndexBlobs (src/cache/git-inputs.ts)
+export function writeIndexBlobs(files: ReadonlyMap<string, string>): void
 == function xxh3hex (src/util/hash.ts)
 export function xxh3hex(input: string | Uint8Array, seed: bigint = 0n): string
 == type AbortedOutcome (src/graph/outcome.ts)
@@ -787,6 +801,8 @@ export interface ArtifactTask {
   readonly env?: Readonly<Record<string, string | undefined>>
   readonly secret?: readonly string[]
   readonly others?: ReadonlySet<string>
+  readonly keep?: boolean
+  readonly copy?: string
 }
 == type At (src/config.ts)
 type At<T, P extends PropertyKey> = T extends { readonly [Q in P]?: infer V } ? V : unknown
@@ -840,6 +856,7 @@ export interface CacheEntry {
 export interface CacheFacts {
   readonly refs: readonly string[]
   readonly lent: Readonly<Record<string, string>>
+  readonly remote?: boolean
   readonly expiresAt?: number
 }
 == type CacheFlags (src/cache/policy.ts)
@@ -852,6 +869,7 @@ export interface CacheGetContext {
   taskId: string
   command: string
   outputs?: DeclaredOutputs
+  copy?: string
 }
 == type CacheKeyInput (src/cache/layer.ts)
 export interface CacheKeyInput {
@@ -896,8 +914,11 @@ export interface CacheLayer {
   get(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
   getSaved?(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
   share?(hash: string): Promise<boolean>
+  shareAs?(hash: string, as: string): Promise<boolean>
   resend?(hash: string): Promise<boolean>
   uploaded?(hash: string): Promise<boolean | undefined>
+  copyOf?(hash: string): Promise<string | undefined>
+  refused?(hash: string): string | undefined
   getMany?(
     hashes: readonly string[],
     ctx?: (hash: string) => CacheGetContext,
@@ -1158,6 +1179,9 @@ export interface ExecuteRequest {
   readonly inputs?: TaskInputs
   readonly cacheKey?: string
   readonly unsaved?: boolean
+  readonly keepOutputs?: boolean
+  readonly rewrites?: 'mutable' | 'unchecked'
+  readonly committedOutputs?: ReadonlyMap<string, string>
   readonly refresh?: boolean
   readonly remoteOnly?: boolean
   readonly platform?: string
@@ -1200,6 +1224,7 @@ export interface ExecuteResult extends RunResult {
     readonly taskId: string
     readonly exitCode: number
     readonly began: boolean
+    readonly notReady?: 'timeout' | 'exited' | 'spawn'
   }[]
   readonly machine?: {
     readonly cores: number
@@ -1423,6 +1448,7 @@ export interface InputChanges {
 export interface InputFile {
   readonly path: string
   readonly digest: string
+  readonly behind?: ReadonlyArray<{ readonly path: string; readonly digest?: string }>
 }
 == type InputsConfig (src/config.ts)
 export interface InputsConfig {
@@ -2064,6 +2090,12 @@ export interface PruneResult {
 export interface RawExpr {
   readonly raw: string
 }
+== type ReachedFolder (src/orchestrator/miss-save.ts)
+export interface ReachedFolder {
+  readonly folder: string
+  readonly glob: string
+  readonly file: string
+}
 == type ReachGraph (src/orchestrator/lockfile-claim.ts)
 export interface ReachGraph {
   readonly material: readonly string[]
@@ -2108,7 +2140,11 @@ export interface RemoteCacheLayer {
   get(
     hash: string,
   ): Promise<{ body: Blob | Response; durationMs: number | undefined } | null | undefined>
-  put(hash: string, body: Blob, meta: { durationMs: number; replace?: true }): Promise<void | false>
+  put(
+    hash: string,
+    body: Blob,
+    meta: { durationMs: number; replace?: true },
+  ): Promise<void | false | { readonly refused: string }>
   missing?(hash: string): void
 }
 == type RemoteHit (src/memo/remote-hits.ts)
@@ -2815,8 +2851,11 @@ export interface TaskArtifacts {
   restore(key: string, task: ArtifactTask): Promise<CapturedChunk[] | null>
   output(key: string): Promise<CapturedChunk[] | null>
   share(key: string): Promise<boolean>
+  shareAs?(key: string, as: string): Promise<boolean>
+  copyOf?(key: string): Promise<string | undefined>
   resend(key: string): Promise<boolean>
   uploaded?(key: string): Promise<boolean | undefined>
+  refused?(key: string): Promise<string | undefined>
 }
 == type TaskConfig (src/config.ts)
 export interface TaskConfig {
@@ -2936,6 +2975,7 @@ export interface TaskNode {
   outputsAddedToBy?: string[]
   outsideAdders?: TaskNode[]
   excludedUpstream?: TaskOutcome[]
+  outputWalls?: readonly string[]
 }
 == type TaskOutcome (src/graph/outcome.ts)
 export type TaskOutcome = SucceededOutcome | FailedOutcome | AbortedOutcome | SkippedOutcome

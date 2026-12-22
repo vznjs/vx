@@ -159,9 +159,13 @@ export async function runAttempts(
     // A server carried to the machine that ran it died there: its row fails,
     // a dependant it left unbegun is skipped behind it, and one that ran
     // against it is not saved, nor what builds on it, as here.
-    if (result.deadServers !== undefined) {
-      for (const d of result.deadServers) {
-        failCarried(args.upstream, d.taskId, d.exitCode)
+    const served = a.unserved ?? result
+    // A standing attempt's own servers were said when it ended.
+    if (args.executor.capabilities?.servers === true && (args.servers?.length ?? 0) > 0)
+      args.run.carriedRan?.(args.servers!.map((s) => s.id))
+    if (served.deadServers !== undefined && (a.withdrawn !== true || a.unserved !== undefined)) {
+      for (const d of served.deadServers) {
+        failCarried(args.upstream, d)
         args.run.carriedDied?.(d.taskId)
         // A pass shows no frame: said as a server here says it.
         if (d.began)
@@ -169,20 +173,21 @@ export async function runAttempts(
             `[vx] ${d.taskId}, which ${node.id} depends on, exited with code ${d.exitCode} while it ran`,
           )
       }
-      const first = result.deadServers.find((d) => !d.began)
+      const first = served.deadServers.find((d) => !d.began)
       // A skip shows no output: the why, which a server here says in its own frame, is said here.
       if (first !== undefined) {
-        if (result.stderr.trim() !== '') warnOf(log)(`[vx] ${result.stderr.trimEnd()}`)
-        return {
-          outcome: {
-            node,
-            status: 'skipped',
-            durationMs: 0,
-            hash,
-            blockedBy: first.taskId,
-            timing: timing(),
-          },
-        }
+        if (served.stderr.trim() !== '') warnOf(log)(`[vx] ${served.stderr.trimEnd()}`)
+        if (a.unserved === undefined)
+          return {
+            outcome: {
+              node,
+              status: 'skipped',
+              durationMs: 0,
+              hash,
+              blockedBy: first.taskId,
+              timing: timing(),
+            },
+          }
       }
     }
     prior = { result, exitCode: a.exitCode }
@@ -323,6 +328,8 @@ export interface AttemptResult {
   readonly exitCode: number
   /** A retry fail-fast withdrew: `result` is the attempt before it, which stands. */
   readonly withdrawn?: true
+  /** A withdrawn retry's own result, whose server had died before it began. */
+  readonly unserved?: ExecuteResult
   /** Fail-fast or the run's stop withdrew the first attempt before its executor began it. */
   readonly unbegun?: 'stop' | 'failFast'
 }
@@ -517,6 +524,12 @@ async function runAttempt(
       return { result: res, exitCode: res.exitCode, unbegun: signal.unbegunBy ?? 'failFast' }
     // A retry withdrawn: the attempt before it stands, as above.
     return withdrawn()
+  }
+  // So does a retry whose server was dead before it began: read as skipped,
+  // a failed test lost its output and its exit, and the run said it never ran.
+  if (m.attempt > 1 && res.deadServers?.some((d) => !d.began) === true) {
+    await sweepPlaceholders(sandbox.placeholders)
+    return { ...withdrawn(), unserved: res }
   }
   if (secrets.mask !== null)
     res = {
@@ -987,9 +1000,15 @@ export function outputsMissingFacts(
 }
 
 /** Fails server `id`'s outcome among `upstream`, through groups: a dependant's view of it. */
-function failCarried(upstream: readonly TaskOutcome[], id: string, code: number): void {
+function failCarried(
+  upstream: readonly TaskOutcome[],
+  dead: NonNullable<ExecuteResult['deadServers']>[number],
+): void {
   for (const o of expandGroupUpstream(upstream))
-    if (o.node.id === id) failServer(new Map([[id, o]]), id, code)
+    if (o.node.id === dead.taskId) {
+      failServer(new Map([[dead.taskId, o]]), dead.taskId, dead.exitCode)
+      if (dead.notReady !== undefined) Object.assign(o, { notReady: dead.notReady })
+    }
 }
 
 /**

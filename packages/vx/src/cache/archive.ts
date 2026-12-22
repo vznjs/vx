@@ -615,6 +615,38 @@ export async function packArtifact(args: PackArgs): Promise<Uint8Array> {
   return await packArtifactBytes(await planArtifact(args))
 }
 
+/**
+ * A packed artifact's tar with `key` in its sidecar for the one it was saved
+ * under: the same entry under another key, which a reader of that key takes.
+ */
+export function rekeyed(tar: ReadableStream<Uint8Array>, key: string): ReadableStream<Uint8Array> {
+  const sum = new EntrySum()
+  async function* inputs(): AsyncGenerator<TarInput> {
+    const check = new SumCheck()
+    for await (const e of tarEntries(tar)) {
+      if (e.type !== '0') continue
+      const body = await check.body(e.name, e.body)
+      if (body === null) continue
+      sum.entry(e.name)
+      if (e.name === META_ENTRY) {
+        const meta = JSON.parse(await textOf(body)) as MetaFile
+        const bytes = new TextEncoder().encode(JSON.stringify({ ...meta, key }))
+        sum.add(bytes)
+        yield { name: e.name, size: bytes.byteLength, body: bytes }
+      } else
+        yield {
+          name: e.name,
+          size: e.size,
+          mtime: Math.floor(e.mtimeMs / 1000),
+          body: sum.through(body),
+        }
+    }
+    check.done()
+    yield sumInput(sum.hex())
+  }
+  return streamOf(tarPack(inputs()))
+}
+
 function streamOf(gen: AsyncGenerator<Uint8Array>): ReadableStream<Uint8Array> {
   return new ReadableStream<Uint8Array>({
     async pull(controller) {

@@ -5,7 +5,7 @@
 // cache by the keys its order names, and its own files and output go
 // there under its key; the relay carries only orders and status.
 
-import { lstatSync, readFileSync, realpathSync } from 'node:fs'
+import { lstatSync, readFileSync, realpathSync, type Stats } from 'node:fs'
 import { lstat } from 'node:fs/promises'
 import os, { constants } from 'node:os'
 import path from 'node:path'
@@ -15,6 +15,10 @@ import {
   ui,
   machineParallelism,
   missingOutputs,
+  reachedFolders,
+  wholeTreeOf,
+  writeIndexBlobs,
+  restorableOutput,
   outputsMissingFacts,
   workerRuntime,
   isUserError,
@@ -30,6 +34,7 @@ import {
   TRAIL_LOG_BYTES,
   HOST_ENV,
   PART_LISTS,
+  SETTINGS,
   type DepOrder,
   type WiredDep,
   type Load,
@@ -47,6 +52,7 @@ import {
   removeLeft,
   trackedPastLinks,
 } from './outputs.js'
+import { containerOf, type Container } from './container.js'
 import { serverFit } from './server-fit.js'
 import { changedFiles, snapshot, unfilter } from './tree.js'
 import { sealWorker, type Proof } from './seal.js'
@@ -171,7 +177,7 @@ async function serve(
   let root = opts.root
   let realRoot = opts.root
   const myReal = realpathSync(opts.root)
-  const load = loadMeter()
+  const load = loadMeter(undefined, undefined, undefined, { container: containerOf(), cores })
   const started = {
     at: performance.now(),
     self: process.cpuUsage(),
@@ -185,6 +191,7 @@ async function serve(
     onServer: (id, pid) => {
       if (pid === undefined) {
         serverTrees.drop(id)
+        fit.gone(id)
         usersOf.delete(id)
         spawnedAt.delete(id)
       } else {
@@ -203,7 +210,8 @@ async function serve(
     const servers = fit.bases()
     return {
       ...load.now(),
-      tasks: trees.now(),
+      // Its servers' too: the run's, not its system's.
+      tasks: Math.round((trees.now() + serverTrees.now()) * 100) / 100,
       ...(Object.keys(servers).length === 0 ? {} : { servers }),
       ...(Object.keys(starts).length === 0 ? {} : { starts }),
     }
@@ -233,11 +241,37 @@ async function serve(
   /** Of `present`, which files each holds: a task that clears one makes it absent. */
   const holds = new Map<string, (file: string) => boolean>()
   /**
-   * The files under its outputs each task that passed here left, with their
-   * stamps then: its dependants' reads, not their edits, where the run says
-   * its run here is the one it took (`RunOrder.made`).
+   * The files under its outputs each task left here, run or restored, with
+   * their stamps then: a dependant reads them so, and its key names no others.
    */
-  const wrote = new Map<string, Promise<[string, Stamp][]>>()
+  const lie = new Map<string, Promise<Map<string, Stamp>>>()
+  const lay = (task: string, project: string, outputs: RunOrder['outputs']): void => {
+    lie.set(
+      task,
+      outputFiles(opts.root, project, outputs)
+        .then((files) => stampsOf(opts.root, files))
+        // quiet: a walk that fails names none, and its dependants are withheld
+        .catch(() => new Map<string, Stamp>()),
+    )
+  }
+  /** Tracked files this checkout holds otherwise than the commit. */
+  const edits = shared(() => changedTracked(opts.root, base.commit))
+  const committedIn = new Map<string, readonly string[]>()
+  /** The commit's files of a task's project, listed once: each task read every path of the repository. */
+  const committedUnder = (m: RunOrder): readonly string[] => {
+    let of = committedIn.get(m.project)
+    if (of === undefined) {
+      const at = m.project === '' ? '' : `${m.project}/`
+      const nested = m.nested.map((n) => `${n}/`)
+      of = [...tracked].filter((f) => f.startsWith(at) && !nested.some((n) => f.startsWith(n)))
+      committedIn.set(m.project, of)
+    }
+    return of
+  }
+  /** The commands running here: `met` once another that may write anywhere ran beside it. */
+  const commands = new Set<{ readonly wide: boolean; met: boolean }>()
+  /** Where each task that ran here puts its files: an order after names it alone (`RunOrder.made`). */
+  const placed = new Map<string, Pick<RunOrder, 'project' | 'outputs'>>()
   // Each task runs in a process group of its own, which a Ctrl-C or a CI
   // job's stop never reaches: a worker that died of the signal left its tasks running. So
   // it stops them, as `vx run` stops its own, and leaves. Once: a second
@@ -361,20 +395,39 @@ async function serve(
     // remotes alone, so the task is this worker's fault, run elsewhere.
     const saved = keys.at(-1)!
     const kept = Date.now()
-    if ((await artifacts.uploaded?.(saved)) === false)
-      throw new Error(`no remote cache took its entry ${saved} (this worker's log says why)`)
+    if ((await artifacts.uploaded?.(saved)) === false) {
+      const why = await artifacts.refused?.(saved)
+      if (why === undefined || bare)
+        throw new Error(`no remote cache took its entry ${saved} (this worker's log says why)`)
+      // No worker's upload would be taken: the task fails once, saying so, and
+      // this worker goes on. As its fault, the task was built again on another
+      // worker, and both left the run. Where nothing reads its files, it passes.
+      const spare = m.spare === true && res.exitCode === 0
+      const text = `${m.task}'s files cannot reach the run's other machines: ${why}\n`
+      return reply(
+        m,
+        // `m.runKey` may hold the entry refused.
+        Bun.hash.xxHash3(`${m.runKey}\0refused`).toString(16).padStart(16, '0'),
+        undefined,
+        spare
+          ? { ...res, unsent: why }
+          : { ...res, exitCode: res.exitCode || 1, output: [...output, { text, err: true }] },
+        true,
+      )
+    }
     if (result.exitCode === 0)
       for (const k of keys) {
         present.set(k, Promise.resolve())
         holds.set(k, names(m.project, m.outputs))
       }
+    const copy = bare ? undefined : await artifacts.copyOf?.(saved)
     const endedAt = Date.now()
     const t = times.get(m.task)
     const end: ToOrchestrator = {
       type: 'end',
       task: m.task,
       key: saved,
-      result,
+      result: copy === undefined ? result : { ...result, copy },
       startedAt: t?.startedAt ?? endedAt,
       ranAt: t?.ranAt ?? endedAt,
       endedAt,
@@ -523,7 +576,13 @@ async function serve(
     const empty: string[] = []
     const under = await outputFiles(opts.root, d.project, d.outputs, empty)
     if (under.length === 0 && empty.length === 0) return
-    const { cleared } = leftUnder(under, trackedPastLinks(opts.root, tracked), d.nested, [])
+    const { cleared } = leftUnder(
+      under,
+      trackedPastLinks(opts.root, tracked),
+      d.nested,
+      [],
+      d.outputs.workspaceFiles,
+    )
     // Asked at each file: a restore begun meanwhile laid its files there.
     const another = (f: string): boolean => [...holds].some(([k, held]) => k !== d.key && held(f))
     const left: string[] = []
@@ -539,19 +598,13 @@ async function serve(
 
   const runTask = async (m: RunOrder, free: () => void): Promise<void> => {
     // A run of it here supersedes what an earlier one left.
-    wrote.delete(m.task)
+    lie.delete(m.task)
+    placed.set(m.task, { project: m.project, outputs: m.outputs })
     const stop = new AbortController()
     running.set(m.task, stop)
     // A fact the run's keys hold answers otherwise here: this worker runs
     // nothing of the run, and the orchestrator refuses it, as another tree.
     if (differing !== undefined) return
-    const differs = await runtimeDiffers(m)
-    if (differing !== undefined) return
-    if (differs !== undefined) {
-      differing = differs
-      await say({ type: 'differs', task: m.task, reason: differs }).catch(unsent('differs'))
-      return
-    }
     for (const d of m.deps) {
       let got = present.get(d.key)
       if (got === undefined) {
@@ -562,11 +615,15 @@ async function serve(
               projectDir: path.join(opts.root, d.project),
               command: '',
               outputs: d.outputs,
+              ...(d.copy === undefined ? {} : { copy: d.copy }),
             }),
           )
           .then((log) => {
             if (log === null)
-              throw new UserError(`${d.task}'s entry ${d.key} is in no cache this worker reads`)
+              throw new UserError(
+                `${d.task}'s entry ${d.key}, as the run has it, is in no cache this worker reads`,
+              )
+            lay(d.task, d.project, d.outputs)
           })
         present.set(d.key, got)
         holds.set(d.key, names(d.project, d.outputs))
@@ -592,19 +649,43 @@ async function serve(
         return
       }
     }
+    // With its dependencies' files here: a probe may ask a tool one of them builds.
+    const differs = await runtimeDiffers(m)
+    if (differing !== undefined) return
+    if (differs !== undefined) {
+      differing = differs
+      await say({ type: 'differs', task: m.task, reason: differs }).catch(unsent('differs'))
+      return
+    }
     // An earlier task's files under these outputs would ship as this one's. A
     // tracked file or a nested project's is none of them: cleared, a
     // committed file under `gen/**` was gone for the task's dependants. Nor
     // is a dependency's: an additive task (outputs over its upstream's tree)
     // found the files it builds on gone.
-    const upstream = m.deps.map((d) => names(d.project, d.outputs))
+    // An uncached one's untracked files are judged by who wrote them last (`made`).
+    const cachedDeps = m.deps
+      .filter((d) => m.made?.includes(d.task) !== true)
+      .map((d) => names(d.project, d.outputs))
+    const upstream = [
+      ...cachedDeps,
+      ...(m.made ?? []).flatMap((id) => {
+        const at = placed.get(id)
+        return at === undefined ? [] : [names(at.project, at.outputs)]
+      }),
+    ]
     const empty: string[] = []
     const under = await outputFiles(opts.root, m.project, m.outputs, empty)
     const {
       cleared,
       held: upstreams,
       committed,
-    } = leftUnder(under, trackedPastLinks(opts.root, tracked), m.nested, upstream)
+    } = leftUnder(
+      under,
+      trackedPastLinks(opts.root, tracked),
+      m.nested,
+      upstream,
+      m.outputs.workspaceFiles,
+    )
     // An upstream's file it leaves as it found it is not its entry's: one
     // saved there replayed the upstream's old bytes over its new ones on a
     // hit that did not fold the upstream's key.
@@ -628,6 +709,12 @@ async function serve(
       (dir) => [...upstream, ...holds.values()].some((held) => held(`${dir}/x`)),
       true,
     )
+    // This checkout holds what the last build left in a committed output: the
+    // key folds the commit's, and a command that adds to it starts from those.
+    if (m.committed !== undefined)
+      writeIndexBlobs(
+        new Map(Object.entries(m.committed).map(([f, blob]) => [path.join(opts.root, f), blob])),
+      )
     // Built here: the walls, real paths and grants are this machine's.
     const serves = (m.servers ?? []).map((sv) => sv.task)
     // Counted a user once its server is up: `onServer` makes the set.
@@ -690,13 +777,18 @@ async function serve(
     // built into the output saved under the clean key, and every later run
     // restored it. Listed before the command, so a file the task writes is
     // not taken for one it read.
-    const strays = await untrackedUnder(opts.root, m, [names(m.project, m.outputs), ...upstream])
+    const strays = await untrackedUnder(opts.root, m, [names(m.project, m.outputs), ...cachedDeps])
     // What its upstreams left here, taken before its command: a write of its
     // own is never taken for theirs.
-    const made = new Map<string, Stamp[]>()
-    for (const u of m.made ?? [])
-      for (const [f, st] of (await wrote.get(u.task)) ?? [])
-        made.set(f, [...(made.get(f) ?? []), st])
+    const lies = await Promise.all(
+      [...m.deps.map((d) => d.task), ...(m.made ?? [])].flatMap((id) => lie.get(id) ?? []),
+    )
+    const wide = m.sandbox === undefined || (m.sandbox.config.allow?.write?.length ?? 0) > 0
+    const command = { wide, met: usersOf.size > 0 || [...commands].some((c) => c.wide) }
+    if (wide) for (const c of commands) c.met = true
+    commands.add(command)
+    // A write's ctime is the kernel's last tick, up to 10 ms back.
+    const ranFrom = Date.now() - 10
     ui.print('out', ui.status('info', m.task, ui.dim('running')))
     const crowd = load.mark()
     const {
@@ -705,10 +797,17 @@ async function serve(
       stderr: _e,
       output,
       ...res
-    } = await prepared.run().finally(() => {
-      trees.drop(m.task)
-      for (const sv of serves) usersOf.get(sv)?.delete(m.task)
-    })
+    } = await prepared
+      .run()
+      .catch((err: unknown) => {
+        trees.drop(m.task)
+        throw err
+      })
+      .finally(() => {
+        commands.delete(command)
+        for (const sv of serves) usersOf.get(sv)?.delete(m.task)
+      })
+    trees.drop(m.task, res.cpuMs)
     tasksCpuMs += res.cpuMs ?? 0
     // What its servers did for it: its CPU as history books it.
     const served = fit.take(m.task)
@@ -759,6 +858,25 @@ async function serve(
           ])
     if (outputsMissing.length > 0)
       ui.print('err', ui.status('error', m.task, `no file matched ${outputsMissing.join(', ')}`))
+    // `dist/*` takes `dist/assets` only while empty (core's rule). A run here
+    // keeps its files and saves no entry; from a worker they come back only
+    // through one, which would lack them, so the task fails and says why.
+    const reached = res.exitCode === 0 && outputsMissing.length === 0 ? leftOut(opts.root, m) : ''
+    if (reached !== '') {
+      ui.print('err', ui.status('error', m.task, reached))
+      return reply(
+        m,
+        m.runKey,
+        undefined,
+        {
+          ...res,
+          exitCode: 1,
+          violations: [],
+          output: [...output, { text: `${reached}\n`, err: true }],
+        },
+        true,
+      )
+    }
     // Its violations name the orchestrator's paths. As JSON first: the swap
     // round-trips them through JSON, which leaves a Date a string.
     // Each path as this checkout holds it: the orchestrator's disk lacks
@@ -795,19 +913,52 @@ async function serve(
     // upstream left it: the run keyed it after those files landed there. One
     // only restored here is not marked: a restore keeps a file holding its
     // bytes, and says nothing of what it wrote.
-    const raw = [
-      ...(await changedTracked(opts.root, base.commit, m, names(m.project, m.outputs))),
+    // A file the command added (a snapshot) is no output either: core says
+    // whether the key's globs match it. Tracked files are asked of the whole
+    // checkout: one another task here changed is in this key too when an
+    // input names it, or a dependency's does.
+    const own = names(m.project, m.outputs)
+    const [edited, left] = await Promise.all([
+      edits(),
+      untrackedUnder(opts.root, m, [own, ...cachedDeps]),
+    ])
+    const raw = new Set([
+      ...edited.filter((f) => f === '.' || !own(f)),
       ...strays,
-    ]
-    // Only the files it would be blamed for are stated.
-    const blamed = raw.filter((f) => made.has(f))
-    const left = await stamps(blamed.map((f) => path.join(opts.root, f)))
-    const asLeft = new Set(
-      blamed.filter((f) =>
-        made.get(f)!.some((st) => sameStamp(st, left.get(path.join(opts.root, f)))),
-      ),
+      ...left,
+      // Written and put back while it ran, as a `prepack` does its
+      // `package.json`: git sees nothing, and the command may have read it.
+      // Under `'mutable'` only another command's write counts.
+      ...(m.rewrites === undefined || (m.rewrites === 'mutable' && command.met)
+        ? committedUnder(m).filter((f) => !own(f) && writtenSince(path.join(opts.root, f), ranFrom))
+        : []),
+    ])
+    const at = stampsOf(opts.root, raw)
+    const changed = [...raw].filter(
+      (f) => !lies.some((was) => was.has(f) && sameStamp(was.get(f)!, at.get(f))),
     )
-    const changed = raw.filter((f) => !asLeft.has(f))
+    // Nor is a dependency's output another task, or this one, changed here
+    // the one its key names: core's `upstreamOutputsHeld`, for a run here.
+    const claims = new Map(
+      (m.direct ?? []).flatMap((id): [string, (file: string) => boolean][] => {
+        const d = m.deps.find((x) => x.task === id) ?? placed.get(id)
+        return d === undefined ? [] : [[id, names(d.project, d.outputs)]]
+      }),
+    )
+    const rebuilt = new Set<string>()
+    for (const id of claims.keys()) {
+      const was = (await lie.get(id)) ?? new Map<string, Stamp>()
+      const is = stampsOf(opts.root, was.keys())
+      for (const [f, st] of was)
+        if (
+          !sameStamp(st, is.get(f)) &&
+          !raw.has(f) &&
+          !own(f) &&
+          ![...claims].some(([other, held]) => other !== id && held(f))
+        )
+          rebuilt.add(f)
+    }
+    changed.push(...rebuilt)
     const now = await stamps([...found.keys(), ...mine])
     const others = unchanged(found, now)
     const removed = [...found.keys(), ...mine]
@@ -818,6 +969,13 @@ async function serve(
     // holding it replayed the old bytes over a newer commit. Core saves no
     // such entry; nor does this.
     const linked = committed.filter((f) => !tracked.has(f))
+    // One another task changed in a project its key does not fold is not in it.
+    const ofIt = new Set([...strays, ...left, ...rebuilt])
+    const keyed = (f: string): boolean =>
+      m.keyedUnder === undefined ||
+      f === '.' ||
+      ofIt.has(f) ||
+      m.keyedUnder.some((p) => p === '' || f.startsWith(`${p}/`))
     const clean =
       res.exitCode === 0 &&
       res.timedOut !== true &&
@@ -825,29 +983,22 @@ async function serve(
       !stop.signal.aborted &&
       res.violations.length === 0 &&
       res.deadServers === undefined &&
-      changed.length === 0 &&
+      !changed.some(keyed) &&
       removed.length === 0 &&
       linked.length === 0 &&
       outputsMissing.length === 0
     const key = clean && m.key !== undefined ? m.key : m.runKey
-    // A cached task's only when its key would take the result: a refused
-    // one's files are no dependant's reads (a timed-out codegen's
-    // half-written output). An uncached one's result is the run's either way.
-    // Nor one that left a process running or ran past its timeout: a late
-    // write would land after the save read its bytes.
+    // A half-written output (a timeout, a process left running) is no
+    // dependant's read. Taken beside the save, off its critical path: a
+    // dependant awaits it.
     if (
-      m.key === undefined
-        ? res.exitCode === 0 &&
-          !stop.signal.aborted &&
-          res.leftRunning !== true &&
-          res.timedOut !== true
-        : clean
-    ) {
-      // Taken beside the save, off its critical path: a dependant awaits it.
-      // quiet: a walk that fails marks nothing, and its dependants are withheld
-      const got = stamped(opts.root, base.commit, m).catch(() => [])
-      wrote.set(m.task, got)
-    }
+      res.exitCode === 0 &&
+      !stop.signal.aborted &&
+      res.leftRunning !== true &&
+      res.timedOut !== true &&
+      res.violations.length === 0
+    )
+      lay(m.task, m.project, m.outputs)
     await reply(m, key, others, {
       ...res,
       ...(served > 0 ? { cpuMs: (res.cpuMs ?? 0) + served } : {}),
@@ -895,6 +1046,11 @@ async function serve(
         else if (m.type === 'welcome') {
           welcomed = true
           facts = m.cache
+          // Before its first task: its cache opens on the first one's files.
+          for (const n of SETTINGS) {
+            const v = m.settings?.[n]
+            if (typeof v === 'string') process.env[n] = v
+          }
           ui.print(
             'out',
             ui.report('vx dte worker', [
@@ -1069,27 +1225,35 @@ export function loadMeter(
   average: () => number = () => os.loadavg()[0] ?? 0,
   /** The CPUs' busy and total time so far (`os.cpus()`). */
   times: () => [number, number] = cpuTimes,
+  /** The container this worker is held to, and the cores it may use: its load is read there. */
+  held?: { container: Container; cores: number },
 ): {
   now: () => Load
   mark: () => Mark
   shareSince: (from: Mark, used?: number) => number | undefined
   stop: () => void
 } {
-  let last = times()
+  /** Busy and total time of what this worker has: its container's under a limit, else the machine's. */
+  const own = (): [number, number] => {
+    const busy = held?.container.cpuMs?.()
+    return busy === undefined ? times() : [busy, performance.now() * held!.cores]
+  }
+  const ownCores = held?.container.cpuMs?.() === undefined ? os.cpus().length : held.cores
+  let last = own()
   const first = last
   const self = process.cpuUsage()
   const since = performance.now()
   let cpu = 0
   const timer = setInterval(() => {
-    const next = times()
+    const next = own()
     const total = next[1] - last[1]
-    if (total > 0) cpu = ((next[0] - last[0]) / total) * os.cpus().length
+    if (total > 0) cpu = ((next[0] - last[0]) / total) * ownCores
     last = next
   }, 1_000)
   timer.unref?.()
   const cores = os.cpus().length
   const crowd = { sum: 0, n: 0 }
-  let looked = last
+  let looked = times()
   const look = (): void => {
     const stat = read()
     const avg = stat === undefined ? average() : 0
@@ -1117,12 +1281,14 @@ export function loadMeter(
   crowded.unref?.()
   return {
     now: () => {
-      const t = times()
+      const t = own()
       const total = t[1] - first[1]
       return {
         cpu: Math.round(cpu * 100) / 100,
-        memory: os.totalmem() - available(),
-        ...(total > 0 ? { avg: Math.round(((t[0] - first[0]) / total) * cores * 100) / 100 } : {}),
+        memory: held?.container.memory?.() ?? os.totalmem() - available(),
+        ...(total > 0
+          ? { avg: Math.round(((t[0] - first[0]) / total) * ownCores * 100) / 100 }
+          : {}),
         ...selfAvg(self, since),
       }
     },
@@ -1154,8 +1320,9 @@ export function loadMeter(
 const TREE_EVERY_MS = 1_000
 
 /**
- * The cores each running task's whole process tree uses, read every second,
- * summed: beside the machine's busy cores, the rest is no task's (the worker's
+ * The cores the tasks' whole process trees used over the last look, summed,
+ * those that ended in it included: a task under a second was never seen, and
+ * its CPU, taken for the system's, halved its worker. Beside the machine's busy cores, the rest is no task's (the worker's
  * own restores and saves, the OS). A Mac whose tasks' exits said 1.8 cores ran
  * them at half their share, and nothing said where the rest went.
  */
@@ -1164,7 +1331,8 @@ export function treeMeter(
   every = TREE_EVERY_MS,
 ): {
   watch: (task: string, pid: number) => void
-  drop: (task: string) => void
+  /** `cpuMs`: all it used, as its exit says. */
+  drop: (task: string, cpuMs?: number) => void
   now: () => number
   /** One watched tree's cores over the last look. */
   coresOf: (task: string) => number
@@ -1173,21 +1341,31 @@ export function treeMeter(
   const watched = new Map<string, { pid: number; at: number; cpuMs: number; cores: number }>()
   let timer: ReturnType<typeof setInterval> | undefined
   let looking = false
+  /** CPU of the tasks that ended since the last look, past what a look had read. */
+  let ended = 0
+  let lookedAt = 0
+  let cores = 0
   const look = async (): Promise<void> => {
     if (looking) return
     looking = true
     try {
       const entries = [...watched]
-      const usage = await sample(entries.map(([, w]) => w.pid))
+      const usage = entries.length === 0 ? new Map() : await sample(entries.map(([, w]) => w.pid))
       const at = performance.now()
+      let used = ended
+      ended = 0
       for (const [task, w] of entries) {
         const u = usage.get(w.pid)
         if (u === undefined || watched.get(task) !== w) continue
         // A child that exited takes its CPU out of the live sum.
+        used += Math.max(0, u.cpuMs - w.cpuMs)
         if (at > w.at) w.cores = Math.max(0, (u.cpuMs - w.cpuMs) / (at - w.at))
         w.at = at
         w.cpuMs = u.cpuMs
       }
+      if (at > lookedAt) cores = used / (at - lookedAt)
+      lookedAt = at
+      if (watched.size === 0 && cores === 0) stop()
     } catch {
       // quiet: a failed look is a missing point; the last one stands
     } finally {
@@ -1202,19 +1380,17 @@ export function treeMeter(
     watch: (task, pid) => {
       watched.set(task, { pid, at: performance.now(), cpuMs: 0, cores: 0 })
       if (timer === undefined) {
+        lookedAt = performance.now()
         timer = setInterval(() => void look(), every)
         timer.unref?.()
       }
     },
-    drop: (task) => {
+    drop: (task, cpuMs) => {
+      const w = watched.get(task)
+      if (w !== undefined && cpuMs !== undefined) ended += Math.max(0, cpuMs - w.cpuMs)
       watched.delete(task)
-      if (watched.size === 0) stop()
     },
-    now: () => {
-      let cores = 0
-      for (const w of watched.values()) cores += w.cores
-      return Math.round(cores * 100) / 100
-    },
+    now: () => Math.round(cores * 100) / 100,
     coresOf: (task) => watched.get(task)?.cores ?? 0,
     stop,
   }
@@ -1255,33 +1431,42 @@ const sameStamp = (was: Stamp, is: Stamp | undefined): boolean =>
   is.ino === was.ino &&
   is.ctimeMs === was.ctimeMs
 
-/**
- * The files under its outputs a dependant could be blamed for, with their
- * stamps: committed ones that differ from `base` and untracked ones git does
- * not ignore, under its project, and its workspace outputs. An ignored tree
- * in it (`dist`, `node_modules`) is never walked: no dependant's check reads it.
- */
-async function stamped(root: string, base: string, m: RunOrder): Promise<[string, Stamp][]> {
-  const own = names(m.project, m.outputs)
-  const marker = m.project === '' ? '.' : m.project
-  const [changed, untracked] = await Promise.all([
-    changedTracked(root, base, m, () => false),
-    untrackedUnder(root, m, []),
-  ])
-  // Outside the project, git's checks above see none: its workspace outputs
-  // are listed as they are.
-  const outside = await outputFiles(root, m.project, {
-    files: [],
-    workspaceFiles: m.outputs.workspaceFiles,
-  })
-  const files = [...new Set([...changed, ...untracked, ...outside])].filter(
-    (f) => f !== marker && own(f),
-  )
-  const at = await stamps(files.map((f) => path.join(root, f)))
-  return files.flatMap((f): [string, Stamp][] => {
-    const st = at.get(path.join(root, f))
-    return st === undefined ? [] : [[f, st]]
-  })
+/** `lstat` stamps by workspace-relative file, those gone left out. Sync: a dependency's thousands of files took seconds one await each. */
+function stampsOf(root: string, files: Iterable<string>): Map<string, Stamp> {
+  const out = new Map<string, Stamp>()
+  for (const f of files) {
+    const st = statAt(path.join(root, f))
+    if (st !== undefined)
+      out.set(f, { size: st.size, mtimeMs: st.mtimeMs, ino: st.ino, ctimeMs: st.ctimeMs })
+  }
+  return out
+}
+
+const writtenSince = (file: string, ms: number): boolean => (statAt(file)?.ctimeMs ?? 0) >= ms
+
+/** `ask` for all who ask while one runs: each gets an answer begun after it asked. */
+export function shared<T>(ask: () => Promise<T>): () => Promise<T> {
+  let running: Promise<unknown> | undefined
+  let next: Promise<T> | undefined
+  const start = (): Promise<T> => {
+    const p = ask()
+    const over: Promise<void> = p.then(
+      () => {},
+      () => {},
+    )
+    running = over
+    void over.then(() => {
+      if (running === over) running = undefined
+    })
+    return p
+  }
+  return () => {
+    if (running === undefined) return start()
+    return (next ??= running.then(() => {
+      next = undefined
+      return start()
+    }))
+  }
 }
 
 /** Of `found`, the files still as they were. */
@@ -1296,13 +1481,8 @@ function unchanged(
   return out
 }
 
-/** Tracked files under the task's project it changed, workspace-relative, its outputs and nested projects' aside. */
-export async function changedTracked(
-  root: string,
-  base: string,
-  m: RunOrder,
-  output: (file: string) => boolean,
-): Promise<string[]> {
+/** The checkout's tracked files that differ from `base`, workspace-relative. */
+export async function changedTracked(root: string, base: string): Promise<string[]> {
   const p = Bun.spawn(
     [
       'git',
@@ -1316,8 +1496,7 @@ export async function changedTracked(
       '--no-renames',
       base,
       '--',
-      // Literal: a project at `p*` named its sibling `pa`'s files.
-      m.project === '' ? '.' : `:(literal)${m.project}`,
+      '.',
     ],
     {
       cwd: root,
@@ -1328,11 +1507,9 @@ export async function changedTracked(
   )
   const [out, exit] = await Promise.all([new Response(p.stdout).text(), p.exited])
   // A git that could not say is no proof the task changed nothing: the
-  // project itself is named, and its entry is withheld.
-  if (exit !== 0) return [m.project === '' ? '.' : m.project]
-  return out
-    .split('\0')
-    .filter((f) => f !== '' && !output(f) && !m.nested.some((n) => f.startsWith(`${n}/`)))
+  // checkout itself is named, and its entry is withheld.
+  if (exit !== 0) return ['.']
+  return out.split('\0').filter((f) => f !== '')
 }
 
 /**
@@ -1476,16 +1653,50 @@ function parts(end: Extract<ToOrchestrator, { type: 'end' }>): ToOrchestrator[] 
 }
 
 /**
- * What `abs` is on this worker now, as a violation's `entry` carries it.
- * Under a file it is missing: Bun's `throwIfNoEntry` passes over ENOENT
- * alone, and a failed task's read of `cfg.json/x` failed its report.
+ * `abs`'s own stat, or undefined when it is missing. Under a file it is
+ * missing too: Bun's `throwIfNoEntry` passes over ENOENT alone, and a failed
+ * task's read of `cfg.json/x` failed its report.
  */
-export function entryAt(abs: string): 'file' | 'dir' | 'missing' {
-  let st
+function statAt(abs: string): Stats | undefined {
   try {
-    st = lstatSync(abs, { throwIfNoEntry: false })
+    return lstatSync(abs, { throwIfNoEntry: false })
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOTDIR') throw err
+    return undefined
   }
+}
+
+/** What `abs` is on this worker now, as a violation's `entry` carries it. */
+export function entryAt(abs: string): 'file' | 'dir' | 'missing' {
+  const st = statAt(abs)
   return st === undefined ? 'missing' : st.isDirectory() ? 'dir' : 'file'
+}
+
+/** What a one-level wildcard output reached and would leave out of the entry, said; '' for nothing. */
+function leftOut(root: string, m: RunOrder): string {
+  const of = (
+    base: string,
+    globs: readonly string[],
+    nestedDirs: string[],
+    scope?: 'workspace',
+  ) => {
+    const saved = restorableOutput(globs, scope)
+    return reachedFolders(
+      { base, globs, nestedDirs, ...(scope === undefined ? {} : { scope }) },
+      { has: (abs) => saved(path.relative(base, abs)) },
+    )
+  }
+  const [r] = [
+    ...of(
+      path.join(root, m.project),
+      m.outputs.files,
+      m.nested.map((n) => path.join(root, n)),
+    ),
+    ...of(root, m.outputs.workspaceFiles, [], 'workspace'),
+  ]
+  if (r === undefined) return ''
+  return (
+    `outputs ${r.glob} reach the folder ${r.folder}, which a wildcard saves only while empty, and ` +
+    `${r.file} is in it: it would not come back from this worker. Write ${wholeTreeOf(r.glob, r.folder)}`
+  )
 }

@@ -27,6 +27,7 @@ import {
 import {
   ABSENT_INPUT,
   behindLink,
+  declaresInput,
   type DirReads,
   dirReads,
   type InputListing,
@@ -535,6 +536,36 @@ export class KeyedTasks {
     // drop): the next write in contract opens a window, which marks it again.
     if (this.windows !== undefined && !reached(this.windows, node.projectDir)) this.drop(id)
     return undefined
+  }
+
+  /**
+   * The first of `files` (workspace-relative) that a task under `node` (one
+   * its key folds, directly or not) declares: an executor found it changed
+   * where the command ran, and no key names those bytes.
+   */
+  declaredUnder(
+    node: TaskNode,
+    files: readonly string[],
+    root: string,
+  ): { task: string; file: string; output: boolean } | undefined {
+    let found: { task: string; file: string; output: boolean } | undefined
+    this.walkFolded([node], (i) => {
+      const { id, config, projectDir } = this.nodeAt[i]!
+      if (found !== undefined || id === node.id || config.exec?.persistent !== undefined) return
+      const own = outputMatcher(config.outputs?.files ?? [])
+      const ws = outputMatcher(config.outputs?.workspaceFiles ?? [])
+      const dir = relPosix(root, projectDir)
+      for (const file of files) {
+        const rel = relPosix(projectDir, path.join(root, file))
+        const inside = rel.startsWith('../') ? null : rel
+        const output = (inside !== null && own(inside)) || ws(file)
+        if (output || declaresInput(config, inside, file, false, true, dir)) {
+          found = { task: id, file, output }
+          return
+        }
+      }
+    })
+    return found
   }
 
   /**

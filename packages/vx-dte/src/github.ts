@@ -99,6 +99,8 @@ export function github(options: GithubOptions = {}): DteAdapter {
   const watched = new Map<string, Map<string, WorkerSpawn>>()
   let watch: ReturnType<typeof setTimeout> | undefined
   let closed = false
+  /** Settled as the run ends: no dispatch waits past it. */
+  const over = Promise.withResolvers<void>()
   // Each run's jobs answer's ETag: asked with it, an unchanged answer is a
   // 304, which the API limit does not count.
   const etags = new Map<string, string>()
@@ -280,11 +282,37 @@ export function github(options: GithubOptions = {}): DteAdapter {
       if (jobs.length < 100) return all
     }
   }
+  // Workflow runs whose last read listed no job.
+  const jobless = new Set<string>()
+  /** Why `run` ended with no job (a refused action, a bad worker file); undefined while it goes on. */
+  const endedJobless = async (run: string): Promise<string | undefined> => {
+    // quiet: read again at the next look
+    const res = await call(run).catch(() => undefined)
+    if (res === undefined || !res.ok) return undefined
+    const body = (await res.json().catch(() => undefined)) as
+      | { status?: unknown; conclusion?: unknown; html_url?: unknown }
+      | null
+      | undefined
+    if (body?.status !== 'completed') return undefined
+    return printable(
+      `its workflow run ended with ${String(body.conclusion)} and no job${typeof body.html_url === 'string' ? `: ${body.html_url}` : ''}`,
+    )
+  }
   const look = (ms: number): void => {
     watch = setTimeout(() => {
       void Promise.all(
         [...watched].map(async ([run, workers]) => {
           const jobs = await jobsOf(run)
+          if (jobs?.length === 0) jobless.add(run)
+          else if (jobs !== undefined) jobless.delete(run)
+          if (jobless.has(run)) {
+            const why = await endedJobless(run)
+            if (why !== undefined) {
+              watched.delete(run)
+              for (const [id, a] of workers) if (!closed && !cancelled.has(id)) a.exited(why)
+            }
+            return
+          }
           if (jobs === undefined) return
           for (const j of jobs) {
             const a = workers.get(j.name)
@@ -333,8 +361,10 @@ export function github(options: GithubOptions = {}): DteAdapter {
       throw new Error(
         'github(): dispatching workers needs GITHUB_TOKEN (actions: write) in a GitHub Actions job',
       )
-    const sha = env['GITHUB_SHA']
     const first = workers[0]!
+    // The run's own: a job may check out another commit than GITHUB_SHA (a
+    // pull request's head), and workers on that one were refused.
+    const sha = first.head ?? first.commit
     // The branch's workflow file, or, once a merged PR's branch is deleted
     // mid-run (GitHub answers 422 "No ref found"), its base's: the workers
     // check out `sha` either way.
@@ -364,14 +394,16 @@ export function github(options: GithubOptions = {}): DteAdapter {
           throw new Error(
             `github(): dispatching ${workflow}: ${res.status} ${text}${resetsAt(reset)}`,
           )
-        await Bun.sleep(Math.max(0, reset - Date.now()))
+        await Promise.race([Bun.sleep(Math.max(0, reset - Date.now())), over.promise])
+        // The run ended meanwhile: it needs no worker.
+        if (closed) return
         continue
       }
       if (res.status !== 422 || !text.includes('No ref found') || !refs[++i]) {
         // GitHub's own words named no fix for the two a first run meets.
         const fix =
           res.status === 404
-            ? `: .github/workflows/${workflow} is not on ${refs[i]} (vx dte init writes it; commit and push it)`
+            ? `: GitHub starts .github/workflows/${workflow} only once it is on the default branch: merge it there first (vx dte init writes it)`
             : res.status === 403
               ? ': the job needs `permissions: actions: write` to start workers'
               : ''
@@ -482,6 +514,7 @@ export function github(options: GithubOptions = {}): DteAdapter {
     // run's no more: its results are in, or the run failed without them.
     async close() {
       closed = true
+      over.resolve()
       clearTimeout(watch)
       await Promise.resolve() // a wave spawned this tick dispatches first
       await Promise.all(pending)

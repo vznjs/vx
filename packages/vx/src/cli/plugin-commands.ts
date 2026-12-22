@@ -234,9 +234,12 @@ async function verbArtifacts(
       )
     }
   }
+  // A machine that runs another's tasks (`facts`) hands their files back
+  // through the remote, under the keys that run gives it: its policy says
+  // which, and a read-only one here failed every task it ran.
   const policy: CachePolicy =
     ciProvider() !== null || namesRemote(envSpec ?? ws.workspaceConfig?.cache?.policy)
-      ? asked
+      ? { ...asked, remoteWrite: asked.remoteWrite || facts !== undefined }
       : { ...asked, remoteWrite: false }
   const scope = resolveCacheScope(
     ws.workspaceRoot,
@@ -297,6 +300,9 @@ function lazyArtifacts(open: () => Promise<TaskArtifacts>): Required<TaskArtifac
     restore: async (key, task) => (await artifacts()).restore(key, task),
     output: async (key) => (await artifacts()).output(key),
     share: async (key) => (await artifacts()).share(key),
+    shareAs: async (key, as) => (await artifacts()).shareAs?.(key, as) ?? false,
+    copyOf: async (key) => (await artifacts()).copyOf?.(key),
+    refused: async (key) => (await artifacts()).refused?.(key),
     resend: async (key) => (await artifacts()).resend(key),
     uploaded: async (key) => (await artifacts()).uploaded?.(key),
   }

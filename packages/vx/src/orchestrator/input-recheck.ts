@@ -86,7 +86,12 @@ export async function movedSinceKey(
   // Changed where an executor ran it: this disk never shows it.
   if (result.changed !== undefined && result.changed.length > 0) {
     const changed = new Set(result.changed.map((f) => path.join(args.run.workspaceRoot, f)))
-    const there = keyed(described!.facts).find((f) => changed.has(f.path))
+    const there = keyed(described!.facts).find(
+      (f) =>
+        changed.has(f.path) ||
+        // Behind a link: the key folds the file, and names the link.
+        (f.behindCtimes !== undefined && [...f.behindCtimes.keys()].some((b) => changed.has(b))),
+    )
     if (there !== undefined) return there.path
     // One the key never folded, as this disk lacks it (untracked there),
     // that the declaration matches: the command read it, and its entry
@@ -533,9 +538,39 @@ function readRows(
  * kept to an lstat per stamped file: rows stamped in this process come from
  * memory, and no directory, link or span is asked.
  */
-export async function upstreamOutputsHeld(m: MissRun, check: KeyCheck): Promise<boolean> {
+export async function upstreamOutputsHeld(
+  m: MissRun,
+  result: ExecuteResult,
+  check: KeyCheck,
+): Promise<boolean> {
   const { args } = m
-  if (args.executor.capabilities?.remote === true) return true
+  const { stability } = m.policy
+  const fails = stability.severity === 'error' && stability.strategy !== 'unchecked'
+  const said = (failed: boolean): string =>
+    failed
+      ? (m.policy.cacheable ? 'the result is not saved, and ' : '') +
+        "inputs.stability.severity is 'error', so the task fails"
+      : m.policy.cacheable
+        ? 'the result stands, but is not saved under a key that names the bytes it was built from'
+        : 'the result stands, but nothing built on it is saved'
+  // Run on another machine: this disk shows none of it, only what its
+  // executor found changed there (`ExecuteResult.changed`).
+  if (args.executor.capabilities?.remote === true) {
+    const root = args.run.workspaceRoot
+    const under =
+      result.changed === undefined || result.changed.length === 0
+        ? undefined
+        : args.run.keyedTasks?.declaredUnder(args.node, result.changed, root)
+    if (under === undefined) return true
+    const file = printable(under.file)
+    const failed = fails && under.output
+    if (failed) check.movedFails = file
+    warnOf(args.log)(
+      `[vx] ${args.node.id}: \`${file}\`, ${under.output ? 'an output' : 'an input'} of ${under.task}, changed where it ran — ${said(failed)}`,
+    )
+    check.unkeyed = true
+    return false
+  }
   const deps = expandGroupUpstream(args.upstream).filter(
     (o) => isPassStatus(o.status) && o.hash !== undefined,
   )
@@ -566,20 +601,13 @@ export async function upstreamOutputsHeld(m: MissRun, check: KeyCheck): Promise<
   }
   if (moved === undefined || by === undefined) return true
   const rel = printable(relPosix(root, moved.file))
-  const { stability } = m.policy
-  const fails = stability.severity === 'error' && stability.strategy !== 'unchecked'
   if (fails) check.movedFails = rel
   warnOf(args.log)(
     `[vx] ${node.id}: ` +
       (moved.ctimeOnly
         ? `the ctime of \`${rel}\`, an output of ${by.node.id}, moved while it ran, but not its size or mtime (a hard link, chmod or chown) — `
         : `an output of ${by.node.id} changed while it ran (the task itself, a checkout, a stash, another process): \`${rel}\` — `) +
-      (fails
-        ? (m.policy.cacheable ? 'the result is not saved, and ' : '') +
-          "inputs.stability.severity is 'error', so the task fails"
-        : m.policy.cacheable
-          ? 'the result stands, but is not saved under a key that names the bytes it was built from'
-          : 'the result stands, but nothing built on it is saved') +
+      said(fails) +
       (moved.ctimeOnly ? '; if the task hard-links it, copy it instead' : ''),
   )
   forgetUndeclaredWrites(args.node, args.run.gitFilesCache, 'workspace')

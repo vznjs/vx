@@ -12,7 +12,7 @@ import { capture, sourcesKey } from './cases.ts'
 import { play } from './play.ts'
 import type { Schedule } from './schedule.ts'
 import { SHAPES } from './shapes.ts'
-import { solve } from './solve.ts'
+import { solveApart } from './solve-apart.ts'
 import { stress } from './stress.ts'
 import { problems, projectOf, type Scenario } from './scenario.ts'
 
@@ -91,16 +91,21 @@ const server = Bun.serve({
       })
     },
     '/api/solve': {
-      POST: async (req) => {
+      POST: async (req, srv) => {
+        // Bun ends a request quiet for 10 s.
+        srv.timeout(req, 0)
         const scenario = (await req.json()) as Scenario
         const bad = problems(scenario)
         if (bad.length > 0) return Response.json({ problems: bad }, { status: 400 })
         // A page waits for it: past this many moves it shows the best found so far.
         const { expected, ...rest } = scenario
         // Never worse than the planner's run or the one drawn by hand (`expected`).
-        return Response.json(
-          solve(rest, SOLVE_BUDGET, [play(rest), ...(expected === undefined ? [] : [expected])]),
-        )
+        const seeds = [play(rest), ...(expected === undefined ? [] : [expected])]
+        try {
+          return Response.json(await solveApart(rest, SOLVE_BUDGET, seeds, req.signal))
+        } catch (e) {
+          return Response.json({ problems: [(e as Error).message] }, { status: 400 })
+        }
       },
     },
     '/api/stress': {
