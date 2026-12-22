@@ -1,0 +1,14 @@
+--- a/packages/vx-sandbox/src/runtime.ts
++++ b/packages/vx-sandbox/src/runtime.ts
+@@ -541,6 +541,11 @@ async function wrapIn(
+       '(allow mach-lookup (global-name "com.apple.CoreServices.coreservicesd") (global-name "com.apple.DiskArbitration.diskarbitrationd"))',
+       ...macProfileRules(args.config),
+       ...darwinGrantRules(args.config, baselines.allowRead, baselines.denyRead),
++      // A granted link is granted as the link too: its target alone left the
++      // link's own readlink refused, and the fix line named the target again.
++      ...[...laidLinks(args.config)]
++        .filter((l) => !/['"\\\n]/.test(l))
++        .map((l) => `(allow file-read* (literal "${l}"))`),
+     ]
+     try {
+       if (rules.length > 0) wrapped = injectProfileRules(wrapped, rules)
