@@ -19,40 +19,48 @@ index 55010ff..bb3e24f 100644
      else if (isCredential(v.path, (stores ??= credentialStoresOf(os.homedir()))))
        fix.withheld.add(grantPath(v.path, dirs))
 diff --git a/packages/vx-sandbox/src/runtime.ts b/packages/vx-sandbox/src/runtime.ts
-index 07cc41f..c29d245 100644
+index 07cc41f..1596ebe 100644
 --- a/packages/vx-sandbox/src/runtime.ts
 +++ b/packages/vx-sandbox/src/runtime.ts
-@@ -291,6 +291,15 @@ export async function wrapSandboxedCommand(
+@@ -291,6 +291,24 @@ export async function wrapSandboxedCommand(
    }
  }
  
 +let darwinTemp: string | undefined
-+/** The folder `confstr(_CS_DARWIN_USER_TEMP_DIR)` answers under this task's suffix, made here. */
-+function darwinUserTemp(tag: string): string {
-+  darwinTemp ??= Bun.spawnSync(['getconf', 'DARWIN_USER_TEMP_DIR']).stdout.toString().trim()
-+  const dir = `${darwinTemp}vx-${tag}`
-+  require('node:fs').mkdirSync(dir, { recursive: true, mode: 0o700 })
-+  return toRealPath(dir)
++/** The user's own temp folder, which `mktemp` and Cocoa's safe saves ask the system for, past TMPDIR. */
++function darwinUserTemp(): string {
++  darwinTemp ??= toRealPath(
++    Bun.spawnSync(['getconf', 'DARWIN_USER_TEMP_DIR']).stdout.toString().trim(),
++  ).replace(/\/$/, '')
++  return darwinTemp
++}
++
++/** What those two make there, by name: 10 random characters, and `TemporaryItems/NSIRD_<program>_<random>`. */
++function darwinTempRules(): string[] {
++  const t = darwinUserTemp().replace(/[.^$+{}()|*?[\]]/g, '[$&]')
++  return [
++    `(allow file-read* file-write* (regex #"^${t}/[^/]+[.][A-Za-z0-9]{10}(/.*)?$"))`,
++    `(allow file-read* file-write* (regex #"^${t}/TemporaryItems(/NSIRD_[^/]+(/.*)?)?$"))`,
++  ]
 +}
 +
  async function wrapIn(
    args: Parameters<typeof wrapSandboxedCommand>[0],
    SandboxManager: SrtModule['SandboxManager'],
-@@ -302,7 +311,8 @@ async function wrapIn(
+@@ -302,7 +320,7 @@ async function wrapIn(
    // TMP and TEMP pass through from the host, whose temp directory the
    // sandbox mounts read-only: a tool reading them failed to write there.
    const alsoTmp = ['TMP', 'TEMP'].filter((name) => args.env[name] !== undefined)
 -  const inTmp = `export TMPDIR=${shellQuote(tmp)}; ${alsoTmp
-+  const userTmp = process.platform === 'darwin' ? darwinUserTemp(tag) : undefined
-+  const inTmp = `export TMPDIR=${shellQuote(tmp)}; ${userTmp === undefined ? '' : `export DIRHELPER_USER_DIR_SUFFIX=vx-${tag}; `}export TMPPREFIX="$TMPDIR/zsh"; ${alsoTmp
++  const inTmp = `export TMPDIR=${shellQuote(tmp)}; export TMPPREFIX="$TMPDIR/zsh"; ${alsoTmp
      .map((name) => `export ${name}="$TMPDIR"; `)
      .join('')}${javaToolOptionsFix(
      process.env['JAVA_TOOL_OPTIONS'],
-@@ -505,6 +515,22 @@ async function wrapIn(
+@@ -505,6 +523,22 @@ async function wrapIn(
    }
    if (process.platform === 'darwin') {
      const rules = [
-+      `(allow file-read* file-write* (subpath "${userTmp!}"))`,
++      ...darwinTempRules(),
 +      '(allow system-fsctl (fsctl-command (_IO "h" 47)) (fsctl-command (_IO "A" 20)))',
 +      // macOS's own bash (3.2) writes a here-document to the system temp
 +      // folders and never to $TMPDIR; refused there, it falls to the cwd.
@@ -71,7 +79,7 @@ index 07cc41f..c29d245 100644
        ...macProfileRules(args.config),
        ...darwinGrantRules(args.config, baselines.allowRead, baselines.denyRead),
      ]
-@@ -1153,7 +1179,7 @@ async function attemptDenials(
+@@ -1153,7 +1187,7 @@ async function attemptDenials(
    const macViolations =
      process.platform === 'darwin'
        ? records.filter((v) => {
@@ -80,7 +88,7 @@ index 07cc41f..c29d245 100644
            return touched === undefined || !readableUnder(touched, grantedRead)
          })
        : []
-@@ -1385,6 +1411,7 @@ async function runSandboxedOnce(args: SandboxedRunArgs): Promise<AttemptResult>
+@@ -1385,6 +1419,7 @@ async function runSandboxedOnce(args: SandboxedRunArgs): Promise<AttemptResult>
        SandboxManager.getSandboxViolationStore(),
        srtCommand,
        observerSocket(wrapped),
