@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'bun:test'
 import { bun, npm, pnpm, yarn } from '../src/index.js'
+import { importerDigests, parseLockfile } from '../src/pnpm.js'
 import { affectedRefusal, commitAll } from './helpers/affected.js'
 import { lockedKey } from './helpers/key.js'
 
@@ -181,19 +182,15 @@ describe("a base ref's bun.lock under --affected", () => {
 })
 
 describe('a pnpm-lock.yaml naming a package it has no entry for', () => {
-  // pnpm refuses it (ERR_PNPM_LOCKFILE_MISSING_DEPENDENCY, "Broken
-  // lockfile"); the graph made the missing package a leaf, so a file cut
-  // after `snapshots:` keyed every project on versions alone.
+  // The graph made the missing package a leaf, so a file cut after
+  // `snapshots:` keyed every project on versions alone. pnpm refuses it in
+  // the older formats (ERR_PNPM_LOCKFILE_MISSING_DEPENDENCY).
   const importerFoo =
     'importers:\n  .:\n    dependencies:\n      foo:\n        specifier: ^1.0.0\n        version: 1.0.0\n'
   const lockfiles: [string, string][] = [
     [
       `lockfileVersion: '9.0'\n${importerFoo}packages:\n  foo@1.0.0:\n    resolution: {integrity: sha512-x}\nsnapshots:\n`,
       'pnpm-lock.yaml: no entry for foo@1.0.0, which importer . names',
-    ],
-    [
-      `lockfileVersion: '9.0'\n${importerFoo}packages:\n  foo@1.0.0:\n    resolution: {integrity: sha512-x}\nsnapshots:\n  foo@1.0.0:\n    dependencies:\n      bar: 2.0.0\n`,
-      'pnpm-lock.yaml: no entry for bar@2.0.0, which foo@1.0.0 names',
     ],
     [
       `lockfileVersion: '6.0'\n${importerFoo}packages:\n  /foo@1.0.0:\n    resolution: {integrity: sha512-x}\n    dependencies:\n      bar: 2.0.0\n`,
@@ -219,6 +216,65 @@ describe('a pnpm-lock.yaml naming a package it has no entry for', () => {
       }
     })
   }
+})
+
+// A merge leaves such a file, pnpm 12.4 installs from it and no plain
+// `pnpm install` there repairs it: refused, no task ran at all.
+describe('a v9 pnpm-lock.yaml that lost one entry', () => {
+  const text = (entry: string): string => `lockfileVersion: '9.0'
+
+importers:
+
+  .: {}
+
+  packages/a:
+    dependencies:
+      foo:
+        specifier: 1.0.0
+        version: 1.0.0
+
+  packages/b:
+    dependencies:
+      left:
+        specifier: 1.0.0
+        version: 1.0.0
+
+packages:
+
+  bar@2.0.0:
+    resolution: {integrity: sha512-bar}
+
+  foo@1.0.0:
+    resolution: {integrity: sha512-foo}
+
+  left@1.0.0:
+    resolution: {integrity: sha512-left}
+
+snapshots:
+${entry}
+  foo@1.0.0:
+    dependencies:
+      bar: 2.0.0
+
+  left@1.0.0: {}
+`
+  const digests = (entry: string): ReadonlyMap<string, string> =>
+    importerDigests(parseLockfile(text(entry)))
+
+  it('is read, and its repair moves only the projects reaching the entry', () => {
+    const [lost, whole] = [digests(''), digests('\n  bar@2.0.0: {}\n')]
+    expect(lost.get('packages/a')).not.toBe(whole.get('packages/a'))
+    expect(lost.get('packages/b')).toBe(whole.get('packages/b')!)
+  })
+
+  it('folds every entry left: what the lost one depended on is unknown', () => {
+    const baz = (v: string): string => `\n  baz@${v}: {}\n`
+    expect(digests(baz('1.0.0')).get('packages/a')).not.toBe(
+      digests(baz('2.0.0')).get('packages/a'),
+    )
+    // CONTROL: b reaches no lost entry.
+    expect(digests(baz('1.0.0')).get('packages/b')).toBe(digests(baz('2.0.0')).get('packages/b')!)
+  })
 })
 
 describe('a pnpm-lock.yaml cut short', () => {

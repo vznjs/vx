@@ -145,6 +145,22 @@ describe('nx-env', () => {
     })
   })
 
+  // A target's `env: { API_URL: '' }` got the committed file's value back.
+  it('a name set to nothing stays empty, whichever file names it', async () => {
+    await writeFile(path.join(cwd, '.env'), 'A=file\nB=file\n')
+    await writeFile(path.join(cwd, '.env.custom'), 'C=custom\n')
+    const args = ['--dotenv', '.env', '--envFile', '.env.custom']
+    const line = ['--', 'printf "%s|" "$A" "$B" "$C"']
+    const env = { A: '', C: '' }
+    expect(await nxEnv([...args, '--empty', 'A', '--empty', 'C', ...line], env)).toEqual({
+      code: 0,
+      out: '|file||',
+      err: '',
+    })
+    // CONTROL: one empty on the machine only (a secret CI has not) is filled, as Nx fills it.
+    expect((await nxEnv([...args, ...line], env)).out).toBe('file|file|custom|')
+  })
+
   // The line lists every candidate, the same on every machine: a missing
   // one loads nothing, and Nx's switch is read where the task runs.
   it('a missing candidate loads nothing; NX_LOAD_DOT_ENV_FILES=false loads none', async () => {
@@ -187,7 +203,7 @@ describe('nx-env', () => {
   // Item 829's rows: each fails with one line of nx-env.cjs or
   // nx-dotenv.cjs undone.
   const USAGE =
-    'usage: nx-env [--dotenv <file>]... [--envFile <file>] [--ready-when <string>]... -- <command> [args…]'
+    'usage: nx-env [--dotenv <file>]... [--envFile <file>] [--empty <name>]... [--ready-when <string>]... -- <command> [args…]'
 
   it('each usage error says which; --help and -h print the usage and exit 0', async () => {
     expect(await nxEnv(['--dotenv'])).toEqual({

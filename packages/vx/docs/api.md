@@ -1032,6 +1032,10 @@ export interface FingerprintChange {
     string,
     { readonly before: Uint8Array | null; readonly after: Uint8Array | null }
   >
+  readonly recorded?: {
+    readonly extras: Readonly<Record<string, string>>
+    of(project: string): string | undefined
+  }
 }
 ```
 

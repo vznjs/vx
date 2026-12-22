@@ -1406,7 +1406,7 @@ describe('vx migrate (nx) — executors', () => {
         workspaceFiles: ['dist/packages/app', 'dist/reports/app.json'],
       })
       expect(r.out).not.toContain('falls outside the project dir')
-      // Cached by the legacy list, inputs from nx.json's `default` named input.
+      // Cached by the legacy list, with no `inputs`: the whole project, and what `default` names outside it.
       // An nx-exec line also keys Nx's `.env` candidates and its switch
       // (nx-dotenv-machine.test.ts); the rest of its inputs, here.
       const dotenv = (f: string) => /(^|\/)\.(env(\.[^/]*)?|[^/]*\.env)$/.test(f)
@@ -1420,13 +1420,13 @@ describe('vx migrate (nx) — executors', () => {
         tasks['odd']!.outputs,
         tasks['odd']!.cache,
       ]).toEqual([
-        { files: ['src/**'], workspaceFiles: ['tsconfig.base.json'] },
+        { files: ['**/*', '!dist'], workspaceFiles: ['tsconfig.base.json'] },
         { files: [] },
         true,
       ])
       expect(tasks['test']!.cache).toBeUndefined()
       expect([tasks['dev']!.inputs, tasks['dev']!.outputs, tasks['dev']!.cache]).toEqual([
-        { files: ['src/**'], workspaceFiles: ['tsconfig.base.json'] },
+        { files: ['**/*'], workspaceFiles: ['tsconfig.base.json'] },
         { files: ['dist'] },
         true,
       ])

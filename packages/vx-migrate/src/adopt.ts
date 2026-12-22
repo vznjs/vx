@@ -313,7 +313,9 @@ async function runManager(
   // funnel F3).
   let said = ''
   const spawn = async (cmd: string[]) => {
-    const p = Bun.spawn(cmd, { cwd: root, stdin: 'inherit', stdout: 'pipe', stderr: 'pipe' })
+    // No terminal to ask at: its output is held back, so Corepack's "Do you
+    // want to continue?" waited for an answer to a question nobody saw.
+    const p = Bun.spawn(cmd, { cwd: root, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' })
     const [out, err, code] = await Promise.all([
       new Response(p.stdout).text(),
       new Response(p.stderr).text(),

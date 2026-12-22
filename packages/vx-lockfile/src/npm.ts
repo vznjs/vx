@@ -151,6 +151,25 @@ function patchOf(e: Record<string, unknown>): string {
 }
 
 /**
+ * The `workspaces` globs npm reads, in order: a later one a `!` glob
+ * matches drops that exclusion (`@npmcli/map-workspaces`), so
+ * `["packages/**", "!packages/examples/**", "packages/examples/lib"]`
+ * brings examples back.
+ */
+export function memberGlobs(globs: readonly string[]): string[] {
+  const plain = (g: string): string =>
+    g
+      .replace(/^!/, '')
+      .replace(/^\.?\/+/, '')
+      .replace(/\/+$/, '')
+  return globs.filter((g, i) => {
+    if (!g.startsWith('!')) return true
+    const excluded = new Bun.Glob(plain(g))
+    return !globs.slice(i + 1).some((l) => !l.startsWith('!') && excluded.match(plain(l)))
+  })
+}
+
+/**
  * Whether a path is a member by the root's `workspaces` globs: what tells
  * a workspace from a `file:` directory, both entries outside node_modules
  * that a link resolves to. Taking every such entry for a workspace made
@@ -167,7 +186,7 @@ function workspaceMatcher(root: unknown): (p: string) => boolean {
   // Matched against the manifest's path, as npm globs `<pattern>/package.json`.
   const glob = (g: string): Bun.Glob =>
     new Bun.Glob(`${g.replace(/^\.\//, '').replace(/\/+$/, '')}/package.json`)
-  const strings = list.filter((g): g is string => typeof g === 'string')
+  const strings = memberGlobs(list.filter((g): g is string => typeof g === 'string'))
   const include = strings.filter((g) => !g.startsWith('!')).map(glob)
   const exclude = strings.filter((g) => g.startsWith('!')).map((g) => glob(g.slice(1)))
   return (p) =>

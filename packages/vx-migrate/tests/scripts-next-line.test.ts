@@ -68,4 +68,20 @@ describe('the scripts migration — the next: line is a step that run would not 
       'next: declare a task as the example shows, then vx run build --all',
     )
   })
+
+  // A `build` script added after the package got its config is in no config.
+  it('names a task a kept config declares, not one its scripts gained since', async () => {
+    const root = await workspace({ build: 'tsc', clean: 'rm -rf dist' })
+    gitInit(root)
+    const config = path.join(root, 'packages', 'app', 'vx.config.mjs')
+    const declares = (tasks: string) => writeFile(config, `export default { tasks: ${tasks} }\n`)
+    await declares("{ clean: { exec: { command: 'rm -rf dist' } } }")
+    expect(nextLine(root)).toBe('next: vx run clean --all')
+    await declares(
+      "{ 'build:js': { exec: { command: 'tsc' } }, clean: { exec: { command: 'x' } } }",
+    )
+    expect(nextLine(root)).toBe('next: vx run clean --all')
+    await declares("{ build: { exec: { command: 'tsc' } } }")
+    expect(nextLine(root)).toBe('next: vx run build --all')
+  })
 })

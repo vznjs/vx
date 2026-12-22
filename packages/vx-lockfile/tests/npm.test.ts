@@ -411,6 +411,30 @@ describe('every input the npm digest must read', () => {
       moved: one.get('.') !== two.get('.'),
     }).toEqual({ fileDirs: ['vendor/dep'], importers: ['.'], moved: true })
   })
+  // npm drops an exclusion a later glob names again. Kept, lib was a
+  // `file:` directory: no project, no edge, and its edit moved no key.
+  it('a glob after a `!` one brings back what it names', () => {
+    const lock = (globs: string[]) =>
+      parseLockfile(
+        JSON.stringify({
+          lockfileVersion: 3,
+          packages: {
+            '': { workspaces: globs },
+            'node_modules/app': { resolved: 'packages/app', link: true },
+            'node_modules/lib': { resolved: 'packages/examples/lib', link: true },
+            'packages/app': { name: 'app', dependencies: { lib: '*' } },
+            'packages/examples/lib': { name: 'lib', version: '1.0.0' },
+          },
+        }),
+      )
+    const deps = (...globs: string[]) => importerLinks(lock(globs)).get('packages/app')?.deps
+    const [all, not, lib] = ['packages/**', '!packages/examples/**', 'packages/examples/lib']
+    expect(deps(all, not, lib)).toEqual({ lib })
+    // CONTROL: named before the exclusion, or not at all, it stays out.
+    expect(deps(all, lib, not)).toEqual({})
+    expect(deps(all, not)).toEqual({})
+  })
+
   // npm honours a `!` workspace glob. Read as a glob of its own, it
   // matched every other path, so a `file:` directory was a workspace and
   // its content was never hashed (the shape npm 10.9 wrote).

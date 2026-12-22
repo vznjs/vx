@@ -32,13 +32,13 @@ async function meta(name: string, rel: string): Promise<PackageMeta> {
   return { name, dir, packageJson: { name } as never, configPath: null }
 }
 
-async function inputsOf(inputs: unknown[]): Promise<unknown> {
+async function inputsOf(inputs: unknown[] | undefined, sets: object = named): Promise<unknown> {
   const a = await meta('a', 'libs/a')
   const targets = {
     build: { command: 'tsc', cache: true, inputs, outputs: ['{projectRoot}/dist'] },
   }
   const g = {
-    nodes: { a: { name: 'a', data: { root: 'libs/a', targets, namedInputs: named } } },
+    nodes: { a: { name: 'a', data: { root: 'libs/a', targets, namedInputs: sets } } },
     dependencies: {},
   } as NxGraph
   const m = await mapNxWorkspace(root, [a], g, { cacheable: new Set() })
@@ -57,6 +57,23 @@ it("a project set's `!` keeps a `{workspaceRoot}` path into the project", async 
 it("a workspace set's `!` keeps the project set's files", async () => {
   expect(await inputsOf(['{projectRoot}/**/*', '!{workspaceRoot}/libs/a/x.ts'])).toEqual({
     files: ['**/*'],
+  })
+})
+
+// Nx keys the whole project then: a spec its `default` leaves out was edited
+// to fail, and the old pass replayed.
+it('no `inputs` is every file of the project, whatever `default` leaves out', async () => {
+  const sets = {
+    default: ['{projectRoot}/**/*', '!{projectRoot}/**/*.spec.js', '{workspaceRoot}/shared.json'],
+  }
+  expect(await inputsOf(undefined, sets)).toEqual({
+    files: ['**/*'],
+    workspaceFiles: ['shared.json'],
+  })
+  // CONTROL: named, it narrows, as in Nx.
+  expect(await inputsOf(['default'], sets)).toEqual({
+    files: ['**/*', '!**/*.spec.js'],
+    workspaceFiles: ['shared.json'],
   })
 })
 
