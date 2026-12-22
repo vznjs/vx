@@ -1442,7 +1442,14 @@ const INPUT_FIELDS = new Set([
 ])
 const OUTPUT_FIELDS = new Set(['files', 'workspaceFiles', 'clean'])
 /** The inputs a no-op task keys on: one needs at least one entry. */
-const NO_OP_MATERIAL = ['files', 'workspaceFiles', 'env', 'runtime', 'workspaceRuntime'] as const
+const NO_OP_MATERIAL = [
+  'files',
+  'workspaceFiles',
+  'env',
+  'external',
+  'runtime',
+  'workspaceRuntime',
+] as const
 const hasEntries = (inputs: object, field: string): boolean => {
   const v = (inputs as Record<string, unknown>)[field]
   return Array.isArray(v) && v.length > 0
