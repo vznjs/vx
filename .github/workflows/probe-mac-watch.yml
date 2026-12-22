@@ -1,0 +1,21 @@
+name: probe-mac-watch
+on:
+  push:
+    branches: [claude/project-thread-ahbn8j]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.4.5 }
+      - run: bun install --frozen-lockfile >/dev/null 2>&1 || bun install | tail -5; sw_vers; python3 --version
+      - run: |
+          (perl -e 'alarm shift; exec @ARGV' 1200 python3 mac-watch/ends.py "$PWD" > /tmp/ends.txt 2>&1) &
+          for s in 1 2 3 4 5 6; do perl -e 'alarm shift; exec @ARGV' 500 python3 mac-watch/watchwalk.py "$PWD" $s 40 > /tmp/w$s.txt 2>&1; tail -c 5000 /tmp/w$s.txt; done
+          perl -e 'alarm shift; exec @ARGV' 300 python3 mac-watch/watchwalk.py "$PWD" 7 40 --poll 2>&1 | tail -c 5000
+          wait; cat /tmp/ends.txt
