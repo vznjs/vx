@@ -8,11 +8,11 @@ import {
 } from '../cache/index.js'
 import { type TaskExecutor } from '../exec/index.js'
 import type { OutputOwner } from '../sandbox/index.js'
-import { isGroupTask, type TaskNode, type TaskOutcome } from '../graph/index.js'
+import { isGroupTask, RestoreDemoted, type TaskNode, type TaskOutcome } from '../graph/index.js'
 import type { CommandWindows } from './command-windows.js'
 import { type OutputDirSnapshot, type SaveFacts } from './miss-save.js'
 import type { FingerprintWatch } from './fingerprint-watch.js'
-import { currentHit, noteEnded, noteUpstreams, restoreHit } from './hit-restore.js'
+import { currentHit, noteEnded, noteUpstreams } from './hit-restore.js'
 import type { MissExplainer } from '../history/index.js'
 import type { DeferredOutputs } from './deferred-outputs.js'
 import type { TrailingOutputs } from './trailing-outputs.js'
@@ -29,7 +29,13 @@ import {
 import { hashArgsOf } from './execute-args.js'
 import { executePersistentTask } from './persistent-task.js'
 import type { KeyedTasks } from './upstream-inputs.js'
-import { executeCachedTask, type PreparedKey, readsCache, restoreProbed } from './cached-task.js'
+import {
+  executeCachedTask,
+  type PreparedKey,
+  readsCache,
+  restoreOrMiss,
+  restoreProbed,
+} from './cached-task.js'
 
 /** What every task of a run shares: built once per run. */
 export interface RunContext {
@@ -418,8 +424,11 @@ export async function restoreAgain(
     cacheOpStart: performance.now(),
     taskStartNs: process.hrtime.bigint() - args.run.runStartHrTimeNs,
   }
-  if (currentHit(restore) === undefined)
-    await restoreHit({ ...restore, hit: { ...probed.hit, stdout: '' } })
+  if (currentHit(restore) !== undefined) return
+  const { hash, cacheOpStart, taskStartNs } = restore
+  const hit = { ...probed.hit, stdout: '' }
+  if ((await restoreOrMiss(args, hash, hit, cacheOpStart, taskStartNs)) === null)
+    throw new RestoreDemoted(args.node.id)
 }
 
 /**

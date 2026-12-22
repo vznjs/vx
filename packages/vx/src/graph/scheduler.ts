@@ -496,7 +496,21 @@ class GraphRun {
       this.release(id)
       this.tick()
     }
-    work.then(done, done)
+    work.then(done, (thrown: unknown) => {
+      if (this.aborted()) return done()
+      // Gone from the cache since: it runs, its deps done.
+      if (thrown instanceof RestoreDemoted) {
+        this.settling--
+        this.outcomes.delete(id)
+        this.demote(id)
+        this.tick()
+        return
+      }
+      const node = this.nodes.get(id) as TaskNode
+      this.report(id, node, thrown, unwrapThrown(thrown))
+      this.finishOne(id, this.failedOutcome(node, thrown), true)
+      done()
+    })
     return true
   }
 

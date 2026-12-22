@@ -97,7 +97,7 @@ export async function restoreProbed(
  * cleans them again and the task writes them. Any other throw fails the
  * task as a failed restore (`RestoreFailed`), never as a miss.
  */
-async function restoreOrMiss(
+export async function restoreOrMiss(
   args: ExecuteArgs,
   hash: string,
   hit: CacheEntry,

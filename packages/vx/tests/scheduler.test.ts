@@ -2695,3 +2695,34 @@ describe('a rejected execute after the stop', () => {
     )
   }
 })
+
+describe('a hit restored again before its dependants start', () => {
+  const ran = async (thrown: Error) => {
+    const order: string[] = []
+    const out = await runGraph({
+      nodes: nodes(node('a#clean'), node('b#build', ['a#clean']), node('c#test', ['b#build'])),
+      concurrency: 2,
+      restoreTier: new Set(['b#build']),
+      onError: () => {},
+      beforeRelease: () => Promise.reject(thrown),
+      execute: async (n) => {
+        order.push(n.id)
+        if (n.id === 'a#clean') await Bun.sleep(20)
+        return success(n)
+      },
+    })
+    return { order, status: [...out.values()].map((o) => `${o.node.id} ${o.status}`).sort() }
+  }
+
+  it('runs when its entry is gone', async () => {
+    const { order, status } = await ran(new RestoreDemoted('b#build'))
+    expect(order.filter((id) => id !== 'a#clean')).toEqual(['b#build', 'b#build', 'c#test'])
+    expect(status).toEqual(['a#clean success', 'b#build success', 'c#test success'])
+  })
+
+  it('fails when it cannot be restored, its dependants skipped', async () => {
+    const { order, status } = await ran(new Error('EIO'))
+    expect(order).not.toContain('c#test')
+    expect(status).toEqual(['a#clean success', 'b#build failed', 'c#test skipped'])
+  })
+})
