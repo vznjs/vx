@@ -217,6 +217,12 @@ export interface DeclaredOutputs {
    * through.
    */
   absent?: ReadonlySet<string>
+  /**
+   * The mtime (ms) of each file the restore writes; absent, now. One moment
+   * for every hit of a run: restored side by side, a dependency's files came
+   * out newer than its dependant's, and `tsc -b` or make rebuilt it.
+   */
+  datedAt?: number
 }
 
 /** Metadata supplied at ingest time — values the artifact does not carry. */

@@ -1029,6 +1029,7 @@ export interface DeclaredOutputs {
   files: readonly string[]
   workspaceFiles: readonly string[]
   absent?: ReadonlySet<string>
+  datedAt?: number
 }
 == type DependencyReads (src/sandbox/types.ts)
 export interface DependencyReads {

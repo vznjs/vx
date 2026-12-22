@@ -1229,6 +1229,16 @@ function usageOf(raw: unknown): ExecUsage | undefined {
 }
 
 /**
+ * The mtime each file of a restore ended with, by artifact name, and the one
+ * it gives the files it writes: `at` (`DeclaredOutputs.datedAt`), or now.
+ */
+export class Dated extends Map<string, number> {
+  constructor(readonly at: number | undefined) {
+    super()
+  }
+}
+
+/**
  * Restore from `tar`, the decompressed archive stream: `outputs/<rel>` under
  * `destDir`, `workspace-outputs/<rel>` under `workspaceDest` when given; others
  * ignored. Entries are validated and staged as they arrive, renamed into place
@@ -1246,11 +1256,11 @@ export async function extractArtifactStream(
   /** Handed what `scanArtifact` would read of the same bytes, once their sum has checked. */
   onScan?: (scan: ArtifactScan) => void,
   /**
-   * Given, a restore into a workspace: a file written is dated now, one whose
+   * Given, a restore into a workspace: a file written is dated `at`, one whose
    * bytes already stood keeps its mtime. Absent, an unpack into the tree form:
    * saved mtimes apply.
    */
-  dated?: Map<string, number>,
+  dated?: Dated,
   /** Given, filled with the directories the extract found missing (and so made). */
   absentDirs?: Set<string>,
 ): Promise<Set<string>> {
@@ -1859,7 +1869,7 @@ class Extractor {
    */
   async commit(
     metaFor: (name: string) => [mode: number, mtimeMs: number | undefined],
-    dated?: Map<string, number>,
+    dated?: Dated,
   ): Promise<void> {
     try {
       await this.commitAll(metaFor, dated)
@@ -1870,13 +1880,13 @@ class Extractor {
 
   private async commitAll(
     metaFor: (name: string) => [mode: number, mtimeMs: number | undefined],
-    dated: Map<string, number> | undefined,
+    dated: Dated | undefined,
   ): Promise<void> {
     await this.drain()
-    // A restore dates each file it writes now, as the task's write would, and
-    // moves no mtime back: a make-style dependant would take a changed upstream
-    // as older than its own output. One clock for the restore.
-    const now = dated === undefined ? undefined : Date.now()
+    // A restore dates each file it writes itself, never by its saved mtime: a
+    // make-style dependant would take a changed upstream as older than its own
+    // output. One clock for the restore.
+    const now = dated === undefined ? undefined : (dated.at ?? Date.now())
     // One stat per directory, shared by the filesystem check and the group.
     const dirStats = new Map<string, Stats>()
     const statDir = (dir: string): Stats => {

@@ -586,8 +586,12 @@ On a hit:
    to 4 MiB, an empty one too) is left in place, only its mode set: an
    empty file rewritten on every hit was too young to stamp on a
    whole-second file system, so it restored on every run. Every file the restore
-   writes is dated now, as the task's own write would be, never with its
-   saved mtime, and no file's mtime moves back: a saved mtime predates
+   writes is dated the run's first restore, one moment for every hit (now,
+   under a dependency that ran this run): dated each at its own write, a
+   dependency restored beside its dependant came out newer, and `tsc -b` or
+   make rebuilt it inside the edited package's task
+   (`tests/restore-order.test.ts`). Never its saved mtime, and no file's
+   mtime moves back: a saved mtime predates
    outputs written since, so a make-style dependant that keeps its
    outputs (`clean: false`, a `[ out -nt in ]` check) took a restored,
    changed upstream as older than its own output, skipped the rebuild

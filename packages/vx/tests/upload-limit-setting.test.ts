@@ -64,11 +64,19 @@ async function widest(from: 'flag' | 'variable' | 'workspace' | 'nowhere'): Prom
   }
 }
 
-it('is wider than two when nothing limits it', async () => {
-  expect(await widest('nowhere')).toBeGreaterThan(2)
-}, TIMEOUT)
+it(
+  'is wider than two when nothing limits it',
+  async () => {
+    expect(await widest('nowhere')).toBeGreaterThan(2)
+  },
+  TIMEOUT,
+)
 
 for (const from of ['flag', 'variable', 'workspace'] as const)
-  it(`holds uploads to the limit set by ${from}`, async () => {
-    expect(await widest(from)).toBe(2)
-  }, TIMEOUT)
+  it(
+    `holds uploads to the limit set by ${from}`,
+    async () => {
+      expect(await widest(from)).toBe(2)
+    },
+    TIMEOUT,
+  )

@@ -9,6 +9,7 @@ import {
   readlinkSync,
   renameSync,
   type Stats,
+  utimesSync,
 } from 'node:fs'
 import { chmod, mkdir, rename, rm, symlink, utimes } from 'node:fs/promises'
 import path from 'node:path'
@@ -36,6 +37,7 @@ import {
 import {
   ArchiveSecurityError,
   type ArtifactPlan,
+  Dated,
   type ExecUsage,
   copyStaging,
   extractArtifactStream,
@@ -255,7 +257,7 @@ async function restoreTree(
   workspaceRoot: string | undefined,
   verify: (provided: ReadonlySet<string>) => void,
   accept: ((name: string, dir?: boolean) => boolean) | undefined,
-  dated: Map<string, number>,
+  dated: Dated,
   absentDirs: Set<string>,
   walkedAbsent: ReadonlySet<string> | undefined,
 ): Promise<void> {
@@ -303,7 +305,7 @@ async function restoreInline(
   projectDir: string,
   workspaceRoot: string | undefined,
   accept: ((name: string, dir?: boolean) => boolean) | undefined,
-  dated: Map<string, number>,
+  dated: Dated,
   absentDirs: Set<string>,
   walkedAbsent: ReadonlySet<string> | undefined,
 ): Promise<boolean> {
@@ -477,7 +479,7 @@ async function copyTree(
   projectDir: string,
   workspaceRoot: string | undefined,
   accept: ((name: string) => boolean) | undefined,
-  dated: Map<string, number>,
+  dated: Dated,
   absentDirs: Set<string>,
   walkedAbsent: ReadonlySet<string> | undefined,
 ): Promise<boolean> {
@@ -683,8 +685,8 @@ async function copyTree(
     vanished(err, rel, lstatOrAbsent(temp) !== undefined)
   const landed: string[] = []
   let landing = false
-  // Every file here is written, so each is dated now (see `dated`).
-  const now = Date.now()
+  // Every file here is written, so each is dated (see `Dated`).
+  const now = dated.at ?? Date.now()
   const nowDate = new Date(now)
   try {
     const dirs = new Set<string>()
@@ -708,11 +710,14 @@ async function copyTree(
       try {
         const mode = restoredMode(r.mode)
         if (mode !== plain) await chmod(to, mode)
-        if (src.writesNow) {
+        if (src.writesNow && dated.at === undefined) {
           dated.set(`outputs/${r.path}`, Math.floor(lstatSync(to).mtimeMs))
           return
         }
-        await utimes(to, nowDate, nowDate)
+        // In place, a call of microseconds: a thread-pool trip per file was
+        // half an inline restore's.
+        if (src.writesNow) utimesSync(to, nowDate, nowDate)
+        else await utimes(to, nowDate, nowDate)
         dated.set(`outputs/${r.path}`, now)
       } catch (err) {
         // The file this restore just wrote is gone: another process removed
@@ -916,7 +921,7 @@ async function restoreOutputsOnce(
   // at ingest, so a missing declared size is allowed; the ceiling applies to
   // both.
   const tree = treeIno === undefined ? undefined : treePathOf(ix, hash)
-  const written = new Map<string, number>()
+  const written = new Dated(outputs?.datedAt)
   const endExtract = span('restore: extract')
   try {
     // Every step is async on purpose: a synchronous small restore is 2× faster
