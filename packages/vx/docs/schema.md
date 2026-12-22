@@ -1140,8 +1140,6 @@ interface ExecEnv {
   against your environment; the lock keeps the pattern as written.
 - Refused: `*` alone, a pattern with a character no name has (`A-*`),
   one that starts with a digit, and `?`, `[]` or `{}` anywhere.
-- So one an earlier task installed is the one a later task gets.
-- It names a binary on this machine, so it is not in the key.
 - Nothing else reaches the task. A host credential (`SSH_AUTH_SOCK`,
   `GITHUB_TOKEN`) arrives only when `inputs.env` or `passThrough` names
   it, or a pattern there matches it.
@@ -1675,6 +1673,7 @@ Default: `[]`, no commands.
 - It runs at the workspace root, for a value that is the same for every project.
 - Its `PATH` leads with the root's `node_modules/.bin` only, not a project's: every project shares the value.
 - A task whose `exec.env.define` sets `PATH` runs it on that `PATH`, once per distinct value.
+- `--affected` never asks the command: a new answer selects no task. Name the file that decides it too, `workspaceFiles: ['.nvmrc']`.
 - A version manager's shim (nvm, Volta, mise, asdf) picks its version by the directory it runs in.
 - So a project with its own `.nvmrc`, `.tool-versions` or Volta pin needs `runtime: ['node -v']`. At the root, the probe answers the root's version, and a change to the project's pin replays the old output.
 - The rest is as in `runtime`: `sh -c`, run every time the key is needed, `vx lock` keeps the text, a non-zero exit or no answer within the task's timeout fails the task.
@@ -3727,7 +3726,7 @@ workspace's own setting (or vx's default) applies.
 </div>
 </details>
 
-There is no workspace-wide `inputs` and no task defaults. A task reads root files through `inputs.workspaceFiles` and root probes through `inputs.workspaceRuntime`.
+There are no workspace-wide input files, and a task takes only `inputs.stability` and `outputs.clean` from the workspace. A task reads root files through `inputs.workspaceFiles` and root probes through `inputs.workspaceRuntime`.
 
 To share a task's shape, write it once in TypeScript and import it: see [Presets](#presets).
 
@@ -3944,7 +3943,7 @@ export default defineProject({
 
 ### Presets
 
-A preset is a TypeScript function that returns a `TaskConfig`. `defineProject` checks `dependsOn` names written inline; a preset's are plain strings, so they are not checked.
+A preset is a TypeScript function that returns a `TaskConfig`. `defineProject` checks `dependsOn` names written inline; a preset's are plain strings, so they are not checked. Spread several tasks from a helper with no `Record<string, TaskConfig>` annotation (`satisfies` keeps the check): that type hides the task names, so `dependsOn: ['build']` beside it is a type error.
 
 ```ts
 // presets/vite-build.ts

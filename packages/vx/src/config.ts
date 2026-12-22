@@ -16,7 +16,8 @@ export type Platform = (typeof PLATFORMS)[number]
  * plugins. Each setting's environment variable and flag derive from its
  * path (`run.concurrency` → `VX_RUN_CONCURRENCY`, `vx run --concurrency`); a flag beats
  * the variable, which beats this file. `docs/schema.md` lists them all.
- * Nothing here is folded into a cache key.
+ * Only `outputs.clean` and `inputs.stability` reach a cache key: that of each
+ * task that takes them from here.
  */
 export interface WorkspaceConfig {
   /**
@@ -390,8 +391,8 @@ export interface TaskConfig {
    * Tasks that must succeed before this one runs:
    * - `'name'`: a same-project task; through `defineProject`, type-checked
    *   against this config's task keys.
-   * - `'^name'`: task `name` in every transitive workspace dep; not
-   *   checked.
+   * - `'^name'`: task `name` in the nearest workspace deps that declare
+   *   it; not checked.
    * - `'pkg#name'`: one package's task; not checked.
    */
   dependsOn?: readonly string[]
@@ -403,7 +404,7 @@ export interface TaskConfig {
    * no process; it needs at least one input entry.
    */
   inputs?: InputsConfig
-  /** What the task produces: saved on a miss, restored on a hit. Needs `cache: true`. */
+  /** What the task produces: saved on a miss, restored on a hit. */
   outputs?: TaskOutputs
   /**
    * `true` caches the task. **Caching is opt-in.** Omitted or `false`, the
@@ -496,9 +497,8 @@ export interface SandboxGrants {
   read?: readonly string[]
   /**
    * Writable paths or globs. Without these the task writes nothing:
-   * `outputs.files` grants no write, and a task declaring only outputs
-   * writes into a tmpfs that evaporates (vx warns that `outputs` matched
-   * no files).
+   * `outputs.files` grants no write, and a task with outputs and no
+   * grant for them fails before it starts, naming the grant to add.
    */
   write?: readonly string[]
   /**
@@ -623,8 +623,7 @@ export interface ExecConfig {
    * fails the task, and a failed task is never cached. Reaching outside
    * the project is denied but not reported: that is the wall working.
    *
-   * A persistent task is confined but never reported on: the report reads
-   * the trace after exit, and a server exits at teardown.
+   * Refused on a persistent task: a server's trace is read after it exits.
    */
   sandbox?: SandboxConfig
 }
@@ -686,8 +685,9 @@ export interface TaskOutputs {
   /**
    * Files this task produces, as project-relative globs; `[]` when none
    * (`lint`, `typecheck`). Not filtered through gitignore, so ignored dirs
-   * like `dist/` are captured. Each glob is required: one that matches
-   * nothing after the command exits 0 fails the task, and nothing is cached.
+   * like `dist/` are captured. After the command exits 0 each path
+   * must exist and the wildcards must match a file between them, or the
+   * task fails and nothing is cached.
    */
   files: readonly string[]
   /**
@@ -770,8 +770,7 @@ export interface InputsConfig {
   /**
    * What a write to an input while the command runs means for the save.
    * Each field, highest first: its env var, this, the workspace's
-   * `inputs.stability`, the default (`'immutable'`, `'warn'`). Needs
-   * `cache: true`.
+   * `inputs.stability`, the default (`'immutable'`, `'warn'`).
    */
   stability?: InputStability
 }
