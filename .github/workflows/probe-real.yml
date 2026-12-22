@@ -1,4 +1,4 @@
-# Temporary: what someone sees who tries the released vx on a real repository.
+# Temporary: the published server images, used as the docs say with this job's own CI token.
 name: probe-real
 
 on:
@@ -9,58 +9,18 @@ permissions: {}
 
 jobs:
   probe:
-    name: ${{ matrix.name }} ${{ matrix.mode }}
+    name: servers
     runs-on: ubuntu-latest
-    timeout-minutes: 100
+    timeout-minutes: 20
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      max-parallel: 8
-      matrix:
-        include:
-          - { name: vueuse, mode: keep, url: 'https://github.com/vueuse/vueuse', commit: 'efdd69a1481205051e85d9c815eaa5840237f2d1', pm: 'pnpm', tasks: 'build', filters: '' }
-          - { name: vueuse, mode: native, url: 'https://github.com/vueuse/vueuse', commit: 'efdd69a1481205051e85d9c815eaa5840237f2d1', pm: 'pnpm', tasks: 'build', filters: '' }
-          - { name: medusa, mode: keep, url: 'https://github.com/medusajs/medusa', commit: '56c136f02adec65d6a33f84ca6133ac9288c1ae3', pm: 'yarn', tasks: 'build build:plugin', filters: '' }
-          - { name: medusa, mode: native, url: 'https://github.com/medusajs/medusa', commit: '56c136f02adec65d6a33f84ca6133ac9288c1ae3', pm: 'yarn', tasks: 'build build:plugin', filters: '' }
-          - { name: unocss, mode: keep, url: 'https://github.com/unocss/unocss', commit: '74939def285312ac1376cdc648ff2881e7899d24', pm: 'pnpm', tasks: 'build', filters: './packages-*/*' }
-          - { name: unocss, mode: native, url: 'https://github.com/unocss/unocss', commit: '74939def285312ac1376cdc648ff2881e7899d24', pm: 'pnpm', tasks: 'build', filters: './packages-*/*' }
-          - { name: astro, mode: keep, url: 'https://github.com/withastro/astro', commit: '8be33a10179e4fb7f5fe9dbb3357322068a5f9d5', pm: 'pnpm', tasks: 'build', filters: 'astro create-astro @astrojs/* astro-vscode @benchmark/*' }
-          - { name: astro, mode: native, url: 'https://github.com/withastro/astro', commit: '8be33a10179e4fb7f5fe9dbb3357322068a5f9d5', pm: 'pnpm', tasks: 'build', filters: 'astro create-astro @astrojs/* astro-vscode @benchmark/*' }
-          - { name: calcom, mode: keep, url: 'https://github.com/calcom/cal.com', commit: '569a389e84320a8036a2545f3f656f3123bd08f9', pm: 'yarn', tasks: 'build', filters: '@calcom/web...' }
-          - { name: calcom, mode: native, url: 'https://github.com/calcom/cal.com', commit: '569a389e84320a8036a2545f3f656f3123bd08f9', pm: 'yarn', tasks: 'build', filters: '@calcom/web...' }
-          - { name: tanstack-query, mode: keep, url: 'https://github.com/TanStack/query', commit: '817bd0265931aec96a2140d12010f05795160310', pm: 'pnpm', tasks: 'build', filters: '!./examples/** !./integrations/**' }
-          - { name: tanstack-query, mode: native, url: 'https://github.com/TanStack/query', commit: '817bd0265931aec96a2140d12010f05795160310', pm: 'pnpm', tasks: 'build', filters: '!./examples/** !./integrations/**' }
-          - { name: refine, mode: keep, url: 'https://github.com/refinedev/refine', commit: '2352eb5b6539e2f39ad9aef652279ad1dcf2c467', pm: 'pnpm', tasks: 'build', filters: '!./examples/** !@refinedev/refine-ui !@refinedev/live-previews' }
-          - { name: refine, mode: native, url: 'https://github.com/refinedev/refine', commit: '2352eb5b6539e2f39ad9aef652279ad1dcf2c467', pm: 'pnpm', tasks: 'build', filters: '!./examples/** !@refinedev/refine-ui !@refinedev/live-previews' }
-          - { name: novu, mode: keep, url: 'https://github.com/novuhq/novu', commit: 'fd04f7cd09658ceef541e41ef9db664f5f91afa0', pm: 'pnpm', tasks: 'build', filters: '!nextjs !nestjs' }
-          - { name: novu, mode: native, url: 'https://github.com/novuhq/novu', commit: 'fd04f7cd09658ceef541e41ef9db664f5f91afa0', pm: 'pnpm', tasks: 'build', filters: '!nextjs !nestjs' }
-          - { name: tanstack-router, mode: keep, url: 'https://github.com/TanStack/router', commit: 'f021f6d1c6dce6c9b54d70766f1d636d8fd9e184', pm: 'pnpm', tasks: 'build test:build', filters: '!./examples/** !./e2e/**' }
-          - { name: tanstack-router, mode: native, url: 'https://github.com/TanStack/router', commit: 'f021f6d1c6dce6c9b54d70766f1d636d8fd9e184', pm: 'pnpm', tasks: 'build test:build', filters: '!./examples/** !./e2e/**' }
-          - { name: strapi, mode: keep, url: 'https://github.com/strapi/strapi', commit: 'd2cae5fcc806877a1fd89dbb4e50a3d40d207e52', pm: 'yarn', tasks: 'build:code build:types', filters: '' }
-          - { name: strapi, mode: native, url: 'https://github.com/strapi/strapi', commit: 'd2cae5fcc806877a1fd89dbb4e50a3d40d207e52', pm: 'yarn', tasks: 'build:code build:types', filters: '' }
+      id-token: write
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
       - name: Set up Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-      - name: Install vx's own packages
-        run: bun install --frozen-lockfile
-      - name: Set up Node
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: 22
-      - name: The first hour with vx
-        env:
-          VXSRC: main
-          MODE: ${{ matrix.mode }}
-          TASKS: ${{ matrix.tasks }}
-          NAME: ${{ matrix.name }}
-          URL: ${{ matrix.url }}
-          COMMIT: ${{ matrix.commit }}
-          PM: ${{ matrix.pm }}
-          FILTERS: ${{ matrix.filters }}
-        run: bash probe/first-hour.sh "$NAME" "$URL" "$COMMIT" "$PM" "$FILTERS"
+      - name: Start and use them
+        run: bash probe/servers.sh
