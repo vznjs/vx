@@ -842,6 +842,16 @@ function readsOutputOf(
   return heads.length > 0 && workspaceInputsReach(inputs, heads)
 }
 
+/** Per project's outputs, those git ignores whole with the head of each brace alternative. */
+const ignoredHeads = new WeakMap<
+  readonly string[],
+  {
+    of: readonly string[]
+    size: number
+    heads: readonly { o: string; ats: readonly string[] }[]
+  }
+>()
+
 /**
  * `readable`, plus each output git ignores whole that a positive entry of
  * `inputs` starts inside: its literal prefix at or below the output's, per
@@ -854,22 +864,28 @@ function withNamedIgnored(
 ): readonly string[] {
   if (readable.length === outputs.length) return readable
   // Each brace alternative on its own, as the key walks them: `{dist,src}/**`
-  // starts inside an ignored `dist` as `dist/**` does.
-  const named = outputs.filter((o) => {
-    if (readable.includes(o)) return false
-    const ats = braceAlternatives(o)
-      .map(literalPrefix)
-      .filter((at) => at !== '')
-    if (ats.length === 0) return false
-    return inputs.some(
-      (g) =>
-        !g.startsWith('!') &&
-        braceAlternatives(g).some((alt) => {
-          const p = literalPrefix(alt)
-          return ats.some((at) => p === at || p.startsWith(`${at}/`))
-        }),
-    )
-  })
+  // starts inside an ignored `dist` as `dist/**` does. The inputs' heads and
+  // the ignored outputs' are each read once, not once a pair.
+  const starts = inputs
+    .filter((g) => !g.startsWith('!'))
+    .flatMap((g) => braceAlternatives(g).map(literalPrefix))
+  let ignored = ignoredHeads.get(outputs)
+  if (ignored === undefined || ignored.of !== readable || ignored.size !== outputs.length) {
+    const seen = new Set(readable)
+    const heads = outputs
+      .filter((o) => !seen.has(o))
+      .map((o) => ({
+        o,
+        ats: braceAlternatives(o)
+          .map(literalPrefix)
+          .filter((at) => at !== ''),
+      }))
+    ignored = { of: readable, size: outputs.length, heads }
+    ignoredHeads.set(outputs, ignored)
+  }
+  const named = ignored.heads
+    .filter(({ ats }) => ats.some((at) => starts.some((p) => p === at || p.startsWith(`${at}/`))))
+    .map(({ o }) => o)
   return named.length === 0 ? readable : [...readable, ...named]
 }
 
