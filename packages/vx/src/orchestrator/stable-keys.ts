@@ -455,7 +455,7 @@ export function gatedOutputs(
   for (const n of nodes.values()) {
     const inputs = n.config.inputs?.files
     const outputs = outputsOf.get(n.projectName)
-    if (inputs === undefined || outputs === undefined || isGroupTask(n)) continue
+    if (inputs === undefined || outputs === undefined) continue
     let back: string[] | undefined
     let rel: string | undefined
     for (const o of outputs.reachedBy(inputs)) {
@@ -472,7 +472,7 @@ export function gatedOutputs(
   const owner = new Map<string, { projectDir: string; glob: string }>()
   for (const n of nodes.values()) {
     const ws = n.config.inputs?.workspaceFiles
-    if (ws === undefined || ws.length === 0 || isGroupTask(n)) continue
+    if (ws === undefined || ws.length === 0) continue
     if (rootedOutputs === undefined) {
       rootedOutputs = new ProjectOutputs()
       for (const m of nodes.values()) {
