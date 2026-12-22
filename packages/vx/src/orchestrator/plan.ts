@@ -25,6 +25,8 @@ import {
 import type { AffectedReason } from './affected-tasks.js'
 import type { HistoryProvider } from '../history/index.js'
 import { hostPlatform } from '../exec/index.js'
+import { relPosix } from '../util/index.js'
+import { dependsOnSiblingOutputs, foldedBy, topoOrder } from './stable-keys.js'
 import { computeGroupKey, computeTaskHash, keyOf } from './task-hash.js'
 import { dependedOn, keyedOutcome, keylessServer, keyUpstream } from './upstream.js'
 
@@ -245,6 +247,9 @@ export async function plan(args: PlanArgs): Promise<RunPlan> {
     await Promise.all(Array.from({ length: Math.min(pending.length, networkConcurrency()) }, one))
   }
 
+  for (const id of keyedAfterRebuild(args.nodes, args.workspaceRoot, cacheStatusById))
+    cacheStatusById.set(id, 'miss')
+
   if (args.restorable !== undefined) {
     const restoreTier = new Set(
       [...args.restorable].filter((id) => {
@@ -319,6 +324,71 @@ export async function plan(args: PlanArgs): Promise<RunPlan> {
     }
   }
   return mark({ tasks, ...downgradeField(args) })
+}
+
+/**
+ * The hits whose key is not the run's: the task reads an output of one that
+ * would run and leaves that one's key out (`inputs.tasks`), so its key was
+ * taken from the old bytes. A task folding such a key goes with it.
+ */
+function keyedAfterRebuild(
+  nodes: ReadonlyMap<string, TaskNode>,
+  workspaceRoot: string,
+  statusOf: ReadonlyMap<string, CacheStatus>,
+): Set<string> {
+  const moved = new Set<string>()
+  if (![...nodes.values()].some((n) => n.config.inputs?.tasks !== undefined)) return moved
+  for (const id of topoOrder(nodes)) {
+    const node = nodes.get(id)!
+    const status = statusOf.get(id)
+    if (status === 'miss') continue
+    const deps = node.deps.filter((d) => moved.has(d))
+    const asKeys = new Map(deps.map((d) => [d, d]))
+    const upstream = keyUpstream(
+      node,
+      deps.map((d) => keyedOutcome(nodes.get(d)!, d)),
+    )
+    if (deps.some(foldedBy(node, upstream, asKeys))) {
+      moved.add(id)
+      continue
+    }
+    if (status !== 'hit-local' && status !== 'hit-remote') continue
+    if (node.config.inputs?.tasks === undefined) continue
+    const outputsOf = new Map<string, string[]>()
+    const dirs = new Map<string, string>()
+    let atRoot = false
+    for (const up of upstreamOf(node, nodes)) {
+      if (statusOf.get(up.id) !== 'miss' && !moved.has(up.id)) continue
+      const out = up.config.outputs
+      if ((out?.workspaceFiles?.length ?? 0) > 0) atRoot = true
+      if ((out?.files?.length ?? 0) === 0) continue
+      dirs.set(up.projectName, relPosix(workspaceRoot, up.projectDir))
+      outputsOf.set(up.projectName, [...(outputsOf.get(up.projectName) ?? []), ...out!.files!])
+    }
+    if (outputsOf.size === 0 && !atRoot) continue
+    const written = { wide: undefined, outputsOf }
+    if (dependsOnSiblingOutputs(node, new Set(outputsOf.keys()), atRoot, dirs, written))
+      moved.add(id)
+  }
+  for (const id of moved) {
+    const status = statusOf.get(id)
+    if (status !== 'hit-local' && status !== 'hit-remote') moved.delete(id)
+  }
+  return moved
+}
+
+/** Every task `node` waits for, directly or through another. */
+function upstreamOf(node: TaskNode, nodes: ReadonlyMap<string, TaskNode>): Set<TaskNode> {
+  const seen = new Set<TaskNode>()
+  const queue = [node]
+  for (let n = queue.pop(); n !== undefined; n = queue.pop())
+    for (const d of n.deps) {
+      const dep = nodes.get(d)
+      if (dep === undefined || seen.has(dep)) continue
+      seen.add(dep)
+      queue.push(dep)
+    }
+  return seen
 }
 
 /**

@@ -658,10 +658,10 @@ export function probesAfterWrites(
  * folding everything, its `tasks: []` hid a cached rewriter and its reader
  * restored the pre-rewrite key.
  */
-function foldedBy(
+export function foldedBy(
   node: TaskNode,
   upstream: TaskOutcome[],
-  keyById: Map<string, string>,
+  keyById: ReadonlyMap<string, string>,
 ): (dep: string) => boolean {
   const filter = node.config.inputs?.tasks
   if (filter === undefined) return (dep) => keyById.has(dep)
@@ -977,7 +977,7 @@ class Union {
   }
 }
 
-function topoOrder(nodes: ReadonlyMap<string, TaskNode>): string[] {
+export function topoOrder(nodes: ReadonlyMap<string, TaskNode>): string[] {
   const indegree = new Map<string, number>()
   const dependents = new Map<string, string[]>()
   for (const node of nodes.values()) {
