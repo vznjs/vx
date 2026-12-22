@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { loadProjectConfig } from '@vzn/vx'
 import type { PackageMeta } from '../src/packages.js'
 import { mapNxWorkspace, type NxGraph } from '../src/nx/nx-map.js'
-import { ownFileOutput, ownFileTakeBacks } from '../src/shared-outputs.js'
+import { ownFileTakeBacks } from '../src/shared-outputs.js'
 import { mapTurboWorkspace } from '../src/turbo/turbo-map.js'
 import { ownSplice } from './helpers/turbo-own.js'
 
@@ -83,18 +83,15 @@ describe('an output that covers the project’s own package.json', () => {
   it('also flags a vx.config name the project does not have yet', () => {
     // Core checks the config file the project has; a mapped task lands in
     // one a user may add later, so the copy names every spelling.
-    expect(ownFileOutput(['vx.config.ts'])).toEqual({
-      glob: 'vx.config.ts',
-      file: 'vx.config.ts',
-    })
-    expect(ownFileOutput(['!package.json', 'dist/**'])).toBeUndefined()
+    expect(ownFileTakeBacks(['vx.config.ts'])).toEqual(['!vx.config.ts'])
+    expect(ownFileTakeBacks(['!package.json', 'dist/**'])).toEqual([])
   })
 
   it('with the config file named, only it and package.json are the project’s own', () => {
-    expect(ownFileOutput(['*.js'], null)).toBeUndefined()
-    expect(ownFileOutput(['*.js'], 'vx.config.ts')).toBeUndefined()
-    expect(ownFileOutput(['*.js'], 'vx.config.js')).toEqual({ glob: '*.js', file: 'vx.config.js' })
-    expect(ownFileOutput(['*.json'], null)).toEqual({ glob: '*.json', file: 'package.json' })
+    expect(ownFileTakeBacks(['*.js'], null)).toEqual([])
+    expect(ownFileTakeBacks(['*.js'], 'vx.config.ts')).toEqual([])
+    expect(ownFileTakeBacks(['*.js'], 'vx.config.js')).toEqual(['!vx.config.js'])
+    expect(ownFileTakeBacks(['*.json'], null)).toEqual(['!package.json'])
   })
 
   it("turbo(): takes the manifest back, stays cached, and counts the build's own rewrite as unchanged", async () => {

@@ -38,30 +38,12 @@ import type { TrackedKinds } from './tracked-outputs.js'
 const OWN_FILES = ['package.json', 'vx.config.ts', 'vx.config.mts', 'vx.config.js', 'vx.config.mjs']
 
 /**
- * The first positive output glob that covers a project's own file, and that
- * file. `config` is the config file the mapped task will live beside, as
- * core checks it (null: none); absent, every spelling a user may add later.
- * sanity's builds output `*.js` (top-level shims) beside no vx.config.js.
- */
-export function ownFileOutput(
-  files: readonly string[],
-  config?: string | null,
-): { glob: string; file: string } | undefined {
-  const own =
-    config === undefined ? OWN_FILES : config === null ? ['package.json'] : ['package.json', config]
-  for (const glob of files) {
-    if (glob.startsWith('!')) continue
-    const g = new Bun.Glob(glob.replace(/^(\.\/)+/, ''))
-    const file = own.find((f) => g.match(f))
-    if (file !== undefined) return { glob, file }
-  }
-  return undefined
-}
-
-/**
  * The `!` entries that take the project's own files back from `files`: each
  * own file a positive glob covers and no `!` already takes back. Taken back,
  * it is never cleaned, saved or restored, and core loads it.
+ * `config` is the config file the mapped task will live beside, as core
+ * checks it (null: none); absent, every spelling a user may add later.
+ * sanity's builds output `*.js` (top-level shims) beside no vx.config.js.
  */
 export function ownFileTakeBacks(files: readonly string[], config?: string | null): string[] {
   const own =
@@ -72,13 +54,6 @@ export function ownFileTakeBacks(files: readonly string[], config?: string | nul
   return own
     .filter((f) => positive.some((g) => g.match(f)) && !taken.some((g) => g.match(f)))
     .map((f) => `!${f}`)
-}
-
-export function ownFileTodo(own: { glob: string; file: string }): string {
-  return (
-    `output ${JSON.stringify(own.glob)} covers the project's own ${own.file}, which vx cleans ` +
-    'before every run — task runs uncached; declare the outputs without it in a vx.config to cache it'
-  )
 }
 
 // Turbo and Nx never clean an output; vx cleans it before a run and a restore,
