@@ -1328,6 +1328,11 @@ export interface FingerprintClaims {
     after: Uint8Array | null
     /** Changed files the claimant names (a patch, a `file:` directory), each side. */
     extras?: ReadonlyMap<string, { before: Uint8Array | null; after: Uint8Array | null }>
+    /** The base's `vx lock` record of the file: the extras' hashes, each project's digest. */
+    recorded?: {
+      extras: Readonly<Record<string, string>>
+      of: (project: string) => string | undefined
+    }
   }): Promise<
     Iterable<string | { readonly project: string; readonly moved: readonly string[] }> | undefined
   >
@@ -1887,7 +1892,9 @@ second claimant for one file. `fingerprintClaims(plugins)` in
 `plugin-host.ts` indexes the claims. `--affected`
 (`workspace/affected.ts`) asks the claimant's `affected` with the file's
 bytes at the base ref and in the working tree and selects the projects
-it names; `undefined` ("cannot tell") selects every project. An
+it names; `undefined` ("cannot tell") selects every project.
+`change.recorded` is what the base's `vx lock` recorded of the file: a
+project whose base side digests otherwise now is answered whole. An
 unclaimed root file is an ordinary path, owned by the root project.
 `vx watch` re-reads the set on a claimed file's change, and the keys
 decide. `@vzn/vx-lockfile` (`bun()`, `pnpm()`, `npm()`, `yarn()`) are

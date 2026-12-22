@@ -711,18 +711,33 @@ export function lockfileClaim<L = unknown>(
           ext === undefined ? undefined : ext(decode(bytes), extrasOf(pick))
         const extBefore = externalOn(change.before, 'before')
         const extAfter = extBefore === undefined ? undefined : externalOn(change.after, 'after')
+        // `before` is read under the working tree's settings (a catalog the
+        // lockfile names): where that is not what the base recorded, the
+        // names cannot say what moved.
+        const { recorded } = change
+        const asLocked =
+          recorded === undefined || extAfter === undefined
+            ? undefined
+            : Object.keys(recorded.extras).length === 0
+              ? before
+              : digest(decode(change.before), new Map(Object.entries(recorded.extras)))
         const names: Array<string | ExternalMoved> = []
         for (const p of ctx.projects) {
           const member = memberOf(ctx.workspaceRoot, p.dir)
+          const was = asLocked === undefined ? undefined : recorded!.of(p.name)
+          if (was !== undefined && was !== digestFor(asLocked!, member)) {
+            names.push(p.name)
+            continue
+          }
           const whole = digestFor(before, member) !== digestFor(after, member)
           if (extBefore === undefined || extAfter === undefined) {
             if (whole) names.push(p.name)
             continue
           }
-          const was = externalParts(extBefore, member, undefined)
+          const then = externalParts(extBefore, member, undefined)
           const now = externalParts(extAfter, member, undefined)
-          const moved = [...new Set([...Object.keys(was), ...Object.keys(now)])]
-            .filter((n) => was[n] !== now[n])
+          const moved = [...new Set([...Object.keys(then), ...Object.keys(now)])]
+            .filter((n) => then[n] !== now[n])
             .sort()
           if (whole || moved.length > 0) names.push({ project: p.name, moved })
         }

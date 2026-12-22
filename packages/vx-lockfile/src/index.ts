@@ -527,10 +527,20 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
         return before !== undefined && before === folded(change.after) ? [] : undefined
       },
       // The root manifest folds into every key alike: nothing per project.
-      digests: (file, ctx) =>
-        claimsAt(ctx)
-          .find((c) => c.file === file)
-          ?.claim.fingerprint.digests?.(file, ctx),
+      digests: async (file, ctx) => {
+        const claim = claimsAt(ctx).find((c) => c.file === file)?.claim
+        const reading = scope === 'workspace' ? readingOf(ctx) : ''
+        if (claim === undefined || reading === '') return claim?.fingerprint.digests?.(file, ctx)
+        // The key folds how the file reads, which no diff of it shows: recorded,
+        // `--affected` sees it move.
+        const text = await textOrNull(path.join(ctx.workspaceRoot, file))
+        if (text === null) return undefined
+        const digest = hex(reading)
+        return {
+          hash: hex(text),
+          projects: Object.fromEntries(ctx.projects.map((p) => [p.name, digest])),
+        }
+      },
       // The names a task's `inputs.external` selects from, for `vx lock`.
       external: async (file, ctx) =>
         claimsAt(ctx)
