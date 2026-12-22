@@ -1,0 +1,35 @@
+name: probe-action
+on:
+  push:
+    branches: [claude/project-thread-8rojhb]
+    paths: [mac-probe/run43.txt]
+permissions:
+  contents: read
+jobs:
+  first:
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-22.04, ubuntu-24.04, ubuntu-24.04-arm, ubuntu-26.04, ubuntu-slim, macos-latest] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 14
+    steps: &s
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false }
+      - uses: ./packages/vx-sandbox
+        with: { save: 'true' }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.4.5 }
+      - run: ls -la ~/.cache/vx/setup-debs | head -20; which bwrap socat strace rg; sudo apt-get check 2>&1 | tail -2; bash mac-probe/pub.sh 2>&1 | tail -80
+        if: always()
+        env: { GITHUB_ACTIONS: '', CI: '' }
+  second:
+    needs: first
+    if: always()
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-22.04, ubuntu-24.04, ubuntu-24.04-arm, ubuntu-26.04, ubuntu-slim] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 14
+    steps: *s
+  box:
+    strategy: { fail-fast: false, matrix: { image: ['node:24', 'node:24-alpine', 'oven/bun:1', 'debian:13', 'fedora:43'], options: ['--privileged', '--user root'] } }
+    runs-on: ubuntu-latest
+    container: { image: '${{ matrix.image }}', options: '${{ matrix.options }}' }
+    timeout-minutes: 14
+    steps: *s
