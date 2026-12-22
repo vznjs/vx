@@ -1,0 +1,19 @@
+name: probe-mac-perf
+on:
+  push:
+    branches: [claude/project-thread-ahbn8j]
+    paths: ['mac-watch/perf.py']
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.4.5 }
+      - run: |
+          mkdir /tmp/rel; npm i --silent --prefix /tmp/rel @vzn/vx@0.0.670 >/dev/null 2>&1; export VXBIN=/tmp/rel/node_modules/@vzn/vx-darwin-arm64/vx
+          python3 mac-watch/perf.py "$PWD" 150; python3 mac-watch/perf.py "$PWD" 600

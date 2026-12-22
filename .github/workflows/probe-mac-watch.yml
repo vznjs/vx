@@ -2,6 +2,7 @@ name: probe-mac-watch
 on:
   push:
     branches: [claude/project-thread-ahbn8j]
+    paths: ['mac-watch/suite.sh']
 permissions:
   contents: read
 jobs:
