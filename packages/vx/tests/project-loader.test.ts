@@ -398,12 +398,17 @@ describe('loadProjectConfig', () => {
         `{ files: [] }`,
         `{ files: [], env: [], workspaceFiles: [] }`,
         `{ files: [], tasks: ['up'] }`,
+        `{ files: [], external: [] }`,
       ]) {
         expect(await refused(inputs)).toContain(
           'tasks.g: a task with no `exec` needs non-empty `inputs` — add `exec`, or drop `inputs` to make it a group',
         )
       }
-      for (const inputs of [`{ files: [], env: ['A'] }`, `{ files: [], workspaceFiles: ['x'] }`]) {
+      for (const inputs of [
+        `{ files: [], env: ['A'] }`,
+        `{ files: [], workspaceFiles: ['x'] }`,
+        `{ files: [], external: ['typescript'] }`,
+      ]) {
         expect(await refused(inputs)).toBe('loaded')
       }
     })
