@@ -19,7 +19,6 @@
     "tests/migrate-turbo-framework-env.test.ts": 26,
     "tests/migrate-turbo-lockfile-note.test.ts": 30,
     "tests/migrate-turbo-tracked-outputs.test.ts": 24,
-    "tests/migrate-vite-task.test.ts": 283,
     "tests/migrate.test.ts": 6301,
     "tests/no-conflict-markers.test.ts": 33,
     "tests/no-install-next.test.ts": 156,
@@ -145,9 +144,6 @@
     "tests/turbo-wild-literal-output.test.ts": 244,
     "tests/turbo.test.ts": 6007,
     "tests/unknown-options.test.ts": 1,
-    "tests/vite-task-backslash.test.ts": 115,
-    "tests/vite-task-env-wildcard.test.ts": 114,
-    "tests/vite-task-nested-run.test.ts": 135,
     "tests/workspace-keys.test.ts": 5
   }
 }

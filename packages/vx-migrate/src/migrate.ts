@@ -1,14 +1,12 @@
-// `vx-migrate [--from turbo|nx|vite-task|scripts] [--native|--keep]
+// `vx-migrate [--from turbo|nx|scripts] [--native|--keep]
 // [--no-install] [--dry] [--force] [--mjs]` — one vx.config.ts per workspace
 // package from an existing Turbo or Nx setup (`--keep`: the workspace file that
-// reads it live instead), from Vite Task, or from package.json scripts, and vx
-// installed with the repo's manager. `vx init` hands every repo with a
-// package.json here (core reads no package.json). Without either mode flag a
-// terminal is asked; anything else is native. Source auto-detect: turbo.json →
-// Turbo;.nx/workspace-data/project-graph.json, nx.json or a Lerna-on-Nx
-// lerna.json → Nx (the resolved graph, exported by nx if absent); `vite-plus`
-// in the root package.json → Vite Task: vite-plus is a whole toolchain, so
-// beside turbo.json or Nx it is not the task runner; else the package.json
+// reads it live instead), or from package.json scripts, and vx installed with
+// the repo's manager. `vx init` hands every repo with a package.json here (core
+// reads no package.json). Without either mode flag a terminal is asked;
+// anything else is native. Source auto-detect: turbo.json → Turbo;
+// .nx/workspace-data/project-graph.json, nx.json or a Lerna-on-Nx lerna.json →
+// Nx (the resolved graph, exported by nx if absent); else the package.json
 // scripts. The mappers return a plan; core's migration seam (`applyMigration`)
 // renders, guards, writes and reports.
 
@@ -74,7 +72,6 @@ import {
   uninstall,
 } from './adopt.js'
 import { migrateTurbo, turboWorkspaceFields } from './migrate-turbo.js'
-import { migrateViteTask } from './migrate-vite-task.js'
 import { turboConfigFile } from './turbo/turbo-reads.js'
 import { lockfilePlugin } from './workspace-notes.js'
 import {
@@ -92,7 +89,7 @@ export interface MigrateArgs {
   force: boolean
   /** `vx.config.mjs` instead of `.ts`. */
   mjs: boolean
-  from?: 'turbo' | 'nx' | 'vite-task' | 'scripts'
+  from?: 'turbo' | 'nx' | 'scripts'
   /** `--native` / `--keep`; unset asks a terminal and is native elsewhere. */
   mode?: AdoptionMode
   /** `--no-install`: leave package.json's dependencies alone. */
@@ -105,14 +102,14 @@ export interface MigrateArgs {
 }
 
 const USAGE =
-  'usage: vx-migrate [--from turbo|nx|vite-task|scripts] [--native|--keep]\n' +
+  'usage: vx-migrate [--from turbo|nx|scripts] [--native|--keep]\n' +
   '                  [--no-install] [--dry [--format json]] [--force] [--mjs]'
 
 const HELP = [
   USAGE,
   '',
-  'Write vx config from turbo.json, an Nx graph, Vite Task or package.json scripts.',
-  '  --from <source>  turbo | nx | vite-task | scripts, if several are checked in.',
+  'Write vx config from turbo.json, an Nx graph or package.json scripts.',
+  '  --from <source>  turbo | nx | scripts, if several are checked in.',
   '  --native         Write a vx.config.ts per package (no question).',
   '  --keep           Turbo or Nx: only .vx/workspace.ts, with turbo() or nx().',
   '  --no-install     Install nothing and skip vx lock.',
@@ -147,9 +144,9 @@ export function parseMigrateArgs(args: readonly string[]): MigrateArgs {
     } else if (a === '--from' || a?.startsWith('--from=')) {
       const v = a === '--from' ? args[++i] : a.slice('--from='.length)
       if (v === undefined || v === '')
-        return { ...out, error: '--from requires a value: turbo, nx, vite-task or scripts' }
-      if (v !== 'turbo' && v !== 'nx' && v !== 'vite-task' && v !== 'scripts') {
-        return { ...out, error: `--from must be turbo, nx, vite-task or scripts (got ${v})` }
+        return { ...out, error: '--from requires a value: turbo, nx or scripts' }
+      if (v !== 'turbo' && v !== 'nx' && v !== 'scripts') {
+        return { ...out, error: `--from must be turbo, nx or scripts (got ${v})` }
       }
       out.from = v
     } else if (a === '--help' || a === '-h') return { ...out, help: true }
@@ -232,21 +229,9 @@ export async function migrateCmd(args: readonly string[]): Promise<number> {
     throw new UserError('--from turbo, but no turbo.json at the workspace root')
   }
 
-  const runner: 'turbo' | 'nx' | 'vite-task' | 'scripts' =
-    parsed.from ??
-    (hasTurbo
-      ? 'turbo'
-      : hasGraph || hasNxJson || lerna
-        ? 'nx'
-        : (await hasVitePlus(root))
-          ? 'vite-task'
-          : 'scripts')
+  const runner: 'turbo' | 'nx' | 'scripts' =
+    parsed.from ?? (hasTurbo ? 'turbo' : hasGraph || hasNxJson || lerna ? 'nx' : 'scripts')
   if (runner === 'scripts') return scripts(root, workspace, metas, nameless, parsed)
-  if (runner === 'vite-task' && parsed.mode === 'keep') {
-    throw new UserError(
-      '--keep: no plugin runs a Vite Task config live; drop --keep to write vx.config files',
-    )
-  }
   const runnerFile =
     runner === 'turbo' ? path.basename(turboFile ?? 'turbo.json') : lerna ? 'lerna.json' : 'nx.json'
   // A second `vx init` after the native migration refused to overwrite the
@@ -254,7 +239,6 @@ export async function migrateCmd(args: readonly string[]): Promise<number> {
   // next step.
   const existing = workspaceFileAt(root)
   if (
-    runner !== 'vite-task' &&
     existing !== undefined &&
     !parsed.force &&
     !parsed.dry &&
@@ -278,11 +262,10 @@ export async function migrateCmd(args: readonly string[]): Promise<number> {
       '--keep: nx() is a plugin to install, and this Nx workspace has no package.json to install it in; drop --keep to write vx.config files',
     )
   }
-  const mode =
-    runner === 'vite-task' || bare
-      ? 'native'
-      : (parsed.mode ?? (await askMode(runner, lerna ? 'lerna.json' : undefined, parsed.dry)))
-  if (mode === 'keep' && runner !== 'vite-task') return keep(root, runner, runnerFile, parsed)
+  const mode = bare
+    ? 'native'
+    : (parsed.mode ?? (await askMode(runner, lerna ? 'lerna.json' : undefined, parsed.dry)))
+  if (mode === 'keep') return keep(root, runner, runnerFile, parsed)
 
   const format: MigrationFormat = parsed.mjs ? 'mjs' : 'ts'
   // No workspace file yet, or one vx wrote (a `--keep` adoption's): this run
@@ -301,10 +284,7 @@ export async function migrateCmd(args: readonly string[]): Promise<number> {
   const writesWorkspace = adopted !== null
   let source: string
   let plan: MigrationPlan
-  if (runner === 'vite-task') {
-    source = 'vite.config run.tasks'
-    plan = await migrateViteTask(root, metas, format)
-  } else if (runner === 'nx') {
+  if (runner === 'nx') {
     // Nx 24 leaves its last graph in workspace-data as a cache: read with nx
     // installed, a target edited since was migrated as it had been.
     if (hasGraph && !hasNx(root)) {
@@ -358,21 +338,15 @@ export async function migrateCmd(args: readonly string[]): Promise<number> {
     writesWorkspace && !bare
       ? [
           ...kept,
-          ...workspacePlugins(
-            root,
-            runner === 'vite-task' ? undefined : runner,
-            installer(root, parsed),
-          ).filter((p) => !kept.some((k) => k.factory === p.factory)),
+          ...workspacePlugins(root, runner, installer(root, parsed)).filter(
+            (p) => !kept.some((k) => k.factory === p.factory),
+          ),
         ]
       : []
   let workspaceText: string | undefined
   if (writesWorkspace) {
     const fields = (
-      runner === 'nx'
-        ? await nxWorkspaceFieldsOf(root)
-        : runner === 'turbo'
-          ? await turboWorkspaceFields(root)
-          : []
+      runner === 'nx' ? await nxWorkspaceFieldsOf(root) : await turboWorkspaceFields(root)
     ).flatMap((f) => (f.source === undefined ? [] : [{ field: f.field, source: f.source }]))
     workspaceText = renderWorkspaceFile(plugins, existingFormat ?? format, fields)
     // Drop the notes that told the user to declare the lockfile plugin and
@@ -411,10 +385,11 @@ export async function migrateCmd(args: readonly string[]): Promise<number> {
   // file still imported the package removed.
   const imported = importedPackages(finalWorkspace)
   const needsSelf = runsBins || imported.includes('@vzn/vx-migrate')
-  const cacheNote =
-    runner === 'vite-task'
-      ? undefined
-      : remoteCacheNote(root, runner, finalWorkspace.includes(`${REMOTE_CACHE[runner]}(`))
+  const cacheNote = remoteCacheNote(
+    root,
+    runner,
+    finalWorkspace.includes(`${REMOTE_CACHE[runner]}(`),
+  )
   const steps: Step[] =
     refused || bare
       ? []
@@ -487,17 +462,6 @@ function coreBin(root: string): string {
     ? path.join(realpathSync(installed), 'src', 'index.ts')
     : Bun.resolveSync('@vzn/vx', import.meta.dir)
   return path.join(path.dirname(core), 'bin.ts')
-}
-
-/** vite-plus (`vp run`) in the root package.json's dependencies. */
-async function hasVitePlus(root: string): Promise<boolean> {
-  const pkg = (await Bun.file(path.join(root, 'package.json'))
-    .json()
-    .catch(() => ({}))) as Record<string, unknown>
-  return ['dependencies', 'devDependencies'].some((f) => {
-    const deps = pkg[f]
-    return typeof deps === 'object' && deps !== null && Object.hasOwn(deps, 'vite-plus')
-  })
 }
 
 /** A terminal is asked which adoption it wants; anything else gets native. */

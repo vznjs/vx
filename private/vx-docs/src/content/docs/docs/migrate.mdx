@@ -1,6 +1,6 @@
 ---
 title: Move an existing workspace to vx
-description: One command turns turbo.json, an Nx graph, Vite Task or package.json scripts into a vx.config.ts for every package.
+description: One command turns turbo.json, an Nx graph or package.json scripts into a vx.config.ts for every package.
 ---
 
 import { Aside, FileTree, Steps } from '@astrojs/starlight/components'
@@ -69,7 +69,6 @@ Find your starting point:
 | --- | --- |
 | `turbo.json` | [Turborepo](#turborepo) |
 | `nx.json` or `lerna.json` | [Nx](#nx) |
-| `vite-plus` in the root `package.json` | [Vite Task](#vite-task) |
 | only `package.json` scripts | [Scripts only](#scripts-only) |
 | nothing yet | the [Quickstart](../../quickstart/) |
 
@@ -521,24 +520,6 @@ Module-boundary tags become `run.rules.dependencies`, checked by
 
 <Takeaway>turn an Nx workspace into vx configs, then drop Nx one executor at a time.</Takeaway>
 
-## Vite Task
-
-When the root `package.json` lists `vite-plus`, `@vzn/vx-migrate` writes a config per package from `run.tasks` and the scripts.
-
-<Deeper level="patterns" title="From Vite Task">
-
-<PmExec pkg="@vzn/vx-migrate" args="--from vite-task" />
-
-`--from vite-task` matters only when `turbo.json` or Nx is there too.
-Vite Task traces the files a task touches; vx needs them listed.
-
-A task with no `cache.input` and `cache.output` runs uncached until you
-fill its `TODO(vx-migrate)`. The [`@vzn/vx-migrate` page](../../plugins/vx-migrate/) has the full mapping.
-
-</Deeper>
-
-<Takeaway>bring every `run.tasks` entry and script over from Vite Task.</Takeaway>
-
 ## Common problems
 
 - **A project is missing.** A project is a directory holding a `vx.config.ts`. vx-migrate writes one for every project, even an Nx project outside your workspace globs.
@@ -556,7 +537,7 @@ fill its `TODO(vx-migrate)`. The [`@vzn/vx-migrate` page](../../plugins/vx-migra
 | --- | --- | --- |
 | `--native` | writes a `vx.config.ts` per package | asked in a terminal; native without one |
 | `--keep` | writes only `.vx/workspace.ts`, declaring `turbo()` or `nx()` | off |
-| `--from <source>` | picks `turbo`, `nx`, `vite-task` or `scripts` when several are there | found in that order, else scripts |
+| `--from <source>` | picks `turbo`, `nx` or `scripts` when several are there | found in that order, else scripts |
 | `--dry` | prints the files and the report; writes and installs nothing | off |
 | `--format json` | with `--dry`, prints the plan as one JSON document | `pretty` |
 | `--force` | overwrites a `vx.config.*` already there | off |
