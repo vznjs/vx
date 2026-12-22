@@ -173,7 +173,7 @@ VX_DTE_RUN=$(bun -e 'console.log(crypto.randomUUID())') vx run build --all
 `VX_DTE_RUN` names the run and turns distribution on. Without it, `vx run`
 runs here as always. Set but empty, the run is refused.
 
-On GitHub Actions, `github()` with a relay names the run itself.
+On GitHub Actions (`GITHUB_ACTIONS`), `github()` with a relay names the run itself.
 
 The run id is a random UUID, so no one can guess a run to open it first or
 join it. vx and the relay refuse any other id.
@@ -373,7 +373,7 @@ What `vx dte init` writes:
   `nodeLinker: node-modules`.
 - With `sandbox()` declared, each machine that runs tasks gets its install
   step, `npx @vzn/vx-sandbox install`.
-- `ci.yml` runs on a push to your default branch (`baseBranch`, else
+- `ci.yml` runs on a push to your default branch (`VX_BASE_BRANCH` or `baseBranch`, else
   `origin/HEAD`'s), each commit in a run of its own.
 - A pull request from a fork or from Dependabot gets no OIDC token from
   GitHub, so it cannot be distributed: its run fails, saying so.

@@ -543,7 +543,7 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
     if (library === undefined) {
       library = sendLibrary(client, files, workspaceRoot, maxBatchBytes)
       libraries.set(files, library)
-      // A failed send is not kept: the next task tries it again.
+      // quiet: the task that awaits it says it. Not kept: the next task tries again.
       library.catch(() => libraries.delete(files))
     }
     return library

@@ -1626,6 +1626,7 @@ export class Orchestrator extends RunReport<Worker> {
               if (copy !== undefined) this.copies.set(k, copy)
               return took || moved
             })
+            // quiet: `false` is an entry not sent again, which its worker's miss says.
             .catch(() => false)
           this.resent.set(k, sent)
         }

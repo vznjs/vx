@@ -247,9 +247,11 @@ over a bucket of your own (`src/index.ts`):
   `(req: Request) => Promise<Response>`.
 - `ServerOptions` is `{ blobs, authorize, limits? }`.
 - `blobs` is a `Blobs` bucket:
-  `{ put(name, body, size), get(name), size(name, bucket?) }`.
-  - `get` answers a `Blob`, `{ body, size }`.
-  - `size` with `bucket` is the bucket's own answer, never one the
+  `{ put(name, body, size, durationMs?), get(name), head(name, bucket?) }`.
+  - `head` answers a `Held`, `{ size, durationMs? }`: how long the task took,
+    when its upload said.
+  - `get` answers a `Blob`, a `Held` with its `body`.
+  - `head` with `bucket` is the bucket's own answer, never one the
     backend kept: an upload's skip.
   - A backend that keeps no answer ignores `bucket`.
 - `authorize` is an `Authorize`. It maps a request to its `Access`, or
@@ -267,5 +269,6 @@ over a bucket of your own (`src/index.ts`):
 - `ALLOW` and the CI token check are
   [`@vzn/vx-devtools`](https://github.com/vznjs/vx/tree/main/packages/vx-devtools)'s,
   the check every vx server shares.
-- `SCOPE_HEADER` (`vx-scope`) and `LIMIT_HEADERS` are the header names
+- `SCOPE_HEADER` (`vx-scope`), `DURATION_HEADER` (`vx-duration-ms`) and
+  `LIMIT_HEADERS` are the header names
   (PROTOCOL.md).

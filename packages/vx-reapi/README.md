@@ -246,7 +246,7 @@ it.
   it.
 - Recording it would replay the edited outputs on every machine after the
   file was restored.
-- The files of the tasks its key folds are held to their digests the same
+- The files of the tasks its key covers are held to their digests the same
   way.
 - A task that rewrites its own sources (`eslint --fix`) changes the worker's
   copy, and the fix never comes back. Give it `exec.remote: false`.
@@ -690,7 +690,7 @@ reapi({
   finds of the tasks below it, however deep:
   - their declared outputs, empty folders included, the later writer's file
     where two tasks write one
-  - the source files its key folds through them, so a library used from its
+  - the source files its key covers through them, so a library used from its
     `src` is there
 - A linked input brings the files behind it.
 - A file `inputs` leaves out with `!` is not sent. One that `outputs` leaves

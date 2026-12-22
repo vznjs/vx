@@ -1334,6 +1334,7 @@ function forksPull(env: Record<string, string | undefined>): boolean {
     // A deleted fork's repository is null.
     return head !== undefined && head.repo?.full_name !== env['GITHUB_REPOSITORY']
   } catch {
+    // quiet: GitHub's own event file, not a remote; unread, the job counts as no fork's.
     return false
   }
 }

@@ -68,10 +68,12 @@ describe('the published @vzn/vx tree', () => {
     const { './testing': testing, ...shipped } = core.exports
     expect(testing).toBeDefined()
     // Types from the emitted files, code from the source.
-    expect(Object.keys(shipped)).toEqual(['.', './config'])
+    expect(Object.keys(shipped)).toEqual(['.', './config', './schemas/*', './package.json'])
     expect(manifest.exports).toEqual({
       '.': { types: './types/index.d.ts', import: './src/index.ts' },
       './config': { types: './types/config.d.ts', import: './src/config.ts' },
+      './schemas/*': './schemas/*',
+      './package.json': './package.json',
     })
     // node10 resolution reads no `exports`: `@vzn/vx/config` resolved only
     // in the workspace, and cal.com's published-package builds hit TS2307.

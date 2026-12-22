@@ -55,7 +55,7 @@ function otherBoot(): void {
 
 const stamps = (): string[] => {
   const db = new Database(path.join(dir, 'cache.db'))
-  const rows = db.prepare('SELECT DISTINCT entry_hash AS h FROM output_stamps').all()
+  const rows = db.query('SELECT DISTINCT entry_hash AS h FROM output_stamps').all()
   db.close()
   return (rows as Array<{ h: string }>).map((r) => r.h).toSorted()
 }

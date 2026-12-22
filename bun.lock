@@ -164,7 +164,7 @@
       "name": "@vzn/vx-migrate",
       "version": "0.0.0",
       "bin": {
-        "vx-migrate": "./src/bin.ts",
+        "vx-migrate": "./src/bin.cjs",
         "nx-exec": "./src/nx-exec.cjs",
         "nx-env": "./src/nx-env.cjs",
       },

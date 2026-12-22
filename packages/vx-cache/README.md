@@ -68,7 +68,9 @@ A download is bounded by `timeoutMs` until its answer. Then the run's downloads 
 
 Its uploads together must send at least 1 MiB a second over each `uploadTimeoutMs`. Each is then answered within one, plus the time the bytes ahead of it on the line take, up to five.
 
-Each direction is counted on its own, and each transfer must also bring a quarter of an even share. So a big artifact still moving is not cut off, nor one of many on a slow line, and one trickling or stalled is. That fails the transfer, said as any cache error.
+Each direction is counted on its own, and each transfer must also bring a quarter of an even share. Less fails it, said as any cache error.
+
+So a big artifact still moving is not cut off, nor one of many on a slow line. One trickling or stalled is.
 
 A task waiting on a download runs instead once the rest of it would take longer than twice the task's own time.
 

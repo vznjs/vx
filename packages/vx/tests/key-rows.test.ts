@@ -97,7 +97,7 @@ describe('the index keeps a long file list once', () => {
   })
 
   it('until the last entry over it is cleaned, and --max-size counts it', async () => {
-    const at = indexDb(cache).prepare('UPDATE entries SET accessed_at = ? WHERE hash = ?')
+    const at = indexDb(cache).query('UPDATE entries SET accessed_at = ? WHERE hash = ?')
     const old = Date.now() - 86_400_000
     for (const [i, hash] of ['old-0', 'old-1', 'new'].entries()) {
       await save(hash, key(hash, 500, hash === 'new' ? 'edited' : ''))
