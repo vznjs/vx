@@ -346,4 +346,22 @@ export default [
   }),
   committedOutputInNestedRepo('gitlink'),
   committedOutputInNestedRepo('untracked'),
+  defineCase({
+    id: 'inputs/new-file-read-beside-a-broken-submodule',
+    category: 'inputs',
+    kind: 'correctness',
+    title: 'A new source file is built although a submodule elsewhere lost its repository',
+    why: 'A submodule’s `.git` names a folder that a cleanup, a half-done clone or a moved checkout can leave missing. `git status` then fails for the whole repository, while git still lists its files. A runner that learns of new files from `git status` alone replays the build from before the new file, green, with no word that git failed.',
+    from: ['git-oid', 'gitlink-without-git'],
+    workspace: one(cached),
+    steps: [
+      {
+        sh: 'mkdir -p .home/up && echo s > .home/up/f && git -C .home/up init -q -b main && git -C .home/up add -A && git -C .home/up commit -qm up && git -c protocol.file.allow=always submodule add -q "$PWD/.home/up" vendor && git commit -qm submodule',
+      },
+      { run: 'build', expect: { exit: 0, files: { [out('a')]: 'a\n' } } },
+      { sh: 'rm -rf .git/modules/vendor && ! git status >/dev/null 2>&1' },
+      { write: { 'packages/a/src/b.txt': 'b\n' } },
+      { run: 'build', expect: { files: { [out('a')]: 'a\nb\n' }, orRefused: true } },
+    ],
+  }),
 ]
