@@ -262,7 +262,6 @@ export interface FlakyTask {
  * resets every cache.
  */
 export function flakyTasks(db: Database): FlakyTask[] {
-  expandHits(db)
   const rows = db
     .query(
       `SELECT project, task, COUNT(*) AS keys, SUM(passes) AS passes, SUM(failures) AS failures

@@ -16,6 +16,7 @@ import {
   getInvocation,
   getRun,
   type InvocationDetail,
+  projectsOf,
   type RunDetail,
   keptSteps,
   keptWarnings,
@@ -1213,12 +1214,7 @@ async function bareTaskId(db: Database, task: string, at: VerbWorkspace): Promis
   if (task.includes('#')) return task
   // A project whose rows are all skipped never ran it: `b#build`, blocked
   // by a failed `a#build`, made "build" ambiguous though only one ran.
-  const rows = db
-    .query(
-      `SELECT project, MAX(status <> 'skipped') AS ran FROM main.runs WHERE task = ?
-       GROUP BY project ORDER BY project`,
-    )
-    .all(task) as { project: string; ran: number }[]
+  const rows = projectsOf(db, task)
   if (rows.length === 0) return task
   const here = await findCwdProject(process.cwd(), at)
   if (here !== null && rows.some((r) => r.project === here)) return `${here}#${task}`
@@ -1230,7 +1226,7 @@ async function bareTaskId(db: Database, task: string, at: VerbWorkspace): Promis
       'VX_E_NO_HISTORY',
     )
   if (rows.length === 1) return `${rows[0]!.project}#${task}`
-  const ran = rows.filter((r) => r.ran === 1)
+  const ran = rows.filter((r) => r.ran)
   const ids = (ran.length > 0 ? ran : rows).map((r) => `${r.project}#${task}`)
   if (ids.length === 1) return ids[0]!
   throw ambiguousTask('last', task, ids)
@@ -1256,8 +1252,6 @@ export async function lastCmd(args: readonly string[]): Promise<number> {
   const cache = Cache.inspect(cacheDir)
   try {
     const db = indexDb(cache)
-    // Each run keeps its hits packed: this verb reads them as rows.
-    expandHits(db)
     // Nothing recorded at all is its own answer: `--failed` said "no
     // recorded run failed" and a run id pointed at a `--list` that lists
     // nothing, while `--list --failed` past green runs said there were none.
@@ -1268,7 +1262,11 @@ export async function lastCmd(args: readonly string[]): Promise<number> {
         { code: 'VX_E_NO_HISTORY', message: 'vx last: no recorded runs yet — run something first' },
       )
 
-    if (parsed.sql !== undefined) return await printQuery(db, parsed.sql, parsed.format)
+    // A query reads the hits runs kept packed as rows; each read below writes out what it needs.
+    if (parsed.sql !== undefined) {
+      expandHits(db)
+      return await printQuery(db, parsed.sql, parsed.format)
+    }
 
     if (parsed.stats === true) {
       if (noRuns()) throw noRunsYet()

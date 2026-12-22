@@ -56,6 +56,10 @@ export interface FlakyTask {
   passes: number
   failures: number
 }
+export function failureModeOf(
+  counts: { total; failures; retried },
+  mixedKeys: () => number,
+): FailureMode
 export function flakyTasks(db: Database): FlakyTask[]
 /** An executed, keyed outcome of the run in progress, what `detectFlaky` judges. */
 export interface FlakyCandidate {
@@ -646,7 +650,13 @@ export interface RunHits extends PackedHits {
   startedAtMs: number
 }
 // Writes out the hits runs kept packed; returns the rows written.
-export function expandHits(db: Database): number
+export function expandHits(
+  db: Database,
+  scope?: { runId: string } | { fromId: number } | { since: number },
+): number
+export function newestRow(db, project, task, read, below?): T | null // read()'s newest row, the task's packed runs written out only until none is newer
+export function firstRowAfter(db, project, task, read, above): T | null // the same, upward
+export function projectsOf(db: Database, task: string): { project: string; ran: boolean }[] // packed hits read where they lie
 export class RunHistory {}
 ```
 
@@ -656,9 +666,11 @@ export class RunHistory {}
 
 A run writes no `runs` row for a cache hit. It packs each hit as it settles (`packHit`, orchestrator): a row of numbers (`HIT` names the columns, NaN is a field left out), four strings, and the few text fields a hit rarely has. At its end the run keeps them all as one `run_hits` row in the bundle's transaction (`encodeHits`): the numbers compressed, and the keys (a `[project, task, hash, def]` per hit) as one `hit_keys` row under their xxh3, which no-op runs of one workspace share. The run reserves the hits' `runs` ids, so rows written later sort where the run left them. A row per hit, built and written, was 13% of an 8,002-hit no-op, for a reader that mostly never came.
 
-`expandHits(db)` writes every kept row out: the `runs` rows `runRecordOf` would have built (`hitRecords`; `tests/hit-rows.test.ts` holds the two to each other) and the flaky record's first hit of a key, a transaction per run. Every reader of `runs` or the flaky record calls it first: `vx last` and `vx why` on opening, `vx info` before its counts, the `metrics.ts` and `failure-mode.ts` readers, `runFailures` and `taskLog`, `LocalHistoryProvider.loadFor` / `loadAll` / `recentTaskIds`, and a write of a failed key or a late upload error. It asks a connection once, and again after that connection keeps hits. `tests/kept-hits.test.ts` fails a source file that reads those rows without it.
+`expandHits(db)` writes every kept row out (a `scope` only its runs':
+one run, a window by first `runs` id, or since a time; a row per hit of
+every run since the last reader took `vx why` 7 s): the `runs` rows `runRecordOf` would have built (`hitRecords`; `tests/hit-rows.test.ts` holds the two to each other) and the flaky record's first hit of a key, a transaction per run. Every reader of `runs` or the flaky record calls it first, for the runs it reads: `vx last --sql` for all, `vx info` before its counts, the `metrics.ts` and `failure-mode.ts` readers, `runFailures` and `taskLog`, `LocalHistoryProvider.loadFor` / `loadAll` / `recentTaskIds`, and a write of a failed key or a late upload error. It asks a connection once, and again after that connection keeps hits. `vx why` and `vx last --log` ask for a task's newest run through `newestRow`. `tests/kept-hits.test.ts` fails a source file that reads those rows without it.
 
-What does not write them out: a run of only hits (it reads no history), and a plan. `resourcesFor` and `durationsFor`, which `@vzn/vx-history` asks before every run that executes, read the producers of kept hits from `hit_keys` where they lie (`json_each`). A reader pays for the runs kept since the last one: about 60 ms per 8,000 hits.
+What does not write them out: a run of only hits (it reads no history), and a plan. `resourcesFor` and `durationsFor`, which `@vzn/vx-history` asks before every run that executes, read the producers of kept hits from `hit_keys` where they lie (`json_each`). A reader pays for the runs it reads: about 60 ms per 8,000 hits.
 
 `vx last --sql` sees the rows (the verb writes them out first). Another tool reading `cache.db` directly sees hits only up to the last reader.
 

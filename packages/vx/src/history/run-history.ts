@@ -131,17 +131,122 @@ export interface RunHits extends PackedHits {
 }
 
 /**
- * Write out the hits runs kept packed (`RunHistory.expandHits`): every
- * reader of `runs` or the flaky record calls it first.
+ * Which runs' kept hits a reader needs: one run's, those from a `runs` id on
+ * (a window of the newest runs), or those started since. A row per hit of
+ * every run is 25 ms for each 4,000 of them, and nothing bounds the runs
+ * between two readers: `vx why` took 7 s after 300.
  */
-export function expandHits(db: Database): number {
+export type HitScope = { runId: string } | { fromId: number } | { since: number }
+
+/**
+ * Write out the hits runs kept packed (`RunHistory.expandHits`), all of them
+ * or `scope`'s: every reader of `runs` calls it first, or `newestRow`.
+ */
+export function expandHits(db: Database, scope?: HitScope): number {
   if (expanded.has(db)) return 0
-  expanded.add(db)
-  if (db.query('SELECT 1 FROM main.run_hits LIMIT 1').get() === null) return 0
+  if (scope === undefined || db.query('SELECT 1 FROM main.run_hits LIMIT 1').get() === null) {
+    expanded.add(db)
+    if (scope !== undefined) return 0
+  }
+  const pending = (
+    scope === undefined
+      ? db.query('SELECT run FROM main.run_hits ORDER BY run').all()
+      : 'runId' in scope
+        ? db
+            .query(
+              'SELECT run FROM main.run_hits WHERE run = (SELECT id FROM main.run_ids WHERE run_id = ?)',
+            )
+            .all(scope.runId)
+        : 'fromId' in scope
+          ? db
+              .query('SELECT run FROM main.run_hits WHERE first_id >= ? ORDER BY run')
+              .all(scope.fromId)
+          : db
+              .query('SELECT run FROM main.run_hits WHERE started_at >= ? ORDER BY run')
+              .all(scope.since)
+  ) as { run: number }[]
+  return expandRuns(
+    db,
+    pending.map((p) => p.run),
+  )
+}
+
+/**
+ * The newest row `read` finds for a task below `runs` id `below`, the runs
+ * that kept a hit of the task packed read as rows: newest first, and only
+ * until the row found is newer than every run still packed.
+ */
+export function newestRow<T extends { id: number }>(
+  db: Database,
+  project: string,
+  task: string,
+  read: () => T | null,
+  below = Number.MAX_SAFE_INTEGER,
+): T | null {
+  for (;;) {
+    const row = read()
+    const kept = keptRun(db, project, task, 'first_id < ? ORDER BY first_id DESC', below)
+    if (kept === null || (row !== null && row.id > kept.firstId)) return row
+    if (expandRuns(db, [kept.run]) === 0) return row
+  }
+}
+
+/** The first row `read` finds for a task above `runs` id `above`, as `newestRow`. */
+export function firstRowAfter<T extends { id: number }>(
+  db: Database,
+  project: string,
+  task: string,
+  read: () => T | null,
+  above: number,
+): T | null {
+  for (;;) {
+    const row = read()
+    const kept = keptRun(db, project, task, 'first_id > ? ORDER BY first_id', above)
+    if (kept === null || (row !== null && row.id < kept.firstId)) return row
+    if (expandRuns(db, [kept.run]) === 0) return row
+  }
+}
+
+/** The first packed run, `where` and in its order, that hit the task. */
+function keptRun(
+  db: Database,
+  project: string,
+  task: string,
+  where: string,
+  id: number,
+): { run: number; firstId: number } | null {
+  if (expanded.has(db)) return null
+  // Each hit is a JSON `["project","task",hash,def]`: its start is the task's.
+  const start = `${JSON.stringify([project, task]).slice(0, -1)},`
+  return db
+    .query(
+      `SELECT run, first_id AS firstId FROM main.run_hits
+       WHERE keys IN (SELECT id FROM main.hit_keys WHERE instr(keys, ?) > 0) AND ${where} LIMIT 1`,
+    )
+    .get(start, id) as { run: number; firstId: number } | null
+}
+
+/** The projects that recorded `task`, and whether it ever ran there or was only skipped. */
+export function projectsOf(db: Database, task: string): { project: string; ran: boolean }[] {
+  const rows = db
+    .query(
+      `SELECT project, MAX(ran) AS ran FROM (
+         SELECT project, status <> 'skipped' AS ran FROM main.runs WHERE task = ?1
+         UNION ALL
+         SELECT j.value ->> 0, 1 FROM main.hit_keys k, json_each(k.keys) j
+           WHERE instr(k.keys, ?2) > 0 AND j.value ->> 1 = ?1)
+       GROUP BY project ORDER BY project`,
+    )
+    .all(task, `,${JSON.stringify(task)},`) as { project: string; ran: number }[]
+  return rows.map((r) => ({ project: r.project, ran: r.ran === 1 }))
+}
+
+function expandRuns(db: Database, runs: readonly number[]): number {
+  if (runs.length === 0) return 0
   try {
     return new RunHistory(db, () => {
       throw new Error('a hit has no value to digest')
-    }).expandHits()
+    }).expandHits(runs)
   } catch (err) {
     // An index this user cannot write (another user's, a read-only
     // mount): its packed hits stay packed, and the reader shows the rest.
@@ -271,18 +376,15 @@ export class RunHistory {
   }
 
   /**
-   * Every kept `run_hits` row written out as its `runs` rows and the flaky
-   * record's first hit of a key, oldest run first, a transaction each
+   * The kept `run_hits` rows of `runs` written out as `runs` rows and the
+   * flaky record's first hit of a key, in the order given, a transaction each
    * (IMMEDIATE, as `recordRunBundle` says): two readers expanding at once
    * each find a row or find it gone. A hit times nothing, so it leaves no
    * `task_durations` row. Returns the rows written.
    */
-  expandHits(): number {
-    const pending = this.db.query('SELECT run FROM main.run_hits ORDER BY run').all() as {
-      run: number
-    }[]
+  expandHits(runs: readonly number[]): number {
     let written = 0
-    for (const { run } of pending) {
+    for (const run of runs) {
       this.db
         .transaction(() => {
           const kept = this.db
@@ -509,7 +611,7 @@ export class RunHistory {
     errors: readonly (readonly [hash: string, text: string])[],
   ): void {
     // A hit's upload may be what failed: its row is written out to say so.
-    expandHits(this.db)
+    expandHits(this.db, { runId })
     const update = this.db.prepare(
       'UPDATE main.runs SET remote_error = ? WHERE run = (SELECT id FROM run_ids WHERE run_id = ?) AND hash = ?',
     )

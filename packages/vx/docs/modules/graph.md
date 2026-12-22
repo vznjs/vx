@@ -712,6 +712,7 @@ export class OutputsFailed extends Error {
 }
 export function markOutputsFailed<T extends object>(o: T, step: 'clean' | 'save'): T
 export function outputsFailedOf(o: object): 'clean' | 'save' | undefined
+export function failedOnRefusals(o): boolean // the command exited 0 and the sandbox refusals alone failed it
 ```
 
 `task-status.ts` holds `TaskStatus` and what each status means, so no

@@ -221,9 +221,9 @@ export class LocalHistoryProvider implements LocalHistory {
 
   private load(wanted: ReadonlySet<string> | null): HistoryTable {
     const out = new Map<string, TaskHistory>()
-    // This read counts hits: the kept ones are written out first.
-    expandHits(this.db)
+    // This read counts hits: the window's kept ones are written out first.
     const floor = this.floor()
+    expandHits(this.db, { fromId: floor })
 
     // `skipped` rows are excluded: never executed, they belong in no rate or
     // duration. Percentiles cover executed successes; rates count every
@@ -760,11 +760,12 @@ export class LocalHistoryProvider implements LocalHistory {
    * of the whole table was 270 ms at 2M rows.
    */
   recentTaskIds(): string[] {
-    // This read counts hits: the kept ones are written out first.
-    expandHits(this.db)
+    // This read counts hits: the window's kept ones are written out first.
+    const floor = this.floor()
+    expandHits(this.db, { fromId: floor })
     const rows = this.db
       .query('SELECT DISTINCT project, task FROM main.runs WHERE id >= ? ORDER BY project, task')
-      .all(this.floor()) as { project: string; task: string }[]
+      .all(floor) as { project: string; task: string }[]
     return rows.map((r) => `${r.project}#${r.task}`)
   }
 

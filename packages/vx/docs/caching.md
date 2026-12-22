@@ -2512,8 +2512,8 @@ CREATE TABLE run_ids (
 -- asks. A `runs` row per hit was 13% of an 8,002-hit no-op, written for a
 -- reader that mostly never came. `expandHits` (src/history) writes each
 -- out as its `runs` rows, ids `first_id` on, which the run reserved, and
--- the flaky record's first hit of a key; every reader of `runs` calls it
--- first, `vx last` and `vx why` on opening. A plan reads `hit_keys` where
+-- the flaky record's first hit of a key; every reader of `runs` has the
+-- runs it needs written out first. A plan reads `hit_keys` where
 -- it lies. A failing run reads none of them: see `task_outcomes`.
 CREATE TABLE run_hits (
   run        INTEGER PRIMARY KEY,  -- the run's run_ids row

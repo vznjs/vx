@@ -11,7 +11,7 @@ import path from 'node:path'
 // The keyed-run predicate lives beside the schema in cache/cache.ts, so a
 // rule written once cannot drift.
 import { KEYED_RUNS_SQL } from '../index-db/index.js'
-import { expandHits } from './run-history.js'
+import { expandHits, newestRow } from './run-history.js'
 import { keptWarnings } from './run-notes.js'
 import { type TaskInputComponent } from '../cache/index.js'
 import { type InputChanges, isCacheHit, isPassStatus, TASK_STATUSES } from '../graph/index.js'
@@ -85,7 +85,7 @@ export interface ListRunsArgs {
 }
 
 export function listRuns(db: Database, args: ListRunsArgs = {}): RunSummaryRow[] {
-  expandHits(db)
+  expandHits(db, args.runId ? { runId: args.runId } : undefined)
   // Ceiling is high enough that a single run's full task set (getRun passes the
   // run_id) is never truncated; list views pass their own small limit.
   const limit = clampInt(args.limit ?? 100, 1, 100_000)
@@ -353,7 +353,6 @@ export interface CacheKeyExplanation {
 }
 
 export function explainCacheKey(db: Database, taskId: string): CacheKeyExplanation {
-  expandHits(db)
   const [project, task] = splitTaskId(taskId)
   const entry = db
     .query(
@@ -503,9 +502,7 @@ function unchangedKeyNote(
     prev.cacheHit === 0 &&
     prev.blockedBy !== null &&
     prev.runId !== null &&
-    db
-      .query('SELECT 1 FROM runs WHERE run_id = ? AND project = ? AND task = ?')
-      .get(prev.runId, ...splitTaskId(prev.blockedBy)) === null
+    !recordedTasks(db, prev.runId).has(prev.blockedBy)
   ) {
     return `cache key unchanged — the previous run on this key built on a dependency it left out (${prev.blockedBy}, --exclude-dependencies), so it saved nothing and there was nothing to hit`
   }
@@ -562,14 +559,17 @@ function unchangedKeyNote(
  * `vx why`'s default when no run id is given.
  */
 export function latestRunId(db: Database, taskId: string): string | null {
-  expandHits(db)
   const [project, task] = splitTaskId(taskId)
-  const row = db
-    .query(
-      `SELECT run_id AS runId FROM runs WHERE project = ? AND task = ?
-       ORDER BY id DESC LIMIT 1`,
-    )
-    .get(project, task) as { runId: string | null } | undefined
+  const latest = db.query(
+    `SELECT id, run_id AS runId FROM runs WHERE project = ? AND task = ?
+     ORDER BY id DESC LIMIT 1`,
+  )
+  const row = newestRow(
+    db,
+    project,
+    task,
+    () => latest.get(project, task) as { id: number; runId: string | null } | null,
+  )
   return row?.runId ?? null
 }
 
@@ -642,7 +642,7 @@ function keylessNote(taskId: string, keylessBy: string): string {
 }
 
 export function whyDidThisRerun(db: Database, runId: string, taskId: string): WhyDidThisRerun {
-  expandHits(db)
+  expandHits(db, { runId })
   const [project, task] = splitTaskId(taskId)
   const this_ = db
     .query(
@@ -677,15 +677,19 @@ export function whyDidThisRerun(db: Database, runId: string, taskId: string): Wh
   }
   // Compare against the previous run that recorded a key: a skipped or persistent row has `hash =
   // ''`, and comparing would claim "unchanged" from no evidence.
-  const prev = db
-    .query(
-      `SELECT hash, status, cache_hit AS cacheHit, restored, started_at AS startedAt,
-              run_id AS runId, blocked_by AS blockedBy
-       FROM runs WHERE project = ? AND task = ? AND id < ? AND ${KEYED_RUNS_SQL}
-       ORDER BY id DESC LIMIT 1`,
-    )
-    .get(project, task, this_.id) as
-    | {
+  const before = db.query(
+    `SELECT id, hash, status, cache_hit AS cacheHit, restored, started_at AS startedAt,
+            run_id AS runId, blocked_by AS blockedBy
+     FROM runs WHERE project = ? AND task = ? AND id < ? AND ${KEYED_RUNS_SQL}
+     ORDER BY id DESC LIMIT 1`,
+  )
+  const prev = newestRow(
+    db,
+    project,
+    task,
+    () =>
+      before.get(project, task, this_.id) as {
+        id: number
         hash: string
         status: string
         cacheHit: number | null
@@ -693,8 +697,9 @@ export function whyDidThisRerun(db: Database, runId: string, taskId: string): Wh
         startedAt: number
         runId: string | null
         blockedBy: string | null
-      }
-    | undefined
+      } | null,
+    this_.id,
+  )
   // …and this run must have one too, or there is nothing to compare.
   const noKey = this_.hash === ''
   return {
@@ -844,7 +849,7 @@ export function diffKeyComponents(
  * when the pair has no row, `entries:[]` on a task's first run.
  */
 export function cacheKeyDiff(db: Database, runId: string, taskId: string): CacheKeyDiff {
-  expandHits(db)
+  expandHits(db, { runId })
   const [project, task] = splitTaskId(taskId)
   const this_ = db
     .query(
@@ -903,15 +908,25 @@ export function cacheKeyDiff(db: Database, runId: string, taskId: string): Cache
     }
   }
 
-  const prev = db
-    .query(
-      `SELECT run_id AS runId, hash, status, blocked_by AS blockedBy FROM runs
-       WHERE project = ? AND task = ? AND id < ? AND ${KEYED_RUNS_SQL}
-       ORDER BY id DESC LIMIT 1`,
-    )
-    .get(project, task, this_.id) as
-    | { runId: string | null; hash: string; status: string; blockedBy: string | null }
-    | undefined
+  const before = db.query(
+    `SELECT id, run_id AS runId, hash, status, blocked_by AS blockedBy FROM runs
+     WHERE project = ? AND task = ? AND id < ? AND ${KEYED_RUNS_SQL}
+     ORDER BY id DESC LIMIT 1`,
+  )
+  const prev = newestRow(
+    db,
+    project,
+    task,
+    () =>
+      before.get(project, task, this_.id) as {
+        id: number
+        runId: string | null
+        hash: string
+        status: string
+        blockedBy: string | null
+      } | null,
+    this_.id,
+  )
 
   if (!prev) {
     return {
@@ -945,14 +960,24 @@ export function cacheKeyDiff(db: Database, runId: string, taskId: string): Cache
   // So did one whose run wrote no cache (--no-cache, a read-only policy).
   const prevNoWrite = isPassStatus(prev.status) && !runWritesCache(db, prev.runId, writesLocal)
   if (cur.length > 0 && old.length === 0 && (!isPassStatus(prev.status) || prevNoWrite)) {
-    const saved = db
-      .query(
-        `SELECT run_id AS runId, hash FROM runs
-         WHERE project = ? AND task = ? AND id < ? AND ${KEYED_RUNS_SQL}
-           AND hash IN (SELECT entry_hash FROM entry_inputs)
-         ORDER BY id DESC LIMIT 1`,
-      )
-      .get(project, task, this_.id) as { runId: string | null; hash: string } | undefined
+    const last = db.query(
+      `SELECT id, run_id AS runId, hash FROM runs
+       WHERE project = ? AND task = ? AND id < ? AND ${KEYED_RUNS_SQL}
+         AND hash IN (SELECT entry_hash FROM entry_inputs)
+       ORDER BY id DESC LIMIT 1`,
+    )
+    const saved = newestRow(
+      db,
+      project,
+      task,
+      () =>
+        last.get(project, task, this_.id) as {
+          id: number
+          runId: string | null
+          hash: string
+        } | null,
+      this_.id,
+    )
     if (saved) {
       const { entries, unchangedCount } = diffKeyComponents(loadEntryInputs(db, saved.hash), cur)
       const why = prevNoWrite
@@ -1071,7 +1096,10 @@ function restoredFromRemote(db: Database, project: string, task: string, hash: s
   return (
     db
       .query(
-        "SELECT 1 FROM runs WHERE project = ? AND task = ? AND hash = ? AND status = 'cache-hit-remote' LIMIT 1",
+        // The flaky record too: it holds a key's first pass, and a hit its run kept packed is no row.
+        `SELECT 1 FROM runs WHERE project = ?1 AND task = ?2 AND hash = ?3 AND status = 'cache-hit-remote'
+         UNION ALL
+         SELECT 1 FROM task_outcomes WHERE hash = ?3 AND status = 'cache-hit-remote' LIMIT 1`,
       )
       .get(project, task, hash) !== null
   )
@@ -1108,7 +1136,7 @@ export function upstreamTask(name: string): string {
  * (project, task) index, and asking per task scanned the run's rows each time.
  */
 export function recordedTasks(db: Database, runId: string): Set<string> {
-  expandHits(db)
+  expandHits(db, { runId })
   const rows = db.query('SELECT project, task FROM runs WHERE run_id = ?').all(runId) as {
     project: string
     task: string
@@ -1262,6 +1290,7 @@ export function savedOutputs(
   files: readonly string[],
 ): Array<{ file: string; project: string; task: string; path: string }> {
   if (files.length === 0) return []
+  expandHits(db, { runId })
   const rows = db
     .query(
       `SELECT DISTINCT r.project, r.task, o.path FROM main.runs r
@@ -1289,7 +1318,7 @@ export function inputWriters(
   roots: readonly RootCause[],
   savers: ReadonlyMap<string, readonly string[]> = new Map(),
 ): InputWriter[] {
-  expandHits(db)
+  expandHits(db, { runId })
   // Bounded on both sides by the longest recorded window, so the query
   // walks `runs_started_at` over that span, not every older row.
   // A hit's restore writes outputs (`savers`), and an edit just after an

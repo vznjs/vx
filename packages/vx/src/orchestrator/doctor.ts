@@ -306,8 +306,8 @@ async function collectWorkspaceInfo(
     const cache = new Cache(cacheDir, undefined, undefined, undefined, 'inspect', storeRoot)
     try {
       indexStore = cache.storeDir
-      // The hit counts below read `runs`: kept hits are written out first.
-      expandHits(indexDb(cache))
+      // The hit counts below read the `runs` of 24 hours: kept hits are written out first.
+      expandHits(indexDb(cache), { since: Date.now() - 48 * 60 * 60 * 1000 })
       stats = cache.stats()
       orphans = await cache.orphanStats()
       try {
