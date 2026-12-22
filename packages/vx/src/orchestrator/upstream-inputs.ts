@@ -992,6 +992,11 @@ function goneSinceKey(k: Keyed, listed: OwnInputs, ctimeOf: CtimeOf): string | u
  */
 function addedOf(k: Keyed, added = k.added, reads?: DirReads): string | undefined {
   if (added === undefined) return undefined
+  // One found before and still there answers again: each task above it asks, and
+  // a listing apiece was tasks squared in `git ls-files`.
+  if (k.addedFile !== undefined && k.addedFile !== k.args.node.projectDir) {
+    if (lstatSync(k.addedFile, { throwIfNoEntry: false }) !== undefined) return k.addedFile
+  }
   let f: string | undefined
   try {
     f = withDirReads(reads, () => added())
