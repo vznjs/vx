@@ -2782,6 +2782,7 @@ interface FilesPlan {
   literals: string[]
   /** The directories a positive entry reaches; see `InputListing`. */
   prefixes: string[]
+  below: (rel: string) => boolean
   /**
    * Whether a project-relative path is an input by the declaration alone. Each
    * path is matched once per plan.
@@ -3479,6 +3480,7 @@ function listingFor(
       !ownWsOutput(rel),
     nested,
     prefixes: plan.prefixes,
+    below: plan.below,
     literals: plan.literals,
     holdsNone: plan.holdsNone,
   }
@@ -3555,6 +3557,8 @@ export interface InputListing {
   nested: (rel: string) => boolean
   /** Root-relative directories a positive entry reaches, `''` for the root. */
   prefixes: readonly string[]
+  /** Whether an entry can match below the directory `rel`: `packages/*\/package.json` cannot in `packages/a/src`. */
+  below?: (rel: string) => boolean
   /** The literal entries, each naming one path. */
   literals: readonly string[]
   /**
@@ -3564,7 +3568,11 @@ export interface InputListing {
   holdsNone?: (rel: string) => boolean
 }
 
-function reachOf(entries: readonly string[]): { prefixes: string[]; literals: string[] } {
+function reachOf(entries: readonly string[]): {
+  prefixes: string[]
+  literals: string[]
+  below: (rel: string) => boolean
+} {
   // Each alternative names what it would alone: whole, `{gen/a.txt,gen/b.txt}`
   // had no fixed prefix.
   const positive = entries.flatMap(braceAlternatives)
@@ -3576,6 +3584,7 @@ function reachOf(entries: readonly string[]): { prefixes: string[]; literals: st
   }
   return {
     prefixes: [...prefixes],
+    below: belowOf(positive),
     literals: positive.map(normalizeGlob).filter(isLiteralPattern).map(stripTrailingSlash),
   }
 }
@@ -3596,6 +3605,32 @@ function listedDirs(listed: readonly string[]): Set<string> {
   listedDirsMemo.set(listed, dirs)
   return dirs
 }
+
+/** `InputListing.below` for `positive`, one memo for every task declaring the same entries. */
+function belowOf(positive: readonly string[]): (rel: string) => boolean {
+  const key = JSON.stringify(positive)
+  const memo = belowMemo.get(key)
+  if (memo !== undefined) return memo
+  let globs: string[][] | undefined
+  const known = new Map<string, boolean>()
+  const below = (rel: string): boolean => {
+    let hit = known.get(rel)
+    if (hit === undefined) {
+      globs ??= asTrees(positive.map(normalizeGlob)).map((g) => g.split('/'))
+      const dir = rel.split('/')
+      hit = globs.some((g) => reachesBelow(g, dir))
+      known.set(rel, hit)
+    }
+    return hit
+  }
+  belowMemo.set(key, below)
+  return below
+}
+
+const belowMemo = new Map<string, (rel: string) => boolean>()
+
+const listingReaches = (l: InputListing, rel: string): boolean =>
+  reaches(l.prefixes, rel) && (rel === '' || l.below === undefined || l.below(rel))
 
 function reaches(prefixes: readonly string[], rel: string): boolean {
   return prefixes.some(
@@ -3647,7 +3682,7 @@ function addedTo(
   for (const dir of known) {
     // The root holds every prefix: `gen/**` over a `gen/` that held no listed
     // file is reached through it.
-    const reached = reaches(l.prefixes, dir)
+    const reached = listingReaches(l, dir)
     if (dir !== '' && (!reached || l.nested(`${dir}/`))) continue
     const abs = dir === '' ? l.root : path.resolve(l.root, dir)
     let entries
@@ -3668,7 +3703,7 @@ function addedTo(
       const rel = dir === '' ? e.name : `${dir}/${e.name}`
       if (e.isDirectory()) {
         if (known.has(rel) || e.name === 'node_modules' || l.nested(`${rel}/`)) continue
-        if (!reaches(l.prefixes, rel) || l.holdsNone?.(rel) === true) continue
+        if (!listingReaches(l, rel) || l.holdsNone?.(rel) === true) continue
         // An unlisted directory this one did not gain: a name added in it, or
         // below, moved only its own ctime (an empty `src/gen/` the command
         // or an editor wrote into).
@@ -3837,7 +3872,7 @@ function unlistedMoved(l: InputListing, abs: string, rel: string, listedAt: numb
     for (const e of entries) {
       if (!e.isDirectory() || e.name === 'node_modules') continue
       const r = `${atRel}/${e.name}`
-      if (!l.nested(`${r}/`) && reaches(l.prefixes, r)) stack.push([path.join(at, e.name), r])
+      if (!l.nested(`${r}/`) && listingReaches(l, r)) stack.push([path.join(at, e.name), r])
     }
   }
   return false
