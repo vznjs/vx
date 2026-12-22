@@ -236,8 +236,8 @@ vx run build --all
 ```ansi
 
 [4m[58;2;110;118;129m  [1m[38;2;167;139;250mTasks[0m[4m[58;2;110;118;129m     [2mstatus  cache     ±usual    time   cpu    mem outputs  blocks worker         task[0m[4m[58;2;110;118;129m                           [0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m           [2m—[0m   [38;2;203;213;225m153ms[0m  [2m112%[0m  [2m110MB[0m     [2m89B[0m       [38;2;203;213;225m1[0m [2mlocal[0m          [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m           [2m—[0m   [38;2;203;213;225m141ms[0m  [2m115%[0m  [2m108MB[0m    [2m115B[0m       [2m0[0m [2mlocal[0m          [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m
+            [38;2;34;197;94msuccess[0m [2mmiss[0m           [2m—[0m   [39m153ms[0m  [2m112%[0m  [2m110MB[0m     [2m89B[0m       [39m1[0m [2mlocal[0m          [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m
+            [38;2;34;197;94msuccess[0m [2mmiss[0m           [2m—[0m   [39m141ms[0m  [2m115%[0m  [2m108MB[0m    [2m115B[0m       [2m0[0m [2mlocal[0m          [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m
 
 
 [4m[58;2;110;118;129m  [1m[38;2;167;139;250mSummary[0m[4m[58;2;110;118;129m                                                                                                       [2mvx 0.0.0[0m
@@ -1175,6 +1175,7 @@ twice keeps the last value.
 `--fail-fast`:
 
 - Kills the tasks still running.
+- `--fail-fast=false` turns off a `run.failFast: true`.
 - Off, a failure skips only its dependents. See [Failure propagation](#failure-propagation----fail-fast).
 
 `--allow-failures=false`:
@@ -1646,10 +1647,10 @@ bottom tracks the run live. Top to bottom:
 
 ```ansi
 [4m[58;2;110;118;129m  [1m[38;2;167;139;250mTasks[0m[4m[58;2;110;118;129m     [2mstatus  cache     ±usual    time   cpu    mem outputs  blocks worker         task[0m[4m[58;2;110;118;129m                           [0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m        [2m+0ms[0m     [38;2;203;213;225m9ms[0m   [2m12%[0m  [2m1.8MB[0m      [2m0B[0m       [2m0[0m [2mlocal[0m          [38;2;147;197;253mapp[0m[2m#[0m[38;2;96;165;250mtest[0m
+            [38;2;34;197;94msuccess[0m [2mmiss[0m        [2m+0ms[0m     [39m9ms[0m   [2m12%[0m  [2m1.8MB[0m      [2m0B[0m       [2m0[0m [2mlocal[0m          [38;2;147;197;253mapp[0m[2m#[0m[38;2;96;165;250mtest[0m
             [4m[58;2;110;118;129m                                                                                                            [0m
 
-            [38;2;234;179;8mrunning[0m [2mmiss[0m       [2m~5.0s[0m   [38;2;203;213;225m2.10s[0m    [2m0%[0m  [2m1.9MB[0m       [2m—[0m       [38;2;203;213;225m1[0m [2mlocal[0m        [38;2;234;179;8m◆[0m [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m
+            [38;2;234;179;8mrunning[0m [2mmiss[0m       [2m~5.0s[0m   [39m2.10s[0m    [2m0%[0m  [2m1.9MB[0m       [2m—[0m       [39m1[0m [2mlocal[0m        [38;2;234;179;8m◆[0m [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m
             [2mblocked[0m [2m—[0m          [2m~50ms[0m       [2m—[0m     [2m—[0m      [2m—[0m       [2m—[0m       [2m—[0m [2m—[0m              [2m└[0m [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m
 ```
 
@@ -1841,6 +1842,7 @@ Progress and notifications:
 - A run of 10 s or more ends with a desktop notification (OSC 9:
   Ghostty, iTerm2, WezTerm).
 - The notification reads `vx: 12 tasks done` or `vx: 1 of 12 tasks failed`.
+- A stopped run posts none.
 - The terminal is named by `TERM_PROGRAM` (or `WT_SESSION`, `ConEmuPID`);
   any other gets neither.
 - So do tmux and screen, even started from one of those, since there
@@ -1849,10 +1851,11 @@ Progress and notifications:
 Links:
 
 - Terminals known to open OSC 8 links: Ghostty, iTerm2 3.1+, WezTerm,
-  VS Code, kitty, Konsole, VTE terminals, and the one `WT_SESSION` names.
+  kitty, Konsole, VTE terminals, and the one `WT_SESSION` names.
 - Never inside tmux or screen.
-- There, a failed task's frame links each path that names a file in the
-  task's project, `src/a.ts:12:5` or `src/a.ts(12,5)`, coloured or not.
+- There, a failed task's frame links each path that names a file from the
+  task's project, else from the workspace root: `src/a.ts:12:5`,
+  `src/a.ts(12,5)` or `file:///…/a.js:12:5`, coloured or not.
 - The link opens that file, so a click from the workspace root opens the right one.
 - The text is the task's output unchanged; a successful task's frame is never linked.
 
@@ -2115,6 +2118,12 @@ A reader that leaves does not change the code:
 - The output after that point goes nowhere: `EPIPE`, on stdout or
   stderr, is not an error vx reports.
 
+A terminal nobody reads for a while (a closed browser tab, a stalled SSH
+link) does not hold a run or a watch back:
+
+- After 5 s vx builds on, and keeps up to 8 MiB of output for a reader that comes back.
+- A finished run waits there until its output is read. Ctrl-C or `SIGTERM` ends it.
+
 Any other refusal of stdout (`ENOSPC`, `EIO`) is one:
 
 - vx prints `vx: write error on stdout: <error>` on stderr once.
@@ -2133,12 +2142,12 @@ vx run build test --all --dry
 
 ```ansi
 [4m[58;2;110;118;129m  [1m[38;2;167;139;250mPlan[0m[4m[58;2;110;118;129m [2m4[0m[4m[58;2;110;118;129m    [2mstatus  cache      usual    time   cpu    mem outputs  blocks worker         task[0m[4m[58;2;110;118;129m                           [0m
-            [38;2;34;197;94mcached[0m  [38;2;56;189;248mlocal[0m          [2m—[0m       [2m—[0m     [2m—[0m      [2m—[0m       [2m—[0m       [38;2;203;213;225m2[0m [2mlocal[0m          [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m
+            [38;2;34;197;94mcached[0m  [38;2;56;189;248mlocal[0m          [2m—[0m       [2m—[0m     [2m—[0m      [2m—[0m       [2m—[0m       [39m2[0m [2mlocal[0m          [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m
             [38;2;34;197;94mcached[0m  [38;2;56;189;248mlocal[0m          [2m—[0m       [2m—[0m     [2m—[0m      [2m—[0m       [2m—[0m       [2m0[0m [2mlocal[0m          [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m
             [38;2;6;182;212mrun[0m     [2mmiss[0m           [2m—[0m       [2m—[0m     [2m—[0m      [2m—[0m       [2m—[0m       [2m0[0m [2mlocal[0m          [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;96;165;250mtest[0m
             [38;2;6;182;212mrun[0m     [2mmiss[0m           [2m—[0m       [2m—[0m     [2m—[0m      [2m—[0m       [2m—[0m       [2m0[0m [2mlocal[0m          [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;96;165;250mtest[0m
 
-  [2mtasks   [0m  [38;2;203;213;225m4 planned · 2 cache hits (2 local) · 2 would run[0m
+  [2mtasks   [0m  [39m4 planned · 2 cache hits (2 local) · 2 would run[0m
 ```
 
 Each row is a task in the run's own words: `cached` `local` is a hit, `run` `miss` would execute. `worker` says where it would run.
@@ -2168,6 +2177,7 @@ Default: off. A run without `--dry` executes.
 - With a remote it keeps the remote hits it found in the local index, so the `vx run` after it fetches them at once.
 - A task whose `inputs.files` read another task's outputs is keyed on those files as they are on disk now.
 - A run restores or runs that other task first, then keys the reader. So with those outputs deleted, or holding another entry's bytes, the plan can say `run` `miss` where the run hits.
+- A reader that leaves such a task out of its key (`inputs.tasks`) is planned as `run` when that task would run: its old files prove no hit.
 - A remote that can batch is asked once for every key. One that cannot, or whose batch failed, is asked for each key at once.
 - So an unreachable remote costs a plan its timeout about twice, not once per task.
 - The colour of the status word carries the outcome. Group tasks are left out of the panel; the JSON lists them.
@@ -2176,7 +2186,10 @@ Default: off. A run without `--dry` executes.
 **Time prediction**
 
 - `usual` is a would-run task's typical time: `~p50` over its recent runs that were not hits, from the local `cache.db`.
-- `predicted` forecasts the run. `wall` is the longest dependency chain of would-run time.
+- `predicted` forecasts the run.
+- `wall` is the longest dependency chain of would-run time, or the work
+  spread over `--concurrency` workers when that takes longer.
+- A task a remote or distributed executor takes counts in its chain only.
 - A cache hit restores near-instantly and counts as 0 in `wall`.
 - `total execution` is the sum over the tasks that would run.
 - A task with no timing yet (no run that executed and passed) counts as 0, and the line says `N tasks never timed (+?)`. The totals are lower bounds.
@@ -2292,12 +2305,12 @@ vx run build lint --affected=main --dry
 
 ```ansi
 [4m[58;2;110;118;129m  [1m[38;2;167;139;250mPlan[0m[4m[58;2;110;118;129m [2m3[0m[4m[58;2;110;118;129m    [2mstatus  cache      usual    time   cpu    mem outputs  blocks worker         task[0m[4m[58;2;110;118;129m                           [0m
-            [38;2;6;182;212mrun[0m     [2mmiss[0m      [2m~153ms[0m       [2m—[0m     [2m—[0m      [2m—[0m       [2m—[0m       [38;2;203;213;225m1[0m [2mlocal[0m          [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m  [2maffected: packages/ui/src/index.ts changed (an input)[0m
+            [38;2;6;182;212mrun[0m     [2mmiss[0m      [2m~153ms[0m       [2m—[0m     [2m—[0m      [2m—[0m       [2m—[0m       [39m1[0m [2mlocal[0m          [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m  [2maffected: packages/ui/src/index.ts changed (an input)[0m
             [38;2;6;182;212mrun[0m     [2mmiss[0m      [2m~141ms[0m       [2m—[0m     [2m—[0m      [2m—[0m       [2m—[0m       [2m0[0m [2mlocal[0m          [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m  [2maffected: packages/ui/src/index.ts changed (an input), via @demo/ui#build[0m
             [38;2;6;182;212mrun[0m     [2mmiss[0m           [2m—[0m       [2m—[0m     [2m—[0m      [2m—[0m       [2m—[0m       [2m0[0m [2mlocal[0m          [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;232;121;249mlint[0m  [2maffected: packages/ui/src/index.ts changed (an input)[0m
 
-  [2mtasks    [0m  [38;2;203;213;225m3 planned · 3 would run[0m
-  [2mpredicted[0m  [38;2;203;213;225m~294ms wall · ~294ms total execution · 1 task never timed (+?)[0m
+  [2mtasks    [0m  [39m3 planned · 3 would run[0m
+  [2mpredicted[0m  [39m~294ms wall · ~294ms total execution · 1 task never timed (+?)[0m
 ```
 
 | `kind`      | Why the task is kept                                                   |
@@ -2898,7 +2911,7 @@ A package manager's settings file (`.npmrc`, `bunfig.toml`, `.yarnrc.yml`, `pnpm
 A config edit alone changes no command, since every cycle reads its configs from `.vx/projects.lock`. The watch says so, and each cycle runs the locked config, as a run does, until `vx lock`:
 
 ```ansi
-[38;2;234;179;8m![0m [1mvx watch[0m  [38;2;203;213;225mpackages/web/vx.config.ts changed; runs read the lock, so run [0m[1m`vx lock`[0m[38;2;203;213;225m to apply it[0m
+[38;2;234;179;8m![0m [1mvx watch[0m  [39mpackages/web/vx.config.ts changed; runs read the lock, so run [0m[1m`vx lock`[0m[39m to apply it[0m
 ```
 
 <details class="vx-deeper" data-level="3">
@@ -3077,8 +3090,7 @@ Each key of a pipeline is a `vx run` flag in camelCase: `--fail-fast` is `failFa
 - A typed `--cache-policy` (or `VX_CACHE_POLICY`) also drops a saved `noCache` and `force`.
 - A typed `--force` drops a saved `noCache`.
 - A saved `cacheDir` or `profile` is read from the workspace root. A typed one is read from the current folder.
-- A saved `true` has no typed flag that turns it off. Each yields only to its own escape:
-- `failFast` yields to `VX_RUN_FAIL_FAST=false`.
+- `failFast` yields to a typed `--fail-fast=false`. No other saved `true` has a typed flag that turns it off:
 - `noCache` and `force` yield to a typed `--cache-policy` or `VX_CACHE_POLICY`.
 - `dry` yields to a typed `--profile`.
 - `affected` yields only to another base, `--affected=<ref>`.
@@ -3132,9 +3144,9 @@ vx cache clean --older-than 30d
 ```
 
 ```ansi
-[38;2;34;197;94m✓[0m [1mvx cache clean[0m  [38;2;203;213;225mfreed 95 MB[0m
+[38;2;34;197;94m✓[0m [1mvx cache clean[0m  [39mfreed 95 MB[0m
 
-  [38;2;203;213;225m15 entries[0m
+  [39m15 entries[0m
 ```
 
 With `--dry` it says what would go and deletes nothing:
@@ -3144,9 +3156,9 @@ vx cache clean --older-than 30d --dry
 ```
 
 ```ansi
-[38;2;6;182;212m›[0m [1mvx cache clean[0m  [38;2;203;213;225mwould free 95 MB (dry run)[0m
+[38;2;6;182;212m›[0m [1mvx cache clean[0m  [39mwould free 95 MB (dry run)[0m
 
-  [38;2;203;213;225m15 entries[0m
+  [39m15 entries[0m
 ```
 
 ### Options
@@ -3327,12 +3339,12 @@ vx cache clean
 ```
 
 ```ansi
-[38;2;34;197;94m✓[0m [1mvx cache clean[0m  [38;2;203;213;225mfreed 472 KB[0m
+[38;2;34;197;94m✓[0m [1mvx cache clean[0m  [39mfreed 472 KB[0m
 
-  [38;2;203;213;225m.vx/cache[0m
-  [38;2;203;213;225m/home/me/.cache/vx/stores/157e2c42758e0d27[0m
+  [39m.vx/cache[0m
+  [39m/home/me/.cache/vx/stores/157e2c42758e0d27[0m
 
-  [38;2;203;213;225mrun history cleared too: vx last and vx why start over[0m
+  [39mrun history cleared too: vx last and vx why start over[0m
 ```
 
 With `--format json` it prints `{ dry, cleared, bytesFreed }` (`schemas/cache.json`), `cleared` listing the directories.
@@ -3498,7 +3510,7 @@ vx lock
 ```
 
 ```ansi
-[38;2;34;197;94m✓[0m [1mvx lock[0m  [38;2;203;213;225m2 project configs → .vx/projects.lock, .vx/dependencies.lock[0m
+[38;2;34;197;94m✓[0m [1mvx lock[0m  [39m2 project configs → .vx/projects.lock, .vx/dependencies.lock[0m
 ```
 
 ```sh
@@ -3506,7 +3518,7 @@ vx lock --check
 ```
 
 ```ansi
-[38;2;34;197;94m✓[0m [1mvx lock --check[0m  [38;2;203;213;225mup to date (2 projects)[0m
+[38;2;34;197;94m✓[0m [1mvx lock --check[0m  [39mup to date (2 projects)[0m
 ```
 
 After an edit the lock has not seen:
@@ -3516,9 +3528,9 @@ vx lock --check
 ```
 
 ```ansi
-[38;2;239;68;68m✗[0m [1mvx lock --check[0m  [38;2;203;213;225mpackages/ui/vx.config.ts evaluates differently from the lock here — its config, a file it imports, the environment it reads, or a plugin or vx version changed; run 'vx lock'[0m
+[38;2;239;68;68m✗[0m [1mvx lock --check[0m  [39mpackages/ui/vx.config.ts evaluates differently from the lock here — its config, a file it imports, the environment it reads, or a plugin or vx version changed; run 'vx lock'[0m
 
-  [38;2;203;213;225mtasks.lint.exec.command: "oxlint src" → "oxlint --deny-warnings src"[0m
+  [39mtasks.lint.exec.command: "oxlint src" → "oxlint --deny-warnings src"[0m
 ```
 
 Under the line, `--check` shows up to three places where the evaluated
@@ -3982,7 +3994,8 @@ notes from the Conventional Commits since the last tag, and dispatches
   other workflows, so `npm.yml` is dispatched rather than triggered.
 - A commit is released only when the last release is its ancestor, so an
   older tree never gets a higher version.
-- A commit that already carries a `v*` tag is a no-op.
+- A commit whose release is published is a no-op. A run cut short after the
+  tag is finished by running it again on that commit.
 - To cut a version by hand: push its tag (say `v1.0.0`), create a draft
   release for it, and dispatch `npm.yml` on the tag.
 - The next auto-release continues from a hand-cut version.
@@ -4096,8 +4109,8 @@ workflow `npm.yml`, environment left blank. Do this for:
 Each platform package carries `LICENSE` and `THIRD_PARTY_NOTICES.txt`:
 the binary embeds Bun and npm code whose licenses must travel with it.
 
-The plugins ship as the TypeScript source Bun runs, at the release's
-version, with `@vzn/vx` as a peer on the same minor (`^<version>`).
+The plugins ship as the TypeScript source Bun runs, beside the type files
+the release makes from it (`types/`), at the release's version, with `@vzn/vx` as a peer on the same minor (`^<version>`).
 
 <details class="vx-deeper" data-level="3">
 <summary><span class="vx-deeper-badge vx-deeper-details">Details</span> <span class="vx-deeper-title">Every rule</span></summary>
@@ -4195,6 +4208,9 @@ vx 0.0.640 (/repo/node_modules/@vzn/vx-linux-x64/vx, handed off from /usr/local/
   your checkout would run as you.
 - An npm install's launcher does the walk in the shell, a test per level
   and no fork, and `exec`s the local vx.
+- The binary looks once more where the launcher could not see: a working
+  directory reached through a link, or Yarn 2+, which starts the launcher
+  with Node.
 - The compiled binary checks one path per level before it loads
   anything, then becomes the local vx (`execve`), stdio and pid
   included: a signal, even a SIGKILL, reaches the run itself.
@@ -4210,12 +4226,15 @@ vx 0.0.640 (/repo/node_modules/@vzn/vx-linux-x64/vx, handed off from /usr/local/
 
 ## `vx upgrade`
 
-`vx upgrade` moves vx to a newer release, the same way it was installed.
+`vx upgrade` moves vx to a newer release.
+
+In a project it writes the version into `package.json`, and nothing else.
+You install it, then run `vx lock`.
 
 | Write               | Means                                   |
 | ------------------- | --------------------------------------- |
-| `vx upgrade`        | install the latest release              |
-| `vx upgrade v0.4.0` | install that release; `0.4.0` works too |
+| `vx upgrade`        | move to the latest release              |
+| `vx upgrade v0.4.0` | move to that release; `0.4.0` works too |
 | `vx upgrade -g`     | move only the global vx                 |
 
 Default: the latest release.
@@ -4237,8 +4256,6 @@ Default: the latest release.
 - A `TAG` that names an older release goes back.
 - A `TAG` that names the running version says `already at` without
   asking the registry.
-- An exact version pin in `package.json` stays exact; npm is given
-  `--save-exact` for it.
 - Under Yarn PnP the binary sits in the project's `.yarn/unplugged`;
   that project's `package.json` is the one moved.
 
@@ -4253,25 +4270,26 @@ vx upgrade [TAG] [-g|--global]
 
 ### Examples
 
-In a project whose `package.json` lists `@vzn/vx`, beside a `bun.lock`:
+In a project whose `package.json` lists `@vzn/vx`:
 
 ```sh
 vx upgrade
 ```
 
 ```ansi
-[38;2;6;182;212m›[0m [1mvx upgrade[0m  [38;2;203;213;225m0.0.658 → 0.0.659[0m
+[38;2;6;182;212m›[0m [1mvx upgrade[0m  [39m0.0.658 → 0.0.659[0m
 
-  [1mbun add @vzn/vx@0.0.659[0m[2m in /work/repo[0m
+  [2mwritten to [0m[39mpackage.json, apps/web/package.json[0m
+  [2mnow install, then run [0m[1mvx lock[0m
 ```
 
-From a global vx in that project, both move: the project's vx first, then the global binary.
+From a global vx in that project, both move: `package.json` first, then the global binary.
 
 ### Options
 
 | Option           | Meaning                                                     |
 | ---------------- | ----------------------------------------------------------- |
-| `TAG`            | the release to install, `v0.4.0` or `0.4.0`; default latest |
+| `TAG`            | the release to move to, `v0.4.0` or `0.4.0`; default latest |
 | `-g`, `--global` | move only the global vx, below                              |
 
 ### A binary installed by hand
@@ -4345,9 +4363,10 @@ The first that names one wins:
 2. `npm_config_registry` in the environment
 3. `registry` in a `.npmrc`, the nearest from the working directory up,
    then the user's (`~/.npmrc`, or `npm_config_userconfig`)
-4. bunfig.toml's `[install.scopes]` `vzn`, then `install.registry`, the
-   nearest from the working directory up, then `~/.bunfig.toml`
-5. registry.npmjs.org
+4. `pnpm-workspace.yaml`, `.yarnrc.yml`, `.yarnrc` or `bunfig.toml`, the
+   nearest from the working directory up
+5. the user's own `~/.yarnrc.yml`, `~/.yarnrc` or `~/.bunfig.toml`
+6. registry.npmjs.org
 
 <details class="vx-deeper" data-level="3">
 <summary><span class="vx-deeper-badge vx-deeper-details">Details</span> <span class="vx-deeper-title">Every rule</span></summary>
@@ -4355,8 +4374,18 @@ The first that names one wins:
 
 - The credential configured for that registry is sent to URLs under it
   only.
-- In a `.npmrc`: `//<host>/<path>/:_authToken` or `:_auth`. In bunfig:
-  `token`, or user and password. `${VAR}` is read from the environment.
+- Read from `pnpm-workspace.yaml`: `registries`, `registry`. From
+  `.yarnrc.yml`: `npmScopes.vzn.npmRegistryServer`, `npmRegistryServer`.
+- From `bunfig.toml`: `[install.scopes]` `vzn`, then `install.registry`.
+- In a `.npmrc`: `//<host>/<path>/:_authToken`, `:_auth`, or `:username`
+  with `:_password`.
+- In `.yarnrc.yml`: `npmAuthToken` or `npmAuthIdent`, also from the
+  user's own, where `yarn npm login` writes it.
+- In bunfig: `token`, or user and password. `${VAR}` is read from the
+  environment.
+- A `.npmrc`'s `https-proxy`, `proxy`, `noproxy`, `ca` and `cafile` count
+  for every registry, as `HTTPS_PROXY`, `NO_PROXY` and
+  `NODE_EXTRA_CA_CERTS` in the environment do.
 - A mirror must pass on npm's signature: the check above does not change.
 - A host it cannot reach (no route, a proxy that is down) is one line,
   never a stack:
@@ -4370,20 +4399,52 @@ The first that names one wins:
 </div>
 </details>
 
-### A package manager's install
+### In a project
 
-A vx a package manager installed is upgraded by that package manager.
-vx never renames over its file: the next install would undo it.
+`vx upgrade` writes the new version into every `package.json` that lists
+`@vzn/vx` or an `@vzn/vx-*` plugin: the root's and each project's.
+
+It knows no package manager. It runs no install, and writes no lockfile,
+catalog or settings file.
+
+<details class="vx-deeper" data-level="3">
+<summary><span class="vx-deeper-badge vx-deeper-details">Details</span> <span class="vx-deeper-title">Every rule</span></summary>
+<div class="vx-deeper-body">
+
+- All move to one release, because every @vzn package releases together.
+- Each keeps its own form: `0.0.1`, `^0.0.1` and `~0.0.1` stay exact, `^`
+  and `~`.
+- `workspace:`, `file:`, `link:` and `portal:` are left, and so is a range
+  that already allows the release (`>=0.0.1`).
+- One listed as `catalog:` or `latest` has no version to change. It is
+  left, and vx says so:
+
+```text
+package.json lists @vzn/vx as "catalog:": no version there to change
+```
+
+- Each project of the last `vx lock` is read, with the root.
+- Where every `package.json` names the release already and the one running
+  is older, vx says what is left: install, then `vx lock`.
+- A `package.json` that names an older one is written even when the vx
+  installed is at the release: `› vx upgrade  package.json → 0.0.2`.
+
+</div>
+</details>
+
+### A global a package manager installed
+
+A global vx that a package manager installed is updated by it. vx never
+renames over its file: the next global install would undo it.
 
 The path names the install:
 
-| Install                | Detected by                                            | Runs                                           |
-| ---------------------- | ------------------------------------------------------ | ---------------------------------------------- |
-| npm global             | `<prefix>/lib/node_modules`                            | `npm install -g --prefix <prefix> @vzn/vx@<v>` |
-| pnpm global            | `…/pnpm/global/…`, `$PNPM_HOME/global/<n>`             | `pnpm add -g @vzn/vx@<v>`                      |
-| bun global             | `~/.bun/install/global`, `$BUN_INSTALL/install/global` | `bun add -g @vzn/vx@<v>`                       |
-| yarn global            | `…/yarn/global/…`                                      | `yarn global add @vzn/vx@<v>`                  |
-| a project's dependency | the package.json that lists `@vzn/vx`                  | its manager's add, same field                  |
+| Global | Detected by                                            | Runs                                           |
+| ------ | ------------------------------------------------------ | ---------------------------------------------- |
+| npm    | `<prefix>/lib/node_modules`                            | `npm install -g --prefix <prefix> @vzn/vx@<v>` |
+| pnpm   | `…/pnpm/global/…`, `$PNPM_HOME/global/<n>`             | `pnpm add -g @vzn/vx@<v>`                      |
+| bun    | `~/.bun/install/global`, `$BUN_INSTALL/install/global` | `bun add -g @vzn/vx@<v>`                       |
+| yarn   | `…/yarn/global/…`                                      | `yarn global add @vzn/vx@<v>`                  |
 
 A pnpm 11+ global, or a project under `enableGlobalVirtualStore`, runs from
 `<store>/v11/links`, which names neither.
@@ -4391,57 +4452,12 @@ A pnpm 11+ global, or a project under `enableGlobalVirtualStore`, runs from
 vx asks which one's `@vzn/vx` links to it: the project from the working
 directory up, else the global.
 
-vx prints what it runs, runs it there, and exits with an error if it
-fails. Plugins move with core:
-
-```sh
-pnpm add @vzn/vx@0.0.2 @vzn/vx-otel@0.0.2 --save-dev
-```
-
-<details class="vx-deeper" data-level="3">
-<summary><span class="vx-deeper-badge vx-deeper-details">Details</span> <span class="vx-deeper-title">Every rule</span></summary>
-<div class="vx-deeper-body">
-
-- The npm package's launcher runs
-  `…/node_modules/@vzn/vx-<os>-<arch>/vx`. That path names the install.
-- A project's package.json is the tree's root. For a hoisted workspace,
-  it is the nearest one above the current directory that lists `@vzn/vx`.
-- Its manager is its lockfile (`pnpm-lock.yaml`, `bun.lock`,
-  `yarn.lock`, `package-lock.json`), else `packageManager`.
-- Else pnpm beside a `pnpm-workspace.yaml` (a workspace not installed
-  yet), else npm.
-- The field it is listed in is kept (`--save-dev`, `--dev`, …).
-- pnpm at a workspace root adds `--workspace-root`. Yarn 1 there adds
-  `-W`.
-- The lockfile is updated by that manager.
-- Every `@vzn/vx-*` plugin the same package.json lists from the registry
-  moves in the same install, to the same release.
-- That is because every @vzn package releases together.
-- A plugin left behind is installed even when core is already at the
-  release: `› vx upgrade  plugins → 0.0.2`.
-- A plugin in another field than core is refused, so no install moves a
-  dependency's field.
-- One listed as `catalog:` or `catalog:<name>` moves in its catalog:
-  `pnpm-workspace.yaml` or a file its `include` names, `.yarnrc.yml`, or Bun's root `package.json`.
-- Then the manager installs, so every member on that catalog moves too.
-  An `add` would pin the root alone and leave the members behind.
-- Another project that pins one of them itself gets the new version in
-  its own `package.json`, its `^` or `~` kept.
-- That happens before the install: `pins set in apps/web/package.json`.
-- The versions are pinned, so pnpm's `minimumReleaseAge` refuses a
-  release too young rather than mixing releases.
-- That error names `minimumReleaseAgeExclude`.
-- Under pnpm, a plain `pnpm install` follows. pnpm's `add` can leave a
-  peer set linked that the lockfile it wrote no longer names.
-- The lockfile plugin refuses such a tree.
-
-</div>
-</details>
+vx prints what it runs, runs it there, and exits with an error if it fails.
 
 ### A project's vx and the global one
 
 Inside a project with its own vx, a global `vx upgrade` moves both to
-the same version: the project's dependency first, then the global vx.
+the same version: the project's `package.json` first, then the global vx.
 
 `vx upgrade -g` (`--global`) moves only the global vx.
 
@@ -4451,7 +4467,7 @@ the same version: the project's dependency first, then the global vx.
 
 - The global vx hands `vx upgrade` to the project's (§ Which vx runs).
   One run moves both to `TAG`, or latest.
-- Each moves the way it was installed, and each line names its install.
+- Each line names its install.
 - A refusal names the one that failed:
   `vx upgrade: global vx /usr/local/bin/vx: cannot write to …`.
 - A project that fails leaves the global as it was.
@@ -4472,9 +4488,10 @@ vx upgrade -g: no global vx ran — <path> is the project's own. Install one (np
 
 ### After the upgrade
 
-After an upgrade that installed something inside a workspace, the new vx
-runs `vx lock` at the workspace root. A release may record the lock
-differently.
+A vx that replaced its own binary inside a workspace then runs `vx lock`
+at the workspace root. A release may record the lock differently.
+
+After a project's `package.json` moved, you install and run `vx lock`.
 
 <details class="vx-deeper" data-level="3">
 <summary><span class="vx-deeper-badge vx-deeper-details">Details</span> <span class="vx-deeper-title">Every rule</span></summary>
@@ -4482,7 +4499,8 @@ differently.
 
 - For an npm global install, the new vx is its own binary, which keeps
   its path.
-- It locks also when the project's vx moved and the global's then failed.
+- It locks also when a project's own binary moved and the global's then
+  failed.
 - A lock that fails, or a new vx that does not start, leaves the upgrade
   done and prints `vx upgrade  vx lock failed: run vx lock`.
 - `vx upgrade -g` never locks.
@@ -4498,7 +4516,7 @@ differently.
 
 | Code | When                                                                                                                                                                                                                                          |
 | ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `0`  | installed, or already at that version                                                                                                                                                                                                         |
+| `0`  | written, installed, or already at that version                                                                                                                                                                                                |
 | `1`  | anything refused or swapped back: from source, a cache install, a host it cannot reach, a directory it cannot write, a signature or integrity that does not verify, a binary that does not start, a package manager that failed or is missing |
 
 ## `vx init`
@@ -4542,14 +4560,14 @@ vx init --dry
 ```
 
 ```ansi
-  [2mdry run [0m  [38;2;203;213;225mnothing written[0m
-  [2mfiles   [0m  [38;2;203;213;225m.vx/workspace.ts[0m
-            [38;2;203;213;225mvx.config.ts[0m
-            [38;2;203;213;225m.vx/.gitignore[0m
-            [38;2;203;213;225m.vx/.gitattributes[0m
-  [2mlock    [0m  [38;2;203;213;225m.vx/projects.lock[0m
-            [38;2;203;213;225m.vx/dependencies.lock[0m
-            [38;2;203;213;225mvx.lock.json beside each vx.config[0m
+  [2mdry run [0m  [39mnothing written[0m
+  [2mfiles   [0m  [39m.vx/workspace.ts[0m
+            [39mvx.config.ts[0m
+            [39m.vx/.gitignore[0m
+            [39m.vx/.gitattributes[0m
+  [2mlock    [0m  [39m.vx/projects.lock[0m
+            [39m.vx/dependencies.lock[0m
+            [39mvx.lock.json beside each vx.config[0m
 
   [2mnext    [0m  [1mdeclare a task in vx.config.ts, then vx lock && vx run <task>[0m
 ```
@@ -4578,14 +4596,18 @@ devDependency with your workspace's own package manager.
   workspace's own, else one on `PATH`. It never uses Yarn 2+, which has
   no `yarn global`. npm installs into its own global prefix.
 - A hint that names vx-migrate uses the workspace's own one-off runner:
-  `npx`, `pnpm dlx`, `yarn dlx` (Yarn 2+) or `bunx`.
+  `npx` (Yarn too), `pnpm dlx` or `bunx`.
 - The global install is skipped when the `vx` on `PATH` is already that
   version.
-- The devDependency goes under the topmost `package.json`.
+- The devDependency goes under the topmost `package.json` that declares a
+  workspace; with none, the topmost.
 - Under pnpm, a plain `pnpm install` follows, as `vx upgrade` does.
 - The latest version is read from the registry that manager is
   configured for ([Which registry](#which-registry)).
-- A failed install stops init.
+- A failed install stops init. A failed global one does not where the
+  project has its own vx: the `next` line then starts that one.
+- Yarn's Plug'n'Play is refused before anything is written: plugins load
+  from `node_modules`. Set `nodeLinker: node-modules` in `.yarnrc.yml`.
 - Before the first install there is no lockfile, so init declares the
   `@vzn/vx-lockfile` plugin of the manager it installs with.
 
@@ -4663,7 +4685,8 @@ edges.
 **Where it writes**
 
 - At the nearest workspace root up from the working directory, else at
-  the topmost `package.json` in the git work tree, else right there.
+  the topmost `package.json` in the git work tree that declares a
+  workspace, else the topmost one, else right there.
 - Outside git: the nearest `package.json`, or an outer one that declares
   a workspace, never a stray one above.
 - The report names the root under `root` when it is not the working
@@ -4686,7 +4709,8 @@ edges.
 - Where a kept `vx.config` already declares tasks (a re-run), `next:` names one to run, such as `vx run hi`.
 - Where that `package.json` has scripts, or declares a workspace
   (`workspaces`, `pnpm-workspace.yaml`), `next:` first names
-  `bunx @vzn/vx-migrate`.
+  vx-migrate, with your package manager's runner (`npx @vzn/vx-migrate`).
+- Under npm, pnpm and Yarn that needs no Bun: the released vx carries one.
 - That makes each package's scripts its tasks. It maps over the root
   `vx.config.ts` init wrote, while that file is unchanged.
 - The `@vzn/vx` import needs no install: the running vx serves its own
@@ -5233,9 +5257,11 @@ run `vx lock` first.
   tasks to shows those tasks.
 - ``no lock: run `vx lock` ``: with no lock, `vx show` refuses as a run
   does.
-- A workspace `outputs.clean` or `inputs.stability.strategy` default a
-  task inherits shows as its value, marked `(workspace default)`; JSON
-  prints the value alone.
+- A workspace `outputs.clean` or `inputs.stability` default a task
+  inherits shows as its value, marked `(workspace default)`.
+- `VX_INPUTS_STABILITY_STRATEGY` and `VX_INPUTS_STABILITY_SEVERITY` beat a
+  task's own value, so where one is set its value shows, marked with its name.
+- JSON prints the value alone.
 
 </div>
 </details>
@@ -5262,8 +5288,8 @@ vx show
 ```ansi
 [4m[58;2;110;118;129m  [1m[38;2;167;139;250mProjects[0m[4m[58;2;110;118;129m [2m2[0m[4m[58;2;110;118;129m                                                                                                            [0m
   [2mproject    dir           tasks[0m
-  [38;2;192;132;252m@demo/ui[0m   [38;2;203;213;225mpackages/ui[0m   [38;2;203;213;225m3 tasks[0m
-  [38;2;244;114;182m@demo/web[0m  [38;2;203;213;225mpackages/web[0m  [38;2;203;213;225m3 tasks[0m
+  [38;2;192;132;252m@demo/ui[0m   [39mpackages/ui[0m   [39m3 tasks[0m
+  [38;2;244;114;182m@demo/web[0m  [39mpackages/web[0m  [39m3 tasks[0m
 ```
 
 ```sh
@@ -5272,12 +5298,12 @@ vx show @demo/web#build
 
 ```ansi
 [4m[58;2;110;118;129m  [1m[38;2;167;139;250m@demo/web#build[0m[4m[58;2;110;118;129m                                                                                                       [0m
-  [2mdir          [0m  [38;2;203;213;225mpackages/web[0m
-  [2mcommand      [0m  [38;2;203;213;225mvite build[0m
-  [2mdependsOn    [0m  [38;2;203;213;225m^build[0m
-  [2minputs.files [0m  [38;2;203;213;225msrc/**, vite.config.ts[0m
-  [2moutputs.files[0m  [38;2;203;213;225mdist/**[0m
-  [2mcache        [0m  [38;2;203;213;225myes[0m
+  [2mdir          [0m  [39mpackages/web[0m
+  [2mcommand      [0m  [39mvite build[0m
+  [2mdependsOn    [0m  [39m^build[0m
+  [2minputs.files [0m  [39msrc/**, vite.config.ts[0m
+  [2moutputs.files[0m  [39mdist/**[0m
+  [2mcache        [0m  [39myes[0m
 ```
 
 ### Options
@@ -5481,23 +5507,23 @@ vx info
 ```ansi
 
 [4m[58;2;110;118;129m  [1m[38;2;167;139;250mvx info[0m[4m[58;2;110;118;129m                                                                                                               [0m
-  [2mvx              [0m  [38;2;203;213;225m0.0.0 (/usr/local/bin/vx)[0m
-  [2mbun             [0m  [38;2;203;213;225m1.4.5[0m
-  [2mgit             [0m  [38;2;203;213;225m2.43.0[0m
-  [2mgit status cache[0m  [38;2;203;213;225mcore.fsmonitor, core.untrackedCache off[0m
-  [2mworkspace root  [0m  [38;2;203;213;225m/work/demo[0m
-  [2mprojects        [0m  [38;2;203;213;225m2 (6 tasks)[0m
-  [2mplugins         [0m  [38;2;203;213;225m1 — @vzn/vx-lockfile (discover, key, fingerprint)[0m
-  [2mworkers         [0m  [38;2;203;213;225m4 — the CPU count[0m
-  [2mmemory          [0m  [38;2;203;213;225m13 GB usable — cgroup limit; the machine has 16 GB[0m
-  [2mcache dir       [0m  [38;2;203;213;225m/work/demo/.vx/cache (440 KB, this workspace's run history)[0m
-  [2mcache store     [0m  [38;2;203;213;225m~/.cache/vx/stores/97cf846b43fdfb12 (156 KB, shared by this workspace's checkouts)[0m
-  [2mcache versions  [0m  [38;2;203;213;225mkeys vx-cache-v56 · index schema v61[0m
-  [2mcache entries   [0m  [38;2;203;213;225m4 (1.9 KB)[0m
-  [2mtask runs (24h) [0m  [38;2;203;213;225m58 (19 cache hits: 18 up-to-date, 1 restored)[0m
-  [2mflaky tasks     [0m  [38;2;203;213;225m1 — @demo/web#test (5 of 13 runs failed on unchanged inputs)[0m
-  [2msandbox         [0m  [38;2;203;213;225mavailable (1 task declares exec.sandbox)[0m
-  [2mprojects lock   [0m  [38;2;203;213;225myes[0m
+  [2mvx              [0m  [39m0.0.0 (/usr/local/bin/vx)[0m
+  [2mbun             [0m  [39m1.4.5[0m
+  [2mgit             [0m  [39m2.43.0[0m
+  [2mgit status cache[0m  [39mcore.fsmonitor, core.untrackedCache off[0m
+  [2mworkspace root  [0m  [39m/work/demo[0m
+  [2mprojects        [0m  [39m2 (6 tasks)[0m
+  [2mplugins         [0m  [39m1 — @vzn/vx-lockfile (discover, key, fingerprint)[0m
+  [2mworkers         [0m  [39m4 — the CPU count[0m
+  [2mmemory          [0m  [39m13 GB usable — cgroup limit; the machine has 16 GB[0m
+  [2mcache dir       [0m  [39m/work/demo/.vx/cache (440 KB, this workspace's run history)[0m
+  [2mcache store     [0m  [39m~/.cache/vx/stores/97cf846b43fdfb12 (156 KB, shared by this workspace's checkouts)[0m
+  [2mcache versions  [0m  [39mkeys vx-cache-v56 · index schema v61[0m
+  [2mcache entries   [0m  [39m4 (1.9 KB)[0m
+  [2mtask runs (24h) [0m  [39m58 (19 cache hits: 18 up-to-date, 1 restored)[0m
+  [2mflaky tasks     [0m  [39m1 — @demo/web#test (5 of 13 runs failed on unchanged inputs)[0m
+  [2msandbox         [0m  [39mavailable (1 task declares exec.sandbox)[0m
+  [2mprojects lock   [0m  [39myes[0m
 ```
 
 ### Options
@@ -5590,9 +5616,11 @@ unreported`: the sandbox works but cannot report the reads it denies.
 <summary><span class="vx-deeper-badge vx-deeper-details">Details</span> <span class="vx-deeper-title">plugins, workers, memory</span></summary>
 <div class="vx-deeper-body">
 
-- `plugins`: the seams each fills, in pipeline order (`config`, `discover`,
+- `plugins`: the seams each fills.
+- In pipeline order: (`config`, `discover`,
   `project`, `graph`, `key`, `fingerprint`, `measures`, `schedule`, `admit`,
-  `executor`, `sandbox`, `cache`, `telemetry`, `output`, `setup`, `commands`).
+  `executor`, `sandbox`, `cache`, `telemetry`, `output`, `setup`, `commands`,
+  `teardown`).
 - With no plugin, the row reads `none`.
 - `plugins` reads the declarations. `otel()` with no endpoint declines
   each task at run time, yet still lists its seam.
@@ -5786,20 +5814,20 @@ vx why @demo/web#build
 
 ```ansi
 [4m[58;2;110;118;129m  [1m[38;2;167;139;250mWhy[0m[4m[58;2;110;118;129m [2m@demo/web#build[0m[4m[58;2;110;118;129m                                                                                                   [0m
-  [2mrun     [0m  [38;2;203;213;225m01a20a09-aa59-7506-89ab-db6e5860b83f[0m
-  [2mthis run[0m  [38;2;203;213;225m2026-11-23T20:12:15.536Z · success · executed · key 74ea908d8b92000d[0m
-  [2mprevious[0m  [38;2;203;213;225m2026-11-23T20:12:14.536Z · cache-hit · up-to-date · key 1b6ebb2fcb825864[0m
+  [2mrun     [0m  [39m01a20a09-aa59-7506-89ab-db6e5860b83f[0m
+  [2mthis run[0m  [39m2026-11-23T20:12:15.536Z · success · executed · key 74ea908d8b92000d[0m
+  [2mprevious[0m  [39m2026-11-23T20:12:14.536Z · cache-hit · up-to-date · key 1b6ebb2fcb825864[0m
   [2mverdict [0m  [38;2;234;179;8mcache key changed: upstream @demo/ui#build[0m
 
 [4m[58;2;110;118;129m  [1m[38;2;167;139;250mWhat changed[0m[4m[58;2;110;118;129m [2m1 of 8[0m[4m[58;2;110;118;129m                                                                                                   [0m
   [2mchange   kind      name            before → after[0m
-  [38;2;234;179;8mchanged[0m  [38;2;203;213;225mupstream[0m  [1m@demo/ui#build[0m  [38;2;203;213;225m656b167cdd4cb280 → ed5b74f0328f56f9[0m
+  [38;2;234;179;8mchanged[0m  [39mupstream[0m  [1m@demo/ui#build[0m  [39m656b167cdd4cb280 → ed5b74f0328f56f9[0m
 
 [4m[58;2;110;118;129m  [1m[38;2;167;139;250mRoot cause[0m[4m[58;2;110;118;129m                                                                                                            [0m
   [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m[2m ← [0m[38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m[2m ← [0m[1mfile packages/ui/src/index.ts[0m
 
 [4m[58;2;110;118;129m  [1m[38;2;167;139;250mWhat to do[0m[4m[58;2;110;118;129m                                                                                                            [0m
-  [2mfile    [0m  [38;2;203;213;225man edit re-runs by design; a file the task does not read belongs out of inputs.files[0m
+  [2mfile    [0m  [39man edit re-runs by design; a file the task does not read belongs out of inputs.files[0m
 ```
 
 On a narrow terminal each hash is cut to its first 12 characters. Piped
@@ -5895,7 +5923,7 @@ cache key changed: env MODE
   never hits. The verdict names that task:
 
 ```ansi
-  [2mverdict [0m  [38;2;203;213;225mnever cached: its key includes @demo/ui#gate, which declares no [0m[1m`inputs`[0m[38;2;203;213;225m, so each run derives a new key; declare inputs on @demo/ui#gate (all that decides what it writes; for something outside the workspace, [0m[1m`inputs.runtime`[0m[38;2;203;213;225m)[0m
+  [2mverdict [0m  [39mnever cached: its key includes @demo/ui#gate, which declares no [0m[1m`inputs`[0m[39m, so each run derives a new key; declare inputs on @demo/ui#gate (all that decides what it writes; for something outside the workspace, [0m[1m`inputs.runtime`[0m[39m)[0m
 ```
 
 </div>
@@ -6015,7 +6043,7 @@ re-keys that key every run:
 ```ansi
 [4m[58;2;110;118;129m  [1m[38;2;167;139;250mChanged during a run[0m[4m[58;2;110;118;129m                                                                                                  [0m
   [2mfile                     written while[0m
-  [1mpackages/ui/src/gen.txt[0m  [38;2;203;213;225m@demo/web#build[0m
+  [1mpackages/ui/src/gen.txt[0m  [39m@demo/web#build[0m
 ```
 
 A file another task of the run saved as its declared output is left out:
@@ -6175,12 +6203,12 @@ vx last
 [4m[58;2;110;118;129m  [1m[38;2;167;139;250mRun[0m[4m[58;2;110;118;129m [2m01a20a09-aa59-7506-89ab-db6e5860b83f[0m[4m[58;2;110;118;129m                                                                              [0m
   [2mstatus  [0m  [38;2;34;197;94mok[0m
   [2mcommand [0m  [1mvx run build --all[0m
-  [2mwhen    [0m  [38;2;203;213;225m2026-11-23T20:12:15.325Z · 367ms · feature @ b2c16ff2+dirty[0m
+  [2mwhen    [0m  [39m2026-11-23T20:12:15.325Z · 367ms · feature @ b2c16ff2+dirty[0m
   [2mtasks   [0m  [2m2 tasks · 0 hits[0m
 
 [4m[58;2;110;118;129m  [1m[38;2;167;139;250mTasks[0m[4m[58;2;110;118;129m [2m2[0m[4m[58;2;110;118;129m   [2mstatus  cache     ±usual    time   cpu    mem outputs  blocks worker         task[0m[4m[58;2;110;118;129m                           [0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m        [2m+0ms[0m   [38;2;203;213;225m161ms[0m  [2m111%[0m  [2m106MB[0m     [2m86B[0m       [38;2;203;213;225m1[0m [2mlocal[0m          [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m        [2m+0ms[0m   [38;2;203;213;225m150ms[0m  [2m115%[0m  [2m108MB[0m    [2m112B[0m       [2m0[0m [2mlocal[0m          [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m
+            [38;2;34;197;94msuccess[0m [2mmiss[0m        [2m+0ms[0m   [39m161ms[0m  [2m111%[0m  [2m106MB[0m     [2m86B[0m       [39m1[0m [2mlocal[0m          [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m
+            [38;2;34;197;94msuccess[0m [2mmiss[0m        [2m+0ms[0m   [39m150ms[0m  [2m115%[0m  [2m108MB[0m    [2m112B[0m       [2m0[0m [2mlocal[0m          [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m
 ```
 
 ```sh
@@ -6190,9 +6218,9 @@ vx last --list
 ```ansi
 [4m[58;2;110;118;129m  [1m[38;2;167;139;250mRuns[0m[4m[58;2;110;118;129m [2m3[0m[4m[58;2;110;118;129m                                                                                                                [0m
   [2m    when                      run            tasks                                         time  command[0m
-  [38;2;34;197;94mok[0m  [38;2;203;213;225m2026-11-23T20:12:15.325Z[0m  [1m01a20a09-aa59[0m  [2m2 tasks · 0 hits[0m                             [38;2;203;213;225m367ms[0m  [1mvx run build --all[0m
-  [38;2;34;197;94mok[0m  [38;2;203;213;225m2026-11-23T20:12:14.522Z[0m  [1m01a20a09-a737[0m  [2m2 tasks · 2 hits (2 up-to-date, 0 restored)[0m   [38;2;203;213;225m18ms[0m  [1mvx run build --all[0m
-  [38;2;34;197;94mok[0m  [38;2;203;213;225m2026-11-23T20:12:14.024Z[0m  [1m01a20a09-a545[0m  [2m2 tasks · 0 hits[0m                             [38;2;203;213;225m333ms[0m  [1mvx run build --all[0m
+  [38;2;34;197;94mok[0m  [39m2026-11-23T20:12:15.325Z[0m  [1m01a20a09-aa59[0m  [2m2 tasks · 0 hits[0m                             [39m367ms[0m  [1mvx run build --all[0m
+  [38;2;34;197;94mok[0m  [39m2026-11-23T20:12:14.522Z[0m  [1m01a20a09-a737[0m  [2m2 tasks · 2 hits (2 up-to-date, 0 restored)[0m   [39m18ms[0m  [1mvx run build --all[0m
+  [38;2;34;197;94mok[0m  [39m2026-11-23T20:12:14.024Z[0m  [1m01a20a09-a545[0m  [2m2 tasks · 0 hits[0m                             [39m333ms[0m  [1mvx run build --all[0m
 ```
 
 ```sh
@@ -6563,11 +6591,11 @@ vx last --live
 [4m[58;2;110;118;129m  [1m[38;2;167;139;250mRun[0m[4m[58;2;110;118;129m [2m01a20763-8948-7770-8fbf-4249802eeb29[0m[4m[58;2;110;118;129m                                                                              [0m
   [2mstatus  [0m  [38;2;6;182;212mrunning 1.85s[0m
   [2mcommand [0m  [1mvx run build --all[0m
-  [2mtasks   [0m  [38;2;203;213;225m1 running · 0 ended · 1 waiting[0m
+  [2mtasks   [0m  [39m1 running · 0 ended · 1 waiting[0m
 
 [4m[58;2;110;118;129m  [1m[38;2;167;139;250mTasks[0m[4m[58;2;110;118;129m [2m2[0m[4m[58;2;110;118;129m                                                                                                               [0m
   [2mstatus   task              time[0m
-  [38;2;6;182;212mrunning[0m  [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m   [38;2;203;213;225m1.80s[0m
+  [38;2;6;182;212mrunning[0m  [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m   [39m1.80s[0m
   [2mwaiting[0m  [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m
 ```
 
@@ -6834,16 +6862,19 @@ indexes them.
 
 - It reads every page of `packages/vx/docs` at this vx's release tag on
   GitHub (`v<version>`), online, each time. Nothing ships inside vx.
+- A token in `GITHUB_TOKEN` or `GH_TOKEN` goes with the page listing. One
+  GitHub refuses is left out: the docs are public.
 - A source checkout reads `main`.
 - Each page is cut at every heading, whatever its level. A section that
   holds every word of the query matches.
 - A dotted field also matches the section its place names:
   `vx docs exec.env` finds `env` under `exec`.
 - A word in a section's heading ranks it above any count in its text, and
-  the word itself (`outputs (optional)`) above one inside a longer word
+  the word itself (`run outputs`) above one inside a longer word
   (`outputsMissingFacts`).
-- `vx docs VX_E_CYCLE`: a one-word query that titles a section, such as
-  an error code, prints that section alone.
+- A one-word query that titles a section, such as an error code
+  (`vx docs VX_E_CYCLE`) or a config field (`vx docs cache`), prints
+  only the sections of that title, the [schema's](schema.md) first.
 - The best sections print whole, each under its page, heading and URL on
   the site.
 
@@ -6964,6 +6995,8 @@ takes a fixed set of values, it offers that set.
 | `--output-logs`    | `full`, `errors-only`, `hash-only`, `none` |
 | `--cache-download` | `all`, `toplevel`, `none`                  |
 | `--schedule`       | its four rules                             |
+
+Everywhere else, and after `--`, Tab completes file names as your shell does.
 
 <details class="vx-deeper" data-level="3">
 <summary><span class="vx-deeper-badge vx-deeper-details">Details</span> <span class="vx-deeper-title">Every rule</span></summary>
@@ -7135,8 +7168,8 @@ VX_RUN_CONCURRENCY=4 vx run build --all
 | `VX_CACHE_CONCURRENCY_UPLOAD`     | [`cache.concurrency.upload`](schema.md#settings)   | Uploads at once, per remote.                                                                                                                                                                                                                                                                                                                                                                     |
 | `VX_CACHE_CONCURRENCY_RESTORE`    | [`cache.concurrency.restore`](schema.md#settings)  | Local hits restoring outputs at once.                                                                                                                                                                                                                                                                                                                                                            |
 | `VX_CACHE_DOWNLOAD`               | [`cache.download`](schema.md#settings)             | Which remote hits land on disk: every one, only the requested tasks, or none.                                                                                                                                                                                                                                                                                                                    |
-| `VX_INPUTS_STABILITY_STRATEGY`    | [`inputs.stability.strategy`](schema.md#settings)  | What a write to an input during the command means for the save, for tasks without their own.                                                                                                                                                                                                                                                                                                     |
-| `VX_INPUTS_STABILITY_SEVERITY`    | [`inputs.stability.severity`](schema.md#settings)  | Whether a skipped save warns or fails the task, for tasks without their own.                                                                                                                                                                                                                                                                                                                     |
+| `VX_INPUTS_STABILITY_STRATEGY`    | [`inputs.stability.strategy`](schema.md#settings)  | What a write to an input during the command means for the save, for tasks without their own; the variable beats a task's own.                                                                                                                                                                                                                                                                    |
+| `VX_INPUTS_STABILITY_SEVERITY`    | [`inputs.stability.severity`](schema.md#settings)  | Whether a skipped save warns or fails the task, for tasks without their own; the variable beats a task's own.                                                                                                                                                                                                                                                                                    |
 | `VX_CACHE_STORE_EMBEDDINGS`       | [`cache.store.embeddings`](schema.md#settings)     | Keep an entry up to this size inside the cache index, one zstd tar, rather than as files; `false` keeps none.                                                                                                                                                                                                                                                                                    |
 | `VX_CACHE_STORE_DECOMPRESS`       | [`cache.store.decompress`](schema.md#settings)     | Keep a larger entry as its plain files, which a hit copies or clones out; off, as one `.tar.zst`.                                                                                                                                                                                                                                                                                                |
 | `VX_CACHE_ARTIFACT_CEILING`       | [`cache.artifactCeiling`](schema.md#settings)      | The largest entry, unpacked, a remote stores or a hit unpacks; a larger one stays on this machine (not with `store.decompress: false`, which is not cached past it). A remote hit past it is a miss, so every machine sharing a remote needs the same value.                                                                                                                                     |
@@ -7315,7 +7348,7 @@ footer:
 ```ansi
 
 [4m[58;2;110;118;129m  [1m[38;2;167;139;250mTasks[0m[4m[58;2;110;118;129m     [2mstatus  cache     ±usual    time   cpu    mem outputs  blocks worker         task[0m[4m[58;2;110;118;129m                           [0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m           [2m—[0m   [38;2;203;213;225m5.20s[0m     [2m—[0m      [2m—[0m       [2m—[0m       [2m—[0m [2mlocal[0m          [38;2;192;132;252m@vzn/vx[0m[2m#[0m[38;2;96;165;250mtest[0m
+            [38;2;34;197;94msuccess[0m [2mmiss[0m           [2m—[0m   [39m5.20s[0m     [2m—[0m      [2m—[0m       [2m—[0m       [2m—[0m [2mlocal[0m          [38;2;192;132;252m@vzn/vx[0m[2m#[0m[38;2;96;165;250mtest[0m
 
 
 [4m[58;2;110;118;129m  [1m[38;2;167;139;250mSummary[0m[4m[58;2;110;118;129m                                                                                                       [2mvx 0.0.0[0m
@@ -7364,6 +7397,10 @@ The `cache` legend reads per layer: `local 1✓ 1∅ 2↓ 1↑ · remote 3↓ 4�
   miss and no `↓`.
 - `✓` means the local cache answered. A remote hit is never fresh,
   outputs or none: it is `↓` from the remote.
+- `∅` stays `∅` in a distributed run, whose uncached tasks' output travels
+  through the remote.
+- A task a worker saved there is a remote `↑`.
+- With several remotes, a task one of them restored is `↓`, whatever another answered.
 - `✗` is not a remote the run turned off (a refused token, no answer).
   That is the run's, on the `warn` row, and its tasks count as the others.
 - `tasks     1 failed · 3 success · 4 total`: a pipe with no colour (an
@@ -7468,7 +7505,7 @@ the failure that blocked it. So the footer's `1 skipped` always has a
 name above it:
 
 ```ansi
-            [38;2;239;68;68mfailed[0m  [2mmiss[0m       [2m−33ms[0m   [38;2;203;213;225m157ms[0m  [2m109%[0m  [2m106MB[0m      [2m0B[0m       [38;2;203;213;225m1[0m [2mlocal[0m          [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m
+            [38;2;239;68;68mfailed[0m  [2mmiss[0m       [2m−33ms[0m   [39m157ms[0m  [2m109%[0m  [2m106MB[0m      [2m0B[0m       [39m1[0m [2mlocal[0m          [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m
             [38;2;234;179;8mskipped[0m [2m—[0m              [2m—[0m       [2m—[0m     [2m—[0m      [2m—[0m       [2m—[0m       [2m0[0m [2m—[0m              [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m [2m• blocked by @demo/ui#build[0m
 ```
 
@@ -7496,10 +7533,10 @@ the live view. Each running row reads `aborting` until its task exits.
 Then the list names what the stop cut short and what never started:
 
 ```ansi
-            [38;2;249;115;22maborted[0m [2m—[0m              [2m—[0m     [38;2;203;213;225m9ms[0m     [2m—[0m      [2m—[0m       [2m—[0m       [38;2;203;213;225m2[0m [2mlocal[0m          [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m
+            [38;2;249;115;22maborted[0m [2m—[0m              [2m—[0m     [39m9ms[0m     [2m—[0m      [2m—[0m       [2m—[0m       [39m2[0m [2mlocal[0m          [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;244;114;182mbuild[0m
             [2mnot run[0m [2m—[0m              [2m—[0m       [2m—[0m     [2m—[0m      [2m—[0m       [2m—[0m       [2m0[0m [2m—[0m              [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;244;114;182mbuild[0m
             [2mnot run[0m [2m—[0m              [2m—[0m       [2m—[0m     [2m—[0m      [2m—[0m       [2m—[0m       [2m0[0m [2m—[0m              [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;96;165;250mtest[0m
-            [38;2;249;115;22maborted[0m [2m—[0m              [2m—[0m    [38;2;203;213;225m14ms[0m     [2m—[0m      [2m—[0m       [2m—[0m       [2m0[0m [2mlocal[0m          [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;96;165;250mtest[0m
+            [38;2;249;115;22maborted[0m [2m—[0m              [2m—[0m    [39m14ms[0m     [2m—[0m      [2m—[0m       [2m—[0m       [2m0[0m [2mlocal[0m          [38;2;192;132;252m@demo/ui[0m[2m#[0m[38;2;96;165;250mtest[0m
 ```
 
 Neither `aborted` nor `not run` reached the cache.
@@ -7534,8 +7571,8 @@ on its row and its frame's footer. vx learns it from the local run
 history alone:
 
 ```ansi
-            [38;2;239;68;68mfailed[0m  [2mmiss[0m      [38;2;239;68;68m+181ms[0m   [38;2;203;213;225m971ms[0m   [2m55%[0m  [2m132MB[0m       [2m—[0m       [2m0[0m [2mlocal[0m          [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;96;165;250mtest[0m [2mflaky - passed 2× before · 2 attempts[0m
-            [38;2;34;197;94msuccess[0m [2mmiss[0m      [2m+124ms[0m   [38;2;203;213;225m914ms[0m   [2m60%[0m  [2m132MB[0m      [2m0B[0m       [2m0[0m [2mlocal[0m          [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;96;165;250mtest[0m [2mflaky - failed 1× before · 2 attempts[0m
+            [38;2;239;68;68mfailed[0m  [2mmiss[0m      [38;2;239;68;68m+181ms[0m   [39m971ms[0m   [2m55%[0m  [2m132MB[0m       [2m—[0m       [2m0[0m [2mlocal[0m          [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;96;165;250mtest[0m [2mflaky - passed 2× before · 2 attempts[0m
+            [38;2;34;197;94msuccess[0m [2mmiss[0m      [2m+124ms[0m   [39m914ms[0m   [2m60%[0m  [2m132MB[0m      [2m0B[0m       [2m0[0m [2mlocal[0m          [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;96;165;250mtest[0m [2mflaky - failed 1× before · 2 attempts[0m
 ```
 
 A task is flaky when the same cache key failed after it had passed, or
@@ -7568,7 +7605,7 @@ when it passed only on a retry in this run.
 
 ### Colors
 
-ANSI truecolor (`ansi-16m`) sequences, gated by env:
+Colours are gated by env:
 
 | Var                          | Effect                                                    |
 | ---------------------------- | --------------------------------------------------------- |
@@ -7576,6 +7613,7 @@ ANSI truecolor (`ansi-16m`) sequences, gated by env:
 | `FORCE_COLOR=0` / `=false`   | Force off, on a TTY too.                                  |
 | `FORCE_COLOR=…` (any other)  | Force on — `1`, `true`, `2`, `3`, the empty string, etc.  |
 | `CLICOLOR_FORCE=…` (not `0`) | Force on, below the two above.                            |
+| Jenkins                      | On only where its AnsiColor plugin sets `TERM`.           |
 | a CI (none of the above)     | On, though the output is a pipe; beats `TERM=dumb`.       |
 | (none of these)              | On iff `stdout.isTTY` and not `TERM=dumb`.                |
 | `TERM=dumb`                  | No live region; plain unless a row above turns colour on. |
@@ -7595,7 +7633,8 @@ pipe. Where vx's own output is plain, it strips the colours again.
   `TF_BUILD`, `JENKINS_URL` or `TEAMCITY_VERSION`.
 - Set to anything but empty, `0`, `false`, `no` or `off` (any case). A CI
   log gets the terminal's colours, the CI output flow and remote cache writes.
-- A viewer that shows raw escapes turns them off with `NO_COLOR`.
+- Jenkins shows a colour code as text unless its AnsiColor plugin is on, which sets `TERM`: with `TERM` unset or `dumb`, vx is plain there.
+- Another viewer that shows raw escapes turns them off with `NO_COLOR`.
 - `FORCE_COLOR=0` and `=false` mean off, as supports-color, chalk and
   Node read them.
 - `NO_COLOR=` (empty) has no effect (no-color.org).
@@ -7628,8 +7667,12 @@ pipe. Where vx's own output is plain, it strips the colours again.
 - Colour off (`NO_COLOR`, `FORCE_COLOR=0`) is colour only: on a terminal
   the live region still redraws. `TERM=dumb` turns both off.
 - `TERM` unset counts as a terminal that can paint and redraw.
-- `FORCE_COLOR=1`, `2` and `3` all mean on: vx writes truecolor
-  whatever the level, and does not read `COLORTERM`.
+- `FORCE_COLOR=1`, `2` and `3` all mean on.
+- 24-bit colour goes where the reader says it knows it:
+  `COLORTERM=truecolor` or `24bit`, GitHub Actions, or `FORCE_COLOR=3`.
+- Everywhere else vx writes the nearest of 256 colours: macOS's Terminal
+  and GitLab's job log hide 24-bit ones.
+- Main text is in the terminal's own text colour, light or dark.
 - vx writes UTF-8 whatever the locale says: `LANG=C` still gets its box
   lines and glyphs (`─`, `▰`, `…`).
 - On CI the run prints no live region, on a terminal too.

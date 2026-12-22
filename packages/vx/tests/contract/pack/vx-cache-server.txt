@@ -10,4 +10,9 @@ src/protocol.ts
 src/server.ts
 src/store.ts
 src/worker.ts
+types/index.d.ts
+types/protocol.d.ts
+types/server.d.ts
+types/store.d.ts
+types/worker.d.ts
 wrangler.jsonc

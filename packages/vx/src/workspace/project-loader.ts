@@ -1,4 +1,4 @@
-import { readFileSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
 import type { ProjectConfig, WorkspaceConfig } from '../config.js'
 import {
@@ -391,6 +391,14 @@ function refuseUnprovided(source: string, file: string, configPath: string, kind
   const what = own
     ? `cannot find '${missing[0]}'`
     : `${file} imports '${missing[0]}', which no node_modules above it provides`
+  // Yarn's Plug'n'Play: installed, and still in no node_modules.
+  for (let d = path.dirname(configPath); ; d = path.dirname(d)) {
+    if (existsSync(path.join(d, '.pnp.cjs')))
+      throw new UserError(
+        `${kind} config ${configPath}: ${what}: Yarn's Plug'n'Play makes no node_modules, where vx finds plugins; set nodeLinker: node-modules in .yarnrc.yml, then run yarn install`,
+      )
+    if (path.dirname(d) === d) break
+  }
   throw new UserError(
     `${kind} config ${configPath}: ${what}${own ? ' — no node_modules above the config provides it' : ''}; install the workspace's dependencies first`,
   )

@@ -31,6 +31,8 @@ export interface Adapter {
    * makes appears there, never in the tree, until the run copies it back.
    */
   mirrors?: string[]
+  /** What makes this tool print as on no terminal (flags, variables of `env`): left out where a step gives it one. */
+  plain?: string[]
   /**
    * The features the tool does not have, each with why, in a sentence the
    * page shows: a case needing one is not applicable to it. A feature the

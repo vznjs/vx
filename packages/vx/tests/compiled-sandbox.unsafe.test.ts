@@ -44,6 +44,7 @@ describe.skipIf(!available || process.platform !== 'linux')('a compiled vx', () 
         'build',
         '--compile',
         '--no-compile-autoload-dotenv',
+        '--compile-exec-argv=--define=process.env.NODE_ENV:process.env.NODE_ENV',
         '--no-compile-autoload-bunfig',
         '--compile-autoload-package-json',
         '--compile-autoload-tsconfig',

@@ -129,7 +129,11 @@ describe('a project hue is a function of its name', () => {
       for (const n of ${JSON.stringify(['zzz', ...[...names].reverse()])}) out[n] = idParts(n, n, 'build', { enabled: true })
       console.log(JSON.stringify(out))
     `
-    const p = Bun.spawnSync([process.execPath, '-e', script], { stdout: 'pipe', stderr: 'pipe' })
+    const p = Bun.spawnSync([process.execPath, '-e', script], {
+      env: { ...process.env },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    })
     expect(p.exitCode).toBe(0)
     const there = JSON.parse(p.stdout.toString()) as Record<string, string>
     delete there['zzz']

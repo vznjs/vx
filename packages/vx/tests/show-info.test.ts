@@ -1474,10 +1474,8 @@ describe('collectInfo — the facts behind the rows', () => {
     expect(facts.git).not.toContain('git version')
   })
 
-  it('a plugin that fills only `teardown` fills no SEAM', async () => {
-    // Seams are the pipeline stages a reader asks "why did this task run
-    // there" about. `teardown` is lifecycle, not a seam, and listing it
-    // would answer that question with something no task ever consults.
+  it('a plugin that fills only `teardown` lists it', async () => {
+    // It read as filling nothing, as a plugin that does no work would.
     await Bun.write(
       path.join(root, '.vx/workspace.mjs'),
       `${PLUGIN_IMPORT}
@@ -1488,7 +1486,7 @@ describe('collectInfo — the facts behind the rows', () => {
     )
     const facts = await collectInfo(root, { warn() {} })
     const seams = Object.fromEntries(facts.plugins.map((p) => [p.name, p.seams]))
-    expect(seams['org/late']).toEqual([])
+    expect(seams['org/late']).toEqual(['teardown'])
     expect(seams['org/keyed']).toEqual(['key'])
     await rm(path.join(root, '.vx/workspace.mjs'))
   })

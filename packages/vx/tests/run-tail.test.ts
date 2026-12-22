@@ -93,7 +93,7 @@ describe('uploads still running at the end of a run', () => {
     const after = out.text()
     // Erased before the footer, and never drawn again.
     expect(after.endsWith('footer\n')).toBe(true)
-    expect(after.slice(0, -'footer\n'.length).endsWith(ERASE)).toBe(true)
+    expect(after.slice(0, -'footer\n'.length).endsWith('\x1b[2K\r')).toBe(true)
     await Bun.sleep(150)
     expect(out.text()).toBe(after)
   })

@@ -18,3 +18,7 @@ src/executor.ts
 src/index.ts
 src/merkle.ts
 src/wire.ts
+types/cache.d.ts
+types/index.d.ts
+types/merkle.d.ts
+types/wire.d.ts

@@ -119,8 +119,9 @@ refused. `vx lock` evaluates it once, from the workspace root.
 - Either form is fine: vx reads the object.
 - `@vzn/vx/config` is the schema alone (`src/config.ts`, which imports
   nothing). Your type checker checks that one file.
-- `@vzn/vx` instead would walk core's Bun-only sources and fail without
-  `@types/bun`.
+- `@vzn/vx` and every plugin package ship type files (`types/`), so your
+  type checker never walks their Bun source. With `skipLibCheck: true` no
+  `@types/bun` is needed.
 - `moduleResolution: "node"` (node10): `@vzn/vx/config` resolves under
   it, as under every other mode.
 - `tsconfig.json` with no `include` takes every `.ts` beside it,
@@ -1917,8 +1918,8 @@ interface TaskOutputs {
 
 - `outputs` on a task with no `cache`: dependants' sandbox reads work the
   same. Nothing is saved or restored.
-- vx cleans them before each run, as for a cached task. `clean: false`
-  opts out.
+- vx cleans them before each run, as for a cached task, `--no-cache`
+  included. `clean: false` opts out.
 - `clean: false` keeps the outputs on a miss (or any run of an uncached task) instead of deleting them first,
   for a tool that reads its own last output (an incremental build's state
   file).
@@ -3249,8 +3250,8 @@ The settings come in groups:
 | `cache.concurrency.upload`               | `VX_CACHE_CONCURRENCY_UPLOAD`    | `vx run --cache-concurrency-upload`   | an integer ≥ 1                                                          | min(96, max(cores × 3, 64))                                                   | Uploads at once, per remote.                                                                                                                                                                                                                                                                                                                                                                     |
 | `cache.concurrency.restore`              | `VX_CACHE_CONCURRENCY_RESTORE`   | `vx run --cache-concurrency-restore`  | an integer ≥ 1                                                          | twice `run.concurrency`                                                       | Local hits restoring outputs at once.                                                                                                                                                                                                                                                                                                                                                            |
 | `cache.download`                         | `VX_CACHE_DOWNLOAD`              | `vx run --cache-download`             | one of 'all', 'toplevel', 'none'                                        | `'all'`                                                                       | Which remote hits land on disk: every one, only the requested tasks, or none.                                                                                                                                                                                                                                                                                                                    |
-| `inputs.stability.strategy`              | `VX_INPUTS_STABILITY_STRATEGY`   | —                                     | one of 'immutable', 'mutable', 'unchecked'                              | `'immutable'`                                                                 | What a write to an input during the command means for the save, for tasks without their own. A task's own `inputs.stability.strategy` beats it.                                                                                                                                                                                                                                                  |
-| `inputs.stability.severity`              | `VX_INPUTS_STABILITY_SEVERITY`   | —                                     | one of 'warn', 'error'                                                  | `'warn'`                                                                      | Whether a skipped save warns or fails the task, for tasks without their own. A task's own `inputs.stability.severity` beats it.                                                                                                                                                                                                                                                                  |
+| `inputs.stability.strategy`              | `VX_INPUTS_STABILITY_STRATEGY`   | —                                     | one of 'immutable', 'mutable', 'unchecked'                              | `'immutable'`                                                                 | What a write to an input during the command means for the save, for tasks without their own; the variable beats a task's own.                                                                                                                                                                                                                                                                    |
+| `inputs.stability.severity`              | `VX_INPUTS_STABILITY_SEVERITY`   | —                                     | one of 'warn', 'error'                                                  | `'warn'`                                                                      | Whether a skipped save warns or fails the task, for tasks without their own; the variable beats a task's own.                                                                                                                                                                                                                                                                                    |
 | `outputs.clean`                          | —                                | —                                     | true or false                                                           | `true`                                                                        | Remove a task's declared outputs before it runs on a miss, for tasks without their own. A task's own `outputs.clean` beats it.                                                                                                                                                                                                                                                                   |
 | `cache.store.embeddings`                 | `VX_CACHE_STORE_EMBEDDINGS`      | —                                     | false, or a size like '32KiB'                                           | `'32KiB'`                                                                     | Keep an entry up to this size inside the cache index, one zstd tar, rather than as files; `false` keeps none.                                                                                                                                                                                                                                                                                    |
 | `cache.store.decompress`                 | `VX_CACHE_STORE_DECOMPRESS`      | —                                     | true or false                                                           | `true`                                                                        | Keep a larger entry as its plain files, which a hit copies or clones out; off, as one `.tar.zst`.                                                                                                                                                                                                                                                                                                |
@@ -3686,8 +3687,8 @@ workspace's own setting (or vx's default) applies.
 | `env`                      | (none)                         | `{ NAME: 'value' }`                                                      | none                                                  | Variables set for vx and its plugins before they start (a plugin's switch). Tasks never see them. A variable already set wins.                                          |
 | `concurrency`              | `--concurrency`                | a number, or `'50%'`                                                     | `run.concurrency`, else the cores                     | Most tasks running at once.                                                                                                                                             |
 | `schedule`                 | `--schedule`                   | `'most-work'`, `'critical-path'`, `'direct-dependents'`, `'ready-order'` | `run.schedule`, else `'most-work'`                    | Which ready task starts first when workers are short.                                                                                                                   |
-| `failFast`                 | `--fail-fast`                  | `true`                                                                   | `run.failFast`, else off                              | Stop the run at the first failure. Off, a failure skips only its dependents.                                                                                            |
-| `allowFailures`            | `--allow-failures=false`       | `false`                                                                  | `run.allowFailures`, else on                          | `false`: every task failure fails the run, whatever its `exec.allowFailures`.                                                                                           |
+| `failFast`                 | `--fail-fast`                  | `true`, `false`                                                          | `run.failFast`, else off                              | Stop the run at the first failure. Off, a failure skips only its dependents.                                                                                            |
+| `allowFailures`            | `--allow-failures`             | `true`, `false`                                                          | `run.allowFailures`, else on                          | `false`: every task failure fails the run, whatever its `exec.allowFailures`.                                                                                           |
 | `retries`                  | `--retries`                    | a number                                                                 | `run.retries`, else `0`                               | Re-runs of a failed task. A task's own `exec.retries` wins.                                                                                                             |
 | `timeout`                  | `--timeout`                    | a duration (`'10m'`)                                                     | `run.timeout`, else none                              | Time limit per task. A task's own `exec.timeout` wins.                                                                                                                  |
 | `branch`                   | `--branch`                     | a branch name (`'main'`)                                                 | git's branch, then the CI's                           | The branch the run records in its history.                                                                                                                              |
@@ -3717,7 +3718,7 @@ workspace's own setting (or vx's default) applies.
 - One pipeline sets only one of `dry` and `profile`, and `format` only with `dry: true`.
 - A typed `--cache-policy` or `VX_CACHE_POLICY` drops a saved `noCache` and `force`, and a typed `--force` a saved `noCache`.
 - Why: a run applies `noCache` and `force` over the policy, so the saved key would beat the typed flag.
-- A saved `true` has no typed flag that turns it off. `failFast` yields to `VX_RUN_FAIL_FAST=false`, and `dry` to a typed `--profile`.
+- A saved `failFast` yields to a typed `--fail-fast=false`, and `dry` to a typed `--profile`. No other saved `true` has a typed flag that turns it off.
 - A saved `noCache` or `force` yields to a typed `--cache-policy` or `VX_CACHE_POLICY`.
 - A saved `affected` yields only to another base, `--affected=<ref>`. Otherwise edit the pipeline.
 - `env: { VX_DTE_RELAY: '…' }` is set before the run's plugins start, for vx and the plugins only: a plugin's on/off switch.
@@ -4028,10 +4029,10 @@ It applies to the whole run. To stop caching one task, leave `cache: true` out o
 vx checks every config when it loads and stops with a plain message, no stack trace. When the field is in a file, it shows the file at that line with a caret under the field:
 
 ```ansi
-[38;2;239;68;68m✗[0m [1mvx lock[0m  [38;2;203;213;225mlock not written[0m
+[38;2;239;68;68m✗[0m [1mvx lock[0m  [39mlock not written[0m
 
   [1mpackages/app/vx.config.ts:6:15[0m
-  [38;2;203;213;225mtasks.build.exec has unknown field "comand"[0m
+  [39mtasks.build.exec has unknown field "comand"[0m
   [2mallowed: command, env, interactive, persistent, platforms, remote, retries, sandbox, timeout, worker[0m
 
   [2m  4 |[0m   tasks: {

@@ -5,3 +5,4 @@
 // colour on with FORCE_COLOR sees what CI sees.
 process.env['FORCE_COLOR'] = '0'
 delete process.env['NO_COLOR']
+process.env['COLORTERM'] = 'truecolor'

@@ -26,6 +26,7 @@
 import { existsSync } from 'node:fs'
 import { chmod, cp, mkdir, readdir, rm } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { TYPES, declarationOf, emitDeclarations, typedExports } from './declarations.ts'
 
 interface Target {
   target: string
@@ -168,8 +169,9 @@ export async function emitMainPackage(args: { version: string; outDir: string })
     peerDependencies?: Record<string, string>
     peerDependenciesMeta?: Record<string, unknown>
     exports: Record<string, unknown>
-    typesVersions?: Record<string, unknown>
+    typesVersions?: Record<string, Record<string, string[]>>
   }
+  const exports = shippedExports(corePkg.exports, CORE_ENTRIES)
 
   const mainDir = join(outDir, 'vx')
   await mkdir(mainDir, { recursive: true })
@@ -190,6 +192,8 @@ export async function emitMainPackage(args: { version: string; outDir: string })
   await cp(join(ROOT, 'README.md'), join(mainDir, 'README.md'))
   await cp(join(ROOT, 'LICENSE'), join(mainDir, 'LICENSE'))
 
+  emitDeclarations({ pkg: 'vx', exports, into: mainDir })
+
   await writeJson(join(mainDir, 'package.json'), {
     name: '@vzn/vx',
     version,
@@ -197,11 +201,18 @@ export async function emitMainPackage(args: { version: string; outDir: string })
     type: 'module',
     // The library surface — plugin authors `import { defineProject } from '@vzn/vx'`.
     // The workspace package's exports map, less what it does not ship.
-    exports: shippedExports(corePkg.exports, CORE_ENTRIES),
-    types: './src/index.ts',
+    exports: typedExports(exports),
+    types: declarationOf('./src/index.ts'),
     // `@vzn/vx/config` under `moduleResolution: node` (node10), which reads no
     // `exports`: unpublished, cal.com's builds failed on it (TS2307).
-    typesVersions: corePkg.typesVersions,
+    typesVersions: Object.fromEntries(
+      Object.entries(corePkg.typesVersions ?? {}).map(([range, paths]) => [
+        range,
+        Object.fromEntries(
+          Object.entries(paths).map(([name, at]) => [name, at.map(declarationOf)]),
+        ),
+      ]),
+    ),
     // The CLI: a sh launcher that execs the matching platform binary (no
     // Node start on the common path), Node's when run by `node` (Yarn 2+).
     // No `./`: npm rewrites one on publish, warning each time.
@@ -211,7 +222,15 @@ export async function emitMainPackage(args: { version: string; outDir: string })
     // Runtime deps the library source needs when imported (the binary embeds
     // its own copy). Mirrors the workspace root so versions never drift.
     dependencies: corePkg.dependencies ?? {},
-    files: [...CORE_ENTRIES, ...PACKAGE_DATA, 'skills', 'launcher.cjs', 'README.md', 'LICENSE'],
+    files: [
+      ...CORE_ENTRIES,
+      TYPES,
+      ...PACKAGE_DATA,
+      'skills',
+      'launcher.cjs',
+      'README.md',
+      'LICENSE',
+    ],
     repository: REPOSITORY,
     homepage: corePkg.homepage,
     bugs: `${REPO_URL}/issues`,
@@ -280,7 +299,7 @@ function atRelease(
 /**
  * Every public workspace package other than `@vzn/vx` — the plugins — as a
  * publishable directory under `<outDir>/plugins/<dir>`. They ship as the
- * TypeScript source Bun runs (no build step), at the release's version, with
+ * TypeScript source Bun runs, beside its type files, at the release's version, with
  * every `@vzn/*` it declares pinned to that release: one release train, so
  * a package never meets a core or sibling it was not tested against. A
  * server or library that never imports core declares no `@vzn/vx` peer and
@@ -314,18 +333,19 @@ export async function emitPluginPackages(args: {
       await cp(join(src, f), join(dir, f), { recursive: true })
     }
     await cp(join(ROOT, 'LICENSE'), join(dir, 'LICENSE'))
+    const exports = shippedExports((pkg.exports ?? {}) as Record<string, unknown>, files)
+    emitDeclarations({ pkg: entry.name, exports, into: dir })
     const { devDependencies: _dev, scripts: _scripts, private: _private, ...published } = pkg
     await writeJson(join(dir, 'package.json'), {
       ...published,
       version,
       // No `./`: npm rewrites one on publish, warning each time.
       bin: binPaths(pkg.bin),
-      ...(pkg.exports === undefined
-        ? {}
-        : { exports: shippedExports(pkg.exports as Record<string, unknown>, files) }),
+      ...(pkg.exports === undefined ? {} : { exports: typedExports(exports) }),
+      ...(typeof pkg['types'] === 'string' ? { types: declarationOf(pkg['types']) } : {}),
       dependencies: atRelease(pkg.dependencies, version),
       peerDependencies: atRelease(pkg.peerDependencies, `^${version}`),
-      files: [...files, 'LICENSE'],
+      files: [...files, ...(existsSync(join(dir, TYPES)) ? [TYPES] : []), 'LICENSE'],
       repository: { ...REPOSITORY, directory: `packages/${entry.name}` },
       homepage: `${REPO_URL}/tree/main/packages/${entry.name}#readme`,
       bugs: `${REPO_URL}/issues`,

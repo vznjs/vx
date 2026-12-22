@@ -7,3 +7,4 @@ src/history-server.ts
 src/history-view.ts
 src/index.ts
 src/timings-file.ts
+types/index.d.ts

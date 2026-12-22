@@ -42,8 +42,11 @@ import {
   untracedReason,
 } from '../sandbox/index.js'
 import {
+  baseBranchEnvRefusal,
   buildPackageGraph,
+  cacheScopeEnvError,
   findWorkspaceRoot,
+  isCacheScope,
   lockedDependencies,
   lockfilePath,
   resolveCacheDir,
@@ -204,6 +207,13 @@ export async function collectInfo(cwd: string, opts: CollectInfoOptions = {}): P
   }
 }
 
+/** Settings that are any string to the table, and the rule each is read by: why it refuses a value. */
+const OWN_GRAMMAR: Readonly<Record<string, (raw: string) => string | null>> = {
+  'cache.policy': cachePolicyEnvRefusal,
+  baseBranch: baseBranchEnvRefusal,
+  'cache.scope': (raw) => (isCacheScope(raw) ? null : cacheScopeEnvError(raw).message),
+}
+
 /** Each set setting variable a run refuses, by path: its name, value and why. */
 function refusedSettings(): Map<string, { name: string; raw: string; reason: string }> {
   const out = new Map<string, { name: string; raw: string; reason: string }>()
@@ -214,9 +224,8 @@ function refusedSettings(): Map<string, { name: string; raw: string; reason: str
     if (raw === undefined || raw === '') continue
     if (parseSettingValue(s.kind, raw) === null)
       out.set(s.path, { name, raw, reason: settingRefusal(s.path, name, raw) })
-    else if (s.path === 'cache.policy') {
-      // A string to the settings table; its grammar is the cache module's.
-      const reason = cachePolicyEnvRefusal(raw)
+    else {
+      const reason = OWN_GRAMMAR[s.path]?.(raw) ?? null
       if (reason !== null) out.set(s.path, { name, raw, reason })
     }
   }
@@ -495,11 +504,9 @@ export function stableSandboxReason(reason: string): string {
   return reason.replace(/srt-mux-\d+-\d+\.sock/g, 'srt-mux-<pid>.sock')
 }
 
-/** The seams a plugin can fill, in pipeline order: the one hook list, less the lifecycle end. */
-const SEAMS = PLUGIN_HOOKS.filter((h) => h !== 'teardown')
-
+/** The seams a plugin can fill, in pipeline order: the one hook list. */
 function filledSeams(p: VxPlugin): string[] {
-  return SEAMS.filter((s) => p[s as keyof VxPlugin] !== undefined)
+  return PLUGIN_HOOKS.filter((s) => p[s as keyof VxPlugin] !== undefined)
 }
 
 /**

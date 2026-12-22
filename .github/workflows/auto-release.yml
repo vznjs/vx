@@ -10,8 +10,8 @@ name: Auto release
 # the rest a patch), then dispatches npm.yml on the tag.
 #
 # A commit is released only when the last release is its ancestor, so an
-# older tree can never get a higher version, and an already tagged one is
-# a no-op. `concurrency` keeps two releases from racing for the same
+# older tree can never get a higher version, and an already published one
+# is a no-op: a run cut short after the tag is finished by the next. `concurrency` keeps two releases from racing for the same
 # number.
 
 on:

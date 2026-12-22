@@ -5,9 +5,11 @@
 // against the pinned key, checks the tarball's SHA-512 against that integrity,
 // and only then extracts, stages beside the old binary and renames over it. The
 // signature proves the bytes are npm's: the serving host cannot mint it
-// (pnpm/get checks the same). A package-manager install is upgraded by that
-// manager, never by renaming over its file. vx never installs Node or a package
-// manager. Handed a call by a global vx, the project's vx moves that global too
+// (pnpm/get checks the same). In a project it writes the version into every
+// package.json that lists vx or a plugin, and nothing else: the install, the
+// lockfile and catalogs are the package manager's (M 2026-12-22). A global a
+// package manager installed goes through that manager, never by renaming over
+// its file. vx never installs Node or a package manager. Handed a call by a global vx, the project's vx moves that global too
 // (`upgradeGlobal`). `upgrade`, not `update`, as bun and deno name it.
 
 import {
@@ -23,7 +25,7 @@ import { access, chmod, chown, link, mkdtemp, rename, rm, stat } from 'node:fs/p
 import path from 'node:path'
 import { flagHint, refuse, seeHelp } from './help.js'
 import { resolveRegistry, type Registry } from './registry.js'
-import { UserError } from '../util/index.js'
+import { homeDir, UserError } from '../util/index.js'
 import * as ui from '../ui/index.js'
 import { sayNotice } from '../ui/index.js'
 import { findWorkspaceRoot, readLockfile } from '../workspace/index.js'
@@ -157,14 +159,19 @@ async function fetchOrRefuse(
   verb: string,
   quiet: AbortController,
   silenceMs: number,
+  registry: Registry,
 ): Promise<Response> {
   const watch = silenceWatch(silenceMs, () => quiet.abort(silence(silenceMs)))
   try {
-    return await fetch(url, { ...init, signal: quiet.signal })
+    return await fetch(url, { ...init, ...registry.net?.(url), signal: quiet.signal })
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     throw new UserError(
-      `${verb}: could not reach ${new URL(url).host} to ${what} (${message}) — check the network or the proxy and re-run`,
+      `${verb}: could not reach ${new URL(url).host} to ${what} (${message}) — ${
+        /certificate|CERT/.test(`${message} ${String((err as { code?: unknown }).code)}`)
+          ? 'name the file of the certificate authority that signed it in NODE_EXTRA_CA_CERTS'
+          : 'check the network or the proxy'
+      } and re-run`,
     )
   } finally {
     watch.stop()
@@ -237,11 +244,12 @@ export async function fetchManifest(
     verb,
     quiet,
     silenceMs,
+    registry,
   )
   if (!res.ok) {
     quiet.abort()
     throw new UserError(
-      `${verb}: could not read ${pkg}@${spec} from ${new URL(url).host} (${res.status})${res.status === 404 && spec !== 'latest' ? ` — is ${spec} a published version?` : ''}${res.status === 401 || res.status === 403 ? ' — check the registry credentials in .npmrc or bunfig.toml' : ''}`,
+      `${verb}: could not read ${pkg}@${spec} from ${new URL(url).host} (${res.status})${res.status === 404 && spec !== 'latest' ? ` — is ${spec} a published version?` : ''}${res.status === 401 || res.status === 403 ? ' — check the registry credentials in .npmrc, .yarnrc.yml or bunfig.toml' : ''}`,
     )
   }
   // A body that is not JSON (a captive portal's page, a proxy's error
@@ -351,6 +359,7 @@ async function downloadVerified(
     'vx upgrade',
     quiet,
     silenceMs,
+    registry,
   )
   if (!res.ok) {
     quiet.abort()
@@ -551,17 +560,30 @@ export async function replaceBinary(
   )
 }
 
-/** How a package manager installed this vx: who owns it, and where to run the update. */
-export interface ManagedInstall {
+/** A vx in its package manager's own global tree. */
+export interface GlobalInstall {
   manager: 'npm' | 'pnpm' | 'bun' | 'yarn'
-  /** `global`: the manager's own global tree; `project`: a dependency of `cwd`'s package.json. */
-  scope: 'global' | 'project'
+  scope: 'global'
+  /** Where to run the update; `''` for one not installed yet (`vx init`). */
   cwd: string
-  /** The project field that lists `@vzn/vx`. */
-  field?: 'dependencies' | 'devDependencies' | 'optionalDependencies'
-  /** The `@vzn/vx-*` plugins the same package.json lists from the registry, moved with core. */
-  plugins?: string[]
 }
+
+/** A vx that is a dependency of `cwd`'s package.json. */
+export interface ProjectInstall {
+  scope: 'project'
+  cwd: string
+}
+
+/** An install the package manager runs: a global, or what `vx init` adds to a project. */
+export type ManagedInstall =
+  | GlobalInstall
+  | (ProjectInstall & {
+      manager: GlobalInstall['manager']
+      /** The project field that lists `@vzn/vx`. */
+      field?: 'dependencies' | 'devDependencies' | 'optionalDependencies'
+      /** The `@vzn/vx-*` plugins installed with core. */
+      plugins?: string[]
+    })
 
 const FIELDS = ['devDependencies', 'dependencies', 'optionalDependencies'] as const
 
@@ -598,10 +620,10 @@ function lockText(file: string): string {
   }
 }
 
-/** The field of `dir`'s package.json that lists `@vzn/vx`, if one does. */
-function listingField(dir: string): ManagedInstall['field'] | undefined {
+/** Whether `dir`'s package.json lists `@vzn/vx`. */
+function listsVx(dir: string): boolean {
   const pkg = readJson(path.join(dir, 'package.json'))
-  return FIELDS.find((f) => {
+  return FIELDS.some((f) => {
     const deps = pkg?.[f]
     return typeof deps === 'object' && deps !== null && PACKAGE in deps
   })
@@ -610,42 +632,8 @@ function listingField(dir: string): ManagedInstall['field'] | undefined {
 /** A release's platform binary, which the launcher pulls in itself: no plugin. */
 const PLATFORM = /^@vzn\/vx-(?:darwin|linux)-(?:x64|arm64)$/
 
-/**
- * The `@vzn/vx-*` plugins `dir`'s package.json lists from the registry
- * (`workspace:` and `file:` are the repo's own). Every @vzn package releases
- * together, so they move with core; one in another dependency field is refused.
- */
-function pluginsBeside(dir: string, field: NonNullable<ManagedInstall['field']>): string[] {
-  const pkg = readJson(path.join(dir, 'package.json'))
-  const plugins: string[] = []
-  for (const f of FIELDS) {
-    const deps = pkg?.[f]
-    if (typeof deps !== 'object' || deps === null) continue
-    for (const [name, spec] of Object.entries(deps as Record<string, unknown>)) {
-      if (!name.startsWith(`${PACKAGE}-`) || PLATFORM.test(name)) continue
-      if (typeof spec !== 'string' || /^(?:workspace|file|link|portal):/.test(spec)) continue
-      if (f !== field) {
-        throw new UserError(
-          `vx upgrade: ${name} is in ${f} and ${PACKAGE} in ${field}; list them in one field so one install moves them together`,
-        )
-      }
-      plugins.push(name)
-    }
-  }
-  return plugins.sort()
-}
-
-/** The version of `pkg` installed where `dir` resolves it, if any. */
-function installedVersion(dir: string, pkg: string): string | undefined {
-  for (let d = dir; ; d = path.dirname(d)) {
-    const v = readJson(path.join(d, 'node_modules', pkg, 'package.json'))?.['version']
-    if (typeof v === 'string') return v
-    if (path.dirname(d) === d) return undefined
-  }
-}
-
-/** The project's package manager: its lockfile, then `packageManager`, then the tree's shape. */
-export function projectManager(dir: string, execPath: string): ManagedInstall['manager'] {
+/** The project's package manager: its lockfile, then what package.json names, then the tree's shape. */
+export function projectManager(dir: string, execPath: string): GlobalInstall['manager'] {
   for (let d = dir; ; d = path.dirname(d)) {
     if (existsSync(path.join(d, 'pnpm-lock.yaml'))) return 'pnpm'
     if (existsSync(path.join(d, 'bun.lock')) || existsSync(path.join(d, 'bun.lockb'))) return 'bun'
@@ -681,12 +669,12 @@ function cacheRunner(p: string): string {
 /**
  * The one-off runner of `dir`'s package manager, for a hint that names a
  * package to run: the workspace's own, never one it does not use. Yarn 1 has
- * no `dlx`, so its users get npm's, which comes with Node.
+ * no `dlx`, and Yarn 2+'s keeps packages zipped, where no Bun reads them: its
+ * users get npm's, which comes with Node.
  */
 export function workspaceRunner(dir: string, execPath = process.execPath): string {
   const manager = projectManager(dir, execPath)
-  if (manager === 'yarn') return isYarnBerry(dir) ? 'yarn dlx' : 'npx'
-  return { npm: 'npx', pnpm: 'pnpm dlx', bun: 'bunx' }[manager]
+  return { npm: 'npx', pnpm: 'pnpm dlx', bun: 'bunx', yarn: 'npx' }[manager]
 }
 
 /**
@@ -698,17 +686,46 @@ export function workspaceRunner(dir: string, execPath = process.execPath): strin
 export function globalManager(
   dir: string | null,
   execPath: string,
-  asked?: ManagedInstall['manager'],
+  asked?: GlobalInstall['manager'],
   onPath: (bin: string) => boolean = (bin) => Bun.which(bin) !== null,
-): ManagedInstall['manager'] {
+): GlobalInstall['manager'] {
   // The manager that started vx, or installed it, is there.
   if (asked !== undefined && !(asked === 'yarn' && dir !== null && isYarnBerry(dir))) return asked
   const own = dir === null ? undefined : projectManager(dir, execPath)
   const fit = [own, 'npm', 'pnpm', 'bun', 'yarn'].filter(
-    (m): m is ManagedInstall['manager'] =>
+    (m): m is GlobalInstall['manager'] =>
       m !== undefined && !(m === 'yarn' && dir !== null && isYarnBerry(dir)),
   )
   return fit.find(onPath) ?? fit[0]!
+}
+
+/**
+ * Yarn 2+ installing without a node_modules (Plug'n'Play, its default): vx's
+ * plugins are imported from one, and init wrote a workspace file that could
+ * not load.
+ */
+export function withoutNodeModules(dir: string): boolean {
+  const linker = (d: string): unknown => {
+    const v: unknown = Bun.YAML.parse(lockText(path.join(d, '.yarnrc.yml')))
+    return typeof v === 'object' && v !== null
+      ? (v as Record<string, unknown>)['nodeLinker']
+      : undefined
+  }
+  let named: unknown = process.env['YARN_NODE_LINKER']
+  try {
+    for (let d = dir; named === undefined; d = path.dirname(d)) {
+      named = linker(d)
+      if (path.dirname(d) === d) break
+    }
+    named ??= linker(homeDir() ?? dir)
+  } catch {
+    // quiet: a file that is not YAML is Yarn's to refuse
+    return false
+  }
+  return (
+    (named === undefined || named === 'pnp') &&
+    (isYarnBerry(dir) || existsSync(path.join(dir, '.pnp.cjs')))
+  )
 }
 
 /**
@@ -729,16 +746,25 @@ function isYarnBerry(dir: string): boolean {
 }
 
 /**
- * A package.json's `packageManager`, read as Bun reads the file (comments, a
+ * A package.json's `packageManager`, else `devEngines.packageManager`, read as Bun reads the file (comments, a
  * trailing comma): `vx init` asks it of a manifest only Bun may parse, and a
  * file that parses as nothing names no manager.
  */
 function declaredManager(file: string): unknown {
   try {
     const v: unknown = Bun.JSONC.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''))
-    return typeof v === 'object' && v !== null
-      ? (v as Record<string, unknown>)['packageManager']
-      : undefined
+    if (typeof v !== 'object' || v === null) return undefined
+    const { packageManager, devEngines } = v as Record<string, unknown>
+    if (packageManager !== undefined) return packageManager
+    // One, or a list to pick from: `name@<first version in the range>`, as
+    // `packageManager` writes it.
+    const wanted = (devEngines as { packageManager?: unknown } | undefined)?.packageManager
+    for (const w of Array.isArray(wanted) ? wanted : [wanted]) {
+      const { name, version } = (w ?? {}) as { name?: unknown; version?: unknown }
+      if (typeof name !== 'string' || !/^(?:npm|pnpm|yarn|bun)$/.test(name)) continue
+      return `${name}@${typeof version === 'string' ? version.replace(/^\D+/, '') : ''}`
+    }
+    return undefined
   } catch {
     return undefined
   }
@@ -758,7 +784,10 @@ function underEnv(name: string, tail: string): string | undefined {
  * `cwd`, for hoisted workspaces). A manager's cache (npx, bunx) is refused:
  * nothing to upgrade.
  */
-export function managedInstall(execPath: string, cwd: string): ManagedInstall | null {
+export function managedInstall(
+  execPath: string,
+  cwd: string,
+): GlobalInstall | ProjectInstall | null {
   const owner = npmOwnedBinary(execPath)
   if (owner === null) return null
   const p = execPath.split(path.sep).join('/')
@@ -795,21 +824,13 @@ export function managedInstall(execPath: string, cwd: string): ManagedInstall | 
   if (layout !== null)
     return { manager: 'pnpm', scope: 'global', cwd: `${pnpmHome}${layout[0].slice(0, -1)}` }
   if (/\/yarn\/global\//.test(p)) return { manager: 'yarn', scope: 'global', cwd: root }
-  const field = listingField(root)
-  if (field !== undefined) {
-    const plugins = pluginsBeside(root, field)
-    return { manager: projectManager(root, execPath), scope: 'project', cwd: root, field, plugins }
-  }
+  if (listsVx(root)) return { scope: 'project', cwd: root }
   for (
     let d = path.resolve(cwd);
     d === root || d.startsWith(`${root}${path.sep}`);
     d = path.dirname(d)
   ) {
-    const f = listingField(d)
-    if (f !== undefined) {
-      const plugins = pluginsBeside(d, f)
-      return { manager: projectManager(d, execPath), scope: 'project', cwd: d, field: f, plugins }
-    }
+    if (listsVx(d)) return { scope: 'project', cwd: d }
     if (path.dirname(d) === d) break
   }
   // npm's global tree: `<prefix>/lib/node_modules` (nvm, volta, Homebrew alike).
@@ -829,7 +850,11 @@ export function managedInstall(execPath: string, cwd: string): ManagedInstall | 
  * project from `cwd` up, else the global dir, whose `@vzn/vx` links to
  * this very binary.
  */
-function virtualStoreOwner(execPath: string, p: string, cwd: string): ManagedInstall | undefined {
+function virtualStoreOwner(
+  execPath: string,
+  p: string,
+  cwd: string,
+): GlobalInstall | ProjectInstall | undefined {
   const real = (f: string): string | undefined => {
     try {
       return realpathSync(f)
@@ -847,11 +872,7 @@ function virtualStoreOwner(execPath: string, p: string, cwd: string): ManagedIns
     return pkg !== undefined && self !== undefined && real(path.join(pkg, '..', ...tail)) === self
   }
   for (let d = path.resolve(cwd); ; d = path.dirname(d)) {
-    const field = listingField(d)
-    if (field !== undefined && reaches(d)) {
-      const plugins = pluginsBeside(d, field)
-      return { manager: 'pnpm', scope: 'project', cwd: d, field, plugins }
-    }
+    if (listsVx(d) && reaches(d)) return { scope: 'project', cwd: d }
     if (path.dirname(d) === d) break
   }
   const store = p.lastIndexOf('/store/')
@@ -916,20 +937,16 @@ export function upgradeArgv(install: ManagedInstall, version: string): string[] 
   const specs = [PACKAGE, ...(install.plugins ?? [])]
     .filter((p) => !catalogued.has(p))
     .map((p) => `${p}@${version}`)
-  // Every one comes from a catalog `setCatalogs` moved: the install links it.
+  // Every one comes from a catalog: the install links it.
   if (specs.length === 0) return [manager, 'install']
   const argv = manager === 'npm' ? ['npm', 'install', ...specs] : [manager, 'add', ...specs]
   if (flag !== '') argv.push(flag)
+  // Listed is not installed: NODE_ENV=production and npm's `omit` left vx out.
+  if (manager === 'npm' && field !== 'dependencies')
+    argv.push(`--include=${field === 'devDependencies' ? 'dev' : 'optional'}`)
   // npm writes `^<version>` over an exact pin; pnpm, bun and yarn 1 keep it.
-  const listed = (
-    readJson(path.join(install.cwd, 'package.json'))?.[field] as Record<string, unknown> | undefined
-  )?.[PACKAGE]
-  if (
-    manager === 'npm' &&
-    typeof listed === 'string' &&
-    /^=?v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(listed.trim())
-  )
-    argv.push('--save-exact')
+  // Mixed forms: all exact here, `settleArgv` gives the ranges back.
+  if (manager === 'npm' && npmForms(install).exact.length > 0) argv.push('--save-exact')
   // pnpm refuses an `add` at a workspace's root without saying it means the root.
   if (manager === 'pnpm' && existsSync(path.join(install.cwd, 'pnpm-workspace.yaml')))
     argv.push('--workspace-root')
@@ -944,14 +961,10 @@ export function upgradeArgv(install: ManagedInstall, version: string): string[] 
   return argv
 }
 
-/**
- * The packages `install` moves that its package.json lists from a catalog
- * (`catalog:`, `catalog:<name>`), each with its catalog's name (`''` the
- * default). An `add` of one wrote a plain version over `catalog:` and left
- * the catalog as it was, so every other member listing it kept the old
- * release: two vx releases in one workspace.
- */
-function cataloguedNames(install: ManagedInstall): Map<string, string> {
+const EXACT = /^=?v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
+
+/** The specs `install`'s package.json lists for what it moves; none for a global. */
+function listedSpecs(install: ManagedInstall): Map<string, string> {
   const out = new Map<string, string>()
   if (install.scope !== 'project') return out
   const deps = readJson(path.join(install.cwd, 'package.json'))?.[
@@ -960,224 +973,100 @@ function cataloguedNames(install: ManagedInstall): Map<string, string> {
   if (typeof deps !== 'object' || deps === null) return out
   for (const name of [PACKAGE, ...(install.plugins ?? [])]) {
     const spec = (deps as Record<string, unknown>)[name]
-    const m = typeof spec === 'string' ? /^catalog:(.*)$/.exec(spec.trim()) : null
-    if (m === null) continue
-    const catalog = m[1]!.trim()
-    out.set(name, catalog === 'default' ? '' : catalog)
+    if (typeof spec === 'string') out.set(name, spec.trim())
   }
   return out
 }
 
-/** The nearest `file` from `dir` up, if any. */
-function findUp(dir: string, file: string, holds?: (f: string) => boolean): string | undefined {
-  for (let d = dir; ; d = path.dirname(d)) {
-    const f = path.join(d, file)
-    if (existsSync(f) && (holds === undefined || holds(f))) return f
-    if (path.dirname(d) === d) return undefined
-  }
+/** What `install` moves, by the form its pin has; one not listed yet follows core's. */
+function npmForms(install: ManagedInstall): { exact: string[]; ranged: string[] } {
+  const specs = listedSpecs(install)
+  const names = [PACKAGE, ...(install.scope === 'project' ? (install.plugins ?? []) : [])]
+  const isExact = (n: string): boolean => EXACT.test(specs.get(n) ?? specs.get(PACKAGE) ?? '')
+  return { exact: names.filter(isExact), ranged: names.filter((n) => !isExact(n)) }
 }
 
 /**
- * `text` (YAML: pnpm-workspace.yaml, .yarnrc.yml) with `pkg` set to `version`
- * in `catalog` (`''` the default), or undefined where it holds no such entry.
- * A text edit, so the file keeps its comments and order; a range keeps its
- * `^` or `~`.
+ * The packages `install` holds that its package.json lists from a catalog: an
+ * `add` of one would write a plain version over `catalog:`.
  */
-export function setYamlCatalog(
-  text: string,
-  catalog: string,
-  pkg: string,
-  version: string,
-): string | undefined {
-  const lines = text.split('\n')
-  const indent = (l: string): number => l.length - l.trimStart().length
-  const blank = (l: string): boolean => l.trim() === '' || l.trimStart().startsWith('#')
-  const key = (k: string): RegExp =>
-    new RegExp(`^(\\s*)(["']?)${k.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}\\2\\s*:(.*)$`)
-  // The line of `k` among the mapping's children in [from, to), and its end.
-  const child = (from: number, to: number, k: string): [number, number] | undefined => {
-    const first = lines.slice(from, to).findIndex((l) => !blank(l))
-    if (first === -1) return undefined
-    const at = indent(lines[from + first]!)
-    for (let i = from + first; i < to; i++) {
-      const l = lines[i]!
-      if (blank(l) || indent(l) !== at || !key(k).test(l)) continue
-      let end = i + 1
-      while (end < to && (blank(lines[end]!) || indent(lines[end]!) > at)) end++
-      return [i, end]
-    }
-    return undefined
-  }
-  const paths = catalog === '' ? [['catalog'], ['catalogs', 'default']] : [['catalogs', catalog]]
-  for (const walk of paths) {
-    let span: [number, number] | undefined = [-1, lines.length]
-    for (const k of walk) {
-      span = span && child(span[0] + 1, span[1], k)
-      // A mapping holds nothing on its own line but a comment: `catalog: {…}` is not read.
-      if (span !== undefined && !/^\s*(#.*)?$/.test(key(k).exec(lines[span[0]]!)![3]!))
-        span = undefined
-    }
-    const entry = span && child(span[0] + 1, span[1], pkg)
-    if (entry === undefined) continue
-    const line = lines[entry[0]]!
-    const m = /^(\s*)(["']?)([^"'#\s]*)\2(\s*(?:#.*)?)$/.exec(key(pkg).exec(line)![3]!)
-    if (m === null || m[3] === '') continue
-    const range = /^[\^~]/.exec(m[3]!)?.[0] ?? ''
-    lines[entry[0]] =
-      line.slice(0, line.length - key(pkg).exec(line)![3]!.length) +
-      `${m[1]}${m[2]}${range}${version}${m[2]}${m[4]}`
-    return lines.join('\n')
-  }
-  return undefined
+function cataloguedNames(install: ManagedInstall): Set<string> {
+  return new Set(
+    [...listedSpecs(install)].filter(([, s]) => s.startsWith('catalog:')).map(([n]) => n),
+  )
 }
 
-/** `pkg`'s entry in a Bun root package.json's `catalog`, set to `version`; false where it has none. */
-function setJsonCatalog(
-  json: Record<string, unknown>,
-  catalog: string,
-  pkg: string,
-  version: string,
-): boolean {
-  const at = (o: unknown, ...keys: string[]): unknown =>
-    keys.reduce<unknown>(
-      (v, k) =>
-        typeof v === 'object' && v !== null ? (v as Record<string, unknown>)[k] : undefined,
-      o,
-    )
-  const tables =
-    catalog === ''
-      ? [
-          at(json, 'workspaces', 'catalog'),
-          at(json, 'catalog'),
-          at(json, 'workspaces', 'catalogs', 'default'),
-          at(json, 'catalogs', 'default'),
-        ]
-      : [at(json, 'workspaces', 'catalogs', catalog), at(json, 'catalogs', catalog)]
-  for (const t of tables) {
-    const old = at(t, pkg)
-    if (typeof old !== 'string') continue
-    ;(t as Record<string, unknown>)[pkg] = `${/^[\^~]/.exec(old)?.[0] ?? ''}${version}`
-    return true
-  }
-  return false
+/** A release's own specs, which name no registry version: `workspace:`, `file:` and the like. */
+const LOCAL = /^(?:workspace|file|link|portal):/
+
+/** A package.json that names another version of vx or a plugin. */
+interface StaleManifest {
+  file: string
+  /** From the workspace root. */
+  rel: string
+  /** Its text with the version written in, or undefined where every spec has none to change. */
+  next?: string
+  /** What it lists by no version (`catalog:`, `latest`), each with its spec. */
+  unversioned: [string, string][]
 }
 
 /**
- * Set every catalogued package `install` moves to `version` in its catalog
- * file (pnpm-workspace.yaml, Bun's root package.json, .yarnrc.yml), so the
- * install that follows moves every member listing it. The file, or
- * undefined where nothing is catalogued. Written only once every entry is found.
+ * Every package.json that names vx or a plugin at another version: the one that
+ * lists this vx, the root's and every project's. Every @vzn package releases
+ * together, so all move, each pin keeping its `^` or `~`.
  */
-export function setCatalogs(install: ManagedInstall, version: string): string | undefined {
-  const catalogued = cataloguedNames(install)
-  if (catalogued.size === 0) return undefined
-  const json = install.manager === 'bun'
-  const file = json
-    ? findUp(install.cwd, 'package.json', (f) => {
-        const pkg = readJson(f)
-        return pkg !== null && ('workspaces' in pkg || 'catalog' in pkg || 'catalogs' in pkg)
-      })
-    : findUp(install.cwd, install.manager === 'yarn' ? '.yarnrc.yml' : 'pnpm-workspace.yaml')
-  const missing = (pkg: string, catalog: string): UserError =>
-    new UserError(
-      `vx upgrade: ${pkg} is listed as "catalog:${catalog}", and ${file ?? 'no catalog file'} holds no such entry — add it there, then run vx upgrade again`,
-    )
-  if (file === undefined) {
-    const [pkg, catalog] = [...catalogued][0]!
-    throw missing(pkg, catalog)
-  }
-  const text = readFileSync(file, 'utf8')
-  if (json) {
-    const parsed = readJson(file)!
-    for (const [pkg, catalog] of catalogued) {
-      if (!setJsonCatalog(parsed, catalog, pkg, version)) throw missing(pkg, catalog)
-    }
-    const tab = /^[ \t]+(?=")/m.exec(text)?.[0] ?? '  '
-    const next = JSON.stringify(parsed, null, tab) + (text.endsWith('\n') ? '\n' : '')
-    if (next !== text) writeFileSync(file, next)
-    return file
-  }
-  // pnpm 12.15+ may keep a catalog in a file pnpm-workspace.yaml's `include`
-  // names; told to add the entry to pnpm-workspace.yaml, the user was sent
-  // where pnpm refuses a delegated setting.
-  const texts = new Map([[file, text]])
-  if (install.manager === 'pnpm') {
-    for (const f of pnpmIncludes(text)) {
-      const at = path.resolve(path.dirname(file), f)
-      try {
-        texts.set(at, readFileSync(at, 'utf8'))
-      } catch {}
-    }
-  }
-  const next = new Map(texts)
-  for (const [pkg, catalog] of catalogued) {
-    const hit = [...next].find(([, t]) => setYamlCatalog(t, catalog, pkg, version) !== undefined)
-    if (hit === undefined) throw missing(pkg, catalog)
-    next.set(hit[0], setYamlCatalog(hit[1], catalog, pkg, version)!)
-  }
-  const written = [...next].filter(([f, t]) => t !== texts.get(f))
-  for (const [f, t] of written) writeFileSync(f, t)
-  return written.length === 0 ? file : written.map(([f]) => f).join(', ')
-}
-
-/** The local files pnpm-workspace.yaml's `include` names (`./`, `../`), as written. */
-function pnpmIncludes(text: string): string[] {
-  if (!text.includes('include')) return []
-  let doc: unknown
-  try {
-    doc = Bun.YAML.parse(text)
-  } catch {
-    return []
-  }
-  const include =
-    typeof doc === 'object' && doc !== null
-      ? (doc as Record<string, unknown>)['include']
-      : undefined
-  if (typeof include !== 'object' || include === null) return []
-  return Object.keys(include).filter((k) => /^\.\.?\//.test(k))
-}
-
-/**
- * Set every other project's own pin of a package `install` moves to
- * `version`, keeping its `^` or `~`; the files written. The manager's `add`
- * at the root moved the root's listing only, so a member pinning vx kept the
- * old release: two vx releases in one workspace. A pin `version` already
- * satisfies, a `catalog:` or a protocol (`workspace:`, `link:`) is left.
- */
-export async function setMemberPins(install: ManagedInstall, version: string): Promise<string[]> {
-  if (install.scope !== 'project') return []
-  const root = await findWorkspaceRoot(install.cwd).catch(() => null)
+async function staleManifests(cwd: string, version: string): Promise<StaleManifest[]> {
+  const root = await findWorkspaceRoot(cwd).catch(() => null)
   const lock = root === null ? null : await readLockfile(root).catch(() => null)
-  if (root === null || lock === null) return []
-  const names = [PACKAGE, ...(install.plugins ?? [])]
-  const written: string[] = []
-  for (const dir of Object.keys(lock.projects)) {
-    const file = path.join(root, dir, 'package.json')
-    if (path.dirname(file) === path.resolve(install.cwd)) continue
+  const base = root ?? cwd
+  const dirs = new Set([path.resolve(cwd), path.resolve(base)])
+  for (const dir of Object.keys(lock?.projects ?? {})) dirs.add(path.resolve(base, dir))
+  const stale: StaleManifest[] = []
+  for (const dir of dirs) {
+    const file = path.join(dir, 'package.json')
     const pkg = readJson(file)
     if (pkg === null) continue
+    const text = readFileSync(file, 'utf8')
+    let next = text
     let moved = false
-    for (const field of ['dependencies', 'devDependencies', 'optionalDependencies'] as const) {
+    const unversioned: [string, string][] = []
+    for (const field of FIELDS) {
       const deps = pkg[field]
       if (typeof deps !== 'object' || deps === null) continue
-      for (const name of names) {
-        const spec = (deps as Record<string, unknown>)[name]
-        const pin =
-          typeof spec === 'string'
-            ? /^([\^~]?)=?v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.exec(spec.trim())
-            : null
-        if (pin === null || Bun.semver.satisfies(version, spec as string)) continue
-        ;(deps as Record<string, unknown>)[name] = `${pin[1]}${version}`
-        moved = true
+      for (const [name, listed] of Object.entries(deps as Record<string, unknown>)) {
+        if (name !== PACKAGE && (!name.startsWith(`${PACKAGE}-`) || PLATFORM.test(name))) continue
+        if (typeof listed !== 'string' || LOCAL.test(listed)) continue
+        const spec = listed.trim()
+        const range = /^([\^~]?)=?v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.exec(spec)?.[1]
+        if (range === undefined) {
+          // `satisfies` takes a spec that is no range (`catalog:`) as one that holds.
+          const allows = /^[*<>=^~v\d]/.test(spec) && Bun.semver.satisfies(version, spec)
+          if (!allows) unversioned.push([name, spec])
+        } else if (spec !== `${range}${version}`) {
+          ;(deps as Record<string, unknown>)[name] = `${range}${version}`
+          // Beside its own name only: the file keeps its layout.
+          next = next.replaceAll(
+            new RegExp(`("${name}"\\s*:\\s*)${RegExp.escape(JSON.stringify(listed))}`, 'g'),
+            (_, key: string) => `${key}"${range}${version}"`,
+          )
+          moved = true
+        }
       }
     }
-    if (!moved) continue
-    const text = readFileSync(file, 'utf8')
-    const tab = /^[ \t]+(?=")/m.exec(text)?.[0] ?? '  '
-    writeFileSync(file, JSON.stringify(pkg, null, tab) + (text.endsWith('\n') ? '\n' : ''))
-    written.push(path.relative(root, file))
+    if (!moved && unversioned.length === 0) continue
+    // The same name and pin elsewhere (`overrides`), or an escape in the text.
+    if (moved && !Bun.deepEquals(JSON.parse(next.replace(/^\uFEFF/, '')), pkg)) {
+      const tab = /^[ \t]+(?=")/m.exec(text)?.[0] ?? '  '
+      next = JSON.stringify(pkg, null, tab) + (text.endsWith('\n') ? '\n' : '')
+    }
+    stale.push({
+      file,
+      rel: path.relative(base, file),
+      ...(moved ? { next } : {}),
+      unversioned,
+    })
   }
-  return written
+  return stale
 }
 
 /**
@@ -1186,8 +1075,17 @@ export async function setMemberPins(install: ManagedInstall, version: string): P
  * it re-resolved a peer set (`metro-config@0.83.3(bufferutil)(utf-8-validate)`)
  * and kept the old one linked, so the lockfile plugin refused the next run.
  * A plain install links what the lockfile names, and is a no-op otherwise.
+ * npm writes one form over every pin of an install: with exact ones and ranges
+ * beside each other, the ranges are written by a second.
  */
-export function settleArgv(install: ManagedInstall): string[] | undefined {
+export function settleArgv(install: ManagedInstall, version: string): string[] | undefined {
+  if (install.manager === 'npm' && install.scope === 'project') {
+    const { exact, ranged } = npmForms(install)
+    if (exact.length === 0 || ranged.length === 0) return undefined
+    return upgradeArgv(install, version).filter(
+      (a) => a !== '--save-exact' && !exact.some((n) => a === `${n}@${version}`),
+    )
+  }
   return install.manager === 'pnpm' && install.scope === 'project' ? ['pnpm', 'install'] : undefined
 }
 
@@ -1209,20 +1107,66 @@ export async function targetVersion(tag: string | undefined, verb = 'vx upgrade'
 }
 
 /**
- * Run the package manager owning a vx at `current` to bring it to `version`; vx
- * never installs one. `step` names the install when two move. `latest`:
- * `version` is the registry's latest (`refuseOlderLatest`).
+ * Write `version` into the package.json files of the project a vx at `current`
+ * belongs to, and nothing else: the install is the package manager's, and so is
+ * a catalog. `step` names the install when two move; `latest`: `version` is the
+ * registry's latest (`refuseOlderLatest`).
  */
-export async function upgradeManaged(
-  install: ManagedInstall,
+export async function upgradeProject(
+  install: ProjectInstall,
   version: string,
   current = VERSION,
   step = '',
   latest = false,
-): Promise<boolean> {
+): Promise<void> {
   if (latest) refuseOlderLatest(version, current)
-  const plugins = install.plugins ?? []
-  if (version === current && plugins.every((p) => installedVersion(install.cwd, p) === version)) {
+  const stale = await staleManifests(install.cwd, version)
+  const written = stale.filter((m) => m.next !== undefined)
+  if (written.length === 0 && version === current) {
+    ui.print('out', ui.status('info', 'vx upgrade', `${step}already at ${current}`))
+    return
+  }
+  for (const { file, next } of written) writeFileSync(file, next!)
+  const left = stale.flatMap((m) =>
+    m.unversioned.map(([name, spec]) => [
+      `${m.rel} lists ${name} as "${spec}": no version there to change`,
+    ]),
+  )
+  const nothing = written.length === 0 && left.length > 0
+  ui.print(
+    'out',
+    ui.status(
+      'info',
+      'vx upgrade',
+      written.length > 0
+        ? `${step}${version === current ? 'package.json' : current} → ${version}`
+        : nothing
+          ? `${step}wrote nothing for ${version}`
+          : `${step}package.json is at ${version} already`,
+    ),
+    ui.text(
+      ...(written.length === 0
+        ? []
+        : [[ui.dim('written to '), written.map((m) => m.rel).join(', ')]]),
+      ...left,
+      ...(nothing ? [] : [[ui.dim('now install, then run '), ui.cmd('vx lock')]]),
+    ),
+  )
+}
+
+/**
+ * Run the package manager owning a global vx at `current` to bring it to
+ * `version`; vx never installs one. `step` and `latest` as in `upgradeProject`.
+ */
+export function upgradeManaged(
+  install: GlobalInstall,
+  version: string,
+  current = VERSION,
+  step = '',
+  latest = false,
+): boolean {
+  if (latest) refuseOlderLatest(version, current)
+  if (version === current) {
     ui.print('out', ui.status('info', 'vx upgrade', `${step}already at ${current}`))
     return false
   }
@@ -1234,48 +1178,27 @@ export async function upgradeManaged(
       `vx upgrade: this vx was installed by ${argv[0]}, which is not on PATH — vx does not install package managers; run it yourself: ${argv.join(' ')} (in ${install.cwd})`,
     )
   }
-  const catalog = setCatalogs(install, version)
-  const pins = await setMemberPins(install, version)
   ui.print(
     'out',
-    ui.status(
-      'info',
-      'vx upgrade',
-      `${step}${version === current ? 'plugins' : current} → ${version}`,
-    ),
-    ui.text(
-      ...(catalog === undefined ? [] : [[ui.dim('catalog set in '), catalog]]),
-      ...(pins.length === 0 ? [] : [[ui.dim('pins set in '), pins.join(', ')]]),
-      [ui.cmd(argv.join(' ')), ui.dim(` in ${install.cwd}`)],
-    ),
+    ui.status('info', 'vx upgrade', `${step}${current} → ${version}`),
+    ui.text([ui.cmd(argv.join(' ')), ui.dim(` in ${install.cwd}`)]),
   )
-  const settle = settleArgv(install)
-  for (const cmd of [argv, settle?.join(' ') === argv.join(' ') ? undefined : settle]) {
-    if (cmd === undefined) continue
-    const proc = Bun.spawnSync({
-      cmd: [bin, ...cmd.slice(1)],
-      cwd: install.cwd,
-      stdio: ['inherit', 'inherit', 'inherit'],
-    })
-    if (proc.exitCode !== 0) {
-      throw new UserError(
-        `vx upgrade: ${cmd.join(' ')} failed (exit ${proc.exitCode}) — ${catalog === undefined && pins.length === 0 ? 'vx changed nothing itself' : `vx changed only ${[...(catalog === undefined ? [] : [catalog]), ...pins].join(', ')}`}${
-          // The install is pinned, so pnpm refuses a release younger than its
-          // minimumReleaseAge rather than mixing releases; its words print above,
-          // so the way out is named.
-          install.manager === 'pnpm'
-            ? `; if pnpm refused a version published within its minimumReleaseAge, list ${[PACKAGE, ...plugins].join(', ')} under minimumReleaseAgeExclude in pnpm-workspace.yaml`
-            : ''
-        }`,
-      )
-    }
+  const proc = Bun.spawnSync({
+    cmd: [bin, ...argv.slice(1)],
+    cwd: install.cwd,
+    stdio: ['inherit', 'inherit', 'inherit'],
+  })
+  if (proc.exitCode !== 0) {
+    throw new UserError(
+      `vx upgrade: ${argv.join(' ')} failed (exit ${proc.exitCode}) — vx changed nothing itself`,
+    )
   }
   return true
 }
 
 /**
  * Replace the binary at `dest` with the verified release `spec` names. `step`
- * and `latest` as in `upgradeManaged`.
+ * and `latest` as in `upgradeProject`.
  */
 export async function upgradeBinary(
   dest: string,
@@ -1349,7 +1272,9 @@ export async function upgradeGlobal(
     }
     const install = managedInstall(from, path.dirname(from))
     if (install === null) await upgradeBinary(from, version, current, 'global ', key, latest)
-    else await upgradeManaged(install, version, current, 'global ', latest)
+    else if (install.scope === 'project')
+      await upgradeProject(install, version, current, 'global ', latest)
+    else upgradeManaged(install, version, current, 'global ', latest)
   })
 }
 
@@ -1376,7 +1301,7 @@ export async function upgradeOnlyGlobal(
     return
   }
   if (install === null) await upgradeBinary(self, version, current, 'global ', undefined, latest)
-  else await upgradeManaged(install, version, current, 'global ', latest)
+  else upgradeManaged(install, version, current, 'global ', latest)
 }
 
 /** `run`, its refusal naming `what` after the verb: a run that moves two installs says which failed. */
@@ -1456,9 +1381,13 @@ export async function upgradeCmd(argv: readonly string[]): Promise<number> {
     await upgradeBoth(handedOffFrom, dest, install, await targetVersion(tag), latest)
     return 0
   }
+  if (install?.scope === 'project') {
+    await upgradeProject(install, await targetVersion(tag), VERSION, '', latest)
+    return 0
+  }
   const moved =
     install !== null
-      ? await upgradeManaged(install, await targetVersion(tag), VERSION, '', latest)
+      ? upgradeManaged(install, await targetVersion(tag), VERSION, '', latest)
       : await upgradeBinary(dest, versionSpec(tag))
   if (moved) await relock(newVx(install, dest))
   return 0
@@ -1472,17 +1401,21 @@ export async function upgradeCmd(argv: readonly string[]): Promise<number> {
 export async function upgradeBoth(
   from: string,
   dest: string,
-  install: ManagedInstall | null,
+  install: GlobalInstall | ProjectInstall | null,
   version: string,
   latest: boolean,
   key: SigningKey = NPM_SIGNING_KEY,
   current = VERSION,
 ): Promise<void> {
-  const moved = await named('project vx', () =>
-    install === null
-      ? upgradeBinary(dest, version, current, 'project ', key, latest)
-      : upgradeManaged(install, version, current, 'project ', latest),
-  )
+  const moved = await named('project vx', async () => {
+    if (install === null)
+      return await upgradeBinary(dest, version, current, 'project ', key, latest)
+    if (install.scope === 'global')
+      return upgradeManaged(install, version, current, 'project ', latest)
+    // Not installed yet, so there is no new vx to lock with.
+    await upgradeProject(install, version, current, 'project ', latest)
+    return false
+  })
   try {
     await upgradeGlobal(from, version, key, latest)
   } finally {
@@ -1495,7 +1428,7 @@ export async function upgradeBoth(
  * `node_modules/.bin/vx` (a store path names the old version). npm's global
  * tree has no `.bin`; its binary keeps its path.
  */
-function newVx(install: ManagedInstall | null, dest: string): string {
+function newVx(install: GlobalInstall | ProjectInstall | null, dest: string): string {
   if (install === null) return dest
   const bin = path.join(install.cwd, 'node_modules', '.bin', 'vx')
   return existsSync(bin) ? bin : dest

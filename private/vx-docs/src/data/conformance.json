@@ -1,6 +1,6 @@
 {
   "coverage": {
-    "ported": 402,
+    "ported": 403,
     "rest": {
       "pending": [
         "affected-config-tasks",
@@ -124,6 +124,7 @@
         "executor-sync-result",
         "flaky",
         "forecast",
+        "foreign-lines.unsafe",
         "foreign-store",
         "forward-args-group",
         "frozen-deleted-config",
@@ -151,6 +152,7 @@
         "init",
         "init-global-berry",
         "init-lockfile-plugin.unsafe",
+        "init-no-global.unsafe",
         "init-next-task",
         "init-no-manifest",
         "inspect-no-create",
@@ -207,6 +209,7 @@
         "placement-async-hints",
         "plan-format",
         "plan-predict",
+        "plan-rebuilt-input",
         "plugin",
         "plugin-cache",
         "plugin-cache-scoped-has",
@@ -227,6 +230,7 @@
         "plugin-setup-warn",
         "plugin-teardown",
         "plugin-templates.unsafe",
+        "plugin-throw-site",
         "plugin-thrown-values",
         "plugin-unknown-options",
         "plugin-warn-secret-mask",
@@ -244,6 +248,7 @@
         "remote-policy-notice",
         "remote-prefetch",
         "remote-sandbox-arm.unsafe",
+        "run-end-lines",
         "run-lock-own-tmpdir",
         "runtime-path-delimiter",
         "sandbox-abort-before-spawn.unsafe",
@@ -477,6 +482,7 @@
         "vx-migrate/named-beside-negation-nx",
         "vx-migrate/no-conflict-markers",
         "vx-migrate/no-install-next",
+        "vx-migrate/node-launcher",
         "vx-migrate/nx",
         "vx-migrate/nx-atomized-outputs",
         "vx-migrate/nx-boundaries",
@@ -1264,14 +1270,14 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 2018,
-        "can": 2018,
-        "of": 2087
+        "pass": 2020,
+        "can": 2020,
+        "of": 2089
       },
       "correctness": {
-        "pass": 1678,
-        "can": 1678,
-        "of": 1739
+        "pass": 1680,
+        "can": 1680,
+        "of": 1741
       },
       "efficiency": {
         "pass": 340,
@@ -1284,9 +1290,9 @@
         "of": 296
       },
       "failure": {
-        "pass": 142,
-        "can": 142,
-        "of": 154
+        "pass": 144,
+        "can": 144,
+        "of": 156
       },
       "affected": {
         "pass": 196,
@@ -1332,13 +1338,13 @@
     "turbo": {
       "all": {
         "pass": 1347,
-        "can": 1756,
-        "of": 2087
+        "can": 1758,
+        "of": 2089
       },
       "correctness": {
         "pass": 1101,
-        "can": 1427,
-        "of": 1739
+        "can": 1429,
+        "of": 1741
       },
       "efficiency": {
         "pass": 246,
@@ -1352,8 +1358,8 @@
       },
       "failure": {
         "pass": 54,
-        "can": 99,
-        "of": 154
+        "can": 101,
+        "of": 156
       },
       "affected": {
         "pass": 151,
@@ -1398,14 +1404,14 @@
     },
     "nx": {
       "all": {
-        "pass": 1388,
-        "can": 1802,
-        "of": 2087
+        "pass": 1389,
+        "can": 1804,
+        "of": 2089
       },
       "correctness": {
-        "pass": 1107,
-        "can": 1461,
-        "of": 1739
+        "pass": 1108,
+        "can": 1463,
+        "of": 1741
       },
       "efficiency": {
         "pass": 281,
@@ -1418,9 +1424,9 @@
         "of": 296
       },
       "failure": {
-        "pass": 81,
-        "can": 109,
-        "of": 154
+        "pass": 82,
+        "can": 111,
+        "of": 156
       },
       "affected": {
         "pass": 143,
@@ -1465,14 +1471,14 @@
     },
     "vite-task": {
       "all": {
-        "pass": 985,
-        "can": 1355,
-        "of": 2087
+        "pass": 986,
+        "can": 1357,
+        "of": 2089
       },
       "correctness": {
-        "pass": 826,
-        "can": 1137,
-        "of": 1739
+        "pass": 827,
+        "can": 1139,
+        "of": 1741
       },
       "efficiency": {
         "pass": 159,
@@ -1485,9 +1491,9 @@
         "of": 296
       },
       "failure": {
-        "pass": 56,
-        "can": 79,
-        "of": 154
+        "pass": 57,
+        "can": 81,
+        "of": 156
       },
       "affected": {
         "pass": 0,
@@ -1533,13 +1539,13 @@
     "nix": {
       "all": {
         "pass": 1074,
-        "can": 1374,
-        "of": 2087
+        "can": 1376,
+        "of": 2089
       },
       "correctness": {
         "pass": 924,
-        "can": 1182,
-        "of": 1739
+        "can": 1184,
+        "of": 1741
       },
       "efficiency": {
         "pass": 150,
@@ -1553,8 +1559,8 @@
       },
       "failure": {
         "pass": 54,
-        "can": 87,
-        "of": 154
+        "can": 89,
+        "of": 156
       },
       "affected": {
         "pass": 0,
@@ -1599,14 +1605,14 @@
     },
     "moon": {
       "all": {
-        "pass": 1224,
-        "can": 1676,
-        "of": 2087
+        "pass": 1225,
+        "can": 1678,
+        "of": 2089
       },
       "correctness": {
-        "pass": 977,
-        "can": 1380,
-        "of": 1739
+        "pass": 978,
+        "can": 1382,
+        "of": 1741
       },
       "efficiency": {
         "pass": 247,
@@ -1619,9 +1625,9 @@
         "of": 296
       },
       "failure": {
-        "pass": 87,
-        "can": 137,
-        "of": 154
+        "pass": 88,
+        "can": 139,
+        "of": 156
       },
       "affected": {
         "pass": 153,
@@ -27205,6 +27211,84 @@
         },
         "moon": {
           "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "failure/relayed-ctrl-c-is-one-stop",
+      "ref": "tysf93",
+      "category": "failure",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "One Ctrl-C under a script runner lets a task finish its cleanup",
+      "why": "A runner is often started by a package.json script. The terminal sends Ctrl-C to the script runner and to the tool, and many script runners pass their own copy on. That is one press, not two. A tool that reads the copy as a second, urgent stop kills its tasks at once: their cleanup never finishes, and locks and temp files stay behind.",
+      "from": [
+        "relayed-signal"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 1,
+          "detail": "succeeded, expected a failure"
+        },
+        "nx": {
+          "status": "fail",
+          "step": 1,
+          "detail": "packages/a/clean.txt is missing, expected \"done\\n\""
+        },
+        "vite-task": {
+          "status": "pass"
+        },
+        "nix": {
+          "status": "fail",
+          "step": 1,
+          "detail": "packages/a/clean.txt is missing, expected \"done\\n\""
+        },
+        "moon": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "failure/unread-terminal-does-not-stop-the-run",
+      "ref": "pi1ppt",
+      "category": "failure",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "A run goes on in a terminal nobody reads",
+      "why": "A terminal keeps only a little text for a reader that stopped: a closed browser tab, a laptop asleep on an SSH link. A tool that then waits for its last line to be read starts no more tasks. The user comes back to a build that stood still all along. The tasks do not need the reader, so they finish.",
+      "from": [
+        "unread-terminal.unsafe"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 1,
+          "detail": "exited 1, expected success"
+        },
+        "vite-task": {
+          "status": "fail",
+          "step": 1,
+          "detail": "exited 1, expected success"
+        },
+        "moon": {
+          "status": "fail",
+          "step": 1,
+          "detail": "exited 1, expected success"
+        },
+        "nix": {
+          "status": "fail",
+          "step": 1,
+          "detail": "exited 1, expected success"
         }
       }
     },

@@ -25,13 +25,13 @@ import {
   nearest,
   type PluginSecrets,
   SecretBroker,
-  thrownMessage,
   UserError,
 } from '../util/index.js'
 import * as ui from '../ui/index.js'
 import type { ProjectMeta } from '../workspace/index.js'
 import type { EventBus, Logger, Measure, RunEvent, RunStartInfo } from '../report/index.js'
 import { hearsReplay } from '../report/index.js'
+import { pluginThrew } from './plugin-throw.js'
 import { readOnlyViews } from './read-only.js'
 import { unlessStopped } from './signals.js'
 import type { CiContext } from './run-context.js'
@@ -243,7 +243,9 @@ export interface VxPlugin {
 
   /**
    * Optional teardown at run end (flush, close), in declaration order,
-   * `cache` plugins last since the others may write through them. Errors, and
+   * `cache` plugins last since the others may write through them. It runs
+   * where `setup` never did too, since other hooks may hold something: a plan,
+   * or a run refused before it. Errors, and
    * any returned value, are logged, never thrown. A completed run passes its `RunReport`; other exits
    * pass none.
    */
@@ -1030,7 +1032,7 @@ export async function installPlugins(args: InstallPluginsArgs): Promise<() => vo
       if (disabled.has(plugin)) return
       disabled.add(plugin)
       warn(
-        `[vx] plugin '${plugin.name}' threw in ${where}; disabled for this run: ${thrownMessage(err)}`,
+        `[vx] plugin '${plugin.name}' threw in ${where}; disabled for this run: ${pluginThrew(err)}`,
       )
     }
     const ctx: PluginContext = {
@@ -1165,7 +1167,7 @@ export async function installPlugins(args: InstallPluginsArgs): Promise<() => vo
       throw new PluginSetupError(
         plugin,
         // Masked at the source, as plugin-host.ts's `safe()` does.
-        maskedLine(`plugin '${plugin.name}' failed in setup: ${thrownMessage(err)}`),
+        maskedLine(`plugin '${plugin.name}' failed in setup: ${pluginThrew(err)}`),
         // The plugin's own code survives, as `safe()` keeps it.
         errorCode(err) === 'VX_E_INTERNAL' ? 'VX_E_REFUSED' : errorCode(err),
       )

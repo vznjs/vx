@@ -11,10 +11,19 @@
 // vx-dte, vx-dte-server and vx-reapi on dead names, and with
 // `noPropertyAccessFromIndexSignature` (@tsconfig/strictest) on 152
 // `process.env.X` reads (hardening, 2026-11-24).
-import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
+import { emitMainPackage, emitPluginPackages } from '../scripts/build-npm.ts'
 
 const ROOT = path.resolve(import.meta.dir, '../../..')
 
@@ -104,4 +113,61 @@ it('@vzn/vx type-checks with no sandbox runtime installed', () => {
       return [path.join(copy, 'src/index.ts'), path.join(copy, 'src/config.ts')]
     }),
   ).toEqual({ said: '', code: 0 })
+}, 60_000)
+
+// A Node repo has no `@types/bun`, and `skipLibCheck` skips only `.d.ts`:
+// the source the packages ship gave such a `.vx/workspace.ts` 576 errors from
+// inside node_modules. A release publishes type files beside the source.
+it('a workspace.ts naming the published plugins type-checks without @types/bun', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'vx-published-types-'))
+  try {
+    const main = await emitMainPackage({ version: '9.9.9', outDir: path.join(dir, 'tree') })
+    const plugins = await emitPluginPackages({ version: '9.9.9', outDir: path.join(dir, 'tree') })
+    mkdirSync(path.join(dir, 'node_modules/@vzn'), { recursive: true })
+    for (const p of [{ name: '@vzn/vx', dir: main }, ...plugins])
+      cpSync(p.dir, path.join(dir, 'node_modules', p.name), { recursive: true })
+    const imports = plugins.map((p, i) => `import * as p${i} from '${p.name}'\n`).join('')
+    const said = (body: string, options: Record<string, unknown>): string => {
+      writeFileSync(path.join(dir, 'package.json'), '{ "type": "module" }')
+      writeFileSync(path.join(dir, 'workspace.ts'), body)
+      writeFileSync(
+        path.join(dir, 'tsconfig.json'),
+        JSON.stringify({
+          compilerOptions: {
+            strict: true,
+            noEmit: true,
+            skipLibCheck: true,
+            types: [],
+            ...options,
+          },
+          files: ['workspace.ts'],
+        }),
+      )
+      const tsc = Bun.spawnSync({
+        cmd: ['node', path.join(ROOT, 'node_modules/typescript/bin/tsc'), '-p', dir],
+      })
+      return tsc.stdout.toString()
+    }
+    const workspace = (npm: string): string => `${imports}
+import { defineWorkspace } from '@vzn/vx/config'
+import { definePlugin } from '@vzn/vx'
+import { github } from '@vzn/vx-ci'
+import { npm } from '@vzn/vx-lockfile'
+const own = definePlugin(import.meta, { setup() {} })
+export const all = [${plugins.map((_, i) => `p${i}`).join(', ')}]
+export default defineWorkspace({ plugins: [${npm}, github(), own] })
+`
+    for (const options of [
+      { module: 'nodenext', target: 'es2022' },
+      { module: 'esnext', moduleResolution: 'bundler', target: 'es2022', lib: ['es2022', 'dom'] },
+      { module: 'nodenext', target: 'es2022', exactOptionalPropertyTypes: true },
+    ])
+      expect({ options, said: said(workspace('npm()'), options) }).toEqual({ options, said: '' })
+    // The types are read, not dropped to `any`.
+    expect(said(workspace('npm(42)'), { module: 'nodenext', target: 'es2022' })).toContain(
+      'workspace.ts',
+    )
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 }, 60_000)

@@ -22,20 +22,14 @@ function tmp(): string {
 }
 
 describe('a package.json with a byte-order mark', () => {
-  it('vx upgrade reads the field that lists vx, its plugins and packageManager', () => {
+  it('vx upgrade reads whether it lists vx, and its packageManager', () => {
     const root = tmp()
     writeFileSync(
       path.join(root, 'package.json'),
       '﻿{"packageManager":"pnpm@10.0.0","devDependencies":{"@vzn/vx":"^0.0.1","@vzn/vx-otel":"^0.0.1"}}\n',
     )
     const bin = path.join(root, 'node_modules/@vzn/vx-linux-x64/vx')
-    expect(managedInstall(bin, root)).toEqual({
-      manager: 'pnpm',
-      scope: 'project',
-      cwd: root,
-      field: 'devDependencies',
-      plugins: ['@vzn/vx-otel'],
-    })
+    expect(managedInstall(bin, root)).toEqual({ scope: 'project', cwd: root })
     expect(projectManager(root, bin)).toBe('pnpm')
   })
 

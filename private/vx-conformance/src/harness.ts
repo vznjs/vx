@@ -523,12 +523,14 @@ async function play(c: Case, adapter: Adapter, root: string, box: string): Promi
           })
         : adapter.affected(step.affected, step.base)
     )
+      .filter((a) => !('unread' in step && step.unread && adapter.plain?.includes(a)))
       // An adapter names its bin from the root; started elsewhere, that path is the root's.
       .map((a, j) => (j === 0 && a.startsWith('node_modules/') ? path.join(root, a) : a))
     const openStdin = 'openStdin' in step && step.openStdin
     const fullStdout = 'fullStdout' in step && step.fullStdout
+    const unread = 'unread' in step ? step.unread : undefined
     const argv =
-      stop || step.expect.alone || openStdin || fullStdout
+      stop || step.expect.alone || openStdin || fullStdout || unread
         ? [
             process.execPath,
             SUPERVISE,
@@ -543,6 +545,14 @@ async function play(c: Case, adapter: Adapter, root: string, box: string): Promi
               ...(step.expect.alone ? { left: LEFT } : {}),
               ...(openStdin ? { openStdin: true } : {}),
               ...(fullStdout ? { fullStdout: true } : {}),
+              ...(unread
+                ? {
+                    unread: {
+                      ...unread,
+                      mirrors: adapter.mirrors?.map((m) => path.join(root, m)),
+                    },
+                  }
+                : {}),
             }),
             ...tool,
           ]
@@ -554,7 +564,11 @@ async function play(c: Case, adapter: Adapter, root: string, box: string): Promi
             cwd,
             argv,
             {
-              ...adapter.env,
+              ...Object.fromEntries(
+                Object.entries(adapter.env).filter(
+                  ([k]) => !(unread && (k === 'NO_COLOR' || adapter.plain?.includes(k))),
+                ),
+              ),
               ...('env' in step && step.env
                 ? Object.fromEntries(
                     Object.entries(step.env).map(([k, v]) => [k, v.replaceAll('$ROOT', root)]),

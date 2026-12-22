@@ -95,9 +95,10 @@ function spinWatch(verb: string): () => void {
   let beat: Int32Array | undefined
   let pulse: ReturnType<typeof setInterval> | undefined
   let w: Worker | undefined
-  // Evaluations overlap (projects load together): the newest still open is
-  // the one watched, so one ending never unwatches another.
-  const open: object[] = []
+  let many: SpinText | undefined
+  let opened = 0
+  // Evaluations overlap (projects load together): one ending never unwatches another.
+  const open = new Set<number>()
   const time = (ms: number): string => (ms < 1000 ? `${ms} ms` : `${ms / 1000} s`)
   watchEvaluations({
     start(kind, configPath, noticeMs, budgetMs) {
@@ -111,14 +112,15 @@ function spinWatch(verb: string): () => void {
       pulse ??= setInterval(() => Atomics.add(b, 0, 1), SPIN_BEAT_MS)
       pulse.unref()
       const colors = ui.detectColors(process.stderr)
-      const job = {
-        noticeMs,
-        budgetMs,
+      // Bodies loading together are all open before the first one runs, one at
+      // a time: naming the newest blamed a config that was fine. The watcher
+      // lists them under `many`, rendered once and never per config.
+      const say = (what: string): SpinText => ({
         notice: ui.render(
           [
             ui.lineNotice(
               'warn',
-              `${kind} config ${configPath} still evaluating after ${time(noticeMs)} without yielding; vx gives up at ${time(budgetMs)} (VX_CONFIG_WORKER_TIMEOUT)`,
+              `${what} still evaluating after ${time(noticeMs)} without yielding; vx gives up at ${time(budgetMs)} (VX_CONFIG_WORKER_TIMEOUT)`,
             ),
           ],
           colors,
@@ -127,20 +129,28 @@ function spinWatch(verb: string): () => void {
           [
             refusalNotice(
               `vx ${verb}`,
-              `${kind} config ${configPath} did not finish evaluating within ${budgetMs}ms. It never yielded, as a loop that never ends does: end the loop, or raise VX_CONFIG_WORKER_TIMEOUT`,
+              `${what} did not finish evaluating within ${budgetMs}ms. It never yielded, as a loop that never ends does: end the loop, or raise VX_CONFIG_WORKER_TIMEOUT`,
               undefined,
               verb === 'lock' ? { headline: 'lock not written' } : {},
             ),
           ],
           colors,
         ),
-      }
-      open.push(job)
-      w.postMessage(job)
+      })
+      const id = ++opened
+      open.add(id)
+      w.postMessage({
+        id,
+        configPath,
+        noticeMs,
+        budgetMs,
+        one: say(`${kind} config ${configPath}`),
+        ...(many === undefined ? { many: (many = say('One of the configs below')) } : {}),
+      })
       return () => {
-        open.splice(open.indexOf(job), 1)
-        w?.postMessage(open.at(-1) ?? null)
-        if (open.length > 0) return
+        open.delete(id)
+        w?.postMessage(id)
+        if (open.size > 0) return
         clearInterval(pulse)
         pulse = undefined
       }
@@ -153,27 +163,37 @@ function spinWatch(verb: string): () => void {
   }
 }
 
+interface SpinText {
+  notice: string
+  failure: string
+}
+
 const SPIN_BEAT_MS = 100
 
 // The beat it is handed first; then each evaluation (its texts and bounds),
-// or null when it ends. Idle is time since the beat last moved.
+// and its id when it ends. Idle is time since the beat last moved.
 const SPIN_WORKER = `
 import { writeSync } from 'node:fs'
-let beat, job = null, last = 0, since = 0, told = false
+let beat, many, last = 0, since = 0, told = false
+const open = new Map()
 onmessage = (e) => {
   if (beat === undefined) { beat = e.data; return }
-  job = e.data
+  if (typeof e.data === 'number') open.delete(e.data)
+  else { open.set(e.data.id, e.data); many ??= e.data.many }
   told = false
   since = Date.now()
   last = Atomics.load(beat, 0)
 }
+const say = (job, which) =>
+  writeSync(2, open.size === 1 ? job.one[which] : many[which] + [...open.values()].map((j) => '  ' + j.configPath + '\\n').join(''))
 setInterval(() => {
-  if (job === null) return
+  const job = [...open.values()].at(-1)
+  if (job === undefined) return
   const now = Atomics.load(beat, 0)
   if (now !== last) { last = now; since = Date.now(); return }
   const idle = Date.now() - since
-  if (!told && idle >= job.noticeMs && job.noticeMs < job.budgetMs) { told = true; writeSync(2, job.notice) }
-  if (idle >= job.budgetMs) { writeSync(2, job.failure); job = null; process.kill(process.pid, 'SIGTERM') }
+  if (!told && idle >= job.noticeMs && job.noticeMs < job.budgetMs) { told = true; say(job, 'notice') }
+  if (idle >= job.budgetMs) { say(job, 'failure'); open.clear(); process.kill(process.pid, 'SIGTERM') }
 }, ${SPIN_BEAT_MS})
 `
 

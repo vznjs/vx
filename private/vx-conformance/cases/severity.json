@@ -716,6 +716,8 @@
   "failure/stop-starts-no-dependant-of-a-task-that-exits-0": "major",
   "failure/stop-escalates-past-an-ignoring-task": "major",
   "failure/stop-waits-for-a-task-cleanup": "major",
+  "failure/relayed-ctrl-c-is-one-stop": "major",
+  "failure/unread-terminal-does-not-stop-the-run": "major",
   "failure/stop-cleanup-not-cut-short": "major",
   "failure/stop-grandchild-cleanup-gets-its-grace": "major",
   "failure/stop-trapped-exit-0-not-cached": "major",

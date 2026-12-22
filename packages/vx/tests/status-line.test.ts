@@ -33,7 +33,7 @@ const CLEAR = '\x1b[2K\r'
 // region last), which is what the logger tests read; `writes` holds the
 // writes themselves.
 // oxlint-disable-next-line no-control-regex -- the escapes are what this splits on
-const ERASE = /\x1b\[2K\r|\r\x1b\[\d+A\x1b\[J/g
+const ERASE = /\x1b\[2K\r|\r(?:\x1b\[\d+A)?\x1b\[J\x1b\[A\x1b\[2K\r/g
 function parts(write: string): string[] {
   const starts = [...write.matchAll(ERASE)].map((m) => m.index!)
   if (starts[0] !== 0) starts.unshift(0)
@@ -41,7 +41,7 @@ function parts(write: string): string[] {
   const out: string[] = []
   pieces.forEach((piece, i) => {
     // oxlint-disable-next-line no-control-regex -- the escapes are what this splits on
-    const erase = piece.match(/^(?:\x1b\[2K\r|\r\x1b\[\d+A\x1b\[J)/)?.[0]
+    const erase = piece.match(/^(?:\x1b\[2K\r|\r(?:\x1b\[\d+A)?\x1b\[J\x1b\[A\x1b\[2K\r)/)?.[0]
     if (i < pieces.length - 1 && erase !== undefined && piece.length > erase.length) {
       out.push(erase, piece.slice(erase.length))
     } else out.push(piece)
@@ -331,7 +331,7 @@ describe('createOutputWriter', () => {
     for (const row of ['a\n', 'b\n', 'c\n']) w.write(row)
     expect(s.writes).toEqual([])
     await Bun.sleep(45)
-    expect(s.writes).toEqual(['\r\x1b[1A\x1b[Ja\nb\nc\n\x1b[2K\rr1\nr2'])
+    expect(s.writes).toEqual(['\r\x1b[J\x1b[A\x1b[2K\ra\nb\nc\n\x1b[2K\rr1\nr2'])
   })
 
   it('a frame that would write the region as it stands writes nothing', () => {
@@ -397,7 +397,7 @@ const NO_COLORS = { enabled: false }
 function regionRows(chunk: string): string[] {
   let c = chunk
   if (c.startsWith(CLEAR)) c = c.slice(CLEAR.length)
-  else if (c.startsWith('\r')) c = c.slice(c.indexOf('\x1b[J') + '\x1b[J'.length)
+  else if (c.startsWith('\r')) c = c.slice(c.indexOf(CLEAR) + CLEAR.length)
   return c.split('\n')
 }
 
@@ -488,7 +488,7 @@ describe('defaultLogger status line integration', () => {
     const text = s.text()
     // The run-end erase is permanent: the summary is written plainly
     // after the final region erase (cursor-up + ESC[J), no redraw.
-    const tail = text.slice(text.lastIndexOf('\x1b[J') + '\x1b[J'.length)
+    const tail = text.slice(text.lastIndexOf(CLEAR) + CLEAR.length)
     expect(tail).toBe(' Tasks:    1 successful, 1 total\n')
   })
 
@@ -1076,7 +1076,7 @@ describe('createOutputWriter region mechanics', () => {
     w.setRegion(['l1', 'l2', 'l3'], { force: true })
     expect(s.chunks.at(-1)).toBe(`${CLEAR}l1\nl2\nl3`)
     w.setRegion(['x1', 'x2', 'x3'], { force: true })
-    expect(s.chunks.at(-1)).toBe('\r\x1b[2A\x1b[Jx1\nx2\nx3')
+    expect(s.chunks.at(-1)).toBe('\r\x1b[1A\x1b[J\x1b[A\x1b[2K\rx1\nx2\nx3')
   })
 
   it('a foreign write erases the whole region, prints, then redraws', () => {
@@ -1085,7 +1085,7 @@ describe('createOutputWriter region mechanics', () => {
     w.setRegion(['l1', 'l2'], { force: true })
     const before = s.writes.length
     w.write('content\n')
-    expect(s.writes.slice(before)).toEqual([`\r\x1b[1A\x1b[Jcontent\n${CLEAR}l1\nl2`])
+    expect(s.writes.slice(before)).toEqual([`\r\x1b[J\x1b[A\x1b[2K\rcontent\n${CLEAR}l1\nl2`])
   })
 
   it('variable region height: erase always uses the previously drawn height', () => {
@@ -1095,10 +1095,10 @@ describe('createOutputWriter region mechanics', () => {
     expect(s.writes.at(-1)).toBe(`${CLEAR}l1\nl2`)
     // Grow 2 → 4: erase moves up 1 (old height 2), draws 4 lines.
     w.setRegion(['g1', 'g2', 'g3', 'g4'], { force: true })
-    expect(s.writes.at(-1)).toBe('\r\x1b[1A\x1b[Jg1\ng2\ng3\ng4')
+    expect(s.writes.at(-1)).toBe('\r\x1b[J\x1b[A\x1b[2K\rg1\ng2\ng3\ng4')
     // Shrink 4 → 1: erase moves up 3 (old height 4), draws 1 line.
     w.setRegion(['solo'], { force: true })
-    expect(s.writes.at(-1)).toBe('\r\x1b[3A\x1b[Jsolo')
+    expect(s.writes.at(-1)).toBe('\r\x1b[2A\x1b[J\x1b[A\x1b[2K\rsolo')
     // A foreign write after the shrink erases exactly the 1-line region.
     w.write('content\n')
     expect(s.writes.at(-1)).toBe(`${CLEAR}content\n${CLEAR}solo`)
@@ -1109,9 +1109,9 @@ describe('createOutputWriter region mechanics', () => {
     const w = createOutputWriter(s)
     w.setRegion(['l1', 'l2'], { force: true })
     w.clearStatus()
-    expect(s.chunks.at(-1)).toBe('\r\x1b[1A\x1b[J')
+    expect(s.chunks.at(-1)).toBe('\r\x1b[J\x1b[A\x1b[2K\r')
     w.setRegion(['again'], { force: true })
-    expect(s.chunks.at(-1)).toBe('\r\x1b[1A\x1b[J')
+    expect(s.chunks.at(-1)).toBe('\r\x1b[J\x1b[A\x1b[2K\r')
   })
 })
 
@@ -1136,7 +1136,7 @@ describe('createOutputWriter region erase accounts for wrapped rows', () => {
     // 10-column terminal. 1 + 3 + 1 = 5 physical rows.
     w.setRegion(['l1', 'x'.repeat(25), 'l3'], { force: true })
     w.setRegion(['n1', 'n2'], { force: true })
-    expect(s.chunks.at(-1)).toBe('\r\x1b[4A\x1b[Jn1\nn2')
+    expect(s.chunks.at(-1)).toBe('\r\x1b[3A\x1b[J\x1b[A\x1b[2K\rn1\nn2')
   })
 
   // A narrow terminal's task row puts its name on a line under it: one
@@ -1146,7 +1146,7 @@ describe('createOutputWriter region erase accounts for wrapped rows', () => {
     const w = createOutputWriter(s, { forceFloorMs: 0 })
     w.setRegion(['row\n  name', 'l2'], { force: true })
     w.setRegion(['n1'], { force: true })
-    expect(s.chunks.at(-1)).toBe('\r\x1b[2A\x1b[Jn1')
+    expect(s.chunks.at(-1)).toBe('\r\x1b[1A\x1b[J\x1b[A\x1b[2K\rn1')
   })
 
   it('a single logical line that wraps still uses the cursor-up erase', () => {
@@ -1156,7 +1156,7 @@ describe('createOutputWriter region erase accounts for wrapped rows', () => {
     // erase only the last of them.
     w.setRegion(['y'.repeat(25)], { force: true })
     w.setRegion(['short'], { force: true })
-    expect(s.chunks.at(-1)).toBe('\r\x1b[2A\x1b[Jshort')
+    expect(s.chunks.at(-1)).toBe('\r\x1b[1A\x1b[J\x1b[A\x1b[2K\rshort')
   })
 
   it('a foreign write erases every wrapped row before printing', () => {
@@ -1166,7 +1166,7 @@ describe('createOutputWriter region erase accounts for wrapped rows', () => {
     const before = s.chunks.length
     w.write('content\n')
     // 2 rows + 1 row = 3 physical rows → up 2.
-    expect(s.chunks[before]).toBe('\r\x1b[2A\x1b[J')
+    expect(s.chunks[before]).toBe('\r\x1b[1A\x1b[J\x1b[A\x1b[2K\r')
   })
 
   it('measures VISIBLE width: ANSI colour never counts as columns', () => {
@@ -1175,7 +1175,7 @@ describe('createOutputWriter region erase accounts for wrapped rows', () => {
     // 8 visible columns wrapped in colour escapes — must NOT read as wrapped.
     w.setRegion([`\x1b[31m${'z'.repeat(8)}\x1b[0m`, 'l2'], { force: true })
     w.setRegion(['n1'], { force: true })
-    expect(s.chunks.at(-1)).toBe('\r\x1b[1A\x1b[Jn1')
+    expect(s.chunks.at(-1)).toBe('\r\x1b[J\x1b[A\x1b[2K\rn1')
   })
 
   it('picks up a mid-run resize: width is read per draw', () => {
@@ -1185,13 +1185,13 @@ describe('createOutputWriter region erase accounts for wrapped rows', () => {
     w.setRegion(region, { force: true })
     // 30 cols fits in 40 → 2 physical rows → up 1.
     w.setRegion(['n1'], { force: true })
-    expect(s.chunks.at(-1)).toBe('\r\x1b[1A\x1b[Jn1')
+    expect(s.chunks.at(-1)).toBe('\r\x1b[J\x1b[A\x1b[2K\rn1')
     // The user drags the split narrower; process.stdout.columns follows.
     s.columns = 10
     w.setRegion(region, { force: true })
     w.setRegion(['n2'], { force: true })
     // 30 cols now wraps to 3 rows → 4 physical rows → up 3.
-    expect(s.chunks.at(-1)).toBe('\r\x1b[3A\x1b[Jn2')
+    expect(s.chunks.at(-1)).toBe('\r\x1b[2A\x1b[J\x1b[A\x1b[2K\rn2')
   })
 
   it('a resize erases each line at the fewer of its rows then and now', () => {
@@ -1206,7 +1206,7 @@ describe('createOutputWriter region erase accounts for wrapped rows', () => {
     w.setRegion(['q'.repeat(30), 'r'.repeat(30)], { force: true })
     s.columns = 10
     w.setRegion(['n'], { force: true })
-    expect(s.chunks.at(-1)).toBe('\r\x1b[1A\x1b[Jn')
+    expect(s.chunks.at(-1)).toBe('\r\x1b[J\x1b[A\x1b[2K\rn')
     // Widened: 3 rows then, 1 now → 1 each: the single-line erase.
     w.setRegion(['w'.repeat(25)], { force: true })
     s.columns = 40
@@ -1215,7 +1215,7 @@ describe('createOutputWriter region erase accounts for wrapped rows', () => {
     // CONTROL: no resize, the rows as drawn.
     w.setRegion(['z'.repeat(90), 'y'], { force: true })
     w.setRegion(['k'], { force: true })
-    expect(s.chunks.at(-1)).toBe('\r\x1b[3A\x1b[Jk')
+    expect(s.chunks.at(-1)).toBe('\r\x1b[2A\x1b[J\x1b[A\x1b[2K\rk')
   })
 
   // Cursor-up stops at the top of the screen: rows that scrolled into the
@@ -1229,7 +1229,7 @@ describe('createOutputWriter region erase accounts for wrapped rows', () => {
     w.setRegion(tall, { force: true })
     expect(s.chunks.at(-1)).toBe('\x1b[2K\rrow0\nrow1\nrow2\nrow3')
     w.setRegion(['top', ...tall], { force: true })
-    expect(s.chunks.at(-1)).toBe('\r\x1b[3A\x1b[Jtop\nrow0\nrow1\nrow2')
+    expect(s.chunks.at(-1)).toBe('\r\x1b[2A\x1b[J\x1b[A\x1b[2K\rtop\nrow0\nrow1\nrow2')
   })
 
   it('the cut counts wrapped rows, and a resize is read per draw', () => {
@@ -1240,7 +1240,7 @@ describe('createOutputWriter region erase accounts for wrapped rows', () => {
     expect(s.chunks.at(-1)).toBe(`\x1b[2K\r${'x'.repeat(25)}`)
     s.rows = 30
     w.setRegion(['x'.repeat(25), 'b', 'c'], { force: true })
-    expect(s.chunks.at(-1)).toBe(`\r\x1b[2A\x1b[J${'x'.repeat(25)}\nb\nc`)
+    expect(s.chunks.at(-1)).toBe(`\r\x1b[1A\x1b[J\x1b[A\x1b[2K\r${'x'.repeat(25)}\nb\nc`)
   })
 
   it('unknown width (no TTY columns) keeps the logical-line erase', () => {
@@ -1256,7 +1256,7 @@ describe('createOutputWriter region erase accounts for wrapped rows', () => {
     const w = createOutputWriter(s, { forceFloorMs: 0 })
     w.setRegion(['a'.repeat(500), 'b'], { force: true })
     w.setRegion(['n1'], { force: true })
-    expect(s.chunks.at(-1)).toBe('\r\x1b[1A\x1b[Jn1')
+    expect(s.chunks.at(-1)).toBe('\r\x1b[J\x1b[A\x1b[2K\rn1')
   })
 
   it('nothing paints after clearStatus, even with a trailing draw pending', async () => {
@@ -1314,7 +1314,7 @@ describe('createOutputWriter region erase accounts for wrapped rows', () => {
     const w = createOutputWriter(s, { forceFloorMs: 0 })
     w.setRegion(['l1', 'l2', 'l3'], { force: true })
     w.setRegion(['x1', 'x2', 'x3'], { force: true })
-    expect(s.chunks.at(-1)).toBe('\r\x1b[2A\x1b[Jx1\nx2\nx3')
+    expect(s.chunks.at(-1)).toBe('\r\x1b[1A\x1b[J\x1b[A\x1b[2K\rx1\nx2\nx3')
   })
 
   it('focused replay pin: a requested cache hit streams its stored stdout raw', () => {
@@ -1345,7 +1345,7 @@ describe('createOutputWriter region erase accounts for wrapped rows', () => {
     const w = createOutputWriter(s, { forceFloorMs: 0 })
     w.setRegion(['l1', 'l2', 'l3'], { force: true })
     w.setRegion(['n1'], { force: true })
-    expect(s.chunks.at(-1)).toBe('\r\x1b[2A\x1b[Jn1')
+    expect(s.chunks.at(-1)).toBe('\r\x1b[1A\x1b[J\x1b[A\x1b[2K\rn1')
   })
 
   it('an EMPTY line still occupies a row', () => {
@@ -1357,7 +1357,7 @@ describe('createOutputWriter region erase accounts for wrapped rows', () => {
     const w = createOutputWriter(s, { forceFloorMs: 0 })
     w.setRegion(['', 'l1', 'l2'], { force: true })
     w.setRegion(['n1'], { force: true })
-    expect(s.chunks.at(-1)).toBe('\r\x1b[2A\x1b[Jn1')
+    expect(s.chunks.at(-1)).toBe('\r\x1b[1A\x1b[J\x1b[A\x1b[2K\rn1')
   })
 })
 

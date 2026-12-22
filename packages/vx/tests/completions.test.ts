@@ -204,7 +204,7 @@ describe('completionScript', () => {
     const script = completionScript('bash', VERBS)
     for (const v of VERBS) expect(script).toContain(v)
     for (const f of documentedFlags('run')) expect(script).toContain(f)
-    expect(script).toContain('complete -F _vx vx')
+    expect(script).toContain('complete -o default -F _vx vx')
     const proc = Bun.spawn(['bash', '-n'], {
       stdin: new Blob([script]),
       stdout: 'pipe',
@@ -245,7 +245,7 @@ describe('vx completions (dispatch)', () => {
     }) as typeof process.stderr.write
     try {
       expect(await run(['completions', 'bash'])).toBe(0)
-      expect(out).toContain('complete -F _vx vx')
+      expect(out).toContain('complete -o default -F _vx vx')
       expect(await run(['completions', 'powershell'])).toBe(1)
       expect(err).toMatch(/bash, zsh or fish/)
       expect(await run(['completions'])).toBe(1)
@@ -419,7 +419,9 @@ describe('vx completions, wherever the shell starts', () => {
       writeFileSync(path.join(broken, '.vx', 'workspace.ts'), 'throw new Error("boom")\n')
       for (const cwd of [bare, broken]) {
         const p = complete(cwd)
-        expect([p.exitCode, p.stdout.toString().includes('complete -F _vx vx')]).toEqual([0, true])
+        expect([p.exitCode, p.stdout.toString().includes('complete -o default -F _vx vx')]).toEqual(
+          [0, true],
+        )
       }
     } finally {
       rmSync(bare, { recursive: true, force: true })

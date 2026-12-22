@@ -143,6 +143,29 @@ describe('a stop sent to the whole group through a relaying parent', () => {
     TIMEOUT,
   )
 
+  // `bun run ci`, whose script is `vx run …`: Bun runs a one-command script
+  // itself, so the relaying parent's arguments are the script's name.
+  it(
+    'a script runner that relays SIGINT: the task gets its grace',
+    async () => {
+      const dir = await workspace()
+      const file = path.join(root!, 'script.mjs')
+      await Bun.write(
+        file,
+        `const c = Bun.spawn([process.execPath, ${JSON.stringify(BIN)}, 'run', 'app#t'], { stdio: ['ignore', 'ignore', 'ignore'] })
+process.on('SIGINT', () => c.kill('SIGINT'))
+process.exit(await c.exited)
+`,
+      )
+      const code = await stopGroup([process.execPath, file, 'ci'], dir, 'SIGINT')
+      expect({ code, cleaned: existsSync(path.join(dir, 'cleaned.txt')) }).toEqual({
+        code: 130,
+        cleaned: true,
+      })
+    },
+    TIMEOUT,
+  )
+
   it(
     'a launcher that relays SIGINT: a second Ctrl-C later still ends the grace at once',
     async () => {

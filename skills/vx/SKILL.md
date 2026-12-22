@@ -162,5 +162,5 @@ matched no files`); a wildcard (`dist/**`) may match nothing beside one
 `bunx skills add vznjs/vx` installs this skill. To match the vx a workspace
 has installed, copy it from there instead:
 `mkdir -p .claude/skills/vx && cp node_modules/@vzn/vx/skills/vx/SKILL.md .claude/skills/vx/`.
-`vx upgrade` inside a workspace moves the project's `@vzn/vx` and the
-global vx that ran it to the same version, then runs `vx lock`.
+`vx upgrade` inside a workspace writes the new version into `package.json`
+and moves the global vx that ran it. Then install, and run `vx lock`.

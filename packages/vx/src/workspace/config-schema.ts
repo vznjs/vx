@@ -112,12 +112,16 @@ export function cacheScopeEnvError(got: string): UserError {
   return new UserError(`${cacheScopeError()} (got ${got})`, 'VX_E_USAGE')
 }
 
+/** Why a run refuses this `VX_BASE_BRANCH`, or null. */
+export function baseBranchEnvRefusal(value: string): string | null {
+  return isBaseBranch(value) ? null : `VX_BASE_BRANCH ${BASE_BRANCH_RULE} (got ${String(value)})`
+}
+
 /** `baseBranch`: `VX_BASE_BRANCH`, else the workspace's; undefined lets git name it. */
 export function configuredBaseBranch(workspace: WorkspaceConfig | null): string | undefined {
   const env = settingEnv('baseBranch')
-  if (env !== undefined && !isBaseBranch(env)) {
-    throw new UserError(`VX_BASE_BRANCH ${BASE_BRANCH_RULE} (got ${env as string})`, 'VX_E_USAGE')
-  }
+  const refusal = env === undefined ? null : baseBranchEnvRefusal(env as string)
+  if (refusal !== null) throw new UserError(refusal, 'VX_E_USAGE')
   return (env as string | undefined) ?? workspace?.baseBranch
 }
 
@@ -337,13 +341,12 @@ function validatePipelines(value: unknown, configPath: string): void {
         )
     }
     // A variable its `env` sets for a key's setting silently beat the key
-    // (a `false` key or an empty value sets nothing).
+    // (an empty value sets nothing).
     for (const n of Object.keys(plainObject(p['env']) ? p['env'] : {})) {
       const key = Object.entries(PIPELINE_FLAGS).find(
         ([k, f]) =>
           f.setting !== undefined &&
           p[k] !== undefined &&
-          p[k] !== false &&
           envName(f.setting) === n &&
           (p['env'] as Record<string, unknown>)[n] !== '',
       )?.[0]

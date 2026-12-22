@@ -840,6 +840,7 @@ export function cacheScopeEnvError(got: string): UserError
 // The same refusal as text, naming its source
 export function cacheScopeError(source?: string): string
 // `baseBranch`: `VX_BASE_BRANCH`, else the workspace's; a bad variable throws
+export function baseBranchEnvRefusal(value: string): string | null // why a run refuses this `VX_BASE_BRANCH`
 export function configuredBaseBranch(workspace: WorkspaceConfig | null): string | undefined
 // `VX_INPUTS_STABILITY_STRATEGY` / `VX_INPUTS_STABILITY_SEVERITY`, read once per run in run.ts; a bad value throws
 export function inputStabilityEnv(): InputStability

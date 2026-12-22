@@ -6,3 +6,6 @@ src/index.ts
 src/otlp.ts
 src/plugin.ts
 src/sink.ts
+types/index.d.ts
+types/plugin.d.ts
+types/sink.d.ts

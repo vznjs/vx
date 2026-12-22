@@ -7,6 +7,8 @@ import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import type { Pipeline, WorkspaceConfig } from '../src/config.js'
 import { acceptedFlags } from '../src/cli/help.js'
+import { parsePipelineArgs } from '../src/cli/pipeline.js'
+import { parseRunArgs } from '../src/cli/run.js'
 import { PIPELINE_FLAGS, pipelineRunArgs, validateWorkspace } from '../src/workspace/index.js'
 import { localWorkspaceSource } from './helpers/local-workspace.js'
 import { addProject, git, makeWorkspace } from './helpers/workspace.js'
@@ -82,10 +84,12 @@ describe('pipelines in .vx/workspace', () => {
     expect(refusal({ pr: { tasks: ['a'], env: { $VX_RUN_RETRIES: '2' } } })).toBe(
       'ws.ts: `pipelines.pr.env`: "$VX_RUN_RETRIES" starts with \'$\' — an env name is written bare: "VX_RUN_RETRIES"',
     )
-    // A key that saves no flag, or a value that sets nothing, is no second say.
     expect(
       refusal({ pr: { tasks: ['a'], failFast: false, env: { VX_RUN_FAIL_FAST: 'true' } } }),
-    ).toBeUndefined()
+    ).toBe(
+      'ws.ts: `pipelines.pr.env.VX_RUN_FAIL_FAST` sets what `pipelines.pr.failFast` sets: drop one',
+    )
+    // A value that sets nothing is no second say.
     expect(
       refusal({ pr: { tasks: ['a'], retries: 1, env: { VX_RUN_RETRIES: '' } } }),
     ).toBeUndefined()
@@ -121,7 +125,7 @@ describe('pipelines in .vx/workspace', () => {
       '--affected',
       '--exclude-dependencies=gen',
       '--concurrency=50%',
-      '--fail-fast',
+      '--fail-fast=true',
       '--profile=p.json',
     ])
     const typed = pipelineRunArgs(p, ['--fail-fast', '--filter', 'c'], {
@@ -150,6 +154,36 @@ describe('pipelines in .vx/workspace', () => {
     expect(pipelineRunArgs(nc, ['--force'], {})).toEqual(['a', '--all'])
     // CONTROL: untyped, both stay.
     expect(pipelineRunArgs(nc, [], {})).toEqual(['a', '--all', '--no-cache', '--force'])
+  })
+
+  // The workspace's `run.failFast: true` stopped a nightly pipeline that saved
+  // `failFast: false`: the `false` was dropped.
+  it('a saved false beats the workspace setting, and a typed or set one beats it', () => {
+    const p: Pipeline = { tasks: ['a'], failFast: false, allowFailures: true }
+    expect(pipelineRunArgs(p, [], {})).toEqual([
+      'a',
+      '--all',
+      '--fail-fast=false',
+      '--allow-failures=true',
+    ])
+    expect(parseRunArgs(pipelineRunArgs(p, [], {}))).toMatchObject({
+      failFast: false,
+      settings: { 'run.allowFailures': true },
+    })
+    expect(pipelineRunArgs(p, ['--fail-fast'], {})).toEqual(['a', '--all', '--allow-failures=true'])
+    expect(pipelineRunArgs(p, [], { VX_RUN_FAIL_FAST: 'true' })).toEqual([
+      'a',
+      '--all',
+      '--allow-failures=true',
+    ])
+  })
+
+  // `vx pipeline --branch main main` took the branch for the pipeline.
+  it("the name is the first bare word, never a flag's value spelled the same", () => {
+    expect(parsePipelineArgs(['--branch', 'main', '--dry', 'main'])).toEqual({
+      name: 'main',
+      rest: ['--branch', 'main', '--dry'],
+    })
   })
 })
 

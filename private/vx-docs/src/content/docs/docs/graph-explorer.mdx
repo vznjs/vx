@@ -146,7 +146,7 @@ jq '[.tasks[] | select(.cacheStatus == "miss") | .id]' plan.json
 
 ### What sets the run's length?
 
-`predicted.criticalPath` is the longest path of tasks that run, by their usual times. `wallMs` is how long it takes:
+`predicted.criticalPath` is the longest path of tasks that run, by their usual times. `wallMs` is how long the run takes: that path, or all the work spread over the workers when that is longer:
 
 ```sh
 jq '.predicted' plan.json
@@ -217,7 +217,7 @@ Each task:
 | `wallMs` | how long the run would take, start to end |
 | `workMs` | the run times of every task that runs, added up |
 | `unknownCount` | tasks that would run with no history; above 0, both times are too low |
-| `criticalPath` | the path `wallMs` measures, first task first |
+| `criticalPath` | the longest path of tasks that run, first task first |
 
 `affected.kind` says why the task is in the run:
 
