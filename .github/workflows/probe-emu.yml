@@ -18,26 +18,11 @@ jobs:
           bun install --frozen-lockfile >/dev/null 2>&1 || bun install | tail -5
           docker run --privileged --rm tonistiigi/binfmt --install arm64 | tail -3
           cat > in.sh <<'X'
-          apt-get update >/dev/null 2>&1; apt-get install -y git curl unzip python3 perl nodejs npm bubblewrap socat strace >/dev/null 2>&1
+          apt-get update >/dev/null 2>&1; apt-get install -y git curl unzip python3 perl nodejs npm bubblewrap socat strace ripgrep >/dev/null 2>&1
           cd /tmp && npm pack @oven/bun-linux-aarch64@1.4.5 >/dev/null 2>&1; mkdir -p b && tar xzf oven-bun*.tgz -C b; cp b/package/bin/bun /usr/local/bin/bun
           printf '#!/bin/sh\nexec bun /vx/packages/vx/src/bin.ts "$@"\n' > /usr/local/bin/vx; chmod +x /usr/local/bin/vx
           git config --global --add safe.directory '*'
           bash /vx/mac-probe/emulated.sh /vx
           X
-          for p in arm64 amd64; do echo "::group::$p"; docker run --rm --privileged --platform linux/$p -v "$PWD:/vx" -v "$PWD/in.sh:/in.sh" ubuntu:24.04 bash /in.sh 2>&1 | tail -150; echo "::endgroup::"; sed -i s/aarch64/x64/ in.sh; done
-        env: { GITHUB_ACTIONS: '', CI: '' }
-  rosetta:
-    runs-on: macos-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v5
-        with: { persist-credentials: false }
-      - uses: oven-sh/setup-bun@v2
-        with: { bun-version: 1.4.5 }
-      - run: |
-          bun install --frozen-lockfile >/dev/null 2>&1 || bun install | tail -5
-          arch -x86_64 /usr/bin/true || softwareupdate --install-rosetta --agree-to-license | tail -2
-          mkdir -p "$HOME/x" "$HOME/b"; cd "$HOME/x"; npm pack @oven/bun-darwin-x64-baseline@1.4.5 >/dev/null 2>&1; tar xzf oven-bun*.tgz; cp package/bin/bun "$HOME/b/bun"
-          printf '#!/bin/sh\nexec "%s/b/bun" "%s/packages/vx/src/bin.ts" "$@"\n' "$HOME" "$GITHUB_WORKSPACE" > "$HOME/b/vx"; chmod +x "$HOME/b/vx"
-          export PATH="$HOME/b:$PATH"; cd "$GITHUB_WORKSPACE"; perl -e 'alarm 900; exec @ARGV' bash mac-probe/emulated.sh "$GITHUB_WORKSPACE" 2>&1 | tail -150
+          for p in arm64; do echo "::group::$p"; docker run --rm --privileged --platform linux/$p -v "$PWD:/vx" -v "$PWD/in.sh:/in.sh" ubuntu:24.04 bash /in.sh 2>&1 | tail -150; echo "::endgroup::"; sed -i s/aarch64/x64/ in.sh; done
         env: { GITHUB_ACTIONS: '', CI: '' }

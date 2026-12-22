@@ -24,5 +24,5 @@ jobs:
           cd mac-probe
           T() { l=$1; shift; echo "::group::$*"; perl -e 'alarm shift; exec @ARGV' "$l" "$@" 2>&1 | tail -c 90000; echo "::endgroup::"; }
           git -C .. apply mac-probe/all-mac-trials.patch && echo PATCHED
-          T 60 bash mac-patterns.sh; T 700 bash mac-usertmp2.sh "$GITHUB_WORKSPACE"
+          T 700 bash mac-usertmp2.sh "$GITHUB_WORKSPACE"
         env: { GITHUB_ACTIONS: '', CI: '' }
