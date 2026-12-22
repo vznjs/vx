@@ -93,10 +93,11 @@ export function missOutcome(
     for (const line of new Set(finalViolations.map((v) => secrets.text(v.line))))
       warnOf(log)(`[vx] ${node.id}: ${line.replace(/^vx: /, '')}`)
   const keepsWhole = policy.save || args.run.keepRun !== undefined
+  const { replayed } = result
   const base = { node, exitCode, durationMs: ran.spentMs, hash }
   const outcome: TaskOutcome =
     exitCode === 0
-      ? { ...base, status: 'success' }
+      ? { ...base, status: replayed === undefined ? 'success' : 'cache-hit-remote' }
       : {
           ...base,
           status: 'failed',
@@ -133,12 +134,16 @@ export function missOutcome(
   if (unkeyed) cache.unkeyed = true
   if (check.drifted !== undefined) cache.driftedInput = check.drifted
   if (keylessBy !== undefined) cache.keylessBy = keylessBy
-  if (save.saved) cache.saved = true
+  if (replayed !== undefined && exitCode === 0) {
+    cache.restored = true
+    if (replayed.ranMs !== undefined) cache.stored = { durationMs: replayed.ranMs }
+  } else if (save.saved) cache.saved = true
   if (save.unsavedBytes !== undefined) cache.outputBytes = save.unsavedBytes
   if (result.outputs?.kind === 'deferred') cache.deferred = true
   if (Object.keys(cache).length > 0) outcome.cache = cache
   if (
     args.run.keepRun !== undefined &&
+    replayed === undefined &&
     (exitCode !== 0 ? args.run.keepRun.failures : !policy.save) &&
     stream.output !== undefined
   )

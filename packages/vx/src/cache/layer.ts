@@ -35,17 +35,6 @@ export interface CacheKeyInput {
    * key folds the sorted hashes).
    */
   upstreamIds?: ReadonlyMap<string, string>
-  /**
-   * The task's dependency closure with groups expanded: what an input-shipping
-   * executor must place in the input root. It ignores `inputs.tasks`, which
-   * filters the key, not what the task may read. Never folded: the key already
-   * cascades through a group's roll-up hash.
-   */
-  upstreamGraft?: ReadonlyArray<{
-    readonly taskId: string
-    readonly hash: string
-    readonly projectDir: string
-  }>
   /** CLI args forwarded after `--`. Folded, so different args never share a hit. */
   forwardArgs?: readonly string[]
   /**

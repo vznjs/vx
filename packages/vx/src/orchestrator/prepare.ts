@@ -70,6 +70,7 @@ import {
   outputsOverlap,
   refuseFiltersThroughGroups,
   type TaskNode,
+  type TaskOutcome,
   undeclaredDepsError,
   unresolvedRequests,
 } from '../graph/index.js'
@@ -161,6 +162,8 @@ export interface PreparedRun {
    * full run keys them, never run. Empty without the flag.
    */
   keyOnly: ReadonlyMap<string, TaskNode>
+  /** Of those, the ones some key of the run folds, each with its own key. */
+  excluded: ReadonlyMap<string, TaskOutcome>
   /**
    * Requested specs that matched no project (a typo, or a stray positional):
    * callers must fail rather than run the rest silently.
@@ -303,6 +306,7 @@ export async function prepareRunLocked(
       cacheFor: () => absentPluginCache,
       nodes: new Map(),
       keyOnly: new Map(),
+      excluded: new Map(),
       gitFilesCache: new GitFilesCache(),
       empty:
         reason ??
@@ -368,7 +372,7 @@ export async function prepareRunLocked(
     })
     setUnkeyedWriters(hashCache, unkeyedWriters(nodes, workspaceRoot))
     const git = await enumerateGit(options, ws, store, asked, graph, hashCache, countDependents)
-    const keyOnly = await applyKeyStages(
+    const { keyOnly, excluded } = await applyKeyStages(
       options,
       log,
       ws,
@@ -391,6 +395,7 @@ export async function prepareRunLocked(
         : undefined,
       nodes,
       keyOnly,
+      excluded,
       gitFilesCache: git.gitFilesCache,
       ...(git.dependents !== undefined ? { dependents: git.dependents } : {}),
       empty: nodes.size === 0 ? 'empty-graph' : null,
@@ -1124,7 +1129,7 @@ async function applyKeyStages(
   enumerated: Enumerated,
   hashCache: HashCache,
   cache: CacheLayer,
-): Promise<ReadonlyMap<string, TaskNode>> {
+): Promise<Pick<PreparedRun, 'keyOnly' | 'excluded'>> {
   const { workspaceRoot, cacheDir, plugins, projectMetas } = ws
   const { nodes, hasGraphHook, hooksFirst } = graph
   const { gitFilesCache } = enumerated
@@ -1215,13 +1220,14 @@ async function applyKeyStages(
   // The nodes are what the graph token names only while nothing edited them.
   if (hasGraphHook || hasHook(plugins, 'key') || excludes(options)) hashCache.graph = undefined
   let keyOnly: ReadonlyMap<string, TaskNode> = new Map()
+  let excluded: ReadonlyMap<string, TaskOutcome> = new Map()
   const exclude = options.excludeDependencies
   if (exclude !== undefined && excludes(options)) {
     const split = excludeDependencies(nodes, exclude)
     keyOnly = split.keyOnly
     const dropped = split.dropped
     if (dropped.size > 0) {
-      await keyExcludedDependencies({
+      excluded = await keyExcludedDependencies({
         nodes,
         keyOnly,
         dropped,
@@ -1235,7 +1241,7 @@ async function applyKeyStages(
     }
   }
   orderDefaultBuilds(nodes, workspaceRoot)
-  return keyOnly
+  return { keyOnly, excluded }
 }
 
 /** Each plugin's `ctx.cache`, and the `schedule` stage's priorities, asked once. */

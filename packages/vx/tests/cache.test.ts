@@ -562,7 +562,7 @@ describe('Cache.key', () => {
     expect(files.map((r) => r.name).sort()).toEqual(['one.txt', 'two.txt'])
     // Total rows = sum of every component above.
     expect(byKind('format')).toEqual([
-      { name: 'cache-version', hash: 'vx-cache-v56' },
+      { name: 'cache-version', hash: 'vx-cache-v57' },
       { name: 'vx-version', hash: '0.0.0' },
     ])
     expect(sink.length).toBe(2 + 1 + 1 + 2 + 1 + 1 + 1 + 2)

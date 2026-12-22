@@ -24,7 +24,7 @@ import {
   outputsOutsideWrites,
   sandboxReads,
 } from '../sandbox/index.js'
-import { isLocalExecutor, localExecutor } from './local-executor.js'
+import { isLocalExecutor } from './local-executor.js'
 import { heldOutputsUnkeyed, inputFilesOf } from './task-hash.js'
 import { hashArgsOf } from './execute-args.js'
 import {
@@ -119,10 +119,35 @@ export function queuedTiming(
   }
 }
 
+/** What a task's attempts came to before the one a remote gave back. */
+export interface AttemptsSoFar {
+  readonly attempt: number
+  readonly prior: { result: ExecuteResult; exitCode: number } | undefined
+  readonly spentMs: number
+  readonly queuedMs: number
+  readonly firstQueuedMs: number | undefined
+  readonly failedAttempts: FailedAttempt[]
+  readonly attemptOutputs: string[]
+  readonly leftRunning: boolean
+}
+
+/**
+ * A remote gave the task back unrun. Thrown out of the miss, which begins
+ * again as this machine's own: what it cleans, fetches, checks and saves was
+ * decided for a task that runs elsewhere.
+ */
+export class GivenBack extends Error {
+  soFar: AttemptsSoFar | undefined
+  constructor(readonly from: MissRun) {
+    super(`${from.args.node.id} was given back`)
+  }
+}
+
 /** The attempts that ran, or the outcome when the task ends without one standing. */
 export async function runAttempts(
   m: MissRun,
   wallclockStartNs: bigint,
+  soFar?: AttemptsSoFar,
 ): Promise<Attempts | { outcome: TaskOutcome }> {
   const { args, policy, hash, stream, secrets } = m
   const { node, log } = args
@@ -136,13 +161,14 @@ export async function runAttempts(
     args.executor.capabilities?.remote !== true &&
     mayWriteFingerprint(node, args.run.workspaceRoot, args.run.fingerprintWatch?.names ?? [])
   let maxAttempts = policy.maxAttempts
-  let prior: { result: ExecuteResult; exitCode: number } | undefined
-  let spentMs = 0
-  let queuedMs = 0
-  let firstQueuedMs: number | undefined
-  let leftRunning = false
-  const failedAttempts: FailedAttempt[] = []
-  const attemptOutputs: string[] = []
+  let prior = soFar?.prior
+  let spentMs = soFar?.spentMs ?? 0
+  let queuedMs = soFar?.queuedMs ?? 0
+  let firstQueuedMs = soFar?.firstQueuedMs
+  let leftRunning = soFar?.leftRunning ?? false
+  const failedAttempts: FailedAttempt[] = soFar?.failedAttempts ?? []
+  const attemptOutputs: string[] = soFar?.attemptOutputs ?? []
+  m.attempt = soFar?.attempt ?? 0
   const timing = (): OutcomeTiming =>
     queuedTiming(
       { startNs: wallclockStartNs, endNs: process.hrtime.bigint() - args.run.runStartHrTimeNs },
@@ -153,6 +179,17 @@ export async function runAttempts(
     m.attempt++
     const begun = runTime()
     const a = await runAttempt(m, prior, spentMs).catch((err: unknown) => {
+      if (err instanceof GivenBack)
+        err.soFar = {
+          attempt: m.attempt - 1,
+          prior,
+          spentMs,
+          queuedMs,
+          firstQueuedMs,
+          failedAttempts,
+          attemptOutputs,
+          leftRunning,
+        }
       const failure = executorFailedOn(err)
       if (failure !== undefined) {
         failure.hash = hash
@@ -480,9 +517,8 @@ async function runAttempt(
           warnOf(log)(
             `[vx] ${node.id}: ${executorLabel(args.executor)} gave it back: ${why} — running it here`,
           )
-          const local = await localExecutor().execute(await buildRequest(m, true))
-          assertExecuteResult('local', node.id, local)
-          return local
+          await sweepPlaceholders(sandbox.placeholders)
+          throw new GivenBack(m)
         }
       } else if (isExecutorFallback(raw)) {
         // The bare reason failed the task, and its author read no word of

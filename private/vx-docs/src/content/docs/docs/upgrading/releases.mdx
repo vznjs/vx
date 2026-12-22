@@ -21,6 +21,9 @@ Pick the vx you run, from `vx --version`. The list keeps only the releases after
 ### Tell a sink a task with no cache is no miss
 
 Telemetry `cacheSource` of a task with no cache: `miss` → `no-cache` (`TELEMETRY_SCHEMA_VERSION` 5); only a custom sink needs a change.
+### Make a pool task see and save what a run here does
+
+Every cached task misses once. An executor plugin's request lists every task below in `inputs.upstream`, in order, and the sources the key covers in `inputs.folded`. `CacheKeyInput.upstreamGraft` → removed.
 
 ### Drop the migration from Vite Task
 

@@ -44,7 +44,7 @@ The cache key for one task is a **16-hex xxHash3 digest**, seed-chained
 over (in order):
 
 1. **`CACHE_VERSION`** — the key-derivation sentinel
-   (currently `'vx-cache-v56'`, in `src/cache/key-fold.ts`). Bumped when
+   (currently `'vx-cache-v57'`, in `src/cache/key-fold.ts`). Bumped when
    the key derivation or the artifact container changes, or stored bytes
    are wrong under an unchanged key. See
    [§ Bumping CACHE_VERSION](#bumping-cache_version). The **vx version**
@@ -3118,6 +3118,11 @@ was not), the cache tests, `tests/contract/stored-format.json`
 breaking footer).
 
 ### History
+
+- **`CACHE_VERSION` v56 → v57** (2026-12-22): a task run on a pool saw only its
+  direct dependencies' outputs and none of the sources its key folds, and
+  some of its entries were built over an edit no key named. Their keys did
+  not move, so each could still hit.
 
 - **`SCHEMA_VERSION` v61 → v62** (2026-12-22), `CACHE_VERSION` unmoved:
   a long list of input files is kept once (`file_lists`), not in every

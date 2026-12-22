@@ -276,18 +276,18 @@ describe.if(CHUNKING_SUPPORTED)('the record’s output directories', () => {
     expect(recordOf('k-literal').map((d) => d.path)).toEqual(['pkg/dist'])
   })
 
-  it('an unreadable Tree, or one with no root, is recorded whole', async () => {
+  it('an unreadable Tree, or one with no root, is not recorded', async () => {
     const unstored = sha256(bytes('another tree nobody stored'))
     executeReturning('mods', unstored)
     const warns: string[] = []
     await refusal(run('k-unread', ['mods/*/gen'], warns))
     expect(warns).toContain(
-      '[vx] vx-reapi: could not read the Tree for pkg/mods — recording it whole',
+      '[vx] vx-reapi: the Tree for pkg/mods is not in the store — not recorded',
     )
-    expect(recordOf('k-unread').map((d) => d.path)).toEqual(['pkg/mods'])
+    expect(fake.actions.has(execDigestFor('k-unread').hash)).toBe(false)
     executeReturning('mods', fake.put(new Uint8Array()))
     await refusal(run('k-rootless', ['mods/*/gen']))
-    expect(recordOf('k-rootless').map((d) => d.path)).toEqual(['pkg/mods'])
+    expect(fake.actions.has(execDigestFor('k-rootless').hash)).toBe(false)
   })
 
   // A whole-tree capture is the working directory itself, path ''. It was
@@ -297,17 +297,19 @@ describe.if(CHUNKING_SUPPORTED)('the record’s output directories', () => {
     executeReturning('', fake.put(encodeTree(dir(['a.txt']), [])))
     await refusal(run('k-whole', ['*.txt']))
     expect(recordOf('k-whole').map((d) => d.path)).toEqual(['pkg'])
+    executeReturning('', fake.put(encodeTree(dir(['a.txt', 'in.ts']), [])))
+    await refusal(run('k-part', ['*.txt']))
+    expect(fullRecordOf('k-part').output_files.map((f) => f.path)).toEqual(['pkg/a.txt'])
   })
 
   // Splitting a capture reads its Tree. A Read that failed there threw out
   // of the record, which is best-effort, and failed a task whose action
   // had succeeded (item 1040).
-  it('a Tree read that fails while recording records it whole, and the task stands', async () => {
-    const gen = dir(['g'])
-    executeReturning('mods', fake.put(encodeTree(dir([], { gen }), [gen])))
+  it('a Tree read that fails while recording records nothing, and the task stands', async () => {
+    executeReturning('mods', fake.put(encodeTree(dir(['g', 'src.ts']), [])))
     const planned = fake.onExecute
     fake.onExecute = (req, method) => {
-      fake.fail('Read', grpc.status.DATA_LOSS, 1)
+      fake.fail('Read', grpc.status.DATA_LOSS, 2)
       return planned(req, method)
     }
     const warns: string[] = []
@@ -315,20 +317,20 @@ describe.if(CHUNKING_SUPPORTED)('the record’s output directories', () => {
     // download's read of the same Tree starts first since F-35).
     const readFail = request({
       cacheKey: 'k-readfail',
-      outputs: { files: ['mods/*'], workspaceFiles: [] },
+      outputs: { files: ['mods/*.js'], workspaceFiles: [] },
       remoteOnly: true,
     })
     expect(await refusal(runOne(readFail, warns))).toBe('resolved')
-    expect(recordOf('k-readfail').map((d) => d.path)).toEqual(['pkg/mods'])
-    expect(warns.filter((w) => w.includes('recording it whole'))).toEqual([
-      '[vx] vx-reapi: could not read the Tree for pkg/mods (15 DATA_LOSS: injected DATA_LOSS) — recording it whole',
+    expect(fake.actions.has(execDigestFor('k-readfail').hash)).toBe(false)
+    expect(warns).toEqual([
+      '[vx] vx-reapi: could not read the Tree for pkg/mods (15 DATA_LOSS: injected DATA_LOSS) — not recorded',
     ])
   })
 
   // 2026-10-23: the batch of a split's Tree blobs failed in silence.
   it('a split whose Tree blobs cannot be batched says so and writes each', async () => {
     const gen = dir(['g'])
-    executeReturning('mods', fake.put(encodeTree(dir([], { gen }), [gen])))
+    executeReturning('mods', fake.put(encodeTree(dir(['src.ts'], { gen }), [gen])))
     const planned = fake.onExecute
     fake.onExecute = (req, method) => {
       fake.fail('BatchUpdateBlobs', grpc.status.DATA_LOSS, 1)
@@ -337,7 +339,7 @@ describe.if(CHUNKING_SUPPORTED)('the record’s output directories', () => {
     const warns: string[] = []
     const split = request({
       cacheKey: 'k-batchfail',
-      outputs: { files: ['mods/*'], workspaceFiles: [] },
+      outputs: { files: ['mods/gen/**', 'mods/*.js'], workspaceFiles: [] },
       remoteOnly: true,
     })
     expect(await refusal(runOne(split, warns))).toBe('resolved')
@@ -347,22 +349,35 @@ describe.if(CHUNKING_SUPPORTED)('the record’s output directories', () => {
     ])
   })
 
-  it('a glob that matches nothing, or has a partial wildcard, is recorded whole', async () => {
-    // `x*` names a directory literally called so: a partial wildcard is not
-    // decomposed even where a name would match it character for character.
+  // Recorded whole, `packages` of an install carried the sources of the
+  // producer's run, and a dependant read those in place of its own.
+  it('a glob with a partial wildcard records what it names, and one that matches nothing no record', async () => {
     const gen = dir(['g'])
-    const star = dir([], { gen })
-    const top = dir([], { 'x*': star })
-    executeReturning('mods', fake.put(encodeTree(top, [star, gen])))
-    await run('k-none', ['mods/*/none'])
-    expect(recordOf('k-none').map((d) => d.path)).toEqual(['pkg/mods'])
-    await run('k-partial', ['mods/x*/gen'])
-    expect(recordOf('k-partial').map((d) => d.path)).toEqual(['pkg/mods'])
+    const x1 = dir(['own.ts'], { gen })
+    const y = dir([], { gen })
+    const top = dir(['package.json'], { x1, y })
+    executeReturning('mods', fake.put(encodeTree(top, [x1, y, gen])))
+    await refusal(run('k-none', ['mods/*/none']))
+    expect(fake.actions.has(execDigestFor('k-none').hash)).toBe(false)
+    await refusal(run('k-partial', ['mods/x*/gen/**']))
+    expect(recordOf('k-partial').map((d) => d.path)).toEqual(['pkg/mods/x1/gen'])
+    expect(fullRecordOf('k-partial').output_files ?? []).toEqual([])
+  })
+
+  it('what a `!` takes back is not recorded', async () => {
+    const cache = dir(['big'])
+    executeReturning('dist', fake.put(encodeTree(dir(['a.js'], { cache }), [cache])))
+    await refusal(run('k-back', ['dist/**', '!dist/cache/**']))
+    expect(fullRecordOf('k-back').output_files.map((f) => f.path)).toEqual(['pkg/dist/a.js'])
+    expect(recordOf('k-back') ?? []).toEqual([])
+    expect(existsSync(path.join(root, 'pkg', 'dist', 'a.js'))).toBe(true)
+    // A folder a glob matches was written whole, `!` or not.
+    expect(existsSync(path.join(root, 'pkg', 'dist', 'cache'))).toBe(false)
   })
 
   // A replay refuses a path past PATH_MAX; splitting walked its depth by
   // recursion, and 100 000 deep overflowed the stack into a warning.
-  it('a capture holding a path past PATH_MAX is recorded whole, unsplit', async () => {
+  it('a capture holding a path past PATH_MAX is not recorded', async () => {
     let cur = dir(['x'])
     const chain = [cur]
     for (let i = 0; i < 2_100; i++) chain.push((cur = dir([], { a: cur })))
@@ -371,23 +386,23 @@ describe.if(CHUNKING_SUPPORTED)('the record’s output directories', () => {
     const warns: string[] = []
     const deep = request({
       cacheKey: 'k-deep',
-      outputs: { files: ['mods/*'], workspaceFiles: [] },
+      outputs: { files: ['mods/**'], workspaceFiles: [] },
       remoteOnly: true,
     })
     expect(await refusal(runOne(deep, warns))).toBe('resolved')
-    expect(recordOf('k-deep').map((d) => d.path)).toEqual(['pkg/mods'])
-    expect(warns).toEqual([])
+    expect(fake.actions.has(execDigestFor('k-deep').hash)).toBe(false)
+    expect(warns).toEqual([
+      '[vx] vx-reapi: the Tree for pkg/mods is one no restore could write — not recorded',
+    ])
   })
 
-  it('each match once, its Tree carrying every descendant and a hole skipped, uploaded', async () => {
+  it('each match once, its Tree carrying every descendant, uploaded', async () => {
     const deeper = dir(['d'])
     const deep = dir([], { deeper })
-    const hole = dir(['never stored in the Tree'])
-    // `a`'s gen has a hole first and a real child after it.
-    const genA = dir(['ga'], { '0-hole': hole, deep })
-    const genB = dir(['gb'])
-    const a = dir([], { gen: genA })
-    const b = dir([], { gen: genB })
+    const genA = dir(['ga'], { deep })
+    const genB = dir(['gb'], { deep })
+    const a = dir(['own.ts'], { gen: genA })
+    const b = dir(['b.ts'], { gen: genB })
     const top = dir([], { a, b })
     executeReturning('mods', fake.put(encodeTree(top, [a, b, genA, genB, deep, deeper])))
     // The decomposition's own probe fails: an upload is the safe answer.
@@ -397,7 +412,7 @@ describe.if(CHUNKING_SUPPORTED)('the record’s output directories', () => {
       return planned(req, method)
     }
     // Both globs collapse to `mods`; the second names the same matches again.
-    await refusal(run('k-each', ['mods/*/gen', 'mods/*/*']))
+    await refusal(run('k-each', ['mods/*/gen/**', 'mods/*/g*/**']))
     const recorded = recordOf('k-each')
     expect(recorded.map((d) => d.path)).toEqual(['pkg/mods/a/gen', 'pkg/mods/b/gen'])
     const treeA = decodeTreeWithBytes(fake.blobs.get(recorded[0]!.tree_digest.hash)!)
@@ -405,6 +420,14 @@ describe.if(CHUNKING_SUPPORTED)('the record’s output directories', () => {
     const record = fullRecordOf('k-each')
     expect(record.output_files ?? []).toEqual([])
     expect(record.output_symlinks ?? []).toEqual([])
+  })
+
+  // Recorded without it, every later run replayed the folder's loss as a hit.
+  it('a Tree that lacks a folder it names is not recorded', async () => {
+    const gen = dir(['g'], { hole: dir(['never stored in the Tree']) })
+    executeReturning('mods', fake.put(encodeTree(dir(['own.ts'], { gen }), [gen])))
+    await refusal(run('k-hole', ['mods/gen/**', 'mods/*.js']))
+    expect(fake.actions.has(execDigestFor('k-hole').hash)).toBe(false)
   })
 
   // A server's Tree may name one subtree under many names. Its match's Tree
@@ -417,8 +440,8 @@ describe.if(CHUNKING_SUPPORTED)('the record’s output directories', () => {
     const levels = [dir(['x'])]
     for (let i = 1; i <= 6; i++) levels.push(dir([], { a: levels[i - 1]!, b: levels[i - 1]! }))
     const top = levels.at(-1)!
-    executeReturning('mods', fake.put(encodeTree(dir([], { top }), [...levels].reverse())))
-    await refusal(run('k-dag', ['mods/*']))
+    executeReturning('mods', fake.put(encodeTree(dir(['own.ts'], { top }), [...levels].reverse())))
+    await refusal(run('k-dag', ['mods/top/**', 'mods/*.js']))
     const recorded = recordOf('k-dag')
     expect(recorded.map((d) => d.path)).toEqual(['pkg/mods/top'])
     const tree = decodeTreeWithBytes(fake.blobs.get(recorded[0]!.tree_digest.hash)!)
@@ -441,7 +464,7 @@ describe.if(CHUNKING_SUPPORTED)('the record’s output directories', () => {
     }
     const genRaw = encodeDirectory(gen)
     const top: Directory = {
-      files: [],
+      files: [file('own.ts')],
       directories: [{ name: 'gen', digest: sha256(genRaw) }],
       symlinks: [],
     }
@@ -451,7 +474,7 @@ describe.if(CHUNKING_SUPPORTED)('the record’s output directories', () => {
       lenField(2, deepRaw),
     ])
     executeReturning('mods', fake.put(tree))
-    await refusal(run('k-raw', ['mods/*']))
+    await refusal(run('k-raw', ['mods/gen/**', 'mods/*.js']))
     const recorded = recordOf('k-raw')
     expect(recorded.map((d) => d.path)).toEqual(['pkg/mods/gen'])
     const split = decodeTreeWithBytes(fake.blobs.get(recorded[0]!.tree_digest.hash)!)
@@ -463,10 +486,10 @@ describe.if(CHUNKING_SUPPORTED)('the record’s output directories', () => {
     // Per match a probe and a Write: 100 packages cost 3.4 s through a
     // proxy adding 15 ms each way, 0.26 s batched (F-31).
     const kids = Object.fromEntries(['a', 'b', 'c'].map((n) => [n, dir([`${n}.js`])]))
-    const top = dir([], kids)
+    const top = dir(['own.ts'], kids)
     executeReturning('mods', fake.put(encodeTree(top, Object.values(kids))))
     const from = fake.calls.length
-    await refusal(run('k-batch', ['mods/*']))
+    await refusal(run('k-batch', ['mods/*/**/*.js']))
     const recorded = recordOf('k-batch').map((d) => d.tree_digest.hash)
     expect(recorded.length).toBe(3)
     const names = (c: (typeof fake.calls)[number]): string[] =>
@@ -522,17 +545,17 @@ describe.if(CHUNKING_SUPPORTED)('the record’s output directories', () => {
     mixedDist()
     await refusal(run('k-gen', ['dist/*/gen']))
     expect(entries('k-gen')).toEqual({
-      directories: ['pkg/dist/b/gen'],
+      directories: ['pkg/dist/b'],
       files: [['pkg/dist/a/gen', put('gen').hash, false]],
       symlinks: [],
     })
   })
 
-  it('a glob the walk cannot split keeps the entry whole beside one it can', async () => {
+  it('globs of several shapes record their matches together, `**` the folder whole', async () => {
     mixedDist()
-    // `*.js` and `**` are not whole-segment wildcards; `*/gen` alone would split.
-    await refusal(run('k-js', ['dist/*.js', 'dist/*/gen']))
-    expect(entries('k-js').directories).toEqual(['pkg/dist'])
+    await refusal(run('k-js', ['dist/*.js', 'dist/*/gen/**']))
+    expect(entries('k-js').directories).toEqual(['pkg/dist/b'])
+    expect(entries('k-js').files.map((f) => f[0])).toEqual(['pkg/dist/index.js', 'pkg/dist/lib.js'])
     mixedDist()
     await refusal(run('k-star2', ['dist/*/gen', 'dist/**']))
     expect(entries('k-star2').directories).toEqual(['pkg/dist'])
@@ -541,14 +564,7 @@ describe.if(CHUNKING_SUPPORTED)('the record’s output directories', () => {
   it('a wildcard last segment records files and symlinks too, and a replay restores them', async () => {
     mixedDist()
     await refusal(run('k-files', ['dist/*']))
-    expect(entries('k-files')).toEqual({
-      directories: ['pkg/dist/a', 'pkg/dist/b', 'pkg/dist/sub'],
-      files: [
-        ['pkg/dist/index.js', put('index.js').hash, true],
-        ['pkg/dist/lib.js', put('lib.js').hash, false],
-      ],
-      symlinks: [['pkg/dist/link', 'index.js']],
-    })
+    expect(entries('k-files').directories).toEqual(['pkg/dist'])
 
     // The replay: no worker, and every matched entry back on disk.
     await rm(path.join(root, 'pkg', 'dist'), { recursive: true, force: true })
@@ -564,6 +580,7 @@ describe.if(CHUNKING_SUPPORTED)('the record’s output directories', () => {
     expect((await stat(path.join(dist, 'index.js'))).mode & 0o111).not.toBe(0)
     expect(await readFile(path.join(dist, 'lib.js'), 'utf8')).toBe('lib.js')
     expect(await readlink(path.join(dist, 'link'))).toBe('index.js')
+    // Core refuses to save `dist/*` without what its folders hold, so it sees them.
     expect(await readFile(path.join(dist, 'sub', 'chunk.js'), 'utf8')).toBe('chunk.js')
     expect(await readFile(path.join(dist, 'a', 'gen'), 'utf8')).toBe('gen')
     expect(await readFile(path.join(dist, 'b', 'gen', 'g'), 'utf8')).toBe('g')

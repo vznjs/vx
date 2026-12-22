@@ -135,9 +135,12 @@ function hashOf(resource: string): string {
   return m[1]!
 }
 
-/** `credentials`: serve TLS (and ask for a client certificate) instead of plaintext. */
+/**
+ * `credentials`: serve TLS (and ask for a client certificate) instead of
+ * plaintext. `server`: grpc-js's own options, as its bound on open streams.
+ */
 export async function startFakeReapi(
-  opts: { credentials?: grpc.ServerCredentials } = {},
+  opts: { credentials?: grpc.ServerCredentials; server?: grpc.ServerOptions } = {},
 ): Promise<FakeReapi> {
   const defs = grpc.loadPackageDefinition(
     protoLoader.loadSync('build/bazel/remote/execution/v2/remote_execution.proto', LOAD_OPTIONS),
@@ -216,7 +219,7 @@ export async function startFakeReapi(
   }
   const unaryErr = (cb: grpc.sendUnaryData<unknown>) => (e: grpc.StatusObject) => cb(e)
 
-  const server = new grpc.Server()
+  const server = new grpc.Server(opts.server)
   server.addService(v2['Capabilities']!.service, {
     GetCapabilities: ((
       call: grpc.ServerUnaryCall<unknown, unknown>,

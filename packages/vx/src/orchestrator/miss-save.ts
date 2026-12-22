@@ -344,12 +344,7 @@ export async function saveMiss(
     ).map((f) => relPosix(a.workspaceRoot, f)),
   ]
   if (pastLinks.length > 0) {
-    warnOf(log)(
-      `[vx] ${node.id}: ${pastLinks.map(printable).join(', ')} ${pastLinks.length === 1 ? 'is a file' : 'are files'} ` +
-        `git tracks by another name, reached through a linked output directory — the result stands, but is not ` +
-        `saved: a hit could restore ${pastLinks.length === 1 ? 'it' : 'them'} over a newer commit. Declare the ` +
-        `outputs at the link's target, or keep committed files out of it`,
-    )
+    warnOf(log)(pastLinksLine(node.id, pastLinks))
     markWritten(a, outputFiles, wsOutputFiles)
     return { landed: Promise.resolve({}) }
   }
@@ -371,13 +366,7 @@ export async function saveMiss(
         )),
   ]
   if (reached.length > 0) {
-    const r = reached[0]!
-    const more = reached.length > 1 ? ` (and ${reached.length - 1} more)` : ''
-    warnOf(log)(
-      `[vx] ${node.id}: outputs ${r.glob} reach the folder ${printable(r.folder)}${more}, which a wildcard ` +
-        `saves only while empty, and ${printable(r.file)} is in it — the result stands, but is not ` +
-        `saved: a hit would restore the outputs without it. Write ${wholeTreeOf(r.glob, r.folder)}`,
-    )
+    warnOf(log)(reachedLine(node.id, reached))
     markWritten(a, outputFiles, wsOutputFiles)
     return { landed: Promise.resolve({}) }
   }
@@ -848,6 +837,28 @@ export interface ReachedFolder {
   readonly glob: string
   /** A file under the folder no output saves, relative to the set's base. */
   readonly file: string
+}
+
+/** What is said of committed files a hit would write over (`committedPastOutputLinks`, not empty). */
+export function pastLinksLine(taskId: string, files: readonly string[]): string {
+  const one = files.length === 1
+  return (
+    `[vx] ${taskId}: ${files.map(printable).join(', ')} ${one ? 'is a file' : 'are files'} ` +
+    `git tracks by another name, reached through a linked output directory — the result stands, but is not ` +
+    `saved: a hit could restore ${one ? 'it' : 'them'} over a newer commit. Declare the ` +
+    `outputs at the link's target, or keep committed files out of it`
+  )
+}
+
+/** What is said of outputs a hit would restore short (`reachedFolders`, not empty). */
+export function reachedLine(taskId: string, reached: ReturnType<typeof reachedFolders>): string {
+  const r = reached[0]!
+  const more = reached.length > 1 ? ` (and ${reached.length - 1} more)` : ''
+  return (
+    `[vx] ${taskId}: outputs ${r.glob} reach the folder ${printable(r.folder)}${more}, which a wildcard ` +
+    `saves only while empty, and ${printable(r.file)} is in it — the result stands, but is not ` +
+    `saved: a hit would restore the outputs without it. Write ${wholeTreeOf(r.glob, r.folder)}`
+  )
 }
 
 /**

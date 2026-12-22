@@ -10,54 +10,60 @@
 // executor. This declines the rest of what it cannot honour.
 
 import {
-  mkdir,
-  writeFile,
   chmod,
+  lstat,
+  mkdir,
   readlink,
   realpath,
   rm,
-  statfs,
   symlink,
   unlink,
+  writeFile,
 } from 'node:fs/promises'
-import { constants, existsSync } from 'node:fs'
+import { constants } from 'node:fs'
 import path from 'node:path'
-import {
-  executorFallback,
-  isLiteralPattern,
-  isUserError,
-  missingOutputs,
-  normalizeGlob,
-  restorableOutput,
-  ui,
-  UserError,
-  withForwardArgs,
-} from '@vzn/vx'
-import type { ExecuteRequest, ExecuteResult, TaskExecutor, TaskPlacement } from '@vzn/vx'
+import { executorFallback, isUserError, ui, UserError, withForwardArgs } from '@vzn/vx'
+import type { ExecuteRequest, ExecuteResult, InputFile, TaskExecutor, TaskPlacement } from '@vzn/vx'
 import {
   buildInputTree,
   decodeDigestBytes,
-  decodeTreeWithBytes,
   digestWith,
   encodeAction,
   encodeCommand,
   append,
-  concat,
-  encodeDirectory,
-  lenField,
   mapBounded,
   readVarintAt,
   sha256,
+  type BaseTree,
   type Blob,
-  type FileGraft,
   type TreeGraft,
+  type UpstreamOutputs,
 } from './merkle.js'
+import {
+  globToOutputPath,
+  isOutputGlob,
+  literalHead,
+  outputGlob,
+  outputJudge,
+  toPosix,
+  workspaceGlobs,
+} from './output-globs.js'
+import { type DecomposedOutputs, decomposeOutputDir } from './record-outputs.js'
+import {
+  linkedAway,
+  removedOutputs,
+  removeOutputs,
+  unwritten,
+  unwrittenRemote,
+} from './returned-outputs.js'
+import { freeEntries, PATH_MAX, type ReadTree, readTree } from './tree.js'
 import { execDigestFor } from './cache.js'
 import {
   type ActionResult,
   type Digest,
   type FileBlob,
   type Directory,
+  errText,
   isBlobIntegrityError,
   MAX_TIMER_MS,
   type Operation,
@@ -67,177 +73,6 @@ import {
 // A default decoder strips a leading U+FEFF, which is part of a path.
 const PATH_UTF8 = new TextDecoder('utf-8', { ignoreBOM: true })
 
-/**
- * Split a coarse output directory into the paths its GLOB actually names.
- *
- * REAPI `output_paths` are literal, so a glob with a wildcard in the MIDDLE
- * (`packages/*&#47;node_modules`) has to be requested as its static prefix
- * (`packages`) — and the worker duly returns that whole directory, manifests
- * and all. Grafting THAT into a consumer replaces its entire `packages/`,
- * taking every project's sources with it.
- *
- * The producer is the one place that knows the glob, so it decomposes here,
- * on the way INTO the execution record: one entry per real match, each a Tree
- * of its own. A consumer then grafts `packages/vx/node_modules` and nothing
- * else, and replacement stays exactly what it was — it just lands at the path
- * the user actually declared.
- *
- * The glob's LAST segment matches files and symlinks as well as directories,
- * as the local glob does (`dist/*` saves `dist/index.js`): those become
- * output files and symlinks of the record, or a replay drops them and core
- * saves the short tree under the pure-input key.
- *
- * Nothing reads the submitter's filesystem: the matches come from the tree the
- * worker returned, so the record is a function of the action's own result.
- */
-async function decomposeOutputDir(
-  client: ReapiClient,
-  entry: { path: string; tree_digest: Digest },
-  globs: readonly string[],
-  warn: (m: string) => void,
-  workspaceRoot: string,
-): Promise<DecomposedOutputs> {
-  const whole: DecomposedOutputs = { directories: [entry], files: [], symlinks: [] }
-  // Only globs that COLLAPSED to this entry are interesting; a literal glob
-  // already names its own path.
-  const wild = globs
-    .map(literalHead)
-    .filter((h) => h.path === entry.path && h.rest.length > 0)
-    .map((h) => h.rest)
-  if (wild.length === 0) return whole
-  // Only whole-segment wildcards are walked. One glob the walk cannot follow
-  // (`*.js`, `**`) keeps the entry whole: splitting for its siblings would
-  // record their matches and drop its own.
-  if (wild.some((rest) => rest.some((seg) => seg !== '*' && !isLiteralPattern(seg)))) return whole
-
-  const blob = await client.readBlob(entry.tree_digest)
-  if (blob === null) {
-    warn(`[vx] vx-reapi: could not read the Tree for ${entry.path} — recording it whole`)
-    return whole
-  }
-  // Keyed by the WORKER's own bytes, not by re-encoding our parse of them —
-  // see decodeTreeWithBytes. Re-encoding resolved 4 of 649 directories here.
-  const tree = decodeTreeWithBytes(blob)
-  if (tree.root === undefined) return whole
-  const byDigest = new Map<string, Directory>()
-  // A split Tree carries the worker's bytes, never vx's re-encoding: a
-  // parent names its child by the digest of those bytes, and vx's encoder
-  // drops what it does not decode (a Directory's `node_properties`).
-  const rawOf = new Map<string, Uint8Array>()
-  tree.children.forEach((c, i) => {
-    byDigest.set(tree.childDigests[i]!, c)
-    rawOf.set(tree.childDigests[i]!, tree.childBytes[i]!)
-  })
-  // Every match's Tree is written by a replay, and their sum is at most the
-  // capture's own expansion. One past the free inodes is refused by the
-  // download (materialiseOutputs), so splitting it first is wasted work:
-  // recorded whole, a replay refuses it the same.
-  const room = await freeEntries(path.join(workspaceRoot, entry.path))
-  // A path past PATH_MAX is refused the same, and splitting it walked its
-  // depth by recursion.
-  const shape = treeShape(tree.root, byDigest)
-  const deepest = Buffer.byteLength(path.join(workspaceRoot, entry.path)) + shape.longest
-  if (shape.entries > room || deepest >= PATH_MAX || shape.twice !== undefined) return whole
-
-  const out: Array<{ path: string; tree_digest: Digest }> = []
-  // A match's Tree by its directory's digest: a subtree named under many
-  // names was encoded, held and uploaded once per name, 4000 names over one
-  // 4000-directory subtree 65 s and 3.9 GB.
-  const encoded = new Map<string, Blob>()
-  const files: DecomposedOutputs['files'] = []
-  const symlinks: DecomposedOutputs['symlinks'] = []
-  const seen = new Set<string>()
-
-  // Every transitive child of `dir`, which is what a Tree message must carry.
-  // Each once: a subtree a Tree names under many names was walked per name,
-  // 2^depth from a Tree of depth+1 directories.
-  const descendants = (dir: Directory, acc: string[] = [], had = new Set<string>()): string[] => {
-    for (const d of dir.directories) {
-      const child = byDigest.get(d.digest.hash)
-      if (child === undefined || had.has(d.digest.hash)) continue
-      had.add(d.digest.hash)
-      acc.push(d.digest.hash)
-      descendants(child, acc, had)
-    }
-    return acc
-  }
-
-  // The whole working directory's capture is `''`: `/name` was recorded
-  // under it, and a consumer grafted a directory with an empty name.
-  const join = (prefix: string, name: string): string =>
-    prefix === '' ? name : `${prefix}/${name}`
-  const walk = (
-    dir: Directory,
-    segments: readonly string[],
-    prefix: string,
-    hash: string,
-  ): void => {
-    if (segments.length === 0) {
-      if (seen.has(prefix)) return
-      seen.add(prefix)
-      let blob = encoded.get(hash)
-      if (blob === undefined) {
-        const data = concat([
-          lenField(1, rawOf.get(hash) ?? encodeDirectory(dir)),
-          ...descendants(dir).map((d) => lenField(2, rawOf.get(d)!)),
-        ])
-        blob = { digest: sha256(data), data }
-        encoded.set(hash, blob)
-      }
-      out.push({ path: prefix, tree_digest: blob.digest })
-      return
-    }
-    const [head, ...rest] = segments
-    const matches = (name: string): boolean => head === '*' || name === head
-    if (rest.length === 0) {
-      for (const f of dir.files) {
-        const at = join(prefix, f.name)
-        if (!matches(f.name) || seen.has(at)) continue
-        seen.add(at)
-        files.push({ path: at, digest: f.digest, is_executable: f.is_executable })
-      }
-      for (const sl of dir.symlinks) {
-        const at = join(prefix, sl.name)
-        if (!matches(sl.name) || seen.has(at)) continue
-        seen.add(at)
-        symlinks.push({ path: at, target: sl.target })
-      }
-    }
-    for (const d of dir.directories) {
-      if (!matches(d.name)) continue
-      const child = byDigest.get(d.digest.hash)
-      if (child === undefined) continue
-      walk(child, rest, join(prefix, d.name), d.digest.hash)
-    }
-  }
-
-  for (const rest of wild) walk(tree.root, rest, entry.path, entry.tree_digest.hash)
-  if (out.length + files.length + symlinks.length === 0) return whole
-
-  // Upload the Tree blobs the new entries point at: one probe for all, the
-  // small ones batched, one past the batch limit streamed. One probe and write
-  // per entry cost 100 packages 3.4 s through 15 ms each way. A failed probe or
-  // batch still uploads: each blob is written.
-  const blobs = [...encoded.values()]
-  await client.uploadBlobs(blobs).catch(async (err: unknown) => {
-    warn(
-      `[vx] vx-reapi: uploading ${entry.path}'s Tree blobs together failed (${errText(err)}) — writing each`,
-    )
-    for (const b of blobs) await client.writeBlob(b.digest, b.data)
-  })
-  return {
-    directories: out,
-    files,
-    symlinks,
-  }
-}
-
-interface DecomposedOutputs {
-  directories: Array<{ path: string; tree_digest: Digest }>
-  files: Array<{ path: string; digest: Digest; is_executable: boolean }>
-  symlinks: Array<{ path: string; target: string }>
-}
-
 /** `ExecuteRequest.inputs` past the executor's own undefined guard. Derived
  *  rather than imported: the façade does not export `TaskInputs`, and widening
  *  it for one alias is the speculative widening the project rejects. */
@@ -245,11 +80,13 @@ type DescribedInputs = NonNullable<ExecuteRequest['inputs']>
 
 /** `google.rpc.Code.FAILED_PRECONDITION`: the action's inputs are not all in the CAS. */
 const FAILED_PRECONDITION = 9
-
-/** Message text from an unknown throw, for a warning line. */
-function errText(err: unknown): string {
-  return err instanceof Error ? err.message.split('\n')[0]! : String(err)
-}
+/** `google.rpc.Code.UNAVAILABLE` in a finished operation: its worker went away. */
+const UNAVAILABLE = 14
+const WORKER_LOST_RETRIES = 3
+/** `google.rpc.Code.DEADLINE_EXCEEDED` in a finished operation: the worker stopped the command. */
+const DEADLINE_EXCEEDED = 4
+/** How long past `exec.timeout` the worker's own answer, with what the command printed, may take. */
+const TIMEOUT_ANSWER_MS = 5_000
 
 interface DecodedExecuteResponse {
   result?: ActionResult
@@ -635,6 +472,36 @@ export function acceptsTask(task: TaskPlacement): boolean {
   return task.cacheable && !task.pinnedLocal
 }
 
+/** Another task's sources, sent once and laid under every task that folds it. */
+interface Library extends BaseTree {
+  readonly moved: readonly string[]
+  /** Its blobs, for a server that dropped them since: files by path, not bytes. */
+  readonly blobs: readonly (Blob | FileBlob)[]
+}
+
+async function sendLibrary(
+  client: ReapiClient,
+  files: readonly InputFile[],
+  workspaceRoot: string,
+  maxBatchBytes: number | undefined,
+): Promise<Library> {
+  const { root, known, moved, blobs, readFrom } = await buildInputTree({
+    workspaceRoot,
+    paths: files.map((f) => f.path),
+    expected: new Map(files.map((f) => [f.path, f.digest])),
+  })
+  await client.uploadBlobs(blobs, maxBatchBytes)
+  return {
+    root,
+    known,
+    moved,
+    blobs: blobs.map((b) => {
+      const file = readFrom.get(b.digest.hash)
+      return file === undefined ? b : { digest: b.digest, file }
+    }),
+  }
+}
+
 export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = {}): TaskExecutor {
   // A zero or non-number bound stopped every action the moment it began
   // executing, and so did a month's: a timer past MAX_TIMER_MS fires after
@@ -659,10 +526,31 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
       capsPromise = undefined
       throw err
     }))
-  // The record each execution here wrote, by vx key, for its dependants to
-  // graft: a run core will not save writes under a key no later run asks for
-  // (as vx-dte's `runKey`), since the key's own would replay as its hit
-  // (`unsaved`). Null: deferred outputs no record holds.
+  // The record each execution here made, for its dependants to graft: read
+  // back, one a read-only key could not write was missing. Null: outputs
+  // that stay remote and no record names.
+  const ranHere = new Map<string, ActionResult | null>()
+  // The sources of each task other tasks' keys fold, one tree for all of
+  // them: named file by file, a task late in a big graph read and sent the
+  // sources of every library under it again.
+  const libraries = new WeakMap<readonly InputFile[], Promise<Library>>()
+  const libraryOf = (
+    files: readonly InputFile[],
+    workspaceRoot: string,
+    maxBatchBytes: number | undefined,
+  ): Promise<Library> => {
+    let library = libraries.get(files)
+    if (library === undefined) {
+      library = sendLibrary(client, files, workspaceRoot, maxBatchBytes)
+      libraries.set(files, library)
+      // A failed send is not kept: the next task tries it again.
+      library.catch(() => libraries.delete(files))
+    }
+    return library
+  }
+  // A run core will not save (`unsaved`) writes its record under a key no
+  // later run asks for (as vx-dte's `runKey`): under the key's own it would
+  // replay as its hit.
   const runNonce = crypto.randomUUID()
   // The record's address folds what shapes the worker and is not in the vx
   // key: under the key alone, an `install` moved to an arm64 image replayed
@@ -674,11 +562,11 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
     ...(opts.salt === undefined ? [] : [`salt=${opts.salt}`]),
   ].join('\0')
   const recordFor = (key: string): Digest => execDigestFor(shape === '' ? key : `${key}\0${shape}`)
-  const ranHere = new Map<string, Digest | null>()
   const executor: TaskExecutor = {
     name: 'vx/reapi',
     capabilities: {
       remote: true,
+      timeouts: true,
       ...(opts.capacity === undefined ? {} : { capacity: opts.capacity }),
     },
     accepts: acceptsTask,
@@ -695,6 +583,7 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
       if (req.inputs === undefined) {
         throw new Error(`${req.taskId} reached the remote executor with no described inputs`)
       }
+      const projectRel = toPosix(path.relative(req.workspaceRoot, req.cwd))
 
       // A key that already has an execution record needs no worker at all:
       // the record IS this task's entry, and its outputs are in the CAS.
@@ -779,7 +668,7 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
               {
                 ...req,
                 cwd: req.workspaceRoot,
-                projectRel: toPosix(path.relative(req.workspaceRoot, req.cwd)),
+                projectRel,
                 // A blob the probe could not see (one inside a Tree, which
                 // `FindMissingBlobs` checks only by the Tree's digest) was
                 // replayed as a warning under a whole-tree capture: the task
@@ -824,6 +713,7 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
                 })
           if (printed !== null) {
             const [priorStdout, priorStderr] = printed
+            const ranMs = workerMs(prior)
             // Delivered whatever `capture` says, as on the execute path below:
             // a deferred producer saves nothing, so its replay had printed
             // nothing at all. Only once the replay has landed, so a replay that
@@ -836,6 +726,7 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
               stdout: req.capture.stdout === false ? '' : priorStdout,
               stderr: req.capture.stderr === false ? '' : priorStderr,
               violations: [],
+              replayed: ranMs === undefined ? {} : { ranMs },
               ...(deferRecord
                 ? { outputs: { kind: 'deferred' as const, materialize: () => fromRecord() } }
                 : req.remoteOnly === true
@@ -846,7 +737,6 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
         }
       }
 
-      const projectRel = toPosix(path.relative(req.workspaceRoot, req.cwd))
       // REAPI `output_paths` are relative to `working_directory`, so a
       // ROOT-anchored output (`outputs.workspaceFiles`) declared by a
       // NESTED project can only be spelled with `..` — `packages/vx/../..
@@ -867,13 +757,12 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
       // capture folds in alongside what a consumer declared instead of over
       // it. Expanding was also impure — it made the action digest depend on
       // which directories happened to exist on the machine that submitted it.
-      const outReq: ExecuteRequest = req
       const rootAnchored = req.outputs.workspaceFiles.length > 0
       const workingDirectory = rootAnchored ? '' : projectRel
       // The server reports output paths relative to `working_directory`, so
       // in root mode materialisation anchors at the workspace root — the same
       // rebase the record-replay path above already does for its own reason.
-      const matReq = rootAnchored ? { ...req, cwd: req.workspaceRoot, projectRel } : req
+      const matReq = { ...req, cwd: rootAnchored ? req.workspaceRoot : req.cwd, projectRel }
 
       // Upstream outputs reach this action's input root one of two ways.
       // PREFERRED: by REFERENCE — the upstream executed remotely and left an
@@ -881,142 +770,135 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
       // its vx key, so its bytes flow worker→CAS→worker and never transit
       // this machine. FALLBACK: from local disk (the upstream ran locally, so
       // core restored its outputs here before this task started).
-      const fileGrafts: FileGraft[] = []
-      const treeGrafts: TreeGraft[] = []
-      const symlinkGrafts: { path: string; target: string }[] = []
-      const localUpstreamPaths: string[] = []
       // Every upstream at once, and each one's trees at once: a remote-only
       // upstream costs a record read, a probe and a read per tree, and in
       // sequence N upstreams cost N times that.
       const grafts = await untilAborted(
         Promise.all(
-          req.inputs.upstream.map(
-            async (
-              up,
-            ): Promise<{
-              local?: string[]
-              files?: FileGraft[]
-              trees?: TreeGraft[]
-              symlinks?: { path: string; target: string }[]
-            }> => {
-              // LOCAL DISK IS TRUTH when the upstream's outputs are materialised
-              // here (core restored or produced them before this task started).
-              // Grafting from the remote execution record instead can DIVERGE: two
-              // machines racing a nondeterministic miss leave the artifact store
-              // and the execution record holding results of DIFFERENT executions
-              // under one pure-input key, and a worker fed the record would see
-              // bytes this machine's own tasks do not. The graft is for outputs
-              // that exist nowhere locally — a remote-only upstream.
-              // "Materialised here" has to be CHECKED, not assumed. `up.outputs`
-              // comes from the local index, which records what an entry contains —
-              // not whether those files are on this disk right now. A task whose
-              // producer ran remotely and did not bring its outputs home has index
-              // rows and no files, and the tree build then dies on `stat` with
-              // ENOENT naming a path the user never asked about. When they are
-              // genuinely absent, the record graft is the correct source, which is
-              // the branch below.
-              const present = up.outputs.filter((rel) =>
-                existsSync(path.join(req.workspaceRoot, rel)),
+          req.inputs.upstream.map(async (up): Promise<UpstreamOutputs> => {
+            // LOCAL DISK IS TRUTH when the upstream's outputs are materialised
+            // here (core restored or produced them before this task started).
+            // Grafting from the remote execution record instead can DIVERGE: two
+            // machines racing a nondeterministic miss leave the artifact store
+            // and the execution record holding results of DIFFERENT executions
+            // under one pure-input key, and a worker fed the record would see
+            // bytes this machine's own tasks do not. The graft is for outputs
+            // that exist nowhere locally — a remote-only upstream.
+            // "Materialised here" is CHECKED: `up.outputs` comes from the local
+            // index, which says what an entry holds, not what is on this
+            // disk. Absent, the record below is the source. A link counts
+            // for itself: one to a missing file is an output too.
+            const here = await mapBounded(up.outputs, 64, (rel) =>
+              lstat(path.join(req.workspaceRoot, rel)).then(
+                () => true,
+                // quiet: absent, as counted below
+                () => false,
+              ),
+            )
+            const present = up.outputs.filter((_, i) => here[i])
+            if (present.length > 0) {
+              if (present.length !== up.outputs.length && up.indirect !== true) {
+                warn(
+                  `[vx] vx-reapi: ${up.taskId} has ${up.outputs.length - present.length} output${up.outputs.length - present.length === 1 ? '' : 's'} recorded ` +
+                    `but missing on disk — grafting is not possible for a partial set, using what is here`,
+                )
+              }
+              return { local: present }
+            }
+            const known = ranHere.get(up.hash)
+            const record =
+              known === undefined ? await client.getActionResult(recordFor(up.hash)) : known
+            if (record === null) {
+              // An upstream with nothing to bring (no outputs, or one that
+              // ran here locally and wrote none) has no record either.
+              if (known === undefined && up.outputs.length === 0) return {}
+              // It ran here, and a later task took its files away (moved them
+              // into its own outputs): a run here does not find them either.
+              if (up.indirect === true) return {}
+              throw new UserError(
+                `upstream ${up.taskId} outputs are neither on this machine nor in the remote store — re-run it (e.g. --force)`,
               )
-              if (present.length > 0) {
-                if (present.length !== up.outputs.length) {
-                  warn(
-                    `[vx] vx-reapi: ${up.taskId} has ${up.outputs.length - present.length} output${up.outputs.length - present.length === 1 ? '' : 's'} recorded ` +
-                      `but missing on disk — grafting is not possible for a partial set, using what is here`,
+            }
+            // As the replay above: a record of a failed run is no output
+            // set. Grafted, the dependant ran on a failed build's outputs
+            // and was cached as a success.
+            if ((record.exit_code ?? 0) !== 0) {
+              throw new UserError(
+                `upstream ${up.taskId} outputs are in the remote store only as a failed run (exit ${record.exit_code}) — re-run it (e.g. --force)`,
+              )
+            }
+            // A record can OUTLIVE its blobs: the AC and the CAS evict on
+            // independent schedules. On THIS branch nothing is local (that is
+            // why we are grafting), so an evicted blob has no local path to
+            // demote to — the declared upstream's outputs exist NOWHERE. An
+            // action shipped without them is not a degraded build, it is a
+            // different one: a command that tolerates the absence exits 0, and
+            // vx caches that result under a key asserting those inputs were
+            // present. Which upstream bytes a command reads is unknowable —
+            // that is what `dependsOn` declares — so refuse, exactly as core's
+            // own materialisation path does. Verified in one round trip.
+            const referenced = [
+              ...(record.output_files ?? []).map((f) => f.digest),
+              ...(record.output_directories ?? []).map((d) => d.tree_digest),
+            ]
+            const gone = await client.findMissingBlobs(referenced)
+            if (gone.length > 0) {
+              throw new UserError(
+                `upstream ${up.taskId} outputs evicted from the remote store (${gone.length} blob${gone.length === 1 ? '' : 's'}) and never materialised locally — re-run it (e.g. --force)`,
+              )
+            }
+            const files = (record.output_files ?? []).map((f) => ({
+              path: f.path, // recorded workspace-relative — see the record write below
+              digest: f.digest,
+              isExecutable: f.is_executable === true,
+            }))
+            // A record's symlinks are outputs too (a worker's own, and a
+            // glob's last-segment matches); without them the
+            // action ran without an input it declared, and its result was
+            // cached.
+            const symlinks = (record.output_symlinks ?? []).map((sl) => ({
+              path: sl.path,
+              target: sl.target,
+            }))
+            const trees = await Promise.all(
+              (record.output_directories ?? []).map(async (d): Promise<TreeGraft | null> => {
+                const read = await readTree(client, d.tree_digest)
+                if (read === null) {
+                  // Raced an eviction between the completeness check and this
+                  // read; on this branch no local copy exists, so the loss is
+                  // real and silently dropping the graft is the same wrong-result
+                  // hazard as an evicted file.
+                  throw new UserError(
+                    `upstream ${up.taskId} tree ${d.tree_digest.hash.slice(0, 12)} evicted from CAS — re-run it (e.g. --force)`,
                   )
                 }
-                return { local: present }
-              }
-              const known = ranHere.get(up.hash)
-              const record =
-                known === null ? null : await client.getActionResult(known ?? recordFor(up.hash))
-              if (record === null) {
-                // An upstream with nothing to bring (no outputs, or one that
-                // ran here locally and wrote none) has no record either.
-                if (known === undefined && up.outputs.length === 0) return {}
-                throw new UserError(
-                  `upstream ${up.taskId} outputs are neither on this machine nor in the remote store — re-run it (e.g. --force)`,
-                )
-              }
-              // As the replay above: a record of a failed run is no output
-              // set. Grafted, the dependant ran on a failed build's outputs
-              // and was cached as a success.
-              if ((record.exit_code ?? 0) !== 0) {
-                throw new UserError(
-                  `upstream ${up.taskId} outputs are in the remote store only as a failed run (exit ${record.exit_code}) — re-run it (e.g. --force)`,
-                )
-              }
-              // A record can OUTLIVE its blobs: the AC and the CAS evict on
-              // independent schedules. On THIS branch nothing is local (that is
-              // why we are grafting), so an evicted blob has no local path to
-              // demote to — the declared upstream's outputs exist NOWHERE. An
-              // action shipped without them is not a degraded build, it is a
-              // different one: a command that tolerates the absence exits 0, and
-              // vx caches that result under a key asserting those inputs were
-              // present. Which upstream bytes a command reads is unknowable —
-              // that is what `dependsOn` declares — so refuse, exactly as core's
-              // own materialisation path does. Verified in one round trip.
-              const referenced = [
-                ...(record.output_files ?? []).map((f) => f.digest),
-                ...(record.output_directories ?? []).map((d) => d.tree_digest),
-              ]
-              const gone = await client.findMissingBlobs(referenced)
-              if (gone.length > 0) {
-                throw new UserError(
-                  `upstream ${up.taskId} outputs evicted from the remote store (${gone.length} blob${gone.length === 1 ? '' : 's'}) and never materialised locally — re-run it (e.g. --force)`,
-                )
-              }
-              const files = (record.output_files ?? []).map((f) => ({
-                path: f.path, // recorded workspace-relative — see the record write below
-                digest: f.digest,
-                isExecutable: f.is_executable === true,
-              }))
-              // A record's symlinks are outputs too (a worker's own, and a
-              // glob's last-segment matches); without them the
-              // action ran without an input it declared, and its result was
-              // cached.
-              const symlinks = (record.output_symlinks ?? []).map((sl) => ({
-                path: sl.path,
-                target: sl.target,
-              }))
-              const trees = await Promise.all(
-                (record.output_directories ?? []).map(async (d): Promise<TreeGraft | null> => {
-                  const treeBlob = await client.readBlob(d.tree_digest)
-                  if (treeBlob === null) {
-                    // Raced an eviction between the completeness check and this
-                    // read; on this branch no local copy exists, so the loss is
-                    // real and silently dropping the graft is the same wrong-result
-                    // hazard as an evicted file.
-                    throw new UserError(
-                      `upstream ${up.taskId} tree ${d.tree_digest.hash.slice(0, 12)} evicted from CAS — re-run it (e.g. --force)`,
-                    )
-                  }
-                  const decodedTree = decodeTreeWithBytes(treeBlob)
-                  if (decodedTree.root === undefined) return null
-                  return {
-                    path: d.path,
-                    root: decodedTree.root,
-                    children: decodedTree.children,
-                    childDigests: decodedTree.childDigests,
-                  }
-                }),
-              )
-              return { files, symlinks, trees: trees.filter((t) => t !== null) }
-            },
+                if (read === 'rootless') return null
+                return {
+                  path: d.path,
+                  root: read.root,
+                  children: [...read.byDigest.values()],
+                  childDigests: [...read.byDigest.keys()],
+                }
+              }),
+            )
+            return { files, symlinks, trees: trees.filter((t) => t !== null) }
+          }),
+        ),
+        req.signal,
+      )
+      const expected = new Map(req.inputs.files.map((f) => [f.path, f.digest]))
+      const inputPaths = [...expected.keys(), ...grafts.flatMap((g) => g.local ?? [])]
+      const caps = await untilAborted(capabilitiesOnce(), req.signal)
+      const folded = await untilAborted(
+        Promise.all(
+          (req.inputs.folded ?? []).map((f) =>
+            libraryOf(f.files, req.workspaceRoot, caps.maxBatchBytes),
           ),
         ),
         req.signal,
       )
-      for (const g of grafts) {
-        append(localUpstreamPaths, g.local ?? [])
-        append(fileGrafts, g.files ?? [])
-        append(treeGrafts, g.trees ?? [])
-        append(symlinkGrafts, g.symlinks ?? [])
-      }
-
-      const expected = new Map(req.inputs.files.map((f) => [f.path, f.digest]))
-      const inputPaths = [...expected.keys(), ...localUpstreamPaths]
       const tree = await buildInputTree({
+        bases: folded,
         expected,
         workspaceRoot: req.workspaceRoot,
         paths: inputPaths,
@@ -1029,22 +911,21 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
         // directory the tree never created. Outside root mode the two are
         // the same path and ensureDirs dedupes.
         ensureDirs: [workingDirectory, projectRel],
-        fileGrafts,
-        treeGrafts,
-        symlinkGrafts,
+        upstream: grafts,
       })
       // The tree is read after the key was taken. Bytes that moved in between
       // (an edit mid-run, `vx watch`) run as this action but must not be
       // recorded under the key: restored to the keyed state, the next run
       // anywhere replayed the edited outputs.
-      if (tree.moved.length > 0) {
+      const moved = [...tree.moved, ...folded.flatMap((f) => f.moved)]
+      if (moved.length > 0) {
         warn(
-          `[vx] vx-reapi: ${req.taskId}: \`${tree.moved[0]}\` changed after its key was taken — the execution is not recorded under it`,
+          `[vx] vx-reapi: ${req.taskId}: \`${moved[0]}\` changed after its key was taken — the execution is not recorded under it`,
         )
       }
-      for (const shadowedPath of tree.shadowed) {
+      if (tree.shadowed.length > 0) {
         warn(
-          `[vx] vx-reapi: ${req.taskId} declares input files under ${shadowedPath}, which an upstream graft replaces — those files are NOT in the input tree`,
+          `[vx] vx-reapi: ${req.taskId}: \`${tree.shadowed[0]}\`${tree.shadowed.length > 1 ? ` and ${tree.shadowed.length - 1} more of its inputs` : ', an input,'} has other bytes in the outputs of a task it depends on — the worker reads those`,
         )
       }
 
@@ -1052,7 +933,7 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
         name,
         value,
       }))
-      const outputs = outputPathSets(outReq, workingDirectory, projectRel)
+      const outputs = outputPathSets(req, workingDirectory, projectRel)
       const command = {
         // `sh -c` matches vx's contract exactly: shell IS the API, so the
         // worker must interpret the string the same way the local executor's
@@ -1084,7 +965,6 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
       // The action id lets a server group this action's CAS/AC traffic in its
       // UI; named before the upload, which is most of that traffic.
       client.nameAction(actionDigest.hash)
-      const caps = await untilAborted(capabilitiesOnce(), req.signal)
       const upload: (Blob | FileBlob)[] = [
         ...tree.blobs,
         { digest: commandDigest, data: commandBytes },
@@ -1104,18 +984,27 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
       // Clocked from the EXECUTING transition, not from submission: time
       // spent QUEUED behind a busy pool is legitimate and unbounded, which is
       // why `execute` carries no deadline of its own.
-      const stallAfter = req.timeoutMs ?? opts.executeTimeoutMs ?? DEFAULT_EXECUTE_TIMEOUT_MS
+      const stallAfter =
+        req.timeoutMs === undefined
+          ? (opts.executeTimeoutMs ?? DEFAULT_EXECUTE_TIMEOUT_MS)
+          : Math.min(req.timeoutMs + TIMEOUT_ANSWER_MS, MAX_TIMER_MS)
+      let executingAt: number | undefined
       const stall = new AbortController()
       let stallTimer: ReturnType<typeof setTimeout> | undefined
-      // Waiting for a worker, bounded only when `queueTimeoutMs` says so.
+      // Waiting for a worker, bounded by `queueTimeoutMs`, else by the task's
+      // own `exec.timeout`.
+      const queueBound = opts.queueTimeoutMs ?? req.timeoutMs
       const queued = new AbortController()
       let operation = ''
-      const queueTimer =
-        opts.queueTimeoutMs === undefined
-          ? undefined
-          : setTimeout(() => queued.abort(), opts.queueTimeoutMs)
+      let queueTimer: ReturnType<typeof setTimeout> | undefined
+      const armQueue = (): void => {
+        clearTimeout(queueTimer)
+        if (queueBound !== undefined) queueTimer = setTimeout(() => queued.abort(), queueBound)
+      }
+      armQueue()
       const armStall = (): void => {
         clearTimeout(queueTimer)
+        executingAt ??= Bun.nanoseconds()
         if (stallTimer !== undefined) return
         stallTimer = setTimeout(() => stall.abort(), stallAfter)
       }
@@ -1134,7 +1023,8 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
         )
       let op: Operation
       try {
-        for (let reuploaded = false; ; reuploaded = true) {
+        let died = 0
+        for (let reuploaded = false; ;) {
           if (req.signal?.aborted === true) throw new Error('aborted before Execute')
           let refused = false
           op = await client
@@ -1167,22 +1057,34 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
           // violations every input is sent, past FindMissingBlobs.
           const status =
             refused || op.error !== undefined ? undefined : decodeExecuteResponse(op).status
+          // A worker that went away mid-action: the finished operation carries
+          // UNAVAILABLE, which the spec has the client retry. A command that
+          // ran and failed has status OK and never comes here.
+          if (status?.code === UNAVAILABLE && died < WORKER_LOST_RETRIES) {
+            operation = ''
+            clearTimeout(stallTimer)
+            stallTimer = undefined
+            executingAt = undefined
+            armQueue()
+            await untilAborted(Bun.sleep(500 * 2 ** died++), stop)
+            continue
+          }
           if (reuploaded || (!refused && status?.code !== FAILED_PRECONDITION)) break
           operation = ''
+          reuploaded = true
           const named = new Set(status?.missing)
-          const again = upload.filter((b) => named.has(b.digest.hash))
+          const all = [...upload, ...folded.flatMap((f) => f.blobs)]
+          const again = all.filter((b) => named.has(b.digest.hash))
           await untilAborted(
-            client.uploadBlobs(again.length > 0 ? again : upload, caps.maxBatchBytes, true),
+            client.uploadBlobs(again.length > 0 ? again : all, caps.maxBatchBytes, true),
             stop,
           )
         }
       } catch (err) {
         if (req.signal?.aborted === true) {
-          // Core aborts on the run's stop and on `exec.timeout`. A refusal
-          // read as a plain failure (exit 1, no key, not timed out), and the
-          // closed stream left the action running on its worker. The action
-          // is cancelled and the task ends as a killed local one does: 143,
-          // which core reports timed out when its timer fired.
+          // The run stops. A refusal read as a plain failure (exit 1, no key),
+          // and the closed stream left the action running on its worker. The
+          // action is cancelled and the task ends as a killed local one does.
           if (operation !== '') await client.cancelOperation(operation).catch(cancelFailed)
           return killed(started)
         }
@@ -1190,6 +1092,7 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
           // Best effort: a server without the service, or one that has lost
           // the operation, still has the task given back.
           if (operation !== '') await client.cancelOperation(operation).catch(cancelFailed)
+          if (opts.queueTimeoutMs === undefined) return { ...killed(started), timedOut: true }
           throw executorFallback(
             `no worker started the action within queueTimeoutMs (${opts.queueTimeoutMs}ms); its operation was cancelled`,
           )
@@ -1197,10 +1100,11 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
         if (stall.signal.aborted) {
           // Closing the stream alone left the action on its worker.
           if (operation !== '') await client.cancelOperation(operation).catch(cancelFailed)
+          if (req.timeoutMs !== undefined) return { ...killed(started), timedOut: true }
           throw new UserError(
             `${req.taskId} was still executing ${stallAfter}ms after the worker ` +
               `started it and the server never reported a result — giving up on the remote ` +
-              `operation. Raise exec.timeout (or the plugin's executeTimeoutMs) if the task ` +
+              `operation. Set exec.timeout (or the plugin's executeTimeoutMs) if the task ` +
               `is legitimately this slow; otherwise the remote is not making progress.`,
           )
         }
@@ -1242,6 +1146,14 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
           if (out.length > 0) req.onStdout(out)
           if (err.length > 0) req.onStderr(err)
         }
+        if (decoded.status.code === DEADLINE_EXCEEDED && req.timeoutMs !== undefined) {
+          return {
+            ...killed(started),
+            ...ranFor(started, executingAt, result),
+            ...whereRan(result),
+            timedOut: true,
+          }
+        }
         const logs = await fetchServerLogs(client, decoded.serverLogs, warn)
         throw new UserError(
           `${req.taskId} execution failed: ${decoded.status.message || `code ${decoded.status.code}`}` +
@@ -1254,11 +1166,30 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
           `${req.taskId} returned no ActionResult${decoded.message === undefined ? '' : `: ${decoded.message}`}`,
         )
       }
+      // A signal ended the command: Go's `ExitCode()` says -1 for any, and names
+      // none. Handed on, core took it for a broken plugin.
+      const signalled = (result.exit_code ?? 0) < 0
+      const exitCode = signalled ? 137 : (result.exit_code ?? 0)
       // The worker id is REPORTED, not logged: it rides `ExecuteResult.where`
       // into telemetry, where a consumer can attribute a task to a machine.
       // A line per task said the same thing to everyone, every run.
-      const worker = result.execution_metadata?.worker
+      const where = whereRan(result)
 
+      // The files behind a link stay where the action ran: brought or recorded
+      // alone it leads nowhere, or to what an earlier build left there.
+      const sent = [
+        ...inputPaths,
+        ...(req.inputs.folded ?? []).flatMap((f) => f.files.map((i) => i.path)),
+        ...tree.behind,
+        ...grafts.flatMap((g) => [...(g.files ?? []), ...(g.symlinks ?? [])].map((f) => f.path)),
+      ]
+      const sentTrees = grafts.flatMap((g) => (g.trees ?? []).map((t) => t.path))
+      const away = exitCode === 0 ? linkedAway(matReq, result, sent, sentTrees) : undefined
+      if (away !== undefined) {
+        throw new UserError(
+          `${req.taskId} left its output ${away.path} a link to ${away.to}, which none of its outputs name: the files stayed on the worker — declare ${away.to} in outputs too, or run the task here with exec.remote: false`,
+        )
+      }
       // A remote-only task's outputs stay remote — materialising node_modules
       // onto the submitter's disk is precisely what `remote: 'only'` forbids.
       // `--cache-download=none` defers the same transfer WITHOUT making it
@@ -1266,16 +1197,24 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
       // them if a locally-placed consumer turns out to need them. Started
       // before the logs are read, not after: a server that keeps stdout in CAS
       // cost every execution that Read before the first output byte.
-      const deferred = req.remoteOnly !== true && req.download === 'deferred'
-      const materialised =
-        req.remoteOnly !== true && !deferred
-          ? materialiseOutputs(
-              client,
-              req.signal === undefined ? matReq : { ...matReq, stop: req.signal },
-              result,
-              warn,
-            )
-          : Promise.resolve()
+      // A declared output the worker was given and did not give back is one the
+      // command removed. Left here, the next task built with it, and core, which
+      // compares this disk before and after, saw nothing removed and saved. No
+      // record replays a removal, so it is kept under this run's own key, and a
+      // deferred result lands now for core to see it.
+      const { gone, turned } =
+        exitCode === 0
+          ? await removedOutputs(client, matReq, result, inputPaths)
+          : { gone: [], turned: [] }
+      const removed = gone.length + turned.length > 0
+      const deferred = req.remoteOnly !== true && req.download === 'deferred' && !removed
+      const layOutputs = async (): Promise<void> => {
+        if (turned.length > 0) await removeOutputs(req.workspaceRoot, turned)
+        const stoppable = req.signal === undefined ? matReq : { ...matReq, stop: req.signal }
+        await materialiseOutputs(client, stoppable, result, warn)
+        if (gone.length > 0) await removeOutputs(req.workspaceRoot, gone)
+      }
+      const materialised = req.remoteOnly !== true && !deferred ? layOutputs() : Promise.resolve()
       // A stream the server names and the CAS does not hold fails the task:
       // read as '', it succeeded printing nothing and was recorded so.
       const logs = Promise.all([
@@ -1301,6 +1240,11 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
       // `bun install` reporting on stderr was invisible.
       if (stdout.length > 0) req.onStdout(stdout)
       if (stderr.length > 0) req.onStderr(stderr)
+      if (signalled) {
+        req.onStderr(
+          `[vx] vx-reapi: a signal ended the command on ${where.where ?? 'its worker'}, most often its memory limit\n`,
+        )
+      }
 
       // Record the execution under the task's vx key, output paths rewritten
       // WORKSPACE-relative (the raw result's are working-directory-relative) so
@@ -1313,19 +1257,30 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
       // records under this run's own key instead: under the task's it would
       // replay as that key's hit (executor.ts contract), and with none a
       // deferred one's dependants had nothing to graft.
+      // Judged by what the server returned: this disk never sees outputs that
+      // stay remote, and a record of a result that fails here would replay as
+      // a pass where nothing is brought.
+      const judged = exitCode === 0 ? await unwrittenRemote(client, matReq, result) : {}
+      const staysRemote = deferred || req.remoteOnly === true
+      const leftOut = staysRemote ? judged : {}
       const hasOutputs =
         (result.output_files ?? []).length +
           (result.output_directories ?? []).length +
           (result.output_symlinks ?? []).length >
         0
-      if (req.cacheKey !== undefined && deferred && hasOutputs && (result.exit_code ?? 0) === 0) {
+      if (req.cacheKey !== undefined && staysRemote && hasOutputs && exitCode === 0) {
         ranHere.set(req.cacheKey, null)
       }
       const recording: Promise<void> =
-        req.cacheKey !== undefined && (result.exit_code ?? 0) === 0 && tree.moved.length === 0
+        req.cacheKey !== undefined &&
+        exitCode === 0 &&
+        judged.outputsMissing === undefined &&
+        moved.length === 0
           ? (async (cacheKey: string): Promise<void> => {
               const recordKey =
-                req.unsaved === true ? recordFor(`${cacheKey}\0${runNonce}`) : recordFor(cacheKey)
+                req.unsaved === true || removed
+                  ? recordFor(`${cacheKey}\0${runNonce}`)
+                  : recordFor(cacheKey)
               // A whole-tree capture's path is '' — the working directory
               // itself, which `${wd}/` spelled `pkg/`: never matched by a
               // decomposition, and grafted as a directory with an empty name.
@@ -1377,12 +1332,6 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
               ])
               // A coarse capture is split into the paths its glob really names
               // before it is recorded — see decomposeOutputDir.
-              const declaredGlobs = [
-                ...req.outputs.workspaceFiles.filter(isOutputGlob),
-                ...req.outputs.files
-                  .filter(isOutputGlob)
-                  .map((g) => (projectRel === '' ? g : `${projectRel}/${g}`)),
-              ].map(outputGlob)
               const recorded: DecomposedOutputs = {
                 directories: [],
                 files: (result.output_files ?? []).map((f) => ({
@@ -1402,31 +1351,36 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
                 const split = await decomposeOutputDir(
                   client,
                   rebased,
-                  declaredGlobs,
-                  warn,
+                  matReq,
                   req.workspaceRoot,
+                  warn,
                 ).catch((err: unknown) => {
                   warn(
-                    `[vx] vx-reapi: could not read the Tree for ${rebased.path} (${errText(err)}) — recording it whole`,
+                    `[vx] vx-reapi: could not read the Tree for ${rebased.path} (${errText(err)}) — not recorded`,
                   )
-                  return { directories: [rebased], files: [], symlinks: [] }
+                  return null
                 })
+                if (split === null) return
                 append(recorded.directories, split.directories)
                 append(recorded.files, split.files)
                 append(recorded.symlinks, split.symlinks)
               }
+              // How long it ran, for the run that replays it.
+              const ran = timesOf(result)
+              const record: ActionResult = {
+                exit_code: 0,
+                ...(out.digest === undefined ? {} : { stdout_digest: out.digest }),
+                ...(out.raw === undefined ? {} : { stdout_raw: out.raw }),
+                ...(err.digest === undefined ? {} : { stderr_digest: err.digest }),
+                ...(err.raw === undefined ? {} : { stderr_raw: err.raw }),
+                output_files: recorded.files,
+                output_directories: recorded.directories,
+                output_symlinks: recorded.symlinks,
+                ...(ran === undefined ? {} : { execution_metadata: ran }),
+              }
+              ranHere.set(cacheKey, record)
               await client
-                .updateActionResult(recordKey, {
-                  exit_code: 0,
-                  ...(out.digest === undefined ? {} : { stdout_digest: out.digest }),
-                  ...(out.raw === undefined ? {} : { stdout_raw: out.raw }),
-                  ...(err.digest === undefined ? {} : { stderr_digest: err.digest }),
-                  ...(err.raw === undefined ? {} : { stderr_raw: err.raw }),
-                  output_files: recorded.files,
-                  output_directories: recorded.directories,
-                  output_symlinks: recorded.symlinks,
-                })
-                .then(() => ranHere.set(cacheKey, recordKey))
+                .updateActionResult(recordKey, record)
                 .catch((err: Error) =>
                   warn(
                     `[vx] vx-reapi: could not record execution for ${req.taskId}: ${err.message}`,
@@ -1440,22 +1394,25 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
       if (restored.status === 'rejected') throw unfetched(restored.reason)
 
       return {
-        exitCode: result.exit_code ?? 0,
-        durationMs: Math.round((Bun.nanoseconds() - started) / 1e6),
+        exitCode,
+        ...ranFor(started, executingAt, result),
         stdout: req.capture.stdout === false ? '' : stdout,
         stderr: req.capture.stderr === false ? '' : stderr,
         violations: [],
-        ...(worker !== undefined && worker !== '' ? { where: worker } : {}),
-        ...(deferred
-          ? {
-              outputs: {
-                kind: 'deferred' as const,
-                materialize: () => materialiseOutputs(client, matReq, result, warn),
-              },
-            }
-          : req.remoteOnly === true || (result.exit_code ?? 0) !== 0
-            ? {}
-            : unwritten(req)),
+        ...where,
+        ...leftOut,
+        ...(leftOut.outputsMissing !== undefined
+          ? {}
+          : deferred
+            ? {
+                outputs: {
+                  kind: 'deferred' as const,
+                  materialize: () => materialiseOutputs(client, matReq, result, warn),
+                },
+              }
+            : req.remoteOnly === true || exitCode !== 0
+              ? {}
+              : unwritten(req)),
       }
     },
   }
@@ -1474,10 +1431,52 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
   return executor
 }
 
+/** The worker that ran it, as `ExecuteResult.where`. */
+function whereRan(result: ActionResult | undefined): { where?: string } {
+  const worker = result?.execution_metadata?.worker
+  return worker === undefined || worker === '' ? {} : { where: worker }
+}
+
 /**
- * The run's stop or `exec.timeout` ended the task: as a killed local one
- * ends (143, `SIGTERM`), which core reports timed out when its timer fired.
+ * How long the command ran, and how long it waited first. By the worker's own
+ * two timestamps, so no two clocks are compared; else since the server said
+ * it was executing. A result the server had cached names an older run's
+ * times: never more than this call took.
  */
+function ranFor(
+  started: number,
+  executingAt: number | undefined,
+  result: ActionResult | undefined,
+): Pick<ExecuteResult, 'durationMs' | 'queuedMs'> {
+  const elapsed = (Bun.nanoseconds() - started) / 1e6
+  const waited = executingAt === undefined ? 0 : (executingAt - started) / 1e6
+  const ran = workerMs(result) ?? elapsed - waited
+  const durationMs = Math.round(Math.min(ran, elapsed))
+  const queuedMs = Math.round(Math.min(waited, elapsed - durationMs))
+  return { durationMs, ...(queuedMs > 0 ? { queuedMs } : {}) }
+}
+
+/** How long the command ran on its worker, by the worker's own clock. */
+function workerMs(result: ActionResult | undefined): number | undefined {
+  const from = timestampMs(result?.execution_metadata?.execution_start_timestamp)
+  const to = timestampMs(result?.execution_metadata?.execution_completed_timestamp)
+  return from !== undefined && to !== undefined && to >= from ? Math.round(to - from) : undefined
+}
+
+function timesOf(result: ActionResult): ActionResult['execution_metadata'] {
+  const { execution_start_timestamp: from, execution_completed_timestamp: to } =
+    result.execution_metadata ?? {}
+  return from && to
+    ? { execution_start_timestamp: from, execution_completed_timestamp: to }
+    : undefined
+}
+
+function timestampMs(t: { seconds?: string | number; nanos?: number } | undefined | null) {
+  if (t?.seconds === undefined) return undefined
+  return Number(t.seconds) * 1000 + (t.nanos ?? 0) / 1e6
+}
+
+/** The run's stop or `exec.timeout` ended the task: as a killed local one ends (143, `SIGTERM`). */
 function killed(started: number): ExecuteResult {
   return {
     exitCode: 143,
@@ -1636,64 +1635,6 @@ function fullCommand(req: ExecuteRequest, cdInto: string, projectRel: string): s
 }
 
 /**
- * Core's output rule on this disk, once the outputs landed: a literal the
- * execution never wrote, or no output at all. Core leaves the check to a
- * remote executor, and a run that skipped one went green and was cached.
- */
-function unwritten(req: ExecuteRequest): Pick<ExecuteResult, 'outputsMissing'> {
-  const missing = missingOutputs([
-    { base: req.cwd, globs: req.outputs.files, nestedDirs: [] },
-    {
-      base: req.workspaceRoot,
-      globs: req.outputs.workspaceFiles,
-      nestedDirs: [],
-      scope: 'workspace',
-    },
-  ])
-  return missing.length === 0 ? {} : { outputsMissing: missing }
-}
-
-/**
- * A `!` take-back names what is NOT an output (core's restore gate reads
- * it): requested, `!dist/cache/**` was the path `!dist/cache`, and as a
- * matcher `Bun.Glob('!x')` matches every path but `x`.
- */
-const isOutputGlob = (glob: string): boolean => !glob.startsWith('!')
-
-/**
- * `dist/` names the folder `dist`. Core's `normalizeGlob` keeps the slash,
- * which REAPI forbids in an output path, and no path under it matched.
- */
-const outputGlob = (glob: string): string => normalizeGlob(glob).replace(/\/$/, '')
-
-/**
- * vx declares output GLOBS; REAPI `output_paths` are LITERAL paths. The
- * mapping the design doc prescribes: each glob contributes the deepest
- * literal prefix above its first wildcard (`dist/**` → `dist`,
- * `build/out-*.js` → `build`), a wildcard-free glob is itself the path, and
- * a glob whose FIRST segment already has the wildcard collapses to `''` —
- * which REAPI defines as "the entire working directory". Passing the raw
- * glob instead would name a file literally called `dist/**`, and the action
- * would return no outputs with no error anywhere. An escaped segment
- * (`\[id\]`, a route directory) is literal: the path names it unescaped.
- */
-export function globToOutputPath(glob: string): string {
-  return literalHead(glob).path
-}
-
-/** `glob`'s literal head, unescaped, and the segments past it: none when the glob is a literal path. */
-function literalHead(glob: string): { path: string; rest: string[] } {
-  const segments = glob.split('/')
-  let i = 0
-  while (i < segments.length && isLiteralPattern(segments[i]!.replace(/\\./g, '_'))) i++
-  const path = segments
-    .slice(0, i)
-    .map((seg) => seg.replace(/\\(.)/g, '$1'))
-    .join('/')
-  return { path, rest: segments.slice(i) }
-}
-
-/**
  * The action's environment: `inputs.env` (values read from THIS machine's
  * environment, already folded into the cache key) plus `exec.env.define`
  * (literals from the task config), plus the `FORCE_COLOR` and `NO_COLOR` the
@@ -1725,10 +1666,11 @@ export function commandEnvironment(
     if (e.value !== undefined && childEnv[e.name] === e.value) merged.set(e.name, e.value)
   }
   for (const [name, value] of Object.entries(envDefine)) merged.set(name, value)
-  // The local child keeps this machine's FORCE_COLOR and NO_COLOR (the
-  // essential allowlist), unkeyed: the worker forced colour where a local
-  // run printed plain, so the same key stored other bytes.
-  for (const name of ['FORCE_COLOR', 'NO_COLOR']) {
+  // The local child keeps this machine's CI, FORCE_COLOR and NO_COLOR (the
+  // essential allowlist), unkeyed, and programs act on them: tests that fail
+  // under CI passed on a worker that was not told, and it forced colour where
+  // a local run printed plain, so the same key stored other bytes.
+  for (const name of ['CI', 'FORCE_COLOR', 'NO_COLOR']) {
     const value = childEnv[name]
     if (value !== undefined && !merged.has(name)) merged.set(name, value)
   }
@@ -1827,7 +1769,7 @@ export async function materialiseOutputs(
   // declared output under either capture, and warning let `save` cache the
   // short tree under the key.
   const missing = (what: string, hash: string, abs?: string): void => {
-    if (!wholeTreeCapture || req.replay === true || (abs !== undefined && isDeclared(abs))) {
+    if (!wholeTreeCapture || req.replay === true || (abs !== undefined && judge.file(relOf(abs)))) {
       throw missingFromCas(
         `${req.taskId} declared output ${what} is missing from the CAS (${hash.slice(0, 12)}) — re-run it (e.g. --force)`,
       )
@@ -1841,31 +1783,17 @@ export async function materialiseOutputs(
   // core, seeing its inputs rewritten, never saved the task. A directory a
   // LITERAL glob names is written whole.
   const projectRel = req.projectRel ?? toPosix(path.relative(req.workspaceRoot, req.cwd))
-  const declared = [
-    ...(req.outputs?.files ?? [])
-      .filter(isOutputGlob)
-      .map((g) => (projectRel === '' ? g : `${projectRel}/${g}`)),
-    ...(req.outputs?.workspaceFiles ?? []).filter(isOutputGlob),
-  ].map(outputGlob)
-  const matchers = declared.map((g) => new Bun.Glob(g))
-  // Core's restore gate: a `!` take-back, vx's own files and a
-  // `node_modules` no glob names are no output either.
-  const isOwn = restorableOutput(req.outputs?.files ?? [])
-  const isWs = restorableOutput(req.outputs?.workspaceFiles ?? [], 'workspace')
-  const isDeclared = (abs: string): boolean => {
-    const rel = toPosix(path.relative(req.workspaceRoot, abs))
-    const own =
-      projectRel === ''
-        ? rel
-        : rel.startsWith(`${projectRel}/`)
-          ? rel.slice(projectRel.length + 1)
-          : undefined
-    return (own !== undefined && isOwn(own)) || isWs(rel)
-  }
-  // A declared output, or a path under one a literal glob names whole.
+  const outputs = { outputs: req.outputs, projectRel }
+  const judge = outputJudge(outputs)
+  const relOf = (abs: string): string => toPosix(path.relative(req.workspaceRoot, abs))
+  // The path a glob was asked for by is an output when the worker found a
+  // link there: `current/**` of a `current -> rel/1` came back as that link
+  // alone, matched no glob, and was dropped without a word.
+  const asked = new Set(workspaceGlobs(outputs).map(globToOutputPath))
   const underDeclared = (rel: string): boolean => {
+    if (asked.has(rel)) return true
     for (let r = rel; r !== '.' && r !== ''; r = path.posix.dirname(r)) {
-      if (declared.includes(r) || matchers.some((m) => m.match(r))) return true
+      if (judge.file(r)) return true
     }
     return false
   }
@@ -1880,7 +1808,10 @@ export async function materialiseOutputs(
   for (const d of dirs) {
     let read = trees.get(d.tree_digest.hash)
     if (read === undefined) {
-      read = await readTree(client, d.tree_digest, missing)
+      const got = await readTree(client, d.tree_digest)
+      if (got === null) missing('tree', d.tree_digest.hash)
+      if (got === 'rootless') missing('tree (no root directory)', d.tree_digest.hash)
+      read = got === 'rootless' ? null : got
       trees.set(d.tree_digest.hash, read)
     }
     if (read === null) continue
@@ -1915,7 +1846,7 @@ export async function materialiseOutputs(
   // in the action cache) could write `.git/hooks/post-checkout` 0755 or
   // another project's sources. Core's remote ingest refuses the same.
   const files = (result.output_files ?? []).filter((f) =>
-    isDeclared(fence.lexical(req.cwd, f.path)),
+    judge.file(relOf(fence.lexical(req.cwd, f.path))),
   )
   // One path under two digests was written at once, as a Tree's twice-named
   // entry was: the file could end up the bytes of neither.
@@ -1974,7 +1905,8 @@ export async function materialiseOutputs(
   // it as a copy would silently change what the next task sees.
   for (const sl of result.output_symlinks ?? []) {
     const abs = fence.lexical(req.cwd, sl.path)
-    if (!isDeclared(abs)) continue
+    const rel = relOf(abs)
+    if (!judge.file(rel) && !asked.has(rel)) continue
     await fence.dir(path.dirname(abs))
     await makeDir(path.dirname(abs), created)
     await fence.symlink(sl.target, abs, created)
@@ -1984,8 +1916,10 @@ export async function materialiseOutputs(
     const read = trees.get(d.tree_digest.hash)
     if (read === null || read === undefined) continue
     const dest = fence.lexical(req.cwd, d.path)
-    const whole = isDeclared(dest)
-    await materialiseTree(client, fence, dest, read, missing, created, whole ? null : isDeclared)
+    await materialiseTree(client, fence, dest, read, missing, created, {
+      file: (abs) => judge.file(relOf(abs)),
+      emptyDir: (abs) => judge.emptyDir(relOf(abs)),
+    })
   }
   await fence.verifyLinks()
 }
@@ -2225,114 +2159,6 @@ const INLINE_STREAM_BYTES = 64 * 1024
 /** Small blobs a restore holds in memory at once, fetched batched. */
 const TREE_FETCH_WINDOW_BYTES = 64 * 1024 * 1024
 
-/** A Tree read, its children by digest, and what it writes. */
-interface ReadTree extends TreeShape {
-  root: Directory
-  byDigest: Map<string, Directory>
-}
-
-/**
- * An `OutputDirectory` points at the digest of an encoded **`Tree` proto**
- * (root Directory + every descendant), NOT at a Directory to be walked with
- * the `GetTree` RPC. Reading it as the latter is a real interop bug — it was
- * this module's first version — because `GetTree` takes a Directory root and
- * would either error or, worse, traverse something else.
- */
-async function readTree(
-  client: ReapiClient,
-  treeDigest: Digest,
-  missing: (what: string, hash: string, abs?: string) => void,
-): Promise<ReadTree | null> {
-  const blob = await client.readBlob(treeDigest)
-  if (blob === null) {
-    missing('tree', treeDigest.hash)
-    return null
-  }
-  const tree = decodeTreeWithBytes(blob)
-  if (tree.root === undefined) {
-    missing('tree (no root directory)', treeDigest.hash)
-    return null
-  }
-  // Children are addressed by the digest of the bytes the WORKER encoded.
-  // Re-encoding our parse reproduces it only when both encoders agree byte for
-  // byte, and a child that did not was "not present in the Tree blob", the miss
-  // decomposeOutputDir's own comment measured.
-  const byDigest = new Map<string, Directory>()
-  tree.children.forEach((child, i) => byDigest.set(tree.childDigests[i]!, child))
-  return { root: tree.root, byDigest, ...treeShape(tree.root, byDigest) }
-}
-
-/** What a Tree writes: its paths, and the bytes of its longest one. */
-interface TreeShape {
-  entries: number
-  longest: number
-  /** A name some directory of the Tree holds more than once. */
-  twice?: string
-}
-
-/** Bytes a path may hold, its terminating NUL included (limits.h). */
-const PATH_MAX = process.platform === 'darwin' ? 1024 : 4096
-
-/**
- * The paths `root` expands to on disk, itself included, and the bytes of
- * the longest below it. A Tree may name one subtree under many names, so 41
- * directories can expand to 2^41 paths, and the walk wrote until the disk
- * gave out: counted once per distinct directory, a Tree that expands past
- * what the file system has free is refused unwritten. Walked without
- * recursion: a Tree 100 000 directories deep overflowed the stack.
- */
-function treeShape(root: Directory, byDigest: ReadonlyMap<string, Directory>): TreeShape {
-  const shapes = new Map<string, TreeShape>()
-  const shapeOf = (dir: Directory): TreeShape => {
-    // REAPI holds a Directory's names unique: two entries of one name were
-    // written at once, and the file could end up the bytes of neither.
-    const names = new Set<string>()
-    let twice: string | undefined
-    for (const n of [...dir.files, ...dir.directories, ...dir.symlinks]) {
-      if (names.has(n.name)) twice ??= n.name
-      names.add(n.name)
-    }
-    let entries = 1 + dir.files.length + dir.symlinks.length
-    let longest = 0
-    for (const f of [...dir.files, ...dir.symlinks]) {
-      longest = Math.max(longest, 1 + Buffer.byteLength(f.name))
-    }
-    for (const d of dir.directories) {
-      const below = shapes.get(d.digest.hash)
-      if (below === undefined) continue
-      entries += below.entries
-      longest = Math.max(longest, 1 + Buffer.byteLength(d.name) + below.longest)
-      twice ??= below.twice
-    }
-    return { entries, longest, ...(twice === undefined ? {} : { twice }) }
-  }
-  // Each directory after its children: a child under many names is shaped once.
-  const stack: Array<{ dir: Directory; hash: string; open: boolean }> = [
-    { dir: root, hash: '', open: false },
-  ]
-  for (;;) {
-    const top = stack.at(-1)!
-    if (top.hash !== '' && shapes.has(top.hash)) {
-      stack.pop()
-      continue
-    }
-    if (!top.open) {
-      top.open = true
-      for (const d of top.dir.directories) {
-        const node = byDigest.get(d.digest.hash)
-        if (node !== undefined && !shapes.has(d.digest.hash)) {
-          stack.push({ dir: node, hash: d.digest.hash, open: false })
-        }
-      }
-      continue
-    }
-    stack.pop()
-    const shape = shapeOf(top.dir)
-    if (top.hash === '') return shape
-    shapes.set(top.hash, shape)
-  }
-}
-
 /** Writes a Tree `readTree` read and `materialiseOutputs` counted. */
 async function materialiseTree(
   client: ReapiClient,
@@ -2343,9 +2169,8 @@ async function materialiseTree(
   // entry is a hole in a DECLARED output directory, so it fails the task.
   missing: (what: string, hash: string, abs?: string) => void,
   created: string[] | undefined,
-  // Null writes the whole Tree; otherwise only an entry it names, or one
-  // under a directory it names, is written.
-  declared: ((abs: string) => boolean) | null,
+  /** Asked of every path: a folder a glob matches may hold what a `!` takes back. */
+  wanted: { file: (abs: string) => boolean; emptyDir: (abs: string) => boolean },
 ): Promise<void> {
   // Files are gathered from the whole tree before any is fetched: one
   // BatchReadBlobs per DIRECTORY was a round trip each, so a `dist/` of 200
@@ -2353,11 +2178,11 @@ async function materialiseTree(
   // symlink placed later in the walk lies under a directory not yet visited, so
   // no file gathered earlier is written through one.
   const files: { abs: string; f: Directory['files'][number] }[] = []
-  const walk = async (dir: Directory, at: string, whole: boolean): Promise<void> => {
-    const wanted = (abs: string): boolean => whole || declared!(abs)
-    const here = dir.files.filter((f) => wanted(fence.name(at, f.name)))
-    const symlinks = dir.symlinks.filter((sl) => wanted(fence.name(at, sl.name)))
-    if (whole || here.length + symlinks.length > 0) {
+  const walk = async (dir: Directory, at: string): Promise<void> => {
+    const here = dir.files.filter((f) => wanted.file(fence.name(at, f.name)))
+    const symlinks = dir.symlinks.filter((sl) => wanted.file(fence.name(at, sl.name)))
+    const empty = dir.files.length + dir.symlinks.length + dir.directories.length === 0
+    if (here.length + symlinks.length > 0 || (empty && wanted.emptyDir(at))) {
       await fence.dir(at)
       await makeDir(at, created)
     }
@@ -2369,15 +2194,15 @@ async function materialiseTree(
       const childAt = fence.name(at, child.name)
       const node = byDigest.get(child.digest.hash)
       if (node === undefined) {
-        if (wanted(childAt)) {
+        if (wanted.file(childAt)) {
           missing(`${childAt} (not present in the Tree blob)`, child.digest.hash)
         }
         continue
       }
-      await walk(node, childAt, whole || declared!(childAt))
+      await walk(node, childAt)
     }
   }
-  await walk(root, destDir, declared === null)
+  await walk(root, destDir)
 
   for (const window of fetchWindows(files, (w) => w.f.digest)) {
     const batched = await client.batchReadBlobs(
@@ -2442,21 +2267,5 @@ function masked(mode: number): number {
   return mode & 0o777 & ~process.umask()
 }
 
-/**
- * The files `dir`'s file system can still create: its free inodes, or its
- * free blocks where it keeps no inode count (btrfs reports 0 of 0). Asked of
- * the nearest ancestor that exists; unbounded when none answers.
- */
-async function freeEntries(dir: string): Promise<number> {
-  for (let at = dir; ; at = path.dirname(at)) {
-    // quiet: a path not there yet: its parent answers
-    const fs = await statfs(at).catch(() => null)
-    if (fs !== null) return fs.files > 0 ? fs.ffree : fs.bavail
-    if (path.dirname(at) === at) return Infinity
-  }
-}
-
 /** Output files `materialiseOutputs` writes at once. */
 const WRITE_CONCURRENCY = 32
-
-const toPosix = (p: string): string => p.split(path.sep).join('/')

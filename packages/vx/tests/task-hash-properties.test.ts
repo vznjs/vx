@@ -167,11 +167,6 @@ describe('the fold keys exactly what the key means', () => {
           upstreamHashes: shuffle(r, d.input.upstreamHashes),
           inputFiles: shuffle(r, d.input.inputFiles),
           upstreamIds: new Map(d.input.upstreamHashes.map((h) => [h, str(r, NAME_CHARS)])),
-          upstreamGraft: d.input.upstreamHashes.map((h) => ({
-            taskId: str(r, NAME_CHARS),
-            hash: h,
-            projectDir: W,
-          })),
           captureInto: [],
         },
       }

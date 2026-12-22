@@ -537,11 +537,11 @@ From `@vzn/vx-reapi`. A Bazel remote cache, and remote execution with `execute: 
 | `tlsClientCertificate` | PEM file of a client certificate, for mutual TLS. | none |
 | `tlsClientKey` | PEM file of its key. | none |
 | `execute` | Run tasks on the server, not only cache there. | `false` |
-| `platform` | Platform properties, such as `container-image`. | `{}` |
+| `platform` | Platform properties, such as `container-image`. In the key of every task that may run there. | `{}` |
 | `capacity` | Remote tasks at once. | the run's own worker count |
 | `executeTimeoutMs` | Deadline for one remote task. `exec.timeout` wins. | `600000` |
-| `queueTimeoutMs` | How long a task waits for a remote worker before it runs here. | no limit |
-| `callTimeoutMs` | Deadline for one cache call, in ms: `60000`. | `30000` |
+| `queueTimeoutMs` | How long a task waits for a remote worker before it runs here. | the task's `exec.timeout` |
+| `callTimeoutMs` | Longest one cache call may take, or a large transfer may stand still, in ms: `60000`. | `30000` |
 | `metaTimeoutMs` | Deadline for one small control call, in ms: `5000`. | `callTimeoutMs`, at most `15000` |
 | `chunkBytes` | Bytes per upload or download message: `1048576`. | `65535` |
 | `toolName` | The tool name the server shows: `'vx-ci'`. | `'vx'` |

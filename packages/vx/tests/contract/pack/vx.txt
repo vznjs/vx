@@ -135,6 +135,7 @@ src/orchestrator/command-windows.ts
 src/orchestrator/committed-notes.ts
 src/orchestrator/default-build-order.ts
 src/orchestrator/deferred-outputs.ts
+src/orchestrator/dependency-closure.ts
 src/orchestrator/doctor.ts
 src/orchestrator/download-policy.ts
 src/orchestrator/excluded-keys.ts

@@ -9,11 +9,11 @@ import path from 'node:path'
 import {
   acceptsTask,
   commandEnvironment,
-  globToOutputPath,
   materialiseOutputs,
   outputPathSets,
 } from '../src/executor.js'
 import { encodeDirectory, encodeTree, sha256 } from '../src/merkle.js'
+import { globToOutputPath } from '../src/output-globs.js'
 import { UserError } from '@vzn/vx'
 import type { ExecuteRequest, TaskPlacement } from '@vzn/vx'
 
