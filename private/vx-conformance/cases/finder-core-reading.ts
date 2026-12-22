@@ -840,4 +840,37 @@ export default [
     'A build keyed on a runtime input while another task of its package ends gives the same build again',
     true,
   ),
+  defineCase({
+    id: 'outputs/finder-clean-task-before-a-cached-build-leaves-the-build',
+    category: 'outputs',
+    kind: 'correctness',
+    title: 'A build that depends on a clean task of another package is there after a cached run',
+    why: 'Many repositories have one clean script that empties every build folder, and builds that run after it. When the build comes from the cache it must still land after the clean. Laid down first, it is deleted again, and a green run leaves no build to deploy.',
+    from: FROM,
+    workspace: {
+      projects: {
+        tools: {
+          tasks: {
+            clean: { command: 'sleep 0.5; rm -rf ../app/dist', inputs: ['keep'], cache: false },
+          },
+          files: { keep: 'k\n' },
+        },
+        app: {
+          tasks: {
+            build: {
+              command: 'mkdir -p dist && cat src/a.txt > dist/o.txt',
+              dependsOn: ['tools#clean'],
+              inputs: ['src/**'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'src/a.txt': 'A\n', '.gitignore': 'dist/\n' },
+        },
+      },
+    },
+    steps: [
+      { run: 'build', expect: { exit: 0, files: { [APP]: 'A\n' } } },
+      { run: 'build', expect: { exit: 0, files: { [APP]: 'A\n' } } },
+    ],
+  }),
 ]
