@@ -1,6 +1,8 @@
 // The relay client's dials: how long it tries a relay that answers nothing,
 // and what it says when it gives up.
 
+import { createServer } from 'node:http'
+import { connect } from 'node:net'
 import { afterEach, expect, it } from 'bun:test'
 import { serveRelay } from '@vzn/vx-dte-server'
 import { join } from '../src/wire.js'
@@ -81,3 +83,41 @@ it('names the run another orchestrator already runs', async () => {
     `another orchestrator already runs ${R} on the relay: give each run its own VX_DTE_RUN`,
   )
 })
+
+// Bun's WebSocket reads no proxy variable: on a network that lets nothing
+// out but its proxy, no run reached its relay.
+it('reaches the relay through the proxy the environment names, NO_PROXY’s hosts aside', async () => {
+  const relay = serveRelay({ hostname: '127.0.0.1', port: 0 })
+  servers.push(relay)
+  const { port } = new URL(relay.url)
+  const asked: string[] = []
+  const proxy = createServer().on('connect', (req, client, head) => {
+    asked.push(req.url!)
+    const up = connect(Number(port), '127.0.0.1', () => {
+      client.write('HTTP/1.1 200 OK\r\n\r\n')
+      up.write(head)
+      up.pipe(client).pipe(up)
+    })
+    for (const s of [up, client]) s.on('error', () => s.destroy())
+  })
+  await new Promise<void>((ok) => proxy.listen(0, '127.0.0.1', ok))
+  const names = ['http_proxy', 'HTTP_PROXY', 'no_proxy', 'NO_PROXY']
+  const was = names.map((n) => [n, process.env[n]] as const)
+  for (const n of names) delete process.env[n]
+  try {
+    process.env['HTTP_PROXY'] = `http://127.0.0.1:${(proxy.address() as { port: number }).port}`
+    const a = await join(`http://relay.corp:${port}`, R, 'orchestrator', null, undefined)
+    await a.leave()
+    expect(asked).toEqual([`relay.corp:${port}`])
+    process.env['NO_PROXY'] = '127.0.0.1'
+    const b = await join(relay.url, crypto.randomUUID(), 'orchestrator', null, undefined)
+    await b.leave()
+    expect(asked).toHaveLength(1)
+  } finally {
+    for (const [n, v] of was)
+      if (v === undefined) delete process.env[n]
+      else process.env[n] = v
+    proxy.closeAllConnections()
+    proxy.close()
+  }
+}, 30_000)

@@ -880,6 +880,12 @@ interface Joined {
   heartbeatMs: number
 }
 
+/** The proxy the environment names for `url`. */
+function proxyOf(url: string): string | undefined {
+  const name = url.startsWith('https:') ? 'https_proxy' : 'http_proxy'
+  return process.env[name] || process.env[name.toUpperCase()] || undefined
+}
+
 /**
  * The participant's websocket (PROTOCOL.md `socket`): messages arrive the
  * moment they are sent, with no poll between. Undefined when it fails to
@@ -899,6 +905,8 @@ async function connect(
     // Each body is zstd-compressed before it is sealed, and sealed bytes do
     // not compress: deflate would cost both ends CPU for base64's overhead.
     perMessageDeflate: false,
+    // Bun's WebSocket reads no proxy variable, as its fetch does; it does honour NO_PROXY.
+    proxy: proxyOf(base),
   } as unknown as string[])
   // An upgrade the relay holds is a dial that failed, as a request past two heartbeats.
   const wait = heartbeatMs === undefined ? REPLY_MS : replyMs(heartbeatMs)
