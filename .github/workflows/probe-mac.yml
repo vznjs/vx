@@ -7,7 +7,8 @@ permissions:
   contents: read
 jobs:
   mac:
-    runs-on: macos-latest
+    runs-on: ${{ matrix.os }}
+    strategy: { fail-fast: false, matrix: { os: [macos-latest, macos-15] } }
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
@@ -22,6 +23,5 @@ jobs:
       - run: |
           cd mac-probe
           T() { l=$1; shift; echo "::group::$*"; perl -e 'alarm shift; exec @ARGV' "$l" "$@" 2>&1 | tail -c 60000; echo "::endgroup::"; }
-          T 900 python3 mac-tools.py /Users/runner/vxsrc 6
-          T 500 python3 twin.py 1 25
+          T 1400 python3 mac-causes.py /Users/runner/vxsrc 12
         env: { GITHUB_ACTIONS: '', CI: '' }
