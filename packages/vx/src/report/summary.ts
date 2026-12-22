@@ -7,7 +7,7 @@ import type { TaskOutcome } from '../graph/index.js'
 import { tallyOutcomes } from './tally.js'
 import { outcomeLabel, projectOutcome, ranNoCache } from './events.js'
 import { isGroupTask, isKeyFailed, markKeyFailed } from '../graph/index.js'
-import { formatBytes, formatElapsed, listed } from '../util/index.js'
+import { formatBytes, formatElapsed } from '../util/index.js'
 import * as ui from '../ui/index.js'
 import {
   bar,
@@ -33,8 +33,6 @@ export interface SummaryStats {
   allowed?: number
   /** Ended OK — executed successes AND cache hits. */
   successful: number
-  /** Of `successful`, the tasks that failed first and passed on a retry. */
-  retried?: readonly string[]
   skipped: number
   /** Killed by a shutdown signal, shown as `aborted`. Not in `total`. */
   aborted?: number
@@ -121,13 +119,6 @@ export function cacheBucketOf(o: TaskOutcome): CacheBucket | undefined {
       return undefined
   }
 }
-
-/** A task that failed and passed when run again. */
-export const passedOnRetry = (o: TaskOutcome): boolean =>
-  o.status === 'success' && (o.attempts?.count ?? 1) > 1
-
-/** Tasks the `on a retry` note names before `and N more`. */
-const RETRIED_SHOWN = 3
 
 type RemoteState = 'uploaded' | 'uploading' | 'remoteFailed'
 const REMOTE_RANK: Record<RemoteState, number> = { uploaded: 0, uploading: 1, remoteFailed: 2 }
@@ -304,15 +295,7 @@ export function formatSummarySection(
   if (stats.failed > 0) taskParts.push(paint('error', `${stats.failed} failed`, colors, true))
   const allowed = stats.allowed ?? 0
   if (allowed > 0) taskParts.push(paint('warn', `${allowed} failed (allowed)`, colors))
-  if (stats.successful > 0) {
-    // On CI a passing task prints no row: its failed first try was said nowhere.
-    const retried = stats.retried ?? []
-    const note =
-      retried.length === 0
-        ? ''
-        : dim(` (${retried.length} on a retry: ${listed(retried, RETRIED_SHOWN)})`)
-    taskParts.push(paint('ok', `${stats.successful} success`, colors) + note)
-  }
+  if (stats.successful > 0) taskParts.push(paint('ok', `${stats.successful} success`, colors))
   if (stats.skipped > 0) taskParts.push(paint('warn', `${stats.skipped} skipped`, colors))
   if (aborted > 0) taskParts.push(paint('aborted', `${aborted} aborted`, colors))
   if (notRun > 0) taskParts.push(paint('notRun', `${notRun} not run`, colors))
@@ -702,7 +685,6 @@ export function formatRunSummary(
       failed: t.failed,
       ...(t.allowed > 0 ? { allowed: t.allowed } : {}),
       successful: t.successful,
-      retried: outcomes.filter(passedOnRetry).map((o) => o.node.id),
       skipped: t.skipped,
       aborted: t.aborted - notRun,
       notRun,

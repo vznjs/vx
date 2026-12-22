@@ -1006,13 +1006,6 @@ describe('managedInstall', () => {
     ])
   })
 
-  // npm wrote 0.0.670 into mise's 0.0.669 folder, and `mise ls` still said 0.0.669.
-  it('a vx mise installed is upgraded by mise', () => {
-    const at = '/home/u/.local/share/mise/installs/npm-vzn-vx/0.0.1'
-    const install = managedInstall(`${at}/lib/node_modules/@vzn/vx-linux-x64/vx`, '/')!
-    expect(upgradeArgv(install, '1.2.3').join(' ')).toBe('mise use -g npm:@vzn/vx@1.2.3')
-  })
-
   it('a package.json that is not JSON is one refusal naming it, not "no package.json lists vx"', async () => {
     const root = await tree({ 'package.json': '{ "devDependencies": { "@vzn/vx": "^1" }, }' })
     const file = path.join(root, 'package.json')

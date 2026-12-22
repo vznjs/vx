@@ -34,7 +34,6 @@ import {
   ranUnsaved,
   type RunContext,
   type TaskBucket,
-  passedOnRetry,
 } from './summary.js'
 import { isGroupTask, isKeyFailed } from '../graph/index.js'
 import {
@@ -388,7 +387,6 @@ export function defaultLogger(
   let skippedCount = 0
   // Each finished task's cache bucket by its key, with a remote: its traffic moves it.
   const buckets = new Map<string, TaskBucket>()
-  const retried: string[] = []
   // The graph is done and vx's own closing steps run: the region stays, footer
   // and step rows, until the footer replaces it.
   let tail = false
@@ -576,7 +574,6 @@ export function defaultLogger(
               failed,
               ...(allowedFailed > 0 ? { allowed: allowedFailed } : {}),
               successful: succeeded + upToDate + restoredLocal + restoredRemote,
-              ...(retried.length > 0 ? { retried } : {}),
               skipped: skippedCount,
               total: total - stopped - notRun,
               ...(stopped > 0 ? { aborted: stopped } : {}),
@@ -1318,7 +1315,6 @@ export function defaultLogger(
       switch (outcome.status) {
         case 'success':
           succeeded++
-          if (passedOnRetry(outcome)) retried.push(node.id)
           if (ranNoCache(outcome)) noCache++
           if (outcome.cache?.saved === true) saved++
           else if (ranUnsaved(outcome)) notSaved++

@@ -585,29 +585,6 @@ describe('formatRunSummary', () => {
     })
   })
 
-  // On CI a green run prints only the footer: the failed first try was
-  // nowhere, and the history that holds it goes with the machine.
-  it('names the tasks that passed on a retry, three at most', () => {
-    const passed = (id: string): TaskOutcome => ({
-      ...outcome(id, 'success'),
-      attempts: { count: 2 },
-    })
-    const tasks = (run: TaskOutcome[]): string =>
-      formatRunSummary(run, 10)
-        .find((l) => l.includes('success'))!
-        .trim()
-    expect(tasks([passed('p#test'), outcome('q#test', 'success')])).toBe(
-      '2 success (1 on a retry: p#test) · 2 total',
-    )
-    expect(tasks(['a', 'b', 'c', 'd', 'e'].map((p) => passed(`${p}#t`)))).toContain(
-      '(5 on a retry: a#t, b#t, c#t',
-    )
-    // A failure on every attempt passed nothing.
-    expect(
-      formatRunSummary([{ ...outcome('p#test', 'failed'), attempts: { count: 2 } }], 10).join(),
-    ).not.toContain('retry')
-  })
-
   it('the info row sums what an admit policy held; no hold, no words', () => {
     const ctx = { version: '0.0.0', packageCount: 1, remoteCacheEnabled: false, concurrency: 4 }
     const held: TaskOutcome = { ...outcome('a#x', 'success'), timing: { admissionHeldMs: 1200 } }

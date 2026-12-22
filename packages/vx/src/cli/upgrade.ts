@@ -823,7 +823,6 @@ export function managedInstall(execPath: string, cwd: string): ManagedInstall | 
       `vx upgrade: this vx runs from a package-manager cache (${execPath}) — nothing is installed to upgrade; ask for the version you want instead: ${cacheRunner(p)}`,
     )
   }
-  if (MISE.test(p)) return { manager: 'npm', scope: 'global', cwd: root }
   if (/\/v\d+\/links\//.test(p)) {
     const linked = virtualStoreOwner(execPath, p, cwd)
     if (linked !== undefined) return linked
@@ -929,17 +928,11 @@ function virtualStoreOwner(execPath: string, p: string, cwd: string): ManagedIns
   return undefined
 }
 
-/** A folder mise (a tool version manager) installed an npm package in. */
-const MISE = /\/mise\/installs\/npm-/
-
 /** The argv that brings `install` to `version`. */
 export function upgradeArgv(install: ManagedInstall, version: string): string[] {
   const spec = `${PACKAGE}@${version}`
   const { manager } = install
   if (install.scope === 'global') {
-    // mise names the folder and its own files by the version: npm put the new
-    // one in the old one's folder, and `mise ls` still said the old.
-    if (MISE.test(install.cwd)) return ['mise', 'use', '-g', `npm:${spec}`]
     if (manager === 'yarn') return ['yarn', 'global', 'add', spec]
     // npm's -g writes to its configured prefix, not where this vx lives: a
     // global under another prefix (`npm i -g --prefix`, an old
@@ -1676,7 +1669,6 @@ export async function upgradeBoth(
  */
 function newVx(install: ManagedInstall | null, dest: string): string {
   if (install === null) return dest
-  if (MISE.test(install.cwd)) return Bun.which(path.basename(dest)) ?? dest
   const bin = path.join(install.cwd, 'node_modules', '.bin', 'vx')
   return existsSync(bin) ? bin : dest
 }

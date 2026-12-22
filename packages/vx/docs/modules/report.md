@@ -682,7 +682,6 @@ export interface SummaryStats {
   failed: number
   allowed?: number // failed on a code exec.allowFailures allows; not in `failed`
   successful: number
-  retried?: readonly string[] // of `successful`, the ids that passed on a retry
   skipped: number
   aborted?: number // killed by a shutdown signal (final summary only); not in `total`
   notRun?: number // reached by the stop before they ran (final summary only); not in `total`
