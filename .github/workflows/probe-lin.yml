@@ -19,7 +19,7 @@ jobs:
           sudo mkdir -p /home/user; sudo ln -s "$PWD" /home/user/vx
           bun install --frozen-lockfile >/dev/null 2>&1 || bun install | tail -5
           uname -rm; head -2 /etc/os-release; nproc; free -m | sed -n 2p; cat /proc/sys/kernel/yama/ptrace_scope
-      - run: time bun packages/vx-sandbox/src/bin.ts install || ls packages/vx-sandbox/src
+      - run: time bun packages/vx-sandbox/src/bin.mjs install
       - run: |
           bwrap --version; strace --version | head -1
           cd mac-probe
