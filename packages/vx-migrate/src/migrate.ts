@@ -53,7 +53,7 @@ import {
 } from './packages.js'
 import { relPosix } from './paths.js'
 import { REMOTE_CACHE, remoteCacheNote } from './remote-cache.js'
-import { migrateNx, NX_GRAPH_REL, nxWorkspaceFieldsOf } from './migrate-nx.js'
+import { migrateNx, NX_GRAPH_REL, type NxWorkspaceField } from './migrate-nx.js'
 import { exportGraph, hasNx } from './nx/export-graph.js'
 import {
   type AdoptionMode,
@@ -191,7 +191,7 @@ export async function migrateCmd(args: readonly string[]): Promise<number> {
     return nx
   })
   const workspace = bare ? { root, packageGlobs: [] } : await loadPackageWorkspace(root, reads)
-  const nameless: string[] = []
+  const nameless: PackageMeta[] = []
   // `vx init`'s starter at the root holds no task: mapped as if absent, so
   // the root's own scripts become its tasks.
   const metas = bare
@@ -246,16 +246,40 @@ export async function migrateCmd(args: readonly string[]): Promise<number> {
     metas.some((m) => m.configPath !== null) &&
     !readFileSync(path.join(root, existing), 'utf8').includes(`${runner}(`)
   ) {
+    // A first run can have stopped after it wrote them (its install failed):
+    // what they need is installed and the lock written, as it would have.
+    const needs = [
+      ...new Set([
+        '@vzn/vx',
+        ...importedPackages(readText(path.join(root, existing))),
+        ...(metas.some((m) => m.configPath !== null && runsBin(readText(m.configPath)))
+          ? ['@vzn/vx-migrate']
+          : []),
+      ]),
+    ]
+    const go = adoptionNext(root, runner, runnerFile, needs)
+    const steps = go.includes(' lock && ') ? await prepareRepo(root, needs, parsed) : []
+    const next = adoptionNext(root, runner, runnerFile, needs)
+    const unlocked = !existsSync(path.join(root, LOCK)) && !next.includes(' lock && ')
+    const lock = unlocked && parsed.noInstall !== true ? await lockWorkspace(root) : undefined
+    if (lock !== undefined && lock.code !== 0) ui.data('err', lock.said)
     ui.print(
       'out',
       ui.report(`vx-migrate ${VERSION}`, [
+        ...steps,
         ['kept', `${existing} and the projects' vx.config files`],
+        ...(lock === undefined ? [] : [lockRow(lock)]),
         ['note', `vx is already set up here; --force regenerates them from ${runnerFile}`],
         null,
-        ['next', adoptionNext(root, runner, runnerFile, ['@vzn/vx'])],
+        [
+          'next',
+          !unlocked || lock?.code === 0
+            ? next
+            : `${lock === undefined ? '' : 'fix the above, then '}vx lock && ${next}`,
+        ],
       ]),
     )
-    return 0
+    return exitAfter(lock?.code ?? 0, steps)
   }
   if (bare && parsed.mode === 'keep') {
     throw new UserError(
@@ -265,7 +289,8 @@ export async function migrateCmd(args: readonly string[]): Promise<number> {
   const mode = bare
     ? 'native'
     : (parsed.mode ?? (await askMode(runner, lerna ? 'lerna.json' : undefined, parsed.dry)))
-  if (mode === 'keep') return keep(root, runner, runnerFile, parsed)
+  const unrun = runner === 'turbo' ? namelessNotes(root, nameless) : []
+  if (mode === 'keep') return keep(root, runner, runnerFile, parsed, unrun)
 
   const format: MigrationFormat = parsed.mjs ? 'mjs' : 'ts'
   // No workspace file yet, or one vx wrote (a `--keep` adoption's): this run
@@ -283,7 +308,7 @@ export async function migrateCmd(args: readonly string[]): Promise<number> {
         : generatedPlugins(readFileSync(path.join(root, existingWorkspace), 'utf8'))
   const writesWorkspace = adopted !== null
   let source: string
-  let plan: MigrationPlan
+  let plan: MigrationPlan & { workspaceFields?: NxWorkspaceField[] }
   if (runner === 'nx') {
     // Nx 24 leaves its last graph in workspace-data as a cache: read with nx
     // installed, a target edited since was migrated as it had been.
@@ -345,9 +370,9 @@ export async function migrateCmd(args: readonly string[]): Promise<number> {
       : []
   let workspaceText: string | undefined
   if (writesWorkspace) {
-    const fields = (
-      runner === 'nx' ? await nxWorkspaceFieldsOf(root) : await turboWorkspaceFields(root)
-    ).flatMap((f) => (f.source === undefined ? [] : [{ field: f.field, source: f.source }]))
+    const fields = (plan.workspaceFields ?? (await turboWorkspaceFields(root))).flatMap((f) =>
+      f.source === undefined ? [] : [{ field: f.field, source: f.source }],
+    )
     workspaceText = renderWorkspaceFile(plugins, existingFormat ?? format, fields)
     // Drop the notes that told the user to declare the lockfile plugin and
     // to remove turbo() or nx().
@@ -418,7 +443,7 @@ export async function migrateCmd(args: readonly string[]): Promise<number> {
     source,
     verb: 'vx-migrate',
     steps,
-    notes: refused || bare || cacheNote === undefined ? [] : [cacheNote],
+    notes: [...unrun, ...(refused || bare || cacheNote === undefined ? [] : [cacheNote])],
     dry: parsed.dry,
     json: parsed.json === true,
     force: parsed.force,
@@ -449,6 +474,12 @@ async function lockWorkspace(root: string): Promise<{ code: number; said: string
   if (code === 0) ui.data('err', err)
   return { code, said: code === 0 ? Bun.stripANSI(out) : out + err }
 }
+
+/** What a run reads, and `vx lock` writes. */
+const LOCK = path.join('.vx', 'projects.lock')
+
+/** Whether a config's commands run this package's own bins. */
+const runsBin = (config: string): boolean => /\bnx-(?:exec|env) /.test(config)
 
 /** A report row: what the tool did, e.g. `['ran', 'bun add -d …']`. */
 type Step = readonly [label: string, value: string]
@@ -608,6 +639,7 @@ async function keep(
   runner: 'turbo' | 'nx',
   source: string,
   args: MigrateArgs,
+  unrun: readonly string[],
 ): Promise<number> {
   const format: MigrationFormat = args.mjs ? 'mjs' : 'ts'
   const name = `.vx/workspace.${format}`
@@ -697,7 +729,7 @@ async function keep(
         replaced:
           before === undefined && existing !== undefined && existing !== name ? [existing] : [],
         todos: [],
-        notes: cacheLine === undefined ? [] : [cacheLine],
+        notes: [...unrun, ...(cacheLine === undefined ? [] : [cacheLine])],
         next,
       })}\n`,
     )
@@ -717,6 +749,7 @@ async function keep(
     [
       'note',
       'a temporary start: vx init --native writes native config',
+      ...unrun,
       ...(cacheLine === undefined ? [] : [cacheLine]),
     ],
     null,
@@ -793,8 +826,8 @@ function firstTask(file: string, runner: 'turbo' | 'nx'): string {
 async function scripts(
   root: string,
   workspace: PackageWorkspace,
-  metas: readonly PackageMeta[],
-  nameless: readonly string[],
+  named: readonly PackageMeta[],
+  nameless: readonly PackageMeta[],
   args: MigrateArgs,
 ): Promise<number> {
   if (args.mode !== undefined) {
@@ -802,7 +835,7 @@ async function scripts(
       `--${args.mode} answers a Turbo or Nx repo's question, and no turbo.json or nx.json is at ${relPosix(process.cwd(), root) || '.'}`,
     )
   }
-  const unmapped = namelessNotes(root, nameless)
+  const metas = [...named, ...nameless.filter(hasScript)].sort((a, b) => (a.name < b.name ? -1 : 1))
   // Only a workspace file this run writes declares it; one already here is
   // the user's, unless it is `vx init`'s starter, which names no plugin.
   const existing = workspaceFileAt(root)
@@ -866,15 +899,12 @@ async function scripts(
     plan,
     source: 'package.json scripts',
     verb: 'vx-migrate',
-    notes: [...noMembers, ...(await unreadWorkspaces(root, workspace.packageGlobs)), ...unmapped],
+    notes: [...noMembers, ...(await unreadWorkspaces(root, workspace.packageGlobs))],
     steps: installed,
     ...(unreached.length > 0
       ? { emptyReason: unreachedHint(unreached, root) }
       : {
-          emptyReason:
-            unmapped.length > 0
-              ? 'no package.json script became a task'
-              : 'no package.json scripts to turn into tasks',
+          emptyReason: 'no package.json scripts to turn into tasks',
           example: true,
         }),
     dry: args.dry,
@@ -951,33 +981,26 @@ function dropUpstreamEdges(project: GeneratedProject): void {
   }
 }
 
-/**
- * A member whose package.json has no `name` is no project, so its scripts map
- * to nothing, and init said nothing of them.
- */
-function namelessNotes(root: string, dirs: readonly string[]): string[] {
-  const withScripts = dirs
-    .filter((dir) => {
-      const scripts = (
-        JSON.parse(readText(path.join(dir, 'package.json')) || '{}') as { scripts?: unknown }
-      ).scripts
-      return (
-        typeof scripts === 'object' &&
-        scripts !== null &&
-        Object.values(scripts).some((v) => typeof v === 'string' && v !== '')
-      )
-    })
-    .map((dir) => relPosix(root, dir))
+function hasScript(meta: PackageMeta): boolean {
+  const { scripts } = meta.packageJson as { scripts?: unknown }
+  return (
+    typeof scripts === 'object' &&
+    scripts !== null &&
+    Object.values(scripts).some((v) => typeof v === 'string' && v !== '')
+  )
+}
+
+/** Turborepo runs no script of a package without a name, so neither way in maps one. */
+function namelessNotes(root: string, nameless: readonly PackageMeta[]): string[] {
+  const dirs = nameless
+    .filter((m) => m.dir !== root && hasScript(m))
+    .map((m) => m.name)
     .sort()
-    // The root's own manifest is the empty relative path: a nameless
-    // single-package repo read `not mapped: — its package.json…`.
-    .map((rel) => (rel === '' ? 'the root' : rel))
-  if (withScripts.length === 0) return []
+  if (dirs.length === 0) return []
   const shown =
-    withScripts.slice(0, 3).join(', ') +
-    (withScripts.length > 3 ? `, and ${withScripts.length - 3} more` : '')
+    dirs.slice(0, 3).join(', ') + (dirs.length > 3 ? `, and ${dirs.length - 3} more` : '')
   return [
-    `not mapped: ${shown} — ${withScripts.length === 1 ? 'its package.json has' : 'their package.json files have'} no "name", and vx names a project by it; give ${withScripts.length === 1 ? 'it one' : 'each one'} and run \`vx init\` again`,
+    `not mapped: ${shown} — no "name" in package.json, and Turborepo runs no package without one`,
   ]
 }
 

@@ -749,7 +749,7 @@ The codebase consistently chooses the same trade-offs:
    and computed values participate naturally.
 5. **Cascade through the dependency graph.** Upstream cache changes
    invalidate dependents via folded-in upstream hashes. Core keys no
-   package file: a lockfile or install setting reaches a key through
+   package file: a lockfile reaches a key through
    the plugin that claims it (`@vzn/vx-lockfile`).
 6. **Fail loud on the contract.** Cache key shape change → bump
    `CACHE_VERSION`. Schema mismatch on the SQLite tables → drop and

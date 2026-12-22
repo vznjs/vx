@@ -10,8 +10,8 @@ import {
   quoteTsLiteral,
 } from '@vzn/vx'
 import type { PackageMeta } from './packages.js'
-import { mapNxWorkspace, parseNxGraph, readNxJson } from './nx/nx-map.js'
-import { nxDependencyRules } from './nx/nx-boundaries.js'
+import { mapNxWorkspace, type NxGraph, parseNxGraph, readNxJson } from './nx/nx-map.js'
+import { nxDependencyRules, ruledProjects, spareOrderOnly } from './nx/nx-boundaries.js'
 import { rulesSource } from './dependency-rules.js'
 import { spareTrackedTodos, trackedFiles, trackedKinds } from './tracked-outputs.js'
 import { adoptedToolNotes } from './workspace-notes.js'
@@ -31,7 +31,7 @@ export async function migrateNx(
   writesWorkspace = false,
   /** No package.json anywhere: each config names its project and holds every edge. */
   bare = false,
-): Promise<MigrationPlan> {
+): Promise<MigrationPlan & { workspaceFields: NxWorkspaceField[] }> {
   const graph = parseNxGraph(await Bun.file(snapshot).text(), path.relative(root, snapshot))
   const tracked = await trackedFiles(root)
   const mapped = await mapNxWorkspace(root, metas, graph, {
@@ -54,7 +54,12 @@ export async function migrateNx(
   })
   if (bare) for (const p of mapped.projects) explicitOnly(p)
   else nameUnlisted(root, metas, mapped.projects)
+  const names = new Map(mapped.projects.map((p) => [path.resolve(p.dir), p.name]))
+  const workspaceFields = await nxWorkspaceFieldsOf(root, graph, (dir) =>
+    names.get(path.resolve(root, dir)),
+  )
   return {
+    workspaceFields,
     headerNotes: [
       // CopilotKit maps every target to a shell line: no nx-exec to keep.
       bare || binTasks(mapped.projects).length === 0
@@ -76,7 +81,7 @@ export async function migrateNx(
     notes: [
       ...mapped.notes,
       ...(bare ? bareNotes(mapped.projects) : []),
-      ...(await nxWorkspaceFieldsOf(root))
+      ...workspaceFields
         .filter((f) => !writesWorkspace || f.source === undefined)
         .map((f) => f.note),
     ],
@@ -156,10 +161,14 @@ export interface NxWorkspaceField {
  * `nx()` applies live as `run.rules.dependencies`: a migration that wrote
  * neither checked no boundary once `nx()` was gone.
  */
-export async function nxWorkspaceFieldsOf(root: string): Promise<NxWorkspaceField[]> {
+async function nxWorkspaceFieldsOf(
+  root: string,
+  graph: NxGraph,
+  nameOf: (dir: string) => string | undefined,
+): Promise<NxWorkspaceField[]> {
   const fields = nxWorkspaceFields((await readNxJson(root).catch(() => null))?.json)
-  const rules = await nxDependencyRules(root)
-  if (rules !== undefined && rules.length > 0) {
+  const rules = spareOrderOnly((await nxDependencyRules(root)) ?? [], ruledProjects(graph, nameOf))
+  if (rules.length > 0) {
     const source = rulesSource(rules)
     fields.push({
       field: 'run.rules',

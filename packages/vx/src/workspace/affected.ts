@@ -164,6 +164,10 @@ export interface FingerprintClaims {
     before: Uint8Array | null
     after: Uint8Array | null
     extras?: ReadonlyMap<string, { before: Uint8Array | null; after: Uint8Array | null }>
+    recorded?: {
+      extras: Readonly<Record<string, string>>
+      of: (project: string) => string | undefined
+    }
   }): Promise<
     Iterable<string | { readonly project: string; readonly moved: readonly string[] }> | undefined
   >
@@ -834,11 +838,14 @@ async function claimedOwners(
         throw new UserError(`${file} changed since \`vx lock\`: run \`vx lock\``, 'VX_E_LOCK')
       }
     }
+    const atBase = before === null ? null : await diff.baseDependencies()
+    const recorded = atBase === null ? undefined : recordedDigests(atBase, file)
     const answer = await claimed.affected({
       file,
       before,
       after,
       ...(extras !== undefined ? { extras } : {}),
+      ...(recorded !== undefined ? { recorded } : {}),
     })
     const why =
       extras === undefined || changed.includes(file)

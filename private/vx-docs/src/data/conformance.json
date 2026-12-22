@@ -1,6 +1,6 @@
 {
   "coverage": {
-    "ported": 400,
+    "ported": 402,
     "rest": {
       "pending": [
         "affected-config-tasks",
@@ -38,7 +38,6 @@
         "task-typo-verb",
         "uncached-workspace-output-key",
         "unswept-saves",
-        "vx-lockfile/ignored-member",
         "vx-lockfile/installed-layout",
         "vx-lockfile/sparse-checkout",
         "watch-cache-dir-change",
@@ -426,10 +425,10 @@
         "vx-lockfile/pnpm-workspace-precise",
         "vx-lockfile/refusal-message",
         "vx-lockfile/rehoist-identity",
-        "vx-lockfile/settings",
         "vx-lockfile/unknown-options",
         "vx-lockfile/yarn",
         "vx-lockfile/yarn-bound-descriptor",
+        "vx-lockfile/yarn-catalog-affected",
         "vx-lockfile/yarn-catalog-precise",
         "vx-lockfile/yarn-classic-link-workspace",
         "vx-lockfile/yarn-classic-root-deps",
@@ -1265,19 +1264,19 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 2024,
-        "can": 2024,
-        "of": 2093
+        "pass": 2026,
+        "can": 2026,
+        "of": 2095
       },
       "correctness": {
-        "pass": 1685,
-        "can": 1685,
-        "of": 1746
+        "pass": 1686,
+        "can": 1686,
+        "of": 1747
       },
       "efficiency": {
-        "pass": 339,
-        "can": 339,
-        "of": 347
+        "pass": 340,
+        "can": 340,
+        "of": 348
       },
       "graph": {
         "pass": 289,
@@ -1295,9 +1294,9 @@
         "of": 196
       },
       "cache": {
-        "pass": 131,
-        "can": 131,
-        "of": 154
+        "pass": 132,
+        "can": 132,
+        "of": 155
       },
       "inputs": {
         "pass": 490,
@@ -1310,9 +1309,9 @@
         "of": 337
       },
       "config": {
-        "pass": 31,
-        "can": 31,
-        "of": 31
+        "pass": 32,
+        "can": 32,
+        "of": 32
       },
       "env": {
         "pass": 142,
@@ -1332,19 +1331,19 @@
     },
     "turbo": {
       "all": {
-        "pass": 1351,
-        "can": 1762,
-        "of": 2093
+        "pass": 1353,
+        "can": 1764,
+        "of": 2095
       },
       "correctness": {
-        "pass": 1106,
-        "can": 1434,
-        "of": 1746
+        "pass": 1107,
+        "can": 1435,
+        "of": 1747
       },
       "efficiency": {
-        "pass": 245,
-        "can": 328,
-        "of": 347
+        "pass": 246,
+        "can": 329,
+        "of": 348
       },
       "graph": {
         "pass": 190,
@@ -1362,9 +1361,9 @@
         "of": 196
       },
       "cache": {
-        "pass": 93,
-        "can": 126,
-        "of": 154
+        "pass": 94,
+        "can": 127,
+        "of": 155
       },
       "inputs": {
         "pass": 350,
@@ -1377,9 +1376,9 @@
         "of": 337
       },
       "config": {
-        "pass": 26,
-        "can": 31,
-        "of": 31
+        "pass": 27,
+        "can": 32,
+        "of": 32
       },
       "env": {
         "pass": 131,
@@ -1399,19 +1398,19 @@
     },
     "nx": {
       "all": {
-        "pass": 1388,
-        "can": 1808,
-        "of": 2093
+        "pass": 1390,
+        "can": 1810,
+        "of": 2095
       },
       "correctness": {
-        "pass": 1108,
-        "can": 1468,
-        "of": 1746
+        "pass": 1109,
+        "can": 1469,
+        "of": 1747
       },
       "efficiency": {
-        "pass": 280,
-        "can": 340,
-        "of": 347
+        "pass": 281,
+        "can": 341,
+        "of": 348
       },
       "graph": {
         "pass": 229,
@@ -1429,9 +1428,9 @@
         "of": 196
       },
       "cache": {
-        "pass": 88,
-        "can": 122,
-        "of": 154
+        "pass": 89,
+        "can": 123,
+        "of": 155
       },
       "inputs": {
         "pass": 364,
@@ -1444,9 +1443,9 @@
         "of": 337
       },
       "config": {
-        "pass": 18,
-        "can": 31,
-        "of": 31
+        "pass": 19,
+        "can": 32,
+        "of": 32
       },
       "env": {
         "pass": 135,
@@ -1466,19 +1465,19 @@
     },
     "vite-task": {
       "all": {
-        "pass": 988,
-        "can": 1361,
-        "of": 2093
+        "pass": 990,
+        "can": 1363,
+        "of": 2095
       },
       "correctness": {
-        "pass": 830,
-        "can": 1144,
-        "of": 1746
+        "pass": 831,
+        "can": 1145,
+        "of": 1747
       },
       "efficiency": {
-        "pass": 158,
-        "can": 217,
-        "of": 347
+        "pass": 159,
+        "can": 218,
+        "of": 348
       },
       "graph": {
         "pass": 173,
@@ -1496,9 +1495,9 @@
         "of": 196
       },
       "cache": {
-        "pass": 75,
-        "can": 102,
-        "of": 154
+        "pass": 76,
+        "can": 103,
+        "of": 155
       },
       "inputs": {
         "pass": 317,
@@ -1511,9 +1510,9 @@
         "of": 337
       },
       "config": {
-        "pass": 20,
-        "can": 31,
-        "of": 31
+        "pass": 21,
+        "can": 32,
+        "of": 32
       },
       "env": {
         "pass": 129,
@@ -1535,17 +1534,17 @@
       "all": {
         "pass": 1081,
         "can": 1382,
-        "of": 2093
+        "of": 2095
       },
       "correctness": {
         "pass": 931,
         "can": 1190,
-        "of": 1746
+        "of": 1747
       },
       "efficiency": {
         "pass": 150,
         "can": 192,
-        "of": 347
+        "of": 348
       },
       "graph": {
         "pass": 102,
@@ -1565,7 +1564,7 @@
       "cache": {
         "pass": 86,
         "can": 119,
-        "of": 154
+        "of": 155
       },
       "inputs": {
         "pass": 351,
@@ -1580,7 +1579,7 @@
       "config": {
         "pass": 16,
         "can": 26,
-        "of": 31
+        "of": 32
       },
       "env": {
         "pass": 118,
@@ -1600,19 +1599,19 @@
     },
     "moon": {
       "all": {
-        "pass": 1226,
-        "can": 1682,
-        "of": 2093
+        "pass": 1228,
+        "can": 1684,
+        "of": 2095
       },
       "correctness": {
-        "pass": 980,
-        "can": 1387,
-        "of": 1746
+        "pass": 981,
+        "can": 1388,
+        "of": 1747
       },
       "efficiency": {
-        "pass": 246,
-        "can": 295,
-        "of": 347
+        "pass": 247,
+        "can": 296,
+        "of": 348
       },
       "graph": {
         "pass": 180,
@@ -1630,9 +1629,9 @@
         "of": 196
       },
       "cache": {
-        "pass": 94,
-        "can": 128,
-        "of": 154
+        "pass": 95,
+        "can": 129,
+        "of": 155
       },
       "inputs": {
         "pass": 353,
@@ -1645,9 +1644,9 @@
         "of": 337
       },
       "config": {
-        "pass": 24,
-        "can": 31,
-        "of": 31
+        "pass": 25,
+        "can": 32,
+        "of": 32
       },
       "env": {
         "pass": 134,
@@ -23769,6 +23768,72 @@
         "moon": {
           "status": "n/a",
           "detail": "No moon task setting names which installed packages key a task; inputs are files, globs and variables."
+        }
+      }
+    },
+    {
+      "id": "cache/registry-sign-in-replays",
+      "ref": "yi34tq",
+      "category": "cache",
+      "kind": "efficiency",
+      "severity": "major",
+      "title": "A registry token a CI job writes into .npmrc replays the tasks",
+      "why": "CI signs in to a private registry with a token that lives for one job, and writes it into the repository’s `.npmrc`. The token decides who may download, not what is installed, so no task’s result depends on it. A runner that keys the file as it stands gives every job keys of its own: nothing is ever replayed, and every job uploads it all again.",
+      "from": [
+        "vx-lockfile/settings"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "pass"
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "Nix reads no package.json or lockfile and installs nothing into node_modules: what a build depends on is written in Nix."
+        },
+        "moon": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "config/built-manifest-is-no-new-package",
+      "ref": "5z9h6q",
+      "category": "config",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "A package.json a build writes into its ignored output folder does not block the next run",
+      "why": "A library that ships two module formats writes a `package.json` beside each. With packages listed as `packages/**`, that file matches the list, though git ignores the folder and no clone has it. A runner that takes it for a package the lockfile lacks refuses until an install, and that install writes build output into the lockfile.",
+      "from": [
+        "vx-lockfile/ignored-member"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "pass"
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "Nix reads no package.json or lockfile and installs nothing into node_modules: what a build depends on is written in Nix."
+        },
+        "moon": {
+          "status": "pass"
         }
       }
     },

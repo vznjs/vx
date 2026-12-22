@@ -226,7 +226,8 @@ describe('turbo-map: what the sweep found unheld', () => {
   // `dotEnv` into that task; both were read as nothing, the task's with a
   // todo and the global's in silence.
   // Item 1032: both are `.env` files, gitignored as a rule, so they are
-  // probed (per package, and at the root) rather than read as file globs.
+  // probed (per package, and at the root); named as files too, a committed
+  // one's edit reaches `--affected`.
   it('turbo 1’s `globalDotEnv` and a task `dotEnv` key the task', async () => {
     const t = await taskOf(
       {
@@ -251,8 +252,8 @@ describe('turbo-map: what the sweep found unheld', () => {
       wsRuntime: probe(inputs['workspaceRuntime']),
       todos: t.todos,
     }).toEqual({
-      files: ['src/**', 'package.json'],
-      ws: undefined,
+      files: ['src/**', 'package.json', '.env.local'],
+      ws: ['.env'],
       runtime: 'top',
       wsRuntime: [dotenvGlobsProbe(['.env'])],
       todos: [],
@@ -1126,6 +1127,8 @@ describe('turbo-map: a wildcard-first output of an untracked kind', () => {
 
 // Item 1032: `.env` inputs are gitignored as a rule; as file globs they
 // keyed nothing (and a literal one failed the task), so they are probed.
+// A committed one is a file git reports: only as a file does its edit reach
+// `--affected`, where a pull request that changed `.env.test` ran nothing.
 describe('turbo-map: `.env` inputs', () => {
   const inputsOf = (t: TurboMappedTask) => t.task!['inputs'] as Record<string, unknown>
 
@@ -1133,12 +1136,22 @@ describe('turbo-map: `.env` inputs', () => {
     // A package's root-level globs take the one-shell probe; one below the
     // root, or the workspace's, takes the walk.
     [{ inputs: ['$TURBO_DEFAULT$', '.env*'] }, { files: ['**/*'], runtime: 'top' }],
-    [{ inputs: ['src/**', '.env.local'] }, { files: ['src/**', 'package.json'], runtime: 'top' }],
+    [
+      { inputs: ['src/**', '.env.local'] },
+      { files: ['src/**', 'package.json', '.env.local'], runtime: 'top' },
+    ],
     [{ dotEnv: ['.env.local'] }, { files: ['**/*'], runtime: 'top' }],
-    [{ inputs: ['.env*', 'config/.env.local'] }, { files: ['package.json'], runtime: 'walk' }],
+    [
+      { inputs: ['.env*', 'config/.env.local'] },
+      { files: ['package.json', '.env*', 'config/.env.local'], runtime: 'walk' },
+    ],
     [
       { inputs: ['$TURBO_ROOT$/.env'] },
-      { files: ['package.json'], workspaceRuntime: [dotenvGlobsProbe(['.env'])] },
+      {
+        files: ['package.json'],
+        workspaceFiles: ['.env'],
+        workspaceRuntime: [dotenvGlobsProbe(['.env'])],
+      },
     ],
   ])('%j keys %j', async (def, expected) => {
     const t = await taskOf({ tasks: { build: def } }, { a: { scripts: { build: 'b' } } })
@@ -1162,7 +1175,7 @@ describe('turbo-map: `.env` inputs', () => {
     expect(shape).toEqual(expected)
   })
 
-  it('a root `.env` global is probed at the root, and leaves the file list', async () => {
+  it('a root `.env` global is probed at the root, and stays a file', async () => {
     const m = await map(
       { globalDependencies: ['**/.env.*local', 'tsconfig.json'], tasks: { build: {} } },
       { a: { scripts: { build: 'b' } } },
@@ -1172,7 +1185,11 @@ describe('turbo-map: `.env` inputs', () => {
       globals: m.globals.inputs,
       ws: inputs['workspaceFiles'],
       probed: (inputs['workspaceRuntime'] as string[] | undefined)?.length,
-    }).toEqual({ globals: ['tsconfig.json'], ws: ['tsconfig.json'], probed: 1 })
+    }).toEqual({
+      globals: ['**/.env.*local', 'tsconfig.json'],
+      ws: ['**/.env.*local', 'tsconfig.json'],
+      probed: 1,
+    })
   })
 })
 
@@ -1811,6 +1828,24 @@ describe('turbo-map: `with`', () => {
       },
     )
     expect(task(m, 'lib', 'deploy').task).toEqual({ dependsOn: ['build', 'lint', 'test'] })
+  })
+
+  // `^build` was looked for in all of turbo.json: one `test` alone has left
+  // lib's build out of `deploy`, in silence (turbo 2.11.17 runs it).
+  it.each([
+    [{ test: { dependsOn: ['^build'] }, deploy: { dependsOn: ['build'] } }, ['build']],
+    // CONTROL: `deploy` reaches the `^build` itself, so app's run brings it.
+    [{ build: { dependsOn: ['^build'] }, deploy: { dependsOn: ['build'] } }, undefined],
+  ])('%j: a no-script node goes by the `^` edges its own run reaches', async (tasks, edges) => {
+    const m = await map(
+      { tasks: { build: {}, test: {}, ...tasks } },
+      {
+        lib: { scripts: { build: 'b' } },
+        app: { scripts: { build: 'b', deploy: 'd' }, dependencies: { lib: 'workspace:*' } },
+      },
+    )
+    const lib = m.projects.find((p) => p.name === 'lib')!
+    expect(lib.tasks.find((t) => t.name === 'deploy')?.task?.['dependsOn']).toEqual(edges)
   })
 
   // vercel/ai: `turbo run type-check` built each example through its

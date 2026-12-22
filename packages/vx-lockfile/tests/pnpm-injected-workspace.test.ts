@@ -17,6 +17,7 @@ import { afterEach, beforeEach, expect, it } from 'bun:test'
 import { type Logger } from '@vzn/vx'
 import { planRun } from '@vzn/vx/testing'
 import { pnpm } from '../src/index.js'
+import { importerLinks, parseLockfile } from '../src/pnpm.js'
 import { affectedIds, commitAll, lockAt, moved } from './helpers/affected.js'
 import { lockedKey } from './helpers/key.js'
 import { localWorkspaceSource } from './helpers/local-workspace.js'
@@ -84,6 +85,22 @@ const key = async (): Promise<string> =>
   JSON.stringify(
     await lockedKey(pnpm(), root, path.join(root, '.vx', 'cache'), path.join(root, 'packages/c')),
   )
+
+it('under another name (`version: b@file:packages/b`) is an edge to b too', () => {
+  const lock = LOCK.replace(
+    `      b:
+        specifier: workspace:*
+        version: file:packages/b
+`,
+    `      alias:
+        specifier: workspace:b@*
+        version: b@file:packages/b
+`,
+  )
+  expect(importerLinks(parseLockfile(lock)).get('packages/c')?.deps).toEqual({
+    alias: 'packages/b',
+  })
+})
 
 it("an edit under an injected workspace package's directory moves no key", async () => {
   const before = await key()

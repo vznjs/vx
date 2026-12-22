@@ -301,6 +301,8 @@ function registry(version: string, via = false): WorkspaceSpec {
     },
   }
 }
+const REGISTRY = '@acme:registry=https://npm.example.com/\n'
+
 const FROM_INSTALLED = 'vx-lockfile/installed-tree'
 
 const FROM_EXTERNAL = ['inputs-external', 'vx-lockfile/external-per-name']
@@ -1365,6 +1367,69 @@ export default [
         affected: 'build',
         base: 'HEAD~1',
         expect: { exit: 0, ran: ['a#build', 'c#build'] },
+      },
+    ],
+  }),
+
+  defineCase({
+    id: 'cache/registry-sign-in-replays',
+    category: 'cache',
+    kind: 'efficiency',
+    title: 'A registry token a CI job writes into .npmrc replays the tasks',
+    why: 'CI signs in to a private registry with a token that lives for one job, and writes it into the repository’s `.npmrc`. The token decides who may download, not what is installed, so no task’s result depends on it. A runner that keys the file as it stands gives every job keys of its own: nothing is ever replayed, and every job uploads it all again.',
+    from: ['vx-lockfile/settings'],
+    needs: ['package-manager'],
+    workspace: {
+      projects: { lib: reader('lib', {}, 'cat src/a.txt') },
+      files: { '.npmrc': REGISTRY },
+    },
+    steps: [
+      { write: { '.npmrc': `${REGISTRY}//npm.example.com/:_authToken=job-1\n` } },
+      { run: 'build', expect: { exit: 0, ran: ['lib#build'] } },
+      { write: { '.npmrc': `${REGISTRY}//npm.example.com/:_authToken=job-2\n` } },
+      { run: 'build', expect: { exit: 0, notRan: ['lib#build'] } },
+    ],
+  }),
+
+  defineCase({
+    id: 'config/built-manifest-is-no-new-package',
+    category: 'config',
+    kind: 'correctness',
+    title:
+      'A package.json a build writes into its ignored output folder does not block the next run',
+    why: 'A library that ships two module formats writes a `package.json` beside each. With packages listed as `packages/**`, that file matches the list, though git ignores the folder and no clone has it. A runner that takes it for a package the lockfile lacks refuses until an install, and that install writes build output into the lockfile.',
+    from: ['vx-lockfile/ignored-member'],
+    needs: ['package-manager'],
+    workspace: {
+      projects: {
+        lib: reader(
+          'lib',
+          {},
+          `mkdir -p dist/cjs && echo '{"name":"lib-cjs","type":"commonjs"}' > dist/cjs/package.json && cat src/a.txt`,
+        ),
+        app: reader('app', {}, 'cat src/a.txt'),
+      },
+      files: {
+        'package.json': JSON.stringify({
+          name: 'conformance',
+          private: true,
+          packageManager: `bun@${Bun.version}`,
+          workspaces: ['packages/**'],
+        }),
+      },
+    },
+    steps: [
+      { run: 'build', expect: { exit: 0, ran: ['lib#build', 'app#build'] } },
+      // A task's definition changes, so the runner reads the workspace again.
+      {
+        configure: (ws) => {
+          ws.projects['app']!.tasks!['build']!.command += ' && echo new >> dist/out.txt'
+          return ws
+        },
+      },
+      {
+        run: 'build',
+        expect: { exit: 0, ran: ['app#build'], files: { [out('app')]: 'app\nnew\n' } },
       },
     ],
   }),
