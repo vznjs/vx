@@ -273,6 +273,8 @@ With no plugin returning `deps`, a `^build` is refused.
 
 `graph` sees every task the run holds. Add to `node.deps` to make one wait for another. The builds must be in the same run, `vx run build e2e --all`: `vx run e2e` holds no build to wait for.
 
+An added edge is a dependency, so it joins the task's key: a run that holds other builds runs `e2e` again. To only keep tasks apart, use [`admit`](#one-e2e-suite-at-a-time), which changes no key.
+
 ```ts
 import { definePlugin, type VxPlugin } from '@vzn/vx'
 
@@ -507,7 +509,7 @@ export function taskLog(): VxPlugin {
       })
     },
     teardown() {
-      console.log(lines.join('\n'))
+      if (lines.length > 0) console.log(lines.join('\n'))
     },
   })
 }
@@ -516,6 +518,8 @@ export function taskLog(): VxPlugin {
 Don't write a task's inputs in `setup`: vx read them before it ran, so this run may restore outputs of the old file. Generate a source in a task its readers depend on.
 
 A throw in `setup` stops the run before any task starts. A throw in `teardown` leaves the run's result as it was. Release in `teardown` what `setup` holds: a function `setup` returns is refused, not called.
+
+`teardown` also runs where `setup` did not: under `--dry`, or when vx refuses the run before it starts. So check that there is something to release: `db?.close()`.
 
 <Takeaway>do something before the first task, on every task and after the last one.</Takeaway>
 

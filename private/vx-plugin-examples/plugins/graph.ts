@@ -1,7 +1,9 @@
 // `graph`: the run's edges. Every task named `task` waits for the one
 // before it, so they run one after another across projects: in dependency
 // order, then id order, so an added edge never closes a cycle. Core checks
-// the edited graph again (a missing dep, a cycle).
+// the edited graph again (a missing dep, a cycle). An added edge is a
+// dependency: it joins the task's key, so a run that holds fewer tasks misses.
+// To only keep tasks apart, fill `admit`: it moves no key.
 import { definePlugin, type VxPlugin } from '@vzn/vx'
 
 export function chain(task: string): VxPlugin {
