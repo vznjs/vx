@@ -1856,6 +1856,8 @@ async function outsideChanged(
       'diff.autoRefreshIndex=false',
       'diff',
       '--no-renames',
+      // Under the user's `diff.relative` git leaves out what is above this folder.
+      '--no-relative',
       '--name-only',
       '-z',
       '--end-of-options',
