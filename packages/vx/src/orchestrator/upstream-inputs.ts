@@ -17,7 +17,7 @@
 import { lstatSync, statSync } from 'node:fs'
 import { lstat, stat } from 'node:fs/promises'
 import path from 'node:path'
-import { foldedDeps, type TaskNode } from '../graph/index.js'
+import { foldedDeps, isGroupTask, type TaskNode } from '../graph/index.js'
 import {
   ABSENT_INPUT,
   type DirReads,
@@ -326,7 +326,7 @@ export class KeyedTasks {
     } else k.unchecked = true
     k.ran = true
     if (addedBefore !== undefined) k.addedBefore = addedBefore
-    if (described !== undefined) {
+    if (described !== undefined && this.isFolded(args.node.id)) {
       k.facts = described.facts
       if (described.added !== undefined) k.added = described.added
     }
@@ -703,7 +703,16 @@ export class KeyedTasks {
 
   private foldedByAny(): Set<string> {
     const ids = new Set<string>()
-    for (const node of this.nodes.values()) for (const id of this.folded(node)) ids.add(id)
+    // From the tasks with a command: a group saves nothing, so what it alone
+    // folds no save asks about. One a task folds passes its members on.
+    const stack = [...this.nodes.values()].filter((n) => !isGroupTask(n))
+    while (stack.length > 0)
+      for (const id of this.folded(stack.pop()!)) {
+        if (ids.has(id)) continue
+        ids.add(id)
+        const node = this.nodes.get(id)
+        if (node !== undefined && isGroupTask(node)) stack.push(node)
+      }
     return ids
   }
 
