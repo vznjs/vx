@@ -1,0 +1,7 @@
+#!/bin/bash
+# again.sh: the test files that failed on a Mac, with a temp folder that is no link; and the two kinds by hand.
+unset CI GITHUB_ACTIONS; R=$PWD; export TMPDIR=/private/tmp/t; mkdir -p $TMPDIR; cd packages/vx
+for f in upstream-output-moved clean-readonly-dir unlistable-input-dir config-module-leak dependency-outputs-there run-lock-e2e config-eval; do bun test --timeout 60000 ./tests/$f.test.ts > /tmp/o 2>&1; echo "== $f"; grep "^(fail)\|^Received\| pass$\| fail$" /tmp/o | cut -c1-2500; done
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null NO_COLOR=1; W=$(mktemp -d); cd $W; git init -q; mkdir -p .vx a/src node_modules/@vzn; ln -s $R/packages/vx node_modules/@vzn/vx; echo '{"name":"r"}' > package.json; echo '{"name":"a"}' > a/package.json; echo 'export default {}' > .vx/workspace.ts; printf 'node_modules\ndist\n.vx/cache\n' > .gitignore; echo lock > a/src/a
+echo "export default {tasks:{build:{exec:{command:'case \"\$(cat src/a)\" in lock*) mkdir -p dist/s && echo x > dist/s/f && chmod 000 dist/s;; *) mkdir -p dist && cat src/a > dist/o;; esac'},inputs:{files:['src/**']},outputs:{files:['dist/**']},cache:true}}}" > a/vx.config.mjs
+git add -A; git -c user.name=a -c user.email=b commit -qm 0; V="bun $R/packages/vx/src/bin.ts"; $V lock; $V run build --all; echo 1 > a/src/a; echo ------; $V run build --all; $V run build --all --no-cache | tail -20; ls -la a/dist; rm -rf a/dist; echo "rm $?"

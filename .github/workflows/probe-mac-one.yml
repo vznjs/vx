@@ -15,4 +15,4 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with: { bun-version: 1.4.5 }
       - run: bun install --frozen-lockfile >/dev/null 2>&1 || bun install | tail -5
-      - run: python3 mac-watch/umaskwide.py "$PWD" 60
+      - run: bash mac-watch/again.sh
