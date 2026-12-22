@@ -17,14 +17,16 @@ while read -r c <&3; do i=$((i+1))
  if [ -f pnpm-lock.yaml ]; then pm=pnpm; elif [ -f bun.lock ]; then pm=bun; elif [ -f yarn.lock ]; then pm=yarn; elif [ -f package-lock.json ]; then pm=npm; fi
  printf "import { %s } from '@vzn/vx-lockfile'\nimport { %s } from '@vzn/vx-migrate'\nexport default { plugins: [%s(), %s()] }\n" "$pm" "$plug" "$plug" "$pm" > .vx/workspace.ts
  $VX lock > "$OUT/lock.log" 2>&1 || { ref=$((ref+1)); [ $ref -lt 3 ] && { echo "$i lock refused"; tail -6 "$OUT/lock.log" | cut -c1-300; }; continue; }
+ [ -n "${EXPLAIN:-}" ] && [ $i = 1 ] && { cut -c1-700 "$OUT/lock.log"; }
  cp .vx/*.lock "$OUT/"; $G add -A -f .vx/workspace.ts .vx/*.lock 2>/dev/null; $G add -A; $G commit -q --no-verify --allow-empty -m "$i" || { echo "$i commit failed"; continue; }
  if ! $VX run $TASKS --all --dry --format json > "$OUT/new.json" 2> "$OUT/new.err"; then
   K=; for t in $TASKS; do $VX run "$t" --all --dry --format json > "$OUT/one.json" 2> "$OUT/new.err" && K="$K $t" || { echo "$i dry of $t failed"; tail -3 "$OUT/new.err" | cut -c1-300; }; done
   TASKS=$K; [ -z "$K" ] && exit 1; $VX run $TASKS --all --dry --format json > "$OUT/new.json" 2> "$OUT/new.err"; rm -f "$OUT/prev.json"
  fi
+ [ $i = 1 ] && { $VX run $TASKS --all --dry --format json > "$OUT/twice.json" 2>/dev/null; OUT=$OUT bun -e 'const r=f=>JSON.parse(require("fs").readFileSync(process.env.OUT+"/"+f,"utf8")).tasks;const a=new Map(r("new.json").map(t=>[t.id,t]));const u=r("twice.json").filter(t=>a.get(t.id)?.hash!==t.hash);const s=new Set(u.map(t=>t.id));const roots=u.filter(t=>!t.deps.some(d=>s.has(d)));console.log("NEW KEY EACH RUN: "+u.length+" of "+a.size+", first in line: "+roots.map(t=>t.id+" ["+t.cacheStatus+"]").slice(0,12).join(", "))'; }
  if [ -f "$OUT/prev.json" ]; then
   $VX run $TASKS --affected=HEAD~1 --dry --format json > "$OUT/aff.json" 2> "$OUT/aff.err"; r=$?
-  R=$r I=$i C=$c OUT=$OUT bun "$SRC/probe/affected.ts"
+  VXBIN="$VX" R=$r I=$i C=$c OUT=$OUT bun "$SRC/probe/affected.ts"
  fi
  mv "$OUT/new.json" "$OUT/prev.json"
 done 3< "$OUT/commits"

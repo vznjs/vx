@@ -19,30 +19,8 @@ jobs:
       max-parallel: 12
       matrix:
         r:
-          - { name: strapi, url: 'https://github.com/strapi/strapi', pm: pnpm, plug: turbo }
-          - { name: medusa, url: 'https://github.com/medusajs/medusa', pm: pnpm, plug: turbo }
-          - { name: trpc, url: 'https://github.com/trpc/trpc', pm: pnpm, plug: turbo }
-          - { name: payload, url: 'https://github.com/payloadcms/payload', pm: pnpm, plug: turbo }
-          - { name: ai, url: 'https://github.com/vercel/ai', pm: pnpm, plug: turbo }
           - { name: better-auth, url: 'https://github.com/better-auth/better-auth', pm: pnpm, plug: turbo }
-          - { name: clerk, url: 'https://github.com/clerk/javascript', pm: pnpm, plug: turbo }
-          - { name: react-email, url: 'https://github.com/resend/react-email', pm: pnpm, plug: turbo }
           - { name: solid, url: 'https://github.com/solidjs/solid', pm: pnpm, plug: turbo }
-          - { name: graphiql, url: 'https://github.com/graphql/graphiql', pm: pnpm, plug: turbo }
-          - { name: langfuse, url: 'https://github.com/langfuse/langfuse', pm: pnpm, plug: turbo }
-          - { name: mastra, url: 'https://github.com/mastra-ai/mastra', pm: pnpm, plug: turbo }
-          - { name: workflow, url: 'https://github.com/vercel/workflow', pm: pnpm, plug: turbo }
-          - { name: liveblocks, url: 'https://github.com/liveblocks/liveblocks', pm: pnpm, plug: turbo }
-          - { name: drizzle, url: 'https://github.com/drizzle-team/drizzle-orm', pm: pnpm, plug: turbo }
-          - { name: fumadocs, url: 'https://github.com/fuma-nama/fumadocs', pm: pnpm, plug: turbo }
-          - { name: calcom, url: 'https://github.com/calcom/cal.com', pm: pnpm, plug: turbo }
-          - { name: hono-mw, url: 'https://github.com/honojs/middleware', pm: pnpm, plug: turbo }
-          - { name: trigger, url: 'https://github.com/triggerdotdev/trigger.dev', pm: pnpm, plug: turbo }
-          - { name: supabase, url: 'https://github.com/supabase/supabase', pm: pnpm, plug: turbo }
-          - { name: dub, url: 'https://github.com/dubinc/dub', pm: pnpm, plug: turbo }
-          - { name: documenso, url: 'https://github.com/documenso/documenso', pm: pnpm, plug: turbo }
-          - { name: shadcn, url: 'https://github.com/shadcn-ui/ui', pm: pnpm, plug: turbo }
-          - { name: astro, url: 'https://github.com/withastro/astro', pm: pnpm, plug: turbo }
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -58,7 +36,8 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Probe
         env:
-          N: 150
+          N: 14
+          EXPLAIN: 1
           NAME: ${{ matrix.r.name }}
           URL: ${{ matrix.r.url }}
         run: bash probe/affected.sh "$NAME" "$URL" pnpm turbo
