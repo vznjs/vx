@@ -19,22 +19,8 @@ jobs:
       max-parallel: 12
       matrix:
         r:
-          - { name: sentry-h, url: 'https://github.com/getsentry/sentry-javascript', pm: pnpm, tasks: 'build:transpile', n: 10, filters: '', plug: nx, kind: h }
-          - { name: rxjs-h, url: 'https://github.com/ReactiveX/rxjs', pm: pnpm, tasks: 'build', n: 14, filters: '', plug: nx, kind: h }
-          - { name: novu-h, url: 'https://github.com/novuhq/novu', pm: pnpm, tasks: 'build', n: 8, filters: '', plug: nx, kind: h }
-          - { name: trpc-w, url: 'https://github.com/trpc/trpc', pm: pnpm, tasks: 'build', n: 14, filters: '', plug: turbo, kind: w }
-          - { name: react-email-w, url: 'https://github.com/resend/react-email', pm: pnpm, tasks: 'build', n: 14, filters: '', plug: turbo, kind: w }
-          - { name: ai-w, url: 'https://github.com/vercel/ai', pm: pnpm, tasks: 'build', n: 14, filters: './packages/*', plug: turbo, kind: w }
-          - { name: better-auth-w, url: 'https://github.com/better-auth/better-auth', pm: pnpm, tasks: 'build', n: 14, filters: './packages/*', plug: turbo, kind: w }
-          - { name: clerk-w, url: 'https://github.com/clerk/javascript', pm: pnpm, tasks: 'build', n: 14, filters: '', plug: turbo, kind: w }
-          - { name: payload-w, url: 'https://github.com/payloadcms/payload', pm: pnpm, tasks: 'build', n: 14, filters: '', plug: turbo, kind: w }
-          - { name: medusa-w, url: 'https://github.com/medusajs/medusa', pm: yarn, tasks: 'build', n: 14, filters: '', plug: turbo, kind: w }
-          - { name: strapi-w, url: 'https://github.com/strapi/strapi', pm: yarn, tasks: 'build:code', n: 14, filters: '', plug: nx, kind: w }
-          - { name: query-w, url: 'https://github.com/TanStack/query', pm: pnpm, tasks: 'build', n: 14, filters: '@tanstack/* !*example*', plug: nx, kind: w }
-          - { name: langfuse-w, url: 'https://github.com/langfuse/langfuse', pm: pnpm, tasks: 'lint', n: 14, filters: '', plug: turbo, kind: w }
-          - { name: solid-w, url: 'https://github.com/solidjs/solid', pm: pnpm, tasks: 'build', n: 14, filters: '', plug: turbo, kind: w }
-          - { name: angular-eslint-w, url: 'https://github.com/angular-eslint/angular-eslint', pm: pnpm, tasks: 'build', n: 14, filters: '', plug: nx, kind: w }
-          - { name: hono-mw-w, url: 'https://github.com/honojs/middleware', pm: yarn, tasks: 'build', n: 14, filters: '', plug: turbo, kind: w }
+          - { name: trpc-w, url: 'https://github.com/trpc/trpc', pm: pnpm, tasks: 'build', n: 2, filters: '', plug: turbo, kind: w }
+          - { name: solid-w, url: 'https://github.com/solidjs/solid', pm: pnpm, tasks: 'build', n: 2, filters: '', plug: turbo, kind: w }
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

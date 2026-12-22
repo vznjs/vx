@@ -29,3 +29,5 @@ while read -r c <&3; do i=$((i+1)); kill -0 "$WP" 2>/dev/null || { echo "watch e
  printf '%s %s %ss after | watch:%s | run exit %s:%s | files changed by the run: %s\n' "$i" "${c:0:9}" "$s" "$(grep -aoE '^ +(success|failed|skipped|aborted|up) ' "$OUT/w$i.log" | sort | uniq -c | tr -s ' \n' ' ')" "$r" "$(sum "$OUT/r$i.log")" "$(diff "$OUT/a" "$OUT/b" | grep -c '^[<>]')"
  diff "$OUT/a" "$OUT/b" | head -5; done 3< "$OUT/commits"
 kill -TERM "$WP"; for _ in $(seq 20); do kill -0 "$WP" 2>/dev/null || break; sleep 1; done; kill -0 "$WP" 2>/dev/null && echo "watch still alive after TERM" && kill -9 "$WP"; mkdir -p "$SRC/keep"; cp "$OUT"/*.log "$SRC/keep/" 2>/dev/null; true
+
+echo "== lock notes"; plain < "$OUT/lock.log" | cut -c1-900 | head -40; for r in 0 1 2; do echo "== run $r: not from the cache"; plain < "$OUT/r$r.log" | grep -aE "^ +(success|failed|skipped) " | grep -vaE "up to date|local ✓" | cut -c1-170 | head -60; done
