@@ -620,3 +620,52 @@ for (const ran of [false, true])
       await h.stop()
     }
   }, 40_000)
+
+// major-distributed-run-fails-when-its-only-worker-is-lost-between-tasks
+for (const cached of [true, false])
+  it(`a run whose only worker is lost between two tasks goes on, the first ${cached ? 'cached' : 'uncached'}`, async () => {
+    const { h, asked, ends, run } = await rig(
+      [
+        ['a', 'small'],
+        ['x', 'small'],
+      ],
+      [['small', 3, 2]],
+      [],
+      { x: ['a'] },
+      cached ? ['a', 'x'] : ['x'],
+    )
+    let over = false
+    const work = async (w: Awaited<ReturnType<typeof h.worker>>): Promise<void> => {
+      for (;;) {
+        const got = await w.poll().catch(() => undefined)
+        if (got === undefined || over) return
+        for (const { body } of got) {
+          const m = body as { type: string; tasks?: SentOrder[] }
+          if (m.type === 'exit') return void (await w.leave())
+          for (const t of m.type === 'batch' ? m.tasks! : [])
+            setTimeout(() => void w.finish(t.task).catch(() => {}), 20)
+        }
+      }
+    }
+    try {
+      run('a')
+      await until(() => asked.length > 0)
+      const one = await h.worker(2, asked[0], PLAT['small'])
+      expect(await one.batches()).toEqual([['a']])
+      await one.finish('a')
+      await until(() => ends.has('a'))
+      // Its job died (a runner shut down, a spot machine taken back).
+      h.o.failed(asked[0]!, 'job cancelled')
+      const joined = new Set(asked.slice(0, 1))
+      run('x')
+      await until(() => {
+        for (const id of asked)
+          if (!joined.has(id)) void (joined.add(id), h.worker(2, id, PLAT['small']).then(work))
+        return ends.has('x')
+      }, 5000)
+      expect(ends.get('x')).toBe('passed')
+    } finally {
+      over = true
+      await h.stop()
+    }
+  }, 30_000)
