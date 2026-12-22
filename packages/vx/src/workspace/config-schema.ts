@@ -2031,7 +2031,7 @@ function assertPosixGlob(glob: string, where: string, base: string): void {
     `${where}: "${glob}" ${drive ? 'starts with a Windows drive' : 'uses a backslash as a path separator'} — ` +
       `task globs are ${base}-relative with forward slashes: write "${write}"` +
       (starred
-        ? `, or "${neg + rewriteBackslashes(bare, roles, true)}" for the character itself`
+        ? `, or ${JSON.stringify(neg + rewriteBackslashes(bare, roles, true))} for the character itself`
         : ''),
   )
 }
@@ -2055,7 +2055,7 @@ function assertInputGlob(glob: string, where: string): void {
     throw new UserError(
       `${where}: "${glob}" holds a brace with one alternative, which matches ` +
         `"${inner}" and never a name holding "${m[0]}". Write "${glob.replace(m[0], inner)}", ` +
-        `or "${glob.replace(m[0], `\\{${inner}\\}`)}" for the braces themselves.`,
+        `or ${JSON.stringify(glob.replace(m[0], `\\{${inner}\\}`))} for the braces themselves.`,
     )
   }
   if (glob.replace(/^!/, '').split('/').includes('.git')) {

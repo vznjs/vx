@@ -8,6 +8,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { gitEnv } from './hide-env.js'
 import {
+  jsString,
   anyTaskGlob,
   braceAlternatives,
   GLOB_WILDCARDS,
@@ -641,6 +642,6 @@ const escapeGlob = (rel: string): string =>
 export function ignoredInputLine(task: string, rel: string, glob: string): string {
   return (
     `${task}: inputs leave out git-ignored ${rel} (matched by ${glob}) — ` +
-    `a glob reads only what git lists; name it as a literal input ('${escapeGlob(rel)}') to key on it`
+    `a glob reads only what git lists; name it as a literal input (${jsString(escapeGlob(rel))}) to key on it`
   )
 }

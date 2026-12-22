@@ -56,6 +56,8 @@ export interface AffectedChanges {
   untrackedIn?: ReadonlyMap<string, ReadonlySet<string>>
   untracked?: ReadonlySet<string>
   configTasks?: ReadonlyMap<string, ReadonlySet<string>>
+  movedGroups?: ReadonlyMap<string, ReadonlySet<string>>
+  removedTasks?: ReadonlyMap<string, readonly string[]>
   externalMoved?: ReadonlyMap<string, ReadonlySet<string>>
   workspaceKeyed?: string
   workspaceSandboxed?: string
@@ -3342,6 +3344,8 @@ export function sweepDeadShell(child: Child, escapees: boolean): void
 export function treeToken(): string
 export function watchTree(pid: number): { stop(): TreeUsage | undefined }
 export function withForwardArgs(command: string, args: readonly string[] | undefined): string
+export const jsString = (p: string): string =>
+  p.includes("'") ? JSON.stringify(p) : `'${p.replaceAll('\\', '\\\\')}'`
 export const BUN_GLOB_WILDCARDS = /[*?[\]{}]/
 export const ESSENTIAL_ENV: readonly string[] = [
   'PATH',
@@ -3431,8 +3435,6 @@ export function homeSpelling(abs: string): string | undefined
 export function isCredential(abs: string, stores: readonly string[]): boolean
 export function isMountableLiteral(grant: string): boolean
 export function isUnderAny(abs: string, allow: Set<string>): boolean
-export const jsString = (p: string): string =>
-  p.includes("'") ? JSON.stringify(p) : `'${p.replaceAll('\\', '\\\\')}'`
 export function localBindingOn(c: { localBinding?: boolean | readonly number[] }): boolean
 export function loopbackPorts(network: true | readonly string[] | undefined): number[]
 export function nameDir(dir: string): void

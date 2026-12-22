@@ -100,7 +100,6 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   committedIn(dir: string): (abs: string) => boolean
   enumeratedAtMs: number | undefined
   ignoredOutputs: ReadonlySet<string>
-  underIgnoredOutput(rel: string): boolean
   setIgnored(root: string, paths: readonly string[]): void
   newFilesIgnored(dir: string): boolean
   answerNewFilesIgnored(dirs: readonly string[], ignored: (dir: string) => boolean): void
@@ -230,7 +229,7 @@ export const ESSENTIAL_ENV: readonly string[] = [
 ]
 == const id (src/ui/components.ts)
 export const id = (text: string): Inline => ({ style: 'id', text })
-== const jsString (src/sandbox/paths.ts)
+== const jsString (src/util/paths.ts)
 export const jsString = (p: string): string =>
   p.includes("'") ? JSON.stringify(p) : `'${p.replaceAll('\\', '\\\\')}'`
 == const LOG_WIRE_VERSION (src/orchestrator/task-log-buffer.ts)

@@ -826,3 +826,10 @@ export function hasControl(s: string): boolean {
   // oxlint-disable-next-line no-control-regex
   return /[\x00-\x1f\x7f-\x9f]/.test(s)
 }
+
+/**
+ * A path as a JS string literal a config can take: a quote or a backslash
+ * in it is escaped, so the escape in a key entry `\!cfg` survives being pasted.
+ */
+export const jsString = (p: string): string =>
+  p.includes("'") ? JSON.stringify(p) : `'${p.replaceAll('\\', '\\\\')}'`

@@ -58,6 +58,7 @@ export {
 } from './timing.js'
 export { clampInt, formatElapsed, isMeasure, MAX_TIMEOUT_MS, parseDecimalInt } from './num.js'
 export {
+  jsString,
   asTrees,
   BUN_GLOB_WILDCARDS,
   EXTGLOB,

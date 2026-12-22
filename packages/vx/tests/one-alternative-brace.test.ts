@@ -62,7 +62,7 @@ describe('a brace of one alternative', () => {
   it('is refused in files, naming both spellings', () => {
     expect(refusal({ files: ['src/{b}.ts'] })).toBe(
       'inputs.files: "src/{b}.ts" holds a brace with one alternative, which matches "b" ' +
-        'and never a name holding "{b}". Write "src/b.ts", or "src/\\{b\\}.ts" for the braces themselves.',
+        'and never a name holding "{b}". Write "src/b.ts", or "src/\\\\{b\\\\}.ts" for the braces themselves.',
     )
   })
 
