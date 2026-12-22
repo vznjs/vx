@@ -106,7 +106,7 @@ function isUnder(roots: readonly string[], p: string): boolean {
  * mode, a directory's files by bytes and mode (cache/linked-inputs.ts keys
  * their bytes), nothing for a dangling link.
  */
-function behindState(link: string, seen?: Map<string, string>): string {
+function behindState(link: string, seen = new Map<string, string>()): string {
   let real: string
   let st: fs.Stats
   try {
@@ -117,21 +117,23 @@ function behindState(link: string, seen?: Map<string, string>): string {
   }
   if (st.isFile()) return `${contentState(real)}:${st.mode & 0o7777}`
   if (!st.isDirectory()) return ''
-  const known = seen?.get(real)
+  const known = seen.get(real)
   if (known !== undefined) return known
+  // A loop of links ends where it began.
+  seen.set(real, '')
   // The watch's own probe lands there while the link's arm goes live: seeded
   // with it, the first save behind the link read as a change.
   const state = filesBehind(real)
     .filter((rel) => path.basename(rel) !== WATCH_PROBE)
     .map((rel) => {
       try {
-        return `${rel}\0${fileBehindState(path.join(real, rel))}`
+        return `${rel}\0${fileBehindState(path.join(real, rel), seen)}`
       } catch {
         return rel
       }
     })
     .join('\n')
-  seen?.set(real, state)
+  seen.set(real, state)
   return state
 }
 
@@ -144,14 +146,16 @@ const behind = new Map<string, { stat: string; state: bigint }>()
  * started an "up-to-date" cycle. A digest is reused only for the same stat,
  * and only once its write is past the racy window.
  */
-function fileBehindState(abs: string): string {
+function fileBehindState(abs: string, seen: Map<string, string>): string {
   const f = fs.statSync(abs, { bigint: true })
   const stat = `${f.ino}:${f.size}:${f.mtimeNs}:${f.ctimeNs}`
   const mode = Number(f.mode) & 0o7777
+  // A link in there to a folder: the key follows it too.
+  if (f.isDirectory()) return behindState(abs, seen)
   // A link to a pipe or device is named, never read, as the key does.
   if (!f.isFile()) return `special:${mode}`
-  const seen = behind.get(abs)
-  if (seen?.stat === stat) return `${seen.state}:${mode}`
+  const known = behind.get(abs)
+  if (known?.stat === stat) return `${known.state}:${mode}`
   const state = contentState(abs)
   const ms = Number(f.mtimeNs / 1_000_000n)
   if (Date.now() - ms > racyWindowMs(ms, FILE_HASH_RACY_MS)) behind.set(abs, { stat, state })

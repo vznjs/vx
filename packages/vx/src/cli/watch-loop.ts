@@ -5,7 +5,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { FILE_HASH_RACY_MS, fsClockNow, racyWindowMs } from '../memo/index.js'
-import { namedIgnoredReach, repoFacts } from '../cache/index.js'
+import { filesBehind, namedIgnoredReach, repoFacts } from '../cache/index.js'
 import {
   type CommandWindows,
   forwardedSignal,
@@ -27,6 +27,7 @@ import {
   gitDirty,
   gitFiles,
   gitIgnored,
+  isLink,
   makeFence,
   makeRootEventFilter,
   makeInputMatcher,
@@ -38,16 +39,19 @@ import { ChangeJudge } from './watch-judge.js'
 import type { KeptResults } from './watch-kept.js'
 import { type WatchCycle, watchCycle } from './watch-cycle.js'
 import {
+  asTrees,
   limitSetting,
   maskedLine,
+  normalizeGlob,
   ownOutputFile,
   printable,
+  relPosix,
   restartTimings,
   untimed,
 } from '../util/index.js'
 import * as ui from '../ui/index.js'
 import { sayNotice } from '../ui/index.js'
-import { isCacheHit, type TaskNode } from '../graph/index.js'
+import { isCacheHit, outputsOverlap, type TaskNode } from '../graph/index.js'
 import { type Logger, resolveOutputView } from '../report/index.js'
 
 /** A failed cycle's first timed retry, and the longest wait between two (`retryLater`). */
@@ -90,6 +94,16 @@ function isDirectory(abs: string): boolean {
     return fs.statSync(abs).isDirectory()
   } catch {
     return false
+  }
+}
+
+/** What a link points to in the end, or undefined for a dangling one. */
+function targetOf(link: string): { real: string; dir: boolean } | undefined {
+  try {
+    const real = fs.realpathSync(link)
+    return { real, dir: fs.statSync(real).isDirectory() }
+  } catch {
+    return undefined
   }
 }
 
@@ -342,7 +356,10 @@ class WatchLoop {
   private readonly importArms = new Map<string, WatchHandle>()
   private importNames = new Map<string, Set<string>>()
   private readonly staleNamed = new Map<string, number>()
-  private readonly linkArms = new Map<string, { target: string; handle: WatchHandle }>()
+  private readonly linkArms = new Map<
+    string,
+    { link: string; label: string; target: string; handle: WatchHandle }
+  >()
   private links: Set<string>
   private readonly extraArms = new Map<string, { at: string; handle: WatchHandle }>()
   /** Recorded files and folders the one stream hears (`oneStream`): no arm opened or closed for them. */
@@ -421,19 +438,13 @@ class WatchLoop {
       serverDirs: () => this.serverDirs(),
       uncached: () => this.uncached,
       namedIgnored: () => {
-        if (this.reachOf !== this.namedIgnored) {
-          this.reachOf = this.namedIgnored
-          this.reach =
-            this.atArm === undefined
-              ? this.namedIgnored
-              : namedIgnoredReach(workspaceRoot, this.namedIgnored, this.atArm.listed)
-        }
+        const reach = this.namedReach()
         // A recorded extra is keyed though git ignores it: the copy an
         // install makes in `node_modules` (`yarn install` after a `file:`
         // edit) re-keys its readers, and dropped as ignored it built nothing.
         return this.extraFiles.size === 0
-          ? this.reach
-          : [...this.reach, ...this.extraFiles, ...this.extraTargets]
+          ? reach
+          : [...reach, ...this.extraFiles, ...this.extraTargets]
       },
       extras: () => (this.extraFiles.size === 0 ? [] : [...this.extraFiles, ...this.extraTargets]),
       fenced: (ownDir, abs) => this.fenced(ownDir, abs),
@@ -1167,23 +1178,53 @@ class WatchLoop {
 
   /** A link came, went or moved: the set `armLinks` reads is stale. */
   private linkChanged(abs: string): boolean {
-    if (this.links.has(abs)) return true
-    try {
-      return fs.lstatSync(abs).isSymbolicLink()
-    } catch {
-      return false
+    return this.links.has(abs) || isLink(abs)
+  }
+
+  /** The links a key can read: those git lists, and the ignored ones the inputs name or name a folder of. */
+  private keyedLinks(): Set<string> {
+    const links = new Set(this.links)
+    for (const n of this.namedReach()) {
+      if (this.links.has(n) || this.isDeclaredOutput(n)) continue
+      if (isLink(n)) links.add(n)
+      else if (isDirectory(n)) for (const rel of filesBehind(n, true)) links.add(path.join(n, rel))
+    }
+    return links
+  }
+
+  /** Whether a declared workspace input names `link`, or anything below a link to a folder. */
+  private rootInputReaches(link: string, dir: boolean): boolean {
+    const at = relPosix(this.workspaceRoot, link).replace(/[\\*?[\]{}!]/g, '\\$&')
+    return asTrees(this.workspaceInputs.filter((g) => !normalizeGlob(g).startsWith('!'))).some(
+      (g) => outputsOverlap(g, dir ? `${at}/**` : at),
+    )
+  }
+
+  /** The targets of the links in the folder `real`, and in theirs: the key follows each (`behindLink`). */
+  private targetsBehind(real: string, found: Map<string, boolean>): void {
+    for (const rel of filesBehind(real, true)) {
+      const inner = path.join(real, rel)
+      if (this.isDeclaredOutput(inner)) continue
+      const t = targetOf(inner)
+      if (t === undefined || found.has(t.real)) continue
+      found.set(t.real, t.dir)
+      if (t.dir) this.targetsBehind(t.real, found)
     }
   }
 
   /**
-   * What each symlink under a watched project points to: the key reads it
-   * wherever it lies (cache/linked-inputs.ts), and the project's arm hears only
-   * the link. A file target's directory non-recursively, a directory target
-   * recursively; each event names the link. Re-read when a link comes or goes.
+   * What each symlink under a watched project, or a declared workspace input,
+   * points to: the key reads it wherever it lies (cache/linked-inputs.ts), and
+   * the project's arm hears only the link. A file target's directory
+   * non-recursively, a directory target recursively, with the targets of the
+   * links in it; each event names the link. Re-read when a link comes or goes.
    */
   private armLinks(): void {
-    const want = new Map<string, { proj: ProjectMeta; real: string; dir: boolean }>()
-    for (const link of this.links) {
+    const want = new Map<
+      string,
+      { link: string; label: string; target: string; dir: boolean; at: string }
+    >()
+    for (const link of this.keyedLinks()) {
       let proj: ProjectMeta | undefined
       for (const p of this.watched)
         if (
@@ -1191,37 +1232,45 @@ class WatchLoop {
           (proj === undefined || p.dir.length > proj.dir.length)
         )
           proj = p
-      if (proj === undefined) continue
-      try {
-        const real = fs.realpathSync(link)
-        want.set(link, { proj, real, dir: fs.statSync(real).isDirectory() })
-      } catch {
-        // Dangling: its target string is all the key reads, and the link's own arm hears that.
-      }
+      // Outside every watched project only a declared workspace input keys it:
+      // a repository may hold thousands of links no task reads.
+      if (proj === undefined && !this.workspaceWide) continue
+      // Dangling: its target string is all the key reads, and the link's own arm hears that.
+      const t = targetOf(link)
+      if (t === undefined) continue
+      if (proj === undefined && !this.rootInputReaches(link, t.dir)) continue
+      const label =
+        proj === undefined
+          ? `root ${path.relative(this.workspaceRoot, link)}`
+          : `${proj.name} ${path.relative(proj.dir, link)}`
+      const targets = new Map([[t.real, t.dir]])
+      if (t.dir && !this.isOwnOutput(link)) this.targetsBehind(t.real, targets)
+      for (const [target, dir] of targets)
+        want.set(`${link}\0${target}`, { link, label, target, dir, at: path.basename(target) })
     }
-    for (const [link, armed] of this.linkArms) {
-      if (want.get(link)?.real === armed.target) continue
+    for (const [key, armed] of this.linkArms) {
+      if (want.has(key)) continue
       armed.handle.close()
-      this.linkArms.delete(link)
+      this.linkArms.delete(key)
     }
-    for (const [link, { proj, real, dir }] of want) {
-      if (this.linkArms.has(link)) continue
-      const name = path.basename(real)
-      const label = `${proj.name} ${path.relative(proj.dir, link)}`
+    for (const [key, { link, label, target, dir, at: name }] of want) {
+      if (this.linkArms.has(key)) continue
       try {
-        const handle = this.arm(dir ? real : path.dirname(real), dir, (filename) => {
+        const handle = this.arm(dir ? target : path.dirname(target), dir, (filename) => {
           if (!dir && filename !== name) return
           // A declared output behind it is no input (cache/linked-inputs.ts):
           // `www -> dist` re-ran the task on its own write, without end.
-          const at = dir ? path.join(real, filename) : real
-          if (this.isOutputPath(path.dirname(at), path.basename(at))) return
+          const at = dir ? path.join(target, filename) : target
+          if (this.isDeclaredOutput(at)) return
+          // A link that came in there points somewhere not watched yet.
+          if (dir && isLink(at)) this.reread = true
           this.trigger(label, link)
         })
-        this.linkArms.set(link, { target: real, handle })
+        this.linkArms.set(key, { link, label, target, handle })
         // One heard and not judged yet is an edit: recorded here it read as seen.
         if (!this.changes.pending.has(link)) this.changes.seed(link)
       } catch (err) {
-        sayCannot(`cannot watch ${real}`, err)
+        sayCannot(`cannot watch ${target}`, err)
       }
     }
   }
@@ -1533,6 +1582,18 @@ class WatchLoop {
     })
   }
 
+  /** `namedIgnored`, less what git's listing answers in full (`namedIgnoredReach`). */
+  private namedReach(): readonly string[] {
+    if (this.reachOf !== this.namedIgnored) {
+      this.reachOf = this.namedIgnored
+      this.reach =
+        this.atArm === undefined
+          ? this.namedIgnored
+          : namedIgnoredReach(this.workspaceRoot, this.namedIgnored, this.atArm.listed)
+    }
+    return this.reach
+  }
+
   private isDeclaredOutput(abs: string): boolean {
     return this.isOutputPath(path.dirname(abs), path.basename(abs))
   }
@@ -1549,8 +1610,17 @@ class WatchLoop {
         if (abs.startsWith(proj.dir + path.sep))
           this.projectEvent(proj, path.relative(proj.dir, abs))
     }
-    if (!this.changes.pending.has(abs)) return false
-    this.changes.unseen([abs])
+    // Behind a link a key reads: the event names the link, as its arm's does.
+    const real = path.join(this.realRoot, rel)
+    const heard = [abs]
+    for (const { link, label, target } of this.linkArms.values()) {
+      if (real !== target && !real.startsWith(target + path.sep)) continue
+      this.trigger(label, link)
+      heard.push(link)
+    }
+    const pending = heard.filter((p) => this.changes.pending.has(p))
+    if (pending.length === 0) return false
+    this.changes.unseen(pending)
     return true
   }
 

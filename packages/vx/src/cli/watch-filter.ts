@@ -732,7 +732,7 @@ export function gitTracks(workspaceRoot: string, abs: string): boolean {
   }
 }
 
-function isLink(abs: string): boolean {
+export function isLink(abs: string): boolean {
   try {
     return fs.lstatSync(abs).isSymbolicLink()
   } catch {
