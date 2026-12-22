@@ -23,7 +23,12 @@ import {
   thrownValueMessage,
   WATCHED_BUILTIN_NAMES,
 } from './config-eval.js'
-import { configImports, hasEsmExport, unprovidedBareImports } from './config-imports.js'
+import {
+  configImports,
+  hasEsmExport,
+  type ImportEdge,
+  unprovidedBareImports,
+} from './config-imports.js'
 import { readOnce, unreadable } from './load-reads.js'
 import { buildCompiled, loadCompiled, loadedModules } from './config-bytecode.js'
 import { changedExports, exportState, type ExportState } from './module-state.js'
@@ -196,7 +201,7 @@ async function loadDefaultExport(
   /** The workspace root, where the load may run the config's bytecode bundle (config-bytecode.ts). */
   compiledRoot?: string,
   /** File texts read for the refusal, kept across one load's configs. */
-  reads = new Map<string, Promise<string>>(),
+  reads = sharedReads(),
   /** The round refused unprovided imports in the config and its closure already. */
   checked = false,
 ): Promise<unknown> {
@@ -396,6 +401,18 @@ function refuseUnprovided(source: string, file: string, configPath: string, kind
   )
 }
 
+/** What one load learned of the files its configs share, each asked once. */
+interface SharedReads {
+  texts: Map<string, Promise<string>>
+  edges: Map<string, ImportEdge[]>
+  /** Scripts whose bare imports all resolve. */
+  provided: Set<string>
+}
+
+function sharedReads(): SharedReads {
+  return { texts: new Map(), edges: new Map(), provided: new Set() }
+}
+
 const RELATIVE_IMPORT = /["']\.\.?\//
 const SCRIPT = /\.[cm]?[jt]sx?$/
 
@@ -409,19 +426,21 @@ async function refuseUnprovidedClosure(
   source: string,
   configPath: string,
   kind: string,
-  reads: Map<string, Promise<string>>,
+  reads: SharedReads,
   statics?: Set<string>,
 ): Promise<void> {
   if (!RELATIVE_IMPORT.test(source)) return
   const read = (file: string): Promise<string> => {
-    let text = reads.get(file)
-    if (text === undefined) reads.set(file, (text = Bun.file(file).text()))
+    let text = reads.texts.get(file)
+    if (text === undefined) reads.texts.set(file, (text = Bun.file(file).text()))
     return text
   }
-  for (const file of await configImports(configPath, source, read, statics)) {
-    if (!SCRIPT.test(file)) continue
+  for (const file of await configImports(configPath, source, read, statics, reads.edges)) {
+    if (!SCRIPT.test(file) || reads.provided.has(file)) continue
     const text = await read(file).catch(() => null)
-    if (text !== null) refuseUnprovided(text, file, configPath, kind)
+    if (text === null || reads.provided.has(file)) continue
+    refuseUnprovided(text, file, configPath, kind)
+    reads.provided.add(file)
   }
 }
 
@@ -589,7 +608,7 @@ interface ModuleWatch {
 
 async function watchSharedModules(
   prepared: ReadonlyArray<{ configPath: string; bytes: Uint8Array }>,
-  reads: Map<string, Promise<string>>,
+  reads: SharedReads,
 ): Promise<ModuleWatch> {
   const statics = await Promise.all(
     prepared.map(async ({ configPath, bytes }) => {
@@ -706,7 +725,7 @@ export async function loadProjectConfigs(
   // More than one evaluation in flight: a change seen after one load may
   // be another's.
   let overlapping = false
-  const reads = new Map<string, Promise<string>>()
+  const reads = sharedReads()
   const loadOne = async (entry: (typeof prepared)[number]): Promise<ProjectConfig> => {
     const { configPath, bytes } = entry
     // A repeat load re-evaluates in a worker: the bust cannot reach the import
