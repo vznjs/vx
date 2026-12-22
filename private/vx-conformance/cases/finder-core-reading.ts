@@ -1,0 +1,171 @@
+// Open vx bugs found by reading core, 22 December 2026: vx fails the first
+// four and the watch case on main e54fd2f. Kept on a branch so each can be
+// compared with other tools; the file joins the suite with the fixes.
+import { defineCase, type TaskSpec, type WorkspaceSpec } from '../src/spec.ts'
+
+const SCHEMA = '../../../outside/schema'
+const GEN = 'packages/ui/src/gen.txt'
+const APP = 'packages/app/dist/o.txt'
+
+/** ui writes its source from a schema; app is built from that source. */
+const generated = (o: {
+  generate: TaskSpec
+  build?: TaskSpec
+  after: string[]
+  schema?: boolean
+}): WorkspaceSpec => ({
+  projects: {
+    ui: {
+      tasks: { generate: o.generate, ...(o.build ? { build: o.build } : {}) },
+      files: {
+        'src/gen.txt': 'v1\n',
+        'gen.config': 'c\n',
+        ...(o.schema ? { schema: 'v1\n' } : {}),
+      },
+    },
+    app: {
+      deps: ['ui'],
+      tasks: {
+        build: {
+          command: 'mkdir -p dist && cat ../ui/src/gen.txt src/a.txt > dist/o.txt',
+          dependsOn: o.after,
+          inputs: ['src/**'],
+          outputs: ['dist/**'],
+        },
+      },
+      files: { 'src/a.txt': 'a\n', '.gitignore': 'dist/\n' },
+    },
+  },
+  ...(o.schema ? {} : { outside: { schema: 'v1\n' } }),
+})
+
+/** Not cached: what it reads is outside the workspace. Writes only when the content changed. */
+const fromOutside: TaskSpec = {
+  command: `cmp -s ${SCHEMA} src/gen.txt || cat ${SCHEMA} > src/gen.txt`,
+  inputs: ['gen.config'],
+  cache: false,
+}
+/** Cached: keyed on the schema in its own project. */
+const fromSchema: TaskSpec = {
+  command: 'cat schema > src/gen.txt',
+  inputs: ['schema'],
+  outputs: ['src/gen.txt'],
+}
+
+const FROM = ['tests/task-hash-derive.test.ts']
+
+const reaches = (id: string, workspace: WorkspaceSpec) =>
+  defineCase({
+    id,
+    category: 'cache',
+    kind: 'correctness',
+    title: 'A build made from source an uncached task has just rewritten is not an old one',
+    why: 'The generator reads a schema that lives outside the workspace, so it runs every time. When it writes new source, everything built from that source must be built from the new bytes. A project without a command of its own between the two changes nothing about that.',
+    from: FROM,
+    workspace,
+    steps: [
+      { run: 'build', expect: { exit: 0, files: { [APP]: 'v1\na\n' } } },
+      { run: 'build', expect: { exit: 0, files: { [APP]: 'v1\na\n' } } },
+      { sh: 'sleep 0.2; echo v2 > ../outside/schema' },
+      { run: 'build', expect: { exit: 0, files: { [GEN]: 'v2\n', [APP]: 'v2\na\n' } } },
+    ],
+  })
+
+const saves = (id: string, workspace: WorkspaceSpec) =>
+  defineCase({
+    id,
+    category: 'cache',
+    kind: 'efficiency',
+    title: 'A build made from source a cached task has just rewritten is replayed by the next run',
+    why: 'The generator and the build both ran and passed, and nothing changed after. The second run has nothing left to do. A tool that builds again costs one more full build for every schema change.',
+    from: FROM,
+    workspace,
+    steps: [
+      { run: 'build', expect: { exit: 0, files: { [APP]: 'v1\na\n' } } },
+      { run: 'build', expect: { exit: 0 } },
+      { sh: 'sleep 0.2' },
+      { write: { 'packages/ui/schema': 'v2\n' } },
+      { run: 'build', expect: { exit: 0, files: { [APP]: 'v2\na\n' } } },
+      { run: 'build', expect: { exit: 0, notRan: ['app#build'], files: { [APP]: 'v2\na\n' } } },
+    ],
+  })
+
+const BY_HAND: TaskSpec = { dependsOn: ['^build', 'generate'], inputs: ['**'] }
+
+export default [
+  reaches(
+    'cache/finder-uncached-generator-behind-a-commandless-build',
+    generated({ generate: fromOutside, build: BY_HAND, after: ['^build'] }),
+  ),
+  reaches(
+    'cache/finder-uncached-generator-in-a-project-with-no-build',
+    generated({ generate: fromOutside, after: ['^build', '^generate'] }),
+  ),
+  // The control: the same task with a command. vx builds v2.
+  reaches(
+    'cache/finder-uncached-generator-behind-a-build-with-a-command',
+    generated({
+      generate: fromOutside,
+      build: { command: 'true', ...BY_HAND, outputs: [] },
+      after: ['^build'],
+    }),
+  ),
+  saves(
+    'cache/finder-cached-generator-behind-a-commandless-build',
+    generated({ generate: fromSchema, build: BY_HAND, after: ['^build'], schema: true }),
+  ),
+  saves(
+    'cache/finder-cached-generator-in-a-project-with-no-build',
+    generated({ generate: fromSchema, after: ['^build', '^generate'], schema: true }),
+  ),
+  defineCase({
+    id: 'watch/finder-uncached-task-with-a-deleted-output',
+    category: 'watch',
+    kind: 'correctness',
+    title: 'A watch that builds on generated files puts back one that was deleted',
+    why: 'The build reads two generated files. One is deleted while the watch runs, then the build’s own source changes. A build made without the file is wrong, and must not be replayed later either.',
+    from: FROM,
+    workspace: {
+      projects: {
+        gen: {
+          tasks: {
+            build: {
+              command: 'mkdir -p gen && cat schema > gen/a.txt && cat schema > gen/b.txt',
+              inputs: ['schema'],
+              outputs: ['gen/**'],
+              cache: false,
+            },
+          },
+          files: { schema: 's1\n', '.gitignore': 'gen/\n' },
+        },
+        app: {
+          deps: ['gen'],
+          tasks: {
+            build: {
+              command:
+                'mkdir -p dist; cat src/a.txt ../gen/gen/a.txt ../gen/gen/b.txt > dist/o.txt || true',
+              dependsOn: ['^build'],
+              inputs: ['src/**'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'src/a.txt': '1\n', '.gitignore': 'dist/\n' },
+        },
+      },
+    },
+    steps: [
+      {
+        watch: 'build',
+        phases: [
+          { expect: { files: { [APP]: '1\ns1\ns1\n' } } },
+          { sh: 'rm packages/gen/gen/b.txt', expect: {} },
+          {
+            write: { 'packages/app/src/a.txt': '2\n' },
+            expect: { files: { [APP]: '2\ns1\ns1\n' } },
+          },
+        ],
+      },
+      { run: 'build', expect: { exit: 0, files: { [APP]: '2\ns1\ns1\n' } } },
+    ],
+  }),
+]

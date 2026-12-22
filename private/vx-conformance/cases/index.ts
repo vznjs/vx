@@ -40,6 +40,7 @@ import { outputsShared } from './outputs-shared.ts'
 import outputs from './outputs.ts'
 import persistentReady from './persistent-ready.ts'
 import persistentServers from './persistent-servers.ts'
+import finderCoreReading from './finder-core-reading.ts'
 import hardeningFixes from './hardening-fixes.ts'
 import recentFixes from './recent-fixes.ts'
 import runGuards from './run-guards.ts'
@@ -131,6 +132,7 @@ export const CASES: Case[] = [
   ...nixShell,
   ...moonTests,
   ...recentFixes,
+  ...finderCoreReading,
   ...hardeningFixes,
   ...rivalShell,
   ...rivalTurbo,

@@ -1,4 +1,10 @@
 {
+  "cache/finder-uncached-generator-behind-a-build-with-a-command": "critical",
+  "cache/finder-uncached-generator-behind-a-commandless-build": "critical",
+  "cache/finder-uncached-generator-in-a-project-with-no-build": "critical",
+  "cache/finder-cached-generator-behind-a-commandless-build": "major",
+  "cache/finder-cached-generator-in-a-project-with-no-build": "major",
+  "watch/finder-uncached-task-with-a-deleted-output": "critical",
   "graph/deps-first": "critical",
   "graph/one-project-pulls-its-deps": "critical",
   "graph/same-project-dependency": "critical",
