@@ -7,7 +7,6 @@
 // bytes again. Valid UTF-8 takes the native decoder alone: the escape walk
 // runs only when it refused the bytes.
 
-const LOSSY = new TextDecoder('utf-8', { ignoreBOM: true })
 const FATAL = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 const ENCODER = new TextEncoder()
 

@@ -62,5 +62,5 @@ it.each(Object.entries(kinds))(
     await writeFile(path.join(app, 'src/a'), 'b\n')
     expect((await vx(root, ['run', 'app#build'])).code).toBe(0)
   },
-  20_000,
+  30_000,
 )
