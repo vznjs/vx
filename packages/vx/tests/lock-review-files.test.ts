@@ -359,3 +359,50 @@ it('a review copy a formatter laid out its own way is left as it is', async () =
   expect(vx(r, 'lock').code).toBe(0)
   expect(await text(copy)).toBe(formatted)
 })
+
+it('names the copies `lock.reviewFiles: false` left behind', async () => {
+  const r = (root = await makeWorkspace({ prefix: 'vx-lock-left-' }))
+  await addProject(r, 'a', { config: CONFIG })
+  expect(vx(r, 'lock').code).toBe(0)
+  const off = { bin: BIN, env: { VX_LOCK_REVIEW_FILES: 'false' } }
+  expect(noticed(vxSync(r, ['lock'], off).err)).toContain(
+    'packages/a/vx.lock.json is a review copy vx no longer writes (lock.reviewFiles is off) — delete it',
+  )
+  await rm(path.join(r, 'packages/a/vx.lock.json'))
+  expect(vxSync(r, ['lock'], off).err).toBe('')
+})
+
+// Green here and red in every clone, told to run the `vx lock` that had run.
+it('names review copies git ignores, here and in the clone that lacks them', async () => {
+  const r = (root = await makeWorkspace({ prefix: 'vx-lock-hidden-' }))
+  await addProject(r, 'a', { config: CONFIG })
+  await Bun.write(path.join(r, '.gitignore'), 'node_modules\nvx.lock.json\n')
+  const here = vx(r, 'lock')
+  expect(here.code).toBe(0)
+  expect(noticed(here.err)).toContain('git ignores packages/a/vx.lock.json, so `vx lock --check`')
+  await rm(path.join(r, 'packages/a/vx.lock.json'))
+  const clone = vx(r, 'lock', '--check')
+  expect(clone.code).toBe(1)
+  expect(noticed(clone.err)).toContain(
+    '"a" has no packages/a/vx.lock.json — git ignores it: unignore and commit it',
+  )
+})
+
+// `retries: process.env.CI ? 2 : 0`: told to run `vx lock`, it wrote the same lock again.
+it('--check names CI as what a config read, not another vx lock', async () => {
+  const r = (root = await makeWorkspace({ prefix: 'vx-lock-ci-' }))
+  const env = { CI: undefined, GITHUB_ACTIONS: undefined }
+  const config = (v: string) =>
+    `export default { tasks: { e2e: { exec: { command: 'true', retries: process.env.${v} ? 2 : 0 } } } }\n`
+  const dir = await addProject(r, 'a', { config: config('CI') })
+  expect(vxSync(r, ['lock'], { bin: BIN, env }).code).toBe(0)
+  const ci = vxSync(r, ['lock', '--check'], { bin: BIN, env: { ...env, CI: '1' } })
+  expect(ci.code).toBe(1)
+  expect(noticed(ci.err)).toContain('evaluates differently on CI and off it')
+  expect(ci.err).not.toContain("run 'vx lock'")
+  // CONTROL: another variable is drift `vx lock` may fix.
+  await Bun.write(path.join(dir, 'vx.config.mjs'), config('OTHER'))
+  expect(vxSync(r, ['lock'], { bin: BIN, env }).code).toBe(0)
+  const other = vxSync(r, ['lock', '--check'], { bin: BIN, env: { ...env, OTHER: '1' } })
+  expect(other.err).toContain("run 'vx lock'")
+})

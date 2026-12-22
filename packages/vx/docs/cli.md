@@ -3659,6 +3659,8 @@ For review, it also writes each project's resolved config, pretty, to
   `--check`.
 - When the config was renamed to a name vx does not read
   (`vx.config.json`, `.tsx`), the notice names that file.
+- With `lock.reviewFiles` off, `vx lock` names the copies it no longer
+  writes. Copies git ignores are named too: a clone lacks them.
 - The review copies are written before the lock. One that cannot be
   written (a directory in its place, a read-only file) is named, and the
   lock is left as it was.
@@ -3888,6 +3890,8 @@ config edited after `vx lock` adds a `dependsOn` loop:
   each broken `dependsOn`.
 - It checks that each `vx.lock.json` is what its project resolves to
   here, unless `lock.reviewFiles` is off.
+- A config that reads `CI` is named as such: `vx lock` anywhere writes
+  the same lock again.
 - The order of a list vx reads as a set (`dependsOn`, `inputs.files`,
   `outputs.files`, env names) is no drift: a config that lists a folder
   gets another order on another disk. `vx lock` keeps the order it holds.

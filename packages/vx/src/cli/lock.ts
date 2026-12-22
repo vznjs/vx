@@ -320,7 +320,7 @@ async function audit(root: string, warn: (message: string) => void): Promise<Gra
     // and the committed lock flipped between machines. Asked only of what
     // the lock holds and the worktree lacks, so a full checkout pays nothing.
     const held = await readLockfile(root).catch(() => null)
-    if (held !== null) {
+    if (held !== null && existsSync(path.join(root, '.gitmodules'))) {
       const here = new Set([
         ...found.map((f) => lockKey(root, f.dir)),
         ...nestedWorkspaces.map((d) => lockKey(root, d)),
@@ -1030,10 +1030,12 @@ async function writeLock(
   const strays = check.reviewFiles ? await strayCopies(check) : []
   for (const file of strays) sayNotice('warn', 'vx lock', strayLine(root, file))
   warnUnread(root, check, 'vx lock', strays)
-  await warnIgnoredWorkspace(root, 'vx lock')
+  if (!check.reviewFiles) warnUnwrittenCopies(root, metas)
+  await warnIgnoredWorkspace(root, 'vx lock', check)
   // `import.meta.dir` in a command locks this checkout's path: another
   // checkout's `--check` fails and its keys differ.
-  const at = new RegExp(`${RegExp.escape(root)}(?![^/\\s"'])`)
+  // `/w/app` is no part of `/w/app-2`; any other character ends the path.
+  const at = new RegExp(`${RegExp.escape(root)}(?![\\p{L}\\p{N}_.@+~-])`, 'u')
   for (const [name, config] of Object.entries(projects))
     if (at.test(JSON.stringify(config)))
       sayNotice(
@@ -1466,12 +1468,19 @@ function warnUnread(root: string, check: GraphCheck, verb: string, strays: strin
  * lock, so CI said only "no .vx/workspace.ts". Tracked ones git reports as
  * kept. One `git check-ignore` (~3 ms beside the lock's config evaluation).
  */
-async function warnIgnoredWorkspace(root: string, verb: string): Promise<void> {
+async function warnIgnoredWorkspace(root: string, verb: string, check: GraphCheck): Promise<void> {
   const ws = await workspaceFile(root)
   const wsRel = ws === null ? null : relPosix(root, ws)
   const files = [...(wsRel === null ? [] : [wsRel]), LOCKFILE_NAME, DEPENDENCIES_LOCK_NAME]
-  const ignored = checkIgnoreSync(root, files)
+  const copies = check.reviewFiles
+    ? configured(check.all).map((m) => relPosix(root, path.join(m.dir, REVIEW_FILE)))
+    : []
+  const ignored = checkIgnoreSync(root, [...files, ...copies])
   if (ignored === null || ignored.size === 0) return
+  const hidden = copies.filter((f) => ignored.has(f))
+  if (hidden.length > 0)
+    sayNotice('warn', verb, `git ignores ${listed(hidden, 3)}, so ${CLONE_LACKS_COPIES}`)
+  if (!files.some((f) => ignored.has(f))) return
   const what =
     wsRel !== null && ignored.has(wsRel)
       ? 'a clone (CI) finds no workspace'
@@ -1484,6 +1493,23 @@ async function warnIgnoredWorkspace(root: string, verb: string): Promise<void> {
       3,
     )}, so ${what} — unignore them and commit .vx/; vx keeps .vx/cache ignored itself`,
   )
+}
+
+const CLONE_LACKS_COPIES =
+  '`vx lock --check` fails in a clone (CI) — unignore and commit them, or set `lock: { reviewFiles: false }`'
+
+/** The review copies `lock.reviewFiles: false` left behind: nothing updates them, and vx deletes no committed file. */
+function warnUnwrittenCopies(root: string, metas: readonly ConfiguredMeta[]): void {
+  const left = metas
+    .map((m) => path.join(m.dir, REVIEW_FILE))
+    .filter((f) => existsSync(f))
+    .map((f) => relPosix(root, f))
+  if (left.length > 0)
+    sayNotice(
+      'warn',
+      'vx lock',
+      `${listed(left, 3)} ${left.length === 1 ? 'is a review copy' : 'are review copies'} vx no longer writes (lock.reviewFiles is off) — delete ${left.length === 1 ? 'it' : 'them'}`,
+    )
 }
 
 /** One `vx lock --check` problem: its code is what an agent branches on. */
@@ -1502,8 +1528,9 @@ async function unsteadyConfigs(
   root: string,
   lock: Lockfile,
   check: GraphCheck,
-): Promise<Set<string>> {
-  if (!check.staged) return new Set()
+): Promise<{ unsteady: Set<string>; byCi: Set<string> }> {
+  const none = { unsteady: new Set<string>(), byCi: new Set<string>() }
+  if (!check.staged) return none
   const drift = Object.entries(check.fresh.projects).filter(([dir, fresh]) => {
     const locked = Object.hasOwn(lock.projects, dir) ? lock.projects[dir] : undefined
     return (
@@ -1512,7 +1539,7 @@ async function unsteadyConfigs(
       !sameConfig(fresh.config, locked.config)
     )
   })
-  if (drift.length === 0) return new Set()
+  if (drift.length === 0) return none
   // Twice more, alike: the audit's own evaluation went through the plugins' stages.
   const paths = drift.map(([dir, fresh]) => path.join(root, dir, fresh.file!))
   const evaluate = () =>
@@ -1521,8 +1548,29 @@ async function unsteadyConfigs(
       () => null,
     )
   const [one, two] = [await evaluate(), await evaluate()]
-  if (one === null || two === null) return new Set()
-  return new Set(drift.flatMap(([dir], i) => (Bun.deepEquals(one[i], two[i], true) ? [] : [dir])))
+  if (one === null || two === null) return none
+  const steady = one.map((c, i) => Bun.deepEquals(c, two[i], true))
+  // And once as the other side reads `CI`: told to run `vx lock`, a user wrote
+  // the same lock again, and CI failed again.
+  const ci = process.env['CI']
+  if (ci === undefined) process.env['CI'] = 'true'
+  else delete process.env['CI']
+  const turned = await evaluate().finally(() => {
+    if (ci === undefined) delete process.env['CI']
+    else process.env['CI'] = ci
+  })
+  const dirs = drift.map(([dir]) => dir)
+  return {
+    unsteady: new Set(dirs.filter((_, i) => !steady[i])),
+    byCi: new Set(
+      dirs.filter(
+        (dir, i) =>
+          steady[i] &&
+          !Bun.deepEquals(one[i], turned?.[i], true) &&
+          sameConfig(turned?.[i] as ProjectConfig | undefined, lock.projects[dir]!.config),
+      ),
+    ),
+  }
 }
 
 /** Drift `vx lock` fixes. */
@@ -1562,7 +1610,7 @@ async function checkLock(root: string, json: boolean): Promise<number> {
   // config whose edit changed nothing.
   warnShadowed(root, check, 'vx lock --check')
   warnUnread(root, check, 'vx lock --check', check.reviewFiles ? await strayCopies(check) : [])
-  await warnIgnoredWorkspace(root, 'vx lock --check')
+  await warnIgnoredWorkspace(root, 'vx lock --check', check)
   const { broken } = check
   const metas = configured(check.all)
   const bare = bareProjects(check.all, check.tasked)
@@ -1596,7 +1644,7 @@ async function checkLock(root: string, json: boolean): Promise<number> {
   }
   const failures: LockProblem[] = []
   const drifted = new Set<string>()
-  const unsteady = await unsteadyConfigs(root, lock, check)
+  const { unsteady, byCi } = await unsteadyConfigs(root, lock, check)
   for (const [dir, fresh] of Object.entries(check.fresh.projects)) {
     if (fresh.file === undefined) continue
     const rel = dir === '.' ? fresh.file : `${dir}/${fresh.file}`
@@ -1614,8 +1662,11 @@ async function checkLock(root: string, json: boolean): Promise<number> {
                 .map((d) => `\n  ${maskedLine(d)}`)
                 .join('')
             : check.staged && !sameConfig(fresh.config, locked.config)
-              ? `${rel} evaluates differently from the lock here — its config, a file ` +
-                `it imports, the environment it reads, or a plugin or vx version changed; run 'vx lock'` +
+              ? (byCi.has(dir)
+                  ? `${rel} evaluates differently on CI and off it — it reads CI, so no lock ` +
+                    `holds both; put what differs in the command, a pipeline or a VX_RUN_* variable`
+                  : `${rel} evaluates differently from the lock here — its config, a file ` +
+                    `it imports, the environment it reads, or a plugin or vx version changed; run 'vx lock'`) +
                 // What changed: a config that reads the environment shows no file diff.
                 configDiff(locked.config, fresh.config)
                   .map((d) => `\n  ${maskedLine(d)}`)
@@ -1693,7 +1744,11 @@ async function checkLock(root: string, json: boolean): Promise<number> {
         if (typeof text === 'string' && sameJson(text, r.config)) return null
         const rel = relPosix(root, r.file)
         return text === null
-          ? `"${r.name}" has no ${rel} — run 'vx lock'`
+          ? `"${r.name}" has no ${rel} — ${
+              checkIgnoreSync(root, [rel])?.has(rel)
+                ? 'git ignores it: unignore and commit it, or set `lock: { reviewFiles: false }`'
+                : "run 'vx lock'"
+            }`
           : typeof text !== 'string'
             ? `"${r.name}" (${rel}) could not be read (${text.code ?? text.message}) — remove it and run 'vx lock'`
             : `"${r.name}" (${rel}) is not what its config resolves to here — run 'vx lock'`
