@@ -2787,10 +2787,10 @@ Every other flag is `vx run`'s ([Flags](#flags)).
 - Asking the startup diff again would keep an edit made since out of every cycle.
 - A task no key can answer for (an uncached one, or a cached one that failed) keeps the last cycle's result. Its row says `kept`.
 - A kept failure's frame shows the output of the run that failed, so its reason stays in view.
-- That holds when its key is the one it ran under and no path that started the cycle lies in its project.
+- That holds when its key is the one it ran under and no path that started the cycle lies in its project. A package inside another project is its own.
 - So editing the app runs no uncached generator it builds on, and an edit elsewhere runs no failing lint again.
 - A path outside every project, a timeout, a proven flake or a result its key does not vouch for keeps nothing.
-- A pass whose declared outputs were deleted since keeps nothing: it runs and writes them again.
+- A pass whose declared outputs were edited or deleted since keeps nothing: it runs and writes them again.
 - A task with no `inputs`, or one whose key reads such a task's, runs every cycle: that key is new each run.
 - Events that arrive during a cycle queue and run after it.
 - A cycle starts ~150 ms after the last event, and at most 1 s after the first, so a writer that never pauses holds no edit back.

@@ -163,4 +163,71 @@ describe('vx watch reruns only what a change reaches (e2e)', () => {
     await until(async () => (await count('app#check')) === 2, 'the dependant ran again')
     expect(await readFile(path.join(root, 'packages/app/seen.txt'), 'utf8')).toBe('s2\n')
   }, 40_000)
+
+  // Kept with its files changed, it left them so, and the dependant built over
+  // them was saved under a key that names the generator's inputs alone.
+  it('an uncached task whose outputs were edited or partly deleted runs again', async () => {
+    await addProject(root, 'lib', {
+      config: `export default { tasks: { gen: {
+        exec: { command: 'mkdir -p gen && cp schema gen/a && cp schema gen/b && echo lib#gen >> ${log}' },
+        inputs: { files: ['schema'] }, outputs: { files: ['gen/**'] },
+      } } }\n`,
+      files: { schema: 's1\n', '.gitignore': 'gen/\n' },
+    })
+    await addProject(root, 'app', {
+      config: `export default { tasks: { build: {
+        dependsOn: ['lib#gen'],
+        exec: { command: 'cat src/x ../lib/gen/* > out.txt && echo app#build >> ${log}' },
+        inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] }, cache: true,
+      } } }\n`,
+      files: { 'src/x': '1\n', '.gitignore': 'out.txt\n' },
+    })
+    watch = startWatch(root, [], {}, 'app#build')
+    const w = watch
+    await until(() => w.out().includes('watching '), 'the watching marker')
+    const built = async (edit: string, nth: number): Promise<string> => {
+      await writeFile(path.join(root, 'packages/app/src/x'), `${edit}\n`)
+      await until(async () => (await count('app#build')) === nth, `build ${nth}`)
+      return readFile(path.join(root, 'packages/app/out.txt'), 'utf8')
+    }
+    // CONTROL: its outputs as it left them, it is kept.
+    expect(await built('2', 2)).toBe('2\ns1\ns1\n')
+    expect(await count('lib#gen')).toBe(1)
+    await rm(path.join(root, 'packages/lib/gen/b'))
+    expect(await built('3', 3)).toBe('3\ns1\ns1\n')
+    await writeFile(path.join(root, 'packages/lib/gen/b'), 'by hand\n')
+    expect(await built('4', 4)).toBe('4\ns1\ns1\n')
+    expect(await count('lib#gen')).toBe(3)
+    // Kept once more, from the run that put them right.
+    expect(await built('5', 5)).toBe('5\ns1\ns1\n')
+    expect(await count('lib#gen')).toBe(3)
+  }, 40_000)
+
+  // A package's files are not the project's above it: every edit lies under
+  // the root, so a root generator ran at each save anywhere.
+  it('an edit in a package does not run the uncached tasks of the projects around it', async () => {
+    const note = (id: string): string =>
+      `export default { tasks: { note: { exec: { command: 'echo ${id} >> ${log}' }, inputs: { files: ['schema'] } } } }\n`
+    await writeFile(path.join(root, 'vx.config.mjs'), note('root'))
+    await writeFile(path.join(root, 'schema'), '1\n')
+    const web = await addProject(root, 'web', { config: note('web'), files: { schema: '1\n' } })
+    const e2e = await addProject(web, 'e2e', { config: note('e2e'), files: { schema: '1\n' } })
+    await writeFile(
+      path.join(root, 'pnpm-workspace.yaml'),
+      'packages:\n  - "."\n  - "packages/*"\n  - "packages/web/packages/*"\n',
+    )
+    watch = startWatch(root, ['--all'], {}, 'note')
+    const w = watch
+    await until(() => w.out().includes('watching '), 'the watching marker')
+    expect((await ran()).toSorted()).toEqual(['e2e', 'root', 'web'])
+    for (const n of [2, 3]) {
+      await writeFile(path.join(e2e, 'schema'), `${n}\n`)
+      await until(async () => (await count('e2e')) === n, `e2e run ${n}`)
+    }
+    await Bun.sleep(SETTLE_MS)
+    expect([await count('web'), await count('root')]).toEqual([1, 1])
+    // CONTROL: a root file may be read by any of them undeclared.
+    await writeFile(path.join(root, 'schema'), '2\n')
+    await until(async () => (await count('root')) === 2, 'the root task ran again')
+  }, 40_000)
 })

@@ -122,7 +122,7 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
     handleSignals: false,
     signal: stop.signal,
     // Its own: the deletes below and each cycle's additions stay off the resolved run's.
-    handoff: { ...resolved.handoff, holdPersistent: true, watch: true },
+    handoff: { ...resolved.handoff, holdPersistent: true, watch: true, kept: new Map() },
   }
   // Every cycle's `invocations` row names the verb, as `vx run`'s does;
   // run()'s process.argv fallback put the bin's absolute path there, so

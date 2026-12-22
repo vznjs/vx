@@ -816,7 +816,7 @@ class WatchLoop {
         ...opts,
         handoff: {
           ...opts.handoff,
-          ...(kept ? { kept } : {}),
+          kept,
           ...(before ? { keep: before } : {}),
           ...(judged ? { commandWindows: judged.windows } : {}),
         },

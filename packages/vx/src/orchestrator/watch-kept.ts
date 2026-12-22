@@ -8,8 +8,16 @@
 // it ran under and no path in its project changed since (the loop leaves
 // those out): the same inputs, the same command, the same files on disk.
 
-import { isGroupTask, isKeyFailed, outputsFailedOf, type TaskOutcome } from '../graph/index.js'
+import {
+  isGroupTask,
+  isKeyFailed,
+  outputsFailedOf,
+  type TaskNode,
+  type TaskOutcome,
+} from '../graph/index.js'
+import { lstatOrAbsent } from '../util/index.js'
 import { missingOutputs } from './attempt-outputs.js'
+import { resolveUnsaved } from './miss-save.js'
 import { decodeOutputLog } from './output-log.js'
 import type { ExecuteArgs } from './execute-task.js'
 import type { TaskPolicy } from './task-policy.js'
@@ -50,18 +58,61 @@ function ranHere(o: TaskOutcome): boolean {
   return (o.status === 'success' || o.status === 'failed') && o.cache?.kept !== true
 }
 
+/** Each file a pass left under its outputs, with its stamp, by the node that ran. */
+const left = new WeakMap<TaskNode, ReadonlyMap<string, string>>()
+
+function stampOf(abs: string): string {
+  const s = lstatOrAbsent(abs)
+  return s === undefined ? '' : `${s.ino} ${s.size} ${s.mtimeMs} ${s.ctimeMs}`
+}
+
+/** Remember the output `files` (absolute) `node` leaves, as its command ended. */
+export function noteLeft(node: TaskNode, files: readonly string[]): void {
+  left.set(node, new Map(files.map((f) => [f, stampOf(f)])))
+}
+
+/**
+ * Whether the outputs `from`'s pass left are the ones on disk. One edited or
+ * deleted since is not that result, though the key is the same: a dependant
+ * built over it was saved. With none noted (they stayed on another machine)
+ * they are not. A later task adding to these outputs (`outputsAddedToBy`)
+ * changes them on purpose, so then they need only be there.
+ */
+async function leftHeld(args: ExecuteArgs, policy: TaskPolicy, from: TaskNode): Promise<boolean> {
+  const was = left.get(from)
+  if (was === undefined) return false
+  if ((args.node.outputsAddedToBy?.length ?? 0) > 0)
+    return [...was.keys()].every((f) => stampOf(f) !== '')
+  const now = await resolveUnsaved({
+    node: args.node,
+    workspaceRoot: args.run.workspaceRoot,
+    nestedProjectDirs: args.outputNestedDirs ?? args.nestedProjectDirs,
+    outputs: policy.outputs,
+    wsOutputs: policy.wsOutputs,
+  })
+  const files = [...now.outputFiles, ...now.wsOutputFiles]
+  return files.length === was.size && files.every((f) => was.get(f) === stampOf(f))
+}
+
 /** The task's kept result from an earlier cycle when its key is the same, else undefined: it runs. */
-export function keptOutcome(
+export async function keptOutcome(
   args: ExecuteArgs,
   policy: TaskPolicy,
   hash: string,
   startNs: bigint,
-): TaskOutcome | undefined {
+): Promise<TaskOutcome | undefined> {
   const last = args.run.kept?.get(args.node.id)
   if (last === undefined || last.hash !== hash || args.upstream.some(ranHere)) return undefined
   // A pass whose outputs were deleted since is not the same files on disk:
   // kept, it left them gone and its dependant read nothing.
-  if (last.status === 'success' && outputsGone(args, policy)) return undefined
+  if (last.status === 'success' && policy.outputs.length + policy.wsOutputs.length > 0) {
+    if (args.noDependants === true) {
+      if (outputsGone(args, policy)) return undefined
+    } else {
+      if (!(await leftHeld(args, policy, last.node))) return undefined
+      left.set(args.node, left.get(last.node)!)
+    }
+  }
   const timing = { startNs, endNs: startNs }
   const cache = { ...last.cache, kept: true as const }
   if (last.status === 'failed') {
@@ -86,7 +137,6 @@ export function keptOutcome(
 }
 
 function outputsGone(args: ExecuteArgs, policy: TaskPolicy): boolean {
-  if (policy.outputs.length + policy.wsOutputs.length === 0) return false
   if (policy.deferred || args.executor.capabilities?.remote === true) return false
   const nested = args.outputNestedDirs ?? args.nestedProjectDirs
   return (

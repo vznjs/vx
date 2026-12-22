@@ -274,7 +274,8 @@ export interface RunHandoff {
   /**
    * `vx watch`: the last result of each uncached or failed task, by id, that
    * no path changed since reaches; the task keeps it while its key is the
-   * same (watch-kept.ts).
+   * same (watch-kept.ts). Given, empty or not, each task that may be kept
+   * later notes the outputs it left.
    */
   kept?: ReadonlyMap<string, TaskOutcome>
   /**

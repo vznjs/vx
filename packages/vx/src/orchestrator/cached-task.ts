@@ -197,7 +197,7 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
     }
   }
 
-  const kept = keptOutcome(args, policy, hash, taskStartNs)
+  const kept = await keptOutcome(args, policy, hash, taskStartNs)
   if (kept !== undefined) return kept
   const hit = await probe(args, policy, hash, taskStartNs, got)
   // Any remote copy is in by now: the rows its ingest would keep go.

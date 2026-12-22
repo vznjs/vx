@@ -25,27 +25,30 @@ export class KeptResults {
   /**
    * What the next cycle may keep, given the paths that started it. A result
    * whose project holds one of them is forgotten for good (an interrupted
-   * cycle may never record the task again), and every result is when a path
-   * lies outside every project but the root one (a root file a task may read
-   * without declaring it) or none is known. An uncached task reads what it
-   * likes in its project.
+   * cycle may never record the task again): an uncached task reads what it
+   * likes in its project. The project is the deepest one holding the path, so
+   * an edit in a package leaves the root project's results be. Every result
+   * goes when a path lies in no project but the root one (a root file a task
+   * may read without declaring it) or none is known.
    */
   forCycle(
     changed: readonly string[],
     projectDirs: readonly string[],
     workspaceRoot: string,
-  ): ReadonlyMap<string, TaskOutcome> | undefined {
-    if (this.last.size === 0) return undefined
-    const under = (p: string, dir: string): boolean => p === dir || p.startsWith(dir + path.sep)
-    if (
-      changed.length === 0 ||
-      changed.some((p) => !projectDirs.some((d) => d !== workspaceRoot && under(p, d)))
-    ) {
-      this.last.clear()
-      return undefined
-    }
-    for (const [id, o] of this.last)
-      if (changed.some((p) => under(p, o.node.projectDir))) this.last.delete(id)
-    return this.last.size === 0 ? undefined : new Map(this.last)
+  ): ReadonlyMap<string, TaskOutcome> {
+    const dirs = new Set(projectDirs)
+    const edited = new Set(changed.map((p) => deepest(p, dirs, workspaceRoot)))
+    if (changed.length === 0 || edited.has(undefined)) this.last.clear()
+    for (const [id, o] of this.last) if (edited.has(o.node.projectDir)) this.last.delete(id)
+    return new Map(this.last)
   }
+}
+
+/** The deepest of `dirs` below `root` that is `p` or holds it. */
+function deepest(p: string, dirs: ReadonlySet<string>, root: string): string | undefined {
+  for (let d = p; d !== root; d = path.dirname(d)) {
+    if (dirs.has(d)) return d
+    if (d === path.dirname(d)) return undefined
+  }
+  return undefined
 }

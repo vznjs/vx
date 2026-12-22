@@ -211,7 +211,7 @@ export interface RunContext {
    * By task id, the dependants that add into that task's outputs.
    */
   overlapping?: ReadonlyMap<string, readonly TaskNode[]>
-  /** `vx watch`: each task's last result an unchanged key keeps (watch-kept.ts). */
+  /** `vx watch` alone: each task's last result an unchanged key keeps (watch-kept.ts). */
   kept?: ReadonlyMap<string, TaskOutcome>
   /**
    * A persistent task matched `readyWhen` (or spawned, with none): what it
