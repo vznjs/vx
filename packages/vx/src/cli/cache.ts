@@ -606,7 +606,7 @@ function removeWhatCan(p: string): string[] {
     return []
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code
-    if (code !== 'EACCES' && code !== 'EPERM' && code !== 'ENOTEMPTY') throw err
+    if (code !== 'EACCES' && code !== 'EPERM' && code !== 'ENOTEMPTY' && code !== 'EBUSY') throw err
   }
   let left: string[] = []
   try {
@@ -621,8 +621,9 @@ function removeWhatCan(p: string): string[] {
   try {
     rmSync(p, { recursive: true, force: true })
     return []
-  } catch {
-    return [p]
+  } catch (err) {
+    // A mount point (a container's cache volume) stays, and is empty: clean.
+    return (err as NodeJS.ErrnoException).code === 'EBUSY' ? [] : [p]
   }
 }
 
