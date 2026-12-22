@@ -304,6 +304,8 @@ export class Engine {
   private readonly state: Uint8Array
   private readonly left: Int32Array
   private readonly progress: Float64Array
+  /** How long each task has run by the clock: more than `progress` on a worker filled past its cores. */
+  private readonly onClock: Float64Array
   /** Handed over to run at least once (gated). */
   private readonly handed: Uint8Array
   /** Done as a likely hit (`assume`), not yet known to be one. */
@@ -456,6 +458,7 @@ export class Engine {
     this.state = new Uint8Array(n)
     if (!this.gated) for (let i = 0; i < n; i++) if (this.left[i] === 0) this.state[i] = READY
     this.progress = new Float64Array(n)
+    this.onClock = new Float64Array(n)
     this.handed = new Uint8Array(n)
     this.guessed = new Uint8Array(n)
     this.doneAt = new Float64Array(n)
@@ -610,6 +613,7 @@ export class Engine {
     if (q !== undefined) this.plat[i] = q
     this.unplace(i)
     this.progress[i] = 0
+    this.onClock[i] = 0
     this.cUse[i] = NaN
     this.timed[i] = 0
     this.state[i] = READY
@@ -622,7 +626,10 @@ export class Engine {
       for (const w of this.workers) {
         if (w.leftAt !== undefined || w.run.size === 0) continue
         const s = Math.max(1, this.loadUse(w) / w.cores)
-        for (const j of w.run) this.progress[j]! += dt / s
+        for (const j of w.run) {
+          this.progress[j]! += dt / s
+          this.onClock[j]! += dt
+        }
       }
     this.t = Math.max(this.t, t)
   }
@@ -647,7 +654,11 @@ export class Engine {
   }
 
   /** What task `i`'s command took says of this run: its speed against history, or what an unmeasured task takes. */
-  private time(i: number, took: number): void {
+  private time(i: number, ms: number): void {
+    // The stretch the plan itself caused is no speed of the machine: the
+    // forecast adds it again wherever it fills a worker past its cores.
+    const clock = this.onClock[i]!
+    const took = clock > 0 ? (ms * this.progress[i]!) / clock : ms
     this.timed[i] = 2
     // only an unmeasured task's time is a draw of what an unmeasured task takes
     if (this.kms[i] == null) {
@@ -706,6 +717,7 @@ export class Engine {
     for (const i of [...x.run, ...x.reserved]) {
       this.state[i] = READY
       this.progress[i] = 0
+      this.onClock[i] = 0
       this.onWorker[i] = -1
     }
     x.run.clear()
