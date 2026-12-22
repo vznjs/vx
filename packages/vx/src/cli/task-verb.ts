@@ -23,8 +23,11 @@ export async function taskVerbHint(
   cwd: string,
   typo = false,
 ): Promise<string | null> {
+  // What was typed with it stays: `vx deploy --dry` was sent to a real deploy.
+  const line = (task: string, words: readonly string[]): string =>
+    ['vx', 'run', task, ...words].map(shellQuote).join(' ')
   if (command.includes('#'))
-    return `\`${command}\` is a task (did you mean vx run ${shellQuote(command)}?)`
+    return `\`${command}\` is a task (did you mean ${line(command, rest)}?)`
   const projects = await workspaceProjects(cwd)
   if (projects === null) return null
   const tasks = new Set<string>()
@@ -44,12 +47,12 @@ export async function taskVerbHint(
     const own = here === null ? undefined : projects.get(here)?.config.tasks
     return own !== undefined && Object.hasOwn(own, task) && declared(own[task])
   }
+  const flags = rest.slice(0, rest.includes('--') ? rest.indexOf('--') : undefined)
+  const chosen = flags.some((a) => /^--(?:all|filter|affected)(?:=|$)/.test(a) || a.includes('#'))
   const run =
     project !== undefined
-      ? `vx run ${shellQuote(task)} --filter ${shellQuote(project)}`
-      : (await declaresHere())
-        ? `vx run ${shellQuote(task)}`
-        : `vx run ${shellQuote(task)} --all`
+      ? line(task, ['--filter', project, ...rest.slice(1)])
+      : line(task, chosen || (await declaresHere()) ? rest : ['--all', ...rest])
   return task === command
     ? `\`${command}\` is a task here, not a command (did you mean ${run}?)`
     : `unknown command: ${command}, a typo of the task \`${task}\` (did you mean ${run}?)`

@@ -11,6 +11,11 @@ describe('nearest', () => {
     expect(nearest('build', ['build', 'test'])).toBeUndefined()
     expect(nearest('deploy', ['build', 'test'])).toBeUndefined() // three edits and more: no guess
   })
+  // `vx prune` (`vx cache prune`) was answered with `run`, which starts tasks.
+  it('two edits from a short candidate is no near miss either', () => {
+    expect(nearest('prune', ['run', 'watch'])).toBeUndefined()
+    expect(nearest('biuld', ['build'])).toBe('build')
+  })
   it('prefers the nearer of two candidates', () => {
     expect(nearest('tset', ['test', 'tests'])).toBe('test')
   })

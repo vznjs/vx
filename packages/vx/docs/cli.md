@@ -1176,6 +1176,7 @@ twice keeps the last value.
 `--fail-fast`:
 
 - Kills the tasks still running.
+- `--fail-fast=false` turns off a `run.failFast: true`.
 - Off, a failure skips only its dependents. See [Failure propagation](#failure-propagation----fail-fast).
 
 `--allow-failures=false`:
@@ -3076,8 +3077,7 @@ Each key of a pipeline is a `vx run` flag in camelCase: `--fail-fast` is `failFa
 - A typed `--cache-policy` (or `VX_CACHE_POLICY`) also drops a saved `noCache` and `force`.
 - A typed `--force` drops a saved `noCache`.
 - A saved `cacheDir` or `profile` is read from the workspace root. A typed one is read from the current folder.
-- A saved `true` has no typed flag that turns it off. Each yields only to its own escape:
-- `failFast` yields to `VX_RUN_FAIL_FAST=false`.
+- `failFast` yields to a typed `--fail-fast=false`. No other saved `true` has a typed flag that turns it off:
 - `noCache` and `force` yield to a typed `--cache-policy` or `VX_CACHE_POLICY`.
 - `dry` yields to a typed `--profile`.
 - `affected` yields only to another base, `--affected=<ref>`.
@@ -5232,9 +5232,11 @@ run `vx lock` first.
   tasks to shows those tasks.
 - ``no lock: run `vx lock` ``: with no lock, `vx show` refuses as a run
   does.
-- A workspace `outputs.clean` or `inputs.stability.strategy` default a
-  task inherits shows as its value, marked `(workspace default)`; JSON
-  prints the value alone.
+- A workspace `outputs.clean` or `inputs.stability` default a task
+  inherits shows as its value, marked `(workspace default)`.
+- `VX_INPUTS_STABILITY_STRATEGY` and `VX_INPUTS_STABILITY_SEVERITY` beat a
+  task's own value, so where one is set its value shows, marked with its name.
+- JSON prints the value alone.
 
 </div>
 </details>
@@ -6964,6 +6966,8 @@ takes a fixed set of values, it offers that set.
 | `--cache-download` | `all`, `toplevel`, `none`                  |
 | `--schedule`       | its four rules                             |
 
+Everywhere else, and after `--`, Tab completes file names as your shell does.
+
 <details class="vx-deeper" data-level="3">
 <summary><span class="vx-deeper-badge vx-deeper-details">Details</span> <span class="vx-deeper-title">Every rule</span></summary>
 <div class="vx-deeper-body">
@@ -7134,8 +7138,8 @@ VX_RUN_CONCURRENCY=4 vx run build --all
 | `VX_CACHE_CONCURRENCY_UPLOAD`     | [`cache.concurrency.upload`](schema.md#settings)   | Uploads at once, per remote.                                                                                                                                                                                                                                                                                                                                                                     |
 | `VX_CACHE_CONCURRENCY_RESTORE`    | [`cache.concurrency.restore`](schema.md#settings)  | Local hits restoring outputs at once.                                                                                                                                                                                                                                                                                                                                                            |
 | `VX_CACHE_DOWNLOAD`               | [`cache.download`](schema.md#settings)             | Which remote hits land on disk: every one, only the requested tasks, or none.                                                                                                                                                                                                                                                                                                                    |
-| `VX_INPUTS_STABILITY_STRATEGY`    | [`inputs.stability.strategy`](schema.md#settings)  | What a write to an input during the command means for the save, for tasks without their own.                                                                                                                                                                                                                                                                                                     |
-| `VX_INPUTS_STABILITY_SEVERITY`    | [`inputs.stability.severity`](schema.md#settings)  | Whether a skipped save warns or fails the task, for tasks without their own.                                                                                                                                                                                                                                                                                                                     |
+| `VX_INPUTS_STABILITY_STRATEGY`    | [`inputs.stability.strategy`](schema.md#settings)  | What a write to an input during the command means for the save, for tasks without their own; the variable beats a task's own.                                                                                                                                                                                                                                                                    |
+| `VX_INPUTS_STABILITY_SEVERITY`    | [`inputs.stability.severity`](schema.md#settings)  | Whether a skipped save warns or fails the task, for tasks without their own; the variable beats a task's own.                                                                                                                                                                                                                                                                                    |
 | `VX_CACHE_STORE_EMBEDDINGS`       | [`cache.store.embeddings`](schema.md#settings)     | Keep an entry up to this size inside the cache index, one zstd tar, rather than as files; `false` keeps none.                                                                                                                                                                                                                                                                                    |
 | `VX_CACHE_STORE_DECOMPRESS`       | [`cache.store.decompress`](schema.md#settings)     | Keep a larger entry as its plain files, which a hit copies or clones out; off, as one `.tar.zst`.                                                                                                                                                                                                                                                                                                |
 | `VX_CACHE_ARTIFACT_CEILING`       | [`cache.artifactCeiling`](schema.md#settings)      | The largest entry, unpacked, a remote stores or a hit unpacks; a larger one stays on this machine (not with `store.decompress: false`, which is not cached past it). A remote hit past it is a miss, so every machine sharing a remote needs the same value.                                                                                                                                     |

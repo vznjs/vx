@@ -937,9 +937,9 @@ remote executor's own store.
 
 The CLI maps three flags to a policy (precedence: start all-on → apply
 `--cache-policy` → `--no-cache` forces all off → `--force` forces both reads
-off): `--no-cache` = everything off (no read, no write, no output
-clean); `--force` = reads off / writes on (re-execute, outputs cleaned;
-a key already stored, locally or in a remote, is kept as it is); `--cache-policy=<spec>` = explicit per-layer control.
+off): `--no-cache` = everything off (no read, no write; outputs
+are still cleaned); `--force` = reads off / writes on (re-execute, outputs
+cleaned; the local entry is replaced, a remote keeps the key it has); `--cache-policy=<spec>` = explicit per-layer control.
 Off CI, unless a spec names the remote, `remoteWrite` starts off: a key
 holds only declared inputs, so a laptop's undeclared tool or file could
 replay on CI. See `docs/cli.md` § Cache control.
@@ -1423,10 +1423,6 @@ takes back is off the wipe, the artifact and the restore alike.
 Skipped when:
 
 - `outputs.files` is empty (nothing declared as output).
-- The task's `willWrite` is false — no write axis is enabled (e.g.
-  `--no-cache`, or a read-only `--cache-policy=local:r`). The user is debugging
-  and managing the tree, so vx leaves it alone. `--force` keeps writes
-  on, so it DOES clean (the saved snapshot must be clean).
 - `outputs.clean` is `false` (on the task, else the workspace's
   `outputs.clean`): the command sees last run's outputs (tsc's
   `.tsbuildinfo`). You opt out of the clean-tree guarantee: the save

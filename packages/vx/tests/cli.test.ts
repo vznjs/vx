@@ -2391,9 +2391,23 @@ describe('vx cache clean command', () => {
   })
 })
 
+// The fix for `--force=false` was `--force`: the opposite of what was asked.
+it('a switch turned off by a value is never answered with the switch', () => {
+  for (const off of ['false', '0', 'off', 'no'])
+    expect(parseRunArgs(['build', `--force=${off}`]).error).toContain(
+      '(--force takes no value; leave it out to keep it off)',
+    )
+  expect(parseRunArgs(['build', '--force=yes']).error).toContain('(did you mean --force?)')
+})
+
 describe('--fail-fast parsing', () => {
-  it('is a switch; unset it is absent', () => {
+  it('is a switch; unset it is absent, `=false` turns the setting off', () => {
     expect(parseRunArgs(['build', '--fail-fast']).failFast).toBe(true)
+    expect(parseRunArgs(['build', '--fail-fast=true']).failFast).toBe(true)
+    expect(parseRunArgs(['build', '--fail-fast=false']).failFast).toBe(false)
+    expect(parseRunArgs(['build', '--fail-fast=0']).error).toContain(
+      '(did you mean --fail-fast=false?)',
+    )
     expect(parseRunArgs(['build']).failFast).toBeUndefined()
     // A task name after it is still a task name.
     const ok = parseRunArgs(['build', '--fail-fast', 'test'])

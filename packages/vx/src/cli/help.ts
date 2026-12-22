@@ -262,10 +262,10 @@ export function helpText(pluginCommands: readonly string[] = []): string {
     "                                  (default: git's, else the CI provider's).",
     '      --exclude-dependencies[=names]  Skip dependsOn edges: all with no value,',
     '                                  or a comma list of names.',
-    '      --no-cache                  No cache reads or writes; outputs are left',
-    '                                  alone.',
-    '      --force                     Skip cache reads but still write: every task',
-    '                                  runs; a key already stored is kept.',
+    '      --no-cache                  No cache reads or writes. Outputs are still',
+    '                                  cleared first.',
+    '      --force                     Run every task and save it, replacing the',
+    "                                  local cache's entry.",
     '      --cache-policy <spec>       Per-layer read/write: a comma list of',
     '                                  <layer>:<flags> (layer local or remote, flags',
     '                                  from rw). A named layer is set to exactly its',
@@ -288,9 +288,9 @@ export function helpText(pluginCommands: readonly string[] = []): string {
     "      --timeout <duration>        A task's time limit (30s, 10m), for tasks",
     '                                  without their own exec.timeout. A task past it',
     '                                  is killed and fails.',
-    '      --fail-fast                 Stop at the first failure and kill the tasks',
+    '      --fail-fast[=false]         Stop at the first failure and kill the tasks',
     '                                  still running (default: a failure skips only',
-    '                                  its dependents).',
+    '                                  its dependents); =false beats run.failFast.',
     "      --allow-failures=false      Every failure fails the run, each task's",
     '                                  exec.allowFailures ignored.',
     '      --output-logs <mode>        full | errors-only | hash-only | none, over',
@@ -527,7 +527,13 @@ export function flagHint(verb: string, arg: string): string {
   if ((name === '--format' || name === '--json') && verb === 'watch')
     return " (vx watch prints no JSON; each cycle's run is `vx last --format json` after it)"
   // A bare flag handed a value (`--check=yes`) is no edit from itself.
-  if (name !== arg && flags.includes(name)) return ` (did you mean ${name}?)`
+  if (name !== arg && flags.includes(name)) {
+    // Told `--force`, who typed `--force=false` got the opposite.
+    if (!/^(?:false|0|off|no)$/i.test(arg.slice(name.length + 1))) return ` (did you mean ${name}?)`
+    return name === '--fail-fast'
+      ? ' (did you mean --fail-fast=false?)'
+      : ` (${name} takes no value; leave it out to keep it off)`
+  }
   // Another verb's own flag is no typo: `vx run --poll` was told "did you
   // mean --all?". Named only when one other verb takes it.
   const owners = CORE_VERBS.filter(

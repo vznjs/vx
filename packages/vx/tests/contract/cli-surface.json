@@ -278,6 +278,10 @@
     "pipeline --exclude-dependencies": [
       "*"
     ],
+    "pipeline --fail-fast": [
+      "false",
+      "true"
+    ],
     "pipeline --filter": [
       "*"
     ],
@@ -368,6 +372,10 @@
     ],
     "run --exclude-dependencies": [
       "*"
+    ],
+    "run --fail-fast": [
+      "false",
+      "true"
     ],
     "run --filter": [
       "*"
@@ -469,6 +477,10 @@
     ],
     "watch --exclude-dependencies": [
       "*"
+    ],
+    "watch --fail-fast": [
+      "false",
+      "true"
     ],
     "watch --filter": [
       "*"

@@ -37,7 +37,7 @@ import { kindHint, parseSettingValue, type Setting, SETTINGS, settingRefusal } f
 import { formatPlanJson, planReport } from './plan-format.js'
 
 export interface RunArgs {
-  /** `--fail-fast`: the first failure kills the tasks still running and ends the run. */
+  /** `--fail-fast`: the first failure kills the tasks still running and ends the run; `=false` beats the setting. */
   failFast?: boolean
   /**
    * Positional task names: bare (`'build'`) across the resolved scope, or
@@ -97,7 +97,7 @@ const RETIRED_EXCLUDE_DEPENDENCIES = /^--excludeDependencies(=|$)/
 const isFlag = (a: string, name: string): boolean => a === name || a.startsWith(`${name}=`)
 
 // The settings parsed by their kind alone; the cache flags, `--fail-fast`
-// (a switch, no value) and `--cache-dir` keep their own branches above.
+// (bare or `=true` / `=false`) and `--cache-dir` keep their own branches above.
 const GENERIC_FLAGS = SETTINGS.filter(
   (s) => s.flag?.verb === 'run' && !['run.failFast', 'cache.dir', 'cache.policy'].includes(s.path),
 )
@@ -129,8 +129,13 @@ const SETTING_OPTIONS = [
 /** `verb` is the one being parsed for: `vx watch` reads `vx run`'s flags, and
  * its flag hints named `vx run`. The caller appends the help pointer. */
 export function parseRunArgs(args: readonly string[], verb: 'run' | 'watch' = 'run'): RunArgs {
-  const { forwarded: _, ...out } = parse(args, verb)
+  const { forwarded: _, firstTaskAt: __, ...out } = parse(args, verb)
   return out
+}
+
+/** Where in `args` the first task word stands: not a flag's value of the same text. */
+export function firstTaskAt(args: readonly string[]): number | undefined {
+  return parse(args, 'run').firstTaskAt
 }
 
 /**
@@ -141,8 +146,8 @@ function parse(
   args: readonly string[],
   verb: 'run' | 'watch',
   moved: readonly string[] = [],
-): RunArgs & { forwarded?: readonly string[] } {
-  const out: RunArgs = {
+): RunArgs & { forwarded?: readonly string[]; firstTaskAt?: number } {
+  const out: RunArgs & { firstTaskAt?: number } = {
     tasks: [],
     filters: [],
     all: false,
@@ -263,8 +268,10 @@ function parse(
       noCacheFlag = true
     } else if (a === '--force') {
       forceFlag = true
-    } else if (a === '--fail-fast') {
+    } else if (a === '--fail-fast' || a === '--fail-fast=true') {
       out.failFast = true
+    } else if (a === '--fail-fast=false') {
+      out.failFast = false
     } else if (a === '--verbosity' || a.startsWith('--verbosity=')) {
       const v = a === '--verbosity' ? before[++i] : a.slice('--verbosity='.length)
       if (v === undefined || v === '')
@@ -340,10 +347,11 @@ function parse(
       const taken = [...moved, ...before.slice(i, end)]
       const line = [...rest, '--', ...taken, ...out.forwardArgs]
       const again = parse([...rest, '--', ...out.forwardArgs], verb, taken)
-      // The suggested line must run: one of many tasks forwards nothing.
+      // The suggested line must run: one of many tasks forwards nothing, and
+      // one with no task left has nothing to run.
       const forwarded =
         again.error === undefined
-          ? parse(line, verb).error === undefined
+          ? again.tasks.length > 0 && parse(line, verb).error === undefined
             ? line
             : undefined
           : again.forwarded
@@ -360,6 +368,7 @@ function parse(
           ...out,
           error: `task ${JSON.stringify(a)} holds a control character, which no task name may hold — retype it`,
         }
+      out.firstTaskAt ??= i
       out.tasks.push(a)
     }
   }
@@ -600,7 +609,7 @@ export async function resolveRunOptions(
       ? { cacheFlags: parsed.cacheFlags }
       : { cache: parsed.cache }),
     flow: detectFlow(parsed),
-    ...(parsed.failFast === true ? { failFast: true } : {}),
+    ...(parsed.failFast !== undefined ? { failFast: parsed.failFast } : {}),
     forwardArgs: parsed.forwardArgs,
     // isatty, not process.stdin: touching the stream opens it, and a config
     // that throws then reports an extra native stack frame.

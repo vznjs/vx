@@ -337,13 +337,12 @@ function validatePipelines(value: unknown, configPath: string): void {
         )
     }
     // A variable its `env` sets for a key's setting silently beat the key
-    // (a `false` key or an empty value sets nothing).
+    // (an empty value sets nothing).
     for (const n of Object.keys(plainObject(p['env']) ? p['env'] : {})) {
       const key = Object.entries(PIPELINE_FLAGS).find(
         ([k, f]) =>
           f.setting !== undefined &&
           p[k] !== undefined &&
-          p[k] !== false &&
           envName(f.setting) === n &&
           (p['env'] as Record<string, unknown>)[n] !== '',
       )?.[0]

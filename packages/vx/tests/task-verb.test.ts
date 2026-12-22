@@ -59,6 +59,16 @@ describe('a task typed as a verb', () => {
     ])
   })
 
+  // `vx build --dry` was answered with `vx run build --all`: a real run.
+  it('keeps every word typed with the task', () => {
+    const fix = (...args: string[]): string => vx(root, ...args)[1]
+    expect(fix('build', '--dry')).toContain('vx run build --all --dry')
+    expect(fix('build', 'lib', '--force')).toContain('vx run build --filter lib --force')
+    expect(fix('build', '--filter', 'app', '--dry')).toContain('vx run build --filter app --dry')
+    expect(fix('build', '--', '--all')).toContain('vx run build --all -- --all')
+    expect(fix('app#build', '--dry')).toContain('vx run app#build --dry')
+  })
+
   it('from a project that does not declare the task, names the run that reaches the ones that do', async () => {
     // `vx run lint` from lib refuses: only projects outside the selection declare it.
     const lock = (): void => {
