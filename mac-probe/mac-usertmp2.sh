@@ -1,4 +1,4 @@
-# With all-mac-trials.patch applied (the temp folder opened by names). On a Mac: programs that ask the system for the temp folder instead of $TMPDIR, and a trial fix that gives each task its own. bash mac-usertmp2.sh <vx checkout>
+# With all-together-mac-sandbox.patch applied (the temp folder opened by names). On a Mac: programs that ask the system for the temp folder instead of $TMPDIR, and a trial fix that gives each task its own. bash mac-usertmp2.sh <vx checkout>
 CO=$1; cd "$(dirname "$0")"; H=$PWD; . ./mk.sh >/dev/null
 echo "system: $(getconf DARWIN_USER_TEMP_DIR)"; echo "suffix: $(DIRHELPER_USER_DIR_SUFFIX=vxq getconf DARWIN_USER_TEMP_DIR)"; ls -ld "$(getconf DARWIN_USER_TEMP_DIR)vxq" 2>&1; echo "mktemp: $(DIRHELPER_USER_DIR_SUFFIX=vxq mktemp)"; echo "nested: $(DIRHELPER_USER_DIR_SUFFIX=vxq/n1 getconf DARWIN_USER_TEMP_DIR)"
 echo 'import Foundation
