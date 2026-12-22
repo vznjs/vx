@@ -44,7 +44,7 @@
 import { normalizeGlob, relPosix, span, staticPrefix } from '../util/index.js'
 import type { CacheEntry, CacheLayer, GitFilesCache } from '../cache/index.js'
 import type { TaskNode } from '../graph/index.js'
-import { deriveStableKeys, rederiveKeys, workspaceInputsReach } from './stable-keys.js'
+import { deriveStableKeys, literalPrefix, rederiveKeys } from './stable-keys.js'
 import { readRunDelta, readRunKeys, runKeysToken, writeRunDelta, writeRunKeys } from './run-keys.js'
 import type { HashCache, UpfrontGroupKey } from './task-hash.js'
 import { getContext } from './remote-prefetch.js'
@@ -249,6 +249,13 @@ export async function startLocalShortCircuit(args: ShortCircuitArgs): Promise<Sh
   return { preProbed, restoreTier, uncachedKeys, groupKeys, remoteAsk }
 }
 
+/** `a/b/c` → `a`, `a/b`. */
+function foldersAbove(p: string): string[] {
+  const out: string[] = []
+  for (let at = p.indexOf('/'); at !== -1; at = p.indexOf('/', at + 1)) out.push(p.slice(0, at))
+  return out
+}
+
 /**
  * The tasks a workspace-output declaration keeps out of the restore tier.
  *
@@ -285,14 +292,21 @@ export function restoreTierExclusions(
     return out
   }
   if (prefixes.length === 0) return out
+  // Every prefix and every folder above one, so a task looks its own path up:
+  // a root output per package made testing each prefix packages squared.
+  const written = new Set(prefixes)
+  const above = new Set<string>()
+  for (const p of written) for (const a of foldersAbove(p)) above.add(a)
   const reaches = (dir: string): boolean =>
     dir === '' ||
-    prefixes.some((p) => p === dir || p.startsWith(`${dir}/`) || dir.startsWith(`${p}/`))
+    written.has(dir) ||
+    above.has(dir) ||
+    foldersAbove(dir).some((a) => written.has(a))
   const dependants = new Map<string, string[]>()
   for (const node of nodes.values()) {
     const dir = relPosix(workspaceRoot, node.projectDir)
     const wsInputs = node.config.inputs?.workspaceFiles ?? []
-    if (reaches(dir) || (wsInputs.length > 0 && workspaceInputsReach(wsInputs, prefixes))) {
+    if (reaches(dir) || wsInputs.some((g) => !g.startsWith('!') && reaches(literalPrefix(g)))) {
       out.add(node.id)
     }
     for (const dep of node.deps) {

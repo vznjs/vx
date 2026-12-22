@@ -897,7 +897,7 @@ export function workspaceInputsReach(
 }
 
 /** A glob's leading literal segments, `''` when its first holds a wildcard. */
-function literalPrefix(glob: string): string {
+export function literalPrefix(glob: string): string {
   let prefix = literalPrefixes.get(glob)
   if (prefix !== undefined) return prefix
   const literal: string[] = []
@@ -910,7 +910,7 @@ function literalPrefix(glob: string): string {
 }
 
 /** Per glob string, which the configs bound: every task repeats a few. */
-const literalPrefixes = new Map<string, string>()
+export const literalPrefixes = new Map<string, string>()
 
 /** What the stability gate reads of a set of project names. */
 interface ProjectNames extends Iterable<string> {
