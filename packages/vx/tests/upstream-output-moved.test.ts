@@ -80,7 +80,7 @@ it('a dependency output a checkout puts back mid-run leaves the dependant unsave
   await writeFile(path.join(marks, 'go'), '')
   expect((await running).ok).toBe(true)
   expect(status.filter((l) => l.includes('changed while it ran'))).toEqual([
-    '[vx] app#build: an output of lib#build changed while it ran (the task itself, a checkout, a stash, another process) — the result stands, but is not saved under a key that names the bytes it was built from',
+    '[vx] app#build: an output of lib#build changed while it ran (the task itself, a checkout, a stash, another process): `packages/lib/dist/o` — the result stands, but is not saved under a key that names the bytes it was built from',
   ])
 
   // Before the fix: app#build was up-to-date here and kept lib's old bytes.
@@ -210,7 +210,7 @@ it.skipIf(!rawNamesWork())(
     expect((await running).ok).toBe(true)
     expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('OTHER\n')
     expect(status.filter((l) => l.includes('changed while it ran'))).toEqual([
-      '[vx] app#build: an output of lib#build changed while it ran (the task itself, a checkout, a stash, another process) — the result stands, but is not saved under a key that names the bytes it was built from',
+      '[vx] app#build: an output of lib#build changed while it ran (the task itself, a checkout, a stash, another process): `packages/lib/dist/cur` — the result stands, but is not saved under a key that names the bytes it was built from',
     ])
   },
   30_000,
@@ -355,7 +355,7 @@ it('a dependant that deletes its dependency output is named among the causes', a
   await writeFile(path.join(root, '.gitignore'), '.vx/cache/\ndist/\n')
   expect((await run({ cwd: root, tasks: ['build'], log: logger })).ok).toBe(true)
   expect(status.filter((l) => l.includes('changed while it ran'))).toEqual([
-    '[vx] app#build: an output of lib#build changed while it ran (the task itself, a checkout, a stash, another process) — the result stands, but is not saved under a key that names the bytes it was built from',
+    '[vx] app#build: an output of lib#build changed while it ran (the task itself, a checkout, a stash, another process): `packages/lib/dist/junk` — the result stands, but is not saved under a key that names the bytes it was built from',
   ])
 }, 30_000)
 
@@ -607,3 +607,61 @@ it('an uncached dependency output deleted or rewritten mid-run is not replayed',
     await rm(path.join(lib, 'dist'), { recursive: true })
   }
 }, 30_000)
+
+it('a task that rewrites an output after its reader was saved costs that entry nothing', async () => {
+  const lib = await addProject(root, 'lib', {
+    config: `export default { tasks: {
+      build: { exec: { command: 'mkdir -p dist && cat src/a > dist/o' },
+        inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true },
+      stamp: { dependsOn: ['build', 'late#wait'], exec: { command: 'echo stamped >> dist/o' }, cache: false },
+    } }`,
+    files: { 'src/a': 'A\n' },
+  })
+  await addProject(root, 'late', {
+    config: `export default { tasks: { wait: { exec: { command: 'while [ ! -f ${marks}/ran ]; do sleep 0.01; done; sleep 1' }, cache: false } } }`,
+  })
+  await addProject(root, 'app', {
+    config: `export default { tasks: { build: { dependsOn: ['^build'],
+      exec: { command: 'mkdir -p dist && cat ../lib/dist/o > dist/o && echo x >> ${marks}/ran' },
+      inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true } } }`,
+    files: { 'src/a': 'x\n' },
+  })
+  const go = () => run({ cwd: root, tasks: ['build', 'stamp'], log: logger })
+  expect((await go()).ok).toBe(true)
+  expect(await readFile(path.join(lib, 'dist/o'), 'utf8')).toBe('A\nstamped\n')
+  expect(status.filter((l) => l.includes('are dropped'))).toEqual([])
+  expect((await go()).ok).toBe(true)
+  expect(await readFile(path.join(marks, 'ran'), 'utf8')).toBe('x\n')
+}, 30_000)
+
+// The first writer's stamp of a file is from before the second one wrote it.
+it('a task after two writers of one file is saved, and not when that file moves', async () => {
+  const shared = path.join(root, '.vx/workspace.ts')
+  await writeFile(shared, 'export default { run: { rules: { exclusiveOutputs: false } } }')
+  await addProject(root, 'app', {
+    config: `const slow = 'if [ -f ${marks}/move ]; then echo edited > dist/o; fi'
+      export default { tasks: {
+        build: { exec: { command: 'mkdir -p dist && cat src/a > dist/o' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true },
+        stamp: { dependsOn: ['build'], exec: { command: 'echo stamped >> dist/o' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true },
+        use: { dependsOn: ['build', 'stamp'], exec: { command: 'cat dist/o; ' + slow },
+          inputs: { files: ['src/**', 'package.json'] }, outputs: { files: [] }, cache: true },
+    } }`,
+    files: { 'src/a': 'A\n' },
+  })
+  await writeFile(path.join(root, '.gitignore'), '.vx/cache/\ndist\n')
+  const use = async () => {
+    const r = await run({ cwd: root, tasks: ['use'], log: logger })
+    expect(r.ok).toBe(true)
+    return r.outcomes.find((o) => o.node.id.endsWith('app#use'))!
+  }
+  expect((await use()).cache?.saved).toBe(true)
+  expect((await use()).status).toBe('cache-hit')
+  expect(status.filter((l) => l.includes('changed while it ran'))).toEqual([])
+
+  await writeFile(path.join(root, 'packages/app/package.json'), '{"name":"app","v":1}')
+  await writeFile(path.join(marks, 'move'), '')
+  expect((await use()).cache?.saved).not.toBe(true)
+  expect(status.join('\n')).toContain('app#stamp changed while it ran')
+})

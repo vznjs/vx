@@ -527,11 +527,17 @@ describe('runGraph', () => {
         i === 0 ? [] : [...new Set(Array.from({ length: 1 + rand(4) }, () => ids[rand(i)]!))],
       )
       const order = ids.map((_, i) => i).sort(() => rand(3) - 1)
-      const m = nodes(...order.map((i) => node(ids[i]!, deps[i])))
+      // A third are groups: they run nothing, so only what they gate counts.
+      const groups = new Set(ids.filter(() => rand(3) === 0))
+      const m = nodes(
+        ...order.map((i) => {
+          const n = node(ids[i]!, deps[i])
+          return groups.has(n.id) ? { ...n, config: {} } : n
+        }),
+      )
       const dependents = new Map<string, string[]>(ids.map((id) => [id, []]))
       ids.forEach((id, i) => deps[i]!.forEach((d) => dependents.get(d)!.push(id)))
-      const counted = new Map(ids.filter(() => rand(3) > 0).map((id) => [id, true]))
-      const walk = (id: string, only?: ReadonlyMap<string, unknown>): number => {
+      const walk = (id: string): number => {
         const seen = new Set<string>()
         const stack = [...dependents.get(id)!]
         while (stack.length > 0) {
@@ -540,12 +546,10 @@ describe('runGraph', () => {
           seen.add(d)
           stack.push(...dependents.get(d)!)
         }
-        return only === undefined ? seen.size : [...seen].filter((d) => only.has(d)).length
+        return [...seen].filter((d) => !groups.has(d)).length
       }
       const all = computeReverseDepCount(m)
-      const some = computeReverseDepCount(m, counted)
       expect(ids.filter((id) => all.get(id) !== walk(id))).toEqual([])
-      expect(ids.filter((id) => some.get(id) !== walk(id, counted))).toEqual([])
     })
 
     it('prefers a DEEP chain over a wider shallow fan-out', async () => {
@@ -2690,4 +2694,35 @@ describe('a rejected execute after the stop', () => {
       },
     )
   }
+})
+
+describe('a hit restored again before its dependants start', () => {
+  const ran = async (thrown: Error) => {
+    const order: string[] = []
+    const out = await runGraph({
+      nodes: nodes(node('a#clean'), node('b#build', ['a#clean']), node('c#test', ['b#build'])),
+      concurrency: 2,
+      restoreTier: new Set(['b#build']),
+      onError: () => {},
+      beforeRelease: () => Promise.reject(thrown),
+      execute: async (n) => {
+        order.push(n.id)
+        if (n.id === 'a#clean') await Bun.sleep(20)
+        return success(n)
+      },
+    })
+    return { order, status: [...out.values()].map((o) => `${o.node.id} ${o.status}`).sort() }
+  }
+
+  it('runs when its entry is gone', async () => {
+    const { order, status } = await ran(new RestoreDemoted('b#build'))
+    expect(order.filter((id) => id !== 'a#clean')).toEqual(['b#build', 'b#build', 'c#test'])
+    expect(status).toEqual(['a#clean success', 'b#build success', 'c#test success'])
+  })
+
+  it('fails when it cannot be restored, its dependants skipped', async () => {
+    const { order, status } = await ran(new Error('EIO'))
+    expect(order).not.toContain('c#test')
+    expect(status).toEqual(['a#clean success', 'b#build failed', 'c#test skipped'])
+  })
 })

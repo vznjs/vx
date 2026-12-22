@@ -232,6 +232,7 @@ describe('execute-task drops what the command may have written, and nothing else
           workspaceRoot: root,
           cache,
           runStartHrTimeNs: process.hrtime.bigint(),
+          runStartedAtMs: Date.now(),
           keyedProjects: () => new Set<string>(),
           gitFilesCache: git,
           hashCache,

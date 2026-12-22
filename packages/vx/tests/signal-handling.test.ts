@@ -1290,7 +1290,7 @@ describe('terminateChildren — what the sweep leaves behind', () => {
         const spawn = Bun.spawn
         let guard
         Bun.spawn = (cmd, opts) => {
-          if (opts?.argv0 !== 'vx-group-guard') return spawn(cmd, opts)
+          if (!cmd.includes('vx-group-guard')) return spawn(cmd, opts)
           guard = spawn(['sh', '-c', 'cat <&3 > guard.log'], opts)
           return guard
         }

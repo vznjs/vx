@@ -6,13 +6,12 @@
 // the pass never wrote, if a literal path, fails it (`missingOutputs`).
 
 import path from 'node:path'
-import { lstatSync, readdirSync } from 'node:fs'
+import { lstatSync, readdirSync, rmSync } from 'node:fs'
 import {
   cleanOutputPaths,
   cleanOutputs,
   cleanWorkspaceOutputs,
   committedFiles,
-  committedMoved,
   type OutputStamp,
   ownOutputsSince,
   ownWorkspaceOutputsSince,
@@ -28,6 +27,7 @@ import { LINK_MODE, type OutputFileRow, WORKSPACE_OUTPUT_PREFIX } from '../memo/
 import { OutputsFailed, type TaskOutcome } from '../graph/index.js'
 import { warnOf } from '../report/index.js'
 import {
+  outputMatcher,
   anyTaskGlob,
   asTrees,
   braceAlternatives,
@@ -44,8 +44,20 @@ import {
   stripTrailingSlash,
   taskGlob,
 } from '../util/index.js'
+import { noteCommitted } from './committed-notes.js'
 import type { ExecuteArgs } from './execute-task.js'
-import { notePreRun, sweptAway, upstreamHeld, upstreamUnsure } from './hit-restore.js'
+import { FoundOutputs } from './found-outputs.js'
+import {
+  heldAbove,
+  notePreRun,
+  ownLeftovers,
+  sweptAway,
+  upstreamHeld,
+  upstreamOwns,
+  upstreamUnsure,
+} from './hit-restore.js'
+import { bracketLiteralHint } from './miss-save.js'
+import { editedByHand, heldStat } from './task-hash.js'
 import type { TaskPolicy } from './task-policy.js'
 
 /** The files a save stores as the task's own; absent fields mean all it declares. */
@@ -77,14 +89,10 @@ export class OutputGuard {
   // attempt, and after a 0 exit its own set is what the run added or
   // changed against that stamp, or found as a save or restore of its own
   // left it (`leftByOwnEntries`); a retry first removes what the failed
-  // attempt added (`dropFailedAdditions`). Stale files of its own from an
-  // earlier run are its command's to clean, as they are under Turbo.
+  // attempt added (`dropFailedAdditions`) and puts back what it changed. What
+  // an earlier run left goes before the first (`clearEarlierRun`).
   private stampedBefore: ReadonlyMap<string, OutputStamp> | undefined
   private wsStampedBefore: ReadonlyMap<string, OutputStamp> | undefined
-  // A failed attempt changed or removed a file the stamp found, or a
-  // committed file under the outputs (no clean deletes one): no retry can
-  // put it back, so no entry holds only the passing attempt's work.
-  private failedTouchedFound = false
   /** A found file only an upstream with no entry may also own (`upstreamUnsure`). */
   private unsure: string | undefined
   // The committed files under the outputs as the first attempt found them,
@@ -95,12 +103,17 @@ export class OutputGuard {
   // One its run removed cannot be replayed by a hit, whose restore leaves
   // it too: that run saves nothing.
   private committedKept: string[] = []
+  /** The committed outputs no user had edited as the first attempt started, a missing one too. */
+  private unedited: string[] | undefined
+  /** Copies of the files found, while `retries` can follow. */
+  private readonly found: FoundOutputs
 
   constructor(
     private readonly args: ExecuteArgs,
     private readonly policy: TaskPolicy,
   ) {
     const { node } = args
+    this.found = new FoundOutputs(args.run.workspaceRoot)
     const ownInputs = {
       projectDir: node.projectDir,
       workspaceRoot: args.run.workspaceRoot,
@@ -134,15 +147,16 @@ export class OutputGuard {
     // A deferred task (`--cache-download`) cleans too: its files stay remote,
     // and what stayed here would be the last build's beside a green run.
     // The first attempt under `clean: false` finds its last outputs (tsc's
-    // `.tsbuildinfo`).
+    // `.tsbuildinfo`), unless part of them is gone (`halfGone`).
     // An uncached task cleans too: its outputs are its own, not the cache's.
     // An additive one never cleans by glob (its upstream's files are there):
     // its retry removes what the failed attempt added, whatever the cache
     // policy, as an exclusive task's clean does.
     const stamps = additive && (write || cleans)
-    const clean = cleans && !additive && !(keepOutputs && attempt === 1)
+    const clean = cleans && !additive && !(keepOutputs && attempt === 1 && !(await this.halfGone()))
     this.committedKept = []
-    if (write && held !== undefined) {
+    if (attempt > 1) this.putBackFound()
+    if (cleans && held !== undefined) {
       // The key folded what git holds for these, not the bytes an earlier
       // build left: the command starts from it, as on a clean checkout, so
       // one that reads or appends to them saves what that checkout builds.
@@ -152,10 +166,14 @@ export class OutputGuard {
         [...held.keys()].map((f) => relPosix(node.projectDir, f)),
       )
     }
+    if (attempt === 1 && cleans) await this.clearLaterWriters()
+    if (stamps && attempt === 1) await this.clearEarlierRun()
     if (stamps && outputs.length > 0) {
       const endStamp = span('miss: stamp outputs')
-      if (this.stampedBefore === undefined) this.stampedBefore = await stampOutputs(cleanArgs)
-      else {
+      if (this.stampedBefore === undefined) {
+        this.stampedBefore = await stampOutputs(cleanArgs)
+        this.keepFound(this.stampedBefore)
+      } else {
         const rels = await this.dropFailedAdditions(
           node.projectDir,
           outputs,
@@ -201,13 +219,15 @@ export class OutputGuard {
         this.committedBefore,
       )
     }
+    if (clean && outputs.length > 0) this.unedited ??= this.uneditedCommitted()
     if (stamps && wsOutputs.length > 0) {
       // A root-anchored addition is stamped as the project one above: a
       // glob clean deleted the upstream's files before this task, which
       // reads them, ran.
-      if (this.wsStampedBefore === undefined)
+      if (this.wsStampedBefore === undefined) {
         this.wsStampedBefore = await stampWorkspaceOutputs(wsCleanArgs)
-      else {
+        this.keepFound(this.wsStampedBefore)
+      } else {
         const rels = await this.dropFailedAdditions(
           args.run.workspaceRoot,
           wsOutputs,
@@ -263,17 +283,200 @@ export class OutputGuard {
   }
 
   /**
+   * Whether a glob of the outputs finds nothing beside one that does, though
+   * the last entry held files under it (`rm -rf dist`, its `.tsbuildinfo`
+   * left): a tool judging by what it left would make only what changed, and
+   * the save would hold that part. A wildcard the last entry held nothing
+   * under is one the task does not write.
+   */
+  private async halfGone(): Promise<boolean> {
+    const { outputs, wsOutputs } = this.policy
+    const sides = [
+      { globs: outputs, ws: false },
+      { globs: wsOutputs, ws: true },
+    ].map(({ globs, ws }) => ({
+      ws,
+      nots: globs.filter((g) => g.startsWith('!')),
+      wanted: globs.filter((g) => !g.startsWith('!')),
+    }))
+    if (sides[0]!.wanted.length + sides[1]!.wanted.length < 2) return false
+    const absent: { glob: string; ws: boolean }[] = []
+    let some = false
+    for (const { ws, nots, wanted } of sides)
+      for (const glob of wanted) {
+        const files = ws
+          ? await resolveWorkspaceOutputs({ ...this.wsCleanArgs, outputs: [glob, ...nots] })
+          : await resolveOutputs({ ...this.cleanArgs, outputs: [glob, ...nots] })
+        if (files.length > 0) some = true
+        else absent.push({ glob, ws })
+      }
+    if (!some || absent.length === 0) return false
+    const { cache } = this.args.run
+    const last = taskEntryHashes(cache, this.args.node.id)[0]
+    // An uncached task has none ever: nothing says it writes what is not there.
+    if (last === undefined) return this.args.node.config.cache === true
+    const rows = cache.memo.loadOutputFilesBatch([last]).get(last) ?? []
+    return absent.some(({ glob, ws }) => {
+      const under = outputMatcher([glob])
+      return rows.some((r) => {
+        const root = r.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
+        return root === ws && under(root ? r.path.slice(WORKSPACE_OUTPUT_PREFIX.length) : r.path)
+      })
+    })
+  }
+
+  private uneditedCommitted(): string[] {
+    const { node, run } = this.args
+    const git = run.gitFilesCache
+    if (git === undefined) return []
+    const { positive, negative } = splitNegations(this.policy.outputs)
+    const own = anyTaskGlob(asTrees(positive))
+    const not = anyTaskGlob(asTrees(negative))
+    const base = node.projectDir + path.sep
+    const gone = [...git.stagedOids.keys()].filter((abs) => {
+      if (!abs.startsWith(base) || heldStat(abs) !== undefined) return false
+      const rel = relPosix(node.projectDir, abs)
+      return own(rel) && !not(rel)
+    })
+    const kept = this.committedKept.filter(
+      (abs) => !editedByHand(git, run.cache.memo, run.workspaceRoot, abs),
+    )
+    return [...kept, ...gone]
+  }
+
+  /** After the attempts, whatever they came to: the committed outputs they left are the task's. */
+  noteLeft(): void {
+    noteCommitted(this.args.run.workspaceRoot, this.unedited ?? [])
+  }
+
+  /** The attempts are over: no retry starts from the copies. */
+  dropFound(): void {
+    this.found.drop()
+  }
+
+  private keepFound(stamps: ReadonlyMap<string, OutputStamp>): void {
+    if (this.policy.maxAttempts > 1) this.found.keep(stamps.keys())
+  }
+
+  /** Before a retry: each found file the failed attempt changed or removed, as it was. */
+  private putBackFound(): void {
+    const back = (
+      m: ReadonlyMap<string, OutputStamp> | undefined,
+    ): ReadonlyMap<string, OutputStamp> | undefined =>
+      m === undefined ? undefined : this.found.putBack(m)
+    this.stampedBefore = back(this.stampedBefore)
+    this.wsStampedBefore = back(this.wsStampedBefore)
+    this.committedBefore = back(this.committedBefore)
+    this.wsCommittedBefore = back(this.wsCommittedBefore)
+  }
+
+  /**
+   * Whether the first attempt left every file it found, asked before a retry
+   * only the run history wants: no copy was kept to put one back.
+   */
+  foundIntact(): boolean {
+    return [
+      this.stampedBefore,
+      this.wsStampedBefore,
+      this.committedBefore,
+      this.wsCommittedBefore,
+    ].every((m) => this.found.moved(m).length === 0)
+  }
+
+  /**
+   * Before the first attempt: removes what tasks that run after this one
+   * added to an upstream's outputs in an earlier run. The upstream is up to
+   * date beside them, and a clean checkout would not hold them yet.
+   */
+  private async clearLaterWriters(): Promise<void> {
+    const { run, node } = this.args
+    const later = run.laterWriters?.of(node.id) ?? []
+    if (later.length === 0) return
+    const above = heldAbove(this.args, run.laterWriters!.under(node.id))
+    for (const w of later) {
+      if ((w.config.outputs?.clean ?? run.cleanOutputs ?? true) === false) continue
+      const left = ownLeftovers(
+        {
+          cache: run.cache,
+          taskId: w.id,
+          projectDir: w.projectDir,
+          workspaceRoot: run.workspaceRoot,
+          ...(run.gitFilesCache !== undefined ? { gitFilesCache: run.gitFilesCache } : {}),
+        },
+        '',
+        [],
+        [],
+      )
+      const rels = left.rels.filter((r) => !above.has(path.join(w.projectDir, r)))
+      const wsRels = left.wsRels.filter((r) => !above.has(path.join(run.workspaceRoot, r)))
+      if (rels.length > 0) {
+        await cleanOutputPaths({
+          projectDir: w.projectDir,
+          rels,
+          outputs: w.config.outputs?.files ?? [],
+          committed: committedFiles(run.gitFilesCache, w.projectDir),
+        })
+        run.gitFilesCache?.markOutputsChanged(w.projectDir, rels)
+      }
+      if (wsRels.length > 0) {
+        await cleanOutputPaths({
+          projectDir: run.workspaceRoot,
+          rels: wsRels,
+          outputs: w.config.outputs?.workspaceFiles ?? [],
+          committed: committedFiles(run.gitFilesCache, run.workspaceRoot),
+        })
+        run.gitFilesCache?.markWorkspaceOutputsChanged(run.workspaceRoot, wsRels)
+      }
+    }
+  }
+
+  /**
+   * Before an additive task's first attempt: removes what an earlier run of
+   * it, or of a task adding to it, left under its outputs, as an exclusive
+   * task's clean does. What its upstreams hold stays.
+   */
+  private async clearEarlierRun(): Promise<void> {
+    const { args, cleanArgs, wsCleanArgs } = this
+    const { node, run } = args
+    const { outputs, wsOutputs } = this.policy
+    if ((node.config.outputs?.clean ?? run.cleanOutputs ?? true) === false) return
+    const owned = upstreamOwns(args)
+    if (owned === undefined) return
+    if (outputs.length > 0) {
+      const rels = (await resolveOutputs(cleanArgs))
+        .filter((f) => !owned(f))
+        .map((f) => relPosix(node.projectDir, f))
+      if (rels.length > 0)
+        await cleanOutputPaths({
+          projectDir: node.projectDir,
+          rels,
+          outputs,
+          committed: cleanArgs.committed,
+        })
+      run.gitFilesCache?.markOutputsChanged(node.projectDir, rels)
+    }
+    if (wsOutputs.length > 0) {
+      const rels = (await resolveWorkspaceOutputs(wsCleanArgs))
+        .filter((f) => !owned(f))
+        .map((f) => relPosix(run.workspaceRoot, f))
+      if (rels.length > 0)
+        await cleanOutputPaths({
+          projectDir: run.workspaceRoot,
+          rels,
+          outputs: wsOutputs,
+          committed: wsCleanArgs.committed,
+        })
+      run.gitFilesCache?.markWorkspaceOutputsChanged(run.workspaceRoot, rels)
+    }
+  }
+
+  /**
    * What an additive run saves as its own, or undefined when it removed a
    * file it found: no entry replays a removal (`ownOutputsSince`), so the
-   * task saves nothing and runs again. Undefined too for any task when a
-   * failed attempt moved a file no clean removed (`failedTouchedFound`),
-   * or the run removed a committed file its clean left (`committedKept`).
+   * task saves nothing and runs again. Undefined too for any task whose run
+   * removed a committed file its clean left (`committedKept`).
    */
   async own(): Promise<OwnOutputs | undefined> {
-    if (this.failedTouchedFound)
-      return this.unsaved(
-        'a failed attempt changed or removed a file it found under its outputs, which no retry puts back',
-      )
     const gone = this.committedKept.find((f) => lstatOrAbsent(f) === undefined)
     if (gone !== undefined)
       return this.unsaved(
@@ -319,7 +522,7 @@ export class OutputGuard {
 
   /**
    * Stamps the committed files a clean found before the first attempt, and
-   * before a retry taints the save if a failed attempt moved one.
+   * before a retry removes one the failed attempt made.
    */
   private checkCommitted(
     root: string,
@@ -328,9 +531,14 @@ export class OutputGuard {
     before: ReadonlyMap<string, OutputStamp> | undefined,
   ): ReadonlyMap<string, OutputStamp> | undefined {
     if (!this.policy.retryCanFollow) return undefined
-    const files = rels.map((r) => path.resolve(root, r))
-    if (before === undefined) return stampCommitted(files, committed)
-    if (committedMoved(files, committed, before)) this.failedTouchedFound = true
+    const files = rels.map((r) => path.resolve(root, r)).filter(committed)
+    if (before === undefined) {
+      const stamps = stampCommitted(files, committed)
+      this.keepFound(stamps)
+      return stamps
+    }
+    // Those found are put back by now; one the failed attempt made was not there.
+    for (const f of files) if (!before.has(f)) rmSync(f, { force: true })
     return before
   }
 
@@ -407,9 +615,8 @@ export class OutputGuard {
   /**
    * Before an additive task's retry: remove what the failed attempt added
    * against the first stamp, as an exclusive task's clean removes it, so
-   * the stamp still tells the retry's work from what the task found. A
-   * found file it changed or removed stays as it is and taints the save.
-   * Returns the removed paths, `root`-relative.
+   * the stamp still tells the retry's work from what the task found (each
+   * put back by now: `putBackFound`). Returns the removed paths, `root`-relative.
    */
   private async dropFailedAdditions(
     root: string,
@@ -420,7 +627,6 @@ export class OutputGuard {
     walk: () => Promise<string[]>,
   ): Promise<string[]> {
     const added = (changed ?? (await walk())).filter((f) => !before.has(f))
-    if (changed === undefined || added.length < changed.length) this.failedTouchedFound = true
     const rels = added.map((f) => relPosix(root, f))
     if (rels.length > 0)
       await cleanOutputPaths({ projectDir: root, rels, outputs: outs, committed })
@@ -479,10 +685,7 @@ function upstreamWrites(
  */
 function ranBefore(args: ExecuteArgs): { id: string; window: readonly [number, number] }[] {
   const out: { id: string; window: readonly [number, number] }[] = []
-  const toWall = (ns: bigint, nowWall: number, nowNs: bigint): number =>
-    nowWall - Number(nowNs - args.run.runStartHrTimeNs - ns) / 1e6
-  const nowWall = Date.now()
-  const nowNs = process.hrtime.bigint()
+  const toWall = (ns: bigint): number => args.run.runStartedAtMs + Number(ns) / 1e6
   const seen = new Set<string>()
   const visit = (outcomes: readonly TaskOutcome[]): void => {
     for (const o of outcomes) {
@@ -494,7 +697,7 @@ function ranBefore(args: ExecuteArgs): { id: string; window: readonly [number, n
       if (t?.startNs === undefined || t.endNs === undefined || t.endNs <= t.startNs) continue
       out.push({
         id: o.node.id,
-        window: [toWall(t.startNs, nowWall, nowNs), toWall(t.endNs, nowWall, nowNs)],
+        window: [toWall(t.startNs), toWall(t.endNs)],
       })
     }
   }
@@ -577,7 +780,10 @@ function outputMatches(
     // save took the file a folder was declared for: as `out/` alone, it fails.
     if (folderWrittenAsFile(base, [g]).length > 0) required.push(g)
     else if (matchesAny(base, g, kept)) continue
-    else if (literalPath(normalizeGlob(g)) === null) optional.push(g)
+    // `app/[id]/out.js` typed for the folder of that name, which is there: a
+    // class matching nothing, so a hit restored without it in silence.
+    else if (literalPath(normalizeGlob(g)) === null && bracketLiteralHint([[base, g]]) === '')
+      optional.push(g)
     else required.push(g)
   }
   return { required, optional, declared: positive.length }
@@ -669,8 +875,13 @@ function firstMatchOne(
     // waited its turn on a busy run's loop with the task's slot held (1.1 ms
     // a build on the bench's cold run, against 0.05 ms).
     try {
-      for (const rel of taskGlob(tree).scanSync({ ...SCAN, cwd: base })) {
-        if (rel !== '' && kept(rel) && held(path.join(base, rel))) return rel
+      // From its own folder: `Bun.Glob` lists every folder on the way down, and
+      // one holding a folder per package cost each save packages.
+      const at = prefix !== '' && isDir(path.join(base, prefix)) ? `${prefix}/` : ''
+      const scan = taskGlob(tree.slice(at.length)).scanSync({ ...SCAN, cwd: path.join(base, at) })
+      for (const below of scan) {
+        const rel = at + below
+        if (below !== '' && kept(rel) && held(path.join(base, rel))) return rel
       }
     } catch {
       // A directory it cannot list holds something: the save names it.

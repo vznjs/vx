@@ -10,6 +10,7 @@
 //   save      task-save.ts       the one save verdict, carried out
 //   outcome   miss-outcome.ts    what it all adds up to
 
+import { noteKept } from './kept-notes.js'
 import { tagged } from '../ui/index.js'
 import path from 'node:path'
 import { fsClockNow, WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
@@ -97,7 +98,7 @@ export async function restoreProbed(
  * cleans them again and the task writes them. Any other throw fails the
  * task as a failed restore (`RestoreFailed`), never as a miss.
  */
-async function restoreOrMiss(
+export async function restoreOrMiss(
   args: ExecuteArgs,
   hash: string,
   hit: CacheEntry,
@@ -347,9 +348,14 @@ async function runMiss(
       ? fsClockNow(args.run.cacheDir ?? path.join(args.run.workspaceRoot, '.vx'))
       : undefined
   forgetLaid(args)
-  // An uncached task's dependants judge the hits it folds by what it finds.
+  // An uncached task's dependants judge the hits it folds by what it finds:
+  // only for one that may save. Each start looks at every task under it that
+  // no save found unmoved, so a run that saves nothing was tasks².
+  const writes = args.run.cachePolicy ?? FULL_CACHE_POLICY
   const seen =
-    (policy.save || wantsFacts) && keyedTasks !== undefined
+    keyedTasks !== undefined &&
+    (policy.save ||
+      (wantsFacts && (writes.localWrite || writes.remoteWrite) && keyedTasks.isUnderSave(node.id)))
       ? await keyedTasks.starting(args)
       : undefined
   // Last before the attempts, reading only the listed folders that moved
@@ -364,7 +370,17 @@ async function runMiss(
       m.addedBefore = node.projectDir
     }
   }
-  const ran = await runAttempts(m, wallclockStartNs, back?.soFar)
+  if (isLocalExecutor(args.executor)) await noteKept(args)
+  let ran: Awaited<ReturnType<typeof runAttempts>>
+  try {
+    ran = await runAttempts(m, wallclockStartNs, back?.soFar)
+  } catch (err) {
+    // The try here after a failed one far away starts from the same copies.
+    if (!(err instanceof GivenBack && (err.soFar?.attempt ?? 0) > 0)) m.guard.dropFound()
+    throw err
+  }
+  m.guard.dropFound()
+  m.guard.noteLeft()
   if ('outcome' in ran) return ran.outcome
   // A failure saves no entry: its key's rows are kept as an uncached task's,
   // so `vx why` names what moved its key, on it and on the run after it.

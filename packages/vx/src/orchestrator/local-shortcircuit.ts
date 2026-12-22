@@ -44,7 +44,13 @@
 import { normalizeGlob, relPosix, span, staticPrefix } from '../util/index.js'
 import type { CacheEntry, CacheLayer, GitFilesCache } from '../cache/index.js'
 import type { TaskNode } from '../graph/index.js'
-import { deriveStableKeys, rederiveKeys, workspaceInputsReach } from './stable-keys.js'
+import {
+  deriveStableKeys,
+  literalPrefix,
+  rederiveKeys,
+  type StableKey,
+  topoOrder,
+} from './stable-keys.js'
 import { readRunDelta, readRunKeys, runKeysToken, writeRunDelta, writeRunKeys } from './run-keys.js'
 import type { HashCache, UpfrontGroupKey } from './task-hash.js'
 import { getContext } from './remote-prefetch.js'
@@ -74,6 +80,8 @@ export interface ShortCircuitArgs {
    * none started.
    */
   remoteOnly?: ReadonlySet<string> | undefined
+  /** Told the candidates' keys before any is looked up (`settleUnswept`). */
+  settle?: ((keys: readonly StableKey[]) => Promise<void>) | undefined
 }
 
 /** Per-task result of the up-front probe. `hit` null = a confirmed
@@ -198,6 +206,11 @@ export async function startLocalShortCircuit(args: ShortCircuitArgs): Promise<Sh
   // graph — the probes parallelize at the run's concurrency.
   // A layer with a batched `get` answers every probe in a couple of
   // queries; the pool below is for layers without one.
+  try {
+    await args.settle?.(candidates)
+  } catch {
+    // Not looked at: they stay a miss, as any other run finds them.
+  }
   if (args.cache.getMany !== undefined) {
     try {
       const endProbe = span('probe')
@@ -250,6 +263,32 @@ export async function startLocalShortCircuit(args: ShortCircuitArgs): Promise<Sh
 }
 
 /**
+ * The tasks above an uncached command no sandbox holds to its project: it may
+ * delete or rewrite what one of them restored before it ran (`rm -rf
+ * packages/*\/dist`).
+ */
+export function aboveUnheld(nodes: ReadonlyMap<string, TaskNode>): ReadonlySet<string> {
+  const above = new Set<string>()
+  const unheld = new Set<string>()
+  for (const n of nodes.values()) {
+    const { exec, cache } = n.config
+    if (exec !== undefined && cache !== true && exec.persistent === undefined && !exec.sandbox)
+      unheld.add(n.id)
+  }
+  if (unheld.size === 0) return above
+  for (const id of topoOrder(nodes))
+    if (nodes.get(id)!.deps.some((d) => unheld.has(d) || above.has(d))) above.add(id)
+  return above
+}
+
+/** `a/b/c` → `a`, `a/b`. */
+function foldersAbove(p: string): string[] {
+  const out: string[] = []
+  for (let at = p.indexOf('/'); at !== -1; at = p.indexOf('/', at + 1)) out.push(p.slice(0, at))
+  return out
+}
+
+/**
  * The tasks a workspace-output declaration keeps out of the restore tier.
  *
  * A root-anchored output can land in any project's directory, edge or no edge
@@ -285,14 +324,21 @@ export function restoreTierExclusions(
     return out
   }
   if (prefixes.length === 0) return out
+  // Every prefix and every folder above one, so a task looks its own path up:
+  // a root output per package made testing each prefix packages squared.
+  const written = new Set(prefixes)
+  const above = new Set<string>()
+  for (const p of written) for (const a of foldersAbove(p)) above.add(a)
   const reaches = (dir: string): boolean =>
     dir === '' ||
-    prefixes.some((p) => p === dir || p.startsWith(`${dir}/`) || dir.startsWith(`${p}/`))
+    written.has(dir) ||
+    above.has(dir) ||
+    foldersAbove(dir).some((a) => written.has(a))
   const dependants = new Map<string, string[]>()
   for (const node of nodes.values()) {
     const dir = relPosix(workspaceRoot, node.projectDir)
     const wsInputs = node.config.inputs?.workspaceFiles ?? []
-    if (reaches(dir) || (wsInputs.length > 0 && workspaceInputsReach(wsInputs, prefixes))) {
+    if (reaches(dir) || wsInputs.some((g) => !g.startsWith('!') && reaches(literalPrefix(g)))) {
       out.add(node.id)
     }
     for (const dep of node.deps) {

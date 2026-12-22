@@ -440,7 +440,7 @@ describe('a task the far machine gives back', () => {
     expect([r.ok, attempts?.count, attempts?.failed?.length]).toEqual([false, 2, 1])
   })
 
-  it("knows what the failed try changed: a found file no retry puts back isn't saved", async () => {
+  it('puts back what the failed try changed, as a retry here does', async () => {
     // No package.json on the far machine: the first try fails there.
     const gen = task([], 'test -e package.json && echo o > out/o', ', retries: 1').replace(
       'dist/**',
@@ -456,7 +456,7 @@ describe('a task the far machine gives back', () => {
     }
     const r = await vx(['a#build'])
     expect(r.ok).toBe(true)
-    expect(r.said.join('\n')).toContain('a failed attempt changed or removed a file it found')
+    expect(read('a/out/keep')).toBe('as committed\n')
   })
 
   it('saves nothing below a task whose outputs never come here', async () => {

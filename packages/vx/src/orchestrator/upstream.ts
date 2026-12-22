@@ -163,3 +163,79 @@ const ordered = (outcomes: readonly (TaskOutcome | undefined)[]): TaskOutcome[] 
   outcomes
     .filter((o) => o !== undefined)
     .sort((a, b) => (a.node.id < b.node.id ? 1 : a.node.id > b.node.id ? -1 : 0))
+
+/** Every task `id` depends on, transitively. */
+export function tasksUnder(nodes: ReadonlyMap<string, TaskNode>, id: string): ReadonlySet<string> {
+  const seen = new Set<string>()
+  const stack = [id]
+  for (let at = stack.pop(); at !== undefined; at = stack.pop())
+    for (const d of nodes.get(at)?.deps ?? [])
+      if (!seen.has(d)) {
+        seen.add(d)
+        stack.push(d)
+      }
+  return seen
+}
+
+/**
+ * By task id, the tasks that run after it and add to the outputs of one it
+ * depends on (`addsToOutputsOf`): what they left there is an earlier run's.
+ * Asked per writer, down to the depth of what it adds to: a walk of each
+ * task's whole closure is tasks².
+ */
+export function laterWritersOf(
+  nodes: ReadonlyMap<string, TaskNode>,
+): ReadonlyMap<string, readonly TaskNode[]> {
+  const later = new Map<string, TaskNode[]>()
+  const writers = [...nodes.values()].filter((n) => (n.addsToOutputsOf?.length ?? 0) > 0)
+  if (writers.length === 0) return later
+  const depths = depthsOf(nodes)
+  for (const w of writers) {
+    const targets = new Set(w.addsToOutputsOf)
+    const floor = Math.min(...[...targets].map((t) => depths.get(t) ?? 0))
+    // Post-order, so each task is judged once everything under it is.
+    const reaches = new Map<string, boolean>()
+    const stack: [id: string, done: boolean][] = [[w.id, false]]
+    for (let at = stack.pop(); at !== undefined; at = stack.pop()) {
+      const [id, done] = at
+      const deps = nodes.get(id)?.deps ?? []
+      if (done) {
+        if (!deps.some((d) => targets.has(d) || reaches.get(d) === true)) continue
+        reaches.set(id, true)
+        if (id === w.id) continue
+        const list = later.get(id)
+        if (list === undefined) later.set(id, [w])
+        else list.push(w)
+        continue
+      }
+      if (reaches.has(id)) continue
+      reaches.set(id, false)
+      stack.push([id, true])
+      for (const d of deps)
+        if (!reaches.has(d) && (depths.get(d) ?? 0) > floor) stack.push([d, false])
+    }
+  }
+  return later
+}
+
+/** Each task's longest path to a task with no dependencies. */
+function depthsOf(nodes: ReadonlyMap<string, TaskNode>): Map<string, number> {
+  const depths = new Map<string, number>()
+  for (const root of nodes.keys()) {
+    const stack: [id: string, done: boolean][] = [[root, false]]
+    for (let at = stack.pop(); at !== undefined; at = stack.pop()) {
+      const [id, done] = at
+      if (depths.has(id)) continue
+      const deps = nodes.get(id)?.deps ?? []
+      if (done) {
+        let depth = 0
+        for (const d of deps) depth = Math.max(depth, (depths.get(d) ?? 0) + 1)
+        depths.set(id, depth)
+        continue
+      }
+      stack.push([id, true])
+      for (const d of deps) if (!depths.has(d)) stack.push([d, false])
+    }
+  }
+  return depths
+}

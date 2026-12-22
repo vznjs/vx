@@ -23,7 +23,7 @@ function recordGuard(dir: string): string {
     const spawnOrig = Bun.spawn
     Bun.spawn = (cmd, opts) => {
       const child = spawnOrig(cmd, opts)
-      if (opts?.argv0 === 'vx-group-guard')
+      if (cmd.includes('vx-group-guard'))
         require('node:fs').writeFileSync(${JSON.stringify(path.join(dir, 'guard.pid'))}, String(child.pid))
       return child
     }
@@ -143,7 +143,7 @@ it('a task spawned after the guard died still runs, and is handed no guard', asy
     let guard
     Bun.spawn = (cmd, opts) => {
       const child = spawn(cmd, opts)
-      if (opts?.argv0 === 'vx-group-guard') guard = child
+      if (cmd.includes('vx-group-guard')) guard = child
       return child
     }
     const { guardLine, spawnGuarded } = await import(${JSON.stringify(KILL_TREE)})
