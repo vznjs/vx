@@ -179,7 +179,7 @@ function rebuilt(
   return nodes
 }
 
-const DEPENDENTS_MEMO_VERSION = 'dependents-memo-v1'
+const DEPENDENTS_MEMO_VERSION = 'dependents-memo-v2'
 
 /** The graph's edges are in the row's id (its token); which nodes this run kept, here. */
 const COUNT_PARTS = memoParts<{ nodes: ReadonlyMap<string, TaskNode> }>({

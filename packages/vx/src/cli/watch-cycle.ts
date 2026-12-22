@@ -6,7 +6,7 @@
 // stopped.
 
 import { CYCLE_INTERRUPT, type CoreRunOptions } from '../orchestrator/index.js'
-import { createEventBus } from '../report/index.js'
+import { createEventBus, hearsReplay, type RunEvent } from '../report/index.js'
 
 export interface WatchCycle {
   /** The options for this cycle's run: its own bus and a stop of its own beside watch's. */
@@ -36,7 +36,7 @@ export function watchCycle(
   let tasks: number | undefined
   const waitsOnReadiness = (): boolean =>
     active.size > 0 && [...active.values()].every((persistent) => persistent)
-  bus.subscribe((e) => {
+  const hear = (e: RunEvent): void => {
     if (e.kind === 'run:start') tasks = e.info.total
     else if (e.kind === 'task:start' && e.node.config.exec !== undefined) {
       active.set(e.node.id, e.node.config.exec.persistent !== undefined)
@@ -44,7 +44,8 @@ export function watchCycle(
     } else if (e.kind === 'task:complete') active.delete(e.node.id)
     else return
     if (waitsOnReadiness()) onWaiting()
-  })
+  }
+  bus.subscribe(hearsReplay(hear, () => false))
   return {
     opts: { ...opts, bus, footer: false, signal: AbortSignal.any([stop, own.signal]) },
     waitsOnReadiness,

@@ -60,6 +60,7 @@ const restore = (hash: string, hit: CacheEntry) =>
         workspaceRoot: b.root,
         cache: b.cache,
         runStartHrTimeNs: process.hrtime.bigint(),
+        runStartedAtMs: Date.now(),
         keyedProjects: () => new Set<string>(),
       },
       log: quiet,

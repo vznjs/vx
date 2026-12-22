@@ -62,6 +62,7 @@ export {
 } from './executor.js'
 
 export { primeSpares, warmSpares } from './warm-shell.js'
+export { outerRunEnded } from './kill-tree.js'
 // The process primitives the sandbox runs a task with. `sandbox` is their
 // only reader outside this module (tests/module-boundaries.test.ts).
 export {

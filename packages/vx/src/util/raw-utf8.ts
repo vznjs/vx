@@ -7,10 +7,8 @@
 // bytes again. Valid UTF-8 takes the native decoder alone: the escape walk
 // runs only when it refused the bytes.
 
-const LOSSY = new TextDecoder('utf-8', { ignoreBOM: true })
 const FATAL = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 const ENCODER = new TextEncoder()
-const REPLACEMENT = Uint8Array.of(0xef, 0xbf, 0xbd)
 
 /** The length of the valid UTF-8 sequence at `i`, or 0 when its first byte is not one. */
 function sequenceAt(b: Uint8Array, i: number): number {
@@ -34,22 +32,42 @@ function sequenceAt(b: Uint8Array, i: number): number {
   return 0
 }
 
+/** Code units turned to text in one call: well under the engine's argument limit. */
+const UNITS = 8192
+
+/**
+ * One pass into code units: a decode and a string per run between two bad
+ * bytes made 16 MB of Latin-1 text cost 1.2 s.
+ */
 function escapeDecode(b: Uint8Array): string {
+  const units = new Uint16Array(UNITS)
   let out = ''
-  let run = 0
-  let i = 0
-  while (i < b.length) {
-    const n = sequenceAt(b, i)
-    if (n > 0) {
-      i += n
-      continue
+  let n = 0
+  for (let i = 0; i < b.length;) {
+    if (n > UNITS - 2) {
+      out += String.fromCharCode.apply(null, units.subarray(0, n) as unknown as number[])
+      n = 0
     }
-    if (i > run) out += LOSSY.decode(b.subarray(run, i))
-    out += String.fromCharCode(0xdc00 + b[i]!)
-    i++
-    run = i
+    const len = sequenceAt(b, i)
+    const c = b[i]!
+    if (len === 0) units[n++] = 0xdc00 + c
+    else if (len === 1) units[n++] = c
+    else if (len === 2) units[n++] = ((c & 0x1f) << 6) | (b[i + 1]! & 0x3f)
+    else if (len === 3)
+      units[n++] = ((c & 0x0f) << 12) | ((b[i + 1]! & 0x3f) << 6) | (b[i + 2]! & 0x3f)
+    else {
+      const point =
+        (((c & 0x07) << 18) |
+          ((b[i + 1]! & 0x3f) << 12) |
+          ((b[i + 2]! & 0x3f) << 6) |
+          (b[i + 3]! & 0x3f)) -
+        0x10000
+      units[n++] = 0xd800 | (point >> 10)
+      units[n++] = 0xdc00 | (point & 0x3ff)
+    }
+    i += len === 0 ? 1 : len
   }
-  return run === 0 ? LOSSY.decode(b) : out + LOSSY.decode(b.subarray(run))
+  return out + String.fromCharCode.apply(null, units.subarray(0, n) as unknown as number[])
 }
 
 /** `bytes` as text, each byte that is not UTF-8 kept as its escape. */
@@ -115,33 +133,31 @@ export function rawBytes(text: string): string | Uint8Array {
 /** `text` as UTF-8 bytes, each escape back as its byte. */
 export function rawEncode(text: string): Uint8Array {
   if ((text as string & { isWellFormed(): boolean }).isWellFormed()) return ENCODER.encode(text)
-  const parts: Uint8Array[] = []
-  let size = 0
-  const add = (p: Uint8Array): void => {
-    parts.push(p)
-    size += p.byteLength
-  }
-  let start = 0
+  const out = new Uint8Array(text.length * 3)
+  let at = 0
   for (let i = 0; i < text.length; i++) {
     const c = text.charCodeAt(i)
-    if (c < 0xd800 || c > 0xdfff) continue
-    if (c <= 0xdbff) {
-      const d = text.charCodeAt(i + 1)
+    if (c < 0x80) out[at++] = c
+    else if (c >= 0xdc80 && c <= 0xdcff) out[at++] = c - 0xdc00
+    else if (c < 0x800) {
+      out[at++] = 0xc0 | (c >> 6)
+      out[at++] = 0x80 | (c & 0x3f)
+    } else {
+      const d = c >= 0xd800 && c <= 0xdbff ? text.charCodeAt(i + 1) : 0
       if (d >= 0xdc00 && d <= 0xdfff) {
+        const point = 0x10000 + ((c & 0x3ff) << 10) + (d & 0x3ff)
+        out[at++] = 0xf0 | (point >> 18)
+        out[at++] = 0x80 | ((point >> 12) & 0x3f)
+        out[at++] = 0x80 | ((point >> 6) & 0x3f)
+        out[at++] = 0x80 | (point & 0x3f)
         i++
         continue
       }
+      const unit = c >= 0xd800 && c <= 0xdfff ? 0xfffd : c
+      out[at++] = 0xe0 | (unit >> 12)
+      out[at++] = 0x80 | ((unit >> 6) & 0x3f)
+      out[at++] = 0x80 | (unit & 0x3f)
     }
-    if (i > start) add(ENCODER.encode(text.slice(start, i)))
-    add(c >= 0xdc80 && c <= 0xdcff ? Uint8Array.of(c - 0xdc00) : REPLACEMENT)
-    start = i + 1
   }
-  if (start < text.length) add(ENCODER.encode(text.slice(start)))
-  const out = new Uint8Array(size)
-  let at = 0
-  for (const p of parts) {
-    out.set(p, at)
-    at += p.byteLength
-  }
-  return out
+  return out.slice(0, at)
 }
