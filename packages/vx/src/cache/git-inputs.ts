@@ -1425,7 +1425,15 @@ export function runGitLsFiles(cwd: string, env = gitEnv()): GitLsResult {
   const nested = expandNestedRepos(cwd, parsed.files, parsed.gitlinks)
   parsed.files = nested.files
   parsed.undecodable.push(...nested.undecodable)
+  // Git prints untracked files before the tracked ones. Out of order, a task
+  // whose globs name one folder still went through every path (`scanIndexes`).
+  parsed.files = inOrder(parsed.files)
   return parsed
+}
+
+function inOrder(files: string[]): string[] {
+  for (let i = 1; i < files.length; i++) if (files[i - 1]! > files[i]!) return files.toSorted()
+  return files
 }
 
 /**
