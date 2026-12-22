@@ -16,6 +16,7 @@ import {
 } from './helpers/orchestrator-fixture.js'
 import { run } from './helpers/orchestrator.js'
 import { gitIn } from './helpers/workspace.js'
+import { Cache } from '../src/cache/index.js'
 import { relPosix } from '../src/util/index.js'
 
 let f: Fixture
@@ -452,3 +453,33 @@ for (const [kind, make] of [
     },
     TIMEOUT,
   )
+
+it('a restore that fails puts back the committed link it was replacing', async () => {
+  const project = path.join(f.root, 'p')
+  const icons = path.join(project, 'dist/icons')
+  await mkdir(icons, { recursive: true })
+  const out = path.join(icons, 'a.svg')
+  // Past what the index holds inline: the artifact is a folder that can lose a file.
+  await writeFile(out, crypto.getRandomValues(new Uint8Array(60_000)))
+  const store = path.join(f.root, 'store')
+  const cache = new Cache(store)
+  const hash = 'a'.repeat(16)
+  try {
+    await cache.save({
+      hash,
+      projectDir: project,
+      outputFiles: [out],
+      entry: { taskId: 'p#build', command: 'build', durationMs: 1, stdout: '' },
+    })
+    await rm(path.join(store, `${hash}.tree`, 'dist/icons/a.svg'))
+    await rm(icons, { recursive: true })
+    symlinkSync('../src', icons)
+    await expect(
+      cache.restoreOutputs(hash, project, f.root, { files: ['dist/**'], workspaceFiles: [] }),
+    ).rejects.toThrow('missing from its stored tree')
+    expect(readdirSync(path.join(project, 'dist'))).toEqual(['icons'])
+    expect(lstatSync(icons).isSymbolicLink()).toBe(true)
+  } finally {
+    cache.close()
+  }
+})

@@ -409,6 +409,18 @@ it('reads AUDIENCE as its origin, without the blanks around it', async () => {
   }
 })
 
+it('refuses to start with an upload limit past what S3 takes at once', () => {
+  const cli = Bun.spawnSync(['bun', `${import.meta.dir}/../src/bun.ts`, '--port', '0'], {
+    env: { ...process.env, S3_BUCKET: 'b', ALLOW: ALLOW_VAR, MAX_UPLOAD_BYTES: '5368709121' },
+    stderr: 'pipe',
+    timeout: 10_000,
+  })
+  expect([cli.exitCode, Bun.stripANSI(cli.stderr.toString()).split('\n')[0]]).toEqual([
+    2,
+    '✗ vx-cache-server  MAX_UPLOAD_BYTES: S3 takes at most 5368709120 bytes in one upload, not 5368709121',
+  ])
+})
+
 it('refuses to start with an AUDIENCE that is no URL', () => {
   const cli = Bun.spawnSync(['bun', `${import.meta.dir}/../src/bun.ts`, '--port', '0'], {
     env: {

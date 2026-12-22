@@ -273,10 +273,10 @@ const QUEUED_WAITS = 5
 /** An upload's body is handed to the fetch in slices this long, so its pace can be read. */
 const SLICE_BYTES = 64 * 1024
 
-/** What a layer's transfers moved between them, and the bytes of the uploads not answered yet. */
+/** What a layer's transfers of one direction moved between them, and how many are open. */
 interface Line {
   moved: number
-  sending: number
+  open: number
 }
 
 /**
@@ -293,12 +293,16 @@ function pace(
   const floor = (FLOOR_BYTES_PER_S * ms) / 1000
   let got = 0
   let before = line.moved
+  let beside = ++line.open
   const window = setInterval(() => {
     // The layer's transfers share the line, so they are held to it together:
-    // 64 on a 6 MB/s one were each cut for their share of it.
+    // 64 on a 6 MB/s one were each cut for their share of it. Each alone owes
+    // a quarter of an even share, or a trickle beside busy ones was never cut.
     const all = line.moved - before
     before = line.moved
-    if (got === 0 || all < floor)
+    const own = floor / (4 * Math.max(beside, line.open))
+    beside = line.open
+    if (got < own || all < floor)
       controller.abort(
         new Error(
           got === 0 ? `no bytes in ${ms} ms` : `${got} bytes in ${ms} ms, under 1 MiB a second`,
@@ -307,7 +311,12 @@ function pace(
     got = 0
   }, ms)
   window.unref()
-  const stop = () => clearInterval(window)
+  let open = true
+  const stop = () => {
+    clearInterval(window)
+    if (open) line.open--
+    open = false
+  }
   controller.signal.addEventListener('abort', stop, { once: true })
   return {
     moved: (bytes) => {
@@ -699,7 +708,11 @@ export class VxCacheLayer implements RemoteCacheLayer {
     }
   }
 
-  private readonly line: Line = { moved: 0, sending: 0 }
+  // Apart: a busy upload does not stand in for a download that trickles.
+  private readonly down: Line = { moved: 0, open: 0 }
+  private readonly up: Line = { moved: 0, open: 0 }
+  /** The bytes of the uploads not answered yet. */
+  private sending = 0
 
   private async ask(
     path: string,
@@ -725,7 +738,7 @@ export class VxCacheLayer implements RemoteCacheLayer {
     const arm = () => {
       if (answer !== undefined) return
       // Its last bytes wait in the socket behind the others' on the same line.
-      const queued = size === 0 ? 0 : ((this.line.sending - size) / FLOOR_BYTES_PER_S) * 1000
+      const queued = size === 0 ? 0 : ((this.sending - size) / FLOOR_BYTES_PER_S) * 1000
       const wait = Math.max(ms, Math.min(queued, QUEUED_WAITS * ms))
       answer = setTimeout(
         () => controller.abort(new Error(`no answer within ${Math.round(wait)} ms`)),
@@ -735,9 +748,9 @@ export class VxCacheLayer implements RemoteCacheLayer {
     }
     const sending =
       init.paced === true && init.body instanceof Blob
-        ? paced(init.body, controller, ms, this.line, arm)
+        ? paced(init.body, controller, ms, this.up, arm)
         : undefined
-    this.line.sending += size
+    this.sending += size
     if (sending === undefined) arm()
     const url = `${this.config.url}${path}`
     const noAnswer = (err: unknown) => {
@@ -779,7 +792,7 @@ export class VxCacheLayer implements RemoteCacheLayer {
     })
       .finally(() => {
         clearTimeout(unheard)
-        this.line.sending -= size
+        this.sending -= size
       })
       .catch(noAnswer)
     if (res === undefined) return undefined
@@ -796,7 +809,7 @@ export class VxCacheLayer implements RemoteCacheLayer {
     this.limits = limitsNamed(res) ?? this.limits
     if (init.streamed === true) {
       clearTimeout(answer)
-      res = streamed(res, controller, ms, this.line)
+      res = streamed(res, controller, ms, this.down)
     }
     if (init.write === true && res.status === 403) {
       const first = !this.writesRefused

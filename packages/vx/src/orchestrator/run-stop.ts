@@ -34,6 +34,11 @@ type Child = ReturnType<typeof Bun.spawn>
  */
 export const CYCLE_INTERRUPT = 'vx:cycle-interrupt'
 
+/** A stopped run's time for its finished tasks' uploads: 3 s where `run.pluginTimeout` is off. */
+export function stoppedUploadsMs(): number {
+  return teardownTimeoutMs() || 3_000
+}
+
 export interface RunStop {
   readonly signal: AbortSignal
   readonly liveChildren: Set<Child>
@@ -151,7 +156,10 @@ export function runStop(args: {
     // The grace, then the finished tasks' uploads, one flush and each teardown
     // at their own bound, and slack for the summary and the cache close.
     boundMs:
-      killGraceMs(SIGNAL_SHUTDOWN_GRACE_MS) + teardownTimeoutMs() * (2 + args.teardowns) + 2_000,
+      killGraceMs(SIGNAL_SHUTDOWN_GRACE_MS) +
+      stoppedUploadsMs() +
+      teardownTimeoutMs() * (1 + args.teardowns) +
+      2_000,
   })
   let aborting: Promise<void> | undefined
   const onAbort = (): void => {

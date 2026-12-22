@@ -923,7 +923,8 @@ export async function discardEntry(ix: StoreIndex, hash: string): Promise<void> 
 /**
  * Take away a file or link that stands where the entry has a folder. The clean
  * keeps a committed one: the file failed every hit, and the link took the
- * entry's files to its target, over the sources there.
+ * entry's files to its target, over the sources there. Each is moved aside,
+ * into `aside`, until the restore ends (`settleAside`).
  */
 function clearFolderPlaces(
   rows: readonly OutputFileRow[],
@@ -932,6 +933,7 @@ function clearFolderPlaces(
   outputs: DeclaredOutputs,
   accept: (name: string) => boolean,
   walkedAbsent: ReadonlySet<string> | undefined,
+  aside: Map<string, string>,
 ): void {
   /** Each folder of a row, and whether anything can stand below it. */
   const seen = new Map<string, boolean>()
@@ -960,8 +962,26 @@ function clearFolderPlaces(
     // A link that is the declared output folder itself is the user's: followed.
     const declared = ws ? outputs.workspaceFiles : outputs.files
     if (st.isSymbolicLink() && declared?.some((g) => g === rel || g === `${rel}/`)) return true
-    rmSync(at)
+    const to = siblingTemp(at)
+    renameSync(at, to)
+    aside.set(at, to)
     return false
+  }
+}
+
+/** What `clearFolderPlaces` moved: gone once the entry is in, back in its place where it is not. */
+function settleAside(aside: ReadonlyMap<string, string>, restored: boolean): void {
+  for (const [at, to] of aside) {
+    if (restored) {
+      rmSync(to, { force: true })
+      continue
+    }
+    try {
+      rmSync(at, { recursive: true, force: true })
+      renameSync(to, at)
+    } catch {
+      // The restore's own failure is what the task is told.
+    }
   }
 }
 
@@ -1055,6 +1075,8 @@ async function restoreOutputsOnce(
   // both.
   const tree = treeIno === undefined ? undefined : treePathOf(ix, hash)
   const written = new Dated(outputs?.datedAt)
+  const aside = new Map<string, string>()
+  let restored = false
   const endExtract = span('restore: extract')
   try {
     // Every step is async on purpose: a synchronous small restore is 2× faster
@@ -1064,7 +1086,7 @@ async function restoreOutputsOnce(
     // attempt may have laid something since.
     const walkedAbsent = fresh ? undefined : outputs?.absent
     if (outputs !== undefined)
-      clearFolderPlaces(rows, projectDir, workspaceRoot, outputs, accept!, walkedAbsent)
+      clearFolderPlaces(rows, projectDir, workspaceRoot, outputs, accept!, walkedAbsent, aside)
     if (tree !== undefined) {
       await restoreTree(
         ix,
@@ -1117,6 +1139,7 @@ async function restoreOutputsOnce(
       (a, b) => b[0].length - a[0].length,
     )
     for (const [dir, mode] of dirModes) await chmod(dir, restoredMode(mode))
+    restored = true
   } catch (err) {
     // A UserError here is the extractor naming the tree's fault (an
     // output directory that links out of the project).
@@ -1253,6 +1276,7 @@ async function restoreOutputsOnce(
     }
     throw new CorruptArtifactError(hash, 'artifact is not a readable archive', err)
   } finally {
+    settleAside(aside, restored)
     endExtract()
   }
 }

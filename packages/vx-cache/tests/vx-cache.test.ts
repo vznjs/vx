@@ -691,7 +691,7 @@ describe('download deadline', () => {
       },
     })
   }
-  const slowLayer = (url: string) => {
+  const slowLayer = (url: string, send?: (url: string, init: RequestInit) => Promise<Response>) => {
     const c = new VxCacheLayer(
       {
         url,
@@ -702,7 +702,7 @@ describe('download deadline', () => {
         issuer: GITHUB,
         repository: REPO,
       },
-      fetch,
+      (send ?? fetch) as typeof fetch,
       { VX_CACHE_TOKEN: 't' },
     )
     c.refs = [MAIN]
@@ -739,6 +739,26 @@ describe('download deadline', () => {
       expect(got!.body.text()).rejects.toThrow(/^\d+ bytes in 200 ms, under 1 MiB a second$/)
     } finally {
       await s.stop(true)
+    }
+  })
+
+  // The transfers are held to the floor together, so a trickle beside a busy
+  // one was never cut and held the run as long as the busy ones went on.
+  it('ends a body trickling in beside one that arrives at its pace', async () => {
+    const busy = slow(40, 50, Infinity, 128 * 1024)
+    const s = slow(1000, 20)
+    let at = s.url.href
+    const c = slowLayer('http://127.0.0.1:1', (_, init) => fetch(at, init))
+    try {
+      const trickle = (await c.get('aa'))!.body.text()
+      at = busy.url.href
+      const other = (await c.get('bb'))!.body.text()
+      const first = await Promise.race([trickle.catch((e: Error) => e.message), other])
+      expect(first).toMatch(/^\d+ bytes in 200 ms, under 1 MiB a second$/)
+      expect(await other).toHaveLength(40 * 128 * 1024)
+    } finally {
+      await s.stop(true)
+      await busy.stop(true)
     }
   })
 })

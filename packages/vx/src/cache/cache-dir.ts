@@ -20,6 +20,7 @@ import {
 import path from 'node:path'
 import {
   closeDb,
+  hasMoved,
   indexFileIn,
   type IndexKind,
   indexNames,
@@ -422,40 +423,50 @@ export async function holdStore(
   storeDir: string,
   log: (line: string) => void,
 ): Promise<() => void> {
-  const index = indexFileIn(storeDir, 'store')
-  if (!existsSync(index)) return () => {}
-  const shared = isSharedIndex(index)
-  const file = shared ? path.join(storeDir, STORE_LOCK) : index
+  // Each index there, not only this machine's: a container's clean of a store
+  // the host builds in asked its own alone, and deleted the host's.
+  const files = indexNames('store')
+    .filter((n) => n.endsWith('.db') && existsSync(path.join(storeDir, n)))
+    .map((n) => path.join(storeDir, isSharedIndex(n) ? STORE_LOCK : n))
   const started = performance.now()
   let said = false
   for (;;) {
-    let db: Database
-    try {
-      // Never made here: a clean that won the store deletes it, and this
-      // one then has nothing to wait for.
-      db = openNamed(shared ? soleName(file) : file, shared)
-      db.exec('PRAGMA busy_timeout = 0')
-      db.exec('PRAGMA locking_mode = EXCLUSIVE')
-    } catch {
-      return () => {}
-    }
-    try {
-      db.exec('BEGIN EXCLUSIVE')
-      return () => closeDb(db)
-    } catch (err) {
-      // Closed before the next try: in exclusive locking mode a failed try
-      // keeps the shared lock it got, so two cleans waiting on one run each
-      // still saw the other once the run closed, and waited forever.
-      closeDb(db)
-      // Not a store SQLite reads: nothing opens it to wait for.
-      if ((err as { code?: string }).code !== 'SQLITE_BUSY') return () => {}
-    }
+    const held: Database[] = []
+    const release = (): void => held.forEach((db) => closeDb(db))
+    if (files.every((file) => holdAlone(file, held))) return release
+    release()
     if (!said && performance.now() - started >= 1_000) {
       said = true
       log(`[vx] waiting for another vx process using the cache store ${storeDir} to finish…`)
     }
     // Jittered: two waiters trying in step would each meet the other's try.
     await Bun.sleep(25 + Math.random() * 50)
+  }
+}
+
+/** Hold `file` alone, into `held`: false while another connection has it open. */
+function holdAlone(file: string, held: Database[]): boolean {
+  let db: Database
+  try {
+    // Never made here, but for a lock no run of this vx made yet: a clean that
+    // won the store deletes it, and this one then has nothing to wait for.
+    db = openNamed(soleName(file), path.basename(file) === STORE_LOCK)
+    db.exec('PRAGMA busy_timeout = 0')
+    db.exec('PRAGMA locking_mode = EXCLUSIVE')
+  } catch {
+    return true
+  }
+  try {
+    db.exec('BEGIN EXCLUSIVE')
+    held.push(db)
+    return true
+  } catch (err) {
+    // Closed before the next try: in exclusive locking mode a failed try
+    // keeps the shared lock it got, so two cleans waiting on one run each
+    // still saw the other once the run closed, and waited forever.
+    closeDb(db)
+    // Not a store SQLite reads: nothing opens it to wait for.
+    return (err as { code?: string }).code !== 'SQLITE_BUSY'
   }
 }
 
@@ -467,15 +478,19 @@ const STORE_LOCK = 'store.lock'
  * answers SQLITE_BUSY, as the store's own file does under WAL.
  */
 export function joinStore(storeDir: string): Database {
-  const db = new Database(path.join(storeDir, STORE_LOCK))
-  try {
-    db.exec('PRAGMA busy_timeout = 1000')
-    db.exec('BEGIN')
-    db.query('SELECT count(*) FROM sqlite_master').get()
-    return db
-  } catch (err) {
+  for (;;) {
+    const db = new Database(path.join(storeDir, STORE_LOCK))
+    try {
+      db.exec('PRAGMA busy_timeout = 1000')
+      db.exec('BEGIN')
+      db.query('SELECT count(*) FROM sqlite_master').get()
+      // Deleted by a clean between the open and the lock: a hold no clean sees.
+      if (!hasMoved(db, 'main')) return db
+    } catch (err) {
+      closeDb(db)
+      throw err
+    }
     closeDb(db)
-    throw err
   }
 }
 

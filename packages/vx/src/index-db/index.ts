@@ -2,6 +2,7 @@
 // memos (memo) and the run history (history). Below all three, so none of
 // them reaches another for the tables they share.
 export {
+  hasMoved,
   INDEX_SIDES,
   indexFileIn,
   type IndexKind,

@@ -21,6 +21,7 @@ import {
   createTables,
   INDEX_SIDES,
   indexFileIn,
+  hasMoved,
   inHashes,
   KeyRowWriter,
   lazyStatement,
@@ -58,9 +59,6 @@ import { WalCheckpointer } from './checkpointer.js'
 import { repoFacts } from './git-inputs.js'
 import { distrustLastBoot } from './last-boot.js'
 import { joinStore, openCacheDir, storeBlocked } from './cache-dir.js'
-
-/** Asks whether an open database file is still the one at its name (`attachStore`). */
-const SQLITE_FCNTL_HAS_MOVED = 20
 
 /**
  * An artifact or temp without an `entries` row is never reaped younger than
@@ -469,7 +467,7 @@ export class StoreIndex {
   /** The damaged index files this open replaced, a line each (`openIndex`). */
   replaced: readonly string[] = []
   /** An index file a later read found damaged: dropped at the close (`dropDamaged`). */
-  damaged: string | undefined
+  damaged: { readonly file: string; readonly ino: number } | undefined
   /** The store's index file, on this machine. */
   readonly storeFile: string | undefined
   /** This run's hold on a store kept without WAL (`joinStore`). */
@@ -538,11 +536,13 @@ export class StoreIndex {
     // SQLite makes its file 0644 whatever the umask, so in a checkout a group
     // shares (`umask 002`) only the first user could write it. An empty file is
     // a new database to SQLite, and `-wal` and `-shm` take its mode.
+    // Only one not there: closing a descriptor of a standing index drops every
+    // lock this process holds on it, another open of it included.
     if (early === undefined && !memory && this.writeBlocked === null) {
       try {
-        closeSync(openSync(dbFile, 'a', 0o666))
+        closeSync(openSync(dbFile, 'wx', 0o666))
       } catch {
-        // The open below names why.
+        // There already, or the open below names why.
       }
     }
     try {
@@ -850,8 +850,20 @@ export class StoreIndex {
         )
         .run(CACHE_VERSION)
     }
-    if (this.writeBlocked === null && !this.inspecting)
-      distrustLastBoot(this.db, (hash) => treePathOf(this, hash), BUSY_TIMEOUT_MS)
+    if (this.writeBlocked === null && !this.inspecting) {
+      try {
+        distrustLastBoot(this.db, (hash) => treePathOf(this, hash), BUSY_TIMEOUT_MS)
+      } catch (err) {
+        // A full disk takes no mark: the next open looks again.
+        if (isIndexFull(err)) return
+        const fault = unreadableIndex(err)
+          ? unreadableIndexError(unreadableFile(this), err)
+          : openFault(dbFile, err)
+        closeDb(this.db)
+        if (this.storeHold !== undefined) closeDb(this.storeHold)
+        throw fault
+      }
+    }
   }
 }
 
@@ -994,8 +1006,13 @@ function attachStore(
     for (let retried = false; ;) {
       // The attach reads the store's schema: its first lock on it.
       if (!inspecting) ix.db.exec('PRAGMA busy_timeout = 1000')
-      if (shared && !inspecting) ix.storeHold ??= joinStore(storeDir)
       try {
+        // Taken again on each try: the store's lock went with the store.
+        if (shared && !inspecting) {
+          if (ix.storeHold !== undefined) closeDb(ix.storeHold)
+          ix.storeHold = undefined
+          ix.storeHold = joinStore(storeDir)
+        }
         ix.db.prepare('ATTACH DATABASE ? AS store').run(absent ? ':memory:' : sqliteName(storeFile))
       } catch (err) {
         // A file whose directory went: SQLite cannot open its -wal there.
@@ -1026,10 +1043,7 @@ function attachStore(
       if (!inspecting) ix.db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
       toWal(ix.db, 'store', shared)
       if (inspecting) break
-      // One stat, SQLite's: is the file open still the one at its name?
-      const moved = new Int32Array(2)
-      ix.db.fileControl('store', SQLITE_FCNTL_HAS_MOVED, moved)
-      if (moved[0] === 0) break
+      if (!hasMoved(ix.db, 'store')) break
       ix.db.exec('DETACH DATABASE store')
       const refused = remake(storeDir)
       if (refused !== null) throw new Error(`${storeFile} was deleted, and ${refused}`)
@@ -1306,18 +1320,24 @@ export function historyFilesOf(ix: StoreIndex): { index: string; store?: string 
 export function indexErrorOf(ix: StoreIndex, err: unknown): unknown {
   if (!unreadableIndex(err)) return err
   const file = unreadableFile(ix)
-  if (!ix.inspecting && ix.writeBlocked === null) ix.damaged = file
+  if (!ix.inspecting && ix.writeBlocked === null) {
+    const ino = hasMoved(ix.db, file === ix.dbFile ? 'main' : 'store')
+      ? undefined
+      : statOrAbsent(file)?.ino
+    if (ino !== undefined) ix.damaged ??= { file, ino }
+  }
   return unreadableIndexError(file, err)
 }
 
 /**
  * A page the open does not read was damaged: the file goes with this run's
  * close, so the next one starts a new index where it failed the same tasks.
+ * Only that file: another run may have put a sound one at its name since.
  */
 export function dropDamaged(ix: StoreIndex): void {
   if (ix.damaged === undefined) return
   try {
-    dropIndexFile(ix.damaged)
+    if (statOrAbsent(ix.damaged.file)?.ino === ix.damaged.ino) dropIndexFile(ix.damaged.file)
   } catch {
     // Gone already, or not this user's: the next open says so.
   }

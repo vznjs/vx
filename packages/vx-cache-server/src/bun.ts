@@ -27,6 +27,9 @@ const USAGE = `usage: vx-cache-server [--port 8080] [--host 0.0.0.0]
 const AGAIN_STATUS = new Set([500, 503])
 const S3_TRIES = 3
 
+/** The most one PUT may carry on S3, 5 GiB: a larger artifact failed at the bucket, 502. */
+const S3_MAX_PUT = 5 * 1024 ** 3
+
 /**
  * An S3-compatible bucket through Bun's S3 client. Reads go through a
  * presigned URL: one request answers a GET's bytes and size, or its 404,
@@ -228,6 +231,10 @@ function main(argv: string[]): void {
   } catch (err) {
     fail((err as Error).message)
   }
+  if (limits.maxUploadBytes > S3_MAX_PUT)
+    fail(
+      `MAX_UPLOAD_BYTES: S3 takes at most ${S3_MAX_PUT} bytes in one upload, not ${limits.maxUploadBytes}`,
+    )
   // Bun's client signs for any endpoint: `ftp://x` as https://x, and one no
   // URL can hold for a host no request reaches, each request then a 502.
   for (const name of ['S3_ENDPOINT', 'AWS_ENDPOINT']) {

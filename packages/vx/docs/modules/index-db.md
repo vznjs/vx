@@ -62,6 +62,7 @@ export function indexNames(kind: IndexKind): string[]
 export function sqliteName(file: string): string // an index's, by `isSharedIndex`
 export function soleName(file: string): string // any file locked alone
 export function openNamed(name: string, create: boolean): Database
+export function hasMoved(db: Database, schema: 'main' | 'store'): boolean // its file is no longer the one at its name
 ```
 
 ## `src/index-db/key-rows.ts` — a key's components, its long file list shared

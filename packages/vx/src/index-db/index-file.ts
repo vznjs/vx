@@ -56,6 +56,16 @@ export function soleName(file: string): string {
 
 const { SQLITE_OPEN_READWRITE, SQLITE_OPEN_CREATE, SQLITE_OPEN_URI } = constants
 
+/** SQLite's own stat (`SQLITE_FCNTL_HAS_MOVED`), which bun:sqlite does not name. */
+const HAS_MOVED = 20
+
+/** Whether the file `db` holds open as `schema` is no longer the one at its name. */
+export function hasMoved(db: Database, schema: 'main' | 'store'): boolean {
+  const moved = new Int32Array(2)
+  db.fileControl(schema, HAS_MOVED, moved)
+  return moved[0] !== 0
+}
+
 /** Opens a `sqliteName` or `soleName`, made where `create` says so; an `ATTACH` on it takes one too. */
 export function openNamed(name: string, create: boolean): Database {
   const flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_URI

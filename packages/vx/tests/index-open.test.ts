@@ -81,9 +81,8 @@ describe('a damaged index', () => {
     expect(Bun.hash(fs.readFileSync(file))).toBe(before)
   })
 
-  it('found by a later read goes with that run, so the next run starts a new one', () => {
-    open().close()
-    const file = path.join(store, 'store.db')
+  /** A page of the store's entries, past what an open reads, made unreadable. */
+  function damageEntries(file: string): void {
     const db = new Database(file)
     db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
     const { page_size } = db.query('PRAGMA page_size').get() as { page_size: number }
@@ -94,6 +93,12 @@ describe('a damaged index', () => {
     const fd = fs.openSync(file, 'r+')
     fs.writeSync(fd, Buffer.alloc(page_size, 0xab), 0, page_size, (rootpage - 1) * page_size)
     fs.closeSync(fd)
+  }
+
+  it('found by a later read goes with that run, so the next run starts a new one', () => {
+    open().close()
+    const file = path.join(store, 'store.db')
+    damageEntries(file)
     const hurt = open()
     expect(() => hurt.stats()).toThrow('is not a database SQLite can read')
     hurt.close()
@@ -101,6 +106,35 @@ describe('a damaged index', () => {
     const next = open()
     expect(next.stats().entryCount).toBe(0)
     next.close()
+  })
+
+  it('stays where another run put a sound one at its name meanwhile', () => {
+    open().close()
+    const file = path.join(store, 'store.db')
+    damageEntries(file)
+    const hurt = open()
+    expect(() => hurt.stats()).toThrow('is not a database SQLite can read')
+    for (const side of ['', '-wal', '-shm']) fs.rmSync(file + side, { force: true })
+    open().close()
+    const { ino } = statSync(file)
+    hurt.close()
+    expect(statSync(file).ino).toBe(ino)
+  })
+
+  // The look a new boot asks for read the page outside the open's own refusal,
+  // so every run after a power cut ended in SQLite's words.
+  it.skipIf(!linux)('is replaced where the first open after another boot meets it', () => {
+    open().close()
+    const file = path.join(store, 'store.db')
+    const db = new Database(file)
+    db.exec("UPDATE store_meta SET value = 'another' WHERE key = 'boot'")
+    db.close()
+    damageEntries(file)
+    const cache = open()
+    expect(cache.replaced).toHaveLength(1)
+    expect(cache.replaced[0]).toStartWith(`the cache index ${file} was damaged (`)
+    expect(cache.stats().entryCount).toBe(0)
+    cache.close()
   })
 })
 
@@ -147,6 +181,72 @@ describe.skipIf(!linux)('an index another machine may have open', () => {
     release()
     open().close()
   })
+
+  // Its open took the lock file with the store a clean then deleted: a second
+  // clean saw nobody, and deleted the store the run had made since.
+  it('holds the store it made again, not the one a clean took from under its open', async () => {
+    const fileControl = Database.prototype.fileControl
+    let taken = false
+    spies.push(
+      spyOn(Database.prototype, 'fileControl').mockImplementation(function (
+        this: Database,
+        ...args: Parameters<Database['fileControl']>
+      ) {
+        if (!taken && args[0] === 'store') {
+          taken = true
+          fs.rmSync(store, { recursive: true })
+        }
+        return fileControl.apply(this, args)
+      } as Database['fileControl']),
+    )
+    const cache = open()
+    expect(taken).toBe(true)
+    await expectWaits(cache)
+  })
+})
+
+/** A clean of the store waits for `cache` to close. */
+async function expectWaits(cache: Cache): Promise<void> {
+  let held = false
+  const taking = holdStore(store, () => {}).then((release) => {
+    held = true
+    return release
+  })
+  await Bun.sleep(300)
+  expect(held).toBe(false)
+  cache.close()
+  ;(await taking)()
+}
+
+it.skipIf(!linux)(
+  'a clean in a container waits for a run of the host in the same store',
+  async () => {
+    const cache = open()
+    const statfs = fs.statfsSync
+    spies.push(
+      spyOn(fs, 'statfsSync').mockImplementation(((p: string) =>
+        Object.assign(statfs(p), { type: VIRTIOFS })) as never),
+    )
+    await expectWaits(cache)
+  },
+)
+
+// Closing any descriptor of a file drops every lock the process holds on it:
+// the second open's look at the index took the first one's away.
+it('a second open of an index keeps the first one locked against other processes', () => {
+  const cache = open()
+  open().close()
+  const p = Bun.spawnSync([
+    process.execPath,
+    '-e',
+    `const { Database } = require('bun:sqlite')
+const db = new Database(process.argv[1])
+db.exec('PRAGMA locking_mode = EXCLUSIVE')
+try { db.exec('BEGIN EXCLUSIVE'); console.log('alone') } catch (e) { console.log(e.code) }`,
+    path.join(dir, 'cache.db'),
+  ])
+  cache.close()
+  expect(p.stdout.toString()).toBe('SQLITE_BUSY\n')
 })
 
 /** Runs `script` with an 8 MB disk of its own at `$DISK`; undefined where this user may not mount one. */

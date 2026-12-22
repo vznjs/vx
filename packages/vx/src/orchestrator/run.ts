@@ -93,7 +93,6 @@ import {
   isOutOfFds,
   isUserError,
   SecretBroker,
-  teardownTimeoutMs,
   thrownMessage,
   owedIfStranded,
   relPosix,
@@ -192,7 +191,7 @@ import {
   terminateChildren,
   unlessStopped,
 } from './signals.js'
-import { CYCLE_INTERRUPT, runStop } from './run-stop.js'
+import { CYCLE_INTERRUPT, runStop, stoppedUploadsMs } from './run-stop.js'
 import {
   hasPooledExecutor,
   placeTasks,
@@ -512,9 +511,6 @@ function detachOnStop(held: HeldPersistent, detach: () => void): HeldPersistent 
     },
   }
 }
-
-/** A stopped run's time for its finished tasks' uploads, where `run.pluginTimeout` is off. */
-const STOPPED_UPLOADS_MS = 3_000
 
 /** Thrown out of a load that waited for the run lock, to load again holding it. */
 const LOADED_BEFORE_WAIT = new Error('loaded before the run lock was free')
@@ -2114,7 +2110,7 @@ async function runOnBus(
       // stop sends them too, for as long as a CI waits before it kills.
       let late: ReturnType<typeof setTimeout> | undefined
       const bound = (): void => {
-        late = setTimeout(() => cache.stopUploads?.(), teardownTimeoutMs() || STOPPED_UPLOADS_MS)
+        late = setTimeout(() => cache.stopUploads?.(), stoppedUploadsMs())
       }
       if (stop.signal.aborted) bound()
       else stop.signal.addEventListener('abort', bound, { once: true })
