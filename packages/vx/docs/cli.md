@@ -2891,7 +2891,9 @@ VX_WATCH_POLL=1 vx watch build   # poll from the start
 
 ### Claimed root file changes
 
-A root file a plugin claims starts a cycle: a lockfile under `@vzn/vx-lockfile` (`pnpm-lock.yaml`, `bun.lock`, …), or `turbo.json` under `@vzn/vx-migrate`'s `turbo()`. So does `.vx/projects.lock`. A package manager's settings file (`.npmrc`, `bunfig.toml`, `.yarnrc.yml`, `pnpm-workspace.yaml`) does not.
+A root file a plugin claims starts a cycle: a lockfile under `@vzn/vx-lockfile` (`pnpm-lock.yaml`, `bun.lock`, …), or `turbo.json` under `@vzn/vx-migrate`'s `turbo()`. So does `.vx/projects.lock`.
+
+A package manager's settings file (`.npmrc`, `bunfig.toml`, `.yarnrc.yml`, `pnpm-workspace.yaml`) does not.
 
 A config edit alone changes no command, since every cycle reads its configs from `.vx/projects.lock`. The watch says so, and each cycle runs the locked config, as a run does, until `vx lock`:
 

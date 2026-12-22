@@ -89,7 +89,8 @@ The file is `pnpm-lock.yaml`, lockfile v5, v6, v9 and v13.
 - It walks importers to snapshots, transitively.
 - Each dependency counts by the name it is installed under and by what it resolves to. So two aliases swapping targets re-key.
 - Each package counts by name, version **and resolved peers**: `foo@1(react@18)` is not `foo@1(react@19)`.
-- Under `nodeLinker: hoisted` in `pnpm-workspace.yaml` (pnpm 12's `nodeLinker: { type: hoisted }` too), or `node-linker=hoisted` in `.npmrc`, it counts every variant of `foo@1`. That install keeps one copy per version and ignores the variants.
+- Under `nodeLinker: hoisted` it counts every variant of `foo@1`: that install keeps one copy per version and ignores the variants.
+- The linker comes from `pnpm-workspace.yaml` (pnpm 12's `nodeLinker: { type: hoisted }` too) or `.npmrc`'s `node-linker`.
 - So there, a's react bump re-keys b when both reach `foo@1`.
 - A linker set on the command line, in the environment, in `.pnpmfile.cjs` or in a user `.npmrc` is not seen.
 - Each package also counts by its resolution and the `patchedDependencies` entry pnpm applies to it.
@@ -255,7 +256,9 @@ These are refused the same way:
 - A lockfile holding git merge conflict markers. It names two installs at once, and yarn classic's format parsed one side of it without a word.
 - A v5 or v6 `pnpm-lock.yaml` that names a dependency it has no entry for, or a v9 one whose `snapshots` are all gone. A `link:` needs none.
 
-  A v9 file that lost single entries (a merge can drop them) is read: pnpm 11 repairs it, and pnpm 12.4 installs from it as it stands. What a lost entry depended on is unknown, so a project that reaches one counts every entry in the file. Repairing the file re-keys only those projects.
+  A v9 file that lost single entries (a merge can drop them) is read: pnpm 11 repairs it, and pnpm 12.4 installs from it as it stands.
+
+  What a lost entry depended on is unknown, so a project that reaches one counts every entry in the file. Repairing the file re-keys only those projects.
 
 - A `pnpm-lock.yaml` or berry `yarn.lock` cut short: an entry, or its `dependencies`, that is not a mapping. Read as an entry with no dependencies, it left everything below it out of the key.
 
@@ -289,7 +292,7 @@ Not checked:
 
 - a package the install lacks. The task that loads it fails, and a failure saves nothing;
 - no record at all: nothing installed, or another manager's install;
-- under npm, a run that an install script starts (`"prepare": "vx run build"`): npm writes its record after those scripts. Start vx from that script itself: through another `npm run`, vx cannot tell that an install is running;
+- under npm, a run that an install script starts (`"prepare": "vx run build"`): npm writes its record after those scripts. The script must start vx itself, not through another `npm run`;
 - under npm, a workspace's own version: `npm ci` installs it from its package.json, even when a release bump left package-lock.json behind;
 - under pnpm, a package no importer reaches: `pnpm add` keeps the one it replaced until a plain install;
 - under `bun()`, a name the isolated store lacks altogether: another platform's optional package. Bun never prunes the store, so a version missing beside another of its name is the stale install.
