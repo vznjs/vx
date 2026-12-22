@@ -533,12 +533,8 @@ async function wrapIn(
       : { command: taggedCommand, forwards: false, traced: false, trace: undefined }
   // The tag leads: SRT keys a record by the wrap's first 100 characters,
   // and the proxy wait below is the same ~360 for every task.
-  // The runtime's own shells are bash, which warns on the task's stderr of an
-  // `LC_ALL` this machine lacks: they start without it, the command with it.
-  const locale = process.platform === 'linux' ? args.env['LC_ALL'] : undefined
   const inner = [
     process.platform === 'linux' ? `: 'vx-${tag}';` : '',
-    locale ? `export LC_ALL=${shellQuote(locale)} 2>/dev/null;` : '',
     ports.length > 0 ? portBridgeInner(ports, tag) : '',
     reach.length > 0 ? reachBridgeInner(reach, tag, hostHasIpv6(), later) : '',
     process.platform === 'linux' && SandboxManager.getLinuxHttpSocketPath() !== undefined
@@ -707,7 +703,6 @@ async function wrapIn(
   if (process.platform === 'linux') wrapped = withDevices(wrapped, args.config)
   if (process.platform === 'linux' && !hostHasIpv6())
     wrapped = `SOCAT_DEFAULT_LISTEN_IP=4 ${wrapped}`
-  if (locale) wrapped = `LC_ALL= ${wrapped}`
   if (bridged) {
     spawnHostBridges(tag)
     if (ports.length > 0) await hostBridgesListen(ports, tag)

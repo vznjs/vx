@@ -146,7 +146,6 @@
 @vzn/vx-sandbox CLAUDE_TMPDIR
 @vzn/vx-sandbox HOME
 @vzn/vx-sandbox JAVA_TOOL_OPTIONS
-@vzn/vx-sandbox LC_ALL
 @vzn/vx-sandbox PATH
 @vzn/vx-sandbox VX_DEBUG_STRACE
 @vzn/vx-sandbox XDG_CACHE_HOME

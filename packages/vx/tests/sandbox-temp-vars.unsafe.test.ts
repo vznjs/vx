@@ -112,10 +112,4 @@ describe.skipIf(!available || process.platform !== 'linux')('the machine around 
       }
     },
   )
-
-  it('prints no locale warning for an LC_ALL the machine lacks, and keeps it', async () => {
-    const said = await vx({ LC_ALL: 'xx_XX.UTF-8' }, { command: 'echo "is $LC_ALL"', sandbox: {} })
-    expect(said).toContain('is xx_XX.UTF-8')
-    expect(said).not.toContain('setlocale')
-  })
 })
