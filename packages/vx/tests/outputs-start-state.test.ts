@@ -139,3 +139,13 @@ for f in one two; do cmp -s src/$f state/$f || { cp src/$f state/$f; cp src/$f d
   await go('build')
   expect(dist()).toEqual(['one', 'two'])
 }, 30_000)
+
+it('a kept output an uncached task never writes clears nothing', async () => {
+  await workspace(
+    `build: { exec: { command: 'mkdir -p dist && echo x >> dist/log' }, inputs: { files: ['src/**'] },
+      outputs: { files: ['dist/**', 'maps/**'], clean: false }, cache: false }`,
+    { 'src/a': 'a\n' },
+  )
+  for (let i = 0; i < 3; i++) await go('build')
+  expect(await read('dist/log')).toBe('x\nx\nx\n')
+}, 30_000)

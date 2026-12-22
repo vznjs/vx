@@ -52,6 +52,7 @@ import {
   taskEnvSource,
   UserError,
   xxh3hex,
+  machineParallelism,
 } from '../util/index.js'
 import { VERSION } from '../version.js'
 import { outputsLeft } from './run-report.js'
@@ -878,15 +879,22 @@ function inputsArgs(args: ComputeHashArgs): ResolveInputsArgs {
  * Start each task's probes at once, for keys taken one after another: a cached
  * run and a plan waited for one project's command before the next one's began.
  * The answers land in the run's memo; a probe that fails is that key's to say.
+ * A task's worth per core: 1,000 packages asking `node -v` each started 1,000.
  */
 export function askProbes(
   nodes: Iterable<TaskNode>,
   argsOf: (node: TaskNode) => ComputeHashArgs,
 ): void {
-  for (const node of nodes) {
-    const { runtime, workspaceRuntime } = node.config.inputs ?? {}
-    if ((runtime?.length ?? 0) + (workspaceRuntime?.length ?? 0) === 0) continue
-    void resolveInputs({
+  const asking = [...nodes].filter(({ config: { inputs } }) =>
+    [inputs?.runtime, inputs?.workspaceRuntime].some((c) => (c?.length ?? 0) > 0),
+  )
+  let next = 0
+  const lane = async (): Promise<void> => {
+    while (next < asking.length) await ask(asking[next++]!)
+  }
+  const ask = async (node: TaskNode): Promise<void> => {
+    const { runtime, workspaceRuntime } = node.config.inputs!
+    await resolveInputs({
       ...inputsArgs(argsOf(node)),
       inputs: {
         files: [],
@@ -895,6 +903,7 @@ export function askProbes(
       },
     }).catch(() => {})
   }
+  for (let i = Math.min(asking.length, machineParallelism()); i > 0; i--) void lane()
 }
 
 /** How long a task waits on its probes: its timeout, `exec.timeout` beating the run's. */

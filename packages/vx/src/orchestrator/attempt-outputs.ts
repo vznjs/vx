@@ -319,7 +319,8 @@ export class OutputGuard {
     if (!some || absent.length === 0) return false
     const { cache } = this.args.run
     const last = taskEntryHashes(cache, this.args.node.id)[0]
-    if (last === undefined) return true
+    // An uncached task has none ever: nothing says it writes what is not there.
+    if (last === undefined) return this.args.node.config.cache === true
     const rows = cache.memo.loadOutputFilesBatch([last]).get(last) ?? []
     return absent.some(({ glob, ws }) => {
       const under = outputMatcher([glob])
