@@ -1131,13 +1131,14 @@ static void main_(int argc, char **argv, char **envp) {
       fail("/proc is another pid namespace's, and this kernel cannot name a thread there");
   }
 
+  u64 all = ~0ul, old = 0;
+  S4(NR_rt_sigprocmask, 2, &all, &old, 8);
+  /* Blocked first: one of its threads that has yet to end would take the
+   * command's `kill 0`, and end us with it. */
   if (argv[2][0] && argv[2][1] == 's') {
     boxed = 1;
     shift_pids();
   }
-
-  u64 all = ~0ul, old = 0;
-  S4(NR_rt_sigprocmask, 2, &all, &old, 8);
   int up[2], go[2];
   if (S2(NR_pipe2, up, O_CLOEXEC) < 0 || S2(NR_pipe2, go, O_CLOEXEC) < 0) fail("cannot make a pipe");
   long supervisor = S5(NR_clone, SIGCHLD, 0, 0, 0, 0);
