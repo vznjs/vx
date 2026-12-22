@@ -479,12 +479,32 @@ function otherForm(name: string, declared: Iterable<string>): string | undefined
   return undefined
 }
 
+/** What a missing target's refusal says of the target alone, whoever names it. */
+interface MissingTarget {
+  /** The nearest target of all, one the asking task may already list. */
+  readonly near: string | undefined
+  /** The projects there are. */
+  readonly known: string
+  readonly form: string | undefined
+  readonly pkg: string | undefined
+}
+
+/**
+ * By missing target, in one build. Each looks through every project, and one
+ * wrong name in a shared preset is every project's: 2,000 took 16 s.
+ */
+type MissingTargets = Map<string, MissingTarget>
+
+/** The missing targets given a hint: `vx lock` shows five refusals, and each hint reads every project. */
+const HINTED_TARGETS = 50
+
 /** A `pkg#task` `dependsOn` names a project or task nobody declares. */
 function missingCrossTargetError(
   projects: ReadonlyMap<string, ProjectEntry>,
   node: TaskNode,
   project: string,
   task: string,
+  seen: MissingTargets,
 ): UserError {
   const target = taskId(project, task)
   // The loader spells `//` as the root project's name when there is one.
@@ -493,29 +513,45 @@ function missingCrossTargetError(
       `${node.id}: dependsOn //#${task}, the workspace root's task, but the root declares no such task: add a vx.config at the root declaring it and run \`vx lock\``,
       'VX_E_DEPENDS_ON',
     )
-  const listed = listedTargets(node)
-  // Nor the task itself: a moved project's one near name is its dependant.
-  const meant = nearestTarget(projects, project, task, new Set([...listed, node.id]))
-  // The only near target is one the list already has (a deleted project's
-  // entry beside its sibling's): the entry is the fix.
-  const remove = meant === undefined && listed.has(nearestTarget(projects, project, task) ?? '')
   // Which half is missing: a project that exists was told "no such project or
   // task", though only its task was.
   const owner = projects.get(project)
   const tasks = Object.keys(owner?.config.tasks ?? {})
+  let facts = seen.get(target)
+  if (facts === undefined) {
+    if (seen.size >= HINTED_TARGETS)
+      return new UserError(
+        `${node.id}: dependsOn ${target}, but ${owner === undefined ? `no project is named ${project}` : `${project} declares no task ${task}`}`,
+        'VX_E_DEPENDS_ON',
+      )
+    // Nothing near and no such project: the projects there are, as the
+    // refusal of a run's unknown project lists them, and the way out.
+    const names = [...projects.keys()].sort()
+    facts = {
+      near: nearestTarget(projects, project, task),
+      known:
+        names.length > 12
+          ? `${names.slice(0, 12).join(', ')} and ${names.length - 12} more`
+          : names.join(', '),
+      form: owner === undefined ? otherForm(project, projects.keys()) : otherForm(task, tasks),
+      pkg: owner === undefined ? packageNamed(projects, project) : undefined,
+    }
+    seen.set(target, facts)
+  }
+  const { near, known, form, pkg } = facts
+  const listed = listedTargets(node)
+  // Nor the task itself: a moved project's one near name is its dependant.
+  const meant =
+    near !== undefined && (listed.has(near) || near === node.id)
+      ? nearestTarget(projects, project, task, new Set([...listed, node.id]))
+      : near
+  // The only near target is one the list already has (a deleted project's
+  // entry beside its sibling's): the entry is the fix.
+  const remove = meant === undefined && listed.has(near ?? '')
   const what =
     owner === undefined
       ? `no project is named ${project}`
       : `${project} declares no task ${task}${meant === undefined && tasks.length > 0 ? ` (its tasks: ${tasks.join(', ')})` : ''}`
-  // Nothing near and no such project: the projects there are, as the
-  // refusal of a run's unknown project lists them, and the way out.
-  const names = [...projects.keys()].sort()
-  const known =
-    names.length > 12
-      ? `${names.slice(0, 12).join(', ')} and ${names.length - 12} more`
-      : names.join(', ')
-  const form = owner === undefined ? otherForm(project, projects.keys()) : otherForm(task, tasks)
-  const pkg = owner === undefined ? packageNamed(projects, project) : undefined
   const fix =
     form !== undefined
       ? form
@@ -582,6 +618,7 @@ export function buildTaskGraph(options: BuildGraphOptions): Map<string, TaskNode
   const stack: Frame[] = []
   // Default builds on a package cycle, expanded once the rest is built.
   const deferred: TaskNode[] = []
+  const missingTargets: MissingTargets = new Map()
 
   function add(node: TaskNode): void {
     nodes.set(node.id, node)
@@ -774,7 +811,7 @@ export function buildTaskGraph(options: BuildGraphOptions): Map<string, TaskNode
   // and task explicitly.
   function resolveCross(frame: Frame, project: string, task: string): void {
     if (!visit(frame, project, task, false))
-      throw missingCrossTargetError(projects, frame.node, project, task)
+      throw missingCrossTargetError(projects, frame.node, project, task, missingTargets)
     goPast(frame, project, task, new Set([frame.node.projectName, project]))
   }
 
