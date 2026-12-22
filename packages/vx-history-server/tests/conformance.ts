@@ -89,7 +89,7 @@ export function conformance(name: string, target: Target): void {
       expect((await query([h]))[h]).toMatchObject({ durationMs: 1179, slowMs: 1420, runs: 4 })
     })
 
-    it('names a task flaky when one key failed then passed, or a run saw it flake, by any ref', async () => {
+    it('names a task flaky when one key failed after it recovered, or a run saw it flake, by any ref', async () => {
       const [mixed, once, seen, other, first] = [hash(), hash(), hash(), hash(), hash()]
       const report = (outcomes: unknown[], token = tokens.main) =>
         post('/v1/timings/upload', { timings: [], outcomes }, token)
@@ -98,6 +98,11 @@ export function conformance(name: string, target: Target): void {
       expect(
         (await report([{ hash: mixed, key: 'k1', outcome: 'pass' }], tokens.branch)).status,
       ).toBe(204)
+      // Passed since: recovered, as after an outage, until it fails again.
+      const flakyOf = async (h: string) =>
+        ((await (await ask(['refs/heads/main'], [h])).json()) as { flaky: string[] }).flaky
+      expect(await flakyOf(mixed)).toEqual([])
+      await report([{ hash: mixed, key: 'k1', outcome: 'fail' }])
       // A failure and a pass on DIFFERENT keys is a break, then a fix.
       await report([
         { hash: once, key: 'a', outcome: 'fail' },

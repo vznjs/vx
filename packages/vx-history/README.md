@@ -162,7 +162,7 @@ The same upload carries the flaky record. That is each cached task the run ran, 
 
 A task built on a dependency `--exclude-dependencies` left out is left out: its result is not its key's.
 
-The server names a task flaky when one key failed and later passed, or a run saw it flake, on any branch of the repository.
+The server names a task flaky when one key failed, passed and failed again, or a run saw it flake, on any branch of the repository. A key that failed and then passed has recovered, as after an outage.
 
 The run's query answers which of its tasks are flaky. Core gives such a task one retry when it fails, as it does a task its local history knows as flaky.
 

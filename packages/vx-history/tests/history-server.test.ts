@@ -12,7 +12,7 @@ import { oidcTokenAuth } from '@vzn/vx-devtools'
 import { createHistoryServer, sqliteStore } from '@vzn/vx-history-server'
 import { PLUGIN_IMPORT, pluginSource, run } from '@vzn/vx/testing'
 import { allowOf, type Issuer, issuer, NAMED } from './issuer.js'
-import { HistoryServer, timingOf } from '../src/history-server.js'
+import { HistoryServer, outcomeOf, timingOf } from '../src/history-server.js'
 import { vxHistory } from '../src/index.js'
 
 let iss: Issuer
@@ -653,6 +653,19 @@ describe('HistoryServer', () => {
       new Map([['p1', { durationMs: 7, slowMs: 7 }]]),
     )
     expect(auths).toEqual([null])
+  })
+
+  it('sends no outcome of a command that never ran or ran on other bytes', () => {
+    const o = { status: 'failed', hash: 'k', node: { config: { cache: true } } }
+    const sent = (more: object) => outcomeOf({ ...o, ...more } as never, 'd')?.outcome
+    expect(sent({})).toBe('fail')
+    for (const more of [
+      { unstarted: true },
+      { executorFailed: true },
+      { inputMoved: 'a' },
+      { cache: { driftedInput: 'a' } },
+    ])
+      expect(sent(more)).toBeUndefined()
   })
 
   it('sends how long a task on a crowded machine would have taken alone, as local history keeps it', () => {

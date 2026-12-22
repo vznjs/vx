@@ -238,6 +238,8 @@ it('stores a row only for a key that failed', async () => {
     { hash: 'f', key: 'k', outcome: 'fail' },
   ])
   await store.record(repo, 2, [{ hash: 'f', key: 'k', outcome: 'pass' }])
+  expect(await db.all('SELECT hash, flaky FROM outcomes', [])).toEqual([{ hash: 'f', flaky: 2 }])
+  await store.record(repo, 3, [{ hash: 'f', key: 'k', outcome: 'fail' }])
   expect(await db.all('SELECT hash, flaky FROM outcomes', [])).toEqual([{ hash: 'f', flaky: 1 }])
 })
 

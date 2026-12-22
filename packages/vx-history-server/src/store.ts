@@ -82,7 +82,7 @@ const SCHEMA = `CREATE TABLE IF NOT EXISTS timings (issuer TEXT NOT NULL, reposi
 const ADD_SLOW = 'ALTER TABLE timings ADD COLUMN slow_ms INTEGER'
 
 // The flaky record: a row only for a task definition and cache key that failed,
-// and whether it flaked since. A pass with no row writes nothing: passes are
+// and in `flaky` 0 failed, 1 flaky, 2 recovered. A pass with no row writes nothing: passes are
 // most outcomes. Kept by repository, not by ref: a key is the same inputs on
 // every branch.
 const OUTCOMES = `CREATE TABLE IF NOT EXISTS outcomes (issuer TEXT NOT NULL, repository TEXT NOT NULL, hash TEXT NOT NULL, key TEXT NOT NULL, flaky INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (issuer, repository, hash, key)) WITHOUT ROWID`
@@ -150,15 +150,19 @@ WHERE excluded.updated_at <> updated_at AND (abs(excluded.duration_ms - duration
 const RECORD = `INSERT INTO outcomes (issuer, repository, hash, key, flaky, at)
 SELECT ?1, ?2, j.value ->> '$.hash', j.value ->> '$.key', j.value ->> '$.outcome' = 'flaky', ?3
 FROM json_each(?4) AS j WHERE j.value ->> '$.outcome' <> 'pass'
-ON CONFLICT (issuer, repository, hash, key) DO UPDATE SET flaky = max(flaky, excluded.flaky), at = excluded.at
-WHERE excluded.flaky > flaky OR excluded.at - at >= ${DAY_MS}`
+ON CONFLICT (issuer, repository, hash, key) DO UPDATE SET
+  flaky = CASE WHEN excluded.flaky = 1 OR flaky = 2 THEN 1 ELSE flaky END, at = excluded.at
+WHERE (excluded.flaky = 1 AND flaky <> 1) OR flaky = 2 OR excluded.at - at >= ${DAY_MS}`
 
-/** A pass of a key that failed: the key flaked. */
-const PASSED = `UPDATE outcomes SET flaky = 1, at = ?3
+/**
+ * A pass of a key that failed: 2, recovered, as core reads it on one machine
+ * (a registry back up). A failure after it is the flake.
+ */
+const PASSED = `UPDATE outcomes SET flaky = 2, at = ?3
 WHERE issuer = ?1 AND repository = ?2 AND flaky = 0 AND (hash, key) IN
   (SELECT j.value ->> '$.hash', j.value ->> '$.key' FROM json_each(?4) AS j WHERE j.value ->> '$.outcome' = 'pass')`
 
-/** The hashes asked that flaked: a key that failed and then passed, or a run that saw it. */
+/** The hashes asked that flaked: a key that failed, passed and failed again, or a run that saw it. */
 const FLAKY = `SELECT DISTINCT hash FROM outcomes
 WHERE issuer = ?1 AND repository = ?2 AND hash IN (SELECT value FROM json_each(?3)) AND flaky = 1`
 
