@@ -1,0 +1,25 @@
+# Bug hunt only (no PR): vx watch on a real Mac.
+name: finder-mac
+on:
+  push:
+    branches: [claude/project-thread-3f7gk3]
+permissions: { contents: read }
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false }
+      - run: |
+          npm i -g bun@1.4.5 && bun install --frozen-lockfile
+          export VXREPO=$PWD MWDIR=$HOME/mw PYTHONUNBUFFERED=1; F=$PWD/finder-mac; mkdir -p $MWDIR; cd $HOME; ulimit -n 10000
+          sysctl -n hw.ncpu
+          echo "== probe file"; bash $F/probe-file.sh $HOME/p1 60 || true; tail -5 $HOME/p1/w.log
+          echo "== probe file, poll"; POLL=--poll bash $F/probe-file.sh $HOME/p2 30 || true
+          echo "== moved in"; bash $F/moved-in.sh $HOME/m1 2>&1 | grep -v "up to date" || true
+          for a in "new" "tracked"; do bash $F/lost-second-save.sh $HOME/l-$a $a | tail -1; done
+          bash $F/env-edit-mid-cycle.sh $HOME/e1 .env.local cached || true; bash $F/env-edit-mid-cycle.sh $HOME/e2 src/env.txt cached || true
+          echo "== midwalk ordinary"; KINDS=tracked,new,root,uncached JOBS=3 python3 $F/midwalk.py $(seq 700 715) || true
+          for s in $(seq 700 715); do [ -d $MWDIR/$s ] && { echo "--- $s"; cut -c1-150 $MWDIR/$s/log | tail -60; }; done; true
+          echo "== midwalk run"; RUN=1 JOBS=3 python3 $F/midwalk.py $(seq 720 729) || true
