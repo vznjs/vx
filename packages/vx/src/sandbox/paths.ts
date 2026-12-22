@@ -5,7 +5,7 @@
 import { readlinkSync, realpathSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { braceAlternatives, lstatOrAbsent } from '../util/index.js'
+import { braceAlternatives, executablePath, lstatOrAbsent, taskShell } from '../util/index.js'
 
 /**
  * The wildcard alphabet of a GRANT — what decides whether a declared read or
@@ -325,6 +325,12 @@ export function sandboxReads(sandbox: SandboxView, file: string): boolean {
   // reads, but the root's `.venv` holding the link was hidden, and the
   // verdict blamed the binary's missing `#!` line. A folder link on the
   // way (`tools -> /opt/tools`) is judged the same.
+  const at = throughLinks(file, reads)
+  return at !== undefined && reads(at)
+}
+
+/** `file` with its links followed, each asked for by where it lies; undefined at one `passes` stops, or one unread. */
+function throughLinks(file: string, passes: (link: string) => boolean): string | undefined {
   let rest = path.resolve(file).split(path.sep).filter(Boolean)
   let at: string = path.sep
   for (let hops = 0; rest.length > 0;) {
@@ -333,17 +339,17 @@ export function sandboxReads(sandbox: SandboxView, file: string): boolean {
       at = next
       continue
     }
-    if (!reads(next) || ++hops > 40) return false
+    if (!passes(next) || ++hops > 40) return undefined
     let target: string
     try {
       target = readlinkSync(next)
     } catch {
-      return false
+      return undefined
     }
     rest = [...path.resolve(at, target).split(path.sep).filter(Boolean), ...rest]
     at = path.sep
   }
-  return reads(at)
+  return at
 }
 
 /** What `sandboxReads` reads of a sandbox. */
@@ -358,6 +364,19 @@ interface SandboxView {
     /** The links a grant spelled through, laid where they lie (`readLinkSpellings`). */
     readonly linkedReads?: readonly { readonly at: string }[]
   }
+}
+
+/** The programs a script may name that a hermetic task has without a grant. */
+function hermeticPrograms(): string[] {
+  const out = ['/bin/sh']
+  for (const find of [taskShell, () => executablePath('env'), () => executablePath('bash')]) {
+    try {
+      out.push(find())
+    } catch {
+      // This machine has none, so no task does.
+    }
+  }
+  return out
 }
 
 /** A sandbox's read test on canonical paths, its grants resolved once (the verdict asks often). */
@@ -377,6 +396,10 @@ function readsOf(sandbox: SandboxView): (at: string) => boolean {
         path.join(toRealPath(path.dirname(l.at)), path.basename(l.at)),
       ),
     )
+    for (const program of hermetic ? hermeticPrograms() : []) {
+      const real = throughLinks(program, (link) => laid.add(link) !== undefined)
+      if (real !== undefined) laid.add(real)
+    }
     reads = (at) =>
       (!hermetic && !denied.some((d) => atOrUnder(at, d))) ||
       laid.has(at) ||
