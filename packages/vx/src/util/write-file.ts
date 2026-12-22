@@ -1,6 +1,6 @@
 import { constants } from 'node:os'
 import { lstatSync, readlinkSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs'
-import { lstat, mkdir, open, readFile, rename, rm } from 'node:fs/promises'
+import { lstat, mkdir, open, readFile, rename, rm, unlink } from 'node:fs/promises'
 import path from 'node:path'
 import { UserError } from './errors.js'
 import { STOP_CODES, startedIgnoring } from './hangup.js'
@@ -248,31 +248,35 @@ export function ignoreDir(dir: string): void {
   }
 }
 
-interface NoReplace {
+/** `renameat2`'s flags: refuse a `to` that stands, or swap the two. */
+const NOREPLACE = 1
+const EXCHANGE = 2
+
+interface FlaggedRename {
   /** 0, or -1 with `errno()` set. */
-  call: (from: Buffer, to: Buffer) => number
+  call: (from: Buffer, to: Buffer, flag: number) => number
   errno: () => number
 }
-let noReplace: NoReplace | null | undefined
+let flagged: FlaggedRename | null | undefined
 
-function boundNoReplace(): NoReplace | null {
-  if (noReplace !== undefined) return noReplace
-  noReplace = null
+function boundRename(): FlaggedRename | null {
+  if (flagged !== undefined) return flagged
+  flagged = null
   try {
     const { dlopen, FFIType, read } = require('bun:ffi') as typeof import('bun:ffi')
     const errnoAt = { args: [], returns: FFIType.ptr } as const
     if (process.platform === 'linux') {
-      // glibc's soname; musl's loader answers any `libc.` name with itself.
-      const { renameat2, __errno_location } = dlopen('libc.so.6', {
-        renameat2: {
-          args: [FFIType.i32, FFIType.ptr, FFIType.i32, FFIType.ptr, FFIType.u32],
-          returns: FFIType.i32,
-        },
+      const { i64, ptr } = FFIType
+      // glibc's soname; musl's loader answers any `libc.` name with itself, and
+      // has no `renameat2` before 1.2.6: the kernel's call, by its number.
+      const { syscall, __errno_location } = dlopen('libc.so.6', {
+        syscall: { args: [i64, i64, ptr, i64, ptr, i64], returns: i64 },
         __errno_location: errnoAt,
       }).symbols
-      noReplace = {
-        // AT_FDCWD, RENAME_NOREPLACE
-        call: (from, to) => renameat2(-100, from, -100, to, 1),
+      const RENAMEAT2 = process.arch === 'arm64' ? 276 : 316
+      const AT_FDCWD = -100
+      flagged = {
+        call: (from, to, flag) => Number(syscall(RENAMEAT2, AT_FDCWD, from, AT_FDCWD, to, flag)),
         errno: () => read.i32(__errno_location()!, 0),
       }
     } else if (process.platform === 'darwin') {
@@ -280,15 +284,17 @@ function boundNoReplace(): NoReplace | null {
         renamex_np: { args: [FFIType.ptr, FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
         __error: errnoAt,
       }).symbols
-      noReplace = {
-        // RENAME_EXCL
-        call: (from, to) => renamex_np(from, to, 4),
+      flagged = {
+        // RENAME_EXCL, RENAME_SWAP
+        call: (from, to, flag) => renamex_np(from, to, flag === NOREPLACE ? 4 : 2),
         errno: () => read.i32(__error()!, 0),
       }
     }
   } catch {}
-  return noReplace
+  return flagged
 }
+
+const cPath = (p: string): Buffer => Buffer.from(`${p}\0`)
 
 const EEXIST = constants.errno.EEXIST
 const ENOTEMPTY = constants.errno.ENOTEMPTY
@@ -315,9 +321,9 @@ const exists = (from: string, to: string): Error =>
  * slower, never a clobber.
  */
 export async function renameNew(from: string, to: string): Promise<void> {
-  const nr = boundNoReplace()
+  const nr = boundRename()
   if (nr !== null) {
-    if (nr.call(Buffer.from(`${from}\0`), Buffer.from(`${to}\0`)) === 0) return
+    if (nr.call(cPath(from), cPath(to), NOREPLACE) === 0) return
     const errno = nr.errno()
     if (errno === EEXIST || errno === ENOTEMPTY) throw exists(from, to)
     // ENOENT, EXDEV, EACCES and the rest: rename names them as node does.
@@ -328,4 +334,29 @@ export async function renameNew(from: string, to: string): Promise<void> {
   }
   await mkdir(to)
   throw exists(from, to)
+}
+
+/** Swap two names on Linux; false where they were not. */
+function exchanged(from: string, to: string): boolean {
+  return process.platform === 'linux' && boundRename()?.call(cPath(from), cPath(to), EXCHANGE) === 0
+}
+
+/**
+ * Rename a file over the one standing at `to`. ext4 writes the incoming
+ * file's data out when a rename replaces a file (`auto_da_alloc`), ~0.2 ms
+ * each: 8,000 restored files took 1.5 s of a 1.9 s hit. The two are swapped
+ * instead, as atomically, and the old one removed.
+ */
+export async function renameOver(from: string, to: string): Promise<void> {
+  if (exchanged(from, to)) {
+    try {
+      await unlink(from)
+      return
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return
+      // A directory stood at `to`: put back, and the rename below refuses it.
+      exchanged(from, to)
+    }
+  }
+  await rename(from, to)
 }

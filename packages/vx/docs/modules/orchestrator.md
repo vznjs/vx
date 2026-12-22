@@ -4905,6 +4905,7 @@ export interface PrefetchArgs {
   concurrency: number // the GET pump's width
   remoteRead: boolean // the policy's remote-read axis; false returns at once
   remoteWrite: boolean // with reads off: hand the keys to probeBeforeUpload
+  ended?: Promise<void> | undefined // the graph is done: a run that writes no remote starts no more pulls
   held?: (ids: readonly string[], missed: readonly string[]) => void // once: the stable tasks a store holds, and those none does
   spans?: Record<string, unknown>[] // --profile: the keys' derivation and the batch probe
 }

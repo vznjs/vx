@@ -590,8 +590,12 @@ On a hit:
    to 4 MiB, an empty one too) is left in place, only its mode set: an
    empty file rewritten on every hit was too young to stamp on a
    whole-second file system, so it restored on every run. Every file the restore
-   writes is dated now, as the task's own write would be, never with its
-   saved mtime, and no file's mtime moves back: a saved mtime predates
+   writes is dated the run's first restore, one moment for every hit (now,
+   under a dependency that ran this run): dated each at its own write, a
+   dependency restored beside its dependant came out newer, and `tsc -b` or
+   make rebuilt it inside the edited package's task
+   (`tests/restore-order.test.ts`). Never its saved mtime, and no file's
+   mtime moves back: a saved mtime predates
    outputs written since, so a make-style dependant that keeps its
    outputs (`clean: false`, a `[ out -nt in ]` check) took a restored,
    changed upstream as older than its own output, skipped the rebuild
@@ -727,7 +731,8 @@ So before execution starts, `run()` kicks off **background prefetches**:
    memo — no double hashing). This derivation touches **no cache layer**
    — keys only.
 2. Each **stable-key** task's remote GET is fired concurrently under a
-   bounded pool (`cache.concurrency.download`). The prefetch ingests a hit
+   bounded pool (`cache.concurrency.download`; a task the run reaches first
+   downloads its own beside it). The prefetch ingests a hit
    into the _local_ cache; misses/errors degrade to `false`.
 3. Execution starts immediately — the prefetches race alongside it, so
    remote latency overlaps real work instead of blocking it.
@@ -841,6 +846,9 @@ temp file (`$TMPDIR/vx-upload-*`, removed once sent or dropped), not in
 memory: sent at once, an entry the sweep then dropped stayed in the remote. Upload
 failures are warned once per failure class and are otherwise ignored (the task
 already succeeded; the only loss is the remote entry).
+
+A stopped run (Ctrl-C, a cancelled CI job) uploads what finished before
+the stop, for `run.pluginTimeout` (3 s) at most.
 
 An upload is the outputs as the task wrote them; secret masking does
 not reach file contents, so a task whose outputs embed a secret is one
@@ -1946,7 +1954,11 @@ saves that fail after it are one line once the graph ends,
 `could not write its outputs (ENOSPC: …). Free space on that disk and
 re-run.`, and a run record that does is `[vx] run history not recorded:
 … — the verdict above stands` (the run exits by its tasks; `vx last`
-will not know that one). A full index (`SQLITE_FULL`) gives way where the
+will not know that one). A run that cannot open its index for want of
+room, or past a disk quota, says `the cache index <file> could not be opened
+(…) — the disk that path is on is full`, and `vx cache clean` still frees the
+cache there. A disk that refuses the index for another reason is named the
+same way, with `--cache-dir` and `VX_CACHE_DIR` as the way out. A full index (`SQLITE_FULL`) gives way where the
 write is only a memo: the file-hash memo, the output stamps and the
 access times are skipped and the run goes on; a prune unlinks the
 artifacts first, so the rows it then deletes have room to go, and a
@@ -2098,7 +2110,13 @@ the save. A hit trusts the tree and checks none of its files' bytes: the store
 is vx's own, and a check could not stop a write to it. Each file's size
 is held to its row's, which costs no read: a file cut short at rest (a
 crash after its rename, before its data reached the disk) is a corrupt
-entry: a restore drops it and runs the task, and an upload refuses it. A tree no row names
+entry: a restore drops it and runs the task, and an upload refuses it. A
+power cut can also leave a file at its full length with bytes that never
+reached the disk (ext4 keeps the two apart). So on Linux the first run after
+another boot drops the entries of the minute before the newest save that hold
+such a file (`SEEK_HOLE` tells, nothing is read), and the output stamps and
+file hashes of that minute: those outputs are restored once, not called up to
+date. A tree no row names
 is an orphan the sweep reaps; only the archive form is adopted back
 after a `SCHEMA_VERSION` reset, as a tree's stdout lives in its row.
 
@@ -2382,6 +2400,11 @@ when small, else one file, so eviction is one delete in the rows'
 transaction or a single unlink; no per-entry manifest, no separate
 `logs/` tree; and local + remote layers transport the exact same
 tar.zst bytes end-to-end, wherever the local copy lives.
+An index file SQLite cannot read (a synced folder, a cache copied while a
+run wrote it) is replaced by a new one, and the run goes on:
+`[vx] the cache index <file> was damaged (…): vx started a new one`. What is
+lost is the run history, and the artifacts of a damaged `store.db` are built
+again.
 The artifact is the record and the index its inventory
 (2026-10-06): a lookup reads the row first, and a key with no row whose
 `<hash>.tar.zst` is on disk (a `SCHEMA_VERSION` drop, a deleted
@@ -2436,7 +2459,7 @@ keep). The artifacts stay: each is indexed again from its own bytes
 when its task next asks for its key (below).
 
 ```sql
--- src/index-db/schema.ts (SCHEMA_VERSION = 'v61')
+-- src/index-db/schema.ts (SCHEMA_VERSION = 'v62')
 -- With a shared store, entries, entry_stdout, output_files, entry_inputs,
 -- store_meta, task_durations, task_outcomes, blob_sizes, plugin_blobs and remote_hits live in its store.db, attached as `store`; the rest is
 -- the workspace's cache.db. A named cache dir holds all of them.
@@ -2770,11 +2793,24 @@ CREATE TABLE lockfile_memos (
 CREATE TABLE entry_inputs (
   entry_hash TEXT PRIMARY KEY,       -- == entries.hash / runs.hash
   components TEXT NOT NULL,          -- JSON [[kind, name, hash], …] in (kind, name) code-unit order
+  files      TEXT,                   -- v62: file_lists.hash of its files; NULL: in components
   FOREIGN KEY (entry_hash) REFERENCES entries(hash) ON DELETE CASCADE
 );
 -- kind: file|env|runtime|ws-runtime|upstream|package|config|forward|workspace|plugin|format
 -- name: file: workspace-rel path; env: var name; upstream: task id; …
 -- hash: env|runtime|ws-runtime|forward|plugin: xxh3hex(salt + value); an unset env var: 'unset'
+
+-- v62: a list of 64 or more input files, kept once for every entry keyed on
+-- it: a zstd frame of JSON [[name, hash], …]. A clean drops a list with its
+-- last entry, and `--max-size` counts it. The same for key_inputs: key_file_lists.
+CREATE TABLE file_lists (
+  hash  TEXT PRIMARY KEY,
+  files BLOB NOT NULL
+);
+CREATE TABLE key_file_lists (
+  hash  TEXT PRIMARY KEY,
+  files BLOB NOT NULL
+);
 
 -- v60: an uncached run's key components, encoded as entry_inputs'. No
 -- entry holds them, so they live beside the run history and go with it
@@ -2782,7 +2818,8 @@ CREATE TABLE entry_inputs (
 CREATE TABLE key_inputs (
   hash        TEXT PRIMARY KEY,      -- == runs.hash of an uncached run
   components  TEXT NOT NULL,         -- as entry_inputs.components
-  recorded_at INTEGER NOT NULL
+  recorded_at INTEGER NOT NULL,
+  files       TEXT                   -- v62: key_file_lists.hash, or NULL
 );
 
 -- v32: what belongs to the entries, not to one workspace: 'value_salt',
@@ -2884,7 +2921,12 @@ CREATE TABLE artifacts_meta (
 );
 ```
 
-WAL mode is on; readers don't block writers. `PRAGMA busy_timeout =
+WAL mode is on; readers don't block writers. In a cache directory on a
+network disk, or in a folder shared into a dev container's virtual machine,
+the index is a second file without WAL, `cache.shared.db` (`store.shared.db`
+in a store): SQLite's WAL works on one machine only. The host of such a
+folder keeps `cache.db`, and both share the artifact files. On an SMB share
+one process at a time has the index open, so two runs there take turns. `PRAGMA busy_timeout =
 5000` makes concurrent `vx run` invocations queue instead of failing
 with `SQLITE_BUSY`; the WAL switch on a new index, where SQLite skips
 the busy handler, is retried for as long.
@@ -3077,6 +3119,10 @@ breaking footer).
 
 ### History
 
+- **`SCHEMA_VERSION` v61 → v62** (2026-12-22), `CACHE_VERSION` unmoved:
+  a long list of input files is kept once (`file_lists`), not in every
+  entry's key row: 100 tasks over 2,000 files grew the index by 19.5 MB
+  an edit. The index resets once.
 - **`SCHEMA_VERSION` v60 → v61** (2026-12-21), `CACHE_VERSION` unmoved:
   `runs` gained `allowed`, a failure `exec.allowFailures` allowed, so
   `vx last` shows it amber and names no rerun for it. The index resets

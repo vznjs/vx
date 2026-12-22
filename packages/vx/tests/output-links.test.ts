@@ -360,8 +360,8 @@ it.skipIf(process.platform === 'win32')(
 
 // Each link was checked alone, as text, but the kernel follows one link
 // while it resolves the next: `up -> ..` and `esc -> up/../../SECRET` each
-// read as inside, and `esc` landed on a file beside the workspace. A link
-// may not reach its target through another link the artifact restores.
+// read as inside, and `esc` landed on a file beside the workspace. A target
+// is walked through the links the artifact restores, as the kernel will.
 it.skipIf(process.platform === 'win32')(
   'an artifact whose link reaches out through another of its links restores nothing',
   async () => {
@@ -386,17 +386,65 @@ it.skipIf(process.platform === 'win32')(
       (e: unknown) => e,
     )
     expect(String(err)).toContain(
-      'ArchiveSecurityError: archive link outputs/dist/esc points through outputs/dist/up, another link it restores',
+      'ArchiveSecurityError: archive link outputs/dist/esc points out of the workspace: up/../../SECRET',
     )
     expect(lstatSync(path.join(dest, 'dist/up'), { throwIfNoEntry: false })).toBeUndefined()
     expect(lstatSync(path.join(dest, 'dist/esc'), { throwIfNoEntry: false })).toBeUndefined()
   },
 )
 
+// A framework's `Current -> A` and `App -> Versions/Current/App`, and Bun's
+// isolated installs, reach a file through another link of the build: refused,
+// such a build was never cached.
+it.skipIf(process.platform === 'win32')(
+  'an artifact whose links lead through each other inside the workspace restores them all',
+  async () => {
+    const ws = path.join(mkdtempSync(path.join(os.tmpdir(), 'vx-links-through-')), 'ws')
+    made.push(path.dirname(ws))
+    const dest = path.join(ws, 'app')
+    mkdirSync(dest, { recursive: true })
+    // A linked package outside the workspace, as `bun link` leaves one.
+    mkdirSync(path.join(dest, 'node_modules'))
+    symlinkSync(os.tmpdir(), path.join(dest, 'node_modules', 'linked'))
+    const links = {
+      'dist/F/Versions/Current': 'A',
+      'dist/F/App': 'Versions/Current/App',
+      'dist/n/semver': '.bun/semver@7/semver',
+      'dist/n/.bin/semver': '../semver/bin/semver.js',
+      'dist/linked': '../node_modules/linked/x',
+    }
+    const restore = async (more: Record<string, string>): Promise<string> =>
+      extractArtifactStream(
+        streamOf(
+          await artifact({
+            links: Object.fromEntries(
+              Object.entries({ ...links, ...more }).map(([k, v]) => [`outputs/${k}`, v]),
+            ),
+          }),
+        ),
+        dest,
+        ws,
+        undefined,
+        undefined,
+        ws,
+      ).then(() => 'restored', String)
+    expect(await restore({})).toBe('restored')
+    for (const [at, to] of Object.entries(links)) expect(readlinkSync(path.join(dest, at))).toBe(to)
+    rmSync(path.join(dest, 'dist'), { recursive: true })
+    for (const [more, why] of [
+      // Each reads as inside alone; together they step out, or into `.git`.
+      [{ 'dist/a': '../..', 'dist/b': 'a/../x' }, 'dist/b points out of the workspace'],
+      [{ 'dist/a': '../..', 'dist/b': 'a/.git/hooks' }, 'dist/b points into .git'],
+      [{ 'dist/a': 'b/x', 'dist/b': 'a/y' }, 'starts a chain of links that loops'],
+      [{ 'dist/up': '../node_modules/linked/../x' }, 'dist/up points out of the workspace'],
+    ] as const)
+      expect(await restore(more)).toContain(why)
+    expect(existsSync(path.join(dest, 'dist'))).toBe(false)
+  },
+)
+
 // A shared library's soname chain (`libu.so -> libu.so.1 -> libu.so.1.0`)
-// failed every save as a link "through another link". A link that is the
-// LAST hop lands where that link lands, and each link is checked on its
-// own, so the chain is kept; one that loops is still refused.
+// is kept; one that loops is refused.
 it.skipIf(process.platform === 'win32')(
   'an artifact with a soname chain restores it, and one with a looping chain restores nothing',
   async () => {
@@ -433,7 +481,7 @@ it.skipIf(process.platform === 'win32')(
     // A chain whose next hop leaves the workspace is refused at that hop.
     expect(
       String(await restore({ 'outputs/lib/a': 'b', 'outputs/lib/b': '../../../../outside' })),
-    ).toContain('ArchiveSecurityError: archive link outputs/lib/b points out of the workspace')
+    ).toContain('ArchiveSecurityError: archive link outputs/lib/a points out of the workspace')
     expect(lstatSync(path.join(dest, 'lib/a'), { throwIfNoEntry: false })).toBeUndefined()
   },
 )
@@ -565,7 +613,7 @@ it.skipIf(process.platform === 'win32')(
     )
     const r = await build(out.root)
     expect(r.out + r.err).toMatch(
-      /output dist\/esc is a symlink to up\/\.\.\/\.\.\/x through output dist\/up, another link/,
+      /output dist\/esc is a symlink to up\/\.\.\/\.\.\/x, outside the workspace/,
     )
   },
   TIMEOUT,

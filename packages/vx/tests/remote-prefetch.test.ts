@@ -422,6 +422,36 @@ describe('startRemotePrefetch', () => {
   )
 
   it(
+    'a run whose tasks are done waits for no probe, where it writes no remote',
+    async () => {
+      // Off the VPN the server takes no connection: a 0.2 s run ended when
+      // the probe gave up, 60 s later.
+      await addProject(root, 'a', {
+        files: { 'src/in.txt': 'a' },
+        config: CACHED('echo built > out.txt', `{ files: ['out.txt'] }`),
+      })
+      let asked = 0
+      const { handle } = await prefetchWith(4, undefined, (args) => ({
+        ...args,
+        remoteWrite: false,
+        ended: Bun.sleep(20),
+        cache: new Proxy(args.cache, {
+          get(t, prop, r) {
+            if (prop !== 'remoteHasMany') return Reflect.get(t, prop, r) as unknown
+            return () => {
+              asked++
+              return new Promise(() => {})
+            }
+          },
+        }),
+      }))
+      await handle
+      expect(asked).toBe(1)
+    },
+    TIMEOUT,
+  )
+
+  it(
     'a key derivation that throws leaves the handle resolved',
     async () => {
       // run() awaits the handle before it closes the cache, outside any

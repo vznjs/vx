@@ -13,7 +13,7 @@ const ABSENT_DIR_MTIME = -1
 const FILE_PREFIX_MTIME = -2
 
 import type { Database } from 'bun:sqlite'
-import { inHashes, lazyStatement, isIndexFull } from '../index-db/index.js'
+import { inHashes, joinKeyRows, lazyStatement, isIndexFull } from '../index-db/index.js'
 import { lstatOrAbsent, modeMatches, statOrAbsent } from '../util/index.js'
 import { stampGrainMs, racyWindowMs } from './fs-clock.js'
 import { STAT_FIELDS } from './stat-thread.js'
@@ -383,11 +383,15 @@ export class OutputIndex {
     const folded = new Map<string, Set<string>>()
     for (const r of this.db
       .query(
-        'SELECT entry_hash, components FROM entry_inputs WHERE entry_hash IN (SELECT value FROM json_each(?))',
+        'SELECT entry_hash, components, l.files AS list FROM entry_inputs LEFT JOIN file_lists l ON l.hash = entry_inputs.files WHERE entry_hash IN (SELECT value FROM json_each(?))',
       )
-      .all(JSON.stringify([...hashes])) as Array<{ entry_hash: string; components: string }>) {
+      .all(JSON.stringify([...hashes])) as Array<{
+      entry_hash: string
+      components: string
+      list: Uint8Array | null
+    }>) {
       const files = new Set<string>()
-      for (const [kind, name, digest] of JSON.parse(r.components) as [string, string, string][])
+      for (const [kind, name, digest] of joinKeyRows(r.components, r.list))
         if (kind === 'file') files.add(`${name}\0${digest}`)
       folded.set(r.entry_hash, files)
     }

@@ -94,9 +94,10 @@ async function capped(body: unknown, max = PLUGIN_ENTRY_MAX_BYTES): Promise<Uint
  */
 export function pluginCache(plugin: string, host: PluginCacheHost): PluginCache {
   const { db, policy, scope } = host
-  // A plugin's entries are not task artifacts: a policy that reads no remote
-  // artifact (`--force`) still reads them, so the run is planned on known
-  // timings.
+  // A plugin's entries are not task artifacts: a policy that reads no artifact
+  // but writes (`--force`) still reads them, local and remote, so the run is
+  // planned on known timings.
+  const localRead = policy.localRead || policy.localWrite
   const readers = host.remotes.filter((r) => r.read || r.write)
   const writers = host.remotes.filter((r) => r.write)
   // Each remote's fault said once per kind: unsaid, a remote down left DTE
@@ -120,7 +121,7 @@ export function pluginCache(plugin: string, host: PluginCacheHost): PluginCache 
   }
 
   const localGet = (key: string): Uint8Array | null => {
-    if (!policy.localRead) return null
+    if (!localRead) return null
     try {
       const row = db.query('SELECT bytes FROM plugin_blobs WHERE key = ?').get(key) as {
         bytes: Uint8Array
@@ -133,7 +134,7 @@ export function pluginCache(plugin: string, host: PluginCacheHost): PluginCache 
   }
   const localHas = (keys: readonly string[]): Set<string> => {
     const found = new Set<string>()
-    if (!policy.localRead || keys.length === 0) return found
+    if (!localRead || keys.length === 0) return found
     try {
       const { test, params } = inHashes(keys)
       const rows = db
@@ -198,7 +199,7 @@ export function pluginCache(plugin: string, host: PluginCacheHost): PluginCache 
     async has(name, scoped = true) {
       if (localHas([entryKey(plugin, name)]).size > 0) return true
       const key = readKey(name, scoped)
-      let answered = policy.localRead
+      let answered = localRead
       for (const r of readers) {
         try {
           if (await r.remote.has(key)) return true

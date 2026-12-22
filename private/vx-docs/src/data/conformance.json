@@ -1,6 +1,6 @@
 {
   "coverage": {
-    "ported": 407,
+    "ported": 409,
     "rest": {
       "pending": [
         "affected-diff-early",
@@ -934,6 +934,13 @@
         "resave-aside",
         "reserved-names",
         "resolve-cache",
+        "cache-clean-mount.unsafe",
+        "index-open",
+        "key-rows",
+        "last-boot",
+        "network-disk-full",
+        "restore-copy-out",
+        "upload-limit-setting",
         "restore-case-twin",
         "restore-exdev",
         "restore-git-spawns",
@@ -941,7 +948,6 @@
         "restore-partial-commit",
         "restore-ported",
         "restore-rows-held",
-        "restore-sibling-dir",
         "restore-unreadable-stale",
         "rng",
         "run-artifacts",
@@ -1267,19 +1273,19 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 2033,
-        "can": 2033,
-        "of": 2102
+        "pass": 2037,
+        "can": 2037,
+        "of": 2106
       },
       "correctness": {
-        "pass": 1690,
-        "can": 1690,
-        "of": 1751
+        "pass": 1693,
+        "can": 1693,
+        "of": 1754
       },
       "efficiency": {
-        "pass": 343,
-        "can": 343,
-        "of": 351
+        "pass": 344,
+        "can": 344,
+        "of": 352
       },
       "graph": {
         "pass": 289,
@@ -1307,9 +1313,9 @@
         "of": 503
       },
       "outputs": {
-        "pass": 321,
-        "can": 321,
-        "of": 332
+        "pass": 325,
+        "can": 325,
+        "of": 336
       },
       "config": {
         "pass": 32,
@@ -1334,19 +1340,19 @@
     },
     "turbo": {
       "all": {
-        "pass": 1358,
-        "can": 1771,
-        "of": 2102
+        "pass": 1362,
+        "can": 1775,
+        "of": 2106
       },
       "correctness": {
-        "pass": 1110,
-        "can": 1439,
-        "of": 1751
+        "pass": 1113,
+        "can": 1442,
+        "of": 1754
       },
       "efficiency": {
-        "pass": 248,
-        "can": 332,
-        "of": 351
+        "pass": 249,
+        "can": 333,
+        "of": 352
       },
       "graph": {
         "pass": 190,
@@ -1374,9 +1380,9 @@
         "of": 503
       },
       "outputs": {
-        "pass": 242,
-        "can": 318,
-        "of": 332
+        "pass": 246,
+        "can": 322,
+        "of": 336
       },
       "config": {
         "pass": 27,
@@ -1401,19 +1407,19 @@
     },
     "nx": {
       "all": {
-        "pass": 1397,
-        "can": 1816,
-        "of": 2102
+        "pass": 1400,
+        "can": 1820,
+        "of": 2106
       },
       "correctness": {
-        "pass": 1115,
-        "can": 1473,
-        "of": 1751
+        "pass": 1117,
+        "can": 1476,
+        "of": 1754
       },
       "efficiency": {
-        "pass": 282,
-        "can": 343,
-        "of": 351
+        "pass": 283,
+        "can": 344,
+        "of": 352
       },
       "graph": {
         "pass": 229,
@@ -1441,9 +1447,9 @@
         "of": 503
       },
       "outputs": {
-        "pass": 230,
-        "can": 317,
-        "of": 332
+        "pass": 233,
+        "can": 321,
+        "of": 336
       },
       "config": {
         "pass": 19,
@@ -1468,19 +1474,19 @@
     },
     "vite-task": {
       "all": {
-        "pass": 989,
-        "can": 1359,
-        "of": 2102
+        "pass": 992,
+        "can": 1363,
+        "of": 2106
       },
       "correctness": {
-        "pass": 830,
-        "can": 1141,
-        "of": 1751
+        "pass": 832,
+        "can": 1144,
+        "of": 1754
       },
       "efficiency": {
-        "pass": 159,
-        "can": 218,
-        "of": 351
+        "pass": 160,
+        "can": 219,
+        "of": 352
       },
       "graph": {
         "pass": 173,
@@ -1508,9 +1514,9 @@
         "of": 503
       },
       "outputs": {
-        "pass": 214,
-        "can": 317,
-        "of": 332
+        "pass": 217,
+        "can": 321,
+        "of": 336
       },
       "config": {
         "pass": 21,
@@ -1535,19 +1541,19 @@
     },
     "nix": {
       "all": {
-        "pass": 1077,
-        "can": 1379,
-        "of": 2102
+        "pass": 1081,
+        "can": 1383,
+        "of": 2106
       },
       "correctness": {
-        "pass": 927,
-        "can": 1187,
-        "of": 1751
+        "pass": 930,
+        "can": 1190,
+        "of": 1754
       },
       "efficiency": {
-        "pass": 150,
-        "can": 192,
-        "of": 351
+        "pass": 151,
+        "can": 193,
+        "of": 352
       },
       "graph": {
         "pass": 102,
@@ -1575,9 +1581,9 @@
         "of": 503
       },
       "outputs": {
-        "pass": 240,
-        "can": 324,
-        "of": 332
+        "pass": 244,
+        "can": 328,
+        "of": 336
       },
       "config": {
         "pass": 16,
@@ -1602,19 +1608,19 @@
     },
     "moon": {
       "all": {
-        "pass": 1234,
-        "can": 1691,
-        "of": 2102
+        "pass": 1237,
+        "can": 1695,
+        "of": 2106
       },
       "correctness": {
-        "pass": 984,
-        "can": 1392,
-        "of": 1751
+        "pass": 986,
+        "can": 1395,
+        "of": 1754
       },
       "efficiency": {
-        "pass": 250,
-        "can": 299,
-        "of": 351
+        "pass": 251,
+        "can": 300,
+        "of": 352
       },
       "graph": {
         "pass": 180,
@@ -1642,9 +1648,9 @@
         "of": 503
       },
       "outputs": {
-        "pass": 198,
-        "can": 322,
-        "of": 332
+        "pass": 201,
+        "can": 326,
+        "of": 336
       },
       "config": {
         "pass": 25,
@@ -15564,6 +15570,140 @@
           "status": "fail",
           "step": 3,
           "detail": "did not run a#build"
+        }
+      }
+    },
+    {
+      "id": "outputs/link-through-another-link-replayed",
+      "ref": "4e2wxk",
+      "category": "outputs",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "An output link that reaches its target through another output link is replayed",
+      "why": "Every Mac framework holds a `Current` link to its version folder and links that go through `Current`, because Apple requires that layout. A package install writes the same shape. The tool that made the links decides how they read, so a runner that refuses them runs the build again every time. After a replay each link must read as it did and open the same file.",
+      "from": [
+        "output-links"
+      ],
+      "outcomes": {
+        "moon": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/a/dist/App is missing, expected \"a\\n\""
+        },
+        "nix": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "pass"
+        },
+        "vx": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "outputs/replay-adds-a-folder-under-a-read-only-one",
+      "ref": "w8f345",
+      "category": "outputs",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "Going back to a build that had another folder works where the output folder is read-only",
+      "why": "Copies out of the Nix store, Bazel or the Go module cache arrive with no write bit, and some builds take it away on purpose. Going back to an earlier build then puts a folder under one nobody may write to. The user owns that folder and the bytes are in the cache, so the run must end with the earlier build in place, not with a permission error on every try.",
+      "from": [
+        "restore-sibling-dir"
+      ],
+      "outcomes": {
+        "moon": {
+          "status": "pass"
+        },
+        "nix": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "fail",
+          "step": 5,
+          "detail": "exited 1, expected success"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "pass"
+        },
+        "vx": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "outputs/replayed-dependency-is-not-newer-than-its-dependant",
+      "ref": "lmykb8",
+      "category": "outputs",
+      "kind": "efficiency",
+      "severity": "major",
+      "title": "On a fresh machine a replayed dependency is not newer than the build made from it",
+      "why": "Tools such as make and `tsc -b` compare dates: a dependency newer than what was built from it means out of date. A CI machine starts empty and takes both from the cache. If the dependency’s files land last, the next tool to look rebuilds what is already right, and its writes over a finished build keep the edited package out of the cache on every run.",
+      "from": [
+        "restore-order"
+      ],
+      "outcomes": {
+        "moon": {
+          "status": "pass"
+        },
+        "nix": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "pass"
+        },
+        "vx": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "outputs/replay-puts-a-folder-in-place-of-a-committed-link",
+      "ref": "i28h23",
+      "category": "outputs",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "A replay whose output has a folder where git holds a link to a source folder leaves the sources alone",
+      "why": "Repositories that are used straight from git commit their built folder, and one build may link a folder to its sources where the next writes real files. A clean checkout then holds the committed link while the cache holds the folder. Files written through the link replace the sources, on a green run, and an edit nobody committed there is gone. The link itself is an output, so the folder takes its place.",
+      "from": [
+        "committed-through-link"
+      ],
+      "outcomes": {
+        "moon": {
+          "status": "pass"
+        },
+        "nix": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "fail",
+          "step": 8,
+          "detail": "packages/a/src/icons/a.svg is \"small\\n\", expected \"source\\n\""
+        },
+        "vx": {
+          "status": "pass"
         }
       }
     },

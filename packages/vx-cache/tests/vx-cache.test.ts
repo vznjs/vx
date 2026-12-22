@@ -5,7 +5,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, it, spyOn } from 'bun:test'
 import { UserError, Cache } from '@vzn/vx'
 import { hashPart, oidcAuth } from '@vzn/vx-devtools'
 import { createCacheServer } from '@vzn/vx-cache-server'
@@ -138,12 +138,14 @@ describe('VxCacheLayer', () => {
     expect(await c.has('aa11')).toBeNull()
     await c.put('aa11', new Blob(['hello']), { durationMs: 1 })
     const before = srv.seen.length
-    expect(await c.has('aa11')).toEqual({ size: 5 })
+    expect(await c.has('aa11')).toEqual({ size: 5, durationMs: 1 })
     // Turbo's batch query, every ref's scope in one, in order.
     expect(srv.seen.slice(before).map((r) => JSON.parse(r.body))).toEqual([
       { hashes: ['aa11'], scopes: [f, main] },
     ])
-    expect(await c.hasMany(['aa11', 'bb22'])).toEqual(new Map([['aa11', { size: 5 }]]))
+    expect(await c.hasMany(['aa11', 'bb22'])).toEqual(
+      new Map([['aa11', { size: 5, durationMs: 1 }]]),
+    )
     // The download names the ref the check found it under.
     const got = await c.get('aa11')
     expect([await got!.body.text(), srv.seen.at(-1)!.scope]).toEqual(['hello', main])
@@ -216,8 +218,8 @@ describe('VxCacheLayer', () => {
       const c = layer(url, main, ['refs/heads/a', 'refs/heads/b', BRANCH_JOB.ref, MAIN])
       expect(await c.hasMany(['c1', 'c2', 'c3'])).toEqual(
         new Map([
-          ['c1', { size: 7 }],
-          ['c2', { size: 4 }],
+          ['c1', { size: 7, durationMs: 1 }],
+          ['c2', { size: 4, durationMs: 1 }],
         ]),
       )
       expect(await (await c.get('c1'))!.body.text()).toBe('feature')
@@ -428,28 +430,52 @@ describe('VxCacheLayer', () => {
     c.warn = (m) => said.push(m)
     await c.hasMany(['0'])
     const before = srv.seen.length
-    await c.put('b16', new Blob([new Uint8Array(65)]), { durationMs: 1 })
+    await c.put('b16', new Blob([new Uint8Array(65)]), { durationMs: 1, taskId: 'app#build' })
     expect(srv.seen.length).toBe(before)
     expect(said).toEqual([
-      "[vx] vx-cache: b16 is 65 bytes, over the server's upload limit of 64: not uploaded",
+      "[vx] vx-cache: app#build packs to 65 bytes, over the server's upload limit of 64 bytes (MAX_UPLOAD_BYTES): not uploaded",
     ])
   })
 
   // The server keeps the bytes a scope holds, unread (PROTOCOL.md): a
   // `replace` answered 204 reported the corrupt copy fixed, and every run
   // downloaded it, warned and ran the task again.
-  it('reports a replace as not stored, sends nothing, and says why once', async () => {
+  it('reports a replace of a held artifact as not stored, sends nothing, and says why once', async () => {
     const c = layer(srv.url, write)
     const said: string[] = []
     c.warn = (m) => said.push(m)
     await c.put('c0de', new Blob(['bad']), { durationMs: 1 })
-    const before = srv.seen.length
+    await c.put('c0df', new Blob(['bad']), { durationMs: 1 })
+    const uploads = () => srv.seen.filter((r) => r.method === 'PUT').length
+    const before = uploads()
     for (const hash of ['c0de', 'c0df'])
       expect(await c.put(hash, new Blob(['good']), { durationMs: 1, replace: true })).toBe(false)
-    expect(srv.seen.length).toBe(before)
+    expect(uploads()).toBe(before)
     expect(said).toEqual([
       "[vx] vx-cache: c0de did not read back, and a vx-cache server never replaces an artifact it holds: this machine's copy is not sent over it: a run that needs it runs the task again, a distributed run fails",
     ])
+  })
+
+  it("names each artifact's time, and says one the server already held", async () => {
+    const c = layer(srv.url, write)
+    expect(await c.put('c0e1', new Blob(['mine']), { durationMs: 811.6 })).toBeUndefined()
+    expect(await c.put('c0e1', new Blob(['other']), { durationMs: 5 })).toBe('held')
+    expect(await c.has('c0e1')).toEqual({ size: 4, durationMs: 812 })
+    const got = await c.get('c0e1')
+    expect([got!.durationMs, await got!.body.text()]).toEqual([812, 'mine'])
+  })
+
+  // An expiry rule took the artifact between its check and its download: the
+  // rebuilt one was called a replace of a held one and never sent.
+  it('sends a replace of an artifact the server no longer holds', async () => {
+    const c = layer(srv.url, write)
+    const said: string[] = []
+    c.warn = (m) => said.push(m)
+    expect(
+      await c.put('c0e0', new Blob(['good']), { durationMs: 1, replace: true }),
+    ).toBeUndefined()
+    expect(await (await c.get('c0e0'))!.body.text()).toBe('good')
+    expect(said).toEqual([])
   })
 
   // Before any answer named the limits, the PUT is sent: its 413 names
@@ -463,8 +489,8 @@ describe('VxCacheLayer', () => {
     expect(await c.put('ee56', new Blob([new Uint8Array(65)]), { durationMs: 1 })).toBe(false)
     expect(srv.seen.length).toBe(before)
     expect(said).toEqual([
-      "[vx] vx-cache: ee55 is 65 bytes, over the server's upload limit of 64: not uploaded",
-      "[vx] vx-cache: ee56 is 65 bytes, over the server's upload limit of 64: not uploaded",
+      "[vx] vx-cache: an entry packs to 65 bytes, over the server's upload limit of 64 bytes (MAX_UPLOAD_BYTES): not uploaded",
+      "[vx] vx-cache: an entry packs to 65 bytes, over the server's upload limit of 64 bytes (MAX_UPLOAD_BYTES): not uploaded",
     ])
   })
 
@@ -556,7 +582,9 @@ describe("the server's limits", () => {
       const refs = ['refs/heads/a', 'refs/heads/b', 'refs/heads/c', 'refs/heads/d', MAIN]
       const c = layer(srv.url, read, refs)
       const before = srv.seen.length
-      expect(await c.hasMany(['ab12', 'cd34'])).toEqual(new Map([['ab12', { size: 4 }]]))
+      expect(await c.hasMany(['ab12', 'cd34'])).toEqual(
+        new Map([['ab12', { size: 4, durationMs: 1 }]]),
+      )
       const [whole, ...checks] = srv.seen
         .slice(before)
         .map((r) => JSON.parse(r.body) as { hashes: string[]; scopes: string[] })
@@ -633,8 +661,8 @@ describe("the server's limits", () => {
       expect(lookups).toEqual([3, 1, 1, 1])
       expect(await c.put('b2', new Blob(['12345']), { durationMs: 1 })).toBe(false)
       expect(said).toEqual([
-        "[vx] vx-cache: b1 is 5 bytes, over the server's upload limit of 4: not uploaded",
-        "[vx] vx-cache: b2 is 5 bytes, over the server's upload limit of 4: not uploaded",
+        "[vx] vx-cache: an entry packs to 5 bytes, over the server's upload limit of 4 bytes (MAX_UPLOAD_BYTES): not uploaded",
+        "[vx] vx-cache: an entry packs to 5 bytes, over the server's upload limit of 4 bytes (MAX_UPLOAD_BYTES): not uploaded",
       ])
     } finally {
       await srv.stop(true)
@@ -663,7 +691,7 @@ describe('download deadline', () => {
       },
     })
   }
-  const slowLayer = (url: string) => {
+  const slowLayer = (url: string, send?: (url: string, init: RequestInit) => Promise<Response>) => {
     const c = new VxCacheLayer(
       {
         url,
@@ -674,7 +702,7 @@ describe('download deadline', () => {
         issuer: GITHUB,
         repository: REPO,
       },
-      fetch,
+      (send ?? fetch) as typeof fetch,
       { VX_CACHE_TOKEN: 't' },
     )
     c.refs = [MAIN]
@@ -711,6 +739,26 @@ describe('download deadline', () => {
       expect(got!.body.text()).rejects.toThrow(/^\d+ bytes in 200 ms, under 1 MiB a second$/)
     } finally {
       await s.stop(true)
+    }
+  })
+
+  // The transfers are held to the floor together, so a trickle beside a busy
+  // one was never cut and held the run as long as the busy ones went on.
+  it('ends a body trickling in beside one that arrives at its pace', async () => {
+    const busy = slow(40, 50, Infinity, 128 * 1024)
+    const s = slow(1000, 20)
+    let at = s.url.href
+    const c = slowLayer('http://127.0.0.1:1', (_, init) => fetch(at, init))
+    try {
+      const trickle = (await c.get('aa'))!.body.text()
+      at = busy.url.href
+      const other = (await c.get('bb'))!.body.text()
+      const first = await Promise.race([trickle.catch((e: Error) => e.message), other])
+      expect(first).toMatch(/^\d+ bytes in 200 ms, under 1 MiB a second$/)
+      expect(await other).toHaveLength(40 * 128 * 1024)
+    } finally {
+      await s.stop(true)
+      await busy.stop(true)
     }
   })
 })
@@ -836,6 +884,28 @@ it('a read with no answer within the deadline turns the remote off for the run, 
   }
 })
 
+// Core waits 3 s for a download: a server that sleeps when idle took 4 s to
+// start, and every hit of the run was run again.
+it('names how long a download may take once its server is there, and nothing while it is not', async () => {
+  const mute = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } })
+  const never = (() => new Promise(() => {})) as unknown as typeof fetch
+  const srv = server()
+  try {
+    const mutes = layer(`http://127.0.0.1:${mute.port}`, 't')
+    const gone = layer('http://127.0.0.1:1', 't', [MAIN], never)
+    for (const c of [mutes, gone]) void c.get('aa').catch(() => {})
+    expect([mutes.answerMs, gone.answerMs]).toEqual([undefined, undefined])
+    for (let i = 0; i < 100 && mutes.answerMs === undefined; i++) await Bun.sleep(50)
+    expect([mutes.answerMs, gone.answerMs]).toEqual([5_000, undefined])
+    const answers = layer(srv.url, await srv.token(READ_JOB))
+    await answers.get('aa')
+    expect(answers.answerMs).toBe(5_000)
+  } finally {
+    mute.stop(true)
+    await srv.stop()
+  }
+}, 20_000)
+
 describe('upload deadline', () => {
   /**
    * A fetch that takes an upload's body at `bytesPerS`, its first
@@ -907,6 +977,48 @@ describe('upload deadline', () => {
     )
   })
 
+  // 64 uploads at once on a 6 MB/s line were each cut for their share of it.
+  it('holds uploads that leave together to one pace, not one each', async () => {
+    let free = Promise.resolve()
+    // One line at 2.5 MiB a second for all of them, a slice at a time.
+    const line = (bytes: number): Promise<void> =>
+      (free = free.then(() => Bun.sleep((bytes / (2.5 * SIZE)) * 1000)))
+    const fetchImpl = (async (_url: string, init: RequestInit) => {
+      const signal = init.signal!
+      const aborted = new Promise<never>((_, reject) =>
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true }),
+      )
+      const reader = (init.body as ReadableStream<Uint8Array>).getReader()
+      const read = async () => {
+        for (;;) {
+          const { done, value } = await reader.read()
+          if (done) return new Response(null, { status: 204 })
+          await line(value.byteLength)
+        }
+      }
+      return Promise.race([read(), aborted])
+    }) as unknown as typeof fetch
+    const c = new VxCacheLayer(
+      {
+        url: 'http://127.0.0.1:1',
+        timeoutMs: 300,
+        uploadTimeoutMs: 300,
+        retries: 0,
+        headers: {},
+        issuer: GITHUB,
+        repository: REPO,
+      },
+      fetchImpl,
+      { VX_CACHE_TOKEN: 't' },
+    )
+    const sent = await Promise.allSettled(
+      Array.from({ length: 6 }, (_, i) =>
+        c.put(`aa${i}`, new Blob([new Uint8Array(SIZE / 4)]), { durationMs: 1 }),
+      ),
+    )
+    expect(sent.map((r) => r.status)).toEqual(Array(6).fill('fulfilled'))
+  })
+
   it('bounds the answer after the last byte', async () => {
     const { c, took } = taker(100 * SIZE, Infinity, false)
     await expect(c.put('aa', new Blob([new Uint8Array(SIZE)]), { durationMs: 1 })).rejects.toThrow(
@@ -940,7 +1052,10 @@ describe('GitHub OIDC', () => {
       expect(asked).toEqual([`bearer gh ${new URL(srv.url).origin}`])
       const reader = await srv.token(READ_JOB)
       expect(await layer(srv.url, reader).has('f1')).toBeNull()
-      expect(await layer(srv.url, reader, ['refs/heads/feature']).has('f1')).toEqual({ size: 1 })
+      expect(await layer(srv.url, reader, ['refs/heads/feature']).has('f1')).toEqual({
+        size: 1,
+        durationMs: 1,
+      })
     } finally {
       await srv.stop()
       await github.stop(true)
@@ -1071,7 +1186,10 @@ describe('lend', () => {
       const other = on('other')
       other.lent = () => lent!.token
       await other.put('a2', new Blob(['y']), { durationMs: 1 })
-      expect(await layer(srv.url, await srv.token(READ_JOB)).has('a2')).toEqual({ size: 1 })
+      expect(await layer(srv.url, await srv.token(READ_JOB)).has('a2')).toEqual({
+        size: 1,
+        durationMs: 1,
+      })
       expect(await other.lend()).toBeUndefined()
 
       // GitHub's own lifetime: lent with its real end, so the run lends
@@ -1290,7 +1408,7 @@ describe('config', () => {
       await writer.put('ab12', new Blob(['x']), { durationMs: 1 })
       const c = new VxCacheLayer(resolveVxCacheConfig({ ...NAMED, url: srv.url }, {})!, fetch, {})
       c.refs = [MAIN]
-      expect(await c.has('ab12')).toEqual({ size: 1 })
+      expect(await c.has('ab12')).toEqual({ size: 1, durationMs: 1 })
       expect(await c.put('cd34', new Blob(['y']), { durationMs: 1 })).toBe(false)
       expect(srv.seen.filter((r) => r.method === 'PUT').map((r) => r.path)).toEqual([
         '/v1/artifacts/ab12',
@@ -1321,6 +1439,46 @@ describe('config', () => {
       '[vx] vx-cache: this job gets no OIDC token (give it `permissions: id-token: write`): it reads only',
       '[vx] vx-cache: no CI token for the cache server (name an id_tokens entry VX_CACHE_TOKEN): it reads only',
     ])
+  })
+
+  it("says nothing of the token GitHub gives no fork's pull request", async () => {
+    const names = [
+      'GITHUB_ACTIONS',
+      'GITLAB_CI',
+      'ACTIONS_ID_TOKEN_REQUEST_URL',
+      'VX_CACHE_TOKEN',
+      'GITHUB_EVENT_NAME',
+      'GITHUB_EVENT_PATH',
+      'GITHUB_REPOSITORY',
+    ]
+    const saved = { ...Bun.env }
+    for (const k of names) delete Bun.env[k]
+    const event = path.join(await mkdtemp(path.join(tmpdir(), 'vx-cache-fork-')), 'event.json')
+    const warned: string[] = []
+    const srv = server(64)
+    try {
+      const plugin = vxCache({ ...NAMED, url: srv.url })
+      Object.assign(Bun.env, {
+        GITHUB_ACTIONS: 'true',
+        GITHUB_EVENT_NAME: 'pull_request',
+        GITHUB_EVENT_PATH: event,
+        GITHUB_REPOSITORY: 'o/r',
+      })
+      const said = async (full_name: string): Promise<number> => {
+        warned.length = 0
+        await writeFile(event, JSON.stringify({ pull_request: { head: { repo: { full_name } } } }))
+        void plugin.cache?.({ refs: [MAIN], warn: (m: string) => warned.push(m) } as never)
+        return warned.length
+      }
+      expect(await said('fork/r')).toBe(0)
+      expect(await said('o/r')).toBe(1)
+    } finally {
+      for (const k of names) {
+        if (saved[k] === undefined) delete Bun.env[k]
+        else Bun.env[k] = saved[k]
+      }
+      await srv.stop()
+    }
   })
 
   // A laptop whose cache policy names the remote is let write by core,
@@ -1367,7 +1525,7 @@ describe('config', () => {
           refs: [long, MAIN],
           warn: (m: string) => warned.push(m),
         } as never)) as VxCacheLayer
-        expect(await c.has('ab12')).toEqual({ size: 1 })
+        expect(await c.has('ab12')).toEqual({ size: 1, durationMs: 1 })
       } finally {
         if (saved === undefined) delete Bun.env.VX_CACHE_TOKEN
         else Bun.env.VX_CACHE_TOKEN = saved
@@ -1426,7 +1584,7 @@ describe('config', () => {
       )
       const token = await srv.token(MAIN_JOB)
       await layer(srv.url, token, [MAIN], flaky).put('ab14', new Blob(['xy']), { durationMs: 1 })
-      expect(await layer(srv.url, token).has('ab14')).toEqual({ size: 2 })
+      expect(await layer(srv.url, token).has('ab14')).toEqual({ size: 2, durationMs: 1 })
     } finally {
       await srv.stop()
     }
@@ -1448,7 +1606,7 @@ describe('config', () => {
       )
       const token = await srv.token(MAIN_JOB)
       await layer(srv.url, token, [MAIN], flaky).put('ab15', new Blob(['xyz']), { durationMs: 1 })
-      expect(await layer(srv.url, token).has('ab15')).toEqual({ size: 3 })
+      expect(await layer(srv.url, token).has('ab15')).toEqual({ size: 3, durationMs: 1 })
     } finally {
       await srv.stop()
     }
@@ -1584,7 +1742,7 @@ describe('config', () => {
       )
       const c = layer(srv.url, token, [MAIN], flaky, 3)
       ;(c as unknown as { wait: (ms: number) => Promise<void> }).wait = async () => {}
-      expect(await c.has('ab19')).toEqual({ size: 4 })
+      expect(await c.has('ab19')).toEqual({ size: 4, durationMs: 1 })
       expect(asked).toBe(4)
     } finally {
       await srv.stop()
@@ -1613,6 +1771,55 @@ describe('config', () => {
     expect(await c.put('ab19', new Blob(['x']), { durationMs: 1 })).toBe(false)
     expect(await c.get('ab18')).toBeFalsy()
     expect(asked).toBe(2)
+  })
+
+  // A server gone for seconds, a deploy of it, failed a distributed run: its
+  // workers' finished tasks were held nowhere, and the remote stayed off.
+  it('tries an upload on while a server that answered this run restarts, up to 30 s', async () => {
+    const srv = server()
+    const real = performance.now.bind(performance)
+    let skipped = 0
+    const clock = spyOn(performance, 'now').mockImplementation(() => real() + skipped)
+    try {
+      let away = 0
+      let asked = 0
+      const flaky: typeof fetch = Object.assign(
+        async (input: string | URL | Request, init?: RequestInit) => {
+          asked++
+          if (away > 0) {
+            away--
+            throw Object.assign(new Error('Unable to connect'), { code: 'ECONNREFUSED' })
+          }
+          return fetch(input, init)
+        },
+        { preconnect: fetch.preconnect },
+      )
+      const c = layer(srv.url, await srv.token(MAIN_JOB), [MAIN], flaky, 0)
+      ;(c as unknown as { wait: (ms: number) => Promise<void> }).wait = async (ms) => {
+        skipped += ms
+      }
+      await c.put('ab40', new Blob(['x']), { durationMs: 1 })
+      // A read is lost alone: its task runs.
+      away = 1
+      await expect(c.hasMany(['ab40'])).rejects.toThrow('Unable to connect')
+      expect((await c.hasMany(['ab40']))!.size).toBe(1)
+      // 10 s away.
+      away = 5
+      expect(await c.put('ab41', new Blob(['y']), { durationMs: 1 })).toBeUndefined()
+      expect((await c.hasMany(['ab41']))!.size).toBe(1)
+      // Never back: off, as for a server that was never there.
+      away = Infinity
+      asked = 0
+      await expect(c.put('ab42', new Blob(['z']), { durationMs: 1 })).rejects.toThrow(
+        'Unable to connect; remote cache off for this run',
+      )
+      expect(asked).toBeGreaterThan(10)
+      expect(asked).toBeLessThan(20)
+      expect(c.off).toBe(true)
+    } finally {
+      clock.mockRestore()
+      await srv.stop()
+    }
   })
 
   // A check that found no server left the remote on: every task's check

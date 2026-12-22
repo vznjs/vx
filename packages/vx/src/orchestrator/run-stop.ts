@@ -34,6 +34,11 @@ type Child = ReturnType<typeof Bun.spawn>
  */
 export const CYCLE_INTERRUPT = 'vx:cycle-interrupt'
 
+/** A stopped run's time for its finished tasks' uploads: 3 s where `run.pluginTimeout` is off. */
+export function stoppedUploadsMs(): number {
+  return teardownTimeoutMs() || 3_000
+}
+
 export interface RunStop {
   readonly signal: AbortSignal
   readonly liveChildren: Set<Child>
@@ -88,8 +93,8 @@ export function runStop(args: {
   teardowns: number
   /** Resolves once the renderer has written all it holds (a frame paced by a slow reader). */
   drained?: () => Promise<void>
-  /** Called first when the run is stopped. */
-  onStop: () => void
+  /** Called first when the run is stopped, with why. */
+  onStop: (reason: unknown) => void
 }): RunStop {
   const { log, external } = args
   const liveChildren = new Set<Child>()
@@ -148,14 +153,17 @@ export function runStop(args: {
     ...(args.drained !== undefined ? { drained: args.drained } : {}),
     handsTerminal: args.handsTerminal,
     held: args.held,
-    // The grace, then one flush and each teardown at their own bound, and
-    // slack for the summary and the cache close.
+    // The grace, then the finished tasks' uploads, one flush and each teardown
+    // at their own bound, and slack for the summary and the cache close.
     boundMs:
-      killGraceMs(SIGNAL_SHUTDOWN_GRACE_MS) + teardownTimeoutMs() * (1 + args.teardowns) + 2_000,
+      killGraceMs(SIGNAL_SHUTDOWN_GRACE_MS) +
+      stoppedUploadsMs() +
+      teardownTimeoutMs() * (1 + args.teardowns) +
+      2_000,
   })
   let aborting: Promise<void> | undefined
   const onAbort = (): void => {
-    args.onStop()
+    args.onStop(controller.signal.reason)
     // After a fail-fast, a server its kill ended is still no crash.
     markStopped()
     // Every ready server is in the registry, the handed ones included: the

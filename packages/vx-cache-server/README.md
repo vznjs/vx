@@ -104,6 +104,9 @@ bun packages/vx-cache-server/src/bun.ts --port 8080
 
   `AWS_BUCKET` is not read: name the bucket in `S3_BUCKET`.
 
+- The key needs `s3:GetObject`, `s3:PutObject` and `s3:ListBucket`.
+  Without `s3:ListBucket`, S3 answers `403` for an object that is not
+  there; the server reads that as a miss.
 - A node keeps no state of its own, so any number of them serve one
   bucket behind a balancer.
 - A read the bucket answers `500` or `503` (`SlowDown`) is asked up to
@@ -135,7 +138,8 @@ Two variables set the limits, for example `MAX_UPLOAD_BYTES=200000000`.
 
 - `MAX_CHECK_HASHES` is the lookups a check makes, hashes × scopes.
   Default 500, or 6 on Workers.
-- `MAX_UPLOAD_BYTES` is the size of one artifact. Default 100 MB.
+- `MAX_UPLOAD_BYTES` is the size of one artifact. Default 100 MB; on Bun
+  at most 5368709120, the most S3 takes in one upload.
 - Each is written in decimal digits. On Workers a JSON number works too.
 - Every `/v1/artifacts` answer, a refusal too, names them to clients
   (`vx-max-*`). So does `GET /v1/capabilities`.

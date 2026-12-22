@@ -25,6 +25,7 @@ export class Cache implements CacheLayer {
   get storeDir(): string | undefined
   get schemaReset(): SchemaReset | null
   get storeReset(): SchemaReset | null
+  get replaced(): readonly string[]
   get memo(): StoreMemo
   key(input: CacheKeyInput): Promise<string>
   async prefetch(_hash: string, _ctx?: CacheGetContext): Promise<boolean>
@@ -911,13 +912,14 @@ export interface CacheLayer {
   markRemoteAbsent?(hashes: Iterable<string>): void
   probeBeforeUpload?(hashes: Promise<readonly string[]>): void
   drainUploads?(): Promise<void>
+  stopReads?(): void
   stopUploads?(): void
   key(input: CacheKeyInput): Promise<string>
   get(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
   getSaved?(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
   share?(hash: string): Promise<boolean>
   resend?(hash: string): Promise<boolean>
-  uploaded?(hash: string): Promise<boolean | undefined>
+  uploaded?(hash: string): Promise<Uploaded | undefined>
   getMany?(
     hashes: readonly string[],
     ctx?: (hash: string) => CacheGetContext,
@@ -1054,6 +1056,7 @@ export interface DeclaredOutputs {
   files: readonly string[]
   workspaceFiles: readonly string[]
   absent?: ReadonlySet<string>
+  datedAt?: number
 }
 == type DependencyReads (src/sandbox/types.ts)
 export interface DependencyReads {
@@ -2133,12 +2136,17 @@ export interface RemoteCacheLayer {
   readonly off?: boolean
   open?(ctx: RemoteOpenContext): Promise<void>
   lend?(): Promise<LentAccess | undefined>
+  readonly answerMs?: number | undefined
   has(hash: string): Promise<ArtifactInfo | null>
   hasMany?(hashes: readonly string[]): Promise<Map<string, ArtifactInfo> | null>
   get(
     hash: string,
   ): Promise<{ body: Blob | Response; durationMs: number | undefined } | null | undefined>
-  put(hash: string, body: Blob, meta: { durationMs: number; replace?: true }): Promise<void | false>
+  put(
+    hash: string,
+    body: Blob,
+    meta: { durationMs: number; taskId?: string; replace?: true },
+  ): Promise<void | false | 'held'>
   missing?(hash: string): void
 }
 == type RemoteHit (src/memo/remote-hits.ts)
@@ -2847,7 +2855,7 @@ export interface TaskArtifacts {
   output(key: string): Promise<CapturedChunk[] | null>
   share(key: string): Promise<boolean>
   resend(key: string): Promise<boolean>
-  uploaded?(key: string): Promise<boolean | undefined>
+  uploaded?(key: string): Promise<boolean | 'held' | undefined>
 }
 == type TaskConfig (src/config.ts)
 export interface TaskConfig {
@@ -3134,6 +3142,8 @@ export interface UnkeyedClaim extends GlobPattern {
   readonly path: string
   readonly except: readonly GlobPattern[]
 }
+== type Uploaded (src/cache/layer.ts)
+export type Uploaded = boolean | 'held'
 == type UploadTally (src/cache/cache.ts)
 export interface UploadTally {
   count: number

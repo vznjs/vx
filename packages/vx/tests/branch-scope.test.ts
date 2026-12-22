@@ -40,6 +40,8 @@ it("a checkout names its remote's repository and the branch it tracks, else its 
   expect(localBranchScope(root, undefined, env)).toBeUndefined()
   git('checkout', '-q', '-b', 'feat/a+b')
   expect(localBranchScope(root, undefined, env)).toBe('acme/app:feat/a_b')
+  // A workspace in a folder of the repository has the same scope.
+  expect(localBranchScope(path.join(root, 'app'), undefined, env)).toBe('acme/app:feat/a_b')
   // Tracking a fork's branch: the fork's repository, the upstream's name.
   git('remote', 'add', 'eve', 'https://github.com/eve/app.git')
   git('config', 'branch.feat/a+b.remote', 'eve')

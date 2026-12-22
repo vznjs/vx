@@ -11,17 +11,24 @@ import {
   parseAllow,
   Refusal,
 } from '@vzn/vx-devtools'
-import { isCount } from './protocol.js'
+import { DURATION_HEADER as DURATION, isCount, parseDuration } from './protocol.js'
 import { createCacheServer, DEFAULT_LIMITS, type Limits, limitsFrom } from './server.js'
-import type { Blobs } from './store.js'
+import type { Blobs, Held } from './store.js'
 
 /** The parts of the Workers runtime this file uses, so it needs no types package. */
 export interface R2Bucket {
-  put(name: string, body: ReadableStream<Uint8Array>): Promise<unknown>
-  get(
+  put(
     name: string,
-  ): Promise<{ body: ReadableStream<Uint8Array>; size: number; uploaded: Date } | null>
-  head(name: string): Promise<{ size: number; uploaded: Date } | null>
+    body: ReadableStream<Uint8Array>,
+    options?: { customMetadata: Record<string, string> },
+  ): Promise<unknown>
+  get(name: string): Promise<(R2Object & { body: ReadableStream<Uint8Array> }) | null>
+  head(name: string): Promise<R2Object | null>
+}
+interface R2Object {
+  size: number
+  uploaded: Date
+  customMetadata?: Record<string, string>
 }
 /** The data center's cache (Workers Cache API): free, and per data center. */
 interface WorkersCache {
@@ -80,6 +87,13 @@ const keyOf = (name: string): Request => new Request(`https://vx-cache.blobs/${n
 /** The key of the mark that R2 holds an object, and its size. */
 const heldOf = (name: string): Request => new Request(`https://vx-cache.held/${name}`)
 const SIZE = 'vx-size'
+const heldIn = (size: number, duration: string | null | undefined): Held => {
+  const durationMs = parseDuration(duration)
+  return { size, ...(durationMs === undefined ? {} : { durationMs }) }
+}
+const heldBy = (o: R2Object): Held => heldIn(o.size, o.customMetadata?.[DURATION])
+const durationHeader = (held: Held): Record<string, string> =>
+  held.durationMs === undefined ? {} : { [DURATION]: String(held.durationMs) }
 /** A download under 1 MiB a second is said: the client's own floor. */
 const SLOW_BYTES_PER_MS = (1024 * 1024) / 1000
 /** Under a second nothing is slow: a 300-byte artifact in 0 ms is under any rate. */
@@ -104,21 +118,34 @@ export function r2Blobs(
   ctx: Context,
   expiryDays?: number,
 ): Blobs {
-  const mark = (name: string, size: number, uploaded: number): void => {
+  const mark = (name: string, held: Held, uploaded: number): void => {
     if (expiryDays === undefined) return
     const left = Math.floor((uploaded + expiryDays * 86_400_000 - Date.now()) / 1000)
     if (left <= 0) return
-    const headers = { [SIZE]: String(size), 'cache-control': `max-age=${left}` }
+    const headers = {
+      [SIZE]: String(held.size),
+      ...durationHeader(held),
+      'cache-control': `max-age=${left}`,
+    }
     ctx.waitUntil(cache.then((c) => c.put(heldOf(name), new Response(null, { headers }))))
   }
   return {
-    async put(name, body, size) {
+    async put(name, body, size, durationMs) {
       // Before R2's own upload time, so the mark ends no later than R2's copy.
       const started = Date.now()
       // R2 takes a stream of known length; this one errors at any other.
       const fixed = new FixedLengthStream(size)
       const piped = body.pipeTo(fixed.writable)
-      const [stored, read] = await Promise.allSettled([bucket.put(name, fixed.readable), piped])
+      const [stored, read] = await Promise.allSettled([
+        bucket.put(
+          name,
+          fixed.readable,
+          durationMs === undefined
+            ? undefined
+            : { customMetadata: { [DURATION]: String(durationMs) } },
+        ),
+        piped,
+      ])
       // A body of another length fails the pipe and R2's read of it with
       // one error. R2 failing of its own is the bucket's fault (a 502),
       // never the client's 400, though its stream's cancel fails the pipe.
@@ -132,7 +159,7 @@ export function r2Blobs(
       // R2 takes a name only once it holds none: a copy here is of bytes
       // R2 expired, a corrupt one too, and outlived the new ones a year.
       await (await cache).delete(keyOf(name))
-      mark(name, size, started)
+      mark(name, { size, ...(durationMs === undefined ? {} : { durationMs }) }, started)
     },
     get: async (name) => {
       const key = keyOf(name)
@@ -142,7 +169,7 @@ export function r2Blobs(
         const length = hit.headers.get('content-length')
         const size = length === null || length.trim() === '' ? Number.NaN : Number(length)
         // Number(null) is 0: a client held to that read every hit as a miss.
-        if (isCount(size)) return { body: hit.body, size }
+        if (isCount(size)) return { body: hit.body, ...heldIn(size, hit.headers.get(DURATION)) }
         await hit.body.cancel()
       }
       const o = await again(() => bucket.get(name))
@@ -152,7 +179,7 @@ export function r2Blobs(
         if (expiryDays !== undefined) ctx.waitUntil(cache.then((c) => c.delete(heldOf(name))))
         return null
       }
-      mark(name, o.size, o.uploaded.getTime())
+      mark(name, heldBy(o), o.uploaded.getTime())
       // The copy is R2 read again, never a tee of the client's body: a tee on
       // Workers reads at its slower branch's pace, and the cache write held a
       // download for 19 minutes (main). And only once the client has its
@@ -186,6 +213,7 @@ export function r2Blobs(
             if (copy === null) return
             const headers = {
               'content-length': String(copy.size),
+              ...durationHeader(heldBy(copy)),
               'cache-control': 'public, max-age=31536000, immutable',
             }
             await (await cache).put(key, new Response(copy.body, { headers }))
@@ -196,7 +224,7 @@ export function r2Blobs(
             console.warn(`vx-cache-server: the data center's copy of ${name}: ${String(err)}`),
           ),
       )
-      return { body: sent.readable, size: o.size }
+      return { body: sent.readable, ...heldBy(o) }
     },
     // R2 answers whether it holds an object (a check, a HEAD and a PUT's skip),
     // or a mark it made: never the data center's copy of the bytes, which
@@ -206,15 +234,16 @@ export function r2Blobs(
     // outlives a deletion by hand, and the upload it answered was dropped until
     // the mark's expiry. It costs no head a mark saved: a client checks first
     // and uploads only what the check missed, which no mark holds.
-    size: async (name, fromBucket) => {
+    head: async (name, fromBucket) => {
       if (expiryDays !== undefined && fromBucket !== true) {
         const held = await (await cache).match(heldOf(name))
-        if (held !== undefined) return Number(held.headers.get(SIZE))
+        if (held !== undefined)
+          return heldIn(Number(held.headers.get(SIZE)), held.headers.get(DURATION))
       }
       const o = await again(() => bucket.head(name))
       if (o === null) return null
-      mark(name, o.size, o.uploaded.getTime())
-      return o.size
+      mark(name, heldBy(o), o.uploaded.getTime())
+      return heldBy(o)
     },
   }
 }

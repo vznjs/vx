@@ -2,6 +2,18 @@
 // memos (memo) and the run history (history). Below all three, so none of
 // them reaches another for the tables they share.
 export {
+  hasMoved,
+  INDEX_SIDES,
+  indexFileIn,
+  type IndexKind,
+  indexNames,
+  isSharedIndex,
+  openNamed,
+  soleName,
+  sqliteName,
+} from './index-file.js'
+export { joinKeyRows, KeyRowWriter } from './key-rows.js'
+export {
   closeDb,
   createArtifactTables,
   createTables,

@@ -126,7 +126,8 @@ function main(argv: string[]): void {
     }),
     ...(timingDays === undefined ? {} : { timingDays }),
   })
-  const server = Bun.serve({ hostname: values.host, port, fetch: handle })
+  // Bun's 10 s hung up on a request whose store took longer to start its answer.
+  const server = Bun.serve({ hostname: values.host, port, idleTimeout: 60, fetch: handle })
   process.stdout.write(statusLine('ok', 'vx-history-server', `listening on ${server.url.href}`))
   const stop = (): void => void server.stop().then(() => process.exit(0))
   process.on('SIGINT', stop)

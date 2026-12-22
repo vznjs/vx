@@ -184,13 +184,14 @@ describe.skipIf(strace === null)('what vx asks the kernel once', () => {
       // A cold open makes the directory (the recursive mkdir asks the leaf
       // before its parent) and knows the rest: an empty directory it made
       // holds no database and no ignore file.
-      expect(vxOwn(cold, cacheDir)).toEqual(['access', 'mkdir', 'mkdir'])
+      // `statfs`: a network file system takes an index of its own.
+      expect(vxOwn(cold, cacheDir)).toEqual(['statfs', 'access', 'mkdir', 'mkdir'])
       expect(vxOwn(cold, path.join(cacheDir, 'cache.db'))).toEqual([])
       // The default `.vx/cache` keeps its ignore beside it, in `.vx/.gitignore`.
       const ignoreFile = path.join(path.dirname(cacheDir), '.gitignore')
       expect(on(cold, ignoreFile)).toEqual(['openat'])
       // A warm open: no mkdir, no existence probe before the write probe.
-      expect(vxOwn(warm, cacheDir)).toEqual(['access'])
+      expect(vxOwn(warm, cacheDir)).toEqual(['statfs', 'access'])
       expect(vxOwn(warm, path.join(cacheDir, 'cache.db'))).toEqual(['access'])
       const ignore = warm.filter((c) => c.path === ignoreFile)
       expect(ignore.map((c) => c.name)).toEqual(['openat'])

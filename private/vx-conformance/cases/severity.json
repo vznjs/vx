@@ -2100,5 +2100,9 @@
   "inputs/file-left-out-of-another-tasks-outputs-is-read": "minor",
   "cache/file-ignored-by-its-name-rebuilds-its-reader": "critical",
   "inputs/exclusion-of-the-git-folder-runs": "minor",
-  "affected/new-package-spares-packages-behind-a-root-task": "minor"
+  "affected/new-package-spares-packages-behind-a-root-task": "minor",
+  "outputs/link-through-another-link-replayed": "major",
+  "outputs/replay-puts-a-folder-in-place-of-a-committed-link": "critical",
+  "outputs/replay-adds-a-folder-under-a-read-only-one": "major",
+  "outputs/replayed-dependency-is-not-newer-than-its-dependant": "major"
 }

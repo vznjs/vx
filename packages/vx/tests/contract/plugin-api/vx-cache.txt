@@ -2,6 +2,7 @@
 export class VxCacheLayer implements RemoteCacheLayer {
   readonly endpoint: string
   get off(): boolean
+  get answerMs(): number | undefined
   refs: readonly string[]
   warn: (message: string) => void = () => {}
   constructor(
@@ -16,12 +17,14 @@ export class VxCacheLayer implements RemoteCacheLayer {
   async open(): Promise<void>
   async has(hash: string): Promise<ArtifactInfo | null>
   hasMany(hashes: readonly string[]): Promise<Map<string, ArtifactInfo> | null>
-  get(hash: string): Promise<{ body: Response; durationMs: undefined } | null | undefined>
+  get(
+    hash: string,
+  ): Promise<{ body: Response; durationMs: number | undefined } | null | undefined>
   put(
     hash: string,
     body: Blob,
-    meta: { durationMs: number; replace?: true },
-  ): Promise<void | false>
+    meta: { durationMs: number; taskId?: string; replace?: true },
+  ): Promise<void | false | 'held'>
 }
 == function hasCiToken (src/index.ts)
 export function hasCiToken(env: Record<string, string | undefined>, lent: boolean): boolean

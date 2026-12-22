@@ -3,14 +3,19 @@
 import {
   accessSync,
   chmodSync,
+  closeSync,
   constants,
   lstatSync,
+  openSync,
   readFileSync,
+  readSync,
   readlinkSync,
   renameSync,
+  rmSync,
   type Stats,
+  utimesSync,
 } from 'node:fs'
-import { chmod, mkdir, rename, rm, symlink, utimes } from 'node:fs/promises'
+import { chmod, mkdir, rm, symlink, utimes } from 'node:fs/promises'
 import path from 'node:path'
 import { isIndexFull, recordEntryPasses } from '../index-db/index.js'
 import {
@@ -23,11 +28,13 @@ import {
   OUT_OF_FDS_HINT,
   readUmask,
   renameNew,
+  renameOver,
   restorableOutput,
   restorableOutputDir,
   restoredMode,
   settleEach,
   span,
+  assertWritten,
   printable,
   statOrAbsent,
   UserError,
@@ -35,6 +42,7 @@ import {
 import {
   ArchiveSecurityError,
   type ArtifactPlan,
+  Dated,
   type ExecUsage,
   copyStaging,
   extractArtifactStream,
@@ -254,7 +262,7 @@ async function restoreTree(
   workspaceRoot: string | undefined,
   verify: (provided: ReadonlySet<string>) => void,
   accept: ((name: string, dir?: boolean) => boolean) | undefined,
-  dated: Map<string, number>,
+  dated: Dated,
   absentDirs: Set<string>,
   walkedAbsent: ReadonlySet<string> | undefined,
 ): Promise<void> {
@@ -302,7 +310,7 @@ async function restoreInline(
   projectDir: string,
   workspaceRoot: string | undefined,
   accept: ((name: string, dir?: boolean) => boolean) | undefined,
-  dated: Map<string, number>,
+  dated: Dated,
   absentDirs: Set<string>,
   walkedAbsent: ReadonlySet<string> | undefined,
 ): Promise<boolean> {
@@ -371,6 +379,8 @@ interface CopySource {
   /** A link row's text as kept, undefined where it does not match its row. */
   link(r: OutputFileRow): string | undefined
   bytes(rel: string): Uint8Array
+  /** Whether the file at `abs`, of the row's size, holds the row's bytes. */
+  same(abs: string, rel: string): boolean
   /** Writes `rel`'s bytes at `to`, answering how many. */
   write(to: string, rel: string): Promise<number>
   /** Whether `rel`'s source still stands: an ENOENT then is the destination's. */
@@ -407,6 +417,7 @@ function treeSource(hash: string, tree: string, ino: number): CopySource {
       return keptLink(to, r)
     },
     bytes: (rel) => readFileSync(path.join(tree, rel)),
+    same: (abs, rel) => sameFiles(abs, path.join(tree, rel)),
     // Per file, not `fs.promises.cp` of the tree (7× slower) nor a Worker (its
     // start costs more than the copies). A tree file's type is asked first: a
     // FIFO at its place (damage at rest) would hang the copy's open. An lstat:
@@ -428,6 +439,37 @@ function treeSource(hash: string, tree: string, ino: number): CopySource {
   }
 }
 
+const COMPARE_BYTES = 1 << 20
+let compareA: Buffer | undefined
+let compareB: Buffer | undefined
+
+/** Two files of one size, a piece at a time: read whole, a 2 GB output took 4 GB. */
+function sameFiles(a: string, b: string): boolean {
+  compareA ??= Buffer.allocUnsafe(COMPARE_BYTES)
+  compareB ??= Buffer.allocUnsafe(COMPARE_BYTES)
+  const fa = openSync(a, 'r')
+  try {
+    const fb = openSync(b, 'r')
+    try {
+      for (let at = 0; ;) {
+        const n = readSync(fa, compareA, 0, COMPARE_BYTES, at)
+        if (n === 0) return readSync(fb, compareB, 0, 1, at) === 0
+        for (let got = 0; got < n;) {
+          const m = readSync(fb, compareB, got, n - got, at + got)
+          if (m === 0) return false
+          got += m
+        }
+        if (compareA.compare(compareB, 0, n, 0, n) !== 0) return false
+        at += n
+      }
+    } finally {
+      closeSync(fb)
+    }
+  } finally {
+    closeSync(fa)
+  }
+}
+
 /** Bytes already checked against the artifact's sum, read in the snapshot that read its rows. */
 function inlineSource(
   art: { files: ReadonlyMap<string, Uint8Array>; links: ReadonlyMap<string, string> },
@@ -439,6 +481,7 @@ function inlineSource(
       return to === undefined ? undefined : keptLink(Buffer.from(to), r)
     },
     bytes: (rel) => art.files.get(rel)!,
+    same: (abs, rel) => readFileSync(abs).equals(art.files.get(rel)!),
     write: (to, rel) => Bun.write(to, art.files.get(rel)!, { createPath: false }),
     holds: () => true,
     swapped: () => false,
@@ -455,6 +498,9 @@ function writable(dir: string): boolean {
     return false
   }
 }
+
+/** The folder on every workspace row's way: the workspace root itself. */
+const WORKSPACE_TOP = WORKSPACE_OUTPUT_PREFIX.slice(0, -1)
 
 const keptLink = (to: Buffer, r: OutputFileRow): string | undefined =>
   to.byteLength === r.size && Bun.hash.crc32(to) === r.mtimeMs ? LINK_TEXT.decode(to) : undefined
@@ -476,14 +522,33 @@ async function copyTree(
   projectDir: string,
   workspaceRoot: string | undefined,
   accept: ((name: string) => boolean) | undefined,
-  dated: Map<string, number>,
+  dated: Dated,
   absentDirs: Set<string>,
   walkedAbsent: ReadonlySet<string> | undefined,
 ): Promise<boolean> {
+  const inWorkspace = (rel: string): boolean => rel.startsWith(WORKSPACE_OUTPUT_PREFIX)
+  /** A row's name in the artifact, as the extractor knows it. */
+  const nameOf = (rel: string): string => (inWorkspace(rel) ? rel : `outputs/${rel}`)
+  /** Where a row's path, or a folder on its way, goes. */
+  const placeOf = (rel: string): string =>
+    rel === WORKSPACE_TOP
+      ? workspaceRoot!
+      : inWorkspace(rel)
+        ? path.join(workspaceRoot!, rel.slice(WORKSPACE_OUTPUT_PREFIX.length))
+        : path.join(projectDir, rel)
   const links: Array<[string, string]> = []
   for (const r of rows) {
-    if (r.path.startsWith(WORKSPACE_OUTPUT_PREFIX)) return false
-    if (accept !== undefined && !r.path.endsWith('/') && !accept(`outputs/${r.path}`)) return false
+    // One in the project's own tree may be a project row's place too, and one
+    // under `.git` is the extractor's to refuse.
+    if (
+      inWorkspace(r.path) &&
+      (workspaceRoot === undefined ||
+        r.mode === LINK_MODE ||
+        inTree(placeOf(r.path), projectDir) ||
+        r.path.split('/').includes('.git'))
+    )
+      return false
+    if (accept !== undefined && !r.path.endsWith('/') && !accept(nameOf(r.path))) return false
     if (r.mode !== LINK_MODE) continue
     const to = src.link(r)
     if (to === undefined) return false
@@ -498,11 +563,11 @@ async function copyTree(
   // again (a lstat per restored hit): it is built in staging and renamed in,
   // which refuses one made since. A file is written in place, so a link made
   // there since must be seen: a leaf is always asked.
-  const standing = new Map<string, 'dir' | 'absent' | 'other'>()
+  const standing = new Map<string, 'dir' | 'absent' | 'other'>([[WORKSPACE_TOP, 'dir']])
   const at = (rel: string, dir: boolean): 'dir' | 'absent' | 'other' => {
     let known = standing.get(rel)
     if (known === undefined) {
-      const abs = path.join(projectDir, rel)
+      const abs = placeOf(rel)
       if (dir && walkedAbsent?.has(abs) === true) {
         absentDirs.add(abs)
         return 'absent'
@@ -527,6 +592,9 @@ async function copyTree(
   // extractor instead, its 20,000 files were packed into a tar and unpacked,
   // 4x the copy (6.5 s against 1.6).
   const replaced = new Map<string, string>()
+  // A link in the way is replaced the same, and one that reads as the entry's stays.
+  const textOf = new Map(links)
+  const keptLinks = new Set<string>()
   const fits = rows.every((r) => {
     const segs = r.path.replace(/\/$/, '').split('/')
     for (let i = 1; i <= segs.length; i++) {
@@ -538,9 +606,16 @@ async function copyTree(
         else placed.push(rel)
         return true
       }
-      if (isLeaf && state === 'other' && !r.path.endsWith('/') && r.mode !== LINK_MODE) {
-        const abs = path.join(projectDir, rel)
-        if (lstatOrAbsent(abs)?.isFile() !== true) return false
+      if (isLeaf && state === 'other' && !r.path.endsWith('/')) {
+        const abs = placeOf(rel)
+        const st = lstatOrAbsent(abs)
+        if (r.mode === LINK_MODE) {
+          if (st?.isSymbolicLink() !== true) return false
+          if (readlinkSync(abs) === textOf.get(rel)) keptLinks.add(rel)
+          else replaced.set(rel, abs)
+          return true
+        }
+        if (st?.isFile() !== true) return false
         replaced.set(r.path, abs)
         return true
       }
@@ -550,7 +625,12 @@ async function copyTree(
   })
   if (!fits) return false
   // A directory made under another one made here is the outer one's.
-  const roots = [...made].filter((d) => ![...made].some((o) => d.startsWith(`${o}/`)))
+  const topOf = (rel: string): string | undefined => {
+    for (let i = rel.indexOf('/'); i !== -1; i = rel.indexOf('/', i + 1))
+      if (made.has(rel.slice(0, i))) return rel.slice(0, i)
+    return made.has(rel) ? rel : undefined
+  }
+  const roots = [...made].filter((d) => topOf(d) === d)
   readUmask()
   const plain = restoredMode(0o666)
   // A standing directory of this user's withholding its own write (`chmod 555
@@ -583,7 +663,7 @@ async function copyTree(
   if (staging?.stats !== undefined) {
     const fits = new Map<string, boolean>()
     for (const rel of roots) {
-      const dir = path.dirname(path.join(projectDir, rel))
+      const dir = path.dirname(placeOf(rel))
       let fit = fits.get(dir)
       if (fit === undefined) {
         const top = !rel.includes('/') && projectStat !== undefined
@@ -610,18 +690,22 @@ async function copyTree(
     }
     replaced.set(rel, fit ? staging!.temp(abs) : siblingTemp(abs))
   }
-  const temps = new Map(roots.map((rel) => [rel, staging!.temp(path.join(projectDir, rel))]))
+  const temps = new Map(roots.map((rel) => [rel, staging!.temp(placeOf(rel))]))
   const target = (rel: string): string => {
     const temp = replaced.get(rel)
     if (temp !== undefined) return temp
-    for (const d of roots) {
-      if (rel === d || rel.startsWith(`${d}/`)) return temps.get(d)! + rel.slice(d.length)
-    }
-    return path.join(projectDir, rel)
+    const d = topOf(rel)
+    if (d !== undefined) return temps.get(d)! + rel.slice(d.length)
+    return placeOf(rel)
+  }
+  const write = async (to: string, rel: string): Promise<number> => {
+    const n = await src.write(to, rel)
+    await assertWritten(to)
+    return n
   }
   const copy = async (to: string, rel: string): Promise<number> => {
     try {
-      return await src.write(to, rel)
+      return await write(to, rel)
     } catch (err) {
       if (
         (err as NodeJS.ErrnoException).code !== 'EACCES' ||
@@ -629,22 +713,22 @@ async function copyTree(
         !reopen(path.dirname(to))
       )
         throw err
-      return await src.write(to, rel)
+      return await write(to, rel)
     }
   }
   // A file left in place that already holds the entry's bytes stays, its
   // mtime with it, as the extractor keeps one: rewritten, a hit over an
   // unchanged tree dated every output now (a noop's restore rewrote dist/).
   const keptAsIs = (r: OutputFileRow): boolean => {
-    const abs = path.join(projectDir, r.path)
+    const abs = placeOf(r.path)
     const st = lstatOrAbsent(abs)
     if (st?.isFile() !== true || st.nlink !== 1 || st.size !== r.size) return false
     // An empty one may be a write grant's placeholder: kept, it reads as one.
     if (r.size === 0 && isPlaceholder(abs)) return false
-    if (!readFileSync(abs).equals(src.bytes(r.path))) return false
+    if (!src.same(abs, r.path)) return false
     if ((st.mode & 0o7777) !== restoredMode(r.mode)) chmodSync(abs, restoredMode(r.mode))
     replaced.delete(r.path)
-    dated.set(`outputs/${r.path}`, Math.floor(st.mtimeMs))
+    dated.set(nameOf(r.path), Math.floor(st.mtimeMs))
     return true
   }
   // A write or rename into the project whose folder is gone: another
@@ -658,7 +742,7 @@ async function copyTree(
   const vanished = (err: unknown, rel: string, sourceStands: boolean): never => {
     if (
       (err as NodeJS.ErrnoException).code === 'ENOENT' &&
-      (sourceStands || lstatOrAbsent(path.dirname(path.join(projectDir, rel))) === undefined)
+      (sourceStands || lstatOrAbsent(path.dirname(placeOf(rel))) === undefined)
     )
       throw new ArtifactVanishedError(
         hash,
@@ -666,19 +750,19 @@ async function copyTree(
       )
     throw err
   }
-  const inRoot = (rel: string): boolean => roots.some((d) => rel === d || rel.startsWith(`${d}/`))
+  const inRoot = (rel: string): boolean => topOf(rel) !== undefined
   const written = (rel: string) => (err: unknown) =>
     inRoot(rel) || (replaced.has(rel) && !isSibling(replaced.get(rel)!, rel))
       ? Promise.reject(err)
       : vanished(err, rel, src.holds(rel))
   const isSibling = (temp: string, rel: string): boolean =>
-    path.dirname(temp) === path.dirname(path.join(projectDir, rel))
+    path.dirname(temp) === path.dirname(placeOf(rel))
   const renamedIn = (temp: string, rel: string) => (err: unknown) =>
     vanished(err, rel, lstatOrAbsent(temp) !== undefined)
   const landed: string[] = []
   let landing = false
-  // Every file here is written, so each is dated now (see `dated`).
-  const now = Date.now()
+  // Every file here is written, so each is dated (see `Dated`).
+  const now = dated.at ?? Date.now()
   const nowDate = new Date(now)
   try {
     const dirs = new Set<string>()
@@ -702,12 +786,15 @@ async function copyTree(
       try {
         const mode = restoredMode(r.mode)
         if (mode !== plain) await chmod(to, mode)
-        if (src.writesNow) {
-          dated.set(`outputs/${r.path}`, Math.floor(lstatSync(to).mtimeMs))
+        if (src.writesNow && dated.at === undefined) {
+          dated.set(nameOf(r.path), Math.floor(lstatSync(to).mtimeMs))
           return
         }
-        await utimes(to, nowDate, nowDate)
-        dated.set(`outputs/${r.path}`, now)
+        // In place, a call of microseconds: a thread-pool trip per file was
+        // half an inline restore's.
+        if (src.writesNow) utimesSync(to, nowDate, nowDate)
+        else await utimes(to, nowDate, nowDate)
+        dated.set(nameOf(r.path), now)
       } catch (err) {
         // The file this restore just wrote is gone: another process removed
         // it (a `git clean`). The artifact is whole; called corrupt, it was
@@ -720,15 +807,27 @@ async function copyTree(
       }
     }
     await settleEach(files, copyOne)
-    await settleEach(links, ([rel, to]) => symlink(to, target(rel)).catch(written(rel)))
+    const laid = links.filter(([rel]) => !keptLinks.has(rel))
+    await settleEach(laid, ([rel, to]) => symlink(to, target(rel)).catch(written(rel)))
     if (src.swapped()) throw new ArtifactVanishedError(hash)
     landing = true
     // At once, every one settled before a failure is handled, as the
     // copies; one alone is awaited, as a 1,601-restore run felt the promises.
     const land = async (rel: string): Promise<void> => {
-      await renameNew(temps.get(rel)!, path.join(projectDir, rel)).catch(
-        renamedIn(temps.get(rel)!, rel),
-      )
+      const place = placeOf(rel)
+      const temp = temps.get(rel)!
+      await renameNew(temp, place)
+        .catch((err: unknown) => {
+          // A folder built read-only (`chmod -R a-w dist`), as a write opens one.
+          if (
+            (err as NodeJS.ErrnoException).code !== 'EACCES' ||
+            !src.reopens ||
+            !reopen(path.dirname(place))
+          )
+            throw err
+          return renameNew(temp, place)
+        })
+        .catch(renamedIn(temp, rel))
       landed.push(rel)
     }
     if (roots.length === 1) await land(roots[0]!)
@@ -740,7 +839,7 @@ async function copyTree(
     if (replaced.size > 0) {
       const over = await Promise.allSettled(
         [...replaced].map(([rel, temp]) =>
-          rename(temp, path.join(projectDir, rel)).catch(renamedIn(temp, rel)),
+          renameOver(temp, placeOf(rel)).catch(renamedIn(temp, rel)),
         ),
       )
       const failed = over.find((c) => c.status === 'rejected')
@@ -757,8 +856,8 @@ async function copyTree(
     if (code === 'EEXIST' || code === 'ENOTEMPTY' || code === 'EISDIR' || code === 'ENOTDIR')
       return false
     await Promise.all([
-      ...landed.map((rel) => rm(path.join(projectDir, rel), { recursive: true, force: true })),
-      ...placed.map((rel) => rm(path.join(projectDir, rel), { force: true })),
+      ...landed.map((rel) => rm(placeOf(rel), { recursive: true, force: true })),
+      ...placed.map((rel) => rm(placeOf(rel), { force: true })),
     ])
     if (!(err instanceof ArtifactVanishedError) && src.swapped())
       throw new ArtifactVanishedError(hash)
@@ -819,6 +918,71 @@ async function dropUnchanged(
 /** Remove `hash`'s entry and artifact, whatever they hold (`CacheLayer.discard`). */
 export async function discardEntry(ix: StoreIndex, hash: string): Promise<void> {
   await dropUnchanged(ix, hash, undefined)
+}
+
+/**
+ * Take away a file or link that stands where the entry has a folder. The clean
+ * keeps a committed one: the file failed every hit, and the link took the
+ * entry's files to its target, over the sources there. Each is moved aside,
+ * into `aside`, until the restore ends (`settleAside`).
+ */
+function clearFolderPlaces(
+  rows: readonly OutputFileRow[],
+  projectDir: string,
+  workspaceRoot: string | undefined,
+  outputs: DeclaredOutputs,
+  accept: (name: string) => boolean,
+  walkedAbsent: ReadonlySet<string> | undefined,
+  aside: Map<string, string>,
+): void {
+  /** Each folder of a row, and whether anything can stand below it. */
+  const seen = new Map<string, boolean>()
+  for (const { path: p } of rows) {
+    const ws = p.startsWith(WORKSPACE_OUTPUT_PREFIX)
+    if (ws && workspaceRoot === undefined) continue
+    const from = ws ? WORKSPACE_OUTPUT_PREFIX.length : 0
+    for (let i = p.indexOf('/', from); i !== -1; i = p.indexOf('/', i + 1)) {
+      const dir = p.slice(0, i)
+      let there = seen.get(dir)
+      if (there === undefined) {
+        there = folderThere(dir.slice(from), ws)
+        seen.set(dir, there)
+      }
+      if (!there) break
+    }
+  }
+
+  function folderThere(rel: string, ws: boolean): boolean {
+    const at = path.join(ws ? workspaceRoot! : projectDir, rel)
+    if (walkedAbsent?.has(at) === true) return false
+    const st = lstatOrAbsent(at)
+    if (st === undefined) return false
+    if (st.isDirectory()) return true
+    if (!accept(ws ? WORKSPACE_OUTPUT_PREFIX + rel : `outputs/${rel}`)) return true
+    // A link that is the declared output folder itself is the user's: followed.
+    const declared = ws ? outputs.workspaceFiles : outputs.files
+    if (st.isSymbolicLink() && declared?.some((g) => g === rel || g === `${rel}/`)) return true
+    const to = siblingTemp(at)
+    renameSync(at, to)
+    aside.set(at, to)
+    return false
+  }
+}
+
+/** What `clearFolderPlaces` moved: gone once the entry is in, back in its place where it is not. */
+function settleAside(aside: ReadonlyMap<string, string>, restored: boolean): void {
+  for (const [at, to] of aside) {
+    if (restored) {
+      rmSync(to, { force: true })
+      continue
+    }
+    try {
+      rmSync(at, { recursive: true, force: true })
+      renameSync(to, at)
+    } catch {
+      // The restore's own failure is what the task is told.
+    }
+  }
 }
 
 async function restoreOutputsOnce(
@@ -910,7 +1074,9 @@ async function restoreOutputsOnce(
   // at ingest, so a missing declared size is allowed; the ceiling applies to
   // both.
   const tree = treeIno === undefined ? undefined : treePathOf(ix, hash)
-  const written = new Map<string, number>()
+  const written = new Dated(outputs?.datedAt)
+  const aside = new Map<string, string>()
+  let restored = false
   const endExtract = span('restore: extract')
   try {
     // Every step is async on purpose: a synchronous small restore is 2× faster
@@ -919,6 +1085,8 @@ async function restoreOutputsOnce(
     // The caller's walk is of the tree before this restore; a retry's first
     // attempt may have laid something since.
     const walkedAbsent = fresh ? undefined : outputs?.absent
+    if (outputs !== undefined)
+      clearFolderPlaces(rows, projectDir, workspaceRoot, outputs, accept!, walkedAbsent, aside)
     if (tree !== undefined) {
       await restoreTree(
         ix,
@@ -971,6 +1139,7 @@ async function restoreOutputsOnce(
       (a, b) => b[0].length - a[0].length,
     )
     for (const [dir, mode] of dirModes) await chmod(dir, restoredMode(mode))
+    restored = true
   } catch (err) {
     // A UserError here is the extractor naming the tree's fault (an
     // output directory that links out of the project).
@@ -1107,6 +1276,7 @@ async function restoreOutputsOnce(
     }
     throw new CorruptArtifactError(hash, 'artifact is not a readable archive', err)
   } finally {
+    settleAside(aside, restored)
     endExtract()
   }
 }

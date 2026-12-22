@@ -18,7 +18,7 @@ flowchart LR
   R[vx run] --> DB[(cache.db)]
   DB --> L["vx last --format json"]
   DB --> W["vx why --format json"]
-  DB --> S[sqlite3]
+  DB --> S["vx last --sql"]
   L & W --> A[agent]
   S --> A
 ```
@@ -93,7 +93,7 @@ Every task of every run goes into `cache.db`: time, CPU, peak memory,
 status and cache result. No export step. Query it directly:
 
 ```sh frame="terminal"
-$ sqlite3 .vx/cache/cache.db "
+$ vx last --sql "
   SELECT project, task, status, duration_ms FROM runs
   WHERE run_id = (SELECT run_id FROM runs ORDER BY id DESC LIMIT 1)
   ORDER BY duration_ms DESC;"

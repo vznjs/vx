@@ -10,8 +10,15 @@
 
 import { Database } from 'bun:sqlite'
 import { existsSync } from 'node:fs'
-import path from 'node:path'
-import { closeDb, SCHEMA_VERSION, SQLITE_FCNTL_PERSIST_WAL } from '../index-db/index.js'
+import {
+  closeDb,
+  indexFileIn,
+  isSharedIndex,
+  openNamed,
+  sqliteName,
+  SCHEMA_VERSION,
+  SQLITE_FCNTL_PERSIST_WAL,
+} from '../index-db/index.js'
 
 /** One claimant's parse of one lockfile's content. */
 export interface LockfileMemo {
@@ -29,11 +36,11 @@ export interface LockfileMemo {
 }
 
 function withIndex<T>(cacheDir: string, use: (db: Database) => T): T | undefined {
-  const file = path.join(cacheDir, 'cache.db')
+  const file = indexFileIn(cacheDir, 'cache')
   if (!existsSync(file)) return undefined
   let db: Database
   try {
-    db = new Database(file, { readwrite: true })
+    db = openNamed(sqliteName(file), false)
   } catch {
     return undefined
   }
@@ -41,7 +48,7 @@ function withIndex<T>(cacheDir: string, use: (db: Database) => T): T | undefined
     // As `Cache` opens it: wait for another run's write, and keep `-wal`
     // and `-shm` when this is the last connection to close.
     db.exec('PRAGMA busy_timeout = 5000')
-    db.fileControl(SQLITE_FCNTL_PERSIST_WAL, 1)
+    if (!isSharedIndex(file)) db.fileControl(SQLITE_FCNTL_PERSIST_WAL, 1)
     db.exec('PRAGMA journal_size_limit = 67108864')
     return use(db)
   } catch {

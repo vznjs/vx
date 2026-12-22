@@ -176,6 +176,19 @@ describe('ctx.cache', () => {
     expect(text(await c.get('x'))).toBe('timings')
   })
 
+  it('a cold policy still reads its entries on this machine; one that is off reads none', async () => {
+    const db = indexDb(localStore())
+    const as = (policy: typeof FULL) =>
+      pluginCache('org/a', { db, policy, remotes: [], scope: undefined })
+    await as(FULL).put('x', bytes('timings'))
+    const force = as({ ...FULL, localRead: false, remoteRead: false })
+    expect(text(await force.get('x'))).toBe('timings')
+    expect(await force.has('x')).toBe(true)
+    expect(await force.has('y')).toBe(false)
+    const off = as({ localRead: false, localWrite: false, remoteRead: false, remoteWrite: false })
+    expect(await off.get('x')).toBeNull()
+  })
+
   it('a read-only policy keeps a put out of the remote', async () => {
     const remote = wire()
     const c = pluginCache('org/a', {

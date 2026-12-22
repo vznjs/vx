@@ -320,29 +320,30 @@ async function serve(
     // the fresh bytes under the run key.
     const keys = !bare && m.fresh === true && key === m.key ? [key, m.runKey] : [key]
     let stored: readonly CapturedChunk[] | void = undefined
+    const save = (k: string): Promise<readonly CapturedChunk[] | void> =>
+      artifacts.save(
+        k,
+        {
+          id: m.task,
+          projectDir: path.join(opts.root, m.project),
+          command: m.command,
+          outputs: bare ? { files: [], workspaceFiles: [] } : m.outputs,
+          nestedProjectDirs: m.nested.map((n) => path.join(opts.root, n)),
+          ...(others === undefined || others.size === 0 ? {} : { others }),
+        },
+        {
+          output,
+          durationMs: res.durationMs,
+          ...(res.cpuMs === undefined ? {} : { cpuMs: res.cpuMs }),
+          ...(res.peakRssBytes === undefined ? {} : { peakRssBytes: res.peakRssBytes }),
+          env: m.env,
+          ...(m.secret === undefined ? {} : { secret: m.secret }),
+          // The run's own key is this run's alone; `key` as the probe found it.
+          ...(k === m.runKey || (k === m.key && m.absent === true) ? { absent: true } : {}),
+        },
+      )
     try {
-      for (const k of keys)
-        stored = await artifacts.save(
-          k,
-          {
-            id: m.task,
-            projectDir: path.join(opts.root, m.project),
-            command: m.command,
-            outputs: bare ? { files: [], workspaceFiles: [] } : m.outputs,
-            nestedProjectDirs: m.nested.map((n) => path.join(opts.root, n)),
-            ...(others === undefined || others.size === 0 ? {} : { others }),
-          },
-          {
-            output,
-            durationMs: res.durationMs,
-            ...(res.cpuMs === undefined ? {} : { cpuMs: res.cpuMs }),
-            ...(res.peakRssBytes === undefined ? {} : { peakRssBytes: res.peakRssBytes }),
-            env: m.env,
-            ...(m.secret === undefined ? {} : { secret: m.secret }),
-            // The run's own key is this run's alone; `key` as the probe found it.
-            ...(k === m.runKey || (k === m.key && m.absent === true) ? { absent: true } : {}),
-          },
-        )
+      for (const k of keys) stored = await save(k)
     } catch (err) {
       // Its outputs refused (a link out of the workspace or into .git): the
       // task fails, not this worker. Core keeps such a file and only saves no
@@ -359,9 +360,19 @@ async function serve(
     }
     // No remote took it after its tries: the run's other machines read the
     // remotes alone, so the task is this worker's fault, run elsewhere.
-    const saved = keys.at(-1)!
     const kept = Date.now()
-    if ((await artifacts.uploaded?.(saved)) === false)
+    let saved = keys.at(-1)!
+    let took = await artifacts.uploaded?.(saved)
+    // Another job, or a worker the run gave up, stored its own build of the key
+    // first: the run's machines take this one under the run's own key, or an
+    // app built on it here ended beside the other library.
+    if (took === 'held' && !bare && saved !== m.runKey) {
+      saved = m.runKey
+      keys.push(saved)
+      stored = await save(saved)
+      took = await artifacts.uploaded?.(saved)
+    }
+    if (took === false)
       throw new Error(`no remote cache took its entry ${saved} (this worker's log says why)`)
     if (result.exitCode === 0)
       for (const k of keys) {

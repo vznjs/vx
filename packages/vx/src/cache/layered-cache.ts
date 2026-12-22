@@ -9,6 +9,7 @@
 // the remote's `durationMs`).
 
 import { unlink } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
 import {
@@ -26,14 +27,16 @@ import {
   type PruneResult,
   type SaveArgs,
 } from './cache.js'
-import { isCorruptArtifact, type TaskInputComponent, type TaskMemo } from './layer.js'
+import {
+  isCorruptArtifact,
+  type TaskInputComponent,
+  type TaskMemo,
+  type Uploaded,
+} from './layer.js'
 import { RemoteLane, Stalled, type ResolvedRemote } from './remote-lane.js'
 import { savedDownloadBudgetMs, teardownTimeoutMs, type PluginSecrets } from '../util/index.js'
 
 const STOPPED: unique symbol = Symbol('stopped')
-
-/** Names each packed upload's spill file apart (a key saved twice in a run). */
-let spills = 0
 
 /**
  * A body that errors once the run stops, so the ingest reading it fails at
@@ -96,7 +99,8 @@ function endsOnStop(
 }
 
 const judged = (i: ArtifactInfo): i is { size: number; durationMs: number } =>
-  i.size !== undefined && i.durationMs !== undefined
+  // 0 is a remote that gave no time (`durationOf`): nothing says the task is quick.
+  i.size !== undefined && (i.durationMs ?? 0) > 0
 
 /** How often a task waiting on its download weighs running instead. */
 const JUDGE_EVERY_MS = 25
@@ -179,6 +183,12 @@ export interface RemoteCacheLayer {
    */
   lend?(): Promise<LentAccess | undefined>
   /**
+   * Optional: how long a `get` may take to answer, its own tries included, once
+   * the layer knows its server is there. Read when `run.pluginTimeout` passes
+   * with no answer: a longer one is waited for instead.
+   */
+  readonly answerMs?: number | undefined
+  /**
    * Existence probe: what the remote knows of the artifact, or null. `--dry`
    * and `--force` ask it per key when the remote cannot batch.
    */
@@ -206,9 +216,15 @@ export interface RemoteCacheLayer {
    *
    * `replace`: the remote's copy did not read back, so these bytes go over it;
    * a wire that cannot overwrite returns `false`. `false`: nothing was sent and
-   * nothing failed, so no upload is counted.
+   * nothing failed, so no upload is counted. `'held'`: the remote keeps the copy
+   * it had, maybe another build's, and no upload is counted. `taskId`: the
+   * task a message names; absent on what is no task's entry.
    */
-  put(hash: string, body: Blob, meta: { durationMs: number; replace?: true }): Promise<void | false>
+  put(
+    hash: string,
+    body: Blob,
+    meta: { durationMs: number; taskId?: string; replace?: true },
+  ): Promise<void | false | 'held'>
   /**
    * The run found `hash` in no remote and a `put` follows: a wire that checks
    * before writing may skip that request.
@@ -228,7 +244,7 @@ export class LayeredCache implements CacheLayer {
 
   private readonly lanes: readonly RemoteLane[]
   /** Each key `save` uploaded: whether a remote took it (`uploaded`). */
-  private readonly sent = new Map<string, Promise<boolean>>()
+  private readonly sent = new Map<string, Promise<Uploaded>>()
   /** Each key `save` stored whose upload waits for the run's drain: send (true) or drop it. */
   private readonly held = new Map<string, (go: boolean) => void>()
 
@@ -625,7 +641,7 @@ export class LayeredCache implements CacheLayer {
     // and every read sees the same bytes. If `vx cache clean` removed the
     // artifact first, the upload is skipped.
     const hash = args.hash
-    const durationMs = args.entry.durationMs
+    const about = { durationMs: args.entry.durationMs, taskId: args.entry.taskId }
     const absent = args.absent === true
     // Local writes off: no artifact on disk to read later, so pack the bytes
     // NOW, while the outputs are on disk.
@@ -643,7 +659,7 @@ export class LayeredCache implements CacheLayer {
     // held in memory, a run's every artifact would sit there until its end.
     let spilled: string | undefined
     if (packed !== undefined) {
-      const file = path.join(os.tmpdir(), `vx-upload-${process.pid}-${++spills}.tar.zst`)
+      const file = path.join(os.tmpdir(), `vx-upload-${process.pid}-${randomUUID()}.tar.zst`)
       try {
         await Bun.write(file, packed)
         spilled = file
@@ -652,7 +668,7 @@ export class LayeredCache implements CacheLayer {
         // quiet: a local temp, no remote: none writable holds the bytes in memory.
       }
     }
-    this.hold(hash, durationMs, absent, writable, packed, spilled)
+    this.hold(hash, about, absent, writable, packed, spilled)
   }
 
   /**
@@ -662,7 +678,7 @@ export class LayeredCache implements CacheLayer {
    */
   private hold(
     hash: string,
-    durationMs: number,
+    about: { durationMs: number; taskId: string },
     absent: boolean,
     writable: readonly RemoteLane[],
     kept: Uint8Array | undefined,
@@ -678,17 +694,17 @@ export class LayeredCache implements CacheLayer {
         : spill !== undefined
           ? Promise.resolve({ body: Bun.file(spill) })
           : this.local.pinArtifact(hash)
-    const send = (): Promise<boolean> =>
+    const send = (): Promise<Uploaded> =>
       Promise.all(
-        writable.map((lane) => lane.upload(hash, durationMs, body, this.local.uploads, absent)),
-      ).then((held) => held.includes(true))
+        writable.map((lane) => lane.upload(hash, about, body, this.local.uploads, absent)),
+      ).then((held) => (held.includes('held') ? 'held' : held.includes(true)))
     // Held until the run drains: the sweep once its graph is done may find an
     // input under this entry written after its key was taken (a task writing
     // into another project, an editor) and `discard` it, and another machine
     // must never replay it. One that asks for its upload (`uploaded`) sends it.
     this.release(hash, false)
-    let settle!: (sent: Promise<boolean>) => void
-    this.sent.set(hash, new Promise<boolean>((resolve) => (settle = resolve)))
+    let settle!: (sent: Promise<Uploaded>) => void
+    this.sent.set(hash, new Promise<Uploaded>((resolve) => (settle = resolve)))
     this.held.set(hash, (go) => {
       if (!go) {
         unspill()
@@ -710,7 +726,7 @@ export class LayeredCache implements CacheLayer {
     held(go)
   }
 
-  uploaded(hash: string): Promise<boolean | undefined> {
+  uploaded(hash: string): Promise<Uploaded | undefined> {
     this.release(hash, true)
     return this.sent.get(hash) ?? Promise.resolve(undefined)
   }
@@ -736,12 +752,13 @@ export class LayeredCache implements CacheLayer {
     const entry = await this.local.getIngested(hash)
     if (entry === null) return false
     if (over) for (const lane of lanes) lane.distrust(hash)
+    const about = { durationMs: entry.durationMs, taskId: entry.taskId }
     const held = await Promise.all(
       lanes.map((l) =>
-        l.upload(hash, entry.durationMs, () => this.local.pinArtifact(hash), this.local.uploads),
+        l.upload(hash, about, () => this.local.pinArtifact(hash), this.local.uploads),
       ),
     )
-    return held.includes(true)
+    return held.some((h) => h !== false)
   }
 
   /**
@@ -753,7 +770,12 @@ export class LayeredCache implements CacheLayer {
     await Promise.all(this.lanes.map((l) => l.drain()))
   }
 
-  /** A stopped run starts no more uploads and stops waiting on those in flight. */
+  /** A stopped run waits on no remote read. */
+  stopReads(): void {
+    for (const lane of this.lanes) lane.stopReads()
+  }
+
+  /** Starts no more uploads and stops waiting on those in flight, nor on a read. */
   stopUploads(): void {
     for (const hash of [...this.held.keys()]) this.release(hash, false)
     for (const lane of this.lanes) lane.stop()

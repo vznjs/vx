@@ -98,7 +98,12 @@ export function createTables(db: Database, store: 'main' | 'store' = 'main'): vo
     CREATE TABLE IF NOT EXISTS main.key_inputs (
       hash        TEXT PRIMARY KEY,
       components  TEXT NOT NULL,
-      recorded_at INTEGER NOT NULL
+      recorded_at INTEGER NOT NULL,
+      files       TEXT
+    );
+    CREATE TABLE IF NOT EXISTS main.key_file_lists (
+      hash  TEXT PRIMARY KEY,
+      files BLOB NOT NULL
     );
     CREATE TABLE IF NOT EXISTS main.runs (
       id                  INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -407,7 +412,15 @@ export function createTables(db: Database, store: 'main' | 'store' = 'main'): vo
     CREATE TABLE IF NOT EXISTS ${store}.entry_inputs (
       entry_hash TEXT PRIMARY KEY,
       components TEXT NOT NULL,
+      -- The shared list of its files (file_lists.hash); NULL: in components.
+      files      TEXT,
       FOREIGN KEY (entry_hash) REFERENCES entries(hash) ON DELETE CASCADE
+    );
+    -- A long list of input files, kept once for every entry keyed on it:
+    -- a zstd frame of JSON [[name, hash], …]. A clean drops what no entry names.
+    CREATE TABLE IF NOT EXISTS ${store}.file_lists (
+      hash  TEXT PRIMARY KEY,
+      files BLOB NOT NULL
     );
     -- What belongs to the entries rather than to one workspace: the
     -- salt their value digests are taken under, so a digest an entry_inputs
@@ -572,12 +585,15 @@ export function pruneHistoryRows(db: Database, cutoff: number): number {
   dropped += db.prepare('DELETE FROM plugin_blobs WHERE at < ?').run(cutoff).changes
   dropped += db.prepare('DELETE FROM remote_hits WHERE seen_at < ?').run(cutoff).changes
   dropped += db.prepare('DELETE FROM main.key_inputs WHERE recorded_at < ?').run(cutoff).changes
+  db.exec(
+    'DELETE FROM main.key_file_lists WHERE hash NOT IN (SELECT files FROM main.key_inputs WHERE files IS NOT NULL)',
+  )
   return dropped
 }
 
 // The index's schema. A mismatch drops and recreates the index: no
 // migrations, so any change to what it stores bumps this.
-export const SCHEMA_VERSION = 'v61'
+export const SCHEMA_VERSION = 'v62'
 
 /**
  * SQL predicate selecting `runs` rows that record an EXECUTION.

@@ -333,6 +333,22 @@ describe('HistoryServer', () => {
     expect(await said({ GITHUB_ACTIONS: 'true' })).toBe(
       'HTTP 401: no bearer token: a read with no CI token was refused (give the job `permissions: id-token: write`)',
     )
+    // A fork's pull request has that line and gets none anyway.
+    const event = path.join(await mkdtemp(path.join(tmpdir(), 'vx-history-fork-')), 'event.json')
+    await writeFile(
+      event,
+      JSON.stringify({ pull_request: { head: { repo: { full_name: 'f/r' } } } }),
+    )
+    expect(
+      await said({
+        GITHUB_ACTIONS: 'true',
+        GITHUB_EVENT_NAME: 'pull_request',
+        GITHUB_EVENT_PATH: event,
+        GITHUB_REPOSITORY: 'o/r',
+      }),
+    ).toBe(
+      "HTTP 401: no bearer token: a read with no CI token was refused (GitHub gives a fork's pull request none)",
+    )
   })
 
   // A refused token said only "HTTP 401: wrong audience", and the upload
