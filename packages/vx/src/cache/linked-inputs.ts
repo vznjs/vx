@@ -16,7 +16,7 @@
 // input keys; with none it is refused (`VX_E_NESTED_INPUT`), as a glob into
 // another project is. A link among `inputs.workspaceFiles` has no boundary.
 
-import { lstatSync, readdirSync, readlinkSync, realpathSync, statSync } from 'node:fs'
+import { lstatSync, readdirSync, readlinkSync, realpathSync, type Stats, statSync } from 'node:fs'
 import path from 'node:path'
 import {
   anyTaskGlob,
@@ -682,10 +682,9 @@ function owned(bounds: LinkBounds | undefined, p: string): boolean {
 /**
  * The links resolving `link`'s target passes through, at any component
  * (`a -> l2 -> v1.txt`, `s -> ../vendor/current/f.txt` with `current -> v1`),
- * `..` taken as the kernel takes it, after each link: one repointed and put
- * back moves nothing realpath shows.
+ * `..` taken as the kernel takes it, after each link. The link itself is left out.
  */
-function hopsOf(link: string, bounds: LinkBounds | undefined, into: Reached): void {
+export function* linkHops(link: string): Generator<{ at: string; target: string; st: Stats }> {
   let rest: string[] = [path.basename(link)]
   let at = realOr(path.dirname(link))
   let first = true
@@ -709,15 +708,21 @@ function hopsOf(link: string, bounds: LinkBounds | undefined, into: Reached): vo
     } catch {
       return
     }
-    // The link itself is the input, checked as its own file. A hop the
-    // task's outputs hold is rewritten by every build: a tree's root too
-    // (`dist` under `dist/**`).
-    if (!first && !owned(bounds, next)) into.set(next, { ctimeMs: st.ctimeMs, dev: st.dev })
+    // The link itself is the input, checked as its own file.
+    if (!first) yield { at: next, target, st }
     first = false
     links++
     if (path.isAbsolute(target)) at = path.sep
     rest = [...target.split(path.sep), ...rest]
   }
+}
+
+/** Notes each hop: one repointed and put back moves nothing realpath shows. */
+function hopsOf(link: string, bounds: LinkBounds | undefined, into: Reached): void {
+  // A hop the task's outputs hold is rewritten by every build: a tree's root
+  // too (`dist` under `dist/**`).
+  for (const { at, st } of linkHops(link))
+    if (!owned(bounds, at)) into.set(at, { ctimeMs: st.ctimeMs, dev: st.dev })
 }
 
 async function follow(

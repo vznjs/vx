@@ -105,6 +105,27 @@ export default [
     ],
   }),
   defineCase({
+    id: 'watch/moved-shared-link-reruns-its-readers',
+    category: 'watch',
+    kind: 'correctness',
+    title: 'A shared `current` link moved to another version reruns the packages that link to it',
+    why: 'Packages link to one shared `current`, so an upgrade moves one link. The build then reads other files, though no file in the package changed. A watch that listens only where the link led when it started stays green on the old version.',
+    from: ['watch-linked-replaced'],
+    workspace: reads('src/l/x.txt', { 'shared/v1/x.txt': 'v1\n', 'shared/v2/x.txt': 'v2\n' }),
+    steps: [
+      { link: { 'packages/app/src/l': '../../../shared/current', 'shared/current': 'v1' } },
+      { commit: 'links' },
+      {
+        watch: 'build',
+        phases: [
+          { expect: { files: { [OUT]: 'v1\n' } } },
+          then('ln -s v2 shared/next; mv -T shared/next shared/current', 'v2'),
+          then('echo v3 > shared/v2/x.txt', 'v3'),
+        ],
+      },
+    ],
+  }),
+  defineCase({
     id: 'watch/link-inside-a-linked-folder-reruns',
     category: 'watch',
     kind: 'correctness',

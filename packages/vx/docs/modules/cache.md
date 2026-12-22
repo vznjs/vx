@@ -235,6 +235,10 @@ export function behindLink(
 // Each path behindLink read, with its stamp taken before the read.
 export type Reached = Map<string, { readonly ctimeMs: number; readonly dev: number }>
 
+// The links a link's target passes through, itself left out: a watch hears
+// one of them repointed.
+export function linkHops(link: string): Generator<{ at: string; target: string; st: Stats }>
+
 // Set as a run builds its graph: each project, and each task's projectDir
 // and deps, so `behindLink` knows a link's task and the projects its
 // `dependsOn` reaches.
