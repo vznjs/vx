@@ -69,7 +69,7 @@ export {
 } from './config-schema.js'
 export { configImports } from './config-imports.js'
 export { bundledSource, startDeferredBuilds } from './config-bytecode.js'
-export { repoIdsOf } from './repo-id.js'
+export { locateGitDir, repoIdsOf } from './repo-id.js'
 export {
   checkProjectNames,
   findWorkspaceRoot,

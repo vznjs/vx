@@ -1989,6 +1989,16 @@ function namesFile(glob: string): boolean {
   return /[^/]\.[a-z][\w-]*$/i.test(glob) && isLiteralPattern(glob)
 }
 
+/**
+ * Whether `glob` names files under the literal `dir` as a folder: `build/A.app/**`
+ * does, and a `*` for the folder's own name when `/**` ends it; `*.ts` in some folder says nothing.
+ */
+function readsUnder(glob: string, dir: string): boolean {
+  if (glob.startsWith(`${dir}/`)) return true
+  const at = glob.endsWith('/**') ? glob.slice(0, -3) : ''
+  return at !== '' && at.split('/').length === dir.split('/').length && within(at, dir)
+}
+
 /** Whether `wide` selects all `narrow` can, segment by segment: a `**` spans any, `*` one, any other only itself. */
 function within(wide: string, narrow: string): boolean {
   const a = wide.split('/')
@@ -2553,7 +2563,7 @@ function readsOutputs(
     const meets = (g: string): boolean =>
       outputsOverlap(g, go) &&
       // Nor does `**\/*.ts` read a `schema.json/` nobody writes.
-      (!file || outputCovers(g, go)) &&
+      (!file || outputCovers(g, go) || readsUnder(g, go)) &&
       !outputTakenBack(g, writer.back ?? []) &&
       (field !== 'files' ||
         at !== '' ||

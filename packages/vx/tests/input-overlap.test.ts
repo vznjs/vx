@@ -835,6 +835,10 @@ describe('a wildcard exclusion that covers the whole output', () => {
     // `lib` may be a folder: its files are still read.
     [['**', '!li*'], 'lib'],
     [['**', '!.ne*'], '.next'],
+    // A name with a dot may be a folder too, once an input names files in it.
+    [['app/A.app/**'], 'app/A.app'],
+    [['app/A.app/Info.txt'], 'app/A.app'],
+    [['app/*/**'], 'app/A.app'],
   ])('CONTROL: %j over %s is refused', (inputs, output) => {
     expect(reads(inputs, output)).toContain(`matches app#gen's output "${output}"`)
   })

@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'
 import { lock } from './helpers/orchestrator.js'
 import { BIN } from './helpers/vx.js'
+import { repoIdOf } from '../src/workspace/repo-id.js'
 
 const TIMEOUT = 30_000
 
@@ -106,6 +107,21 @@ describe('reading verbs spawn no git', () => {
       expect(await gitCalls(verb)).toEqual(['rev-list --max-parents=0 HEAD'])
       // Every commit was read for it: 0.6 s a run at 400,000.
       expect(await gitCalls(verb)).toEqual([])
+      // One question for what grew from it, however long the history.
+      const at = gitIn(root)('rev-parse', 'HEAD').trim()
+      gitIn(root)('commit', '-q', '--allow-empty', '-m', 'more')
+      expect(await gitCalls(verb)).toEqual([`merge-base --is-ancestor ${at} HEAD`])
+      expect(await gitCalls(verb)).toEqual([])
+      // A template made a repository of its own: another first commit, another store.
+      const before = await repoIdOf(root)
+      await rm(path.join(root, '.git'), { recursive: true })
+      gitIn(root)('init', '-q')
+      gitIn(root)('add', '-A')
+      gitIn(root)('commit', '-q', '-m', 'its own')
+      const after = await repoIdOf(root)
+      expect(after).not.toBe(before)
+      await rm(kept)
+      expect(await repoIdOf(root)).toBe(after)
     },
     TIMEOUT,
   )

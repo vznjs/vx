@@ -1,7 +1,7 @@
 // `--affected=mian` with the VPN off: git waited two minutes for origin and
 // vx said nothing, or waited for ever behind an origin that never answers.
 import { expect, it, vi } from 'bun:test'
-import { askOrigin } from '../src/workspace/origin-wait.js'
+import { askOrigin, whileLocked } from '../src/workspace/origin-wait.js'
 
 const sh = (script: string) =>
   Bun.spawn({ cmd: ['sh', '-c', script], stdin: 'ignore', stdout: 'ignore', stderr: 'pipe' })
@@ -33,6 +33,42 @@ it('CONTROL: waits on while origin still answers, and says nothing of a quick on
     })
     expect(await askOrigin(sh('exit 0'), 'x')).toEqual({ err: '', exit: 0 })
     expect(wrote.mock.calls).toEqual([])
+  } finally {
+    wrote.mockRestore()
+  }
+})
+
+it('fetches again while another git holds its lock, less and less often, and says so', async () => {
+  const wrote = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+  const tries = async (why: string, limits?: { sayAfterMs: number; stopAfterMs: number }) => {
+    let n = 0
+    const done = await whileLocked(
+      async () => ++n > 3,
+      () => why,
+      limits,
+    )
+    return [done, n]
+  }
+  try {
+    const now = { sayAfterMs: 0, stopAfterMs: 60_000 }
+    for (const why of [
+      "fatal: Unable to create '/r/.git/shallow.lock': File exists.",
+      "error: cannot lock ref 'refs/remotes/origin/a': is at 1a but expected 2b",
+      'fatal: shallow file has changed since we read it',
+    ])
+      expect(await tries(why, now)).toEqual([true, 4])
+    expect(wrote.mock.calls[0]).toEqual([
+      'vx: waiting for another git that fetches into this clone…\n',
+    ])
+    expect(
+      await tries("Unable to create 'x.lock': File exists.", { ...now, stopAfterMs: 0 }),
+    ).toEqual([false, 1])
+    // Nothing another git ends: 30 s of fetches gave the same refusal.
+    for (const why of [
+      "error: cannot lock ref 'refs/remotes/origin/a': Unable to create '/r/.git/a.lock': Permission denied",
+      "error: cannot lock ref 'refs/remotes/origin/a/b': 'refs/remotes/origin/a' exists",
+    ])
+      expect(await tries(why)).toEqual([false, 1])
   } finally {
     wrote.mockRestore()
   }

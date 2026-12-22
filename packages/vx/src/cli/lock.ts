@@ -95,6 +95,7 @@ import {
   type ProjectMeta,
   pathName,
   deadExternal,
+  locateGitDir,
 } from '../workspace/index.js'
 import { taskEdgesFrom } from './select.js'
 import { loadCliWorkspace, warnToStderr } from './workspace-config.js'
@@ -320,7 +321,7 @@ async function audit(root: string, warn: (message: string) => void): Promise<Gra
     // and the committed lock flipped between machines. Asked only of what
     // the lock holds and the worktree lacks, so a full checkout pays nothing.
     const held = await readLockfile(root).catch(() => null)
-    if (held !== null && existsSync(path.join(root, '.gitmodules'))) {
+    if (held !== null && mayHoldSubmodules(root)) {
       const here = new Set([
         ...found.map((f) => lockKey(root, f.dir)),
         ...nestedWorkspaces.map((d) => lockKey(root, d)),
@@ -424,7 +425,7 @@ async function audit(root: string, warn: (message: string) => void): Promise<Gra
         )
     }
     // So is one in a submodule a clone skipped: it would leave the lock too.
-    if (held !== null && existsSync(path.join(root, '.gitmodules'))) {
+    if (held !== null && mayHoldSubmodules(root)) {
       const unchecked = [
         ...new Set(
           Object.entries(held.projects)
@@ -1323,7 +1324,8 @@ async function lockLeaks(
       }),
     ),
   )
-  // Text git tracks is published already, whichever way the config read it.
+  // Text the last commit holds is published already, whichever way the config
+  // read it. The working copy's is not: a token pasted there to debug.
   const asked = new Map<string, boolean>()
   const tracked = (value: string): boolean => {
     // git reads each line as a pattern of its own.
@@ -1333,7 +1335,7 @@ async function lockLeaks(
       hit =
         Bun.spawnSync(
           // On stdin: a process list shows arguments. A lock never vouches for itself.
-          ['git', 'grep', '-qF', '-f', '-', '--', '.', ...LOCK_PATHSPECS],
+          ['git', 'grep', '-qF', '-f', '-', 'HEAD', '--', '.', ...LOCK_PATHSPECS],
           {
             cwd: root,
             env: gitEnv(),
@@ -1350,6 +1352,12 @@ async function lockLeaks(
     (project, value) =>
       texts.get(project)?.some((t) => t.includes(value)) === true || tracked(value),
   )
+}
+
+/** Git lists submodules in a file at the repository's top, which may be above the workspace. */
+function mayHoldSubmodules(root: string): boolean {
+  const top = locateGitDir(root)?.gitRoot
+  return top === undefined || existsSync(path.join(top, '.gitmodules'))
 }
 
 /** A config's text and each local module's it imports, as `vx watch` finds them. */

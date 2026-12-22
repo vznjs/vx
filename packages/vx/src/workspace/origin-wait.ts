@@ -43,3 +43,29 @@ export async function askOrigin(
     clearTimeout(watch)
   }
 }
+
+/**
+ * Git's words for a lock another git holds for a moment. Not every `cannot
+ * lock ref`: one refused for permission, or for a name a folder holds, stays.
+ */
+const LOCKED = /\.lock'?: File exists|cannot lock ref .*: is at |shallow file has changed/
+
+/** `fetch` again while another git in this clone holds its lock (`why` is git's last words): less and less often, and said. */
+export async function whileLocked(
+  fetch: () => Promise<boolean>,
+  why: () => string,
+  limits: { sayAfterMs: number; stopAfterMs: number } = { sayAfterMs: 1_000, stopAfterMs: 30_000 },
+): Promise<boolean> {
+  const start = performance.now()
+  let said = false
+  for (let pause = 50; ; pause = Math.min(pause * 2, 3_000)) {
+    if (await fetch()) return true
+    const waited = performance.now() - start
+    if (!LOCKED.test(why()) || waited > limits.stopAfterMs) return false
+    if (!said && waited > limits.sayAfterMs) {
+      said = true
+      process.stderr.write('vx: waiting for another git that fetches into this clone…\n')
+    }
+    await Bun.sleep(pause * (1 + Math.random()))
+  }
+}

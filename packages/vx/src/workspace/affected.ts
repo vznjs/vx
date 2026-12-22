@@ -34,7 +34,7 @@ import {
 } from './dependencies-lock.js'
 import { realpathOr, workspaceImport } from './config-imports.js'
 import { WORKSPACE_CONFIG_FILENAMES } from './project-loader.js'
-import { askOrigin } from './origin-wait.js'
+import { askOrigin, whileLocked } from './origin-wait.js'
 import { bunPatchFiles } from './fingerprint.js'
 import { inVxDir, PROJECT_CONFIG_FILENAMES, REVIEW_FILE, type ProjectMeta } from './workspace.js'
 
@@ -2439,17 +2439,11 @@ async function originDefaultBranch(workspaceRoot: string): Promise<string | unde
 async function fetchOrigin(workspaceRoot: string, args: string[]): Promise<boolean> {
   // Another vx (or the user's git) fetching into this clone at once: git
   // refuses the second at its lock, and the first may bring what is needed.
-  const until = performance.now() + FETCH_LOCK_WAIT_MS
-  for (;;) {
-    if (await fetchOnce(workspaceRoot, args)) return true
-    const why = fetchFailures.get(workspaceRoot) ?? ''
-    if (!FETCH_LOCKED.test(why) || performance.now() > until) return false
-    await Bun.sleep(50 + Math.random() * 150)
-  }
+  return whileLocked(
+    () => fetchOnce(workspaceRoot, args),
+    () => fetchFailures.get(workspaceRoot) ?? '',
+  )
 }
-
-const FETCH_LOCK_WAIT_MS = 30_000
-const FETCH_LOCKED = /\.lock'?: File exists|cannot lock ref|shallow file has changed/
 
 async function fetchOnce(workspaceRoot: string, args: string[]): Promise<boolean> {
   // With no origin the fetch fails, yet first writes a promisor
