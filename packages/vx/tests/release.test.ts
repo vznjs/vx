@@ -12,7 +12,7 @@ import {
   uploadsFor,
   type Release,
 } from '../scripts/release-assets.js'
-import { decideRelease, greenCommit, type Git } from '../scripts/auto-release.js'
+import { decideRelease, greenCommit, resume, type Git } from '../scripts/auto-release.js'
 import {
   awaitServed,
   heldAlready,
@@ -287,13 +287,24 @@ describe('decideRelease', () => {
     return { git, calls }
   }
 
-  it('skips a commit that already carries a v tag', () => {
-    const { git, calls } = repo({ at: 'v0.0.9\nother' })
-    expect(decideRelease(SHA, git)).toEqual({
-      release: false,
-      reason: 'abc123 is already tagged (v0.0.9); nothing to release',
-    })
-    expect(calls).toEqual(['tag --points-at abc123'])
+  it('names the tag a commit already carries, and the version before it', () => {
+    const { git } = repo({ at: 'v0.0.9\nother', tags: 'v0.0.8\nv0.0.9\nv0.0.10' })
+    expect(decideRelease(SHA, git)).toEqual({ release: 'tagged', tag: 'v0.0.9', last: 'v0.0.8' })
+  })
+
+  // GitHub answered 502 after the tag: the next run said "already tagged;
+  // nothing to release" and the version never came out.
+  it('a tagged commit is finished from where the last run stopped', () => {
+    const other = { tag_name: 'v0.0.8', draft: false }
+    expect([
+      resume('v0.0.9', [other]),
+      resume('v0.0.9', [other, { tag_name: 'v0.0.9', draft: true }]),
+      resume('v0.0.9', [other, { tag_name: 'v0.0.9', draft: false }]),
+    ]).toEqual([
+      { draft: true, build: true },
+      { draft: false, build: true },
+      { draft: false, build: false },
+    ])
   })
 
   it('releases a commit whose only tags are not versions', () => {

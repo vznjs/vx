@@ -796,6 +796,24 @@ describe('GitFilesCache — one path string per file', () => {
   })
 })
 
+// Git prints untracked files first. Out of order, each task keyed after a
+// mid-run listing went through every file of its project: 1,500 of them beside
+// 10,000 files and one uncommitted one took 11.9 s and 2.5 GB, not 2.6 s and
+// 210 MB (2026-12-22).
+it('runGitLsFiles lists in order with an untracked file beside tracked ones', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'vx-oid-order-'))
+  try {
+    initRepo(root)
+    for (const f of ['a.txt', 'z.txt']) await writeFile(path.join(root, f), f)
+    git(root, 'add', '-A')
+    git(root, 'commit', '-qm', 'init')
+    await writeFile(path.join(root, 'notes.txt'), 'todo')
+    expect(runGitLsFiles(root).files).toEqual(['a.txt', 'notes.txt', 'z.txt'])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 describe('runGitLsFiles — a damaged index', () => {
   it('lists the work tree once when an index entry has an empty path', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'vx-oid-empty-'))

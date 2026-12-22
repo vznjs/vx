@@ -62,6 +62,8 @@ the `history` module's (history.md), and the tables `index-db`'s
 - `prune.ts` — `prune` / `stats` / `orphanStats`: eviction, orphans,
   and the history retention (`historyRetentionMs`, 30 days by default;
   `vx cache clean` names it).
+- `last-boot.ts` — the first open after another boot: drops what a power
+  cut may have left with its size and dates and no bytes.
 - `cache-dir.ts` — the directory itself: made private, its `*` ignore,
   the manifests and the locks a clean takes (`holdCacheDir`, `holdStore`).
 - `cache.ts` — the `Cache` class: it opens a `StoreIndex` and delegates
@@ -97,7 +99,8 @@ export interface CacheLayer {
   markRemoteAbsent?(hashes: Iterable<string>): void
   probeBeforeUpload?(hashes: Promise<readonly string[]>): void // `--force`: one batch probe per remote written but not read; a key it holds is not uploaded
   drainUploads?(): Promise<void> // await the background write-through uploads
-  stopUploads?(): void // a stopped run: start no more uploads, and let drainUploads resolve now
+  stopReads?(): void // a stopped run: give up every remote read
+  stopUploads?(): void // start no more uploads, and let drainUploads resolve now
   key(input: CacheKeyInput): Promise<string>
   get(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
   getSaved?(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null> // past the read policy: an entry this run's agent saved; a failed download asked again (savedDownloadBudgetMs)
@@ -144,6 +147,7 @@ export interface TaskMemo {
     holds?: (files: readonly string[]) => boolean,
   ): Promise<void>
   recordOutputStamps?(hash: string, projectDir: string, workspaceRoot: string): void
+  settleResaved?(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined // memo.md
   stampUnstored?(
     hash: string,
     projectDir: string,
@@ -210,7 +214,7 @@ export function historyRetentionMs(): number
 // file and link under `dir`, relative and sorted, `.git`, `node_modules`,
 // `.vx/cache` and `.yarn/cache` skipped. `vx watch` judges a change behind
 // a link by the same list.
-export function filesBehind(dir: string): string[]
+export function filesBehind(dir: string, linksOnly?: boolean): string[] // linksOnly: the links among them
 
 // abs (a real path) as the workspace whose run bounds link spells it, or
 // undefined outside it: what the re-check's look for another writer
@@ -291,13 +295,6 @@ export interface CacheKeyInput {
   workspaceRoot: string
   upstreamHashes: string[]
   upstreamIds?: ReadonlyMap<string, string> // (Tier 3) hash → upstream task id, capture-NAMING only (not folded)
-  // The dependency closure with group tasks expanded, for an executor that
-  // ships inputs; never folded.
-  upstreamGraft?: ReadonlyArray<{
-    readonly taskId: string
-    readonly hash: string
-    readonly projectDir: string
-  }>
   forwardArgs?: readonly string[] // CLI args after `--`
   fileHashes?: ReadonlyMap<string, string> // (v20) abs path → git blob OID; mapped paths skip hashFile
   pluginParts?: ReadonlyArray<readonly [name: string, value: string]> // `key` stage parts; folded as `plugin:<n>`
@@ -358,7 +355,7 @@ export interface CacheStats {
 // an unchanged key, or when the container changes); SCHEMA_VERSION
 // gates the SQLite schema, and a bump drops every table — which is why
 // the first run after one says so and names `vx cache clean`.
-export const CACHE_VERSION = 'vx-cache-v56' // key-fold.ts
+export const CACHE_VERSION = 'vx-cache-v57' // key-fold.ts
 // An input gone between its listing and its hash folds as this, never an
 // identity a file has (A-55); absentOr maps ENOENT/ENOTDIR to it.
 export const ABSENT_INPUT = 'absent' // key-fold.ts
@@ -373,9 +370,6 @@ export function indexDb(cache: Cache): Database
 // it cannot write keeps no history).
 export function valueDigest(cache: Cache): (value: string) => string
 export function indexWritable(cache: Cache): boolean
-// An entry's key rows as its one `entry_inputs` row; the history keeps an
-// uncached run's the same way (`key_inputs`).
-export function encodeEntryInputs(components: readonly TaskInputComponent[]): string
 // What such a reader throws for `err`: a page SQLite cannot read is the
 // open's own refusal, naming the file (`vx last`, `vx why`).
 export function indexError(cache: Cache, err: unknown): unknown
@@ -410,6 +404,7 @@ export function taskEntryHashes(layer: CacheLayer, taskId: string): string[] // 
 // ignore): all a clear of a dir the user named may delete (item 968).
 // `cache.lock` is last, so a clear deletes it last: a waiting run takes a
 // missing lock as the clear's end.
+export function hasIndex(dir: string, kind: IndexKind): boolean // it holds a cache or store index, whichever its file system takes
 export function vxCacheEntries(cacheDir: string): string[]
 // Make a cache dir and its ignore file before any index opens (`vx
 // watch`'s clock); a `*` only into a named dir it made.
@@ -626,7 +621,12 @@ SQLite stores metadata, and the small artifacts above:
   nx#28608); a warm open reads and takes no lock.
 
 WAL mode is on (`PRAGMA journal_mode = WAL`) for non-blocking readers
-during writes.
+during writes, on a local disk. WAL works between the processes of one
+machine only, so in a directory on a network or virtual machine's file system
+(`onNetworkFs`) the index is another file, `cache.shared.db` (a store's is
+`store.shared.db`), with `journal_mode = TRUNCATE` (`indexFileIn`). An idle
+connection holds no lock there, so a run holds `store.lock` for a
+`vx cache clean` to wait on (`joinStore`).
 
 The task's output rides both the artifact and the `entries` row, so a
 hit replays it without opening the artifact. It is both streams in the
@@ -746,7 +746,7 @@ Reads via `get()` are non-blocking thanks to WAL.
   the link's directory, steps above the anchor at any point, even if it
   comes back (`linkRefused`, which the save asks too). A target with a
   `..` is walked on disk too, from the link's real directory, each link
-  already there before the last `..` followed (`linkLandsRefused`): a
+  already there before the last `..` followed (`linkRefusal`): a
   committed `up -> ..` made `../up/../x` read as inside and land out.
   A path holding a backslash is resolved link by link (`realOf`): Bun's
   `realpath` answers ENOENT for any such path.
@@ -827,8 +827,8 @@ Outputs` additionally refuses when the archive cannot produce an output
 
 ### `CACHE_VERSION` / `SCHEMA_VERSION`
 
-`CACHE_VERSION` is currently `'vx-cache-v56'`; `SCHEMA_VERSION` is
-`'v61'`. Bump `CACHE_VERSION` when:
+`CACHE_VERSION` is currently `'vx-cache-v57'`; `SCHEMA_VERSION` is
+`'v62'`. Bump `CACHE_VERSION` when:
 
 - A new field is added to the cache KEY derivation (folded inside
   `key()`).
@@ -849,18 +849,17 @@ creates nothing on disk: no directory, no `.gitignore`, no database
 (item 900). So does `'preview'` (a dry prune, and a `vx run --dry` with
 no remote to probe). A shared `store.db` with no file or no tables yet is read
 the same way, so a reading verb never writes a store another opener may
-be making. A `cache.db` SQLite cannot read (`SQLITE_NOTADB`,
-`SQLITE_CORRUPT*` from the open's first statements) is refused by both
-opens with a `UserError` naming the file and the remedy (remove it with
-its `-wal` and `-shm`; the index holds nothing a run cannot rebuild):
-it reached every verb as a raw stack (item 1005). Corruption deeper in
-the file, past the pages the open reads, surfaces where it is read, and
-there too as the same `UserError`: every lookup, save, prune, retention
+be making. An index file SQLite cannot read (`SQLITE_NOTADB`,
+`SQLITE_CORRUPT*`), `cache.db` or `store.db`, never blocks a run either:
+a writing open (`openIndex`) drops it with its `-wal` and `-shm`, makes a
+new one and says so in one line (`Cache.replaced`). It reads the same file
+damaged twice first, so it never takes the new one of a run beside it. A
+reading verb changes nothing: it refuses with a `UserError` naming the
+file. Damage deeper in the file surfaces where it is read, as the same
+`UserError`: every lookup, save, prune, retention
 pass, stats read, run record and config-evaluation read or write passes
-through `guard` (A-8). Before, every task of a run failed on it as an
-"internal error" and `vx cache clean` printed a stack. A shared
-`store.db` damaged in the pages its own open reads is refused by its
-name the same way, and `vx info` reports a page its orphan scan or
+through `guard`. That run's close drops the file, so the next run starts a
+new one. `vx info` reports a page its orphan scan or
 flaky read meets as `cacheIndexError` (2026-11-17). The open that drops them records it:
 `Cache.schemaReset` carries a `SchemaReset`, `{ from, to }`, on that one open (null on
 every later one). A `CACHE_VERSION` bump alone keeps the index and
@@ -935,11 +934,12 @@ embedder via `RunOptions.remoteCache`. Core builds every
   artifact packed in memory goes at once (bounded per remote;
   `run()` awaits `drainUploads()` before `cache.close()`, and before the
   telemetry summary, which reports them). A stopped run (Ctrl-C,
-  SIGTERM, an embedder's abort) calls `stopUploads()`: queued uploads
-  never start and the drain stops waiting on the ones in flight. A read
-  in flight is given up too: the lookup is not awaited, and a download's
-  body errors, so its ingest removes its temp and lands nothing; the next
-  run fetches it again. Each upload is tallied on the
+  SIGTERM, an embedder's abort) calls `stopReads()`: a lookup is not
+  awaited, and a download's body errors, so its ingest removes its temp
+  and lands nothing; the next run fetches it again. The tasks that
+  finished are swept and their uploads sent, for `run.pluginTimeout` (3 s)
+  at most, then `stopUploads()`: queued uploads never start and the drain
+  stops waiting on the ones in flight. Each upload is tallied on the
   local `Cache` it wraps (`uploads`: count, bytes, summed ms, failed),
   so every plugin's remote reports without a seam method. Remote
   errors are logged, not thrown — the task already succeeded; failed
@@ -978,6 +978,8 @@ export interface RemoteCacheLayer {
   open?(ctx: RemoteOpenContext): Promise<void>
   /** Optional: this run's access (an OIDC exchange's token, never a stored secret), lent to a machine that runs its tasks; asked after `open`. */
   lend?(): Promise<LentAccess | undefined>
+  /** Optional: how long a `get` may take to answer, once the server is known to be there; waited for past `run.pluginTimeout`. */
+  readonly answerMs?: number | undefined
   /** Existence probe (drives the plan path's `--dry` remote prediction); `null` = absent. */
   has(hash: string): Promise<ArtifactInfo | null>
   /** Optional batch probe: the stored subset in one round-trip; `null` = use per-hash. */
@@ -986,8 +988,12 @@ export interface RemoteCacheLayer {
   get(
     hash: string,
   ): Promise<{ body: Blob | Response; durationMs: number | undefined } | null | undefined>
-  /** Store an artifact (fire-and-forget from LayeredCache's PoV). File-backed when local holds it. A held key keeps its bytes unless `replace`. `false`: nothing sent, nothing failed; no upload counted. */
-  put(hash: string, body: Blob, meta: { durationMs: number; replace?: true }): Promise<void | false>
+  /** Store an artifact (fire-and-forget from LayeredCache's PoV). File-backed when local holds it. A held key keeps its bytes unless `replace`. `false`: nothing sent, nothing failed; `'held'`: the remote kept the copy it had; no upload counted for either. `{ refused }`: the same, and no later try would take it (its size), said as the reason. */
+  put(
+    hash: string,
+    body: Blob,
+    meta: { durationMs: number; taskId?: string; replace?: true },
+  ): Promise<void | false | 'held' | { readonly refused: string }>
   /** Optional: the run found `hash` in no remote and a `put` follows; a wire that checks first can skip it. */
   missing?(hash: string): void
 }
@@ -996,6 +1002,7 @@ export class LayeredCache implements CacheLayer {
   constructor(local: Cache, remotes: readonly ResolvedRemote[], uploadConcurrency?: number) // declared order
   prefetch(hash: string, ctx?: CacheGetContext): Promise<boolean>
   drainUploads(): Promise<void>
+  stopReads(): void
   stopUploads(): void
   // CacheLayer methods — see docs/modules/cache.md.
 }
@@ -1182,7 +1189,8 @@ local concerns.
   answered within `run.pluginTimeout` (3 s), or a body that sends no
   bytes for as long (`endsOnStop`), is a miss, warned by plugin, and the
   task runs here; a body that keeps streaming is never cut. `'0ms'`
-  bounds no download. Every other call is awaited: a `put` holds `drainUploads()`, which the
+  bounds no download. A layer whose server is there names a longer bound
+  for the answer (`answerMs`), read once those 3 s pass. Every other call is awaited: a `put` holds `drainUploads()`, which the
   run awaits before it closes, unless the run was stopped; a plugin's
   call that never settles is marked as its hook (`cache <method>`), so a
   run it strands names the plugin. The layer bounds its own requests: the
@@ -1241,10 +1249,18 @@ export class RemoteLane {
     hash: string,
     fresh?: boolean,
   ): Promise<{ body: Blob | Response; durationMs?: number } | null | undefined> // undefined: no answer
-  upload(hash, durationMs, body: () => { body: Blob; release? }, tally): void
+  upload(
+    hash,
+    about: { durationMs; taskId? },
+    body: () => { body: Blob; release? },
+    tally,
+    absent?,
+  ): Promise<Uploaded> // 'held': the remote kept the copy it had
+  readonly refused: Map<string, string> // why the remote takes none of these entries, ever
   distrust(hash: string): void // its bytes here did not read back: uploaded again, held or not
   drain(): Promise<void>
-  stop(): void // no upload starts; drain and reads stop waiting
+  stopReads(): void // reads stop waiting
+  stop(): void // no upload starts either; the drain stops waiting
   get whenStopped(): Promise<void> // settles at stop()
   close(): void // says the held-back repeats
   report(op: RemoteOp, subject: string | { batch: string }, err: unknown): void
@@ -1389,8 +1405,12 @@ export interface InputListing {
   linked: (rel: string) => boolean // a link to a directory here is an input; a negation counts only if it takes back the tree beneath
   nested: (rel: string) => boolean // inside a nested project
   prefixes: readonly string[] // directories a positive entry reaches, '' for the root
+  below: (rel: string) => boolean // an entry can match below this directory
   literals: readonly string[]
   holdsNone?: (rel: string) => boolean // no untracked path under this directory is an input (its own outputs, or a `!`)
+  git?:
+    | Pick<GitFilesCache, 'underIgnoredOutput' | 'knownIgnored' | 'noteIgnored' | 'switchedSince'>
+    | undefined // what the run knows git ignores, and whether it switched branches
 }
 
 // An input file that exists now and that `keyFiles` lacks, or undefined.
@@ -1409,9 +1429,20 @@ export interface DirReads {
   readonly behind: Map<string, Promise<number>> // what a link leads to → the newest write behind it
 }
 export function dirReads(): DirReads
+export function listAhead(reads: DirReads): void // lists the folders a look stat'd: the next look at one unmoved lists none
 export function withDirReads<T>(reads: DirReads | undefined, fn: () => T): T
 
 export async function resolveInputs(args: ResolveInputsArgs): Promise<ResolvedInputs>
+// The listings a key is about to ask for, once per partition and off the
+// thread that starts tasks; undefined when the run's own still stand.
+export function listInputsAhead(
+  args: Pick<ResolveInputsArgs, 'projectDir' | 'workspaceRoot' | 'inputs' | 'ownOutputs'> & {
+    gitFilesCache: GitFilesCache | undefined
+  },
+): Promise<unknown> | undefined
+// Where the tasks' `outputs.workspaceFiles` may lie, for the enumeration's
+// pathspecs: a committed file there is in the key. Undefined for anywhere.
+export function rootOutputHeads(tasks: Iterable<TaskConfig>): string[] | undefined
 
 // What a task's files fold to is a function of this token, or undefined (only resolving says).
 export function filesToken(
@@ -1625,11 +1656,8 @@ export function sweepRestoreTemps(
 // stays. One under this run's own pid (vx is pid 1 in every container)
 // goes unless this process holds it (holdStage; dropStage once removed).
 // Names are random per process too, so a leftover is unlikely to meet this run's.
-// Once per run. A host directory a sandbox's restore set aside (listed
-// beside the staging, stagePutBack) goes back first where nothing took
-// its place. One it cannot remove (another user's, a read-only checkout's)
-// is left for a later run.
-export const stagePutBack: (stage: string) => string
+// Once per run. One it cannot remove (another user's, a read-only
+// checkout's) is left for a later run.
 export function sweepStaging(workspaceRoot: string): void
 export function holdStage(stage: string): void
 export function dropStage(stage: string): void
@@ -2128,6 +2156,7 @@ export function gitPathspecs(
   workspaceRoot: string,
   projectDirs: readonly string[],
   workspaceWide: boolean,
+  beside?: readonly string[], // root-relative paths outside them: where root outputs lie
 ): string[]
 export async function startGitEnumeration(
   workspaceRoot: string,
@@ -2151,7 +2180,11 @@ export async function populateGitFilesCache(
   workspaceWide?: boolean,
 ): Promise<void> // start + apply in one call
 
-export function runGitLsFiles(cwd: string, env?: Record<string, string>): GitLsResult // the synchronous per-project fallback
+export function runGitLsFiles(
+  cwd: string,
+  env?: Record<string, string>,
+  paths?: readonly string[], // only what lies at or under them
+): GitLsResult // the synchronous per-project fallback
 
 // Read off a plain `.git` directory (no location variable or
 // `GIT_INDEX_FILE`, no include, no `.git` file), else one `git rev-parse

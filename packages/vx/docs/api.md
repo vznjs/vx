@@ -56,6 +56,8 @@ export interface AffectedChanges {
   untrackedIn?: ReadonlyMap<string, ReadonlySet<string>>
   untracked?: ReadonlySet<string>
   configTasks?: ReadonlyMap<string, ReadonlySet<string>>
+  movedGroups?: ReadonlyMap<string, ReadonlySet<string>>
+  removedTasks?: ReadonlyMap<string, readonly string[]>
   externalMoved?: ReadonlyMap<string, ReadonlySet<string>>
   workspaceKeyed?: string
   workspaceSandboxed?: string
@@ -150,6 +152,8 @@ export interface ArtifactTask {
   readonly env?: Readonly<Record<string, string | undefined>>
   readonly secret?: readonly string[]
   readonly others?: ReadonlySet<string>
+  readonly keep?: boolean
+  readonly copy?: string
 }
 ```
 
@@ -231,11 +235,13 @@ export class Cache implements CacheLayer {
   get storeDir(): string | undefined
   get schemaReset(): SchemaReset | null
   get storeReset(): SchemaReset | null
+  get replaced(): readonly string[]
   get memo(): StoreMemo
   key(input: CacheKeyInput): Promise<string>
   async prefetch(_hash: string, _ctx?: CacheGetContext): Promise<boolean>
   async get(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
   getIngested(hash: string): Promise<CacheEntry | null>
+  async copyOf(hash: string): Promise<string | undefined>
   getSaved(hash: string): Promise<CacheEntry | null>
   holdsNothing(): boolean
   async getMany(
@@ -270,6 +276,10 @@ export class Cache implements CacheLayer {
   get localWritesEnabled(): boolean
   packArtifactBytes(args: SaveArgs): Promise<Uint8Array>
   async pinArtifact(hash: string): Promise<{ body: Blob; release: () => Promise<void> }>
+  async pinArtifactAs(
+    hash: string,
+    as: string,
+  ): Promise<{ body: Blob; release: () => Promise<void> }>
   recordInputs(hash: string, components: readonly TaskInputComponent[]): void
   async ingest(hash: string, body: Blob | Response, meta: IngestMeta): Promise<void>
   checkpointOffThread(): void
@@ -308,6 +318,7 @@ the access each remote lent, by plugin.
 export interface CacheFacts {
   readonly refs: readonly string[]
   readonly lent: Readonly<Record<string, string>>
+  readonly remote?: boolean
   readonly expiresAt?: number
 }
 ```
@@ -347,13 +358,17 @@ export interface CacheLayer {
   markRemoteAbsent?(hashes: Iterable<string>): void
   probeBeforeUpload?(hashes: Promise<readonly string[]>): void
   drainUploads?(): Promise<void>
+  stopReads?(): void
   stopUploads?(): void
   key(input: CacheKeyInput): Promise<string>
   get(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
   getSaved?(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
   share?(hash: string): Promise<boolean>
+  shareAs?(hash: string, as: string): Promise<boolean>
   resend?(hash: string): Promise<boolean>
-  uploaded?(hash: string): Promise<boolean | undefined>
+  uploaded?(hash: string): Promise<Uploaded | undefined>
+  copyOf?(hash: string): Promise<string | undefined>
+  refused?(hash: string): string | undefined
   getMany?(
     hashes: readonly string[],
     ctx?: (hash: string) => CacheGetContext,
@@ -432,11 +447,12 @@ export interface CacheSettings {
 type · `src/graph/task-status.ts`
 
 Where a task's result came from, derived ONCE in core from the status.
-`none`: it never engaged the cache, or its hit's restore failed (a
-failed task, in no cache column).
+`no-cache`: it ran and no cache could answer (it declares none, or the
+run used none), so it is no miss. `none`: it never ran or restored: skipped,
+aborted, or failed before its command (a restore, a key).
 
 ```ts
-export type CacheSource = 'miss' | 'local' | 'remote' | 'none'
+export type CacheSource = 'miss' | 'local' | 'remote' | 'no-cache' | 'none'
 ```
 
 ## `CaptureConfig`
@@ -595,7 +611,12 @@ export function defineProject<const T extends ProjectConfig>(
               Extract<keyof NonNullable<T['tasks']>, string>
             >
             exec?: Known<At<NonNullable<T['tasks']>[K], 'exec'>, ExecConfig>
-            inputs?: Known<At<NonNullable<T['tasks']>[K], 'inputs'>, InputsConfig>
+            inputs?: Known<At<NonNullable<T['tasks']>[K], 'inputs'>, InputsConfig> & {
+              stability?: Known<
+                At<At<NonNullable<T['tasks']>[K], 'inputs'>, 'stability'>,
+                InputStability
+              >
+            }
             outputs?: Known<At<NonNullable<T['tasks']>[K], 'outputs'>, TaskOutputs>
           }
       }
@@ -612,15 +633,28 @@ export function defineWorkspace<T extends WorkspaceConfig>(
   config: T &
     Known<T, WorkspaceConfig> & {
       run?: Known<At<T, 'run'>, RunSettings> & {
-        rules?: Known<At<At<T, 'run'>, 'rules'>, WorkspaceRules>
+        logs?: Known<At<At<T, 'run'>, 'logs'>, RunLogs>
+        secrets?: Known<At<At<T, 'run'>, 'secrets'>, NonNullable<RunSettings['secrets']>>
+        rules?: Known<At<At<T, 'run'>, 'rules'>, WorkspaceRules> & {
+          dependencies?: KnownEach<At<At<At<T, 'run'>, 'rules'>, 'dependencies'>, DependencyRule>
+        }
       }
-      cache?: Known<At<T, 'cache'>, CacheSettings>
+      cache?: Known<At<T, 'cache'>, CacheSettings> & {
+        upload?: Known<At<At<T, 'cache'>, 'upload'>, NonNullable<CacheSettings['upload']>>
+        store?: Known<At<At<T, 'cache'>, 'store'>, NonNullable<CacheSettings['store']>>
+        concurrency?: Known<
+          At<At<T, 'cache'>, 'concurrency'>,
+          NonNullable<CacheSettings['concurrency']>
+        >
+      }
       inputs?: Known<At<T, 'inputs'>, WorkspaceInputs> & {
         stability?: Known<At<At<T, 'inputs'>, 'stability'>, InputStability>
       }
       outputs?: Known<At<T, 'outputs'>, WorkspaceOutputs>
       lock?: Known<At<T, 'lock'>, LockSettings>
       watch?: Known<At<T, 'watch'>, WatchSettings>
+      history?: Known<At<T, 'history'>, HistorySettings>
+      pipelines?: KnownEach<At<T, 'pipelines'>, Pipeline>
     },
 ): T
 ```
@@ -803,6 +837,9 @@ export interface ExecuteRequest {
   readonly inputs?: TaskInputs
   readonly cacheKey?: string
   readonly unsaved?: boolean
+  readonly keepOutputs?: boolean
+  readonly rewrites?: 'mutable' | 'unchecked'
+  readonly committedOutputs?: ReadonlyMap<string, string>
   readonly refresh?: boolean
   readonly remoteOnly?: boolean
   readonly platform?: string
@@ -812,6 +849,7 @@ export interface ExecuteRequest {
   readonly outputs: {
     readonly files: readonly string[]
     readonly workspaceFiles: readonly string[]
+    readonly nestedDirs?: readonly string[]
   }
   readonly command: string
   readonly forwardArgs: readonly string[]
@@ -845,12 +883,14 @@ export interface ExecuteResult extends RunResult {
   readonly changed?: readonly string[]
   readonly outputsMissing?: readonly string[]
   readonly outputsMissingFacts?: OutputsMissingFacts
+  readonly replayed?: { readonly ranMs?: number }
   readonly where?: string
   readonly queuedMs?: number
   readonly deadServers?: readonly {
     readonly taskId: string
     readonly exitCode: number
     readonly began: boolean
+    readonly notReady?: 'timeout' | 'exited' | 'spawn'
   }[]
   readonly machine?: {
     readonly cores: number
@@ -1248,6 +1288,7 @@ One declared input file, as the cache key saw it.
 export interface InputFile {
   readonly path: string
   readonly digest: string
+  readonly behind?: ReadonlyArray<{ readonly path: string; readonly digest?: string }>
 }
 ```
 
@@ -1901,6 +1942,7 @@ export interface OutcomeView {
   inputMoved?: string
   outputsMissing?: readonly string[]
   sandboxFailed?: true
+  executorFailed?: true
   allowed?: true
   blockedBy?: string
   otherPlatform?: { readonly needs: readonly string[]; readonly host: string }
@@ -2056,8 +2098,8 @@ type · `src/report/logger.ts`
 
 The default logger's per-task output policy, from `--output-logs`, else a
 CI (`ciProvider`: any CI variable on), else the CLI's flow: full: frames for executed work, one-liners
-for quiet hits; CI's and the programmatic default. errors-only: only failed
-tasks print. none: no per-task output. hash-only: one line per task (outcome,
+for quiet hits; the programmatic default. errors-only: only failed
+tasks print; CI's default. none: no per-task output. hash-only: one line per task (outcome,
 id, key), Turbo's parity; the summary still renders. focused: requested nodes
 stream raw, live; dependencies are silent unless they fail. broad: a
 `success` line per executed task, frames for failures, silent hits.
@@ -2371,6 +2413,7 @@ export interface PluginSetupContext extends BaseContext, PluginSecrets {
   readonly cache: PluginCache
   readonly ci: boolean
   readonly branch: string | null
+  readonly forwardsArgs: boolean
   on<K extends PluginHookName>(hook: K, handler: PluginHookHandlers[K]): void
   measure(measure: Measure): void
 }
@@ -2399,6 +2442,7 @@ export interface PreparedRun {
   keepRunEntry: ((name: string, body: Blob) => Promise<boolean>) | undefined
   nodes: Map<string, TaskNode>
   keyOnly: ReadonlyMap<string, TaskNode>
+  excluded: ReadonlyMap<string, TaskOutcome>
   unresolvedTasks: readonly string[]
   declaredElsewhere: readonly string[]
   projects: ReadonlyMap<string, ProjectEntry>
@@ -2571,6 +2615,23 @@ O(nodes + edges), where one traversal per member is O(members × nodes).
 export function reachDigests(g: ReachGraph): string[]
 ```
 
+## `reachedFolders`
+
+function · `src/orchestrator/miss-save.ts`
+
+The folders a wildcard with no `**` reached that hold a file the save
+leaves out: it takes such a folder only while empty, so `dist/*` over
+`dist/index.html` and `dist/assets/a.js` saved the page alone, and a hit
+elsewhere restored no assets under a green run. `saved` holds the
+absolute paths the save takes; null counts every file.
+
+```ts
+export function reachedFolders(
+  set: OutputSet,
+  saved: Pick<ReadonlySet<string>, 'has'> | null,
+): ReachedFolder[]
+```
+
 ## `ReachGraph`
 
 type · `src/orchestrator/lockfile-claim.ts`
@@ -2658,12 +2719,17 @@ export interface RemoteCacheLayer {
   readonly off?: boolean
   open?(ctx: RemoteOpenContext): Promise<void>
   lend?(): Promise<LentAccess | undefined>
+  readonly answerMs?: number | undefined
   has(hash: string): Promise<ArtifactInfo | null>
   hasMany?(hashes: readonly string[]): Promise<Map<string, ArtifactInfo> | null>
   get(
     hash: string,
   ): Promise<{ body: Blob | Response; durationMs: number | undefined } | null | undefined>
-  put(hash: string, body: Blob, meta: { durationMs: number; replace?: true }): Promise<void | false>
+  put(
+    hash: string,
+    body: Blob,
+    meta: { durationMs: number; taskId?: string; replace?: true },
+  ): Promise<void | false | 'held' | { readonly refused: string }>
   missing?(hash: string): void
 }
 ```
@@ -2925,6 +2991,7 @@ export interface RunRecord {
   timedOut?: true
   sandboxViolations?: number
   notReady?: 'timeout' | 'exited' | 'spawn'
+  observesKey?: false
   allowed?: true
   remoteError?: string
   peakCores?: number
@@ -3246,6 +3313,7 @@ export interface SandboxFix {
   write?: string[]
   network?: string[]
   systemInfo?: string[]
+  machLookup?: string[]
   withheld?: string[]
 }
 ```
@@ -3351,6 +3419,8 @@ export function sweepDeadShell(child: Child, escapees: boolean): void
 export function treeToken(): string
 export function watchTree(pid: number): { stop(): TreeUsage | undefined }
 export function withForwardArgs(command: string, args: readonly string[] | undefined): string
+export const jsString = (p: string): string =>
+  p.includes("'") ? JSON.stringify(p) : `'${p.replaceAll('\\', '\\\\')}'`
 export const BUN_GLOB_WILDCARDS = /[*?[\]{}]/
 export const ESSENTIAL_ENV: readonly string[] = [
   'PATH',
@@ -3429,7 +3499,6 @@ export function removeStage(dir: string): void
 export function renameDirAcross(from: string, to: string): void
 export function repoFacts(dir: string): RepoFacts | null
 export function repoRootOf(workspaceRoot: string, gitPrefix: string): string
-export const stagePutBack = (stage: string): string => `${stage}.put-back`
 export const MOUNT_WILDCARDS = /[*?[\]]/
 export function absolutize(p: string, cwd?: string): string
 export function atOrUnder(p: string, dir: string): boolean
@@ -3440,15 +3509,13 @@ export function homeSpelling(abs: string): string | undefined
 export function isCredential(abs: string, stores: readonly string[]): boolean
 export function isMountableLiteral(grant: string): boolean
 export function isUnderAny(abs: string, allow: Set<string>): boolean
-export const jsString = (p: string): string =>
-  p.includes("'") ? JSON.stringify(p) : `'${p.replaceAll('\\', '\\\\')}'`
 export function localBindingOn(c: { localBinding?: boolean | readonly number[] }): boolean
 export function loopbackPorts(network: true | readonly string[] | undefined): number[]
 export function nameDir(dir: string): void
 export function namedHead(p: string): string
 export function namedPath(grant: string): string | undefined
 export function namesDirectory(grant: string): boolean
-export function realPathOnce(): (p: string) => string
+export function realPathOnce(throughDangling = true): (p: string) => string
 export function replacedBySandbox(dir: string): boolean
 export function sandboxReads(sandbox: SandboxView, file: string): boolean
 export function toRealPath(p: string): string
@@ -3615,7 +3682,7 @@ export interface SandboxViolation {
   opened?: 'read' | 'write'
   entry?: 'file' | 'dir' | 'missing'
   landed?: true
-  ignorable?: readonly ('read' | 'write' | 'network' | 'systemInfo')[]
+  ignorable?: readonly ('read' | 'write' | 'network' | 'systemInfo' | 'machLookup')[]
 }
 ```
 
@@ -3764,8 +3831,11 @@ export interface TaskArtifacts {
   restore(key: string, task: ArtifactTask): Promise<CapturedChunk[] | null>
   output(key: string): Promise<CapturedChunk[] | null>
   share(key: string): Promise<boolean>
+  shareAs?(key: string, as: string): Promise<boolean>
+  copyOf?(key: string): Promise<string | undefined>
   resend(key: string): Promise<boolean>
-  uploaded?(key: string): Promise<boolean | undefined>
+  uploaded?(key: string): Promise<boolean | 'held' | undefined>
+  refused?(key: string): Promise<string | undefined>
 }
 ```
 
@@ -3850,6 +3920,11 @@ export interface TaskInputs {
     readonly taskId: string
     readonly hash: string
     readonly outputs: readonly string[]
+    readonly indirect?: true
+  }>
+  readonly folded?: ReadonlyArray<{
+    readonly taskId: string
+    readonly files: readonly InputFile[]
   }>
   readonly configDigest: string
 }
@@ -3936,6 +4011,7 @@ export interface TaskNode {
   outputsAddedToBy?: string[]
   outsideAdders?: TaskNode[]
   excludedUpstream?: TaskOutcome[]
+  outputWalls?: readonly string[]
 }
 ```
 
@@ -4034,6 +4110,7 @@ export interface TaskTelemetry {
   otherPlatform?: { readonly needs: readonly string[]; readonly host: string }
   timedOut?: true
   allowed?: true
+  failReason?: string
   outputsMissing?: readonly string[]
   sandboxViolations?: number
   notReady?: 'timeout' | 'exited' | 'spawn'
@@ -4082,7 +4159,7 @@ const · `src/orchestrator/telemetry.ts`
 Bumped when the record shape changes. Readers MUST check `v`.
 
 ```ts
-export const TELEMETRY_SCHEMA_VERSION = 4
+export const TELEMETRY_SCHEMA_VERSION = 5
 ```
 
 ## `TelemetryContext`
@@ -4384,6 +4461,18 @@ export interface WatchSettings {
 }
 ```
 
+## `wholeTreeOf`
+
+function · `src/orchestrator/miss-save.ts`
+
+What to write to save a reached folder: the glob down to the folder's
+parent, whole. The fixed head alone said `**` for `{dist,out}/*` and
+`ww/*\/*`, which takes the project's config.
+
+```ts
+export function wholeTreeOf(glob: string, folder: string): string
+```
+
 ## `withForwardArgs`
 
 function · `src/exec/runner.ts`
@@ -4496,7 +4585,8 @@ The workspace: settings in groups (`run`, `cache`, `lock`, `watch`) and the
 plugins. Each setting's environment variable and flag derive from its
 path (`run.concurrency` → `VX_RUN_CONCURRENCY`, `vx run --concurrency`); a flag beats
 the variable, which beats this file. `docs/schema.md` lists them all.
-Nothing here is folded into a cache key.
+Only `outputs.clean` and `inputs.stability` reach a cache key: that of each
+task that takes them from here.
 
 ```ts
 export interface WorkspaceConfig {
@@ -4574,6 +4664,18 @@ export interface WorkspaceRules {
   exclusiveOutputs?: boolean
   dependencies?: readonly DependencyRule[]
 }
+```
+
+## `writeIndexBlobs`
+
+function · `src/cache/git-inputs.ts`
+
+Write back what git holds for each file (absolute path → its index OID, as
+`stagedOid` answers), through the checkout's filters, in place: the bytes a
+key that folded that OID promises. Throws when git cannot give them.
+
+```ts
+export function writeIndexBlobs(files: ReadonlyMap<string, string>): void
 ```
 
 ## `WriteReach`

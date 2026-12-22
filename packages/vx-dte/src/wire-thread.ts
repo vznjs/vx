@@ -160,6 +160,7 @@ export async function joinOffLoop(
       const timer = setTimeout(done, ms)
       signal?.addEventListener('abort', done)
       waiters.add(done)
+      if (signal?.aborted === true) done()
     })
   return {
     id: joined.id,

@@ -1767,16 +1767,19 @@ describe('dependencyReads binds only what the outputs take', () => {
     expect(await reads(['up/**'])).toEqual({ reads: [], reported: [] })
   })
 
-  it('more one-by-one binds than the wrap holds is refused, naming the dependency', async () => {
+  // Linux shows such a folder as one mount (`readViews`).
+  it('more one-by-one binds than a profile holds: refused off Linux, naming the dependency', async () => {
     const many = path.join(dir, 'gen', 'many')
     await mkdir(many)
     for (let i = 0; i < 800; i++) {
       await writeFile(path.join(many, `${'f'.repeat(40)}${i}.js`), '')
       await writeFile(path.join(many, `${'f'.repeat(40)}${i}.js.map`), '')
     }
-    await expect(dependencyReads([dep(['gen/**/*.js'])], root)).rejects.toThrow(
-      'exec.sandbox: the outputs of proj#gen lie among other files, so the sandbox would bind 803 of them one by one',
-    )
+    if (process.platform === 'linux') expect((await reads(['gen/**/*.js'])).reads).toHaveLength(803)
+    else
+      await expect(dependencyReads([dep(['gen/**/*.js'])], root)).rejects.toThrow(
+        'exec.sandbox: the outputs of proj#gen lie among other files, so the sandbox would bind 803 of them one by one',
+      )
     // Whole, the same tree is one bind.
     expect(await reads(['gen/**'])).toEqual({ reads: ['gen'], reported: ['gen'] })
   })

@@ -67,13 +67,21 @@ describe('the published @vzn/vx tree', () => {
     // Less `./testing`: the workspace's own tests import it, and tests/ never ships.
     const { './testing': testing, ...shipped } = core.exports
     expect(testing).toBeDefined()
-    expect(manifest.exports).toEqual(shipped)
+    // Types from the emitted files, code from the source.
+    expect(Object.keys(shipped)).toEqual(['.', './config', './schemas/*', './package.json'])
+    expect(manifest.exports).toEqual({
+      '.': { types: './types/index.d.ts', import: './src/index.ts' },
+      './config': { types: './types/config.d.ts', import: './src/config.ts' },
+      './schemas/*': './schemas/*',
+      './package.json': './package.json',
+    })
     // node10 resolution reads no `exports`: `@vzn/vx/config` resolved only
     // in the workspace, and cal.com's published-package builds hit TS2307.
-    expect(manifest.typesVersions).toEqual(core.typesVersions)
-    expect(manifest.typesVersions).toBeDefined()
+    expect(manifest.typesVersions).toEqual({ '*': { config: ['./types/config.d.ts'] } })
+    expect(core.typesVersions).toEqual({ '*': { config: ['./src/config.ts'] } })
     expect(manifest.files).toEqual([
       'src',
+      'types',
       'schemas',
       'skills',
       'launcher.cjs',

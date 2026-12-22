@@ -1,10 +1,13 @@
 import { readFileSync } from 'node:fs'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'bun:test'
 import {
   bestReps,
   dataRow,
   formatMs,
+  joinRows,
   mergeRows,
   serializeData,
   settle,
@@ -104,5 +107,39 @@ describe('real-repo rows', () => {
     const file = path.join(import.meta.dir, '../real-repos.json')
     const text = readFileSync(file, 'utf8')
     expect(serializeData(JSON.parse(text))).toBe(text)
+  })
+
+  it('joins the jobs of a run: each brings the row it measured, a failed one nothing', () => {
+    const row = (repo: string, date: string) => ({ repo, date }) as DataRow
+    const base = [row('a', 'old'), row('b', 'old'), row('c', 'old')]
+    const parts = [
+      [row('a', 'new'), row('b', 'old'), row('c', 'old')],
+      [row('a', 'old'), row('b', 'old'), row('c', 'new')],
+      base,
+    ]
+    expect(joinRows(base, parts)).toEqual([row('a', 'new'), row('b', 'old'), row('c', 'new')])
+  })
+})
+
+// Every rep after a failed run failed the same way, 24 more times, and the
+// reason stayed in a log on a machine that was gone (2026-12-22).
+describe.each(['turbo', 'nx'])('%s-repo.sh', (tool) => {
+  it('gives the repo up at the first failed run and prints the end of its log', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'vx-real-harness-'))
+    try {
+      const vx = path.join(dir, 'vx')
+      await writeFile(vx, '#!/bin/sh\n[ "$1" = lock ] && exit 0\necho no tsbuildinfo; exit 1\n', {
+        mode: 0o755,
+      })
+      Bun.spawnSync(['git', 'init', '-q'], { cwd: dir })
+      const script = path.resolve(import.meta.dir, `../real/${tool}-repo.sh`)
+      const r = Bun.spawnSync(['bash', script, dir, vx, 'build', '3'], { cwd: dir })
+      const lines = r.stdout.toString().trimEnd().split('\n')
+      expect(lines[0]).toMatch(/^vx cold \d+ ms exit=1$/)
+      expect(lines.slice(1)).toEqual(['--- vx cold: the end of its log', 'no tsbuildinfo'])
+      expect(r.exitCode).toBe(1)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })

@@ -64,10 +64,11 @@ To depend on a task only for order, set `inputs.tasks: []`. Its key then leaves 
 | Change | Why it is out |
 | --- | --- |
 | A file no input glob matches | inputs are explicit: name it to key it |
-| A file git ignores, matched by a broad glob | `src/**` skips ignored files; name the file (`.env.local`) to key it |
+| A file git ignores, matched by a broad glob | `src/**` skips ignored files, unless a dependency `inputs.tasks` leaves out writes them; name the file (`.env.local`) to key it |
 | An `exec.env.passThrough` value | it differs per machine; its name is in the key |
 | A file in a nested project | globs stop at a project's edge |
-| `package.json` or a lockfile, with no lockfile plugin | core reads no package file; add one from [Lockfiles](../../lockfiles/) |
+| A `package.json` no input lists | a file like any other: list it in `inputs.files` |
+| A lockfile, with no lockfile plugin | core reads no lockfile; add one from [Lockfiles](../../lockfiles/) |
 | An edit to `vx.config.ts` before `vx lock` | runs read the lock, never the config |
 
 <Aside type="caution" title="An ignored .env file">

@@ -109,10 +109,15 @@ the right length it checks themselves (vx refuses an artifact whose zstd
 frame, tar end or recorded key is missing) and reads one that fails as a
 miss.
 
+A `PUT` may name how long its task ran as `vx-duration-ms: <ms>`, a whole
+number. The server keeps it with the artifact: a `GET` and a `HEAD` name it
+back in the same header, a check as `durationMs`. vx runs a task whose
+download would take longer.
+
 `POST /v1/artifacts` (Turbo's batch query) with `{ "hashes": [<hash>,
 …], "scopes": [<scope>, …] }`, the scopes in the order to read them, up
 to `maxCheckHashes` lookups (hashes × scopes): `{ "<hash>": { "size":
-<bytes>, "scope": <scope> } | null, … }`, one per hash, naming the first
+<bytes>, "scope": <scope>, "durationMs"?: <ms> } | null, … }`, one per hash, naming the first
 scope asked that holds it, which its download names. Each lookup is
 exact, and its time does not grow with what a scope holds. Every
 `/v1/artifacts` answer, a refusal too, names the server's limits, which
@@ -126,8 +131,9 @@ vx-max-upload-bytes: 100000000
 `PUT /v1/artifacts/<hash>` (a token that writes, as Turbo's
 `PUT /v8/artifacts/<hash>`), with `Content-Length`: the body is the
 artifact's bytes, stored in the token's scope. One the scope already
-holds keeps its bytes, answered before they are read. `204`; past
-`maxUploadBytes`, `413`. A client may `check` first to skip what is
+holds keeps its bytes, answered before they are read. `204`, with `vx-held: 1`
+when it kept the copy it had: a client whose build differs knows its own
+is not there. Past `maxUploadBytes`, `413`. A client may `check` first to skip what is
 held.
 
 Downloads and uploads go one artifact at a time, many at once: there is

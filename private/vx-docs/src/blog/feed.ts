@@ -11,15 +11,23 @@ const ABOUT: Record<Kind, [string, string]> = {
   releases: ['vx | Releases', 'What changed in each vx version.'],
 }
 
+/**
+ * A post's HTML for a reader that has no page around it: every link and
+ * image resolved against the post's own address (a feed has no base), and no
+ * script, style or copy button, which mean nothing there.
+ */
+export const body = (html: string, page: string): string =>
+  html
+    .replace(/<(script|style)\b[\s\S]*?<\/\1>/g, '')
+    .replace(/<div class="copy">[\s\S]*?<\/button>\s*<\/div>/g, '')
+    .replace(/\b(href|src)="([^"]*)"/g, (_, name: string, to: string) => {
+      const url = new URL(to.replace(/&amp;/g, '&'), page).href
+      return `${name}="${url.replace(/&/g, '&amp;')}"`
+    })
+
 export async function feed(kind: Kind, site: URL | undefined): Promise<Response> {
   const root = new URL(import.meta.env.BASE_URL, site)
   const abs = (p: string): string => new URL(p, root).href
-  // A site-absolute link or image in a post's HTML resolves against the
-  // reader's origin, not this one; scripts and styles mean nothing in a feed.
-  const body = (html: string): string =>
-    html
-      .replace(/<(script|style)\b[\s\S]*?<\/\1>/g, '')
-      .replace(/\b(href|src)="\/(?!\/)/g, `$1="${root.origin}/`)
   const items = (await posts(kind)).map((p) =>
     [
       '<item>',
@@ -29,7 +37,7 @@ export async function feed(kind: Kind, site: URL | undefined): Promise<Response>
       `<description>${esc(p.excerpt)}</description>`,
       `<pubDate>${p.date.toUTCString()}</pubDate>`,
       ...p.tags.map((t) => `<category>${esc(t)}</category>`),
-      `<content:encoded>${esc(body(p.entry.rendered?.html ?? ''))}</content:encoded>`,
+      `<content:encoded>${esc(body(p.entry.rendered?.html ?? '', abs(p.href)))}</content:encoded>`,
       '</item>',
     ].join(''),
   )

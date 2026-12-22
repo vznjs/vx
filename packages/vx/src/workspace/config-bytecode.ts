@@ -36,7 +36,7 @@ import path from 'node:path'
 import { beforeExit, memoParts, refuseForeignCacheDir, xxh3hex } from '../util/index.js'
 
 /** Bumped when what a bundle holds, or how it is checked, changes. */
-const COMPILED_VERSION = 3
+const COMPILED_VERSION = 5
 
 /** What `import.meta` becomes in a bundled file: an identifier no source spells. */
 const META = '__vxImportMeta'
@@ -159,12 +159,13 @@ export function loadedModules(root: string): Set<string> {
 /**
  * The source file a stack frame inside a bundle (`…/workspace-<hash>.js:<line>:<col>`)
  * came from, or undefined: a plugin's throw named the bundle, a file its
- * author never wrote. Read off the `// <path>` line Bun writes above each
- * file, matched to the one recorded input it ends; the line is the bundle's,
- * so only the file is named.
+ * author never wrote. The file is read off the `// <path>` line Bun writes
+ * above each, matched to the one recorded input it ends; the line is the one
+ * line of that file with the bundle line's text, and is left out where none
+ * or several have it. A kept source map would cost every build for this.
  */
 export function bundledSource(site: string): string | undefined {
-  const at = /^(.+\/workspace-[0-9a-f]+)\.js:(\d+):\d+$/.exec(site)
+  const at = /^(.+\/workspace-[0-9a-f]+)\.js:(\d+):(\d+)$/.exec(site)
   if (at === null) return undefined
   try {
     const manifest = JSON.parse(readFileSync(`${at[1]}.json`, 'utf8')) as Manifest
@@ -175,10 +176,29 @@ export function bundledSource(site: string): string | undefined {
       if (rel === undefined || rel.startsWith('@bun')) continue
       // The nearest file line is the one: an earlier file would be the wrong one.
       const hits = files.filter((f) => f.endsWith(`/${rel}`))
-      return hits.length === 1 ? hits[0] : undefined
+      if (hits.length !== 1) return undefined
+      const line = sourceLine(hits[0]!, lines.at(-1)!, Number(at[3]))
+      return line === undefined ? hits[0] : `${hits[0]}:${line}`
     }
   } catch {
     // gone or rewritten since: the bundle's own site stands
+  }
+  return undefined
+}
+
+/** The number of the one line of `file` that holds `built`, else its text from `column` on. */
+function sourceLine(file: string, built: string, column: number): number | undefined {
+  // What the transpiler may write otherwise: spacing, quotes, a last `;`.
+  const bare = (s: string): string =>
+    s
+      .replace(/\s+/g, '')
+      .replaceAll("'", '"')
+      .replace(/[;,]+$/, '')
+  const source = readFileSync(file, 'utf8').split('\n').map(bare)
+  for (const text of [bare(built), bare(built.slice(column - 1))]) {
+    if (text.length < 4) continue
+    const at = source.flatMap((l, i) => (l.includes(text) ? [i + 1] : []))
+    if (at.length === 1) return at[0]
   }
   return undefined
 }
@@ -258,6 +278,8 @@ async function build(
   configPath: string,
   bytes: Uint8Array,
   loaded: ReadonlySet<string>,
+  /** Packages left out of the bundle, by folder: a lazy load runs them from node_modules too. */
+  keptOut: ReadonlySet<string> = new Set(),
 ): Promise<void> {
   const dir = compiledDir(root)
   const name = nameOf(configPath, bytes)
@@ -266,6 +288,7 @@ async function build(
   const transpilers = new Map<string, Bun.Transpiler>()
   const lazy: [string, string, string][] = []
   const bundled = new Set<string>()
+  const required = new Set<string>()
   // Two builds of one process may now overlap (a `vx watch` cycle's edit).
   const tmp = path.join(dir, `.tmp-${process.pid}-${Date.now()}-${++builds}`)
   try {
@@ -284,6 +307,8 @@ async function build(
       bytecode: true,
       external: ['@vzn/vx'],
       define: LIVE_NODE_ENV,
+      // A package's `sideEffects: false` dropped a file imported for what it does.
+      ignoreDCEAnnotations: true,
       outdir: tmp,
       naming: `${name}.js`,
       metafile: true,
@@ -308,15 +333,17 @@ async function build(
               try {
                 to = Bun.resolveSync(args.path, from)
               } catch {
+                // An optional package not installed: the bundle's throw has no `code`.
+                faithful = false
                 return undefined
               }
               if (!path.isAbsolute(to)) return undefined
               const real = realpathSync(to)
-              if (!dynamic) {
+              if (!dynamic && !keptOut.has(packageDir(real))) {
                 bundled.add(real)
                 return { path: to }
               }
-              lazy.push([from, args.path, real])
+              lazy.push([dynamic ? from : realpathSync(from), args.path, real])
               return { path: real, external: true }
             })
             build.onLoad({ filter: /\.[cm]?[jt]sx?$/ }, async (args) => {
@@ -352,6 +379,17 @@ async function build(
                 if (m[1] !== undefined && !META_FIELDS.has(m[1].slice(1))) faithful = false
               }
               if (COMPUTED_LOAD.test(js)) faithful = false
+              // The bundler reads such a module's default export by Node's rule, the runtime by Babel's.
+              if (js.includes('__esModule')) faithful = false
+              // A `createRequire` load runs the package from node_modules, as a lazy import does.
+              if (js.includes('createRequire')) {
+                for (const [, , spec] of js.matchAll(/\(\s*(['"])([^./'"][^'"\s]*)\1\s*\)/g)) {
+                  try {
+                    const to = Bun.resolveSync(spec!, fileDir)
+                    if (path.isAbsolute(to)) required.add(realpathSync(to))
+                  } catch {}
+                }
+              }
               const meta = {
                 dir: fileDir,
                 dirname: fileDir,
@@ -367,6 +405,11 @@ async function build(
         },
       ],
     })
+    if (keptOut.size === 0) {
+      const lazily = new Set([...lazy.map(([, , real]) => real), ...required])
+      const shared = await sharedPackages(lazily, bundled, Object.keys(inputs))
+      if (shared.size > 0) return await build(root, configPath, bytes, loaded, shared)
+    }
     const out = path.join(tmp, `${name}.js`)
     const bytecode = built.success && Bun.file(`${out}.jsc`).size > 0
     const manifest: Manifest = {
@@ -406,6 +449,41 @@ async function build(
       rmSync(tmp, { recursive: true, force: true })
     } catch {}
   }
+}
+
+/** The folder of the nearest package.json above `file`: its package. */
+function packageDir(file: string): string {
+  for (let d = path.dirname(file); ; d = path.dirname(d)) {
+    if (existsSync(path.join(d, 'package.json')) || path.dirname(d) === d) return d
+  }
+}
+
+/**
+ * The bundled packages that `lazy` files load from node_modules, themselves or
+ * through their own imports: each would run as two copies, where the source
+ * runs one. One more build, in the background with this one.
+ */
+async function sharedPackages(
+  lazy: ReadonlySet<string>,
+  bundled: ReadonlySet<string>,
+  inputs: readonly string[],
+): Promise<Set<string>> {
+  const shared = new Set<string>()
+  if (lazy.size === 0 || bundled.size === 0) return shared
+  const mine = new Set(inputs.filter((f) => f.includes('/node_modules/')).map(packageDir))
+  for (const f of bundled) mine.add(packageDir(f))
+  const reached = await Bun.build({
+    entrypoints: [...lazy],
+    target: 'bun',
+    external: ['@vzn/vx'],
+    metafile: true,
+    throw: false,
+  })
+  for (const f of Object.keys(reached.metafile?.inputs ?? {})) {
+    const dir = packageDir(realpathSync(path.resolve(f)))
+    if (mine.has(dir)) shared.add(dir)
+  }
+  return shared
 }
 
 function importsOf(metafile: Bun.BuildMetafile | undefined): [string, string, string][] {

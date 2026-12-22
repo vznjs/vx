@@ -41,6 +41,8 @@ export function runCore(options: CoreRunOptions): Promise<RunSummary>
 export function planCore(options: CoreRunOptions): Promise<RunPlan>
 // The abort reason `vx watch` stops a cycle with: the run's own work stops, its ready servers, handed in (`RunHandoff.keep`) or made ready by the run, are spared.
 export const CYCLE_INTERRUPT: 'vx:cycle-interrupt'
+// The same for an edit that cannot reach a server still starting: that one goes on, and the next cycle waits on it (`awaitStarted`).
+export const CYCLE_KEEP_STARTING: 'vx:cycle-keep-starting'
 export function projectNamed(typed: string, projects): string | undefined // `cart` as `@scope/cart`, when that is the one such project
 export function projectAtDir(typed: string, root: string, projects): string | undefined // the project whose directory `typed` is: `alpha` for `p/a`
 export function nestedRunRefusal(workspaceRoot: string, verb: string): UserError | undefined // a task's `vx run`, `vx pipeline` or `vx watch` in its own workspace; `vx watch` asks before its first run
@@ -48,6 +50,7 @@ export function ownRunTask(workspaceRoot: string): string | undefined // the tas
 export function shouldShortCircuit(nodes, policy): boolean
 export function invocationCommand(line: readonly string[] | string): string // the args after `--` as `<n arguments>`; a string is split as sh splits words
 export function runLockPath(workspaceRoot: string, dir?: string): string // the lock directory
+export function liveSocketPaths(workspaceRoot: string, lockDir?: string): string[] // that one, then each run's that outlives its lock with a server
 export function liveSocketPath(workspaceRoot: string, lockDir?: string): string // `<lock>.sock`: the run in progress answers `vx last --live` there
 export interface LiveSnapshot {
   live: { runId; command; pid; startedAt; elapsedMs }
@@ -60,6 +63,11 @@ export function acquireRunLock(
   workspaceRoot: string,
   opts: { log: (line: string) => void; signal?: AbortSignal; dir?: string; of?: 'lock' },
 ): Promise<(() => Promise<void>) & { path: string; waited?: boolean }> // waited: another process held it; run() then loads again
+// The run a kill ended before it wrote its rows, which `vx last` names; null while the lock's holder lives.
+export function killedRun(
+  workspaceRoot: string,
+  dir?: string,
+): Promise<{ pid: number; startedAt: number } | null>
 // SQLite's lock on `<run lock>-files`: `vx lock` holds it exclusive while it
 // renames projects.lock and dependencies.lock, a run shared while it reads
 // both (`lockReader`), so no run pairs one new file with one old.
@@ -83,16 +91,25 @@ export interface TaskArtifacts {
   // True once a remote the run reads holds it: this machine's entry uploaded
   // to those it writes when none does. Another machine reads the remotes alone.
   share(key: string): Promise<boolean>
+  // This machine's entry `key` uploaded as `as`, a key of this run alone, whatever
+  // the policy says: how files travel under a read-only policy or `--force`.
+  shareAs?(key: string, as: string): Promise<boolean>
+  // Names the copy of `key` held here: two builds of one key differ, and a
+  // restore given `ArtifactTask.copy` lays that one or none.
+  copyOf?(key: string): Promise<string | undefined>
   // This machine's entry sent over the remotes' copy another machine found corrupt.
   resend(key: string): Promise<boolean>
   // Whether a remote it writes took what `save` uploaded; undefined when it writes none.
   uploaded?(key: string): Promise<boolean | undefined>
+  // After a false: why no remote can ever take it (its size, over a limit).
+  refused?(key: string): Promise<string | undefined>
 }
 // What a machine that runs the run's tasks reads its cache under
 // (`ExecutorContext.cacheFacts`, `CommandContext.artifactsFor`).
 export interface CacheFacts {
   refs: readonly string[]
   lent: Readonly<Record<string, string>> // plugin name → its remote's `lend` token
+  remote?: boolean // whether the run has a remote at all
   expiresAt?: number
 }
 
@@ -342,7 +359,8 @@ holds the lock while it waits for every process with the store open,
 waited on each other for ever, and a clear deleted the store under a
 run opening it (`SQLiteError: disk I/O error`; `tests/run-lock-e2e.test.ts`
 › "a run waiting for the lock holds neither the index nor the store
-open"). The lock is keyed by the workspace root's real
+open"). A run killed outright leaves its entry, the one trace of it:
+`killedRun(root)` reads it for `vx last`. The lock is keyed by the workspace root's real
 path, so a symlinked spelling and the canonical cwd a CLI gets (macOS's
 `/var` → `/private/var`) name one lock. It lives in this user's own
 directory under the temp directory (`vx-runs-<uid>`, mode 0700; one that
@@ -480,11 +498,13 @@ export interface RunOptions {
 }
 // What only vx's own CLI hands run(): not on the façade's RunOptions.
 export interface RunHandoff {
+  secretAnswers?: Map<string, Promise<string>> // what `ctx.secret` prompts were answered, for every cycle of one watch
   staged?: ReadonlyMap<string, ProjectEntry> // the CLI's own selection load, reused once (below)
   discovered?: { root: string; projects: ProjectMeta[] } // the selection pass's discovery, reused once when the root matches
   selectedByDiff?: boolean // `projects` came from a git diff: bare names judged workspace-wide (item 1024)
   selectedByFilter?: boolean // `projects` came from --filter or --affected: --all beside it is the filter's selection, widened for a task only others declare
   selectedOutright?: readonly string[] // projects a non-affected --filter named: their tasks run beside affected ones (X-10)
+  affectedBefore?: ReadonlySet<string> // vx watch: tasks an earlier cycle ran as affected, so an edit undone runs them again
   affectedReasons?: Map<string, AffectedReason> // planRun (`--dry`) collects why `--affected` kept each request
   remoteRequested?: string // the setting whose spec named a remote axis ('--cache-policy')
   remoteReadOnlyByDefault?: boolean // the default policy writes no remote; the CLI passes it off CI
@@ -573,6 +593,7 @@ export function executeTask(args: ExecuteArgs): Promise<TaskOutcome>
 export function settleProbedHit(args: ExecuteArgs): (() => TaskOutcome) | undefined
 // watch-kept.ts: an outcome a later `vx watch` cycle may keep while its key holds
 export function keepsOutcome(o: TaskOutcome): boolean
+export function keptByKey(o: TaskOutcome): boolean // a cached pass left unsaved because the server it met is older than its key: its key alone says when it runs again
 // attempt-outputs.ts: the declared globs a run matched no file for, where the files are (a remote executor's worker);
 // a trailing-slash glob (`out/`) matches only a folder
 export function missingOutputs(sets: readonly OutputSet[]): string[]
@@ -1749,6 +1770,7 @@ export interface ComputeHashArgs {
   hashCache?: HashCache
   captureInto?: TaskInputComponent[] // filled at each fold site inside `cache.key()`; no effect on the hash
   probesAfterWrites?: ReadonlySet<string> // orchestrator.md: these tasks' probes are answered per task (`runtimeScope`)
+  closure?: DependencyClosure // the run's: every task below, for an executor that ships them
 }
 
 export async function computeTaskHash(args: ComputeHashArgs): Promise<string>
@@ -1956,8 +1978,8 @@ INPUT CLOSURE, where asking the local index what the group produced
 returns an empty list.
 
 Locally that is invisible: the members' outputs are already on disk,
-put there by their own tasks. Remotely it is fatal — that list IS the
-input root, so `dependsOn: ['install']` shipped a worker an action
+put there by their own tasks. Remotely it is fatal, as that list is what
+the worker gets, so `dependsOn: ['install']` shipped a worker an action
 containing none of what `install` chains.
 
 `expandGroupUpstream` walks a group's `TaskOutcome.groupUpstream`
@@ -1968,9 +1990,9 @@ recursion per level threw `RangeError` into the consumer), expanding a
 group reached along two paths once (a group `build` whose `^build`
 meets a package diamond read its members once per path, doubling per
 layer), and de-duplicating by task id.
-The expansion is never folded: it reaches the executor as
-`CacheKeyInput.upstreamGraft` → `TaskInputs.upstream`, while the key
-still folds only the group's roll-up hash, so no existing entry moves.
+The expansion is never folded: the executor gets it as
+`TaskInputs.upstream` (`closureOf`, [dependency-closure.ts](#srcorchestratordependency-closurets--what-a-worker-needs-of-the-tasks-below)),
+while the key folds only the group's roll-up hash.
 
 ### The key filter does not filter the input closure
 
@@ -2342,6 +2364,7 @@ export interface PlanArgs {
   gitFilesCache?: GitFilesCache
   hashCache?: HashCache // the run's memo — the same keys the run would derive
   history?: HistoryProvider // p50s and the prediction; absent, no footer
+  concurrency?: number // the run's workers, for the predicted wall time
   executorOf?: (id: string) => string | undefined // placement labels (`orchestrator.md`)
   restorable?: ReadonlySet<string> // what the run would restore ahead of its deps on a local hit
   otherPlatform?: ReadonlyMap<string, readonly string[]> // tasks `exec.platforms` leave this machine out of, each → its platforms
@@ -2367,6 +2390,9 @@ Piggybacks on `runGraph` with `concurrency: 1` and a planning
    remote that cannot batch, or whose batch failed, costs one
    round-trip (or timeout) for the plan, not one per key
    (`tests/dry-remote-failfast.test.ts`).
+   A hit that reads an output of a task the plan calls a miss, and
+   leaves that task's key out (`inputs.tasks`), becomes a miss: its key
+   was taken from the old bytes (`tests/plan-rebuilt-input.test.ts`).
 3. Group tasks short-circuit to `'group'`. A persistent task is keyed
    as on the live path and reads `'no-cache'`; the plan and the run must
    key it alike, or `--dry` calls its dependants misses under a key the
@@ -2459,7 +2485,8 @@ export function terminalHolders(nodes: Map<string, TaskNode>, tty: boolean): Set
 export interface Placements {
   executors: Map<string, TaskExecutor> // every placed task → the executor that took it
   remoteOnlyNoop: Set<string> // `remote: 'only'` tasks no remote executor took
-  belowNoop: Set<string> // tasks that depend on one of those, directly or through others: none saves
+  belowNoop: Set<string> // tasks placed here that depend on one whose outputs never land here: none saves
+  belowRemoteOnly: Set<string> // tasks a remote executor took that depend on a `remoteOnly` one: given back, none saves
   remoteOnly: Set<string> // `remote: 'only'` tasks a remote executor took
   servers: Map<string, TaskNode[]> // task on a `servers` executor → the persistent tasks it starts there
   carried: Set<string> // persistent tasks every dependant carries: never started here
@@ -2742,6 +2769,7 @@ export async function terminateChildren(
   signal?: ForwardedSignal, // default SIGTERM
   graceMs?: number,
 ): Promise<void>
+export function forwardSuspends(children: () => Iterable<Child>): () => void // Ctrl-Z and `fg` for these and each run whose caller owns the signals; `vx watch` calls it once
 export function forwardSignals(args: {
   enabled: boolean // RunOptions.handleSignals
   log: Logger
@@ -2823,9 +2851,9 @@ plugin's setup, before a setup that throws, or in the lock's wait exits
 130 with the plugins torn down and no lock left); `tests/abort.test.ts`
 (`RunOptions.signal`: the running child and its dependents `aborted`,
 a stubborn child SIGKILLed, an already-aborted signal runs nothing);
-`tests/keep-alive.test.ts` (one requested server exiting ends the
-foreground session: the other is torn down, exit 1 on a crash, 0 on a
-clean exit); `tests/cache-hygiene.test.ts` (an interrupted run
+`tests/keep-alive.test.ts` (one server exiting non-zero ends the
+foreground session: the other is torn down and vx exits 1; one exiting
+0 ends it only as the last); `tests/cache-hygiene.test.ts` (an interrupted run
 publishes nothing).
 
 A sweep of this file (item 861, 19 mutants) found the group guard
@@ -3056,6 +3084,7 @@ export interface PreparedRun {
   keepRunEntry: ((name: string, bytes: Uint8Array) => Promise<boolean>) | undefined // keep run bytes in the writing remotes (run-store.ts); undefined when none writes
   nodes: Map<string, TaskNode> // empty if `empty !== null`
   keyOnly: ReadonlyMap<string, TaskNode> // what --exclude-dependencies keyed but did not schedule
+  excluded: ReadonlyMap<string, TaskOutcome> // those tasks as a dependant reads them: skipped, with the key they would have
   /**
    * Requested specs that matched NO project — a typo, or a stray
    * positional from an `=`-only flag written with a space. Non-empty
@@ -3461,9 +3490,9 @@ names until 0.0.397; it is the kinds record since.
 
 ```ts
 installPlugins(args: InstallPluginsArgs): Promise<() => void> // runs each setup; resolves to the uninstall
-interface InstallPluginsArgs { plugins; workspaceRoot; cacheDir; bus: EventBus; warn?; cache?(plugin): PluginCache; ci?; branch?; secrets?; step?; signal? }
+interface InstallPluginsArgs { plugins; workspaceRoot; cacheDir; bus: EventBus; warn?; cache?(plugin): PluginCache; ci?; branch?; forwardsArgs?; secrets?; step?; signal? }
 // What setup(ctx) receives: on(hook, handler) subscribes a lifecycle hook.
-interface PluginContext { workspaceRoot; cacheDir; warn(message); bus; cache: PluginCache; ci: boolean; branch: string | null; on<K extends PluginHookName>(hook: K, handler: PluginHookHandlers[K]) }
+interface PluginContext { workspaceRoot; cacheDir; warn(message); bus; cache: PluginCache; ci: boolean; branch: string | null; forwardsArgs: boolean; on<K extends PluginHookName>(hook: K, handler: PluginHookHandlers[K]) }
 type PluginHookName = keyof PluginHookHandlers
 // 'onRunStart' | 'onTaskStart' | 'onTaskStdout' | 'onTaskStderr' | 'onTaskComplete' | 'onRunStatus' | 'onRunEnd'
 ```
@@ -3800,11 +3829,11 @@ holds the list to the file.
 ### Purpose
 
 THE versioned, serializable contract every telemetry consumer speaks
-(`TELEMETRY_SCHEMA_VERSION = 4`). Exporters (otel, a custom sink) receive
+(`TELEMETRY_SCHEMA_VERSION = 5`). Exporters (otel, a custom sink) receive
 these records instead of re-deriving facts from the rendering-oriented
-`WireEvent` stream — `cacheSource` is derived once (`none` for a task
-that never engaged the cache, and for a `failed` hit whose restore threw:
-neither a miss nor a hit), git/CI/host context
+`WireEvent` stream — `cacheSource` is derived once (`no-cache` for a task
+that ran without a cache; `none` for one that never ran, a `failed` hit
+whose restore threw and a key never made: none is a miss or a hit), git/CI/host context
 is pre-folded, bigint wallclock spans are decimal strings.
 
 ### Public surface
@@ -3857,7 +3886,7 @@ is pre-folded, bigint wallclock spans are decimal strings.
 
 ### Records
 
-What a sink receives, field by field (`TELEMETRY_SCHEMA_VERSION` 4;
+What a sink receives, field by field (`TELEMETRY_SCHEMA_VERSION` 5;
 held to the source by `telemetry-doc.test.ts`). An optional field is
 additive: a consumer treats it as absent when a producer predates it.
 
@@ -3909,6 +3938,7 @@ interface TaskTelemetry {
   otherPlatform?: { needs: readonly string[]; host: string } // on a skipped task, its `exec.platforms` leave the machine out
   timedOut?: true // on a failed task, vx's own timeout killed it
   allowed?: true // on a failed task, its exec.allowFailures allowed the exit: it failed no run
+  failReason?: string // on a failed task whose exit code is vx's own: why, in the terminal's words
   outputsMissing?: readonly string[] // on a failed task whose command exited 0: the outputs that matched no file
   sandboxViolations?: number
   notReady?: 'timeout' | 'exited' | 'spawn' // a persistent task never ready
@@ -4021,6 +4051,8 @@ elsewhere (the run history keeps it a success).
 - Version bumps are additive-or-bump: a record whose shape changes bumps
   `TELEMETRY_SCHEMA_VERSION`, an integer, which a receiver may check to
   refuse what it cannot read; no first-party sink checks it.
+- Version 5: a task that opts out of the cache has `cacheSource`
+  `no-cache`, where 4 said `miss`. A sink that counts misses counts fewer.
 
 ## `src/orchestrator/telemetry-host.ts` — telemetry capability consultation
 
@@ -4591,23 +4623,30 @@ See [`design/download-policy-cas-cache-2026-08.md`](../design/download-policy-ca
 ```ts
 export type DownloadMode = 'eager' | 'deferred' | 'never'
 
-export function deferralEligibility(nodes: Map<string, TaskNode>): Map<string, string> // ineligible id → why
+export function deferralEligibility(
+  nodes: Map<string, TaskNode>,
+  cleanOutputs?: boolean, // the workspace's `outputs.clean` default
+): Map<string, string> // ineligible id → why
 export function resolveDownloadModes(args: {
   nodes: Map<string, TaskNode>
   policy: 'all' | 'toplevel' | 'none'
   localPlaced: (id: string) => boolean // placed on a local executor — it writes in place
   remoteOnly: ReadonlySet<string> // `exec.remote: 'only'`
+  executors?: ReadonlyMap<string, object> // what each task is placed on
+  cleanOutputs?: boolean | undefined
 }): { modeOf: Map<string, DownloadMode>; downgrades: Map<string, string> }
 ```
 
 - `resolveDownloadModes` — per task, in this order: `never` for
   `exec.remote: 'only'`; `eager` for policy `all` or a locally-placed
-  task; `eager` for a requested or surfaced task under `toplevel`;
-  `eager` for an ineligible producer, with the reason in `downgrades`
-  (what `--dry` prints); else `deferred`. Groups get no mode. Under
+  task; `eager` under `toplevel` for a requested task, and for the ones a
+  requested group stands for (its own project's, and one its `dependsOn`
+  names in another); `eager` for an ineligible producer, or one a task on
+  another remote executor builds on, with the reason in `downgrades` (what
+  `--dry` prints); else `deferred`. Groups get no mode. Under
   `all` neither a run nor `--dry` asks it: every task is eager, and no
   per-task map says so.
-- `deferralEligibility(nodes)` → ineligible ids mapped to the reason.
+- `deferralEligibility(nodes, cleanOutputs)` → ineligible ids mapped to the reason.
 
 ### The gate
 
@@ -4618,7 +4657,7 @@ producer's outputs on disk — then its key differs by whether the bytes
 arrived. Ineligible producers run `eager`; a refusal would break a
 working build, so the gate is a DOWNGRADE, never an error.
 
-Four ways to be ineligible, each conservative in the direction that
+Six ways to be ineligible, each conservative in the direction that
 matters:
 
 - a same-project reader whose input-glob static prefix can overlap one of
@@ -4629,7 +4668,11 @@ matters:
   shell command's reads cannot be bounded, and deferral SKIPS the output
   clean, so a stale prior build is exactly what it would sample;
 - any task declaring `inputs.workspaceFiles` (boundary-free);
-- the producer declaring `outputs.workspaceFiles` (root-anchored).
+- the producer declaring `outputs.workspaceFiles` (root-anchored);
+- the producer declaring `outputs.clean: false`: a later fetch replaces the
+  folder its files are added to;
+- one of two tasks that write the same outputs: later fetches land in no
+  order.
 
 A leading wildcard yields prefix `.` and reaches everything; a task with
 empty `inputs.files` counts as reading its whole project. A task with
@@ -4669,7 +4712,7 @@ fetches them when a locally-placed task turns out to need them.
 ```ts
 export interface DeferredEntry {
   materialize: () => Promise<void> // fetches the producer's outputs into its project dir
-  hash: string
+  hash?: string // absent: fetched for the task that needs it, saved under no key
   entry: { taskId: string; command: string; durationMs: number; stdout: string }
 }
 
@@ -4733,6 +4776,53 @@ memoisation (two consumers, one fetch), convergence to a local hit,
 never-clean, fail-loud, `--fail-fast`, and a producer
 50,000 tasks below its consumer. `tests/deferred-output-empty.test.ts` — the
 empty-fetch warning.
+
+## `src/orchestrator/dependency-closure.ts` — what a worker needs of the tasks below
+
+### Purpose
+
+A command run here finds the outputs of every task below it on disk, and
+the sources its key folds through them. A worker has only what the request
+names, so an executor that ships its inputs is given both.
+
+### Public surface
+
+```ts
+export interface FoldedInputs {
+  readonly taskId: string
+  readonly files: readonly InputFile[]
+}
+export class DependencyClosure {
+  settle(outcome: TaskOutcome): void
+  isExcluded(id: string): boolean
+  of(upstream: readonly TaskOutcome[]): TaskOutcome[]
+  foldedInputs(args: ComputeHashArgs): Promise<FoldedInputs[]>
+  moved(
+    args: ExecuteArgs,
+    folded: readonly FoldedInputs[],
+    ran: boolean,
+  ): Promise<MovedInput | undefined>
+}
+```
+
+- `of(upstream)`: every task below, each after its own dependencies, so where
+  two write one file the later one's lands last. Read from the run's settled
+  tasks: a hit is taken before its own dependencies end. A task
+  `--exclude-dependencies` left out is there with what this disk holds.
+- `foldedInputs(args)`: the input files of each task the key folds, listed
+  once a run. The same list goes to every dependant, so an executor can send
+  it once.
+- `moved(args, folded, ran)`: one of those files written since its task's key
+  was taken. Asked once of each list before its first use, and once after the
+  first task given it ran. Either way nothing built on it is saved.
+
+An executor with `capabilities.dependencyOutputs` gets its direct
+dependencies alone, with no outputs and no `folded`: its workers bring them.
+
+### Tests
+
+`tests/far-executor.test.ts`: an executor whose machine is a folder built
+from the request alone.
 
 ## `src/orchestrator/trailing-outputs.ts` — outputs that come after their task
 
@@ -4896,6 +4986,7 @@ export interface PrefetchArgs {
   concurrency: number // the GET pump's width
   remoteRead: boolean // the policy's remote-read axis; false returns at once
   remoteWrite: boolean // with reads off: hand the keys to probeBeforeUpload
+  ended?: Promise<void> | undefined // the graph is done: a run that writes no remote starts no more pulls
   held?: (ids: readonly string[], missed: readonly string[]) => void // once: the stable tasks a store holds, and those none does
   spans?: Record<string, unknown>[] // --profile: the keys' derivation and the batch probe
 }

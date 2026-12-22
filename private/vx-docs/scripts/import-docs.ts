@@ -128,7 +128,9 @@ const LINK_RE = /\]\(([^)\s]+)(\s+"[^"]*")?\)/g
 // vx placeholder convention in prose: <hash>, <cacheDir>, <rel>, … — escape
 // so Markdown doesn't treat them as raw HTML tags. Conservative: letters then
 // only word / . / / * / - chars (no ':' so autolinks like <https://…> survive).
-const PLACEHOLDER_RE = /<([A-Za-z][\w./*-]*)>/g
+// The three HTML tags the docs write bare are tags: escaped, a fold lost its
+// title and stood open on 38 pages (2026-12-22).
+const PLACEHOLDER_RE = /<(?!(?:details|summary|br)>)([A-Za-z][\w./*-]*)>/g
 
 function transformText(text: string, sourceDir: string, prefix: string, linkMap: LinkMap): string {
   const linked = text.replace(LINK_RE, (whole, url: string, title = '') => {
@@ -138,31 +140,52 @@ function transformText(text: string, sourceDir: string, prefix: string, linkMap:
   return linked.replace(PLACEHOLDER_RE, '&lt;$1&gt;')
 }
 
-/** Transform a prose line, leaving inline `code spans` untouched. */
-function transformProse(line: string, sourceDir: string, prefix: string, linkMap: LinkMap): string {
+/**
+ * Transform prose, leaving inline `code spans` untouched. A span closes on a
+ * run of as many backticks as opened it, on this line or a later one.
+ */
+function transformProse(text: string, transform: (prose: string) => string): string {
   let out = ''
-  let i = 0
-  while (i < line.length) {
-    if (line[i] === '`') {
-      let n = 0
-      while (line[i + n] === '`') n++
-      const fence = '`'.repeat(n)
-      const close = line.indexOf(fence, i + n)
-      if (close === -1) {
-        // Unterminated code span — treat the remainder as prose.
-        out += transformText(line.slice(i), sourceDir, prefix, linkMap)
-        break
-      }
-      out += line.slice(i, close + n) // code span verbatim
-      i = close + n
-    } else {
-      let j = i
-      while (j < line.length && line[j] !== '`') j++
-      out += transformText(line.slice(i, j), sourceDir, prefix, linkMap)
-      i = j
-    }
+  let prose = 0
+  for (const run of text.matchAll(/`+/g)) {
+    if (run.index < prose) continue
+    const from = run.index + run[0].length
+    const close = [...text.slice(from).matchAll(/`+/g)].find((m) => m[0].length === run[0].length)
+    // Unterminated: the backticks are prose.
+    if (!close) continue
+    const end = from + close.index + run[0].length
+    out += transform(text.slice(prose, run.index)) + text.slice(run.index, end)
+    prose = end
   }
-  return out
+  return out + transform(text.slice(prose))
+}
+
+/** A line that starts a block of its own: no code span reaches it from the line above. */
+const BLOCK_START = /^\s*(?:$|\||#{1,6}\s|[-*+]\s|\d+[.)]\s)/
+
+/** Every line outside a fence through `transform`, a paragraph's lines together: a code span may break across them. */
+function transformLines(lines: readonly string[], transform: (prose: string) => string): string {
+  const out: string[] = []
+  let block: string[] = []
+  const flush = () => {
+    if (block.length > 0) out.push(transformProse(block.join('\n'), transform))
+    block = []
+  }
+  let fenceMarker = ''
+  for (const line of lines) {
+    const fence = /^\s*(```+|~~~+)/.exec(line)?.[1]![0]
+    if (fence !== undefined || fenceMarker !== '') {
+      flush()
+      out.push(line)
+      if (fenceMarker === '') fenceMarker = fence!
+      else if (fence === fenceMarker) fenceMarker = ''
+      continue
+    }
+    if (BLOCK_START.test(line)) flush()
+    block.push(line)
+  }
+  flush()
+  return out.join('\n')
 }
 
 // ---- per-file transform ----
@@ -271,22 +294,7 @@ export function transformFile(
   title = noDash(title)
   const description = DESCRIPTIONS[url] ?? deriveDescription(lines)
 
-  // Transform body line-by-line, skipping fenced code blocks.
-  let inFence = false
-  let fenceMarker = ''
-  const body = lines.map((line) => {
-    const fence = /^\s*(```+|~~~+)/.exec(line)
-    if (fence) {
-      if (!inFence) {
-        inFence = true
-        fenceMarker = fence[1]![0]!
-      } else if (line.trimStart().startsWith(fenceMarker)) {
-        inFence = false
-      }
-      return line
-    }
-    return inFence ? line : transformProse(line, sourceDir, prefix, linkMap)
-  })
+  const body = transformLines(lines, (text) => transformText(text, sourceDir, prefix, linkMap))
 
   const fm = ['---', GENERATED_MARK, `title: ${yaml(title)}`]
   if (description) fm.push(`description: ${yaml(description)}`)
@@ -299,7 +307,7 @@ export function transformFile(
   // page before the Remote cache page (2026-11-22).
   if (/^(modules|design)\//.test(srcRel)) fm.push('pagefind: false')
   fm.push('---', '')
-  return `${fm.join('\n')}${body.join('\n').replace(/^\n+/, '')}`
+  return `${fm.join('\n')}${body.replace(/^\n+/, '')}`
 }
 
 // ---- the references: one page per command or field, as Bun's are ----
@@ -572,32 +580,19 @@ function transformReadme(
     /^[a-z][a-z0-9+.-]*:/i.test(url) || url.startsWith('#') || url.startsWith('//')
       ? null
       : `${REPO_BLOB}${normalize(`${repoBase}${url}`)}`
-  let inFence = false
-  let fenceMarker = ''
-  const body = lines.map((line) => {
-    const fence = /^\s*(```+|~~~+)/.exec(line)
-    if (fence) {
-      if (!inFence) {
-        inFence = true
-        fenceMarker = fence[1]![0]!
-      } else if (line.trimStart().startsWith(fenceMarker)) inFence = false
-      return line
-    }
-    if (inFence) return line
-    return line
+  const body = transformLines(lines, (text) =>
+    text
       .replace(LINK_RE, (whole, url: string, t = '') => {
         const to = toRepo(url)
         return to ? `](${to}${t})` : whole
       })
-      .split(/(`+[^`]*`+)/)
-      .map((part, i) => (i % 2 ? part : part.replace(PLACEHOLDER_RE, '&lt;$1&gt;')))
-      .join('')
-  })
+      .replace(PLACEHOLDER_RE, '&lt;$1&gt;'),
+  )
   const fm = ['---', GENERATED_MARK, `title: ${yaml(title)}`]
   if (description) fm.push(`description: ${yaml(description)}`)
   fm.push(`editUrl: ${yaml(`https://github.com/vznjs/vx/edit/main/${repoBase}${file}`)}`)
   fm.push('---', '')
-  return `${fm.join('\n')}${body.join('\n').replace(/^\n+/, '')}`
+  return `${fm.join('\n')}${body.replace(/^\n+/, '')}`
 }
 
 // ---- design index (so /design/ and ./design/ links resolve) ----

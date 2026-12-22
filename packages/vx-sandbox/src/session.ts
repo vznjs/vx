@@ -7,6 +7,7 @@
 // session here (`probeSandbox`), and a task's end releases what it held
 // (`releaseBridges`).
 
+import { Server } from 'node:http'
 import path from 'node:path'
 import os from 'node:os'
 import {
@@ -21,6 +22,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { mkdir, unlink } from 'node:fs/promises'
+import { dropReadViews } from './binds.js'
 import { applySeccompPath, observePath } from './seccomp-helper.js'
 import { canScopeDenyScan } from './deny-scan.js'
 import { dependencyReason, socketPathRefusal, trySandboxedTrue, applyPolicyHere } from './probe.js'
@@ -52,6 +54,7 @@ const {
   UserError,
   xxh3hex,
   toRealPath,
+  atOrUnder,
   unique,
 } = sandboxHost
 
@@ -142,7 +145,14 @@ const NO_HOME_REASON =
 async function probeUncached(weakerNested: boolean): Promise<SandboxAvailability> {
   const { SandboxManager } = await loadSrt()
   if (!SandboxManager.isSupportedPlatform()) {
-    return { available: false, reason: `platform ${process.platform} not supported` }
+    return {
+      available: false,
+      // GitHub's ubuntu-slim is one: `6.1.158.2-microsoft-standard`.
+      reason:
+        process.platform === 'linux'
+          ? `the sandbox runtime takes this kernel for WSL 1 by its name (${os.release()}), which has no namespaces`
+          : `platform ${process.platform} not supported`,
+    }
   }
   // The runtime and vx's own grants place paths under home (`~/` grants,
   // its default write paths, the credential stores it denies): with none,
@@ -151,6 +161,9 @@ async function probeUncached(weakerNested: boolean): Promise<SandboxAvailability
   // SRT checks the scan command its live config names, and once that is
   // vx's no-scan file (B-92) a process `exit` hook may have removed it
   // while the process goes on: name one that is there.
+  // So with the socat wrapper, which a cleaned temp folder takes from under a
+  // `vx watch`.
+  for (const socat of [...socatWrappers.keys()]) envCutSocat(socat)
   const deps = SandboxManager.checkDependencies(
     noScan === undefined ? undefined : { command: scanCommandAgain() },
   )
@@ -344,6 +357,8 @@ interface HermeticReads {
   /** What is denied: `/`, spelled as the runtime can mount it. */
   deny: string[]
   allow: string[]
+  /** Those programs as PATH gave them. */
+  spelled: string[]
 }
 
 let hermeticMemo: { path: string; reads: Promise<HermeticReads> } | undefined
@@ -355,7 +370,8 @@ export function hermeticReads(): Promise<HermeticReads> {
 }
 
 async function learnHermeticReads(): Promise<HermeticReads> {
-  return { deny: rootDenies(), allow: await hermeticAllows() }
+  const spelled: string[] = []
+  return { deny: rootDenies(), allow: await hermeticAllows(spelled), spelled }
 }
 
 /**
@@ -376,7 +392,7 @@ function rootDenies(): string[] {
 
 const LOADER_CACHE = '/etc/ld.so.cache'
 
-async function hermeticAllows(): Promise<string[]> {
+async function hermeticAllows(spelled: string[]): Promise<string[]> {
   const programs: string[] = []
   for (const name of ['bash', 'setsid', 'strace', 'env', 'socat', 'grep', 'sleep']) {
     try {
@@ -385,7 +401,8 @@ async function hermeticAllows(): Promise<string[]> {
       // The runtime's dependency check names a missing one.
     }
   }
-  programs.push(taskShell())
+  // `envCutSocat`'s script names `/bin/sh`, whichever `sh` PATH gives first.
+  programs.push(taskShell(), '/bin/sh')
   if (process.platform === 'darwin') {
     // dyld and the shared cache every macOS binary maps.
     return unique([...programs.flatMap(bothSpellings), '/usr/lib', '/System'])
@@ -397,6 +414,7 @@ async function hermeticAllows(): Promise<string[]> {
   const observer = await observePath()
   if (observer !== undefined) programs.push(observer)
   const files = [...programs]
+  spelled.push(...programs)
   // The loader and the libraries each program links, by `ldd`'s answer.
   let ldd: string
   try {
@@ -407,8 +425,13 @@ async function hermeticAllows(): Promise<string[]> {
         "task's shell needs — install it (glibc's libc-bin), or drop hermetic",
     )
   }
-  const r = Bun.spawnSync({ cmd: [ldd, ...programs], stdout: 'pipe', stderr: 'ignore' })
-  for (const m of r.stdout.toString().matchAll(/(\/\S+)\s+\(0x/g)) files.push(m[1]!)
+  // One program a call: musl's ldd answers for its first argument alone.
+  for (const program of programs) {
+    const r = Bun.spawnSync({ cmd: [ldd, program], stdout: 'pipe', stderr: 'ignore' })
+    for (const m of r.stdout.toString().matchAll(/(\/\S+)\s+\(0x/g)) files.push(m[1]!)
+    // `<the program's own loader> => <the one ldd used>`: the kernel opens the first.
+    for (const m of r.stdout.toString().matchAll(/^\s*(\/\S+) => /gm)) files.push(m[1]!)
+  }
   // The loader's index of those libraries, which each of the programs
   // opens first: hidden, every hermetic task that failed was told of it
   // first, and its example grant was this file, not the one the task read.
@@ -439,6 +462,56 @@ export function bothSpellings(p: string): string[] {
   return hops
 }
 
+/** Whether `at` resolves under another top folder than the one it lies in. */
+export function leavesTop(at: string): boolean {
+  return toRealPath(at).split('/', 2)[1] !== at.split('/', 2)[1]
+}
+
+/** The links `withPunchedLinks` lays for a hermetic task's own programs. */
+export function hermeticLinks(
+  allow: readonly string[],
+  spelled: readonly string[],
+): Array<readonly [string, string]> {
+  const out = new Map<string, string>()
+  const add = (at: string): void => {
+    try {
+      if (lstatSync(at).isSymbolicLink()) out.set(at, readlinkSync(at))
+    } catch {
+      // Not there.
+    }
+  }
+  for (const at of allow) if (leavesTop(at)) add(at)
+  for (const p of spelled) {
+    // Each linked folder on the way, named under its real parent; one at the
+    // root is never hidden (`rootDenies`).
+    let left = path.dirname(p).split('/').filter(Boolean)
+    let at = ''
+    for (let hops = 0; left.length > 0 && hops < 200; hops++) {
+      const next = `${at}/${left.shift()!}`
+      let text: string | undefined
+      try {
+        text = lstatSync(next).isSymbolicLink() ? readlinkSync(next) : undefined
+      } catch {
+        break
+      }
+      if (text === undefined) {
+        at = next
+        continue
+      }
+      if (at !== '') add(next)
+      left = [
+        ...path
+          .resolve(at || '/', text)
+          .split('/')
+          .filter(Boolean),
+        ...left,
+      ]
+      at = ''
+    }
+  }
+  return [...out].map(([at, text]) => [text, at] as const)
+}
+
 /**
  * The runtime's own sockets a hermetic task's command reaches: the write
  * observer's and the network proxy's, under the host's temp directory.
@@ -450,12 +523,23 @@ export function bothSpellings(p: string): string[] {
  */
 export const runtimeOwn = new Set<string>()
 
+/** The runtime's sockets in the temp directory, by its names for them: no task's folder or grant. */
+const SOCKETS =
+  /^(?:srt-obs-[^/]+(?:\/s[0-9a-f]+\.sock)?|srt-mux-\d+-[0-9a-z]+\.sock|claude-(?:http|socks)-[0-9a-f]+\.sock)$/
+
+/** Whether a read deny covers the host's temp directory. */
+export function deniesTemp(denied: readonly string[]): boolean {
+  const tmp = toRealPath(os.tmpdir())
+  return denied.some((d) => atOrUnder(tmp, toRealPath(d)))
+}
+
 export function runtimeBinds(wrapped: string): string[] {
   const tmp = toRealPath(os.tmpdir()) + path.sep
   const out: string[] = []
   for (const m of wrapped.matchAll(/--bind (?:'([^']*)'|(\S+)) (?:'([^']*)'|(\S+))/g)) {
     const from = m[1] ?? m[2]!
-    if (from === (m[3] ?? m[4]) && from.startsWith(tmp)) out.push(from)
+    if (from === (m[3] ?? m[4]) && from.startsWith(tmp) && SOCKETS.test(from.slice(tmp.length)))
+      out.push(from)
   }
   return out
 }
@@ -642,20 +726,69 @@ export async function networkPatternRefusal(
 }
 
 /**
- * One-time SRT initialization per orchestrator run. Starts the proxy
- * servers + (on macOS) the violation log monitor. Safe to call repeatedly
- * — SRT itself returns early on the second call.
- *
- * The base config sets network to "block everything" (empty allowedDomains)
- * unless `allowedDomains` names some; `sandbox.network: true` adds none.
- *
- * @param opts.allowedDomains every domain any sandboxed task in this run
- * declared. SRT's filtering proxy is per-RUN and reads its allowlist from
- * this call, never from the per-task config, so the union is the only
- * place a domain list can take effect; each task's own front
- * (`ownProxy`) narrows it to the task's list.
+ * `listen` for the runtime's proxy, which it starts itself and hands out to
+ * no one: Node ends a request whose body took over 5 minutes, and a slow
+ * upload was answered 400 there, which `curl` takes for a success. The
+ * server behind the proxy has its own limit.
  */
-export async function initSandbox(opts?: {
+function unlimited(listen: typeof Server.prototype.listen): typeof listen {
+  return function (this: Server, ...args: unknown[]) {
+    this.requestTimeout = 0
+    return Reflect.apply(listen, this, args) as Server
+  } as typeof listen
+}
+
+/**
+ * The signals that ended the runtime's session. A run starts it twice, for
+ * the probe and for its tasks, and a Ctrl-C in the first left the second
+ * to start a bridge nobody took down (`prepareSandbox`).
+ */
+export let cuts = 0
+
+/**
+ * Lists the runtime's bridges with the group guard as they appear, until
+ * the returned function runs: `initialize` tells their names only once it
+ * is over, and a `kill -9` of vx meanwhile left them running for good. Of
+ * a start a signal cut, the runtime has dropped those it made: ended here.
+ */
+function guardWhileStarting(): (cut: boolean) => void {
+  if (process.platform !== 'linux' || !procfsIsOwn()) return () => {}
+  const seen = new Map<string, string>()
+  const release: (() => void)[] = []
+  const look = (): void => {
+    try {
+      const children = readFileSync(`/proc/self/task/${process.pid}/children`, 'utf8')
+      for (const pid of children.split(' ')) {
+        if (pid === '' || seen.has(pid)) continue
+        const at = /\0UNIX-LISTEN:([^,\0]+),/.exec(readFileSync(`/proc/${pid}/cmdline`, 'utf8'))
+        if (at === null) continue
+        seen.set(pid, at[1]!)
+        release.push(guardSession([Number(pid)], [at[1]!]))
+      }
+    } catch {
+      // Gone already, or a kernel that lists no children.
+    }
+  }
+  const timer = setInterval(look, 5)
+  return (cut) => {
+    clearInterval(timer)
+    if (cut) {
+      look()
+      for (const [pid, socket] of seen) {
+        try {
+          process.kill(Number(pid), 'SIGTERM')
+        } catch {
+          // Gone with the runtime's own reset.
+        }
+        rmSync(socket, { force: true })
+      }
+    }
+    for (const r of release) r()
+  }
+}
+
+/** What a run's tasks ask of the runtime's one session. */
+interface SessionNeeds {
   allowedDomains?: readonly string[]
   /**
    * Every domain any sandboxed task of the run denies, checked here and
@@ -674,23 +807,62 @@ export async function initSandbox(opts?: {
   gitConfig?: boolean
   /** Whether any task of the run sets `weakerWhenNested`: read run-wide too, so set per wrap. */
   weakerNested?: boolean
-}): Promise<void> {
+}
+
+/** The runs whose sandbox is up or starting, and what they asked, kept until the last ends: `run()` twice in one program shares one session. */
+const live: { runs: number; needs: SessionNeeds[] } = { runs: 0, needs: [] }
+
+/** A run takes the session: `resetSandbox` gives it back, and the last one ends it. */
+export function takeSession(): void {
+  live.runs++
+}
+
+/**
+ * One-time SRT initialization per orchestrator run. Starts the proxy
+ * servers + (on macOS) the violation log monitor. Safe to call repeatedly
+ * — SRT itself returns early on the second call.
+ *
+ * The base config sets network to "block everything" (empty allowedDomains)
+ * unless `allowedDomains` names some; `sandbox.network: true` adds none.
+ *
+ * @param own.allowedDomains every domain any sandboxed task in this run
+ * declared. SRT's filtering proxy is per-RUN and reads its allowlist from
+ * this call, never from the per-task config, so the union is the only
+ * place a domain list can take effect; each task's own front
+ * (`ownProxy`) narrows it to the task's list.
+ */
+export async function initSandbox(own?: SessionNeeds): Promise<void> {
   // A reset still in flight: an init under it found SRT up, hot-reloaded
   // it, and had it torn down after (item 884).
   await resetting
+  if (own !== undefined) live.needs.push(own)
+  const all = live.needs
+  const opts: SessionNeeds = {
+    allowedDomains: [...new Set(all.flatMap((n) => n.allowedDomains ?? []))],
+    deniedDomains: [...new Set(all.flatMap((n) => n.deniedDomains ?? []))],
+    allowAllUnixSockets: all.some((n) => n.allowAllUnixSockets === true),
+    gitConfig: all.some((n) => n.gitConfig === true),
+    weakerNested: all.some((n) => n.weakerNested === true),
+  }
   // Before SRT starts, so the very first task already has one.
   await mkdir(sandboxTmpdir(), { recursive: true })
+  // bwrap mounts by the real path: a socket named through a link has no
+  // folder to be mounted in.
+  if (process.platform === 'linux') {
+    const tmp = os.tmpdir()
+    if (toRealPath(tmp) !== tmp) process.env['TMPDIR'] = toRealPath(tmp)
+  }
   const { SandboxManager, NetworkConfigSchema } = await loadSrt()
-  assertDomains(NetworkConfigSchema, opts?.allowedDomains ?? [], opts?.deniedDomains ?? [])
+  assertDomains(NetworkConfigSchema, opts.allowedDomains ?? [], opts.deniedDomains ?? [])
   scopedDenyScan = process.platform === 'linux' && canScopeDenyScan(process.cwd())
   const applyPath = await applySeccompPath()
   const config: Parameters<typeof SandboxManager.initialize>[0] = {
     network: {
-      allowedDomains: [...(opts?.allowedDomains ?? [])],
+      allowedDomains: [...(opts.allowedDomains ?? [])],
       // Each task's own front refuses its own denies; the run's proxy
       // refusing the union denied one task's host to every task.
       deniedDomains: [],
-      ...(opts?.allowAllUnixSockets === true ? { allowAllUnixSockets: true } : {}),
+      ...(opts.allowAllUnixSockets === true ? { allowAllUnixSockets: true } : {}),
     },
     filesystem: { denyRead: [], allowWrite: [], denyWrite: [] },
     ignoreViolations: DEFAULT_IGNORE_VIOLATIONS,
@@ -709,8 +881,12 @@ export async function initSandbox(opts?: {
   let cut = false
   const onCut = (): void => {
     cut = true
+    cuts++
   }
   for (const ev of CUT_SIGNALS) process.once(ev, onCut)
+  const listen = Server.prototype.listen
+  if (!wasUp) Server.prototype.listen = unlimited(listen)
+  const guarded = wasUp ? undefined : guardWhileStarting()
   try {
     await SandboxManager.initialize(
       config,
@@ -723,6 +899,8 @@ export async function initSandbox(opts?: {
     // stop asked for, not a failed sandbox. Taken down below as before.
     if (!cut) throw err
   } finally {
+    Server.prototype.listen = listen
+    guarded?.(cut)
     for (const ev of CUT_SIGNALS) process.off(ev, onCut)
   }
   if (listening !== undefined) adoptSrtCleanup(listening)
@@ -740,7 +918,7 @@ export async function initSandbox(opts?: {
     sessionRelease = guardSession(pids, paths)
   }
   perTaskRun =
-    opts?.allowAllUnixSockets === true || opts?.gitConfig === true || opts?.weakerNested === true
+    opts.allowAllUnixSockets === true || opts.gitConfig === true || opts.weakerNested === true
       ? config
       : undefined
   // `initialize()` returns early once SRT is up, and on Linux the
@@ -761,6 +939,9 @@ export async function initSandbox(opts?: {
 let resetting: Promise<void> | undefined
 
 export async function resetSandbox(): Promise<void> {
+  if (live.runs > 0) live.runs--
+  if (live.runs > 0) return
+  live.needs = []
   for (const tag of [...hostBridges.keys()]) releaseBridges(tag)
   const reset = (async () => {
     // Never loaded, never started: nothing to reset (and the runtime may
@@ -892,6 +1073,7 @@ function adoptSrtCleanup(before: Map<string, unknown[]>): void {
       srtCleanupAdopted = true
       process.removeListener(ev, l)
       process.once(ev, (...a: unknown[]) => {
+        cuts++
         srtDown()
         const reset = l(...a)
         trackReset(reset instanceof Promise ? reset : sessionGone())
@@ -959,6 +1141,7 @@ export function releaseBridges(tag: string): void {
   const tmp = taskTmpdir(tag)
   // One that will not go stays tracked, for the exit hook.
   if (liveTaskTmpdirs.has(tmp) && removeTaskTmpdir(tmp)) liveTaskTmpdirs.delete(tmp)
+  dropReadViews(tag)
   closeTaskNet(tag)
   const args = argsProfileFile(tag)
   if (liveTempFiles.has(args)) {

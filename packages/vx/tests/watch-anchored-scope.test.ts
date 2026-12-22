@@ -10,6 +10,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
 import { SETTLE_MS, startWatch, until, type Watch } from './helpers/watch-loop.js'
+import { BIN } from './helpers/vx.js'
 import { noticed } from './helpers/notice.js'
 
 describe('vx watch with anchored tasks (e2e)', () => {
@@ -89,5 +90,21 @@ describe('vx watch with anchored tasks (e2e)', () => {
     expect(w.err()).toBe(
       noticed('vx watch: no projects declare task(s): lbi#build. Did you mean lib#build?\n'),
     )
+  }, 40_000)
+
+  // `--filter ./packages/lib` names a folder: read once as the name in it, the
+  // watch refused every cycle after the package was renamed.
+  it('a package renamed under a folder filter stays in the scope', async () => {
+    watch = startWatch(root, ['--filter', './packages/lib'])
+    const w = watch
+    await until(() => w.out().includes('watching '), 'the watching marker')
+    const manifest = path.join(root, 'packages', 'lib', 'package.json')
+    await writeFile(manifest, (await readFile(manifest, 'utf8')).replace('"lib"', '"library"'))
+    const lock = Bun.spawnSync([process.execPath, BIN, 'lock'], { cwd: root })
+    expect(lock.exitCode, lock.stderr.toString()).toBe(0)
+    await until(() => w.cycles() >= 1, 'the cycle of the new lock')
+    await writeFile(path.join(root, 'packages', 'lib', 'src', 'a.txt'), 'a2\n')
+    await until(async () => (await ran()).length === 2, 'the build under the new name')
+    await until(() => w.out().includes('library#build'), 'its line')
   }, 40_000)
 })

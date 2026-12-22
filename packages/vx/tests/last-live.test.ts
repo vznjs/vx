@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import path from 'node:path'
 import { afterAll, beforeAll, expect, it } from 'bun:test'
-import { liveSocketPath } from '../src/orchestrator/index.js'
+import { liveSocketPath, liveSocketPaths } from '../src/orchestrator/index.js'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
 
 const BIN = path.resolve(import.meta.dir, 'helpers', 'vx-locked.ts')
@@ -399,9 +399,20 @@ it('a run holding only its server is in progress, the server running', async () 
     const l = await liveWhen((s) => s.tasks.length > 0)
     expect(l.live.pid).toBe(run.pid)
     expect(l.tasks).toEqual([expect.objectContaining({ taskId: 'a#serve', status: 'running' })])
+
+    // A later run took the path and left it empty: the server's run was
+    // "no run in progress" from then on, though it was up.
+    await rm(go(), { force: true })
+    const later = Bun.spawn({ cmd: [process.execPath, BIN, 'run', 'a#slow'], cwd: root, env })
+    const other = await liveWhen((s) => s.live.pid === later.pid)
+    expect(other.live.command).toContain('a#slow')
+    writeFileSync(go(), '')
+    expect(await later.exited).toBe(0)
+    expect((await liveWhen(() => true)).live.runId).toBe(l.live.runId)
   } finally {
+    writeFileSync(go(), '')
     run.kill()
     await run.exited
   }
-  expect(existsSync(liveSocketPath(root))).toBe(false)
+  expect(liveSocketPaths(root).filter((p) => existsSync(p))).toEqual([])
 }, 60_000)

@@ -25,19 +25,19 @@ import {
   nearest,
   type PluginSecrets,
   SecretBroker,
-  thrownMessage,
   UserError,
 } from '../util/index.js'
 import * as ui from '../ui/index.js'
 import type { ProjectMeta } from '../workspace/index.js'
 import type { EventBus, Logger, Measure, RunEvent, RunStartInfo } from '../report/index.js'
 import { hearsReplay } from '../report/index.js'
+import { pluginThrew } from './plugin-throw.js'
 import { readOnlyViews } from './read-only.js'
 import { unlessStopped } from './signals.js'
 import type { CiContext } from './run-context.js'
 import type { CacheFacts, TaskArtifacts } from './task-artifacts.js'
 import type { TelemetryContext, TelemetrySink } from './telemetry.js'
-import { VERSION } from '../version.js'
+import { askedCore } from '../workspace/index.js'
 
 /**
  * A vx plugin: any subset of where work runs (executor), which cache is used
@@ -243,7 +243,9 @@ export interface VxPlugin {
 
   /**
    * Optional teardown at run end (flush, close), in declaration order,
-   * `cache` plugins last since the others may write through them. Errors, and
+   * `cache` plugins last since the others may write through them. It runs
+   * where `setup` never did too, since other hooks may hold something: a plan,
+   * or a run refused before it. Errors, and
    * any returned value, are logged, never thrown. A completed run passes its `RunReport`; other exits
    * pass none.
    */
@@ -302,6 +304,8 @@ export interface PluginSetupContext extends BaseContext, PluginSecrets {
   readonly ci: boolean
   /** The run's branch (`currentBranch`): `run.branch`, else git's, else the CI provider's. */
   readonly branch: string | null
+  /** Arguments follow `--`: a requested task (`node.requested`) runs with them, so its time is not the task's. */
+  readonly forwardsArgs: boolean
   /**
    * Subscribe a lifecycle handler for the run. A throw or rejection warns
    * once and switches the plugin's handlers off. What a handler gets is
@@ -582,7 +586,8 @@ export interface AdmitContext {
   /**
    * The tasks holding a worker here now, in dispatch order. A persistent task
    * leaves at ready: counted, it would hold its dependants with no completion
-   * left to ask again.
+   * left to ask again. The same tasks are the same `ctx` from ask to ask, so
+   * a policy may keep what it summed of them by it.
    */
   readonly running: readonly TaskNode[]
   /** The run's worker count — the ceiling the count gate already applies. */
@@ -737,30 +742,6 @@ export interface PluginOrigin {
 }
 
 const packageNameByDir = new Map<string, string>()
-
-/** Each plugin package's version and the `@vzn/vx` range it asks for, by name (`skewNote`). */
-const askedCore = new Map<string, { version: string; range: string }>()
-
-/**
- * Why a plugin's bug may be no bug of its own: a plugin release asks for
- * the core it was built with, and Bun and pnpm install past a peer range
- * npm refuses. `@vzn/vx-lockfile` 0.0.650 under core 0.0.665 failed
- * "claim.importers is not a function" (2026-12-14). Empty when it fits, from
- * source (0.0.0) and with no range.
- */
-export function skewNote(name: string, core = VERSION): string {
-  const asked = askedCore.get(name)
-  if (asked === undefined || core === '0.0.0') return ''
-  try {
-    if (Bun.semver.satisfies(core, asked.range)) return ''
-  } catch {
-    return ''
-  }
-  return (
-    ` — ${name} ${asked.version} asks for @vzn/vx ${asked.range}, and this vx is ${core}: ` +
-    'install versions that match (`vx upgrade` moves them together)'
-  )
-}
 
 /** The name of the nearest named `package.json` above `dir` — the one that owns it. */
 function pluginPackageName(dir: string): string {
@@ -945,6 +926,8 @@ export interface InstallPluginsArgs {
   ci?: boolean
   /** Default null. */
   branch?: string | null
+  /** Default false. */
+  forwardsArgs?: boolean
   /** The run's secrets; default: the OS keychain and this terminal. */
   secrets?: SecretBroker
   /** Each setup as the step `<plugin>:setup`; default: untimed. */
@@ -1030,7 +1013,7 @@ export async function installPlugins(args: InstallPluginsArgs): Promise<() => vo
       if (disabled.has(plugin)) return
       disabled.add(plugin)
       warn(
-        `[vx] plugin '${plugin.name}' threw in ${where}; disabled for this run: ${thrownMessage(err)}`,
+        `[vx] plugin '${plugin.name}' threw in ${where}; disabled for this run: ${pluginThrew(err)}`,
       )
     }
     const ctx: PluginContext = {
@@ -1041,6 +1024,7 @@ export async function installPlugins(args: InstallPluginsArgs): Promise<() => vo
       ...secrets.for(plugin.name),
       ci: args.ci ?? false,
       branch: args.branch ?? null,
+      forwardsArgs: args.forwardsArgs ?? false,
       // A subscription made past the hooks leaves with the run like a hook's
       // does: the bus can outlive the run (`RunOptions.bus`), and one left
       // behind hears every later run on it.
@@ -1165,7 +1149,7 @@ export async function installPlugins(args: InstallPluginsArgs): Promise<() => vo
       throw new PluginSetupError(
         plugin,
         // Masked at the source, as plugin-host.ts's `safe()` does.
-        maskedLine(`plugin '${plugin.name}' failed in setup: ${thrownMessage(err)}`),
+        maskedLine(`plugin '${plugin.name}' failed in setup: ${pluginThrew(err)}`),
         // The plugin's own code survives, as `safe()` keeps it.
         errorCode(err) === 'VX_E_INTERNAL' ? 'VX_E_REFUSED' : errorCode(err),
       )

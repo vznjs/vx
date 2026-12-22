@@ -150,7 +150,7 @@ export default defineProject({
         },
       },
       inputs: {
-        files: ['package.json', 'scripts/import-docs.ts'],
+        files: ['package.json', 'scripts/import-docs.ts', 'scripts/descriptions.ts'],
       },
       outputs: { files: IMPORTED },
       cache: true,

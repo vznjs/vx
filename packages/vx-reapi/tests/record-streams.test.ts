@@ -84,7 +84,12 @@ it('a record replays stderr as the execution printed it, inline or from CAS', as
   ] as const) {
     fake.onExecute = () => ({
       response: {
-        result: { exit_code: 0, stdout_raw: Buffer.from('OUT\n'), stderr_raw: Buffer.from(err) },
+        result: {
+          exit_code: 0,
+          stdout_raw: Buffer.from('OUT\n'),
+          stderr_raw: Buffer.from(err),
+          output_files: [{ path: 'out.bin', digest: fake.put(Buffer.from('bin')) }],
+        },
       },
     })
     const before = executes()

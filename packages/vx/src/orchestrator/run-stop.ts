@@ -14,7 +14,7 @@
 
 import { killGraceMs, teardownTimeoutMs } from '../util/index.js'
 import { type Logger, warnOf } from '../report/index.js'
-import { hasEnded, onServerExit, takeExitNotes } from './persistent.js'
+import { hasEnded, onServerExit, starting, takeExitNotes } from './persistent.js'
 import {
   forwardedSignal,
   forwardSignals,
@@ -33,6 +33,19 @@ type Child = ReturnType<typeof Bun.spawn>
  * other stop took the unchanged servers down with it, and they restarted.
  */
 export const CYCLE_INTERRUPT = 'vx:cycle-interrupt'
+
+/** As `CYCLE_INTERRUPT`, and a server still starting goes on starting: the edit cannot reach it. */
+export const CYCLE_KEEP_STARTING = 'vx:cycle-keep-starting'
+
+/** Whether an abort is `vx watch` ending one cycle for the next. */
+export function endsCycle(reason: unknown): boolean {
+  return reason === CYCLE_INTERRUPT || reason === CYCLE_KEEP_STARTING
+}
+
+/** A stopped run's time for its finished tasks' uploads: 3 s where `run.pluginTimeout` is off. */
+export function stoppedUploadsMs(): number {
+  return teardownTimeoutMs() || 3_000
+}
 
 export interface RunStop {
   readonly signal: AbortSignal
@@ -61,6 +74,8 @@ export interface RunStop {
    * ends after it is the stop's own kill, and was named a crash.
    */
   readonly endedBeforeStop: ReadonlySet<Child> | undefined
+  /** Under `CYCLE_KEEP_STARTING`, the servers that were still starting: spared, whether ready since or not. */
+  readonly booting: ReadonlySet<Child>
   /** The graph finished: a server ending from here on is said by the end of the run. */
   graphDone(): void
   /**
@@ -88,8 +103,8 @@ export function runStop(args: {
   teardowns: number
   /** Resolves once the renderer has written all it holds (a frame paced by a slow reader). */
   drained?: () => Promise<void>
-  /** Called first when the run is stopped. */
-  onStop: () => void
+  /** Called first when the run is stopped, with why. */
+  onStop: (reason: unknown) => void
 }): RunStop {
   const { log, external } = args
   const liveChildren = new Set<Child>()
@@ -148,21 +163,29 @@ export function runStop(args: {
     ...(args.drained !== undefined ? { drained: args.drained } : {}),
     handsTerminal: args.handsTerminal,
     held: args.held,
-    // The grace, then one flush and each teardown at their own bound, and
-    // slack for the summary and the cache close.
+    // The grace, then the finished tasks' uploads, one flush and each teardown
+    // at their own bound, and slack for the summary and the cache close.
     boundMs:
-      killGraceMs(SIGNAL_SHUTDOWN_GRACE_MS) + teardownTimeoutMs() * (1 + args.teardowns) + 2_000,
+      killGraceMs(SIGNAL_SHUTDOWN_GRACE_MS) +
+      stoppedUploadsMs() +
+      teardownTimeoutMs() * (1 + args.teardowns) +
+      2_000,
   })
   let aborting: Promise<void> | undefined
+  let booting: ReadonlySet<Child> = new Set()
   const onAbort = (): void => {
-    args.onStop()
+    args.onStop(controller.signal.reason)
     // After a fail-fast, a server its kill ended is still no crash.
     markStopped()
     // Every ready server is in the registry, the handed ones included: the
     // initial watch run is handed none, and its ready servers restarted.
     const ready = new Set(persistentRegistry.values())
+    // As they are now: one ready a moment later was neither spared nor taken.
+    const boots = new Set([...liveChildren, ...ready].filter((c) => starting.has(c)))
+    const { reason } = controller.signal
+    if (reason === CYCLE_KEEP_STARTING) booting = boots
     const spare = (c: Child): boolean =>
-      controller.signal.reason === CYCLE_INTERRUPT && ready.has(c)
+      boots.has(c) ? reason === CYCLE_KEEP_STARTING : endsCycle(reason) && ready.has(c)
     aborting = terminateChildren(
       () => [...liveChildren, ...persistentRegistry.values()].filter((c) => !spare(c)),
       forwardedSignal(controller.signal.reason),
@@ -179,6 +202,9 @@ export function runStop(args: {
     },
     get aborting() {
       return aborting
+    },
+    get booting() {
+      return booting
     },
     get endedBeforeStop() {
       return endedBeforeStop

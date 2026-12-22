@@ -190,7 +190,8 @@ You need vx running on [CI](../ci/) and a Cloudflare account. To host it on Bun 
 | push to `main` | `main` | `main` |
 | pull request #12 from `feat-x` | `PR #12`, then `feat-x`, then `main` | `PR #12` only |
 | merge queue into `main` | `main` | `main` |
-| `pull_request_target`, `issue_comment`, `workflow_run` | as its pull request | nothing |
+| `pull_request_target`, `workflow_run` from `feat-x` | `feat-x`, then `main`; never `PR #12`, since they run with your secrets | nothing |
+| `issue_comment` | `main` | nothing |
 | a laptop | nothing, unless the server sets `READ_ACCESS=public` | nothing |
 | another repository | refused | refused |
 
@@ -226,6 +227,21 @@ vxCache({
 ```
 
 <Takeaway>give laptops read access, publicly or behind your own login.</Takeaway>
+
+### Outputs that differ by machine
+
+A Mac that reads CI's results gets the files CI's Linux built. For most outputs that is the same bytes. For a compiled binary or a native addon it is not, and it will not run.
+
+Name the platforms on that task. Each then keeps its own result:
+
+```ts title="packages/native/vx.config.ts" mark={2}
+exec: {
+  platforms: ['linux-x64', 'darwin-arm64'],
+  command: 'cargo build --release',
+},
+```
+
+<Takeaway>share a cache between Linux and Mac without mixing their binaries.</Takeaway>
 
 ### GitLab CI
 
@@ -353,8 +369,8 @@ Each plugin's options are on its page: [`@vzn/vx-migrate`](../../plugins/vx-migr
 | `url` | The server's URL, without `/v1`. `https` only; `http` only to `127.0.0.1`, `::1` or `localhost`. No `?query` or `#fragment`, no blanks around it. | `VX_CACHE_URL` |
 | `issuer` | Your CI's token issuer: `https://token.actions.githubusercontent.com`, `https://gitlab.com` or your GitLab's URL. | required |
 | `repository` | The repository, `org/name`, as `ALLOW` names it. | required |
-| `timeoutMs` | How long a read or check waits for an answer, in ms; one unanswered is asked once more before the remote turns off. A download then must bring at least 1 MiB a second. Such as `10000`. | `30000` |
-| `uploadTimeoutMs` | The same for an upload: at least 1 MiB a second, then an answer within this time. Such as `120000`. | `60000` |
+| `timeoutMs` | How long a read or check waits for an answer, in ms; one unanswered is asked once more before the remote turns off. The run's downloads together must then bring at least 1 MiB a second. Such as `10000`. | `30000` |
+| `uploadTimeoutMs` | The same for uploads: together at least 1 MiB a second, then an answer within this time. Such as `120000`. | `60000` |
 | `retries` | How many times a request answered `5xx` or `429`, or cut off, is sent again (0 to 10), 1 s, 2 s, … apart. | `2` |
 | `headers` | Headers sent on every request, for a proxy in front of the server. An unset value is left out. `authorization`, `content-type`, `content-length` and `vx-*` are refused. | none |
 
@@ -374,7 +390,7 @@ In `.vx/workspace.ts`, under `cache`:
 | `policy` | Which layers a run reads and writes, such as `'local:rw,remote:r'`. Same as `--cache-policy` or `VX_CACHE_POLICY`. | CI: every layer reads and writes. Off CI: the remote is read only |
 | `artifactCeiling` | The largest entry, unpacked, a remote stores or a hit unpacks. Same on every machine. `VX_CACHE_ARTIFACT_CEILING`. | `'1GiB'` |
 | `upload.failures` | Which runs keep a failed task's log and outputs in the remote: `'ci'`, `'local'` or `'always'`. | `'ci'` |
-| `concurrency.download` | Downloads at once. `--cache-concurrency-download`. | min(96, max(cores × 3, 64)) |
+| `concurrency.download` | Downloads at once, ahead of the tasks that need them. A task the run reaches first downloads its own beside them. `--cache-concurrency-download`. | min(96, max(cores × 3, 64)) |
 | `concurrency.upload` | Uploads at once, per remote. `--cache-concurrency-upload`. | min(96, max(cores × 3, 64)) |
 | `download` | Which results of tasks run on other machines land here. See [Remote execution](../remote-execution/). | `'all'` |
 
@@ -415,7 +431,15 @@ vx says what went wrong once, then runs on without the remote:
 | `no bearer token` on a laptop | expected | see [Your laptop](#your-laptop) |
 | `403` | the repository or workflow is not in `ALLOW`, or does not match `repository` | fix `ALLOW` or `vxCache({ repository })` |
 
-A refused write turns off uploads only. A server that does not answer in time, or is not found, turns the remote off for the run.
+A refused write turns off uploads only. A server that does not answer in time, or is not found, turns the remote off for the run. One that restarts during a run is waited for, up to 30 s.
+
+A pull request from a fork gets no token from GitHub, so it only reads.
+
+### Replace a wrong result
+
+A task saved a wrong result on `main`, and every machine now downloads it. `--force` does not replace it: the server keeps the first result under a key.
+
+Change something the task reads, such as a comment in one of its input files, and push. Its key changes, so it runs again everywhere. Emptying the bucket also works, for every task at once.
 
 </Deeper>
 

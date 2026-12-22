@@ -57,6 +57,7 @@ export function executeArgsOf(
     else if (facts.trailable?.has(id) === true) a.download = 'trailing'
     if (placements.remoteOnlyNoop.has(id)) a.remoteOnlyNoop = true
     if (placements.belowNoop.has(id)) a.belowNoop = true
+    if (placements.belowRemoteOnly.has(id)) a.belowRemoteOnly = true
     if (placements.remoteOnly.has(id)) a.remoteOnly = true
     if (placements.carried.has(id)) a.carried = true
     const servers = placements.servers.get(id)
@@ -87,5 +88,6 @@ export function hashArgsOf(args: ExecuteArgs): ComputeHashArgs {
     nestedProjectDirs: args.nestedProjectDirs,
     gitFilesCache: run.gitFilesCache,
     hashCache: run.hashCache,
+    closure: run.closure,
   }
 }

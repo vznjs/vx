@@ -463,7 +463,7 @@ waits on `dev`. It stops the server when the rest of the run ends.
 | --- | --- | --- |
 | `exec.persistent` | a server or watcher; `readyWhen` is a regex for the ready line | [Dev servers](../dev-servers/) |
 | `exec.interactive` | a prompt, a REPL, a TUI; runs alone, never cached | |
-| `exec.platforms` | only these machines: `linux-x64`, `linux-arm64`, `darwin-x64`, `darwin-arm64`; skipped elsewhere | |
+| `exec.platforms` | only these machines: `linux-x64`, `linux-arm64`, `darwin-x64`, `darwin-arm64`; skipped elsewhere. Each keeps its own cache entry | [Outputs that differ by machine](../remote-cache/#outputs-that-differ-by-machine) |
 | `exec.sandbox` | only the files and network you allow | [Sandboxing](../sandboxing/) |
 | `exec.remote` | `false` keeps it on this machine; `'only'` never runs it here | [Remote execution](../remote-execution/) |
 | `exec.worker` | the worker type to run on, such as `'ubuntu'` | [Distributed task execution](../distributed-task-execution/) |
@@ -535,6 +535,7 @@ Click any field to read what it does:
 | `exec.env.secret`<br/><small>string[]</small> | masks these values in output; pass them too. Default: none |
 | `exec.timeout`<br/><small>`'30s'`, `'10m'`…</small> | stop after this long. Default: no limit |
 | `exec.retries`<br/><small>number</small> | extra attempts after a failure. Default: `0` |
+| `exec.allowFailures`<br/><small>string[]</small> | exit codes it may fail with, the run still passing; `'*'` is any. Default: none |
 | `exec.persistent`<br/><small>object</small> | a server or watcher: `{}`, or `{ readyWhen }`. Default: not persistent |
 | `exec.persistent.readyWhen`<br/><small>regex string</small> | the line that means ready. Default: ready at start |
 | `exec.interactive`<br/><small>boolean</small> | reads the terminal; runs alone. Default: `false` |
@@ -545,6 +546,7 @@ Click any field to read what it does:
 | `inputs.files`<br/><small>string[]</small> | project files in the key; `[]` for none. Required once `inputs` is set |
 | `inputs.workspaceFiles`<br/><small>string[]</small> | root-relative files in the key. Default: none |
 | `inputs.env`<br/><small>string[]</small> | variable values in the key. Default: none |
+| `inputs.external`<br/><small>string[]</small> | which of the project's own dependencies are in the key, by name; needs a [lockfile plugin](../lockfiles/). Default: all |
 | `inputs.tasks`<br/><small>string[]</small> | upstream keys in the key. Default: `['*', '^*']` |
 | `inputs.runtime`<br/><small>string[]</small> | command output in the key. Default: none |
 | `inputs.workspaceRuntime`<br/><small>string[]</small> | root command output in the key, once per run. Default: none |
@@ -568,14 +570,18 @@ export default defineProject({
       dependsOn: ['lint', '^build'],
       exec: {
         command: 'playwright test',
-        env: { define: { CI: '1' }, passThrough: ['HOME'], secret: ['SENTRY_AUTH_TOKEN'] },
+        env: { define: { CI: '1' }, passThrough: ['HOME', 'SENTRY_AUTH_TOKEN'], secret: ['SENTRY_AUTH_TOKEN'] },
         timeout: '10m',
         retries: 1,
         platforms: ['linux-x64', 'darwin-arm64'],
         remote: false,
         worker: 'ubuntu',
         sandbox: {
-          allow: { read: ['.'], write: ['test-results'], network: ['localhost:4173'] },
+          allow: {
+            read: ['.', '../../tsconfig.base.json'],
+            write: ['test-results/', '../../reports/web-e2e/'],
+            network: ['localhost:4173'],
+          },
           deny: { network: ['*.analytics.example.com'] },
           ignore: { read: ['/etc/ssl/**'] },
         },

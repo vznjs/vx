@@ -7,3 +7,8 @@ src/index.ts
 src/oidc.ts
 src/refusal.ts
 src/terminal.ts
+types/hash-part.d.ts
+types/index.d.ts
+types/oidc.d.ts
+types/refusal.d.ts
+types/terminal.d.ts

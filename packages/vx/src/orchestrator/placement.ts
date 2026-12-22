@@ -22,6 +22,7 @@ import { type Logger, warnOf } from '../report/index.js'
 import { executorLabel, resolveExecutors } from './plugin-host.js'
 import type { prepareRun } from './prepare.js'
 import { cacheFacts, taskArtifacts } from './task-artifacts.js'
+import { workspaceCleanOf } from './task-hash.js'
 
 /**
  * A task is pinned to this machine when it is persistent, transitively
@@ -216,6 +217,11 @@ export interface Placements {
    * would file output built without its outputs where a run over them looks.
    */
   belowNoop: Set<string>
+  /**
+   * Tasks a remote takes that depend on a `remoteOnly` one, directly or through
+   * others: given back, one runs without its outputs, which stay remote.
+   */
+  belowRemoteOnly: Set<string>
   /** `'only'` tasks a remote executor DID take — executed remotely, outputs stay remote. */
   remoteOnly: Set<string>
   /** Each task placed on a `servers` executor → the persistent tasks it starts there. */
@@ -299,6 +305,7 @@ export function placeTasks(
     executors: new Map(),
     remoteOnlyNoop: new Set(),
     belowNoop: new Set(),
+    belowRemoteOnly: new Set(),
     remoteOnly: new Set(),
     servers: new Map(),
     carried: new Set(),
@@ -442,9 +449,14 @@ export function placeTasks(
   return placements
 }
 
-/** Fills `belowNoop`: every task that reaches a `remoteOnlyNoop` one. */
+/**
+ * Fills `belowNoop`: every task that reaches a `remoteOnlyNoop` one, and every
+ * task run on this machine that reaches a `remoteOnly` one, with what depends
+ * on it. The outputs of a remote-only task never come here, so such a task
+ * reads whatever this disk holds under a key that names the remote's.
+ */
 function markBelowNoop(nodes: Map<string, TaskNode>, placements: Placements): void {
-  if (placements.remoteOnlyNoop.size === 0) return
+  if (placements.remoteOnlyNoop.size === 0 && placements.remoteOnly.size === 0) return
   const dependants = new Map<string, string[]>()
   for (const node of nodes.values())
     for (const dep of node.deps) {
@@ -454,6 +466,20 @@ function markBelowNoop(nodes: Map<string, TaskNode>, placements: Placements): vo
     }
   // An explicit stack: a recursion per edge throws on a deep chain.
   const stack = [...placements.remoteOnlyNoop]
+  const reached = new Set(placements.remoteOnly)
+  for (const from of reached)
+    for (const id of dependants.get(from) ?? []) {
+      // A group runs nothing; a remote dependant reads the pool's copy.
+      const executor = placements.executors.get(id)
+      if (executor !== undefined && executor.capabilities?.remote !== true) {
+        if (placements.belowNoop.has(id)) continue
+        placements.belowNoop.add(id)
+        stack.push(id)
+      } else {
+        reached.add(id)
+        if (!placements.remoteOnly.has(id)) placements.belowRemoteOnly.add(id)
+      }
+    }
   while (stack.length > 0) {
     for (const id of dependants.get(stack.pop()!) ?? []) {
       if (placements.belowNoop.has(id)) continue
@@ -519,6 +545,8 @@ export async function planExecutorOf(
           policy,
           localPlaced: locallyPlaced(placements),
           remoteOnly: placements.remoteOnly,
+          executors: placements.executors,
+          cleanOutputs: workspaceCleanOf(prepared.hashCache),
         })
   return {
     ...(placements.otherPlatform.size > 0 ? { otherPlatform: placements.otherPlatform } : {}),

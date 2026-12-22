@@ -13,6 +13,7 @@ import {
   owedIfStranded,
   relPosix,
   restorableOutput,
+  setProjectRels,
   rootedGlob,
   type SecretBroker,
   thrownMessage,
@@ -36,6 +37,7 @@ import {
   type ResolvedRemote,
   applyGitEnumeration,
   gitPathspecs,
+  rootOutputHeads,
   MAX_SCOPED_PATHSPECS,
   startGitEnumeration,
   checkBlobSizes,
@@ -70,6 +72,7 @@ import {
   outputsOverlap,
   refuseFiltersThroughGroups,
   type TaskNode,
+  type TaskOutcome,
   undeclaredDepsError,
   unresolvedRequests,
 } from '../graph/index.js'
@@ -104,7 +107,8 @@ import type { VxPlugin } from './plugin.js'
 import { graphCounts, memoGraph, type GraphMemo } from './graph-memo.js'
 import { askIgnoredOutputs, gatedOutputs } from './stable-keys.js'
 import { cacheRefs, currentBranch, resolveCacheScope } from './run-context.js'
-import { createHashCache, type HashCache } from './task-hash.js'
+import { unkeyedWriters } from './unkeyed-outputs.js'
+import { createHashCache, type HashCache, setUnkeyedWriters } from './task-hash.js'
 import { type Logger, warnOf } from '../report/index.js'
 import type { CoreRunOptions, RunOptions } from './options.js'
 import { resolveSetting, runRules, settingEnv } from '../settings.js'
@@ -160,6 +164,8 @@ export interface PreparedRun {
    * full run keys them, never run. Empty without the flag.
    */
   keyOnly: ReadonlyMap<string, TaskNode>
+  /** Of those, the ones some key of the run folds, each with its own key. */
+  excluded: ReadonlyMap<string, TaskOutcome>
   /**
    * Requested specs that matched no project (a typo, or a stray positional):
    * callers must fail rather than run the rest silently.
@@ -302,6 +308,7 @@ export async function prepareRunLocked(
       cacheFor: () => absentPluginCache,
       nodes: new Map(),
       keyOnly: new Map(),
+      excluded: new Map(),
       gitFilesCache: new GitFilesCache(),
       empty:
         reason ??
@@ -341,6 +348,10 @@ export async function prepareRunLocked(
       [...nodes.values()].some((n) => (n.config.outputs?.workspaceFiles?.length ?? 0) > 0)
         ? (await load.everyProject()).projects
         : load.projects
+    setProjectRels(
+      workspaceRoot,
+      [...everyLoaded.values()].map((p) => relPosix(workspaceRoot, p.dir)),
+    )
     setLinkedOutputClash(workspaceRoot, {
       tasks: (projectDir) => {
         for (const p of load.projects.values()) {
@@ -365,8 +376,9 @@ export async function prepareRunLocked(
         }),
       overlap: outputsOverlap,
     })
+    setUnkeyedWriters(hashCache, unkeyedWriters(nodes, workspaceRoot))
     const git = await enumerateGit(options, ws, store, asked, graph, hashCache, countDependents)
-    const keyOnly = await applyKeyStages(
+    const { keyOnly, excluded } = await applyKeyStages(
       options,
       log,
       ws,
@@ -389,6 +401,7 @@ export async function prepareRunLocked(
         : undefined,
       nodes,
       keyOnly,
+      excluded,
       gitFilesCache: git.gitFilesCache,
       ...(git.dependents !== undefined ? { dependents: git.dependents } : {}),
       empty: nodes.size === 0 ? 'empty-graph' : null,
@@ -465,7 +478,10 @@ async function startWorkspace(options: CoreRunOptions, log: Logger, planning: bo
   // Before any racy window is judged: a file system behind this process's clock
   // dated a mid-command edit before the command (fs-clock.ts). A plan makes
   // no cache dir.
-  measureFsClockLag(planning ? clockDir(cacheDir, workspaceRoot) : cacheDir)
+  measureFsClockLag(
+    planning ? clockDir(cacheDir, workspaceRoot) : cacheDir,
+    path.join(workspaceRoot, '.vx'),
+  )
   // Asked now, read when the cache opens: a repository with no remote is
   // named by its root commit, a git spawn the discovery below overlaps.
   const storeRoot = options.cacheDir ? null : resolveStoreRoot(workspaceRoot, workspaceConfig)
@@ -596,6 +612,7 @@ async function openStore(
       warnOf(log)(`[vx] waiting for a vx cache clean of ${resolvedStore} to finish…`)
     }
   }
+  for (const line of localCache.replaced) warnOf(log)(`[vx] ${line}`)
   const unwritable = localCache.readOnlyNotice()
   if (unwritable !== null) warnOf(log)(`[vx] ${unwritable}`)
   const policy: CachePolicy = unwritable === null ? wanted : { ...wanted, localWrite: false }
@@ -809,8 +826,14 @@ async function openLayer(options: CoreRunOptions, log: Logger, ws: Workspace, st
   // factories that ran are owed their teardown.
   const unowe = owedIfStranded(() => teardownPlugins(plugins, warnOf(log)))
   try {
+    // Read here, not with the run's other settings: the lanes are built with it.
+    const uploadConcurrency = resolveSetting(
+      'cache.concurrency.upload',
+      ws.workspaceConfig,
+      options.uploadConcurrency,
+    ).value as number | undefined
     cache = options.remoteCache
-      ? new LayeredCache(localCache, remotes, options.uploadConcurrency)
+      ? new LayeredCache(localCache, remotes, uploadConcurrency)
       : await resolveCache(plugins, {
           workspaceRoot,
           cacheDir: ws.cacheDir,
@@ -820,9 +843,7 @@ async function openLayer(options: CoreRunOptions, log: Logger, ws: Workspace, st
           localCache,
           policy,
           remotes,
-          ...(options.uploadConcurrency !== undefined
-            ? { uploadConcurrency: options.uploadConcurrency }
-            : {}),
+          ...(uploadConcurrency !== undefined ? { uploadConcurrency } : {}),
         })
   } catch (err) {
     // A cache plugin that throws or breaks the contract is refused by name,
@@ -926,6 +947,7 @@ async function buildGraph(
       {
         named: new Set(scope.tasks.filter((t) => t.includes('#'))),
         outright: new Set(options.handoff?.selectedOutright),
+        before: options.handoff?.affectedBefore,
       },
       options.handoff?.affectedReasons && { reasons: options.handoff?.affectedReasons },
     )
@@ -1043,11 +1065,20 @@ async function enumerateGit(
     if ((n.config.inputs?.workspaceFiles?.length ?? 0) > 0) usesWorkspaceInputs = true
   }
   const projectDirs = [...graphDirs]
+  // A committed file under root outputs is in the key (`resolveInputs`).
+  const rootHeads = usesWorkspaceInputs
+    ? []
+    : rootOutputHeads([...nodes.values()].map((n) => n.config))
   const enumerating =
     git.started ??
     startGitEnumeration(
       workspaceRoot,
-      gitPathspecs(workspaceRoot, projectDirs, usesWorkspaceInputs),
+      gitPathspecs(
+        workspaceRoot,
+        projectDirs,
+        usesWorkspaceInputs || rootHeads === undefined,
+        rootHeads,
+      ),
     )
   // While git walks: the gate's pass over every task cost 2-8 ms at
   // 1,000 projects when it ran before the spawn.
@@ -1080,7 +1111,7 @@ async function enumerateGit(
       ? undefined
       : graphCounts(nodes, hashCache.folds, hashCache.graph)
   await applied
-  await settleIgnored(gitFilesCache)
+  await settleIgnored(gitFilesCache, enumeration)
   await warming
   mark('git enumeration')
   return { gitFilesCache, dependents, nestedDirsByProject: asked.nestedDirsByProject }
@@ -1117,7 +1148,7 @@ async function applyKeyStages(
   enumerated: Enumerated,
   hashCache: HashCache,
   cache: CacheLayer,
-): Promise<ReadonlyMap<string, TaskNode>> {
+): Promise<Pick<PreparedRun, 'keyOnly' | 'excluded'>> {
   const { workspaceRoot, cacheDir, plugins, projectMetas } = ws
   const { nodes, hasGraphHook, hooksFirst } = graph
   const { gitFilesCache } = enumerated
@@ -1205,16 +1236,24 @@ async function applyKeyStages(
   }
   refuseFiltersThroughGroups(nodes)
   refuseCacheInOutputs(nodes, gitFilesCache.vxDirs, cacheDir, workspaceRoot, nestedDirsByProject)
+  // An executor on another machine sees only the run's tasks: told apart by
+  // those, a nested project with none in the run was packed with its parent.
+  const walls = outputWallsOf(nestedDirsByProject)
+  for (const n of nodes.values()) {
+    const w = walls.get(n.projectName)
+    if (w !== undefined && w.length > 0) n.outputWalls = w
+  }
   // The nodes are what the graph token names only while nothing edited them.
   if (hasGraphHook || hasHook(plugins, 'key') || excludes(options)) hashCache.graph = undefined
   let keyOnly: ReadonlyMap<string, TaskNode> = new Map()
+  let excluded: ReadonlyMap<string, TaskOutcome> = new Map()
   const exclude = options.excludeDependencies
   if (exclude !== undefined && excludes(options)) {
     const split = excludeDependencies(nodes, exclude)
     keyOnly = split.keyOnly
     const dropped = split.dropped
     if (dropped.size > 0) {
-      await keyExcludedDependencies({
+      excluded = await keyExcludedDependencies({
         nodes,
         keyOnly,
         dropped,
@@ -1228,7 +1267,7 @@ async function applyKeyStages(
     }
   }
   orderDefaultBuilds(nodes, workspaceRoot)
-  return keyOnly
+  return { keyOnly, excluded }
 }
 
 /** Each plugin's `ctx.cache`, and the `schedule` stage's priorities, asked once. */

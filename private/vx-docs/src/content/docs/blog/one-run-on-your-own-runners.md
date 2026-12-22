@@ -87,8 +87,7 @@ flowchart TB
   again until the other acks it.
 - **The cache** carries every file. No file goes through the relay.
 
-Adapters start workers: `github()`, `gitlab()`, `local()` (git
-worktrees) and `docker()`.
+Adapters start workers: `github()`, `gitlab()` and `docker()`.
 
 ## The relay stores nothing
 

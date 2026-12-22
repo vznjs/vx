@@ -1,10 +1,11 @@
-import { lstatSync, type Stats, statfsSync } from 'node:fs'
+import { lstatSync, type Stats } from 'node:fs'
 import path from 'node:path'
 import { notedCommitted } from './committed-notes.js'
 import type { InputStability, TaskConfig } from '../config.js'
 import {
   type FoldMemo,
   FILE_HASH_RACY_MS,
+  noticeClockStep,
   racyWindowMs,
   type StampProbe,
   stampGrainMs,
@@ -20,6 +21,7 @@ import {
   type Reached,
   workspaceSpelling,
   committedOutputOids,
+  listInputsAhead,
   filesToken,
   foldHead,
   hashFileSeen,
@@ -46,9 +48,12 @@ import {
   keysSorted,
   lstatOrAbsent,
   memoParts,
+  outputMatcher,
+  realPath,
   relPosix,
   secretMask,
   span,
+  onNetworkFs,
   taskEnvSource,
   UserError,
   xxh3hex,
@@ -57,7 +62,9 @@ import {
 import { VERSION } from '../version.js'
 import { outputsLeft } from './run-report.js'
 import { taskTimeoutMs, timeoutOwner } from './task-process.js'
-import { expandGroupUpstream, filterUpstreamHashes } from './upstream.js'
+import type { DependencyClosure } from './dependency-closure.js'
+import { writtenInputs } from './unkeyed-outputs.js'
+import { closureOf, expandGroupUpstream, filterUpstreamHashes } from './upstream.js'
 
 /**
  * Per-run memos for what does not change across tasks:
@@ -110,6 +117,30 @@ export function inputStrategiesOf(hashCache: HashCache): InputStrategies | undef
 /** The run's timeout (`run.timeout`), for a task without `exec.timeout`: it bounds probes too. */
 const runTimeouts = new WeakMap<HashCache, number>()
 
+/** Each task's unfolded dependencies whose outputs it reads (`unkeyedWriters`). */
+const writersOf = new WeakMap<HashCache, ReadonlyMap<string, readonly TaskNode[]>>()
+
+/** Set once the run's graph is whole, before any key is taken. */
+export function setUnkeyedWriters(
+  hashCache: HashCache,
+  writers: ReadonlyMap<string, readonly TaskNode[]> | undefined,
+): void {
+  if (writers === undefined) writersOf.delete(hashCache)
+  else writersOf.set(hashCache, writers)
+}
+
+function unkeyedWritersOf(args: ComputeHashArgs): readonly TaskNode[] | undefined {
+  return args.hashCache === undefined ? undefined : writersOf.get(args.hashCache)?.get(args.node.id)
+}
+
+/**
+ * The token of a task's files, or undefined where git's listing is not all of
+ * them: a file an unfolded dependency wrote that git ignores moves no token.
+ */
+function tokenOf(args: ComputeHashArgs): string | undefined {
+  return unkeyedWritersOf(args) === undefined ? filesToken(inputsArgs(args)) : undefined
+}
+
 /** Set once the run's settings are resolved, before any key is taken. */
 export function setRunTimeout(hashCache: HashCache, ms: number | undefined): void {
   if (ms === undefined) runTimeouts.delete(hashCache)
@@ -155,7 +186,13 @@ export interface ComputeHashArgs {
    * after its upstream ran, never from the run's shared memo.
    */
   probesAfterWrites?: ReadonlySet<string> | undefined
+  /** The run's tasks below this one, for what an executor is handed; never folded. */
+  closure?: DependencyClosure | undefined
 }
+
+/** The tasks whose outputs a command here finds on disk. */
+const upstreamOf = (args: ComputeHashArgs): TaskOutcome[] =>
+  args.closure?.of(args.upstream) ?? closureOf(args.upstream, () => undefined)
 
 /** A key derivation whose throw is the task's `KeyFailed`: its command never ran. */
 export async function keyOf<T>(derived: Promise<T>): Promise<T> {
@@ -255,8 +292,10 @@ async function taskHash(args: ComputeHashArgs): Promise<string> {
       if (rows !== undefined && rows.length > 0) sink!(key, rows)
       return key
     }
+    const ahead = listAhead(args)
+    if (ahead !== undefined) await ahead
     const folds = args.captureInto === undefined ? args.hashCache?.folds : undefined
-    const token = folds === undefined ? undefined : filesToken(inputsArgs(args))
+    const token = folds === undefined ? undefined : tokenOf(args)
     if (folds === undefined || token === undefined) return await derive()
     const taken = tokenSnapshots(args)
     // The files fold last, so a fold up to them seeded into their token
@@ -330,9 +369,11 @@ export async function keyOrDescribe(
   args: ComputeHashArgs,
 ): Promise<{ hash: string; described?: Awaited<ReturnType<typeof describeTaskInputs>> }> {
   if (isKeyless(args.node.config)) return { hash: keylessHash(args.node.id) }
+  const ahead = listAhead(args)
+  if (ahead !== undefined) await ahead
   const folds = args.hashCache?.folds
   const { captureInto: _rows, ...unrowed } = args
-  const token = folds === undefined ? undefined : filesToken(inputsArgs(unrowed))
+  const token = folds === undefined ? undefined : tokenOf(unrowed)
   const taken = token === undefined ? undefined : tokenSnapshots(args)
   let probe: string | undefined
   // A task with no fold remembered (every task of a first run) resolves
@@ -471,6 +512,8 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
   describedAt: number
   /** Lists `inputs.upstream` with a non-cacheable upstream's outputs on disk; before any read of it. */
   readUpstream: () => Promise<void>
+  /** `inputs.upstream` of the dependencies alone, for an executor that lists outputs where it runs a task. */
+  upstreamKeys: () => TaskInputs['upstream']
   /** An input file the key did not fold that exists now (see `addedInput`). */
   added: (vxOwn?: (abs: string) => boolean, quick?: boolean) => string | undefined
   /** The fold up to the files (`foldHead`), for a fold memo's probe. */
@@ -497,7 +540,12 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
   // Learned BEFORE the key folds it: an edit in between then reads as a
   // move at the re-check (a withheld save), never as content the key
   // did not fold matching it (a stale entry).
-  const hashFile = (f: string): Promise<string> => args.cache.memo.hashFile(f)
+  const linkedDigests = new Map<string, string>()
+  const hashFile = async (f: string): Promise<string> => {
+    const digest = await args.cache.memo.hashFile(f)
+    linkedDigests.set(f, digest)
+    return digest
+  }
   const behind = new Map<string, string>()
   const behindCtimes = new Map<string, Map<string, number>>()
   await Promise.all(
@@ -516,11 +564,19 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
     fileHashes: new Map(sorted.map((f, i) => [f, digests[i]!])),
   })
   // A file gone since the enumeration is no input: the task will not read it.
-  const files: InputFile[] = sorted.flatMap((f, i) =>
-    digests[i] === ABSENT_INPUT
-      ? []
-      : [{ path: relPosix(input.workspaceRoot, f), digest: digests[i]! }],
-  )
+  // Link targets are real paths, and the workspace may be reached through a link.
+  const realRoot = behindCtimes.size === 0 ? '' : realPath(input.workspaceRoot)
+  const files: InputFile[] = sorted.flatMap((f, i) => {
+    if (digests[i] === ABSENT_INPUT) return []
+    const file = { path: relPosix(input.workspaceRoot, f), digest: digests[i]! }
+    const reached = behindCtimes.get(f)
+    if (reached === undefined || reached.size === 0) return [file]
+    const through = [...reached.keys()].map((p) => {
+      const digest = linkedDigests.get(p)
+      return { path: relPosix(realRoot, p), ...(digest === undefined ? {} : { digest }) }
+    })
+    return [{ ...file, behind: through }]
+  })
   const indexedAt = args.gitFilesCache?.enumeratedAtMs ?? 0
   const facts: InputFact[] = sorted.map((f, i) => {
     const fact: InputFact = {
@@ -538,22 +594,29 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
     }
     return fact
   })
-  // Groups expanded: this describes the input root, not the key, and a group
-  // produces nothing (`CacheKeyInput.upstreamGraft`). Sorted by hash, so it is
-  // independent of declaration order.
-  const graft = [...(input.upstreamGraft ?? [])].sort((a, b) =>
-    a.hash < b.hash ? -1 : a.hash > b.hash ? 1 : 0,
-  )
   // Output lists from the local index, one SELECT for every upstream entry. A
   // non-cacheable upstream has no entry: its list is its declared outputs on
   // disk now (`readUpstream`); left empty, a remote executor shipped the
   // dependant without them and saved the result. Read on first access: the
   // local floor never reads it.
-  const listUpstream = (onDisk?: ReadonlyMap<string, string[]>): TaskInputs['upstream'] => {
+  // Every task below, not what `inputs.tasks` selects: that says which keys
+  // fold, `dependsOn` what a task may read.
+  const listUpstream = (
+    below: readonly TaskOutcome[] = upstreamOf(args),
+    onDisk?: ReadonlyMap<string, string[]>,
+  ): TaskInputs['upstream'] => {
+    const graft = below.flatMap((u) =>
+      u.hash === undefined
+        ? []
+        : [{ taskId: u.node.id, hash: u.hash, projectDir: u.node.projectDir }],
+    )
+    const direct = new Set(expandGroupUpstream(args.upstream).map((u) => u.node.id))
     const rows = args.cache.memo.loadOutputFilesBatch(graft.map((g) => g.hash))
     return graft.map((g) => {
+      const found = onDisk?.get(g.taskId)
       const outputs =
-        onDisk?.get(g.taskId) ??
+        // None found of a task left out of the run: its entry may name some.
+        (found !== undefined && (found.length > 0 || !rows.has(g.hash)) ? found : undefined) ??
         // Resolved, as an empty folder's row ends in a slash.
         (rows.get(g.hash) ?? []).map((r) =>
           relPosix(
@@ -563,14 +626,23 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
               : path.join(g.projectDir, r.path),
           ),
         )
-      return { taskId: g.taskId, hash: g.hash, outputs }
+      return {
+        taskId: g.taskId,
+        hash: g.hash,
+        outputs,
+        ...(direct.has(g.taskId) ? {} : { indirect: true as const }),
+      }
     })
   }
   let upstream: TaskInputs['upstream'] | undefined
   const readUpstream = async (): Promise<void> => {
     if (upstream !== undefined) return
-    const uncached = expandGroupUpstream(args.upstream).filter(
-      (u) => u.hash !== undefined && u.node.config.cache !== true,
+    const below = upstreamOf(args)
+    // One left out of the run has its last build here, under whatever key.
+    const uncached = below.filter(
+      (u) =>
+        u.hash !== undefined &&
+        (u.node.config.cache !== true || args.closure?.isExcluded(u.node.id) === true),
     )
     // No nested project is cut out: each file found is on this disk, where
     // a local run of the dependant reads it too.
@@ -582,7 +654,7 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
         ),
       ),
     )
-    upstream ??= listUpstream(onDisk)
+    upstream ??= listUpstream(below, onDisk)
   }
   // A listing from the run's enumeration is as old as it; one listed with
   // no run cache was listed during this describe.
@@ -594,6 +666,10 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
     describedAt: hashedAt,
     ...(held !== undefined ? { held } : {}),
     readUpstream,
+    upstreamKeys: () =>
+      expandGroupUpstream(args.upstream).flatMap((u) =>
+        u.hash === undefined ? [] : [{ taskId: u.node.id, hash: u.hash, outputs: [] }],
+      ),
     head: () => {
       const { captureInto: _rows, ...bare } = input
       return foldHead(bare)
@@ -639,6 +715,7 @@ export async function movedInput(
   commandFrom?: number,
   byBytes?: (file: string, ctimeMs: number) => boolean,
 ): Promise<string | undefined> {
+  noticeClockStep()
   const suspects: InputFact[] = []
   for (const f of facts) {
     let ctimeMs: number
@@ -685,7 +762,7 @@ export async function movedInput(
     for (const [abs, st] of reached) {
       if (
         !writtenDuring(st.ctimeMs, commandFrom!, f.behindCtimes?.get(abs)) ||
-        onNetworkFs(abs, st.dev, linkDev)
+        networkDev(abs, st.dev, linkDev)
       )
         continue
       // Outside the workspace no check for another writer can place a
@@ -733,36 +810,18 @@ export async function movedWith(
   return out
 }
 
-/** Linux statfs magics of file systems whose stamps a server's clock sets. */
-const NETWORK_FS = new Set([
-  0x6969, // nfs
-  0x517b, // smb
-  0xff534d42, // cifs
-  0xfe534d42, // smb2
-  0x65735546, // fuse (sshfs, s3fs, …)
-  0x01021997, // 9p
-  0x00c36400, // ceph
-  0x5346414f, // afs
-  0x0bd00bd0, // lustre
-  0x6a656a63, // virtiofs
-  0x786f4256, // vboxsf
-])
 const networkDevs = new Map<number, boolean>()
 
 /**
  * Whether `abs`, on device `dev`, lies on a network file system: asked once
  * a device. Where no magic tells (macOS), any device but the link's own.
  */
-function onNetworkFs(abs: string, dev: number, linkDev: number): boolean {
+function networkDev(abs: string, dev: number, linkDev: number): boolean {
   if (process.platform !== 'linux') return dev !== linkDev
   let known = networkDevs.get(dev)
   if (known === undefined) {
-    try {
-      // Its folder: a link's own statfs answers for its target's file system.
-      known = NETWORK_FS.has(Number(statfsSync(path.dirname(abs)).type))
-    } catch {
-      known = false
-    }
+    // Its folder: a link's own statfs answers for its target's file system.
+    known = onNetworkFs(path.dirname(abs))
     networkDevs.set(dev, known)
   }
   return known
@@ -818,6 +877,30 @@ export async function inputFilesOf(args: ComputeHashArgs): Promise<readonly stri
   return (await inputListingOf(args)).files
 }
 
+/** `inputFilesOf` with each file's digest, less the task's own outputs. */
+export async function describedFiles(args: ComputeHashArgs): Promise<InputFile[]> {
+  const files = await inputFilesOf(args)
+  const { projectDir, config } = args.node
+  const ownOut = outputMatcher(config.outputs?.files ?? [])
+  const wsOut = outputMatcher(config.outputs?.workspaceFiles ?? [])
+  const oids = args.gitFilesCache?.oidsFor(projectDir)
+  const wsOids =
+    (config.inputs?.workspaceFiles?.length ?? 0) > 0
+      ? args.gitFilesCache?.oidsFor(args.workspaceRoot)
+      : undefined
+  const kept = files.filter(
+    (f) => !ownOut(relPosix(projectDir, f)) && !wsOut(relPosix(args.workspaceRoot, f)),
+  )
+  const digests = await Promise.all(
+    kept.map((f) => oids?.get(f) ?? wsOids?.get(f) ?? args.cache.memo.hashFile(f).catch(absentOr)),
+  )
+  return kept.flatMap((f, i) =>
+    digests[i] === ABSENT_INPUT
+      ? []
+      : [{ path: relPosix(args.workspaceRoot, f), digest: digests[i]! }],
+  )
+}
+
 /**
  * `inputFilesOf`, and the first input file its listing did not hold that is
  * on disk now: one a dependant's command may have read that no key folded.
@@ -833,19 +916,32 @@ export async function inputListingOf(
 }> {
   const cfg = args.node.config.inputs
   if (cfg === undefined) return { files: [], added: () => undefined, listings: [] }
+  const ahead = listAhead(args)
+  if (ahead !== undefined) await ahead
   const listedAt = args.gitFilesCache?.enumeratedAtMs ?? keyedAtMs ?? Date.now()
   const { files, workspaceFiles } = cfg
   const resolved = await resolveInputs({
     ...inputsArgs(args),
     inputs: { files, ...(workspaceFiles !== undefined ? { workspaceFiles } : {}) },
   })
+  let keyFiles: ReadonlySet<string> | undefined
   return {
     files: resolved.files,
     added: (vxOwn, quick) =>
-      addedInput(resolved.listings, new Set(resolved.files), listedAt, vxOwn, quick),
+      addedInput(resolved.listings, (keyFiles ??= new Set(resolved.files)), listedAt, vxOwn, quick),
     listings: resolved.listings,
   }
 }
+
+/** `listInputsAhead` for a task's key. */
+const listAhead = (args: ComputeHashArgs): Promise<unknown> | undefined =>
+  listInputsAhead({
+    projectDir: args.node.projectDir,
+    workspaceRoot: args.workspaceRoot,
+    inputs: args.node.config.inputs,
+    ownOutputs: args.node.config.outputs?.files ?? [],
+    gitFilesCache: args.gitFilesCache,
+  })
 
 /** What `resolveInputs` is asked for a task's key. */
 function inputsArgs(args: ComputeHashArgs): ResolveInputsArgs {
@@ -939,6 +1035,16 @@ async function resolveKeyInput(
   })
 
   if (!skipFiles) noteKeySnapshots(args.node, listedSnapshots(args, resolved.listings))
+  const writers = skipFiles ? undefined : unkeyedWritersOf(args)
+  let files = resolved.files
+  if (writers !== undefined) {
+    const { node, workspaceRoot, nestedProjectDirs } = args
+    const listed = new Set(files)
+    const unlisted = (await writtenInputs(node, writers, workspaceRoot, nestedProjectDirs)).filter(
+      (f) => !listed.has(f),
+    )
+    if (unlisted.length > 0) files = [...files, ...unlisted].sort()
+  }
 
   const upstreamPairs = filterUpstreamHashes(
     args.upstream,
@@ -967,13 +1073,6 @@ async function resolveKeyInput(
       }
     }
   }
-  // The dependency closure, groups expanded, for the executor's input root. Not
-  // the filtered set: `inputs.tasks` says which keys fold, `dependsOn` what a
-  // task may read, and locally every dependency's outputs are on disk, so a
-  // remote must ship the same. Not folded (`upstreamGraft`).
-  const upstreamGraft = expandGroupUpstream(args.upstream)
-    .filter((u) => u.hash !== undefined)
-    .map((u) => ({ taskId: u.node.id, hash: u.hash!, projectDir: u.node.projectDir }))
   // This project's trusted index-OID map (the run's bulk `git ls-files -s` +
   // `git status`): mapped files skip hashFile, the rest compute the same blob
   // OID in process. A workspaceFiles task merges the workspace partition's OIDs
@@ -999,18 +1098,17 @@ async function resolveKeyInput(
     envValues: resolved.envValues,
     runtimeValues: resolved.runtimeValues,
     workspaceRuntimeValues: resolved.workspaceRuntimeValues,
-    inputFiles: resolved.files,
+    inputFiles: files,
     workspaceRoot: args.workspaceRoot,
     upstreamHashes,
     upstreamIds,
-    upstreamGraft,
     forwardArgs: effectiveForwardArgs,
     ...(fileHashes !== undefined ? { fileHashes } : {}),
     ...(args.node.keyParts !== undefined ? { pluginParts: args.node.keyParts } : {}),
     ...(args.node.platform !== undefined ? { platform: args.node.platform } : {}),
     ...(args.captureInto !== undefined ? { captureInto: args.captureInto } : {}),
   }
-  const held = skipFiles ? undefined : await heldOutputs(args, resolved.files)
+  const held = skipFiles ? undefined : await heldOutputs(args, files)
   if (held === undefined) return { input, listings: resolved.listings }
   const merged = fileHashes === undefined ? held : layered(fileHashes, held)
   return { input: { ...input, fileHashes: merged }, listings: resolved.listings, held }

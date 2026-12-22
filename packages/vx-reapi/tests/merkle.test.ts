@@ -3,7 +3,7 @@
 // something subtly different.
 
 import { describe, expect, it, beforeAll, afterAll } from 'bun:test'
-import { mkdtemp, mkdir, rm, writeFile, chmod } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, writeFile, chmod } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import {
@@ -13,6 +13,7 @@ import {
   encodeDirectory,
   sha256,
   type TreeGraft,
+  type UpstreamOutputs,
 } from '../src/merkle.js'
 
 /** The tree with every file blob held: these fixtures are small, under the by-path bound. */
@@ -153,38 +154,46 @@ describe('symlinked inputs', () => {
   })
 })
 
-describe('graft shadowing', () => {
-  it('reports a disk-built directory replaced by a same-named graft', async () => {
-    // The graft wins by design (it is the upstream's authoritative output) —
-    // but a task that DECLARED input files under that path has just lost
-    // them silently, so the tree must say so and the caller must warn.
-    const { sha256: h } = await import('../src/merkle.js')
-    const tree = await buildInputTree({
+describe('a graft over declared inputs', () => {
+  const file = (name: string, text: string) => ({
+    name,
+    digest: sha256(new TextEncoder().encode(text)),
+    is_executable: false,
+  })
+  const grafted = (files: Directory['files']) =>
+    buildInputTree({
       workspaceRoot: root,
-      paths: ['pkg/src/a.ts'],
-      treeGrafts: [
+      paths: ['pkg/src/a.ts', 'pkg/src/b.ts'],
+      upstream: [
         {
-          path: 'pkg/src', // collides with the disk-built pkg/src
-          root: { files: [], directories: [], symlinks: [] },
-          children: [],
+          trees: [
+            { path: 'pkg/src', root: { files, directories: [], symlinks: [] }, children: [] },
+          ],
         },
       ],
     })
-    expect(tree.shadowed).toEqual(['pkg/src'])
-    // and a non-colliding graft reports nothing (the control)
-    const clean = await buildInputTree({
-      workspaceRoot: root,
-      paths: ['pkg/src/a.ts'],
-      treeGrafts: [
-        {
-          path: 'pkg/node_modules',
-          root: { files: [], directories: [], symlinks: [] },
-          children: [],
-        },
-      ],
-    })
-    expect(clean.shadowed).toEqual([])
-    void h
+  const names = (tree: Awaited<ReturnType<typeof buildInputTree>>, at: string): string[] => {
+    const byHash = new Map(tree.blobs.map((b) => [b.digest.hash, b.data]))
+    let dir = decodeDirectory(byHash.get(tree.root.hash)!)
+    for (const seg of at.split('/'))
+      dir = decodeDirectory(byHash.get(dir.directories.find((d) => d.name === seg)!.digest.hash)!)
+    return dir.files.map((f) => f.name)
+  }
+
+  // Taken whole, an install that brought back `packages/` left the worker no
+  // sources, and tools that skip a missing file passed.
+  it('lands beside them', async () => {
+    const tree = await grafted([file('gen.ts', 'generated')])
+    expect(names(tree, 'pkg/src')).toEqual(['a.ts', 'b.ts', 'gen.ts'])
+    expect(tree.shadowed).toEqual([])
+  })
+
+  it('wins over one of the same name, and says so only when its bytes differ', async () => {
+    const same = await readFile(path.join(root, 'pkg/src/a.ts'), 'utf8')
+    expect((await grafted([file('a.ts', same)])).shadowed).toEqual([])
+    const tree = await grafted([file('a.ts', 'another a')])
+    expect(names(tree, 'pkg/src')).toEqual(['a.ts', 'b.ts'])
+    expect(tree.shadowed).toEqual(['pkg/src/a.ts'])
   })
 })
 
@@ -238,9 +247,13 @@ describe('an upstream output nested under another upstream Tree graft', () => {
       workspaceRoot: ws,
       paths: [],
       expected: new Map(),
-      treeGrafts: [install],
-      fileGrafts: [
-        { path: 'app/node_modules/.prisma/client.js', digest: client, isExecutable: false },
+      upstream: [
+        {
+          trees: [install],
+          files: [
+            { path: 'app/node_modules/.prisma/client.js', digest: client, isExecutable: false },
+          ],
+        },
       ],
     })
     expect(listing(tree)).toEqual([
@@ -261,7 +274,9 @@ describe('an upstream output nested under another upstream Tree graft', () => {
       workspaceRoot: ws,
       paths: [],
       expected: new Map(),
-      treeGrafts: [{ path: 'app/node_modules/.prisma', root: clientDir, children: [] }, install],
+      upstream: [
+        { trees: [{ path: 'app/node_modules/.prisma', root: clientDir, children: [] }, install] },
+      ],
     })
     expect(listing(tree)).toEqual([
       'app/node_modules/.prisma/client.js',
@@ -274,7 +289,7 @@ describe('an upstream output nested under another upstream Tree graft', () => {
       workspaceRoot: ws,
       paths: ['app/node_modules/.prisma/client.js'],
       expected: new Map(),
-      treeGrafts: [install],
+      upstream: [{ trees: [install] }, { local: ['app/node_modules/.prisma/client.js'] }],
     })
     expect(listing(tree)).toEqual([
       'app/node_modules/.prisma/client.js',
@@ -289,22 +304,57 @@ describe('an upstream output nested under another upstream Tree graft', () => {
       workspaceRoot: ws,
       paths: ['lib/dist/tmp'],
       expected: new Map(),
-      treeGrafts: [install],
+      upstream: [{ trees: [install] }, { local: ['lib/dist/tmp'] }],
     })
     expect(listing(tree)).toEqual(['app/node_modules/liba/index.js', 'lib/dist/tmp/'])
   })
 
-  it('a declared input under it is still replaced and reported (control)', async () => {
+  it('of two tasks that write one name, the later one is read, whatever each left', async () => {
+    const digest = sha256(bytes('later'))
+    const dirOf = (name: string): Directory => ({
+      files: [{ name, digest, is_executable: false }],
+      directories: [],
+      symlinks: [],
+    })
+    await mkdir(path.join(ws, 'o'), { recursive: true })
+    await writeFile(path.join(ws, 'o', 'x'), 'here')
+    const kinds = {
+      file: [{ files: [{ path: 'o/x', digest, isExecutable: false }] }, ['o/x']],
+      link: [{ symlinks: [{ path: 'o/x', target: 't' }] }, ['o/x -> t']],
+      tree: [{ trees: [{ path: 'o/x', root: dirOf('in'), children: [] }] }, ['o/x/in']],
+      whole: [{ trees: [{ path: 'o', root: dirOf('x'), children: [] }] }, ['o/x']],
+      local: [{ local: ['o/x'] }, ['o/x']],
+    } satisfies Record<string, [UpstreamOutputs, string[]]>
+    const got: Record<string, unknown> = {}
+    const want: Record<string, unknown> = {}
+    for (const [a, [first]] of Object.entries(kinds))
+      for (const [b, [last, names]] of Object.entries(kinds)) {
+        if (a === b) continue
+        const tree = await buildInputTree({
+          workspaceRoot: ws,
+          paths: ['o/x'].filter(() => a === 'local' || b === 'local'),
+          upstream: [first, last],
+        })
+        got[`${a} then ${b}`] = listing(tree)
+        want[`${a} then ${b}`] = names
+      }
+    expect(got).toEqual(want)
+  })
+
+  it('a declared input under it stays beside it', async () => {
     const tree = await buildInputTree({
       workspaceRoot: ws,
       paths: ['app/node_modules/.prisma/client.js'],
       expected: new Map([
         ['app/node_modules/.prisma/client.js', '9a4b5e0e5f0d0f0bd2a4b8b5d3f2d6c0f36f1f7a'],
       ]),
-      treeGrafts: [install],
+      upstream: [{ trees: [install] }],
     })
-    expect(listing(tree)).toEqual(['app/node_modules/liba/index.js'])
-    expect(tree.shadowed).toEqual(['app/node_modules'])
+    expect(listing(tree)).toEqual([
+      'app/node_modules/.prisma/client.js',
+      'app/node_modules/liba/index.js',
+    ])
+    expect(tree.shadowed).toEqual([])
   })
 })
 
@@ -338,7 +388,12 @@ describe('the input tree is canonical, and encodeDirectory is what makes it so',
     { path: 'mid.js', digest: d('m'), isExecutable: false },
   ]
   const build = (fileGrafts: typeof grafts) =>
-    buildInputTree({ workspaceRoot: root, paths: ['a/one.txt'], ensureDirs: [''], fileGrafts })
+    buildInputTree({
+      workspaceRoot: root,
+      paths: ['a/one.txt'],
+      ensureDirs: [''],
+      upstream: [{ files: fileGrafts }],
+    })
 
   it('graft ORDER does not move the tree digest', async () => {
     const forward = await build(grafts)

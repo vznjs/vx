@@ -29,6 +29,7 @@ export function markAllowed(o: TaskOutcome): TaskOutcome {
     o.sandboxFailed === true ||
     o.restoreFailed === true ||
     o.fetchFailed === true ||
+    o.executorFailed === true ||
     isKeyFailed(o) ||
     outputsFailedOf(o) !== undefined ||
     (o.sandbox?.violations ?? 0) > 0

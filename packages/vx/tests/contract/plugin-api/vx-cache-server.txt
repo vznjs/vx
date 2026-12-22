@@ -11,6 +11,8 @@ export const DEFAULT_LIMITS: Limits = {
   maxCheckHashes: 500,
   maxUploadBytes: 100_000_000,
 }
+== const DURATION_HEADER (src/protocol.ts)
+export const DURATION_HEADER = 'vx-duration-ms'
 == const LIMIT_HEADERS (src/protocol.ts)
 export const LIMIT_HEADERS = {
   maxCheckHashes: 'vx-max-check-hashes',
@@ -21,15 +23,24 @@ export const SCOPE_HEADER = 'vx-scope'
 == function createCacheServer (src/server.ts)
 export function createCacheServer(opts: ServerOptions): (req: Request) => Promise<Response>
 == type Blob (src/store.ts)
-export interface Blob {
+export interface Blob extends Held {
   readonly body: ReadableStream<Uint8Array>
-  readonly size: number
 }
 == type Blobs (src/store.ts)
 export interface Blobs {
-  put(name: string, body: ReadableStream<Uint8Array>, size: number): Promise<void>
+  put(
+    name: string,
+    body: ReadableStream<Uint8Array>,
+    size: number,
+    durationMs?: number,
+  ): Promise<void>
   get(name: string): Promise<Blob | null>
-  size(name: string, bucket?: boolean): Promise<number | null>
+  head(name: string, bucket?: boolean): Promise<Held | null>
+}
+== type Held (src/store.ts)
+export interface Held {
+  readonly size: number
+  readonly durationMs?: number
 }
 == type Limits (src/server.ts)
 export interface Limits {

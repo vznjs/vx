@@ -109,7 +109,8 @@ tool may lack (affected, timeout, retries, persistent tasks, watch, a
 package manager…). What a step uses is added on its own: an install
 needs a package manager, a selector or `only` a filter, `force` forcing,
 a `report` of CPU time, memory, output size or duration the tool's
-report of it, and so on (`needsOf` in `src/spec.ts`). A tool
+report of it, an `affected` step with no `base` the tool's own reading of
+the CI job, and so on (`needsOf` in `src/spec.ts`). A tool
 without the feature scores the case N/A, and its adapter's `lacks` says
 why in one sentence the site shows. N/A is only for a feature the tool
 does not have at all: a tool that has the feature but does it its own way
@@ -131,10 +132,11 @@ mean the same thing, the adapter uses the one its docs teach:
   in turbo.json each; a task without a command has no script. A dependency
   on a persistent task is `with`, the way Turborepo's docs keep one running
   beside a task (it refuses `dependsOn` there). Runs pass `--summarize`; the report is its run summary.
-  Watch is `turbo watch`.
+  A project's tags are in its own turbo.json. Watch is `turbo watch`.
 - **Nx**: an `nx:run-commands` target per task (`nx:noop` without a command); each task's inputs are a
   named input, and each `^task` in `dependsOn` adds the dependency's own
-  (`^build-inputs`, Nx's `^production` idiom). The report is the cache's
+  (`^build-inputs`, Nx's `^production` idiom). A task with dependencies also
+  names their files (`dependentTasksOutputFiles`). A dry run is `--graph=stdout`. The report is the cache's
   `run.json`. Watch is `nx watch --all --initialRun -- nx run-many -t
 <task>`, with the daemon it needs on.
 - **Vite Task**: `run.tasks` in each project's vite.config.ts (an empty

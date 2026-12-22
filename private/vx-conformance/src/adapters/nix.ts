@@ -396,6 +396,7 @@ export const nix: Adapter = {
     'ready-port': 'A derivation is a build that ends: nothing waits for a port.',
     // nix-build builds the attributes it is named, and what a derivation needs first.
     affected: 'nix-build builds the attributes it is named: no git change selects them.',
+    'affected-ci': 'nix-build builds the attributes it is named: no git change selects them.',
     filter: 'nix-build builds the attributes it is named: no filter picks them.',
     'select-walk': 'nix-build builds the attributes it is named: no selector walks to dependents.',
     'select-dir': 'nix-build builds the attributes it is named: no directory picks them.',

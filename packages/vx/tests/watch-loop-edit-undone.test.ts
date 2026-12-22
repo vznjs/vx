@@ -7,8 +7,8 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, it } from 'bun:test'
-import { startWatch, until, type Watch } from './helpers/watch-loop.js'
+import { afterEach, expect, it } from 'bun:test'
+import { SETTLE_MS, startWatch, until, type Watch } from './helpers/watch-loop.js'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
 
 const made: string[] = []
@@ -62,3 +62,43 @@ it('an input edited and put back during a cycle starts the next cycle', async ()
   await until(() => w.err().includes('the next cycle runs on it'), 'the drift warning')
   await until(async () => (await out()) === 'B\n', 'the output built from B again')
 }, 60_000)
+
+// The re-check before a save is what found the edit: a task that failed or
+// saves nothing makes none, and its result stood for files no longer there.
+for (const cached of [true, false])
+  for (const exit of [0, 1]) {
+    if (cached && exit === 0) continue // The case above.
+    it(`an input edited and put back while a ${cached ? 'cached' : 'uncached'} task that exits ${exit} runs starts the next cycle, once`, async () => {
+      const root = await makeWorkspace({ prefix: 'vx-watch-edit-undone-' })
+      const outside = await mkdtemp(path.join(os.tmpdir(), 'vx-watch-edit-undone-out-'))
+      made.push(root, outside)
+      const gate = path.join(outside, 'gate')
+      const log = path.join(outside, 'log')
+      const dir = await addProject(
+        root,
+        'app',
+        `export default { tasks: { check: {
+          exec: { command: 'cat src/a.txt >> ${log}; while [ -f ${gate} ]; do sleep 0.02; done; exit ${exit}' },
+          inputs: { files: ['src/**'] },${cached ? ' outputs: { files: [] }, cache: true,' : ''}
+        } } }`,
+      )
+      const src = path.join(dir, 'src', 'a.txt')
+      const read = async (): Promise<string> => await readFile(log, 'utf8').catch(() => '')
+      await mkdir(path.join(dir, 'src'), { recursive: true })
+      await writeFile(src, 'A\n')
+      watch = startWatch(root, ['--all'], {}, 'check')
+      const w = watch
+      await until(() => w.out().includes('watching '), 'the watching marker')
+      await writeFile(gate, '')
+      await writeFile(src, 'B\n')
+      await until(async () => (await read()) === 'A\nB\n', 'the cycle for B')
+      await writeFile(src, 'C\n')
+      await Bun.sleep(300)
+      await writeFile(src, 'B\n')
+      await Bun.sleep(300)
+      await rm(gate)
+      await until(async () => (await read()) === 'A\nB\nB\n', 'the cycle for the undone edit')
+      await Bun.sleep(SETTLE_MS)
+      expect(await read()).toBe('A\nB\nB\n')
+    }, 60_000)
+  }

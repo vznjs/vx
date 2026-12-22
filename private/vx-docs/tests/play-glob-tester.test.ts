@@ -8,6 +8,7 @@ import {
   compileGlob,
   outputRequired,
   parsePatterns,
+  refusals,
   render,
   resolveInputs,
   resolveOutputs,
@@ -139,10 +140,31 @@ describe('inputs', () => {
     expect(r.patterns[1]!.ignoredReached).toEqual(['.env'])
   })
 
-  it("never takes the task's own outputs, even named outright", () => {
-    const r = web('dist/**', 'dist')
-    expect(r.files).toEqual([])
+  it("never takes the task's own outputs", () => {
+    const r = web('{src,dist}/**')
+    expect(r.files).toEqual(web('src/**').files)
     expect(r.patterns[0]!.ownOutputs).toContain('dist/index.html')
+  })
+
+  it('reads a trailing slash after a star as the tree under it', () => {
+    expect(web('src/**/').files).toEqual(web('src/**').files)
+    expect(web('**/**').files).toEqual(web('**').files)
+    expect(web('src/**', 'package.json', '!src/**/*').patterns[0]!.refusal).toBeDefined()
+  })
+
+  // Each was "fine" here and refused by `vx lock` (2026-12-22: 23 of 120
+  // random lists).
+  it('refuses the lists vx lock refuses as a whole', () => {
+    const why = (mode: 'inputs' | 'outputs', ...entries: string[]) =>
+      refusals(entries, mode).map((r) => r?.replace(/^.*?(negation|taken back|own \S+|$).*$/, '$1'))
+    expect(why('inputs', 'src/**', 'dist/**')).toEqual([undefined, 'own output'])
+    expect(why('inputs', '!src/**')).toEqual(['negation'])
+    expect(why('inputs', 'src/**', '!src')).toEqual(['taken back', undefined])
+    expect(why('inputs', '{src,test}/**', '!src')).toEqual(['taken back', undefined])
+    expect(why('outputs', 'dist/index.js', '!dist')).toEqual(['taken back', undefined])
+    expect(why('outputs', '**')).toEqual(['own vx.config.ts'])
+    expect(why('outputs', '**', '!vx.config.ts')).toEqual([undefined, undefined])
+    expect(why('inputs', '**', '!src', '!dist')).toEqual([undefined, undefined, undefined])
   })
 
   it('walks an ignored directory a glob is rooted in', () => {

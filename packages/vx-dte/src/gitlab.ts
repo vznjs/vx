@@ -7,7 +7,7 @@
 // names, at the run's commit (`VX_DTE_SHA`). Each proves itself by the
 // run's secret: one made for the run is passed, one the user set is not.
 
-import { refuseUnknownOptions, type PluginOptionKinds } from '@vzn/vx'
+import { refuseUnknownOptions, type PluginOptionKinds, ui } from '@vzn/vx'
 import type { DteAdapter, WorkerSpawn } from './plugin.js'
 import { printable } from './printable.js'
 
@@ -22,6 +22,42 @@ export function gitlab(options: GitlabOptions = {}): DteAdapter {
   refuseUnknownOptions('gitlab()', options, KEYS)
   // The workers asked in one tick, by size: the run asks a wave at once.
   const waves = new Map<string, { workers: WorkerSpawn[]; sent: Promise<void> }>()
+  // Each pipeline's workers, by slot, whose job has not ended: one that
+  // fails before it joins (checkout, install, no runner) told the run nothing.
+  const watched = new Map<number, Map<number, WorkerSpawn>>()
+  let watch: ReturnType<typeof setTimeout> | undefined
+  let closed = false
+  let warned = false
+  const look = (ms: number): void => {
+    watch = setTimeout(() => {
+      void Promise.all(
+        [...watched].map(async ([id, workers]) => {
+          const jobs = await jobsOf(id).catch((err: unknown) => {
+            const why = err instanceof Error ? err.message : String(err)
+            if (!warned && !closed)
+              ui.say('warn', `[vx] gitlab(): reading pipeline ${id}'s jobs failed: ${why}`)
+            warned = true
+            return undefined
+          })
+          for (const j of jobs ?? []) {
+            // `vx-worker small: [2]`: a matrix job is named for its values.
+            const slot = Number(/\[(?:.*, )?(\d+)\]$/.exec(j.name)?.[1])
+            const a = workers.get(slot)
+            if (closed || a === undefined || !ENDED.has(j.status)) continue
+            workers.delete(slot)
+            a.exited(
+              `job ${printable(j.status)}${j.failure_reason ? ` (${printable(j.failure_reason)})` : ''}${j.web_url ? `: ${printable(j.web_url)}` : ''}`,
+            )
+          }
+          if (workers.size === 0) watched.delete(id)
+        }),
+      ).then(() => {
+        if (watched.size > 0 && !closed) look(Math.min(2 * ms, WATCH_MAX_MS))
+        else watch = undefined
+      })
+    }, ms)
+    watch.unref()
+  }
   return {
     init: async (setup) => (await import('./init.js')).gitlabInit(options, setup),
 
@@ -32,7 +68,11 @@ export function gitlab(options: GitlabOptions = {}): DteAdapter {
         const workers: WorkerSpawn[] = []
         const sent = Promise.resolve().then(() => {
           if (waves.get(a.size) === mine) waves.delete(a.size)
-          return trigger(workers)
+          return trigger(workers).then((id) => {
+            if (id === undefined || closed) return
+            watched.set(id, new Map(workers.map((w) => [slotOf(w), w])))
+            if (watch === undefined) look(WATCH_FIRST_MS)
+          })
         })
         const mine = { workers, sent }
         wave = mine
@@ -57,23 +97,51 @@ export function gitlab(options: GitlabOptions = {}): DteAdapter {
         ? crypto.randomUUID()
         : undefined
     },
+
+    async close() {
+      closed = true
+      clearTimeout(watch)
+    },
+  }
+}
+
+interface GitlabJob {
+  readonly name: string
+  readonly status: string
+  readonly failure_reason?: string | null
+  readonly web_url?: string | null
+}
+
+const ENDED = new Set(['success', 'failed', 'canceled', 'skipped'])
+/** A triggered pipeline's jobs are first read this soon, then twice as late each time, up to `WATCH_MAX_MS`. */
+const WATCH_FIRST_MS = 2_000
+const WATCH_MAX_MS = 30_000
+
+/** Pipeline `id`'s jobs, by the run's own job token: a project may refuse it (`READ_JOBS`). */
+async function jobsOf(id: number): Promise<GitlabJob[]> {
+  const { CI_API_V4_URL: base, CI_PROJECT_ID: project, CI_JOB_TOKEN: token } = process.env
+  const all: GitlabJob[] = []
+  for (let page = 1; ; page++) {
+    const res = await fetch(
+      `${base}/projects/${project}/pipelines/${id}/jobs?per_page=100&page=${page}`,
+      { headers: { 'JOB-TOKEN': token! }, signal: AbortSignal.timeout(10_000) },
+    )
+    if (!res.ok) throw new Error(`${res.status} ${printable((await res.text()).slice(0, 200))}`)
+    const jobs = (await res.json()) as unknown
+    if (!Array.isArray(jobs)) return all
+    all.push(...jobs.filter((j): j is GitlabJob => typeof j?.name === 'string'))
+    if (jobs.length < 100) return all
   }
 }
 
 /** One pipeline for a wave of one size's workers. */
-async function trigger(workers: readonly WorkerSpawn[]): Promise<void> {
-  const {
-    CI_API_V4_URL: base,
-    CI_PROJECT_ID: project,
-    CI_JOB_TOKEN: token,
-    CI_COMMIT_SHA: sha,
-  } = process.env
-  if (!base || !project || !token || !sha) {
+async function trigger(workers: readonly WorkerSpawn[]): Promise<number | undefined> {
+  const { CI_API_V4_URL: base, CI_PROJECT_ID: project, CI_JOB_TOKEN: token } = process.env
+  if (!base || !project || !token) {
     const missing = Object.entries({
       CI_API_V4_URL: base,
       CI_JOB_TOKEN: token,
       CI_PROJECT_ID: project,
-      CI_COMMIT_SHA: sha,
     }).flatMap(([k, v]) => (v ? [] : [k]))
     throw new Error(`gitlab(): not in a GitLab job (${missing.join(', ')})`)
   }
@@ -82,7 +150,7 @@ async function trigger(workers: readonly WorkerSpawn[]): Promise<void> {
   // A merge request's pipeline is of its source branch; any other, of its
   // ref. Once a merged request's source branch is deleted mid-run
   // (GitLab's default), GitLab answers 400 "Reference not found": its
-  // target's file then, as github() does; the workers check out `sha` either way.
+  // target's file then, as github() does; the workers check out the run's commit either way.
   const refs = [
     process.env['CI_MERGE_REQUEST_SOURCE_BRANCH_NAME'] || process.env['CI_COMMIT_REF_NAME']!,
     process.env['CI_MERGE_REQUEST_TARGET_BRANCH_NAME'],
@@ -95,7 +163,7 @@ async function trigger(workers: readonly WorkerSpawn[]): Promise<void> {
     ...env,
     ...(secret === undefined || process.env['VX_DTE_SECRET'] ? {} : { VX_DTE_SECRET: secret }),
     VX_DTE_SIZE: first.size,
-    VX_DTE_SHA: sha,
+    VX_DTE_SHA: first.head ?? first.commit,
     VX_DTE_PICK: `/^(${slots.map(([s]) => s).join('|')})$/`,
     VX_DTE_IDS: slots.map(([s, id]) => `${s}=${id}`).join(' '),
   }
@@ -109,7 +177,11 @@ async function trigger(workers: readonly WorkerSpawn[]): Promise<void> {
       body: form,
       signal: AbortSignal.timeout(10_000),
     })
-    if (res.ok) return
+    if (res.ok) {
+      // quiet: an answer naming no pipeline leaves its jobs unwatched
+      const said = (await res.json().catch(() => undefined)) as { id?: unknown } | null | undefined
+      return typeof said?.id === 'number' ? said.id : undefined
+    }
     const text = printable((await res.text()).slice(0, 200))
     if (res.status === 400 && text.includes('Reference not found') && refs[i + 1]) continue
     // GitLab.com's new projects let no one set pipeline variables (17.7),

@@ -131,3 +131,75 @@ it("a carried server's readiness is bounded by the run's timeout", async () => {
     await rm(root, { recursive: true, force: true })
   }
 }, 60_000)
+
+/** One run of `app#use` over a `servers` executor whose `execute` is `answer`. */
+async function runUse(answer: string, tasks: string): Promise<{ code: number; out: string }> {
+  const root = await makeWorkspace({ prefix: 'vx-carried-srv-u-' })
+  try {
+    const far = `{ executor() { return {
+  name: 'far',
+  capabilities: { remote: true, servers: true },
+  execute: async (req) => {
+    const ran = { exitCode: 0, durationMs: 1, stdout: '', stderr: '', violations: [] }
+    ${answer}
+  },
+} } }`
+    await Bun.write(
+      path.join(root, '.vx/workspace.mjs'),
+      localWorkspaceSource([pluginSource('org/far', far)]),
+    )
+    await addProject(root, 'app', {
+      config: `export default { tasks: {
+  srv: { exec: { command: 'echo up && sleep 60', persistent: { readyWhen: 'up' } }, inputs: { files: [] } },
+  ${tasks}
+} }`,
+    })
+    const p = Bun.spawnSync({
+      cmd: [
+        process.execPath,
+        path.resolve(import.meta.dir, 'helpers', 'vx-locked.ts'),
+        'run',
+        'app#use',
+      ],
+      cwd: root,
+      stdout: 'pipe',
+      stderr: 'pipe',
+      env: { ...process.env, NO_COLOR: '1', CI: '' },
+    })
+    return { code: p.exitCode, out: p.stdout.toString() + p.stderr.toString() }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}
+
+// The failed test crashed its server; its retry found the server dead, and
+// the run said the test was skipped, its output and its exit lost.
+it('a test that failed stays failed when its retry finds the server dead', async () => {
+  const { code, out } = await runUse(
+    `globalThis.tries = (globalThis.tries ?? 0) + 1
+    if (globalThis.tries === 1) {
+      req.onStdout?.('2 tests failed\\n')
+      return { ...ran, exitCode: 6, stdout: '2 tests failed\\n' }
+    }
+    return { ...ran, exitCode: 1, stderr: 'srv died\\n', deadServers: [{ taskId: 'app#srv', exitCode: 5, began: false }] }`,
+    `use: { dependsOn: ['srv'], exec: { command: 'true', retries: 1 }, inputs: { files: [] } },`,
+  )
+  expect([code, /tasks +(.*)/.exec(out)?.[1]?.trim()]).toEqual([1, '2 failed · 2 total'])
+  expect(out).toContain('2 tests failed')
+  expect(out).toContain('exit 6')
+  expect(out.match(/\[vx\] srv died/g)).toHaveLength(1)
+}, 60_000)
+
+// Its dependant was skipped behind a failed build, so no machine started it:
+// the run counted it as a success.
+it('a carried server no machine was sent is in no count', async () => {
+  const { code, out } = await runUse(
+    `return { ...ran, exitCode: 4 }`,
+    `build: { exec: { command: 'true' }, inputs: { files: [] } },
+  use: { dependsOn: ['srv', 'build'], exec: { command: 'true' }, inputs: { files: [] } },`,
+  )
+  expect([code, /tasks +(.*)/.exec(out)?.[1]?.trim()]).toEqual([
+    1,
+    '1 failed · 1 skipped · 2 total',
+  ])
+}, 60_000)

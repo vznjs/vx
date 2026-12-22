@@ -163,6 +163,7 @@ it('a save reads a folder its tasks share once, however many list it', async () 
     linked: () => false,
     nested: () => false,
     prefixes: ['src'],
+    below: () => true,
     literals: [],
   }
   // Listed after every write here: only a read finds nothing new.
@@ -222,6 +223,7 @@ it('a file added while a save awaits is seen by the tasks it asks after', async 
     linked: () => false,
     nested: () => false,
     prefixes: ['src'],
+    below: () => true,
     literals: [],
   }
   await Bun.sleep(50)

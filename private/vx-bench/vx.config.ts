@@ -173,6 +173,17 @@ export default defineProject({
       },
     },
 
+    // real-repos.yml's last job: each repo ran in a job of its own.
+    'bench.real.merge': {
+      description: 'real/merge-rows.ts: the row each repo’s job measured → real-repos.json',
+      dependsOn: ['install'],
+      exec: {
+        command: 'bun real/merge-rows.ts real-repos.json real-repos-parts/*/real-repos.json',
+        env: NO_TRANSPILER_CACHE,
+        sandbox: { allow: { read: ['**/*'], write: ['real-repos.json'] } },
+      },
+    },
+
     'bench.site': {
       description: 'every runner of the head-to-head, the rows the site reads',
       // Named, not `bench.*`: that took bench.real, and the Bench job ran

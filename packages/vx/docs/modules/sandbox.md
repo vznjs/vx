@@ -384,7 +384,8 @@ export function namedPath(grant: string): string | undefined
 // A path with its existing prefix realpath'd and the rest re-appended.
 export function toRealPath(p: string): string
 // toRealPath for one judgement of a finished task's records: each path once.
-export function realPathOnce(): (p: string) => string
+// Without `throughDangling`, a link to nothing stays as spelled.
+export function realPathOnce(throughDangling?: boolean): (p: string) => string
 export function absolutize(p: string, cwd?: string): string
 // `p` is `dir` or below it, by path (a name-prefix sibling is not): the
 // one copy of the check the sandbox code makes.
@@ -444,6 +445,7 @@ export function punchWritePaths(
   readPath: string,
   writePaths: readonly string[],
   reachable?: (real: string) => boolean, // may a linked child's target (or a grant under it) be reached
+  whole?: { cwd: string; dirs: Set<string> }, // filled with the large folders left one mount
 ): string[]
 // Linux: the links a punch handed over as read grants, taken out of
 // `allowRead` as `[text, at]` and laid by vx with `--symlink` before
@@ -479,6 +481,7 @@ export function withRootWalls(
   wrapped: string,
   rootWrite,
   reads: readonly string[],
+  after?: { tag: string; mounts: readonly string[]; links: readonly string[] }, // what vx lays after the walls
 ): { wrapped: string; unmasked: string[] }
 // `allow.writeRoot`: the root's config files SRT keeps read-only, there and not
 export function rootConfigPaths(root: string): { present: string[]; missing: string[] }
@@ -987,7 +990,7 @@ a host with IPv6 is untouched (B-22).
 ### The observer (Linux, 2026-11-18)
 
 A sandboxed task's command runs under `vx-observe`, vx's own program
-(`vx-sandbox/src/observe/vx-observe.c`, 18 KB, no libc), where it ran under
+(`vx-sandbox/src/observe/vx-observe.c`, 25 KB, no libc), where it ran under
 strace. It installs a seccomp filter on the command that hands each file
 call the report reads to a supervisor (`SECCOMP_RET_USER_NOTIF`), which
 lets every call through unchanged: bwrap's mounts enforce, this reports.
@@ -1001,6 +1004,11 @@ Python make about 60 calls between fork and exec, so each spawn cost
 and 283 ms under the observer (min of 3, 4 cores, 2026-11-17).
 
 What it writes to descriptor 5, the log vx reads at the task's end:
+
+A call that says what an earlier one said is not written again, unless a
+write came between: a suite asking for the same few missing files left a
+log of 259 MB, which vx read whole. 300,000 opens of one file took 13.6 s
+and take 3.4 s (2026-12-22).
 
 - a read call that will fail (`openat`, `open`, `execve`, `access`,
   `faccessat`, `faccessat2`, `readlink`, `readlinkat`, `chdir`, and a
@@ -1029,6 +1037,13 @@ What it writes to descriptor 5, the log vx reads at the task's end:
   `openat2` for no read. Under the strace fallback no record holds the
   flags, so there a refused truncating open before a time change is
   still read as a touch.
+- after a write's or a refused read's line, when a link on the way takes
+  the path elsewhere, `R "<path>" "<real path>"`: `ledTo` reads them. A
+  test that links files into its temp folder removes the links before vx
+  looks.
+- `cpu used <ms>` before the exit status: what the command and all it
+  waited for used. A look every 250 ms misses a short task, and the pid
+  namespace hides the rest from the wait outside (`cpuInBox`).
 - each folder opened (with or without `O_DIRECTORY`, not `O_PATH`) that will open, as
   `L "<path>"`: `listedFolders` reads them, and a failed task's note names
   each one its mounts show only in part, with what it hid. A folder above
@@ -1076,16 +1091,29 @@ supervisor's child, since a process reads another's memory only as its
 ancestor (Yama). vx signals the command's process group, which holds all
 three, so the first two block every signal.
 
+A call that waits for the supervisor ends with EINTR when a signal lands
+whose handler has no SA_RESTART. dash's SIGCHLD handler is one: `[ -f x ]`
+said no for a file that is there whenever a background job ended, and the
+green task was saved (2026-12-22). So a process that sets such a handler
+is seized (`ptrace`), and a signal that broke off a call no one had picked
+up is held until the call is made again. Any other signal goes through:
+Python counts on EINTR to run its handlers.
+
+In a sandbox the process ids start at a random one: every box counted from
+1, and two tools naming a temporary file by their id in a shared cache
+broke each other's. Root sets the count; an ordinary user's box only uses
+up a few ids, so two can still meet. Root is refused the machine's
+settings in `/proc` too, which the kernel guards by their owner alone.
+
 Where the sandbox cannot mount its own `/proc` (an unprivileged
 container), `/proc` names processes by an outer namespace's pids. The
 supervisor then finds a caller there through a descriptor of it
-(`pidfd_open`, `PIDFD_THREAD`; its fdinfo holds that pid), which needs
-Linux 6.9.
+(`pidfd_open`; its fdinfo holds that pid): of the thread, or before Linux
+6.9 of its process.
 
 It says why and exits 125 before it runs anything where it cannot work:
 a kernel before 5.5 (no `SECCOMP_USER_NOTIF_FLAG_CONTINUE`), a listener
-refused (a seccomp profile, or another listener above vx), a foreign
-`/proc` on a kernel before 6.9. vx probes it once per run on a shell that
+refused (a seccomp profile, or another listener above vx). vx probes it once per run on a shell that
 opens a path no host has, and trusts it only with that refused open in
 its report. `scripts/check-binary.ts` holds its own sandbox to the observer,
 which is where CI's arm64 worker proves the arm64 build. Refused there,
@@ -1406,6 +1434,27 @@ metadata is the residual stale-hit risk of a file grant at a project's
 root; grant a directory for outputs and the siblings are not in the
 sandbox at all.
 
+### Many mounts are one (Linux)
+
+bwrap's time grows by the square of its mounts, and past about 2,000 the
+line is too long. So where many entries of one folder would each be a
+mount, vx mounts one folder (2026-12-22):
+
+- `readViews`: read grants of many files in a folder show a folder of vx's
+  own that holds copies of them (a reflink where the disk has them, their
+  mode and time kept), never hard links: a link changes the file's ctime,
+  which read as an edit while the task ran. A file over 1 MiB is mounted
+  over its placeholder.
+- `punchWritePaths` with `MANY_ENTRIES` (64): a write grant in a larger
+  folder keeps the folder one read-only mount under it (`wholeFirst`).
+  `node_modules/.cache/x/` beside 1,800 packages took 8.2 s a task and
+  takes 0.09 s.
+- `wallViews`: under `writeRoot`, a folder of more than 100 projects is one
+  mount of empty folders by their names.
+- A grant under `/dev` is bound after bwrap's own `/dev` (`withDevices`).
+- A command whose quoting would outgrow one argument runs from a file in
+  the task's temp directory (`besideTheLine`).
+
 ### A write grant cannot be removed (Linux)
 
 A directory grant is a bind mount, and a mount point cannot be removed or
@@ -1420,28 +1469,23 @@ down as `ownedOutputs`) is copied as hard links (`linkTree`) into
 the task's directory under the mask, and the other grants bind into it
 as before. The output directory is a plain directory there. What the
 task writes beside it lands in the staging, is reported (no grant covers
-it) and goes with the staging. After the task, each staged directory is
-renamed over the host's; if the task removed it and made none, the
-host's goes too. Where overlayfs refuses to move the host's (EXDEV: a
-container whose `dist` an earlier image layer holds), the host's is
-removed and the task's takes its place. A failed rename throws, so the task fails rather than
-saving stale bytes, once the attempt's trace log and records are let go.
-The host's directory is not moved while the task runs: a concurrent
-task reading it still sees it, and a killed run's staging, which holds
-only links, is swept as a restore's is (`sweepStaging`; one this user
-cannot remove, another user's, is left and the run goes on). The restore sets
-each host directory aside in the staging (`.host-<name>`) before the
-task's takes its place, naming it first in a list beside the staging
-(`<staging>.put-back`, `stagePutBack`): a run killed between the two
-renames has the sweep put it back where nothing took its place. The list
-is never in the staging, the task's writable directory: one it planted
-there named any absent path for the sweep to fill. A read-only directory (a task's
-`chmod 555`, or the host's from the last run) changes parent only with
-write on itself, so its owner's is opened for the rename and closed after
-(`renameDirAcross`), and the staging is removed with its read-only
+it) and goes with the staging. After the task, the host's
+directory takes what the staged one holds (`settleInto`), entry by entry,
+and stays the folder it was: after a rename a server standing in it, or a
+watcher of it, held the old, deleted one (2026-12-22). If the task removed
+it and made none, the host's goes too; a missing host directory gets the
+staged one by rename. Where the task left a file or a link in its place,
+or the staging itself was removed (a `git clean`), the task fails and says
+so. A failed step throws, so the task fails rather than saving stale
+bytes, once the attempt's trace log and records are let go. The host's
+directory is not touched while the task runs: a concurrent task reading it
+still sees it, and a killed run's staging, which holds only links, is
+swept as a restore's is (`sweepStaging`; one this user cannot remove,
+another user's, is left and the run goes on). A read-only directory (a
+task's `chmod 555`, or the host's from the last run) is opened for the
+move and closed after, and the staging is removed with its read-only
 directories opened (`removeStage`): refused, a non-root run failed and
-every later run failed sweeping it. A staging where a rename failed is
-kept for the next sweep to put the host's directory back. Directories are
+every later run failed sweeping it. Directories are
 not staged for a server, for a grant no output claims whole, for a
 mount point (a volume over `dist` cannot be renamed aside; one on the
 checkout's own disk is found in `/proc/self/mountinfo`), for a
@@ -1749,8 +1793,10 @@ skipped for loopback by `NO_PROXY` and by every browser, so a sandboxed
 e2e was refused by a server its dependency ran whatever it granted
 (2026-11-12). In front of the command, one
 `socat TCP4-LISTEN:<port>,bind=127.0.0.1,fork UNIX-CONNECT:<tmpdir>/vx-reach-<tag>-<port>.sock,retry=…`
-per port (and one on `[::1]` where the host has IPv6), then a wait
-until each listens; on the host, one
+per port (and one on `[::1]` where the host has IPv6). It listens once the server
+does (`watchReached`: vx looks at `/proc/net/tcp` every 100 ms and names
+the port through a pipe), so a client that waits for its server is refused
+until then; on the host, one
 `socat UNIX-LISTEN:<sock>,fork 'SYSTEM:sh <dial script> <port>'`, so a
 server on `::1` alone is reached as through a port bridge. Both sides
 are a port bridge's: spawned guarded, released and unlinked with it,
@@ -1787,6 +1833,13 @@ session existed: it found no bridge, the start then made one, and the
 socat outlived vx for good (an early Ctrl-C, 9 of 20 tries). `initSandbox`
 listens for both while it starts, and after a signal resets what the
 start finished (`sandbox-session-guard.unsafe.test.ts`).
+A run starts the runtime twice, for the probe and for its tasks, so after
+a signal in the first `arm()` starts no second (`cuts`), and the bridges a
+cut start made are ended by vx, since the runtime has dropped them
+(`guardWhileStarting`). While it starts they are on the guard's list as
+they appear, for a `kill -9`.
+Two `run()`s in one program share the session: each `takeSession()` is
+given back by a `resetSandbox()`, and the last one ends it.
 Pinned on Linux (`sandbox-port-bridge-ready.unsafe.test.ts`): a
 sandboxed task on a listed port answers the host.
 
@@ -1904,8 +1957,17 @@ export function withheldLinkLine(
 ): string
 
 export type WriteReach = 'none' | 'project' | 'workspace'
-export function undeclaredWriteReach(node: TaskNode, workspaceRoot: string): WriteReach
-export function commandWriteReach(node: TaskNode, workspaceRoot: string): WriteReach
+// `nested`: the projects inside the task's own; a grant into one reaches past it
+export function undeclaredWriteReach(
+  node: TaskNode,
+  workspaceRoot: string,
+  nested: readonly string[],
+): WriteReach
+export function commandWriteReach(
+  node: TaskNode,
+  workspaceRoot: string,
+  nested: readonly string[],
+): WriteReach
 export function grantedWriteGlobs(node: TaskNode): string[] | undefined
 export function mayWriteFingerprint(
   node: TaskNode,
@@ -1967,11 +2029,12 @@ export function mayWriteFingerprint(
   spelled through in the workspace is laid as a link
   (`dependencyReadLinks`, through `readGrantLinks`): SRT bound `real`
   alone, and the dependant met ENOENT at `out/`. On macOS seatbelt
-  still refuses the lookup through such a link. Past
+  still refuses the lookup through such a link. Off Linux, past
   `DEPENDENCY_BIND_BYTES` (64 KiB) of binds it throws a `UserError`
-  naming the dependencies: each bind is two paths on the wrap, one
-  argument to `sh -c` that holds 128 KiB on Linux, and 1,000 one-by-one
-  binds failed the spawn with E2BIG. The walk of a 10,000-file `dist/`
+  naming the dependencies: the wrap is one argument to `sh -c`. On Linux
+  many files of one folder are one mount (`readViews`), and a link to a
+  folder of outputs is laid as a link (`folderLinks`): bound, it would
+  show the files its target's outputs leave out. The walk of a 10,000-file `dist/`
   takes 4 ms. Asked when the task runs, after its dependencies ran or
   were restored.
 - `sweepPlaceholders` removes the placeholders the task never wrote

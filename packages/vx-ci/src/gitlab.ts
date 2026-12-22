@@ -4,6 +4,7 @@
 // costs nothing on a laptop.
 import { type BranchFacts, branchCacheScope, definePlugin, type VxPlugin } from '@vzn/vx'
 import { warnMissing } from './cache-scope.js'
+import { headParents } from './head-parents.js'
 
 export interface GitlabPluginOptions {
   /**
@@ -88,30 +89,11 @@ function baseOf(
   workspaceRoot: string,
 ): string | undefined {
   const event = value('CI_MERGE_REQUEST_EVENT_TYPE')
-  if (event === 'merge_train' && isMerge(workspaceRoot)) return 'HEAD^1'
+  if (event === 'merge_train' && headParents(workspaceRoot).length > 1) return 'HEAD^1'
   const diffBase = value('CI_MERGE_REQUEST_DIFF_BASE_SHA')
   if (event === 'merged_result' || event === 'merge_train')
     return value('CI_MERGE_REQUEST_TARGET_BRANCH_SHA') ?? diffBase
   return diffBase
-}
-
-/** Whether HEAD is a merge commit: its own parent lines, which a shallow clone keeps. */
-function isMerge(workspaceRoot: string): boolean {
-  let proc
-  try {
-    proc = Bun.spawnSync(['git', 'cat-file', 'commit', 'HEAD'], {
-      cwd: workspaceRoot,
-      stdin: 'ignore',
-      stdout: 'pipe',
-      stderr: 'ignore',
-    })
-  } catch {
-    // quiet: a local git, no remote: no git reads as no merge
-    return false
-  }
-  if (proc.exitCode !== 0) return false
-  const header = proc.stdout.toString().split('\n\n', 1)[0]!
-  return header.split('\n').filter((l) => l.startsWith('parent ')).length > 1
 }
 
 function scopeOf(

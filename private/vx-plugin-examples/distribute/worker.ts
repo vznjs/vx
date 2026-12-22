@@ -3,6 +3,7 @@
 // with a JSON line on stdout. A real DTE's worker is a CI job on another
 // machine; the contract it runs tasks through is the same.
 import { workerRuntime, type WorkerTask } from '@vzn/vx'
+import { lines } from './lines.ts'
 
 export type Order = { id: number; task: WorkerTask } | { id: number; cancel: true }
 
@@ -24,14 +25,9 @@ async function run(id: number, task: WorkerTask): Promise<void> {
   }
 }
 
-let buffered = ''
-for await (const chunk of Bun.stdin.stream()) {
-  buffered += new TextDecoder().decode(chunk)
-  for (let at = buffered.indexOf('\n'); at >= 0; at = buffered.indexOf('\n')) {
-    const order = JSON.parse(buffered.slice(0, at)) as Order
-    buffered = buffered.slice(at + 1)
-    if ('cancel' in order) stops.get(order.id)?.abort('SIGTERM')
-    else void run(order.id, order.task)
-  }
+for await (const line of lines(Bun.stdin.stream())) {
+  const order = JSON.parse(line) as Order
+  if ('cancel' in order) stops.get(order.id)?.abort('SIGTERM')
+  else void run(order.id, order.task)
 }
 await rt.close()

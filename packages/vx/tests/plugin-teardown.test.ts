@@ -357,6 +357,8 @@ describe('the lifecycle is reached on a run a signal stops', () => {
     proc.kill('SIGINT')
     const deadline = Date.now() + 10_000
     while (!(await lifecycle()).includes('teardown') && Date.now() < deadline) await Bun.sleep(20)
+    // Past the window a relayed copy of the first may come in (signal-relay.ts).
+    await Bun.sleep(100)
     proc.kill('SIGINT')
     expect(await proc.exited).toBe(130)
     expect(await lifecycle()).toEqual(['flush', 'teardown'])

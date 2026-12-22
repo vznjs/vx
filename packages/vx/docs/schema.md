@@ -20,8 +20,9 @@ The TypeScript types live in `src/config.ts` and are re-exported from
 │   ├── projects.lock      (`vx lock`: configs, each task once; committed)
 │   ├── dependencies.lock        (`vx lock`: edges and digests per project; committed)
 │   ├── .gitattributes           (both locks `linguist-generated eol=lf`; written when missing)
-│   ├── .gitignore               (`/cache`; written by `vx init` and the cache when missing)
-│   └── cache/                   (machine-local state; the only part git ignores)
+│   ├── .gitignore               (`/cache`, `/tmp`; written by `vx init` and the cache when missing)
+│   ├── cache/                   (machine-local state; git ignores it)
+│   └── tmp/                     (a run's scratch files; git ignores it)
 └── <any>/<dir>/
     ├── vx.config.ts             (this directory is a project; its tasks)
     └── vx.lock.json             (`vx lock`: its resolved config, pretty, for review)
@@ -119,8 +120,9 @@ refused. `vx lock` evaluates it once, from the workspace root.
 - Either form is fine: vx reads the object.
 - `@vzn/vx/config` is the schema alone (`src/config.ts`, which imports
   nothing). Your type checker checks that one file.
-- `@vzn/vx` instead would walk core's Bun-only sources and fail without
-  `@types/bun`.
+- `@vzn/vx` and every plugin package ship type files (`types/`), so your
+  type checker never walks their Bun source. With `skipLibCheck: true` no
+  `@types/bun` is needed.
 - `moduleResolution: "node"` (node10): `@vzn/vx/config` resolves under
   it, as under every other mode.
 - `tsconfig.json` with no `include` takes every `.ts` beside it,
@@ -560,8 +562,8 @@ as flaky still gets one more attempt.
   keys.
 - With neither set, a task the run history knows as **flaky** gets one
   more attempt when it fails.
-- Flaky means: its key passed before, or one of its keys failed after it
-  passed, or a pass took a retry.
+- Flaky means: its key failed and passed before, or one of its keys failed,
+  passed and failed again, or a pass took a retry.
 - The run history keeps that until a bounded `vx cache clean` drops what
   is over 30 days old.
 - Only a cached task has that record, and a timeout always fails.
@@ -657,7 +659,7 @@ Default: `true`.
   on this machine.
 - `@vzn/vx-dte` lifts that pin: each worker starts the server once, beside
   its dependants, and this machine never does.
-- A server with a `sandbox` or `exec.remote: false` still stays here.
+- A server with `exec.remote: false` still stays here.
 - `sandbox: { … }` pins a task here, and its dependants: the sandbox runs
   on this machine, and a boundary a worker does not enforce would pass
   without checking anything.
@@ -864,6 +866,8 @@ agent: {
   server up first.
   ```ts
   'dev:run': {
+    // Its libraries: built first, and in the key of `e2e` below.
+    dependsOn: ['^build'],
     exec: {
       command: 'vite --port 5173 --strictPort',
       persistent: { readyWhen: 'Local:' },
@@ -902,9 +906,8 @@ agent: {
   artifact went), and that task runs once it is ready.
 - A dependant whose key the server's writes could change is not probed
   ahead of it, so there the server still starts.
-- That is a dependant in the server's own project whose inputs the
-  server's write grants reach, or any there that reads or writes a file of
-  the project when the server is not sandboxed.
+- That is any dependant in the server's own project that reads or writes
+  a file of the project.
 - One keyed on `files: []` with no outputs, such as a server on top of
   it, is probed.
 - `vx run --dry` says so: such a server is `not started` (`not-started` in
@@ -1140,8 +1143,6 @@ interface ExecEnv {
   against your environment; the lock keeps the pattern as written.
 - Refused: `*` alone, a pattern with a character no name has (`A-*`),
   one that starts with a digit, and `?`, `[]` or `{}` anywhere.
-- So one an earlier task installed is the one a later task gets.
-- It names a binary on this machine, so it is not in the key.
 - Nothing else reaches the task. A host credential (`SSH_AUTH_SOCK`,
   `GITHUB_TOKEN`) arrives only when `inputs.env` or `passThrough` names
   it, or a pattern there matches it.
@@ -1339,6 +1340,7 @@ inputs?: InputsConfig
 | `runtime`          | a command's output, run in the project folder |
 | `workspaceRuntime` | a command's output, run once at the root      |
 | `tasks`            | which dependencies' keys count                |
+| `external`         | which of the project's external dependencies  |
 | `stability`        | what an input edited during the run does      |
 
 Default: none. A task without `inputs` has no key, and `cache` needs one.
@@ -1419,6 +1421,7 @@ Paths start at the project folder. vx always leaves out what git ignores, its ow
 - `src/.` reads as `src/`: a trailing `/.` is a trailing `/`.
 - `.` or `./` alone is refused: write `**`.
 - `!src` takes the whole `src` tree back out.
+- `!src/*.gen.ts` takes a generated `a.gen.ts` back out as a file. An output that is a folder with a dot in its name needs `!build/A.app/**`.
 - `['src/**', '!src/gen/**', 'src/gen/keep.ts']` is refused: a `!` entry subtracts wherever it sits, so `keep.ts` would never be an input.
 - So is `src/gen/*.ts` there, or after `!src/gen/*`: every file it matches is taken back.
 - So are `src/gen/` there, whose whole tree is, and `{src/gen,lib}/*.ts`, whose `src/gen` alternative is.
@@ -1491,6 +1494,7 @@ Paths start at the project folder. vx always leaves out what git ignores, its ow
 - An ignored input is hashed from disk and never stored or restored. A missing one is no input until it exists.
 - An ignored input's bytes differ per machine, so machines with different files miss each other's shared entries.
 - `**` or `src/**` (over a `src` holding a file git lists) still skips ignored files, so it never walks `node_modules`.
+- One exception: an ignored file in the `outputs` of a dependency that `inputs.tasks` leaves out is hashed. So `src/**` reads a generated `src/app.css` under a `*.css` rule.
 - An ignored file never selects a task under `--affected` on its own: only what git sees does. `vx watch` re-runs on an edit there.
 
 **Always left out**
@@ -1678,6 +1682,7 @@ Default: `[]`, no commands.
 - It runs at the workspace root, for a value that is the same for every project.
 - Its `PATH` leads with the root's `node_modules/.bin` only, not a project's: every project shares the value.
 - A task whose `exec.env.define` sets `PATH` runs it on that `PATH`, once per distinct value.
+- `--affected` never asks the command: a new answer selects no task. Name the file that decides it too, `workspaceFiles: ['.nvmrc']`.
 - A version manager's shim (nvm, Volta, mise, asdf) picks its version by the directory it runs in.
 - So a project with its own `.nvmrc`, `.tool-versions` or Volta pin needs `runtime: ['node -v']`. At the root, the probe answers the root's version, and a change to the project's pin replays the old output.
 - The rest is as in `runtime`: `sh -c`, run every time the key is needed, `vx lock` keeps the text, a non-zero exit or no answer within the task's timeout fails the task.
@@ -1917,8 +1922,8 @@ interface TaskOutputs {
 
 - `outputs` on a task with no `cache`: dependants' sandbox reads work the
   same. Nothing is saved or restored.
-- vx cleans them before each run, as for a cached task. `clean: false`
-  opts out.
+- vx cleans them before each run, as for a cached task, `--no-cache`
+  included. `clean: false` opts out.
 - `clean: false` keeps the outputs on a miss (or any run of an uncached task) instead of deleting them first,
   for a tool that reads its own last output (an incremental build's state
   file).
@@ -1953,7 +1958,7 @@ outputs: {
 | Write            | Means                                              |
 | ---------------- | -------------------------------------------------- |
 | `dist/**`        | everything under `dist`; may match nothing         |
-| `dist`           | the same tree, but `dist` must exist after the run |
+| `dist`, `dist/`  | the folder itself, and it must exist after the run |
 | `dist/index.js`  | this file, which must exist after the run          |
 | `!dist/**/*.tmp` | except temp files: not cleaned, saved or restored  |
 | `[]`             | the task writes no files (`oxlint`, `vitest run`)  |
@@ -1993,7 +1998,14 @@ each path.
 
 **How a path is read.**
 
-- `dist` and `dist/` name the whole tree, as `dist/**` does.
+- `dist` and `dist/` name the folder with everything in it. vx removes it
+  whole before a run, so `cp -r public dist` and `mkdir dist` do the same
+  every time.
+- `dist/**` and `dist/*` name what is inside. vx empties `dist` and leaves
+  the folder standing, for a mount or a program that watches it; copy into
+  it with `cp -r public/. dist`.
+- A `dist` that is a mount, or holds a committed or a `!` file, is emptied of
+  the rest and stays.
 - `dist/` names a folder: a file named `dist` matches nothing, and the task
   fails saying a folder was declared and a file was written.
 - Each alternative of `{dist,types}/` or `{dist/,types/}` names a folder too.
@@ -2007,6 +2019,8 @@ each path.
   `node_modules`: write `node_modules/**` to make it an output.
 - `.output/**` takes `.output/server/node_modules/**`: a `node_modules`
   under a glob's own literal folder is the build's.
+- `workspaceFiles: ['dist/apps/web/**']` takes the ones under
+  `dist/apps/web` too, as long as no project lies there.
 
 **Project boundaries.**
 
@@ -2036,9 +2050,9 @@ each path.
   relative, stay inside the workspace and stay out of `.git`.
 - Such a link fails the save by name and caches nothing, so the next run
   executes again.
-- `libu.so -> libu.so.1`: a link may target another output link.
-- `up/../x`: a link may not pass through another link on the way, loop, or
-  chain past 8 links.
+- `libu.so -> libu.so.1`, `App -> Versions/Current/App`: a link may lead to or
+  through another output link, as long as it lands inside the workspace.
+- A link that loops, or leads through more than 8 others, fails the save.
 - `dist -> real-out`: an output folder that is a link is followed; its
   target is cleaned, saved and restored.
 - An output folder link that resolves outside the project refuses the
@@ -2212,6 +2226,9 @@ Runs the command in an OS sandbox: it may touch only what you grant, and
 a touch you did not grant fails the task. Omit it and the command runs
 unsandboxed.
 
+The workspace declares what runs it, `plugins: [sandbox()]`
+from `@vzn/vx-sandbox`.
+
 ```ts
 exec: {
   command: 'vite build',
@@ -2241,7 +2258,7 @@ exec: {
 | `ignore.network`         | `string[]`            | `[]`    | Refused connections to leave out, as `'<host>:<port>'` (`['telemetry.example.com:443']`).                                                                                                                                                                                                                                                                                                                           |
 | `hermetic`               | `boolean`             | `false` | `true`: outside the workspace it reads only what `allow.read` names, so a tool on the machine cannot be used unseen.                                                                                                                                                                                                                                                                                                |
 | `weakerWhenNested`       | `boolean`             | `false` | Linux: `true` lets the sandbox run where vx itself runs in a container or another sandbox; the task then sees the host's `/proc`.                                                                                                                                                                                                                                                                                   |
-| `weakerNetworkIsolation` | `boolean`             | `false` | macOS: `true` sends the network through a proxy on your machine, with weaker isolation.                                                                                                                                                                                                                                                                                                                             |
+| `weakerNetworkIsolation` | `boolean`             | `false` | macOS: `true` lets the task ask the system to check certificates. A host in `allow.network` brings it.                                                                                                                                                                                                                                                                                                              |
 
 Default: none, the command runs unsandboxed. `sandbox: {}` grants
 nothing at all. The [sandboxing guide](https://vznjs.github.io/vx/docs/sandboxing/)
@@ -2259,7 +2276,7 @@ interface SandboxConfig {
   deny?: { network?: string[] } // domains this task may not reach (below)
   ignore?: SandboxIgnore // violations to leave out of the report
   weakerWhenNested?: boolean // Linux: sandbox where vx itself runs inside a container or sandbox (default false)
-  weakerNetworkIsolation?: boolean // macOS: host-proxy net, lower isolation (default false)
+  weakerNetworkIsolation?: boolean // macOS: may ask the system to check certificates (default false)
   hermetic?: boolean // refuse reads outside the workspace too (default false, below)
 }
 
@@ -2528,6 +2545,9 @@ export default defineProject({
   cache not yet filled) and is not reported.
 - `read: ['gen/x/*.json']` before `gen/x` exists matches nothing the same
   way.
+- `write: ['/dev/shm/']`, `read: ['/dev/nvidia*']`: opens the machine's
+  own path. On Linux a task has a `/dev` of its own, with the usual devices.
+- A read grant of a device can also write to it.
 
 **Linux glob limits**
 
@@ -2650,7 +2670,10 @@ export default defineProject({
   `fix:` line: no allow lifts it.
 - `ignore: { network: ['example.com:443'] }` silences one refusal,
   matched as the proxy matches: case-blind, a trailing dot dropped
-  (`EXAMPLE.Com.` matches).
+  (`EXAMPLE.Com.` matches). `'example.com'` is every port of it.
+- A granted host the machine itself points at an address of its own
+  (`/etc/hosts`) is refused until that address is granted too. The `fix:`
+  line names it.
 
 **A server on this machine**
 
@@ -2661,6 +2684,12 @@ export default defineProject({
   alone into it. On macOS the profile allows that port alone.
 - On Linux a port below 1024 (`localhost:80`) is refused: the relay's
   listener in the task's network cannot bind it. Serve on 1024 or above.
+- Nothing listens on a granted port until the server does, so a client
+  that waits for its server waits right.
+- Ports 3128 and 1080 are the sandbox's own on Linux: a server in the task
+  cannot listen there.
+- A service that picks its port while the task runs (a container's random
+  port) cannot be granted: give it a fixed port.
 - `network: ['localhost']` reaches no port: a client dials loopback
   directly, never through the proxy that serves the rest of the list.
   Nothing else on loopback is reachable.
@@ -2680,8 +2709,10 @@ list names)`, and the `fix:` line names `localhost:<port>`.
   error (`Operation not permitted`), and vx reads none of it.
 - On Linux any grant opens every unix socket, docker.sock included,
   which is root on the host: a list is no narrower than `true` there.
-- A socket outside the project is hidden as any path is: the next run
-  names its read grant.
+- `unixSockets: ['~/.docker/run/docker.sock']`: a socket named there is
+  there, its folder still hidden. With `true`, a hidden one needs a read grant.
+- On Linux only `unixSockets` lets a 32-bit program run. Without it the
+  first system call ends the program with `Bad system call`.
 
 **Ignoring a report**
 
@@ -2764,15 +2795,14 @@ list names)`, and the `fix:` line names `localhost:<port>`.
 - `out/**`: a directory every file of which is an output is granted
   whole. Elsewhere each output file is granted alone, and a read of a
   file beside them is refused and reported.
-- On Linux a link to an output file of the same task is granted
-  (`libx.so.1 -> libx.so.1.2`).
+- On Linux a link to an output of the same task is there
+  (`libx.so.1 -> libx.so.1.2`, `dist/latest -> v2`). A link to a folder
+  opens only the outputs in it.
 - Any other link is granted only inside a directory granted whole:
   alone it would grant its target.
-- About 300 files under a 100-character path: each file granted alone is
-  a bind on a command line of about 64 KiB. Past it the task fails before
-  it runs, naming the dependency.
-- The fix: declare the files beside the outputs as outputs too, or move
-  them out.
+- On macOS a grant of about 300 files one by one is refused before the task
+  runs, naming the dependency: declare the files beside the outputs as
+  outputs too, or move them out. Linux has no such limit.
 
 **A missing write grant fails the task**
 
@@ -2812,9 +2842,30 @@ list names)`, and the `fix:` line names `localhost:<port>`.
 - After the task, that copy replaces the host's. The host's directory is
   untouched meanwhile, so a concurrent task still reads it and a killed
   run loses nothing.
-- `write: ['.']`, a file grant in the task's directory, or no output
-  claiming the whole directory: mounted in place. Remove the contents
-  instead, `rm -rf dist/*`; a failed task names the grant.
+- `write: ['.']`, a file grant in the task's directory, a folder deeper
+  in it (`src/generated/`), or no output claiming the whole directory:
+  mounted in place.
+- There, remove the contents instead (`rm -rf src/generated/*`), or grant
+  the folder above. A failed task names both.
+
+**Each grant is a mount (Linux)**
+
+- `rename('tmp/a.js', 'dist/a.js')` with `write: ['tmp/', 'dist/']`: the
+  two are separate mounts, so the call fails with `EXDEV`, a hard link
+  too. `mv` copies instead and works.
+- Grant the folder above both, or write the temporary file in `dist/`.
+- `tar --one-file-system`, `find -xdev`, `du -x`: they stop at each mount
+  and skip what lies there. Leave the flag out in a sandboxed task.
+
+**vx as root (Linux)**
+
+- `chown`ed files, a checkout owned by another user: the sandbox gives root
+  no rights over other users' files. `chown` the checkout to the user vx
+  runs as.
+- A granted file private to another user is a violation.
+- `tar x` as root sets each file's owner, which the sandbox refuses: use
+  `tar x --no-same-owner`.
+- The machine's own settings (`/proc/sys`) stay read-only.
 
 **`bun pm pack` and archives**
 
@@ -2895,6 +2946,8 @@ pack: {
 - On Linux a folder above a grant lists only that grant. A failed task
   that listed one is told the folder and what it hid (`go test` with
   `replace … => ../` saw no Go file there).
+- On macOS the workspace root itself lists only for a grant of every file
+  in it, `../../*`.
 - Any open of a folder but an `O_PATH` one counts as listing it,
   `O_DIRECTORY` or not (Go's `os.Open`, so esbuild, asks none).
 - The grant named is the deepest folder's, never the workspace root's:
@@ -2971,8 +3024,10 @@ pack: {
 - Elsewhere the read is still denied, the task fails only if the command
   does, and the run says once that reads go unreported.
 - `.bashrc`, `.zshrc`, `.gitconfig`, `.mcp.json`, `.vscode/`, `.idea/`,
-  `.git/hooks`, `.git/config`: inside a write grant these stay read-only,
-  three levels below the workspace root, ignored by git or not.
+  `.git/hooks`, `.git/config` at the workspace root: inside a write grant
+  these stay read-only, ignored by git or not.
+- The files also up to three levels below it, the folders up to two (not in
+  `packages/app/`).
 - One of these the task makes there fails it (Linux), outside
   `node_modules`, with no retry: the sandbox keeps read-only only what
   exists, so a retry would meet the file it made read-only.
@@ -3245,12 +3300,12 @@ The settings come in groups:
 | `cache.dir`                              | `VX_CACHE_DIR`                   | `vx run --cache-dir`                  | a non-blank string                                                      | `.vx/cache`, with entries in `~/.cache/vx/stores/<id>`                        | Where the cache lives (`'build/.vx-cache'`), relative to the workspace root; named, it holds the whole cache.                                                                                                                                                                                                                                                                                    |
 | `cache.policy`                           | `VX_CACHE_POLICY`                | `vx run --cache-policy`               | a non-blank string                                                      | every layer reads and writes on CI; off CI the remote is read only            | Which layers a run reads and writes (`'local:rw,remote:r'`); `--no-cache` and `--force` apply on top.                                                                                                                                                                                                                                                                                            |
 | `cache.scope` (variable only)            | `VX_CACHE_SCOPE`                 | —                                     | a non-blank string                                                      | the branch's, `<owner>/<repo>:<branch>`, with a remote cache off `baseBranch` | The branch scope plugin entries are keyed under (`'vznjs/vx:feat-x'`); task keys never carry it. Empty: no scope.                                                                                                                                                                                                                                                                                |
-| `cache.concurrency.download`             | `VX_CACHE_CONCURRENCY_DOWNLOAD`  | `vx run --cache-concurrency-download` | an integer ≥ 1                                                          | min(96, max(cores × 3, 64))                                                   | Remote downloads at once.                                                                                                                                                                                                                                                                                                                                                                        |
+| `cache.concurrency.download`             | `VX_CACHE_CONCURRENCY_DOWNLOAD`  | `vx run --cache-concurrency-download` | an integer ≥ 1                                                          | min(96, max(cores × 3, 64))                                                   | Remote downloads at once, ahead of the tasks that need them; a task the run reaches first downloads its own beside them.                                                                                                                                                                                                                                                                         |
 | `cache.concurrency.upload`               | `VX_CACHE_CONCURRENCY_UPLOAD`    | `vx run --cache-concurrency-upload`   | an integer ≥ 1                                                          | min(96, max(cores × 3, 64))                                                   | Uploads at once, per remote.                                                                                                                                                                                                                                                                                                                                                                     |
 | `cache.concurrency.restore`              | `VX_CACHE_CONCURRENCY_RESTORE`   | `vx run --cache-concurrency-restore`  | an integer ≥ 1                                                          | twice `run.concurrency`                                                       | Local hits restoring outputs at once.                                                                                                                                                                                                                                                                                                                                                            |
-| `cache.download`                         | `VX_CACHE_DOWNLOAD`              | `vx run --cache-download`             | one of 'all', 'toplevel', 'none'                                        | `'all'`                                                                       | Which remote hits land on disk: every one, only the requested tasks, or none.                                                                                                                                                                                                                                                                                                                    |
-| `inputs.stability.strategy`              | `VX_INPUTS_STABILITY_STRATEGY`   | —                                     | one of 'immutable', 'mutable', 'unchecked'                              | `'immutable'`                                                                 | What a write to an input during the command means for the save, for tasks without their own. A task's own `inputs.stability.strategy` beats it.                                                                                                                                                                                                                                                  |
-| `inputs.stability.severity`              | `VX_INPUTS_STABILITY_SEVERITY`   | —                                     | one of 'warn', 'error'                                                  | `'warn'`                                                                      | Whether a skipped save warns or fails the task, for tasks without their own. A task's own `inputs.stability.severity` beats it.                                                                                                                                                                                                                                                                  |
+| `cache.download`                         | `VX_CACHE_DOWNLOAD`              | `vx run --cache-download`             | one of 'all', 'toplevel', 'none'                                        | `'all'`                                                                       | Which outputs of a remotely run task land here: all, only the requested tasks', or none.                                                                                                                                                                                                                                                                                                         |
+| `inputs.stability.strategy`              | `VX_INPUTS_STABILITY_STRATEGY`   | —                                     | one of 'immutable', 'mutable', 'unchecked'                              | `'immutable'`                                                                 | What a write to an input during the command means for the save, for tasks without their own; the variable beats a task's own.                                                                                                                                                                                                                                                                    |
+| `inputs.stability.severity`              | `VX_INPUTS_STABILITY_SEVERITY`   | —                                     | one of 'warn', 'error'                                                  | `'warn'`                                                                      | Whether a skipped save warns or fails the task, for tasks without their own; the variable beats a task's own.                                                                                                                                                                                                                                                                                    |
 | `outputs.clean`                          | —                                | —                                     | true or false                                                           | `true`                                                                        | Remove a task's declared outputs before it runs on a miss, for tasks without their own. A task's own `outputs.clean` beats it.                                                                                                                                                                                                                                                                   |
 | `cache.store.embeddings`                 | `VX_CACHE_STORE_EMBEDDINGS`      | —                                     | false, or a size like '32KiB'                                           | `'32KiB'`                                                                     | Keep an entry up to this size inside the cache index, one zstd tar, rather than as files; `false` keeps none.                                                                                                                                                                                                                                                                                    |
 | `cache.store.decompress`                 | `VX_CACHE_STORE_DECOMPRESS`      | —                                     | true or false                                                           | `true`                                                                        | Keep a larger entry as its plain files, which a hit copies or clones out; off, as one `.tar.zst`.                                                                                                                                                                                                                                                                                                |
@@ -3259,8 +3314,8 @@ The settings come in groups:
 | `history.retention`                      | `VX_HISTORY_RETENTION`           | —                                     | a duration like '45s', '12h' or '30d'                                   | `'30d'`                                                                       | `vx cache clean` drops run history and hash memos older than this.                                                                                                                                                                                                                                                                                                                               |
 | `lock.reviewFiles`                       | `VX_LOCK_REVIEW_FILES`           | —                                     | true or false                                                           | `true`                                                                        | `vx lock` writes each project's resolved config, pretty, to `vx.lock.json` beside its `vx.config`, for review; vx never reads it.                                                                                                                                                                                                                                                                |
 | `watch.poll`                             | `VX_WATCH_POLL`                  | `vx watch --poll`                     | true or false                                                           | `false`                                                                       | Poll for changes from the start instead of the OS watcher.                                                                                                                                                                                                                                                                                                                                       |
-| `watch.debounce`                         | `VX_WATCH_DEBOUNCE`              | —                                     | a duration like '500ms', '30s' or '5m', at most 24 days                 | `'150ms'`                                                                     | `vx watch` waits this long after the last change before it re-runs (at most 1 s after the first).                                                                                                                                                                                                                                                                                                |
-| `watch.pollInterval`                     | `VX_WATCH_POLL_INTERVAL`         | —                                     | a duration like '500ms', '30s' or '5m', at most 24 days                 | `'250ms'`                                                                     | How often a polling `vx watch` re-walks a watched tree.                                                                                                                                                                                                                                                                                                                                          |
+| `watch.debounce`                         | `VX_WATCH_DEBOUNCE`              | —                                     | a duration like '500ms', '30s' or '5m', at most 24 days                 | `'150ms'`                                                                     | `vx watch` waits this long after the last change before it re-runs (at most 1 s after the first, or this long where it is more).                                                                                                                                                                                                                                                                 |
+| `watch.pollInterval`                     | `VX_WATCH_POLL_INTERVAL`         | —                                     | a duration like '500ms', '30s' or '5m', at most 24 days                 | `'250ms'`                                                                     | How often a polling `vx watch` looks at the watched files; less often where one look is slow.                                                                                                                                                                                                                                                                                                    |
 | `config.workerTimeout` (variable only)   | `VX_CONFIG_WORKER_TIMEOUT`       | —                                     | a duration like '500ms', '30s' or '5m', at most 24 days                 | `'30s'`                                                                       | How long one config evaluation may await; at 5 s vx names the config still evaluating. A synchronous loop holds the thread the deadline needs, so vx names it from another thread and stops at the budget (exit 143).                                                                                                                                                                            |
 | `debug.timing` (variable only)           | `VX_DEBUG_TIMING`                | —                                     | true or false                                                           | `false`                                                                       | Print the run's stage timings to stderr.                                                                                                                                                                                                                                                                                                                                                         |
 | `debug.watch` (variable only)            | `VX_DEBUG_WATCH`                 | —                                     | true or false                                                           | `false`                                                                       | `vx watch`: say on stderr each time the loop arms, with the projects it watches.                                                                                                                                                                                                                                                                                                                 |
@@ -3342,7 +3397,7 @@ interface CacheSettings {
 - A group runs nothing, so no rule counts it: the tasks behind it count.
 - `'ready-order'`: the one that became ready first starts first.
 - Each strategy loses some graph shape the others win. Only the strategy named is computed; any other value is refused.
-- `plugins: [history()]`: a `schedule` plugin's weights (`@vzn/vx-history`) still sort first, and the strategy breaks their ties.
+- `plugins: [vxHistory()]`: a `schedule` plugin's weights (`@vzn/vx-history`) still sort first, and the strategy breaks their ties.
 - `run.schedule` is never in a cache key.
 
 </div>
@@ -3390,7 +3445,7 @@ interface CacheSettings {
 - `'remote:x'` is refused before any task, naming `cache.policy`.
 - The policy alone decides whether a layer is written; the cache scope never does.
 - Whatever the policy, a lookup asks the local cache first, then each remote in the order the plugins declare them.
-- `cache: { download: 'toplevel' }`: only the requested tasks' remote hits land on this machine. `'all'` (the default) lands every one, `'none'` none (`cli.md` § `--cache-download`).
+- `cache: { download: 'toplevel' }`: of the tasks that ran on another machine, only the requested ones' outputs land here. `'all'` (the default) lands every one, `'none'` none (`cli.md` § `--cache-download`).
 - `cache: { concurrency: { download: 64, upload: 64 } }`: remote downloads at once, and uploads at once per remote.
 - Their default is min(96, max(cores × 3, 64)): a transfer waits on the network, not a core.
 - `cache: { concurrency: { restore: 16 } }`: local hits writing their outputs at once. The default is twice `run.concurrency`.
@@ -3543,7 +3598,7 @@ interface CacheSettings {
 - `output`: return a `Logger` that draws the run in place of vx's own, or decline.
 - `setup` and `teardown`: run around the run.
 - `commands`: `{ verb: { description, run } }`, asked for a verb core does not know.
-- First-party plugins: `@vzn/vx-otel`, `@vzn/vx-ci`, `@vzn/vx-reapi`, `@vzn/vx-lockfile`, `@vzn/vx-history`, `@vzn/vx-migrate`.
+- First-party plugins: `@vzn/vx-otel`, `@vzn/vx-ci`, `@vzn/vx-reapi`, `@vzn/vx-lockfile`, `@vzn/vx-history`, `@vzn/vx-migrate`, `@vzn/vx-sandbox`, `@vzn/vx-cache`, `@vzn/vx-dte`.
 - `otel()` with no OTLP endpoint declines every capability and costs nothing: a run with no active plugin is byte-identical to one with none declared.
 - Plugins observe, route and execute; they never change what a task is.
 - `plugins: [{ name: 'p' }]` is refused: the loader checks each setting by its kind and each plugin for a name and at least one capability, and throws a `UserError` on malformed input.
@@ -3686,8 +3741,8 @@ workspace's own setting (or vx's default) applies.
 | `env`                      | (none)                         | `{ NAME: 'value' }`                                                      | none                                                  | Variables set for vx and its plugins before they start (a plugin's switch). Tasks never see them. A variable already set wins.                                          |
 | `concurrency`              | `--concurrency`                | a number, or `'50%'`                                                     | `run.concurrency`, else the cores                     | Most tasks running at once.                                                                                                                                             |
 | `schedule`                 | `--schedule`                   | `'most-work'`, `'critical-path'`, `'direct-dependents'`, `'ready-order'` | `run.schedule`, else `'most-work'`                    | Which ready task starts first when workers are short.                                                                                                                   |
-| `failFast`                 | `--fail-fast`                  | `true`                                                                   | `run.failFast`, else off                              | Stop the run at the first failure. Off, a failure skips only its dependents.                                                                                            |
-| `allowFailures`            | `--allow-failures=false`       | `false`                                                                  | `run.allowFailures`, else on                          | `false`: every task failure fails the run, whatever its `exec.allowFailures`.                                                                                           |
+| `failFast`                 | `--fail-fast`                  | `true`, `false`                                                          | `run.failFast`, else off                              | Stop the run at the first failure. Off, a failure skips only its dependents.                                                                                            |
+| `allowFailures`            | `--allow-failures`             | `true`, `false`                                                          | `run.allowFailures`, else on                          | `false`: every task failure fails the run, whatever its `exec.allowFailures`.                                                                                           |
 | `retries`                  | `--retries`                    | a number                                                                 | `run.retries`, else `0`                               | Re-runs of a failed task. A task's own `exec.retries` wins.                                                                                                             |
 | `timeout`                  | `--timeout`                    | a duration (`'10m'`)                                                     | `run.timeout`, else none                              | Time limit per task. A task's own `exec.timeout` wins.                                                                                                                  |
 | `branch`                   | `--branch`                     | a branch name (`'main'`)                                                 | git's branch, then the CI's                           | The branch the run records in its history.                                                                                                                              |
@@ -3717,7 +3772,7 @@ workspace's own setting (or vx's default) applies.
 - One pipeline sets only one of `dry` and `profile`, and `format` only with `dry: true`.
 - A typed `--cache-policy` or `VX_CACHE_POLICY` drops a saved `noCache` and `force`, and a typed `--force` a saved `noCache`.
 - Why: a run applies `noCache` and `force` over the policy, so the saved key would beat the typed flag.
-- A saved `true` has no typed flag that turns it off. `failFast` yields to `VX_RUN_FAIL_FAST=false`, and `dry` to a typed `--profile`.
+- A saved `failFast` yields to a typed `--fail-fast=false`, and `dry` to a typed `--profile`. No other saved `true` has a typed flag that turns it off.
 - A saved `noCache` or `force` yields to a typed `--cache-policy` or `VX_CACHE_POLICY`.
 - A saved `affected` yields only to another base, `--affected=<ref>`. Otherwise edit the pipeline.
 - `env: { VX_DTE_RELAY: '…' }` is set before the run's plugins start, for vx and the plugins only: a plugin's on/off switch.
@@ -3729,13 +3784,16 @@ workspace's own setting (or vx's default) applies.
 - `env: { VX_RUN_RETRIES: '2' }` beside `retries` is refused: an entry for a key's own setting; drop one.
 - `tasks: ['build', 'web#e2e']` takes names as `vx run` does. `'--force'` or `'^build'` is refused when the file loads.
 - `filter` is parsed as `--filter` is: `'...'` or `'tag:'` is refused when the file loads.
-- A refusal names the key. One that names a flag the pipeline saved says which key holds it (`--affected is \`pipelines.pr.affected\``).
+- A refusal names the key. One that names a flag the pipeline saved says which key holds it (`` --affected is `pipelines.pr.affected` ``).
 - `vx pipeline pr -- --watch` is refused: forwarded args reach one task in one project, and a pipeline is never one.
 
 </div>
 </details>
 
-There is no workspace-wide `inputs` and no task defaults. A task reads root files through `inputs.workspaceFiles` and root probes through `inputs.workspaceRuntime`.
+There are no workspace-wide input files. A task takes only `inputs.stability`
+and `outputs.clean` from the workspace.
+
+A task reads root files through `inputs.workspaceFiles` and root probes through `inputs.workspaceRuntime`.
 
 To share a task's shape, write it once in TypeScript and import it: see [Presets](#presets).
 
@@ -3786,12 +3844,18 @@ export default defineProject({
     // Real cached task with file inputs, env tracking, and outputs.
     build: {
       description: 'bundle the app into dist/',
-      // NODE_ENV is a cache input below, so it must reach the child
-      // too — the exec env is isolated, not inherited.
-      exec: { command: 'vite build', env: { passThrough: ['NODE_ENV'] } },
+      // NODE_ENV, in inputs.env below, reaches the command too.
+      exec: { command: 'vite build' },
       dependsOn: ['^build'],
       inputs: {
-        files: ['src/**', '!**/*.test.ts', 'vite.config.ts', 'package.json'],
+        files: [
+          'src/**',
+          'public/**',
+          'index.html',
+          '!**/*.test.ts',
+          'vite.config.ts',
+          'package.json',
+        ],
         env: ['NODE_ENV'],
       },
       outputs: { files: ['dist/**'] },
@@ -3827,6 +3891,7 @@ export default defineProject({
     // "Local:" line, not on exit (which never comes).
     dev: {
       description: 'vite dev server',
+      dependsOn: ['^build'],
       exec: {
         command: 'vite',
         timeout: '30s',
@@ -3954,6 +4019,8 @@ export default defineProject({
 
 A preset is a TypeScript function that returns a `TaskConfig`. `defineProject` checks `dependsOn` names written inline; a preset's are plain strings, so they are not checked.
 
+Spread several tasks from a helper with no `Record<string, TaskConfig>` annotation (`satisfies` keeps the check). That type hides the task names: `dependsOn: ['build']` beside it is a type error.
+
 ```ts
 // presets/vite-build.ts
 import type { TaskConfig } from '@vzn/vx/config'
@@ -4028,10 +4095,10 @@ It applies to the whole run. To stop caching one task, leave `cache: true` out o
 vx checks every config when it loads and stops with a plain message, no stack trace. When the field is in a file, it shows the file at that line with a caret under the field:
 
 ```ansi
-[38;2;239;68;68m✗[0m [1mvx lock[0m  [38;2;203;213;225mlock not written[0m
+[38;2;239;68;68m✗[0m [1mvx lock[0m  [39mlock not written[0m
 
   [1mpackages/app/vx.config.ts:6:15[0m
-  [38;2;203;213;225mtasks.build.exec has unknown field "comand"[0m
+  [39mtasks.build.exec has unknown field "comand"[0m
   [2mallowed: command, env, interactive, persistent, platforms, remote, retries, sandbox, timeout, worker[0m
 
   [2m  4 |[0m   tasks: {
@@ -4154,29 +4221,29 @@ The messages you meet most:
 
 Project-discovery errors:
 
-| Symptom                                                                                                                              | Cause                                                                                                                                   |
-| ------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `two projects are named "<name>": <dir> and <dir> — give one another \`name\` in its vx.config`                                      | Two directories got one name: a config's `name`, a plugin's, or the path.                                                               |
-| `projects "<name>" (<dir>) and "<name>" (<dir>) are one name written in two Unicode forms`                                           | One name composed and decomposed (`café`): `--filter` and `dependsOn` reach only the one typed the same way.                            |
-| `task name "<name>" is "<name>" written in another Unicode form`                                                                     | Two tasks of one project, one name composed and decomposed.                                                                             |
-| `tag "<tag>" is "<tag>" written in another Unicode form`                                                                             | Two tags of one project, one name composed and decomposed: `--filter tag:` reaches only one.                                            |
-| `pipeline name "<name>" is "<name>" written in another Unicode form`                                                                 | Two pipelines, one name composed and decomposed: `vx pipeline` reaches only one.                                                        |
-| `<dir>: a project is named by its path unless named, and this one holds "#" …`                                                       | A path no task name can address: set `name` in its config. `vx lock` names every such project, and every clash, at once.                |
-| `<dir>: the directory's name is not valid UTF-8, which no project path may hold — rename it`                                         | A project directory's name has bytes UTF-8 cannot read, shown as `\xNN`.                                                                |
-| `<dir>: "//" names the workspace root — set another \`name\``                                                                        | A config away from the root says `name: '//'`.                                                                                          |
-| `.vx/projects.lock locks <dir>, but its <file> is gone — run \`vx lock\``                                                            | A locked project's config was deleted or renamed.                                                                                       |
-| `<dir> is in submodule <sub>, which is not checked out, but this run needs its <file> — run \`git submodule update --init <sub>\``   | A clone skipped the submodule; `vx lock` would drop the project.                                                                        |
-| `.vx/projects.lock locks <dir>, but its <file> is not readable by this user (<code>) — give this user read access…`                  | This user may not open the project's directory.                                                                                         |
-| `.vx/projects.lock has unsupported version <n> (this vx expects 10) — re-run \`vx lock\``                                            | A lock an older vx wrote; a version that is not a number shows quoted (`"10"`), a missing one as `none`.                                |
-| `.vx/dependencies.lock has unsupported version <n> (this vx expects 7) — re-run \`vx lock\``                                         | A dependencies lock an older vx wrote.                                                                                                  |
-| `.vx/projects.lock was written by a newer vx (version <n>; this vx reads 10) — upgrade vx`                                           | A lock a newer vx wrote: locking again would write the older version.                                                                   |
-| `<dir> is outside this sparse checkout, so vx lock cannot read its <file> — run \`git sparse-checkout add <dir>\``                   | `vx lock` or `--check` where a sparse checkout left a config out.                                                                       |
-| `<sub> is a submodule not checked out, so vx lock cannot read what the lock holds there — run \`git submodule update --init <sub>\`` | `vx lock` or `--check` where the lock holds a project or nested workspace in a skipped submodule.                                       |
-| `.vx/projects.lock: no task #<id> — re-run \`vx lock\``                                                                              | A hand-edited lock names a task line it does not hold.                                                                                  |
-| `.vx/projects.lock holds a line \`vx lock\` never writes — re-run \`vx lock\``                                                       | A line with no tab, or a name twice.                                                                                                    |
-| `<lock> holds a git merge conflict: run \`vx lock\`, which writes it anew from the configs`                                          | A merge left conflict markers in `.vx/projects.lock` or `.vx/dependencies.lock`. Resolve the configs and manifests, then run `vx lock`. |
-| `plugin '<name>' adds project <p>, but git ignores <file>, so \`vx lock\` cannot read it — unignore it or delete it`                 | A `discover` plugin's directory holds a config git ignores: `vx lock`, `--check` and a run naming its task.                             |
-| `git ls-files failed (exit <n>) in <dir>: <why>. Run it there to see why.`                                                           | `vx lock` could not list the configs, for example a broken git index.                                                                   |
+| Symptom                                                                                                                                | Cause                                                                                                                                   |
+| -------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| ``two projects are named "<name>": <dir> and <dir> — give one another `name` in its vx.config``                                        | Two directories got one name: a config's `name`, a plugin's, or the path.                                                               |
+| `projects "<name>" (<dir>) and "<name>" (<dir>) are one name written in two Unicode forms`                                             | One name composed and decomposed (`café`): `--filter` and `dependsOn` reach only the one typed the same way.                            |
+| `task name "<name>" is "<name>" written in another Unicode form`                                                                       | Two tasks of one project, one name composed and decomposed.                                                                             |
+| `tag "<tag>" is "<tag>" written in another Unicode form`                                                                               | Two tags of one project, one name composed and decomposed: `--filter tag:` reaches only one.                                            |
+| `pipeline name "<name>" is "<name>" written in another Unicode form`                                                                   | Two pipelines, one name composed and decomposed: `vx pipeline` reaches only one.                                                        |
+| `<dir>: a project is named by its path unless named, and this one holds "#" …`                                                         | A path no task name can address: set `name` in its config. `vx lock` names every such project, and every clash, at once.                |
+| `<dir>: the directory's name is not valid UTF-8, which no project path may hold — rename it`                                           | A project directory's name has bytes UTF-8 cannot read, shown as `\xNN`.                                                                |
+| `` <dir>: "//" names the workspace root — set another `name` ``                                                                        | A config away from the root says `name: '//'`.                                                                                          |
+| `` .vx/projects.lock locks <dir>, but its <file> is gone — run `vx lock` ``                                                            | A locked project's config was deleted or renamed.                                                                                       |
+| `` <dir> is in submodule <sub>, which is not checked out, but this run needs its <file> — run `git submodule update --init <sub>` ``   | A clone skipped the submodule; `vx lock` would drop the project.                                                                        |
+| `.vx/projects.lock locks <dir>, but its <file> is not readable by this user (<code>) — give this user read access…`                    | This user may not open the project's directory.                                                                                         |
+| `` .vx/projects.lock has unsupported version <n> (this vx expects 11) — re-run `vx lock` ``                                            | A lock an older vx wrote; a version that is not a number shows quoted (`"10"`), a missing one as `none`.                                |
+| `` .vx/dependencies.lock has unsupported version <n> (this vx expects 7) — re-run `vx lock` ``                                         | A dependencies lock an older vx wrote.                                                                                                  |
+| `.vx/projects.lock was written by a newer vx (version <n>; this vx reads 11) — upgrade vx`                                             | A lock a newer vx wrote: locking again would write the older version.                                                                   |
+| `` <dir> is outside this sparse checkout, so vx lock cannot read its <file> — run `git sparse-checkout add <dir>` ``                   | `vx lock` or `--check` where a sparse checkout left a config out.                                                                       |
+| `` <sub> is a submodule not checked out, so vx lock cannot read what the lock holds there — run `git submodule update --init <sub>` `` | `vx lock` or `--check` where the lock holds a project or nested workspace in a skipped submodule.                                       |
+| `` .vx/projects.lock: no task #<id> — re-run `vx lock` ``                                                                              | A hand-edited lock names a task line it does not hold.                                                                                  |
+| `` .vx/projects.lock holds a line `vx lock` never writes — re-run `vx lock` ``                                                         | A line with no tab, or a name twice.                                                                                                    |
+| ``<lock> holds a git merge conflict: run `vx lock`, which writes it anew from the configs``                                            | A merge left conflict markers in `.vx/projects.lock` or `.vx/dependencies.lock`. Resolve the configs and manifests, then run `vx lock`. |
+| ``plugin '<name>' adds project <p>, but git ignores <file>, so `vx lock` cannot read it — unignore it or delete it``                   | A `discover` plugin's directory holds a config git ignores: `vx lock`, `--check` and a run naming its task.                             |
+| `git ls-files failed (exit <n>) in <dir>: <why>. Run it there to see why.`                                                             | `vx lock` could not list the configs, for example a broken git index.                                                                   |
 
 Core reads no `package.json` or `pnpm-workspace.yaml`; the errors reading them are `@vzn/vx-migrate`'s (its README, "Errors reading the members").
 

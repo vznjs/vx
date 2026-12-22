@@ -6,7 +6,7 @@
 // its last result in this watch while its key is the same and no path in its
 // project changed.
 
-import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
@@ -162,5 +162,158 @@ describe('vx watch reruns only what a change reaches (e2e)', () => {
     await until(async () => (await count('lib#gen')) === 2, 'the generator ran again')
     await until(async () => (await count('app#check')) === 2, 'the dependant ran again')
     expect(await readFile(path.join(root, 'packages/app/seen.txt'), 'utf8')).toBe('s2\n')
+  }, 40_000)
+
+  // Kept with its files changed, it left them so, and the dependant built over
+  // them was saved under a key that names the generator's inputs alone.
+  it('an uncached task whose outputs were edited or partly deleted runs again', async () => {
+    await addProject(root, 'lib', {
+      config: `export default { tasks: { gen: {
+        exec: { command: 'mkdir -p gen && cp schema gen/a && cp schema gen/b && echo lib#gen >> ${log}' },
+        inputs: { files: ['schema'] }, outputs: { files: ['gen/**'] },
+      } } }\n`,
+      files: { schema: 's1\n', '.gitignore': 'gen/\n' },
+    })
+    await addProject(root, 'app', {
+      config: `export default { tasks: { build: {
+        dependsOn: ['lib#gen'],
+        exec: { command: 'cat src/x ../lib/gen/* > out.txt && echo app#build >> ${log}' },
+        inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] }, cache: true,
+      } } }\n`,
+      files: { 'src/x': '1\n', '.gitignore': 'out.txt\n' },
+    })
+    watch = startWatch(root, [], {}, 'app#build')
+    const w = watch
+    await until(() => w.out().includes('watching '), 'the watching marker')
+    const built = async (edit: string, nth: number): Promise<string> => {
+      await writeFile(path.join(root, 'packages/app/src/x'), `${edit}\n`)
+      await until(async () => (await count('app#build')) === nth, `build ${nth}`)
+      return readFile(path.join(root, 'packages/app/out.txt'), 'utf8')
+    }
+    // CONTROL: its outputs as it left them, it is kept.
+    expect(await built('2', 2)).toBe('2\ns1\ns1\n')
+    expect(await count('lib#gen')).toBe(1)
+    await rm(path.join(root, 'packages/lib/gen/b'))
+    expect(await built('3', 3)).toBe('3\ns1\ns1\n')
+    await writeFile(path.join(root, 'packages/lib/gen/b'), 'by hand\n')
+    expect(await built('4', 4)).toBe('4\ns1\ns1\n')
+    expect(await count('lib#gen')).toBe(3)
+    // Kept once more, from the run that put them right.
+    expect(await built('5', 5)).toBe('5\ns1\ns1\n')
+    expect(await count('lib#gen')).toBe(3)
+  }, 40_000)
+
+  // A package's files are not the project's above it: every edit lies under
+  // the root, so a root generator ran at each save anywhere.
+  it('an edit in a package does not run the uncached tasks of the projects around it', async () => {
+    const note = (id: string): string =>
+      `export default { tasks: { note: { exec: { command: 'echo ${id} >> ${log}' }, inputs: { files: ['schema'] } } } }\n`
+    await writeFile(path.join(root, 'vx.config.mjs'), note('root'))
+    await writeFile(path.join(root, 'schema'), '1\n')
+    const web = await addProject(root, 'web', { config: note('web'), files: { schema: '1\n' } })
+    const e2e = await addProject(web, 'e2e', { config: note('e2e'), files: { schema: '1\n' } })
+    await writeFile(
+      path.join(root, 'pnpm-workspace.yaml'),
+      'packages:\n  - "."\n  - "packages/*"\n  - "packages/web/packages/*"\n',
+    )
+    watch = startWatch(root, ['--all'], {}, 'note')
+    const w = watch
+    await until(() => w.out().includes('watching '), 'the watching marker')
+    expect((await ran()).toSorted()).toEqual(['e2e', 'root', 'web'])
+    for (const n of [2, 3]) {
+      await writeFile(path.join(e2e, 'schema'), `${n}\n`)
+      await until(async () => (await count('e2e')) === n, `e2e run ${n}`)
+    }
+    await Bun.sleep(SETTLE_MS)
+    expect([await count('web'), await count('root')]).toEqual([1, 1])
+    // CONTROL: a root file may be read by any of them undeclared.
+    await writeFile(path.join(root, 'schema'), '2\n')
+    await until(async () => (await count('root')) === 2, 'the root task ran again')
+  }, 40_000)
+
+  // Any task running in the project could have written an ignored file, so an
+  // edit to one meanwhile was taken for its write and never built.
+  it('an ignored input edited while another task of its project runs is built after it', async () => {
+    const go = path.join(outside, 'go')
+    const app = await addProject(root, 'app', {
+      config: `export default { tasks: {
+        build: {
+          exec: { command: 'cat .env.local src/a > out.txt && echo build >> ${log}' },
+          inputs: { files: ['.env.local', 'src/**'] }, outputs: { files: ['out.txt'] }, cache: true,
+        },
+        test: {
+          dependsOn: ['build'],
+          exec: { command: 'echo test >> ${log}; while [ -f ${go} ]; do sleep 0.02; done' },
+        },
+      } }\n`,
+      files: { '.env.local': 'K=1\n', 'src/a': '1\n', '.gitignore': '.env.local\nout.txt\n' },
+    })
+    watch = startWatch(root, ['--all'], {}, 'test')
+    const w = watch
+    await until(() => w.out().includes('watching '), 'the watching marker')
+    await writeFile(go, '')
+    await writeFile(path.join(app, 'src/a'), '2\n')
+    await until(async () => (await count('test')) === 2, 'the test under way')
+    await writeFile(path.join(app, '.env.local'), 'K=2\n')
+    await Bun.sleep(300)
+    await rm(go)
+    await until(
+      async () =>
+        (await readFile(path.join(app, 'out.txt'), 'utf8').catch(() => '')) === 'K=2\n2\n',
+      'the build on the edited file',
+    )
+    // It settles: the build's own reads and writes start nothing more.
+    await Bun.sleep(SETTLE_MS)
+    expect(await count('build')).toBe(3)
+  }, 40_000)
+
+  // Its key folds the file, and what depends on it folds that key.
+  it('an ignored input only a task with no command names is heard', async () => {
+    const app = await addProject(root, 'app', {
+      config: `export default { tasks: {
+        env: { inputs: { files: ['.env.local'] } },
+        build: {
+          dependsOn: ['env'],
+          exec: { command: 'cat .env.local > out.txt && echo build >> ${log}' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] }, cache: true,
+        },
+      } }\n`,
+      files: { '.env.local': 'K=1\n', 'src/a': '1\n', '.gitignore': '.env.local\nout.txt\n' },
+    })
+    watch = startWatch(root, ['--all'])
+    const w = watch
+    await until(() => w.out().includes('watching '), 'the watching marker')
+    await writeFile(path.join(app, '.env.local'), 'K=2\n')
+    await until(async () => (await count('build')) === 2, 'the build on the edit')
+    expect(await readFile(path.join(app, 'out.txt'), 'utf8')).toBe('K=2\n')
+  }, 40_000)
+
+  // Armed after the cycle, the link was recorded as it stood, and its own
+  // pending event then read as nothing new.
+  it('a link made while a task of its package runs is built', async () => {
+    const go = path.join(outside, 'go')
+    const shared = path.join(root, 'shared')
+    await Bun.write(path.join(shared, 'b.txt'), 'shared\n')
+    const app = await addProject(root, 'app', {
+      config: `export default { tasks: { build: {
+        exec: { command: 'cat src/* > out.txt; echo build >> ${log}; while [ -f ${go} ]; do sleep 0.02; done' },
+        inputs: { files: ['src/**'], stability: { strategy: 'unchecked' } }, outputs: { files: ['out.txt'] }, cache: true,
+      } } }\n`,
+      files: { 'src/a.txt': '1\n', '.gitignore': 'out.txt\n' },
+    })
+    watch = startWatch(root, ['--all'])
+    const w = watch
+    await until(() => w.out().includes('watching '), 'the watching marker')
+    await writeFile(go, '')
+    await writeFile(path.join(app, 'src/a.txt'), '2\n')
+    await until(async () => (await count('build')) === 2, 'the build under way')
+    await symlink('../../../shared/b.txt', path.join(app, 'src/b.txt'))
+    await Bun.sleep(300)
+    await rm(go)
+    await until(
+      async () =>
+        (await readFile(path.join(app, 'out.txt'), 'utf8').catch(() => '')) === '2\nshared\n',
+      'the build with the link',
+    )
   }, 40_000)
 })

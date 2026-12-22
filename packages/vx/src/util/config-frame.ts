@@ -510,21 +510,15 @@ function walk(
   let i = 0
   while (i < segments.length) {
     let next = -1
+    const keys = keysOf(source, pos, end, i > 0)
     for (let j = segments.length; j > i && next < 0; j--) {
       const name = segments.slice(i, j).join('.')
-      // An empty key is quoted, or every `:` matched; a control character
-      // is in the source as its escape (`'\u001b'`).
+      // A control character is in the source as its escape (`'\u001b'`).
       const spelled = JSON.stringify(name).slice(1, -1)
-      const names = spelled === name ? escapeRe(name) : `${escapeRe(name)}|${escapeRe(spelled)}`
-      const re = new RegExp(
-        `(?<![\\w$.])(['"\`]${name === '' ? '' : '?'})(?:${names})\\1\\s*:`,
-        'g',
-      )
-      re.lastIndex = pos
-      const m = re.exec(source)
-      if (m === null || m.index >= end) continue
-      found = m.index + m[1]!.length
-      pos = m.index + m[0].length
+      const key = keys.find((k) => k.name === name || k.name === spelled)
+      if (key === undefined) continue
+      found = key.at
+      pos = key.value
       end = literalEnd(source, pos)
       next = j
     }
@@ -536,6 +530,83 @@ function walk(
     if (el !== undefined) found = el
   }
   return { i, found, pos, end }
+}
+
+interface Key {
+  name: string
+  /** Where the name is written, past its quote, and where its value starts. */
+  at: number
+  value: number
+  depth: number
+}
+
+const KEY = /(?:(['"`])((?:\\.|(?!\1)[^\\\n])*)\1|([\w$]+))\s*:/y
+
+/**
+ * The keys written in `source[from, to)`, comments and strings stepped over.
+ * `own`: those of the object literal there alone, and of one it spreads in
+ * place (`...(ci && { retries: 2 })`), never a nested object's. Otherwise all,
+ * the shallowest first.
+ */
+function keysOf(source: string, from: number, to: number, own: boolean): Key[] {
+  const out: Key[] = []
+  // Each open bracket: whether its keys count, and whether it is a `(`.
+  const open: { counts: boolean; paren: boolean }[] = []
+  let before = ''
+  for (let i = from; i < to; i++) {
+    const c = source[i]!
+    if (/\s/.test(c)) continue
+    const past = commentEnd(source, i)
+    if (past !== undefined) {
+      i = past - 1
+      continue
+    }
+    if (before === '{' || before === ',') {
+      KEY.lastIndex = i
+      const m = KEY.exec(source)
+      if (m !== null && open.at(-1)?.paren !== true && (!own || open.at(-1)?.counts === true))
+        out.push({
+          name: m[2] ?? m[3]!,
+          at: i + (m[1]?.length ?? 0),
+          value: KEY.lastIndex,
+          depth: open.length,
+        })
+    }
+    if (c === '"' || c === "'" || c === '`') i = stringEnd(source, i)
+    else if (c === '{' || c === '[' || c === '(') {
+      const up = open.at(-1)
+      const counts =
+        c === '{'
+          ? up === undefined || (up.paren && up.counts)
+          : c === '(' && up?.counts === true && before === '.'
+      open.push({ counts, paren: c === '(' })
+    } else if (c === '}' || c === ']' || c === ')') open.pop()
+    before = c
+  }
+  return own ? out : out.sort((a, b) => a.depth - b.depth)
+}
+
+/** Where the comment that starts at `i` ends, if one does. */
+function commentEnd(source: string, i: number): number | undefined {
+  if (source[i] !== '/') return undefined
+  const end =
+    source[i + 1] === '/'
+      ? source.indexOf('\n', i)
+      : source[i + 1] === '*'
+        ? source.indexOf('*/', i + 2) + 2
+        : 0
+  return end === 0 ? undefined : end < 2 ? source.length : end
+}
+
+/** Where the string that opens at `i` closes; a quote closes on its own line. */
+function stringEnd(source: string, i: number): number {
+  const quote = source[i]!
+  let at = i + 1
+  for (; at < source.length && source[at] !== quote; at++) {
+    if (source[at] === '\\') at++
+    else if (source[at] === '\n' && quote !== '`') return i
+  }
+  return at
 }
 
 /**

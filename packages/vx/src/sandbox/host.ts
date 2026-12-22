@@ -32,6 +32,7 @@ export {
   withForwardArgs,
 } from '../exec/index.js'
 export {
+  jsString,
   BUN_GLOB_WILDCARDS,
   ESSENTIAL_ENV,
   POST_EXIT_DRAIN_MS,
@@ -73,7 +74,6 @@ export {
   renameDirAcross,
   repoFacts,
   repoRootOf,
-  stagePutBack,
 } from '../cache/index.js'
 export {
   MOUNT_WILDCARDS,
@@ -86,7 +86,6 @@ export {
   isCredential,
   isMountableLiteral,
   isUnderAny,
-  jsString,
   localBindingOn,
   loopbackPorts,
   nameDir,

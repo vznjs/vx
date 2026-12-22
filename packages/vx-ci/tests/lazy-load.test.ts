@@ -51,7 +51,7 @@ it('off CI only the entry loads; a run with no summary file loads no sink or ren
     after: string[]
   }
   expect(off).toEqual(['index.ts'])
-  expect(before).toEqual(['cache-scope.ts', 'index.ts', 'plugin.ts'])
+  expect(before).toEqual(['cache-scope.ts', 'head-parents.ts', 'index.ts', 'plugin.ts'])
   // The control: a summary file does load the sink, so the probe sees a load.
   expect(after).toEqual([...before, 'sink.ts', 'summary.ts'].sort())
 })

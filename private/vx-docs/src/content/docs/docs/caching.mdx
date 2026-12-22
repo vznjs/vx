@@ -186,7 +186,7 @@ A task that writes no files still caches its pass. Give it an empty `outputs.fil
 ```ts title="packages/ui/vx.config.ts" mark={4}
 lint: {
   exec: { command: 'oxlint src' },
-  inputs: { files: ['src/**'] },
+  inputs: { files: ['src/**'], workspaceFiles: ['.oxlintrc.json'] },
   outputs: { files: [] },
   cache: true,
 },
@@ -198,7 +198,7 @@ lint: {
   ]}
 />
 
-The second run is **up-to-date**: oxlint does not start until a file in `src/` changes.
+The second run is **up-to-date**: oxlint does not start until a file in `src/` or a rule in the root's `.oxlintrc.json` changes.
 
 ### Tests next to the code
 
@@ -274,7 +274,7 @@ Every new key adds an entry, and no run deletes one. `vx info` reports the size.
 <Report title={'vx info'}
   sections={[
     { label: 'cache store', items: ['~/.cache/vx/stores/3e72a2ed9be15889', '176 KB'], focus: true },
-    { label: 'cache versions', items: ['keys vx-cache-v56', 'index schema v61'] },
+    { label: 'cache versions', items: ['keys vx-cache-v57', 'index schema v61'] },
     { label: 'cache entries', items: ['13', '9.6 KB'], focus: true },
   ]}
 />
@@ -363,6 +363,7 @@ Each field sits in a task in `vx.config.ts`. A task with `cache: true` also need
 - `inputs.env` · default `[]`<br/>variables the command gets and whose values go in the key; `VITE_*` takes every match
 - `inputs.runtime` · default `[]`<br/>commands run in the project; what they print goes in the key
 - `inputs.workspaceRuntime` · default `[]`<br/>commands run once at the root; what they print goes in the key
+- `inputs.external` · default all<br/>which of the project's own dependencies go in the key, by name; needs a [lockfile plugin](../lockfiles/)
 - `inputs.tasks` · default all it depends on<br/>whose keys go in this key; `[]` keeps the order only
 - `inputs.stability.strategy` · default `'immutable'`<br/>which writes to an input during the run count: `'immutable'` any, `'mutable'` new bytes only, `'unchecked'` none
 - `inputs.stability.severity` · default `'warn'`<br/>on such a write: `'warn'` skips the save, `'error'` fails the task
@@ -388,10 +389,12 @@ A task with no `cache: true` is keyed on its `inputs` all the same, so a cached 
 One that declares no `inputs` has no key, and every task behind it misses. `inputs: { files: [] }` still gives a key.
 
 - **Always in it:** the keys of the tasks it depends on, the task's config, the arguments after `--`.
-- **In, with a lockfile plugin:** the package's `package.json` and its own dependencies from the lockfile ([Lockfiles](../lockfiles/)).
+- **In, with a lockfile plugin:** the package's own dependencies from the lockfile ([Lockfiles](../lockfiles/)).
 - **In, when you say so:** a tool's version. `inputs.workspaceRuntime: ['node -v']` runs once per run at the root; `runtime` runs in the package.
+- **In, when you say so:** the machine's platform, for a task that sets [`exec.platforms`](../remote-cache/#outputs-that-differ-by-machine).
 - **Out, when you say so:** a dependency only for order, `inputs.tasks: []`, as the [dev task](../dev-servers/) does.
 - **Excluded unless named:** files git ignores, an ignored `node_modules` included. A broad glob like `src/**` skips them.
+- **One exception:** a file a dependency lists in its `outputs`, when `inputs.tasks` leaves that dependency out, is in.
 - **Named, they are in:** an exact path or a glob whose fixed part git ignores (`.env.local`, `node_modules/.prisma/client/**`) keys them.
 - **The task's own outputs** are out, except a file git tracks. That one stays in the key by what git holds, and a miss writes git's version back first.
 - **A nested project's files** are out. A leading `**` passes over them; a glob that names its way into one (`*/dist/**`, a root `packages/**/*.ts`) is refused by `vx lock`.
@@ -405,7 +408,9 @@ Every part, in order: [Caching in depth](in-depth/).
 
 <Deeper level="details" title="What happens to outputs">
 
-- Declared outputs are emptied before every run that writes the cache.
+- Declared outputs are cleared before every run, `--no-cache` included.
+- `dist` removes the folder itself, so `cp -r public dist` gives the same tree each time.
+- `dist/**` and `dist/*` remove only what is inside. Write it so for a folder you mount or watch.
 - A hit rewrites only the files that differ from the entry.
 - Then it removes the files the entry does not hold, so `dist/` ends as the cache stored it.
 - A hit that finds the outputs already as stored writes nothing: **up-to-date**.
@@ -452,6 +457,7 @@ The key matched, but no stored result could be used. The line says why.
 - `cache key unchanged — no entry for this key was in the cache when it ran (pruned or evicted), so it executed and saved one`<br/>the entry was gone
 - `cache key unchanged — the previous run on this key executed but no entry for it is in the cache (its save failed, or it was pruned since), so there was nothing to hit`<br/>the previous run's save failed, or a prune took the entry
 - `cache key unchanged — the previous run on this key built on a dependency it left out (…), so it saved nothing and there was nothing to hit`<br/>the previous run left that dependency out, and saves nothing built on one
+- `cache key unchanged — the previous run on this key used …, a server started before its last edit, so it saved nothing and there was nothing to hit`<br/>under `vx watch` the server stays up through edits, so a pass against it proves only the code it started with
 - `cache key unchanged — the previous run on this key built on …, whose result was not saved, so it saved nothing and there was nothing to hit`<br/>a server it used died, or an upstream's result was not saved
 - `cache key unchanged — the previous run on this key did not write the cache (--no-cache, or a --cache-policy without write), so there was nothing to hit`<br/>the previous run's policy wrote no cache
 - `cache key unchanged — re-executed on the same key though this run read the cache; vx cannot name the cause`<br/>none of the above; vx cannot name the cause

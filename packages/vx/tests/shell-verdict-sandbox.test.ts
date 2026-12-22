@@ -7,7 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { sandboxReads } from '../src/sandbox/paths.js'
-import { shellVerdict } from '../src/orchestrator/shell-verdict.js'
+import { programMissing, shellVerdict } from '../src/orchestrator/shell-verdict.js'
 
 let dir: string
 beforeAll(async () => {
@@ -127,6 +127,22 @@ describe('a program a hermetic sandbox hides', () => {
     config: { allowRead: [dir], allowWrite: [], hermetic: true },
   })
   const hidden = (f: string) => !sandboxReads(hermetic(), f)
+
+  // Its own shell and `env` are always there: a script that ran, and ended
+  // 127 itself, was told its `#!` interpreter is not.
+  it('says nothing of an interpreter every hermetic task has', async () => {
+    for (const [name, line] of [
+      ['e.sh', '/usr/bin/env sh'],
+      ['s.sh', '/bin/sh'],
+    ] as const) {
+      const file = path.join(dir, name)
+      await writeFile(file, `#!${line}\nno-such-tool\n`)
+      await chmod(file, 0o755)
+      expect(
+        shellVerdict({ code: 127, command: `./${name}`, cwd: dir, bins: [], hidden }),
+      ).not.toContain('no sandbox grant')
+    }
+  })
 
   it('is named by its host path, with the grant that reads it', () => {
     const mkdirPath = Bun.which('mkdir')!
@@ -357,4 +373,19 @@ describe('a script whose absolute #! interpreter the sandbox hides', () => {
       }),
     ).toContain('check its #! line')
   })
+})
+
+// The shell runs the first copy the sandbox shows, so its 127 is the command's own.
+it('a program behind a hidden copy of it is not missing', async () => {
+  const bins = [path.join(dir, 'one'), path.join(dir, 'two')]
+  for (const b of bins) {
+    await mkdir(b)
+    await writeFile(path.join(b, 'vxtool'), '#!/bin/sh\nexit 127\n')
+    await chmod(path.join(b, 'vxtool'), 0o755)
+  }
+  const missing = (hidden?: (f: string) => boolean) =>
+    programMissing({ code: 127, command: 'vxtool', cwd: dir, bins, hidden })
+  expect(missing()).toBe(false)
+  expect(missing((f) => f.startsWith(bins[0]!))).toBe(false)
+  expect(missing((f) => f.startsWith(dir))).toBe(true)
 })

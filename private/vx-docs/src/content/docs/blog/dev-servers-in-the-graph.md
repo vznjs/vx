@@ -75,7 +75,7 @@ passed, failed, timed out, or you pressed [Ctrl-C](../ctrl-c/).
 ## In the foreground
 
 `vx run dev` keeps the server in your terminal. When one of the
-servers you asked for exits, vx says which and stops the rest:
+servers you asked for fails, vx says which and stops the rest:
 
 ```ansi
 [1m[38;2;234;179;8mvx:[0m[2m packages/app#dev exited with code 1; stopping 1 other persistent task[0m
@@ -86,8 +86,8 @@ A crashed server makes `vx` exit 1.
 ## What it costs elsewhere
 
 A server runs on this machine, and so does everything that depends on
-it, since a remote worker can't reach your laptop's port. A sandboxed
-server gets the same walls, but no violation report.
+it, since a remote worker can't reach your laptop's port. A
+server is never sandboxed.
 
 Servers aren't cached. Their dependents can be: `e2e`'s key includes
 `dev`'s key, so a server config change runs the tests again. If every

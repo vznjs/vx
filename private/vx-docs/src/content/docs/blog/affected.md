@@ -72,9 +72,11 @@ filters. `vx show --affected` lists the projects without running.
 
 ## The cache still decides what runs
 
-`--affected` picks the projects. The cache key picks the tasks that run.
-Edit a README and its project joins the set, but every task there is a
-cache hit.
+`--affected` picks the tasks whose inputs the change touches, and what
+depends on them. The cache answers the rest.
+
+Edit a file no task lists as an input and nothing runs. A task an
+affected one waits on comes from the cache.
 
 Reference: [the CLI](../../cli/run/#--affectedbase). More at
 [vznjs.github.io/vx](https://vznjs.github.io/vx/).

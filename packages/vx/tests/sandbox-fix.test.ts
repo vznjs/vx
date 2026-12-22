@@ -119,6 +119,16 @@ describe('sandboxFix', () => {
     expect(fix).toEqual({ read: ['../a'] })
   })
 
+  // A granted name that a resolver file points at this machine: the fix
+  // named the entry the task had already.
+  it('names the address a granted host leads to, not the host again', () => {
+    const line =
+      'deny network-outbound dev.test:443 (resolved to 127.0.0.2:443, an address of this machine)'
+    expect(sandboxFix([v(line, ['network'], 'dev.test:443')], dir, dir)).toEqual({
+      network: ['127.0.0.2:443'],
+    })
+  })
+
   // A read through a link in a folder the sandbox lacks: the fix keyed the
   // target alone, so the link moved to another file replayed the old bytes.
   it('keys the link a read went through, not only its target', () => {
@@ -325,6 +335,27 @@ describe('sandboxFix', () => {
       nestedWritesHint(denials.slice(0, 1), dir, dir, nested, [at('test/fixtures/a/dist')]),
     ).toBeUndefined()
   })
+
+  // `write: ['.']` and a file's own grant both bind the folder, which holds
+  // the nested project: the fix named one, and the next run refused it.
+  it.skipIf(process.platform !== 'linux')(
+    'a file written beside a nested project gets a pattern, not a grant of the folder',
+    () => {
+      const at = (p: string) => path.join(dir, p)
+      const nested = [at('test/fixture')]
+      const beside = [v('openat(x.17.js) = -1 EROFS', ['write'], at('x.17.js'))]
+      const apart = [v('openat(lib/x.js) = -1 EROFS', ['write'], at('lib/x.js'))]
+      const fix = (denials: SandboxViolation[]) =>
+        sandboxFix(denials, dir, path.dirname(dir), undefined, undefined, [], undefined, nested)
+      expect(fix(beside)).toBeUndefined()
+      expect(nestedWritesHint(beside, dir, path.dirname(dir), nested)?.line).toContain(
+        "Grant a pattern, which does not: `allow: { write: ['*.js'] }`.",
+      )
+      // CONTROL: a folder that holds none is granted as ever.
+      expect(fix(apart)).toEqual({ write: ['lib/'] })
+      expect(nestedWritesHint(apart, dir, path.dirname(dir), nested)).toBeUndefined()
+    },
+  )
 
   // Angular probes `.git` from a root project: the fix named it for
   // `inputs.files`, a path git lists nothing under.
@@ -947,7 +978,13 @@ describe("a write into another task's declared output", () => {
       owners(),
     )
   const note = (violations: SandboxViolation[], upstream: string[] = []) =>
-    othersOutputsHint(violations, dir, root(), owners(), upstream)?.line
+    othersOutputsHint(
+      violations,
+      dir,
+      root(),
+      upstream.length === 0 ? owners() : owners().map((o) => ({ ...o, dependency: true })),
+      upstream,
+    )?.line
 
   it('gets no grant, and a note naming the owner', () => {
     const wrote = [write('.cache/tsbuildinfo.json'), write('.tsc/x')]
@@ -976,6 +1013,9 @@ describe("a write into another task's declared output", () => {
   it("leaves a dependency's output to its own note, and an unowned path alone", () => {
     expect(note([write('dist/x')], [at('dist')])).toBeUndefined()
     expect(note([write('.tsc/x')])).toBeUndefined()
+    // `packages/*/build/**` binds `packages` whole: a write there beside the
+    // dependency's outputs is no dependency's.
+    expect(fixOf([write('.tsc/x')], [dir])).toEqual({ write: ['.tsc/'] })
   })
 })
 
@@ -1003,7 +1043,14 @@ describe("a read of another task's declared output", () => {
       owners,
     )
   const note = (violations: SandboxViolation[], upstream: string[] = []) =>
-    othersOutputsHint(violations, project(), dir, owners, upstream, 'read')?.line
+    othersOutputsHint(
+      violations,
+      project(),
+      dir,
+      upstream.length === 0 ? owners : owners.map((o) => ({ ...o, dependency: true })),
+      upstream,
+      'read',
+    )?.line
 
   it('is no input, and the note names the edge', () => {
     const reads = [read('packages/ui/dist/index.js'), read('packages/ui/package.json')]

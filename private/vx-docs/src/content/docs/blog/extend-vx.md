@@ -21,7 +21,7 @@ Test it: bun test plugins/cache.test.ts (needs @vzn/vx installed)
 
 Drop `--dry` to write the files.
 
-There is a template for every plugin stage (`executor`, `cache`,
+There is a template for nine hooks (`executor`, `cache`,
 `telemetry`, `schedule`, `admit`, `commands`, `project`, `graph`,
 `key`). vx's own CI runs each one, so they keep working.
 

@@ -10,9 +10,40 @@ let settled = false
 /** A rejection nothing awaited, or a throw nothing caught, was reported: the run fails whatever code its verb returns. */
 let rejected = false
 
+/**
+ * A config's or plugin's `fork(file)` and `execFile(process.execPath, [file])`
+ * start this binary with a script: it then runs it as Bun, as it does from
+ * source. No verb is the name of a JS file that is there.
+ */
+async function actAsBun(argv: readonly string[]): Promise<boolean> {
+  // A fork's own flags (`execArgv`) come before its script, some with a value.
+  const preloads: string[] = []
+  let at = 0
+  for (; argv[at]?.startsWith('-') === true; at++) {
+    if (/^(?:--import|--require|--preload|-r)$/.test(argv[at]!)) preloads.push(argv[++at] ?? '')
+    else if (/^(?:--conditions|-C|--loader|-l|--define|-d|--env-file)$/.test(argv[at]!)) at++
+  }
+  const script = argv[at]
+  if (script === undefined || !/\.[cm]?[jt]sx?$/.test(script)) return false
+  if (at > 0 && process.send === undefined) return false
+  if (!(await Bun.file(script).exists())) return false
+  // In this process: a restart under BUN_BE_BUN would lose a fork's channel, and
+  // the variable would turn a vx the script starts into Bun too.
+  const { resolve } = require('node:path') as typeof import('node:path')
+  const file = resolve(script)
+  process.argv = [process.execPath, file, ...argv.slice(at + 1)]
+  // `import.meta.main` and `require.main === module` ask it.
+  ;(Bun as { main: string }).main = file
+  settled = true
+  for (const p of preloads) await import(Bun.resolveSync(p, process.cwd()))
+  await import(file)
+  return true
+}
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2)
   const compiled = Bun.main.startsWith('/$bunfs') || (process.argv[1] ?? '').startsWith('/$bunfs')
+  if (compiled && (await actAsBun(argv))) return
   // First: the restart takes the environment as the launcher gave it.
   await retierJit(argv, compiled)
   // Out of the env before anything spawns: no task, and no vx this one hands off to, inherits it.
@@ -156,10 +187,12 @@ async function main(): Promise<void> {
  * signal's handler exits by itself, with the signal's code.
  */
 async function exitOnceFlushed(): Promise<void> {
-  if ((await import('./util/index.js')).exitClaimedBySignal()) return
+  const { exitClaimedBySignal, terminalsWritten } = await import('./util/index.js')
+  if (exitClaimedBySignal()) return
   // One macrotask: a floating rejection is reported after the microtasks
   // drain, and its handler above sets the code and writes its line.
   await new Promise((resolve) => setImmediate(resolve))
+  await terminalsWritten()
   let open = 2
   const ended = (): void => {
     if (--open === 0) process.exit()

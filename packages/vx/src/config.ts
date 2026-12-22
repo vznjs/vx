@@ -16,7 +16,8 @@ export type Platform = (typeof PLATFORMS)[number]
  * plugins. Each setting's environment variable and flag derive from its
  * path (`run.concurrency` → `VX_RUN_CONCURRENCY`, `vx run --concurrency`); a flag beats
  * the variable, which beats this file. `docs/schema.md` lists them all.
- * Nothing here is folded into a cache key.
+ * Only `outputs.clean` and `inputs.stability` reach a cache key: that of each
+ * task that takes them from here.
  */
 export interface WorkspaceConfig {
   /**
@@ -190,7 +191,7 @@ export interface CacheSettings {
    * first, then each remote in declared order.
    */
   policy?: string
-  /** Which remote hits land on disk: `all` (the default), only the requested tasks' (`toplevel`), or `none`. */
+  /** Which outputs of a remotely run task land here: `all` (the default), only the requested tasks' (`toplevel`), or `none`. */
   download?: 'all' | 'toplevel' | 'none'
   /**
    * Which runs keep a failed task's log and leftover outputs in the
@@ -234,9 +235,9 @@ export interface LockSettings {
 export interface WatchSettings {
   /** Poll for changes from the start instead of the OS watcher. */
   poll?: boolean
-  /** Wait this long after the last change before re-running (at most 1 s after the first). Omitted → `'150ms'`. */
+  /** Wait this long after the last change before re-running (at most 1 s after the first, or this long where it is more). Omitted → `'150ms'`. */
   debounce?: Duration
-  /** How often a polling watch re-walks a tree. Omitted → `'250ms'`. */
+  /** How often a polling watch looks at the files; less often where one look is slow. Omitted → `'250ms'`. */
   pollInterval?: Duration
 }
 
@@ -390,8 +391,8 @@ export interface TaskConfig {
    * Tasks that must succeed before this one runs:
    * - `'name'`: a same-project task; through `defineProject`, type-checked
    *   against this config's task keys.
-   * - `'^name'`: task `name` in every transitive workspace dep; not
-   *   checked.
+   * - `'^name'`: task `name` in the nearest workspace deps that declare
+   *   it; not checked.
    * - `'pkg#name'`: one package's task; not checked.
    */
   dependsOn?: readonly string[]
@@ -403,7 +404,7 @@ export interface TaskConfig {
    * no process; it needs at least one input entry.
    */
   inputs?: InputsConfig
-  /** What the task produces: saved on a miss, restored on a hit. Needs `cache: true`. */
+  /** What the task produces: saved on a miss, restored on a hit. */
   outputs?: TaskOutputs
   /**
    * `true` caches the task. **Caching is opt-in.** Omitted or `false`, the
@@ -468,7 +469,7 @@ export interface SandboxConfig {
    * than pretending to confine.
    */
   weakerWhenNested?: boolean
-  /** Accept weaker network isolation (host proxy) for lower overhead. */
+  /** macOS: let a task ask the system to check certificates with no `allow.network`, which brings it. */
   weakerNetworkIsolation?: boolean
   /**
    * Refuse every read outside the workspace too (`/usr`, `~/.cache`, the
@@ -496,9 +497,8 @@ export interface SandboxGrants {
   read?: readonly string[]
   /**
    * Writable paths or globs. Without these the task writes nothing:
-   * `outputs.files` grants no write, and a task declaring only outputs
-   * writes into a tmpfs that evaporates (vx warns that `outputs` matched
-   * no files).
+   * `outputs.files` grants no write, and a task with outputs and no
+   * grant for them fails before it starts, naming the grant to add.
    */
   write?: readonly string[]
   /**
@@ -623,8 +623,7 @@ export interface ExecConfig {
    * fails the task, and a failed task is never cached. Reaching outside
    * the project is denied but not reported: that is the wall working.
    *
-   * A persistent task is confined but never reported on: the report reads
-   * the trace after exit, and a server exits at teardown.
+   * Refused on a persistent task: a server's trace is read after it exits.
    */
   sandbox?: SandboxConfig
 }
@@ -686,8 +685,9 @@ export interface TaskOutputs {
   /**
    * Files this task produces, as project-relative globs; `[]` when none
    * (`lint`, `typecheck`). Not filtered through gitignore, so ignored dirs
-   * like `dist/` are captured. Each glob is required: one that matches
-   * nothing after the command exits 0 fails the task, and nothing is cached.
+   * like `dist/` are captured. After the command exits 0 each path
+   * must exist and the wildcards must match a file between them, or the
+   * task fails and nothing is cached.
    */
   files: readonly string[]
   /**
@@ -769,8 +769,7 @@ export interface InputsConfig {
   /**
    * What a write to an input while the command runs means for the save.
    * Each field, highest first: its env var, this, the workspace's
-   * `inputs.stability`, the default (`'immutable'`, `'warn'`). Needs
-   * `cache: true`.
+   * `inputs.stability`, the default (`'immutable'`, `'warn'`).
    */
   stability?: InputStability
 }
@@ -807,6 +806,9 @@ type DependsOn<D, K extends string> =
  * line.
  */
 type Known<T, Shape> = { [P in keyof T]: P extends keyof Shape ? unknown : never }
+
+/** `Known` for each value of a record or element of a list. */
+type KnownEach<T, Shape> = { [K in keyof T]: Known<T[K], Shape> }
 
 /** `T[P]` when `T` has it; `unknown` (no keys to check) when it does not. */
 type At<T, P extends PropertyKey> = T extends { readonly [Q in P]?: infer V } ? V : unknown
@@ -873,7 +875,12 @@ export function defineProject<const T extends ProjectConfig>(
               Extract<keyof NonNullable<T['tasks']>, string>
             >
             exec?: Known<At<NonNullable<T['tasks']>[K], 'exec'>, ExecConfig>
-            inputs?: Known<At<NonNullable<T['tasks']>[K], 'inputs'>, InputsConfig>
+            inputs?: Known<At<NonNullable<T['tasks']>[K], 'inputs'>, InputsConfig> & {
+              stability?: Known<
+                At<At<NonNullable<T['tasks']>[K], 'inputs'>, 'stability'>,
+                InputStability
+              >
+            }
             outputs?: Known<At<NonNullable<T['tasks']>[K], 'outputs'>, TaskOutputs>
           }
       }
@@ -886,15 +893,28 @@ export function defineWorkspace<T extends WorkspaceConfig>(
   config: T &
     Known<T, WorkspaceConfig> & {
       run?: Known<At<T, 'run'>, RunSettings> & {
-        rules?: Known<At<At<T, 'run'>, 'rules'>, WorkspaceRules>
+        logs?: Known<At<At<T, 'run'>, 'logs'>, RunLogs>
+        secrets?: Known<At<At<T, 'run'>, 'secrets'>, NonNullable<RunSettings['secrets']>>
+        rules?: Known<At<At<T, 'run'>, 'rules'>, WorkspaceRules> & {
+          dependencies?: KnownEach<At<At<At<T, 'run'>, 'rules'>, 'dependencies'>, DependencyRule>
+        }
       }
-      cache?: Known<At<T, 'cache'>, CacheSettings>
+      cache?: Known<At<T, 'cache'>, CacheSettings> & {
+        upload?: Known<At<At<T, 'cache'>, 'upload'>, NonNullable<CacheSettings['upload']>>
+        store?: Known<At<At<T, 'cache'>, 'store'>, NonNullable<CacheSettings['store']>>
+        concurrency?: Known<
+          At<At<T, 'cache'>, 'concurrency'>,
+          NonNullable<CacheSettings['concurrency']>
+        >
+      }
       inputs?: Known<At<T, 'inputs'>, WorkspaceInputs> & {
         stability?: Known<At<At<T, 'inputs'>, 'stability'>, InputStability>
       }
       outputs?: Known<At<T, 'outputs'>, WorkspaceOutputs>
       lock?: Known<At<T, 'lock'>, LockSettings>
       watch?: Known<At<T, 'watch'>, WatchSettings>
+      history?: Known<At<T, 'history'>, HistorySettings>
+      pipelines?: KnownEach<At<T, 'pipelines'>, Pipeline>
     },
 ): T {
   return config

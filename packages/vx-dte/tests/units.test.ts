@@ -37,13 +37,13 @@ import {
   type TaskNode,
   ui,
 } from '@vzn/vx'
-import { nestedIn, Orchestrator, runKey } from '../src/orchestrator.js'
+import { Orchestrator, runKey, wallsOf } from '../src/orchestrator.js'
 import type { Need, PlanTask, Size } from '../src/plan/model.js'
 import { advise } from '../src/plan/advise.js'
 import { replay } from '../src/plan/replay.js'
 import { playAside } from '../src/replays.js'
 import { Planner, type PlannerSize } from '../src/plan/planner.js'
-import { names, outputFiles } from '../src/outputs.js'
+import { outputFiles } from '../src/outputs.js'
 import { Usage } from '../src/usage.js'
 import { join, RelayError } from '../src/wire.js'
 import { sealOrchestrator, secretProof } from '../src/seal.js'
@@ -213,6 +213,7 @@ it('a worker with other tracked files than the run is refused', async () => {
       artifacts: fakeArtifacts().artifacts,
       cacheFacts: async () => ({ refs: [], lent: {} }),
       run: R,
+      keys: R,
       keyOf: () => undefined,
     })
     const worker = await join(
@@ -273,6 +274,7 @@ it('a worker message of the wrong shape is dropped, and the run hears the next',
       artifacts: fakeArtifacts().artifacts,
       cacheFacts: async () => ({ refs: [], lent: {} }),
       run: R,
+      keys: R,
       keyOf: () => undefined,
       warn: (m) => warned.push(m),
     })
@@ -345,6 +347,7 @@ it('a refusal names a project of the run its tree lacks first, as the likely cau
       artifacts: fakeArtifacts().artifacts,
       cacheFacts: async () => ({ refs: [], lent: {} }),
       run: R,
+      keys: R,
       keyOf: () => undefined,
     })
     const worker = await join(
@@ -397,6 +400,7 @@ it('a send to a worker the relay would not take is said', async () => {
       artifacts: fakeArtifacts().artifacts,
       cacheFacts: async () => ({ refs: [], lent: {} }),
       run: R,
+      keys: R,
       keyOf: () => undefined,
       warn: (m) => said.push(m),
     })
@@ -1215,6 +1219,7 @@ it('gives failed worker starts three more workers, then fails the run', async ()
       artifacts: fakeArtifacts().artifacts,
       cacheFacts: async () => ({ refs: [], lent: {} }),
       run: R,
+      keys: R,
       keyOf: () => undefined,
       lost: (id) => {
         freed.push(id)
@@ -1252,6 +1257,7 @@ it('starts another for a worker whose job ended before it joined, a success too'
       artifacts: fakeArtifacts().artifacts,
       cacheFacts: async () => ({ refs: [], lent: {} }),
       run: R,
+      keys: R,
       keyOf: () => undefined,
       lost: (id) => freed.push(id),
     })
@@ -1354,8 +1360,7 @@ async function harness(
     stallMs?: number
     cancel?: (ids: readonly string[]) => void
     lost?: (id: string) => void
-    sent?: Map<string, number>
-    pinWaitMs?: number
+    keys?: string | undefined
     warn?: (m: string) => void
     status?: (m: string) => void
     warmUp?: (size: string) => number | undefined
@@ -1395,6 +1400,7 @@ async function harness(
     artifacts: store.artifacts,
     cacheFacts: async () => cache.facts,
     run: R,
+    keys: R,
     keyOf,
     // As `dte()`'s, with no size to ask: every task expected, history as `need` and `tail` say.
     planner: () =>
@@ -1652,6 +1658,103 @@ it('holds a task for a machine from the moment core hands it over, and a stop th
     stop.abort()
     shared()
     expect([(await run).exitCode, h.o.where('t')]).toEqual([130, undefined])
+  } finally {
+    await h.stop()
+  }
+})
+
+// `vx run build`, then `vx run test`, where the policy writes no remote: the
+// build is a hit no worker can read, and every test failed (12-22).
+it('names a hit by the key it went up under where the policy writes no remote', async () => {
+  const h = await harness(
+    new Map([
+      [
+        'up',
+        {
+          id: 'up',
+          deps: [],
+          projectDir: '/ws',
+          config: { exec: { command: 'x' }, cache: true, outputs: { files: ['out/**'] } },
+        } as unknown as TaskNode,
+      ],
+      node('t', ['up']),
+    ]),
+    undefined,
+    undefined,
+    (id) => `k-${id}`,
+  )
+  try {
+    const sent: [string, string][] = []
+    h.store.artifacts.share = async () => false
+    h.store.artifacts.shareAs = async (key, as) => (sent.push([key, as]), true)
+    const a = await h.worker(1)
+    void h.o.execute(h.req('t'))
+    await a.batches()
+    const key = (a.orders[0]!.deps[0] as DepOrder).key
+    expect(sent).toEqual([['k-up', key]])
+    expect(key).toMatch(/^[0-9a-f]{16}$/)
+  } finally {
+    await h.stop()
+  }
+})
+
+it('sends a hit shared under the run’s key again under a new one when a worker could not read it', async () => {
+  const up = {
+    id: 'up',
+    deps: [],
+    projectDir: '/ws',
+    config: { exec: { command: 'x' }, cache: true, outputs: { files: ['out/**'] } },
+  } as unknown as TaskNode
+  const h = await harness(
+    new Map([['up', up], node('t', ['up'])]),
+    undefined,
+    undefined,
+    (id) => `k-${id}`,
+  )
+  try {
+    const sent: [string, string][] = []
+    h.store.artifacts.share = async () => false
+    h.store.artifacts.resend = async () => false
+    h.store.artifacts.shareAs = async (key, as) => (
+      key === 'k-up' && sent.push([key, as]),
+      key === 'k-up'
+    )
+    const a = await h.worker(1)
+    void h.o.execute(h.req('t'))
+    await a.batches()
+    const first = (a.orders[0]!.deps[0] as DepOrder).key
+    await a.finish('t', a.orders[0]!.runKey, { exitCode: 1, durationMs: 0, unread: [first] })
+    await a.batches()
+    const again = (a.orders[1]!.deps[0] as DepOrder).key
+    expect(again).not.toBe(first)
+    expect(sent).toEqual([
+      ['k-up', first],
+      ['k-up', again],
+    ])
+  } finally {
+    await h.stop()
+  }
+})
+
+// Six tasks passed and the run failed, one line each, with no word that no
+// remote cache was declared (12-22).
+it('says a run has no remote cache before any worker joins, once', async () => {
+  const said: string[] = []
+  const h = await harness(
+    new Map([node('t1'), node('t2')]),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { warn: (m) => said.push(m) },
+  )
+  try {
+    h.cache.facts = { refs: [], lent: {}, remote: false }
+    for (const id of ['t1', 't2']) void h.o.execute(h.req(id))
+    await Bun.sleep(20)
+    expect(said.filter((m) => m.includes('no remote cache'))).toEqual([
+      '[vx] this run has no remote cache, and workers hand files back only through one: declare a cache plugin, such as vxCache(), in .vx/workspace.ts',
+    ])
   } finally {
     await h.stop()
   }
@@ -3076,19 +3179,65 @@ it("names the time a dependency's files took to come home", async () => {
   }
 })
 
+// CI run 50791473575: its last task failed at 318 s and passed again, and the footer read "files coming home 293.2s".
+it("names a retried task's failed attempts, not files coming home", async () => {
+  const h = await harness(new Map([node('t')]))
+  try {
+    h.o.asked(1, 1, 1, 1_000, [])
+    const w = await h.worker(2)
+    const first = h.o.execute(h.req('t'))
+    await w.batches()
+    await Bun.sleep(300)
+    await w.finish('t', 'k-t', { exitCode: 1, durationMs: 300 })
+    await first
+    // Core hands it over again, a job of its own.
+    const again = h.o.execute(h.req('t'))
+    await w.batches()
+    await w.finish('t', 'k-t', { exitCode: 0, durationMs: 1 })
+    await again
+    const d = h.o.driftOf(() => [])!
+    expect(d.failed >= 250 && d.failed < 500).toBe(true)
+    expect(d.home).toBe(0)
+  } finally {
+    await h.stop()
+  }
+})
+
+// 92 of 687 of this repository's runs ended before the ideal "no run could beat": it counted 2 declared cores where the
+// machine gave its tasks 4.
+it("counts its ideal on the cores the run's workers had", async () => {
+  const ids = ['t1', 't2', 't3', 't4']
+  const h = await harness(new Map(ids.map((id) => node(id))))
+  try {
+    h.o.spawned('small#1', { size: 'small', cpu: 2, memory: 100 })
+    const a = await h.worker(4, 'small#1')
+    const runs = ids.map((id) => h.o.execute(h.req(id)))
+    await a.batches()
+    await a.say({
+      type: 'report',
+      running: ['t1', 't2'],
+      batch: 1,
+      load: { cpu: 2, memory: 0, tasks: 2 },
+    })
+    await a.batches()
+    for (const id of ids) await a.finish(id, `k-${id}`, { exitCode: 0, durationMs: 400 })
+    await Promise.all(runs)
+    // On the 2 declared, two at a time: 400 ms later.
+    const small = [{ name: 'small', max: 1, cpu: 2, memory: 16e9 }]
+    expect(h.o.idealMs(() => [], small)! - h.o.perfectMs(() => [])!).toBeLessThan(300)
+    // What to declare is said in the cores declared.
+    expect(h.o.advice(() => [], small)[0]!.workers).toMatchObject([{ count: 1, cores: 2 }])
+  } finally {
+    await h.stop()
+  }
+})
+
 // Main 643d38d: docs#build.live's worker left, the deploy had it made
 // again in 18 s, and the footer read "files coming home 118.8s": the
 // second run took the task's place in the timeline, so the time from its
 // dependencies' end to that second ask counted as their files coming.
 it('names the time a dependant waited on a dependency made again', async () => {
-  const h = await harness(
-    new Map([node('d'), node('g'), node('x'), node('y'), node('u', ['g'])]),
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    { pinWaitMs: 50 },
-  )
+  const h = await harness(new Map([node('d'), node('g'), node('x'), node('y'), node('u', ['g'])]))
   const done = { exitCode: 0, durationMs: 10, cpuMs: 10 }
   try {
     h.o.asked(1, 5, 5, 1_000, [])
@@ -3875,6 +4024,56 @@ it('runs a task again once over a dependency it could not read that no remote to
   }
 })
 
+// This machine kept last week's build of the library, the remote holds this
+// week's of the same key: the worker built the app on that one.
+it('names the copy it took to each worker, and hands on its own where the remote keeps another', async () => {
+  const d = node('d')
+  d[1].config = { ...d[1].config, outputs: { files: ['dist/**'] }, cache: true }
+  const h = await harness(new Map([d, node('t', ['d'])]), undefined, undefined, (id) =>
+    id === 'd' ? 'k-d' : undefined,
+  )
+  Object.assign(h.store.artifacts, {
+    copyOf: async (k: string) => `copy of ${k}`,
+    resend: async () => false,
+    shareAs: async () => true,
+  })
+  try {
+    const a = await h.worker(1)
+    await Bun.sleep(50)
+    const ran = h.o.execute(h.req('t'))
+    expect(await a.batches()).toEqual([['t']])
+    const of = (i: number) => a.orders[i]!.deps.map((d) => [d.key, d.copy])
+    expect(of(0)).toEqual([['k-d', 'copy of k-d']])
+    await a.finish('t', a.orders[0]!.runKey, { exitCode: 1, durationMs: 0, unread: ['k-d'] })
+    expect(await a.batches()).toEqual([['t']])
+    expect(of(1)).toEqual([[runKey(R, 'k-d'), 'copy of k-d']])
+    await a.finish('t')
+    expect((await ran).exitCode).toBe(0)
+  } finally {
+    await h.stop()
+  }
+})
+
+// The run's own save of a worker's build replaced it in the folder both use:
+// the next worker found another copy there than named, and the run failed.
+it('names no copy where the run has no remote', async () => {
+  const d = node('d')
+  d[1].config = { ...d[1].config, outputs: { files: ['dist/**'] }, cache: true }
+  const h = await harness(new Map([d, node('t', ['d'])]), undefined, undefined, (id) =>
+    id === 'd' ? 'k-d' : undefined,
+  )
+  h.cache.facts = { refs: [], lent: {}, remote: false }
+  h.store.artifacts.copyOf = async (k) => `copy of ${k}`
+  try {
+    const a = await h.worker(1)
+    void h.o.execute(h.req('t'))
+    expect(await a.batches()).toEqual([['t']])
+    expect(a.orders[0]!.deps.map((d) => [d.key, d.copy])).toEqual([['k-d', undefined]])
+  } finally {
+    await h.stop()
+  }
+})
+
 // A worker ended its task and held it no more while this machine sent a
 // dependency it could not read again, longer than a lease: the lease
 // ending meanwhile called the worker faulty and gave the task to another.
@@ -4063,15 +4262,14 @@ it('runs again each task that could not read a dependency sent again for them', 
   }
 })
 
-// `vx watch` runs again under one run id: its next run sent a task under
-// the last run's run key, which a remote holds the first bytes of
-// (2026-10-24).
-it('counts a task’s sends across the runs that share a sent map', async () => {
-  const sent = new Map<string, number>()
+// `VX_DTE_RUN` exported once names each `vx run` after it, and `vx watch`
+// runs again under one: the next run's task was saved under the last one's run
+// key, which a remote holds the first bytes of, and brought those home.
+it('never gives two runs with one run id the same run key', async () => {
   const keys: string[] = []
   for (let i = 0; i < 2; i++) {
     const h = await harness(new Map([node('t')]), undefined, undefined, undefined, undefined, {
-      sent,
+      keys: undefined,
     })
     try {
       const a = await h.worker(1)
@@ -4083,7 +4281,7 @@ it('counts a task’s sends across the runs that share a sent map', async () => 
       await h.stop()
     }
   }
-  expect(keys).toEqual([runKey(R, 't'), runKey(R, 't', 1)])
+  expect(new Set(keys).size).toBe(2)
 })
 
 it('sends a task to the worker that holds its dependency’s outputs', async () => {
@@ -4197,26 +4395,19 @@ it('an uncached task’s dependant has its files made again when their worker is
 })
 
 it('an uncached task’s dependant waits on its worker, then has it made again on another', async () => {
-  const h = await harness(
-    new Map([node('g'), node('x'), node('u', ['g'])]),
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    { pinWaitMs: 200 },
-  )
+  const h = await harness(new Map([node('g'), node('x'), node('u', ['g'])]))
   try {
     const a = await h.worker(1, 'a')
     const g = h.o.execute(h.req('g'))
     expect(await a.batches()).toEqual([['g']])
-    await a.finish('g', runKey(R, 'g'))
+    await a.finish('g', runKey(R, 'g'), { exitCode: 0, durationMs: 200 })
     await g
     void h.o.execute(h.req('x'))
     expect(await a.batches()).toEqual([['x']])
     const b = await h.worker(1, 'b')
     const began = performance.now()
     const u = h.o.execute(h.req('u'))
-    // a stays full with x: past the wait, g runs again on b, and u follows it.
+    // a stays full with x: once u waited as long as g takes, b makes its own copy.
     expect(await b.batches()).toEqual([['g']])
     expect(performance.now() - began).toBeGreaterThanOrEqual(150)
     await b.finish('g', runKey(R, 'g', 1))
@@ -4227,6 +4418,72 @@ it('an uncached task’s dependant waits on its worker, then has it made again o
     await h.stop()
   }
 })
+
+// The worker holding its files may be the one it may not go to: every other
+// waited for that one's free room, and the run hung beside idle workers.
+it('an uncached task’s dependant makes its own copy elsewhere when a retry leaves the worker holding it', async () => {
+  const h = await harness(new Map([node('g'), node('u', ['g'])]))
+  try {
+    const a = await h.worker(1, 'a')
+    const g = h.o.execute(h.req('g'))
+    expect(await a.batches()).toEqual([['g']])
+    await a.finish('g', runKey(R, 'g'), { exitCode: 0, durationMs: 200 })
+    await g
+    const first = h.o.execute(h.req('u'))
+    expect(await a.batches()).toEqual([['u']])
+    await a.finish('u', runKey(R, 'u'), { exitCode: 1, durationMs: 1 })
+    expect((await first).exitCode).toBe(1)
+    const b = await h.worker(1, 'b')
+    void h.o.execute({ ...h.req('u'), attempt: 2 } as ExecuteRequest)
+    expect(await b.batches()).toEqual([['g']])
+    await b.finish('g', runKey(R, 'g', 1))
+    expect(await b.batches()).toEqual([['u']])
+  } finally {
+    await h.stop()
+  }
+}, 30_000)
+
+it('asks the bigger worker a task needs when one it filled holds its uncached files', async () => {
+  const asked: string[] = []
+  let o: Orchestrator | undefined
+  const h = await harness(
+    new Map([node('g'), node('u', ['g'])]),
+    (id) =>
+      id === 'u'
+        ? { cores: 1, memory: 10, above: { cores: 1, memory: 100 } }
+        : { cores: 1, memory: 10 },
+    400,
+    undefined,
+    () => 1000,
+    {
+      sizes: [
+        { name: 'small', max: 1, cores: 1, memory: 100, platform: '', warmUpMs: 10 },
+        { name: 'big', max: 1, cores: 4, memory: 400, platform: '', warmUpMs: 10 },
+      ],
+      spawn: (size) => {
+        const id = `${size}#${asked.length + 1}`
+        o!.spawned(id, { size, cpu: size === 'big' ? 4 : 1, memory: size === 'big' ? 400 : 100 })
+        asked.push(id)
+        return id
+      },
+    },
+  )
+  o = h.o
+  try {
+    h.o.spawned('small#0', { size: 'small', cpu: 1, memory: 100 })
+    const a = await h.worker(1, 'small#0')
+    const g = h.o.execute(h.req('g'))
+    expect(await a.batches()).toEqual([['g']])
+    // A copy takes longer than a new worker's start.
+    await a.finish('g', runKey(R, 'g'), { exitCode: 0, durationMs: 180_000 })
+    await g
+    void h.o.execute(h.req('u'))
+    for (let i = 0; i < 40 && !asked.some((x) => x.startsWith('big')); i++) await Bun.sleep(25)
+    expect(asked.filter((x) => x.startsWith('big'))).toHaveLength(1)
+  } finally {
+    await h.stop()
+  }
+}, 30_000)
 
 // Made again on the worker its dependant's other upstreams lie on, and that
 // worker lost before it took it: the pin outlived the worker, and the task
@@ -4251,7 +4508,7 @@ it('an uncached task made again for a worker that is then lost runs on another',
     expect(await b.batches()).toEqual([['g2']])
     await b.finish('g2', runKey(R, 'g2'))
     await g2
-    // u reads g1 and g3 on a and g2 on b: g2 is made again for a, which x fills.
+    // u reads g1 and g3 on a, which x fills, and g2 on b.
     const u = h.o.execute(h.req('u'))
     await Bun.sleep(100)
     await a.leave()
@@ -4266,8 +4523,8 @@ it('an uncached task made again for a worker that is then lost runs on another',
       }
       if (got.includes('u')) break
     }
-    // g2 made again here, then x, g1 and g3 (a's), then u.
-    expect([...sends.keys()].sort()).toEqual(['g1', 'g2', 'g3', 'u', 'x'])
+    // Copies of g1 and g3 (a's), then u; x again.
+    expect([...sends.keys()].sort()).toEqual(['g1', 'g3', 'u', 'x'])
     expect((await u).exitCode).toBe(0)
   } finally {
     await h.stop()
@@ -4275,22 +4532,14 @@ it('an uncached task made again for a worker that is then lost runs on another',
 })
 
 it('an uncached task made again for its dependant and failing fails the dependant, saying why', async () => {
-  const h = await harness(
-    new Map([node('g'), node('x'), node('u', ['g'])]),
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    { pinWaitMs: 100 },
-  )
+  const h = await harness(new Map([node('g'), node('u', ['g'])]))
   try {
     const a = await h.worker(1, 'a')
     const g = h.o.execute(h.req('g'))
     expect(await a.batches()).toEqual([['g']])
     await a.finish('g', runKey(R, 'g'))
     await g
-    void h.o.execute(h.req('x'))
-    expect(await a.batches()).toEqual([['x']])
+    h.o.failed('worker#1', 'exited 137')
     const b = await h.worker(1, 'b')
     const said: string[] = []
     const u = h.o.execute({
@@ -4305,6 +4554,113 @@ it('an uncached task made again for its dependant and failing fails the dependan
     expect(got.stderr).toBe('g ran again for it and failed (exit 2):\ng out\n')
     // The row's frame shows what its stream carried.
     expect(said).toEqual(['g ran again for it and failed (exit 2):\ng out\n'])
+  } finally {
+    await h.stop()
+  }
+})
+
+it('an uncached task’s dependant waits for the worker that has its files when a copy elsewhere fails', async () => {
+  const h = await harness(new Map([node('g'), node('x'), node('u', ['g'])]))
+  try {
+    const a = await h.worker(1, 'a')
+    const g = h.o.execute(h.req('g'))
+    expect(await a.batches()).toEqual([['g']])
+    await a.finish('g', runKey(R, 'g'))
+    await g
+    void h.o.execute(h.req('x'))
+    expect(await a.batches()).toEqual([['x']])
+    const b = await h.worker(1, 'b')
+    const u = h.o.execute(h.req('u'))
+    expect(await b.batches()).toEqual([['g']])
+    await b.finish('g', runKey(R, 'g', 1), { exitCode: 2, durationMs: 1 })
+    await Bun.sleep(50)
+    await a.finish('x', runKey(R, 'x'))
+    expect(await a.batches()).toEqual([['u']])
+    await a.finish('u', runKey(R, 'u'))
+    expect((await u).exitCode).toBe(0)
+    expect(b.orders.map((o) => o.task)).toEqual(['g'])
+  } finally {
+    await h.stop()
+  }
+})
+
+/** Runs each task sent in 20 ms, naming each: until the run ends. */
+async function serving(
+  w: Awaited<ReturnType<Awaited<ReturnType<typeof harness>>['worker']>>,
+  sent: string[],
+): Promise<void> {
+  for (;;) {
+    // quiet: the run is over
+    const got = await w.poll().catch(() => undefined)
+    if (got === undefined) return
+    for (const { body } of got) {
+      const m = body as { type: string; tasks?: SentOrder[] }
+      if (m.type === 'exit') return
+      for (const t of m.type === 'batch' ? m.tasks! : []) {
+        sent.push(t.task)
+        setTimeout(
+          () =>
+            void w.finish(t.task, `k-${t.task}`, { exitCode: 0, durationMs: 20 }).catch(() => {}),
+          20,
+        )
+      }
+    }
+  }
+}
+
+// Each reader still waiting after 10 s had it made on the other worker, the
+// two taking turns: 12 readers, 9 runs of it (12-21).
+it('an uncached task read by many runs once on each worker, at the same time', async () => {
+  const readers = Array.from({ length: 12 }, (_, i) => `r${i}`)
+  const h = await harness(new Map([node('g'), ...readers.map((r) => node(r, ['g']))]))
+  try {
+    const a = await h.worker(2, 'a')
+    const b = await h.worker(2, 'b')
+    const g = h.o.execute(h.req('g'))
+    // The idle one makes its own copy while the first runs.
+    const [onA, onB] = await Promise.all([a.batches(), b.batches()])
+    expect([onA, onB]).toEqual([[['g']], [['g']]])
+    // The copy ends first: its worker, idle again, makes no second.
+    const [first, last] = a.orders[0]!.runKey === runKey(R, 'g') ? [b, a] : [a, b]
+    await first.finish('g')
+    await Bun.sleep(50)
+    await last.finish('g')
+    await g
+    const sent: [string[], string[]] = [[], []]
+    void serving(a, sent[0])
+    void serving(b, sent[1])
+    await Promise.all(readers.map((r) => h.o.execute(h.req(r))))
+    expect(sent.map((s) => s.filter((t) => t === 'g'))).toEqual([[], []])
+    expect(sent.every((s) => s.length > 0)).toBe(true)
+  } finally {
+    await h.stop()
+  }
+})
+
+// A copy made the first worker's forgotten, so readers of other sets had it
+// made back there: 6 libraries and 18 apps took 105 runs (12-21).
+it('uncached tasks read in many sets each run at most once a worker', async () => {
+  const libs = Array.from({ length: 6 }, (_, i) => `l${i}`)
+  const apps = Array.from({ length: 18 }, (_, i) => `a${i}`)
+  const h = await harness(
+    new Map([
+      ...libs.map((l) => node(l)),
+      ...apps.map((x, i) =>
+        node(
+          x,
+          [0, 1, 3].map((k) => libs[(i + k) % 6]!),
+        ),
+      ),
+    ]),
+  )
+  try {
+    const sent: [string[], string[]] = [[], []]
+    void serving(await h.worker(2, 'a'), sent[0])
+    void serving(await h.worker(2, 'b'), sent[1])
+    await Promise.all(libs.map((l) => h.o.execute(h.req(l))))
+    const got = await Promise.all(apps.map((x) => h.o.execute(h.req(x))))
+    expect(got.every((r) => r.exitCode === 0)).toBe(true)
+    for (const s of sent) expect(s.length).toBe(new Set(s).size)
   } finally {
     await h.stop()
   }
@@ -4613,6 +4969,88 @@ it('a worker uploads a key the run found missing, and its run key, asking the re
   }
 })
 
+// A build over the cache server's upload limit was its worker's fault: it was
+// built again on a second one, and both left the run (12-22).
+it('ends a task no remote can take once: failed, or passed where nothing reads its files', async () => {
+  const root = await checkout()
+  const served = servedRelay()
+  try {
+    const o = sealOrchestrator(
+      await join(served.url, R, 'orchestrator', null, undefined),
+      R,
+      secretProof('s'),
+    )
+    const saved: [string, number][] = []
+    const code = runWorker({
+      relay: served.url,
+      run: R,
+      root,
+      token: async () => undefined,
+      proof: secretProof('s'),
+      artifacts: () => ({
+        async save(key, task) {
+          saved.push([key, task.outputs.files.length])
+        },
+        output: async () => null,
+        restore: async () => null,
+        share: async () => false,
+        resend: async () => false,
+        uploaded: async (key) => key !== 'k-big' && key !== 'k-spare',
+        refused: async () => 'over the limit',
+      }),
+    })
+    const order = (task: string, more: Partial<RunOrder> = {}): RunOrder => ({
+      task,
+      key: `k-${task}`,
+      runKey: runKey(R, task),
+      deps: [],
+      nested: [],
+      command: 'mkdir -p dist && echo x > dist/x',
+      cwd: '',
+      project: '',
+      env: {},
+      outputs: { files: ['dist/**'], workspaceFiles: [] },
+      cores: 1,
+      memory: 0,
+      ...more,
+    })
+    const ends = new Map<string, unknown>()
+    const send = [order('big'), order('spare', { spare: true }), order('ok')]
+    let to: string | undefined
+    for (let i = 0; i < 100 && ends.size < 3; i++)
+      for (const { from, body } of flat(await o.poll())) {
+        const m = body as { type: string; id?: string; task: string; key: string; result: never }
+        const next = (): Promise<unknown> =>
+          o.send(to!, {
+            type: 'batch',
+            n: 4 - send.length,
+            root,
+            realRoot: root,
+            tasks: [send.shift()!],
+          })
+        if (from === 'relay' && m.type === 'joined') {
+          to = m.id!
+          await o.send(to, { type: 'welcome', name: 'a', cache: { refs: [], lent: {} } })
+          await next()
+        } else if (m.type === 'end') {
+          const { exitCode, unsent } = m.result as { exitCode: number; unsent?: string }
+          ends.set(m.task, [exitCode, unsent, m.key.startsWith('k-')])
+          await (send.length > 0 ? next() : o.send(from, { type: 'exit' }))
+        }
+      }
+    expect(await code).toBe(0)
+    expect(Object.fromEntries(ends)).toEqual({
+      big: [1, undefined, false],
+      spare: [0, 'over the limit', false],
+      ok: [0, undefined, true],
+    })
+    // The log alone, under a key no later run asks for.
+    expect(saved.map(([, files]) => files)).toEqual([1, 0, 1, 0, 1])
+  } finally {
+    await served.stop()
+  }
+})
+
 // A worker whose checkout held an untracked file under a task's inputs
 // built with it, and saved the entry under the run's clean key: every later
 // run restored it (2026-11-07). The orchestrator refuses one its key reads.
@@ -4678,8 +5116,8 @@ it('a worker saves under the run key a task whose project holds an untracked fil
       cores: 1,
       memory: 0,
     })
-    // b's stray is its own output; c writes its own; d's is ignored; e's
-    // is a nested project's.
+    // b's stray is its own output; c leaves a new file, which the run holds
+    // to c's inputs; d's is ignored; e's is a nested project's.
     const tasks = [
       order('a', 'a'),
       order('b', 'b'),
@@ -4711,7 +5149,7 @@ it('a worker saves under the run key a task whose project holds an untracked fil
         }
       }
     expect(await code).toBe(0)
-    expect(saved.sort()).toEqual([runKey(R, 'a'), 'k-b', 'k-c', 'k-d', 'k-e'].sort())
+    expect(saved.sort()).toEqual([runKey(R, 'a'), runKey(R, 'c'), 'k-b', 'k-d', 'k-e'].sort())
     expect(ends.get('a')).toEqual(['a/src/zz.txt'])
   } finally {
     await served.stop()
@@ -5379,6 +5817,54 @@ it('a worker lays a dependency’s outputs exactly as its entry holds them', asy
       'p/dist/a.txt\np/dist/types/t.d.ts\n',
     ])
   } finally {
+    await served.stop()
+  }
+})
+
+// Given to the run alone, a worker's upload limit refused what the run
+// allowed, and its tasks got the default grace.
+it('a worker takes the settings the run’s environment names, no other variable', async () => {
+  const names = ['VX_CACHE_ARTIFACT_CEILING', 'VX_RUN_KILL_GRACE', 'VX_OTHER']
+  const was = names.map((n) => [n, process.env[n]] as const)
+  const root = await tmp()
+  const served = servedRelay()
+  try {
+    process.env['VX_CACHE_ARTIFACT_CEILING'] = '10MiB'
+    delete process.env['VX_RUN_KILL_GRACE']
+    const h = await harness(new Map([node('t')]))
+    const a = await h.worker(1)
+    const hello = (await a.poll()).map((m) => m.body as { settings?: object })
+    expect(hello[0]!.settings).toEqual({ VX_CACHE_ARTIFACT_CEILING: '10MiB' })
+    await h.stop()
+
+    delete process.env['VX_CACHE_ARTIFACT_CEILING']
+    const o = sealOrchestrator(
+      await join(served.url, R, 'orchestrator', null, undefined),
+      R,
+      secretProof('s'),
+    )
+    const code = runWorker({
+      relay: served.url,
+      run: R,
+      root,
+      token: async () => undefined,
+      proof: secretProof('s'),
+      artifacts: () => fakeArtifacts().artifacts,
+    })
+    const body = flat(await o.poll())[0]!.body as { id: string }
+    await o.send(body.id, {
+      type: 'welcome',
+      name: 'a',
+      cache: { refs: [], lent: {} },
+      settings: { VX_RUN_KILL_GRACE: '200ms', VX_OTHER: 'x' },
+    })
+    await o.send(body.id, { type: 'exit' })
+    expect(await code).toBe(0)
+    expect(names.map((n) => process.env[n])).toEqual([undefined, '200ms', undefined])
+  } finally {
+    for (const [n, v] of was)
+      if (v === undefined) delete process.env[n]
+      else process.env[n] = v
     await served.stop()
   }
 })
@@ -6805,7 +7291,29 @@ it('reads each running task’s process tree every look: the cores its tree used
     for (let i = 0; i < 500 && trees.now() === 0; i++) await Bun.sleep(20)
     expect(trees.now()).toBeGreaterThan(1)
     trees.drop('t1')
+    for (let i = 0; i < 500 && trees.now() > 0; i++) await Bun.sleep(20)
     expect(trees.now()).toBe(0)
+  } finally {
+    trees.stop()
+  }
+})
+
+// Tasks of 400 ms read 0 cores: their CPU was taken for the system's, and
+// halved the worker's cores.
+it('counts the CPU of tasks that started and ended between two looks', async () => {
+  const trees = treeMeter(async () => new Map(), 200)
+  const from = performance.now()
+  try {
+    trees.watch('t1', 7)
+    trees.drop('t1', 80)
+    trees.watch('t2', 8)
+    trees.drop('t2', 80)
+    expect(trees.now()).toBe(0)
+    while (trees.now() === 0 && performance.now() - from < 10_000) await Bun.sleep(5)
+    const cores = trees.now()
+    // 160 ms over the look, however late a loaded machine's timer made it.
+    expect(cores).toBeLessThanOrEqual(0.8)
+    expect(cores).toBeGreaterThanOrEqual(Math.floor((160 / (performance.now() - from)) * 90) / 100)
   } finally {
     trees.stop()
   }
@@ -6837,6 +7345,7 @@ it('fails a task whose key folds a file the run’s tree lacks, naming it', asyn
       artifacts: fakeArtifacts().artifacts,
       cacheFacts: async () => ({ refs: [], lent: {} }),
       run: R,
+      keys: R,
       keyOf: () => undefined,
     })
     const req = (taskId: string, ...paths: string[]) =>
@@ -6891,6 +7400,7 @@ it('fails a task whose project the run’s tree lacks, naming it', async () => {
       artifacts: fakeArtifacts().artifacts,
       cacheFacts: async () => ({ refs: [], lent: {} }),
       run: R,
+      keys: R,
       keyOf: () => undefined,
     })
     await expect(
@@ -6931,6 +7441,7 @@ it('fails a task whose project is in a submodule, naming it', async () => {
       artifacts: fakeArtifacts().artifacts,
       cacheFacts: async () => ({ refs: [], lent: {} }),
       run: R,
+      keys: R,
       keyOf: () => undefined,
     })
     for (const dir of ['vendor/s', 'vendor/s/pkg'])
@@ -7103,7 +7614,7 @@ it('names a tracked file a task changed as the workspace does, in a repository s
   await writeFile(path.join(ws, 'a/gen/g.txt'), '2\n')
   const outputs = { files: ['gen/**'], workspaceFiles: [] }
   const m = { project: 'a', nested: [], outputs } as unknown as RunOrder
-  expect(await changedTracked(ws, 'HEAD', m, names('a', outputs))).toEqual(['a/in.txt'])
+  expect(await changedTracked(ws, 'HEAD')).toEqual(['a/gen/g.txt', 'a/in.txt'])
 })
 
 // A worker clears what an earlier task left under a task's outputs, but
@@ -7135,37 +7646,6 @@ it('refuses a checkout whose tracked files git cannot list', async () => {
   expect(() => trackedFiles(ws)).toThrow(/git ls-files/)
   // Outside git nothing is tracked.
   expect(trackedFiles(await tmp())).toEqual(new Set())
-})
-
-// A pathspec is a glob unless told otherwise: a project at `p*` named its
-// sibling `pa`'s changed files as its own, and its entry was withheld.
-it('names only the tracked files under a project whose directory has glob characters', async () => {
-  const ws = await tmp()
-  const git = (...a: string[]) =>
-    Bun.spawnSync(
-      [
-        'git',
-        '-c',
-        'user.email=t@vx.local',
-        '-c',
-        'user.name=t',
-        '-c',
-        'commit.gpgsign=false',
-        ...a,
-      ],
-      { cwd: ws },
-    )
-  for (const d of ['p*', 'pa']) {
-    await mkdir(path.join(ws, d), { recursive: true })
-    await writeFile(path.join(ws, d, 'in.txt'), '1\n')
-  }
-  git('init', '-q')
-  git('add', '-A')
-  git('commit', '-qm', 'i')
-  await writeFile(path.join(ws, 'pa/in.txt'), '2\n')
-  const outputs = { files: [], workspaceFiles: [] }
-  const m = { project: 'p*', nested: [], outputs } as unknown as RunOrder
-  expect(await changedTracked(ws, 'HEAD', m, names('p*', outputs))).toEqual([])
 })
 
 // git quotes a path with a quote, a non-ASCII byte or a newline unless
@@ -7303,7 +7783,7 @@ it('snapshots every tracked file as it is on disk, deletions, modes and intent-t
 
 // A git that failed answered "nothing changed", and the task's rewrite of
 // a tracked file was saved under its clean key.
-it('a diff git cannot answer names the project as changed, never nothing', async () => {
+it('a diff git cannot answer names the checkout as changed, never nothing', async () => {
   const ws = await tmp()
   await mkdir(path.join(ws, 'a'), { recursive: true })
   await writeFile(path.join(ws, 'a/in.txt'), '1\n')
@@ -7314,8 +7794,8 @@ it('a diff git cannot answer names the project as changed, never nothing', async
   git('commit', '-qm', 'i')
   const outputs = { files: [], workspaceFiles: [] }
   const m = { project: 'a', nested: [], outputs } as unknown as RunOrder
-  expect(await changedTracked(ws, 'HEAD', m, names('a', outputs))).toEqual([])
-  expect(await changedTracked(ws, '0'.repeat(40), m, names('a', outputs))).toEqual(['a'])
+  expect(await changedTracked(ws, 'HEAD')).toEqual([])
+  expect(await changedTracked(ws, '0'.repeat(40))).toEqual(['.'])
 })
 
 // A worker checkout whose prepare rewrote a tracked file joined on HEAD's
@@ -7347,6 +7827,7 @@ it('refuses a worker whose checkout changed a tracked file', async () => {
       artifacts: fakeArtifacts().artifacts,
       cacheFacts: async () => ({ refs: [], lent: {} }),
       run: R,
+      keys: R,
       keyOf: () => undefined,
     })
     const code = runWorker({
@@ -7403,6 +7884,7 @@ it('takes a key that reads a dependency’s outputs, which its worker restores',
       artifacts: fakeArtifacts().artifacts,
       cacheFacts: async () => ({ refs: [], lent: {} }),
       run: R,
+      keys: R,
       keyOf: () => undefined,
     })
     const req = (...paths: string[]) =>
@@ -7455,6 +7937,7 @@ it('names the submodule of a keyed file the run’s tree holds only as a gitlink
       artifacts: fakeArtifacts().artifacts,
       cacheFacts: async () => ({ refs: [], lent: {} }),
       run: R,
+      keys: R,
       keyOf: () => undefined,
     })
     const req = {
@@ -7851,26 +8334,10 @@ it('takes a dependency by name once it was sent whole', async () => {
   }
 })
 
-// 2026-10-25: read for each order, a run of 9000 tasks walked every task
-// 9000 times to find the projects nested in each one's.
-it('finds the projects nested in a task’s once per graph and project', () => {
-  let walks = 0
-  const nodes = new (class extends Map<string, TaskNode> {
-    override values(): MapIterator<TaskNode> {
-      walks++
-      return super.values()
-    }
-  })()
-  for (const [id, dir] of [
-    ['a#x', '/r/a'],
-    ['a#y', '/r/a'],
-    ['b#x', '/r/a/b'],
-    ['c#x', '/r/c'],
-  ] as const)
-    nodes.set(id, { projectDir: dir } as unknown as TaskNode)
-  for (let i = 0; i < 100; i++) expect(nestedIn(nodes, '/r/a', '/r')).toEqual(['a/b'])
-  expect(nestedIn(nodes, '/r/c', '/r')).toEqual([])
-  expect(walks).toBe(1)
+it('stops a task’s outputs where core does, a project with no task in the run included', () => {
+  const node = { projectDir: '/r/a', outputWalls: ['/r/a/b'] } as unknown as TaskNode
+  expect(wallsOf(node, '/r')).toEqual(['a/b'])
+  expect(wallsOf({ projectDir: '/r/c' } as unknown as TaskNode, '/r')).toEqual([])
 })
 
 // 2026-10-25: planned after each task's end, 2000 tasks made 1281 plans,
@@ -7934,6 +8401,7 @@ it('removes a worker’s removed outputs only where no link leads elsewhere', as
     artifacts: store.artifacts,
     cacheFacts: async () => ({ refs: [], lent: {} }),
     run: R,
+    keys: R,
     keyOf: () => undefined,
     warn: (m) => said.push(m),
   })
@@ -8236,3 +8704,346 @@ it('replays a run on the cores its tasks used, not a core each at least', () => 
   const r = replay(tasks, [{ name: 'two', max: 1, cpu: 2, memory: 16e9 }], () => 0)
   expect(r.endMs).toBe(100)
 })
+
+const PLAT = { small: 'linux-x64', mac: 'darwin-arm64' } as Record<string, string>
+/** The orchestrator and its planner over `tasks` (id, size), its workers asked of `sizes` (name, max, cores). */
+async function rig(
+  tasks: [string, string][],
+  sizes: [string, number, number][],
+  deps: Record<string, string[]> = {},
+  cached: string[] = [],
+  measured = true,
+) {
+  const asked: string[] = []
+  let o: Orchestrator | undefined
+  const of = new Map(tasks.map(([id, s]) => [id, PLAT[s]!]))
+  const h = await harness(
+    new Map(
+      tasks.map(([id, s]) => {
+        const n = node(id, deps[id] ?? [], PLAT[s]!)[1]
+        return [
+          id,
+          cached.includes(id) ? ({ ...n, config: { ...n.config, cache: true } } as TaskNode) : n,
+        ]
+      }),
+    ),
+    (id) => ({ cores: 1, memory: 10, platform: of.get(id) }),
+    400,
+    undefined,
+    measured ? () => 60_000 : undefined,
+    {
+      home: 'linux-x64',
+      stallMs: 500,
+      ...({ adapter: true } as object),
+      sizes: sizes.map(([name, max, cores]) => ({
+        name,
+        max,
+        cores,
+        memory: 100,
+        platform: PLAT[name]!,
+        warmUpMs: 10,
+      })),
+      spawn: (size) => {
+        const id = `${size}#${asked.length + 1}`
+        o!.spawned(id, { size, cpu: 2, memory: 100, platform: PLAT[size]! })
+        asked.push(id)
+        return id
+      },
+    },
+  )
+  o = h.o
+  const ends = new Map<string, string>()
+  const run = (id: string) =>
+    void h.o.execute({ ...h.req(id), platform: of.get(id) } as ExecuteRequest).then(
+      () => ends.set(id, 'passed'),
+      (e: Error) => ends.set(id, `failed: ${e.message}`),
+    )
+  return { h, asked, ends, run }
+}
+
+const until = async (f: () => boolean, ms = 3000): Promise<boolean> => {
+  for (const end = performance.now() + ms; performance.now() < end; await Bun.sleep(20))
+    if (f()) return true
+  return f()
+}
+
+/** Runs each task sent in 20 ms, until told to exit or its run ends. */
+async function working(
+  w: Awaited<ReturnType<Awaited<ReturnType<typeof harness>>['worker']>>,
+  begun: (task: string) => void = () => {},
+): Promise<void> {
+  for (;;) {
+    // quiet: the run is over
+    const got = await w.poll().catch(() => undefined)
+    if (got === undefined) return
+    for (const { body } of got) {
+      const m = body as { type: string; tasks?: SentOrder[] }
+      if (m.type === 'exit') return void (await w.leave())
+      for (const t of m.type === 'batch' ? m.tasks! : []) {
+        begun(t.task)
+        setTimeout(() => void w.finish(t.task).catch(() => {}), 20)
+      }
+    }
+  }
+}
+
+// It was one worker's alone: each reader's platform took it from the other for good.
+it('an uncached task read by a Linux and a Mac task runs once on each, not for good', async () => {
+  const { h, asked, ends, run } = await rig(
+    [
+      ['gen', 'small'],
+      ['lin', 'small'],
+      ['mac', 'mac'],
+    ],
+    [
+      ['small', 2, 2],
+      ['mac', 2, 2],
+    ],
+    { lin: ['gen'], mac: ['gen'] },
+    ['lin', 'mac'],
+  )
+  let gens = 0
+  const joined = new Set<string>()
+  const joining = setInterval(() => {
+    for (const id of asked)
+      if (!joined.has(id)) {
+        joined.add(id)
+        void h
+          .worker(2, id, PLAT[id.split('#')[0]!]!)
+          .then((w) => working(w, (task) => void (task === 'gen' && gens++)))
+      }
+  }, 20)
+  try {
+    run('gen')
+    expect(await until(() => ends.has('gen'))).toBe(true)
+    run('lin')
+    run('mac')
+    await until(() => ends.size === 3, 3000)
+    expect([[...ends].sort(([x], [y]) => x.localeCompare(y)), gens]).toEqual([
+      [
+        ['gen', 'passed'],
+        ['lin', 'passed'],
+        ['mac', 'passed'],
+      ],
+      2,
+    ])
+  } finally {
+    clearInterval(joining)
+    await h.stop()
+  }
+}, 30_000)
+
+// The run waited for good: only one with nothing online or starting failed its tasks.
+it('a Mac task fails once no Mac worker can start, a Linux worker online or not', async () => {
+  const { h, asked, ends, run } = await rig(
+    [
+      ['lin', 'small'],
+      ['mac', 'mac'],
+    ],
+    [
+      ['small', 1, 2],
+      ['mac', 9, 2],
+    ],
+  )
+  try {
+    run('lin')
+    run('mac')
+    await until(() => asked.length >= 2)
+    const a = await h.worker(
+      2,
+      asked.find((x) => x.startsWith('small'))!,
+      PLAT['small'],
+    )
+    expect(await a.batches()).toEqual([['lin']])
+    const done = new Set<string>()
+    await until(() => {
+      for (const x of asked)
+        if (x.startsWith('mac') && !done.has(x)) {
+          done.add(x)
+          h.o.failed(x, 'install exited 1')
+        }
+      return done.size === 4
+    })
+    expect(done.size).toBe(4)
+    await a.finish('lin')
+    await until(() => ends.has('mac'), 3000)
+    expect(ends.get('mac')).toMatch(/^failed: no worker could start/)
+  } finally {
+    await h.stop()
+  }
+}, 30_000)
+
+// Off work, it still held its size's `max`. No task measured yet, as on a repo's first runs.
+it('a faulted Mac worker of a size with max 1 is replaced, a Linux worker online', async () => {
+  const { h, asked, ends, run } = await rig(
+    [
+      ['lin', 'small'],
+      ['mac', 'mac'],
+    ],
+    [
+      ['small', 1, 2],
+      ['mac', 1, 2],
+    ],
+    {},
+    ['lin', 'mac'],
+    false,
+  )
+  try {
+    run('lin')
+    run('mac')
+    await until(() => asked.length >= 2)
+    const l = await h.worker(
+      2,
+      asked.find((x) => x.startsWith('small'))!,
+      PLAT['small'],
+    )
+    const m = await h.worker(
+      2,
+      asked.find((x) => x.startsWith('mac'))!,
+      PLAT['mac'],
+    )
+    expect(await l.batches()).toEqual([['lin']])
+    expect(await m.batches()).toEqual([['mac']])
+    await m.say({ type: 'fault', task: 'mac', reason: 'ENOSPC' })
+    // Another is asked, or the task fails: not a wait for good.
+    const moved = () => asked.filter((x) => x.startsWith('mac')).length > 1 || ends.has('mac')
+    await until(moved, 4000)
+    expect(moved()).toBe(true)
+  } finally {
+    await h.stop()
+  }
+}, 30_000)
+
+// An adapter that watches no job says nothing more of it.
+it('a started worker refused for its tree counts as a failed start', async () => {
+  const { h, asked, ends, run } = await rig([['lin', 'small']], [['small', 9, 2]])
+  try {
+    run('lin')
+    const refusedAll = new Set<string>()
+    const end = performance.now() + 6000
+    while (performance.now() < end && !ends.has('lin')) {
+      for (const id of asked)
+        if (!refusedAll.has(id)) {
+          refusedAll.add(id)
+          const w = await join(
+            h.served.url,
+            R,
+            'worker',
+            { v: 1, cores: 2, memory: 100, tree: 'other', id, platform: PLAT['small'] },
+            undefined,
+          )
+          // It exits on the refusal, as `vx dte worker` does.
+          for (let i = 0; i < 20; i++) {
+            const got = await w.poll()
+            if (got.some((m) => (m.body as { type: string }).type === 'refused')) break
+          }
+          await w.leave()
+        }
+      await Bun.sleep(20)
+    }
+    expect(refusedAll.size).toBeGreaterThan(0)
+    // Three more tries, as for any failed start, then the run says why.
+    expect(ends.get('lin')).toMatch(/^failed: no worker could start/)
+  } finally {
+    await h.stop()
+  }
+}, 30_000)
+
+/** `a` and `b` on a worker each, `x` after both; `a`'s command ends, and its worker says so (`ran`) while it saves. */
+async function saving(cached: string[], ran: boolean) {
+  const r = await rig(
+    [
+      ['a', 'small'],
+      ['b', 'small'],
+      ['x', 'small'],
+    ],
+    [['small', 2, 1]],
+    { x: ['a', 'b'] },
+    cached,
+  )
+  const { h, asked, run } = r
+  run('a')
+  run('b')
+  await until(() => asked.length >= 2)
+  const one = await h.worker(1, asked[0], PLAT['small'])
+  const two = await h.worker(1, asked[1], PLAT['small'])
+  const [t1] = (await one.batches()).flat()
+  const [t2] = (await two.batches()).flat()
+  expect(new Set([t1, t2])).toEqual(new Set(['a', 'b']))
+  if (ran) await one.say({ type: 'ran', task: t1, startedAt: Date.now() - 50, ranAt: Date.now() })
+  await Bun.sleep(300)
+  await one.finish(t1!)
+  await until(() => r.ends.has(t1!))
+  return { ...r, one, two, t2: t2! }
+}
+
+// A worker saving reads as idle to the planner, which let it go with the files `x` needs.
+for (const ran of [false, true])
+  it(`a task after two uncached ones runs, the first's worker ${ran ? 'said its command ended, then saved' : 'only said it ended'}`, async () => {
+    const { h, asked, ends, run, one, two, t2 } = await saving(['x'], ran)
+    try {
+      await two.finish(t2)
+      await until(() => ends.has(t2))
+      run('x')
+      void working(one)
+      void working(two)
+      const joined = new Set(asked)
+      // 15 s: past the 10 s a task waits for the worker holding its files
+      await until(() => {
+        for (const id of asked)
+          if (!joined.has(id))
+            void (joined.add(id), h.worker(1, id, PLAT['small']).then((w) => working(w)))
+        return ends.has('x')
+      }, 15_000)
+      expect(ends.get('x')).toBe('passed')
+    } finally {
+      await h.stop()
+    }
+  }, 40_000)
+
+for (const ran of [false, true])
+  it(`an idle worker no task needs is let go, ${ran ? 'having said its command ended, then saved' : 'having only said it ended'}`, async () => {
+    const { h, one } = await saving(['a', 'b', 'x'], ran)
+    try {
+      let exited = false
+      void one.types().then((t) => (exited = t.includes('exit')))
+      await until(() => exited, 3000)
+      expect(exited).toBe(true)
+    } finally {
+      await h.stop()
+    }
+  }, 40_000)
+
+for (const cached of [true, false])
+  it(`a run whose only worker is lost between two tasks goes on, the first ${cached ? 'cached' : 'uncached'}`, async () => {
+    const { h, asked, ends, run } = await rig(
+      [
+        ['a', 'small'],
+        ['x', 'small'],
+      ],
+      [['small', 3, 2]],
+      { x: ['a'] },
+      cached ? ['a', 'x'] : ['x'],
+    )
+    try {
+      run('a')
+      await until(() => asked.length > 0)
+      const one = await h.worker(2, asked[0], PLAT['small'])
+      expect(await one.batches()).toEqual([['a']])
+      await one.finish('a')
+      await until(() => ends.has('a'))
+      // Its job died (a runner shut down, a spot machine taken back).
+      h.o.failed(asked[0]!, 'job cancelled')
+      const joined = new Set(asked.slice(0, 1))
+      run('x')
+      await until(() => {
+        for (const id of asked)
+          if (!joined.has(id))
+            void (joined.add(id), h.worker(2, id, PLAT['small']).then((w) => working(w)))
+        return ends.has('x')
+      }, 5000)
+      expect(ends.get('x')).toBe('passed')
+    } finally {
+      await h.stop()
+    }
+  }, 30_000)

@@ -11,6 +11,40 @@ import type { SandboxViolation } from '@vzn/vx'
 
 const { shellQuote, executablePath, helperEnv, taskShell, notify } = sandboxHost
 
+/** The trace's line when the box ended over programs still running (`leftInBox`). */
+const LEFT_IN_BOX = 'left running'
+
+/** Open in the in-sandbox watcher once it passed a signal on (`channelWatch`). */
+const SIGNALLED_FD = 9
+
+/** Whether the command ended with programs of its group still running, which the box's end killed. */
+export function leftInBox(trace: string): boolean {
+  return new RegExp(`^${LEFT_IN_BOX}$`, 'm').test(trace)
+}
+
+/**
+ * The CPU the command used, as vx's observer read it off its own wait
+ * (`used_cpu`): what runs in a pid namespace is not in the wait outside it,
+ * and the looks `watchTree` takes every 250 ms miss a task's end, half of a
+ * 350 ms one.
+ */
+export function cpuInBox(trace: string): number | undefined {
+  const at = trace.lastIndexOf('\ncpu used ')
+  const said = /^\n?cpu used (\d+)\n/.exec(
+    at === -1 ? trace.slice(0, 40) : trace.slice(at, at + 40),
+  )
+  return said === null ? undefined : Number(said[1])
+}
+
+function sleepTool(): string {
+  try {
+    return shellQuote(executablePath('sleep'))
+  } catch {
+    // The task's PATH may have one.
+    return 'sleep'
+  }
+}
+
 /**
  * The in-sandbox watcher's body: each signal name vx writes down fd 3 goes
  * to the command's group, and the end of the channel (vx closed it once
@@ -22,8 +56,11 @@ const { shellQuote, executablePath, helperEnv, taskShell, notify } = sandboxHost
  * started) left init, the command and its bridges running under the
  * host's init, the port held, for hours (2026-11-12).
  */
-function channelWatch(group: string): string {
-  return `while IFS= read -r s; do kill -s "$s" -- "-${group}"; done; kill -s KILL -- "-${group}" 0`
+function channelWatch(group: string, first = ''): string {
+  // The group is there once `setsid` has run: a signal sent before then
+  // found none, and the command ran on to vx's SIGKILL.
+  const pass = `until kill -s "$s" -- "-${group}" || ! kill -0 "${group}"; do ${sleepTool()} 0.01; done`
+  return `while IFS= read -r s; do ${first}${pass}; done; kill -s KILL -- "-${group}" 0`
 }
 
 /**
@@ -118,7 +155,7 @@ export function ownGroupCommand(
   // pid, ends with the command's status, and never passes TRACE_FD on.
   const tracer = (
     typeof trace === 'object'
-      ? [trace.observer, String(TRACE_FD), tracePaths ? '1' : '0']
+      ? [trace.observer, String(TRACE_FD), tracePaths ? '1s' : '0s']
       : [
           executablePath('strace'),
           '-DD',
@@ -146,12 +183,28 @@ export function ownGroupCommand(
   const run = `{ trap - INT QUIT; exec ${setsid ?? ''}${tracer} ${shellQuote(sh)} -c ${body} 3<&-; } & c=$!;`
   // Bash reports a job a signal killed on its stderr, the task's: a task
   // whose shell died of SIGKILL printed this whole wrapper (X-111).
-  const wait = `wait "$c" 2>/dev/null`
+  // The box ends with this shell, and the kernel then kills whatever still
+  // runs in it. So it waits for the command's group as `untilGroupsGone`
+  // does outside a box: to the end of the grace after a signal vx passed on
+  // (vx's SIGKILL bounds it), else 250 ms, then says so in the trace. strace
+  // opened the log anew, so its own offset is not this shell's.
+  // The watcher shows it passed one by holding SIGNALLED_FD open: told by a
+  // signal, bash's `wait` missed the end of a command that died of vx's in
+  // the same moment, and a timeout took the whole grace and read 137.
+  const said = typeof trace === 'object' ? `>&${TRACE_FD}` : `>>/dev/fd/${TRACE_FD}`
+  const wait =
+    `wait "$c" 2>/dev/null; s=$?; ` +
+    `i=0; while kill -0 -- "-$c" 2>/dev/null; do if [ $i -ge 25 ] && ! [ -e "/proc/$w/fd/${SIGNALLED_FD}" ]; then echo '${LEFT_IN_BOX}' ${said}; break; fi; ${sleepTool()} 0.01; i=$((i+1)); done; exit $s`
   if (setsid === undefined) {
-    return { command: `${tag0} ${run} ${wait}`, forwards: false, traced: true, trace }
+    return { command: `${tag0} ${run} w=0; ${wait}`, forwards: false, traced: true, trace }
   }
-  const watch = `{ ${channelWatch('$c')}; } 2>/dev/null <&3 3<&- &`
-  return { command: `${tag0} ${run} ${watch} ${wait}`, forwards: true, traced: true, trace }
+  const watch = `{ ${channelWatch('$c', `exec ${SIGNALLED_FD}<&0; `)}; } 2>/dev/null <&3 3<&- & w=$!;`
+  return {
+    command: `${tag0} ${run} ${watch} ${wait}`,
+    forwards: true,
+    traced: true,
+    trace,
+  }
 }
 
 /**
@@ -204,6 +257,7 @@ export function collectRecords(
   store: ReturnType<SrtModule['SandboxManager']['getSandboxViolationStore']>,
   command: string,
   observer: string | undefined,
+  wrapped = '',
 ): (settle: boolean) => Promise<SandboxViolation[]> {
   if (!collectorOn) {
     collectorOn = true
@@ -224,9 +278,54 @@ export function collectRecords(
   collecting.set(key, list)
   return async (settle) => {
     if (settle && observer !== undefined) await observerCaughtUp(observer)
+    if (settle && process.platform === 'darwin') await logCaughtUp(wrapped)
     collecting.delete(key)
     return list
   }
+}
+
+let fences = 0
+let fence: Promise<void> | undefined
+let nextFence: Promise<void> | undefined
+
+/**
+ * macOS: every record of the tasks that have ended is read. The log keeps
+ * its order, so vx makes one refusal of its own, tagged as this session's
+ * are, and waits for that one: ~20 ms, 101 ms the most seen (busy Intel
+ * Mac), 500 ms at most. Tasks that end while one is under way share the next.
+ */
+function logCaughtUp(wrapped: string): Promise<void> {
+  if (fence === undefined) {
+    fence = oneFence(wrapped).finally(() => (fence = undefined))
+    return fence
+  }
+  nextFence ??= fence.then(() => {
+    nextFence = undefined
+    fence = oneFence(wrapped).finally(() => (fence = undefined))
+    return fence
+  })
+  return nextFence
+}
+
+async function oneFence(wrapped: string): Promise<void> {
+  const suffix = /CMD64_[A-Za-z0-9+/=]+_END_(_\w+_SBX)/.exec(wrapped)?.[1]
+  if (suffix === undefined) return
+  const key = Buffer.from(`vx-fence-${++fences}`).toString('base64')
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, 500)
+    const list: SandboxViolation[] = []
+    list.push = () => {
+      clearTimeout(timer)
+      resolve()
+      return 0
+    }
+    collecting.set(key, list)
+    const profile = `(version 1)(allow default)(deny file-read-data (literal "/private/etc/hosts") (with message "CMD64_${key}_END_${suffix}"))`
+    Bun.spawn(['/usr/bin/sandbox-exec', '-p', profile, '/bin/cat', '/etc/hosts'], {
+      stdio: ['ignore', 'ignore', 'ignore'],
+    })
+  })
+  collecting.delete(key)
 }
 
 /**

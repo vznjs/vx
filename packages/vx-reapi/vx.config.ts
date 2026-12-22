@@ -37,6 +37,7 @@ const SHARDS: readonly (readonly string[])[] = [
     'record-policy',
     'record-streams',
     'request-metadata-action',
+    'returned-outputs',
     'timeout-options',
     'tls',
     'unknown-options',
@@ -48,6 +49,7 @@ const SHARDS: readonly (readonly string[])[] = [
     'cache-sweep',
     'capabilities-retry',
     'decode-sweep',
+    'exec-connections',
     'execute-retry',
     'executor-helpers-sweep',
     'executor-missing-outputs',
@@ -62,6 +64,7 @@ const SHARDS: readonly (readonly string[])[] = [
     'wire-only-options',
     'wire-sweep',
     'wire',
+    'worker-outcome',
   ],
 ]
 

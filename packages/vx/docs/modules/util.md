@@ -714,6 +714,8 @@ paths, output file paths, etc.).
 ```ts
 export function toPosix(p: string): string
 export function relPosix(from: string, to: string): string
+// A path as a JS string literal a config can take
+export const jsString: (p: string) => string
 // `HOME`, else the user database's home, else undefined (a uid with no passwd entry and no HOME)
 export function homeDir(): string | undefined
 // An absolute `$XDG_CACHE_HOME`, else `~/Library/Caches` (macOS) or `~/.cache`; undefined with no home
@@ -739,8 +741,10 @@ export function splitNegations(globs: readonly string[]): { positive: string[]; 
 export function outputMatcher(globs: readonly string[]): (rel: string) => boolean
 // What no output glob selects in `scope`: the project root's `.git`, `.vx`
 // and `vx.lock.json` (the workspace's: every project's `vx.lock.json`), and
-// a `node_modules` unless a glob names it or, in a project, it is under
-// the literal directory of a glob that matches it (`.output/**`)
+// a `node_modules` unless a glob names it or it is under the literal
+// directory of a glob that matches it (`.output/**`), for a workspace glob
+// one that holds no project (`setProjectRels`, set as a run loads them)
+export function setProjectRels(workspaceRoot: string, rels: readonly string[]): void
 export function outputExcluded(
   globs: readonly string[],
   scope: 'project' | 'workspace',
@@ -1794,6 +1798,8 @@ vx's own env. So the key, the run token and the spawn agree on the names.
 export function envFlagOn(v: string | undefined): boolean
 // The provider the first CI variable on names (`CI_PROVIDERS`, most specific first), or null off CI.
 export function ciProvider(env?: Record<string, string | undefined>): string | null
+// `work` with `CI` turned: set where it is not, unset where it is.
+export function asOtherSideOfCi<T>(work: () => Promise<T>): Promise<T>
 ```
 
 Every reader of `CI` asks `envFlagOn`, and every reader of "is this CI"
@@ -1821,6 +1827,32 @@ never paces again: past an EPIPE (`vx run app#build | head -1`) Bun
 refuses every write and raises no event more, and a task printing live
 held the run forever (`tests/bin-reader-gone.test.ts`).
 `tests/out-pace.test.ts`, `tests/memory-ceiling-output.unsafe.test.ts`.
+
+### util/unread-terminal
+
+```ts
+// Writes to a terminal return at once; what it refuses waits in a queue.
+export function neverBlock(stream: NodeJS.WriteStream): void
+// Whether the terminal still holds a write back: the live region skips a redraw.
+export function terminalFull(stream: object): boolean
+// Once every queue is written; bin.ts waits on it before it exits.
+export function terminalsWritten(): Promise<void>
+// A stop came: vx ends without a reader that left.
+export function stopForNoReader(): void
+```
+
+A terminal nobody reads (a closed browser tab, a stalled ssh link) takes
+about 64 KiB, then holds its writer inside `write(2)`. That is vx's one
+thread: no task started and no stop signal was seen.
+
+- The live region calls `neverBlock` on stdout and stderr. It opens the
+  terminal again, non-blocking, so the shell's own handle stays as it was.
+- A slow reader still holds the tasks back, as `out-pace` does.
+- A terminal that takes nothing for 5 s holds nobody back. The oldest
+  output goes once 8 MiB wait.
+- The run stays until a reader comes back and takes the rest. A stop ends it.
+
+`tests/unread-terminal.unsafe.test.ts`.
 
 ## `src/util/which.ts` — a tool's absolute path, found once
 
@@ -1961,6 +1993,7 @@ export class SecretBroker {
     store?: SecretStore,
     terminal?: SecretTerminal,
     quiet?: () => () => void, // erases the live region until the release; run.ts: the terminal logger's holdStatus
+    answers?: Map<string, Promise<string>>, // what the terminal answered, "no" included: `vx watch` hands every cycle the same, so it asks once
   )
   for(plugin: string): PluginSecrets
   closePrompts(): void
@@ -2208,12 +2241,16 @@ export function ignoreProbes(
 export async function checkIgnore(
   cwd: string,
   paths: readonly string[],
+  tracked?: () => Promise<Iterable<string> | null>,
 ): Promise<Set<string> | null>
 export function checkIgnoreSync(
   cwd: string,
   paths: readonly string[],
   byRules?: boolean,
 ): Set<string> | null
+export function trackedSync(cwd: string): string[] | null
+export function dropTracked(hit: Set<string>, tracked: Iterable<string>): void
+export function nestedRepos(root: string): (abs: string) => string | undefined
 export function newFilesIgnoredSync(cwd: string, dir: string): boolean
 export async function ignoredUnder(dir: string): Promise<string[]>
 export function listedSync(cwd: string, dirs: readonly string[]): string[] | null
@@ -2249,14 +2286,21 @@ export function ignoredInputLine(task: string, rel: string, glob: string): strin
   git must name for each probe (the name pattern itself, `**/` or, at the
   root only, `/` before it), since `pkg-*.tgz` ignores the probe and not
   `a.tgz`. Null when no few paths stand for some alternative (`[ab]/dist`).
-- `checkIgnore` / `checkIgnoreSync`: one `git check-ignore --stdin -z -v`;
+- `checkIgnore` / `checkIgnoreSync`: one `git check-ignore --stdin -z -v
+--no-index`: with the index git compares every path asked with every tracked
+  file (4.7 s in elastic/kibana, 0.04 s without). What the rules match that
+  git tracks, or that holds a tracked file, is then taken out
+  (`dropTracked`), by the caller's `tracked` list (a run's enumeration) or
+  one `git ls-files` (`trackedSync`), as is a path in a nested repository
+  (`nestedRepos`), whose own rules decide;
   a path a `!` rule matched last is dropped, and the rule beside each
   ignored path is kept for `wholeIgnored`; null when git cannot answer
   (no work tree). Each path is sent as
   `./<path>`: git reads a line as a pathspec, so `:top/dist/` was asked as
   `top/dist/` (the command refuses `:(literal)`). `migration.ts` asks
-  through `checkIgnoreSync` too, with `byRules` (`--no-index`) for a
-  directory: git skips one holding a file added with `-f`.
+  through `checkIgnoreSync` too, with `byRules` (what the rules match, tracked
+  or not) for a directory: one holding a file added with `-f` is left out
+  otherwise.
 - `newFilesIgnoredSync`: whether git ignores a fresh `__vx_probe__` in a
   directory, so its own `.gitignore` (`*`) counts, which the directory asked
   whole skips. For a failed sandboxed task's fix line (`miss-outcome.ts`).

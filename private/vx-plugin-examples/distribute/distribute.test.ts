@@ -78,6 +78,20 @@ it('runs each task on a worker, streams its output, and caches it as the floor w
   expect(await Bun.file(path.join(dir, 'one.txt')).text()).toBe('one\n')
 }, 30_000)
 
+it('carries text across the ends of a pipe chunk, both ways', async () => {
+  // Linux takes no environment entry past 128 KiB.
+  const word = 'é'.repeat(50_001)
+  await pkg(
+    'a',
+    `export default { tasks: { say: { exec: { command: 'printf %s "$WORD" "$WORD" "$WORD"', env: { define: { WORD: '${word}' } } } } } }`,
+  )
+  await workspace(1)
+  const out: string[] = []
+  const r = await run({ cwd: root, tasks: ['say'], log: quiet(out), handleSignals: false })
+  expect(r.outcomes.map((o) => o.status)).toEqual(['success'])
+  expect(out.join('') === word.repeat(3)).toBe(true)
+}, 30_000)
+
 it('gives a task back to this machine when its worker dies under it', async () => {
   // On the worker the command kills it; given back, it runs here, where the
   // marker it left says not to. On Linux the shell's parent is vx-measure, a

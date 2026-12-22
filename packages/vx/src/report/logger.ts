@@ -29,6 +29,7 @@ import {
 } from './status-line.js'
 import {
   cacheBucketOf,
+  taskBucket,
   formatSummarySection,
   neverStarted,
   ranUnsaved,
@@ -154,8 +155,8 @@ export interface DefaultLogger extends Logger {
 /**
  * The default logger's per-task output policy, from `--output-logs`, else a
  * CI (`ciProvider`: any CI variable on), else the CLI's flow: full: frames for executed work, one-liners
- * for quiet hits; CI's and the programmatic default. errors-only: only failed
- * tasks print. none: no per-task output. hash-only: one line per task (outcome,
+ * for quiet hits; the programmatic default. errors-only: only failed
+ * tasks print; CI's default. none: no per-task output. hash-only: one line per task (outcome,
  * id, key), Turbo's parity; the summary still renders. focused: requested nodes
  * stream raw, live; dependencies are silent unless they fail. broad: a
  * `success` line per executed task, frames for failures, silent hits.
@@ -1061,8 +1062,15 @@ export function defaultLogger(
     },
     runEnd() {
       // A long run says it ended where the user is not looking. Once:
-      // the status is dead after the first runEnd.
-      if (signals.notify && !statusDead && !tail && Date.now() - startedAtMs >= NOTIFY_AFTER_MS) {
+      // the status is dead after the first runEnd. Not for a stopped one:
+      // the tasks it left were announced as done.
+      if (
+        signals.notify &&
+        !stopping &&
+        !statusDead &&
+        !tail &&
+        Date.now() - startedAtMs >= NOTIFY_AFTER_MS
+      ) {
         const escape = notifyEscape(
           failed > 0
             ? `vx: ${failed} of ${total} task${total === 1 ? '' : 's'} failed`
@@ -1307,7 +1315,7 @@ export function defaultLogger(
       // task was held for the run and never read.
       const bucket = runContext?.cache?.remote === true ? cacheBucketOf(outcome) : undefined
       if (bucket !== undefined) {
-        const entry = { task: node.id, bucket }
+        const entry = taskBucket(outcome, bucket)
         if (outcome.hash !== undefined) buckets.set(outcome.hash, entry)
         buckets.set(node.id, entry)
       }

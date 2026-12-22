@@ -77,7 +77,7 @@ sandbox: {
   hermetic: true,
   allow: {
     read: ['.', '/opt/node-22/'], // the node vite runs on
-    write: ['dist/', 'node_modules/.vite-temp/'],
+    write: ['dist/', 'node_modules/.vite/', 'node_modules/.vite-temp/'],
   },
 },
 ```

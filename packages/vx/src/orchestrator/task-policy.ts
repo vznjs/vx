@@ -32,7 +32,7 @@ export interface TaskPolicy {
   readonly cleans: boolean
   /** A passing run is planned to be saved; the save gate decides after it. */
   readonly save: boolean
-  /** `--cache-download` deferred this task: no clean, no save here. */
+  /** `--cache-download` deferred this task: no save here. */
   readonly deferred: boolean
   readonly outputs: readonly string[]
   readonly wsOutputs: readonly string[]

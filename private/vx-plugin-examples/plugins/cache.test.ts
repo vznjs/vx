@@ -1,6 +1,6 @@
 // A test for the example `cache` plugin beside it: a throwaway workspace
 // declares the plugin and vx's own run() drives it. `bun test` runs it.
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm, truncate, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
@@ -107,3 +107,25 @@ it('two puts of one key at once both land, as one entry', async () => {
   expect(await readdir(store)).toEqual(['k'])
   expect((await (await layer.get('k'))!.body.arrayBuffer()).byteLength).toBe(1 << 20)
 })
+
+// Kept for good, a cut entry made every machine that asked for it rebuild.
+it('a damaged entry is replaced by the rebuild', async () => {
+  const dir = await pkg(
+    'a',
+    `export default { tasks: { build: {
+      exec: { command: 'mkdir -p dist && echo built > dist/out.txt' },
+      inputs: { files: ['package.json'] }, outputs: { files: ['dist/**'] }, cache: true,
+    } } }`,
+  )
+  const store = path.join(root, 'remote')
+  await workspace(`dirCache(${JSON.stringify(store)})`)
+  const fresh = async (): Promise<string[]> => {
+    await rm(path.join(root, '.vx', 'cache'), { recursive: true, force: true })
+    await rm(path.join(dir, 'dist'), { recursive: true, force: true })
+    const r = await run({ cwd: root, tasks: ['build'], log: log(), handleSignals: false })
+    return r.outcomes.map((o) => o.status)
+  }
+  expect(await fresh()).toEqual(['success'])
+  await truncate(path.join(store, (await readdir(store))[0]!), 100)
+  expect([await fresh(), await fresh()]).toEqual([['success'], ['cache-hit-remote']])
+}, 30_000)

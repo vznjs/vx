@@ -50,7 +50,7 @@ $ vx lock
   fix  give each task its own output path
 ```
 
-Overlaps vx can prove are refused. Set `rules.exclusiveOutputs: false`
+Overlaps vx can prove are refused. Set `run.rules.exclusiveOutputs: false`
 to let a later task add to an earlier one's folder. It works, but its
 own output path is faster.
 

@@ -16,7 +16,7 @@
 @vzn/vx		Br4rseuInfY
 
 @vzn/vx-docs
-@vzn/vx,@vzn/vx-bench,@vzn/vx-cache,@vzn/vx-cache-server,@vzn/vx-ci,@vzn/vx-devtools,@vzn/vx-dte,@vzn/vx-dte-server,@vzn/vx-history,@vzn/vx-history-server,@vzn/vx-lockfile,@vzn/vx-migrate,@vzn/vx-otel,@vzn/vx-reapi,@vzn/vx-sandbox		rf9uhtPPJHQ
+@vzn/vx,@vzn/vx-bench,@vzn/vx-cache,@vzn/vx-cache-server,@vzn/vx-ci,@vzn/vx-devtools,@vzn/vx-dte,@vzn/vx-dte-server,@vzn/vx-history,@vzn/vx-history-server,@vzn/vx-lockfile,@vzn/vx-migrate,@vzn/vx-otel,@vzn/vx-reapi,@vzn/vx-sandbox		-XjaKqBdjog
 
 @vzn/vx-reapi
 @vzn/vx		AVenYpNLYWw
@@ -28,7 +28,7 @@
 @vzn/vx,@vzn/vx-cache-server,@vzn/vx-devtools		_3S5nf9TnaA
 
 @vzn/vx-bench
-@vzn/vx,@vzn/vx-conformance,@vzn/vx-history,@vzn/vx-lockfile		lViRUxl3lxg
+@vzn/vx,@vzn/vx-conformance,@vzn/vx-history,@vzn/vx-lockfile		poUrVQuFRTQ
 
 @vzn/vx-plugin-examples
 @vzn/vx		5RnC9JE1tnU
@@ -55,7 +55,7 @@
 @vzn/vx,@vzn/vx-devtools,@vzn/vx-history-server		9nJ4ZXhjS8U
 
 @vzn/vx-conformance
-@vzn/vx,@vzn/vx-lockfile,@vzn/vx-sandbox		aGKd0tfZWLc
+@vzn/vx,@vzn/vx-ci,@vzn/vx-lockfile,@vzn/vx-sandbox		pjCRdRGhLjU
 
 @vzn/vx-history-server
 @vzn/vx,@vzn/vx-devtools		LFyKTSMN3NY

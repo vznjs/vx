@@ -12,14 +12,15 @@ import {
   signalExitCode,
   withForwardArgs,
 } from '../exec/index.js'
-import type { OutcomeTiming, TaskOutcome } from '../graph/index.js'
+import type { OutcomeTiming, SucceededOutcome, TaskOutcome } from '../graph/index.js'
 import { isPlaceholder, maskedStreams, secretMask, testTimerMs } from '../util/index.js'
-import { warnOf } from '../report/index.js'
+import { type Logger, warnOf } from '../report/index.js'
 import { hashArgsOf } from './execute-args.js'
 import type { ExecuteArgs } from './execute-task.js'
 import { commandWriteReach, mayWriteFingerprint, undeclaredWriteReach } from '../sandbox/index.js'
 import { encodeOutputLog, failedOutputHead, failedOutputTail } from './output-log.js'
-import { explainServerExit, timeServer } from './persistent.js'
+import { type Boot, explainServerExit, livedOf, starting, timeServer } from './persistent.js'
+import { CYCLE_KEEP_STARTING } from './run-stop.js'
 import { shellVerdict } from './shell-verdict.js'
 import { forwardedSignal, terminateChildren } from './signals.js'
 import { computeTaskHash, describeTaskInputs, keyOf } from './task-hash.js'
@@ -133,7 +134,7 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
   args.run.commandWindows?.open(
     node.id,
     node.projectDir,
-    commandWriteReach(node, args.run.workspaceRoot),
+    commandWriteReach(node, args.run.workspaceRoot, args.nestedProjectDirs),
   )
   // What it wrote, bounded as a one-shot task's failure is: a server that
   // never got ready, or died after, kept no output for `vx last --log`.
@@ -265,25 +266,44 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
   // whose `readyWhen` never matched showed nothing at all.
   const readyWhen = step.persistent.readyWhen
   const noticeMs = testTimerMs('READY_NOTICE', READY_NOTICE_MS)
-  const notice =
-    readyWhen === undefined
-      ? undefined
-      : setTimeout(() => {
+  const began = performance.now()
+  let said = false
+  const boot: Boot = {
+    ready: spawn.ready,
+    notice: (warn, stopped) => {
+      if (readyWhen === undefined || said) return
+      const timer = setTimeout(
+        () => {
           // A server that traps SIGTERM runs out the kill grace after the
           // timeout gave up; the wait is over, and its failure says so.
-          if (isAborted(args.run.stopSignal) || spawn.gaveUp()) return
+          if (stopped() || spawn.gaveUp()) return
+          said = true
           const after = noticeMs < 1000 ? `${noticeMs} ms` : `${noticeMs / 1000} s`
           const unbounded = effectiveTimeout === undefined ? ', with no exec.timeout' : ''
-          warnOf(log)(
+          warn(
             `vx: ${node.id} not ready after ${after}: waiting for a line matching /${serverSecrets?.mask(readyWhen) ?? readyWhen}/ (readyWhen)${unbounded}`,
           )
-        }, noticeMs)
-  if (notice !== undefined) {
-    const quiet = (): void => clearTimeout(notice)
-    void spawn.ready.then(quiet, quiet)
+        },
+        Math.max(noticeMs - (performance.now() - began), 0),
+      )
+      const quiet = (): void => clearTimeout(timer)
+      void spawn.ready.then(quiet, quiet)
+    },
   }
+  boot.notice(warnOf(log), () => isAborted(args.run.stopSignal))
+  // A cycle that ends on an edit that cannot reach the server hands it to the
+  // next one still starting.
+  const stopSignal = args.run.stopSignal
+  const booting = spawn.child
+  let handed = false
   try {
-    await spawn.ready
+    if (booting !== undefined && stopSignal !== undefined && readyWhen !== undefined) {
+      starting.set(booting, boot)
+      const settled = (): void => void starting.delete(booting)
+      void spawn.ready.then(settled, settled)
+      await readyOrStopped(spawn.ready, stopSignal, CYCLE_KEEP_STARTING)
+      handed = stopSignal.reason === CYCLE_KEEP_STARTING
+    } else await spawn.ready
   } catch (err) {
     // A shell that exited before ready can leave its group running
     // (`server & …; exit`): never registered, so no teardown reached it,
@@ -343,6 +363,12 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
     }
   }
 
+  if (handed) {
+    explainServerExit(booting!, (code) => exitNotes(code, booting!.signalCode ?? undefined))
+    timeServer(booting!, spawn.liveMs, keptNow)
+    args.run.persistentRegistry?.set(node.id, booting!)
+    return aborted(0, spawn.readyMs())
+  }
   // Ready only once the stop had landed: a trap that prints the marker on the
   // way down, or a race with the signal. The stop is killing it (it is in
   // `liveChildren`), and it served nobody, as a one-shot that exits 0 on the
@@ -358,7 +384,7 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
   forgetUndeclaredWrites(
     args.node,
     args.run.gitFilesCache,
-    undeclaredWriteReach(node, args.run.workspaceRoot),
+    undeclaredWriteReach(node, args.run.workspaceRoot, args.nestedProjectDirs),
   )
   if (mayWriteFingerprint(node, args.run.workspaceRoot, args.run.fingerprintWatch?.names ?? [])) {
     args.run.fingerprintWatch?.wrote()
@@ -374,5 +400,65 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
     ...keyless,
     ...(hash !== undefined ? { hash } : {}),
     timing: timing(),
+  }
+}
+
+/** Wait for `ready`, or for a stop (with `reason`, when given): true for the stop. */
+async function readyOrStopped(
+  ready: Promise<void>,
+  stop: AbortSignal,
+  reason?: string,
+): Promise<boolean> {
+  let onStop = (): void => {}
+  const stopped = new Promise<boolean>((resolve) => {
+    onStop = (): void => {
+      if (reason === undefined || stop.reason === reason) resolve(true)
+    }
+    // One already stopped sends no event.
+    if (stop.aborted) onStop()
+    else stop.addEventListener('abort', onStop, { once: true })
+  })
+  try {
+    return await Promise.race([ready.then(() => false), stopped])
+  } finally {
+    stop.removeEventListener('abort', onStop)
+  }
+}
+
+/**
+ * The outcome of a server an earlier `vx watch` cycle left starting
+ * (`CYCLE_KEEP_STARTING`): `up`, once it is ready, else why it never was.
+ */
+export async function awaitStarted(
+  up: SucceededOutcome,
+  child: ReturnType<typeof Bun.spawn>,
+  boot: Boot,
+  stop: AbortSignal,
+  run: { startNs: bigint; log: Logger },
+): Promise<TaskOutcome> {
+  let failure: unknown
+  boot.notice(warnOf(run.log), () => stop.aborted)
+  const stopped = await readyOrStopped(boot.ready, stop).catch((err: unknown) => {
+    failure = err
+    return false
+  })
+  const timing = { ...up.timing, endNs: process.hrtime.bigint() - run.startNs }
+  const durationMs = Number(timing.endNs - (timing.startNs ?? timing.endNs)) / 1e6
+  if (stopped || (failure !== undefined && stop.aborted))
+    return { ...up, status: 'aborted', exitCode: 0, durationMs, timing }
+  if (failure === undefined) return { ...up, durationMs, timing }
+  await terminateChildren(() => [child])
+  const err = failure instanceof PersistentReadyError ? failure : undefined
+  run.log.taskStderr(up.node, `[vx] ${up.node.id}: not ready: ${(failure as Error).message}\n`)
+  const output = livedOf(child)?.output()
+  return {
+    node: up.node,
+    ...(up.hash === undefined ? {} : { hash: up.hash }),
+    status: 'failed',
+    exitCode: err?.exitCode ?? child.exitCode ?? 1,
+    durationMs,
+    timing,
+    ...(err === undefined ? {} : { notReady: err.reason }),
+    ...(output === undefined ? {} : { failedOutput: output }),
   }
 }

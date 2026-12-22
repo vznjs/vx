@@ -523,9 +523,7 @@ describe('vx info (e2e)', () => {
       expect(r.out).toContain(Bun.version)
       expect(r.out).toContain('  git ')
       // The status-cache row names the git settings whichever way they are set.
-      expect(r.out).toMatch(
-        /^  git status cache +(fsmonitor \+ untrackedCache on|core\.(fsmonitor|untrackedCache).* off)$/m,
-      )
+      expect(r.out).toMatch(/^  git status cache +core\.fsmonitor (on|off)$/m)
       // macOS realpaths /var → /private/var inside the child; match on
       // the unique tmpdir basename rather than the absolute prefix.
       expect(r.out).toMatch(/^  workspace root +\S/m)
@@ -1117,7 +1115,7 @@ describe('vx info — the rendered rows', () => {
         '  vx                0.1.0 (/usr/local/bin/vx)',
         '  bun               1.4.5',
         '  git               2.43.0',
-        '  git status cache  fsmonitor + untrackedCache on',
+        '  git status cache  core.fsmonitor on',
         '  workspace root    /w',
         '  projects          3 (1 task)',
         '  plugins           none',
@@ -1243,7 +1241,7 @@ describe('vx info — the rendered rows', () => {
     )
   })
 
-  it('names the one git status setting that is off, and warns only of a sandbox a task declares', () => {
+  it('names whether git fsmonitor is on, and warns only of a sandbox a task declares', () => {
     const row = (f: InfoFacts, label: string): string | undefined =>
       renderInfo(f)
         .split('\n')
@@ -1254,18 +1252,13 @@ describe('vx info — the rendered rows', () => {
         'git status cache',
       ),
     ).toBe('  git status cache  core.fsmonitor off')
+    // `core.untrackedCache` does nothing for the status vx runs.
     expect(
       row(
         { ...healthy, gitStatusCache: { fsmonitor: true, untrackedCache: false } },
         'git status cache',
       ),
-    ).toBe('  git status cache  core.untrackedCache off')
-    expect(
-      row(
-        { ...healthy, gitStatusCache: { fsmonitor: false, untrackedCache: false } },
-        'git status cache',
-      ),
-    ).toBe('  git status cache  core.fsmonitor, core.untrackedCache off')
+    ).toBe('  git status cache  core.fsmonitor on')
     expect(
       row(
         {
@@ -1474,10 +1467,8 @@ describe('collectInfo — the facts behind the rows', () => {
     expect(facts.git).not.toContain('git version')
   })
 
-  it('a plugin that fills only `teardown` fills no SEAM', async () => {
-    // Seams are the pipeline stages a reader asks "why did this task run
-    // there" about. `teardown` is lifecycle, not a seam, and listing it
-    // would answer that question with something no task ever consults.
+  it('a plugin that fills only `teardown` lists it', async () => {
+    // It read as filling nothing, as a plugin that does no work would.
     await Bun.write(
       path.join(root, '.vx/workspace.mjs'),
       `${PLUGIN_IMPORT}
@@ -1488,7 +1479,7 @@ describe('collectInfo — the facts behind the rows', () => {
     )
     const facts = await collectInfo(root, { warn() {} })
     const seams = Object.fromEntries(facts.plugins.map((p) => [p.name, p.seams]))
-    expect(seams['org/late']).toEqual([])
+    expect(seams['org/late']).toEqual(['teardown'])
     expect(seams['org/keyed']).toEqual(['key'])
     await rm(path.join(root, '.vx/workspace.mjs'))
   })

@@ -448,6 +448,8 @@ export function resolveOtelConfig(
     },
     ...(tracesOn ? {} : { tracesEnabled: false }),
     metricsEnabled: metricsOn,
+    cumulative:
+      env['OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE']?.toLowerCase() === 'cumulative',
     logsEnabled: logsOn,
     live: opts.live !== false,
     timeoutMs,

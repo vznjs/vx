@@ -1,26 +1,27 @@
 import { existsSync } from 'node:fs'
 import path from 'node:path'
-import { UserError } from '../util/index.js'
+import { jsString, UserError } from '../util/index.js'
 import type { ProjectEntry } from './workspace.js'
 
 /**
- * Each unescaped `[`…`]` class in a segment, or null when the segment holds
- * none or another wildcard (`*`, `?`, `{`) a literal reading cannot settle.
+ * Whether a segment holds an unescaped `[`…`]` class, and no other wildcard
+ * (`*`, `?`, `{`), which a literal reading cannot settle.
  */
-function classes(segment: string): [number, number][] | null {
-  const found: [number, number][] = []
+function hasClass(segment: string): boolean {
+  let found = false
   for (let i = 0; i < segment.length; i++) {
     const c = segment[i]!
     if (c === '\\') i++
-    else if (c === '*' || c === '?' || c === '{') return null
+    else if (c === '*' || c === '?' || c === '{') return false
     else if (c === '[') {
-      const end = segment.indexOf(']', i + 2)
-      if (end === -1) return null
-      found.push([i, end])
+      let end = i + 2
+      while (end < segment.length && segment[end] !== ']') end += segment[end] === '\\' ? 2 : 1
+      if (end >= segment.length) return false
+      found = true
       i = end
     }
   }
-  return found.length > 0 ? found : null
+  return found
 }
 
 const unescape = (s: string): string => s.replace(/\\(.)/g, '$1')
@@ -40,12 +41,10 @@ function literalBracketFix(glob: string, base: string): string | null {
       prefix.push(unescape(s))
       continue
     }
-    const spans = classes(s)
-    if (spans === null) return null
+    if (!hasClass(s)) return null
     if (!existsSync(path.join(base, ...prefix, unescape(s)))) return null
-    let fixed = s
-    for (const [open, close] of spans.toReversed())
-      fixed = `${fixed.slice(0, open)}\\[${fixed.slice(open + 1, close)}\\]${fixed.slice(close + 1)}`
+    // Built from the name: `[[...slug]]` has more brackets than its class.
+    const fixed = unescape(s).replace(/[[\]*?{}\\]/g, '\\$&')
     return neg + [...segments.slice(0, i), fixed, ...segments.slice(i + 1)].join('/')
   }
   return null
@@ -75,7 +74,7 @@ export function checkBracketLiterals(root: string, projects: Iterable<ProjectEnt
           if (fixed === null) continue
           throw new UserError(
             `${p.name}#${task} ${field}: "${glob}" reads its brackets as a character class, ` +
-              `so it never matches the path of that name, which exists: write "${fixed}"`,
+              `so it never matches the path of that name, which exists: write ${jsString(fixed)}`,
           )
         }
       }

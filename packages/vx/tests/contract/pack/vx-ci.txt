@@ -4,7 +4,11 @@ index.ts
 package.json
 src/cache-scope.ts
 src/gitlab.ts
+src/head-parents.ts
 src/index.ts
 src/plugin.ts
 src/sink.ts
 src/summary.ts
+types/gitlab.d.ts
+types/index.d.ts
+types/plugin.d.ts

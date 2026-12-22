@@ -6,4 +6,7 @@ schemas/history.json
 src/history-server.ts
 src/history-view.ts
 src/index.ts
+src/packing.ts
 src/timings-file.ts
+types/index.d.ts
+types/packing.d.ts

@@ -120,7 +120,7 @@ describe('vx lock and what a key never sees', () => {
       odd,
     )
     expect(told.err).toContain(
-      "inputs leave out git-ignored cfg[1].local (matched by *.local) — a glob reads only what git lists; name it as a literal input ('cfg\\[1\\].local') to key on it",
+      "inputs leave out git-ignored cfg[1].local (matched by *.local) — a glob reads only what git lists; name it as a literal input ('cfg\\\\[1\\\\].local') to key on it",
     )
     const named = await lock(
       task('build', { files: ['src/**', 'cfg\\[1\\].local', '.env*', '.env.production.local'] }),

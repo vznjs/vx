@@ -59,12 +59,17 @@ export function notifyEscape(text: string): string {
 /**
  * Whether the terminal `env` names opens OSC 8 links. A terminal that does
  * not know the sequence may print it, so only ones known to read it get it;
- * tmux and screen pass it through only when configured to.
+ * tmux and screen pass it through only when configured to. Not VS Code: it
+ * finds `src/a.ts:12:5` itself, line included, and offers a pick when two
+ * packages hold one; a `file://` link drops the line, and opens nothing where
+ * the files are on another machine (Codespaces, a browser).
  */
 export function terminalLinks(env: Readonly<Record<string, string | undefined>>): boolean {
   if (inMultiplexer(env)) return false
   const program = env['TERM_PROGRAM']
-  if (program === 'ghostty' || program === 'WezTerm' || program === 'vscode') return true
+  // Before the variables of the terminal it was started from.
+  if (program === 'vscode') return false
+  if (program === 'ghostty' || program === 'WezTerm') return true
   if (program === 'iTerm.app') return atLeast(env['TERM_PROGRAM_VERSION'], 3, 1)
   if (env['WT_SESSION'] !== undefined || env['KITTY_WINDOW_ID'] !== undefined) return true
   if (env['KONSOLE_VERSION'] !== undefined) return true

@@ -32,6 +32,7 @@ export const viteTask: Adapter = {
     'ready-port': 'Vite Task has no long-running task it waits on.',
     'dependency-bin': 'No Vite Task task puts a directory of programs on its dependants’ PATH.',
     affected: 'Vite Task does not select tasks by what git says changed.',
+    'affected-ci': 'Vite Task does not select tasks by what git says changed.',
     'task-pattern': 'Dependencies name tasks exactly: no pattern over task names.',
     timeout: 'Vite Task has no per-task time limit.',
     retries: 'Vite Task does not retry a failed task.',
@@ -40,12 +41,11 @@ export const viteTask: Adapter = {
     ready: 'Vite Task does not hold a task until another prints a ready line.',
     'runtime-inputs': 'Vite Task inputs are files and variables, never a command’s output.',
     'multi-task': '`vp run` runs one task name per run.',
-    continue: 'A failure stops the run: nothing goes on past it.',
+    continue: '`--no-bail` runs what does not depend on a failure, never what does.',
     force:
       '`--cache` and `--no-cache` turn caching on or off; no run ignores entries and saves fresh ones.',
     'read-only-cache': 'No run reads the cache and writes nothing to it.',
     watch: '`vp run` has no watch mode.',
-    'dry-run': 'Vite Task has no run that plans and runs nothing.',
     sandbox: 'Vite Task keeps no task from files, network or home it never declared.',
     'select-tag': 'A filter picks by name or directory; packages carry no tags.',
     'report-duration':
@@ -120,6 +120,7 @@ export const viteTask: Adapter = {
         ? projects.flatMap((p) => ['--filter', p])
         : ['-r']),
     ...(opts.only ? ['--ignore-depends-on'] : []),
+    ...(opts.dry ? ['--dry-run'] : []),
     ...(opts.concurrency !== undefined ? ['--concurrency-limit', String(opts.concurrency)] : []),
     task,
     // Everything after the task specifier is the task's: `vp run` takes no `--`.

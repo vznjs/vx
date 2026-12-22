@@ -29,6 +29,7 @@ export interface TaskNode {
   outputsAddedToBy?: string[] // dependants' output globs that add into this task's tree, those outside the run too
   outsideAdders?: TaskNode[] // those dependants outside the run (`markOutsideAdditions`): their entries tell an addition from a stray
   excludedUpstream?: TaskOutcome[] // dependencies --exclude-dependencies dropped, with their keys
+  outputWalls?: readonly string[] // folders in projectDir its outputs never reach: nested projects and workspaces
 }
 
 import type { ProjectEntry } from '../workspace/index.js' // { name, dir, config }
@@ -88,6 +89,7 @@ export function checkGraph(
   workspaceRoot?: string,
   rules?: GraphRules, // `exclusiveOutputs`: edge-ordered overlap
   refusals?: UserError[], // a refused `vx lock`: input overlaps pushed, not thrown
+  packageGraph?: PackageGraph, // names the packages a `^task` edge of a cycle passed through
 ): void // id keys, deps (a repeat dropped), cycle, output collisions, inputs reading outputs; `locked` skips the rules
 // Does `negatives` (an input list's `!` entries, `!` stripped) take back
 // every path `output` can select? (X-54)
@@ -264,6 +266,9 @@ error message formats the cycle path:
 ```
 dependsOn cycle: a#build -> b#build -> a#build — remove one edge of the loop
 ```
+
+A package without the task that a `^task` edge passed through is shown in
+parentheses: `ui#build -> (utils) -> runtime#build -> ui#build`.
 
 Both cross-project cycles and self-cycles (a task listing itself) are
 detected. Throws as `UserError` so the CLI prints cleanly.
@@ -528,6 +533,7 @@ export interface SandboxFix { // the grants that would have allowed the denials
   write?: string[]
   network?: string[]
   systemInfo?: string[]
+  machLookup?: string[]
   withheld?: string[] // credential paths left out
 }
 
@@ -557,6 +563,7 @@ interface OutcomeBase { // every status; a group exists only when it holds a val
   placement?: OutcomePlacement
   groupUpstream?: readonly TaskOutcome[] // a group's own dependency outcomes; never folded
   taintedBy?: string // ran behind a failure (`always`) or a dropped dependency: its root; set by run() before any observer hears it, so no flaky verdict reads it
+  serverOutrun?: true // `taintedBy` is a server `vx watch` kept past its own key: the result stands while the watch keeps both
   runLog?: string // run keeps bytes in a remote and this task saved no entry: its whole output log, masked
 }
 
@@ -570,6 +577,8 @@ interface FailureFacts { // failed only
   notReady?: 'timeout' | 'exited' | 'spawn' // failed persistent task: why it never became ready
   inputMoved?: string // failed by inputs.stability.severity 'error': the input that changed ('' unnamed)
   outputsMissing?: readonly string[] // failed by vx's exit 1: the output globs an exit 0 left matching nothing
+  unstarted?: true // the command never started: vx could not spawn it, or its program is not there
+  executorFailed?: true // the plugin's executor threw: exitCode is vx's 1
   sandboxFailed?: true // failed by vx's exit 1: an exit 0 the sandbox's refusals alone failed
   restoreFailed?: true // a hit whose restore threw; in no cache count
   fetchFailed?: true // failed by vx's exit 1: a dependency's outputs from another machine could not come here
@@ -714,6 +723,8 @@ export class OutputsFailed extends Error {
 }
 export function markOutputsFailed<T extends object>(o: T, step: 'clean' | 'save'): T
 export function outputsFailedOf(o: object): 'clean' | 'save' | undefined
+export function observesKey(o): boolean // the command ran to its own end, on the bytes its key names: only such an outcome joins the flaky record
+export function failedOnRefusals(o): boolean // the command exited 0 and the sandbox refusals alone failed it
 ```
 
 `task-status.ts` holds `TaskStatus` and what each status means, so no

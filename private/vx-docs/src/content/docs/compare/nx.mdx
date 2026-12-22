@@ -28,6 +28,8 @@ Here is the same `build` target, before and after:
   "dependsOn": ["^build"],
   "inputs": [
     "{projectRoot}/src/**/*",
+    "{projectRoot}/public/**/*",
+    "{projectRoot}/index.html",
     "{projectRoot}/vite.config.ts"
   ],
   "outputs": [
@@ -45,7 +47,13 @@ build: {
   exec: { command: 'vite build' },
   dependsOn: ['^build'],
   inputs: {
-    files: ['src/**/*', 'vite.config.ts', 'package.json'],
+    files: [
+      'src/**/*',
+      'public/**/*',
+      'index.html',
+      'vite.config.ts',
+      'package.json',
+    ],
   },
   outputs: { files: ['dist'] },
   cache: true,
@@ -95,19 +103,19 @@ The full method is on [Benchmarks](../../benchmarks/).
 
 ## Sandbox, flaky tasks and run history on your machine
 
-Nx offers these three through Nx Cloud. vx runs them locally, with no account.
+Nx's sandboxing and run history need Nx Cloud. vx has all three locally, with no account.
 
 | You want | Nx | vx |
 | --- | --- | --- |
-| A task kept to the files it declared | [Sandboxing](https://nx.dev/docs/features/ci-features/sandboxing) on Nx Cloud | [`exec.sandbox`](../../docs/sandboxing/), local |
-| Flaky tasks flagged | Nx Cloud | Local: the same key failed after it passed |
+| A task kept to the files you allow | [Sandboxing](https://nx.dev/docs/features/ci-features/sandboxing) on Nx Cloud | [`exec.sandbox`](../../docs/sandboxing/), local |
+| Flaky tasks flagged | Local; the automatic retry is on Nx Cloud | Local: the same key failed, passed, failed |
 | Past runs to look back on | Nx Cloud | `vx last` replays any run; `vx why` names what moved |
 
-A sandboxed task that reads a file it did not declare fails. A failed task is never cached.
+A sandboxed task that reads a file outside its `allow` list fails. A failed task is never cached.
 
 <Quiz q="A sandboxed task reads ../../.env, which it never declared. What happens?">
-  The read is out of its reach, so the task fails and nothing is cached. You either add the file
-  to the task's inputs, or stop reading it.
+  The read is outside what the sandbox was told to allow, so the task fails and nothing is cached.
+  Allow the read and list the file in the task's inputs, or stop reading it.
 </Quiz>
 
 <Takeaway>get sandboxing, flaky detection and run history with no account.</Takeaway>
@@ -128,13 +136,13 @@ This blocks cache poisoning such as [CVE-2025-36852](https://nx.dev/blog/cve-202
 | --- | --- | --- |
 | Config | TypeScript, evaluated into the cache key | JSON (`project.json`, `nx.json`), plus inferred targets |
 | Daemon | None; nothing boots per task | On by default locally |
-| Outputs on run and restore | Exactly the cached files: no stale file survives a hit | Additive |
+| Outputs on run and restore | Exactly the cached files: no stale file survives a hit | A hit clears an output named as a folder, not one named by a glob; a rebuild clears neither |
 | Task sandbox | Local, opt-in per task (Linux, macOS), no account | An Nx Cloud feature |
 | Remote cache | Your own server (`vxCache()`), Nx's self-hosted spec (`nxCache()`), Turbo's, or Bazel REAPI | Nx Cloud or a plugin |
-| Flaky task detection | Local: the same key failed after it passed | Nx Cloud |
+| Flaky task detection | Local: the same key failed, passed, failed | Local; the automatic retry is on Nx Cloud |
 | Why a task missed | `vx why` names the file, env var or upstream that moved | Shows hashes, not the diff |
 | Tasks on other machines | [Distributed task execution](../../docs/distributed-task-execution/) over workers your CI starts | Nx Agents on Nx Cloud |
-| Plugins | Every stage of a run, 16 hooks; core applies none | Inferred tasks, graph data, generators, executors |
+| Plugins | Every stage of a run, 17 hooks; core applies none | Inferred tasks, graph data, generators, executors |
 | Other languages | Any command runs; JavaScript support is a plugin, and any system can hook in the same way | Gradle, Maven and .NET |
 | One task, many modes (`build:prod`) | A TypeScript function per mode, two tasks | `configurations` and `-c` |
 | Terminal output | Streamed blocks you can scroll, copy and pipe | Terminal UI |
@@ -186,7 +194,9 @@ export default {
     build: {
       exec: { command: 'vite build' },
       dependsOn: ['^build'],
-      inputs: { files: ['src/**/*', 'vite.config.ts', 'package.json'] },
+      inputs: {
+        files: ['src/**/*', 'public/**/*', 'index.html', 'vite.config.ts', 'package.json'],
+      },
       outputs: { files: ['dist'] },
       cache: true,
     },
@@ -198,8 +208,8 @@ export default {
       cache: true,
     },
     lint: {
-      exec: { command: 'oxlint' },
-      inputs: { files: ['src/**/*'] },
+      exec: { command: 'oxlint src' },
+      inputs: { files: ['src/**/*'], workspaceFiles: ['.oxlintrc.json'] },
       outputs: { files: [] },
       cache: true,
     },
@@ -231,9 +241,7 @@ Declare `nxCache()` in `.vx/workspace.ts`. It speaks Nx's self-hosted `/v1/cache
 
 ### Your Nx flags and target names
 
-`vx run` takes each Nx flag as it is, rewrites it to vx's spelling, or refuses it and names the vx way. None is dropped in silence.
-
-`vx run web:build`, typed the Nx way, is answered with the vx spelling: `vx run web#build`.
+vx has its own [flags](../../cli/run/), and names a task `web#build`. An unknown flag is refused, never dropped in silence.
 
 </Deeper>
 

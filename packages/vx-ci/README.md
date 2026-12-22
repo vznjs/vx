@@ -65,6 +65,10 @@ The block holds:
   file reads `exited 0, no file matched dist/**`.
 - A task whose command exited 0 but whose save vx refused reads
   `cache save failed`.
+- One the sandbox's refusals alone failed reads
+  `exited 0, 1 sandbox violation`.
+- One whose cache key could not be made reads `cache key not derived`: not
+  executed either.
 - A sandboxed task's row shows its violation count.
 - A task that retried or proved flaky carries the run's own row mark
   after its status: `✅ ran · flaky - failed 1× before · 2 attempts`.
@@ -171,8 +175,10 @@ For example, a push to `feat-x` in `acme/app` names `acme/app:feat-x`.
 - A merge queue's run (`merge_group`) is trusted, whatever its
   `gh-readonly-queue/...` branch: no scope.
 - It is compared with `merge_group.base_sha`.
-- A pull request also names its base commit (`pull_request.base.sha`),
-  the base of a bare `--affected`.
+- A pull request also names its base commit, the base of a bare `--affected`:
+  the commit its merge checkout was made on. What others merged since it was
+  opened is not run again.
+- With the head checked out instead, that is `pull_request.base.sha`.
 
 </details>
 

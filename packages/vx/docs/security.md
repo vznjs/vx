@@ -221,14 +221,12 @@ A task with `exec.sandbox` runs where only what it declares exists:
   A link must be relative and stay inside the workspace, on save and
   again on restore, where a link out of it fails the whole restore.
 
-  Nor may it reach its target through another link of the same outputs:
-  each target is checked as text, and `up -> ..` with
-  `esc -> up/../../x` each read as inside while `esc` lands outside.
-
-  Another link as the target's LAST hop is no such step (a shared
-  library's soname chain, `libu.so -> libu.so.1`): the kernel lands
-  where that link lands, and that link is checked on its own, so the
-  chain is kept unless it loops or runs past 8 hops.
+  It may lead through other links of the same outputs (a framework's
+  `App -> Versions/Current/App`, a library's `libu.so -> libu.so.1`). vx
+  walks the target through them as the system will, a step at a time:
+  `up -> ..` with `esc -> up/../../x` each read as inside while `esc`
+  lands outside, so `esc` is refused. So is a link that lands in `.git`, one
+  that loops, and one that needs more than 8 of the others.
 
   An output directory linked out of the project refuses the task by name
   (X-88). Linux judges making a link by the link, never its target
@@ -349,8 +347,9 @@ downgrade vx to an older signed release; the tarball URL must be https.
 The new binary is staged in a fresh directory, never a name another user
 could plant a link at.
 
-A vx a package manager installed is upgraded by that manager, which
-checks its own integrity. npm packages publish with provenance; every
+In a project vx only writes the version into `package.json`; your package
+manager installs it and checks its own integrity, as it does for a global
+it installed. npm packages publish with provenance; every
 third-party action in CI runs from a full commit SHA; and a workflow
 hands an event's or a dispatcher's value to a script through `env`,
 never pasted in (a release tag is checked as a version first); every

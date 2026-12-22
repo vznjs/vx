@@ -462,6 +462,50 @@ describe('vx-history plugin end to end', () => {
     TIMEOUT,
   )
 
+  // The window bounds the peaks, not the times: a run still orders by one
+  // older than it, and the verb counted the task as unknown.
+  it(
+    '`vx history` shows a time a run still orders by, and names an id no task has',
+    async () => {
+      const task = "export default { tasks: { build: { exec: { command: 'sleep 0.05' } } } }\n"
+      await pkg('a', task)
+      await pkg('b', task)
+      await Bun.write(
+        path.join(root, '.vx/workspace.mjs'),
+        `import { vxHistory } from ${JSON.stringify(PLUGIN_INDEX)}\n` +
+          localWorkspaceSource([
+            "vxHistory({ window: 1, reservations: { 'a#biuld': { memory: 64 } }, assume: { 'c#build': 5, 'b#build': 5 } })",
+          ]),
+      )
+      const warned: string[] = []
+      for (const id of ['a#build', 'b#build'])
+        await run({
+          cwd: root,
+          tasks: [id],
+          log: { ...silent(), status: (m: string) => void warned.push(m) },
+          handleSignals: false,
+        })
+      // A run of a part of the workspace is no place to say it.
+      expect(warned.join('')).not.toContain('a#biuld')
+      const r = Bun.spawnSync({
+        cmd: [process.execPath, CORE_BIN, 'history', '--format', 'json'],
+        cwd: root,
+        env: { ...process.env, NO_COLOR: '1' },
+      })
+      const { tasks } = JSON.parse(r.stdout.toString()) as {
+        tasks: { id: string; runs: number; p50DurationMs: number | null }[]
+      }
+      expect(tasks.map((t) => [t.id, t.runs, (t.p50DurationMs ?? 0) >= 50])).toEqual([
+        ['a#build', 0, true],
+        ['b#build', 1, true],
+      ])
+      expect(r.stderr.toString()).toContain(
+        '[vx] vx-history: no task with a command is named by reservations["a#biuld"], assume["c#build"]',
+      )
+    },
+    TIMEOUT,
+  )
+
   // A group runs no command, so it has no timing to learn: `vx history`
   // listed each (the default `build` of a project with none) as a task
   // "with no execution in the window", one the schedule never asks about.

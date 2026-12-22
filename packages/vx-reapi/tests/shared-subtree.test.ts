@@ -76,7 +76,7 @@ function shared(names: number, width: number): { top: Directory; children: Direc
   }
   const digest = sha256(encodeDirectory(sub))
   const top: Directory = {
-    files: [],
+    files: [{ name: 'own.ts', digest: empty, is_executable: false }],
     directories: Array.from({ length: names }, (_, i) => ({ name: `n${i}`, digest })),
     symlinks: [],
   }
@@ -98,7 +98,7 @@ const request = (cacheKey: string): ExecuteRequest =>
     capture: { stdout: true, stderr: true },
     onStdout: () => undefined,
     onStderr: () => undefined,
-    outputs: { files: ['dist/*'], workspaceFiles: [] },
+    outputs: { files: ['dist/*/d*/**'], workspaceFiles: [] },
     // Nothing comes down: the record is the only reader of the Tree.
     remoteOnly: true,
     inputs: {
@@ -133,11 +133,12 @@ async function record(key: string, names: number, width: number) {
     expect(
       (await reapiExecutor(client, { warn: () => undefined }).execute(request(key))).exitCode,
     ).toBe(0)
-    const dirs = (
-      fake.actions.get(execDigestFor(key).hash) as {
-        output_directories: { path: string; tree_digest: { hash: string } }[]
-      }
-    ).output_directories
+    const dirs =
+      (
+        fake.actions.get(execDigestFor(key).hash) as
+          | { output_directories: { path: string; tree_digest: { hash: string } }[] }
+          | undefined
+      )?.output_directories ?? []
     const recorded = new Set(dirs.map((d) => d.tree_digest.hash))
     // Each copy of a recorded Tree sent up.
     const uploaded = fake.calls
@@ -161,11 +162,11 @@ describe.if(CHUNKING_SUPPORTED)('a split capture over one shared subtree', () =>
     expect(uploaded).toBe(1)
   })
 
-  it('past the free inodes is recorded whole, unsplit', async () => {
+  it('past the free inodes is not recorded, unsplit', async () => {
     // 50 names × (1 + 20 directories × 2 entries) = 2101 paths.
     room = 2000
     const { dirs, encodes: n } = await record('k-over', 50, 20)
-    expect(dirs.map((d) => d.path)).toEqual(['pkg/dist'])
+    expect(dirs).toEqual([])
     expect(n).toBe(0)
   })
 })

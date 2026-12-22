@@ -127,6 +127,22 @@ describe('inputFolders', () => {
     expect(of(['src/**', '!src/fx/*.ts'])).toEqual({})
   })
 
+  // Tiptap's root test keys `packages/**` less `packages/*/dist/**`: a grant
+  // per file was a line of 69,000 characters, wrong again at the next file.
+  it('a negation of a part of each project still names the projects', () => {
+    const of = (files: string[]) => [
+      ...inputFolders(
+        ['/w/packages/a/src/x.ts', '/w/packages/b/y.ts', '/w/packages/z.md'],
+        [{ base: '/w', globs: files }],
+        '/w',
+        ['/w/packages/a', '/w/packages/b'],
+      ).keys(),
+    ]
+    expect(of(['packages/**', '!packages/*/dist/**'])).toEqual(['/w/packages/a', '/w/packages/b'])
+    // CONTROL: a project taken back whole is no folder to name.
+    expect(of(['packages/**', '!packages/b/**', '!packages/*/dist/**'])).toEqual(['/w/packages/a'])
+  })
+
   // A root lint keying `packages/**` was told to grant `packages`: a grant
   // stops at each nested project's wall, so the line came back every run.
   it("names a nested project's own folder, not the folder above its wall", () => {

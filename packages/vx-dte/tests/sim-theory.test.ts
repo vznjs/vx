@@ -34,6 +34,31 @@ for (const [name, cores, make, cost] of families)
     expect(spent / floor).toBeLessThanOrEqual(cost)
   })
 
+// Real tasks use parts of a core (0.1 to 2 here), so a worker can be filled past its cores by less than one more.
+// Filled so at its start only, a short task with slack was placed there as if nothing slowed, and the longest chain's
+// next task waited for it: 0.18% late in total on 2 cores, 0.12% on 4.
+const parts = (r: () => number, n: number, p: number, cores: number): Task[] =>
+  random(r, n, p, cores).map((t) => ({ ...t, cores: Math.round((0.1 + r() * 1.9) * 100) / 100 }))
+for (const [name, cores, make, cost, most] of [
+  ['two cores', 2, (r) => parts(r, 12, 0.15, 2), 1.4, 0.0012],
+  ['four cores', 4, (r) => parts(r, 40, 0.05, 4), 1.3, 0.0003],
+] as [string, number, (r: () => number) => Task[], number, number][])
+  it(`graphs whose tasks use parts of a core end near their chain on ${name}`, () => {
+    let late = 0
+    let chain = 0
+    let spent = 0
+    let floor = 0
+    for (let seed = 1; seed <= 60; seed++) {
+      const r = run(cores, make, seed)
+      late += Math.max(0, r.lateMs)
+      chain += r.chain
+      spent += r.spent
+      floor += r.floor
+    }
+    expect(late / chain).toBeLessThanOrEqual(most)
+    expect(spent / floor).toBeLessThanOrEqual(cost)
+  })
+
 // A third of the tasks of no history, each guessed at 30 s: a chain
 // through one has no slack the plan can prove, so it starts as it gets
 // ready. Waiting on the guess, the plan before ended 3.5 to 13% late on

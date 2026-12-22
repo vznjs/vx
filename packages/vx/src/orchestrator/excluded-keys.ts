@@ -41,9 +41,11 @@ export interface KeyExcludedArgs {
  * Set `excludedUpstream` on every scheduled task that lost an edge. Keys
  * are derived over the whole graph as it stands at the start of the run,
  * the way `deriveStableKeys` derives them: a dropped task's own
- * dependencies, scheduled or not, fold theirs.
+ * dependencies, scheduled or not, fold theirs. Returns every task left out.
  */
-export async function keyExcludedDependencies(args: KeyExcludedArgs): Promise<void> {
+export async function keyExcludedDependencies(
+  args: KeyExcludedArgs,
+): Promise<ReadonlyMap<string, TaskOutcome>> {
   const nodeOf = (id: string): TaskNode => args.nodes.get(id) ?? args.keyOnly.get(id)!
   const fullDeps = (node: TaskNode): readonly string[] => [
     ...keyedDeps(node),
@@ -85,6 +87,8 @@ export async function keyExcludedDependencies(args: KeyExcludedArgs): Promise<vo
   for (const [id, lost] of args.dropped) {
     args.nodes.get(id)!.excludedUpstream = await outcomes(lost)
   }
+  const left = [...keys.keys()].filter((id) => args.keyOnly.has(id))
+  return new Map((await outcomes(left)).map((o) => [o.node.id, o]))
 }
 
 /**

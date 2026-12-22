@@ -19,8 +19,8 @@ spelled from it, so learn one and you know all three.
 | `cache.dir`      | `VX_CACHE_DIR`       | `--cache-dir`   |
 | `cache.policy`   | `VX_CACHE_POLICY`    | `--cache-policy` |
 
-Settings live in four groups in `.vx/workspace.ts`: `run`, `cache`,
-`lock` and `watch`.
+Settings live in groups in `.vx/workspace.ts`: `run`, `cache`, `inputs`,
+`outputs`, `lock`, `watch` and `history`.
 
 ```ts title=".vx/workspace.ts"
 import { defineWorkspace } from '@vzn/vx/config'

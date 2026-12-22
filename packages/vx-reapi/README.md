@@ -141,9 +141,9 @@ reapi({ endpoint: 'grpcs://cache.example.com:443', chunkBytes: 128 * 1024 })
   `engines.bun`).
 - The plugin refuses to start on anything older, with a named error. The
   alternative is a wedged upload with nothing for you to act on.
-- 65535 is the one size with no dependence on the peer: the RFC 7540
-  default initial window, which every peer must honour with no
-  `WINDOW_UPDATE` at all (`SAFE_CHUNK_BYTES`).
+- 65535 is the size that stalls least: the RFC 7540 default initial window,
+  which every peer must honour with no `WINDOW_UPDATE` at all
+  (`SAFE_CHUNK_BYTES`).
 - A larger `chunkBytes` is still accepted, as above.
 
 <details><summary>Details</summary>
@@ -160,13 +160,14 @@ reapi({ endpoint: 'grpcs://cache.example.com:443', chunkBytes: 128 * 1024 })
   rather than make the hang go away.
 - Measured on Bun 1.4.2: 128 KB stalled a 1 MiB write against bazel-remote
   in 2 of 12 fresh runs, each costing the call's 30 s deadline.
-- 65535 stalled in none, and costs ~51% on a 32 MiB upload (390 → 590 ms on
-  loopback).
-- The stall is a RACE, not a boundary. So above the safe size the client
-  **downgrades adaptively**.
-- A deadline on a multi-message write retries once at `SAFE_CHUNK_BYTES`,
-  with a warning.
-- That turns a lost coin-flip into a logged retry instead of a failed task.
+- 65535 alone on its connection stalled in none, and costs ~51% on a 32 MiB
+  upload (390 → 590 ms on loopback).
+- Eight large writes at once over one connection still stalled 5 of 60
+  rounds on Bun 1.4.5, and none with a connection each.
+- So a write of more than one message that stops moving is sent once more, on
+  a connection of its own and in messages of at most `SAFE_CHUNK_BYTES`, with
+  a warning.
+- That turns a stall into a logged retry instead of a failed task.
 - The deadline counts in either spelling: the client's own
   `DEADLINE_EXCEEDED`, or the `CANCELLED` a grpc-go server sends.
 - A grpc-go server such as bazel-remote sends `CANCELLED` when the call's
@@ -181,11 +182,11 @@ reapi({ endpoint: 'grpcs://cache.example.com:443', chunkBytes: 128 * 1024 })
 ## Repeat runs skip the worker
 
 Every successful remote execution writes an execution record under the
-task's vx key (`vx-reapi-exec-v2`). A later run whose key already has a
+task's vx key (`vx-reapi-exec-v3`). A later run whose key already has a
 record skips the work entirely.
 
-- The `platform` is part of the record's address. It is not in the vx key,
-  so a new image executes once instead of replaying the old one's outputs.
+- The `platform` is in the vx key of every task that may run on the pool.
+- So a new image executes once, and no cache replays the old one's outputs.
 
 - The record lists the task's outputs by digest, plus its stdout and stderr.
 - Each stream is inline up to 64 KiB, and a CAS blob past it.
@@ -209,8 +210,10 @@ record is what makes the second run cheap.
   `--cache-policy=remote:r`).
 - Its dependants in this run graft from that record, and no later run
   replays it as the task's hit.
-- A `v1` record kept no stderr and is never read. Its key executes once
-  more and writes a `v2` one.
+- An execution is recorded only when a replay leaves what the run left: not
+  one that removed a file it was given, or turned one into a folder.
+- A `v1` or `v2` record is never read. Its key executes once more and writes a
+  `v3` one.
 - A record with a non-zero exit code is no record either, and the task
   executes. vx writes none, but the action cache is the server's.
 - A dependant whose upstream's outputs exist only as such a record is
@@ -243,9 +246,13 @@ it.
   it.
 - Recording it would replay the edited outputs on every machine after the
   file was restored.
-- The input root holds exactly the files the key hashed.
+- The files of the tasks its key covers are held to their digests the same
+  way.
+- A task that rewrites its own sources (`eslint --fix`) changes the worker's
+  copy, and the fix never comes back. Give it `exec.remote: false`.
+- The input root holds the files the key hashed, and the outputs below it.
 - Core keys no package file. So a project's `package.json` is in the root
-  only as a listed input (`@vzn/vx-lockfile` lists it on every cached task).
+  only as a listed input.
 - A file over 1 MiB is hashed as it streams past, and held by path, not its
   bytes.
 - So an action's inputs cost a buffer, not their size, while it waits on
@@ -277,6 +284,9 @@ upstream (`--force`) to fill the store again.
   machine, is refused the same way.
 - That is an upstream whose outputs the local index lists but are gone, or
   a deferred result no record could hold.
+- One further down, not in the task's own `dependsOn`, is not refused: a
+  later task took its files away here, so a run here does not find them
+  either.
 
 </details>
 
@@ -429,15 +439,15 @@ There are TWO deadlines, and the split matters:
 | option          | covers                                                                                | default                      |
 | --------------- | ------------------------------------------------------------------------------------- | ---------------------------- |
 | `metaTimeoutMs` | Capabilities, GetActionResult, UpdateActionResult, FindMissingBlobs, QueryWriteStatus | `min(callTimeoutMs, 15 000)` |
-| `callTimeoutMs` | ByteStream transfers, Batch{Read,Update}Blobs, Split/SpliceBlob                       | `30 000`                     |
+| `callTimeoutMs` | Batch{Read,Update}Blobs, Split/SpliceBlob; a ByteStream transfer with no byte moving  | `30 000`                     |
 
 - A control-plane message is small and bounded: a healthy server answers in
   single-digit milliseconds.
-- A bulk transfer is size-proportional and can be slow.
-- Capturing a `node_modules` tree is what pushes real deployments to raise
-  `callTimeoutMs` into the minutes.
-- With one knob for both, headroom for that upload would also give every
-  metadata probe the same minutes before it can degrade.
+- A large transfer takes as long as its size asks for, down to 64 KiB/s. It
+  ends once no byte moved for `callTimeoutMs`, so a slow line needs no larger
+  value.
+- With one knob for both, headroom for a slow batch would also give every
+  metadata probe that long before it can degrade.
 - Each deadline, `executeTimeoutMs` and `queueTimeoutMs` among them, must be
   a positive number of ms up to 2147483647.
 - A longer timer fires at once, so anything else is refused at the
@@ -513,7 +523,10 @@ build: { exec: { command: 'tsc', timeout: '10m' } }
 - If `WaitExecution` answers NOT_FOUND, the server lost the operation, as a
   restart does.
 - Then nothing is left running to attach to, and the action is executed
-  again on the same budget.
+  again, up to three times.
+- A stream a proxy cancels for being idle attaches again too.
+- Execution streams run up to 90 to a connection, apart from the cache
+  calls. So more actions than a proxy's stream limit block nothing.
 - Past the budget, the task fails and the operation is cancelled, so the
   action does not run on unwatched.
 - An Execute answered FAILED_PRECONDITION means inputs the server lacks:
@@ -523,8 +536,13 @@ build: { exec: { command: 'tsc', timeout: '10m' } }
 - It uploads the blobs its `PreconditionFailure` names MISSING, else every
   input.
 - A second FAILED_PRECONDITION fails the task.
+- A finished operation that says UNAVAILABLE lost its worker: the action is
+  executed again, up to three times.
 - Once a worker reports EXECUTING, the task's `exec.timeout` bounds the
   wait. With none set, `executeTimeoutMs` does (10 minutes by default).
+- The time in the queue is not run time: a retry's queue neither.
+- The worker is told the limit too, and has 5 s past it to answer with what
+  the command printed.
 - The bound holds across a new attach. Firing during the backoff between a
   dropped stream and its `WaitExecution`, it ends the task there.
 - It is also what ends a server that answers EXECUTING and hangs up on
@@ -668,8 +686,18 @@ reapi({
 - It does not submit work that will never be answered.
 - Only cacheable tasks are eligible. A task with no `cache: true` has no
   described inputs, so a worker would run it against an empty input root.
-- A cacheable task's root holds its declared input files and its
-  upstreams' declared outputs, empty folders included.
+- A cacheable task's root holds its declared input files, and what a run here
+  finds of the tasks below it, however deep:
+  - their declared outputs, empty folders included, the later writer's file
+    where two tasks write one
+  - the source files its key covers through them, so a library used from its
+    `src` is there
+- A linked input brings the files behind it.
+- A file `inputs` leaves out with `!` is not sent. One that `outputs` leaves
+  out stays on the worker, though a server that captures a whole folder
+  stores it.
+- A folder of a project nested in this one is that project's, never this
+  task's output.
 - An upstream with no `cache` runs on this machine and leaves no record, so
   its outputs ship from this disk.
 - A file it writes outside its declared `outputs` never reaches the worker.
@@ -702,7 +730,7 @@ The answer is the design doc's §7.4 recipe, `exec.remote: 'only'`:
 ```ts
 install: {
   exec: { command: 'bun install --frozen-lockfile', remote: 'only' },
-  inputs: { files: ['package.json', 'bun.lock'] },
+  inputs: { files: ['package.json', 'bun.lock'], workspaceFiles: ['packages/*/package.json'] },
   outputs: { files: ['node_modules/**'] },
   cache: true,
 },
@@ -720,6 +748,8 @@ What happens, all verified live against a NativeLink scheduler and worker
   worker's platform, not the laptop's.
 - It runs once per lockfile change, ever: repeats are met from an execution
   record the plugin keeps under the task's vx cache key.
+- Such a repeat counts as a remote hit, so the install's usual time stays the
+  time it really took.
 - Its outputs **never land on the submitter's disk**: not materialised, not
   restored.
 - The local `node_modules` a developer installed is never cleaned.
@@ -729,6 +759,8 @@ What happens, all verified live against a NativeLink scheduler and worker
   worker → CAS → worker, and never pass through the submitter.
 - With **no remote executor declared**, `install` is a local no-op.
   Dependents use whatever the machine has ambient.
+- A task that runs here below it (given back by the pool, or pinned) uses that
+  too, and is not saved: its key names an install it did not use.
 - So a laptop run behaves exactly as it did before the field existed.
 
 <details><summary>Details</summary>
@@ -744,8 +776,7 @@ What happens, all verified live against a NativeLink scheduler and worker
   into `node_modules/.prisma`) is merged into it: the worker sees both.
 - A DECLARED input file under a grafted directory is replaced by the graft,
   with a warning.
-- The execution record lives under `sha256("vx-reapi-exec-v2\0" + key)`,
-  with `"\0name=value"` per `platform` property after the key, by name.
+- The execution record lives under `sha256("vx-reapi-exec-v3\0" + key)`.
 - That is a second AC namespace beside the artifact mapping. It lists
   outputs file by file, with workspace-relative paths.
 
@@ -761,20 +792,19 @@ alike.
 - They read the same on every machine, so they are safe in the action
   identity. They are already in the vx cache key.
 - **`inputs.env`**: the values this machine resolved for those names.
-- They are sent for each name the task's local child would get too (it is
-  also in `exec.env.passThrough`).
+- They are sent for each name the task's local child gets.
 - They are in the vx cache key by definition, so a change to one already
   produces a different action.
-- A name unset here, or one the config only tracks, is left out of the
-  `Command`. So the worker sees what a local run would.
-- Shipping a tracked-only value would run the worker on something a local
-  run never saw, under the same key.
+- A name unset here is left out of the `Command`. So the worker sees what
+  a local run would.
 - A `define` wins over an `inputs.env` entry of the same name: it is the
   more explicit statement of intent.
 
-Colour is the one exception. The action gets the `FORCE_COLOR` and
-`NO_COLOR` the local child sees, so a remote entry holds the same bytes a
-local one does.
+`CI`, `FORCE_COLOR` and `NO_COLOR` are the one exception: the action gets
+what the local child sees.
+
+- A test that fails under CI fails on a worker too.
+- A remote entry holds the same bytes a local one does.
 
 - That is this machine's values, or vx's own `FORCE_COLOR=1`.
 - vx sets `FORCE_COLOR=1` unless the task sees a `FORCE_COLOR` or a

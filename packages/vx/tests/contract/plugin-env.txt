@@ -1,6 +1,9 @@
 @vzn/vx-cache ACTIONS_ID_TOKEN_REQUEST_TOKEN
 @vzn/vx-cache ACTIONS_ID_TOKEN_REQUEST_URL
 @vzn/vx-cache GITHUB_ACTIONS
+@vzn/vx-cache GITHUB_EVENT_NAME
+@vzn/vx-cache GITHUB_EVENT_PATH
+@vzn/vx-cache GITHUB_REPOSITORY
 @vzn/vx-cache GITLAB_CI
 @vzn/vx-cache VX_CACHE_TOKEN
 @vzn/vx-cache VX_CACHE_URL
@@ -40,11 +43,11 @@
 @vzn/vx-dte ACTIONS_ID_TOKEN_REQUEST_URL
 @vzn/vx-dte CI_API_V4_URL
 @vzn/vx-dte CI_COMMIT_REF_NAME
-@vzn/vx-dte CI_COMMIT_SHA
 @vzn/vx-dte CI_JOB_TOKEN
 @vzn/vx-dte CI_MERGE_REQUEST_SOURCE_BRANCH_NAME
 @vzn/vx-dte CI_MERGE_REQUEST_TARGET_BRANCH_NAME
 @vzn/vx-dte CI_PROJECT_ID
+@vzn/vx-dte GITHUB_ACTIONS
 @vzn/vx-dte GITHUB_API_URL
 @vzn/vx-dte GITHUB_BASE_REF
 @vzn/vx-dte GITHUB_EVENT_NAME
@@ -54,7 +57,6 @@
 @vzn/vx-dte GITHUB_REPOSITORY
 @vzn/vx-dte GITHUB_REPOSITORY_ID
 @vzn/vx-dte GITHUB_RUN_ID
-@vzn/vx-dte GITHUB_SHA
 @vzn/vx-dte GITHUB_TOKEN
 @vzn/vx-dte GITHUB_WORKFLOW_REF
 @vzn/vx-dte GITLAB_CI
@@ -63,6 +65,7 @@
 @vzn/vx-dte GIT_WORK_TREE
 @vzn/vx-dte HOME
 @vzn/vx-dte PATH
+@vzn/vx-dte VX_BASE_BRANCH
 @vzn/vx-dte VX_CACHE_DIR
 @vzn/vx-dte VX_DTE_IDS
 @vzn/vx-dte VX_DTE_RELAY
@@ -78,6 +81,9 @@
 @vzn/vx-history ACTIONS_ID_TOKEN_REQUEST_TOKEN
 @vzn/vx-history ACTIONS_ID_TOKEN_REQUEST_URL
 @vzn/vx-history GITHUB_ACTIONS
+@vzn/vx-history GITHUB_EVENT_NAME
+@vzn/vx-history GITHUB_EVENT_PATH
+@vzn/vx-history GITHUB_REPOSITORY
 @vzn/vx-history GITLAB_CI
 @vzn/vx-history VX_HISTORY_TOKEN
 @vzn/vx-history VX_HISTORY_URL
@@ -130,6 +136,7 @@
 @vzn/vx-otel OTEL_EXPORTER_OTLP_LOGS_TIMEOUT
 @vzn/vx-otel OTEL_EXPORTER_OTLP_METRICS_ENDPOINT
 @vzn/vx-otel OTEL_EXPORTER_OTLP_METRICS_HEADERS
+@vzn/vx-otel OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE
 @vzn/vx-otel OTEL_EXPORTER_OTLP_METRICS_TIMEOUT
 @vzn/vx-otel OTEL_EXPORTER_OTLP_PROTOCOL
 @vzn/vx-otel OTEL_EXPORTER_OTLP_TIMEOUT

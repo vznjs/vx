@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, readdirSync, statSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, expect, it } from 'bun:test'
+import { afterEach, beforeEach, expect, it, spyOn } from 'bun:test'
 import { localWorkspaceSource } from './helpers/local-workspace.js'
 import { run } from './helpers/orchestrator.js'
 
@@ -116,4 +116,32 @@ it('renameNew refuses a standing empty directory and leaves both trees', async (
   const gone = await renameNew(path.join(root, 'from'), path.join(root, 'newer')).catch((e) => e)
   expect(gone?.code).toBe('ENOENT')
   expect(existsSync(path.join(root, 'new', 'f'))).toBe(true)
+})
+
+it('renameOver swaps a file for the one standing, and refuses a directory', async () => {
+  const fsp = await import('node:fs/promises')
+  const { renameOver } = await import('../src/util/write-file.js')
+  const at = (n: string): string => path.join(root, n)
+  await writeFile(at('from'), 'new')
+  await writeFile(at('to'), 'old')
+  const ino = statSync(at('from')).ino
+  // ext4 writes the data out on a rename over a file: on Linux none is made.
+  const plain = spyOn(fsp, 'rename')
+  try {
+    await renameOver(at('from'), at('to'))
+    expect(plain).toHaveBeenCalledTimes(process.platform === 'linux' ? 0 : 1)
+  } finally {
+    plain.mockRestore()
+  }
+  expect([statSync(at('to')).ino, existsSync(at('from'))]).toEqual([ino, false])
+  // Nothing standing: a plain move.
+  await renameOver(at('to'), at('first'))
+  expect(statSync(at('first')).ino).toBe(ino)
+  mkdirSync(at('dir'))
+  const err = await renameOver(at('first'), at('dir')).catch((e) => e)
+  expect([err?.code, statSync(at('dir')).isDirectory(), statSync(at('first')).ino]).toEqual([
+    'EISDIR',
+    true,
+    ino,
+  ])
 })

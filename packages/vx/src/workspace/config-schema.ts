@@ -5,6 +5,7 @@
 // loader, the lockfile's frozen path and the plugin `project` stage all
 // cross.
 
+import { skewNote } from './plugin-skew.js'
 import { validateExternal } from './external.js'
 import path from 'node:path'
 import {
@@ -112,12 +113,16 @@ export function cacheScopeEnvError(got: string): UserError {
   return new UserError(`${cacheScopeError()} (got ${got})`, 'VX_E_USAGE')
 }
 
+/** Why a run refuses this `VX_BASE_BRANCH`, or null. */
+export function baseBranchEnvRefusal(value: string): string | null {
+  return isBaseBranch(value) ? null : `VX_BASE_BRANCH ${BASE_BRANCH_RULE} (got ${String(value)})`
+}
+
 /** `baseBranch`: `VX_BASE_BRANCH`, else the workspace's; undefined lets git name it. */
 export function configuredBaseBranch(workspace: WorkspaceConfig | null): string | undefined {
   const env = settingEnv('baseBranch')
-  if (env !== undefined && !isBaseBranch(env)) {
-    throw new UserError(`VX_BASE_BRANCH ${BASE_BRANCH_RULE} (got ${env as string})`, 'VX_E_USAGE')
-  }
+  const refusal = env === undefined ? null : baseBranchEnvRefusal(env as string)
+  if (refusal !== null) throw new UserError(refusal, 'VX_E_USAGE')
   return (env as string | undefined) ?? workspace?.baseBranch
 }
 
@@ -337,13 +342,12 @@ function validatePipelines(value: unknown, configPath: string): void {
         )
     }
     // A variable its `env` sets for a key's setting silently beat the key
-    // (a `false` key or an empty value sets nothing).
+    // (an empty value sets nothing).
     for (const n of Object.keys(plainObject(p['env']) ? p['env'] : {})) {
       const key = Object.entries(PIPELINE_FLAGS).find(
         ([k, f]) =>
           f.setting !== undefined &&
           p[k] !== undefined &&
-          p[k] !== false &&
           envName(f.setting) === n &&
           (p['env'] as Record<string, unknown>)[n] !== '',
       )?.[0]
@@ -465,11 +469,37 @@ export function isSkippedPlugin(p: unknown): p is undefined | null | false {
   return p === undefined || p === null || p === false
 }
 
+/**
+ * `['a', , 'b']`: the array checks skip a hole, and the code past them reads
+ * it. A project config's is refused by the JSON rule.
+ */
+function assertNoHole(value: unknown, where: string, configPath: string): void {
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      if (!(i in value))
+        throw new UserError(
+          `${configPath}: \`${where}[${i}]\` is empty: remove the comma that leaves it out`,
+        )
+      assertNoHole(value[i], `${where}[${i}]`, configPath)
+    }
+  } else if (plainObject(value)) {
+    let fields: [string, unknown][] = []
+    try {
+      fields = Object.entries(value)
+    } catch {
+      // quiet: a proxy's trap; the field's own check says so
+    }
+    for (const [k, v] of fields) assertNoHole(v, `${where}.${k}`, configPath)
+  }
+}
+
 export function validateWorkspace(config: WorkspaceConfig, configPath: string): void {
   // No JSON-data rule here, unlike `validateProjectConfig`: `plugins` holds
   // objects of functions by design, the file is evaluated in-process on
   // every load (never through the config worker), and no key folds its JSON.
   assertKnownFields(config, WORKSPACE_FIELDS, configPath)
+  for (const [key, value] of Object.entries(config))
+    if (key !== 'plugins') assertNoHole(value, key, configPath)
   for (const group of SETTING_GROUPS) {
     if (config[group] !== undefined) validateSettingsAt(config[group], group, configPath)
   }
@@ -544,7 +574,7 @@ export function validateWorkspace(config: WorkspaceConfig, configPath: string): 
         const hint =
           near === undefined ? ` (hooks: ${PLUGIN_HOOKS.join(', ')})` : ` — did you mean '${near}'?`
         throw new UserError(
-          `${configPath}: plugin '${pkg}' declares '${key}', which is no plugin hook${hint}`,
+          `${configPath}: plugin '${pkg}' declares '${key}', which is no plugin hook${skewNote(pkg) || hint}`,
         )
       }
       for (const cap of PLUGIN_FUNCTION_HOOKS) {
@@ -1442,7 +1472,14 @@ const INPUT_FIELDS = new Set([
 ])
 const OUTPUT_FIELDS = new Set(['files', 'workspaceFiles', 'clean'])
 /** The inputs a no-op task keys on: one needs at least one entry. */
-const NO_OP_MATERIAL = ['files', 'workspaceFiles', 'env', 'runtime', 'workspaceRuntime'] as const
+const NO_OP_MATERIAL = [
+  'files',
+  'workspaceFiles',
+  'env',
+  'external',
+  'runtime',
+  'workspaceRuntime',
+] as const
 const hasEntries = (inputs: object, field: string): boolean => {
   const v = (inputs as Record<string, unknown>)[field]
   return Array.isArray(v) && v.length > 0
@@ -2024,7 +2061,7 @@ function assertPosixGlob(glob: string, where: string, base: string): void {
     `${where}: "${glob}" ${drive ? 'starts with a Windows drive' : 'uses a backslash as a path separator'} — ` +
       `task globs are ${base}-relative with forward slashes: write "${write}"` +
       (starred
-        ? `, or "${neg + rewriteBackslashes(bare, roles, true)}" for the character itself`
+        ? `, or ${JSON.stringify(neg + rewriteBackslashes(bare, roles, true))} for the character itself`
         : ''),
   )
 }
@@ -2048,10 +2085,11 @@ function assertInputGlob(glob: string, where: string): void {
     throw new UserError(
       `${where}: "${glob}" holds a brace with one alternative, which matches ` +
         `"${inner}" and never a name holding "${m[0]}". Write "${glob.replace(m[0], inner)}", ` +
-        `or "${glob.replace(m[0], `\\{${inner}\\}`)}" for the braces themselves.`,
+        `or ${JSON.stringify(glob.replace(m[0], `\\{${inner}\\}`))} for the braces themselves.`,
     )
   }
-  if (glob.replace(/^!/, '').split('/').includes('.git')) {
+  // `!.git` asks for what git does already.
+  if (!glob.startsWith('!') && glob.split('/').includes('.git')) {
     throw new UserError(
       `${where}: "${glob}" names a path under .git, which git never lists, so it keys nothing — ` +
         `inputs are the workspace's files`,

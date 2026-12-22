@@ -248,7 +248,18 @@ export function reapi(options: ReapiPluginOptions = {}): VxPlugin {
   refuseBadNumbers(options)
   let executorClient: ReapiClient | undefined
   let remoteCache: ReapiRemoteCache | undefined
+  // Folded with no endpoint and with `execute` off too: a machine without the
+  // pool reads what the pool saved, so its keys must be the same.
+  const platform = Object.fromEntries(
+    Object.entries(options.platform ?? {})
+      .filter(([, value]) => typeof value === 'string')
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([name, value]) => [`platform.${name}`, value]),
+  )
   return definePlugin(import.meta, {
+    key: ({ config: { exec } }) =>
+      // Neither ever runs on a worker, whatever its image.
+      exec?.remote === false || exec?.sandbox !== undefined ? undefined : platform,
     async executor(ctx): Promise<TaskExecutor | undefined> {
       // Before the connection: with execute off, an unreadable PEM is the
       // cache hook's to refuse, never a failure "in executor".

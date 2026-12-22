@@ -6,6 +6,7 @@
 import { afterAll, beforeAll, expect, it } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { connect, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import * as grpc from '@grpc/grpc-js'
@@ -288,4 +289,46 @@ it("the README's samples on port 443 name a TLS scheme", async () => {
   const samples = [...(readme + src).matchAll(/endpoint: '([^']+:443)'/g)].map((m) => m[1]!)
   expect(samples.length).toBeGreaterThan(2)
   expect(samples.filter((e) => !/^(grpcs|https):\/\//.test(e))).toEqual([])
+})
+
+// curl, git and fetch read either spelling; grpc-js only the lowercase one.
+it('HTTPS_PROXY in capitals is dialled through, as in lowercase', async () => {
+  const names = [
+    'HTTPS_PROXY',
+    'https_proxy',
+    'NO_PROXY',
+    'no_proxy',
+    'grpc_proxy',
+    'no_grpc_proxy',
+  ]
+  const saved = names.map((n) => [n, process.env[n]] as const)
+  const asked: string[] = []
+  const port = plain.endpoint.split(':').at(-1)!
+  const proxy = createServer((from) => {
+    from.once('data', (head) => {
+      asked.push(head.toString().split('\r\n')[0]!)
+      const to = connect(Number(port), '127.0.0.1', () => {
+        from.write('HTTP/1.1 200 OK\r\n\r\n')
+        from.pipe(to).pipe(from)
+      })
+      to.on('error', () => from.destroy())
+    })
+    from.on('error', () => undefined)
+  })
+  await new Promise<void>((r) => proxy.listen(0, '127.0.0.1', () => r()))
+  try {
+    for (const n of names) delete process.env[n]
+    process.env['HTTPS_PROXY'] = `http://127.0.0.1:${(proxy.address() as { port: number }).port}`
+    expect([await probe(plain, { ca: 'ca.pem' }), asked]).toEqual([
+      'ok',
+      [`CONNECT localhost:${port} HTTP/1.1`],
+    ])
+    expect(process.env['https_proxy']).toBeUndefined()
+  } finally {
+    for (const [n, v] of saved) {
+      if (v === undefined) delete process.env[n]
+      else process.env[n] = v
+    }
+    proxy.close()
+  }
 })

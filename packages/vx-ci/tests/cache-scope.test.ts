@@ -37,6 +37,7 @@ async function branchOf(
   env: Record<string, string>,
   options: Parameters<typeof github>[0] = {},
   baseBranch?: string,
+  workspaceRoot = dir,
 ): Promise<BranchFacts> {
   const saved = ACTIONS_KEYS.map((k) => [k, process.env[k]] as const)
   for (const k of ACTIONS_KEYS) delete process.env[k]
@@ -45,7 +46,7 @@ async function branchOf(
   try {
     // Off Actions the factory is undefined: nothing to name.
     await github(options)?.config!(baseBranch === undefined ? {} : { baseBranch }, {
-      workspaceRoot: dir,
+      workspaceRoot,
       warn: () => {},
       setBranch: (f) => Object.assign(facts, f),
       lock: false,
@@ -352,4 +353,67 @@ it('a missing runner variable or an unreadable event file is named', async () =>
   expect(await warnsOf({ ...full, GITHUB_EVENT_PATH: gone })).toEqual([
     `[vx] vx-ci: GITHUB_EVENT_PATH ${gone} cannot be read, so github() names no pull request or default branch from it`,
   ])
+})
+
+it('a pull request is compared with the commit its merge checkout was made on', async () => {
+  // `pull_request.base.sha` may be the commit the pull request was opened on:
+  // each change others merged since read as its own.
+  const root = await mkdtemp(path.join(os.tmpdir(), 'vx-gh-merge-'))
+  const git = (...args: string[]): string => {
+    const p = Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+      cwd: root,
+      env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+    })
+    if (p.exitCode !== 0) throw new Error(p.stderr.toString())
+    return p.stdout.toString().trim()
+  }
+  const commit = (m: string): string => {
+    git('commit', '-q', '--allow-empty', '-m', m)
+    return git('rev-parse', 'HEAD')
+  }
+  try {
+    git('init', '-q', '-b', 'main')
+    const opened = commit('opened')
+    git('checkout', '-q', '-b', 'pr')
+    const head = commit('pr')
+    git('checkout', '-q', 'main')
+    const moved = commit('someone else')
+    git('checkout', '-q', '--detach')
+    git('merge', '-q', '--no-ff', '-m', 'merge', 'pr')
+    const event = path.join(root, 'event.json')
+    const sender = { ref: 'pr', sha: head, repo: { full_name: 'vznjs/vx' } }
+    await writeFile(
+      event,
+      JSON.stringify({
+        repository: { default_branch: 'main', full_name: 'vznjs/vx' },
+        pull_request: { number: 7, head: sender, base: { sha: opened } },
+      }),
+    )
+    const base = async (): Promise<string | undefined> =>
+      (
+        await branchOf(
+          {
+            GITHUB_ACTIONS: 'true',
+            GITHUB_EVENT_NAME: 'pull_request',
+            GITHUB_EVENT_PATH: event,
+            GITHUB_REF: 'refs/pull/7/merge',
+            GITHUB_REF_NAME: '7/merge',
+            GITHUB_HEAD_REF: 'pr',
+            GITHUB_REPOSITORY: 'vznjs/vx',
+          },
+          {},
+          undefined,
+          root,
+        )
+      ).base
+    expect(await base()).toBe(moved)
+    // The head checked out: its own parent is the pull request's last commit.
+    git('checkout', '-q', 'pr')
+    expect(await base()).toBe(opened)
+    // A merge of main into the pull request, checked out as its head.
+    git('merge', '-q', '--no-ff', '-m', 'update', 'main')
+    expect(await base()).toBe(opened)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })

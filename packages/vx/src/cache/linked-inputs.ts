@@ -76,6 +76,8 @@ interface RunBounds {
     | undefined
   /** Made real, deepest first, at the first link: links are rare. */
   real?: ProjectAt[]
+  /** Each task's project made real once: every link asks it of every task its own folds. */
+  readonly dirs: Map<string, string>
   readonly reach: Map<string, ReadonlyMap<string, readonly Declared[]>>
   readonly outs: Map<string, readonly OutputList[]>
 }
@@ -99,7 +101,13 @@ export function setLinkBounds(
   projects: readonly ProjectAt[],
   task: RunBounds['task'],
 ): void {
-  boundsByRoot.set(workspaceRoot, { projects, task, reach: new Map(), outs: new Map() })
+  boundsByRoot.set(workspaceRoot, {
+    projects,
+    task,
+    dirs: new Map(),
+    reach: new Map(),
+    outs: new Map(),
+  })
 }
 
 function realOr(p: string): string {
@@ -108,6 +116,12 @@ function realOr(p: string): string {
   } catch {
     return p
   }
+}
+
+function realDir(run: RunBounds, dir: string): string {
+  let real = run.dirs.get(dir)
+  if (real === undefined) run.dirs.set(dir, (real = realOr(dir)))
+  return real
 }
 
 const within = (dir: string, p: string, sep: string = path.sep): boolean =>
@@ -296,6 +310,18 @@ function takenBackUnder(neg: readonly string[], rel: string): string | undefined
   )
 }
 
+const dirsOf = new WeakMap<readonly ProjectAt[], ReadonlyMap<string, ProjectAt>>()
+
+/** The deepest project holding the real path `real`, by its folders, never a scan of the projects. */
+function ownerOf(projects: readonly ProjectAt[], real: string): ProjectAt | undefined {
+  let byDir = dirsOf.get(projects)
+  if (byDir === undefined) dirsOf.set(projects, (byDir = new Map(projects.map((p) => [p.dir, p]))))
+  for (let at = real; ; at = path.dirname(at)) {
+    const p = byDir.get(at)
+    if (p !== undefined || at === path.dirname(at)) return p
+  }
+}
+
 /**
  * A file behind a walked link in another project that a task the key folds
  * declares: that task's key holds it. Walked, the default build keyed
@@ -303,7 +329,7 @@ function takenBackUnder(neg: readonly string[], rel: string): string | undefined
  */
 function foldedDeclares(bounds: LinkBounds | undefined, real: string): boolean {
   if (bounds === undefined) return false
-  const owner = bounds.projects.find((p) => within(p.dir, real))
+  const owner = ownerOf(bounds.projects, real)
   if (owner === undefined || owner.dir === bounds.own) return false
   const rel = relPosix(owner.dir, real)
   return (
@@ -322,7 +348,7 @@ function foldedDeclares(bounds: LinkBounds | undefined, real: string): boolean {
  */
 function otherProject(bounds: LinkBounds | undefined, real: string): boolean {
   if (bounds === undefined) return false
-  const owner = bounds.projects.find((p) => within(p.dir, real))
+  const owner = ownerOf(bounds.projects, real)
   if (owner === undefined || owner.dir === bounds.own) return false
   const declared = reachOf(bounds.run, bounds.taskId).get(owner.dir)
   const rel = relPosix(owner.dir, real)
@@ -455,10 +481,12 @@ function outputsHere(bounds: LinkBounds): readonly OutputList[] {
     const node = bounds.run.task(id)
     if (node === undefined) continue
     // The root project's `outputs.workspaceFiles` are its own outputs too.
-    const dir = realOr(node.projectDir)
+    const dir = realDir(bounds.run, node.projectDir)
     const files = [
       ...(node.config.outputs?.files ?? []),
-      ...(dir === realOr(bounds.root) ? (node.config.outputs?.workspaceFiles ?? []) : []),
+      ...(dir === realDir(bounds.run, bounds.root)
+        ? (node.config.outputs?.workspaceFiles ?? [])
+        : []),
     ]
     if (files.length > 0 && dir === bounds.own) {
       const { positive, negative } = splitNegations(files)
@@ -503,14 +531,20 @@ const reaches =
  * The files under `dir` a linked directory keys, relative and `/`-separated,
  * sorted: every regular file and link at any depth. A link is listed, never
  * entered (`behindLink` follows it), so a loop of directories ends. Under
- * a link's bounds a directory of another project is not entered.
+ * a link's bounds a directory of another project is not entered. With
+ * `linksOnly` the links alone, which watch arms the targets of.
  */
-export function filesBehind(dir: string): string[] {
-  return walkBehind(dir, undefined)
+export function filesBehind(dir: string, linksOnly = false): string[] {
+  return walkBehind(dir, undefined, undefined, linksOnly)
 }
 
 /** The files under `dir` a link keys: not an output of the task (`ownOutput`). */
-function walkBehind(dir: string, bounds: LinkBounds | undefined, spelled?: string): string[] {
+function walkBehind(
+  dir: string,
+  bounds: LinkBounds | undefined,
+  spelled?: string,
+  linksOnly = false,
+): string[] {
   const files: string[] = []
   const walk = (abs: string, rel: string): void => {
     let entries
@@ -524,7 +558,7 @@ function walkBehind(dir: string, bounds: LinkBounds | undefined, spelled?: strin
       if (e.isDirectory()) {
         const child = path.join(abs, e.name)
         if (!skipped(childRel) && !otherProject(bounds, child)) walk(child, childRel)
-      } else if (e.isFile() || e.isSymbolicLink()) {
+      } else if ((e.isFile() && !linksOnly) || e.isSymbolicLink()) {
         const child = path.join(abs, e.name)
         // `dist/a.js` under `dist/*.js`, reached through `dist -> build`.
         const own =

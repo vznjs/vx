@@ -62,7 +62,7 @@ describe('a brace of one alternative', () => {
   it('is refused in files, naming both spellings', () => {
     expect(refusal({ files: ['src/{b}.ts'] })).toBe(
       'inputs.files: "src/{b}.ts" holds a brace with one alternative, which matches "b" ' +
-        'and never a name holding "{b}". Write "src/b.ts", or "src/\\{b\\}.ts" for the braces themselves.',
+        'and never a name holding "{b}". Write "src/b.ts", or "src/\\\\{b\\\\}.ts" for the braces themselves.',
     )
   })
 
@@ -87,6 +87,11 @@ describe('a brace of one alternative', () => {
       'inputs.workspaceFiles: ".git/HEAD" names a path under .git',
     )
     expect(refusal({ files: ['src/**', '.gitignore', '.github/**'] })).toBe('accepted')
+  })
+
+  it('an exclusion of .git, which git leaves out anyway, is accepted', () => {
+    expect(refusal({ files: ['src/**', '!.git', '!.git/**'] })).toBe('accepted')
+    expect(refusal({ files: [], workspaceFiles: ['src/**', '!.git/**'] })).toBe('accepted')
   })
 
   it('control: the escaped form selects the braces, two alternatives select both', async () => {

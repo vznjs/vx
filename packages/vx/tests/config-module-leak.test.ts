@@ -3,7 +3,7 @@
 // `echo a,b` beside a, and `echo b` alone or when a loaded later. A change
 // to a shared module's exported values is refused, naming the module and
 // the config that made it.
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
@@ -13,6 +13,10 @@ async function load(shared: string, sources: string[]): Promise<string> {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'vx-modleak-'))
   try {
     await writeFile(path.join(dir, 's.mjs'), shared)
+    await writeFile(path.join(dir, 'data.json'), '{"reg":[]}')
+    await writeFile(path.join(dir, 'package.json'), '{"name":"@acme/preset","main":"s.mjs"}')
+    await mkdir(path.join(dir, 'node_modules/@acme'), { recursive: true })
+    await symlink('../..', path.join(dir, 'node_modules/@acme/preset'))
     const files = await Promise.all(
       sources.map(async (src, i) => {
         const file = path.join(dir, `p${i}`, 'vx.config.mjs')
@@ -60,4 +64,20 @@ it('configs that only read a shared module load as before', async () => {
   const copiesB = `import { reg } from '../s.mjs'\n${task("'echo ' + [...reg, 'b'].join(',')")}`
   expect(await load(reg, [copiesA, reads, copiesB])).toBe('loaded echo a | echo  | echo b')
   expect(await load(reg, [pushes('a')])).toBe('loaded echo a')
+})
+
+// Only a relative import was looked at: the same preset imported by its
+// package's name, or a data file, leaked from one project to the next.
+it('a shared module imported by package name, and shared data, are held to it too', async () => {
+  const byName = (src: string) => src.replace('../s.mjs', '@acme/preset')
+  expect(await load(reg, [byName(pushes('a')), byName(reads)])).toBe(refused(0, 'export reg'))
+  const data = (body: string) =>
+    `import data from '../data.json'\n${body}${task("'echo ' + data.reg.join(',')")}`
+  expect(await load(reg, [data("data.reg.push('a')\n"), data('')])).toBe(
+    refused(0, 'export default, export reg').replace('s.mjs', 'data.json'),
+  )
+  // CONTROL: read alone, both load.
+  expect(await load(reg, [byName(reads), byName(reads), data(''), data('')])).toBe(
+    'loaded echo  | echo  | echo  | echo ',
+  )
 })

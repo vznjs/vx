@@ -1,12 +1,12 @@
-{"version":10}
+{"version":11}
 app	{"path":"packages/app"}
 #2ly5fxw
 {"cache":true,"dependsOn":["^build"],"exec":{"command":"bun build src/main.js --outfile dist/app.js"},"inputs":{"files":["src/**","package.json"]},"outputs":{"files":["dist/**"]}}
-	build
+	build	2epx
 #2zzrrvf
 {"cache":true,"dependsOn":["build"],"exec":{"command":"bun dist/app.js | grep -q ', vx$'"},"inputs":{"files":["src/**","package.json"]},"outputs":{"files":[]}}
-	test
+	test	2epx
 lib	{"path":"packages/lib"}
 #295rbtx
 {"cache":true,"dependsOn":["^build"],"exec":{"command":"mkdir -p dist && cp src/*.js dist/"},"inputs":{"files":["src/**","package.json"]},"outputs":{"files":["dist/**"]}}
-	build
+	build	liiw

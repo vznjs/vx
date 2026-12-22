@@ -6,10 +6,12 @@
 // The target string stays in the key, so a retarget to equal bytes moves
 // it; a dangling link keys its target string.
 
+import * as fs from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
+import { behindLink, setLinkBounds } from '../src/cache/index.js'
 import { declaresInput } from '../src/cache/inputs.js'
 import type { TaskConfig } from '../src/config.js'
 import type { RunSummary } from '../src/orchestrator/index.js'
@@ -1192,4 +1194,39 @@ describe('a link into another project keys as the link', () => {
     },
     TIMEOUT,
   )
+})
+
+it("each project a chain folds is made real once, however many tasks' links ask", async () => {
+  // Per link per task under its own: 200 linked projects spent 190 ms here.
+  const dirs = await Promise.all(
+    Array.from({ length: 12 }, async (_, i) => {
+      const dir = path.join(root, 'packages', `p${i}`)
+      await mkdir(dir, { recursive: true })
+      await symlink('../../shared', path.join(dir, 'shared'))
+      return dir
+    }),
+  )
+  setLinkBounds(root, [], (id) => {
+    const i = Number(id)
+    const deps = i > 0 ? [String(i - 1)] : []
+    return {
+      projectDir: dirs[i]!,
+      deps,
+      order: deps,
+      defaultBuild: false,
+      config: { inputs: { files: ['shared/**'] }, outputs: { files: ['shared/**'] } },
+    }
+  })
+  const reals = spyOn(fs, 'realpathSync')
+  try {
+    for (const [i, dir] of dirs.entries())
+      await behindLink(path.join(dir, 'shared'), async () => 'x', String(i))
+    // Its own link asks for its folder too, a set number of times.
+    const first = reals.mock.calls.filter(([p]) => p === dirs[0]).length
+    const last = reals.mock.calls.filter(([p]) => p === dirs.at(-1)).length
+    expect(first).toBeLessThanOrEqual(last)
+    expect(last).toBeGreaterThan(0)
+  } finally {
+    reals.mockRestore()
+  }
 })

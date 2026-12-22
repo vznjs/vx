@@ -250,9 +250,9 @@ describe('the compiled binary hands off', () => {
     expect(await localVx(sub, standalone, true)).toBe(path.join(repo, 'node_modules', '.bin', 'vx'))
   })
 
-  it('never from source, from an npm install (its launcher walked), or to itself', async () => {
+  it("never from source, from the workspace's own install, or to itself", async () => {
     expect(await localVx(repo, standalone, false)).toBeNull()
-    expect(await localVx(repo, '/g/lib/node_modules/@vzn/vx-linux-x64/vx', true)).toBeNull()
+    expect(await localVx(repo, `${repo}/node_modules/@vzn/vx-linux-x64/vx`, true)).toBeNull()
     // The local .bin entry is this very binary.
     const self = path.join(tree, 'self')
     mkdirSync(path.join(self, 'node_modules', '@vzn', 'vx'), { recursive: true })
@@ -262,6 +262,25 @@ describe('the compiled binary hands off', () => {
     writeFileSync(path.join(self, '.vx/workspace.ts'), '')
     symlinkSync(standalone, path.join(self, 'node_modules', '.bin', 'vx'))
     expect(await localVx(self, standalone, true)).toBeNull()
+  })
+
+  // `yarn dlx` starts the launcher's Node half, which looks for no project vx,
+  // and its shell half walks the names: a link into a package missed it.
+  it('a global npm install does, and one stored elsewhere knows its own launcher', async () => {
+    const bin = path.join(repo, 'node_modules', '.bin', 'vx')
+    const other = path.join(root, 'g', 'lib', 'node_modules', '@vzn', `vx-${KEY}`, 'vx')
+    exe(other, 'echo global')
+    expect(await localVx(path.join(repo, 'src'), other, true)).toBe(bin)
+    // pnpm's global store: the workspace links to it, launcher and binary.
+    const linked = path.join(tree, 'linked')
+    const store = path.join(tree, 'store', 'node_modules', '@vzn', 'vx')
+    install(path.join(linked, 'node_modules'), 'own', store)
+    writeFileSync(path.join(store, 'package.json'), '{}')
+    mkdirSync(path.join(linked, 'node_modules', '@vzn'))
+    symlinkSync(store, path.join(linked, 'node_modules', '@vzn', 'vx'))
+    mkdirSync(path.join(linked, '.vx'))
+    writeFileSync(path.join(linked, '.vx/workspace.ts'), '')
+    expect(await localVx(linked, path.join(store, '..', `vx-${KEY}`, 'vx'), true)).toBeNull()
   })
 
   it('never for `vx upgrade -g`, which moves only the global', () => {

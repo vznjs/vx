@@ -171,3 +171,26 @@ it('a config-less project in a submodule not checked out is refused by a run and
       await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   }
 }, 30_000)
+
+it('names one left out of a workspace below the top of its repository', async () => {
+  const top = `${root}-top`
+  try {
+    await Bun.write(path.join(top, 'web/.vx/workspace.mjs'), 'export default {}\n')
+    const web = path.join(top, 'web')
+    const git = gitIn(top)
+    git('init', '-q')
+    const from = path.join(repos, 'app')
+    git('-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', from, 'web/app')
+    expect((await vx(web, ['lock'])).code).toBe(0)
+    git('add', '-A')
+    git('commit', '-q', '-m', 'init')
+    git('submodule', 'deinit', '-q', '-f', '--all')
+    const r = await vx(web, ['lock'])
+    expect([r.code, r.err]).toEqual([
+      1,
+      expect.stringContaining('app is a submodule not checked out'),
+    ])
+  } finally {
+    await rm(top, { recursive: true, force: true })
+  }
+}, 30_000)

@@ -222,6 +222,36 @@ export interface SignalForwarding {
   remove(): void
 }
 
+/** The children of each run in flight whose caller owns the signals (`handleSignals: false`). */
+const unowned = new Set<() => Iterable<Child>>()
+
+/**
+ * Ctrl-Z stops the terminal's foreground group, which is vx's alone: a
+ * task runs in its own session. vx stopped and its tasks ran on, an
+ * interactive one still reading the terminal the shell had taken back.
+ * So vx stops each task's group, then itself; `fg` or `bg` continues vx,
+ * and vx continues them. `vx watch` calls it once, with the servers it holds
+ * between its runs; what it returns ends it.
+ */
+export function forwardSuspends(children: () => Iterable<Child>): () => void {
+  const all = (): Set<Child> => new Set([...children(), ...[...unowned].flatMap((c) => [...c()])])
+  const onSigtstp = (): void => {
+    markStopped(true)
+    for (const child of all()) pauseTree(child, 'SIGSTOP')
+    process.kill(process.pid, 'SIGSTOP')
+  }
+  const onSigcont = (): void => {
+    for (const child of all()) pauseTree(child, 'SIGCONT')
+    markStopped(false)
+  }
+  process.on('SIGTSTP', onSigtstp)
+  process.on('SIGCONT', onSigcont)
+  return () => {
+    process.off('SIGTSTP', onSigtstp)
+    process.off('SIGCONT', onSigcont)
+  }
+}
+
 export function forwardSignals(args: {
   /** `RunOptions.handleSignals` — an embedder that owns the process's signals opts out. */
   enabled: boolean
@@ -312,27 +342,13 @@ export function forwardSignals(args: {
   const onSigint = (): void => onSignal('SIGINT')
   const onSigterm = (): void => onSignal('SIGTERM')
   const onSighup = (): void => onSignal('SIGHUP')
-  // Ctrl-Z stops the terminal's foreground group, which is vx's alone: a
-  // task runs in its own session. vx stopped and its tasks ran on, an
-  // interactive one still reading the terminal the shell had taken back.
-  // So vx stops each task's group, then itself; `fg` or `bg` continues vx,
-  // and vx continues them.
-  const onSigtstp = (): void => {
-    markStopped(true)
-    for (const child of everyChild()) pauseTree(child, 'SIGSTOP')
-    process.kill(process.pid, 'SIGSTOP')
-  }
-  const onSigcont = (): void => {
-    for (const child of everyChild()) pauseTree(child, 'SIGCONT')
-    markStopped(false)
-  }
+  const suspends = args.enabled ? forwardSuspends(everyChild) : undefined
+  if (!args.enabled) unowned.add(everyChild)
   if (args.enabled) {
     // A Ctrl-C or hang-up vx was started deaf to (`&` in a script, nohup) stays ignored.
     if (!startedIgnoring('SIGINT')) process.on('SIGINT', onSigint)
     process.on('SIGTERM', onSigterm)
     if (!startedIgnoring('SIGHUP')) process.on('SIGHUP', onSighup)
-    process.on('SIGTSTP', onSigtstp)
-    process.on('SIGCONT', onSigcont)
   }
   // After this module's own listeners are on, so no signal finds none.
   const heard = args.held?.takeOver()
@@ -342,8 +358,8 @@ export function forwardSignals(args: {
       process.off('SIGINT', onSigint)
       process.off('SIGTERM', onSigterm)
       process.off('SIGHUP', onSighup)
-      process.off('SIGTSTP', onSigtstp)
-      process.off('SIGCONT', onSigcont)
+      suspends?.()
+      unowned.delete(everyChild)
     },
   }
 }

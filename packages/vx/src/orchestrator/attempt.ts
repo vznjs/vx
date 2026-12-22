@@ -13,6 +13,7 @@ import {
   isExecutorFallback,
   type OutputsMissingFacts,
   maskCaptured,
+  runTime,
   type SandboxViolation,
   signalExitCode,
 } from '../exec/index.js'
@@ -23,7 +24,7 @@ import {
   outputsOutsideWrites,
   sandboxReads,
 } from '../sandbox/index.js'
-import { isLocalExecutor, localExecutor } from './local-executor.js'
+import { isLocalExecutor } from './local-executor.js'
 import { heldOutputsUnkeyed, inputFilesOf } from './task-hash.js'
 import { hashArgsOf } from './execute-args.js'
 import {
@@ -52,7 +53,12 @@ import { buildRequest } from './attempt-request.js'
 import { backdateUnsaved } from './input-recheck.js'
 import { bracketLiteralHint, reachedFolders, unicodeFormHint, wholeTreeOf } from './miss-save.js'
 import type { MissRun, PriorAttempt } from './miss-run.js'
-import { executorLabel, nameExecutorFailure, watchedExecute } from './plugin-host.js'
+import {
+  executorFailedOn,
+  executorLabel,
+  nameExecutorFailure,
+  watchedExecute,
+} from './plugin-host.js'
 import { lockedDirGone } from './projects.js'
 import {
   commandWriteReach,
@@ -62,7 +68,7 @@ import {
   withheldLinkLine,
 } from '../sandbox/index.js'
 import { sandboxFix } from '../sandbox/index.js'
-import { shellVerdict, unpassedEnv } from './shell-verdict.js'
+import { programMissing, shellVerdict, unpassedEnv } from './shell-verdict.js'
 import { forgetUndeclaredWrites, taskBinDirs, timeoutOwner } from './task-process.js'
 import { failServer } from './persistent.js'
 import type { OutcomeTiming, TaskOutcome } from '../graph/index.js'
@@ -113,10 +119,35 @@ export function queuedTiming(
   }
 }
 
+/** What a task's attempts came to before the one a remote gave back. */
+export interface AttemptsSoFar {
+  readonly attempt: number
+  readonly prior: { result: ExecuteResult; exitCode: number } | undefined
+  readonly spentMs: number
+  readonly queuedMs: number
+  readonly firstQueuedMs: number | undefined
+  readonly failedAttempts: FailedAttempt[]
+  readonly attemptOutputs: string[]
+  readonly leftRunning: boolean
+}
+
+/**
+ * A remote gave the task back unrun. Thrown out of the miss, which begins
+ * again as this machine's own: what it cleans, fetches, checks and saves was
+ * decided for a task that runs elsewhere.
+ */
+export class GivenBack extends Error {
+  soFar: AttemptsSoFar | undefined
+  constructor(readonly from: MissRun) {
+    super(`${from.args.node.id} was given back`)
+  }
+}
+
 /** The attempts that ran, or the outcome when the task ends without one standing. */
 export async function runAttempts(
   m: MissRun,
   wallclockStartNs: bigint,
+  soFar?: AttemptsSoFar,
 ): Promise<Attempts | { outcome: TaskOutcome }> {
   const { args, policy, hash, stream, secrets } = m
   const { node, log } = args
@@ -125,18 +156,19 @@ export async function runAttempts(
   const writeReach =
     args.executor.capabilities?.remote === true
       ? 'none'
-      : undeclaredWriteReach(node, args.run.workspaceRoot)
+      : undeclaredWriteReach(node, args.run.workspaceRoot, args.nestedProjectDirs)
   const writesFingerprint =
     args.executor.capabilities?.remote !== true &&
     mayWriteFingerprint(node, args.run.workspaceRoot, args.run.fingerprintWatch?.names ?? [])
   let maxAttempts = policy.maxAttempts
-  let prior: { result: ExecuteResult; exitCode: number } | undefined
-  let spentMs = 0
-  let queuedMs = 0
-  let firstQueuedMs: number | undefined
-  let leftRunning = false
-  const failedAttempts: FailedAttempt[] = []
-  const attemptOutputs: string[] = []
+  let prior = soFar?.prior
+  let spentMs = soFar?.spentMs ?? 0
+  let queuedMs = soFar?.queuedMs ?? 0
+  let firstQueuedMs = soFar?.firstQueuedMs
+  let leftRunning = soFar?.leftRunning ?? false
+  const failedAttempts: FailedAttempt[] = soFar?.failedAttempts ?? []
+  const attemptOutputs: string[] = soFar?.attemptOutputs ?? []
+  m.attempt = soFar?.attempt ?? 0
   const timing = (): OutcomeTiming =>
     queuedTiming(
       { startNs: wallclockStartNs, endNs: process.hrtime.bigint() - args.run.runStartHrTimeNs },
@@ -145,7 +177,27 @@ export async function runAttempts(
     )
   for (;;) {
     m.attempt++
-    const a = await runAttempt(m, prior, spentMs)
+    const begun = runTime()
+    const a = await runAttempt(m, prior, spentMs).catch((err: unknown) => {
+      if (err instanceof GivenBack)
+        err.soFar = {
+          attempt: m.attempt - 1,
+          prior,
+          spentMs,
+          queuedMs,
+          firstQueuedMs,
+          failedAttempts,
+          attemptOutputs,
+          leftRunning,
+        }
+      const failure = executorFailedOn(err)
+      if (failure !== undefined) {
+        failure.hash = hash
+        failure.durationMs = spentMs + Math.round(runTime() - begun)
+        failure.timing = timing()
+      }
+      throw err
+    })
     // Never started: skipped, as fail-fast skips a task not yet dispatched;
     // on the run's stop, not run, as the scheduler ends one it never dispatched.
     if (a.unbegun)
@@ -159,9 +211,13 @@ export async function runAttempts(
     // A server carried to the machine that ran it died there: its row fails,
     // a dependant it left unbegun is skipped behind it, and one that ran
     // against it is not saved, nor what builds on it, as here.
-    if (result.deadServers !== undefined) {
-      for (const d of result.deadServers) {
-        failCarried(args.upstream, d.taskId, d.exitCode)
+    const served = a.unserved ?? result
+    // A standing attempt's own servers were said when it ended.
+    if (args.executor.capabilities?.servers === true && (args.servers?.length ?? 0) > 0)
+      args.run.carriedRan?.(args.servers!.map((s) => s.id))
+    if (served.deadServers !== undefined && (a.withdrawn !== true || a.unserved !== undefined)) {
+      for (const d of served.deadServers) {
+        failCarried(args.upstream, d)
         args.run.carriedDied?.(d.taskId)
         // A pass shows no frame: said as a server here says it.
         if (d.began)
@@ -169,20 +225,21 @@ export async function runAttempts(
             `[vx] ${d.taskId}, which ${node.id} depends on, exited with code ${d.exitCode} while it ran`,
           )
       }
-      const first = result.deadServers.find((d) => !d.began)
+      const first = served.deadServers.find((d) => !d.began)
       // A skip shows no output: the why, which a server here says in its own frame, is said here.
       if (first !== undefined) {
-        if (result.stderr.trim() !== '') warnOf(log)(`[vx] ${result.stderr.trimEnd()}`)
-        return {
-          outcome: {
-            node,
-            status: 'skipped',
-            durationMs: 0,
-            hash,
-            blockedBy: first.taskId,
-            timing: timing(),
-          },
-        }
+        if (served.stderr.trim() !== '') warnOf(log)(`[vx] ${served.stderr.trimEnd()}`)
+        if (a.unserved === undefined)
+          return {
+            outcome: {
+              node,
+              status: 'skipped',
+              durationMs: 0,
+              hash,
+              blockedBy: first.taskId,
+              timing: timing(),
+            },
+          }
       }
     }
     prior = { result, exitCode: a.exitCode }
@@ -247,7 +304,7 @@ export async function runAttempts(
     }
 
     // A known flake gets the one retry its config did not ask for; a
-    // timeout always fails, and a task whose key names nothing (no cache
+    // timeout always fails, a program that is not there still is not, and a task whose key names nothing (no cache
     // block, or keyed on a keyless upstream) has no record to know it by.
     // None over a found file it changed: no copy was kept to start from.
     if (
@@ -257,6 +314,7 @@ export async function runAttempts(
       result.timedOut !== true &&
       policy.cacheable &&
       policy.keylessBy === undefined &&
+      m.unstarted !== true &&
       args.run.failFast?.aborted !== true &&
       args.run.knownFlaky?.(node, hash) === true &&
       m.guard.foundIntact()
@@ -323,6 +381,8 @@ export interface AttemptResult {
   readonly exitCode: number
   /** A retry fail-fast withdrew: `result` is the attempt before it, which stands. */
   readonly withdrawn?: true
+  /** A withdrawn retry's own result, whose server had died before it began. */
+  readonly unserved?: ExecuteResult
   /** Fail-fast or the run's stop withdrew the first attempt before its executor began it. */
   readonly unbegun?: 'stop' | 'failFast'
 }
@@ -419,10 +479,13 @@ async function runAttempt(
     : (args.run.commandWindows?.open(
         node.id,
         node.projectDir,
-        commandWriteReach(node, args.run.workspaceRoot),
+        commandWriteReach(node, args.run.workspaceRoot, args.nestedProjectDirs),
         rootOutputDirs(args.run.workspaceRoot, cfg.outputs?.workspaceFiles),
       ) ?? (() => {}))
-  if (!refused) args.run.executing?.(node.id)
+  if (!refused) {
+    args.run.executing?.(node.id)
+    args.run.keyedTasks?.commandStarted()
+  }
   try {
     running = Promise.resolve(
       refused
@@ -464,9 +527,8 @@ async function runAttempt(
           warnOf(log)(
             `[vx] ${node.id}: ${executorLabel(args.executor)} gave it back: ${why} — running it here`,
           )
-          const local = await localExecutor().execute(await buildRequest(m, true))
-          assertExecuteResult('local', node.id, local)
-          return local
+          await sweepPlaceholders(sandbox.placeholders)
+          throw new GivenBack(m)
         }
       } else if (isExecutorFallback(raw)) {
         // The bare reason failed the task, and its author read no word of
@@ -517,6 +579,12 @@ async function runAttempt(
       return { result: res, exitCode: res.exitCode, unbegun: signal.unbegunBy ?? 'failFast' }
     // A retry withdrawn: the attempt before it stands, as above.
     return withdrawn()
+  }
+  // So does a retry whose server was dead before it began: read as skipped,
+  // a failed test lost its output and its exit, and the run said it never ran.
+  if (m.attempt > 1 && res.deadServers?.some((d) => !d.began) === true) {
+    await sweepPlaceholders(sandbox.placeholders)
+    return { ...withdrawn(), unserved: res }
   }
   if (secrets.mask !== null)
     res = {
@@ -639,8 +707,9 @@ async function classifyExit(
     args.run.stopSignal?.aborted !== true
   )
     await new Promise((resolve) => setTimeout(resolve, 0))
+  m.unstarted = res.spawnFailed === true ? true : undefined
   if (!res.timedOut && res.spawnFailed !== true && args.run.stopSignal?.aborted !== true) {
-    const verdict = shellVerdict({
+    const shell = {
       code,
       command: policy.exec.command,
       cwd: node.projectDir,
@@ -648,7 +717,10 @@ async function classifyExit(
       signal: res.signal,
       hidden: sandbox && ((f: string) => !sandboxReads(sandbox, f)),
       definedPath: policy.exec.env?.define?.['PATH'],
-    })
+    }
+    const verdict = shellVerdict(shell)
+    // Elsewhere the program is looked up on that machine, not here.
+    if (args.executor.capabilities?.remote !== true && programMissing(shell)) m.unstarted = true
     // The line quotes the command's first word, which a config may have
     // built from a secret: masked as the task's own output is.
     if (verdict !== undefined)
@@ -987,9 +1059,15 @@ export function outputsMissingFacts(
 }
 
 /** Fails server `id`'s outcome among `upstream`, through groups: a dependant's view of it. */
-function failCarried(upstream: readonly TaskOutcome[], id: string, code: number): void {
+function failCarried(
+  upstream: readonly TaskOutcome[],
+  dead: NonNullable<ExecuteResult['deadServers']>[number],
+): void {
   for (const o of expandGroupUpstream(upstream))
-    if (o.node.id === id) failServer(new Map([[id, o]]), id, code)
+    if (o.node.id === dead.taskId) {
+      failServer(new Map([[dead.taskId, o]]), dead.taskId, dead.exitCode)
+      if (dead.notReady !== undefined) Object.assign(o, { notReady: dead.notReady })
+    }
 }
 
 /**

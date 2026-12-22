@@ -10,6 +10,7 @@
 // the more valuable catch, since a flag nobody documents is a flag nobody
 // finds.
 
+import path from 'node:path'
 import { describe, expect, it } from 'bun:test'
 import { PLUGIN_HOOKS } from '../src/config.js'
 import { SETTINGS } from '../src/settings.js'
@@ -139,7 +140,7 @@ describe('docs/cli.md — `vx lock` names the lock version it writes', () => {
     const dependenciesLockVersion = Number(
       /expects (\d+)/.exec(dependenciesLockRefusal('{"version":0}'))![1],
     )
-    const named = [...doc.matchAll(/`\.vx\/(\w+)\.lock [^`]*this vx (?:expects|reads) (\d+)\)/g)]
+    const named = [...doc.matchAll(/` ?\.vx\/(\w+)\.lock [^`]*this vx (?:expects|reads) (\d+)\)/g)]
     expect(named.map((m) => [m[1], Number(m[2])])).toEqual([
       ['projects', LOCKFILE_VERSION],
       ['dependencies', dependenciesLockVersion],
@@ -472,14 +473,12 @@ describe("`vx help`'s usage lines are cli.md's", () => {
 
 describe("vx info's plugins row lists the seams the doctor shows", () => {
   // The doc's list left out `discover`, which `vx info` prints for turbo()
-  // and nx() (J-105). The doctor shows every hook but `teardown`.
-  it('the parenthesised list is PLUGIN_HOOKS without teardown, in order', async () => {
+  // and nx() (J-105). The doctor shows every hook.
+  it('the parenthesised list is PLUGIN_HOOKS, in order', async () => {
     const doc = await Bun.file(new URL('../docs/cli.md', import.meta.url)).text()
-    const list = /each fills, in pipeline order \(([^)]*)\)/.exec(doc.replace(/\s+/g, ' '))![1]!
+    const list = /In pipeline order: \(([^)]*)\)/.exec(doc.replace(/\s+/g, ' '))![1]!
     const named = [...list.matchAll(/`(\w+)`/g)].map((m) => m[1]!)
-    const doctor = await Bun.file(new URL('../src/orchestrator/doctor.ts', import.meta.url)).text()
-    expect(doctor).toContain("const SEAMS = PLUGIN_HOOKS.filter((h) => h !== 'teardown')")
-    expect(named).toEqual(PLUGIN_HOOKS.filter((h) => h !== 'teardown'))
+    expect(named).toEqual([...PLUGIN_HOOKS])
   })
 })
 
@@ -530,4 +529,20 @@ describe('docs/cli.md — the status and cache legends are the renderer', () => 
       expect([o.status, statuses.has(status!), caches.has(cache!)]).toEqual([o.status, true, true])
     }
   })
+})
+
+// zsh, a Mac's shell, reads an unquoted `*` as a file pattern and
+// stops when none matches: `--filter @scope/*` never started vx.
+it('no vx command of the docs holds an unquoted *', async () => {
+  const dir = path.resolve(import.meta.dir, '../docs')
+  const bad: string[] = []
+  for await (const file of new Bun.Glob('*.md').scan(dir)) {
+    const text = await Bun.file(path.join(dir, file)).text()
+    for (const [, block] of text.matchAll(/^```sh\n([\s\S]*?)^```/gm))
+      for (const line of block!.split('\n')) {
+        const command = line.replace(/'[^']*'|"[^"]*"/g, '').replace(/(^|\s)#.*$/, '')
+        if (/^(\$ )?vx .*[*]/.test(command)) bad.push(`${file}: ${line}`)
+      }
+  }
+  expect(bad).toEqual([])
 })

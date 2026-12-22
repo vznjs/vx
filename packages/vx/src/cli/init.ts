@@ -24,6 +24,7 @@ import {
   targetVersion,
   settleArgv,
   upgradeArgv,
+  withoutNodeModules,
   type ManagedInstall,
 } from './upgrade.js'
 import { VERSION } from '../version.js'
@@ -162,21 +163,21 @@ export async function initCmd(args: readonly string[]): Promise<number> {
 }
 
 /**
- * Inside git, the topmost package.json: a monorepo's root, wherever below it
- * init ran. Outside git `dirs` reach `/`, and the topmost took a stray
- * package.json in the home directory; there it is the nearest one, or the
- * outermost above it that declares a workspace.
+ * Inside git, the topmost directory that declares a workspace, else the topmost
+ * package.json: a monorepo's root, wherever below it init ran. The topmost
+ * alone took a small package.json of git hooks over the workspace the user
+ * stood in, whose packages then had no edges. Outside git `dirs` reach `/`, and
+ * the topmost took a stray package.json in the home directory; there it is the
+ * nearest one, or the outermost above it that declares a workspace.
  */
 function packageRoot(dirs: readonly string[], inGit: boolean): string | null {
   const has = (d: string, f: string): boolean => existsSync(path.join(d, f))
-  if (inGit) return dirs.findLast((d) => has(d, 'package.json')) ?? null
+  const declares = (d: string): boolean =>
+    has(d, 'package.json') && (has(d, 'pnpm-workspace.yaml') || declaresWorkspaces(d))
+  if (inGit) return dirs.findLast(declares) ?? dirs.findLast((d) => has(d, 'package.json')) ?? null
   const at = dirs.findIndex((d) => has(d, 'package.json'))
   if (at === -1) return null
-  const outer = dirs
-    .slice(at + 1)
-    .findLast(
-      (d) => has(d, 'package.json') && (has(d, 'pnpm-workspace.yaml') || declaresWorkspaces(d)),
-    )
+  const outer = dirs.slice(at + 1).findLast(declares)
   return outer ?? dirs[at]!
 }
 
@@ -280,7 +281,7 @@ export function initInstalls(
       plugins: [...plugins],
     }
     out.push({ argv: upgradeArgv(install, version), cwd: pkgRoot })
-    const settle = settleArgv(install)
+    const settle = settleArgv(install, version)
     if (settle !== undefined) out.push({ argv: settle, cwd: pkgRoot })
   }
   return out
@@ -331,8 +332,9 @@ async function install(
   pkgRoot: string | null,
   dry: boolean,
   plugins: readonly string[] = [],
-): Promise<string[]> {
-  if (VERSION === '0.0.0') return []
+  hasProject = pkgRoot !== null,
+): Promise<{ ran: string[]; noGlobal?: string }> {
+  if (VERSION === '0.0.0') return { ran: [] }
   const version = initVersion(await targetVersion(undefined, 'vx init'))
   const steps = initInstalls(
     version,
@@ -342,7 +344,9 @@ async function install(
     process.execPath,
     plugins,
   )
-  if (dry) return steps.map((s) => s.argv.join(' '))
+  if (dry) return { ran: steps.map((s) => s.argv.join(' ')) }
+  const ran: string[] = []
+  let noGlobal: string | undefined
   for (const s of steps) {
     const bin = Bun.which(s.argv[0]!, { PATH: process.env['PATH'] ?? '' })
     if (bin === null) {
@@ -368,6 +372,12 @@ async function install(
       said += text
     }
     const code = await proc.exited
+    // A global folder that is not this user's (a system Node, no `pnpm setup`)
+    // stops nothing where the project gets a vx of its own.
+    if (code !== 0 && s.cwd === null && hasProject) {
+      noGlobal = `no global vx: ${s.argv.join(' ')} failed (exit ${code})`
+      continue
+    }
     if (code !== 0) {
       const missing = notServed(said)
       throw new UserError(
@@ -376,8 +386,23 @@ async function install(
           : `vx init: the npm registry does not serve ${missing} yet (404), as a release can take minutes to reach it; run the same vx init command again`,
       )
     }
+    ran.push(s.argv.join(' '))
   }
-  return steps.map((s) => s.argv.join(' '))
+  return { ran, ...(noGlobal === undefined ? {} : { noGlobal }) }
+}
+
+/** What starts a project's own bin, with its own manager. */
+function binRunner(pkgRoot: string): string {
+  const manager = projectManager(pkgRoot, process.execPath)
+  return { npm: 'npx @vzn/vx', pnpm: 'pnpm exec vx', yarn: 'yarn vx', bun: 'bunx @vzn/vx' }[manager]
+}
+
+/** Before anything is installed or written: what init writes imports a plugin. */
+function refusePlugAndPlay(root: string): void {
+  if (projectManager(root, process.execPath) !== 'yarn' || !withoutNodeModules(root)) return
+  throw new UserError(
+    "vx init: vx plugins load from node_modules, and Yarn's Plug'n'Play makes none — set nodeLinker: node-modules in .yarnrc.yml, run yarn install, then vx init again",
+  )
 }
 
 const PLUGINS_MANIFEST = `${JSON.stringify({ name: 'workspace-plugins', private: true }, null, 2)}\n`
@@ -620,8 +645,9 @@ async function starter(
       existsSync(path.join(pkgRoot!, 'node_modules', '@vzn', 'vx-lockfile', 'package.json')))
       ? found
       : null
+  if (plugin === 'yarn') refusePlugAndPlay(pkgRoot!)
   const plugins = plugin === null ? [] : ['@vzn/vx-lockfile']
-  const installs = args.json === true || args.dry ? await install(pkgRoot, true, plugins) : []
+  const installs = args.json === true || args.dry ? (await install(pkgRoot, true, plugins)).ran : []
   const ext = args.mjs ? 'mjs' : 'ts'
   const config = `vx.config.${ext}`
   const files: { path: string; contents: string }[] = []
@@ -704,7 +730,8 @@ async function starter(
     return 0
   }
   for (const f of files) refuseSymlink(path.join(root, f.path), root)
-  const ran = await install(pkgRoot, false, plugins)
+  const { ran, noGlobal } = await install(pkgRoot, false, plugins)
+  if (noGlobal !== undefined) notes.push(`${noGlobal}; the project's own runs`)
   if (ran.length > 0) rows.push(['installed', ...ran])
   for (const f of files) {
     await writeNoFollow(path.join(root, f.path), f.contents, root).catch(
@@ -722,11 +749,14 @@ async function starter(
   // The lock that follows loads the workspace file just written.
   workspaceFileWritten()
   const lock = await lockAfterMigration(root)
+  // With no global vx, the lines to type start the project's own.
+  const own = (line: string): string =>
+    noGlobal === undefined ? line : line.replace(/\bvx (?=lock|run)/g, `${binRunner(pkgRoot!)} `)
   rows.push(['lock', lock.code === 0 ? lock.said.replace(/^locked /, '') : 'not written'], null, [
     'next',
     lock.code === 0
-      ? await runNext(root, kept, noGit, gitInit, next)
-      : `fix the above, then vx lock and ${next}`,
+      ? own(await runNext(root, kept, noGit, gitInit, next))
+      : own(`fix the above, then vx lock and ${next}`),
   ])
   ui.print('out', ui.report(`vx init ${VERSION}`, rows))
   // A run reads only the lock: init without one is not done, as vx-migrate exits.
@@ -812,8 +842,13 @@ async function migrate(dirs: readonly string[], args: InitArgs): Promise<number>
     args.mode !== undefined && `--${args.mode}`,
     args.json === true && '--format=json',
   ].filter((f): f is string => typeof f === 'string')
+  const root = dirs.find(adoptsFrom)
+  if (root !== undefined) refusePlugAndPlay(root)
   // vx-migrate installs the project's own vx.
-  if (!args.dry) await install(null, false)
+  if (!args.dry) {
+    const { noGlobal } = await install(null, false, [], true)
+    if (noGlobal !== undefined) ui.say('warn', `vx init: ${noGlobal}; the project's own runs`)
+  }
   // An exact version: `bun x` may answer `@latest` from its cache.
   const latest =
     VERSION === '0.0.0' ? 'latest' : initVersion(await targetVersion(undefined, 'vx init'))

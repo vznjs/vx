@@ -4,7 +4,7 @@
 // `network` list names. Closed with the task (`closeTaskNet`).
 
 import path from 'node:path'
-import { readFileSync, unlinkSync } from 'node:fs'
+import { closeSync, openSync, readFileSync, rmSync, unlinkSync, writeSync } from 'node:fs'
 import { startTaskProxy, type TaskProxy } from './task-proxy.js'
 import type { SrtModule } from './session.js'
 import { taskTmpdir, unlinkOnExit, liveTempFiles } from './tmp.js'
@@ -118,6 +118,9 @@ export async function ownProxy(
     denied: config.denyNetwork ?? [],
     runProxyPort: port!,
     token: token!,
+    throughProxy: ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy'].some(
+      (name) => (process.env[name] ?? '') !== '',
+    ),
     encodedCommand: key,
     refused: (line) => collecting.get(key)?.push({ line, timestamp: new Date() }),
   })
@@ -132,6 +135,13 @@ export async function ownProxy(
     ? wrapped.replace(bind!, own)
     : `${wrapped.slice(0, at + root.length)}${own} ${wrapped.slice(at + root.length)}`
 }
+
+/**
+ * socat ends a connection half a second after one side closed its end, and
+ * a client that ends its request with a close lost any slower answer. Both
+ * ends closing still ends it at once.
+ */
+const HOLD = '-t86400'
 
 /** Where a bridge's unix socket lives: the sandbox tmpdir, bound read-write on both sides. */
 export function portBridgeSocket(tag: string, port: number): string {
@@ -151,9 +161,9 @@ export function portDialScriptText(socat = tool('socat'), grep = tool('grep')): 
 h=$(printf %04X "$p")
 if ${grep} -qsE "^ *[0-9]+: 0{24}01000000:$h [0-9A-F]+:0{4} 0A" "$n/tcp6" &&
   ! ${grep} -qsE "^ *[0-9]+: (0100007F|0{8}):$h [0-9A-F]+:0{4} 0A" "$n/tcp"; then
-  exec ${socat} - "TCP6:[::1]:$p"
+  exec ${socat} ${HOLD} - "TCP6:[::1]:$p"
 fi
-exec ${socat} - "TCP4:127.0.0.1:$p"
+exec ${socat} ${HOLD} - "TCP4:127.0.0.1:$p"
 `
 }
 
@@ -173,7 +183,7 @@ export function portDialScript(tag: string): string {
 export function portBridgeInner(ports: readonly number[], tag: string): string {
   const cmds = ports.map(
     (p) =>
-      `${tool('socat')} UNIX-LISTEN:${shellQuote(portBridgeSocket(tag, p))},fork,unlink-early ${shellQuote(`SYSTEM:${shellQuote(taskShell())} ${portDialScript(tag)} ${p}`)} >/dev/null 2>&1 &`,
+      `${tool('socat')} ${HOLD} UNIX-LISTEN:${shellQuote(portBridgeSocket(tag, p))},fork,backlog=4096,unlink-early ${shellQuote(`SYSTEM:${shellQuote(taskShell())} ${portDialScript(tag)} ${p}`)} >/dev/null 2>&1 &`,
   )
   return `${cmds.join(' ')} trap 'kill $(jobs -p) 2>/dev/null' EXIT;`
 }
@@ -186,13 +196,14 @@ export function portBridgeInner(ports: readonly number[], tag: string): string {
 export function portBridgeHostArgv(tag: string, port: number): string[] {
   return [
     'socat',
-    `TCP-LISTEN:${port},bind=127.0.0.1,fork,reuseaddr`,
+    HOLD,
+    `TCP-LISTEN:${port},bind=127.0.0.1,fork,backlog=4096,reuseaddr`,
     `UNIX-CONNECT:${portBridgeSocket(tag, port)},retry=40,interval=0.25`,
   ]
 }
 
 /** Where a reached port's unix socket lives: beside the bridge's, in the sandbox tmpdir. */
-function reachBridgeSocket(tag: string, port: number): string {
+function reachBridgeSocket(tag: string, port: number | '$p'): string {
   return path.join(taskTmpdir(tag), `vx-reach-${tag}-${port}.sock`)
 }
 
@@ -201,32 +212,52 @@ function procNetPort(port: number): string {
   return port.toString(16).toUpperCase().padStart(4, '0')
 }
 
+/** The pipe the host names each reached port in once a server listens there (`watchReached`). */
+function reachPipe(tag: string): string {
+  return path.join(taskTmpdir(tag), `vx-reach-${tag}.ports`)
+}
+
 /**
- * The task's side of a reached loopback port (`network: ['localhost:4173']`),
+ * The task's side of the reached loopback ports (`network: ['localhost:4173']`),
  * in front of the user command: a listener on the port in the task's own
  * namespace (127.0.0.1, and ::1 where the host has IPv6: a client that
  * resolves `localhost` to ::1 first is refused there otherwise), relaying
  * each connection to the unix socket the host's side holds, with a retry
  * as the host's side of a port bridge has. Then a wait, bounded at ~5 s
  * as `proxyBridgeWait`'s, until each listens: the client dials at once.
+ * A port no server holds yet (`later`) stays closed until the host names it
+ * in `reachPipe`: open from the start, it told a "wait for the port" step
+ * that the server was up.
  */
-export function reachBridgeInner(ports: readonly number[], tag: string, ipv6: boolean): string {
-  const listens = ports.flatMap((p) => {
-    const to = shellQuote(`UNIX-CONNECT:${reachBridgeSocket(tag, p)},retry=40,interval=0.25`)
+export function reachBridgeInner(
+  ports: readonly number[],
+  tag: string,
+  ipv6: boolean,
+  later: readonly number[] = [],
+): string {
+  const listens = (p: number | '$p'): string[] => {
+    const to = `UNIX-CONNECT:${p === '$p' ? `"${reachBridgeSocket(tag, '$p')}"` : shellQuote(reachBridgeSocket(tag, p))},retry=40,interval=0.25`
     return [
-      `${tool('socat')} TCP4-LISTEN:${p},bind=127.0.0.1,fork,reuseaddr ${to} >/dev/null 2>&1 &`,
+      `${tool('socat')} ${HOLD} TCP4-LISTEN:${p},bind=127.0.0.1,fork,backlog=4096,reuseaddr ${to} >/dev/null 2>&1 &`,
       ...(ipv6
         ? [
-            `${tool('socat')} TCP6-LISTEN:${p},bind=[::1],ipv6only=1,fork,reuseaddr ${to} >/dev/null 2>&1 &`,
+            `${tool('socat')} ${HOLD} TCP6-LISTEN:${p},bind=[::1],ipv6only=1,fork,backlog=4096,reuseaddr ${to} >/dev/null 2>&1 &`,
           ]
         : []),
     ]
-  })
-  const waits = ports.map(
+  }
+  const now = ports.filter((p) => !later.includes(p))
+  const waits = now.map(
     (p) =>
       `( i=0; until ${tool('grep')} -qsE ':${procNetPort(p)} [0-9A-F]+:0000 0A' /proc/net/tcp; do [ $i -ge 500 ] && break; i=$((i+1)); ${tool('sleep')} 0.01; done );`,
   )
-  return `${listens.join(' ')} trap 'kill $(jobs -p) 2>/dev/null' EXIT; ${waits.join(' ')}`
+  const named =
+    later.length > 0
+      ? [
+          `{ while IFS= read -r p; do ${listens('$p').join(' ')} done; wait; } <${shellQuote(reachPipe(tag))} >/dev/null 2>&1 &`,
+        ]
+      : []
+  return `${[...now.flatMap(listens), ...named].join(' ')} trap 'kill $(jobs -p) 2>/dev/null' EXIT; ${waits.join(' ')}`
 }
 
 /**
@@ -237,7 +268,8 @@ export function reachBridgeInner(ports: readonly number[], tag: string, ipv6: bo
 function reachBridgeHostArgv(tag: string, port: number): string[] {
   return [
     'socat',
-    `UNIX-LISTEN:${reachBridgeSocket(tag, port)},fork,unlink-early`,
+    HOLD,
+    `UNIX-LISTEN:${reachBridgeSocket(tag, port)},fork,backlog=4096,unlink-early`,
     `SYSTEM:sh ${portDialScript(tag)} ${port}`,
   ]
 }
@@ -249,6 +281,8 @@ export const hostBridges = new Map<
     /** The host loopback ports the task reaches (`reachBridgeInner`). */
     reach: readonly number[]
     procs: Array<ReturnType<typeof Bun.spawn>>
+    /** Ends the watch for the reached ports that had no server yet (`watchReached`). */
+    unwatch?: () => void
   }
 >()
 
@@ -275,6 +309,79 @@ export async function bridgesGone(ports: readonly number[]): Promise<void> {
   clearTimeout(timer)
 }
 
+/** The host ports, as the tables spell them, a listener holds on 127.0.0.1 or every address; `v6`: on `::1` too. */
+function listening(v6: boolean): Set<string> {
+  const held = new Set<string>()
+  // An IPv6 socket may hold an IPv4 address, as every Java server's does.
+  const mapped = '0000000000000000FFFF0000'
+  const holds = new Set([
+    '00000000',
+    '0100007F',
+    '0'.repeat(32),
+    `${mapped}00000000`,
+    `${mapped}0100007F`,
+    // `::1` does not hold 127.0.0.1's port; every address does.
+    ...(v6 ? ['00000000000000000000000001000000'] : []),
+  ])
+  for (const file of ['/proc/net/tcp', '/proc/net/tcp6']) {
+    let table: string
+    try {
+      table = readFileSync(file, 'utf8')
+    } catch {
+      continue
+    }
+    for (const line of table.split('\n')) {
+      const f = line.trim().split(/\s+/)
+      if (f[3] !== '0A' || f[1] === undefined) continue
+      const [addr, port] = f[1].split(':')
+      if (holds.has(addr!)) held.add(port!)
+    }
+  }
+  return held
+}
+
+/** The reached ports no server on this machine listens on yet; none where its tables cannot be read. */
+export function portsDown(ports: readonly number[]): number[] {
+  if (ports.length === 0 || !procfsIsOwn()) return []
+  const held = listening(true)
+  return ports.filter((p) => !held.has(procNetPort(p)))
+}
+
+/**
+ * Names each port in the task's pipe once a server listens on it, until the
+ * task's bridges close; the ports it watches, none on a host that has no
+ * way to make a pipe.
+ */
+export function watchReached(tag: string, later: readonly number[]): readonly number[] {
+  if (later.length === 0) return []
+  const file = reachPipe(tag)
+  let fd: number
+  try {
+    Bun.spawnSync([executablePath('mkfifo'), file], { env: helperEnv() })
+    // Read and write: a pipe opened to write alone waits for its reader.
+    fd = openSync(file, 'r+')
+  } catch {
+    return []
+  }
+  const waiting = new Set(later)
+  const timer = setInterval(() => {
+    const down = new Set(portsDown([...waiting]))
+    for (const p of waiting) {
+      if (down.has(p)) continue
+      waiting.delete(p)
+      writeSync(fd, `${p}\n`)
+    }
+    if (waiting.size === 0) clearInterval(timer)
+  }, 100)
+  timer.unref()
+  hostBridges.get(tag)!.unwatch = () => {
+    clearInterval(timer)
+    closeSync(fd)
+    rmSync(file, { force: true })
+  }
+  return later
+}
+
 /**
  * The ports a host listener already holds where the bridge would bind
  * (`127.0.0.1`, or every address). The listen wait below reads the same
@@ -291,25 +398,7 @@ export function portsHeld(ports: readonly number[]): number[] {
   const claimed = new Set([...hostBridges.values()].flatMap((b) => b.ports))
   const ours = ports.filter((p) => claimed.has(p))
   if (ours.length > 0 || !procfsIsOwn()) return ours
-  const held = new Set<string>()
-  for (const [file, any, loop] of [
-    ['/proc/net/tcp', '00000000', '0100007F'],
-    ['/proc/net/tcp6', '00000000000000000000000000000000', '00000000000000000000000001000000'],
-  ] as const) {
-    let table: string
-    try {
-      table = readFileSync(file, 'utf8')
-    } catch {
-      continue
-    }
-    for (const line of table.split('\n')) {
-      const f = line.trim().split(/\s+/)
-      if (f[3] !== '0A' || f[1] === undefined) continue
-      const [addr, port] = f[1].split(':')
-      // `::1` does not hold 127.0.0.1's port; every address does.
-      if (addr === any || (file === '/proc/net/tcp' && addr === loop)) held.add(port!)
-    }
-  }
+  const held = listening(false)
   return ports.filter((p) => held.has(procNetPort(p)))
 }
 
@@ -398,6 +487,7 @@ export function closeTaskNet(tag: string): void {
   const bridges = hostBridges.get(tag)
   if (bridges === undefined) return
   hostBridges.delete(tag)
+  bridges.unwatch?.()
   for (const sock of [
     ...bridges.ports.map((p) => portBridgeSocket(tag, p)),
     ...bridges.reach.map((p) => reachBridgeSocket(tag, p)),

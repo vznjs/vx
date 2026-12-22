@@ -195,6 +195,9 @@ Benched: `build` over the repo's own `build` filter (`@calcom/web...`),
   turbo.json (`@calcom/prisma#build` and `#post-install`,
   `@calcom/embed-core#build`), and run on every arm under both tools,
   about 12 s. Not mapped: `lint`, `type-check`, the other apps.
+- `@calcom/prisma#post-install` generates into its own package and
+  `prisma format` writes `schema.prisma` back unchanged: its inputs
+  leave the generated folders out, with `inputs.stability` `mutable`.
 - Dependencies are named, not `^build`: of the 25 projects in the
   filter 14 have no build, and the 13 tasks are the other 11's.
 - `@calcom/app-store-cli#build` reads the apps' folders and writes the
@@ -209,7 +212,7 @@ Benched: `build` over the repo's own `build` filter (`@calcom/web...`),
   registry they could not reach, under either tool.
 - `.env` is the repo's `.env.example` with `SKIP_DB_MIGRATIONS=1` and
   the two secrets `next.config.ts` refuses empty, linked into
-  `apps/web` (`prepare` in nightly.ts).
+  `apps/web` (`prepare` in repos.ts).
 
 ### resend/react-email — 1531a395bf8e8e6dd3b61a7ce9afd03551c5b18b
 
@@ -273,8 +276,9 @@ the repo's own `build`, 37 tasks (36 builds and
 
 - Mapped from the task graph Nx plans (`nx run-many -t build
 --graph`): each project's `build` with the outputs its target
-  resolves to (`dist` and `build`; `lib` too for the enterprise
-  packages and the worker; the in-place emit of `libs/internal-sdk`),
+  resolves to (`dist` and `build`; `lib` too for the worker; none for the
+  enterprise packages, whose sources the public repo leaves out, so their
+  builds write nothing; the in-place emit of `libs/internal-sdk`),
   keyed on the project, the root `tsconfig.json` and `node --version`
   (`sharedGlobals`).
 - A build is `pnpm run build`, as Nx's `nx:run-script` runs it: the

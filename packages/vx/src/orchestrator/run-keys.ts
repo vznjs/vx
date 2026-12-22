@@ -80,6 +80,7 @@ const NODE_PARTS = memoParts<TaskNode, HashCache>({
   taskName: unread('part of `id`'),
   surfaced: unread('display only'),
   worker: unread('placement only, as `exec.worker` in the config hash'),
+  outputWalls: unread('where outputs stop, from the projects `nestedDirsByProject` folds'),
   excludedUpstream: onlyAbsent('its key folds an outcome this run decides'),
 })
 
@@ -173,6 +174,7 @@ export function runKeysToken(args: RunKeysArgs): RunKeysAt | undefined {
         inputs.files === undefined ||
         inputs.files.some((e) => !e.startsWith('!')) ||
         (cfg.outputs?.files?.some((e) => !e.startsWith('!')) ?? false) ||
+        (cfg.outputs?.workspaceFiles?.some((e) => !e.startsWith('!')) ?? false) ||
         (inputs.workspaceFiles?.some((e) => !e.startsWith('!')) ?? false)
       ) {
         const declared = declarationOf(cfg)

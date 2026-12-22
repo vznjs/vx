@@ -33,13 +33,13 @@ import { ui } from '@vzn/vx'
  * ~216 KB on 1.4.0 rather than the hang disappearing.
  *
  * The default is therefore `SAFE_CHUNK_BYTES` (65535, the RFC 7540 default
- * initial window every peer must honour with no WINDOW_UPDATE at all), the one
- * size with no peer-dependence. 128 KB was the default and stalled a 1 MiB
- * write against bazel-remote in 2 of 12 fresh runs on Bun 1.4.2, each costing
- * the call's 30 s deadline before the downgrade below retried it; 65535 stalled
- * in none. It costs ~51% on a 32 MiB upload (390 → 590 ms on loopback), far
- * below one expected stall. A larger `chunkBytes` stays available, with the
- * downgrade as its net.
+ * initial window every peer must honour with no WINDOW_UPDATE at all), the
+ * size that stalls least: 128 KB stalled a 1 MiB write against bazel-remote in
+ * 2 of 12 fresh runs on Bun 1.4.2, 65535 alone on its connection in none. Eight
+ * big writes at once over one connection still stalled 5 of 60 rounds on Bun
+ * 1.4.5 (none on Node, none on a connection each), so a write that stopped is
+ * sent again on its own connection (`writeBlob`). It costs ~51% on a 32 MiB
+ * upload (390 → 590 ms on loopback), far below one expected stall.
  *
  * Full probe matrix: `docs/design/plugin-executor-reapi-2026-08.md` §14.
  */
@@ -47,8 +47,7 @@ export const CHUNK_BYTES = 65535
 
 /**
  * The largest message needing no `WINDOW_UPDATE` from any conformant peer, so
- * the one size with no peer-dependence: the default, and what a larger
- * `chunkBytes` downgrades to when a write stalls.
+ * the default, and what a larger `chunkBytes` drops to when a write stalls.
  */
 export const SAFE_CHUNK_BYTES = 65535
 
@@ -253,8 +252,11 @@ interface ServiceClients {
   ac: grpc.Client
   bs: grpc.Client
   caps: grpc.Client
-  exec: grpc.Client
   ops: grpc.Client
+  /** An `Execution` stub on a connection of its own. */
+  openExec: () => grpc.Client
+  /** A `ByteStream` stub on a connection of its own. */
+  openBs: () => grpc.Client
 }
 
 type Ctors = Record<string, new (...a: unknown[]) => grpc.Client>
@@ -307,11 +309,11 @@ const MAX_MESSAGE_BYTES = 256 * 1024 * 1024
 const FLOW_CONTROL_WINDOW = 16 * 1024 * 1024
 
 /**
- * All six service stubs share ONE channel. Constructing them independently
- * opens one HTTP/2 connection per service to the same endpoint — six times
- * the sockets, six times the flow-control state, and a server that sees six
- * clients where there is one. `channelOverride` is grpc-js's supported way to
- * bind extra stubs onto an existing channel.
+ * The short calls share ONE channel. Constructing their stubs independently
+ * opens one HTTP/2 connection per service to the same endpoint, and a server
+ * that sees five clients where there is one. `channelOverride` is grpc-js's
+ * supported way to bind extra stubs onto an existing channel. `Execution` is
+ * apart (`ExecStreams`): its streams stay open for as long as an action runs.
  */
 function loadServices(target: string, creds: grpc.ChannelCredentials): ServiceClients {
   const { v2, bs, ops } = ctors()
@@ -326,15 +328,77 @@ function loadServices(target: string, creds: grpc.ChannelCredentials): ServiceCl
   }
   const cas = new v2['ContentAddressableStorage']!(target, creds, opts)
   const shared = { ...opts, channelOverride: cas.getChannel() }
+  // Channels to one address share a connection unless each keeps its own pool.
+  const own = { ...opts, 'grpc.use_local_subchannel_pool': 1 }
   return {
     cas,
     ac: new v2['ActionCache']!(target, creds, shared),
     caps: new v2['Capabilities']!(target, creds, shared),
-    exec: new v2['Execution']!(target, creds, shared),
     bs: new bs['ByteStream']!(target, creds, shared),
     ops: new ops['Operations']!(target, creds, shared),
+    openExec: () => new v2['Execution']!(target, creds, own),
+    openBs: () => new bs['ByteStream']!(target, creds, own),
   }
 }
+
+/**
+ * Runs `open` with `HTTPS_PROXY` and `NO_PROXY` under the lowercase names,
+ * the only ones grpc-js reads, and only as a channel is made. `fetch` and
+ * every other client in the run read both.
+ */
+function withProxyNames<T>(open: () => T): T {
+  const env = process.env
+  const set = ['https_proxy', 'no_proxy'].filter((name) => {
+    const upper = env[name.toUpperCase()]
+    if (upper === undefined || env[name] !== undefined) return false
+    env[name] = upper
+    return true
+  })
+  try {
+    return open()
+  } finally {
+    for (const name of set) delete env[name]
+  }
+}
+
+/**
+ * Open `Execute` and `WaitExecution` streams per connection. An HTTP/2
+ * server or proxy bounds the streams of one connection, 100 at the lowest
+ * common default, and grpc-js queues a call past the bound without a word:
+ * with 100 actions running, every upload and cache read waited on them.
+ */
+const EXEC_STREAMS_PER_CONNECTION = 90
+
+/** The connections the open executions are spread over, opened as they fill. */
+class ExecStreams {
+  private readonly slots: { stub: grpc.Client; open: number }[] = []
+
+  constructor(private readonly connect: () => grpc.Client) {}
+
+  /** A stub with room for one more stream, and its return once that ended. */
+  take(): { stub: grpc.Client; done: () => void } {
+    let slot = this.slots.find((s) => s.open < EXEC_STREAMS_PER_CONNECTION)
+    if (slot === undefined) this.slots.push((slot = { stub: this.connect(), open: 0 }))
+    const used = slot
+    used.open++
+    let given = false
+    return {
+      stub: used.stub,
+      done: () => {
+        if (given) return
+        given = true
+        used.open--
+      },
+    }
+  }
+
+  close(): void {
+    for (const s of this.slots) s.stub.close()
+  }
+}
+
+/** The slowest line a transfer waits for: below it one ends even while it moves. */
+const SLOWEST_BYTES_PER_S = 64 * 1024
 
 /** Transient statuses a retry can heal: UNAVAILABLE, RESOURCE_EXHAUSTED when
  *  the server is shedding load, and INTERNAL, which is how grpc-js spells a
@@ -367,8 +431,6 @@ const RETRY_DELAYS_MS = [100, 400, 1600]
  * or stayed open `steadyMs`. A mutable object: tests shorten it.
  */
 export const reattach = { backoffMs: [100, 400, 1600, 5000], steadyMs: 10_000 }
-
-const deadlineOf = (bounds: grpc.CallOptions): number => (bounds.deadline as Date).getTime()
 
 const executionAborted = (): Error => new Error('execution aborted')
 
@@ -446,9 +508,9 @@ export interface ReapiOptions {
    */
   metaTimeoutMs?: number
   /**
-   * Bytes per ByteStream message. Defaults to `CHUNK_BYTES` (65535, the size
-   * with no peer-dependence); a larger value risks the stall described on
-   * `CHUNK_BYTES`, retried once at `SAFE_CHUNK_BYTES`.
+   * Bytes per ByteStream message. Defaults to `CHUNK_BYTES` (65535); a
+   * larger value stalls more often (`CHUNK_BYTES`), and is retried once at
+   * `SAFE_CHUNK_BYTES`.
    */
   chunkBytes?: number
 }
@@ -519,6 +581,7 @@ export function usesTls(opts: {
 
 export class ReapiClient {
   private readonly svc: ServiceClients
+  private readonly execStreams: ExecStreams
   private readonly instance: string
   private readonly headers: Record<string, string>
   private readonly chunkBytes: number
@@ -531,6 +594,7 @@ export class ReapiClient {
    *  `min(callTimeoutMs, META_TIMEOUT_CAP_MS)`. Readable so the derivation is
    *  pinned on the instance, not waited out on the wire. */
   readonly metaTimeoutMs: number
+  private readonly connect: <T>(open: () => T) => T
   private readonly onWarn: (message: string) => void
   private digestFunction: DigestFunctionName = 'SHA256'
   private compression = false
@@ -550,16 +614,18 @@ export class ReapiClient {
       text === undefined ? null : Buffer.from(text)
     const tls = usesTls(opts)
     const target = opts.endpoint.replace(/^(https?|grpcs?):\/\//, '')
-    this.svc = loadServices(
-      target,
-      tls
-        ? grpc.credentials.createSsl(
-            pem(opts.tlsCaPem),
-            pem(opts.tlsClientKeyPem),
-            pem(opts.tlsClientCertPem),
-          )
-        : grpc.credentials.createInsecure(),
-    )
+    const creds = tls
+      ? grpc.credentials.createSsl(
+          pem(opts.tlsCaPem),
+          pem(opts.tlsClientKeyPem),
+          pem(opts.tlsClientCertPem),
+        )
+      : grpc.credentials.createInsecure()
+    // Only over TLS: plaintext is the server beside this machine.
+    const connect = <T>(open: () => T): T => (tls ? withProxyNames(open) : open())
+    this.svc = connect(() => loadServices(target, creds))
+    this.execStreams = new ExecStreams(() => connect(this.svc.openExec))
+    this.connect = connect
     this.instance = opts.instanceName ?? ''
     this.headers = opts.headers ?? {}
     // grpc-js refuses a metadata value outside printable ASCII on EVERY call
@@ -670,9 +736,41 @@ export class ReapiClient {
     }
   }
 
-  /** Call options for a BULK transfer — deadline scales with payload size. */
+  /** Call options for a call that carries many blobs at once, or none. */
   private bounded(): grpc.CallOptions {
     return { deadline: new Date(Date.now() + this.callTimeoutMs) }
+  }
+
+  /**
+   * Call options for one blob's stream: `callTimeoutMs`, and the time `bytes`
+   * take on the slowest line worth waiting for. A stream that stops moving is
+   * ended by its `idleTimer`, long before this.
+   */
+  private boundedFor(bytes: number): grpc.CallOptions {
+    const ms = this.callTimeoutMs + (bytes / SLOWEST_BYTES_PER_S) * 1000
+    return { deadline: new Date(Date.now() + Math.min(ms, MAX_TIMER_MS)) }
+  }
+
+  /** Calls `stop` once `callTimeoutMs` passed with no `moved()`, until `end()`. */
+  private idleTimer(stop: (err: Error) => void): { moved: () => void; end: () => void } {
+    let last = performance.now()
+    let timer: ReturnType<typeof setTimeout>
+    const arm = (ms: number): void => {
+      timer = setTimeout(() => {
+        const left = last + this.callTimeoutMs - performance.now()
+        if (left > 0) return arm(left)
+        const code = grpc.status.DEADLINE_EXCEEDED
+        const what = `${code} DEADLINE_EXCEEDED: no byte moved in ${this.callTimeoutMs}ms`
+        stop(Object.assign(new Error(what), { code }))
+      }, ms)
+    }
+    arm(this.callTimeoutMs)
+    return {
+      moved: () => {
+        last = performance.now()
+      },
+      end: () => clearTimeout(timer),
+    }
   }
 
   /** Call options for a CONTROL-PLANE call — small message, short deadline. */
@@ -1150,6 +1248,20 @@ export class ReapiClient {
    * zstd artifact already. A Blob under the limit is small enough to read.
    */
   async writeBlob(digest: Digest, source: Uint8Array | Blob, verify?: FileBlob): Promise<void> {
+    const resend: { own?: grpc.Client } = {}
+    try {
+      await this.writeBlobOver(resend, digest, source, verify)
+    } finally {
+      resend.own?.close()
+    }
+  }
+
+  private async writeBlobOver(
+    resend: { own?: grpc.Client },
+    digest: Digest,
+    source: Uint8Array | Blob,
+    verify?: FileBlob,
+  ): Promise<void> {
     const streamed = source instanceof Blob && source.size > this.wholeWriteBytes
     const body = source instanceof Blob && !streamed ? await source.bytes() : source
     const compressed = this.compression && body instanceof Uint8Array
@@ -1167,44 +1279,48 @@ export class ReapiClient {
         ? `compressed-blobs/zstd/${digest.hash}/${digest.size_bytes}`
         : `blobs/${digest.hash}/${digest.size_bytes}`
       const resource = `${this.instance ? `${this.instance}/` : ''}uploads/${crypto.randomUUID()}/${segment}`
-      const bounds = this.bounded()
+      const bounds = this.boundedFor(wireBytes)
+      const began = Date.now()
       try {
-        await this.writeResource(resource, wire, digest, 0, chunk, compressed, bounds, verify)
+        await this.writeResource(
+          resend.own ?? this.svc.bs,
+          resource,
+          wire,
+          digest,
+          0,
+          chunk,
+          compressed,
+          bounds,
+          verify,
+        )
         return
       } catch (err) {
         if (err instanceof BlobChangedError) throw err
         const code = (err as grpc.ServiceError).code
-        // ADAPTIVE DOWNGRADE. The Bun node:http2 flow-control defect is a RACE,
-        // not a boundary: chunk sizes above the RFC default initial window
-        // (65535) usually work and occasionally wedge — observed as a one-off
-        // DEADLINE_EXCEEDED at 128 KB on the same Bun that passed it hundreds
-        // of times. A deadline on a multi-message write therefore retries ONCE
-        // at SAFE_CHUNK_BYTES, the size never observed hanging, instead of
-        // failing the task over a lost coin-flip. Only a MULTI-message write
-        // can be the chunk race — a body that fit one message never exercised
-        // flow control between messages, so its deadline is the server's
-        // problem and re-chunking cannot help. The deadline has TWO spellings:
-        // this client's own timer (DEADLINE_EXCEEDED), or the server's. A
-        // grpc-go server (bazel-remote) arms a timer at the call's
-        // `grpc-timeout` and ends the stream with RST_STREAM(CANCEL), which
-        // grpc-js reports as `CANCELLED: Call cancelled`; whichever lands first
-        // names the error, and on a stalled write the server's usually does (5
-        // of 6 against a grpc-go server that stopped reading). This client
-        // never cancels a write it reports — its own `cancel()` rethrows the
-        // error that caused it — so a CANCELLED at or past this attempt's
-        // deadline IS the deadline. The header carries `ceil(deadline - now)`,
-        // so the server's timer cannot fire before ours: no slack. An earlier
-        // CANCELLED is the server's own.
+        // Bun's node:http2 client (1.4) sometimes stops sending in the middle
+        // of a write when several share a connection: a RACE, seen at every
+        // message size, and never on a connection of the write's own. A write
+        // of more than one message that stopped is therefore sent ONCE more,
+        // over its own connection and in messages no larger than the default
+        // window. One message cannot be cut by it, so its deadline is the
+        // server's problem. The deadline has TWO spellings: this client's own
+        // (DEADLINE_EXCEEDED), or the server's. A grpc-go server
+        // (bazel-remote) arms a timer at the call's `grpc-timeout` and ends
+        // the stream with RST_STREAM(CANCEL), which grpc-js reports as
+        // `CANCELLED: Call cancelled`. This client never cancels a write it
+        // reports: its own `cancel()` rethrows the error that caused it. An
+        // earlier CANCELLED than `callTimeoutMs` is the server's own.
         if (
+          resend.own === undefined &&
           (code === grpc.status.DEADLINE_EXCEEDED ||
-            (code === grpc.status.CANCELLED && Date.now() >= deadlineOf(bounds))) &&
-          chunk > SAFE_CHUNK_BYTES &&
+            (code === grpc.status.CANCELLED && Date.now() - began >= this.callTimeoutMs)) &&
           wireBytes > chunk
         ) {
           this.onWarn(
-            `[vx] vx-reapi: chunked write of ${digest.hash.slice(0, 12)} hit the ${chunk}-byte chunk stall (Bun http2 flow control); retrying at ${SAFE_CHUNK_BYTES}`,
+            `[vx] vx-reapi: the write of ${digest.hash.slice(0, 12)} stopped moving (Bun http2 flow control); sending it again on its own connection`,
           )
-          chunk = SAFE_CHUNK_BYTES
+          chunk = Math.min(chunk, SAFE_CHUNK_BYTES)
+          resend.own = this.connect(this.svc.openBs)
           continue
         }
         const delay = this.retryDelay(attempt, code)
@@ -1216,13 +1332,14 @@ export class ReapiClient {
           if (status !== null && status.committedSize > 0 && status.committedSize < wireBytes) {
             try {
               await this.writeResource(
+                resend.own ?? this.svc.bs,
                 resource,
                 wire,
                 digest,
                 status.committedSize,
                 chunk,
                 false,
-                this.bounded(),
+                this.boundedFor(wireBytes),
                 verify,
               )
               return
@@ -1244,6 +1361,7 @@ export class ReapiClient {
    * most a few messages in memory however large it is.
    */
   private async writeResource(
+    bs: grpc.Client,
     resource: string,
     body: Uint8Array | Blob,
     digest: Digest,
@@ -1263,8 +1381,9 @@ export class ReapiClient {
       on(e: string, f: (x: unknown) => void): void
       once(e: string, f: () => void): void
     }
+    let idle!: { moved: () => void; end: () => void }
     const done = new Promise<void>((resolve, reject) => {
-      stream = (this.svc.bs as unknown as Record<string, Function>)['write']!(
+      stream = (bs as unknown as Record<string, Function>)['write']!(
         this.meta(),
         bounds,
         (err: grpc.ServiceError | null, res: { committed_size?: string }) => {
@@ -1284,6 +1403,10 @@ export class ReapiClient {
         },
       )
       stream.on('error', reject)
+      idle = this.idleTimer((err) => {
+        reject(err)
+        stream.cancel()
+      })
     })
     // Raced against every drain wait and awaited at the end; a failure that
     // lands between the two is not an unhandled rejection.
@@ -1310,6 +1433,7 @@ export class ReapiClient {
         first = false
         offset = end
         if (!flowing) await Promise.race([new Promise<void>((r) => stream.once('drain', r)), done])
+        idle.moved()
       }
       // Empty blobs still need one message so the server sees finish_write.
       if (first) {
@@ -1321,13 +1445,14 @@ export class ReapiClient {
         })
       }
     } catch (err) {
+      idle.end()
       // The source failed mid-write (a pruned artifact) or the call did:
       // either way the half-sent write must not be left open on the channel.
       stream.cancel()
       throw err
     }
     stream.end()
-    await done
+    await done.finally(() => idle.end())
   }
 
   /**
@@ -1356,24 +1481,33 @@ export class ReapiClient {
       const stream = (this.svc.bs as unknown as Record<string, Function>)['read']!(
         { resource_name: resource, read_offset: 0, read_limit: 0 },
         this.meta(),
-        this.bounded(),
+        this.boundedFor(Number(digest.size_bytes)),
       ) as { on(e: string, f: (x: never) => void): void; cancel(): void }
+      const idle = this.idleTimer((err) => {
+        reject(err)
+        stream.cancel()
+      })
       stream.on('data', (m: { data: Uint8Array }) => {
+        idle.moved()
         if (over) return
         received += m.data.length
         if (received > bound) {
           over = true
           chunks.length = 0
+          idle.end()
           reject(overServed(digest))
           stream.cancel()
           return
         }
         chunks.push(m.data)
       })
-      stream.on('error', (err: grpc.ServiceError) =>
-        err.code === NOT_FOUND ? resolve(null) : reject(err),
-      )
+      stream.on('error', (err: grpc.ServiceError) => {
+        idle.end()
+        if (err.code === NOT_FOUND) resolve(null)
+        else reject(err)
+      })
       stream.on('end', async () => {
+        idle.end()
         if (over) return
         const total = chunks.reduce((n, c) => n + c.length, 0)
         const out = new Uint8Array(total)
@@ -1416,7 +1550,7 @@ export class ReapiClient {
       call = (this.svc.bs as unknown as Record<string, Function>)['read']!(
         { resource_name: resource, read_offset: offset, read_limit: 0 },
         this.meta(),
-        this.bounded(),
+        this.boundedFor(Number(digest.size_bytes) - offset),
       ) as AsyncIterable<Message> & { cancel(): void }
       messages = call[Symbol.asyncIterator]()
     }
@@ -1430,14 +1564,25 @@ export class ReapiClient {
     // for the whole blob. Before the first message a NOT_FOUND is a miss.
     const take = async (): Promise<IteratorResult<Message>> => {
       for (;;) {
+        // One wait at a time: a reader that takes its time is no stall.
+        const { promise: stalled, reject: stop } = Promise.withResolvers<never>()
+        const idle = this.idleTimer((err) => {
+          stop(err)
+          call.cancel()
+        })
         try {
-          return await messages.next()
+          const got = messages.next()
+          // quiet: a stall's own error is the one thrown
+          got.catch(() => undefined)
+          return await Promise.race([got, stalled])
         } catch (err) {
           const code = (err as grpc.ServiceError).code
           const delay = this.retryDelay(attempt++, code)
           if (delay === undefined) throw spent(err)
           await Bun.sleep(delay)
           open(size)
+        } finally {
+          idle.end()
         }
       }
     }
@@ -1517,6 +1662,9 @@ export class ReapiClient {
     // advanced or held, and the furthest stage reached.
     let empty = 0
     let cuts = 0
+    // Operations the server no longer knew, bounded apart from the cuts: a
+    // server that forgets each one it answered for still ends.
+    let lost = 0
     let reached = -1
     for (;;) {
       let failure: unknown
@@ -1564,12 +1712,20 @@ export class ReapiClient {
         const code = (err as grpc.ServiceError).code
         // WaitExecution's NOT_FOUND: the server no longer knows the operation
         // (a restart lost it). Nothing is running to re-attach to, and the
-        // action is the same bytes, so it is executed again, on the same
-        // budget — as Bazel's executor does.
+        // action is the same bytes, so it is executed again, as Bazel's
+        // executor does.
         if (code === NOT_FOUND && operationName !== '') {
+          if (++lost > RETRY_DELAYS_MS.length) throw err
           operationName = ''
           reached = -1
-        } else if (!isRetryable(code)) throw err
+          // The server answered: the outage the empty attaches counted is over.
+          delivered = true
+        } else if (
+          !isRetryable(code) &&
+          // How HAProxy ends a stream idle past its limit: RST_STREAM(CANCEL).
+          (code !== grpc.status.CANCELLED || signal?.aborted === true)
+        )
+          throw err
         failure = err
       }
       // An EXECUTING-then-cut loop never spends this budget; the executor's
@@ -1620,12 +1776,14 @@ export class ReapiClient {
       // deadline of its own (time QUEUED is unbounded), so a listener added
       // after the abort would wait on a wedged server forever.
       if (signal?.aborted === true) return reject(executionAborted())
-      const stream = (this.svc.exec as unknown as Record<string, Function>)[method]!(
-        req,
-        this.meta(),
-      ) as { on(e: string, f: (x: never) => void): void; cancel(): void }
+      const { stub, done } = this.execStreams.take()
+      const stream = (stub as unknown as Record<string, Function>)[method]!(req, this.meta()) as {
+        on(e: string, f: (x: never) => void): void
+        cancel(): void
+      }
       let last: Operation | undefined
       const onAbort = (): void => {
+        done()
         stream.cancel()
         reject(executionAborted())
       }
@@ -1642,10 +1800,12 @@ export class ReapiClient {
         }
       })
       stream.on('error', (err: grpc.ServiceError) => {
+        done()
         signal?.removeEventListener('abort', onAbort)
         reject(err)
       })
       stream.on('end', () => {
+        done()
         signal?.removeEventListener('abort', onAbort)
         if (last === undefined)
           return reject(new Error('execution stream closed with no operation'))
@@ -1719,6 +1879,7 @@ export class ReapiClient {
    * borrow it, so closing them too would double-close one channel.
    */
   close(): void {
+    this.execStreams.close()
     this.svc.cas.close()
   }
 }
@@ -1807,7 +1968,7 @@ function decodeStage(buf: Uint8Array): string | undefined {
         if ((b & 0x80) === 0) break
         sh += 7
       }
-      if (field === 1) return EXEC_STAGE[v] ?? `STAGE_${v}`
+      if (field === 1) return EXEC_STAGE[v] ?? `stage ${v}`
     } else if (wire === 2) {
       let len = 0
       let sh = 0
@@ -1849,7 +2010,12 @@ export interface ActionResult {
   stderr_raw?: Uint8Array
   execution_metadata?: {
     worker?: string
-    execution_start_timestamp?: unknown
-    execution_completed_timestamp?: unknown
+    execution_start_timestamp?: { seconds?: string | number; nanos?: number }
+    execution_completed_timestamp?: { seconds?: string | number; nanos?: number }
   }
+}
+
+/** Message text from an unknown throw, for a warning line. */
+export function errText(err: unknown): string {
+  return err instanceof Error ? err.message.split('\n')[0]! : String(err)
 }

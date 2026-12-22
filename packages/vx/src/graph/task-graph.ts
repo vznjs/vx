@@ -35,6 +35,7 @@ import { isDefaultBuild } from './default-build.js'
 import { foldedDeps, isGroupTask } from './folds.js'
 import { globsMeet } from './glob-meet.js'
 import type { TaskOutcome } from './outcome.js'
+import { type HoldersBelow, nearestHolders } from './nearest-holders.js'
 import { addStandIn } from './stand-ins.js'
 
 export interface TaskNode {
@@ -102,6 +103,11 @@ export interface TaskNode {
    * `deps`, so a key is the same whatever the selection.
    */
   excludedUpstream?: TaskOutcome[]
+  /**
+   * Folders inside `projectDir` its outputs never reach, absolute: every nested
+   * project of the workspace, in the run or not, and every nested workspace.
+   */
+  outputWalls?: readonly string[]
 }
 
 export function taskId(project: string, task: string): string {
@@ -479,12 +485,32 @@ function otherForm(name: string, declared: Iterable<string>): string | undefined
   return undefined
 }
 
+/** What a missing target's refusal says of the target alone, whoever names it. */
+interface MissingTarget {
+  /** The nearest target of all, one the asking task may already list. */
+  readonly near: string | undefined
+  /** The projects there are. */
+  readonly known: string
+  readonly form: string | undefined
+  readonly pkg: string | undefined
+}
+
+/**
+ * By missing target, in one build. Each looks through every project, and one
+ * wrong name in a shared preset is every project's: 2,000 took 16 s.
+ */
+type MissingTargets = Map<string, MissingTarget>
+
+/** The missing targets given a hint: `vx lock` shows five refusals, and each hint reads every project. */
+const HINTED_TARGETS = 50
+
 /** A `pkg#task` `dependsOn` names a project or task nobody declares. */
 function missingCrossTargetError(
   projects: ReadonlyMap<string, ProjectEntry>,
   node: TaskNode,
   project: string,
   task: string,
+  seen: MissingTargets,
 ): UserError {
   const target = taskId(project, task)
   // The loader spells `//` as the root project's name when there is one.
@@ -493,29 +519,45 @@ function missingCrossTargetError(
       `${node.id}: dependsOn //#${task}, the workspace root's task, but the root declares no such task: add a vx.config at the root declaring it and run \`vx lock\``,
       'VX_E_DEPENDS_ON',
     )
-  const listed = listedTargets(node)
-  // Nor the task itself: a moved project's one near name is its dependant.
-  const meant = nearestTarget(projects, project, task, new Set([...listed, node.id]))
-  // The only near target is one the list already has (a deleted project's
-  // entry beside its sibling's): the entry is the fix.
-  const remove = meant === undefined && listed.has(nearestTarget(projects, project, task) ?? '')
   // Which half is missing: a project that exists was told "no such project or
   // task", though only its task was.
   const owner = projects.get(project)
   const tasks = Object.keys(owner?.config.tasks ?? {})
+  let facts = seen.get(target)
+  if (facts === undefined) {
+    if (seen.size >= HINTED_TARGETS)
+      return new UserError(
+        `${node.id}: dependsOn ${target}, but ${owner === undefined ? `no project is named ${project}` : `${project} declares no task ${task}`}`,
+        'VX_E_DEPENDS_ON',
+      )
+    // Nothing near and no such project: the projects there are, as the
+    // refusal of a run's unknown project lists them, and the way out.
+    const names = [...projects.keys()].sort()
+    facts = {
+      near: nearestTarget(projects, project, task),
+      known:
+        names.length > 12
+          ? `${names.slice(0, 12).join(', ')} and ${names.length - 12} more`
+          : names.join(', '),
+      form: owner === undefined ? otherForm(project, projects.keys()) : otherForm(task, tasks),
+      pkg: owner === undefined ? packageNamed(projects, project) : undefined,
+    }
+    seen.set(target, facts)
+  }
+  const { near, known, form, pkg } = facts
+  const listed = listedTargets(node)
+  // Nor the task itself: a moved project's one near name is its dependant.
+  const meant =
+    near !== undefined && (listed.has(near) || near === node.id)
+      ? nearestTarget(projects, project, task, new Set([...listed, node.id]))
+      : near
+  // The only near target is one the list already has (a deleted project's
+  // entry beside its sibling's): the entry is the fix.
+  const remove = meant === undefined && listed.has(near ?? '')
   const what =
     owner === undefined
       ? `no project is named ${project}`
       : `${project} declares no task ${task}${meant === undefined && tasks.length > 0 ? ` (its tasks: ${tasks.join(', ')})` : ''}`
-  // Nothing near and no such project: the projects there are, as the
-  // refusal of a run's unknown project lists them, and the way out.
-  const names = [...projects.keys()].sort()
-  const known =
-    names.length > 12
-      ? `${names.slice(0, 12).join(', ')} and ${names.length - 12} more`
-      : names.join(', ')
-  const form = owner === undefined ? otherForm(project, projects.keys()) : otherForm(task, tasks)
-  const pkg = owner === undefined ? packageNamed(projects, project) : undefined
   const fix =
     form !== undefined
       ? form
@@ -582,6 +624,7 @@ export function buildTaskGraph(options: BuildGraphOptions): Map<string, TaskNode
   const stack: Frame[] = []
   // Default builds on a package cycle, expanded once the rest is built.
   const deferred: TaskNode[] = []
+  const missingTargets: MissingTargets = new Map()
 
   function add(node: TaskNode): void {
     nodes.set(node.id, node)
@@ -656,16 +699,16 @@ export function buildTaskGraph(options: BuildGraphOptions): Map<string, TaskNode
 
   // `^name` from `start`: edges to the nearest holders of `name` below it,
   // passing through visited packages, ones declaring no `name`, and a default
-  // build on a cycle. True when it found a holder. `past` holds edges already
-  // passed, which each new edge stands in for.
+  // build on a cycle. True when it found a holder. `past` is the edge the walk
+  // goes on from, which each new edge stands in for.
   function walkHolders(
     frame: Frame,
     name: string,
     visited: Set<string>,
     start: string,
-    past: readonly string[],
+    past?: string,
   ): boolean {
-    const frontier: Array<[project: string, past: readonly string[]]> = packageGraph
+    const frontier: Array<[project: string, past: string | undefined]> = packageGraph
       .directDeps(start)
       .map((d) => [d, past])
     let held = false
@@ -676,10 +719,9 @@ export function buildTaskGraph(options: BuildGraphOptions): Map<string, TaskNode
       if (visit(frame, target, name, false)) {
         held = true
         const id = taskId(target, name)
-        if (via.length > 0) addStandIn(frame.node, id, via)
+        if (via !== undefined) addStandIn(frame.node, id, via)
         if (isCycleBuild(target, name)) {
-          const next = [...via, id]
-          for (const d of packageGraph.directDeps(target)) frontier.push([d, next])
+          for (const d of packageGraph.directDeps(target)) frontier.push([d, id])
         }
       } else for (const d of packageGraph.directDeps(target)) frontier.push([d, via])
     }
@@ -691,7 +733,7 @@ export function buildTaskGraph(options: BuildGraphOptions): Map<string, TaskNode
   // hit after a cycle member changed.
   function goPast(frame: Frame, project: string, name: string, visited: Set<string>): void {
     if (isCycleBuild(project, name))
-      walkHolders(frame, name, visited, project, [taskId(project, name)])
+      walkHolders(frame, name, visited, project, taskId(project, name))
   }
 
   // `task` or `build.*` in the declaring project.
@@ -716,13 +758,21 @@ export function buildTaskGraph(options: BuildGraphOptions): Map<string, TaskNode
     }
   }
 
+  // The nearest holders of a name or pattern below each package, by the name.
+  const holderLists = new Map<string, HoldersBelow>()
+  function holdersOf(task: string, holds: (project: string) => boolean): HoldersBelow {
+    let below = holderLists.get(task)
+    if (below === undefined) holderLists.set(task, (below = nearestHolders(packageGraph, holds)))
+    return below
+  }
+
   // `^task` or `^build.*`: the nearest holders below the declaring project.
   //
   // Nearest-holder frontier (Turbo and Nx parity): walk the package graph from
   // this project's deps; each path stops at the FIRST package declaring the
   // task, whose own dependsOn covers the rest. Packages without it are passed
-  // through. `visited` dedupes and ends package cycles, and is seeded with the
-  // declaring project: a task never depends on itself.
+  // through (`nearestHolders`). The declaring project, met again round a package
+  // cycle, is left out: a task never depends on itself.
   //
   // With a pattern, a holder declares at least one match and gets edges to all
   // of them; holder-ness is declaration, so it stops the walk even when
@@ -742,9 +792,12 @@ export function buildTaskGraph(options: BuildGraphOptions): Map<string, TaskNode
         'VX_E_DEPENDS_ON',
       )
     }
-    const visited = new Set<string>([projectName])
     if (!isTaskPattern(task)) {
-      const held = walkHolders(frame, task, visited, projectName, [])
+      const holders = holdersOf(task, (p) => declaresTask(projects, p, task))(projectName)
+      // Past a default build on a cycle the walk goes on, naming what it passed.
+      const held = holders.some((p) => p !== projectName && isCycleBuild(p, task))
+        ? walkHolders(frame, task, new Set([projectName]), projectName)
+        : holders.filter((p) => p !== projectName && visit(frame, p, task, false)).length > 0
       if (!held && !declaredAnywhere(projectName, task)) {
         if (undeclaredDeps === undefined) throw undeclaredDepsError(id, task, declared ?? [])
         undeclaredDeps(id, task)
@@ -753,17 +806,11 @@ export function buildTaskGraph(options: BuildGraphOptions): Map<string, TaskNode
     }
     // A pattern that matches nothing stays legal, as `build.*` does.
     const re = compileTaskPattern(task)
-    const frontier = [...packageGraph.directDeps(projectName)]
-    while (frontier.length > 0) {
-      const target = frontier.pop()!
-      if (visited.has(target)) continue
-      visited.add(target)
-      const names = Object.keys(projects.get(target)?.config.tasks ?? {}).filter((n) => re.test(n))
-      if (names.length === 0) {
-        frontier.push(...packageGraph.directDeps(target))
-        continue
-      }
-      for (const name of names) {
+    const matching = (p: string): string[] =>
+      Object.keys(projects.get(p)?.config.tasks ?? {}).filter((n) => re.test(n))
+    for (const target of holdersOf(task, (p) => matching(p).length > 0)(projectName)) {
+      if (target === projectName) continue
+      for (const name of matching(target)) {
         visit(frame, target, name, false)
         goPast(frame, target, name, new Set([projectName, target]))
       }
@@ -774,7 +821,7 @@ export function buildTaskGraph(options: BuildGraphOptions): Map<string, TaskNode
   // and task explicitly.
   function resolveCross(frame: Frame, project: string, task: string): void {
     if (!visit(frame, project, task, false))
-      throw missingCrossTargetError(projects, frame.node, project, task)
+      throw missingCrossTargetError(projects, frame.node, project, task, missingTargets)
     goPast(frame, project, task, new Set([frame.node.projectName, project]))
   }
 
@@ -851,10 +898,10 @@ export function buildTaskGraph(options: BuildGraphOptions): Map<string, TaskNode
     const frame = newFrame(x)
     let reaching: Set<string> | null = null
     const visited = new Set<string>([x.projectName])
-    const frontier: Array<[project: string, past: readonly string[]]> = packageGraph
+    const frontier: Array<[project: string, past: string | undefined]> = packageGraph
       .directDeps(x.projectName)
-      .map((d) => [d, []])
-    const push = (from: string, via: readonly string[]): void => {
+      .map((d) => [d, undefined])
+    const push = (from: string, via: string | undefined): void => {
       for (const d of packageGraph.directDeps(from)) frontier.push([d, via])
     }
     while (frontier.length > 0) {
@@ -884,8 +931,8 @@ export function buildTaskGraph(options: BuildGraphOptions): Map<string, TaskNode
       visit(frame, target, name, false)
       drain()
       if (nodes.size !== size) reaching = null
-      if (via.length > 0) addStandIn(x, to, via)
-      if (isChainGroup(task, name) && onCycle(target)) push(target, [...via, to])
+      if (via !== undefined) addStandIn(x, to, via)
+      if (isChainGroup(task, name) && onCycle(target)) push(target, to)
     }
     settleDeps(x)
   }
@@ -894,7 +941,7 @@ export function buildTaskGraph(options: BuildGraphOptions): Map<string, TaskNode
   // requested task still reaches it.
   if (expanded) keepReachedFromRequested(nodes)
 
-  checkGraph(nodes, options.workspaceRoot, options.rules, refusals)
+  checkGraph(nodes, options.workspaceRoot, options.rules, refusals, packageGraph)
   if (options.nestedProjects !== undefined && options.rules?.locked !== true)
     refuseNestedGlobs(nodes, options.nestedProjects, options.workspaceRoot, options.projectConfigs)
   if (options.projectConfigs !== undefined && options.workspaceRoot !== undefined)
@@ -960,7 +1007,7 @@ function refuseNestedGlobs(
 ): void {
   for (const n of nodes.values()) {
     const inner = nested.get(n.projectName)
-    if (inner === undefined || inner.length === 0 || isGroupTask(n)) continue
+    if (inner === undefined || inner.length === 0) continue
     for (const side of ['inputs', 'outputs'] as const) {
       const globs = n.config[side]?.files
       // As the key reads a take-back: a literal folder is its tree.
@@ -1134,6 +1181,7 @@ export function checkGraph(
   rules?: GraphRules,
   /** Given at a refused `vx lock`: each input overlap's refusal is pushed here, not thrown. */
   refusals?: UserError[],
+  packageGraph?: PackageGraph,
 ): void {
   for (const [key, node] of nodes) {
     if (node.id !== key) {
@@ -1155,7 +1203,7 @@ export function checkGraph(
     delete node.outsideAdders
   }
   for (const node of nodes.values()) refuseSelfClean(node, workspaceRoot)
-  detectCycle(nodes)
+  detectCycle(nodes, packageGraph)
   const exclusive = rules?.exclusiveOutputs !== false
   const locked = rules?.locked === true
   // Under a lock an exclusive graph has no overlap to mark; a non-exclusive
@@ -1238,6 +1286,20 @@ export function excludeDependencies(
   }
   const keyOnly = new Map<string, TaskNode>()
   const dropped = new Map<string, string[]>()
+  // The excluded tasks with a scheduled one somewhere below, found once from
+  // below: each task that lost an edge walked every excluded task under it.
+  const above = new Map<string, string[]>()
+  const leads = new Set<string>()
+  for (const [id, node] of nodes) {
+    if (scheduled.has(id)) continue
+    for (const dep of node.deps) {
+      if (scheduled.has(dep)) leads.add(id)
+      const list = above.get(dep)
+      if (list === undefined) above.set(dep, [id])
+      else list.push(id)
+    }
+  }
+  for (const id of leads) for (const up of above.get(id) ?? []) leads.add(up)
   for (const [id, node] of nodes) {
     if (!scheduled.has(id)) {
       keyOnly.set(id, node)
@@ -1264,7 +1326,7 @@ export function excludeDependencies(
         if (!node.deps.includes(dep)) order.add(dep)
         continue
       }
-      stack.push(...nodes.get(dep)!.deps)
+      if (leads.has(dep)) stack.push(...nodes.get(dep)!.deps)
     }
     if (order.size === 0) continue
     node.orderOnly = [...order].sort()
@@ -1294,6 +1356,7 @@ export function excludeDependencies(
 export function outputsOverlap(rawA: string, rawB: string): boolean {
   // Each brace alternative on its own: the checks read a brace as one opaque
   // segment.
+  if (!rawA.includes('{') && !rawB.includes('{')) return overlapOne(rawA, rawB)
   const as = braceAlternatives(rawA)
   const bs = braceAlternatives(rawB)
   if (as.length === 1 && bs.length === 1) return overlapOne(rawA, rawB)
@@ -1315,7 +1378,53 @@ export function outputCovers(glob: string, file: string): boolean {
   )
 }
 
+/**
+ * The folder every path of `raw` is in, or null where the text cannot tell.
+ * Kept: a mapper asks every output against every task's, and reading the two
+ * patterns again was all its time at 800 tasks in one project.
+ */
+const foldersOf = new Map<string, string | null>()
+const FOLDERS_KEPT = 20_000
+
+function folderOf(raw: string): string | null {
+  let folder = foldersOf.get(raw)
+  if (folder === undefined) {
+    const prefix = staticPrefix(raw)
+    folder = /^[!/]|^\.?$|(^|\/)\.\.(\/|$)/.test(prefix) ? null : prefix
+    if (foldersOf.size >= FOLDERS_KEPT) foldersOf.clear()
+    foldersOf.set(raw, folder)
+  }
+  return folder
+}
+
 function overlapOne(rawA: string, rawB: string): boolean {
+  const fa = folderOf(rawA)
+  const fb = folderOf(rawB)
+  if (fa !== null && fb !== null && fa !== fb) {
+    const [short, long] = fa.length < fb.length ? [fa, fb] : [fb, fa]
+    if (long[short.length] !== '/' || !long.startsWith(short)) return false
+  }
+  // Every reader of a shared preset asks the same pairs of globs.
+  let row = overlapMemo.get(rawB)
+  let met = row?.get(rawA)
+  if (met === undefined) {
+    met = overlapPair(rawA, rawB)
+    if (overlapsKept++ >= OVERLAPS_KEPT) {
+      overlapMemo.clear()
+      overlapsKept = 1
+      row = undefined
+    }
+    if (row === undefined) overlapMemo.set(rawB, (row = new Map()))
+    row.set(rawA, met)
+  }
+  return met
+}
+
+const OVERLAPS_KEPT = 100_000
+const overlapMemo = new Map<string, Map<string, boolean>>()
+let overlapsKept = 0
+
+function overlapPair(rawA: string, rawB: string): boolean {
   for (const a of asTrees([rawA])) {
     for (const b of asTrees([rawB])) {
       const la = literalPath(a)
@@ -1662,6 +1771,12 @@ function* indexedCandidates<T>(
   // glob is filed at its prefix and at each ancestor.
   const byPrefix = perSide()
   const overPrefix = perSide()
+  // Those of one prefix with what each name starts with: `r/a-*` never meets
+  // `r/b-*`, and 2,000 reports in one folder were compared pair by pair.
+  const samePrefix = Array.from(
+    { length: sides },
+    () => new Map<string, { i: number; name: string }[]>(),
+  )
   // A literal meets the globs filed at each of its ancestors.
   const globsUnder = perSide()
   const literals = perSide()
@@ -1670,6 +1785,8 @@ function* indexedCandidates<T>(
     prefix: string
     /** The directory its literal head names. */
     head: string
+    /** What the first name past `head` starts with, `''` when not certain. */
+    name: string
   }
   const trees: Tree[][] = []
   const paths: string[][] = []
@@ -1689,14 +1806,17 @@ function* indexedCandidates<T>(
         continue
       }
       const prefix = rootless(staticPrefix(tree))
-      file(byPrefix[s]!, prefix, i)
-      file(overPrefix[s]!, prefix, i)
       if (prefix !== '') file(overPrefix[s]!, '', i)
       fileAncestors(overPrefix[s]!, prefix, i)
       const lead = tree.slice(0, tree.search(GLOB_HEAD_END))
       const head = lead.slice(0, Math.max(0, lead.lastIndexOf('/')))
       file(globsUnder[s]!, head, i)
-      own.push({ prefix, head })
+      file(byPrefix[s]!, prefix, i)
+      const filed = { i, name: prefix === head ? lead.slice(lead.lastIndexOf('/') + 1) : '' }
+      const same = samePrefix[s]!.get(prefix)
+      if (same === undefined) samePrefix[s]!.set(prefix, [filed])
+      else same.push(filed)
+      own.push({ prefix, head, name: filed.name })
     }
     trees.push(own)
     paths.push(lits)
@@ -1721,8 +1841,9 @@ function* indexedCandidates<T>(
   }
   for (let i = 0; i < n; i++) {
     const o = across(side[i]!)
-    for (const { prefix, head } of trees[i]!) {
-      take(i, byPrefix[o]!.get(prefix))
+    for (const { prefix, head, name } of trees[i]!) {
+      for (const same of samePrefix[o]!.get(prefix) ?? [])
+        if (same.name.startsWith(name) || name.startsWith(same.name)) take(i, [same.i])
       if (prefix !== '') take(i, byPrefix[o]!.get(''))
       takeAncestors(i, byPrefix[o]!, prefix)
       take(i, overPrefix[o]!.get(prefix))
@@ -1783,16 +1904,41 @@ function collide(
       // Marked on both; allowed when `exclusiveOutputs` is off. Without an edge
       // the order is free, and the refusal stands.
       const [up, down] = reaches(b.id, a.id) ? [a, b] : reaches(a.id, b.id) ? [b, a] : []
+      // One task may take the other's back. `dist` beside
+      // `d*/y.js` is the common case since a literal reads as a folder. The
+      // wider takes back the narrower: `!gen/**` on a task writing only
+      // `gen/a/**` took back all it writes; so would one of a list.
+      // One tree spelled twice (`dist/a` and `dist/a/**`) has no take-back.
+      const aInB = outputTakenBack(ga, [gb])
+      const bInA = outputTakenBack(gb, [ga])
+      const takes = (n: TaskNode, glob: string): string | undefined => {
+        const own = field === 'files' ? n.config.outputs?.files : n.config.outputs?.workspaceFiles
+        return splitNegations(own ?? []).positive.some((o) => outputTakenBack(o, [glob]))
+          ? undefined
+          : `, or add ${JSON.stringify(`!${glob}`)} to ${n.id}'s outputs.${field}`
+      }
+      const back =
+        ga === gb || (aInB && bInA)
+          ? ''
+          : ((aInB || namesFile(ga)
+              ? (takes(b, ga) ?? takes(a, gb))
+              : (takes(a, gb) ?? takes(b, ga))) ?? '')
+      const folder = [
+        [ga, gb],
+        [gb, ga],
+      ].find(([one, wide]) => namesFile(one!) && !outputCovers(wide!, one!))
       const parts = {
         headline: `${a.id} and ${b.id} both write ${ga === gb ? ga : `${ga} / ${gb}`}`,
         ...(field === 'files' ? {} : { what: ['in outputs.workspaceFiles'] }),
-        why: "vx clears a task's outputs before it runs, so one deletes the other's",
+        why:
+          (folder === undefined ? '' : `${folder[0]} may be a folder ${folder[1]} writes in: `) +
+          "vx clears a task's outputs before it runs, so one deletes the other's",
       }
       if (up !== undefined && exclusive)
         throw refusal(
           {
             ...parts,
-            fix: 'give each task its own output path, or set run.rules.exclusiveOutputs: false in .vx/workspace.ts',
+            fix: `give each task its own output path${back}, or set run.rules.exclusiveOutputs: false in .vx/workspace.ts`,
           },
           { code: 'VX_E_OUTPUT_OVERLAP', message: `${head}. ${EXCLUSIVE_OUTPUTS_FIX}` },
         )
@@ -1805,19 +1951,6 @@ function collide(
         ;(up.outputsAddedToBy ??= []).push(...(downGlobs ?? []))
         return
       }
-      // Two spellings: one task may take the other's back. `dist` beside
-      // `d*/y.js` is the common case since a literal reads as a folder. The
-      // wider takes back the narrower: `!gen/**` on a task writing only
-      // `gen/a/**` took back all it writes.
-      // One tree spelled twice (`dist/a` and `dist/a/**`) has no take-back.
-      const aInB = outputTakenBack(ga, [gb])
-      const bInA = outputTakenBack(gb, [ga])
-      const back =
-        ga === gb || (aInB && bInA)
-          ? ''
-          : aInB
-            ? `, or add "!${ga}" to ${b.id}'s outputs.${field}`
-            : `, or add "!${gb}" to ${a.id}'s outputs.${field}`
       throw refusal(
         { ...parts, fix: `give each task its own output path${back}` },
         {
@@ -1838,23 +1971,69 @@ function collide(
 export function outputTakenBack(output: string, negatives: readonly string[]): boolean {
   if (negatives.length === 0) return false
   const neg = takers(negatives)
-  return asTrees([output]).every(
-    (t) =>
-      neg.forms.has(t) ||
-      (neg.root && covers('**', t)) ||
-      underOne(neg.dirs, staticPrefix(t)) ||
-      (isLiteralPattern(t) && neg.trees.some((n) => taskGlob(n).match(t))),
-  )
+  const taken = (t: string): boolean =>
+    neg.forms.has(t) ||
+    (neg.root && covers('**', t)) ||
+    underOne(neg.dirs, staticPrefix(t)) ||
+    neg.wild.some((n) =>
+      isLiteralPattern(t)
+        ? // `!**/gen/**` takes back the folder `src/gen` as `!src/gen/**` does.
+          taskGlob(n).match(t) || (n.endsWith('/**') && within(n, `${t}/**`))
+        : within(n, t),
+    )
+  return braceAlternatives(output).every((alt) => {
+    const trees = asTrees([alt])
+    // `!src/*.gen.ts` over `src/a.gen.ts` means the file.
+    if (namesFile(trees[0]!)) return taken(trees[0]!)
+    return trees.every(taken)
+  })
+}
+
+/** Whether a literal's name ends as a file's does: `a.gen.ts`, not `dist`, `.next` or `v1.2`. */
+function namesFile(glob: string): boolean {
+  return /[^/]\.[a-z][\w-]*$/i.test(glob) && isLiteralPattern(glob)
+}
+
+/**
+ * Whether `glob` names files under the literal `dir` as a folder: `build/A.app/**`
+ * does, and a `*` for the folder's own name when `/**` ends it; `*.ts` in some folder says nothing.
+ */
+function readsUnder(glob: string, dir: string): boolean {
+  if (glob.startsWith(`${dir}/`)) return true
+  const at = glob.endsWith('/**') ? glob.slice(0, -3) : ''
+  return at !== '' && at.split('/').length === dir.split('/').length && within(at, dir)
+}
+
+/** Whether `wide` selects all `narrow` can, segment by segment: a `**` spans any, `*` one, any other only itself. */
+function within(wide: string, narrow: string): boolean {
+  const a = wide.split('/')
+  const b = narrow.split('/')
+  const at = (i: number, j: number): boolean => {
+    if (i === a.length) return j === b.length
+    if (a[i] === '**') {
+      if (i === a.length - 1) return j < b.length
+      return at(i + 1, j) || (j < b.length && at(i, j + 1))
+    }
+    if (j === b.length || b[j] === '**') return false
+    return (
+      (a[i] === '*' ||
+        a[i] === b[j] ||
+        (isLiteralPattern(b[j]!) && taskGlob(a[i]!).match(b[j]!))) &&
+      at(i + 1, j + 1)
+    )
+  }
+  return at(0, 0)
 }
 
 interface Takers {
   size: number
-  trees: readonly string[]
   forms: ReadonlySet<string>
   /** One takes back the whole root. */
   root: boolean
   /** The directories the others take back whole. */
   dirs: ReadonlySet<string>
+  /** Those with a wildcard before their end: each is matched. */
+  wild: readonly string[]
 }
 
 /** A list is asked about every output of its project: its patterns are read once. */
@@ -1867,10 +2046,10 @@ function takers(negatives: readonly string[]): Takers {
   const whole = trees.filter((n) => !WHOLE_ROOT.has(normalizeGlob(n)))
   const made: Takers = {
     size: negatives.length,
-    trees,
     forms: new Set(trees),
     root: whole.length < trees.length,
     dirs: new Set(whole.flatMap((n) => wholeSubtreePrefixes([n])?.[0] ?? [])),
+    wild: whole.filter((n) => !isLiteralPattern(n) && wholeSubtreePrefixes([n]) === null),
   }
   takersOf.set(negatives, made)
   return made
@@ -1982,6 +2161,8 @@ function positives(globs: readonly string[] | undefined): readonly string[] {
 interface Side {
   node: TaskNode
   globs: readonly string[]
+  /** A writer's `!` entries, as `globs` are spelled: what they take whole is no output of its. */
+  back?: readonly string[]
   reads: boolean
   /** The project's root-relative dir for rebased `files` globs. */
   rel?: string
@@ -2027,21 +2208,27 @@ function detectInputOverlaps(
   for (const n of nodes.values()) {
     const declaredOutputs = n.config.outputs
     const inputs = n.config.inputs
-    if (inputs === undefined) continue
     const outFiles = positives(declaredOutputs?.files ?? [])
     const outWs = positives(declaredOutputs?.workspaceFiles ?? [])
     if (outFiles.length > 0) {
       const anchor =
         workspaceRoot === undefined ? undefined : taskGlobOf(relPosix(workspaceRoot, n.projectDir))
-      bucket(n.projectName).push({ node: n, globs: outFiles, reads: false, anchor })
+      bucket(n.projectName).push({
+        node: n,
+        globs: outFiles,
+        back: splitNegations(declaredOutputs!.files ?? []).negative,
+        reads: false,
+        anchor,
+      })
       filesWriters.push(n)
     }
     if (outWs.length > 0) {
-      const side = { node: n, globs: outWs, reads: false }
+      const back = splitNegations(declaredOutputs!.workspaceFiles ?? []).negative
+      const side = { node: n, globs: outWs, back, reads: false }
       rooted.push(side)
       wsWriters.push(side)
     }
-    if (isGroupTask(n)) continue
+    if (inputs === undefined || isGroupTask(n)) continue
     const inFiles = positives(inputs.files)
     const inWs = positives(inputs.workspaceFiles ?? [])
     if (inFiles.length > 0) {
@@ -2098,7 +2285,10 @@ function readsRootedOutputs(
     for (const node of filesWriters) {
       const rel = relPosix(workspaceRoot, node.projectDir)
       const globs = positives(node.config.outputs!.files).map((g) => rootedGlob(rel, g))
-      rooted.push({ node, globs, reads: false, rel, at: taskGlobOf(rel) })
+      const back = splitNegations(node.config.outputs!.files).negative.map((g) =>
+        rootedGlob(rel, g),
+      )
+      rooted.push({ node, globs, back, reads: false, rel, at: taskGlobOf(rel) })
     }
   }
   for (const [i, j] of overlapCandidates(
@@ -2113,6 +2303,8 @@ function readsRootedOutputs(
 /** One reader of another task's output: where the reader's glob reaches it, root-relative. */
 interface Overlap {
   reader: TaskNode
+  /** The reader's input field: each is judged alone, as one may name an ignored output the other does not. */
+  field: 'files' | 'workspaceFiles'
   writer: TaskNode
   /** The fixed prefix of each of the reader's globs, per brace alternative, that meets the output. */
   prefixes: string[]
@@ -2124,7 +2316,11 @@ interface Overlap {
   reach: { glob: string; prefix: string; covers: string[] }[]
   /** The output's brace alternatives, each to be covered by a keying glob. */
   parts: string[]
-  refuse: () => UserError
+  /**
+   * `left`: what the reader's key would do with the writer left out of it (hash
+   * the bytes), or only folded. `waits`: the writer runs after the reader.
+   */
+  refuse: (left: 'keyed' | 'folded' | 'neither', waits: boolean) => UserError
   /** The refusal when the reader depends on the writer unfolded, yet `glob` keys none of the output. */
   unkeyed: (glob: string, unknown: boolean) => UserError
 }
@@ -2161,7 +2357,7 @@ function refuseOverlaps(
     if (refusals === undefined) throw err
     refusals.push(err)
   }
-  const reads = dependencyReads(nodes)
+  const { reads, dependsOn } = dependencyReads(nodes)
   const left = new Map<string, Overlap[]>()
   // Reads of an unfolded dependency's output: they stand only where the
   // reader's glob keys the bytes, which it does not for an output git
@@ -2177,14 +2373,18 @@ function refuseOverlaps(
       )
   }
   if (workspaceRoot === undefined) {
-    for (const list of left.values()) for (const o of list) refuse(o.refuse())
+    for (const list of left.values())
+      for (const o of list) refuse(o.refuse('keyed', dependsOn(o.writer, o.reader)))
     return
   }
   const globs = new Set([...left.keys(), ...decoupled.keys()])
   const asks = [...globs].flatMap((g) => ignoreProbes(g) ?? [])
   const prefixes = new Set<string>()
-  for (const list of left.values()) {
+  for (const [g, list] of left) {
     for (const o of list) for (const p of o.prefixes) if (p !== '') prefixes.add(p).add(`${p}/`)
+    // The output's own folders: `packages/*/dist/**` spells an ignored one too.
+    if (list.some((o) => o.reach.some((r) => wildFolder(r.glob))))
+      for (const d of literalFolders(g)) prefixes.add(d).add(`${d}/`)
   }
   for (const list of decoupled.values()) {
     for (const o of list) {
@@ -2199,24 +2399,69 @@ function refuseOverlaps(
   })
   const named = (p: string): boolean =>
     p !== '' && ignored !== null && (ignored.has(p) || ignored.has(`${p}/`))
-  for (const [g, list] of left) {
-    for (const o of list) if (!pass.has(g) || o.prefixes.some(named)) refuse(o.refuse())
+  // The glob of a reader that leaves the writer out of its key, yet keys
+  // nothing it writes. Not ignored whole: the key waits and hashes the bytes. A
+  // wildcard folder (`d*/o`) may be an ignored `dist` git was not asked about,
+  // and a glob keys no ignored file: held as ignored. Without git nothing is.
+  const blindOf = (g: string, o: Overlap): string | undefined => {
+    if (!pass.has(g) && (ignored === null || !wildFolder(g))) return undefined
+    // A glob in an ignored path keys what it matches; one that is not keys
+    // none of it, unless a keying glob covers the whole output.
+    const blind = o.reach.find((r) => !named(r.prefix))
+    const keyed = (part: string): boolean =>
+      o.reach.some((r) => named(r.prefix) && r.covers.includes(part))
+    return blind === undefined || o.parts.every(keyed) ? undefined : blind.glob
   }
-  for (const [g, list] of decoupled) {
-    // Not ignored whole: the key waits and hashes the bytes. A wildcard folder
-    // (`d*/o`) may be an ignored `dist` git was not asked about, and a glob
-    // keys no ignored file: held as ignored. Without git nothing is ignored.
-    const unknown = !pass.has(g) && ignored !== null && wildFolder(g)
-    if (!pass.has(g) && !unknown) continue
+  for (const [g, list] of left) {
+    // A literal folder after a wildcard (`packages/*/dist/**`) asks for an ignored
+    // output by name as `packages/a/dist/**` does; `**/*` only happens on it.
+    const hidden = literalFolders(g)
+      .filter(named)
+      .map((d) => d.slice(d.lastIndexOf('/') + 1))
+    // A reader whose key folds the writer needs none of its bytes.
+    const spelled = (o: Overlap): boolean =>
+      !dependsOn(o.reader, o.writer) &&
+      o.reach.some((r) => afterWildcard(r.glob).some((seg) => hidden.includes(seg)))
     for (const o of list) {
-      // A glob in an ignored path keys what it matches; one that is not keys
-      // none of it, unless a keying glob covers the whole output.
-      const blind = o.reach.find((r) => !named(r.prefix))
-      const keyed = (part: string): boolean =>
-        o.reach.some((r) => named(r.prefix) && r.covers.includes(part))
-      if (blind !== undefined && !o.parts.every(keyed)) refuse(o.unkeyed(blind.glob, unknown))
+      if (!pass.has(g) || o.prefixes.some(named) || (hidden.length > 0 && spelled(o)))
+        refuse(
+          o.refuse(
+            // What leaving the writer out of the key, or folding it, would do.
+            blindOf(g, o) === undefined ? 'keyed' : pass.has(g) ? 'folded' : 'neither',
+            dependsOn(o.writer, o.reader),
+          ),
+        )
     }
   }
+  for (const [g, list] of decoupled)
+    for (const o of list) {
+      const blind = blindOf(g, o)
+      if (blind !== undefined) refuse(o.unkeyed(blind, !pass.has(g)))
+    }
+}
+
+/** The folders an output's literal start names, outermost first: `a`, `a/dist` of `a/dist/**`. */
+function literalFolders(glob: string): string[] {
+  const out: string[] = []
+  for (const a of alternativesOf(glob)) {
+    let at = ''
+    for (const seg of a.split('/').slice(0, -1)) {
+      const lit = literalPath(seg)
+      if (lit === null) break
+      at = at === '' ? lit : `${at}/${lit}`
+      out.push(at)
+    }
+  }
+  return out
+}
+
+/** The literal segments a glob spells below its first wildcard. */
+function afterWildcard(glob: string): string[] {
+  return alternativesOf(glob).flatMap((a) => {
+    const segs = a.split('/').map((seg) => literalPath(seg))
+    const first = segs.indexOf(null)
+    return first === -1 ? [] : segs.slice(first).filter((seg) => seg !== null)
+  })
 }
 
 /**
@@ -2240,7 +2485,7 @@ function wildFolder(glob: string): boolean {
  */
 function dependencyReads(
   nodes: ReadonlyMap<string, TaskNode>,
-): (reader: TaskNode, writer: TaskNode) => boolean {
+): Record<'reads' | 'dependsOn', (reader: TaskNode, writer: TaskNode) => boolean> {
   const nodeOf = (id: string): TaskNode => nodes.get(id)!
   const deps = new Map<string, Set<string>>()
   const folded = new Map<string, Set<string>>()
@@ -2262,9 +2507,12 @@ function dependencyReads(
     memo.set(root.id, out)
     return out
   }
-  return (reader, writer) =>
-    closure(deps, reader, (n) => n.deps.flatMap((d) => nodes.get(d) ?? [])).has(writer.id) &&
+  const dependsOn = (reader: TaskNode, writer: TaskNode): boolean =>
+    closure(deps, reader, (n) => n.deps.flatMap((d) => nodes.get(d) ?? [])).has(writer.id)
+  const reads = (reader: TaskNode, writer: TaskNode): boolean =>
+    dependsOn(reader, writer) &&
     !closure(folded, reader, (n) => foldedDeps(n, nodeOf).map((c) => c.node)).has(writer.id)
+  return { reads, dependsOn }
 }
 
 /**
@@ -2347,7 +2595,7 @@ function readsOutputs(
     const rooted =
       writer.anchor === undefined || writer.anchor === '' ? go : `${writer.anchor}/${go}`
     let list = found.get(rooted)
-    if (list?.some((o) => o.reader === reader.node) === true) continue
+    if (list?.some((o) => o.reader === reader.node && o.field === field) === true) continue
     // The part of the output in the reader's folder: `*/src/gen` is the reader's
     // `src/gen`, which its `!src/gen` takes back.
     const mine = at === '' ? go : outputWithin(go, reader.rel!, reader.at!)
@@ -2355,8 +2603,12 @@ function readsOutputs(
     // `outputsOverlap` reads a literal as a folder an output may write in:
     // `tsconfig.json` met `**\/dist`. A literal that is a file in the
     // reader's own project meets an output only where the output covers it.
+    const file = namesFile(go)
     const meets = (g: string): boolean =>
       outputsOverlap(g, go) &&
+      // Nor does `**\/*.ts` read a `schema.json/` nobody writes.
+      (!file || outputCovers(g, go) || readsUnder(g, go)) &&
+      !outputTakenBack(g, writer.back ?? []) &&
       (field !== 'files' ||
         at !== '' ||
         (writer.at ?? '') !== '' ||
@@ -2382,11 +2634,12 @@ function readsOutputs(
       // `!out` that takes back the whole entry is refused in turn: name only
       // the other way out.
       const exclude = outputTakenBack(gi.slice(at.length), [out])
-        ? ''
-        : `add ${JSON.stringify(`!${out}`)} to ${reader.node.id}'s inputs.${field}, or `
+        ? undefined
+        : `add ${JSON.stringify(`!${out}`)} to ${reader.node.id}'s inputs.${field}`
       if (list === undefined) found.set(rooted, (list = []))
       list.push({
         reader: reader.node,
+        field,
         writer: writer.node,
         // Every glob that reaches it: `['**/*.js', 'dist/**']` names the
         // ignored `dist` as `{**/*.js,dist/**}` does.
@@ -2399,20 +2652,40 @@ function readsOutputs(
           })),
         ),
         parts: mineParts,
-        refuse: () =>
-          new UserError(
-            `${reader.node.id} reads ${JSON.stringify(gi.slice(at.length))} in inputs.${field}, which matches ` +
-              `${writer.node.id}'s output ${shown} — ` +
+        refuse: (left, waits) => {
+          const [r, w] = [reader.node.id, writer.node.id]
+          const reads = reader.globs.flatMap(alternativesOf)
+          const whole = mineParts.every((m) => outputTakenBack(m, reads))
+          const leave =
+            left !== 'keyed'
+              ? undefined
+              : `leave ${reader.node.deps.includes(w) ? w : 'it'} out of ${r}'s inputs.tasks` +
+                // A key that hashes only some of those bytes replays the others stale.
+                (whole ? '' : ` and name every file it reads there in its inputs.${field}`) +
+                ', so its key hashes those bytes instead'
+          const other = reader.node.deps.includes(w)
+            ? leave
+            : waits
+              ? undefined
+              : leave !== undefined
+                ? `depend on ${w} and ${leave}`
+                : left === 'folded'
+                  ? `depend on ${w}`
+                  : undefined
+          const fixes = [exclude, other].filter((f) => f !== undefined)
+          return new UserError(
+            `${r} reads ${JSON.stringify(gi.slice(at.length))} in inputs.${field}, which matches ` +
+              `${w}'s output ${shown} — ` +
               // "or depend on it" told a task that already did to do it.
-              (reader.node.deps.includes(writer.node.id)
-                ? `it depends on ${writer.node.id}, whose key its own already includes. ` +
-                  `Exclude it: ${exclude}leave ${writer.node.id} out of ` +
-                  `${reader.node.id}'s inputs.tasks, so its key hashes those bytes instead.`
-                : `a task's key must not read the outputs of a task it does not depend on, or whose key it already includes. ` +
-                  `Exclude it: ${exclude}depend on ${writer.node.id} and leave it out of ` +
-                  `${reader.node.id}'s inputs.tasks, so its key hashes those bytes instead.`),
+              (reader.node.deps.includes(w)
+                ? `it depends on ${w}, whose key its own already includes. `
+                : waits
+                  ? `${w} waits for it, so it reads what the run before wrote. `
+                  : `a task's key must not read the outputs of a task it does not depend on, or whose key it already includes. `) +
+              `Exclude it: ${fixes.length > 0 ? fixes.join(', or ') : 'drop that entry'}.`,
             'VX_E_INPUT_IS_OUTPUT',
-          ),
+          )
+        },
         unkeyed: (glob, unknown) => {
           const fixes = [
             // A name with no folder of its own (`**/*.gen.ts`) is walked nowhere: only folding keys it.
@@ -2460,7 +2733,22 @@ function outputWithin(output: string, rel: string, at: string): string {
   return segs.length === dirs.length ? `${at}/**` : `${at}/${segs.slice(dirs.length).join('/')}`
 }
 
-function detectCycle(nodes: Map<string, TaskNode>): void {
+/** The packages without the task that a `^task` edge of a loop passed through, or none. */
+function passedThrough(from: TaskNode, to: TaskNode, packages: PackageGraph): string[] {
+  const came = new Map<string, string | undefined>([[from.projectName, undefined]])
+  for (const at of came.keys())
+    for (const d of packages.directDeps(at)) {
+      if (d === to.projectName) {
+        const way: string[] = []
+        for (let p = at; p !== from.projectName; p = came.get(p)!) way.unshift(p)
+        return way
+      }
+      if (!came.has(d)) came.set(d, at)
+    }
+  return []
+}
+
+function detectCycle(nodes: Map<string, TaskNode>, packages?: PackageGraph): void {
   // Iterative DFS over a Uint8Array of colors by node index: recursion
   // overflows on deep chains, and Map lookups dominated. 0 = WHITE, the
   // zero-init default.
@@ -2495,9 +2783,20 @@ function detectCycle(nodes: Map<string, TaskNode>): void {
           const path: string[] = []
           for (let i = 0; i < stack.length; i += 2) path.push(idsArr[stack[i]!]!)
           const startInPath = path.indexOf(idsArr[depIdx]!)
-          const cycle = [...path.slice(startInPath), idsArr[depIdx]!].join(' -> ')
+          const loop = [...path.slice(startInPath), idsArr[depIdx]!]
+          let through = false
+          const cycle = loop.map((id, i) => {
+            const [from, to] = [nodes.get(id)!, nodes.get(loop[i + 1] ?? '')]
+            const way =
+              packages === undefined || to === undefined || from.projectName === to.projectName
+                ? []
+                : passedThrough(from, to, packages)
+            through ||= way.length > 0
+            return way.length > 0 ? `${id} -> (${way.join(' -> ')})` : id
+          })
           throw new UserError(
-            `dependsOn cycle: ${cycle} — remove one edge of the loop`,
+            `dependsOn cycle: ${cycle.join(' -> ')} — remove one edge of the loop` +
+              (through ? '; the packages in parentheses lack the task and pass it on' : ''),
             'VX_E_CYCLE',
           )
         }

@@ -256,6 +256,8 @@ interface Plan {
   /** When each live worker is next given work. */
   readonly next: Map<Worker, number>
   readonly end: number
+  /** How much later it ends for the tasks it starts past a worker's cores (`plan3`): `end` counts none of it. */
+  readonly crowd?: number
   readonly held: number
   /** Per task, the worker it is planned on (see Slot.tag), NaN when none. */
   readonly tags?: Float64Array
@@ -304,6 +306,8 @@ export class Engine {
   private readonly state: Uint8Array
   private readonly left: Int32Array
   private readonly progress: Float64Array
+  /** How long each task has run by the clock: more than `progress` on a worker filled past its cores. */
+  private readonly onClock: Float64Array
   /** Handed over to run at least once (gated). */
   private readonly handed: Uint8Array
   /** Done as a likely hit (`assume`), not yet known to be one. */
@@ -363,7 +367,7 @@ export class Engine {
 
   constructor(
     g: EngineGraph,
-    private readonly sizes: readonly EngineSize[],
+    private sizes: readonly EngineSize[],
     opts: EngineOptions = {},
   ) {
     const n = (this.n = g.deps.length)
@@ -456,6 +460,7 @@ export class Engine {
     this.state = new Uint8Array(n)
     if (!this.gated) for (let i = 0; i < n; i++) if (this.left[i] === 0) this.state[i] = READY
     this.progress = new Float64Array(n)
+    this.onClock = new Float64Array(n)
     this.handed = new Uint8Array(n)
     this.guessed = new Uint8Array(n)
     this.doneAt = new Float64Array(n)
@@ -610,6 +615,7 @@ export class Engine {
     if (q !== undefined) this.plat[i] = q
     this.unplace(i)
     this.progress[i] = 0
+    this.onClock[i] = 0
     this.cUse[i] = NaN
     this.timed[i] = 0
     this.state[i] = READY
@@ -622,7 +628,10 @@ export class Engine {
       for (const w of this.workers) {
         if (w.leftAt !== undefined || w.run.size === 0) continue
         const s = Math.max(1, this.loadUse(w) / w.cores)
-        for (const j of w.run) this.progress[j]! += dt / s
+        for (const j of w.run) {
+          this.progress[j]! += dt / s
+          this.onClock[j]! += dt
+        }
       }
     this.t = Math.max(this.t, t)
   }
@@ -647,7 +656,11 @@ export class Engine {
   }
 
   /** What task `i`'s command took says of this run: its speed against history, or what an unmeasured task takes. */
-  private time(i: number, took: number): void {
+  private time(i: number, ms: number): void {
+    // The stretch the plan itself caused is no speed of the machine: the
+    // forecast adds it again wherever it fills a worker past its cores.
+    const clock = this.onClock[i]!
+    const took = clock > 0 ? (ms * this.progress[i]!) / clock : ms
     this.timed[i] = 2
     // only an unmeasured task's time is a draw of what an unmeasured task takes
     if (this.kms[i] == null) {
@@ -706,6 +719,7 @@ export class Engine {
     for (const i of [...x.run, ...x.reserved]) {
       this.state[i] = READY
       this.progress[i] = 0
+      this.onClock[i] = 0
       this.onWorker[i] = -1
     }
     x.run.clear()
@@ -1450,6 +1464,7 @@ export class Engine {
     const st = new Float64Array(n).fill(-1)
     const on: (Slot | undefined)[] = Array.from({ length: n })
     let end = t
+    let crowd = 0
     let open = 0
     const todo: number[] = []
     for (let x = 0; x < n; x++) {
@@ -1533,7 +1548,8 @@ export class Engine {
     }
     // the run's lateness c more cores on [S, F) add by stretching the tasks already on s: past its cores, every
     // task there runs slower (the sim's and a machine's sharing), and one on the critical path ends the run later.
-    // Only one running or started now: one the plan starts later is planned again then, beside what runs. On a
+    // Only one running or started now, or any while c starts now, as it cannot be moved again then: one the plan
+    // starts later is planned again then, beside what runs. On a
     // worker asked now, a task starting as it joins counts those starting with it: the ask is made now, and
     // two that fit on one by history's cores but stretch each other's run past its end need two (blog's vx PR:
     // 93.0 s on two smalls, 90.1 s asking the third at once)
@@ -1547,7 +1563,7 @@ export class Engine {
       if (!over) return 0
       let p = 0
       for (const j of s.mem) {
-        if (st[j]! > from + 1e-6) continue
+        if (st[j]! > from + 1e-6 && S > t + 1e-6) continue
         const a = Math.max(S, st[j]!)
         const b = Math.min(F, fin[j]!)
         if (b <= a + 1e-6) continue
@@ -1723,6 +1739,9 @@ export class Engine {
         } else
           for (; k < T.length && (T[k]! < end || T[k]! <= r); k++)
             if (!fits1(s, L[k]!, c)) return false
+        // unstretched to its end, not only as it starts
+        for (let j = at(T, r); j < T.length - 1 && T[j]! < end; j++)
+          if (L[j]! + c > s.cores + 1e-9) return false
         if (!allowed(s) || refusedNow(s, r)) return false
         if (ext0 && addedHold(s, r, end, c) > 1e-6) return false
         if (risk(s, r, end, c, sdi, i) > 1e-6) return false
@@ -1812,6 +1831,7 @@ export class Engine {
           asks.push([bz, ask])
           askFor.push(i)
           bs = s
+          bC = 0
           bS = Math.max(r, joinAt)
           bK = Infinity
           bF = bS + ez
@@ -1853,6 +1873,7 @@ export class Engine {
       st[i] = bS
       on[i] = bs
       open--
+      crowd += bC
       if (bF + this.aft[i]! > end) end = bF + this.aft[i]!
     }
     const start: [number, number][] = []
@@ -1876,7 +1897,7 @@ export class Engine {
     for (const s of slots)
       if (s.tag !== undefined && s.tag < 0 && s.tag > -1e5)
         firstX[-1 - s.tag] = s.first + (s.guess ?? 0)
-    return { asks, start, next, end: open > 0 ? Infinity : end, held, tags, firstX, askFor }
+    return { asks, start, next, end: open > 0 ? Infinity : end, crowd, held, tags, firstX, askFor }
   }
 
   /**
@@ -2933,6 +2954,36 @@ export class Engine {
       const r2 = best()
       if (better(r2.p, r.p)) r = r2
       else soon = false
+    }
+    // a worker asked once some joined earns its startup only when the run ends sooner with it: the plan's own asks
+    // were never judged against none (real runs: 0.49 workers a run joined for nothing, 0.16 with this). Not while
+    // a task's time is unknown: the plan's end is a guess then
+    if (
+      !big &&
+      this.workers.some((w) => w.joinedAt !== undefined) &&
+      (r.extra.some((x) => x > 0) || r.p.asks.some(([, at]) => at <= t + 1e-6))
+    ) {
+      let measured = true
+      for (let i = 0; i < n && measured; i++)
+        if (state[i] !== DONE && this.kms[i] == null) measured = false
+      if (measured) {
+        const all = this.sizes
+        const live = all.map(() => 0)
+        for (const w of this.live()) live[w.size]!++
+        this.sizes = all.map((z, k) => ({ ...z, max: Math.min(z.max, live[k]!) }))
+        const was = soon
+        soon = false
+        let q = best()
+        soon = true
+        const q2 = best()
+        if (better(q2.p, q.p)) q = q2
+        this.sizes = all
+        const ends = (p: Plan): number => p.end + (p.crowd ?? 0)
+        if (ends(q.p) <= ends(r.p) + 1e-6) {
+          r = q
+          soon = q === q2
+        } else soon = was
+      }
     }
     // idle workers: a joined one leaves when the run without it ends no later and holds no more, unless it holds
     // what a task to come reads, or the run cannot ask for its size while its platform has work left

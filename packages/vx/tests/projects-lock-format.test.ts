@@ -1,4 +1,4 @@
-// `.vx/projects.lock` v10: every distinct task once under a pointer that is
+// `.vx/projects.lock` v11: every distinct task once under a pointer that is
 // the hash of its JSON, the JSON under its first holder, so git merges edits
 // to different projects and the same projects lock to the same text.
 
@@ -69,7 +69,11 @@ it('writes the header, then each project with its task names, pointers, and each
   const web = lines.indexOf('@acme/web\t{"path":"apps/web"}')
   expect(Math.min(ui, web)).toBe(1)
   const own = lines.slice(ui + 1, ui < web ? web : undefined)
-  expect(own.filter((l) => l.startsWith('\t'))).toEqual(['\tbuild', '\tlint', '\ttest'])
+  expect(own.filter((l) => l.startsWith('\t'))).toEqual([
+    '\tbuild\tso63',
+    '\tlint\tso63',
+    '\ttest\tso63',
+  ])
 })
 
 it('orders projects by the hash of their name, so two new ones seldom land side by side', () => {

@@ -187,6 +187,17 @@ export function getIngested(ix: StoreIndex, hash: string): Promise<CacheEntry | 
   return guard(ix, () => readEntry(ix, hash))
 }
 
+/**
+ * Names the copy an entry is (`CacheLayer.copyOf`): its files' sizes, modes
+ * and saved times, which an upload and a download carry whole.
+ */
+export function copyName(entry: CacheEntry): string {
+  const rows = (entry.outputRows ?? []).map(
+    (r) => `${r.path}\0${r.size}\0${r.mode}\0${Math.floor(r.mtimeMs)}\0`,
+  )
+  return Bun.hash.xxHash3(rows.sort().join('')).toString(16)
+}
+
 async function readEntry(ix: StoreIndex, hash: string): Promise<CacheEntry | null> {
   const row = ix.selectEntry.get(hash) as EntryRow | null
   if (row === null) return null

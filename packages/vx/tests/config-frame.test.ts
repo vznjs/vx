@@ -244,6 +244,43 @@ describe('configErrorFrame', () => {
     )
   })
 
+  // The first text of the name was marked, wherever it stood.
+  it('frames a key at its own level, past a sibling, a comment and a string', async () => {
+    const own = path.join(dir, 'own')
+    await mkdir(path.join(own, '.vx'), { recursive: true })
+    const ws = path.join(own, '.vx', 'workspace.ts')
+    await writeFile(
+      ws,
+      "export default {\n  cache: {\n    concurrency: { upload: 4 },\n    upload: { failures: 'x' },\n  },\n}\n",
+    )
+    const cfg = path.join(own, 'vx.config.ts')
+    await writeFile(
+      cfg,
+      `const quoted = "it's { tasks: 1 }"
+export default defineProject({
+  tasks: {
+    /* build: {}, */
+    dev: { exec: { command: \`x \${{ build: 1 }}\`, env: { define: { build: '1' } } } },
+    build: {
+      // inputs: { files: ['**'] }, exec: {},
+      ...(process.env.CI && { cache: true }),
+      exec: { command: 'x {, inputs: y' },
+      inputs: { files: 'src' },
+    },
+  },
+})
+`,
+    )
+    const at = (m: string) => configErrorFrame(m, own)?.split('\n')[0]?.split(' ')[0]
+    expect(at(`${ws}: \`cache.upload.failures\` must be one of 'ci'`)).toBe(
+      '.vx/workspace.ts:4:15:',
+    )
+    expect(at(`${cfg}: tasks.build.inputs.files must be an array`)).toBe('vx.config.ts:10:17:')
+    expect(at(`${cfg}: tasks.build.cache must be a boolean`)).toBe('vx.config.ts:8:31:')
+    // CONTROL: one the task leaves out is still framed at the task.
+    expect(at(`${cfg}: tasks.build.outputs is required`)).toBe('vx.config.ts:6:5:')
+  })
+
   // Unplaced, each printed the config's absolute path and no line.
   it('frames a top-level value JSON cannot carry, and a config that is no object', async () => {
     const top = path.join(dir, 'top', 'vx.config.ts')
@@ -745,7 +782,7 @@ describe('vx lock prints a config refusal with its frame', () => {
       expect(err.match(/^✗ vx lock {2}also refused$/gm)).toHaveLength(4)
       for (const name of ['b', 'c', 'd', 'e'])
         expect(err).toContain(`packages/${name}/vx.config.mjs:1:60`)
-      expect(err).toContain('✗ vx lock  2 more configs refused; fix these, then run vx lock again')
+      expect(err).toContain('✗ vx lock  2 more refusals; fix these, then run vx lock again')
     } finally {
       await rm(root, { recursive: true, force: true })
     }
@@ -798,7 +835,7 @@ describe('vx lock prints a config refusal with its frame', () => {
       })
       expect(r.exitCode).toBe(1)
       const err = r.stderr.toString()
-      expect(err).toContain('✗ vx lock  34 more configs refused; fix these, then run vx lock again')
+      expect(err).toContain('✗ vx lock  34 more refusals; fix these, then run vx lock again')
       // Before: one ask per task built alone, 41.
       const asks = (await Bun.file(log).text()).split('\n').filter(Boolean)
       expect(asks.length).toBeLessThanOrEqual(2)

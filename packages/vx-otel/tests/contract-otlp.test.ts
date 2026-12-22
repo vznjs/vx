@@ -99,6 +99,7 @@ const TASK: Required<TaskTelemetry> = {
   blockedBy: 'b#build',
   timedOut: true,
   allowed: true,
+  failReason: 'cache save failed',
   outputsMissing: ['dist/**'],
   carried: true,
   otherPlatform: { needs: ['darwin-arm64'], host: 'linux-x64' },

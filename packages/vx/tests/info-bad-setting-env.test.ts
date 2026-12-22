@@ -101,6 +101,27 @@ describe('vx info under a setting variable vx refuses', () => {
   )
 })
 
+describe('vx info under a branch or scope name every run refuses', () => {
+  // Any string to the settings table, so info showed both as fine.
+  it.each([
+    ['VX_BASE_BRANCH', 'baseBranch', 'origin/main', "must be a branch name like 'main'"],
+    ['VX_CACHE_SCOPE', 'cache.scope', 'feat/a b?', 'must be a scope name'],
+  ])(
+    '%s',
+    (name, setting, value, why) => {
+      const f = JSON.parse(vx({ [name]: value }, 'info', '--format', 'json').out) as {
+        settings: Record<string, unknown>
+      }
+      expect(f.settings[setting]).toEqual({
+        value,
+        source: 'env',
+        refused: expect.stringContaining(`${name} ${why}`),
+      })
+    },
+    TIMEOUT,
+  )
+})
+
 describe('a refused setting variable its flag beats', () => {
   it(
     'is not judged: the flag wins, as `VX_CACHE_POLICY` already did',

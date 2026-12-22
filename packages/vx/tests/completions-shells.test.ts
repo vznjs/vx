@@ -46,6 +46,8 @@ async function zshCalls(
     [
       'compadd() { print -r -- "compadd $*" }',
       'compdef() { print -r -- "compdef $*" }',
+      '_files() { print -r -- files }',
+      'compset() { print -r -- "compset $*" }',
       how === 'autoload'
         ? [
             `fpath=(${fn} $fpath)`,
@@ -69,6 +71,22 @@ describe.skipIf(ZSH === null)('zsh', () => {
     expect([flag.length, flag[0]!.split(' ').includes('--concurrency')]).toEqual([1, true])
   })
 
+  // Tab gave no file anywhere vx had nothing to offer, and offered vx's own
+  // flags after `--`, where every word is the task's.
+  it('completes files after --, for a path and for a plain word, and a value after =', async () => {
+    const ask = (words: string[], tag: string): Promise<string[]> =>
+      zshCalls('autoload', ['vx', 'run', ...words], tag)
+    expect(await ask(['t', '--', '--f'], 'after-dashes')).toEqual(['files'])
+    expect(await ask(['--cache-dir', 'p/w'], 'path-flag')).toEqual(['files'])
+    expect((await ask(['--', 'src/fo'], 'forwarded')).at(-1)).toBe('files')
+    expect((await ask(['./pack'], 'plain')).at(-1)).toBe('files')
+    expect(await ask(['--profile=p/w'], 'path-eq')).toEqual(['compset -P *=', 'files'])
+    expect(await ask(['--format='], 'value-eq')).toEqual([
+      'compset -P *=',
+      'compadd -- pretty json',
+    ])
+  })
+
   it('sourced, it registers itself (control)', async () => {
     expect(await zshCalls('source', [], 'sourced')).toEqual(['compdef _vx vx'])
   })
@@ -89,5 +107,11 @@ describe.skipIf(FISH === null)('fish', () => {
       ['--concurrency'],
       ['clean'],
     ])
+    // Files wherever vx has nothing to offer; a path flag offers only them.
+    await Bun.write(path.join(dir, 'pkg', 'web', 'x'), '')
+    const at = (line: string): string[] => ask(line.replaceAll('pkg/', `${dir}/pkg/`))
+    for (const line of ['vx run --cache-dir pkg/w', 'vx run t -- pkg/w', 'vx run --profile=pkg/w'])
+      expect([line, at(line).join().endsWith('pkg/web/')]).toEqual([line, true])
+    expect(ask('vx run t -- --f')).toEqual([])
   })
 })

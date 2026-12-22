@@ -5,8 +5,15 @@
 // read names the exact scope it wants.
 
 import { type Access, type Authorize, errorJson, notAllowed, Refusal } from '@vzn/vx-devtools'
-import { isCount, isHash, LIMIT_HEADERS, SCOPE_HEADER } from './protocol.js'
-import { blobName, type Blobs } from './store.js'
+import {
+  DURATION_HEADER,
+  isCount,
+  isHash,
+  LIMIT_HEADERS,
+  parseDuration,
+  SCOPE_HEADER,
+} from './protocol.js'
+import { blobName, type Blobs, type Held } from './store.js'
 
 /** What an operator may set; each defaults, and a backend may cap them. */
 export interface Limits {
@@ -169,8 +176,7 @@ export function createCacheServer(opts: ServerOptions): (req: Request) => Promis
       headers: {
         // Bun.serve drops Content-Length from a streamed body and sends it
         // chunked, whose clean end says nothing of a body cut short.
-        'vx-size': String(blob.size),
-        'content-length': String(blob.size),
+        ...heldHeaders(blob),
         'content-type': 'application/octet-stream',
         'cache-control': cacheOf(at),
       },
@@ -179,13 +185,12 @@ export function createCacheServer(opts: ServerOptions): (req: Request) => Promis
 
   /** Turbo's `HEAD /v8/artifacts/<hash>`: whether a scope named holds it, and its size, with no bytes. */
   async function exists(req: Request, hash: string): Promise<Response> {
-    const found = await firstHeld(req, hash, (name) => blobs.size(name))
+    const found = await firstHeld(req, hash, (name) => blobs.head(name))
     if (found === undefined) return new Response(null, { status: 404 })
-    const { held: size, at } = found
+    const { held, at } = found
     return new Response(null, {
       headers: {
-        'vx-size': String(size),
-        'content-length': String(size),
+        ...heldHeaders(held),
         'cache-control': cacheOf(at),
       },
     })
@@ -211,17 +216,17 @@ export function createCacheServer(opts: ServerOptions): (req: Request) => Promis
   async function check(req: Request): Promise<Response> {
     const access = await authorize(req)
     const { hashes, scopes } = await queryOf(req, limits.maxCheckHashes)
-    const sizes = await Promise.all(
+    const found = await Promise.all(
       hashes.map((hash) =>
         Promise.all(
-          scopes.map((s) => nameOf(access, s, hash).then((name) => read(blobs.size(name)))),
+          scopes.map((s) => nameOf(access, s, hash).then((name) => read(blobs.head(name)))),
         ),
       ),
     )
     const held = Object.fromEntries(
       hashes.map((hash, i) => {
-        const at = sizes[i]!.findIndex((size) => size !== null)
-        return [hash, at < 0 ? null : { size: sizes[i]![at], scope: scopes[at] }]
+        const at = found[i]!.findIndex((held) => held !== null)
+        return [hash, at < 0 ? null : { ...found[i]![at], scope: scopes[at] }]
       }),
     )
     return Response.json(held)
@@ -242,12 +247,13 @@ export function createCacheServer(opts: ServerOptions): (req: Request) => Promis
     if (length > limits.maxUploadBytes) {
       throw new Refusal(413, `an upload is at most ${limits.maxUploadBytes} bytes`)
     }
-    if ((await read(blobs.size(name, true))) !== null) {
+    if ((await read(blobs.head(name, true))) !== null) {
       await req.body?.cancel()
-      return new Response(null, { status: 204 })
+      // Not these bytes: two builds of one key may differ.
+      return new Response(null, { status: 204, headers: { 'vx-held': '1' } })
     }
     try {
-      await blobs.put(name, req.body ?? new Blob([]).stream(), length)
+      await blobs.put(name, req.body ?? new Blob([]).stream(), length, durationOf(req))
     } catch (err) {
       if (err instanceof Refusal) throw err
       // A client that left mid-body (a cancelled run, a dropped link) fails
@@ -313,6 +319,17 @@ export function createCacheServer(opts: ServerOptions): (req: Request) => Promis
 }
 
 const message = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+
+/** What a read names of a blob: its size, and its task's time when the bucket keeps it. */
+const heldHeaders = (held: Held): Record<string, string> => ({
+  'vx-size': String(held.size),
+  'content-length': String(held.size),
+  ...(held.durationMs === undefined ? {} : { [DURATION_HEADER]: String(held.durationMs) }),
+})
+
+/** The task's time an upload names; one that is no count is not kept. */
+const durationOf = (req: Request): number | undefined =>
+  parseDuration(req.headers.get(DURATION_HEADER))
 
 async function readJson(req: Request, max: number): Promise<unknown> {
   if (!/^application\/json\b/i.test(req.headers.get('content-type') ?? '')) {

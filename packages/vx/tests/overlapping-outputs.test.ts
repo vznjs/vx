@@ -657,7 +657,7 @@ describe('overlapping outputs: a dependant that passes on a retry', () => {
         expect(tree(ws.app)).toEqual(want)
         // The copies kept for the retry are gone with it.
         const left = await readdir(path.join(ws.root, '.vx', 'tmp')).catch(() => [])
-        expect(left.filter((n) => /-f[0-9a-z]+$/.test(n))).toEqual([])
+        expect(left.filter((n) => /-found[0-9a-z]+$/.test(n))).toEqual([])
         await rm(ws.root, { recursive: true, force: true })
       }
     },

@@ -65,6 +65,7 @@ import {
   declaredTask,
   foldedDeps,
   isGroupTask,
+  observesKey,
   keyedDeps,
   markSurfacedDeps,
   runGraph,
@@ -138,6 +139,7 @@ import {
   type ExecuteArgs,
   type RunContext,
 } from './execute-task.js'
+import { DependencyClosure } from './dependency-closure.js'
 import { executeArgsOf } from './execute-args.js'
 import { excludedTaint } from './excluded-keys.js'
 import { dependedOn, keyUpstream, laterWritersOf, tasksUnder } from './upstream.js'
@@ -170,6 +172,7 @@ import {
   buildAdmission,
   executorDemand,
   executorFailedOn,
+  type ExecutorFailure,
   executorLabel,
   resolveExecutors,
   teardownPlugins,
@@ -196,7 +199,7 @@ import {
   terminateChildren,
   unlessStopped,
 } from './signals.js'
-import { CYCLE_INTERRUPT, runStop } from './run-stop.js'
+import { CYCLE_KEEP_STARTING, endsCycle, runStop, stoppedUploadsMs } from './run-stop.js'
 import {
   hasPooledExecutor,
   placeTasks,
@@ -236,6 +239,7 @@ import {
   hasEnded,
   disposeServers,
   failServer,
+  forgetServer,
   holdServers,
   keyedServers,
   onServerExit,
@@ -244,8 +248,9 @@ import {
   stopServer,
   takeExitNotes,
   takeHeldServers,
+  starting,
 } from './persistent.js'
-import { serverKey } from './persistent-task.js'
+import { awaitStarted, serverKey } from './persistent-task.js'
 import {
   type GraphHistory,
   isDistributionGraph,
@@ -255,7 +260,13 @@ import {
 } from './run-artifacts.js'
 import { createSaveLane } from './save-lane.js'
 import { commandWindows } from './command-windows.js'
-import type { CoreRunOptions, HeldPersistent, RunOptions, RunSummary } from './options.js'
+import type {
+  CoreRunOptions,
+  HeldPersistent,
+  RunOptions,
+  RunSummary,
+  ServerOut,
+} from './options.js'
 import { withRunSettings } from './run-settings.js'
 import { KeyedTasks } from './upstream-inputs.js'
 import { backdateOutputs } from './input-recheck.js'
@@ -612,20 +623,25 @@ async function runOnBus(
   let prepared: PreparedRun
   try {
     for (;;) {
-      try {
-        prepared = await step('vx:load', () => prepareRunLocked(options, log, takeRunLock, true))
+      // The sentinel is caught inside the step: a load thrown away is no failed row.
+      const loaded = await step('vx:load', () =>
+        prepareRunLocked(options, log, takeRunLock, true).catch((err: unknown) => {
+          if (err === LOADED_BEFORE_WAIT) return undefined
+          throw err
+        }),
+      )
+      if (loaded !== undefined) {
+        prepared = loaded
         break
-      } catch (err) {
-        // The load before the lock (the worktree's file list, the lock files,
-        // the configs, the CLI's own discovery among them) is as old as the
-        // wait: a file saved while another run held the turn was not in it,
-        // and this run called its task up to date over the old output. Loaded
-        // again, holding the turn; what the user selected stands.
-        if (err !== LOADED_BEFORE_WAIT) throw err
-        if (options.handoff !== undefined) {
-          const { discovered: _, staged: __, ...handoff } = options.handoff
-          options = { ...options, handoff }
-        }
+      }
+      // The load before the lock (the worktree's file list, the lock files,
+      // the configs, the CLI's own discovery among them) is as old as the
+      // wait: a file saved while another run held the turn was not in it,
+      // and this run called its task up to date over the old output. Loaded
+      // again, holding the turn; what the user selected stands.
+      if (options.handoff !== undefined) {
+        const { discovered: _, staged: __, ...handoff } = options.handoff
+        options = { ...options, handoff }
       }
     }
   } catch (err) {
@@ -735,6 +751,7 @@ async function runOnBus(
     undefined,
     undefined,
     terminal === null ? undefined : () => terminal.holdStatus(),
+    options.handoff?.secretAnswers,
   )
   const remotesClosed = await openRemotes(prepared.remotes, ciContext.ci, secrets)
   // Each plugin measure's last (`ctx.measure`), kept with the run's history.
@@ -750,6 +767,7 @@ async function runOnBus(
       cache: prepared.cacheFor,
       ci: ciContext.ci,
       branch: prepared.branch(),
+      forwardsArgs: (options.forwardArgs?.length ?? 0) > 0,
       secrets,
       step,
       signal: signals.held?.signal,
@@ -776,6 +794,9 @@ async function runOnBus(
   // up; the rest go now, before anything binds their ports. A stop meanwhile
   // ends the run here, having run nothing.
   const heldBefore = takeHeldServers(options.handoff?.keep?.servers, nodes, options.forwardArgs)
+  // The kept servers whose key moved since they started: for good, since the
+  // process may still be on its way back when the edit is undone.
+  const outrun = new Set<string>()
   const keyedHeld: ReadonlySet<string> =
     options.handoff?.holdPersistent === true ? keyedServers(nodes) : new Set()
   for (const server of heldBefore.kept.values()) server.out.bus = bus
@@ -867,6 +888,8 @@ async function runOnBus(
           policy: downloadPolicy,
           localPlaced,
           remoteOnly: placements.remoteOnly,
+          executors: placements.executors,
+          cleanOutputs: workspaceCleanOf(hashCache),
         })
 
   // `run.timeout` (ms), for any task WITHOUT its own `exec.timeout`.
@@ -881,10 +904,13 @@ async function runOnBus(
     held: signals.held,
     ...(terminal !== null ? { drained: () => terminal.drained() } : {}),
     teardowns: prepared.plugins.filter((p) => p.teardown).length,
-    onStop: () => {
+    onStop: (reason) => {
       log.runStop?.()
       stopRuntimeProbes(hashCache.runtime, hashCache.workspaceRuntime)
-      cache.stopUploads?.()
+      // What finished goes out once the sweep has judged it (`vx:uploads`); an
+      // interrupted watch cycle starts its next one at once.
+      if (endsCycle(reason)) cache.stopUploads?.()
+      else cache.stopReads?.()
       keeper?.stop()
     },
   })
@@ -1114,7 +1140,11 @@ async function runOnBus(
     // too, so it may write a mutable input while it is described.
     for (const id of heldBefore.kept.keys()) {
       const node = nodes.get(id)!
-      windows.open(id, node.projectDir, commandWriteReach(node, workspaceRoot))
+      windows.open(
+        id,
+        node.projectDir,
+        commandWriteReach(node, workspaceRoot, nestedDirsByProject.get(node.projectName) ?? []),
+      )
     }
 
     // A requested group has no output of its own: surface its same-project
@@ -1152,16 +1182,21 @@ async function runOnBus(
     let counted: ReadonlyMap<string, number> | undefined = prepared.dependents
     const blocksNow = (): ReadonlyMap<string, number> =>
       (counted ??= graphCounts(nodes, hashCache.folds, hashCache.graph))
-    // Every row's `usual` and the forecast's timings: history read once, on the
-    // first row that asks, so a run that executes nothing never reads it, and
-    // early rows are not left without one.
-    let p50s: ReadonlyMap<string, number> | undefined
-    const p50sNow = (): ReadonlyMap<string, number> => {
-      if (p50s !== undefined) return p50s
+    // Local short-circuit: derive every stable, cacheable, locally-read task's
+    // key and probe local once. Confirmed hits become the restore tier, run
+    // ahead of their deps as slot backfill; execute reuses each probe. Off:
+    // both maps are empty.
+    // Set below, once the keys are taken: a row may ask before.
+    let shortCircuit: ShortCircuit = emptyShortCircuit()
+    // Every row's `usual` and the forecast's timings: history read on the
+    // first row that asks, so a run that executes nothing never reads it. A
+    // row asks for the tasks not known to replay: after one edit in 200
+    // projects, 3 of 600. The forecast, or a replayed task's row, asks for all.
+    const readP50s = (known: (id: string) => boolean): ReadonlyMap<string, number> => {
       const ids: string[] = []
-      for (const n of nodes.values()) if (!isGroupTask(n)) ids.push(n.id)
+      for (const n of nodes.values()) if (!isGroupTask(n) && !known(n.id)) ids.push(n.id)
       try {
-        p50s = new LocalHistoryProvider(
+        return new LocalHistoryProvider(
           indexDb(prepared.localCache),
           undefined,
           prepared.branch(),
@@ -1169,15 +1204,27 @@ async function runOnBus(
         ).p50sNow(ids)
       } catch {
         // History is observability: an unreadable one knows no task.
-        p50s = new Map()
+        return new Map()
       }
-      return p50s
+    }
+    let p50s: ReadonlyMap<string, number> | undefined
+    const p50sNow = (): ReadonlyMap<string, number> => (p50s ??= readP50s(() => false))
+    let ranP50s: { left: ReadonlySet<string>; of: ReadonlyMap<string, number> } | undefined
+    const usualOf = (id: string): number | undefined => {
+      if (p50s === undefined) {
+        if (ranP50s === undefined) {
+          const left = new Set(shortCircuit.restoreTier)
+          ranP50s = { left, of: readP50s((n) => left.has(n)) }
+        }
+        if (!ranP50s.left.has(id)) return ranP50s.of.get(id)
+      }
+      return p50sNow().get(id)
     }
     // The live rows' `cpu` and `mem`; it looks only once the live list asks.
     const liveUsage = createLiveUsage()
     const runContext = {
       blocks: blocksNow,
-      usual: (id: string) => p50sNow().get(id),
+      usual: usualOf,
       usage: liveUsage.usage,
       ...(footers.length > 0 ? { executorRows: () => footers.flatMap(reports.footer) } : {}),
       ...(placers.length > 0
@@ -1240,6 +1287,7 @@ async function runOnBus(
     // execution. The layer ingests hits locally and dedups, so execute-task's
     // `cache.get` awaits the in-flight promise (one GET per key).
     let prefetchDone: Promise<void> = Promise.resolve()
+    const graphDone = Promise.withResolvers<void>()
     /** `--profile`'s run events beside the tasks: the cache probe's. */
     const runSpans: Record<string, unknown>[] = []
     // A remote that is read answers which tasks it holds: demand settles
@@ -1265,16 +1313,12 @@ async function runOnBus(
           concurrency: options.downloadConcurrency ?? networkConcurrency(),
           remoteRead: policy.remoteRead,
           remoteWrite: policy.remoteWrite,
+          ended: graphDone.promise,
           spans: options.profile === undefined ? undefined : runSpans,
         }),
       )
     }
 
-    // Local short-circuit: derive every stable, cacheable, locally-read task's
-    // key and probe local once. Confirmed hits become the restore tier, run
-    // ahead of their deps as slot backfill; execute reuses each probe. Off:
-    // both maps are empty.
-    let shortCircuit: ShortCircuit = emptyShortCircuit()
     // Before any key: what an up-front key answers for from (upstream-inputs.ts).
     const keyedTasks = new KeyedTasks(
       nodes,
@@ -1299,10 +1343,18 @@ async function runOnBus(
       [...nodes.values()].some(
         (n) => n.config.exec?.persistent !== undefined && !n.requested && n.surfaced !== true,
       )
+    const placedElsewhere = [...placements.executors.values()].some(
+      (e) => e.capabilities?.remote === true,
+    )
     // A remote may still hold what an empty local store does not: the
     // prefetch asks it, and no confirmed miss warms the sandbox early.
     if (coldLocal && !remote && sandboxed.length > 0) prewarm()
-    else if ((!coldLocal || askForServers) && shouldShortCircuit(nodes, policy)) {
+    else if (
+      // A task on another machine is done before its files are here only where
+      // its dependants' keys are taken: cold, each waited for a download.
+      (!coldLocal || askForServers || placedElsewhere) &&
+      shouldShortCircuit(nodes, policy)
+    ) {
       shortCircuit = await step('vx:keys', () =>
         startLocalShortCircuit({
           nodes,
@@ -1377,6 +1429,8 @@ async function runOnBus(
     // what has not yet started hears it before it dispatches.
     // Carried servers that died where they ran (`carriedDied`).
     const carriedDead = new Set<string>()
+    // And those a machine was sent with a dependant.
+    const carriedRan = new Set<string>()
     const serverDied = (id: string): boolean => {
       if (carriedDead.has(id)) return true
       const child = persistentRegistry.get(id)
@@ -1407,6 +1461,8 @@ async function runOnBus(
     let serverCrashed: (() => void) | undefined
     // Tasks a plugin's shared record names flaky (`ctx.flaky`).
     const sharedFlaky = new Set<string>()
+    const nestedOf = nestedDirsOf(nodes, prepared.keyOnly, nestedDirsByProject)
+    const closure = new DependencyClosure(nodes, prepared.keyOnly, prepared.excluded, nestedOf)
     const scope: RunContext = {
       workspaceRoot,
       cache,
@@ -1426,10 +1482,11 @@ async function runOnBus(
       ...overlappingOf(nodes),
       fingerprintWatch,
       keyedProjects: keyed,
+      closure,
       keyHolders: keyHolders(nodes, prepared.keyOnly),
       readableDeps: readable,
       outputOwners: outputOwners(locked, workspaceRoot, nodes, prepared.keyOnly),
-      nestedDirsOf: nestedDirsOf(nodes, prepared.keyOnly, nestedDirsByProject),
+      nestedDirsOf: nestedOf,
       unkeyedIgnoredOf: unkeyedIgnoredOf(
         ignoredUnder,
         // Every locked project: one outside a scoped run's closure may
@@ -1470,6 +1527,9 @@ async function runOnBus(
       inputStability,
       serverReady: serverOut.ready,
       carriedDied: (id) => carriedDead.add(id),
+      carriedRan: (ids) => {
+        for (const id of ids) carriedRan.add(id)
+      },
     }
     if (hasServers)
       scope.serverDiedUnder = async (node) => {
@@ -1543,7 +1603,10 @@ async function runOnBus(
         ? {
             trailable: trailable(
               nodes,
-              (id) => shortCircuit.preProbed.has(id) || shortCircuit.uncachedKeys.has(id),
+              (id) =>
+                shortCircuit.preProbed.has(id) ||
+                shortCircuit.uncachedKeys.has(id) ||
+                shortCircuit.remoteAsk.has(id),
               (id) => placements.executors.get(id)?.capabilities?.remote === true,
             ),
           }
@@ -1650,6 +1713,8 @@ async function runOnBus(
         exitCode: 0,
         durationMs: 0,
         timing: { startNs: at, endNs: at },
+        // Up since an earlier cycle: what ran against it stands (watch-kept.ts).
+        cache: { kept: true },
       }
     }
     let lockBroken: boolean | undefined
@@ -1692,7 +1757,7 @@ async function runOnBus(
       stopped: () => stop.signal.aborted,
     })
     // Tasks a plugin's executor threw on, and its name: the throw left no `where`.
-    const thrownOn = new Map<string, string>()
+    const thrownOn = new Map<string, ExecutorFailure>()
     // The line vx said for a task whose execute threw: what `vx last --log`
     // keeps when the task printed nothing (its key not derived, a restore
     // that threw), or it read as a log the history dropped.
@@ -1732,13 +1797,41 @@ async function runOnBus(
       return Promise.resolve(serverKey(argsOf(node, up, true, false))).then(async (hash) => {
         // A dependency-only server whose key moved is replaced, the old
         // one gone first so the two never hold one port.
-        if (keyedHeld.has(node.id) && (hash === undefined || hash !== held.key)) {
+        if (
+          keyedHeld.has(node.id) &&
+          (hash === undefined ? held.spared !== true : hash !== held.key)
+        ) {
           heldBefore.kept.delete(node.id)
           held.handOver()
           await stopServer(held.child)
         }
+        const { reason } = stop.signal
+        // A stop while its key was read: not taken, so the earlier run stops it.
+        if (
+          stop.signal.aborted &&
+          heldBefore.kept.has(node.id) &&
+          (!endsCycle(reason) || (reason !== CYCLE_KEEP_STARTING && starting.has(held.child)))
+        )
+          return { node, status: 'aborted', exitCode: 0, durationMs: 0 }
+        // Still starting as the last cycle ended: this one waits on it.
+        const boot = starting.get(held.child)
         const kept = keepServer(node)
-        if (kept !== undefined) return hash === undefined ? kept : { ...kept, hash }
+        // A requested server stays up past its own key and may still serve the
+        // old source, so a dependant is not saved under the new one.
+        if (kept !== undefined) {
+          if (hash !== held.key) {
+            outrun.add(node.id)
+            taintSeeds.add(node.id)
+          }
+          const up = hash === undefined ? kept : { ...kept, hash }
+          if (boot === undefined) return up
+          const o = await awaitStarted(up, held.child, boot, stop.signal, {
+            startNs: runStartHrTimeNs,
+            log,
+          })
+          if (o.status === 'failed') persistentRegistry.delete(node.id)
+          return o
+        }
         // Computed once: the spawn reads it back.
         if (hash !== undefined) shortCircuit.uncachedKeys.set(node.id, hash)
         return executeWithDedup(node, up)
@@ -1788,8 +1881,14 @@ async function runOnBus(
       },
       onFinish: (o) => {
         if (thrownOn.size > 0 && o.placement?.where === undefined) {
-          const where = thrownOn.get(o.node.id)
-          if (where !== undefined) (o.placement ??= {}).where = where
+          const failure = thrownOn.get(o.node.id)
+          if (failure !== undefined) {
+            ;(o.placement ??= {}).where = failure.where
+            if (o.status === 'failed') o.executorFailed = true
+            if (failure.hash !== undefined) o.hash = failure.hash
+            if (failure.durationMs !== undefined) o.durationMs = failure.durationMs
+            o.timing = { ...failure.timing, ...o.timing }
+          }
         }
         if (o.status === 'failed' && o.failedOutput === undefined) {
           const said = thrownSaid.get(o.node.id)
@@ -1798,8 +1897,12 @@ async function runOnBus(
         }
         if (cacheOff) (o.cache ??= {}).off = true
         const root = taintedRan.get(o.node.id)
-        if (root !== undefined && o.blockedBy === undefined) o.taintedBy = root
+        if (root !== undefined && o.blockedBy === undefined) {
+          o.taintedBy = root
+          if (outrun.has(root)) o.serverOutrun = true
+        }
         taint.settled(o)
+        closure.settle(o)
         judgeFlaky(o)
         log.taskComplete(o.node, o)
         serverOut.release(o.node.id)
@@ -1911,6 +2014,8 @@ async function runOnBus(
     await trailing.settle()
     for (const l of trailing.lost)
       warnOf(log)(`[vx] ${l.id} ran, and its files did not come back to this machine: ${l.message}`)
+    // A stopped task's process may still write in its grace.
+    if (stop.signal.aborted) await stop.aborting?.catch(() => {})
     // Every save has landed: the inputs under them, once more (upstream-inputs.ts).
     const removed = await keyedTasks.sweep(
       scope,
@@ -1950,23 +2055,31 @@ async function runOnBus(
     // to return.
     const foreground = options.log === undefined && (options.handleSignals ?? true)
     // An aborted run's children are already being torn down: nothing to
-    // hold, but the servers a `CYCLE_INTERRUPT` spared. Fail-fast's kill
+    // hold, but the servers the next cycle keeps. Fail-fast's kill
     // took its servers too: nothing to keep.
     const tornDown = failFast.signal.aborted
     const hold =
       options.handoff?.holdPersistent === true &&
       !tornDown &&
-      (!stop.signal.aborted || stop.signal.reason === CYCLE_INTERRUPT)
+      (!stop.signal.aborted || endsCycle(stop.signal.reason))
     // A stop already signalled every server once and waits out its grace:
     // a SIGTERM here, while a server ran its cleanup, cut it short.
-    if (stop.signal.aborted) await stop.aborting?.catch(() => {})
     await Promise.all(servers.stopping)
+    // A dependency that failed this cycle keeps a requested server from
+    // starting, and is no reason to stop the one already up.
+    for (const id of heldBefore.kept.keys())
+      if (!keyedHeld.has(id) && outcomes.get(id)?.blockedBy !== undefined)
+        keepServer(nodes.get(id)!)
+    const spared = new Set(stop.booting)
+    if (stop.signal.reason === CYCLE_KEEP_STARTING)
+      for (const c of persistentRegistry.values()) if (starting.has(c)) spared.add(c)
     const { keepAlive, crashed: crashedPersistent } = await disposeServers({
       registry: persistentRegistry,
       nodes,
       outcomes,
       keep: (foreground || hold) && !tornDown,
       hold,
+      spared,
       keyed: keyedHeld,
       endedBeforeStop: stop.endedBeforeStop,
     })
@@ -1975,8 +2088,20 @@ async function runOnBus(
     for (const id of servers.released) terminal?.serverStopped(id)
     for (const id of persistentRegistry.keys())
       if (!keepAlive.nodes.some((n) => n.id === id)) terminal?.serverStopped(id)
+    // A Ctrl-C stopped the asked-for servers too.
+    if (stop.signal.aborted)
+      for (const [i, n] of keepAlive.nodes.entries())
+        if (hasEnded(keepAlive.children[i]!)) terminal?.serverStopped(n.id)
     // A `setup` hook may have written: what was stat'ed before it proves no hit.
     if (prepared.plugins.some((p) => p.setup !== undefined)) prepared.localCache.memo.dropWarm()
+
+    // A carried server no machine was sent ran nowhere: as one left idle, it has no outcome.
+    for (const id of placements.carried) {
+      const at = carriedRan.has(id) ? -1 : fold.outcomes.findIndex((o) => o.node.id === id)
+      if (at < 0 || fold.outcomes[at]!.status !== 'success') continue
+      fold.outcomes.splice(at, 1)
+      outcomes.delete(id)
+    }
 
     // A packed hit is kept with the bundle, and a written row is in: neither
     // is a row of the bundle.
@@ -2181,8 +2306,22 @@ async function runOnBus(
     // settle. Deferred saves have all settled: the scheduler finishes a task
     // only once its save landed.
     await step('vx:uploads', async () => {
+      graphDone.resolve()
       await prefetchDone
-      await Promise.all([cache.drainUploads?.(), keeper?.settled()])
+      // A cancelled CI job's finished tasks were run again by the next one: a
+      // stop sends them too, for as long as a CI waits before it kills.
+      let late: ReturnType<typeof setTimeout> | undefined
+      const bound = (): void => {
+        late = setTimeout(() => cache.stopUploads?.(), stoppedUploadsMs())
+      }
+      if (stop.signal.aborted) bound()
+      else stop.signal.addEventListener('abort', bound, { once: true })
+      try {
+        await Promise.all([cache.drainUploads?.(), keeper?.settled()])
+      } finally {
+        stop.signal.removeEventListener('abort', bound)
+        clearTimeout(late)
+      }
     })
     // The run ends once its uploads have: the footer is printed after them, and
     // a slow remote's drain read as no time at all (a 6.4 s run said 3.2 s).
@@ -2355,10 +2494,11 @@ async function runOnBus(
         persistent: holdServers(keepAlive, {
           forwardArgs: options.forwardArgs,
           outOf: serverOut.outOf,
-          keyOf: (id) => (keyedHeld.has(id) ? outcomes.get(id)?.hash : undefined),
+          keyOf: (id) => (outrun.has(id) ? undefined : outcomes.get(id)?.hash),
           // `vx watch dev | head`: the reader's EPIPE stops the watch as this
           // run prints its "running" list, and the kill it sends is no crash.
-          stopped: () => stop.signal.aborted && stop.signal.reason !== CYCLE_INTERRUPT,
+          stopped: () => stop.signal.aborted && !endsCycle(stop.signal.reason),
+          spared,
         }),
       }
     }
@@ -2446,6 +2586,8 @@ async function runOnBus(
     // released here. Idempotent; safe even if installPlugins threw.
     disposePlugins?.()
     telemetry?.dispose()
+    for (const { child } of options.handoff?.keep?.servers.values() ?? [])
+      if (hasEnded(child)) forgetServer(child)
     // No-op after the normal path's teardown; on a throw, the only one.
     await teardown()
     // No-op after the normal close. On a throw this is the only close, and it
@@ -2468,20 +2610,18 @@ async function runOnBus(
  * Where each server's output goes. A cell of its own per server: a later
  * watch cycle that keeps the server points it at that cycle's bus
  * (`RunHandoff.keep`). What a server writes between ready and its logged
- * outcome is held: renderers keep pre-outcome output for a frame a ready
+ * outcome is held, in its cell, for one ready only in a later cycle: renderers keep pre-outcome output for a frame a ready
  * server never prints, so its first lines were lost.
  */
 function serverOutputs(bus: EventBus, log: Logger) {
-  const outs = new Map<string, { bus: EventBus }>()
-  const sinceReady = new Map<string, RunEvent[]>()
+  const outs = new Map<string, ServerOut>()
   return {
     log(id: string): Logger {
-      const out = { bus }
+      const out: ServerOut = { bus }
       outs.set(id, out)
       const emit = (event: RunEvent): void => {
-        const held = sinceReady.get(id)
-        if (held === undefined) out.bus.emit(event)
-        else held.push(event)
+        if (out.sinceReady === undefined) out.bus.emit(event)
+        else out.sinceReady.push(event)
       }
       return {
         ...log,
@@ -2491,22 +2631,22 @@ function serverOutputs(bus: EventBus, log: Logger) {
     },
     /** The server matched `readyWhen`: what it writes now waits for its outcome. */
     ready(id: string): void {
-      sinceReady.set(id, [])
+      const out = outs.get(id)
+      if (out !== undefined) out.sinceReady = []
     },
     /** Its outcome is logged: what it held goes out. */
     release(id: string): void {
-      if (sinceReady.size === 0) return
-      const held = sinceReady.get(id)
-      if (held === undefined) return
-      sinceReady.delete(id)
-      const out = outs.get(id) ?? { bus }
+      const out = outs.get(id)
+      const held = out?.sinceReady
+      if (out === undefined || held === undefined) return
+      delete out.sinceReady
       for (const event of held) out.bus.emit(event)
     },
     /** A server an earlier run held writes through its own cell. */
-    adopt(id: string, out: { bus: EventBus }): void {
+    adopt(id: string, out: ServerOut): void {
       outs.set(id, out)
     },
-    outOf: (id: string): { bus: EventBus } => outs.get(id) ?? { bus },
+    outOf: (id: string): ServerOut => outs.get(id) ?? { bus },
   }
 }
 
@@ -2654,6 +2794,7 @@ export async function planCore(options: CoreRunOptions): Promise<RunPlan> {
       nestedDirsByProject: prepared.nestedDirsByProject,
       gitFilesCache: prepared.gitFilesCache,
       hashCache: prepared.hashCache,
+      concurrency: options.concurrency ?? machineParallelism(),
       // The same history p50s the predictive scheduler reads, folded into the
       // plan with a predicted wall clock. `--dry` is an explicit inspection, so
       // the read is fine here.
@@ -3007,7 +3148,8 @@ function flakyCandidates(outcomes: readonly TaskOutcome[]): FlakyCandidate[] {
     if (o.hash === undefined || o.node.config.cache !== true || isGroupTask(o.node)) continue
     // Behind a failed dependency the outcome is not the key's: a later failure
     // relapsing from it would read as a flake.
-    if (o.taintedBy !== undefined) continue
+    // Nor when the command never ran, or on other bytes than its key names.
+    if (o.taintedBy !== undefined || !observesKey(o)) continue
     out.push({
       project: o.node.projectName,
       task: o.node.taskName,

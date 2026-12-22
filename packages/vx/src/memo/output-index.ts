@@ -13,7 +13,7 @@ const ABSENT_DIR_MTIME = -1
 const FILE_PREFIX_MTIME = -2
 
 import type { Database } from 'bun:sqlite'
-import { inHashes, lazyStatement, isIndexFull } from '../index-db/index.js'
+import { inHashes, joinKeyRows, lazyStatement, isIndexFull } from '../index-db/index.js'
 import { lstatOrAbsent, modeMatches, statOrAbsent } from '../util/index.js'
 import { stampGrainMs, racyWindowMs } from './fs-clock.js'
 import { STAT_FIELDS } from './stat-thread.js'
@@ -132,6 +132,12 @@ interface StampedRow extends OutputFileRow {
   /** The bytes' hash, for a stamp taken in its own whole second (`stampUnstored`'s `racyKept`). */
   racyDigest?: number | bigint
 }
+
+/** The file a row names in this checkout. */
+export const rowPath = (rel: string, projectDir: string, workspaceRoot: string): string =>
+  rel.startsWith(WORKSPACE_OUTPUT_PREFIX)
+    ? path.join(workspaceRoot, rel.slice(WORKSPACE_OUTPUT_PREFIX.length))
+    : path.join(projectDir, rel)
 
 /** `dir` and a slash: a row's path is normalized, so appending it is the join. */
 export const baseOf = (dir: string): string => (dir.endsWith('/') ? dir : `${dir}/`)
@@ -383,11 +389,15 @@ export class OutputIndex {
     const folded = new Map<string, Set<string>>()
     for (const r of this.db
       .query(
-        'SELECT entry_hash, components FROM entry_inputs WHERE entry_hash IN (SELECT value FROM json_each(?))',
+        'SELECT entry_hash, components, l.files AS list FROM entry_inputs LEFT JOIN file_lists l ON l.hash = entry_inputs.files WHERE entry_hash IN (SELECT value FROM json_each(?))',
       )
-      .all(JSON.stringify([...hashes])) as Array<{ entry_hash: string; components: string }>) {
+      .all(JSON.stringify([...hashes])) as Array<{
+      entry_hash: string
+      components: string
+      list: Uint8Array | null
+    }>) {
       const files = new Set<string>()
-      for (const [kind, name, digest] of JSON.parse(r.components) as [string, string, string][])
+      for (const [kind, name, digest] of joinKeyRows(r.components, r.list))
         if (kind === 'file') files.add(`${name}\0${digest}`)
       folded.set(r.entry_hash, files)
     }
@@ -708,8 +718,8 @@ export class OutputIndex {
     projectDir: string,
     workspaceRoot: string,
     dated?: ReadonlyMap<string, number>,
-  ): void {
-    if (!this.memo) return
+  ): readonly OutputFileRow[] | undefined {
+    if (!this.memo) return undefined
     const saved = this.saved.get(hash)
     this.saved.delete(hash)
     let current: readonly OutputFileRow[] | undefined
@@ -722,10 +732,7 @@ export class OutputIndex {
     const now = Date.now()
     for (const e of rows) {
       if (e.path.endsWith('/') || e.mode === LINK_MODE) continue
-      const ws = e.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
-      const abs = ws
-        ? path.join(workspaceRoot, e.path.slice(WORKSPACE_OUTPUT_PREFIX.length))
-        : path.join(projectDir, e.path)
+      const abs = rowPath(e.path, projectDir, workspaceRoot)
       try {
         // lstat: a link swapped into a file's place stats as its target, and
         // a stamp vouched for it on every later hit.
@@ -752,6 +759,56 @@ export class OutputIndex {
       rows.map((r): StampedRow => {
         const t = stamps.get(r.path)
         return t === undefined ? r : { ...r, ino: t[0], ctimeMs: t[1], stampMtimeMs: t[2] }
+      }),
+    )
+    if (saved === undefined || current !== undefined || saved.rows.length !== rows.length)
+      return undefined
+    // Another checkout re-saved the key since this one's save. Its rows hold
+    // its files' times, so every dependant here read these files as moved.
+    const theirs = new Map(rows.map((r) => [r.path, r]))
+    const alike = saved.rows.every((r) => {
+      const t = theirs.get(r.path)
+      return (
+        t !== undefined &&
+        t.size === r.size &&
+        t.mode === r.mode &&
+        (r.mode !== LINK_MODE || t.mtimeMs === r.mtimeMs)
+      )
+    })
+    return alike ? saved.rows : undefined
+  }
+
+  /**
+   * Stamp `hash`'s files by the rows this process saved, for the run's own
+   * re-checks only: the store's rows are another checkout's save of the same
+   * bytes (`recordOutputStamps` answered them, the caller compared).
+   */
+  stampOwnRows(
+    hash: string,
+    own: readonly OutputFileRow[],
+    projectDir: string,
+    workspaceRoot: string,
+  ): void {
+    const now = Date.now()
+    this.stamped.set(
+      hash,
+      own.map((r): StampedRow => {
+        if (r.path.endsWith('/') || r.mode === LINK_MODE) return r
+        const s = lstatOrAbsent(rowPath(r.path, projectDir, workspaceRoot))
+        if (
+          s === undefined ||
+          s.size !== r.size ||
+          !modeMatches(s.mode, r.mode) ||
+          !(Math.abs(s.mtimeMs - r.mtimeMs) < 1 || secondOf(s.mtimeMs, r.mtimeMs)) ||
+          !(stampGrainMs(s.ctimeMs) === 0 || s.ctimeMs < now - racyWindowMs(s.ctimeMs, 0))
+        )
+          return r
+        return {
+          ...r,
+          ino: s.ino,
+          ctimeMs: Math.floor(s.ctimeMs),
+          stampMtimeMs: Math.floor(s.mtimeMs),
+        }
       }),
     )
   }

@@ -126,7 +126,9 @@ it('says why a server did not start through the stream a worker ships', async ()
     })
     expect(r.exitCode).toBe(1)
     // What the run fails the server's row and skips the task by.
-    expect(r.deadServers).toEqual([{ taskId: 's#srv', exitCode: 3, began: false }])
+    expect(r.deadServers).toEqual([
+      { taskId: 's#srv', exitCode: 3, began: false, notReady: 'exited' },
+    ])
     expect(heard.join('')).toContain('s#srv, which s#live depends on, did not start')
     // The server's own words, not only its exit code.
     expect(heard.join('')).toContain('its output:\nport is already allocated\n')

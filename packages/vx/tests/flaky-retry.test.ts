@@ -49,7 +49,7 @@ describe('a known-flaky task is retried once', () => {
   })
 
   it(
-    'with no record, a failure is final; once the key passed, a failure gets a second attempt',
+    'with no record, a failure is final; once the key recovered, a failure gets a second attempt',
     async () => {
       // Control: no history, so no retry.
       await once('fresh')
@@ -58,13 +58,19 @@ describe('a known-flaky task is retried once', () => {
       expect(fresh.text).not.toContain('retrying')
       expect(fresh.text).not.toContain('attempts')
 
-      const pass = await vx(root, ['run', 'test', '--filter', 'app'])
-      expect(pass.code).toBe(0)
-      // The same key failing after it passed is the flake itself: retried.
+      // One failure after a pass is final too: it may be a break.
+      const forced = ['run', 'test', '--filter', 'app', '--force']
+      expect((await vx(root, forced)).code).toBe(0)
+      await once('app')
+      const broke = await vx(root, forced)
+      expect(broke.code).toBe(1)
+      expect(broke.text).not.toContain('retrying')
+      expect((await vx(root, forced)).code).toBe(0)
+      // The same key failing again after that pass is the flake itself: retried.
       await once('app')
       const flake = await vx(root, ['run', 'test', '--filter', 'app', '--force'])
       expect(flake.code).toBe(0)
-      expect(flake.text).toContain('app#test flaky - 2 attempts')
+      expect(flake.text).toContain('app#test flaky - failed 1× before · 2 attempts')
       // Its log keeps the failed attempt, then the pass.
       const log = await vx(root, ['last', '--log', 'app#test'])
       expect(log.text).toContain('── attempt 1 of 2 · exit 1 ──')

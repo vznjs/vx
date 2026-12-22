@@ -25,30 +25,44 @@ function expandHome(p: string): string {
  * declares outputs, so it may have written anywhere `commandWriteReach` says. An unsandboxed write into another project is
  * out of contract, as it is for a cached task.
  */
-export function undeclaredWriteReach(node: TaskNode, workspaceRoot: string): WriteReach {
+export function undeclaredWriteReach(
+  node: TaskNode,
+  workspaceRoot: string,
+  nested: readonly string[],
+): WriteReach {
   if (node.config.cache === true) return 'none'
   // Its declared workspace outputs are in contract, and no save marks them:
   // a dependant in the project they land in was keyed on the run-start bytes.
   if ((node.config.outputs?.workspaceFiles?.length ?? 0) > 0) return 'workspace'
-  return commandWriteReach(node, workspaceRoot)
+  return commandWriteReach(node, workspaceRoot, nested)
 }
 
 /**
  * Where a task's command may write at all: anywhere in its own project
  * (`'project'`), unless a sandbox bounds it — no write grant writes nothing
  * a key reads (`'none'`), and a grant that leaves the project for elsewhere
- * in the workspace reaches every project (`'workspace'`). A grant outside
- * the workspace reaches no input. A cached task's reach is where it may
+ * in the workspace reaches every project (`'workspace'`), one into a project
+ * inside its own folder (`nested`, their folders) included: every package
+ * lies in the root project's. A grant outside the workspace reaches no input. A cached task's reach is where it may
  * rewrite its own inputs in place (a formatter), which the stability gate
  * reads (stable-keys.ts).
  */
-export function commandWriteReach(node: TaskNode, workspaceRoot: string): WriteReach {
+export function commandWriteReach(
+  node: TaskNode,
+  workspaceRoot: string,
+  nested: readonly string[],
+): WriteReach {
   const exec = node.config.exec
   if (exec === undefined) return 'none'
   if (exec.sandbox === undefined) return 'project'
   let reach: 'none' | 'project' = 'none'
   for (const grant of exec.sandbox.allow?.write ?? []) {
     const abs = path.resolve(node.projectDir, expandHome(grantPrefix(grant)))
+    // A grant above a nested project covers none of it, unless it is a glob
+    // that may name a folder in it (`packages/*/gen/`).
+    const glob = BUN_GLOB_WILDCARDS.test(grant.replace(/(?:^|\/)\*\*(?:\/\*)?$/, ''))
+    if (nested.some((dir) => atOrUnder(abs, dir) || (glob && atOrUnder(dir, abs))))
+      return 'workspace'
     if (atOrUnder(abs, node.projectDir)) reach = 'project'
     else if (atOrUnder(abs, workspaceRoot) || atOrUnder(workspaceRoot, abs)) return 'workspace'
   }

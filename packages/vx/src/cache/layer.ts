@@ -35,17 +35,6 @@ export interface CacheKeyInput {
    * key folds the sorted hashes).
    */
   upstreamIds?: ReadonlyMap<string, string>
-  /**
-   * The task's dependency closure with groups expanded: what an input-shipping
-   * executor must place in the input root. It ignores `inputs.tasks`, which
-   * filters the key, not what the task may read. Never folded: the key already
-   * cascades through a group's roll-up hash.
-   */
-  upstreamGraft?: ReadonlyArray<{
-    readonly taskId: string
-    readonly hash: string
-    readonly projectDir: string
-  }>
   /** CLI args forwarded after `--`. Folded, so different args never share a hit. */
   forwardArgs?: readonly string[]
   /**
@@ -203,6 +192,8 @@ export interface CacheGetContext {
    * input or a git hook. Absent, names are not checked.
    */
   outputs?: DeclaredOutputs
+  /** `getSaved` alone: the one copy asked for (`CacheLayer.copyOf`), read off a remote where the local store holds another. */
+  copy?: string
 }
 
 /** A task's declared outputs, as its config spells them. */
@@ -217,6 +208,12 @@ export interface DeclaredOutputs {
    * through.
    */
   absent?: ReadonlySet<string>
+  /**
+   * The mtime (ms) of each file the restore writes; absent, now. One moment
+   * for every hit of a run: restored side by side, a dependency's files came
+   * out newer than its dependant's, and `tsc -b` or make rebuilt it.
+   */
+  datedAt?: number
 }
 
 /** Metadata supplied at ingest time — values the artifact does not carry. */
@@ -233,6 +230,9 @@ export interface IngestMeta {
   /** See `CacheGetContext.outputs`: the names the artifact may carry. */
   outputs?: DeclaredOutputs
 }
+
+/** An entry no remote can take, whatever is tried: its reason is the entry's own. */
+export class NeverSent extends Error {}
 
 /**
  * Bytes that are not the artifact their key names: they do not decompress or
@@ -331,6 +331,8 @@ export interface TaskMemo {
    * every hit restores). Skips a file that no longer matches.
    */
   recordOutputStamps?(hash: string, projectDir: string, workspaceRoot: string): void
+  /** After it, where another checkout re-saved `hash` since this one's save (optional: its files read as moved). */
+  settleResaved?(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined
   /** A save the local store did not take (writes off): stamp its files in memory only. */
   stampUnstored?(
     hash: string,
@@ -349,6 +351,9 @@ export interface TaskMemo {
    */
   dropWarm?(): void
 }
+
+/** What an upload came to: taken, not taken, or `'held'`: the remote keeps the copy it had. */
+export type Uploaded = boolean | 'held'
 
 /**
  * The shape every cache implementation honours, so `executeTask` takes `Cache`
@@ -407,7 +412,9 @@ export interface CacheLayer {
   probeBeforeUpload?(hashes: Promise<readonly string[]>): void
   /** Resolves once every background upload settles; awaited before `close()`. */
   drainUploads?(): Promise<void>
-  /** The run was stopped: start no more uploads, and let `drainUploads` resolve now. */
+  /** The run was stopped: give up every remote read. */
+  stopReads?(): void
+  /** Start no more uploads, and let `drainUploads` resolve now. */
   stopUploads?(): void
   key(input: CacheKeyInput): Promise<string>
   get(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
@@ -422,15 +429,25 @@ export interface CacheLayer {
    */
   share?(hash: string): Promise<boolean>
   /**
+   * The local entry uploaded as `as`, a key of this run alone, whatever the
+   * run's policy says of the remotes (`TaskArtifacts.shareAs`).
+   */
+  shareAs?(hash: string, as: string): Promise<boolean>
+  /**
    * The local entry uploaded over each written remote's copy, which another
    * machine found corrupt (`TaskArtifacts.resend`). True when one took it.
    */
   resend?(hash: string): Promise<boolean>
   /**
    * Whether a remote this run writes took entry `hash` when `save` uploaded
-   * it, or already held it; undefined when this run sent it to none.
+   * it; `'held'` where one kept the copy it had, undefined when this run sent it
+   * to none.
    */
-  uploaded?(hash: string): Promise<boolean | undefined>
+  uploaded?(hash: string): Promise<Uploaded | undefined>
+  /** Names the copy of entry `hash` the local store holds: two builds under one key differ. */
+  copyOf?(hash: string): Promise<string | undefined>
+  /** Why no remote can ever take entry `hash`, once its upload found out: its size, not a fault. */
+  refused?(hash: string): string | undefined
   /** Optional batched `get`; without it the short-circuit probes hash by hash. */
   getMany?(
     hashes: readonly string[],

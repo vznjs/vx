@@ -141,7 +141,7 @@ it('a failed task whose kept failures were pruned says so, not that it printed n
       code: 0,
       out: '',
       err: noticed(
-        'vx last: a#bad ended failed, and vx kept no output for it: it keeps the newest 50 failed runs\n',
+        'vx last: a#bad ended failed, and vx kept no output for it: it keeps the newest 50 failed runs, up to 8 MB\n',
         'info',
       ),
     })
@@ -180,9 +180,10 @@ it('a task no run recorded, or one outside the run named, is refused', () => {
       `vx last: run ${runIds['bad']} has no row for a#build; \`vx last ${runIds['bad']}\` shows what it ran\n`,
     ),
   })
-  // A run id no run has is not a stopped run.
-  expect(vx('last', 'deadbeef-0000', '--log', 'a#build').err).toContain(
-    'no recorded run of a#build in run deadbeef-0000',
+  // A run id no run has is the fault, not the task: it was refused as never
+  // run, with a neighbour offered as the fix.
+  expect(vx('last', 'deadbeef-0000', '--log', 'a#build').err).toBe(
+    noticed('vx last: no recorded run deadbeef-0000 (vx last --list shows recent runs)\n'),
   )
   // A project's name alone lists what of it ran: it said only how an id is spelled.
   expect(vx('last', '--log', 'a').err).toBe(

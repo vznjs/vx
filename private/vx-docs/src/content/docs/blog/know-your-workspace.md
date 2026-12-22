@@ -19,7 +19,7 @@ $ vx info
   vx                0.0.0
   bun               1.4.5
   git               2.43.0
-  git status cache  core.fsmonitor, core.untrackedCache off
+  git status cache  core.fsmonitor off
   projects          4 (18 tasks)
   plugins           none
   workers           4 — the CPU count

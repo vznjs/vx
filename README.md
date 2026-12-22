@@ -39,7 +39,8 @@ bunx @vzn/vx init
 workspace root. In a Turborepo or Nx workspace it converts that config too.
 
 You need [Bun](https://bun.com) 1.4.5 or later for `bunx`. vx itself is a
-prebuilt binary for Linux (glibc, not Alpine's musl) and macOS.
+prebuilt binary for macOS and for Linux with glibc. On Alpine, vx runs with
+your installed Bun.
 
 ## A task is one command
 
@@ -140,12 +141,12 @@ supports but gets wrong.
 
 | Tool              | Cases passed   | Issues |
 | ----------------- | -------------- | ------ |
-| **vx**            | 2,018 of 2,087 | **0**  |
-| Nx 24.1.1         | 1,388 of 2,087 | 414    |
-| Turborepo 2.11.17 | 1,347 of 2,087 | 409    |
-| moon 2.6.5        | 1,224 of 2,087 | 452    |
-| Nix 2.34.6        | 1,074 of 2,087 | 300    |
-| Vite Task 1.4.0   | 985 of 2,087   | 370    |
+| **vx**            | 2,063 of 2,132 | **0**  |
+| Nx 24.1.1         | 1,405 of 2,132 | 436    |
+| Turborepo 2.11.17 | 1,371 of 2,132 | 423    |
+| moon 2.6.5        | 1,242 of 2,132 | 463    |
+| Nix 2.34.6        | 1,092 of 2,132 | 305    |
+| Vite Task 1.4.0   | 998 of 2,132   | 375    |
 
 vx has 0 issues in every area: cache, inputs, outputs, affected, sandbox
 and watch. Every case, every tool: [conformance](https://vznjs.github.io/vx/conformance/).

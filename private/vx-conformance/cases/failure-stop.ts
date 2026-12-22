@@ -210,6 +210,55 @@ export default [
   }),
 
   defineCase({
+    id: 'failure/relayed-ctrl-c-is-one-stop',
+    category: 'failure',
+    kind: 'correctness',
+    title: 'One Ctrl-C under a script runner lets a task finish its cleanup',
+    why: 'A runner is often started by a package.json script. The terminal sends Ctrl-C to the script runner and to the tool, and many script runners pass their own copy on. That is one press, not two. A tool that reads the copy as a second, urgent stop kills its tasks at once: their cleanup never finishes, and locks and temp files stay behind.',
+    from: ['relayed-signal'],
+    workspace: a({
+      t: {
+        command: `trap 'sleep 0.5; echo done > clean.txt; exit 0' INT; touch started; ${LOOP}`,
+      },
+    }),
+    steps: [
+      {
+        run: 't',
+        stop: { ...stop('SIGINT'), relayed: true },
+        expect: { exit: 'fail', files: { 'packages/a/clean.txt': 'done\n' }, within: 20 },
+      },
+    ],
+  }),
+
+  defineCase({
+    id: 'failure/unread-terminal-does-not-stop-the-run',
+    category: 'failure',
+    kind: 'correctness',
+    title: 'A run goes on in a terminal nobody reads',
+    why: 'A terminal keeps only a little text for a reader that stopped: a closed browser tab, a laptop asleep on an SSH link. A tool that then waits for its last line to be read starts no more tasks. The user comes back to a build that stood still all along. The tasks do not need the reader, so they finish.',
+    from: ['unread-terminal.unsafe'],
+    workspace: a({
+      ...Object.fromEntries(
+        Array.from({ length: 12 }, (_, i) => [
+          `t${i}`,
+          {
+            command: `touch started; sleep 0.2; for n in $(seq 800); do echo "t${i} compiled a source file of the app, line $n"; done`,
+            ...(i === 0 ? {} : { dependsOn: [`t${i - 1}`] }),
+          },
+        ]),
+      ),
+      last: { command: 'echo last > last.txt', dependsOn: ['t11'] },
+    }),
+    steps: [
+      {
+        run: 'last',
+        unread: { when: WHEN, until: 'packages/a/last.txt' },
+        expect: { exit: 0, files: { 'packages/a/last.txt': 'last\n' } },
+      },
+    ],
+  }),
+
+  defineCase({
     id: 'failure/stop-grandchild-cleanup-gets-its-grace',
     category: 'failure',
     kind: 'correctness',

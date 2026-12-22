@@ -29,7 +29,7 @@
 //         packages/ did not, and `@vzn/vx#lint.oxfmt` went red on #431
 //         (2026-09-16). Every config ignores every masked name.
 
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'bun:test'
 
@@ -68,6 +68,19 @@ async function packageSrcDirs(): Promise<{ name: string; src: string }[]> {
 }
 
 describe('package boundaries', () => {
+  // `bun install --frozen-lockfile` passes on a missing one, so CI stayed
+  // green while every fresh clone's `bun install` changed bun.lock.
+  it('bun.lock records the bin of every package', () => {
+    const lock = Bun.JSONC.parse(readFileSync(path.join(CORE, '..', '..', 'bun.lock'), 'utf8')) as {
+      workspaces: Record<string, { bin?: unknown }>
+    }
+    for (const [dir, { bin }] of Object.entries(lock.workspaces)) {
+      const file = path.join(CORE, '..', '..', dir, 'package.json')
+      const pkg = JSON.parse(readFileSync(file, 'utf8')) as { bin?: unknown }
+      expect({ dir, bin }).toEqual({ dir, bin: pkg.bin })
+    }
+  })
+
   it('every packages/*/src and private/*/src imports vx only via the bare @vzn/vx specifier', async () => {
     const dirs = await packageSrcDirs()
     expect(dirs.length).toBeGreaterThan(0)
@@ -222,6 +235,9 @@ describe('package boundaries', () => {
       'pruneOrphanPersistentNotes',
       'quoteTsLiteral',
       'reachDigests',
+      // Widened 2026-12-22: a worker says which folder a wildcard output
+      // left out, in core's words.
+      'reachedFolders',
       // Stream F: a plugin factory refuses a misspelt option, as core
       // refuses an unknown config field.
       'refuseUnknownOptions',
@@ -245,6 +261,7 @@ describe('package boundaries', () => {
       // Widened 2026-10-15: plugins draw output with core's components, so
       // every surface shares one look (M: logs are designed like UI).
       'ui',
+      'wholeTreeOf',
       // Widened (X-112): `@vzn/vx-reapi` and the executor example joined the
       // args after `--` on their own, and lost them where the local
       // executor kept them (a trailing comment).
@@ -252,6 +269,9 @@ describe('package boundaries', () => {
       // A distributed executor's worker runs a task as the local floor
       // would: sandbox, capture, probes and package manager of its machine.
       'workerRuntime',
+      // Widened 2026-12-22: a worker starts from the committed outputs the
+      // key folds (`ExecuteRequest.committedOutputs`).
+      'writeIndexBlobs',
     ]
     expect(actual).toEqual(expected)
   })

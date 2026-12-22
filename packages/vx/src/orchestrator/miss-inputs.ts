@@ -58,6 +58,13 @@ export interface PreDescribed {
   readonly captured: TaskInputComponent[]
 }
 
+/** `MissInputs.commandFrom`, taken now. */
+export function commandStart(args: ExecuteArgs, policy: TaskPolicy): number {
+  return policy.cacheable
+    ? fsClockNow(args.run.cacheDir ?? path.join(args.run.workspaceRoot, '.vx'))
+    : 0
+}
+
 /** Describe the inputs and build the secret mask its rows' names need. */
 export async function describeMiss(
   args: ExecuteArgs,
@@ -81,9 +88,7 @@ export async function describeMiss(
           probesAfterWrites: args.run.probesAfterWrites,
           captureInto: captured,
         })
-  const commandFrom = policy.cacheable
-    ? fsClockNow(args.run.cacheDir ?? path.join(args.run.workspaceRoot, '.vx'))
-    : 0
+  const commandFrom = commandStart(args, policy)
 
   // A committed file under the task's own outputs is keyed (`committedFiles`)
   // and the task may rewrite it (TanStack Router's `routeTree.gen.ts`): the
@@ -102,13 +107,22 @@ export async function describeMiss(
 
   const secrets = ready ?? new TaskSecrets(env, policy.exec)
   markSecretRows(captured, cfg.exec?.env?.secret, secrets)
-  const inputs = described?.inputs
+  let inputs = described?.inputs
   const inputChanges =
     described !== undefined ? args.run.explainMiss?.(node.id, captured) : undefined
   // A plugin may keep the request past the run (the cache closed): it gets
   // the upstream outputs read now. Only the local floor leaves them unread.
-  if (inputs !== undefined && !isLocalExecutor(args.executor)) await described!.readUpstream()
   if (inputs !== undefined) sayInputDeclarations(args, policy, inputs)
+  if (inputs !== undefined && !isLocalExecutor(args.executor)) {
+    const { capabilities } = args.executor
+    if (capabilities?.dependencyOutputs === true) {
+      inputs = { ...inputs, upstream: described!.upstreamKeys() }
+    } else {
+      await described!.readUpstream()
+      const folded = await args.run.closure?.foldedInputs(hashArgsOf(args))
+      if (folded !== undefined && folded.length > 0) inputs = { ...inputs, folded }
+    }
+  }
 
   return {
     inputs: { captured, described, inputs, inputChanges, commandFrom, keyed },
@@ -289,13 +303,15 @@ export function markSecretRows(
         c.hash = MASKED + c.hash
   // A runtime probe's row is named by its command, which a TS config may
   // build from `process.env`: the run history stored it and `vx why`
-  // printed it.
+  // printed it. No other name is masked: paths and task ids are in git, and
+  // one holding a weak password (`packages/postgres`) read as another file.
   const nameSecrets = captured.length > 0 ? secrets.mask : null
   if (nameSecrets !== null) {
     // Two probes that differ only by a secret mask to one name, and a row
     // is stored once per name: numbered, the second's change still shows.
     const seen = new Set(captured.map((c) => `${c.kind}\0${c.name}`))
     for (const c of captured) {
+      if (c.kind !== 'runtime' && c.kind !== 'ws-runtime') continue
       const masked = nameSecrets.mask(c.name)
       if (masked === c.name) continue
       let name = masked

@@ -8,7 +8,6 @@
 // many CI images), unlinked as soon as it is open, so a crash leaves nothing
 // behind.
 
-import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -58,7 +57,7 @@ class RecordFile {
   /** A new file in the first of `dirs` that takes one; null where all refuse. */
   static open(dirs: readonly string[]): RecordFile | null {
     for (const at of dirs) {
-      const file = path.join(at, `.vx-output-${process.pid}-${randomUUID()}`)
+      const file = path.join(at, `.vx-output-${process.pid}-${crypto.randomUUID()}`)
       try {
         fs.mkdirSync(at, { recursive: true })
         const fd = fs.openSync(file, 'wx+', 0o600)

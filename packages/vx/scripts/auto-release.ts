@@ -9,8 +9,9 @@
 // registered to, so the publish needs no token.
 //
 // A commit is released only when the last release is its ancestor, so a
-// slow run can never publish an older tree under a higher version; one
-// already tagged is skipped.
+// slow run can never publish an older tree under a higher version. One
+// already tagged is done only once its release is published: a run cut short
+// after the tag is finished by the next (`resume`).
 //
 //   [VX_RELEASE_SHA=<sha>] GH_TOKEN=… GITHUB_REPOSITORY=owner/repo bun scripts/auto-release.ts
 
@@ -20,20 +21,21 @@ import { commitsBetween, nextVersion, postNotes, postPath, releaseNotes } from '
 /** `git <args>`: whether it exited 0, and its stdout. */
 export type Git = (args: readonly string[]) => { ok: boolean; out: string }
 
-export type Decision = { release: false; reason: string } | { release: true; last: string }
+export type Decision =
+  | { release: false; reason: string }
+  | { release: true; last: string }
+  /** The commit carries `tag`; `last` is the version tag before it. */
+  | { release: 'tagged'; tag: string; last: string }
 
 export function decideRelease(sha: string, git: Git): Decision {
   const tags = git(['tag', '--points-at', sha])
     .out.split('\n')
     .filter((t) => t.startsWith('v'))
-  if (tags.length > 0) {
-    return {
-      release: false,
-      reason: `${sha} is already tagged (${tags.join(' ')}); nothing to release`,
-    }
-  }
-  const last =
-    git(['tag', '-l', 'v*', '--sort=v:refname']).out.split('\n').filter(Boolean).at(-1) ?? ''
+  const versions = git(['tag', '-l', 'v*', '--sort=v:refname']).out.split('\n').filter(Boolean)
+  const tag = tags.at(-1)
+  if (tag !== undefined)
+    return { release: 'tagged', tag, last: versions[versions.indexOf(tag) - 1] ?? '' }
+  const last = versions.at(-1) ?? ''
   if (last !== '' && !git(['merge-base', '--is-ancestor', last, sha]).ok) {
     return {
       release: false,
@@ -41,6 +43,15 @@ export function decideRelease(sha: string, git: Git): Decision {
     }
   }
   return { release: true, last }
+}
+
+/** What a tagged commit's release still lacks, by the releases GitHub lists (drafts too). */
+export function resume(
+  tag: string,
+  releases: ReadonlyArray<{ tag_name: string; draft: boolean }>,
+): { draft: boolean; build: boolean } {
+  const release = releases.find((r) => r.tag_name === tag)
+  return { draft: release === undefined, build: release === undefined || release.draft }
 }
 
 /** A ci.yml job: its name and how it ended (null while it runs). */
@@ -118,13 +129,24 @@ async function main(): Promise<void> {
   if ('refuse' in picked) throw new Error(picked.refuse)
   const { sha } = picked
   const decision = decideRelease(sha, git)
-  if (!decision.release) {
+  if (decision.release === false) {
     console.log(decision.reason)
     return
   }
   const { last } = decision
   const commits = commitsBetween(last, sha)
-  const version = nextVersion(last, commits)
+  const version = decision.release === 'tagged' ? decision.tag.slice(1) : nextVersion(last, commits)
+  const todo =
+    decision.release === 'tagged'
+      ? resume(
+          decision.tag,
+          (await gh('releases?per_page=100')) as Array<{ tag_name: string; draft: boolean }>,
+        )
+      : { draft: true, build: true }
+  if (!todo.build) {
+    console.log(`${sha} is already released as v${version}; nothing to release`)
+    return
+  }
   const api = (route: string, body: unknown) =>
     gh(route, { method: 'POST', body: JSON.stringify(body) })
   const post = git(['show', `${sha}:${postPath(version)}`])
@@ -132,13 +154,14 @@ async function main(): Promise<void> {
   // The tag first, then the release as a draft on it: npm.yml runs on
   // the tag, and an immutable release takes assets only while it is a
   // draft, so its last upload publishes it (release-assets.ts).
-  await api('git/refs', { ref: `refs/tags/v${version}`, sha })
-  await api('releases', {
-    tag_name: `v${version}`,
-    name: `v${version}`,
-    body: post.ok ? postNotes(post.out, version) : releaseNotes(commits),
-    draft: true,
-  })
+  if (decision.release === true) await api('git/refs', { ref: `refs/tags/v${version}`, sha })
+  if (todo.draft)
+    await api('releases', {
+      tag_name: `v${version}`,
+      name: `v${version}`,
+      body: post.ok ? postNotes(post.out, version) : releaseNotes(commits),
+      draft: true,
+    })
   for (const { workflow, ref } of dispatches(version)) {
     await api(`actions/workflows/${workflow}/dispatches`, { ref })
   }

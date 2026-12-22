@@ -14,6 +14,7 @@ import {
   fstatSync,
   mkdirSync,
   openSync,
+  statSync,
   unlinkSync,
   writeSync,
 } from 'node:fs'
@@ -27,15 +28,18 @@ import path from 'node:path'
 export const FS_CLOCK_TICK_MS = 20
 
 let lagMs = 0
+/** When the lag was measured, on both clocks (`noticeClockStep`). */
+let base: { wall: number; mono: number } | undefined
 
 /** The lag every racy window is widened by: 0 unless measured past the tick. */
 function fsClockLag(): number {
   return lagMs
 }
 
-/** Widen every racy window by `ms`, when it is past the tick. */
+/** Widen every racy window by `ms`, when it is past the tick; no step is noticed until the next measure. */
 export function setFsClockLag(ms: number): void {
   lagMs = ms > FS_CLOCK_TICK_MS ? ms : 0
+  base = undefined
 }
 
 /**
@@ -110,7 +114,7 @@ function stampIn(dir: string): number | undefined {
  * `vx watch`), and apply it. Once a run, on the file `fsClockNow` then
  * writes too. A directory that cannot take the file measures no lag.
  */
-export function measureFsClockLag(dir: string): void {
+export function measureFsClockLag(dir: string, workspaceDir?: string): void {
   let ms = 0
   try {
     mkdirSync(dir, { recursive: true })
@@ -119,7 +123,35 @@ export function measureFsClockLag(dir: string): void {
   }
   const at = stampIn(dir)
   if (at !== undefined) ms = Date.now() - at - stampGrainMs(at)
+  // A cache dir on another file system (`cache.dir`, `VX_CACHE_DIR`) says
+  // nothing of the clock that stamps the sources: ask theirs too.
+  if (workspaceDir !== undefined && otherDevice(dir, workspaceDir)) {
+    const there = stampIn(workspaceDir)
+    if (there !== undefined) ms = Math.max(ms, Date.now() - there - stampGrainMs(there))
+  }
   setFsClockLag(ms)
+  base = { wall: Date.now(), mono: performance.now() }
+}
+
+function otherDevice(a: string, b: string): boolean {
+  try {
+    return statSync(a).dev !== statSync(b).dev
+  } catch {
+    return false
+  }
+}
+
+/**
+ * The machine's clock set back since the run measured its lag (NTP, a VM
+ * resumed): a write since then is dated before moments the run took earlier.
+ * Every racy window widens by the step, so the re-checks judge by bytes.
+ */
+export function noticeClockStep(): void {
+  if (base === undefined) return
+  const back = performance.now() - base.mono - (Date.now() - base.wall)
+  if (back <= FS_CLOCK_TICK_MS) return
+  setFsClockLag(lagMs + back)
+  base = { wall: Date.now(), mono: performance.now() }
 }
 
 /**
@@ -130,6 +162,28 @@ export function measureFsClockLag(dir: string): void {
  */
 export function clockDir(cacheDir: string, workspaceRoot: string): string {
   return existsSync(cacheDir) ? cacheDir : path.join(workspaceRoot, '.vx')
+}
+
+/**
+ * Where `vx watch` takes the moments it dates source edits by: `.vx`, on the
+ * sources' own file system, when the cache dir is on another one, whose clock
+ * may differ (a Docker Desktop mount, WSL2's `/mnt/c`).
+ */
+export function sourceClockDir(cacheDir: string, workspaceRoot: string): string {
+  const own = path.join(workspaceRoot, '.vx')
+  return otherDevice(cacheDir, own) ? own : cacheDir
+}
+
+/** The wall clock against one no process sets: taken beside a moment kept for later (`onClockNow`). */
+export const clockOffset = (): number => Date.now() - performance.now()
+
+/**
+ * The kept moment `ms`, taken at `offset`, on the wall clock as it stands: a
+ * clock set back since dates every write after it before the moment.
+ */
+export function onClockNow(ms: number, offset: number): number {
+  const back = offset - clockOffset()
+  return back > FS_CLOCK_TICK_MS ? ms - back : ms
 }
 
 /** The stat memo's twin of `OUTPUT_DIRS_RACY_MS`: a file changed within this window of the stat is not memoised. */

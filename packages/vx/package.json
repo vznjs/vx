@@ -39,7 +39,9 @@
     "./testing": {
       "types": "./tests/helpers/testing.ts",
       "import": "./tests/helpers/testing.ts"
-    }
+    },
+    "./schemas/*": "./schemas/*",
+    "./package.json": "./package.json"
   },
   "typesVersions": {
     "*": {

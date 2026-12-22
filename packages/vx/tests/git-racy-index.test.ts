@@ -6,6 +6,7 @@
 // files. The enumeration refreshes a private copy once instead and points
 // `status` at it; the real index stays byte for byte as it was.
 import {
+  cpSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -155,5 +156,41 @@ describe('a racily clean index', () => {
     checkout(false)
     await startGitEnumeration(root, ['.'])
     expect(copies()).toEqual([])
+  })
+
+  // Every inode and time in it is the original's, so `status` hashed every
+  // file again, on every run, until some other command wrote the index.
+  it('a copied checkout is refreshed once, in a private copy', async () => {
+    checkout(false)
+    const copy = `${root}-copy`
+    try {
+      cpSync(root, copy, { recursive: true })
+      const index = readFileSync(path.join(copy, '.git', 'index'))
+      const next = await startGitEnumeration(copy, ['.'])
+      expect(next.trusted.size).toBe(FILES)
+      const names = readdirSync(path.join(copy, '.git')).filter((n) => n.startsWith('vx-index-'))
+      expect(names).toHaveLength(1)
+      expect(readFileSync(path.join(copy, '.git', 'index')).equals(index)).toBe(true)
+      await startGitEnumeration(copy, ['.'])
+      expect(readdirSync(path.join(copy, '.git'))).toContain(names[0]!)
+      writeFileSync(path.join(copy, 'f3.txt'), 'x\n')
+      expect((await startGitEnumeration(copy, ['.'])).changed).toEqual(['f3.txt'])
+    } finally {
+      rmSync(copy, { recursive: true, force: true })
+    }
+  })
+
+  // They shared the copy's temporary name: git then wrote an index of no file
+  // over it, and `status` named every tracked file untracked too.
+  it('enumerations at once each list a file once', async () => {
+    checkout(true)
+    for (let i = 0; i < 5; i++) {
+      for (const name of copies()) rmSync(path.join(gitDir(), name))
+      const all = await Promise.all(
+        Array.from({ length: 6 }, () => startGitEnumeration(root, ['.'])),
+      )
+      expect(all.map((e) => [e.all.length, e.untracked])).toEqual(all.map(() => [FILES, []]))
+      expect(copies()).toHaveLength(1)
+    }
   })
 })

@@ -59,6 +59,15 @@ describe('a proxy record in the report', () => {
     }).map((v) => v.line)
   const deny = (target: string) => `deny network-outbound ${target} (host is not on the allow list)`
 
+  // `allow.network` takes a host with no port as every port; the ignore did nothing.
+  it('is silenced by the host without a port, and by no other', () => {
+    expect([
+      keptLine(DENY, ['example.com']),
+      keptLine(deny('api.example.com:8443'), ['*.example.com']),
+      keptLine(DENY, ['example.org']),
+    ]).toEqual([[], [], [DENY]])
+  })
+
   it('is silenced whatever the case or trailing dot of either spelling', () => {
     expect([
       keptLine(deny('EXAMPLE.Com:443'), ['example.com:443']),

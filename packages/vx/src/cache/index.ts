@@ -20,6 +20,7 @@ export {
   cachePolicyEnvRefusal,
   cachesNothing,
   flushMemos,
+  hasIndex,
   historyFiles,
   holdCacheDir,
   holdStore,
@@ -40,7 +41,6 @@ export {
   vxCacheEntries,
   makeIgnoredCacheDir,
 } from './cache.js'
-export { encodeEntryInputs } from './save.js'
 export { historyRetentionMs } from './prune.js'
 export { ABSENT_INPUT, absentOr, CACHE_VERSION, foldHead } from './key-fold.js'
 export {
@@ -54,6 +54,7 @@ export {
   addedInput,
   type DirReads,
   dirReads,
+  listAhead,
   withDirReads,
   type InputListing,
   cleanOutputs,
@@ -61,6 +62,8 @@ export {
   committedFiles,
   committedPastOutputLinks,
   committedOutputOids,
+  listInputsAhead,
+  rootOutputHeads,
   cleanWorkspaceOutputs,
   declaresInput,
   namedIgnoredReach,
@@ -80,7 +83,6 @@ export {
   dropStage,
   removeStage,
   renameDirAcross,
-  stagePutBack,
   type ProjectFilesCache,
   type WorkspaceFilesCache,
   cleanOutputPaths,

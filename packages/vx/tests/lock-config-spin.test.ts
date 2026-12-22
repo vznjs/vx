@@ -39,6 +39,23 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   }, 30_000)
 }
 
+// Projects load together, and the last one was blamed whichever hung.
+it('a config that never yields among several is never blamed on one of the others', async () => {
+  const r = (root = await makeWorkspace({ prefix: 'vx-lock-spin-' }))
+  await addProject(r, 'a', `while (true) {}\nexport default { tasks: {} }\n`)
+  for (const name of ['b', 'c'])
+    await addProject(r, name, `export default { tasks: { t: { exec: { command: 'true' } } } }`)
+  const child = Bun.spawn(['bun', BIN, 'lock'], {
+    cwd: r,
+    env: { ...process.env, NO_COLOR: '1', VX_CONFIG_WORKER_TIMEOUT: '1500ms' },
+    stdout: 'ignore',
+    stderr: 'pipe',
+  })
+  const err = (await new Response(child.stderr).text()).replace(/\s+/g, ' ')
+  expect(err).toContain('One of the configs below did not finish evaluating within 1500ms')
+  expect(err).toContain('packages/a/vx.config')
+}, 30_000)
+
 // pid 1 (a container's command) gets no default signal action, so `vx lock`
 // waiting on a config took neither Ctrl-C nor `docker stop` until done.
 const HANGUP = JSON.stringify(path.join(import.meta.dir, '..', 'src', 'util', 'hangup.ts'))

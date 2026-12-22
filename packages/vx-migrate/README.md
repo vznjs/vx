@@ -360,7 +360,7 @@ Rules:
 - Another is a first segment no tracked top-level entry matches (tldraw's `dist-*/**`).
 - An output may cover the package's own `package.json` (trpc's client build lists it: the build rewrites `exports`).
 - Then `!package.json` takes the manifest back and the task keeps its cache, in `turbo()` as in `nx()`. Otherwise vx would delete it before every run.
-- The build rewrites a file it may list as an input (`@vzn/vx-lockfile` lists `package.json`).
+- The build rewrites a file it may list as an input.
 - So the Turbo mapping also sets `inputs.stability: { strategy: 'mutable' }`, and an identical rewrite counts as unchanged.
 - The same holds for an output that covers the package's vx.config.
 - `turbo()` and `nx()` check the config the package has, and `vx-migrate` the one it writes. So sanity's `*.js` shims stay cached beside none.
@@ -1190,7 +1190,7 @@ It is the one command a repo needs. `pnpm dlx @vzn/vx-migrate` in a pnpm repo wo
 - Under pnpm, a plain `pnpm install` follows each add or remove.
 - pnpm's `add` can leave a peer set linked that its new lockfile no longer names, which the lockfile plugin refuses.
 - A package the root both lists and has installed at vx-migrate's own version is left alone. Any other is installed at that version.
-- So is every other `@vzn/vx-*` plugin the root lists from the registry: one install moves them together, as `vx upgrade` does.
+- So is every other `@vzn/vx-*` plugin the root lists from the registry: one install moves them together.
 - Native removes a listed `@vzn/vx-migrate` when nothing written needs it.
 - That means no `nx-exec` / `nx-env` task, and no `turboCache()` or `nxCache()` left in the workspace file.
 - The removal commands are `pnpm remove` (`-w` in a pnpm workspace), `yarn remove` (`-W` on Yarn 1), `bun remove`, and `npm uninstall`.

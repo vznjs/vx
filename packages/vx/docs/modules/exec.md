@@ -573,10 +573,12 @@ endMs; workers: { count; cores; memoryBytes; platform?; size? }[] }`):
 - `TaskPlacement { taskId; projectName; projectDir; command; pinnedLocal;
 cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   before scheduling, so it cannot depend on anything resolved per attempt.
-- `InputFile { path; digest }` — one entry of `TaskInputs.files`: the
+- `InputFile { path; digest; behind? }` — one entry of `TaskInputs.files`: the
   workspace-relative POSIX path and the git blob OID of the WORKTREE
   bytes (for a symlink, of its target string) — the same digest the key
   folds, so an executor elsewhere reproduces what a hit would match.
+  `behind`: for a symlink, the files the key folds through it, and the
+  links on the way (no digest).
 - `executorFallback(reason)` / `isExecutorFallback(err)` — a remote
   executor's way to give a task back, and core's test for it (matched by
   name, so another copy of `@vzn/vx` is recognised); see below. Only the
@@ -620,7 +622,12 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   left out or a server that died under it, ran unkeyed or is keyless; or, with a remote layer composed, the policy
   writes no remote; an executor that saves results for dependants keeps
   them off the key too), `remoteOnly?` (`exec.remote: 'only'`:
-  leave outputs off this disk), `platform?` (one of the task's
+  leave outputs off this disk), `keepOutputs?` (`outputs.clean: false`),
+  `rewrites?` (`inputs.stability.strategy` when not `immutable`: whether a
+  write that left an input's bytes withholds the entry), `committedOutputs?`
+  (committed outputs an earlier build changed, absolute path to the blob the
+  key folds: an executor with its own checkout writes them with
+  `writeIndexBlobs`), `platform?` (one of the task's
   `exec.platforms` the executor's `platforms` lists: run it there; its key
   folds it), `worker?` (the type of the executor's `workers` to run it
   on: `exec.worker`, else the first with one of its platforms; unkeyed),
@@ -666,7 +673,9 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   restored on disk before this task runs, so an input-shipping executor can
   put them in the input root; a non-cacheable dependency's are its declared
   outputs found on disk, and a cacheable one with no local cache entry has
-  none; read up front for a plugin executor, never for the local floor),
+  none; `indirect` marks a task below that `dependsOn` does not name, whose
+  missing file a later task took away; read up front for a plugin executor,
+  never for the local floor),
   and `configDigest`.
   Present on the miss path of a cacheable task only; a task with no
   `cache` ships nothing. Built by `task-hash.describeTaskInputs` from the
@@ -674,7 +683,7 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   hit would have matched; held in memory for the attempt and never
   persisted (`env`/`runtime` values may be secrets — `entry_inputs` stores
   digests only).
-- `ExecuteResult extends RunResult { violations; outputs?; changed?; outputsMissing?; outputsMissingFacts?; deadServers?; where?; queuedMs? }` —
+- `ExecuteResult extends RunResult { violations; outputs?; changed?; outputsMissing?; outputsMissingFacts?; replayed?; deadServers?; where?; queuedMs? }` —
   `outputs` is `{ kind: 'disk' }` or `{ kind: 'deferred'; materialize }`
   (outputs left remote, fetched only if a local consumer needs them), or,
   to a `trailing` request alone, `{ kind: 'trailing'; landed }`: on their
@@ -687,8 +696,11 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
 { wroteNone?; folderAsFile?; bracket? }`, from `outputsMissingFacts()`
   read there) says why, as a run here does: this machine's disk lacks
   what the command wrote.
+  `replayed` says nothing ran: the result is an earlier run's, from the
+  executor's own store. Core counts the task as a remote hit, so the look's
+  few milliseconds never become its usual time.
   A `servers` executor names in `deadServers` each server of the request
-  that failed where it ran (`{ taskId, exitCode, began }`): core fails
+  that failed where it ran (`{ taskId, exitCode, began, notReady? }`): core fails
   that server's row, and with `began: false` (it died or never became
   ready before the command began) skips the task blocked by it and says
   why as a warning, as a server here skips its dependants; with `true`
@@ -764,7 +776,9 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
 - `executorFallback(reason)` (on the façade) is how a `remote` executor
   gives a task back: its `execute` rejects with it, core says
   `[vx] <task>: plugin '<p>' (executor '<e>') gave it back: <reason> — running it here` once and runs a fresh request
-  (its own timeout) on the local executor. A task placed
+  (its own timeout) on the local executor, as a task placed here from the
+  start: dependencies' outputs left remote are fetched, its outputs cleared,
+  its key checked before a save. Tries it failed there still count. A task placed
   `remote: 'only'` fails naming `reason` instead, as does one an
   `exclusive` executor took. A non-remote executor's
   fallback fails the task, saying only a `remote` executor can give one

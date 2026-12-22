@@ -44,7 +44,7 @@ The cache key for one task is a **16-hex xxHash3 digest**, seed-chained
 over (in order):
 
 1. **`CACHE_VERSION`** — the key-derivation sentinel
-   (currently `'vx-cache-v56'`, in `src/cache/key-fold.ts`). Bumped when
+   (currently `'vx-cache-v57'`, in `src/cache/key-fold.ts`). Bumped when
    the key derivation or the artifact container changes, or stored bytes
    are wrong under an unchanged key. See
    [§ Bumping CACHE_VERSION](#bumping-cache_version). The **vx version**
@@ -334,11 +334,16 @@ add` under a clean filter (`core.autocrlf=true`, a `text` rule)
     it with a negated glob.
 
     Your globs are a **filter over the set git reports**, so a broad
-    glob never reaches a gitignored file. An entry that names one
+    glob never reaches a gitignored file, but one a dependency declares
+    in its outputs while `inputs.tasks` leaves that dependency out: the key
+    stands on its bytes alone (`orchestrator/unkeyed-outputs.ts`,
+    `tests/unkeyed-output-ignored.test.ts`). An entry that names one
     outright does: a literal (`.env.local`, `gen`), or a glob whose fixed
     prefix git ignores (`dist/**`, or a `gen` whose every file it
     ignores, where it lists nothing), walked on disk under that prefix
-    only (2026-10-16). Such a file is hashed from disk with the
+    only (2026-10-16). Each entry answers for itself: in
+    `['**', 'gen/*.ts']` the second one takes `gen/a.ts`, and `**` takes
+    nothing git ignores there. Such a file is hashed from disk with the
     blob formula an untracked file gets, and is never stored or
     restored. `--affected` reflects only what git sees, so an edit to
     one never selects a task on its own (as in Nx); `vx watch` re-runs
@@ -587,8 +592,12 @@ On a hit:
    to 4 MiB, an empty one too) is left in place, only its mode set: an
    empty file rewritten on every hit was too young to stamp on a
    whole-second file system, so it restored on every run. Every file the restore
-   writes is dated now, as the task's own write would be, never with its
-   saved mtime, and no file's mtime moves back: a saved mtime predates
+   writes is dated the run's first restore, one moment for every hit (now,
+   under a dependency that ran this run): dated each at its own write, a
+   dependency restored beside its dependant came out newer, and `tsc -b` or
+   make rebuilt it inside the edited package's task
+   (`tests/restore-order.test.ts`). Never its saved mtime, and no file's
+   mtime moves back: a saved mtime predates
    outputs written since, so a make-style dependant that keeps its
    outputs (`clean: false`, a `[ out -nt in ]` check) took a restored,
    changed upstream as older than its own output, skipped the rebuild
@@ -724,7 +733,8 @@ So before execution starts, `run()` kicks off **background prefetches**:
    memo — no double hashing). This derivation touches **no cache layer**
    — keys only.
 2. Each **stable-key** task's remote GET is fired concurrently under a
-   bounded pool (`cache.concurrency.download`). The prefetch ingests a hit
+   bounded pool (`cache.concurrency.download`; a task the run reaches first
+   downloads its own beside it). The prefetch ingests a hit
    into the _local_ cache; misses/errors degrade to `false`.
 3. Execution starts immediately — the prefetches race alongside it, so
    remote latency overlaps real work instead of blocking it.
@@ -839,6 +849,9 @@ memory: sent at once, an entry the sweep then dropped stayed in the remote. Uplo
 failures are warned once per failure class and are otherwise ignored (the task
 already succeeded; the only loss is the remote entry).
 
+A stopped run (Ctrl-C, a cancelled CI job) uploads what finished before
+the stop, for `run.pluginTimeout` (3 s) at most.
+
 An upload is the outputs as the task wrote them; secret masking does
 not reach file contents, so a task whose outputs embed a secret is one
 to leave uncached ([security](./security.md)).
@@ -940,7 +953,7 @@ The CLI maps three flags to a policy (precedence: start all-on → apply
 `--cache-policy` → `--no-cache` forces all off → `--force` forces both reads
 off): `--no-cache` = everything off (no read, no write; outputs are
 still cleaned: clearing belongs to running, not to the cache); `--force` = reads off / writes on (re-execute, outputs cleaned;
-a key already stored, locally or in a remote, is kept as it is); `--cache-policy=<spec>` = explicit per-layer control.
+the local entry is replaced, a remote keeps the key it has); `--cache-policy=<spec>` = explicit per-layer control.
 Off CI, unless a spec names the remote, `remoteWrite` starts off: a key
 holds only declared inputs, so a laptop's undeclared tool or file could
 replay on CI. See `docs/cli.md` § Cache control.
@@ -1136,7 +1149,10 @@ write by its bytes:
 ``[vx] app#build: `packages/lib/src/a.ts`, an input of lib#build, changed
 after that task's key was taken — …``, naming the run's task that may
 have written it. A write in that moment's own tick is judged by its
-bytes. A write no window covers (a task writing into another project, an
+bytes. A branch switched and switched back while the task ran (`git checkout`,
+`git stash` and `git stash pop`) can leave every file as it was: where a folder the globs
+reach changed and git's `HEAD` or stash moved since the listing, the
+entry is withheld as for a new file. A write no window covers (a task writing into another project, an
 editor) is found once the graph is done: one sweep `lstat`s every input
 under a save this run made, each file once and all at once on the thread
 pool (one at a time held the site's 9,603-task cold run's end ~105 ms,
@@ -1264,8 +1280,7 @@ task, right after `describeTaskInputs` and before the command, whether
 or not it saves, and once per new key of an uncached task with inputs
 run on this machine, servers aside (they decide `--affected`, watch and
 `vx why` for it). It is said too when every wildcard glob matched nothing
-and only literal files did (`scr/**` beside the `package.json` a
-lockfile plugin appends), naming the wildcard globs.
+and only literal files did (`scr/**` beside `package.json`), naming the wildcard globs.
 One entry whose path is on disk only in the other Unicode form (`café`
 typed composed, the file decomposed, as macOS names files) is said
 alone beside inputs that matched: it keyed nothing, so an edit of that
@@ -1378,7 +1393,10 @@ build's own, Nitro's `.output/server/node_modules/**` under `.output/**`
 or Next standalone's under `.next/standalone/**`, is saved, restored and
 cleaned like the rest (until 2026-11-12 the save dropped it, and a hit
 restored a server missing its imports); a project's installed one, reached
-only by a wildcard (`**/*.js`) or by any `workspaceFiles` glob, never is.
+only by a wildcard (`**/*.js`), never is. A `workspaceFiles` glob owns those under its
+literal directory too (`dist/apps/web/**`), unless a project lies at or
+below that directory: `packages/web/**/*.js` would clean installed packages
+(until v57 it owned none, and a hit restored a server without its packages).
 Until 2026-09-27 `**/*.js` cleaned every
 installed `.js`, and a `workspaceFiles` output glob reached even `.git`.
 No clean deletes a file git tracks (2026-10-14). Under an output
@@ -1418,8 +1436,10 @@ lists the committed files it leaves; after a passing run, one lstat each
 says whether one is gone (none, and no stat, for outputs git tracks
 nothing under). Under `outputs.clean: false` the first attempt cleans
 nothing, so no list is taken: that opt-out keeps this gap.
-A committed file under `outputs.workspaceFiles` is keyed only where
-`inputs.workspaceFiles` reaches it. Until then the
+A committed file under `outputs.workspaceFiles` is keyed the same way, by
+its index OID beside the task's inputs, and `--affected` selects the task
+for an edit to one: left out until v57, a hit wrote the saved bytes over
+a newer commit or a hand edit. Until 2026-10-14 the
 clean deleted a committed file under an output, and a reader with no edge
 to its producer failed naming only the file (vueuse's
 `metadata/index.json`). Untracked files under the glob are cleaned as
@@ -1943,7 +1963,11 @@ saves that fail after it are one line once the graph ends,
 `could not write its outputs (ENOSPC: …). Free space on that disk and
 re-run.`, and a run record that does is `[vx] run history not recorded:
 … — the verdict above stands` (the run exits by its tasks; `vx last`
-will not know that one). A full index (`SQLITE_FULL`) gives way where the
+will not know that one). A run that cannot open its index for want of
+room, or past a disk quota, says `the cache index <file> could not be opened
+(…) — the disk that path is on is full`, and `vx cache clean` still frees the
+cache there. A disk that refuses the index for another reason is named the
+same way, with `--cache-dir` and `VX_CACHE_DIR` as the way out. A full index (`SQLITE_FULL`) gives way where the
 write is only a memo: the file-hash memo, the output stamps and the
 access times are skipped and the run goes on; a prune unlinks the
 artifacts first, so the rows it then deletes have room to go, and a
@@ -2095,7 +2119,13 @@ the save. A hit trusts the tree and checks none of its files' bytes: the store
 is vx's own, and a check could not stop a write to it. Each file's size
 is held to its row's, which costs no read: a file cut short at rest (a
 crash after its rename, before its data reached the disk) is a corrupt
-entry: a restore drops it and runs the task, and an upload refuses it. A tree no row names
+entry: a restore drops it and runs the task, and an upload refuses it. A
+power cut can also leave a file at its full length with bytes that never
+reached the disk (ext4 keeps the two apart). So on Linux the first run after
+another boot drops the entries of the minute before the newest save that hold
+such a file (`SEEK_HOLE` tells, nothing is read), and the output stamps and
+file hashes of that minute: those outputs are restored once, not called up to
+date. A tree no row names
 is an orphan the sweep reaps; only the archive form is adopted back
 after a `SCHEMA_VERSION` reset, as a tree's stdout lives in its row.
 
@@ -2113,7 +2143,7 @@ stripped, secrets masked, the first 8 KiB and last 56 KiB; `dir`, its
 project's directory from the root, `.` for the root; `input_moved`, the
 input that changed while it ran; `locations` and `sandbox_fix` JSON),
 written at run end only when a task failed with
-output or a moved input; the newest 50 failed runs are kept. A refused
+output or a moved input; the newest 50 failed runs, up to 8 MB, are kept. A refused
 write (a full disk) costs only that output, never the run's verdict.
 
 `<hash>` is the 16-hex xxh3 key. The `workspace-outputs/` namespace is
@@ -2316,7 +2346,11 @@ file, symlink, FIFO, socket and device the output globs cover (a link is unlinke
 followed). An output directory that is a symlink (`dist -> real-out`) is
 followed by the clean as by the save and restore, named by a glob
 (`dist/**`) or a literal (`dist`) alike, so its target is the
-output and an entry holds only what its run wrote; one that
+output and an entry holds only what its run wrote. Where its target is an output
+of the task under its own name (`current -> rel/2` beside `rel/**`), a link
+an entry names (`current`) is stored as the link: followed, a hit wrote one
+version's files into another's folder (until v57). Where the other entries
+name only part of the target (`rel/*.txt`), the link is followed. One that
 resolves outside the project refuses the task, naming the link, and
 nothing is deleted through it; so does one, in either scope, that
 resolves into a directory an entry of the task's own `inputs.files` or
@@ -2334,8 +2368,9 @@ resolves into the root's own `.git` (any case) or its `.vx`: for the root
 project and `outputs.workspaceFiles` those are inside, and `dist -> .git`
 under `dist/**` had the clean delete the repository. A recorded row
 reached through such a link is never removed either. The clean prunes the directories it emptied (before a miss it keeps
-the directory a wildcard glob is rooted at, `dist` for `dist/**`, as the
-task writes there; a glob with no fixed directory, Turbo's `**/dist/**`,
+the directory a wildcard glob is rooted at, `dist` for `dist/**`, which may
+be mounted or watched, and removes one named itself, `dist` or `dist/`,
+unless it is a mount; a glob with no fixed directory, Turbo's `**/dist/**`,
 prunes the directories it matches, so `dist/old` goes and `dist` stays:
 until 2026-11-23 it pruned none, a miss saved the emptied `dist/old` as
 an output and a stray tree there made every later hit restore), so a task whose
@@ -2377,8 +2412,13 @@ output like `dist/back\slash` caches and restores as written.
 **Key properties:** one entry is one artifact — a row of `artifacts`
 when small, else one file, so eviction is one delete in the rows'
 transaction or a single unlink; no per-entry manifest, no separate
-`logs/` tree; and local + remote layers transport the exact same
-tar.zst bytes end-to-end, wherever the local copy lives.
+`logs/` tree; and every remote takes the same tar.zst bytes, packed from
+the local copy when an upload needs them.
+An index file SQLite cannot read (a synced folder, a cache copied while a
+run wrote it) is replaced by a new one, and the run goes on:
+`[vx] the cache index <file> was damaged (…): vx started a new one`. What is
+lost is the run history, and the artifacts of a damaged `store.db` are built
+again.
 The artifact is the record and the index its inventory
 (2026-10-06): a lookup reads the row first, and a key with no row whose
 `<hash>.tar.zst` is on disk (a `SCHEMA_VERSION` drop, a deleted
@@ -2410,9 +2450,9 @@ reads a row's last use as `accessed_at` plus an hour too: an entry used
 within `--older-than` is never pruned, and one may stay up to an hour past
 it (`tests/cache.test.ts` › "an entry used within the age limit is never
 pruned").
-Captured stdout is stored twice on purpose: in the artifact (so it
-survives the remote round-trip) and in the `entries` row (so a local
-hit replays it with pure SQL, never decompressing the artifact).
+Captured output is stored once, in `store.db`'s `entry_stdout`, so a local
+hit replays it with pure SQL. An upload packs it into the artifact beside
+the outputs.
 
 ### SQLite tables
 
@@ -2433,7 +2473,7 @@ keep). The artifacts stay: each is indexed again from its own bytes
 when its task next asks for its key (below).
 
 ```sql
--- src/index-db/schema.ts (SCHEMA_VERSION = 'v61')
+-- src/index-db/schema.ts (SCHEMA_VERSION = 'v62')
 -- With a shared store, entries, entry_stdout, output_files, entry_inputs,
 -- store_meta, task_durations, task_outcomes, blob_sizes, plugin_blobs and remote_hits live in its store.db, attached as `store`; the rest is
 -- the workspace's cache.db. A named cache dir holds all of them.
@@ -2530,8 +2570,8 @@ CREATE TABLE run_ids (
 -- asks. A `runs` row per hit was 13% of an 8,002-hit no-op, written for a
 -- reader that mostly never came. `expandHits` (src/history) writes each
 -- out as its `runs` rows, ids `first_id` on, which the run reserved, and
--- the flaky record's first hit of a key; every reader of `runs` calls it
--- first, `vx last` and `vx why` on opening. A plan reads `hit_keys` where
+-- the flaky record's first hit of a key; every reader of `runs` has the
+-- runs it needs written out first. A plan reads `hit_keys` where
 -- it lies. A failing run reads none of them: see `task_outcomes`.
 CREATE TABLE run_hits (
   run        INTEGER PRIMARY KEY,  -- the run's run_ids row
@@ -2767,11 +2807,24 @@ CREATE TABLE lockfile_memos (
 CREATE TABLE entry_inputs (
   entry_hash TEXT PRIMARY KEY,       -- == entries.hash / runs.hash
   components TEXT NOT NULL,          -- JSON [[kind, name, hash], …] in (kind, name) code-unit order
+  files      TEXT,                   -- v62: file_lists.hash of its files; NULL: in components
   FOREIGN KEY (entry_hash) REFERENCES entries(hash) ON DELETE CASCADE
 );
 -- kind: file|env|runtime|ws-runtime|upstream|package|config|forward|workspace|plugin|format
 -- name: file: workspace-rel path; env: var name; upstream: task id; …
 -- hash: env|runtime|ws-runtime|forward|plugin: xxh3hex(salt + value); an unset env var: 'unset'
+
+-- v62: a list of 64 or more input files, kept once for every entry keyed on
+-- it: a zstd frame of JSON [[name, hash], …]. A clean drops a list with its
+-- last entry, and `--max-size` counts it. The same for key_inputs: key_file_lists.
+CREATE TABLE file_lists (
+  hash  TEXT PRIMARY KEY,
+  files BLOB NOT NULL
+);
+CREATE TABLE key_file_lists (
+  hash  TEXT PRIMARY KEY,
+  files BLOB NOT NULL
+);
 
 -- v60: an uncached run's key components, encoded as entry_inputs'. No
 -- entry holds them, so they live beside the run history and go with it
@@ -2779,7 +2832,8 @@ CREATE TABLE entry_inputs (
 CREATE TABLE key_inputs (
   hash        TEXT PRIMARY KEY,      -- == runs.hash of an uncached run
   components  TEXT NOT NULL,         -- as entry_inputs.components
-  recorded_at INTEGER NOT NULL
+  recorded_at INTEGER NOT NULL,
+  files       TEXT                   -- v62: key_file_lists.hash, or NULL
 );
 
 -- v32: what belongs to the entries, not to one workspace: 'value_salt',
@@ -2821,7 +2875,7 @@ CREATE UNIQUE INDEX task_durations_remote
   ON task_durations(sha, project, task) WHERE source = 'remote';
 
 -- v38: the flaky record (failure-mode.ts), in the store so a key that
--- passed in one worktree and failed in another is flaky in both. Every
+-- failed and passed in one worktree and failed in another is flaky in both. Every
 -- executed success or failure that names its key (keyed, cached, not run
 -- behind a failure), and a key's first hit: a later hit replays a pass on
 -- record, so a warm run on passed keys writes no row (one index probe,
@@ -2881,7 +2935,12 @@ CREATE TABLE artifacts_meta (
 );
 ```
 
-WAL mode is on; readers don't block writers. `PRAGMA busy_timeout =
+WAL mode is on; readers don't block writers. In a cache directory on a
+network disk, or in a folder shared into a dev container's virtual machine,
+the index is a second file without WAL, `cache.shared.db` (`store.shared.db`
+in a store): SQLite's WAL works on one machine only. The host of such a
+folder keeps `cache.db`, and both share the artifact files. On an SMB share
+one process at a time has the index open, so two runs there take turns. `PRAGMA busy_timeout =
 5000` makes concurrent `vx run` invocations queue instead of failing
 with `SQLITE_BUSY`; the WAL switch on a new index, where SQLite skips
 the busy handler, is retried for as long.
@@ -2912,10 +2971,10 @@ moat.
 - **Index queries are fast.** Stats (`SELECT COUNT(*) FROM entries`),
   TTL pruning (`WHERE accessed_at < ?`), per-task lookup
   (`WHERE hash = ?`) all hit a B-tree.
-- **A hit costs SQL, not decompression.** Metadata + stdout live in
-  the row; the artifact is only opened when outputs actually restore.
-- **One artifact = one wire payload.** The same tar.zst bytes serve
-  local storage and the remote round-trip — no repacking.
+- **A hit costs SQL, not decompression.** Metadata and output live in
+  the index; the artifact is only opened when outputs actually restore.
+- **One artifact = one wire payload.** Every remote gets one tar.zst per
+  entry, whatever form the local copy has.
 - **One handle, one schema-meta sentinel.** An older schema drops
   and recreates every table but `schema_meta` (alpha) — there's no migration code to maintain.
 
@@ -2930,10 +2989,12 @@ moat.
 - **Cache read** is three indexed `SELECT`s (the `entries` row, which
   joins whether the artifact is inline, its `output_files` and its
   `output_dirs`), plus a `stat` of the artifact when it is a file.
-  Restore is a tar.zst extract, skipped entirely when the on-disk
+  Restore copies the entry's files (a tar.zst extract for one kept as
+  `.tar.zst`), skipped entirely when the on-disk
   tree already matches. `accessed_at` bumps (only rows over an hour
   old) are batched into one UPDATE at flush time.
-- **Cache write** is one in-process tar.zst pack + one SQLite
+- **Cache write** is one copy of the outputs (a tar.zst pack for a small
+  entry, or with `cache.store.decompress: false`) + one SQLite
   transaction, which holds a small artifact's bytes itself; a large one
   adds a temp write and an atomic rename. Hashing dominates the run; storage itself
   is cheap. The remote upload (if any) is backgrounded.
@@ -3074,6 +3135,17 @@ breaking footer).
 
 ### History
 
+- **`CACHE_VERSION` v56 → v57** (2026-12-22): stored bytes wrong under a key
+  the change does not move. An output that is a link into the task's other
+  outputs (`current -> rel/2`) was stored as a copy of its files, and an
+  `outputs.workspaceFiles` folder without the `node_modules` its build wrote.
+  A task run on a pool saw only its direct dependencies' outputs and none of
+  the sources its key folds, and some of its entries were built over an edit
+  no key named. A v56 entry may be any of these.
+- **`SCHEMA_VERSION` v61 → v62** (2026-12-22), `CACHE_VERSION` unmoved:
+  a long list of input files is kept once (`file_lists`), not in every
+  entry's key row: 100 tasks over 2,000 files grew the index by 19.5 MB
+  an edit. The index resets once.
 - **`SCHEMA_VERSION` v60 → v61** (2026-12-21), `CACHE_VERSION` unmoved:
   `runs` gained `allowed`, a failure `exec.allowFailures` allowed, so
   `vx last` shows it amber and names no rerun for it. The index resets

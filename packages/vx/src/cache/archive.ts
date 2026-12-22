@@ -62,6 +62,7 @@ import {
   renameNew,
   restoredMode,
   settleEach,
+  assertWritten,
   statOrAbsent,
   UserError,
   writableUnder,
@@ -419,34 +420,25 @@ export async function planArtifact(args: PackArgs): Promise<ArtifactPlan> {
     shownOf.set(f.abs, f.shown)
     linked.set(f.abs, f.link)
   }
-  for (const f of symlinks) {
-    const via = throughLink(path.dirname(f.abs), f.link, linked)
-    if (via?.why === 'through') {
-      throw new UserError(
-        `${f.shown} is a symlink to ${f.link} through ${shownOf.get(via.at)}, another link: vx restores each link as written and checks where it points alone — point it at the target directly, or take it back with a '!' entry`,
-      )
-    }
-    if (via?.why === 'loop') {
-      throw new UserError(
-        `${f.shown} is a symlink to ${f.link}, a chain of links that loops or runs past ${LINK_CHAIN_MAX} hops at ${shownOf.get(via.at)} — point it at the target directly, or take it back with a '!' entry`,
-      )
-    }
-  }
-  if (symlinks.length > 0 && args.root !== undefined) {
-    const realRoot = await realOf(args.root)
-    const realDirs = new Map<string, Promise<string>>()
+  if (symlinks.length > 0) {
+    const root = args.root
+    const walk = new LinkWalk(linked, root === undefined ? undefined : () => realOf(root))
     for (const f of symlinks) {
-      const refused = await linkLandsRefused(path.dirname(f.abs), f.link, realRoot, realDirs)
-      if (refused === 'out') {
+      const refused = await walk.refused(path.dirname(f.abs), f.link)
+      if (refused === undefined) continue
+      if (refused.why === 'loop') {
+        throw new UserError(
+          `${f.shown} is a symlink to ${f.link}, a chain of links that loops or runs past ${LINK_CHAIN_MAX} hops at ${shownOf.get(refused.at) ?? refused.at} — point it at the target directly, or take it back with a '!' entry`,
+        )
+      }
+      if (refused.why === 'out') {
         throw new UserError(
           `${f.shown} is a symlink to ${f.link}, outside the workspace: vx restores a link as written, and a project's outputs stay in its workspace — emit a file there, or take it back with a '!' entry`,
         )
       }
-      if (refused === '.git') {
-        throw new UserError(
-          `${f.shown} is a symlink to ${f.link}, inside .git: vx never restores into Git's metadata — emit a file there, or take it back with a '!' entry`,
-        )
-      }
+      throw new UserError(
+        `${f.shown} is a symlink to ${f.link}, inside .git: vx never restores into Git's metadata — emit a file there, or take it back with a '!' entry`,
+      )
     }
   }
   // The entry holds the relative form, so the disk does too: a hit compares
@@ -615,6 +607,38 @@ export async function packArtifact(args: PackArgs): Promise<Uint8Array> {
   return await packArtifactBytes(await planArtifact(args))
 }
 
+/**
+ * A packed artifact's tar with `key` in its sidecar for the one it was saved
+ * under: the same entry under another key, which a reader of that key takes.
+ */
+export function rekeyed(tar: ReadableStream<Uint8Array>, key: string): ReadableStream<Uint8Array> {
+  const sum = new EntrySum()
+  async function* inputs(): AsyncGenerator<TarInput> {
+    const check = new SumCheck()
+    for await (const e of tarEntries(tar)) {
+      if (e.type !== '0') continue
+      const body = await check.body(e.name, e.body)
+      if (body === null) continue
+      sum.entry(e.name)
+      if (e.name === META_ENTRY) {
+        const meta = JSON.parse(await textOf(body)) as MetaFile
+        const bytes = new TextEncoder().encode(JSON.stringify({ ...meta, key }))
+        sum.add(bytes)
+        yield { name: e.name, size: bytes.byteLength, body: bytes }
+      } else
+        yield {
+          name: e.name,
+          size: e.size,
+          mtime: Math.floor(e.mtimeMs / 1000),
+          body: sum.through(body),
+        }
+    }
+    check.done()
+    yield sumInput(sum.hex())
+  }
+  return streamOf(tarPack(inputs()))
+}
+
 function streamOf(gen: AsyncGenerator<Uint8Array>): ReadableStream<Uint8Array> {
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
@@ -663,6 +687,7 @@ export async function writeTree(plan: ArtifactPlan, dir: string): Promise<Artifa
     // stat is not the file its row describes.
     const n = await Bun.write(to, i.body)
     if (n !== i.size) throw new TarFormatError(`${i.name}: ${n} bytes, ${i.size} declared`)
+    await assertWritten(to)
     const at = new Date(times[i.name]![1])
     await utimes(to, at, at)
   })
@@ -876,8 +901,8 @@ export function scanTarBytes(tar: Uint8Array): ArtifactScan {
 /**
  * A small artifact in memory, read whole and checked as the extractor checks
  * it: each project output's bytes and each link's text, for a restore that
- * writes them in place. Undefined when it holds a workspace output, which only
- * the extractor lays.
+ * writes them in place, by its row's path. Undefined when it holds a workspace
+ * link, which only the extractor lays.
  */
 export function inlineTree(
   tar: Uint8Array,
@@ -904,6 +929,7 @@ export function inlineTree(
     }
     assertSafeName(e.name)
     if (e.name.startsWith('outputs/')) files.set(e.name.slice('outputs/'.length), body)
+    else if (e.name.startsWith(WORKSPACE_PREFIX)) files.set(e.name, body)
     else if (e.name !== STDOUT_ENTRY) foreign = true
   }
   check.done()
@@ -987,36 +1013,107 @@ function linksOf(meta: MetaFile): Array<[string, string]> {
   })
 }
 
-/** Links one link may lead through as its last hop: `libx.so -> libx.so.1 -> libx.so.1.0` is 2. */
+/** Links of one artifact a link may lead through: `libx.so -> libx.so.1 -> libx.so.1.0` is 2. */
 const LINK_CHAIN_MAX = 8
 
+/** Linux's own bound on links followed in one lookup (MAXSYMLINKS). */
+const DISK_LINKS_MAX = 40
+
+/** Why a link is not laid: it lands out of the bound or in its `.git`, or never lands (`at`). */
+type LinkRefusal = { why: 'out' | '.git' } | { why: 'loop'; at: string }
+
+const segsOf = (to: string): string[] =>
+  to.split(path.sep === '/' ? '/' : /[\\/]/).filter((seg) => seg !== '' && seg !== '.')
+
 /**
- * The first of `links` that `to` passes through, walked from `dir` a segment at
- * a time. Each target is checked as text, but the kernel follows one link while
- * resolving the next: `up -> ..` and `esc -> up/../../x` each read inside while
- * `esc` lands outside. A link that is the LAST hop is checked on its own, so a
- * soname chain (`libx.so -> libx.so.1`) is kept, walked to its end and refused
- * only when it loops or passes `LINK_CHAIN_MAX`.
+ * Where each link of one artifact lands, walked as the kernel would once all of
+ * them are laid: checked as text, `up -> ..` and `esc -> up/../../x` each read
+ * inside while `esc` lands outside. A link is followed wherever it stands on
+ * the way, one of `linked` (absolute path to text) before what the disk holds
+ * there, and every step stays under the real path `root` answers. With no
+ * `root` (an unpack into a cache tree) the links are only followed to their end.
  */
-function throughLink(
-  dir: string,
-  to: string,
-  links: ReadonlyMap<string, string>,
-): { at: string; why: 'through' | 'loop' } | undefined {
-  const seen = new Set<string>()
-  for (;;) {
-    const segs = to.split('/').filter((seg) => seg !== '' && seg !== '.')
-    let at = dir
-    for (const [i, seg] of segs.entries()) {
-      at = seg === '..' ? path.dirname(at) : path.join(at, seg)
-      if (links.has(at) && (i < segs.length - 1 || seg === '..')) return { at, why: 'through' }
+class LinkWalk {
+  private readonly realDirs = new Map<string, Promise<string>>()
+  private readonly rootDir: (() => Promise<string>) | undefined
+  private byReal: Promise<Map<string, { at: string; to: string }>> | undefined
+
+  constructor(
+    private readonly linked: ReadonlyMap<string, string>,
+    root: (() => Promise<string>) | undefined,
+  ) {
+    let real: Promise<string> | undefined
+    this.rootDir = root && (() => (real ??= root()))
+  }
+
+  private realDir(dir: string): Promise<string> {
+    let real = this.realDirs.get(dir)
+    if (real === undefined) {
+      // At a restore the link's directory may not exist yet.
+      real =
+        this.rootDir === undefined
+          ? Promise.resolve(dir)
+          : realOf(dir).catch(() => resolveThrough(dir))
+      this.realDirs.set(dir, real)
     }
-    const next = links.get(at)
-    if (next === undefined) return undefined
-    if (seen.has(at) || seen.size >= LINK_CHAIN_MAX) return { at, why: 'loop' }
-    seen.add(at)
-    dir = path.dirname(at)
-    to = next
+    return real
+  }
+
+  private linkedByReal(): Promise<Map<string, { at: string; to: string }>> {
+    return (this.byReal ??= Promise.all(
+      [...this.linked].map(
+        async ([at, to]) =>
+          [path.join(await this.realDir(path.dirname(at)), path.basename(at)), { at, to }] as const,
+      ),
+    ).then((all) => new Map(all)))
+  }
+
+  /** A target with no `..` that meets no link of the artifact touches no disk. */
+  private staysBelow(dir: string, segs: readonly string[]): boolean {
+    let at = dir
+    return segs.every((seg) => {
+      at = path.join(at, seg)
+      return seg !== '..' && !this.linked.has(at)
+    })
+  }
+
+  async refused(dir: string, to: string): Promise<LinkRefusal | undefined> {
+    const own = segsOf(to)
+    if (this.staysBelow(dir, own)) return undefined
+    const root = await this.rootDir?.()
+    const linked = await this.linkedByReal()
+    let at = await this.realDir(dir)
+    // What is left to walk, the next step last. `ours`: an artifact's text, held
+    // to `root` at each step; a link on disk is held where it ends.
+    const left = own.map((seg) => ({ seg, ours: true })).reverse()
+    let hops = 0
+    let diskHops = 0
+    for (let step = left.pop(); step !== undefined; step = left.pop()) {
+      if (step.seg === '..') at = path.dirname(at)
+      else {
+        at = path.join(at, step.seg)
+        const next = linked.get(at)
+        if (next !== undefined) {
+          if (++hops > LINK_CHAIN_MAX) return { why: 'loop', at: next.at }
+          at = path.dirname(at)
+          for (const seg of segsOf(next.to).reverse()) left.push({ seg, ours: true })
+          continue
+        }
+        if (root !== undefined && lstatOrAbsent(at)?.isSymbolicLink() === true) {
+          if (++diskHops > DISK_LINKS_MAX) return { why: 'loop', at }
+          const text = readlinkSync(at)
+          at = path.isAbsolute(text) ? path.parse(text).root : path.dirname(at)
+          for (const seg of segsOf(text).reverse()) left.push({ seg, ours: false })
+          if (left.at(-1)?.ours === false) continue
+        }
+      }
+      if (root === undefined || left.at(-1)?.ours === false || inside(at, root)) continue
+      // A link on disk may lead out (a linked package), and what lies below it
+      // is the user's own; a step back up from there is not.
+      if (!step.ours && !left.some((s) => s.seg === '..')) return undefined
+      return { why: 'out' }
+    }
+    return root === undefined || writableUnder(at, root) ? undefined : { why: '.git' }
   }
 }
 
@@ -1083,66 +1180,20 @@ function linkRefused(dir: string, to: string, bound: string): 'out' | '.git' | u
   return writableUnder(path.resolve(from, to), root) ? undefined : '.git'
 }
 
-/**
- * `linkRefused` on disk: the kernel resolves a `..` from where the links before
- * it lead, so with a committed `app/up -> ..` the text `../up/../x` reads
- * inside and lands beside the workspace. Walked from `dir`'s real path, every
- * step held to `realBound`. A target with no `..` touches no disk.
- */
-async function linkLandsRefused(
-  dir: string,
-  to: string,
-  realBound: string,
-  realDirs: Map<string, Promise<string>>,
-): Promise<'out' | '.git' | undefined> {
-  const segs = to.split(path.sep === '/' ? '/' : /[\\/]/)
-  const lastUp = segs.lastIndexOf('..')
-  if (lastUp < 0) return undefined
-  let realDir = realDirs.get(dir)
-  if (realDir === undefined) {
-    // At a restore the link's directory may not exist yet.
-    realDir = realOf(dir).catch(() => resolveThrough(dir))
-    realDirs.set(dir, realDir)
-  }
-  let at = await realDir
-  let onDisk = true
-  for (let i = 0; i <= lastUp; i++) {
-    const seg = segs[i]!
-    if (seg === '' || seg === '.') continue
-    if (seg === '..') at = path.dirname(at)
-    else {
-      at = path.join(at, seg)
-      if (onDisk) {
-        const st = lstatOrAbsent(at)
-        if (st === undefined) onDisk = false
-        else if (st.isSymbolicLink()) at = await resolveThrough(at)
-      }
-    }
-    if (!inside(at, realBound)) return 'out'
-  }
-  return writableUnder(path.join(at, ...segs.slice(lastUp + 1)), realBound) ? undefined : '.git'
-}
-
 /** Each directory `p` (an entry name; a directory's ends in `/`) lies under, into `into`. */
 function addAncestors(into: Set<string>, p: string): void {
   for (let i = p.indexOf('/'); i !== -1; i = p.indexOf('/', i + 1)) into.add(p.slice(0, i))
 }
 
-/** What a restore holds its links to: `dir`, named `where`, and its real path, asked once. */
+/** What a restore holds its links to: `dir`, named `where`. */
 interface LinkBound {
   dir: string
   where: string
-  real: () => Promise<string>
-}
-
-function boundOf(dir: string, where: string): LinkBound {
-  let real: Promise<string> | undefined
-  return { dir, where, real: () => (real ??= realOf(dir)) }
 }
 
 /**
  * Why a restore refuses the link `name` at `target` reading `to`, or undefined.
- * `linked` and `nameOf` hold every link the restore lays. With no `bound` (an
+ * `walk` and `nameOf` hold every link the restore lays. With no `bound` (an
  * unpack into a cache tree) only the links among themselves are judged.
  */
 async function linkRefusal(
@@ -1150,34 +1201,30 @@ async function linkRefusal(
   target: string,
   to: string,
   bound: LinkBound | undefined,
-  linked: ReadonlyMap<string, string>,
+  walk: LinkWalk,
   nameOf: ReadonlyMap<string, string>,
-  realDirs: Map<string, Promise<string>>,
 ): Promise<string | undefined> {
   // An entry saved before the save refused a target that is not UTF-8 holds
   // its text, U+FFFD for each such byte: laid, the link names another file.
   if (to.includes('\uFFFD'))
     return `archive link ${name} names U+FFFD, a target that was not UTF-8 when saved: ${to}`
-  let refused = bound === undefined ? undefined : linkRefused(path.dirname(target), to, bound.dir)
-  if (refused === 'out') return `archive link ${name} points out of the ${bound!.where}: ${to}`
-  const via = throughLink(path.dirname(target), to, linked)
-  if (via?.why === 'through')
-    return `archive link ${name} points through ${nameOf.get(via.at)}, another link it restores: ${to}`
-  if (via?.why === 'loop')
-    return `archive link ${name} starts a chain of links that loops or runs past ${LINK_CHAIN_MAX} hops at ${nameOf.get(via.at)}: ${to}`
-  if (refused === undefined && bound !== undefined)
-    refused = await linkLandsRefused(path.dirname(target), to, await bound.real(), realDirs)
-  if (refused === 'out') return `archive link ${name} points out of the ${bound!.where}: ${to}`
-  if (refused === '.git') return `archive link ${name} points into .git: ${to}`
-  return undefined
+  const dir = path.dirname(target)
+  const asText = bound === undefined ? undefined : linkRefused(dir, to, bound.dir)
+  const refused: LinkRefusal | undefined =
+    asText === undefined ? await walk.refused(dir, to) : { why: asText }
+  if (refused === undefined) return undefined
+  if (refused.why === 'loop')
+    return `archive link ${name} starts a chain of links that loops or runs past ${LINK_CHAIN_MAX} hops at ${nameOf.get(refused.at) ?? refused.at}: ${to}`
+  return refused.why === 'out'
+    ? `archive link ${name} points out of the ${bound!.where}: ${to}`
+    : `archive link ${name} points into .git: ${to}`
 }
 
 /**
  * Whether the extractor would lay every one of `links` with no refusal: only
  * then does the copy-out lay links itself, leaving a refusal to the extractor,
  * which names it. Same rules: a safe target, no row at or under the link,
- * inside the workspace as text and on disk, never into `.git`, never through
- * another link.
+ * inside the workspace as text and where it lands, never into `.git`.
  */
 export async function linksRestorable(
   links: ReadonlyArray<readonly [string, string]>,
@@ -1194,17 +1241,16 @@ export async function linksRestorable(
     linked.set(path.join(projectDir, rel), to)
     nameOf.set(path.join(projectDir, rel), `outputs/${rel}`)
   }
-  const bound = boundOf(
-    workspaceRoot ?? projectDir,
-    workspaceRoot === undefined ? 'project' : 'workspace',
-  )
-  const realDirs = new Map<string, Promise<string>>()
+  const bound = {
+    dir: workspaceRoot ?? projectDir,
+    where: workspaceRoot === undefined ? 'project' : 'workspace',
+  }
+  const walk = new LinkWalk(linked, () => realOf(bound.dir))
   for (const [rel, to] of links) {
     const target = path.join(projectDir, rel)
     const name = `outputs/${rel}`
     try {
-      if ((await linkRefusal(name, target, to, bound, linked, nameOf, realDirs)) !== undefined)
-        return false
+      if ((await linkRefusal(name, target, to, bound, walk, nameOf)) !== undefined) return false
     } catch (err) {
       // A bound not made yet (a restore into a missing project directory):
       // the extractor makes it first, then judges.
@@ -1227,6 +1273,16 @@ function usageOf(raw: unknown): ExecUsage | undefined {
 }
 
 /**
+ * The mtime each file of a restore ended with, by artifact name, and the one
+ * it gives the files it writes: `at` (`DeclaredOutputs.datedAt`), or now.
+ */
+export class Dated extends Map<string, number> {
+  constructor(readonly at: number | undefined) {
+    super()
+  }
+}
+
+/**
  * Restore from `tar`, the decompressed archive stream: `outputs/<rel>` under
  * `destDir`, `workspace-outputs/<rel>` under `workspaceDest` when given; others
  * ignored. Entries are validated and staged as they arrive, renamed into place
@@ -1244,11 +1300,11 @@ export async function extractArtifactStream(
   /** Handed what `scanArtifact` would read of the same bytes, once their sum has checked. */
   onScan?: (scan: ArtifactScan) => void,
   /**
-   * Given, a restore into a workspace: a file written is dated now, one whose
+   * Given, a restore into a workspace: a file written is dated `at`, one whose
    * bytes already stood keeps its mtime. Absent, an unpack into the tree form:
    * saved mtimes apply.
    */
-  dated?: Map<string, number>,
+  dated?: Dated,
   /** Given, filled with the directories the extract found missing (and so made). */
   absentDirs?: Set<string>,
 ): Promise<Set<string>> {
@@ -1331,8 +1387,8 @@ export async function extractArtifactStream(
       nameOf.set(path.join(dest.base, dest.rel), name)
       linked.set(path.join(dest.base, dest.rel), to)
     }
-    const held = tree ? undefined : boundOf(bound, where)
-    const realDirs = new Map<string, Promise<string>>()
+    const held = tree ? undefined : { dir: bound, where }
+    const walk = new LinkWalk(linked, tree ? undefined : () => realOf(bound))
     // Once, not a scan of every entry per link: 700 links in 32k entries took
     // 1.7 s.
     const under = new Set<string>()
@@ -1352,7 +1408,7 @@ export async function extractArtifactStream(
       if (dest === null || dest.rel.length === 0) continue
       const target = path.join(dest.base, dest.rel)
       await x.assertContained(dest.base, target, name)
-      const refused = await linkRefusal(name, target, to, held, linked, nameOf, realDirs)
+      const refused = await linkRefusal(name, target, to, held, walk, nameOf)
       if (refused !== undefined) throw new ArchiveSecurityError(refused)
       await x.stageLink(name, dest.base, target, to)
       provided.add(name)
@@ -1781,7 +1837,7 @@ class Extractor {
       // `writeFile`, not `Bun.write`: for a buffer `Bun.write` writes on the
       // calling thread, so concurrent restores ran one after another. The
       // thread-pool write overlaps their I/O.
-      const write = writeFile(tmp, body)
+      const write = writeFile(tmp, body).then(() => assertWritten(tmp))
       // A write that fails before `commit` or `abort` awaits it is no unhandled
       // rejection; `Promise.all` still sees the error.
       write.catch(() => undefined)
@@ -1795,6 +1851,7 @@ class Extractor {
     } finally {
       await sink.end()
     }
+    await assertWritten(tmp)
   }
 
   /** A symlink: made apart from the target like a file, renamed over it on commit. */
@@ -1856,7 +1913,7 @@ class Extractor {
    */
   async commit(
     metaFor: (name: string) => [mode: number, mtimeMs: number | undefined],
-    dated?: Map<string, number>,
+    dated?: Dated,
   ): Promise<void> {
     try {
       await this.commitAll(metaFor, dated)
@@ -1867,13 +1924,13 @@ class Extractor {
 
   private async commitAll(
     metaFor: (name: string) => [mode: number, mtimeMs: number | undefined],
-    dated: Map<string, number> | undefined,
+    dated: Dated | undefined,
   ): Promise<void> {
     await this.drain()
-    // A restore dates each file it writes now, as the task's write would, and
-    // moves no mtime back: a make-style dependant would take a changed upstream
-    // as older than its own output. One clock for the restore.
-    const now = dated === undefined ? undefined : Date.now()
+    // A restore dates each file it writes itself, never by its saved mtime: a
+    // make-style dependant would take a changed upstream as older than its own
+    // output. One clock for the restore.
+    const now = dated === undefined ? undefined : (dated.at ?? Date.now())
     // One stat per directory, shared by the filesystem check and the group.
     const dirStats = new Map<string, Stats>()
     const statDir = (dir: string): Stats => {
@@ -1969,7 +2026,11 @@ class Extractor {
   private async placeTree(top: string, t: Tree, checked: Set<string>): Promise<void> {
     await this.assertStillContained(t.base, path.dirname(top), checked)
     try {
-      await renameNew(t.at, top)
+      await renameNew(t.at, top).catch((err: unknown) => {
+        if ((err as NodeJS.ErrnoException).code !== 'EACCES' || !this.reopen(path.dirname(top)))
+          throw err
+        return renameNew(t.at, top)
+      })
       return
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code
@@ -2056,7 +2117,10 @@ class Extractor {
           const side = siblingTemp(s.target)
           try {
             if (s.link !== undefined) await symlink(s.link, side)
-            else await copyFile(s.tmp, side)
+            else {
+              await copyFile(s.tmp, side)
+              await assertWritten(side)
+            }
           } catch (err) {
             await unlink(side).catch(() => undefined)
             throw err
@@ -2084,6 +2148,7 @@ class Extractor {
         if (s.link !== undefined) await symlink(s.link, side)
         else {
           await copyFile(s.tmp, side)
+          await assertWritten(side)
           chmodSync(side, restoredMode(mode))
           if (t !== undefined) utimesSync(side, t, t)
         }

@@ -30,6 +30,18 @@ const SANDBOX = path.join(
   'src',
   'index.ts',
 )
+// What a GitHub job's user adds: it reads the pull request, and does nothing off CI.
+const CI = path.join(
+  import.meta.dir,
+  '..',
+  '..',
+  '..',
+  '..',
+  'packages',
+  'vx-ci',
+  'src',
+  'index.ts',
+)
 const VX = 'node_modules/.bin/vx'
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -67,7 +79,7 @@ export const vx: Adapter = {
     await mkdir(path.join(dir, '.vx'), { recursive: true })
     await writeFile(
       path.join(dir, '.vx', 'workspace.mjs'),
-      `import { bun } from ${JSON.stringify(LOCKFILE)}\nimport { sandbox } from ${JSON.stringify(SANDBOX)}\nexport default { plugins: [bun(), sandbox()]${ws.sharedOutputs ? ', run: { rules: { exclusiveOutputs: false } }' : ''} }\n`,
+      `import { bun } from ${JSON.stringify(LOCKFILE)}\nimport { sandbox } from ${JSON.stringify(SANDBOX)}\nimport { github } from ${JSON.stringify(CI)}\nexport default { plugins: [bun(), sandbox(), github()]${ws.sharedOutputs ? ', run: { rules: { exclusiveOutputs: false } }' : ''} }\n`,
     )
     for (const [name, p] of Object.entries(ws.projects)) {
       const tasks = Object.fromEntries(
@@ -154,16 +166,13 @@ export const vx: Adapter = {
                     },
                   }
                 : {}),
-              ...(run !== undefined &&
-              files &&
-              (spec.outputs || spec.rootOutputs) &&
-              spec.cache !== false
+              ...(run !== undefined && files && (spec.outputs || spec.rootOutputs)
                 ? {
                     outputs: {
                       files: spec.outputs ?? [],
                       ...(spec.rootOutputs ? { workspaceFiles: spec.rootOutputs } : {}),
                     },
-                    cache: true,
+                    ...(spec.cache !== false ? { cache: true } : {}),
                   }
                 : {}),
             },
@@ -202,7 +211,12 @@ export const vx: Adapter = {
     ...(opts.dry ? ['--dry'] : []),
     ...(opts.args ? ['--', ...opts.args] : []),
   ],
-  affected: (task, base) => [VX, 'run', task, `--affected=${base}`],
+  affected: (task, base) => [
+    VX,
+    'run',
+    task,
+    base === undefined ? '--affected' : `--affected=${base}`,
+  ],
   watch: (task, projects) => [
     VX,
     'watch',

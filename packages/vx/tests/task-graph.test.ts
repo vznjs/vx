@@ -16,6 +16,7 @@ import {
 import type { ProjectEntry } from '../src/workspace/index.js'
 import { DEFAULT_BUILD } from '../src/graph/default-build.js'
 import { foldedDeps } from '../src/graph/folds.js'
+import { standInsOf } from '../src/graph/stand-ins.js'
 import { splitTaskId, UserError } from '../src/util/index.js'
 
 function project(name: string, tasks: Record<string, TaskConfig>): ProjectEntry {
@@ -1938,6 +1939,31 @@ describe('task-graph.ts rows the C-30 sweep found unheld', () => {
     expect(message).toBe('dependsOn cycle: p#b -> p#c -> p#b — remove one edge of the loop')
   })
 
+  it('names the packages a cycle passes through', () => {
+    const lint = { lint: { ...cmd('x'), dependsOn: ['^lint'] } }
+    const message = thrown(() =>
+      buildTaskGraph({
+        projects: projects(
+          project('ui', lint),
+          project('utils', {}),
+          project('kit', {}),
+          project('runtime', lint),
+        ),
+        packageGraph: packageGraph({
+          ui: ['kit', 'utils'],
+          utils: ['runtime'],
+          runtime: ['ui'],
+          kit: [],
+        }),
+        requested: [{ project: 'ui', task: 'lint' }],
+      }),
+    )
+    expect(message).toBe(
+      'dependsOn cycle: ui#lint -> (utils) -> runtime#lint -> ui#lint — remove one edge of the loop; ' +
+        'the packages in parentheses lack the task and pass it on',
+    )
+  })
+
   it('excludeDependencies adds no order-only edge a kept edge already gives', () => {
     const nodes = buildTaskGraph({
       projects: projects(
@@ -2031,5 +2057,121 @@ describe('task-graph.ts rows the C-30 sweep found unheld', () => {
         true,
       ])
     })
+  })
+})
+
+describe('many missing `pkg#task` targets collected at once', () => {
+  /** Counts the walks over every project. */
+  class CountedProjects extends Map<string, ProjectEntry> {
+    walks = 0
+    override values(): MapIterator<ProjectEntry> {
+      this.walks++
+      return super.values()
+    }
+  }
+
+  const refused = (target: (i: number) => string, n = 200) => {
+    const all = new CountedProjects()
+    for (let i = 0; i < n; i++)
+      all.set(`p${i}`, project(`p${i}`, { build: { ...cmd('x'), dependsOn: [target(i)] } }))
+    all.walks = 0
+    const refusals: UserError[] = []
+    buildTaskGraph({
+      projects: all,
+      packageGraph: packageGraph({}),
+      requested: [...all.keys()].map((p) => ({ project: p, task: 'build' })),
+      refusals,
+    })
+    return { walks: all.walks, messages: refusals.map((e) => e.message) }
+  }
+
+  it('one name every project asks for is looked up once', () => {
+    const { walks, messages } = refused(() => 'zzz-config#build')
+    expect(messages).toHaveLength(200)
+    expect(messages.every((m) => m.includes('no project is named zzz-config (projects: '))).toBe(
+      true,
+    )
+    expect(walks).toBeLessThan(10)
+  })
+
+  it('a different name in each: every one refused, the first ones with a hint', () => {
+    const { walks, messages } = refused((i) => `zzz-${i}#build`)
+    expect(messages).toHaveLength(200)
+    expect(messages[0]).toContain('no project is named zzz-0 (projects: ')
+    expect(messages[199]).toBe(
+      'p199#build: dependsOn zzz-199#build, but no project is named zzz-199',
+    )
+    expect(walks).toBeLessThan(400)
+  })
+})
+
+describe('a ring of packages with default builds', () => {
+  const ring = (n: number, tasks: string[]) => {
+    const names = Array.from({ length: n }, (_, i) => `p${i}`)
+    const t: TaskConfig = { ...cmd('t'), dependsOn: ['^build'], inputs: { files: ['a'], tasks } }
+    const nodes = buildTaskGraph({
+      projects: projects(...names.map((p) => project(p, { build: DEFAULT_BUILD, t }))),
+      packageGraph: packageGraph(
+        Object.fromEntries(names.map((p, i) => [p, [names[(i + 1) % n]!, names[(i + 7) % n]!]])),
+      ),
+      requested: [{ project: 'p0', task: 't' }],
+    })
+    return { nodes, top: nodes.get('p0#t')! }
+  }
+
+  it('the first build past the edge selects every one behind it', () => {
+    // p1 and p7 are p0's own dependencies: the walk goes past both.
+    const { nodes, top } = ring(40, ['p1#build', 'p7#build'])
+    const folded = foldedDeps(top, (id) => nodes.get(id)!).map((c) => c.node.id)
+    expect(folded.length).toBe(39)
+  })
+
+  it('an edge names the one before it, not the whole way', () => {
+    // Written out in full, 800 packages took 4.6 GB.
+    const { top } = ring(200, ['^build'])
+    const names = Object.values(standInsOf(top)!).flat()
+    expect(top.deps).toHaveLength(199)
+    expect(names.length).toBeLessThan(200)
+  })
+})
+
+describe('`^name` few packages declare, asked for by every one', () => {
+  const chain = (n: number, cyclic = false) => {
+    let reads = 0
+    const names = Array.from({ length: n }, (_, i) => `p${i}`)
+    const edges = packageGraph(
+      Object.fromEntries(
+        names.map((p, i) => [p, i > 0 ? [`p${i - 1}`] : cyclic ? [`p${n - 1}`] : []]),
+      ),
+    )
+    const t: TaskConfig = { ...cmd('t'), dependsOn: ['^gen'] }
+    const nodes = buildTaskGraph({
+      projects: projects(
+        ...names.map((p, i) => project(p, i === 0 ? { gen: cmd('g'), t } : { t })),
+      ),
+      packageGraph: {
+        ...edges,
+        directDeps: (name) => {
+          reads++
+          return edges.directDeps(name)
+        },
+      },
+      requested: names.map((p) => ({ project: p, task: 't' })),
+    })
+    return { nodes, reads }
+  }
+
+  it('reads each package a few times, not once per package above it', () => {
+    const { nodes, reads } = chain(5000)
+    expect(nodes.get('p4999#t')!.deps).toEqual(['p0#gen'])
+    expect(nodes.get('p0#t')!.deps).toEqual([])
+    expect(reads).toBeLessThan(5000 * 8)
+  })
+
+  it('every package on a circle finds the one holder, itself left out', () => {
+    const { nodes } = chain(50, true)
+    expect(nodes.get('p49#t')!.deps).toEqual(['p0#gen'])
+    expect(nodes.get('p1#t')!.deps).toEqual(['p0#gen'])
+    expect(nodes.get('p0#t')!.deps).toEqual([])
   })
 })

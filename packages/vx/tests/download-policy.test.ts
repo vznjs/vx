@@ -289,31 +289,62 @@ describe('resolveDownloadModes', () => {
     expect(r.modeOf.get('a#gen')).toBe('deferred')
   })
 
-  it("`toplevel` treats a requested GROUP's surfaced tasks as asked-for", () => {
-    // A group has no outputs of its own; `markSurfacedDeps` marks the real
-    // tasks it chains. Keying on `requested` alone meant `vx run ci
-    // --cache-download=toplevel` deferred everything and brought home nothing —
-    // the one outcome the mode exists to avoid.
-    const nodes3 = graph(
-      {
-        ...node('a#build', { inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] } }),
-        requested: false,
-        surfaced: true,
-      } as TaskNode,
-      {
-        ...node('b#dep', { inputs: { files: ['src/**'] }, outputs: { files: ['out/**'] } }),
-        requested: false,
-      } as TaskNode,
-    )
+  it('`toplevel` brings home the tasks a requested group stands for', () => {
+    const cached = (id: string, deps: string[] = []) =>
+      node(id, { inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] } }, deps)
+    const group = (id: string, dependsOn: string[], deps: string[], requested = false) =>
+      ({ ...node(id, undefined, deps), config: { dependsOn }, requested }) as unknown as TaskNode
     const r = resolveDownloadModes({
-      nodes: nodes3,
+      nodes: graph(
+        group('a#ci', ['build', 'c#pack'], ['a#build', 'c#pack'], true),
+        group('a#build', ['compile', '^build'], ['a#compile', 'b#build']),
+        cached('a#compile', ['b#build']),
+        cached('b#build'),
+        cached('c#pack'),
+      ),
       policy: 'toplevel',
       localPlaced: () => false,
       remoteOnly: new Set(),
     })
-    expect(r.modeOf.get('a#build')).toBe('eager')
-    // …and a plain intermediate still defers, so this is not "everything eager".
-    expect(r.modeOf.get('b#dep')).toBe('deferred')
+    expect(Object.fromEntries(r.modeOf)).toEqual({
+      'a#compile': 'eager',
+      'b#build': 'deferred',
+      'c#pack': 'eager',
+    })
+  })
+
+  it('a task one on another remote executor builds on comes home, at any depth', () => {
+    const cached = (id: string, deps: string[] = []) =>
+      node(id, { inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] } }, deps)
+    const nodes = graph(
+      cached('a#x'),
+      cached('b#x', ['a#x']),
+      cached('c#x', ['b#x']),
+      cached('d#x'),
+    )
+    const [pool, other] = [{}, {}]
+    const modes = (c: object) =>
+      Object.fromEntries(
+        resolveDownloadModes({
+          nodes,
+          policy: 'none',
+          localPlaced: () => false,
+          remoteOnly: new Set(),
+          executors: new Map([
+            ['a#x', pool],
+            ['b#x', pool],
+            ['c#x', c],
+            ['d#x', pool],
+          ]),
+        }).modeOf,
+      )
+    expect(modes(other)).toEqual({
+      'a#x': 'eager',
+      'b#x': 'eager',
+      'c#x': 'deferred',
+      'd#x': 'deferred',
+    })
+    expect(new Set(Object.values(modes(pool)))).toEqual(new Set(['deferred']))
   })
 
   it('`toplevel` still honours the eligibility gate for the rest', () => {
@@ -381,6 +412,8 @@ interface Fake {
   failMaterialize?: boolean
   failProducer?: boolean
   deferAlways?: boolean
+  /** It answers from its own store: nothing ran. */
+  replayed?: { ranMs?: number }
   /** A pause before the fetch writes: no window of the producer's own command can cover it. */
   materializeDelayMs?: number
 }
@@ -484,7 +517,7 @@ async function fixture(
                if (fake.failProducer === true) {
                  return { exitCode: 7, durationMs: 1, stdout: '', stderr: 'boom', violations: [] }
                }
-               const base = { exitCode: 0, durationMs: 1, stdout: '', stderr: '', violations: [] }
+               const base = { exitCode: 0, durationMs: 1, stdout: '', stderr: '', violations: [], ...(fake.replayed && { replayed: fake.replayed }) }
                if (req.download === 'deferred' || fake.deferAlways === true) {
                  return { ...base, outputs: { kind: 'deferred', materialize: async () => {
                    fake.materialized.push(req.taskId)
@@ -544,7 +577,7 @@ describe('--cache-download end to end', () => {
     }
   })
 
-  it('a deferred task writes NO local entry, and leaves the tree alone', async () => {
+  it('a deferred task writes NO local entry, and clears the last build', async () => {
     const a = await fixture()
     try {
       const stale = path.join(a.root, 'packages', 'pkg-a', 'out', 'gen.txt')
@@ -560,8 +593,8 @@ describe('--cache-download end to end', () => {
       })
       expect(r.ok).toBe(true)
       expect(fake().materialized).toEqual([])
-      // never-clean: the deferred task did not wipe what was there.
-      expect(await readFile(stale, 'utf8')).toBe('STALE')
+      // Left there, the next step outside vx took the old build after a green run.
+      expect(existsSync(stale)).toBe(false)
       // A second run must MISS (no entry was written), not hit.
       const again = await run({
         cwd: a.root,
@@ -573,6 +606,49 @@ describe('--cache-download end to end', () => {
       })
       expect(again.outcomes[0]!.status).toBe('success')
       expect(fake().executed.length).toBe(2)
+    } finally {
+      a.cleanup()
+    }
+  })
+
+  // Counted as a run of 1 ms, its usual time became 1 ms, and `vx why` said
+  // the save had failed.
+  it('a task an executor answers from its own store is a remote hit', async () => {
+    const a = await fixture()
+    try {
+      const gen = async () => {
+        const r = await run({
+          cwd: a.root,
+          tasks: ['gen'],
+          projects: ['pkg-a'],
+          download: 'none',
+          log: silent(),
+          handleSignals: false,
+        })
+        return r.outcomes[0]!
+      }
+      expect((await gen()).status).toBe('success')
+      fake().replayed = { ranMs: 3000 }
+      const again = await gen()
+      expect([again.status, again.cache?.stored, again.cache?.deferred]).toEqual([
+        'cache-hit-remote',
+        { durationMs: 3000 },
+        true,
+      ])
+      expect(fake().materialized).toEqual([])
+
+      // Its files brought here and saved, it is a hit still, counted once: as
+      // a save too it left the footer -1 misses, and the bar threw.
+      const status: string[] = []
+      const here = await run({
+        cwd: a.root,
+        tasks: ['gen'],
+        projects: ['pkg-a'],
+        log: { ...silent(), status: (l: string) => status.push(l) } as never,
+        handleSignals: false,
+      })
+      expect(here.outcomes[0]!.status).toBe('cache-hit-remote')
+      expect(status.join('\n')).toContain('remote 1↓')
     } finally {
       a.cleanup()
     }

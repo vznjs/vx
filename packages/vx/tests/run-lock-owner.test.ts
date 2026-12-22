@@ -59,3 +59,30 @@ it.skipIf(process.getuid === undefined)(
     })
   },
 )
+
+// A temp folder cleaned under a `vx watch` took the lock's folder with it:
+// every cycle after it ran unlocked and said so.
+it.skipIf(process.getuid === undefined)(
+  'a lock folder deleted mid-watch is made again',
+  async () => {
+    const dir = realpathSync(await mkdtemp(path.join(os.tmpdir(), 'vx-lock-cleaned-')))
+    dirs.push(dir)
+    const ws = path.join(dir, 'ws')
+    await mkdir(ws)
+    const said: string[] = []
+    const tmp = process.env.TMPDIR
+    process.env.TMPDIR = dir
+    try {
+      for (let i = 0; i < 2; i++) {
+        await (
+          await acquireRunLock(ws, { log: (l) => void said.push(l) })
+        )()
+        await rm(path.join(dir, `vx-runs-${process.getuid!()}`), { recursive: true })
+      }
+    } finally {
+      if (tmp === undefined) delete process.env.TMPDIR
+      else process.env.TMPDIR = tmp
+    }
+    expect(said).toEqual([])
+  },
+)

@@ -292,7 +292,7 @@ describe.skipIf(!available || process.platform !== 'linux')('runSandboxed, drive
           args(`curl -s -m 5 -o /dev/null -w '%{http_code}' http://${host}/`, { config }),
         )
       ).stdout
-    expect([await code('ads.a.test'), await code('cdn.a.test')]).toEqual(['403', '502'])
+    expect([await code('ads.a.test'), await code('cdn.a.test')]).toEqual(['403', '000'])
   })
 
   it('tags each wrap uniquely and puts the tag first in the command', async () => {
@@ -305,7 +305,9 @@ describe.skipIf(!available || process.platform !== 'linux')('runSandboxed, drive
     expect(a.taggedCommand.startsWith(`: 'vx-${a.tag}'; export TMPDIR=`)).toBe(true)
     // A host's TMP or TEMP follows TMPDIR there (sandbox-temp-vars).
     expect(a.taggedCommand).toMatch(
-      new RegExp(`vx-task-${process.pid}-${a.tag}'?; (export TE?MP="\\$TMPDIR"; )*echo hi$`),
+      new RegExp(
+        `vx-task-${process.pid}-${a.tag}'?; export NO_PROXY=\\S+ no_proxy=\\S+; (export TE?MP="\\$TMPDIR"; )*echo hi$`,
+      ),
     )
     releaseBridges(a.tag)
     releaseBridges(b.tag)
@@ -324,7 +326,9 @@ describe.skipIf(!available || process.platform !== 'linux')('runSandboxed, drive
         args('echo hi', { env: { JAVA_TOOL_OPTIONS: '-Dsame=1' } }),
       )
       expect(same.taggedCommand).toMatch(
-        new RegExp(`vx-task-${process.pid}-${same.tag}'?; echo hi$`),
+        new RegExp(
+          `vx-task-${process.pid}-${same.tag}'?; export NO_PROXY=\\S+ no_proxy=\\S+; echo hi$`,
+        ),
       )
       releaseBridges(same.tag)
       // CONTROL: a task value of its own still gets the prefix.
@@ -592,6 +596,18 @@ describe.skipIf(!available || process.platform !== 'linux')('runSandboxed, drive
     expect([r.exitCode, r.signal]).toEqual([143, undefined])
   })
 
+  it('a timeout ends the task by its SIGTERM whenever it lands', async () => {
+    // The shell around the command was told of a signal by one, and missed
+    // the command's end when both came at once; and a signal sent before
+    // `setsid` had run found no group. Each then ran to the SIGKILL.
+    const ends = await Promise.all(
+      Array.from({ length: 48 }, (_, i) =>
+        runSandboxed(args('sleep 10', { timeoutMs: 40 + i * 6 })).then((r) => r.signal),
+      ),
+    )
+    expect(ends.filter((s) => s === 'SIGKILL')).toEqual([])
+  })
+
   it("a timeout reaches the command's TERM trap, and a command that ignores it is killed at the grace (item 752)", async () => {
     // The timeout counts from the spawn, so it is also the window in which
     // bwrap, the tracer and `sh` start and the trap is set: at 300 ms a
@@ -634,7 +650,7 @@ describe.skipIf(!available || process.platform !== 'linux')('runSandboxed, drive
       expect(argv?.slice(0, 5)).toEqual([
         path.join(SANDBOX_SRC, 'observe', `vx-observe-${process.arch}`),
         '5',
-        '0',
+        '0s',
         Bun.which('sh')!,
         '-c',
       ])
@@ -700,7 +716,8 @@ describe.skipIf(!available || process.platform !== 'linux')('runSandboxed, drive
       // had at exec (B-3), never below vx's own high-water mark.
       const own = peakRssBytes(process.resourceUsage().maxRSS)
       expect(r.peakRssBytes === undefined || r.peakRssBytes < own).toBe(true)
-      expect(r.cpuMs === undefined).toBe(r.peakRssBytes === undefined)
+      // The observer in the box says the CPU, however short the task.
+      expect(r.cpuMs).toBeDefined()
     } finally {
       spy.mockRestore()
     }

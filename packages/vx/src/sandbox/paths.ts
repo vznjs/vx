@@ -5,7 +5,7 @@
 import { readlinkSync, realpathSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { braceAlternatives, lstatOrAbsent } from '../util/index.js'
+import { braceAlternatives, executablePath, lstatOrAbsent, taskShell } from '../util/index.js'
 
 /**
  * The wildcard alphabet of a GRANT — what decides whether a declared read or
@@ -192,35 +192,53 @@ export function toRealPath(p: string): string {
  * realpath each held vx's loop 2.6 s; on a busy 4-core CI worker that
  * passed the relay's 6 s silence and lost the worker (CI run 46013136782).
  */
-export function realPathOnce(): (p: string) => string {
+export function realPathOnce(throughDangling = true): (p: string) => string {
   const known = new Map<string, string>()
   // Paths that are not there: nothing below one is a link.
   const absent = new Set<string>()
   const real = (p: string, hops = 0): string => {
     let r = known.get(p)
     if (r !== undefined) return r
-    try {
-      r = realpathSync(p)
-    } catch {
-      const parent = path.dirname(p)
-      if (parent === p) r = p
+    const parent = path.dirname(p)
+    if (parent === p) r = p
+    else {
+      // By its folder, which thousands of missing files share: a realpath
+      // walks every folder of a path, and a miss walked them all again.
+      const above = real(parent, hops)
+      const st = absent.has(parent) ? undefined : lstatHere(p)
+      if (st === undefined) {
+        absent.add(p)
+        r = path.join(above, path.basename(p))
+      } else if (process.platform === 'linux' && !st.isSymbolicLink())
+        r = path.join(above, path.basename(p))
       else {
-        const above = real(parent, hops)
-        // A dangling link: a write through it creates its target, where it
-        // is judged. Kept as the link, `esc -> /tmp/x` was a write in the
-        // project, and the fix granted `esc`, which a lock refuses.
-        const link = absent.has(parent) || hops >= 40 ? null : readlinkOrNull(p)
-        if (link !== null) r = real(path.resolve(parent, link), hops + 1)
-        else {
-          absent.add(p)
-          r = path.join(above, path.basename(p))
+        try {
+          r = realpathSync(p)
+        } catch {
+          // A dangling link: a write through it creates its target, where it
+          // is judged. Kept as the link, `esc -> /tmp/x` was a write in the
+          // project, and the fix granted `esc`, which a lock refuses.
+          const link = throughDangling && hops < 40 ? readlinkOrNull(p) : null
+          r =
+            link !== null
+              ? real(path.resolve(parent, link), hops + 1)
+              : path.join(above, path.basename(p))
         }
       }
     }
     known.set(p, r)
     return r
   }
-  return (p) => real(p)
+  return real
+}
+
+/** `p` itself; nothing for one that is not there or may not be looked at. */
+function lstatHere(p: string): ReturnType<typeof lstatOrAbsent> {
+  try {
+    return lstatOrAbsent(p)
+  } catch {
+    return undefined
+  }
 }
 
 function readlinkOrNull(p: string): string | null {
@@ -246,11 +264,11 @@ export function atOrUnder(p: string, dir: string): boolean {
 }
 
 export function isUnderAny(abs: string, allow: Set<string>): boolean {
-  if (allow.has(abs)) return true
-  for (const a of allow) {
-    if (atOrUnder(abs, a)) return true
+  // By the path's own folders: a big workspace has thousands of grants and outputs.
+  for (let at = abs; ; at = path.dirname(at)) {
+    if (allow.has(at)) return true
+    if (at === path.dirname(at)) return false
   }
-  return false
 }
 
 /**
@@ -307,6 +325,12 @@ export function sandboxReads(sandbox: SandboxView, file: string): boolean {
   // reads, but the root's `.venv` holding the link was hidden, and the
   // verdict blamed the binary's missing `#!` line. A folder link on the
   // way (`tools -> /opt/tools`) is judged the same.
+  const at = throughLinks(file, reads)
+  return at !== undefined && reads(at)
+}
+
+/** `file` with its links followed, each asked for by where it lies; undefined at one `passes` stops, or one unread. */
+function throughLinks(file: string, passes: (link: string) => boolean): string | undefined {
   let rest = path.resolve(file).split(path.sep).filter(Boolean)
   let at: string = path.sep
   for (let hops = 0; rest.length > 0;) {
@@ -315,17 +339,17 @@ export function sandboxReads(sandbox: SandboxView, file: string): boolean {
       at = next
       continue
     }
-    if (!reads(next) || ++hops > 40) return false
+    if (!passes(next) || ++hops > 40) return undefined
     let target: string
     try {
       target = readlinkSync(next)
     } catch {
-      return false
+      return undefined
     }
     rest = [...path.resolve(at, target).split(path.sep).filter(Boolean), ...rest]
     at = path.sep
   }
-  return reads(at)
+  return at
 }
 
 /** What `sandboxReads` reads of a sandbox. */
@@ -340,6 +364,19 @@ interface SandboxView {
     /** The links a grant spelled through, laid where they lie (`readLinkSpellings`). */
     readonly linkedReads?: readonly { readonly at: string }[]
   }
+}
+
+/** The programs a script may name that a hermetic task has without a grant. */
+function hermeticPrograms(): string[] {
+  const out = ['/bin/sh']
+  for (const find of [taskShell, () => executablePath('env'), () => executablePath('bash')]) {
+    try {
+      out.push(find())
+    } catch {
+      // This machine has none, so no task does.
+    }
+  }
+  return out
 }
 
 /** A sandbox's read test on canonical paths, its grants resolved once (the verdict asks often). */
@@ -359,6 +396,10 @@ function readsOf(sandbox: SandboxView): (at: string) => boolean {
         path.join(toRealPath(path.dirname(l.at)), path.basename(l.at)),
       ),
     )
+    for (const program of hermetic ? hermeticPrograms() : []) {
+      const real = throughLinks(program, (link) => laid.add(link) !== undefined)
+      if (real !== undefined) laid.add(real)
+    }
     reads = (at) =>
       (!hermetic && !denied.some((d) => atOrUnder(at, d))) ||
       laid.has(at) ||
@@ -378,13 +419,6 @@ function readsOf(sandbox: SandboxView): (at: string) => boolean {
 export function isCredential(abs: string, stores: readonly string[]): boolean {
   return stores.some((d) => abs === d || abs.startsWith(d + path.sep))
 }
-
-/**
- * A path as a JS string literal a config can take: a quote or a backslash
- * in it is escaped, so the escape in a key entry `\!cfg` survives being pasted.
- */
-export const jsString = (p: string): string =>
-  p.includes("'") ? JSON.stringify(p) : `'${p.replaceAll('\\', '\\\\')}'`
 
 let homeSeen: string | undefined
 let homeReal = ''

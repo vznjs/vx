@@ -17,7 +17,13 @@ import {
   type TaskNode,
   type TaskOutcome,
 } from '../graph/index.js'
-import { type CacheLayer, freshProbe, type GitFilesCache, namedOutright } from '../cache/index.js'
+import {
+  type CacheLayer,
+  freshProbe,
+  type GitEnumeration,
+  type GitFilesCache,
+  namedOutright,
+} from '../cache/index.js'
 import {
   braceAlternatives,
   checkIgnore,
@@ -82,6 +88,7 @@ export interface StableKey {
 function projectWriteGlobs(
   nodes: ReadonlyMap<string, TaskNode>,
   workspaceRoot: string,
+  nestedDirsByProject: ReadonlyMap<string, string[]>,
 ): { outputsOf: Map<string, string[]>; boundedWriters: Set<string> } {
   const outputsOf = new Map<string, string[]>()
   const boundedWriters = new Set<string>()
@@ -91,7 +98,8 @@ function projectWriteGlobs(
     let files = (n.config.outputs?.files ?? []).flatMap(outputAlternatives)
     if (
       n.config.exec?.sandbox !== undefined &&
-      undeclaredWriteReach(n, workspaceRoot) === 'project'
+      undeclaredWriteReach(n, workspaceRoot, nestedDirsByProject.get(n.projectName) ?? []) ===
+        'project'
     ) {
       const granted = grantedWriteGlobs(n)
       if (granted !== undefined) {
@@ -188,7 +196,11 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
   const projects = new ProjectIndex(args.nodes)
   const outputProjectsById = new Map<string, ProjectSet>()
   const wideById = new Map<string, ProjectSet>()
-  const { outputsOf, boundedWriters } = projectWriteGlobs(args.nodes, args.workspaceRoot)
+  const { outputsOf, boundedWriters } = projectWriteGlobs(
+    args.nodes,
+    args.workspaceRoot,
+    args.nestedDirsByProject,
+  )
   const readableOf = readableOutputs(outputsOf, args.nodes, args.workspaceRoot, args.gitFilesCache)
   const rewritersById = new Map<string, ProjectSet>()
   const unfoldedById = new Map<string, ProjectSet>()
@@ -236,7 +248,11 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
         // An uncached producer declares no outputs, yet a same-project reader
         // after it (`tasks: []` decouples the key, not the order) read what it
         // wrote: the up-front key was the pre-producer one (turborepo#13788).
-        const reach = undeclaredWriteReach(depNode, args.workspaceRoot)
+        const reach = undeclaredWriteReach(
+          depNode,
+          args.workspaceRoot,
+          args.nestedDirsByProject.get(depNode.projectName) ?? [],
+        )
         if (reach === 'project') {
           outputs.add(depNode.projectName)
           if (!boundedWriters.has(dep)) wideUnion.add(depNode.projectName)
@@ -267,7 +283,13 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
       // The cached twin: a formatter rewriting its own input ahead of a reader
       // that folds no key of it replayed seed B's build under seed A on the
       // fourth run, the same way.
-      const rewrites = cached ? commandWriteReach(depNode, args.workspaceRoot) : 'none'
+      const rewrites = cached
+        ? commandWriteReach(
+            depNode,
+            args.workspaceRoot,
+            args.nestedDirsByProject.get(depNode.projectName) ?? [],
+          )
+        : 'none'
       const rewritesWs =
         cached &&
         (rewrites === 'workspace' ||
@@ -473,9 +495,19 @@ export function gatedOutputs(
         for (const alt of braceAlternatives(glob)) po.add(alt, literalPrefix(alt))
   }
   if (outputsOf.size === 0) return out
+  // Most projects take back the same outputs with the same entries: asked once.
+  const taken = new Map<string, boolean>()
+  const takenBack = (o: string, back: readonly string[]): boolean => {
+    if (back.length === 0) return false
+    const key = `${o}\0${back.join('\0')}`
+    let is = taken.get(key)
+    if (is === undefined) taken.set(key, (is = outputTakenBack(o, back)))
+    return is
+  }
   for (const n of nodes.values()) {
     const inputs = n.config.inputs?.files
     const outputs = outputsOf.get(n.projectName)
+    // A no-op's inputs too: `**` of vx's own `build` covers the package's outputs.
     if (inputs === undefined || outputs === undefined) continue
     let back: string[] | undefined
     let rel: string | undefined
@@ -483,7 +515,7 @@ export function gatedOutputs(
       rel ??= relPosix(workspaceRoot, n.projectDir)
       back ??= inputs.filter((g) => g.startsWith('!')).map((g) => g.slice(1))
       const rooted = rel === '' ? o : `${rel}/${o}`
-      if (out.has(rooted) || (back.length > 0 && outputTakenBack(o, back))) continue
+      if (out.has(rooted) || takenBack(o, back)) continue
       out.set(rooted, { projectDir: n.projectDir, glob: o })
     }
   }
@@ -521,25 +553,36 @@ export function gatedOutputs(
  *
  * The same spawn asks whether git ignores a new file in each directory a task
  * names outright (`namedOutright`), which was a synchronous `check-ignore` on
- * the key path. A probe git refuses (past a symlink, in a submodule) fails the
- * whole spawn, so the outputs are then asked alone and the directories later.
+ * the key path. A probe git refuses (past a symlink) fails the whole spawn, so the outputs are then asked alone and the directories later.
  */
 export function askIgnoredOutputs(
   gated: ReadonlyMap<string, { projectDir: string; glob: string }>,
   workspaceRoot: string,
   nodes: ReadonlyMap<string, TaskNode>,
-): (files: GitFilesCache) => Promise<void> {
+): (files: GitFilesCache, git: GitEnumeration) => Promise<void> {
   if (gated.size === 0) return async () => {}
   const paths = [...gated.keys()].flatMap((g) => (ignoreProbes(g) ?? []).flatMap((a) => a.paths))
   if (paths.length === 0) return async () => {}
   const dirs = namedDirs(nodes, workspaceRoot)
+  // The run's own listing, where it covers every path asked.
+  const enumeration = Promise.withResolvers<GitEnumeration>()
+  const tracked = async (): Promise<readonly string[] | null> => {
+    const git = await enumeration.promise
+    const covered = (p: string): boolean =>
+      git.scopes.some((s) => s === '.' || p === s || p.startsWith(`${s}/`))
+    return paths.every(covered) ? git.tracked : null
+  }
   const asked: Promise<{ hit: Set<string> | null; dirs: readonly string[] }> =
     dirs.length === 0
-      ? checkIgnore(workspaceRoot, paths).then((hit) => ({ hit, dirs }))
-      : checkIgnore(workspaceRoot, [...paths, ...dirs.map(freshProbe)]).then(async (hit) =>
-          hit !== null ? { hit, dirs } : { hit: await checkIgnore(workspaceRoot, paths), dirs: [] },
+      ? checkIgnore(workspaceRoot, paths, tracked).then((hit) => ({ hit, dirs }))
+      : checkIgnore(workspaceRoot, [...paths, ...dirs.map(freshProbe)], tracked).then(
+          async (hit) =>
+            hit !== null
+              ? { hit, dirs }
+              : { hit: await checkIgnore(workspaceRoot, paths, tracked), dirs: [] },
         )
-  return async (files) => {
+  return async (files, git) => {
+    enumeration.resolve(git)
     const { hit, dirs: answered } = await asked
     files.ignoredOutputs = wholeIgnored(gated.keys(), hit, (g) => {
       const { projectDir, glob } = gated.get(g)!
@@ -638,7 +681,7 @@ export function probesAfterWrites(
   const writers = new Set<string>()
   for (const n of nodes.values()) {
     if (
-      commandWriteReach(n, workspaceRoot) !== 'none' ||
+      commandWriteReach(n, workspaceRoot, []) !== 'none' ||
       (n.config.outputs?.files.length ?? 0) > 0 ||
       (n.config.outputs?.workspaceFiles?.length ?? 0) > 0
     )
@@ -679,10 +722,10 @@ export function probesAfterWrites(
  * folding everything, its `tasks: []` hid a cached rewriter and its reader
  * restored the pre-rewrite key.
  */
-function foldedBy(
+export function foldedBy(
   node: TaskNode,
   upstream: TaskOutcome[],
-  keyById: Map<string, string>,
+  keyById: ReadonlyMap<string, string>,
 ): (dep: string) => boolean {
   const filter = node.config.inputs?.tasks
   if (filter === undefined) return (dep) => keyById.has(dep)

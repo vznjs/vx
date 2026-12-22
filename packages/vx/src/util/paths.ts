@@ -593,7 +593,8 @@ const WORKSPACE_OUTPUT_NEVER = [...OUTPUT_NEVER, '**/vx.lock.json']
 /**
  * Whether `globs` may not reach `rel`: its never-list, and a `node_modules` no
  * glob owns. A glob naming one owns every one (an install task); a project glob
- * owns those under its literal dir (`.output/server/node_modules/**`). One
+ * owns those under its literal dir (`.output/server/node_modules/**`), and so
+ * does a root glob of a whole folder (`dist/apps/web/**`) with no project. One
  * reaching them by wildcard alone (`**\/*.js`) never does: its clean deleted
  * every installed `.js`. Save, restore and clean all ask this.
  */
@@ -604,16 +605,40 @@ export function outputExcluded(
   const never = anyTaskGlob(scope === 'project' ? OUTPUT_NEVER : WORKSPACE_OUTPUT_NEVER)
   if (namesNodeModules(globs)) return never
   const installed = anyTaskGlob(['**/node_modules/**'])
-  const owners =
-    scope === 'workspace'
-      ? []
-      : asTrees(splitNegations(globs).positive).flatMap((g) => {
-          const base = staticPrefix(g)
-          if (base === '.' || base === '/') return []
-          const match = anyTaskGlob([g])
-          return [(rel: string) => rel.startsWith(`${base}/`) && match(rel)]
-        })
+  const owners = asTrees(splitNegations(globs).positive).flatMap((g) => {
+    const base = staticPrefix(g)
+    if (base === '.' || base === '/' || (scope === 'workspace' && mayHoldInstalled(g, base)))
+      return []
+    const match = anyTaskGlob([g])
+    return [(rel: string) => rel.startsWith(`${base}/`) && match(rel)]
+  })
   return (rel) => never(rel) || (installed(rel) && !owners.some((own) => own(rel)))
+}
+
+/** Per workspace, each project's folder and every folder above it. */
+const projectRels = new Map<string, ReadonlySet<string>>()
+
+/** Set as a run loads its projects: each one's folder, relative to `workspaceRoot`. */
+export function setProjectRels(workspaceRoot: string, rels: readonly string[]): void {
+  const holds = new Set<string>()
+  for (const rel of rels)
+    for (
+      let at = rel;
+      at !== '' && !holds.has(at);
+      at = at.slice(0, Math.max(0, at.lastIndexOf('/')))
+    )
+      holds.add(at)
+  projectRels.set(workspaceRoot, holds)
+}
+
+/**
+ * Whether the root glob `g` over `base` may reach installed packages: it does
+ * not take the whole folder (`tools/**\/*.js`), or a project lies at or below.
+ */
+function mayHoldInstalled(g: string, base: string): boolean {
+  if (treeRoot(g) === undefined) return true
+  for (const holds of projectRels.values()) if (holds.has(base)) return true
+  return false
 }
 
 /** Whether a positive glob in `globs` names a `node_modules` directory. */
@@ -831,3 +856,10 @@ export function hasControl(s: string): boolean {
   // oxlint-disable-next-line no-control-regex
   return /[\x00-\x1f\x7f-\x9f]/.test(s)
 }
+
+/**
+ * A path as a JS string literal a config can take: a quote or a backslash
+ * in it is escaped, so the escape in a key entry `\!cfg` survives being pasted.
+ */
+export const jsString = (p: string): string =>
+  p.includes("'") ? JSON.stringify(p) : `'${p.replaceAll('\\', '\\\\')}'`

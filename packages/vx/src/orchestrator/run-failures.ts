@@ -1,10 +1,17 @@
 // A failed run's task output and the files it names, so an agent reads why
 // a task failed without the terminal (`vx last --format json`). Rows of
-// cache.db's `failures` (cache/run-notes.ts), the newest 50 failed runs kept.
+// cache.db's `failures` (cache/run-notes.ts), the newest 50 failed runs kept, up to 8 MB.
 
 import type { Database } from 'bun:sqlite'
 import { indexDb, type Cache, storedLog } from '../cache/index.js'
-import { expandHits, keepRunNotes, keptFailures, PASS_STATUSES } from '../history/index.js'
+import {
+  expandHits,
+  firstRowAfter,
+  keepRunNotes,
+  keptFailures,
+  newestRow,
+  PASS_STATUSES,
+} from '../history/index.js'
 import { isGroupTask, isKeyFailed, type SandboxFix, type TaskOutcome } from '../graph/index.js'
 import { decodeOutputLog } from './output-log.js'
 import { maskedLine, printable, relPosix, splitTaskId, stripEscapes } from '../util/index.js'
@@ -140,7 +147,6 @@ function attemptsText(o: TaskOutcome): string {
  * `locations: []`.
  */
 export function runFailures(db: Database, runId?: string): RunFailures | null {
-  expandHits(db)
   const id =
     runId ??
     (
@@ -152,24 +158,32 @@ export function runFailures(db: Database, runId?: string): RunFailures | null {
   const kept = keptFailures(db, id)
   const rows = db
     .query(
-      `SELECT r.project, r.task, r.exit_code AS exitCode, r.timed_out AS timedOut,
-         (SELECT s.run_id FROM runs s WHERE s.project = r.project AND s.task = r.task
-            AND s.id > r.id AND s.status IN ${PASS_STATUSES}
-          ORDER BY s.id LIMIT 1) AS fixedIn
-       FROM runs r WHERE r.run_id = ? AND r.status = 'failed' ORDER BY r.id`,
+      `SELECT id, project, task, exit_code AS exitCode, timed_out AS timedOut
+       FROM runs WHERE run_id = ? AND status = 'failed' ORDER BY id`,
     )
     .all(id) as {
+    id: number
     project: string
     task: string
     exitCode: number
     timedOut: number | null
-    fixedIn: string | null
   }[]
+  const passed = db.query(
+    `SELECT id, run_id AS runId FROM runs WHERE project = ? AND task = ?
+       AND id > ? AND status IN ${PASS_STATUSES} ORDER BY id LIMIT 1`,
+  )
   return {
     runId: id,
     tasks: rows.map((r) => {
       const taskId = `${r.project}#${r.task}`
       const k = kept.get(taskId)
+      const fixed = firstRowAfter(
+        db,
+        r.project,
+        r.task,
+        () => passed.get(r.project, r.task, r.id) as { id: number; runId: string } | null,
+        r.id,
+      )
       return {
         taskId,
         ...(k?.dir !== undefined ? { dir: k.dir } : {}),
@@ -179,7 +193,7 @@ export function runFailures(db: Database, runId?: string): RunFailures | null {
         output: k?.output ?? '',
         locations: (k?.locations ?? []) as OutputLocation[],
         ...(k?.sandboxFix !== undefined ? { sandboxFix: k.sandboxFix as SandboxFix } : {}),
-        ...(r.fixedIn !== null ? { fixedIn: r.fixedIn } : {}),
+        ...(fixed !== null ? { fixedIn: fixed.runId } : {}),
       }
     }),
   }
@@ -206,22 +220,24 @@ export interface TaskLog {
  * task when omitted; null when no such run recorded it.
  */
 export function taskLog(db: Database, taskId: string, runId?: string): TaskLog | null {
-  expandHits(db)
   const [project, task] = splitTaskId(taskId)
   if (project === '' || task === '') return null
-  const row = db
-    .query(
-      `SELECT run_id AS runId, hash, status, cache_hit AS hit, started_at AS startedAt FROM runs
-       WHERE project = ? AND task = ? AND run_id IS NOT NULL ${runId === undefined ? '' : 'AND run_id = ?'}
-       ORDER BY id DESC LIMIT 1`,
-    )
-    .get(...(runId === undefined ? [project, task] : [project, task, runId])) as {
-    runId: string
-    hash: string
-    status: string
-    hit: number | null
-    startedAt: number
-  } | null
+  const latest = db.query(
+    `SELECT id, run_id AS runId, hash, status, cache_hit AS hit, started_at AS startedAt FROM runs
+     WHERE project = ? AND task = ? AND run_id IS NOT NULL ${runId === undefined ? '' : 'AND run_id = ?'}
+     ORDER BY id DESC LIMIT 1`,
+  )
+  const read = () =>
+    latest.get(...(runId === undefined ? [project, task] : [project, task, runId])) as {
+      id: number
+      runId: string
+      hash: string
+      status: string
+      hit: number | null
+      startedAt: number
+    } | null
+  if (runId !== undefined) expandHits(db, { runId })
+  const row = runId === undefined ? newestRow(db, project, task, read) : read()
   if (row === null) return null
   const base = { runId: row.runId, taskId, status: row.status }
   if (row.status === 'failed') {

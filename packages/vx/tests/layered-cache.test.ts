@@ -3,7 +3,7 @@
 // docs/modules/cache.md#srccachelayered-cachets--the-local-cache-with-the-declared-remotes-behind-it). The stub throws like a real client would;
 // LayeredCache owns dedup, provenance, and never-fail degradation.
 
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
@@ -327,6 +327,35 @@ describe('LayeredCache', () => {
     expect(next?.source).toBe('local')
   })
 
+  it('get() after a pull whose remote gave no task time waits for the next one too', async () => {
+    await saveSample(makeLayered(), 'h-untimed')
+    await wipeLocal()
+    const { get } = remote.layer
+    // A body the pace check sees half of: 60 ms are left at 60 ms in.
+    remote.layer.get = async (hash) => {
+      const got = await get(hash)
+      if (!got) return null
+      const bytes = await got.body.bytes()
+      const half = bytes.length >> 1
+      const stream = new ReadableStream<Uint8Array>({
+        async start(c) {
+          c.enqueue(bytes.subarray(0, half))
+          await Bun.sleep(120)
+          c.enqueue(bytes.subarray(half))
+          c.close()
+        },
+      })
+      return { body: new Response(stream), durationMs: undefined }
+    }
+    for (const pull of ['first', 'second']) {
+      await local.discard('h-untimed')
+      const layered = makeLayered()
+      layered.remoteKnown(['h-untimed'])
+      const hit = await layered.get('h-untimed', { taskId: 'pkg#build', command: 'x' })
+      expect([pull, hit?.source]).toEqual([pull, 'remote'])
+    }
+  })
+
   it('get() degrades a corrupt remote artifact to a miss instead of throwing', async () => {
     // The remote "has" the hash, but the body is not a zstd artifact —
     // a truncated/garbage upload from another writer. The layered cache
@@ -382,7 +411,7 @@ describe('LayeredCache', () => {
     expect([
       await puts(new ForeignCorrupt('digest mismatch'), 'h-refused'),
       await puts(new Error('socket reset'), 'h-reset'),
-    ]).toEqual([[{ durationMs: 5, replace: true }], []])
+    ]).toEqual([[{ durationMs: 5, taskId: 'pkg#build', replace: true }], []])
   })
 
   // A body past this machine's artifact ceiling is no corruption: a machine
@@ -485,6 +514,31 @@ describe('LayeredCache', () => {
       ])
     })
 
+    // A server that starts on its first request answered after 4 s: every hit
+    // asked meanwhile was given up at 3 s, though the layer had 30 s.
+    it('a get within the time its layer names is no miss, one past it is', async () => {
+      await saveSample(makeLayered(), 'h-sleeps')
+      const whole = remote.store.get('h-sleeps')!
+      for (const [answerMs, hit] of [
+        [2_000, true],
+        [60, false],
+      ] as const) {
+        await wipeLocal()
+        const errors: Error[] = []
+        const slow = Object.assign(trickling(whole, 0, false, 200), { answerMs })
+        const layered = layeredOver(local, slow, { onRemoteError: (e) => errors.push(e) })
+        const got = await withTimeout('50ms', () =>
+          layered.get('h-sleeps', { taskId: 'pkg#build', command: 'echo produced' }),
+        )
+        expect([got !== null, errors.map((e) => e.message)]).toEqual([
+          hit,
+          hit
+            ? []
+            : ['download h-sleeps failed: get() did not answer within 60 ms — degraded to a miss'],
+        ])
+      }
+    })
+
     it('a body that stops sending bytes, leaving nothing behind', async () => {
       await saveSample(makeLayered(), 'h-stall')
       const whole = remote.store.get('h-stall')!
@@ -554,7 +608,12 @@ describe('LayeredCache', () => {
       )
       expect([entry?.stdout, gets]).toEqual(['compiling…', 4])
       // The one key's failures are not more requests, nor its row's once it landed.
-      expect(local.traffic.keys.get('h-home')?.failures ?? []).toEqual([])
+      // A worker saved it there: the footer counts it as the remote's save.
+      expect(local.traffic.keys.get('h-home')).toEqual({
+        uploading: 0,
+        landed: true,
+        failures: [],
+      })
       layered.close()
       local = new Cache(cacheDir, undefined, undefined, undefined, undefined, undefined, TAR_STORE)
       expect(errors.map((e) => e.message)).toEqual([
@@ -1139,7 +1198,7 @@ describe('LayeredCache', () => {
   })
 
   it("the pulled entry carries the caller's task id, and the upload the entry's duration", async () => {
-    const metas: Array<{ durationMs?: number }> = []
+    const metas: Array<{ durationMs?: number; taskId?: string }> = []
     const layer: RemoteCacheLayer = {
       ...remote.layer,
       put: async (hash, body, meta) => {
@@ -1149,7 +1208,7 @@ describe('LayeredCache', () => {
     }
     const saver = layeredOver(local, layer, { onRemoteError: () => {} })
     await saveSample(saver, 'h-meta')
-    expect(metas).toEqual([{ durationMs: 5 }])
+    expect(metas).toEqual([{ durationMs: 5, taskId: 'pkg#build' }])
     await wipeLocal()
     const hit = await makeLayered().get('h-meta', { taskId: 'app#build', command: 'x' })
     expect(hit?.taskId).toBe('app#build')
@@ -1599,6 +1658,43 @@ describe('LayeredCache', () => {
       expect(remote.store.get('h-packed')!.byteLength).toBeGreaterThan(0)
     } finally {
       writeless.close()
+    }
+  })
+
+  it('a packed upload waits in a temp file no other process can hold the name of', async () => {
+    // Two containers sharing a temp folder are often the same pid: each wrote
+    // the other's `vx-upload-<pid>-1`, and one key was sent the other's bytes.
+    const tmp = await mkdtemp(path.join(os.tmpdir(), 'vx-spill-'))
+    const theirs = Array.from({ length: 200 }, (_, i) =>
+      path.join(tmp, `vx-upload-${process.pid}-${i + 1}.tar.zst`),
+    )
+    for (const f of theirs) await writeFile(f, 'theirs')
+    const writeless = new Cache(path.join(workspaceRoot, '.vx', 'spill'), {
+      read: false,
+      write: false,
+    })
+    const before = process.env['TMPDIR']
+    process.env['TMPDIR'] = tmp
+    try {
+      const layered = layeredOver(writeless, remote.layer, { onRemoteError: () => {} })
+      const outFile = path.join(projectDir, 'dist', 'packed.txt')
+      await mkdir(path.dirname(outFile), { recursive: true })
+      await writeFile(outFile, 'mine')
+      await layered.save({
+        hash: 'h-spill',
+        projectDir,
+        outputFiles: [outFile],
+        entry: { taskId: 'pkg#build', command: 'c', durationMs: 1, stdout: '' },
+      })
+      expect((await readdir(tmp)).length).toBe(theirs.length + 1)
+      for (const f of theirs) expect(await readFile(f, 'utf8')).toBe('theirs')
+      await layered.drainUploads()
+      expect(remote.store.get('h-spill')!.byteLength).toBeGreaterThan(6)
+    } finally {
+      if (before === undefined) delete process.env['TMPDIR']
+      else process.env['TMPDIR'] = before
+      writeless.close()
+      await rm(tmp, { recursive: true, force: true })
     }
   })
 

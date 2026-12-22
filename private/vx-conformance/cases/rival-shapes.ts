@@ -268,7 +268,7 @@ export default [
             build: {
               command: 'mkdir -p dist && cat gen/f.txt > dist/out.txt',
               dependsOn: ['fetch'],
-              inputs: ['src/**', 'gen/**'],
+              inputs: ['src/**'],
               outputs: ['dist/**'],
             },
           },

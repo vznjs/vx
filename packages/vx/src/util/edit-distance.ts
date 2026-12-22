@@ -23,7 +23,7 @@ export function editDistance(a: string, b: string, cap = 3): number {
 
 /**
  * The ONE near-miss rule every "did you mean" hint applies: the closest
- * candidate within two edits of `name` (for a name of four letters or
+ * candidate within two edits of `name` (where either is of four letters or
  * fewer, one or a swap of two), or undefined — an exact match is
  * not a hint, and anything further would guess rather than help. Task
  * names, `pkg#task` halves, project names, flags and verbs all go through
@@ -35,8 +35,10 @@ export function nearest(
   maxEdits = 2,
 ): string | undefined {
   // Two edits rewrite half of a word of four letters or fewer (`--poll`
-  // read as `--all`, `vx test` as `last`), unless they swap two letters.
-  const short = maxEdits === 2 && name.replace(/^-+/, '').length <= 4
+  // read as `--all`, `vx test` as `last`), whichever side is the short one
+  // (`vx prune` as `run`), unless they swap two letters or `name` ends with
+  // all of it (`./lib`, `lib`).
+  const short = (w: string): boolean => maxEdits === 2 && w.replace(/^-+/, '').length <= 4
   // The same word in another case is the nearest whatever its length:
   // `--ALL` is three edits from `--all`, `BUILD` five from `build`.
   const lower = name.toLowerCase()
@@ -52,7 +54,8 @@ export function nearest(
     // Edits that rewrite the whole of both leave nothing in common:
     // `--filter=x9` offered the root, `//`.
     if (d >= Math.max(name.length, c.length)) continue
-    if (short && d === 2 && !sameLetters(name, c)) continue
+    if ((short(name) || (short(c) && !name.endsWith(c))) && d === 2 && !sameLetters(name, c))
+      continue
     if (d < bestD) {
       bestD = d
       best = c

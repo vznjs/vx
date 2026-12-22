@@ -275,6 +275,30 @@
         }
       }
     },
+    "bench.real.merge": {
+      "description": "real/merge-rows.ts: the row each repo’s job measured → real-repos.json",
+      "dependsOn": [
+        "install"
+      ],
+      "exec": {
+        "command": "bun real/merge-rows.ts real-repos.json real-repos-parts/*/real-repos.json",
+        "env": {
+          "define": {
+            "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0"
+          }
+        },
+        "sandbox": {
+          "allow": {
+            "read": [
+              "**/*"
+            ],
+            "write": [
+              "real-repos.json"
+            ]
+          }
+        }
+      }
+    },
     "bench.site": {
       "description": "every runner of the head-to-head, the rows the site reads",
       "dependsOn": [

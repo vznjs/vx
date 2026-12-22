@@ -12,6 +12,7 @@ import {
   type TaskExecutor,
   type VxPlugin,
 } from '@vzn/vx'
+import { lines } from './lines.ts'
 import type { Order } from './worker.ts'
 
 interface Worker {
@@ -118,19 +119,14 @@ function start(name: string, root: string): Worker {
   })
   const w: Worker = { name, child, waiting: new Map(), busy: false, done: 0, failed: 0 }
   void (async () => {
-    let buffered = ''
-    for await (const chunk of child.stdout) {
-      buffered += new TextDecoder().decode(chunk)
-      for (let at = buffered.indexOf('\n'); at >= 0; at = buffered.indexOf('\n')) {
-        const { id, ...answer } = JSON.parse(buffered.slice(0, at)) as {
-          id: number
-          result?: ExecuteResult
-          error?: string
-        }
-        buffered = buffered.slice(at + 1)
-        w.waiting.get(id)?.(answer)
-        w.waiting.delete(id)
+    for await (const line of lines(child.stdout)) {
+      const { id, ...answer } = JSON.parse(line) as {
+        id: number
+        result?: ExecuteResult
+        error?: string
       }
+      w.waiting.get(id)?.(answer)
+      w.waiting.delete(id)
     }
     // Gone: every task it held is given back.
     for (const resolve of w.waiting.values()) resolve({ error: 'the worker exited' })

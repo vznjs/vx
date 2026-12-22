@@ -16,6 +16,7 @@ import {
 import { markUnsaved, markWrittenOutputs, saveMiss, unsavedOutputBytes } from './miss-save.js'
 import type { MissRun } from './miss-run.js'
 import { forgetUndeclaredWrites } from './task-process.js'
+import { noteLeft } from './watch-kept.js'
 
 export type SaveVerdict =
   /**
@@ -58,15 +59,22 @@ export async function saveVerdict(
     const materialize =
       ran.result.outputs?.kind === 'deferred' ? ran.result.outputs.materialize : undefined
     if (materialize === undefined) return { kind: 'defer', keyed: false }
-    const keyed = (await keyStillTrue(m, ran.result, check)) && (await noServerDied(m))
+    const keyed =
+      (await keyStillTrue(m, ran.result, check)) &&
+      (await upstreamOutputsHeld(m, ran.result, check)) &&
+      (await upstreamInputsHeld(m, check)) &&
+      (await noServerDied(m))
     return { kind: 'defer', materialize, keyed }
   }
+  // Saved or not, a dependant that runs here needs the files.
+  if (passed && ran.result.outputs?.kind === 'deferred')
+    return { kind: 'defer', materialize: ran.result.outputs.materialize, keyed: false }
   if (
     passed &&
     policy.save &&
     nothingLeftRunning(m, ran) &&
     (await keyStillTrue(m, ran.result, check)) &&
-    (await upstreamOutputsHeld(m, check)) &&
+    (await upstreamOutputsHeld(m, ran.result, check)) &&
     (await upstreamInputsHeld(m, check)) &&
     (await noServerDied(m))
   ) {
@@ -89,7 +97,7 @@ export async function saveVerdict(
     check.movedFails === undefined &&
     (args.noDependants !== true || policy.stability.severity === 'error')
   )
-    await upstreamOutputsHeld(m, check)
+    await upstreamOutputsHeld(m, ran.result, check)
   if (!policy.cacheable || policy.remoteOnly || policy.deferred) return { kind: 'none' }
   return args.noDependants === true ? { kind: 'count' } : { kind: 'mark' }
 }
@@ -223,6 +231,7 @@ export async function applySave(
           outputs,
           wsOutputs,
         })
+        if (args.run.kept !== undefined) noteLeft(node, marked.files)
         // Withheld for another reason (a process it left, a server gone):
         // its key still claims outputs that went as it ended.
         if (marked.thin && outputsGone(m, ran)) check.unkeyed = true
@@ -262,6 +271,7 @@ export async function applySave(
             outputs,
             wsOutputs,
           })
+          if (args.run.kept !== undefined) noteLeft(node, marked.files)
           if (marked.thin && outputsGone(m, ran)) check.unkeyed = true
         } catch (err) {
           if (!isErrno(err)) throw err

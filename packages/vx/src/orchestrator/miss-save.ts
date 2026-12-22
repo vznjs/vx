@@ -269,7 +269,8 @@ export function withSaveFacts(o: TaskOutcome, f: SaveFacts): TaskOutcome {
   if (f.driftedInput !== undefined) cache.driftedInput = f.driftedInput
   if (f.artifactBytes !== undefined) cache.artifactBytes = f.artifactBytes
   if (f.outputBytes !== undefined) cache.outputBytes = f.outputBytes
-  if (f.saved !== undefined) cache.saved = f.saved
+  // One answered from the executor's own store is a hit, as one a cache layer restored.
+  if (f.saved !== undefined && o.status !== 'cache-hit-remote') cache.saved = f.saved
   return o
 }
 
@@ -344,12 +345,7 @@ export async function saveMiss(
     ).map((f) => relPosix(a.workspaceRoot, f)),
   ]
   if (pastLinks.length > 0) {
-    warnOf(log)(
-      `[vx] ${node.id}: ${pastLinks.map(printable).join(', ')} ${pastLinks.length === 1 ? 'is a file' : 'are files'} ` +
-        `git tracks by another name, reached through a linked output directory — the result stands, but is not ` +
-        `saved: a hit could restore ${pastLinks.length === 1 ? 'it' : 'them'} over a newer commit. Declare the ` +
-        `outputs at the link's target, or keep committed files out of it`,
-    )
+    warnOf(log)(pastLinksLine(node.id, pastLinks))
     markWritten(a, outputFiles, wsOutputFiles)
     return { landed: Promise.resolve({}) }
   }
@@ -371,13 +367,7 @@ export async function saveMiss(
         )),
   ]
   if (reached.length > 0) {
-    const r = reached[0]!
-    const more = reached.length > 1 ? ` (and ${reached.length - 1} more)` : ''
-    warnOf(log)(
-      `[vx] ${node.id}: outputs ${r.glob} reach the folder ${printable(r.folder)}${more}, which a wildcard ` +
-        `saves only while empty, and ${printable(r.file)} is in it — the result stands, but is not ` +
-        `saved: a hit would restore the outputs without it. Write ${wholeTreeOf(r.glob, r.folder)}`,
-    )
+    warnOf(log)(reachedLine(node.id, reached))
     markWritten(a, outputFiles, wsOutputFiles)
     return { landed: Promise.resolve({}) }
   }
@@ -530,6 +520,8 @@ export async function saveMiss(
       return
     }
     cache.memo.recordOutputStamps?.(a.hash, node.projectDir, a.workspaceRoot)
+    const compared = cache.memo.settleResaved?.(a.hash, node.projectDir, a.workspaceRoot)
+    if (compared !== undefined) await compared
     // The directory snapshot behind the next hit's skip-restore, taken at
     // run end from the run's list: the task wrote these directories
     // milliseconds ago, inside the snapshot's racy window, so a snapshot
@@ -578,12 +570,15 @@ export type UnsavedArgs = Pick<
  * save's: resolved and marked the same way. Returns their bytes, the
  * row's `outputs`: blank, an unsaved miss read as one that wrote nothing.
  */
-export async function markUnsaved(a: UnsavedArgs): Promise<{ bytes: number; thin: boolean }> {
+export async function markUnsaved(
+  a: UnsavedArgs,
+): Promise<{ bytes: number; thin: boolean; files: string[] }> {
   const { outputFiles, wsOutputFiles } = await resolveUnsaved(a)
   markWritten(a, outputFiles, wsOutputFiles)
   return {
     bytes: sizeOf(a.node.projectDir, outputFiles) + sizeOf(a.workspaceRoot, wsOutputFiles),
     thin: thinOutputs(a, outputFiles, wsOutputFiles),
+    files: [...outputFiles, ...wsOutputFiles],
   }
 }
 
@@ -610,7 +605,7 @@ function thinOutputs(
  */
 export async function markWrittenOutputs(
   a: UnsavedArgs & Pick<SaveMissArgs, 'hash' | 'cache'>,
-): Promise<{ thin: boolean }> {
+): Promise<{ thin: boolean; files: string[] }> {
   const { outputFiles, wsOutputFiles } = await resolveUnsaved(a)
   markWritten(a, outputFiles, wsOutputFiles)
   a.cache.memo.stampUnstored?.(
@@ -621,7 +616,10 @@ export async function markWrittenOutputs(
     statsOf(wsOutputFiles),
     true,
   )
-  return { thin: thinOutputs(a, outputFiles, wsOutputFiles) }
+  return {
+    thin: thinOutputs(a, outputFiles, wsOutputFiles),
+    files: [...outputFiles, ...wsOutputFiles],
+  }
 }
 
 /** An unsaved miss nothing reads after: only the bytes of its outputs, its row's `outputs`. */
@@ -632,7 +630,7 @@ export async function unsavedOutputBytes(
   return sizeOf(a.node.projectDir, outputFiles) + sizeOf(a.workspaceRoot, wsOutputFiles)
 }
 
-async function resolveUnsaved(
+export async function resolveUnsaved(
   a: Pick<UnsavedArgs, 'node' | 'workspaceRoot' | 'nestedProjectDirs' | 'outputs' | 'wsOutputs'>,
 ): Promise<{ outputFiles: string[]; wsOutputFiles: string[] }> {
   const endResolve = span('miss: resolve outputs')
@@ -850,6 +848,28 @@ export interface ReachedFolder {
   readonly file: string
 }
 
+/** What is said of committed files a hit would write over (`committedPastOutputLinks`, not empty). */
+export function pastLinksLine(taskId: string, files: readonly string[]): string {
+  const one = files.length === 1
+  return (
+    `[vx] ${taskId}: ${files.map(printable).join(', ')} ${one ? 'is a file' : 'are files'} ` +
+    `git tracks by another name, reached through a linked output directory — the result stands, but is not ` +
+    `saved: a hit could restore ${one ? 'it' : 'them'} over a newer commit. Declare the ` +
+    `outputs at the link's target, or keep committed files out of it`
+  )
+}
+
+/** What is said of outputs a hit would restore short (`reachedFolders`, not empty). */
+export function reachedLine(taskId: string, reached: ReturnType<typeof reachedFolders>): string {
+  const r = reached[0]!
+  const more = reached.length > 1 ? ` (and ${reached.length - 1} more)` : ''
+  return (
+    `[vx] ${taskId}: outputs ${r.glob} reach the folder ${printable(r.folder)}${more}, which a wildcard ` +
+    `saves only while empty, and ${printable(r.file)} is in it — the result stands, but is not ` +
+    `saved: a hit would restore the outputs without it. Write ${wholeTreeOf(r.glob, r.folder)}`
+  )
+}
+
 /**
  * The folders a wildcard with no `**` reached that hold a file the save
  * leaves out: it takes such a folder only while empty, so `dist/*` over
@@ -857,7 +877,10 @@ export interface ReachedFolder {
  * elsewhere restored no assets under a green run. `saved` holds the
  * absolute paths the save takes; null counts every file.
  */
-export function reachedFolders(set: OutputSet, saved: ReadonlySet<string> | null): ReachedFolder[] {
+export function reachedFolders(
+  set: OutputSet,
+  saved: Pick<ReadonlySet<string>, 'has'> | null,
+): ReachedFolder[] {
   const { base, globs } = set
   const { positive, negative } = splitNegations(globs)
   const trees = asTrees(positive)

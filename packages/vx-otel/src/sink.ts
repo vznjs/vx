@@ -76,6 +76,7 @@ export interface OtelSinkConfig {
   /** False when `OTEL_TRACES_EXPORTER` names no `otlp` (e.g. `none`); absent is true. */
   tracesEnabled?: boolean
   metricsEnabled: boolean
+  cumulative?: boolean
   logsEnabled: boolean
   timeoutMs: number
   /** Per signal, over `timeoutMs` (`OTEL_EXPORTER_OTLP_<SIGNAL>_TIMEOUT`). */
@@ -398,6 +399,8 @@ export class OtelSink implements TelemetrySink {
   private readonly logs = new TaskLogBuffer()
   private runId = ''
   private runStartedAt = 0
+  /** The run's t=0, which each `wallclockStartNs` counts from. */
+  private runClockMs = 0
   private readonly injected: boolean
 
   constructor(config: OtelSinkConfig) {
@@ -417,6 +420,7 @@ export class OtelSink implements TelemetrySink {
       liveBatchMs: config.liveBatchMs ?? LIVE_BATCH_MS,
       tracesEnabled: config.tracesEnabled !== false,
       metricsEnabled: config.metricsEnabled,
+      cumulative: config.cumulative === true,
       logsEnabled: config.logsEnabled,
       timeoutMs: config.timeoutMs,
       signalTimeoutMs: config.signalTimeoutMs ?? {},
@@ -446,6 +450,7 @@ export class OtelSink implements TelemetrySink {
         // whichever span it reads.
         this.runStartedAt = record.originAt ?? record.startedAt
         this.rootStartNano = nanos(this.runStartedAt)
+        this.runClockMs = record.startedAt
         this.resource = { ...runResource(record.run), ...this.cfg.resource }
         this.liveEvent({
           name: 'vx.run.start',
@@ -517,16 +522,17 @@ export class OtelSink implements TelemetrySink {
           this.taskStartNano.get(record.taskId) ?? nanos(record.ts - record.durationMs)
         // An executor that held it waiting for a machine (a worker's warm-up)
         // started its window after that wait: queue time, not the span's.
-        if (
-          record.queuedMs !== undefined &&
-          record.wallclockStartNs !== undefined &&
-          record.wallclockEndNs !== undefined
-        ) {
-          const window =
-            Number(BigInt(record.wallclockEndNs) - BigInt(record.wallclockStartNs)) / 1e6
-          const after = nanos(record.ts - window)
-          if (BigInt(after) > BigInt(startNano)) startNano = after
+        // Read off the run's clock: counted back from this record, sent once
+        // the save landed, the span began as late as the save was long.
+        if (record.queuedMs !== undefined && record.wallclockStartNs !== undefined) {
+          const after = BigInt(nanos(this.runClockMs)) + BigInt(record.wallclockStartNs)
+          if (after > BigInt(startNano)) startNano = String(after)
         }
+        // A hit can start and end in one millisecond, and a span of no length
+        // is flagged as broken by viewers.
+        const endNano = String(
+          [BigInt(nanos(record.ts)), BigInt(startNano) + 1000n].reduce((a, b) => (a > b ? a : b)),
+        )
         const t: TaskTelemetry = record
         this.spans.push({
           traceId: this.traceId,
@@ -535,7 +541,7 @@ export class OtelSink implements TelemetrySink {
           name: 'vx.task',
           kind: SPAN_KIND_INTERNAL,
           startTimeUnixNano: startNano,
-          endTimeUnixNano: nanos(record.ts),
+          endTimeUnixNano: endNano,
           attributes: taskSpanAttributes(t, {
             runId: this.runId,
             workspaceId: this.run?.workspaceId ?? '',
@@ -628,9 +634,8 @@ export class OtelSink implements TelemetrySink {
   }
 
   /** Sends everything waiting now, as one request per signal (or a few, when large). */
-  private async pump(): Promise<void> {
+  private async pump(points = this.taskPoints.splice(0)): Promise<void> {
     const spans = this.spans.splice(0)
-    const points = this.taskPoints.splice(0)
     const logs = this.liveLogs.splice(0)
     const events = this.liveEvents.splice(0)
     await Promise.all([
@@ -727,10 +732,11 @@ export class OtelSink implements TelemetrySink {
     }
     // Live: a send still on its way is not waited for before the rest; the
     // pump takes what is left (the root span included) beside it, and the
-    // run's metrics go with no task point left to carry.
+    // last task points ride with the run's metrics: Prometheus refuses the
+    // older of two requests that land out of order.
     await Promise.all([
       this.pumping,
-      this.cfg.live ? this.pump() : undefined,
+      this.cfg.live ? this.pump(this.summary === undefined ? undefined : []) : undefined,
       this.shipTraces(),
       this.shipMetrics(),
       this.shipLogs(),
@@ -778,6 +784,7 @@ export class OtelSink implements TelemetrySink {
         nanos(summary.startedAt),
         this.resource,
         points,
+        this.cfg.cumulative,
       ),
     )
   }

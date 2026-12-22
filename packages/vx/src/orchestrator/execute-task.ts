@@ -1,4 +1,5 @@
 import type { InputStability } from '../config.js'
+import type { DependencyClosure } from './dependency-closure.js'
 import {
   type CacheEntry,
   type CacheLayer,
@@ -144,6 +145,8 @@ export interface RunContext {
    * granted a linked workspace package only when it is in this set.
    */
   keyedProjects: (node: TaskNode) => ReadonlySet<string>
+  /** The tasks below each one, for an executor that ships an input root. */
+  closure?: DependencyClosure
   /**
    * The keyed tasks behind `keyedProjects` in the given project directories
    * (keyed-projects.ts `keyHolders`): their globs are the files there the
@@ -227,7 +230,7 @@ export interface RunContext {
     of: (id: string) => readonly TaskNode[]
     under: (id: string) => ReadonlySet<string>
   }
-  /** `vx watch`: each task's last result an unchanged key keeps (watch-kept.ts). */
+  /** `vx watch` alone: each task's last result an unchanged key keeps (watch-kept.ts). */
   kept?: ReadonlyMap<string, TaskOutcome>
   /**
    * A persistent task matched `readyWhen` (or spawned, with none): what it
@@ -248,6 +251,8 @@ export interface RunContext {
    * here, for `serverDiedUnder` and the tasks not yet started.
    */
   carriedDied?: (id: string) => void
+  /** A machine took a dependant with these servers to start: from now on they ran. */
+  carriedRan?: (ids: readonly string[]) => void
   /**
    * Told once when an attempt's shell left a process running: it may still
    * write the outputs a dependent reads, so run.ts seeds the run's taint
@@ -282,6 +287,8 @@ export interface ExecuteArgs {
    * no-op's outputs, which never landed.
    */
   belowNoop?: boolean
+  /** A remote takes it, below a `remoteOnly` one (`Placements.belowRemoteOnly`). */
+  belowRemoteOnly?: boolean
   /**
    * `exec.remote: 'only'` placed on a remote executor: execute remotely,
    * but this machine's disk is untouched — no output clean, no vx cache

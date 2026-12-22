@@ -13,7 +13,10 @@
 // - `!` takes paths back (cache/inputs.ts, filesPlan; util/paths.ts,
 //   splitNegations).
 // - `..` segments, absolute paths and a glob naming the project dir itself are
-//   refused by the config check (workspace/config-schema.ts).
+//   refused by the config check (workspace/config-schema.ts). So is a list of
+//   only `!` entries, an entry a `!` takes back whole, an output over the
+//   project's own config, and an input that is the task's own output
+//   (graph/task-graph.ts, selfClean).
 // - Inputs filter what git lists, so a broad glob never reaches a gitignored
 //   file. A literal does, and so does a glob whose fixed prefix git lists
 //   nothing under (`dist/**`) (cache/inputs.ts, reachOf / unanswered;
@@ -224,12 +227,12 @@ function segmentSource(seg: string): string {
 }
 
 function globSource(pattern: string): string {
-  const segments = pattern.split('/')
+  // `**/**` is one `**`: read as two, the last was skipped and took nothing.
+  const segments = pattern.split('/').filter((s, i, all) => s !== '**' || all[i - 1] !== '**')
   let out = ''
   for (let i = 0; i < segments.length; i++) {
     const seg = segments[i]!
     if (seg === '**') {
-      if (segments[i - 1] === '**') continue
       // Zero or more whole directories; at the end, one or more names, so
       // `src/**` does not match `src` itself.
       if (segments.length === 1) out += '[^]*'
@@ -291,6 +294,67 @@ export function refusal(entry: string, mode: Mode): string | undefined {
   return undefined
 }
 
+/** Whether every path the glob `p` takes, `n` takes too, segment by segment (config-schema.ts, coversAll). */
+function coversAll(n: readonly string[], p: readonly string[]): boolean {
+  if (n.length === 0) return p.length === 0
+  if (n[0] === '**') {
+    if (n.length === 1) return p.length > 0
+    return Array.from({ length: p.length + 1 }, (_, i) => i).some((i) =>
+      coversAll(n.slice(1), p.slice(i)),
+    )
+  }
+  if (p.length === 0 || p[0] === '**') return false
+  const [s, q] = [n[0]!, p[0]!]
+  const one = s === q || s === '*' || (isLiteralPattern(q) && compileGlob(s)(q))
+  return one && coversAll(n.slice(1), p.slice(1))
+}
+
+/** Whether `by`, read as a tree when literal, takes every path of the one alternative `alt`. */
+function takesWhole(by: string, alt: string): boolean {
+  const lit = normalizeGlob(alt).replace(/\/+$/, '')
+  if (lit === '') return false
+  if (isLiteralPattern(lit) && anyTree([by])(lit)) return true
+  const p = isLiteralPattern(lit) ? [...lit.split('/'), '**'] : lit.split('/')
+  return asTrees([by]).some((t) => {
+    const n = t.split('/')
+    while (n.length >= 2 && n.at(-1) === '*' && n.at(-2) === '**') n.pop()
+    return coversAll(n, p)
+  })
+}
+
+/**
+ * Why vx refuses each entry, judged with the rest of its list as `vx lock`
+ * does; undefined for one it accepts.
+ */
+export function refusals(
+  entries: readonly string[],
+  mode: Mode,
+  ownOutputs: readonly string[] = OWN_OUTPUTS,
+): (string | undefined)[] {
+  const field = `${mode}.files`
+  const negatives = entries.filter((e) => e.startsWith('!')).map((e) => e.slice(1))
+  const onlyNegations = entries.length > 0 && negatives.length === entries.length
+  return entries.map((entry) => {
+    const own = refusal(entry, mode)
+    if (own !== undefined) return own
+    if (onlyNegations) return `${field}: every entry is a negation, which selects NOTHING`
+    if (entry.startsWith('!')) return undefined
+    const alts = braceAlternatives(entry)
+    if (mode === 'outputs' && anyTree([entry])(CONFIG) && !anyTree(negatives)(CONFIG))
+      return `${field}: "${entry}" covers the project's own ${CONFIG} — vx deletes a task's outputs before it runs and restores them on a hit, so the project would lose its config`
+    const by = negatives.find((n) => alts.some((alt) => takesWhole(n, alt)))
+    if (by !== undefined)
+      return `${field}: "${entry}" is taken back by "!${by}" — a \`!\` entry subtracts wherever it sits in the list`
+    const outputs = ownOutputs.filter((o) => !o.startsWith('!'))
+    if (mode === 'inputs' && alts.every((alt) => outputs.some((o) => takesWhole(o, alt))))
+      return `every file "${entry}" in ${field} selects is also its own output — vx removes a task's outputs before it runs, so the task would delete its own sources`
+    return undefined
+  })
+}
+
+/** Each story project's own config, which no output may cover. */
+const CONFIG = 'vx.config.ts'
+
 // ---------------------------------------------------------------- inputs
 
 /** vx's own files, never task inputs (cache/inputs.ts, ALWAYS_IGNORE). */
@@ -338,14 +402,15 @@ export function resolveInputs(
   const vxOwn = compileAnyPlain(ALWAYS_IGNORE)
   const isOwnOutput = outputMatcher(ownOutputs)
 
-  const negatives = entries.filter((e) => e.startsWith('!') && refusal(e, 'inputs') === undefined)
+  const whys = refusals(entries, 'inputs', ownOutputs)
+  const negatives = entries.filter((e, i) => e.startsWith('!') && whys[i] === undefined)
   const takenBack = anyTree(negatives.map((e) => e.slice(1)))
 
   const rows: InputPattern[] = []
   const chosen = new Set<string>()
   const reachedAll = new Set<string>()
-  for (const entry of entries) {
-    const why = refusal(entry, 'inputs')
+  for (const [i, entry] of entries.entries()) {
+    const why = whys[i]
     const row: InputPattern = {
       pattern: entry,
       kind: why !== undefined ? 'refused' : entry.startsWith('!') ? 'leave-out' : 'take',
@@ -452,14 +517,15 @@ export function resolveOutputs(
   const built = new Set(buildWrites(project))
   const onDisk = projectFiles(project).filter((f) => !built.has(f) || written.has(f))
   const exists = (p: string) => onDisk.some((f) => f === p || f.startsWith(`${p}/`))
-  const negatives = entries.filter((e) => e.startsWith('!') && refusal(e, 'outputs') === undefined)
+  const whys = refusals(entries, 'outputs')
+  const valid = entries.filter((_, i) => whys[i] === undefined)
+  const negatives = valid.filter((e) => e.startsWith('!'))
   const takenBack = anyTree(negatives.map((e) => e.slice(1)))
-  const valid = entries.filter((e) => refusal(e, 'outputs') === undefined)
   const excluded = outputExcluded(valid)
   const isOutput = outputMatcher(valid)
 
-  const patterns: OutputPattern[] = entries.map((entry) => {
-    const why = refusal(entry, 'outputs')
+  const patterns: OutputPattern[] = entries.map((entry, i) => {
+    const why = whys[i]
     if (why !== undefined) return { pattern: entry, kind: 'refused', files: [], refusal: why }
     if (entry.startsWith('!')) {
       const m = anyTree([entry.slice(1)])

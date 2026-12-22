@@ -13,7 +13,7 @@ import { buildTaskGraph, isDefaultBuild, isGroupTask } from '../graph/index.js'
 import {
   cacheKeyDiff,
   diffsOlderRun,
-  expandHits,
+  projectsOf,
   explainCacheKey,
   getInvocation,
   inputWriters,
@@ -82,7 +82,7 @@ export const WHAT_TO_DO: Readonly<Record<string, string>> = {
     'the workspace command printed something else: what it reads changed (a file, a tool version), or its output holds a timestamp or path to drop',
   forward: 'the arguments after -- differ; the same arguments share one entry',
   config:
-    "the task's evaluated config changed (its vx.config, a file it imports, or .vx/workspace.ts: a plugin that shapes it, such as sandbox(), or an outputs.clean or inputs.stability default it inherits); `vx show <that task>` prints it as it is now",
+    "the task's evaluated config changed (its vx.config, a file it imports, or .vx/workspace.ts: a plugin that shapes it, such as sandbox(), an outputs.clean or inputs.stability default it inherits, or VX_INPUTS_STABILITY_STRATEGY); `vx show <that task>` prints it as it is now",
   upstream: "a dependency's key moved; `vx why <that task>` says why",
   plugin: "a key plugin's material changed; that plugin decides what goes into the key",
   platform: 'it ran on another platform; each of its `exec.platforms` keeps its own entry',
@@ -213,13 +213,13 @@ async function resolveTarget(
   const db = indexDb(cache)
   if (target.includes('#')) {
     // An exact id needs one row, and its newest is where a scan from the
-    // top of the table finds it first — the full DISTINCT walk below is for
+    // top of the table finds it first — the full walk below is for
     // the error's suggestions and the bare-name form only.
     const [project, task] = splitTaskId(target)
     const hit = db
       .query('SELECT 1 FROM main.runs WHERE project = ? AND task = ? ORDER BY id DESC LIMIT 1')
       .get(project, task)
-    if (hit !== null) return target
+    if (hit !== null || latestRunId(db, target) !== null) return target
     // Named whole, the default build is the task asked about: no bare
     // `vx run` skipped it.
     const kind = await declared()
@@ -239,14 +239,9 @@ async function resolveTarget(
     // serves only the miss's suggestions below.
     // A project whose rows are all skipped never ran it: `b#build`, blocked
     // by a failed `a#build`, made "build" read as run in both.
-    const rows = db
-      .query(
-        `SELECT project, MAX(status <> 'skipped') AS ran FROM main.runs WHERE task = ?
-         GROUP BY project ORDER BY project`,
-      )
-      .all(target) as { project: string; ran: number }[]
+    const rows = projectsOf(db, target)
     const all = rows.map((r) => `${r.project}#${target}`)
-    const ran = rows.filter((r) => r.ran === 1).map((r) => `${r.project}#${target}`)
+    const ran = rows.filter((r) => r.ran).map((r) => `${r.project}#${target}`)
     const matches = ran.length > 0 ? ran : all
     // Asked even when no project ran it: the cwd project's own that never
     // ran read as a name nobody declares.
@@ -365,8 +360,6 @@ export async function whyCmd(args: readonly string[]): Promise<number> {
   const cache = Cache.inspect(await cliCacheDir(at, parsed.cacheDir))
   try {
     const db = indexDb(cache)
-    // Each run keeps its hits packed: this verb reads them as rows.
-    expandHits(db)
     const target = await rootSpelled(at, parsed.target)
     // Cut off on its first run, the task has no row anywhere, and resolving
     // it read "no runs yet" where a stopped run is named.
@@ -376,14 +369,11 @@ export async function whyCmd(args: readonly string[]): Promise<number> {
         : await findCwdProject(process.cwd(), at)
     const asked = target.includes('#') ? target : here === null ? undefined : `${here}#${target}`
     if (parsed.runId !== undefined && asked !== undefined) {
-      const [project, task] = splitTaskId(asked)
       const known = resolveRunId(db, parsed.runId, 'vx why')
       if (
         known !== null &&
         getInvocation(db, known) === null &&
-        db
-          .query('SELECT 1 FROM main.runs WHERE project = ? AND task = ? LIMIT 1')
-          .get(project, task) === null &&
+        latestRunId(db, asked) === null &&
         (await declares(at, asked, !target.includes('#'))) === 'task'
       )
         throw new UserError(

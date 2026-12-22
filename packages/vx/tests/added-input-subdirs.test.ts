@@ -10,7 +10,14 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, spyOn } from 'bun:test'
 import * as cacheModule from '../src/cache/index.js'
-import { addedInput, Cache, type InputListing } from '../src/cache/index.js'
+import {
+  addedInput,
+  Cache,
+  dirReads,
+  type InputListing,
+  listAhead,
+  withDirReads,
+} from '../src/cache/index.js'
 import type { TaskNode } from '../src/graph/index.js'
 import { describeTaskInputs } from '../src/orchestrator/task-hash.js'
 import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'
@@ -47,6 +54,7 @@ async function project(): Promise<{
       linked: () => false,
       nested: () => false,
       prefixes: ['test'],
+      below: () => true,
       literals: [],
     }),
     keyFiles: new Set(listed.map((f) => path.join(dir, f))),
@@ -74,6 +82,71 @@ it('a file added in an unlisted folder is found after its parent was read', asyn
   // Moves only `test/empty`'s ctime, not `test/`'s.
   writeFileSync(path.join(dir, 'test/empty/new.test.js'), 'n\n')
   expect(addedInput([listing()], keyFiles, listedAt)).toBe(path.join(dir, 'test/empty/new.test.js'))
+})
+
+it('one listing asked again finds a folder and a file added since it found nothing', async () => {
+  const { dir, listing, keyFiles } = await project()
+  const one = [listing()]
+  fs.rmdirSync(path.join(dir, 'test/empty'))
+  await Bun.sleep(1_200)
+  const listedAt = Date.now()
+  // Twice: the second look skips the folder it knows holds no unlisted one.
+  for (let t = 0; t < 2; t++) expect(addedInput(one, keyFiles, listedAt)).toBeUndefined()
+  await Bun.sleep(100)
+  mkdirSync(path.join(dir, 'test/late'))
+  writeFileSync(path.join(dir, 'test/late/a.test.js'), 'a\n')
+  expect(addedInput(one, keyFiles, listedAt)).toBe(path.join(dir, 'test/late/a.test.js'))
+})
+
+it('folders listed ahead of a look are not listed by it, unless one moved', async () => {
+  const { dir, listing, keyFiles } = await project()
+  const listedAt = Date.now()
+  const at = dirReads()
+  expect(
+    withDirReads(at, () => addedInput([listing()], keyFiles, listedAt, undefined, true)),
+  ).toBeUndefined()
+  listAhead(at)
+  const reads = spyOn(fs, 'readdirSync')
+  try {
+    expect(addedInput([listing()], keyFiles, listedAt)).toBeUndefined()
+    expect(reads.mock.calls.filter(([p]) => p === path.join(dir, 'test'))).toEqual([])
+  } finally {
+    reads.mockRestore()
+  }
+  await Bun.sleep(100)
+  writeFileSync(path.join(dir, 'test/late.test.js'), 'l\n')
+  expect(addedInput([listing()], keyFiles, listedAt)).toBe(path.join(dir, 'test/late.test.js'))
+})
+
+// One project's generators each fill a folder of `gen/`, and a task reads each
+// one. Every save walked all of `gen/`, and past 2,000 names asked git to list
+// the project: 80 such pairs beside 20,000 files ran cold in 6.9 s, 2.3 s after.
+it("a new folder is walked only where the task's inputs reach", async () => {
+  const { dir, listing } = await project()
+  const listedAt = Date.now()
+  const keyFiles = new Set<string>()
+  for (let i = 0; i < 20; i++) {
+    mkdirSync(path.join(dir, `gen/${i}`), { recursive: true })
+    for (let f = 0; f < 5; f++) writeFileSync(path.join(dir, `gen/${i}/${f}`), 'x\n')
+  }
+  for (let f = 0; f < 5; f++) keyFiles.add(path.join(dir, `gen/7/${f}`))
+  const own = {
+    ...listing(),
+    isInput: (rel: string) => rel.startsWith('gen/7/'),
+    prefixes: ['gen/7'],
+    below: () => true,
+  }
+  const reads = spyOn(fs, 'readdirSync')
+  try {
+    expect(addedInput([own], keyFiles, listedAt)).toBeUndefined()
+    const walked = reads.mock.calls.map(([p]) => path.relative(dir, String(p)))
+    // Before the fix: all 20.
+    expect(walked.filter((p) => p.startsWith('gen/'))).toEqual(['gen/7'])
+  } finally {
+    reads.mockRestore()
+  }
+  writeFileSync(path.join(dir, 'gen/7/new'), 'n\n')
+  expect(addedInput([own], keyFiles, listedAt)).toBe(path.join(dir, 'gen/7/new'))
 })
 
 // Every save sweep under a task asks its `added` again: a one-project chain's

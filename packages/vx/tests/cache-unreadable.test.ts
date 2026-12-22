@@ -1,7 +1,7 @@
 // A cache index SQLite cannot read reached every verb as a raw
 // `SQLiteError` and a stack — `vx run`, `vx why`, `vx last` and the doctor
-// alike — and the user had to find the file themselves (item 1005). Both
-// opens now name the file and the remedy. The open reads the header and
+// alike — and the user had to find the file themselves (item 1005). A reading
+// verb now names the file, and a run starts a new one. The open reads the header and
 // `schema_meta` alone, so a file corrupt deeper answered the first lookup
 // that reached the bad page: every task of a run failed as an "internal
 // error" and `vx cache clean` printed a stack (A-8). Every entry point that
@@ -34,8 +34,7 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
 const refusal = (reason: string) =>
   `the cache index ${db} is not a database SQLite can read (${reason}) — ` +
-  `it holds nothing a run cannot rebuild: remove it with its -wal and -shm files and ` +
-  `re-run, and \`vx cache clean\` reclaims the artifacts it indexed`
+  'it holds nothing a run cannot rebuild, and the next `vx run` starts a new one'
 
 const open = (inspect: boolean): string | null => {
   try {
@@ -61,11 +60,12 @@ const raw = (): string => {
 }
 
 describe('an unreadable cache index is refused by name, not with a stack', () => {
-  it('a file that is not a database, for a run and for a reading verb', () => {
+  it('a file that is not a database: by a reading verb, and a run starts a new one', () => {
     writeFileSync(db, 'x'.repeat(8192))
     expect(raw()).toBe('SQLITE_NOTADB')
-    expect(open(false)).toBe(refusal('file is not a database'))
     expect(open(true)).toBe(refusal('file is not a database'))
+    expect(open(false)).toBeNull()
+    expect(open(true)).toBeNull()
   })
 
   it('a database whose schema page is garbage', () => {
@@ -76,8 +76,9 @@ describe('an unreadable cache index is refused by name, not with a stack', () =>
     bytes.fill(0xab, 100)
     writeFileSync(db, bytes)
     expect(raw()).toBe('SQLITE_CORRUPT')
-    expect(open(false)).toBe(refusal('database disk image is malformed'))
     expect(open(true)).toBe(refusal('database disk image is malformed'))
+    expect(open(false)).toBeNull()
+    expect(open(true)).toBeNull()
   })
 
   it('CONTROL: a sound index opens both ways', () => {
@@ -244,8 +245,7 @@ describe('a shared store corrupt past the pages the open reads', () => {
         )
       expect(err?.message).toBe(
         `the cache index ${storeFile} is not a database SQLite can read (database disk image is malformed) — ` +
-          `it holds nothing a run cannot rebuild: remove it with its -wal and -shm files and ` +
-          `re-run, and \`vx cache clean\` reclaims the artifacts it indexed`,
+          'it holds nothing a run cannot rebuild, and the next `vx run` starts a new one',
       )
     } finally {
       again.close()
@@ -254,7 +254,7 @@ describe('a shared store corrupt past the pages the open reads', () => {
 })
 
 describe('a shared store corrupt in a page its open reads', () => {
-  it('is refused by the store file and the remedy, for a run and for a reading verb', async () => {
+  it('is refused by the store file, by a reading verb, and a run starts a new one', async () => {
     // The open's own read of the store's stamp was outside every guard: a raw
     // `SQLiteError` and a stack from each verb, in every workspace sharing
     // the store, naming no file to remove.
@@ -272,19 +272,23 @@ describe('a shared store corrupt in a page its open reads', () => {
     const fd = openSync(storeFile, 'r+')
     writeSync(fd, Buffer.alloc(page_size, 0xab), 0, page_size, (rootpage - 1) * page_size)
     closeSync(fd)
-    for (const mode of ['open', 'inspect'] as const) {
+    for (const [mode, refused] of [
+      ['inspect', true],
+      ['open', false],
+      ['inspect', false],
+    ] as const) {
       let err: Error | null = null
       try {
         new Cache(dir, undefined, undefined, undefined, mode, store).close()
       } catch (e) {
         err = e as Error
       }
-      expect([mode, err?.name, err?.message]).toEqual([
+      expect([mode, err?.message]).toEqual([
         mode,
-        'UserError',
-        `the cache index ${storeFile} is not a database SQLite can read (database disk image is malformed) — ` +
-          `it holds nothing a run cannot rebuild: remove it with its -wal and -shm files and ` +
-          `re-run, and \`vx cache clean\` reclaims the artifacts it indexed`,
+        !refused
+          ? undefined
+          : `the cache index ${storeFile} is not a database SQLite can read (database disk image is malformed) — ` +
+            'it holds nothing a run cannot rebuild, and the next `vx run` starts a new one',
       ])
     }
   })
@@ -351,10 +355,13 @@ describe('a history page SQLite cannot read, read by a verb', () => {
         1,
         [
           `✗ vx ${verb[0]}  the cache index ${index()} is not a database SQLite can read (database disk image is malformed) — ` +
-            `it holds nothing a run cannot rebuild: remove it with its -wal and -shm files and ` +
-            `re-run, and \`vx cache clean\` reclaims the artifacts it indexed`,
+            'it holds nothing a run cannot rebuild, and the next `vx run` starts a new one',
         ],
       ])
+      // The run that meets the page drops the file as it ends; the next records.
+      expect(vx('run', 'a#build').code).toBe(0)
+      expect(vx('run', 'a#build')).toEqual({ code: 0, err: '' })
+      expect(vx('last').code).toBe(0)
     })
   }
 

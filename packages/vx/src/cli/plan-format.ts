@@ -189,7 +189,14 @@ function describeReason(r: AffectedReason): string {
                 : r.file !== undefined
                   ? `${r.file} changed (in its key)`
                   : 'its key changed for its whole project'
-  return r.via === undefined ? cause : `${cause}, via ${r.via.join(' ← ')}`
+  return r.via === undefined ? cause : `${cause}, via ${chain(r.via)}`
+}
+
+/** The steps back to the change: the next task's line holds the ones left out. */
+function chain(via: readonly string[]): string {
+  const ends =
+    via.length > 6 ? [...via.slice(0, 4), `… ${via.length - 5} more …`, via.at(-1)!] : via
+  return ends.join(' ← ')
 }
 
 function wireReason(r: AffectedReason): AffectedReason {

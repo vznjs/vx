@@ -1,6 +1,7 @@
 // Module contract. Cross-module imports must come through here; see
 // docs/design/module-isolation-2026-06.md and tests/module-boundaries.test.ts.
 
+export { assertWritten, onNetworkFs, onSmbShare } from './network-fs.js'
 export {
   DISK_FULL_HINT,
   errorCode,
@@ -29,9 +30,10 @@ export {
   REAL_STDOUT_WRITE,
 } from './errors.js'
 export { configErrorFrame, configRefusal } from './config-frame.js'
-export { ciProvider, envFlagOn } from './env-flag.js'
+export { asOtherSideOfCi, ciProvider, envFlagOn } from './env-flag.js'
 export { type EmbeddedBinary, embeddedBinaryPath, helperDirs } from './embedded-binary.js'
 export { noteWrite, outputPaced } from './out-pace.js'
+export { neverBlock, stopForNoReader, terminalFull, terminalsWritten } from './unread-terminal.js'
 export { jsonErrorAt } from './json-position.js'
 export { decodeRaw, rawBytes, rawEncode, RawUtf8Decoder } from './raw-utf8.js'
 export { keysSorted, xxh3, xxh3hex } from './hash.js'
@@ -58,6 +60,7 @@ export {
 } from './timing.js'
 export { clampInt, formatElapsed, isMeasure, MAX_TIMEOUT_MS, parseDecimalInt } from './num.js'
 export {
+  jsString,
   asTrees,
   BUN_GLOB_WILDCARDS,
   EXTGLOB,
@@ -74,6 +77,7 @@ export {
   outputExcluded,
   restorableOutput,
   restorableOutputDir,
+  setProjectRels,
   treeRoot,
   firstThree,
   printable,
@@ -150,6 +154,7 @@ export { gitEnv, helperEnv, hideEnvFromTasks } from './hide-env.js'
 export {
   checkIgnore,
   checkIgnoreSync,
+  dropTracked,
   gitCaseArgs,
   ignoreCaseLies,
   ignoredByGlobs,
@@ -157,10 +162,12 @@ export {
   ignoreProbes,
   ignoredUnder,
   listedSync,
+  nestedRepos,
   newFilesIgnoredSync,
   skipWorktreeSync,
   sparseCheckoutSet,
   sparseLeftDirsSync,
+  trackedSync,
   uncheckedSubmoduleSync,
   wholeIgnored,
 } from './git-ignored.js'
@@ -186,12 +193,12 @@ export {
 } from './real-path.js'
 export {
   exitOnStop,
-  holdsText,
   IGNORE_ALL,
   ignoreDir,
   type PendingWrite,
   refuseSymlink,
   renameNew,
+  renameOver,
   writeAllOrNone,
   writeNoFollow,
 } from './write-file.js'

@@ -74,23 +74,44 @@ async function keys(): Promise<Record<string, string | undefined>> {
   return Object.fromEntries(plan.tasks.map((t) => [t.node.id, t.hash]))
 }
 
-it('a dependency bump moves the key of the member that reaches it, and only that one', async () => {
+/** Which of the two members' keys move when `uv.lock` goes from one text to the other. */
+async function moved(from: string, to: string): Promise<string[]> {
   await project('api')
   await project('web')
-  const from = JSON.stringify(path.join(import.meta.dir, 'uv.ts'))
+  const plugin = JSON.stringify(path.join(import.meta.dir, 'uv.ts'))
   await Bun.write(
     path.join(root, '.vx/workspace.mjs'),
-    `import { uv } from ${from}\nexport default { plugins: [uv()] }\n`,
+    `import { uv } from ${plugin}\nexport default { plugins: [uv()] }\n`,
   )
-  await writeFile(path.join(root, 'uv.lock'), uvLock('2.32.3'))
+  await writeFile(path.join(root, 'uv.lock'), from)
   lock()
   const before = await keys()
   expect(before['api#build']).toBeDefined()
   expect(await keys()).toEqual(before)
-
-  await writeFile(path.join(root, 'uv.lock'), uvLock('2.32.4'))
+  await writeFile(path.join(root, 'uv.lock'), to)
   lock()
   const after = await keys()
-  expect(after['api#build']).not.toBe(before['api#build'])
-  expect(after['web#build']).toBe(before['web#build'])
+  return Object.keys(before).filter((id) => after[id] !== before[id])
+}
+
+it('a dependency bump moves the key of the member that reaches it, and only that one', async () => {
+  expect(await moved(uvLock('2.32.3'), uvLock('2.32.4'))).toEqual(['api#build'])
+}, 30_000)
+
+it('so does a git dependency at another commit, its version the same', async () => {
+  const at = (commit: string): string =>
+    uvLock('2.32.3').replace(
+      /source = \{ registry[^\n]*\nsdist[^\n]*/,
+      `source = { git = "https://example.invalid/requests#${commit}" }`,
+    )
+  expect(await moved(at('aaaa'), at('bbbb'))).toEqual(['api#build'])
+}, 30_000)
+
+it('so does the first of two versions locked under one name', async () => {
+  const at = (first: string): string =>
+    uvLock(first).replace(
+      '[[package]]\nname = "web"',
+      '[[package]]\nname = "requests"\nversion = "3.0.0"\n\n[[package]]\nname = "web"',
+    )
+  expect(await moved(at('2.32.3'), at('2.32.4'))).toEqual(['api#build'])
 }, 30_000)

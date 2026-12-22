@@ -10,9 +10,11 @@ import {
   expandHits,
   failuresTrimmed,
   type FailureMode,
+  flakyTasks,
   getInvocation,
   getRun,
   type InvocationDetail,
+  projectsOf,
   type RunDetail,
   keptSteps,
   keptWarnings,
@@ -30,9 +32,10 @@ import {
   currentBranch,
   hasHook,
   type LiveSnapshot,
-  liveSocketPath,
+  liveSocketPaths,
   exitSignal,
   ownRunTask,
+  killedRun,
   runFailures,
   shellQuote,
   taskLog,
@@ -397,6 +400,7 @@ async function printStats(
   const provider = new LocalHistoryProvider(db, undefined, branch, defs)
   const matches = (id: string): boolean =>
     target === undefined || (target.includes('#') ? id === target : splitTaskId(id)[1] === target)
+  const flaky = new Map(flakyTasks(db).map((f) => [f.taskId, f]))
   const stats: TaskStats[] = [...(await provider.loadAll())]
     .filter(([id]) => matches(id))
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
@@ -407,7 +411,10 @@ async function printStats(
       p99DurationMs: h.forecastP99DurationMs ?? null,
       successRate: h.successRate,
       hitRate: h.hitRate,
-      failureMode: h.failureMode,
+      // The window is this checkout's; a flake is known to every checkout
+      // of the repo, as a run and `vx info` say it.
+      failureMode:
+        h.failureMode === 'stable' && flaky.has(taskId) ? 'flaky-recoverable' : h.failureMode,
       maxPeakRssBytes: h.maxPeakRssBytes ?? null,
       maxCpuParallelism: h.maxCpuParallelism ?? null,
     }))
@@ -735,9 +742,9 @@ async function printLive(
     }
   }
   const open = new OpenLines()
-  try {
-    await Bun.connect({
-      unix: liveSocketPath(root),
+  const ask = async (unix: string): Promise<unknown> =>
+    Bun.connect({
+      unix,
       socket: {
         open(sock) {
           sock.write(follow ? 'follow\n' : 'snapshot\n')
@@ -758,10 +765,17 @@ async function printLive(
         },
       },
     })
-  } catch {
-    // ENOENT, ECONNREFUSED: no run listens there (a killed run's socket).
-    none()
+  let asked = false
+  for (const at of liveSocketPaths(root)) {
+    try {
+      await ask(at)
+      asked = true
+      break
+    } catch {
+      // ENOENT, ECONNREFUSED: no run listens there (a killed run's socket).
+    }
   }
+  if (!asked) none()
   const timer = follow
     ? undefined
     : setTimeout(() => settle(snapshot !== undefined), LIVE_ANSWER_MS)
@@ -936,9 +950,9 @@ function reasonParts(
       const signal = exitSignal(t.exitCode)
       if (signal !== undefined) parts.push(`128 + ${signal}`)
     }
-    if (t.sandboxViolations !== null && t.sandboxViolations > 0) {
-      parts.push(`${t.sandboxViolations} sandbox violation${t.sandboxViolations === 1 ? '' : 's'}`)
-    }
+    // One whose command exited 0 failed on these alone: said with the exit.
+    const refusals = refusalsOf(t)
+    if (refusals !== '' && (t.exitCode !== 0 || t.notReady !== null)) parts.push(refusals)
     if (t.allowed) parts.push('allowed')
   } else if (t.status === 'skipped' && t.blockedBy !== null) {
     // A blocker that is itself a skip is a platform skip: a failure's
@@ -963,6 +977,11 @@ function reasonParts(
   if (t.remoteError !== null) parts.push(`remote \u2717 ${t.remoteError}`)
   return parts.map((p) => `  ${p}`).join('')
 }
+
+const refusalsOf = (t: RunSummaryRow): string =>
+  t.sandboxViolations === null || t.sandboxViolations === 0
+    ? ''
+    : `${t.sandboxViolations} sandbox violation${t.sandboxViolations === 1 ? '' : 's'}`
 
 const OTHER_PLATFORM = 'needs another platform'
 
@@ -1009,6 +1028,10 @@ function unwrittenOutputs(warnings: readonly string[]): Map<string, string[]> {
   return found
 }
 
+/** Whether a failed task's kept output is its executor plugin's throw: the row holds vx's exit 1 (`nameExecutorFailure`). */
+const threwOnExecutor = (f: { taskId: string; output: string }): boolean =>
+  f.output.startsWith(`[vx] ${f.taskId}: plugin '`) && f.output.includes("') failed in execute: ")
+
 /**
  * The per-task rows: failures first, then what executed or was skipped, then
  * cache hits. Hits are the noise of a warm run — 996 of a thousand rows on a
@@ -1027,6 +1050,8 @@ export function formatTaskRows(
   unwritten: ReadonlyMap<string, readonly string[]> = new Map(),
   /** The run read and wrote no cache (`--no-cache`): its rows say `no-cache`, as it did. */
   cacheOff = false,
+  /** Tasks their executor plugin failed. */
+  threw: ReadonlySet<string> = new Set(),
 ): ui.Block[] {
   if (tasks.length === 0) return []
   const failed = tasks.filter((t) => t.status === 'failed')
@@ -1053,10 +1078,14 @@ export function formatTaskRows(
           : t.cached === true && t.cacheHit === null
             ? 'cache restore failed'
             : t.exitCode === 0 && t.notReady === null
-              ? 'cache save failed'
+              ? refusalsOf(t) === ''
+                ? 'cache save failed'
+                : `exited 0, ${refusalsOf(t)}`
               : unwritten.has(`${t.project}#${t.task}`)
                 ? missingOutputsReason(unwritten.get(`${t.project}#${t.task}`)!)
-                : `exit ${t.exitCode}`
+                : threw.has(`${t.project}#${t.task}`)
+                  ? 'executor failed'
+                  : `exit ${t.exitCode}`
     const note = (
       failure + reasonParts(t, statusHere, inputMoved.get(`${t.project}#${t.task}`))
     ).trim()
@@ -1192,12 +1221,7 @@ async function bareTaskId(db: Database, task: string, at: VerbWorkspace): Promis
   if (task.includes('#')) return task
   // A project whose rows are all skipped never ran it: `b#build`, blocked
   // by a failed `a#build`, made "build" ambiguous though only one ran.
-  const rows = db
-    .query(
-      `SELECT project, MAX(status <> 'skipped') AS ran FROM main.runs WHERE task = ?
-       GROUP BY project ORDER BY project`,
-    )
-    .all(task) as { project: string; ran: number }[]
+  const rows = projectsOf(db, task)
   if (rows.length === 0) return task
   const here = await findCwdProject(process.cwd(), at)
   if (here !== null && rows.some((r) => r.project === here)) return `${here}#${task}`
@@ -1209,7 +1233,7 @@ async function bareTaskId(db: Database, task: string, at: VerbWorkspace): Promis
       'VX_E_NO_HISTORY',
     )
   if (rows.length === 1) return `${rows[0]!.project}#${task}`
-  const ran = rows.filter((r) => r.ran === 1)
+  const ran = rows.filter((r) => r.ran)
   const ids = (ran.length > 0 ? ran : rows).map((r) => `${r.project}#${task}`)
   if (ids.length === 1) return ids[0]!
   throw ambiguousTask('last', task, ids)
@@ -1235,8 +1259,6 @@ export async function lastCmd(args: readonly string[]): Promise<number> {
   const cache = Cache.inspect(cacheDir)
   try {
     const db = indexDb(cache)
-    // Each run keeps its hits packed: this verb reads them as rows.
-    expandHits(db)
     // Nothing recorded at all is its own answer: `--failed` said "no
     // recorded run failed" and a run id pointed at a `--list` that lists
     // nothing, while `--list --failed` past green runs said there were none.
@@ -1247,7 +1269,11 @@ export async function lastCmd(args: readonly string[]): Promise<number> {
         { code: 'VX_E_NO_HISTORY', message: 'vx last: no recorded runs yet — run something first' },
       )
 
-    if (parsed.sql !== undefined) return await printQuery(db, parsed.sql, parsed.format)
+    // A query reads the hits runs kept packed as rows; each read below writes out what it needs.
+    if (parsed.sql !== undefined) {
+      expandHits(db)
+      return await printQuery(db, parsed.sql, parsed.format)
+    }
 
     if (parsed.stats === true) {
       if (noRuns()) throw noRunsYet()
@@ -1269,15 +1295,24 @@ export async function lastCmd(args: readonly string[]): Promise<number> {
 
     const inv = pickInvocation(db, parsed, noRuns, noRunsYet)
     const detail = getRun(db, inv.runId)
+    // The latest run is not this one when a later one was killed: it kept
+    // nothing, and the run before it read as the answer to "what happened".
+    // One that took the lock before this run's end is this run, killed after
+    // it wrote its record (a slow upload).
+    const last = parsed.runId === undefined && parsed.failed !== true ? await killedRun(root) : null
+    const killed = last !== null && last.startedAt > inv.endedAt ? last : null
 
-    if (parsed.format === 'json') return printRunJson(db, inv, detail)
-    return printRun(db, root, inv, detail)
+    if (parsed.format === 'json') return printRunJson(db, inv, detail, killed)
+    return printRun(db, root, inv, detail, killed)
   } catch (err) {
     throw indexError(cache, err)
   } finally {
     cache.close()
   }
 }
+
+const noSuchRun = (id: string): string =>
+  `vx last: no recorded run ${id} (vx last --list shows recent runs)`
 
 /** `--log <task>`: the task's own output from a run, or why vx kept none. */
 async function printLog(
@@ -1295,6 +1330,8 @@ async function printLog(
     // Asked only after the lookup: a stopped run keeps its task rows but
     // no invocations header (item 854), so its log must still be found.
     if (noRuns() && new LocalHistoryProvider(db).recentTaskIds().length === 0) throw noRunsYet()
+    if (parsed.runId !== undefined && known === null)
+      throw new UserError(noSuchRun(parsed.runId), 'VX_E_NO_HISTORY')
     // A task that ran, but not in the run named: listed back as a pick,
     // it read as recorded there. Said as `vx why --run` says it.
     // One cut off on its first run has no row anywhere, but is declared.
@@ -1389,7 +1426,7 @@ async function printLog(
               ? // Pruning is named only when it happened: a run within the
                 // kept window lost the output some other way.
                 failuresTrimmed(db, log.runId)
-                ? `${log.taskId} ended failed, and vx kept no output for it: it keeps the newest 50 failed runs`
+                ? `${log.taskId} ended failed, and vx kept no output for it: it keeps the newest 50 failed runs, up to 8 MB`
                 : `${log.taskId} ended failed, and this run kept no output for it`
               : log.status === 'aborted'
                 ? `${log.taskId} was aborted before it ended, and vx keeps no output for a killed task`
@@ -1499,7 +1536,7 @@ function pickInvocation(
         : parsed.runId?.includes('#') === true
           ? `vx last: ${parsed.runId} is a task, not a run id — \`vx last --log ${shellQuote(parsed.runId)}\` prints its output, \`vx last --stats ${shellQuote(parsed.runId)}\` its durations`
           : parsed.runId !== undefined
-            ? `vx last: no recorded run ${parsed.runId} (vx last --list shows recent runs)`
+            ? noSuchRun(parsed.runId)
             : 'vx last: no recorded runs yet — run something first',
       'VX_E_NO_HISTORY',
     )
@@ -1507,8 +1544,15 @@ function pickInvocation(
   return inv
 }
 
+type KilledRun = NonNullable<Awaited<ReturnType<typeof killedRun>>>
+
 /** The run as JSON: its summary, its tasks with each failure's detail, steps and warnings. */
-function printRunJson(db: Database, inv: InvocationDetail, detail: RunDetail | null): number {
+function printRunJson(
+  db: Database,
+  inv: InvocationDetail,
+  detail: RunDetail | null,
+  killed: KilledRun | null,
+): number {
   const failures = new Map((runFailures(db, inv.runId)?.tasks ?? []).map((f) => [f.taskId, f]))
   const tasks = (detail?.tasks ?? []).map((t) => {
     const f = failures.get(`${t.project}#${t.task}`)
@@ -1533,6 +1577,7 @@ function printRunJson(db: Database, inv: InvocationDetail, detail: RunDetail | n
       tasks,
       ...(steps.length > 0 ? { steps } : {}),
       ...(warnings.length > 0 ? { warnings } : {}),
+      ...(killed !== null ? { killedAfter: killed } : {}),
     })}\n`,
   )
   return 0
@@ -1544,17 +1589,30 @@ function printRun(
   root: string,
   inv: InvocationDetail,
   detail: RunDetail | null,
+  killed: KilledRun | null,
 ): number {
   const moved = new Map<string, string>()
+  const threw = new Set<string>()
   if (inv.failedCount > 0) {
-    for (const f of runFailures(db, inv.runId)?.tasks ?? [])
+    for (const f of runFailures(db, inv.runId)?.tasks ?? []) {
       if (f.inputMoved !== undefined) moved.set(f.taskId, f.inputMoved)
+      if (threwOnExecutor(f)) threw.add(f.taskId)
+    }
   }
   // The run's footer counts each skip: unsaid, "2 tasks · 0 hits · 1
   // failed" read as one passed.
   const skipped = (detail?.tasks ?? []).filter((t) => t.status === 'skipped').length
   const allowed = (detail?.tasks ?? []).filter((t) => t.allowed === true).length
   const blocks: ui.Block[] = [
+    ...(killed === null
+      ? []
+      : [
+          ui.status(
+            'warn',
+            'vx last',
+            `a later run (pid ${killed.pid}, started ${fmtWhen(killed.startedAt)}) was killed before it ended, so nothing of it is recorded`,
+          ),
+        ]),
     ui.section(
       'Run',
       inv.runId,
@@ -1603,6 +1661,7 @@ function printRun(
     usual,
     unwrittenOutputs(warnings),
     cachesNothing(parseCachePolicy(inv.cachePolicy)),
+    threw,
   )
   if (taskRows.length > 0)
     blocks.push(ui.section('Tasks', String(detail?.tasks.length ?? 0), ...taskRows))

@@ -52,7 +52,7 @@ The options are `vxCache({ url?, issuer, repository, timeoutMs?, uploadTimeoutMs
   'CF-Access-Client-Secret': process.env.CF_ACCESS_CLIENT_SECRET }
   ```
 
-  An unset value is left out. `authorization`, `content-type`, `content-length` and the `vx-*` names stay the request's own: setting one is refused.
+  An unset value is left out. `authorization`, `content-type`, `content-length`, `vx-issuer`, `vx-repository` and `vx-scope` stay the request's own: setting one is refused.
 
   A redirect is not followed, since it would carry the headers on. It fails the request, naming where it pointed.
 
@@ -64,11 +64,23 @@ A request that finds no server turns the remote off for the run, said once, whil
 
 Finding no server means every try refused its connection, or its host has no address or route: no network, a mistyped url. A lookup told to try again is tried once more.
 
-A download is bounded by `timeoutMs` until its answer. Then it must bring at least 1 MiB a second over each `timeoutMs`.
+A download is bounded by `timeoutMs` until its answer. Then the run's downloads together must bring at least 1 MiB a second over each `timeoutMs`.
 
-An upload must send at least 1 MiB a second over each `uploadTimeoutMs`, then be answered within one.
+Its uploads together must send at least 1 MiB a second over each `uploadTimeoutMs`. Each is then answered within one, plus the time the bytes ahead of it on the line take, up to five.
 
-So a big artifact still moving is not cut off, and one trickling or stalled is. That fails the transfer, said as any cache error.
+Each direction is counted on its own, and each transfer must also bring a quarter of an even share. Less fails it, said as any cache error.
+
+So a big artifact still moving is not cut off, nor one of many on a slow line. One trickling or stalled is.
+
+A task waiting on a download runs instead once the rest of it would take longer than twice the task's own time.
+
+A task waits up to `timeoutMs` for a server that answered before in the run.
+
+It waits up to 10 s for one that takes connections and has not answered yet, such as one that starts on its first request.
+
+One no connection reaches (a laptop off the VPN) holds a task for core's `run.pluginTimeout` (3 s) at most.
+
+A server that answered in the run and then refuses connections is restarting: uploads try on for up to 30 s, and the remote stays on.
 
 A read or check the server does not answer within `timeoutMs` is asked once more.
 
@@ -89,6 +101,10 @@ A CI job's requests carry its own OIDC token. The server's `ALLOW` decides wheth
   The job needs `permissions: id-token: write`, which sets `ACTIONS_ID_TOKEN_REQUEST_URL` and `ACTIONS_ID_TOKEN_REQUEST_TOKEN`.
 
   Without it (`GITHUB_ACTIONS` is set but no token comes), the plugin warns and the job reads only.
+
+  GitHub gives a fork's pull request no token, so there it reads only and says nothing.
+
+  The event tells: `GITHUB_EVENT_NAME`, and the file at `GITHUB_EVENT_PATH` naming another repository than `GITHUB_REPOSITORY`.
 
 - On GitLab, name an `id_tokens` entry `VX_CACHE_TOKEN` with the server's origin as `aud`.
 
@@ -144,7 +160,7 @@ A run reads its own branch first, then the branch it merges into, then the defau
 
 Every read names scopes, each a ref, percent-encoded. A check names the run's refs in order, and the first ref holding a hash answers it.
 
-The default branch is `baseBranch`, else `origin/HEAD`'s, else the first of `origin/main`, `origin/master`, `main`, `master` that exists, as `--affected` finds its base.
+The default branch is `baseBranch`, else `origin/HEAD`'s while that branch exists, else the first of `origin/main`, `origin/master`, `main`, `master` that exists, as `--affected` finds its base.
 
 On CI, `github()` or `gitlab()` from `@vzn/vx-ci` names the refs, so declare it too. Without it, a run reads git's branch and the default branch only.
 
@@ -170,7 +186,7 @@ Each upload is one artifact by `PUT`, as many at once as core's `cache.concurren
 
 Its bytes reach the bucket untouched by the server's code. A batch, split by that code, ran out of Workers' CPU.
 
-An artifact over the server's upload limit is not sent: it is said.
+An artifact over the server's upload limit is not sent: it is said, naming its task and both sizes.
 
 Before any answer has named the limits, the first such upload is sent and refused `413`, which names them. It is said the same way, never a failed upload.
 

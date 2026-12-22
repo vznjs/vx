@@ -46,6 +46,22 @@ export function shellVerdict(args: {
   return wordVerdict(args, execWord(args.command))
 }
 
+/**
+ * Whether the shell's 127 or 126 is about the command's own word, which is not
+ * there to run. A script that is there can exit 127 itself: it ran.
+ */
+export function programMissing(args: Parameters<typeof shellVerdict>[0]): boolean {
+  if (args.code !== 127 && args.code !== 126) return false
+  const word = execWord(args.command)
+  if (word === undefined) return false
+  const taskPath = taskPathOf(args)
+  const at = word.includes('/') ? path.resolve(args.cwd, word) : word
+  const found = Bun.which(at, { PATH: taskPath })
+  if (found === null || args.hidden?.(found) !== true) return found === null
+  // The shell runs the first copy the sandbox shows.
+  return word.includes('/') || seenOnPath(word, taskPath, args.hidden) === undefined
+}
+
 /** The PATH the task's shell looked a word up on. */
 function taskPathOf(args: Parameters<typeof shellVerdict>[0]): string {
   return [...args.bins, args.definedPath ?? process.env['PATH'] ?? ''].join(path.delimiter)

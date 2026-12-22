@@ -47,6 +47,7 @@ import { outerRunEnded, VX_RUN_TASK_ENV, VX_RUN_WORKSPACE_ENV } from '../exec/in
 import {
   ignoreDir,
   isTmpdirRefusal,
+  lstatOrAbsent,
   procfsIsOwn,
   TMPDIR_HINT,
   UserError,
@@ -190,7 +191,10 @@ const ownedRoots = new Set<string>()
 function ownLockRoot(lockDir: string): void {
   const root = path.dirname(lockDir)
   const uid = process.getuid?.()
-  if (uid === undefined || ownedRoots.has(root)) return
+  // Asked each time: a cleaned temp folder took it from under a `vx watch`.
+  if (uid === undefined) return
+  const was = ownedRoots.has(root) ? lstatOrAbsent(root) : undefined
+  if (was?.isDirectory() === true && was.uid === uid) return
   // Not recursive: a temp directory that is not there is the warning
   // that names TMPDIR, never one vx makes.
   try {
@@ -265,6 +269,28 @@ function procStat(pid: number | 'self'): string[] | null {
     const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
     // Fields after the LAST ')' start at field 3; comm may hold spaces.
     return stat.slice(stat.lastIndexOf(')') + 2).split(' ')
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The run that last held this workspace's lock and died holding it, when no
+ * run came since: every other end lets the lock go. It recorded nothing, so
+ * the lock is the one trace of it (`vx last`).
+ */
+export async function killedRun(
+  workspaceRoot: string,
+  dir?: string,
+): Promise<{ pid: number; startedAt: number } | null> {
+  const lockDir = runLockPath(workspaceRoot, dir)
+  try {
+    const h = await holder(lockDir)
+    if (h === null || h === 'free' || holderLive(h)) return null
+    const entry = path.join(lockDir, h.entry)
+    // A run's entry is empty; a watch or a clean names itself.
+    const st = lstatSync(entry)
+    return st.size === 0 ? { pid: h.pid, startedAt: Math.round(st.mtimeMs) } : null
   } catch {
     return null
   }

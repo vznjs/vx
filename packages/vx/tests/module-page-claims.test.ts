@@ -337,9 +337,9 @@ describe("upgrade.md's detection invariant names every path it checks", () => {
 // `fingerprint` go through the same guard (`safe` in plugin-host.ts).
 describe("plugin.md's fail-the-run list is the hooks plugin-host guards", () => {
   it('each hook passed to safe() is named in the bullet', () => {
-    const hooks = [...src('orchestrator/plugin-host.ts').matchAll(/safe\(plugin, '([a-z]+)'/g)].map(
-      (m) => m[1]!,
-    )
+    const hooks = [
+      ...src('orchestrator/plugin-host.ts').matchAll(/safe\(plugin, ['`]([a-z]+)/g),
+    ].map((m) => m[1]!)
     expect(new Set(hooks).size).toBeGreaterThanOrEqual(9)
     const rule = blocks('modules/orchestrator.md', 'A throw in `setup`')
     expect(rule).toHaveLength(1)

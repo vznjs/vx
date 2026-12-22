@@ -139,7 +139,7 @@ export interface SandboxViolation {
    * it is, never at the wall.
    */
   landed?: true
-  ignorable?: readonly ('read' | 'write' | 'network' | 'systemInfo')[]
+  ignorable?: readonly ('read' | 'write' | 'network' | 'systemInfo' | 'machLookup')[]
 }
 
 /** Sandbox baselines + the user's resolved sandbox block, when the task is sandboxed. */
@@ -281,6 +281,12 @@ export interface InputFile {
   readonly path: string
   /** Git blob OID of the WORKTREE bytes — for a symlink, of its target string — the same digest the key folds. */
   readonly digest: string
+  /**
+   * For a symlink, the files whose bytes the key folds through it and the links
+   * on the way (those without a digest), workspace-relative, `../` outside it.
+   * The task's own outputs are left out, and what lies in a dependency's project.
+   */
+  readonly behind?: ReadonlyArray<{ readonly path: string; readonly digest?: string }>
 }
 
 /**
@@ -299,15 +305,35 @@ export interface TaskInputs {
   /** `inputs.workspaceRuntime`, same shape. */
   readonly workspaceRuntime: ReadonlyArray<{ readonly command: string; readonly output: string }>
   /**
-   * Dependencies whose keys are folded. `outputs` lists each one's declared
+   * Every task this one depends on, directly or through others, each after the
+   * ones it depends on: where two write one file, the later one's is read.
+   * `outputs` lists each one's declared
    * output files and empty folders (workspace-relative POSIX), restored before
-   * this task runs, for an executor shipping an input root. A non-cacheable dependency's are
-   * its outputs on disk; a cacheable one without a local entry lists none.
+   * this task runs, for an executor shipping an input root. A non-cacheable
+   * dependency's are its outputs on disk; a cacheable one without a local
+   * entry lists none. An executor with `dependencyOutputs` is handed the
+   * direct dependencies, with no outputs.
    */
   readonly upstream: ReadonlyArray<{
     readonly taskId: string
     readonly hash: string
     readonly outputs: readonly string[]
+    /**
+     * Not in the task's own `dependsOn`, only below it. An output of it that is
+     * gone from this disk was taken away by a later task, as a run here finds.
+     */
+    readonly indirect?: true
+  }>
+  /**
+   * The input files of every task this key folds, directly or through others:
+   * a command here reads a library's sources from this disk, so an executor
+   * shipping an input root ships them too. A task's list is one array for the
+   * whole run. Absent when there are none, and for an executor with
+   * `dependencyOutputs`.
+   */
+  readonly folded?: ReadonlyArray<{
+    readonly taskId: string
+    readonly files: readonly InputFile[]
   }>
   /** Digest of the resolved task config. */
   readonly configDigest: string
@@ -350,6 +376,20 @@ export interface ExecuteRequest {
    * write.
    */
   readonly unsaved?: boolean
+  /** `outputs.clean: false`: what an earlier run left under the outputs stays. */
+  readonly keepOutputs?: boolean
+  /**
+   * `inputs.stability.strategy`, absent for the default `'immutable'`: whether
+   * a write to an input that left its bytes withholds the entry
+   * (`ExecuteResult.changed` names the file).
+   */
+  readonly rewrites?: 'mutable' | 'unchecked'
+  /**
+   * Committed outputs an earlier build left with other bytes, by absolute
+   * path with the git blob the key folds. This disk holds the blobs already;
+   * an executor with its own checkout writes them (`writeIndexBlobs`).
+   */
+  readonly committedOutputs?: ReadonlyMap<string, string>
   /**
    * Cache reads are off for this run (`--force` / `--no-cache`), or remote
    * reads are (`--cache-policy=remote:`). An executor with its own record of
@@ -390,6 +430,8 @@ export interface ExecuteRequest {
   readonly outputs: {
     readonly files: readonly string[]
     readonly workspaceFiles: readonly string[]
+    /** Projects inside this one (relative to it, POSIX), which `files` never reaches. */
+    readonly nestedDirs?: readonly string[]
   }
   readonly command: string
   /** Appended to `command`, shell-quoted, by the executor (forwarded CLI args). */
@@ -472,6 +514,12 @@ export interface ExecuteResult extends RunResult {
    */
   readonly outputsMissingFacts?: OutputsMissingFacts
   /**
+   * Nothing ran: an earlier run's result, from the executor's own store. Core
+   * counts the task as a remote hit, so these milliseconds never become its
+   * usual time. `ranMs` is how long the command took when it did run.
+   */
+  readonly replayed?: { readonly ranMs?: number }
+  /**
    * Which machine ran the command (a REAPI worker id, a pool member). Absent:
    * this host. Reaches telemetry, the row and frame (`<id>@<where>`) and
    * history.
@@ -495,6 +543,8 @@ export interface ExecuteResult extends RunResult {
     readonly taskId: string
     readonly exitCode: number
     readonly began: boolean
+    /** Why it never got ready, when it did not: its row says so. */
+    readonly notReady?: 'timeout' | 'exited' | 'spawn'
   }[]
   /**
    * The cores and memory of the machine `where` names, as it reports them:
@@ -911,10 +961,12 @@ export function assertExecuteResult(
     dead !== undefined &&
     (!Array.isArray(dead) ||
       dead.some(
-        (d: { taskId?: unknown; exitCode?: unknown; began?: unknown } | null) =>
+        (d: { taskId?: unknown; exitCode?: unknown; began?: unknown; notReady?: unknown } | null) =>
           typeof d?.taskId !== 'string' ||
           !Number.isInteger(d.exitCode) ||
-          typeof d.began !== 'boolean',
+          typeof d.began !== 'boolean' ||
+          (d.notReady !== undefined &&
+            !['timeout', 'exited', 'spawn'].includes(d.notReady as string)),
       ))
   )
     fail('deadServers is not an array of { taskId, exitCode, began }')

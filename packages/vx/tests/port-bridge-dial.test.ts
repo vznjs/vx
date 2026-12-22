@@ -30,7 +30,7 @@ describe('the bridge dial', () => {
   beforeAll(async () => {
     dir = await mkdtemp(path.join(os.tmpdir(), 'vx-dial-'))
     await mkdir(path.join(dir, 'bin'))
-    await writeFile(path.join(dir, 'bin', 'socat'), '#!/bin/sh\necho "$2"\n')
+    await writeFile(path.join(dir, 'bin', 'socat'), '#!/bin/sh\necho "$3"\n')
     await chmod(path.join(dir, 'bin', 'socat'), 0o755)
     await writeFile(
       path.join(dir, 'dial.sh'),

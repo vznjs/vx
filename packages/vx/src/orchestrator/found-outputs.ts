@@ -104,7 +104,7 @@ export class FoundOutputs {
 
   private stage(): string {
     if (this.dir === undefined) {
-      const name = `${process.pid.toString(36)}-f${(seq++).toString(36)}`
+      const name = `${process.pid.toString(36)}-found${(seq++).toString(36)}`
       this.dir = path.join(this.workspaceRoot, '.vx', 'tmp', name)
       mkdirSync(this.dir, { recursive: true })
       holdStage(this.dir)

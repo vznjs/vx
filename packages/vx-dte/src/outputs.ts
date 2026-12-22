@@ -8,6 +8,17 @@ import path from 'node:path'
 import { outputDirPrefixes, restorableOutput } from '@vzn/vx'
 
 /**
+ * Undefined for a path that is not there; any other error is thrown. Read as
+ * nothing there, a folder a disk failed to list once kept an earlier build's
+ * files, which were saved as this one's.
+ */
+function absent(err: NodeJS.ErrnoException): undefined {
+  // ELOOP: a link to itself leads nowhere.
+  if (err.code === 'ENOENT' || err.code === 'ENOTDIR' || err.code === 'ELOOP') return undefined
+  throw err
+}
+
+/**
  * The files declared outputs name, workspace-relative: `files` under the
  * project, `workspaceFiles` under the root. A `!` glob drops what it matches.
  * `emptyDirs` gets the empty directories the walk met.
@@ -25,7 +36,8 @@ export async function outputFiles(
     const wanted = restorableOutput(globs, scope)
     const intoModules = globs.some((g) => g.includes('node_modules'))
     const add = (rel: string) => found.add(base === '' ? rel : `${base}/${rel}`)
-    const walk = async (rel: string): Promise<void> => {
+    /** `below`: under a glob's literal folder, whose own `node_modules` is the build's (`.output/**`). */
+    const walk = async (rel: string, below: boolean): Promise<void> => {
       const at = path.join(root, base, rel)
       const entries = await readdir(at, { withFileTypes: true }).catch(
         async (err: NodeJS.ErrnoException) => {
@@ -34,7 +46,7 @@ export async function outputFiles(
           // path there, and clearing one threw. quiet: a path that is not there
           // is no output
           if (err.code === 'ENOTDIR' && wanted(rel) && (await lstat(at).catch(() => null))) add(rel)
-          return undefined
+          return absent(err)
         },
       )
       if (entries === undefined) return
@@ -44,8 +56,8 @@ export async function outputFiles(
       for (const e of entries) {
         const child = rel === '' ? e.name : `${rel}/${e.name}`
         if (e.isDirectory()) {
-          if (e.name === '.git' || (e.name === 'node_modules' && !intoModules)) continue
-          await walk(child)
+          if (e.name === '.git' || (e.name === 'node_modules' && !intoModules && !below)) continue
+          await walk(child, below)
         } else if ((e.isFile() || e.isSymbolicLink()) && wanted(child)) {
           add(child)
         }
@@ -61,12 +73,10 @@ export async function outputFiles(
      */
     const lies = async (realBase: string | undefined, rel: string): Promise<boolean> => {
       const at = path.join(root, base, rel)
-      // quiet: nothing there is nothing to walk
-      const st = await stat(at).catch(() => undefined)
+      const st = await stat(at).catch(absent)
       if (st === undefined) return true
       const dir = st.isDirectory() ? rel : path.dirname(rel)
-      // quiet: a tree that will not resolve is left alone
-      const real = await realpath(path.join(root, base, dir)).catch(() => undefined)
+      const real = await realpath(path.join(root, base, dir)).catch(absent)
       if (real === undefined || realBase === undefined) return false
       if (real === path.join(realBase, dir)) return true
       if (real !== realBase && !real.startsWith(realBase + path.sep)) return false
@@ -77,9 +87,8 @@ export async function outputFiles(
     // task cost a worker 450 ms a task in a project of 9000 output dirs.
     // Root-anchored or escaping globs keep the walk.
     const dirs = outputDirPrefixes(globs.filter((g) => !g.startsWith('!'))) ?? ['']
-    // quiet: a base that will not resolve holds no outputs; `lies` refuses it
-    const realBase = await realpath(path.join(root, base)).catch(() => undefined)
-    await Promise.all(dirs.map(async (d) => (await lies(realBase, d)) && walk(d)))
+    const realBase = await realpath(path.join(root, base)).catch(absent)
+    await Promise.all(dirs.map(async (d) => (await lies(realBase, d)) && walk(d, d !== '')))
   }
   await scan(project, outputs.files, 'project')
   await scan('', outputs.workspaceFiles, 'workspace')
@@ -122,8 +131,8 @@ async function opened(abs: string, act: () => Promise<void>, keepOpen = false): 
  * Remove the directories a clear emptied (`left`: the files it removed) and
  * the empty ones it met, bottom-up, as core's clean does: an entry keeps an
  * empty directory, so one an earlier run left was saved and replayed by every
- * hit. Only strictly below a glob's static root (`dist` for `dist/**`), where
- * the globs could fill it (not a `!` subtree), never in a nested project, never
+ * hit. Only strictly below a glob's static root (`dist` for `dist/**`, the
+ * project for `build-*\/**`), where the globs could fill it (not a `!` subtree), never in a nested project, never
  * one `keep` names (another entry's).
  */
 export async function pruneDirs(
@@ -137,18 +146,20 @@ export async function pruneDirs(
   keepOpen = false,
 ): Promise<void> {
   const roots = (base: string, globs: readonly string[]): string[] => {
-    const dirs = outputDirPrefixes(globs.filter((g) => !g.startsWith('!')))
-    // A glob with no static root (`**/dist/**`) reaches the whole tree: left alone.
-    if (dirs === null || dirs.includes('')) return []
-    return dirs.map((d) => (base === '' ? d : `${base}/${d}`))
+    const named = globs.filter((g) => !g.startsWith('!'))
+    if (named.length === 0) return []
+    const dirs = outputDirPrefixes(named)
+    return (dirs ?? ['']).map((d) => (d === '' ? base : base === '' ? d : `${base}/${d}`))
   }
   const scope = [...roots(project, outputs.files), ...roots('', outputs.workspaceFiles)]
   if (scope.length === 0) return
   const fills = names(project, outputs)
+  const inRoot = names('', { files: [], workspaceFiles: outputs.workspaceFiles })
   const prunable = (dir: string): boolean =>
-    scope.some((r) => dir.startsWith(`${r}/`)) &&
+    dir !== '.' &&
+    scope.some((r) => r === '' || dir.startsWith(`${r}/`)) &&
     fills(`${dir}/x`) &&
-    !nested.some((n) => dir === n || dir.startsWith(`${n}/`)) &&
+    (inRoot(`${dir}/x`) || !nested.some((n) => dir === n || dir.startsWith(`${n}/`))) &&
     !keep(dir)
   let level = new Set([...left.map((f) => path.posix.dirname(f)), ...emptyDirs])
   while (level.size > 0) {
@@ -180,13 +191,16 @@ export function leftUnder(
   tracked: { has(file: string): boolean },
   nested: readonly string[],
   upstream: readonly ((file: string) => boolean)[],
+  /** The task's `outputs.workspaceFiles`: they cross projects, as core's clean does. */
+  workspaceFiles: readonly string[],
 ): { cleared: string[]; held: string[]; committed: string[] } {
+  const inRoot = names('', { files: [], workspaceFiles })
   const cleared: string[] = []
   const held: string[] = []
   const committed: string[] = []
   for (const f of under) {
     if (upstream.some((up) => up(f))) held.push(f)
-    else if (nested.some((n) => f.startsWith(`${n}/`))) continue
+    else if (nested.some((n) => f.startsWith(`${n}/`)) && !inRoot(f)) continue
     else if (tracked.has(f)) committed.push(f)
     else cleared.push(f)
   }

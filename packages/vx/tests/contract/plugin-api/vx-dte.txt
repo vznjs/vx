@@ -31,6 +31,7 @@ export interface DteAdapter {
 export interface DteInit {
   readonly files: Readonly<Record<string, string>>
   readonly next: readonly string[]
+  readonly sizes?: Readonly<Record<string, (had: string) => string | undefined>>
 }
 == type DteOptions (src/plugin.ts)
 export interface DteOptions {
@@ -53,6 +54,9 @@ export interface DteSetup {
     readonly runsOn?: string
   }[]
   readonly manager: PackageManager
+  readonly unversioned?: boolean
+  readonly branch?: string
+  readonly sandbox?: boolean
   readonly tasks: { readonly main: string; readonly change: string }
   readonly repository?: string
   readonly host?: string
@@ -94,6 +98,7 @@ export interface WorkerSpawn {
   readonly id: string
   readonly workspaceRoot: string
   readonly commit: string
+  readonly head?: string
   readonly cacheDir?: string
   readonly env: Readonly<Record<string, string>>
   readonly exited: (reason: string) => void

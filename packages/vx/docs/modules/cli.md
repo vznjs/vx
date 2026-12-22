@@ -434,13 +434,20 @@ export function armWatcher(
   timeoutMs?: number,
   skipDir?: (rel: string) => boolean, // on Linux, asked of a directory under node_modules only
   onLimit?: (code: string) => void, // Linux recursive: the watch limit refused a directory made after the arm
+  gitSkips?: (rel: string) => boolean, // Linux recursive: folders git ignores whole that no input reaches
+  prove?: boolean, // false writes no probe: a folder outside the workspace
 ): ArmedWatcher
 export function modifiedBefore(abs: string, t: number): boolean
 export function realDir(dir: string, realpath?: (p: string) => string): string | undefined // one not there: under its nearest ancestor that is
 export const CLOSED: WatchHandle // watches nothing: a dropped slot, an arm not made
 export class WatcherPool {
   constructor(skip: (dir: string, rel: string) => boolean) // what the poller leaves unsampled
-  arm(dir: string, recursive: boolean, onEvent: (filename: string) => void): WatchHandle // OS watcher, poller on no proof, an OS watch limit (at arm or later) or VX_WATCH_POLL
+  arm(
+    dir: string,
+    recursive: boolean,
+    onEvent: (filename: string) => void,
+    prove?: boolean,
+  ): WatchHandle // OS watcher, poller on no proof, an OS watch limit (at arm or later) or VX_WATCH_POLL
   proved(): Promise<void> // every arm so far proved delivery or fell back
   closeAll(): void // and every arm or fallback after it is CLOSED
 }
@@ -741,9 +748,9 @@ usual: `vx watch dev` over `dev: { dependsOn: ['^build'] }` rebuilds
 the libraries an edit reached, and the dev tool's own reload takes it
 from there. A server whose config changed, or that died, is stopped
 before the cycle's graph and started again; a stop that lands while it
-is going ends the cycle there, having run nothing (WD-22). One the
-cycle never reaches (a dependency failed) is stopped after it, by the
-hand-back it came from. A dependency-only server (`keyedServers`: none
+is going ends the cycle there, having run nothing (WD-22). A requested
+one whose dependency failed stays up; a dependency-only one is stopped
+after the cycle, by the hand-back it came from. A dependency-only server (`keyedServers`: none
 of the requested tasks stands on it) is kept only while its key is
 too: the hand-back carries the key (`HeldServer.key`), the cycle
 computes its own once when the task is reached, and on a change stops
@@ -777,9 +784,8 @@ on, as the cache keys decide.
   path no cache key can see starts nothing — the pid file or log a dev
   server rewrites on every start made the loop re-run itself forever
   (item 237). A tracked file matching a pattern is not ignored, by git's
-  rule; outside a repository nothing is. A path inside a submodule makes
-  git refuse the batch; that path is skipped and the rest asked again
-  (`watch-ignore-submodule.test.ts`). A project reached through a symlink
+  rule; outside a repository nothing is. A path inside a submodule is asked
+  of the submodule's own git (`watch-ignore-submodule.test.ts`). A project reached through a symlink
   out of the root (`packages/x -> ../../shared/x`; one inside it is the
   project at its real directory) is watched at the link, which git refuses
   ("beyond a symbolic link"), so each path is asked, and looked up in
@@ -1353,7 +1359,7 @@ the wire until it is added here. For tooling —
 
 ### Purpose
 
-`vx upgrade [TAG]` brings vx to a release the way it was installed. A
+`vx upgrade [TAG]` brings vx to a release. A
 compiled binary installed by hand reads its platform package
 (`@vzn/vx-<os>-<arch>`) from the npm registry the user configured
 (`cli/registry.ts`: `.npmrc`, bunfig, npmjs.org last, with that
@@ -1362,9 +1368,12 @@ signature over `name@version:integrity` against npm's key pinned here,
 verifies the tarball's SHA-512 against that integrity, extracts
 `package/vx` and renames it over the current executable. The signature
 is what proves the bytes are npm's: the host serving the tarball cannot
-make it (2026-10-13; pnpm/get checks the same). A vx a package
-manager installed is upgraded by that manager (`managedInstall`,
-`upgradeArgv`); vx never installs Node or a package manager.
+make it (2026-10-13; pnpm/get checks the same). In a project it
+writes the version into each `package.json` that lists vx or a plugin and
+nothing else (`upgradeProject`, M 2026-12-22): no install, lockfile or
+catalog. A global a package manager installed goes through that manager
+(`managedInstall`, `upgradeManaged`); vx never installs Node or a package
+manager.
 
 Handed off by a global vx (`VX_HANDED_OFF` names it), the project's vx
 moves both to one version: its own install first, then the global
@@ -1416,36 +1425,47 @@ export async function replaceBinary(
   fetchBinary: () => Promise<Uint8Array | null>, // runs after the write check
   starts?: (dest: string) => boolean, // false puts the previous binary back (item 1097)
 ): Promise<boolean> // false: nothing to install
-export interface ManagedInstall {
+// a global in its package manager's tree
+export interface GlobalInstall {
   manager: 'npm' | 'pnpm' | 'bun' | 'yarn'
-  scope: 'global' | 'project'
-  cwd: string
-  field?: 'dependencies' | 'devDependencies' | 'optionalDependencies'
-  plugins?: string[] // the @vzn/vx-* plugins the same package.json lists from the registry
+  scope: 'global'
+  cwd: string // '' for one not installed yet
 }
-export function managedInstall(execPath: string, cwd: string): ManagedInstall | null
+// a dependency of cwd's package.json
+export interface ProjectInstall {
+  scope: 'project'
+  cwd: string
+}
+// a global, or the install `vx init` runs in a project
+export type ManagedInstall =
+  | GlobalInstall
+  | (ProjectInstall & {
+      manager: GlobalInstall['manager']
+      field?: 'dependencies' | 'devDependencies' | 'optionalDependencies'
+      plugins?: string[]
+    })
+export function managedInstall(execPath: string, cwd: string): GlobalInstall | ProjectInstall | null
 // the version `tag` names, else the registry's latest; `vx init` asks it too (verb prefixes refusals)
 export async function targetVersion(tag: string | undefined, verb?: string): Promise<string>
+// the add `vx init` runs in a project, or a global's
 export function upgradeArgv(install: ManagedInstall, version: string): string[] // core and plugins pinned to `version`, one install; a catalogued one is left to the install
-// `text` with `pkg` at `version` in `catalog` ('' the default), comments and range kept; undefined when absent
-export function setYamlCatalog(
-  text: string,
-  catalog: string,
-  pkg: string,
-  version: string,
-): string | undefined
-// the catalogued (`catalog:`) core and plugins set in their catalog file (pnpm-workspace.yaml, .yarnrc.yml,
-// Bun's root package.json), so the install moves every member; the file, or undefined when none is catalogued
-export function setCatalogs(install: ManagedInstall, version: string): string | undefined
-// `latest` on the four below: `version` is the registry's latest, refused below `current`
-// runs that argv; a plugin behind `version` runs it even when core is at it
-export async function upgradeManaged(
-  install: ManagedInstall,
+// `latest` on the five below: `version` is the registry's latest, refused below `current`
+// writes `version` into the project's package.json files, runs nothing
+export async function upgradeProject(
+  install: ProjectInstall,
   version: string,
   current?: string,
   step?: string,
   latest?: boolean,
-): Promise<boolean>
+): Promise<void>
+// runs the global's own manager; false: already there
+export function upgradeManaged(
+  install: GlobalInstall,
+  version: string,
+  current?: string,
+  step?: string,
+  latest?: boolean,
+): boolean
 // the binary at `dest` to `spec`; `current` itself answers `already at` with no network
 export async function upgradeBinary(
   dest: string,
@@ -1466,7 +1486,7 @@ export async function upgradeGlobal(
 export async function upgradeBoth(
   from: string,
   dest: string,
-  install: ManagedInstall | null,
+  install: GlobalInstall | ProjectInstall | null,
   version: string,
   latest: boolean,
   key?: SigningKey,
@@ -1505,14 +1525,12 @@ A host the box cannot reach is one line naming the host and the step
 - A binary under `node_modules` is a package manager's: global trees by
   path (`<prefix>/lib/node_modules`, `pnpm/global`, `.bun/install/global`,
   `yarn/global`), a project by the package.json that lists `@vzn/vx`
-  (the tree's root, else the nearest above cwd), its manager by lockfile,
-  then `packageManager`. A `bunx` cache is refused.
+  (the tree's root, else the nearest above cwd). A `bunx` cache is refused.
 - `latest` below the running vx is refused on every install path, by
   one function (`refuseOlderLatest`); a version named by `TAG` goes
   back. A package manager's install went down to it with exit 0.
-- Core and every `@vzn/vx-*` plugin beside it move in one install to one
-  release (2026-10-16); a plugin in another field is refused before
-  anything runs.
+- Core and every `@vzn/vx-*` plugin move to one release (2026-10-16), in
+  every project's `package.json`, each pin keeping its form.
 - The compiled path against the real registry stays manual (proven
   2026-10-13: `@vzn/vx-<os>-<arch>@0.0.635` for all four targets verified,
   extracted, and the linux-x64 binary answered `vx 0.0.635`).

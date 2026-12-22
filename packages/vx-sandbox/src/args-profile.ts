@@ -77,7 +77,22 @@ export function collapseArgsProfile(
   profile: ArgsProfile | undefined,
   file: string,
 ): string {
-  if (profile === undefined) return wrapped
+  if (profile === undefined) {
+    // vx's own edits can make a line long that was short when SRT looked
+    // (a wall per project under `writeRoot`): one argument holds 128 KiB.
+    const bwrap = /^(?:\w+=\S+ )*(?:exec )?(\S*bwrap) /.exec(wrapped)?.[1]
+    if (bwrap === undefined || Buffer.byteLength(wrapped) < 100_000) return wrapped
+    const at = '/proc/0/fd/0'
+    return collapseArgsProfile(
+      wrapped.replace(`${bwrap} `, () => `${bwrap} ${BEGIN} `),
+      {
+        prefix: `/bin/sh -c 'exec 9<"$1" && shift && exec "$@"' srt-args ${at} `,
+        path: at,
+        bwrap,
+      },
+      file,
+    )
+  }
   const begin = wrapped.indexOf(` ${BEGIN} `)
   const head = wrapped.indexOf(`${profile.bwrap} `)
   if (begin === -1 || head === -1 || head > begin) throw new Error(lost(profile))

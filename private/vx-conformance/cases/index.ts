@@ -1,3 +1,4 @@
+import foundAffectedLock from './found-affected-lock.ts'
 import type { Case, Severity } from '../src/spec.ts'
 import affectedGit from './affected-git.ts'
 import affectedMore from './affected-more.ts'
@@ -21,6 +22,7 @@ import graphPattern from './graph-pattern.ts'
 import graphSelect from './graph-select.ts'
 import graphShape from './graph-shape.ts'
 import graph from './graph.ts'
+import inputGaps from './input-gaps.ts'
 import inputsAMore from './inputs-a-more.ts'
 import inputsBMore from './inputs-b-more.ts'
 import inputsGlobs from './inputs-globs.ts'
@@ -44,6 +46,7 @@ import hardeningFixes from './hardening-fixes.ts'
 import recentFixes from './recent-fixes.ts'
 import runGuards from './run-guards.ts'
 import runModes from './run-modes.ts'
+import sandboxExact from './sandbox-exact.ts'
 import sandbox from './sandbox.ts'
 import viteTaskE2eA from './vite-task-e2e-a.ts'
 import viteTaskE2eB from './vite-task-e2e-b.ts'
@@ -61,6 +64,7 @@ import minedSandbox from './mined-sandbox.ts'
 import minedConfig from './mined-config.ts'
 import minedPipeline from './mined-pipeline.ts'
 import minedWatch from './mined-watch.ts'
+import watchLinks from './watch-links.ts'
 import minedAffected from './mined-affected.ts'
 import minedSelect from './mined-select.ts'
 import minedEnv from './mined-env.ts'
@@ -123,6 +127,7 @@ export const CASES: Case[] = [
   ...runModes,
   ...runGuards,
   ...sandbox,
+  ...sandboxExact,
   ...watch,
   ...viteTaskE2eA,
   ...viteTaskE2eB,
@@ -145,6 +150,7 @@ export const CASES: Case[] = [
   ...minedConfig,
   ...minedPipeline,
   ...minedWatch,
+  ...watchLinks,
   ...minedAffected,
   ...minedSelect,
   ...minedEnv,
@@ -160,7 +166,9 @@ export const CASES: Case[] = [
   ...minedNixFunc2,
   ...minedIssues2,
   ...minedMoonVt,
+  ...inputGaps,
   ...runCore,
+  ...foundAffectedLock,
 ]
 
 /** Each case's {@link Severity}, by id: what a failure of it costs a user. */

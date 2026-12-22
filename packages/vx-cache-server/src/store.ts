@@ -5,24 +5,34 @@ import { hashPart } from '@vzn/vx-devtools'
 // name and ref, then its own hash, and whose size is the bucket's own, so any
 // number of nodes share a bucket and nothing else.
 
-/** A blob's bytes and its size, as the bucket holds them. */
-export interface Blob {
-  readonly body: ReadableStream<Uint8Array>
+/** What the bucket holds of a blob: its size, and how long its task took, when its upload said. */
+export interface Held {
   readonly size: number
+  readonly durationMs?: number
+}
+
+/** A blob's bytes, with what the bucket holds of it. */
+export interface Blob extends Held {
+  readonly body: ReadableStream<Uint8Array>
 }
 
 /** A bucket of blobs by name; a put replaces a name whole. */
 export interface Blobs {
   /** Stores `size` bytes; rejects when the stream ends at another length. */
-  put(name: string, body: ReadableStream<Uint8Array>, size: number): Promise<void>
+  put(
+    name: string,
+    body: ReadableStream<Uint8Array>,
+    size: number,
+    durationMs?: number,
+  ): Promise<void>
   /** The blob, or null when the bucket has none by that name. */
   get(name: string): Promise<Blob | null>
   /**
-   * Its size, read off its metadata, or null when there is none. `bucket`:
+   * What it holds, read off its metadata, or null when there is none. `bucket`:
    * the bucket's own answer, never one a backend kept (an upload's skip,
    * which a stale "held" would drop).
    */
-  size(name: string, bucket?: boolean): Promise<number | null>
+  head(name: string, bucket?: boolean): Promise<Held | null>
 }
 
 /**

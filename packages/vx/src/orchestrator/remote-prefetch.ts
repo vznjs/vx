@@ -46,6 +46,11 @@ export interface PrefetchArgs {
    */
   remoteWrite: boolean
   /**
+   * Settles once the graph is done: nothing is left to fetch for, so a run that
+   * writes no remote stops waiting for the probe and starts no more pulls.
+   */
+  ended?: Promise<void> | undefined
+  /**
    * Told once, after the probe, the stable tasks a store holds, local or
    * remote, and those every store answered it does not: they run.
    */
@@ -97,6 +102,8 @@ export function startRemotePrefetch(args: PrefetchArgs): Promise<void> {
   // from ever rejecting.
   return runPrefetch(args).catch(() => {})
 }
+
+const OVER: unique symbol = Symbol('the graph is done')
 
 async function runPrefetch(args: PrefetchArgs): Promise<void> {
   const keysAt = performance.now()
@@ -165,7 +172,14 @@ async function runPrefetch(args: PrefetchArgs): Promise<void> {
   // is asked key by key when demand plans on the answer: a run that asked 15
   // workers for 116 tasks restored 107, and one worker joined to nothing. A run
   // that plans nothing pulls instead, as before.
-  let present = (await asked) ?? null
+  const over = args.remoteWrite ? undefined : args.ended?.then((): typeof OVER => OVER)
+  void over?.then(() => pool.stop())
+  const answer = await (over === undefined ? asked : Promise.race([asked, over]))
+  if (answer === OVER) {
+    await pool.settled()
+    return
+  }
+  let present = answer ?? null
   if (asked !== undefined)
     span(args.spans, 'remote probe', probeAt, {
       keys: uniqueHashes.length,
@@ -197,12 +211,13 @@ async function runPrefetch(args: PrefetchArgs): Promise<void> {
 function fetchPool(
   concurrency: number,
   fetch: (k: StableKey) => Promise<boolean>,
-): { push(keys: readonly StableKey[]): void; settled(): Promise<unknown> } {
+): { push(keys: readonly StableKey[]): void; stop(): void; settled(): Promise<unknown> } {
   const cap = Math.max(1, concurrency)
   const queue: StableKey[] = []
   const pumps: Promise<void>[] = []
   let next = 0
   let active = 0
+  let stopped = false
   const pump = async (): Promise<void> => {
     active++
     try {
@@ -213,9 +228,14 @@ function fetchPool(
   }
   return {
     push(keys) {
+      if (stopped) return
       queue.push(...keys)
       const room = Math.min(cap - active, queue.length - next)
       for (let i = 0; i < room; i++) pumps.push(pump())
+    },
+    stop() {
+      stopped = true
+      queue.length = next
     },
     settled: () => Promise.all(pumps),
   }

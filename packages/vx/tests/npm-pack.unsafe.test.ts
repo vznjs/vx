@@ -15,6 +15,7 @@
 //   VX_UPDATE_CONTRACT=1 bun test tests/npm-pack.unsafe.test.ts
 
 import {
+  cpSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -146,7 +147,9 @@ describe('the npm tarballs', () => {
         walk(manifest.exports)
         walk(manifest.bin)
         expect(targets.length).toBeGreaterThan(0)
-        expect(targets.map((t) => t.replace(/^\.\//, '')).filter((t) => !list.has(t))).toEqual([])
+        const shipped = (t: string): boolean =>
+          t.endsWith('/*') ? [...list].some((f) => f.startsWith(t.slice(0, -1))) : list.has(t)
+        expect(targets.map((t) => t.replace(/^\.\//, '')).filter((t) => !shipped(t))).toEqual([])
       },
       PACK_TIMEOUT_MS,
     )
@@ -160,6 +163,37 @@ describe('the npm tarballs', () => {
       expect(Object.values(manifest.bin ?? {}).filter((b) => b.startsWith('./'))).toEqual([])
     })
   }
+
+  // npm keeps 65,536 characters of a README, so vx-migrate's stopped in the
+  // middle of a sentence, before the command most readers come for.
+  it('every README fits what npm shows, a long one ending in links to the rest', () => {
+    const long = packages.filter(({ dir }) => {
+      const text = readFileSync(path.join(dir, 'README.md'), 'utf8')
+      expect(text.length).toBeLessThanOrEqual(65_536)
+      return text.includes('## The rest of this page')
+    })
+    expect(long.map((p) => p.name)).toEqual(['@vzn/vx-dte', '@vzn/vx-migrate'])
+    const migrate = readFileSync(path.join(long[1]!.dir, 'README.md'), 'utf8')
+    expect(migrate).toContain(
+      '](https://vznjs.github.io/vx/plugins/vx-migrate/#bunx-vznvx-migrate--write-the-configs)',
+    )
+  })
+
+  it('a script can import a shipped JSON Schema, and find the package', () => {
+    const { dir } = packages.find((p) => p.name === '@vzn/vx')!
+    const at = path.join(root, 'schemas', 'node_modules', '@vzn')
+    mkdirSync(at, { recursive: true })
+    cpSync(dir, path.join(at, 'vx'), { recursive: true })
+    const script = path.join(root, 'schemas', 'a.mjs')
+    writeFileSync(
+      script,
+      "import s from '@vzn/vx/schemas/last.json' with { type: 'json' }\nimport p from '@vzn/vx/package.json' with { type: 'json' }\nconsole.log(typeof s, p.name)\n",
+    )
+    for (const cmd of ['node', process.execPath]) {
+      const r = Bun.spawnSync([cmd, script], { cwd: path.dirname(script) })
+      expect(r.stdout.toString() + r.stderr.toString()).toBe('object @vzn/vx\n')
+    }
+  })
 
   it('a record exists for each package, and none for another', () => {
     const recorded = readdirSync(RECORDS)

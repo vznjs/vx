@@ -141,11 +141,11 @@ describe('captureGitContext', () => {
     gitInit(dir, '-b', 'main')
     git(dir, 'commit', '-q', '--allow-empty', '-m', 'init')
     git(dir, 'tag', 'main')
-    const sub = path.join(dir, 'ws')
-    await mkdir(sub)
     expect(captureGitContext(dir, null, {}).branch).toBe('main')
+    // Refs in a form vx does not read: git is asked.
+    await mkdir(path.join(dir, '.git', 'reftable'))
     let ctx = null as ReturnType<typeof captureGitContext> | null
-    expect(gitSpawnsIn(() => (ctx = captureGitContext(sub, null, {})))).toBe(1)
+    expect(gitSpawnsIn(() => (ctx = captureGitContext(dir, null, {})))).toBe(1)
     expect(ctx!.branch).toBe('main')
     expect(ctx!.commitSha).toMatch(/^[0-9a-f]{40}$/)
   })
@@ -246,9 +246,13 @@ describe('captureDefaultBranch', () => {
 
   it('falls back to git origin/HEAD, stripping the remote prefix', () => {
     gitInit(dir, '-b', 'main')
-    // A bare "remote" repo to point origin at + set origin/HEAD.
+    git(dir, 'commit', '-q', '--allow-empty', '-m', 'c')
+    git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
     git(dir, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
     expect(captureDefaultBranch({}, dir)).toBe('main')
+    // Renamed on the remote: no fetch moves `origin/HEAD`, and its branch is gone.
+    git(dir, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/master')
+    expect(captureDefaultBranch({}, dir)).toBeNull()
   })
 
   it('returns null when nothing resolves (no env, no remote HEAD)', () => {
@@ -264,6 +268,7 @@ describe('captureDefaultBranch', () => {
     git(main, 'config', 'user.email', 'test@example.com')
     git(main, 'config', 'user.name', 'Test')
     git(main, 'commit', '-q', '--allow-empty', '-m', 'c')
+    git(main, 'update-ref', 'refs/remotes/origin/trunk', 'HEAD')
     git(main, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk')
     let got = null as string | null
     expect(gitSpawnsIn(() => (got = captureDefaultBranch({}, main)))).toBe(0)
@@ -278,13 +283,15 @@ describe('captureDefaultBranch', () => {
     expect(got).toBeNull()
   })
 
-  it('asks git when the root holds no .git (a workspace in a subdirectory)', async () => {
-    git(dir, 'init', '-q', '-b', 'main')
+  it('reads the .git above a workspace in a subdirectory, with no spawn', async () => {
+    gitInit(dir, '-b', 'main')
+    git(dir, 'commit', '-q', '--allow-empty', '-m', 'c')
+    git(dir, 'update-ref', 'refs/remotes/origin/trunk', 'HEAD')
     git(dir, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk')
     const sub = path.join(dir, 'ws')
     await Bun.write(path.join(sub, 'package.json'), '{}')
     let got = null as string | null
-    expect(gitSpawnsIn(() => (got = captureDefaultBranch({}, sub)))).toBe(1)
+    expect(gitSpawnsIn(() => (got = captureDefaultBranch({}, sub)))).toBe(0)
     expect(got).toBe('trunk')
   })
 
@@ -675,6 +682,15 @@ describe('cacheRefs', () => {
       ])
       git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
       git(dir, 'pack-refs', '--all')
+      expect(cacheRefs(dir, undefined, undefined, {})).toEqual([
+        'refs/heads/feature',
+        'refs/heads/main',
+      ])
+    })
+
+    it('an origin/HEAD naming a branch that is gone falls to the one there', () => {
+      git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+      git(dir, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/master')
       expect(cacheRefs(dir, undefined, undefined, {})).toEqual([
         'refs/heads/feature',
         'refs/heads/main',

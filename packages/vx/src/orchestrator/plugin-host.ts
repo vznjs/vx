@@ -27,8 +27,9 @@ import {
   UserError,
 } from '../util/index.js'
 import { PLATFORMS, type ProjectConfig, type WorkspaceConfig } from '../config.js'
-import { checkGraph, type GraphRules, type TaskNode } from '../graph/index.js'
+import { checkGraph, type GraphRules, type OutcomeTiming, type TaskNode } from '../graph/index.js'
 import type {
+  AdmitContext,
   CacheContext,
   DiscoverContext,
   ExecutorContext,
@@ -45,8 +46,10 @@ import type {
   VxPlugin,
   ConfigContext,
 } from './plugin.js'
-import { describeValue, skewNote } from './plugin.js'
-import { bundledSource, type ProjectMeta } from '../workspace/index.js'
+import { skewNote } from '../workspace/index.js'
+import { describeValue } from './plugin.js'
+import { isBug, pluginThrew } from './plugin-throw.js'
+import type { ProjectMeta } from '../workspace/index.js'
 import { answeredAsRecorded, extraHashesOf, hashExtra } from './lockfile-claim.js'
 import { readOnly, readOnlyNodes } from './read-only.js'
 
@@ -115,37 +118,13 @@ function reading<T>(plugin: VxPlugin, hook: string, read: () => T): T {
 export function pluginFailure(plugin: VxPlugin, hook: string, err: unknown): UserError {
   // Masked here: an embedder and a plugin's verb print it as they get it, and
   // the throw may quote a remote's reply or a header. A plugin's own error code
-  // survives (cli.md § Error codes). A plugin's bug (a TypeError) names where
-  // it threw, or its author got no file or line.
-  const at = isBug(err) ? pluginThrowSite(err) : undefined
+  // survives (cli.md § Error codes).
   return new UserError(
     maskedLine(
-      `plugin '${plugin.name}' failed in ${hook}: ${thrownMessage(err)}${at === undefined ? '' : ` (at ${at})`}${isBug(err) ? skewNote(plugin.name) : ''}`,
+      `plugin '${plugin.name}' failed in ${hook}: ${pluginThrew(err)}${isBug(err) ? skewNote(plugin.name) : ''}`,
     ),
     errorCode(err) === 'VX_E_INTERNAL' ? 'VX_E_REFUSED' : errorCode(err),
   )
-}
-
-const VX_SRC = `${path.resolve(import.meta.dir, '..')}${path.sep}`
-
-const isBug = (err: unknown): err is Error =>
-  err instanceof TypeError ||
-  err instanceof ReferenceError ||
-  err instanceof RangeError ||
-  err instanceof SyntaxError
-
-/**
- * The first stack frame outside vx's own source, relative to the cwd when
- * under it; in the config's bundle, the file it came from.
- */
-function pluginThrowSite(err: Error): string | undefined {
-  const site = [...String(err.stack ?? '').matchAll(/^\s+at (?:.*\()?(\/[^()\n]+:\d+:\d+)\)?$/gm)]
-    .map((m) => m[1]!)
-    .find((s) => !s.startsWith(VX_SRC))
-  if (site === undefined) return undefined
-  const file = bundledSource(site) ?? site
-  const rel = path.relative(process.cwd(), file)
-  return rel.startsWith('..') ? file : rel
 }
 
 // --- Pipeline stages ---------------------------------------------------------
@@ -276,7 +255,9 @@ export async function applyProjectHooks(
 ): Promise<void> {
   for (const plugin of plugins) {
     if (plugin.project === undefined) continue
-    const returned = await safe(plugin, 'project', () => plugin.project!(config, ctx))
+    const returned = await safe(plugin, `project on '${ctx.name}'`, () =>
+      plugin.project!(config, ctx),
+    )
     reading(plugin, 'project', () =>
       assertEditedInPlace(plugin, 'project', returned, config, "the project's config"),
     )
@@ -639,7 +620,7 @@ export async function claimedExtraFiles(
     names = await read.call(plugin.fingerprint, file, bytes, ctx)
   } catch (err) {
     throw new UserError(
-      maskedLine(`plugin '${plugin.name}' failed in fingerprint: ${thrownMessage(err)}`),
+      maskedLine(`plugin '${plugin.name}' failed in fingerprint: ${pluginThrew(err)}`),
     )
   }
   if (!Array.isArray(names) || names.some((n) => typeof n !== 'string')) {
@@ -702,7 +683,7 @@ export async function applyScheduleHooks(
             },
             (err: unknown) =>
               ctx.warn(
-                `[vx] plugin '${plugin.name}' failed to refine: ${thrownMessage(err)}; the run keeps its order`,
+                `[vx] plugin '${plugin.name}' failed to refine: ${pluginThrew(err)}; the run keeps its order`,
               ),
           )
           .finally(() => promised.delete(p))
@@ -723,7 +704,7 @@ export async function applyScheduleHooks(
           l.listener()
         } catch (err) {
           ctx.warn(
-            `[vx] plugin '${l.plugin.name}' failed in onRefine: ${thrownMessage(err)}; the run goes on`,
+            `[vx] plugin '${l.plugin.name}' failed in onRefine: ${pluginThrew(err)}; the run goes on`,
           )
         }
       }
@@ -771,7 +752,7 @@ function measuresOf(
       got = plugin.measures(nodes)
     } catch (err) {
       warn(
-        `[vx] plugin '${plugin.name}' failed in measures: ${thrownMessage(err)}; its measures are left out`,
+        `[vx] plugin '${plugin.name}' failed in measures: ${pluginThrew(err)}; its measures are left out`,
       )
       continue
     }
@@ -846,17 +827,32 @@ export function buildAdmission(
   if (answering.length === 0) return undefined
   const broken = new Set<VxPlugin>()
   const overridden = new Set<VxPlugin>()
+  // One context for as long as the same tasks run: each end asks about every
+  // ready task again, and a context a refusal cost 8,000 ready tasks 40 s.
+  let ids: readonly string[] = []
+  let ctx: AdmitContext = Object.freeze({ running: Object.freeze([]), concurrency })
+  const sameRunning = (running: ReadonlySet<string>): boolean => {
+    if (running.size !== ids.length) return false
+    let i = 0
+    for (const r of running) if (r !== ids[i++]) return false
+    return true
+  }
   return (id, running) => {
     // The scheduler asks only about ids in this same map, so the lookup always
     // lands: an unknown-id arm here was deleted with the whole core suite
     // green. Read-only: the key is derived, and a hook's edit ran under it.
     const task = readOnly(nodes.get(id)!)
-    const ctx = {
-      running: [...running].flatMap((r) => {
-        const node = nodes.get(r)
-        return node === undefined ? [] : [readOnly(node)]
-      }),
-      concurrency,
+    if (!sameRunning(running)) {
+      ids = [...running]
+      ctx = Object.freeze({
+        running: Object.freeze(
+          ids.flatMap((r) => {
+            const node = nodes.get(r)
+            return node === undefined ? [] : [readOnly(node)]
+          }),
+        ),
+        concurrency,
+      })
     }
     for (const plugin of answering) {
       if (broken.has(plugin)) continue
@@ -884,9 +880,8 @@ export function buildAdmission(
         }
       } catch (err) {
         broken.add(plugin)
-        const m = thrownMessage(err)
         warn(
-          `[vx] plugin '${plugin.name}' failed in admit: ${m}; admitting every task from here on`,
+          `[vx] plugin '${plugin.name}' failed in admit: ${pluginThrew(err)}; admitting every task from here on`,
         )
       }
     }
@@ -956,8 +951,16 @@ export async function resolveCache(
 /** The plugin each resolved executor came from, so a hook of it that throws is named. */
 const executorPlugin = new WeakMap<TaskExecutor, string>()
 
-/** Each error `nameExecutorFailure` made, and the executor it names. */
-const failedOn = new WeakMap<object, string>()
+/** Where and when a plugin's `execute` threw, and under which key. */
+export interface ExecutorFailure {
+  readonly where: string
+  hash?: string
+  durationMs?: number
+  timing?: OutcomeTiming
+}
+
+/** Each error `nameExecutorFailure` made, and what it knows of the task. */
+const failedOn = new WeakMap<object, ExecutorFailure>()
 
 /**
  * A plugin executor's `execute` throw, named as every hook's is (`plugin 'p'
@@ -968,9 +971,9 @@ const failedOn = new WeakMap<object, string>()
  */
 export function nameExecutorFailure(executor: TaskExecutor, err: unknown): unknown {
   if (!executorPlugin.has(executor)) return err
-  const named = new UserError(`${executorLabel(executor)} failed in execute: ${thrownMessage(err)}`)
+  const named = new UserError(`${executorLabel(executor)} failed in execute: ${pluginThrew(err)}`)
   named.cause = err
-  failedOn.set(named, executor.name)
+  failedOn.set(named, { where: executor.name })
   return named
 }
 
@@ -986,10 +989,10 @@ export function watchedExecute<T>(executor: TaskExecutor, running: T | Promise<T
 }
 
 /**
- * The executor a task's error says failed it, if a plugin's did: the task
- * was placed there, and its row read `local` with no `where` to show.
+ * How a plugin's executor failed a task, if one did: the task was placed there
+ * and ran for a while under its key, and the bare throw carries none of it.
  */
-export function executorFailedOn(err: unknown): string | undefined {
+export function executorFailedOn(err: unknown): ExecutorFailure | undefined {
   return typeof err === 'object' && err !== null ? failedOn.get(err) : undefined
 }
 
@@ -1295,7 +1298,7 @@ export async function teardownPlugins(
       }
     } catch (err) {
       warn(
-        `[vx] plugin '${plugin.name}' failed in teardown: ${thrownMessage(err)}; the run's verdict stands`,
+        `[vx] plugin '${plugin.name}' failed in teardown: ${pluginThrew(err)}; the run's verdict stands`,
       )
     }
   }

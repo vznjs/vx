@@ -9,6 +9,9 @@ export declare class InstallError extends Error {
 /** A command's exit code; it writes to this process's stdout and stderr. */
 export type Shell = (argv: readonly string[]) => Promise<number>
 
+/** Why the runtime cannot start a task here, or undefined where it can. */
+export type Prove = (sh: Shell) => Promise<string | undefined>
+
 export interface SetupOptions {
   /** Where fetched packages are kept, for a CI cache to save and restore. */
   readonly debs: string
@@ -19,6 +22,7 @@ export interface SetupOptions {
   readonly print?: (line: string) => void
   /** Whether this runs in a container, where a sandbox that cannot start is said, not failed. */
   readonly container?: () => boolean
+  readonly prove?: Prove
   /** Whether the kernel lets a program make user namespaces only under an AppArmor profile. */
   readonly restricted?: () => boolean
 }

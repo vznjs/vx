@@ -283,3 +283,49 @@ describe('the hidden prompt', () => {
     expect(r.interrupts()).toBe(0)
   })
 })
+
+// `vx watch` made a broker per cycle, and each save asked for the token again
+// and waited at a terminal nobody looked at.
+describe('one watch asks once', () => {
+  const noKeychain: SecretStore = {
+    get: () => Promise.reject(new Error('no libsecret')),
+    set: () => Promise.reject(new Error('no libsecret')),
+    delete: () => Promise.reject(new Error('no libsecret')),
+  }
+  const cycles = (typed: string) => {
+    const term = terminal(typed)
+    const warn: string[] = []
+    const answers = new Map<string, Promise<string>>()
+    const cycle = () =>
+      new SecretBroker(
+        false,
+        (m) => warn.push(m),
+        noKeychain,
+        term.t,
+        () => () => undefined,
+        answers,
+      ).for('p')
+    return { cycle, term, warn }
+  }
+  const req = { key: 'k', prompt: '?' }
+
+  it('an answer holds for the next cycles, and its warning is said once', async () => {
+    const { cycle, term, warn } = cycles('typed')
+    expect(await cycle().secret(req)).toBe('typed')
+    expect(await cycle().secret(req)).toBe('typed')
+    expect(term.asked).toEqual(['?'])
+    expect(warn).toHaveLength(1)
+  })
+
+  it('so does "no", and a refused token is asked for again', async () => {
+    const no = cycles('')
+    expect(await reason(no.cycle().secret(req))).toBe('declined')
+    expect(await reason(no.cycle().secret(req))).toBe('declined')
+    expect(no.term.asked).toEqual(['?'])
+    const bad = cycles('typed')
+    await bad.cycle().secret(req)
+    await bad.cycle().forgetSecret({ key: 'k' })
+    await bad.cycle().secret(req)
+    expect(bad.term.asked).toEqual(['?', '?'])
+  })
+})

@@ -235,7 +235,7 @@ describe('vx watch over a config import directory made again', () => {
       await until(async () => (await runs()).length > before, 'the cycle the edit starts')
       expect((await runs()).at(-1)).toBe('v1')
       expect(w.err()).toContain(
-        'shared/preset.mjs changed; runs read the lock, so run `vx lock` to apply it',
+        'shared/preset.mjs changed; runs read the lock: if its tasks changed, run `vx lock` to apply it',
       )
       const lock = Bun.spawnSync([process.execPath, BIN, 'lock'], {
         cwd: root,

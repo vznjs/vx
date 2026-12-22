@@ -41,10 +41,12 @@ import * as pruning from './prune.js'
 import * as unswept from './unswept.js'
 import {
   DEFAULT_STORE,
+  openIndex,
   type SchemaReset,
-  StoreIndex,
+  type StoreIndex,
   type StoreOptions,
   digestValue,
+  dropDamaged,
   flushAccessed,
   guard,
   historyFilesOf,
@@ -190,6 +192,8 @@ function closeStore(ix: StoreIndex): void {
   ix.checkpoints = undefined
   unswept.leave(ix)
   closeDb(ix.db)
+  if (ix.storeHold !== undefined) closeDb(ix.storeHold)
+  dropDamaged(ix)
 }
 
 /**
@@ -261,16 +265,10 @@ export class Cache implements CacheLayer {
     storeRoot?: string | null,
     store: StoreOptions = DEFAULT_STORE,
   ) {
-    this.ix = new StoreIndex(
-      cacheDir,
-      localPolicy,
-      repoDir,
-      artifactCeiling,
-      mode,
-      storeRoot,
-      store,
-    )
+    this.ix = openIndex(cacheDir, localPolicy, repoDir, artifactCeiling, mode, storeRoot, store)
     indexes.set(this, this.ix)
+    this.ix.localMemo.storedHere = (hash, rows, fileOf) =>
+      restoring.storedHere(this.ix, hash, rows, fileOf)
   }
 
   /** The run this cache saves for: each entry it writes records it (`entries.run_id`). */
@@ -331,6 +329,11 @@ export class Cache implements CacheLayer {
     return this.ix.storeReset
   }
 
+  /** A line for each damaged index file THIS open replaced with a new one. */
+  get replaced(): readonly string[] {
+    return this.ix.replaced
+  }
+
   /** The memos a task's key and hit read on this machine (`TaskMemo`). */
   get memo(): StoreMemo {
     return this.ix.localMemo
@@ -364,6 +367,11 @@ export class Cache implements CacheLayer {
    */
   getIngested(hash: string): Promise<CacheEntry | null> {
     return lookup.getIngested(this.ix, hash)
+  }
+
+  async copyOf(hash: string): Promise<string | undefined> {
+    const entry = await lookup.getIngested(this.ix, hash)
+    return entry === null ? undefined : lookup.copyName(entry)
   }
 
   getSaved(hash: string): Promise<CacheEntry | null> {
@@ -481,6 +489,14 @@ export class Cache implements CacheLayer {
     return saving.pinArtifact(this.ix, hash)
   }
 
+  /** `pinArtifact`, as entry `as`. */
+  async pinArtifactAs(
+    hash: string,
+    as: string,
+  ): Promise<{ body: Blob; release: () => Promise<void> }> {
+    return saving.pinArtifactAs(this.ix, hash, as)
+  }
+
   /** See `CacheLayer.recordInputs`. */
   recordInputs(hash: string, components: readonly TaskInputComponent[]): void {
     saving.recordInputs(this.ix, hash, components)
@@ -539,5 +555,11 @@ export * from './layer.js'
 export * from './policy.js'
 export { zstdContentSize } from './zstd.js'
 export { DEFAULT_STORE, type SchemaReset, type StoreOptions } from './store-index.js'
-export { holdCacheDir, holdStore, makeIgnoredCacheDir, vxCacheEntries } from './cache-dir.js'
+export {
+  hasIndex,
+  holdCacheDir,
+  holdStore,
+  makeIgnoredCacheDir,
+  vxCacheEntries,
+} from './cache-dir.js'
 export { storedLog } from './store-index.js'
