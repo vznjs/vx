@@ -31,6 +31,7 @@ import {
   buildBase,
   fetchBase,
   HELD,
+  mergedOnto,
   rivalLosses,
   RIVALS,
   sameCore,
@@ -65,10 +66,13 @@ const SMALL_RIVALS = ['nx', 'vite-task'] as const
 /** Nx or Vite Task within this factor of vx's best runs twice more. */
 const REACH = 1.25
 /**
- * The commit this checkout is held to (CI: the PR's base, or main before
- * the push); unset, or all zeros on a branch's first push, times no base.
+ * The commit this checkout is held to (CI: what the PR is merged onto, or
+ * main before the push); unset, or all zeros on a branch's first push,
+ * times no base.
  */
-const BASE = /^0*$/.test(process.env.VX_BENCH_BASE ?? '') ? undefined : process.env.VX_BENCH_BASE
+const BASE = /^0*$/.test(process.env.VX_BENCH_BASE ?? '')
+  ? undefined
+  : mergedOnto(path.resolve(import.meta.dir, '..', '..'), process.env.VX_BENCH_BASE!)
 
 /**
  * Whether the base's vx times beside this one. A change to the config

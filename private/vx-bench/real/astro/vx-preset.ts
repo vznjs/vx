@@ -8,8 +8,7 @@ const FILES = [
   '!performance/**/*',
   '!.astro/**/*',
   '!.cache/**/*',
-  '!mod.js',
-  '!mod.js.map',
+  '!mod.js*',
 ]
 
 // Outside the package: the tsconfig bases every package extends, and

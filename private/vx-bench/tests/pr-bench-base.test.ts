@@ -1,4 +1,7 @@
 import { expect, it } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import {
   baseSlower,
   HELD,
@@ -7,6 +10,7 @@ import {
   tailAtLeast,
   rivalLosses,
   CPU_HELD,
+  mergedOnto,
   RIVALS,
   sameCore,
   undecided,
@@ -41,6 +45,40 @@ it('reads the binomial tail of a fair coin', () => {
 
 it('holds nothing to a base the job did not time', () => {
   expect(baseSlower({ noop: [] }, ['noop'])).toEqual([])
+})
+
+// The event's base was main at the PR's last push, so an older PR was held
+// to main's own later changes (2026-12-22).
+it('holds a pull request to the commit it is merged onto, in a shallow clone', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'vx-merged-onto-'))
+  try {
+    const git = (cwd: string, ...args: string[]): string => {
+      const r = Bun.spawnSync(
+        ['git', '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args],
+        { cwd },
+      )
+      if (r.exitCode !== 0) throw new Error(r.stderr.toString())
+      return r.stdout.toString().trim()
+    }
+    const repo = path.join(dir, 'repo')
+    git(dir, 'init', '-q', '-b', 'main', repo)
+    const commit = (message: string): string => {
+      git(repo, 'commit', '-q', '--allow-empty', '-m', message)
+      return git(repo, 'rev-parse', 'HEAD')
+    }
+    const old = commit('the PR branched here')
+    git(repo, 'checkout', '-q', '-b', 'pr')
+    commit('the PR')
+    git(repo, 'checkout', '-q', 'main')
+    const later = commit('merged since')
+    expect(mergedOnto(repo, old)).toBe(old)
+    git(repo, 'merge', '-q', '--no-ff', '-m', 'the PR on main', 'pr')
+    const clone = path.join(dir, 'clone')
+    git(dir, 'clone', '-q', '--depth', '1', `file://${repo}`, clone)
+    expect(mergedOnto(clone, old)).toBe(later)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 it('passes the base commit to the bench and keys the check on it', () => {

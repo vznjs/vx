@@ -692,8 +692,8 @@ Run it through `vx run`.
 `private/vx-bench/pr-bench.ts` runs in every PR's gate after
 perf-guard.ts, in the same task (`@vzn/vx-bench#perf.vx`), so the
 two benchmarks never share a machine. It times this checkout's vx,
-compiled as released, against the base commit's vx (`VX_BENCH_BASE`: the
-PR's base, or main before a push, built in the same job from `git archive`
+compiled as released, against the base commit's vx (the commit
+the PR is merged onto, or `VX_BENCH_BASE`, main before a push, built in the same job from `git archive`
 of `packages/vx`), Turborepo, Nx and Vite Task (at npm latest,
 installed right before the run). The task runs outside the sandbox, as
 the site's bench does: the sandbox's tracer stops every runner at each

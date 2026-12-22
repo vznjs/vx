@@ -273,8 +273,9 @@ the repo's own `build`, 37 tasks (36 builds and
 
 - Mapped from the task graph Nx plans (`nx run-many -t build
 --graph`): each project's `build` with the outputs its target
-  resolves to (`dist` and `build`; `lib` too for the enterprise
-  packages and the worker; the in-place emit of `libs/internal-sdk`),
+  resolves to (`dist` and `build`; `lib` too for the worker; none for the
+  enterprise packages, whose sources the public repo leaves out, so their
+  builds write nothing; the in-place emit of `libs/internal-sdk`),
   keyed on the project, the root `tsconfig.json` and `node --version`
   (`sharedGlobals`).
 - A build is `pnpm run build`, as Nx's `nx:run-script` runs it: the
