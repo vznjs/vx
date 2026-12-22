@@ -735,17 +735,7 @@ export function dependsOnSiblingOutputs(
     const inputs = declared.files
     const outputs = sameProject.outputsOf.get(node.projectName) ?? []
     if (outputs.length === 0) return true
-    // An output the reader's own `!` inputs take back whole is not in its key,
-    // nor one git ignores whole (a key reads only what git lists), unless an
-    // entry starts inside it (`ignoredReach` in cache/inputs.ts).
-    const readable = withNamedIgnored(
-      inputs,
-      outputs,
-      sameProject.readableOf?.get(node.projectName) ?? outputs,
-    )
-    const back = inputs.filter((g) => g.startsWith('!')).map((g) => g.slice(1))
-    const reach = back.length === 0 ? readable : readable.filter((o) => !outputTakenBack(o, back))
-    if (reach.length > 0 && workspaceInputsReach(inputs, reach.map(literalPrefix))) return true
+    if (readsOutputOf(node.projectName, inputs, outputs, sameProject)) return true
     // Nor where it writes inside another task's tree: restored ahead of that
     // producer, it raced the producer's clean and extract (invariant 2,
     // docs/design/overlapping-outputs-2026-09.md). `outputsOf` holds this
@@ -801,6 +791,39 @@ export function dependsOnSiblingOutputs(
     return workspaceInputsReach(wsInputs, heads)
   }
   return false
+}
+
+/**
+ * Per project's readable outputs and `!` list, the heads of those it leaves: a
+ * project's tasks mostly share one list, and each asked every output against
+ * every `!` of it (2,000 test tasks with 6 exclusions: 25 s of a cached run).
+ */
+const headsLeft = new WeakMap<readonly string[], Map<string, readonly string[]>>()
+
+function readsOutputOf(
+  project: string,
+  inputs: readonly string[],
+  outputs: readonly string[],
+  sameProject: { readableOf?: ReadonlyMap<string, readonly string[]> },
+): boolean {
+  // An output the reader's own `!` inputs take back whole is not in its key,
+  // nor one git ignores whole (a key reads only what git lists), unless an
+  // entry starts inside it (`ignoredReach` in cache/inputs.ts).
+  const readable = withNamedIgnored(
+    inputs,
+    outputs,
+    sameProject.readableOf?.get(project) ?? outputs,
+  )
+  const back = inputs.filter((g) => g.startsWith('!')).map((g) => g.slice(1))
+  let byBack = headsLeft.get(readable)
+  if (byBack === undefined) headsLeft.set(readable, (byBack = new Map()))
+  const key = `${readable.length}\0${back.join('\0')}`
+  let heads = byBack.get(key)
+  if (heads === undefined) {
+    const reach = back.length === 0 ? readable : readable.filter((o) => !outputTakenBack(o, back))
+    byBack.set(key, (heads = reach.map(literalPrefix)))
+  }
+  return heads.length > 0 && workspaceInputsReach(inputs, heads)
 }
 
 /**
