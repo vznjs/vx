@@ -248,12 +248,14 @@ Names use letters, digits, `_` and `-`.
 
 `github()` needs `GITHUB_TOKEN` with `actions: write`, and `id-token: write` for its workers.
 
+With `github()` or `gitlab()`, every CI job that may ask for a token distributes its `vx run`. For a job that should run its own tasks, such as a release, set `VX_DTE_RELAY: ''` in its `env`.
+
 **Environment variables:**
 
 | Variable | Read by | Means |
 | --- | --- | --- |
 | `VX_DTE_RUN` | run, worker | the run's id, a random UUID (`uuidgen`). Set, it turns distribution on. GitHub and GitLab name the run themselves |
-| `VX_DTE_RELAY` | run, worker | the relay URL; beats `relay` |
+| `VX_DTE_RELAY` | run, worker | the relay URL; beats `relay`. Set but empty, the run is not distributed |
 | `VX_DTE_SECRET` | run, worker | the run's shared key. Needed with no adapter and no GitHub |
 | `VX_DTE_TOKEN` | run, worker | the relay's bearer token, when `token` is unset |
 | `VX_DTE_WORKER` | worker | its name, set by the adapter that started it |

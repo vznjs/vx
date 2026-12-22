@@ -333,14 +333,14 @@ export function dte(options: DteOptions = {}) {
   // An adapter's run in its own CI with a relay names itself: the CI file
   // sets nothing (2026-10-23: "super simple" CI).
   let made: string | undefined
-  /** Each task's sends under the run's id, across the runs `vx watch` makes. */
-  const sent = new Map<string, number>()
-  const runOf = (): string | undefined =>
+  const runId = (): string | undefined =>
     givenRun() ??
     (relayOf() === undefined
       ? undefined
       : (made ??=
           adapter?.keyless === true && onGitHub() ? crypto.randomUUID() : adapter?.runId?.()))
+  /** `VX_DTE_RELAY` set but empty is off: one CI job's way to run its tasks itself. */
+  const runOf = (): string | undefined => (process.env['VX_DTE_RELAY'] === '' ? undefined : runId())
   if (adapter !== undefined && typeof adapter.spawn !== 'function') {
     throw new UserError('dte(): adapter is an adapter, such as github()')
   }
@@ -538,7 +538,7 @@ export function dte(options: DteOptions = {}) {
             if (handed.relay && !env['VX_DTE_RELAY']) env['VX_DTE_RELAY'] = handed.relay
             if (read) return again([...ctx.vx, 'dte', 'worker'], env)
           }
-          const run = runOf()
+          const run = runId()
           const relay = process.env['VX_DTE_RELAY'] || options.relay
           // Only what is missing: with VX_DTE_RUN set, the old line still asked for it.
           if (run === undefined || relay === undefined) {
@@ -838,7 +838,6 @@ export function dte(options: DteOptions = {}) {
         artifacts: ctx.artifacts,
         cacheFacts: () => ctx.cacheFacts(),
         run,
-        sent,
         keyOf: (id) => keys.get(id),
         planner: () => plannerOf(),
         spawn: (size) => spawnSize(size),

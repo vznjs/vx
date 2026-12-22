@@ -163,8 +163,8 @@ it('says why for each worker of a dispatch GitHub refused', async () => {
     void adapter.spawn(spawn('small#2', 'small', (w) => why.push(`small#2: ${w}`)))
     await Bun.sleep(100)
     expect(why).toEqual([
-      'small#1: github(): dispatching workers.yml: 403 nope: the job needs `permissions: actions: write` to start workers',
-      'small#2: github(): dispatching workers.yml: 403 nope: the job needs `permissions: actions: write` to start workers',
+      'small#1: github(): dispatching workers.yml: 403 nope: the job needs `permissions: actions: write` to start workers, or VX_DTE_RELAY= (empty) in its env to run its own tasks',
+      'small#2: github(): dispatching workers.yml: 403 nope: the job needs `permissions: actions: write` to start workers, or VX_DTE_RELAY= (empty) in its env to run its own tasks',
     ])
   } finally {
     await server.stop(true)

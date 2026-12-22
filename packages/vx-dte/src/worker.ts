@@ -30,6 +30,7 @@ import {
   TRAIL_LOG_BYTES,
   HOST_ENV,
   PART_LISTS,
+  SETTINGS,
   type DepOrder,
   type WiredDep,
   type Load,
@@ -241,6 +242,8 @@ async function serve(
    * its run here is the one it took (`RunOrder.made`).
    */
   const wrote = new Map<string, Promise<[string, Stamp][]>>()
+  /** Where each task that ran here puts its files: an order after names it alone (`RunOrder.made`). */
+  const placed = new Map<string, Pick<RunOrder, 'project' | 'outputs'>>()
   // Each task runs in a process group of its own, which a Ctrl-C or a CI
   // job's stop never reaches: a worker that died of the signal left its tasks running. So
   // it stops them, as `vx run` stops its own, and leaves. Once: a second
@@ -543,6 +546,7 @@ async function serve(
   const runTask = async (m: RunOrder, free: () => void): Promise<void> => {
     // A run of it here supersedes what an earlier one left.
     wrote.delete(m.task)
+    placed.set(m.task, { project: m.project, outputs: m.outputs })
     const stop = new AbortController()
     running.set(m.task, stop)
     // A fact the run's keys hold answers otherwise here: this worker runs
@@ -603,9 +607,15 @@ async function serve(
     // found the files it builds on gone.
     // An uncached one's untracked files are judged by who wrote them last (`made`).
     const cachedDeps = m.deps
-      .filter((d) => m.made?.some((u) => u.task === d.task) !== true)
+      .filter((d) => m.made?.includes(d.task) !== true)
       .map((d) => names(d.project, d.outputs))
-    const upstream = [...cachedDeps, ...(m.made ?? []).map((d) => names(d.project, d.outputs))]
+    const upstream = [
+      ...cachedDeps,
+      ...(m.made ?? []).flatMap((id) => {
+        const at = placed.get(id)
+        return at === undefined ? [] : [names(at.project, at.outputs)]
+      }),
+    ]
     const empty: string[] = []
     const under = await outputFiles(opts.root, m.project, m.outputs, empty)
     const {
@@ -703,8 +713,7 @@ async function serve(
     // own is never taken for theirs.
     const made = new Map<string, Stamp[]>()
     for (const u of m.made ?? [])
-      for (const [f, st] of (await wrote.get(u.task)) ?? [])
-        made.set(f, [...(made.get(f) ?? []), st])
+      for (const [f, st] of (await wrote.get(u)) ?? []) made.set(f, [...(made.get(f) ?? []), st])
     ui.print('out', ui.status('info', m.task, ui.dim('running')))
     const crowd = load.mark()
     const {
@@ -909,6 +918,11 @@ async function serve(
         else if (m.type === 'welcome') {
           welcomed = true
           facts = m.cache
+          // Before its first task: its cache opens on the first one's files.
+          for (const n of SETTINGS) {
+            const v = m.settings?.[n]
+            if (typeof v === 'string') process.env[n] = v
+          }
           ui.print(
             'out',
             ui.report('vx dte worker', [

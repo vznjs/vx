@@ -213,6 +213,7 @@ it('a worker with other tracked files than the run is refused', async () => {
       artifacts: fakeArtifacts().artifacts,
       cacheFacts: async () => ({ refs: [], lent: {} }),
       run: R,
+      keys: R,
       keyOf: () => undefined,
     })
     const worker = await join(
@@ -273,6 +274,7 @@ it('a worker message of the wrong shape is dropped, and the run hears the next',
       artifacts: fakeArtifacts().artifacts,
       cacheFacts: async () => ({ refs: [], lent: {} }),
       run: R,
+      keys: R,
       keyOf: () => undefined,
       warn: (m) => warned.push(m),
     })
@@ -345,6 +347,7 @@ it('a refusal names a project of the run its tree lacks first, as the likely cau
       artifacts: fakeArtifacts().artifacts,
       cacheFacts: async () => ({ refs: [], lent: {} }),
       run: R,
+      keys: R,
       keyOf: () => undefined,
     })
     const worker = await join(
@@ -397,6 +400,7 @@ it('a send to a worker the relay would not take is said', async () => {
       artifacts: fakeArtifacts().artifacts,
       cacheFacts: async () => ({ refs: [], lent: {} }),
       run: R,
+      keys: R,
       keyOf: () => undefined,
       warn: (m) => said.push(m),
     })
@@ -1215,6 +1219,7 @@ it('gives failed worker starts three more workers, then fails the run', async ()
       artifacts: fakeArtifacts().artifacts,
       cacheFacts: async () => ({ refs: [], lent: {} }),
       run: R,
+      keys: R,
       keyOf: () => undefined,
       lost: (id) => {
         freed.push(id)
@@ -1252,6 +1257,7 @@ it('starts another for a worker whose job ended before it joined, a success too'
       artifacts: fakeArtifacts().artifacts,
       cacheFacts: async () => ({ refs: [], lent: {} }),
       run: R,
+      keys: R,
       keyOf: () => undefined,
       lost: (id) => freed.push(id),
     })
@@ -1354,7 +1360,7 @@ async function harness(
     stallMs?: number
     cancel?: (ids: readonly string[]) => void
     lost?: (id: string) => void
-    sent?: Map<string, number>
+    keys?: string | undefined
     warn?: (m: string) => void
     status?: (m: string) => void
     warmUp?: (size: string) => number | undefined
@@ -1394,6 +1400,7 @@ async function harness(
     artifacts: store.artifacts,
     cacheFacts: async () => cache.facts,
     run: R,
+    keys: R,
     keyOf,
     // As `dte()`'s, with no size to ask: every task expected, history as `need` and `tail` say.
     planner: () =>
@@ -4055,15 +4062,14 @@ it('runs again each task that could not read a dependency sent again for them', 
   }
 })
 
-// `vx watch` runs again under one run id: its next run sent a task under
-// the last run's run key, which a remote holds the first bytes of
-// (2026-10-24).
-it('counts a task’s sends across the runs that share a sent map', async () => {
-  const sent = new Map<string, number>()
+// `VX_DTE_RUN` exported once names each `vx run` after it, and `vx watch`
+// runs again under one: the next run's task was saved under the last one's run
+// key, which a remote holds the first bytes of, and brought those home.
+it('never gives two runs with one run id the same run key', async () => {
   const keys: string[] = []
   for (let i = 0; i < 2; i++) {
     const h = await harness(new Map([node('t')]), undefined, undefined, undefined, undefined, {
-      sent,
+      keys: undefined,
     })
     try {
       const a = await h.worker(1)
@@ -4075,7 +4081,7 @@ it('counts a task’s sends across the runs that share a sent map', async () => 
       await h.stop()
     }
   }
-  expect(keys).toEqual([runKey(R, 't'), runKey(R, 't', 1)])
+  expect(new Set(keys).size).toBe(2)
 })
 
 it('sends a task to the worker that holds its dependency’s outputs', async () => {
@@ -5463,6 +5469,54 @@ it('a worker lays a dependency’s outputs exactly as its entry holds them', asy
       'p/dist/a.txt\np/dist/types/t.d.ts\n',
     ])
   } finally {
+    await served.stop()
+  }
+})
+
+// Given to the run alone, a worker's upload limit refused what the run
+// allowed, and its tasks got the default grace.
+it('a worker takes the settings the run’s environment names, no other variable', async () => {
+  const names = ['VX_CACHE_ARTIFACT_CEILING', 'VX_RUN_KILL_GRACE', 'VX_OTHER']
+  const was = names.map((n) => [n, process.env[n]] as const)
+  const root = await tmp()
+  const served = servedRelay()
+  try {
+    process.env['VX_CACHE_ARTIFACT_CEILING'] = '10MiB'
+    delete process.env['VX_RUN_KILL_GRACE']
+    const h = await harness(new Map([node('t')]))
+    const a = await h.worker(1)
+    const hello = (await a.poll()).map((m) => m.body as { settings?: object })
+    expect(hello[0]!.settings).toEqual({ VX_CACHE_ARTIFACT_CEILING: '10MiB' })
+    await h.stop()
+
+    delete process.env['VX_CACHE_ARTIFACT_CEILING']
+    const o = sealOrchestrator(
+      await join(served.url, R, 'orchestrator', null, undefined),
+      R,
+      secretProof('s'),
+    )
+    const code = runWorker({
+      relay: served.url,
+      run: R,
+      root,
+      token: async () => undefined,
+      proof: secretProof('s'),
+      artifacts: () => fakeArtifacts().artifacts,
+    })
+    const body = flat(await o.poll())[0]!.body as { id: string }
+    await o.send(body.id, {
+      type: 'welcome',
+      name: 'a',
+      cache: { refs: [], lent: {} },
+      settings: { VX_RUN_KILL_GRACE: '200ms', VX_OTHER: 'x' },
+    })
+    await o.send(body.id, { type: 'exit' })
+    expect(await code).toBe(0)
+    expect(names.map((n) => process.env[n])).toEqual([undefined, '200ms', undefined])
+  } finally {
+    for (const [n, v] of was)
+      if (v === undefined) delete process.env[n]
+      else process.env[n] = v
     await served.stop()
   }
 })
@@ -6943,6 +6997,7 @@ it('fails a task whose key folds a file the run’s tree lacks, naming it', asyn
       artifacts: fakeArtifacts().artifacts,
       cacheFacts: async () => ({ refs: [], lent: {} }),
       run: R,
+      keys: R,
       keyOf: () => undefined,
     })
     const req = (taskId: string, ...paths: string[]) =>
@@ -6997,6 +7052,7 @@ it('fails a task whose project the run’s tree lacks, naming it', async () => {
       artifacts: fakeArtifacts().artifacts,
       cacheFacts: async () => ({ refs: [], lent: {} }),
       run: R,
+      keys: R,
       keyOf: () => undefined,
     })
     await expect(
@@ -7037,6 +7093,7 @@ it('fails a task whose project is in a submodule, naming it', async () => {
       artifacts: fakeArtifacts().artifacts,
       cacheFacts: async () => ({ refs: [], lent: {} }),
       run: R,
+      keys: R,
       keyOf: () => undefined,
     })
     for (const dir of ['vendor/s', 'vendor/s/pkg'])
@@ -7453,6 +7510,7 @@ it('refuses a worker whose checkout changed a tracked file', async () => {
       artifacts: fakeArtifacts().artifacts,
       cacheFacts: async () => ({ refs: [], lent: {} }),
       run: R,
+      keys: R,
       keyOf: () => undefined,
     })
     const code = runWorker({
@@ -7509,6 +7567,7 @@ it('takes a key that reads a dependency’s outputs, which its worker restores',
       artifacts: fakeArtifacts().artifacts,
       cacheFacts: async () => ({ refs: [], lent: {} }),
       run: R,
+      keys: R,
       keyOf: () => undefined,
     })
     const req = (...paths: string[]) =>
@@ -7561,6 +7620,7 @@ it('names the submodule of a keyed file the run’s tree holds only as a gitlink
       artifacts: fakeArtifacts().artifacts,
       cacheFacts: async () => ({ refs: [], lent: {} }),
       run: R,
+      keys: R,
       keyOf: () => undefined,
     })
     const req = {
@@ -8040,6 +8100,7 @@ it('removes a worker’s removed outputs only where no link leads elsewhere', as
     artifacts: store.artifacts,
     cacheFacts: async () => ({ refs: [], lent: {} }),
     run: R,
+    keys: R,
     keyOf: () => undefined,
     warn: (m) => said.push(m),
   })

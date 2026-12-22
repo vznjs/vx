@@ -28,6 +28,7 @@ import {
   type TaskNode,
 } from '@vzn/vx'
 import {
+  SETTINGS,
   bytesOf,
   CHANGED_NAMED,
   HOST_ENV,
@@ -189,14 +190,14 @@ export interface OrchestratorOptions {
   readonly artifacts: TaskArtifacts
   /** What workers read the cache under (`ExecutorContext.cacheFacts`). */
   readonly cacheFacts: () => Promise<CacheFacts>
-  /** The run id, which a task's run key is made of. */
+  /** The run id. */
   readonly run: string
   /**
-   * Sends of each task under `run`, kept by whoever outlives this run:
-   * `vx watch` runs again under one run id, and a send counted from 0
-   * again took the last run's run key (2026-10-24).
+   * What a task's run key is made of. Absent, drawn for this run: `VX_DTE_RUN`
+   * exported once names each `vx run` after it, as `vx watch` runs again under
+   * one, and a remote keeps the first bytes put under a key.
    */
-  readonly sent?: Map<string, number>
+  readonly keys?: string | undefined
   /** A task's cache key, once the run computed it (a hit's too); undefined when it has none. */
   readonly keyOf: (taskId: string) => string | undefined
   /** Worker `id` (its label) was lost, or never started: room for another. */
@@ -324,7 +325,8 @@ export class Orchestrator extends RunReport<Worker> {
   /** Where each task last ran and its times around its command, for the run's graph. */
   private readonly ranAs = new Map<string, { worker: Worker; restoreMs: number; saveMs: number }>()
   /** How many times each task was sent: its run key is one per send. */
-  private readonly sent: Map<string, number>
+  private readonly sent = new Map<string, number>()
+  private readonly keys: string
   /** Each hit's key, once on a remote a worker reads (`TaskArtifacts.share`). */
   private readonly shared = new Map<string, Promise<boolean>>()
   /** Keys a worker could not read, sent again over the remotes' copy: once each, whether one reached a remote. */
@@ -388,7 +390,7 @@ export class Orchestrator extends RunReport<Worker> {
 
   constructor(private readonly o: OrchestratorOptions) {
     super()
-    this.sent = o.sent ?? new Map()
+    this.keys = o.keys ?? crypto.randomUUID()
     // A root that is gone fails the run's own reads first.
     this.realRoot = (() => {
       try {
@@ -1596,7 +1598,7 @@ export class Orchestrator extends RunReport<Worker> {
     const orders = jobs.map((job): { job: Job; order: RunOrder } => {
       const { req } = job
       const deps: DepOrder[] = []
-      const made: (DepFiles & { task: string })[] = []
+      const made: string[] = []
       // Every one, held there or not: the worker restores each key once, and
       // one it was sent but gave back it never ran or restored.
       for (const id of job.up ?? upstream(nodes, req.taskId)) {
@@ -1610,8 +1612,7 @@ export class Orchestrator extends RunReport<Worker> {
             (this.ranOn.get(id) === a.id &&
               this.savedAs.has(id) &&
               this.savedAs.get(id) === this.o.keyOf(id)))
-        const u = here ? this.made(nodes, id) : undefined
-        if (u !== undefined) made.push({ task: id, ...u })
+        if (here && this.made(nodes, id) !== undefined) made.push(id)
         const d = this.dep(nodes, id)
         const key = this.savedAs.get(id) ?? this.upstreamKeys.get(id) ?? this.o.keyOf(id)
         if (d === undefined || key === undefined) continue
@@ -1628,7 +1629,7 @@ export class Orchestrator extends RunReport<Worker> {
         task: req.taskId,
         // Unsaved: under the run's own key, as an uncached task's.
         ...(req.cacheKey === undefined || req.unsaved === true ? {} : { key: req.cacheKey }),
-        runKey: runKey(this.o.run, req.taskId, this.sends(req.taskId)),
+        runKey: runKey(this.keys, req.taskId, this.sends(req.taskId)),
         // A held key keeps its entry, and restored here it replaced the
         // forced run's fresh bytes with the ones it bypassed (2026-10-25).
         ...(req.refresh === true ? { fresh: true as const } : {}),
@@ -2450,6 +2451,7 @@ export class Orchestrator extends RunReport<Worker> {
               type: 'welcome',
               name: label,
               cache,
+              ...settingsGiven(),
             } satisfies ToWorker),
           )
           .catch(this.unsent('welcome', label)),
@@ -2959,6 +2961,15 @@ function result(r: WiredResult, log: readonly CapturedChunk[]): ExecuteResult {
  */
 function shareOf(share: unknown): number {
   return typeof share === 'number' && share > 0 && share <= 1 ? Math.max(0.05, share) : 1
+}
+
+/** The `SETTINGS` this run's environment names, for its workers. */
+function settingsGiven(): { settings?: Record<string, string> } {
+  const set = SETTINGS.flatMap((n) => {
+    const v = process.env[n]
+    return v === undefined || v === '' ? [] : [[n, v] as const]
+  })
+  return set.length === 0 ? {} : { settings: Object.fromEntries(set) }
 }
 
 /** What a task that is not a cache hit to be is saved under: of this run, task and send, so no lookup ever finds it. */

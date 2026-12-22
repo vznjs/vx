@@ -37,6 +37,13 @@ export interface DepOrder {
   nested: string[]
 }
 
+/**
+ * The settings a worker applies itself, from its own environment and its
+ * checkout's `.vx/workspace`: given to the run's alone, a worker's upload
+ * limit refused what the run allowed. A task's own travel in its order.
+ */
+export const SETTINGS = ['VX_CACHE_ARTIFACT_CEILING', 'VX_RUN_KILL_GRACE'] as const
+
 /** One task a worker is sent. */
 export interface RunOrder {
   task: string
@@ -55,10 +62,10 @@ export interface RunOrder {
   /** The tasks it depends on, transitively, whose files the worker does not hold yet. */
   deps: DepOrder[]
   /**
-   * Its upstreams whose run the run took ran on this worker, with their
-   * declared outputs: a file they wrote is no stray or edit of its own.
+   * Its upstreams whose run the run took ran on this worker, by name: a file
+   * they wrote is no stray or edit of its own.
    */
-  made?: Pick<DepOrder, 'task' | 'project' | 'outputs'>[]
+  made?: string[]
   /** Workspace-relative projects inside `project`, whose files are not its outputs. */
   nested: string[]
   command: string
@@ -159,6 +166,8 @@ export type ToWorker =
       type: 'welcome'
       name: string
       cache: CacheFacts
+      /** The run's `SETTINGS` its environment names, by variable. */
+      settings?: Record<string, string>
     }
   /** The run's remotes lent again, before the last tokens end. */
   | { type: 'cache'; cache: CacheFacts }

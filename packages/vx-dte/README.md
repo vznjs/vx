@@ -1584,6 +1584,9 @@ platform has no task left.
   `#fragment`. Absent, the adapter's own.
 - `VX_DTE_RELAY`, read when the run starts, beats `relay`, so a pipeline's
   `env` can switch distribution on.
+- Set but empty (`VX_DTE_RELAY=`), it switches distribution off. With
+  `github()` or `gitlab()` and `relay`, every CI job that may ask for a
+  token distributes its `vx run`: a release or deploy job says no this way.
 - `token` answers the relay's bearer token (default `VX_DTE_TOKEN`).
 - It is asked again a minute before the token's `exp`, when it has one.
 - `unmeasured`, `{ cpu, memory }`, is what a task with no measure keeps

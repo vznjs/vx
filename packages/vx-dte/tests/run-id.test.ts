@@ -55,6 +55,19 @@ it('takes VX_DTE_RELAY set after dte() was made, at the run', () => {
   )
 })
 
+// A release or deploy job with id-token: write distributed too, and failed:
+// no job had a way to say no.
+it('runs here with VX_DTE_RELAY set but empty, whatever else names a run', () => {
+  process.env['ACTIONS_ID_TOKEN_REQUEST_URL'] = 'https://token.example'
+  process.env['ACTIONS_ID_TOKEN_REQUEST_TOKEN'] = 'req-token'
+  process.env['GITHUB_REPOSITORY_ID'] = '1'
+  process.env['VX_DTE_RUN'] = crypto.randomUUID()
+  process.env['VX_DTE_RELAY'] = ''
+  expect(subscribed({ relay: 'https://r', adapter: keyless })).toEqual([])
+  delete process.env['VX_DTE_RUN']
+  expect(subscribed({ relay: 'https://r', adapter: keyless })).toEqual([])
+})
+
 // `export VX_DTE_RUN=$(uuidgen)` on a machine without uuidgen set it empty,
 // and the run stayed on this machine without a word.
 it('refuses VX_DTE_RUN set but empty or blank, naming how to set it', () => {
