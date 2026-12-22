@@ -133,7 +133,7 @@ Bun.spawn = (cmd, opts) => {
       `import { appendFileSync } from 'node:fs'
 const spawn = Bun.spawn
 Bun.spawn = (cmd, opts) => {
-  appendFileSync(${JSON.stringify(log)}, String(cmd.at(-1) === 'vx-group-guard' ? cmd.at(-1) : (opts?.argv0 ?? cmd[0])) + '\\n')
+  appendFileSync(${JSON.stringify(log)}, String(cmd[3] === 'vx-group-guard' ? cmd[3] : (opts?.argv0 ?? cmd[0])) + '\\n')
   return spawn(cmd, opts)
 }
 `,
