@@ -18,6 +18,10 @@ Pick the vx you run, from `vx --version`. The list keeps only the releases after
 
 <Deeper level="details" title="In the next release">
 
+### Tell a sink a task with no cache is no miss
+
+Telemetry `cacheSource` of a task with no cache: `miss` → `no-cache` (`TELEMETRY_SCHEMA_VERSION` 5); only a custom sink needs a change.
+
 ### Drop the migration from Vite Task
 
 `vx-migrate --from vite-task` → removed; a repo with `vite-plus` migrates from its package.json scripts.

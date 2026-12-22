@@ -114,6 +114,8 @@ The run sends the timings of the tasks it ran while it goes, each task once (the
 
 A persistent task sends none: its time is to ready, and local history keeps no row of it either.
 
+A task the run passed arguments to (`vx run test -- one.test.ts`) sends its outcome and no timing: it took a part of the task's time.
+
 It uploads once 50 tasks have finished, or 10 s after the first of them, one upload at a time.
 
 Under DTE the orchestrator sends them. Each worker's measurements go with the last upload, as the last task ends, beside core's own end of run.
@@ -160,7 +162,7 @@ The same upload carries the flaky record. That is each cached task the run ran, 
 
 A task built on a dependency `--exclude-dependencies` left out is left out: its result is not its key's.
 
-The server names a task flaky when one key failed and later passed, or a run saw it flake, on any branch of the repository.
+The server names a task flaky when one key failed, passed and failed again, or a run saw it flake, on any branch of the repository. A key that failed and then passed has recovered, as after an outage.
 
 The run's query answers which of its tasks are flaky. Core gives such a task one retry when it fails, as it does a task its local history knows as flaky.
 
@@ -245,6 +247,8 @@ This plugin's `admit` hook packs the finer numbers, and core never learns them.
 
 Each task's reservation is the largest peak RSS in the window, times a headroom (1.25), rounded up to a multiple of 64 MB.
 
+A failed execution's peak counts too, so a task killed for memory is kept apart on the next run.
+
 Cores are never learned, only declared. The parallelism a build shows is what the machine let it have.
 
 Reserving the solo reading packed 92 real builds two wide on four cores, for a 21% longer run.
@@ -254,7 +258,11 @@ A task is admitted while its reservation and those of everything running beside 
 - cores are the run's worker count;
 - memory is what this process may use: the machine's total, capped by the cgroup limit a container runs under.
 
-A task over a whole budget runs alone.
+A server that is up holds its reservation until nothing in the run needs it. History learns none for a server, so declare it in `reservations`. With no other task running, one always starts beside it.
+
+A task over a whole budget runs alone, or beside such a server.
+
+When a task that does not fit has the longest chain left, longer than all other work spread over the machine, its room is held: nothing else starts into it.
 
 A task with no execution in the window reserves nothing and runs freely, as it would with no plugin. A spike or a refactor ages out with the window.
 
@@ -281,6 +289,8 @@ A key other than `cpus` and `memory` there, or other than `headroom` in `resourc
 </details>
 
 `vx history [--format pretty|json]` shows what the plugin learned per task and the reservation it will pack, with the budgets it packs into.
+
+A task that last ran before the window shows its time, which still orders a run, with 0 runs. An id in `reservations` or `assume` that no task has is named in a warning.
 
 It is a verb this plugin adds; `--help` prints its usage. Like a run, it reads each task as it is now: runs of an earlier command are not counted.
 

@@ -13,6 +13,7 @@ import {
   isExecutorFallback,
   type OutputsMissingFacts,
   maskCaptured,
+  runTime,
   type SandboxViolation,
   signalExitCode,
 } from '../exec/index.js'
@@ -52,7 +53,12 @@ import { buildRequest } from './attempt-request.js'
 import { backdateUnsaved } from './input-recheck.js'
 import { bracketLiteralHint, reachedFolders, unicodeFormHint, wholeTreeOf } from './miss-save.js'
 import type { MissRun, PriorAttempt } from './miss-run.js'
-import { executorLabel, nameExecutorFailure, watchedExecute } from './plugin-host.js'
+import {
+  executorFailedOn,
+  executorLabel,
+  nameExecutorFailure,
+  watchedExecute,
+} from './plugin-host.js'
 import { lockedDirGone } from './projects.js'
 import {
   commandWriteReach,
@@ -62,7 +68,7 @@ import {
   withheldLinkLine,
 } from '../sandbox/index.js'
 import { sandboxFix } from '../sandbox/index.js'
-import { shellVerdict, unpassedEnv } from './shell-verdict.js'
+import { programMissing, shellVerdict, unpassedEnv } from './shell-verdict.js'
 import { forgetUndeclaredWrites, taskBinDirs, timeoutOwner } from './task-process.js'
 import { failServer } from './persistent.js'
 import type { OutcomeTiming, TaskOutcome } from '../graph/index.js'
@@ -145,7 +151,16 @@ export async function runAttempts(
     )
   for (;;) {
     m.attempt++
-    const a = await runAttempt(m, prior, spentMs)
+    const begun = runTime()
+    const a = await runAttempt(m, prior, spentMs).catch((err: unknown) => {
+      const failure = executorFailedOn(err)
+      if (failure !== undefined) {
+        failure.hash = hash
+        failure.durationMs = spentMs + Math.round(runTime() - begun)
+        failure.timing = timing()
+      }
+      throw err
+    })
     // Never started: skipped, as fail-fast skips a task not yet dispatched;
     // on the run's stop, not run, as the scheduler ends one it never dispatched.
     if (a.unbegun)
@@ -247,7 +262,7 @@ export async function runAttempts(
     }
 
     // A known flake gets the one retry its config did not ask for; a
-    // timeout always fails, and a task whose key names nothing (no cache
+    // timeout always fails, a program that is not there still is not, and a task whose key names nothing (no cache
     // block, or keyed on a keyless upstream) has no record to know it by.
     // None over a found file it changed: no copy was kept to start from.
     if (
@@ -257,6 +272,7 @@ export async function runAttempts(
       result.timedOut !== true &&
       policy.cacheable &&
       policy.keylessBy === undefined &&
+      m.unstarted !== true &&
       args.run.failFast?.aborted !== true &&
       args.run.knownFlaky?.(node, hash) === true &&
       m.guard.foundIntact()
@@ -639,8 +655,9 @@ async function classifyExit(
     args.run.stopSignal?.aborted !== true
   )
     await new Promise((resolve) => setTimeout(resolve, 0))
+  m.unstarted = res.spawnFailed === true ? true : undefined
   if (!res.timedOut && res.spawnFailed !== true && args.run.stopSignal?.aborted !== true) {
-    const verdict = shellVerdict({
+    const shell = {
       code,
       command: policy.exec.command,
       cwd: node.projectDir,
@@ -648,7 +665,10 @@ async function classifyExit(
       signal: res.signal,
       hidden: sandbox && ((f: string) => !sandboxReads(sandbox, f)),
       definedPath: policy.exec.env?.define?.['PATH'],
-    })
+    }
+    const verdict = shellVerdict(shell)
+    // Elsewhere the program is looked up on that machine, not here.
+    if (args.executor.capabilities?.remote !== true && programMissing(shell)) m.unstarted = true
     // The line quotes the command's first word, which a config may have
     // built from a secret: masked as the task's own output is.
     if (verdict !== undefined)

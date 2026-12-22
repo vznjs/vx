@@ -60,8 +60,8 @@ export interface TaskHistory {
    *  the one rule `vx why`'s all-time query also applies). */
   failureMode: FailureMode
   /**
-   * The largest peak RSS of any successful execution in the window; undefined
-   * when none reported (hits never do). The floor a learned memory reservation
+   * The largest peak RSS of any execution in the window, a failed one's too;
+   * undefined when none reported (hits never do). The floor a learned memory reservation
    * packs on.
    */
   maxPeakRssBytes?: number
@@ -221,9 +221,9 @@ export class LocalHistoryProvider implements LocalHistory {
 
   private load(wanted: ReadonlySet<string> | null): HistoryTable {
     const out = new Map<string, TaskHistory>()
-    // This read counts hits: the kept ones are written out first.
-    expandHits(this.db)
+    // This read counts hits: the window's kept ones are written out first.
     const floor = this.floor()
+    expandHits(this.db, { fromId: floor })
 
     // `skipped` rows are excluded: never executed, they belong in no rate or
     // duration. Percentiles cover executed successes; rates count every
@@ -239,8 +239,7 @@ export class LocalHistoryProvider implements LocalHistory {
         SUM(CASE WHEN r.status = 'success' AND r.attempts > 1 THEN 1 ELSE 0 END) AS retried,
         GROUP_CONCAT(CASE WHEN (r.cache_hit IS NULL OR r.cache_hit = 0) AND r.status = 'success'
                           THEN r.duration_ms END) AS ds,
-        MAX(CASE WHEN (r.cache_hit IS NULL OR r.cache_hit = 0) AND r.status = 'success'
-                 THEN r.peak_rss_bytes
+        MAX(CASE WHEN (r.cache_hit IS NULL OR r.cache_hit = 0) THEN r.peak_rss_bytes
                  WHEN r.cache_hit = 1 THEN e.peak_rss_bytes END) AS rss,
         -- A hit's producer use only where no run here measured it (resourcesFor).
         COALESCE(
@@ -544,11 +543,13 @@ export class LocalHistoryProvider implements LocalHistory {
     }
     const executed = this.db
       .query(
+        // A failure's peak counts, its time and cores do not: a task killed for
+        // memory kept no reservation, and was killed beside the same tasks again.
         `SELECT r.project, r.task${this.byDef}, MAX(r.peak_rss_bytes) AS rss,
-           AVG(CASE WHEN r.cpu_ms IS NOT NULL AND r.duration_ms > 0
+           AVG(CASE WHEN r.status = 'success' AND r.cpu_ms IS NOT NULL AND r.duration_ms > 0
                     THEN ${NEED_SQL} END) AS cpu
          FROM main.runs r
-         WHERE r.id >= ? AND r.status = 'success' AND (r.cache_hit IS NULL OR r.cache_hit = 0)
+         WHERE r.id >= ? AND r.status IN ('success', 'failed') AND (r.cache_hit IS NULL OR r.cache_hit = 0)
          GROUP BY r.project, r.task${this.byDef}`,
       )
       .all(floor) as Executed[]
@@ -723,7 +724,11 @@ export class LocalHistoryProvider implements LocalHistory {
       out.set(id, {
         p50DurationMs: had?.p50DurationMs,
         maxCpuParallelism: r.cpu,
-        ...(r.rss !== null ? { maxPeakRssBytes: r.rss } : {}),
+        // The larger peak: one seen here may be a task killed for memory, which
+        // sends the server nothing.
+        ...(r.rss !== null || had?.maxPeakRssBytes !== undefined
+          ? { maxPeakRssBytes: Math.max(r.rss ?? 0, had?.maxPeakRssBytes ?? 0) }
+          : {}),
         // A saturation measured here wins.
         ...(r.sc !== null ? { saturatedCores: r.sc } : {}),
         ...(r.sm !== null ? { saturatedMemoryBytes: r.sm } : {}),
@@ -759,11 +764,12 @@ export class LocalHistoryProvider implements LocalHistory {
    * of the whole table was 270 ms at 2M rows.
    */
   recentTaskIds(): string[] {
-    // This read counts hits: the kept ones are written out first.
-    expandHits(this.db)
+    // This read counts hits: the window's kept ones are written out first.
+    const floor = this.floor()
+    expandHits(this.db, { fromId: floor })
     const rows = this.db
       .query('SELECT DISTINCT project, task FROM main.runs WHERE id >= ? ORDER BY project, task')
-      .all(this.floor()) as { project: string; task: string }[]
+      .all(floor) as { project: string; task: string }[]
     return rows.map((r) => `${r.project}#${r.task}`)
   }
 

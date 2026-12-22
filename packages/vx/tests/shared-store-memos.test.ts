@@ -69,17 +69,17 @@ it('a blob size one worktree learned is known to another', () => {
   expect(worktree('b').memo.knownBlobSizes(['oid1', 'oid2'])).toEqual(new Map([['oid1', 5]]))
 })
 
-it('a key that passed in one worktree and fails in another is flaky there', () => {
+it('a key that failed and passed in one worktree and fails in another is flaky there', () => {
   const a = worktree('a')
   const b = worktree('b')
-  runHistory(a).recordRuns([outcome('success')])
+  runHistory(a).recordRuns([outcome('failed'), outcome('success')])
   const cand = { project: 'p', task: 't', hash: 'K', status: 'failed' as const, attempts: 1 }
   expect(detectFlaky(indexDb(b), [cand])).toEqual([
-    { ...cand, taskId: 'p#t', passes: 1, failures: 1 },
+    { ...cand, taskId: 'p#t', passes: 1, failures: 2 },
   ])
   runHistory(b).recordRuns([outcome('failed')])
   expect(flakyTasks(indexDb(a))).toEqual([
-    { taskId: 'p#t', project: 'p', task: 't', keys: 1, passes: 1, failures: 1 },
+    { taskId: 'p#t', project: 'p', task: 't', keys: 1, passes: 1, failures: 2 },
   ])
 })
 
@@ -87,7 +87,7 @@ it("a hit is kept only as its key's first pass: a warm run on passed keys writes
   const a = worktree('a')
   const b = worktree('b')
   // An entry with no executed row (adopted from its artifact, or older than
-  // the record): its first hit is the pass a later failure relapses from.
+  // the record): its first hit is the pass a later failure's note counts.
   runHistory(a).recordRuns([outcome('cache-hit')])
   runHistory(b).recordRuns([outcome('cache-hit'), outcome('cache-hit-remote')])
   runHistory(a).recordRuns([outcome('success', 'J'), outcome('cache-hit-remote', 'J')])
@@ -101,10 +101,9 @@ it("a hit is kept only as its key's first pass: a warm run on passed keys writes
     { status: 'cache-hit', hash: 'K' },
     { status: 'success', hash: 'J' },
   ])
+  // One failure after that pass is no flake.
   runHistory(b).recordRuns([outcome('failed')])
-  expect(flakyTasks(indexDb(a))).toEqual([
-    { taskId: 'p#t', project: 'p', task: 't', keys: 1, passes: 1, failures: 1 },
-  ])
+  expect(flakyTasks(indexDb(a))).toEqual([])
 })
 
 it('worktrees recording in parallel on one store lose no outcome or blob size and never fail busy', async () => {

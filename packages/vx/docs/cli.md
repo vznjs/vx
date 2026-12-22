@@ -1891,6 +1891,8 @@ and a failed task gets an error annotation.
 - A sandboxed task names its violation count, as every surface labels a failure.
 - A command that exited 0 and failed on its violations alone:
   `failed (exited 0, 1 sandbox violation)`.
+- A task whose executor plugin threw: `failed (executor failed)`. The
+  line above it holds the plugin's error.
 - In every output mode there, a task's own text (a frame, a server's
   output since ready) is fenced in `::stop-commands::`.
 - So a line it prints never becomes a workflow command.
@@ -5525,7 +5527,7 @@ the JSON keeps them absolute.
 | `cache versions`   | the key prefix and index schema a bug report needs       |
 | `cache entries`    | how many entries, and their size                         |
 | `task runs (24h)`  | task runs in the last day, and how many were hits        |
-| `flaky tasks`      | tasks that failed on inputs they had passed on           |
+| `flaky tasks`      | tasks that failed, passed and failed on the same inputs  |
 | `sandbox`          | whether the sandbox can start here                       |
 | `settings`         | settings a variable, the workspace or a plugin changed   |
 | `orphans`          | cache files the index has no row for                     |
@@ -5619,8 +5621,8 @@ unreported`: the sandbox works but cannot report the reads it denies.
 
 - `flaky tasks` is the standing list a run's flaky notes add to, most
   failures first, with the outcomes over those keys.
-- A task is listed when its history holds a cache key that failed after
-  it had passed.
+- A task is listed when its history holds a cache key that failed,
+  passed and failed again.
 - The history is all of it: a run never prunes it, and a bounded
   `vx cache clean` drops what is over 30 days old.
 - A cache hit counts as a pass: it replayed one.
@@ -6214,6 +6216,8 @@ vx last --sql "SELECT task, AVG(peak_rss_bytes) FROM runs GROUP BY task"
 
 - `vx last 01a20a09-aa59`: a unique prefix of the id is enough.
 - A prefix several runs share fails and lists them.
+- A run killed outright (`kill -9`, out of memory) records nothing. Bare
+  `vx last` says so above the run before it, until the next run starts.
 - An unknown run id fails and points at `--list`. A stopped run's id says
   the run was stopped.
 
@@ -6297,7 +6301,9 @@ then one row per task on the run's own grid. It reads as the run did.
 - `timed out`, `never ready: exited`.
 - `src/a.ts changed during the run`: an `inputs.stability.severity:
 'error'` failure, read from its kept output.
-- `2 sandbox violations`.
+- `executor failed` when the plugin it was placed on threw.
+- `2 sandbox violations`; `exited 0, 2 sandbox violations` when they alone
+  failed it (its `exitCode` is the command's 0).
 - `after @demo/ui#build failed`, `after @demo/ui#test aborted`: a
   skipped task. Rows older than those columns read as before.
 - `after @demo/ui#test did not pass`: skipped behind a task with no row
@@ -6450,7 +6456,7 @@ log in its cache entry, so a passing task's log reads too.
   one store at once: it holds the later run's output.
 - No log kept: an uncached task that passed, a cached one its run did
   not save (`not saved` in the footer), a skip, or a failed task past the
-  newest 50 failed runs. Only then does stderr name the 50.
+  newest 50 failed runs, up to 8 MB (stderr says so).
 - Then stdout is empty and stderr says so, exit 0.
 - `c#after did not run: c#gate blocked it (vx last --log c#gate)`: a
   skip names what blocked it.
@@ -6508,7 +6514,7 @@ vx last --stats test               # test, in every project
 | pass rate    | share of runs that passed                      |
 | hit rate     | share of runs served from cache                |
 | failure mode | `stable`, `flaky-recoverable` or `flaky-fatal` |
-| peak RSS     | the largest peak memory of a passing run       |
+| peak RSS     | the largest peak memory of a run               |
 | cpu          | the mean CPU parallelism of passing runs       |
 
 <details class="vx-deeper" data-level="3">
@@ -6518,10 +6524,11 @@ vx last --stats test               # test, in every project
 - p50 and p99 read one set of timings, the ones the forecast reads: the
   task's last five on the branch, else on any branch.
 - A hit counts what its producing run used.
-- Peak RSS and cpu leave out failed runs: one may stop early, so its use
-  is not what the task needs to pass.
-- A task with only failed runs shows `—` there; its run's own table shows
-  what it used.
+- Cpu leaves out failed runs: one may stop early, so its use is not what
+  the task needs to pass. A task with only failed runs shows `—` there.
+- Peak RSS counts them: a task that ran out of memory needed that much.
+- Failure mode counts a flake any checkout of the repository recorded, as
+  a run and `vx info` do.
 - Units match the run grid: `3.6MB`, cpu `127%`, `—` where unknown.
 - On a narrow terminal, columns go in this order: cpu, peak RSS, p99, hit
   rate, failure mode, runs. Task, p50 and pass rate stay.
@@ -6686,7 +6693,8 @@ milliseconds.
 - History keeps every run until a bounded `vx cache clean` drops what is
   over 30 days old.
 - `steps`, `warnings` and `failures` keep the newest 50 runs that had
-  any.
+  any; `failures` also keeps at most 8 MB of output, the newest run's
+  always.
 - The tables are vx's own and change with `SCHEMA_VERSION`. Read
   `sqlite_schema` rather than assume.
 
@@ -6735,8 +6743,8 @@ milliseconds.
 
 ### JSON
 
-`--format json` emits `{ invocation, tasks, steps, warnings }` for
-scripts. `--list --format json` prints an array of the same
+`--format json` emits `{ invocation, tasks, steps, warnings, killedAfter }`
+for scripts. `--list --format json` prints an array of the same
 `invocation` objects, newest first.
 
 A failed task's row adds its output and the files it names, so an agent
@@ -6747,6 +6755,8 @@ reads why without the terminal.
 <div class="vx-deeper-body">
 
 - `steps` and `warnings`: only when the run kept some.
+- `killedAfter`: `{ pid, startedAt }` of a later run that was killed, only
+  on the latest run.
 - `dir`: the failed task's project folder from the root, `.` for the root.
   Relative paths in its output start there.
 - `output`: its output as plain text, the first 8 KiB and last 56 KiB,
@@ -6765,7 +6775,7 @@ reads why without the terminal.
 - It never names inputs: a grant is access, never the key.
 - `inputMoved`: the input that changed during the run, for a task failed
   by `inputs.stability.severity: 'error'`.
-- These live in cache.db's `failures` rows, the newest 50 failed runs.
+- These live in cache.db's `failures` rows, the newest 50 failed runs, up to 8 MB.
 - Past those, or when the write was refused, a failed row reads
   `output: ''` and `locations: []`.
 
@@ -7538,24 +7548,28 @@ history alone:
             [38;2;34;197;94msuccess[0m [2mmiss[0m      [2m+124ms[0m   [38;2;203;213;225m914ms[0m   [2m60%[0m  [2m132MB[0m      [2m0B[0m       [2m0[0m [2mlocal[0m          [38;2;244;114;182m@demo/web[0m[2m#[0m[38;2;96;165;250mtest[0m [2mflaky - failed 1× before · 2 attempts[0m
 ```
 
-A task is flaky when the same cache key failed after it had passed, or
-when it passed only on a retry in this run.
+A task is flaky when the same cache key failed, passed and failed again,
+or when it passed only on a retry in this run.
 
 <details class="vx-deeper" data-level="3">
 <summary><span class="vx-deeper-badge vx-deeper-details">Details</span> <span class="vx-deeper-title">Every rule</span></summary>
 <div class="vx-deeper-body">
 
-- This run counts. A cache hit is a pass: it replayed one.
+- This run counts. A cache hit does not: it replays an earlier pass.
 - A retry: `exec.retries` or `--retries`.
 - A failure on a key that never passed is a break, with no note. Every
   retry of it failed too.
+- One failure after a pass is no flake either: a service may be down.
 - A changed input that fails is what a red run usually means.
 - The first pass after only failures is a recovery (a missing tool
   installed), not a flake.
+- A command that never started (its program is missing) or ran while an
+  input changed says nothing of its key. It is no flake and is not retried
+  as one.
 - "After" is when each task started, not when a worktree sharing the
   record wrote it.
-- Only tasks with `cache: true` are judged: "same inputs, red after
-  green" is a claim only declared inputs can back.
+- Only tasks with `cache: true` are judged: "same inputs, another
+  result" is a claim only declared inputs can back.
 - A task without them keys on its config alone. If it needed a retry,
   its row says only `2 attempts`.
 - It is judged as the task finishes, so the row carries it.

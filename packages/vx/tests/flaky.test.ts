@@ -5,7 +5,7 @@
 // not: a first pass after failures (a recovery), a hit (nothing executed)
 // and a failure on a changed key (a break).
 
-import { rm, unlink, writeFile } from 'node:fs/promises'
+import { chmod, rename, rm, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
@@ -67,7 +67,7 @@ describe('flaky-task detection (e2e)', () => {
   })
 
   it(
-    'a pass, then a failure on the same key: its row and vx info say so',
+    'a failure, a pass and a failure on the same key: its row and vx info say so',
     async () => {
       const red = await vx(root, ['run', 'test', '--all'])
       expect(red.code).toBe(1)
@@ -185,6 +185,81 @@ describe('a task with no cache block', () => {
         expect(lastRun(root)[0]!.hash).toBe(greenHash)
         const json = JSON.parse((await vx(root, ['info', '--format', 'json'])).text)
         expect(json.flakyTasks).toEqual([])
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+    TIMEOUT,
+  )
+})
+
+// The key says what the command ran on, so a run whose command never ran, or
+// ran on other bytes, says nothing of it: a machine with a tool missing put
+// each task on the flaky list, and later gave its real failures a retry.
+describe('a failure that is not the task of its key', () => {
+  const forced = async (root: string): Promise<{ code: number; text: string }> =>
+    vx(root, ['run', 'check', '--all', '--force'])
+  const flaky = async (root: string): Promise<string[]> =>
+    (
+      JSON.parse((await vx(root, ['info', '--format', 'json'])).text) as {
+        flakyTasks: { taskId: string }[]
+      }
+    ).flakyTasks.map((f) => f.taskId)
+
+  it(
+    'a program that went missing is no flake, and one that exits 127 itself is',
+    async () => {
+      const root = await makeWorkspace({ prefix: 'vx-missing-tool-' })
+      try {
+        const dir = await addProject(root, 'app', {
+          config: `export default { tasks: { check: { exec: { command: 'mytool' }, inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true } } }`,
+          files: {
+            'src/a.txt': '1\n',
+            'node_modules/.bin/mytool': '#!/bin/sh\ntest ! -e ../../red || exit 127\n',
+          },
+        })
+        const tool = path.join(dir, 'node_modules', '.bin', 'mytool')
+        await chmod(tool, 0o755)
+        expect((await forced(root)).code).toBe(0)
+        await rename(tool, `${tool}.off`)
+        const missing = await forced(root)
+        expect(missing.code).toBe(1)
+        expect(missing.text).not.toContain('flaky')
+        await rename(`${tool}.off`, tool)
+        const back = await forced(root)
+        expect([back.code, back.text.includes('flaky')]).toEqual([0, false])
+        expect(await flaky(root)).toEqual([])
+        // CONTROL: the program is there and exits 127 itself, twice.
+        await writeFile(path.join(root, 'red'), '')
+        expect((await forced(root)).text).not.toContain('flaky')
+        await unlink(path.join(root, 'red'))
+        expect((await forced(root)).code).toBe(0)
+        await writeFile(path.join(root, 'red'), '')
+        expect((await forced(root)).text).toContain('flaky - passed')
+        expect(await flaky(root)).toEqual(['app#check'])
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'a run an input moved under is no flake',
+    async () => {
+      const root = await makeWorkspace({ prefix: 'vx-moved-' })
+      try {
+        await addProject(root, 'app', {
+          config: `export default { tasks: { check: { exec: { command: 'test ! -e ../../move || echo 2 >> src/a.txt' }, inputs: { files: ['src/**'], stability: { severity: 'error' } }, outputs: { files: [] }, cache: true } } }`,
+          files: { 'src/a.txt': '1\n' },
+        })
+        expect((await forced(root)).code).toBe(0)
+        await writeFile(path.join(root, 'move'), '')
+        const moved = await forced(root)
+        expect(moved.code).toBe(1)
+        expect(moved.text).toContain('changed during the run')
+        expect(moved.text).not.toContain('flaky')
+        expect(await flaky(root)).toEqual([])
       } finally {
         await rm(root, { recursive: true, force: true })
       }

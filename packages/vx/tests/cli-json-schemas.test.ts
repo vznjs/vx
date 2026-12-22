@@ -9,12 +9,13 @@
 // `RunSummaryRow` fails here until its schema says it.
 
 import { Database } from 'bun:sqlite'
-import { readFileSync, readdirSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'bun:test'
-import { applyMigration } from '../src/orchestrator/index.js'
+import { applyMigration, type killedRun } from '../src/orchestrator/index.js'
+import { runLockPath } from '../src/orchestrator/run-lock.js'
 import type {
   InputsConfig,
   TaskOutputs,
@@ -165,6 +166,7 @@ const OUTCOME_VIEW: Required<Omit<OutcomeView, 'isGroup'>> = {
   restoreFailed: true,
   outputsMissing: ['dist/**'],
   sandboxFailed: true,
+  executorFailed: true,
   allowed: true,
   storedDurationMs: 2,
   storedCpuMs: 3,
@@ -248,7 +250,8 @@ beforeAll(async () => {
   expect(vx(['run', 'lib#stamp']).code).toBe(0)
   expect(vx(['run', 'build', '--filter', 'app...']).code).toBe(0)
   expect(vx(['run', 'fail', '--filter', 'app...']).code).toBe(1)
-  // One key that passed, then failed: a flaky task for \`vx info\`.
+  // One key that failed, passed and failed: a flaky task for \`vx info\`.
+  expect(vx(['run', 'lib#flaky']).code).toBe(1)
   await writeFile(path.join(root, 'flag'), '')
   expect(vx(['run', 'lib#flaky']).code).toBe(0)
   await unlink(path.join(root, 'flag'))
@@ -277,6 +280,12 @@ beforeAll(async () => {
   json('last', ['--stats'])
   expect(vx(['run', 'lib#lost']).code).toBe(0)
   json('last', [])
+  // The entry a killed run leaves in the lock: `killedAfter`.
+  const dead = path.join(runLockPath(realpathSync(root)), 'h-99999999-1-1')
+  mkdirSync(path.dirname(dead), { recursive: true })
+  writeFileSync(dead, '')
+  json('last', [])
+  await unlink(dead)
   const held = Bun.spawn({
     cmd: [process.execPath, BIN, 'run', 'lib#hold'],
     cwd: root,
@@ -772,6 +781,9 @@ describe('each schema object is its source type', () => {
     )
     expect(props('last', 'oneOf', '0', 'properties', 'steps', 'items')).toEqual(
       keys<RunStep>({ id: true, durationMs: true, ok: true }),
+    )
+    expect(props('last', 'oneOf', '0', 'properties', 'killedAfter')).toEqual(
+      keys<NonNullable<Awaited<ReturnType<typeof killedRun>>>>({ pid: true, startedAt: true }),
     )
   })
 

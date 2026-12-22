@@ -3,7 +3,7 @@
 // pinned without a run.
 
 import { ui } from '@vzn/vx'
-import type { Budgets, ResourceEstimate } from './index.js'
+import type { Budgets, ResourceEstimate } from './packing.js'
 
 export interface HistoryRow {
   id: string
@@ -18,7 +18,7 @@ export interface HistoryRow {
 const MB = 1024 * 1024
 
 /**
- * The table: every task with an execution in the window or a reservation,
+ * The table: every task with an execution in the window, a known time or a reservation,
  * then a count of the ones with neither. `memoryDeclared` says where the
  * memory budget came from (the option, or what the process may use).
  * Painted as core's tables are (a dim header, each id in its hue).
@@ -29,7 +29,7 @@ export function historyBlock(
   budgets: Budgets,
   memoryDeclared: boolean,
 ): ui.Block {
-  const seen = rows.filter((r) => r.runs > 0 || r.reservation !== null)
+  const seen = rows.filter((r) => r.runs > 0 || r.reservation !== null || r.p50DurationMs !== null)
   const lines: ui.Inline[] = [
     [
       ui.cmd('history:'),

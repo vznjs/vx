@@ -16,8 +16,11 @@ import {
   type CacheSource,
   deriveCacheSource,
   exitCodeOf,
+  failedOnRefusals,
   isCacheHit,
   isGroupTask,
+  isKeyFailed,
+  outputsFailedOf,
   type InputChanges,
   type TaskNode,
   type TaskOutcome,
@@ -31,7 +34,13 @@ import {
   teardownTimeoutMs,
   thrownMessage,
 } from '../util/index.js'
-import { neverStarted, type RunEvent, type RunEventSubscriber } from '../report/index.js'
+import {
+  neverStarted,
+  outcomeLabel,
+  ranNoCache,
+  type RunEvent,
+  type RunEventSubscriber,
+} from '../report/index.js'
 import { freezeDeep } from './read-only.js'
 
 /**
@@ -43,7 +52,7 @@ import { freezeDeep } from './read-only.js'
 export const taskLogMasks = new WeakMap<TaskNode, SecretMask>()
 
 /** Bumped when the record shape changes. Readers MUST check `v`. */
-export const TELEMETRY_SCHEMA_VERSION = 4
+export const TELEMETRY_SCHEMA_VERSION = 5
 
 /** Identifies which run a record belongs to + its captured context. Maps
  *  cleanly onto OTel CI/CD + VCS resource attributes. */
@@ -145,6 +154,12 @@ export interface TaskTelemetry {
   timedOut?: true
   /** On a `failed` task: its `exec.allowFailures` allowed the exit, so it failed no run. Additive. */
   allowed?: true
+  /**
+   * On a `failed` task whose `exitCode` is vx's own, not its command's: why,
+   * as the terminal says it (`cache key not derived`, `exited 0, 2 sandbox
+   * violations`). Additive.
+   */
+  failReason?: string
   /**
    * On a `failed` task whose command exited 0: the declared outputs that
    * matched no file (`exitCode` 1 is vx's, not the command's). Additive.
@@ -871,8 +886,7 @@ export function taskTelemetryOf(o: TaskOutcome): TaskTelemetry {
     project: o.node.projectName,
     task: o.node.taskName,
     status: o.status,
-    // A hit whose restore failed is in no cache column: neither a miss nor a hit.
-    cacheSource: o.restoreFailed === true ? 'none' : deriveCacheSource(o.status),
+    cacheSource: cacheSourceOf(o),
     exitCode: exitCodeOf(o),
     durationMs: o.durationMs,
   }
@@ -887,6 +901,8 @@ export function taskTelemetryOf(o: TaskOutcome): TaskTelemetry {
   if (o.otherPlatform !== undefined) t.otherPlatform = o.otherPlatform
   if (o.timedOut === true) t.timedOut = true
   if (o.allowed === true) t.allowed = true
+  const why = failReasonOf(o)
+  if (why !== undefined) t.failReason = why
   if (o.outputsMissing !== undefined) t.outputsMissing = o.outputsMissing
   if (o.sandbox?.violations !== undefined) t.sandboxViolations = o.sandbox.violations
   if (o.notReady !== undefined) t.notReady = o.notReady
@@ -910,6 +926,29 @@ export function taskTelemetryOf(o: TaskOutcome): TaskTelemetry {
   if (o.timing?.startNs !== undefined) t.wallclockStartNs = o.timing.startNs.toString()
   if (o.timing?.endNs !== undefined) t.wallclockEndNs = o.timing.endNs.toString()
   return t
+}
+
+function cacheSourceOf(o: TaskOutcome): CacheSource {
+  // A failed restore and a key that was never made are in no cache column.
+  if (o.restoreFailed === true || isKeyFailed(o)) return 'none'
+  const source = deriveCacheSource(o.status)
+  return source === 'miss' && ranNoCache(o) ? 'no-cache' : source
+}
+
+/** Why vx failed a task whose exit code is vx's own, in the terminal's words. */
+function failReasonOf(o: TaskOutcome): string | undefined {
+  if (o.status !== 'failed') return undefined
+  if (o.fetchFailed === true) return "a dependency's outputs could not be fetched"
+  const vxs =
+    o.restoreFailed === true ||
+    isKeyFailed(o) ||
+    outputsFailedOf(o) !== undefined ||
+    o.executorFailed === true ||
+    o.inputMoved !== undefined ||
+    failedOnRefusals(o)
+  return vxs && o.outputsMissing === undefined
+    ? outcomeLabel(o).slice('failed ('.length, -1)
+    : undefined
 }
 
 /** The stage table's start, when a stage was marked. */

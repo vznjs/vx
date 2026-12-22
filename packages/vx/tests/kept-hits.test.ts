@@ -5,7 +5,7 @@
 // run wrote before, and that each reader sees them.
 import { Database } from 'bun:sqlite'
 import { mkdtemp, rm } from 'node:fs/promises'
-import { readFileSync } from 'node:fs'
+import { cpSync, readFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
@@ -16,15 +16,22 @@ import {
   HIT,
   HitBatch,
   hitRecords,
+  cacheKeyDiff,
   detectFlaky,
   knownFlaky,
+  latestRunId,
   listRuns,
   localHistory,
+  LocalHistoryProvider,
+  newestRow,
+  projectsOf,
   type RunHits,
   runHistory,
   type RunRecord,
+  whyDidThisRerun,
 } from '../src/history/index.js'
 import { pruneHistoryRows } from '../src/index-db/index.js'
+import { runFailures, taskLog } from '../src/orchestrator/run-failures.js'
 import type { Logger } from '../src/report/index.js'
 import { run } from './helpers/orchestrator.js'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
@@ -67,15 +74,15 @@ const hitsOf = (runId: string, n: number, startedAtMs = T): RunHits => ({
   ...encodeHits([batchOf(n)]),
 })
 
-const failed = (i: number, runId: string): RunRecord => ({
+const failed = (i: number, runId: string, startedAt = T + 50): RunRecord => ({
   hash: hashOf(i),
   project: `p${i}`,
   task: 'build',
   status: 'failed',
   exitCode: 1,
   durationMs: 5,
-  startedAt: T + 50,
-  endedAt: T + 55,
+  startedAt,
+  endedAt: startedAt + 5,
   runId,
   wallclockStartNs: 1n,
   wallclockEndNs: 2n,
@@ -188,7 +195,7 @@ it("writes a failed key's entry into the flaky record as its pass, before the fa
 
 // Worktrees share the flaky record: a pass one keeps packed can reach it
 // after another worktree's later failure of the key, and still precedes it.
-it('reads a key that failed after a pass written out late as flaky', () => {
+it('reads a key that failed again after a pass written late as flaky', () => {
   // Three levels under the test's own directory, as `~/.cache/vx/stores/<id>`: the
   // store refuses a home it does not own alone, and one level up from
   // `<tmp>/<dir>` is a shared `/tmp` (1777), so both fell back to their own.
@@ -197,9 +204,10 @@ it('reads a key that failed after a pass written out late as flaky', () => {
     new Cache(path.join(dir, name), undefined, undefined, undefined, undefined, store)
   const a = open('a')
   const b = open('b')
-  runHistory(a).recordRuns([], undefined, hitsOf('run-1', 4))
-  runHistory(b).recordRuns([failed(2, 'run-2')])
-  expandHits(indexDb(a))
+  runHistory(b).recordRuns([failed(2, 'run-0', T), failed(2, 'run-2')])
+  runHistory(a).recordRuns([
+    { ...failed(2, 'run-1', T + 20), status: 'success', exitCode: 0, cacheHit: false },
+  ])
   expect(knownFlaky(indexDb(b), 'p2', 'build', 'another-key')).toBe(true)
   a.close()
   b.close()
@@ -207,6 +215,8 @@ it('reads a key that failed after a pass written out late as flaky', () => {
 
 it('reads a key with an entry as passed', () => {
   const cache = new Cache(path.join(dir, 'cache'))
+  runHistory(cache).recordRuns([failed(3, 'run-0', T)])
+  expect(knownFlaky(indexDb(cache), 'p3', 'build', hashOf(3))).toBe(false)
   entryOf(indexDb(cache), 3, T + 1)
   runHistory(cache).recordRuns([], undefined, hitsOf('run-1', 4))
   expect(knownFlaky(indexDb(cache), 'p3', 'build', hashOf(3))).toBe(true)
@@ -221,14 +231,14 @@ it('writes a remote hit into the flaky record as the run keeps it', () => {
   expect(
     all(indexDb(cache), 'SELECT project, status, recorded_at AS at FROM task_outcomes'),
   ).toEqual([{ project: 'p1', status: 'cache-hit-remote', at: T + 1 }])
-  expect(knownFlaky(indexDb(cache), 'p1', 'build', hashOf(1))).toBe(true)
   cache.close()
 })
 
-// Its hits stay kept, and a key that failed after them still relapsed.
+// Its hits stay kept, and a key that failed again after its pass still relapsed.
 it('writes an evicted entry into the flaky record as its pass', async () => {
   const cache = new Cache(path.join(dir, 'cache'))
   const db = indexDb(cache)
+  runHistory(cache).recordRuns([failed(2, 'run-0', T - 7_300_000)])
   entryOf(db, 2, T - 7_200_000)
   runHistory(cache).recordRuns([], undefined, hitsOf('run-1', 4))
   await cache.prune({ maxBytes: 1 << 30 })
@@ -402,12 +412,119 @@ it('a plan reads the producers of kept hits and writes none of them out', async 
 
 // A function that reads `runs` or the flaky record without writing kept
 // hits out first reads a history with every recent hit missing, silently.
+/** The same made-up history in a new cache: hits kept packed, passes and failures beside them. */
+function historyOf(name: string, runs: number): Cache {
+  const cache = new Cache(path.join(dir, name))
+  let seed = 7
+  const pick = (n: number): number => (seed = (seed * 1103515245 + 12345) % 2147483648) % n
+  for (let r = 0; r < runs; r++) {
+    const runId = `run-${String(r).padStart(3, '0')}`
+    const at = T + r * 1000
+    const hits = new HitBatch(6)
+    const rows: RunRecord[] = []
+    for (let i = 0; i < 6; i++) {
+      const kind = pick(8)
+      if (kind === 0) continue
+      const hash = hashOf(i * 100 + pick(3))
+      if (kind > 2) {
+        const h = hits.row(`p${i}`, 'build', hash, undefined)
+        hits.nums[h + HIT.exitCode] = 0
+        hits.nums[h + HIT.remote] = kind === 3 ? 1 : 0
+        hits.nums[h + HIT.durationMs] = 2
+        hits.nums[h + HIT.startNs] = i * 1_000_000
+        hits.nums[h + HIT.endNs] = i * 1_000_000 + 7
+        hits.nums[h + HIT.cached] = 1
+        hits.nums[h + HIT.cacheHit] = 1
+      } else
+        rows.push({
+          ...failed(i, runId),
+          hash,
+          startedAt: at,
+          endedAt: at + 5,
+          cacheHit: false,
+          ...(kind === 1 ? { status: 'success' as const, exitCode: 0 } : {}),
+        })
+    }
+    runHistory(cache).recordRuns(rows, undefined, {
+      runId,
+      startedAtMs: at,
+      ...encodeHits([hits]),
+    })
+  }
+  return cache
+}
+
+// `vx why` wrote out the hits of every run since the last reader: 7 s after
+// 300 runs of 4,000 tasks. Each question now writes out the runs it needs,
+// and answers as it did.
+it('a question about one task or one run writes out the runs it needs, and no other', () => {
+  const whole = historyOf('whole', 60)
+  expandHits(indexDb(whole))
+  const ask: ((db: Database) => unknown)[] = []
+  for (let i = 0; i < 6; i++) {
+    const id = `p${i}#build`
+    ask.push((db) => latestRunId(db, id))
+    ask.push((db) => taskLog(db, id))
+    for (const r of [0, 3, 31, 59]) {
+      const run = `run-${String(r).padStart(3, '0')}`
+      ask.push((db) => whyDidThisRerun(db, run, id))
+      ask.push((db) => cacheKeyDiff(db, run, id))
+      ask.push((db) => runFailures(db, run))
+      ask.push((db) => listRuns(db, { runId: run }))
+    }
+  }
+  ask.push((db) => projectsOf(db, 'build'))
+  ask.push((db) => new LocalHistoryProvider(db).recentTaskIds())
+  // Each question of its own history, so none reads what another wrote out.
+  historyOf('packed', 60).close()
+  for (const [i, q] of ask.entries()) {
+    const at = path.join(dir, `q${i}`)
+    cpSync(path.join(dir, 'packed'), at, { recursive: true })
+    const cache = new Cache(at)
+    expect(q(indexDb(cache))).toEqual(q(indexDb(whole)))
+    cache.close()
+  }
+  whole.close()
+})
+
+it("the latest run's `vx why` leaves the older runs' hits packed", () => {
+  const cache = new Cache(path.join(dir, 'cache'))
+  const db = indexDb(cache)
+  for (let r = 0; r < 50; r++)
+    runHistory(cache).recordRuns([], undefined, hitsOf(`run-${String(r).padStart(2, '0')}`, 20))
+  const run = latestRunId(db, 'p7#build')!
+  expect(run).toBe('run-49')
+  expect(whyDidThisRerun(db, run, 'p7#build').hashChanged).toBe(false)
+  expect(cacheKeyDiff(db, run, 'p7#build').previousRunId).toBe('run-48')
+  expect(count(db, 'main.run_hits')).toBe(48)
+  cache.close()
+})
+
+it('a run another vx writes out while it is looked for is read, not skipped', () => {
+  const cache = new Cache(path.join(dir, 'cache'))
+  const db = indexDb(cache)
+  for (const id of ['run-1', 'run-2']) runHistory(cache).recordRuns([], undefined, hitsOf(id, 3))
+  let reads = 0
+  const row = newestRow(db, 'p1', 'build', () => {
+    const found = db
+      .query(`SELECT id, run_id AS runId FROM runs WHERE project = 'p1' ORDER BY id DESC LIMIT 1`)
+      .get() as { id: number; runId: string } | null
+    // The other vx lands between this read and what is done about it.
+    if (reads++ === 0) expandHits(db, { since: 0 })
+    return found
+  })
+  expect(row?.runId).toBe('run-2')
+  cache.close()
+})
+
 it('every file that reads the rows of hits writes kept ones out first', () => {
   const src = path.join(import.meta.dir, '..', 'src')
   const reads = /\b(?:FROM|JOIN)\s+(?:main\.)?(?:runs|task_outcomes)\b|\$\{OUTCOMES\}/
   const exempt: Record<string, string> = {
     // Its one read, the stats of `vx info`: doctor.ts writes them out before asking.
     'cache/prune.ts': 'expandHits',
+    // Whether a task ever ran, its packed hits asked of `latestRunId` beside.
+    'cli/why.ts': 'latestRunId(',
     // The retention sweep prunes `run_hits` by the same window.
     'index-db/schema.ts': 'main.run_hits',
   }
@@ -417,7 +534,7 @@ it('every file that reads the rows of hits writes kept ones out first', () => {
     .sort()
   expect(unguarded).toEqual(Object.keys(exempt).sort())
   expect(readFileSync(path.join(src, 'orchestrator/doctor.ts'), 'utf8')).toContain(
-    'expandHits(indexDb(cache))\n      stats = cache.stats()',
+    'expandHits(indexDb(cache), { since: Date.now() - 48 * 60 * 60 * 1000 })\n      stats = cache.stats()',
   )
   expect(readFileSync(path.join(src, 'index-db/schema.ts'), 'utf8')).toContain(
     'DELETE FROM main.run_hits WHERE started_at < ?',

@@ -12,6 +12,13 @@ import type { Database } from 'bun:sqlite'
 /** Runs whose steps, warnings or failures are kept; run ids are UUIDv7, so they sort by age. */
 const KEPT = 50
 
+/**
+ * The failed runs' output kept, in bytes, past the newest run's: 20 packages
+ * failing with 60 KB each reached 70 MB in 50 runs, which no `vx cache clean
+ * --max-size` freed.
+ */
+const KEPT_OUTPUT = 8 * 1024 * 1024
+
 /** One of vx's own steps that ran beside the tasks. */
 export interface RunStep {
   id: string
@@ -40,6 +47,17 @@ export interface RunNotes {
 function trim(db: Database, table: 'steps' | 'warnings' | 'failures'): void {
   db.query(
     `DELETE FROM ${table} WHERE run_id < (SELECT run_id FROM (SELECT DISTINCT run_id FROM ${table} ORDER BY run_id DESC LIMIT 1 OFFSET ${KEPT - 1}))`,
+  ).run()
+}
+
+/** Drop the oldest runs' failures until what the rest printed fits `KEPT_OUTPUT`; never the newest run's. */
+function trimOutput(db: Database): void {
+  db.query(
+    `DELETE FROM failures WHERE run_id <= (
+       SELECT run_id FROM (
+         SELECT run_id, SUM(SUM(octet_length(output))) OVER newest AS kept, ROW_NUMBER() OVER newest AS nth
+         FROM failures GROUP BY run_id WINDOW newest AS (ORDER BY run_id DESC))
+       WHERE kept > ${KEPT_OUTPUT} AND nth > 1 ORDER BY run_id DESC LIMIT 1)`,
   ).run()
 }
 
@@ -79,6 +97,7 @@ export function keepRunNotes(db: Database, runId: string, notes: RunNotes): void
         )
       }
       trim(db, 'failures')
+      trimOutput(db)
     }
   }).immediate()
 }
@@ -99,12 +118,18 @@ export function keptWarnings(db: Database, runId: string): string[] {
   return rows.map((r) => r.text)
 }
 
-/** Whether `runId` is older than the newest `KEPT` runs that kept failures: what it kept was trimmed. */
+/**
+ * Whether what `runId` kept of its failures was trimmed: enough newer runs kept
+ * theirs, or enough output. Its own size went with it, so half the bound tells.
+ */
 export function failuresTrimmed(db: Database, runId: string): boolean {
   const newer = db
-    .query('SELECT COUNT(DISTINCT run_id) AS n FROM failures WHERE run_id > ?')
-    .get(runId) as { n: number }
-  return newer.n >= KEPT
+    .query(
+      `SELECT COUNT(DISTINCT run_id) AS n, COALESCE(SUM(octet_length(output)), 0) AS bytes
+       FROM failures WHERE run_id > ?`,
+    )
+    .get(runId) as { n: number; bytes: number }
+  return newer.n >= KEPT || newer.bytes > KEPT_OUTPUT / 2
 }
 
 /** What `runId` kept of its failed tasks, by task id; empty when it kept none. */

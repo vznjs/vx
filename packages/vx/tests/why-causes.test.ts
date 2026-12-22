@@ -196,6 +196,58 @@ describe('vx why — an input another task rewrites', () => {
   )
 })
 
+describe('vx why — a committed output of the task itself', () => {
+  // Every task running as it was written was named, so the advice was to make
+  // it an output, which it is.
+  it(
+    'names the task alone, whatever ran beside it',
+    async () => {
+      const root = await makeWorkspace()
+      try {
+        const git = gitIn(root)
+        for (const name of ['app', 'lib']) {
+          const dir = path.join(root, 'packages', name)
+          await mkdir(path.join(dir, 'schema'), { recursive: true })
+          await writeFile(path.join(dir, 'package.json'), JSON.stringify({ name }))
+          await writeFile(path.join(dir, 'schema', 's'), 'a\n')
+          await writeFile(path.join(dir, 'gen.txt'), 'A\n')
+          // Each waits for the other to have started, so they overlap.
+          await writeFile(
+            path.join(dir, 'vx.config.mjs'),
+            `export default { tasks: { codegen: {
+              exec: { command: 'touch ../up-${name}; until [ -e ../up-${name === 'app' ? 'lib' : 'app'} ]; do sleep 0.02; done; tr a-z A-Z < schema/s > gen.txt; sleep 0.3' },
+              inputs: { files: ['schema/**'] }, outputs: { files: ['gen.txt'] }, cache: true,
+            } } }`,
+          )
+        }
+        const commit = () => {
+          git('add', '-A', 'packages/app', 'packages/lib')
+          git('commit', '-qm', 'x')
+        }
+        commit()
+        const codegen = async () => {
+          for (const n of ['app', 'lib'])
+            await rm(path.join(root, `packages/up-${n}`), { force: true })
+          expect((await vx(root, ['run', 'codegen', '--all', '--concurrency', '2'])).code).toBe(0)
+        }
+        await codegen()
+        for (const n of ['app', 'lib'])
+          await writeFile(path.join(root, 'packages', n, 'schema', 's'), 'b\n')
+        await codegen()
+        commit()
+        await codegen()
+        const j = JSON.parse((await vx(root, ['why', 'app#codegen', '--format', 'json'])).out)
+        expect(j.writers).toEqual([
+          { taskId: 'app#codegen', file: 'packages/app/gen.txt', writers: ['app#codegen'] },
+        ])
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+    TIMEOUT,
+  )
+})
+
 describe('vx why — a dependency output the key hashes', () => {
   // `inputs.tasks: []` over the dep's outputs, as the input-is-output
   // refusal advises: the key moves only when build's bytes do. The advice

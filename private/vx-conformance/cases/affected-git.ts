@@ -67,6 +67,33 @@ function depthOne(drop: string[] = []): string {
   ].join(' && ')
 }
 
+/**
+ * What `actions/checkout` with `fetch-depth: 0` leaves a pull request job: the merge of the
+ * pull request into main, on no branch, main only as origin's; and the job's event, whose
+ * base is main as it was when the pull request was opened.
+ */
+const PULL_REQUEST_JOB = [
+  'git clone -q --bare . .home/origin.git',
+  'git remote add origin "file://$PWD/.home/origin.git"',
+  'git fetch -q origin',
+  'git checkout -q --detach origin/main',
+  'git merge -q --no-ff -m merge origin/feat',
+  'git branch -qD main feat',
+  `printf '{"repository":{"default_branch":"main"},"pull_request":{"number":7,"head":{"ref":"feat","sha":"%s"},"base":{"ref":"main","sha":"%s"}}}' "$(cat .home/head)" "$(cat .home/opened)" > .home/event.json`,
+].join(' && ')
+
+const PULL_REQUEST_ENV = {
+  CI: 'true',
+  GITHUB_ACTIONS: 'true',
+  GITHUB_EVENT_NAME: 'pull_request',
+  GITHUB_EVENT_PATH: '$ROOT/.home/event.json',
+  GITHUB_REF: 'refs/pull/7/merge',
+  GITHUB_REF_NAME: '7/merge',
+  GITHUB_HEAD_REF: 'feat',
+  GITHUB_BASE_REF: 'main',
+  GITHUB_REPOSITORY: 'acme/app',
+}
+
 /** A workspace `a` and `sub`, `sub` a submodule; each tests its own sources. */
 function withSubmodule(): WorkspaceSpec {
   const project = (name: string): ProjectSpec => ({
@@ -329,6 +356,26 @@ export default [
       { sh: 'git merge -q --no-ff -m merge feat' },
       { sh: depthOne(['feat']) },
       { affected: 'test', base: 'HEAD^1', expect: { exit: 0, ...LIB } },
+    ],
+  }),
+
+  defineCase({
+    id: 'affected/pull-request-behind-main',
+    category: 'affected',
+    kind: 'efficiency',
+    title: 'A pull request job runs only what the pull request changed, however far main has moved',
+    why: 'GitHub checks out a pull request merged into main as it is now, while the job’s event can still name main as it was when the pull request was opened. Comparing with that old commit also selects everything others merged since. The set grows with the pull request’s age, and uncached work such as a preview deploy runs again for projects nobody here touched.',
+    from: ['vx-ci/cache-scope'],
+    workspace: workspace(),
+    steps: [
+      { sh: 'git rev-parse HEAD > .home/opened && git checkout -qb feat' },
+      { write: { 'packages/lib/src/a.txt': 'lib2\n' } },
+      { commit: 'feat: lib' },
+      { sh: 'git rev-parse HEAD > .home/head && git checkout -q main' },
+      { write: { 'packages/docs/src/a.txt': 'docs2\n' } },
+      { commit: 'main: docs' },
+      { sh: PULL_REQUEST_JOB },
+      { affected: 'test', env: PULL_REQUEST_ENV, expect: { exit: 0, ...LIB } },
     ],
   }),
 

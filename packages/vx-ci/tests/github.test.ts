@@ -490,7 +490,13 @@ describe('renderJobSummary', () => {
   it('a hit whose restore failed is a failure, never executed, never a hit', () => {
     const md = renderJobSummary(
       summary([
-        task({ taskId: 'b#build', status: 'failed', exitCode: 1, cacheSource: 'none' }),
+        task({
+          taskId: 'b#build',
+          status: 'failed',
+          exitCode: 1,
+          cacheSource: 'none',
+          failReason: 'cache restore failed',
+        }),
         task({ taskId: 'c#build', status: 'cache-hit', cacheSource: 'local', restored: true }),
       ]),
     )
@@ -500,9 +506,37 @@ describe('renderJobSummary', () => {
     expect(md).toContain('- **b#build** — cache restore failed\n')
   })
 
+  // The summary said `exit 1`, a code no command gave, and counted the first
+  // as executed.
+  it("a failure whose exit code is vx's own says why, as the terminal does", () => {
+    const md = renderJobSummary(
+      summary([
+        task({
+          taskId: 'a#rt',
+          status: 'failed',
+          exitCode: 1,
+          cacheSource: 'none',
+          failReason: 'cache key not derived',
+        }),
+        task({
+          taskId: 'b#build',
+          status: 'failed',
+          exitCode: 1,
+          sandboxViolations: 2,
+          failReason: 'exited 0, 2 sandbox violations',
+        }),
+      ]),
+    )
+    expect(md).toContain('**2** tasks · **1** executed')
+    expect(md).toContain('- **a#rt** — cache key not derived\n')
+    expect(md).toContain('- **b#build** — exited 0, 2 sandbox violations\n')
+  })
+
   it('a failure whose command exited 0 is its save, never `exit 0`', () => {
     const md = renderJobSummary(
-      summary([task({ taskId: 'b#build', status: 'failed', exitCode: 0, cacheSource: 'miss' })]),
+      summary([
+        task({ taskId: 'b#build', status: 'failed', exitCode: 0, failReason: 'cache save failed' }),
+      ]),
     )
     expect(md).toContain('- **b#build** — cache save failed\n')
   })

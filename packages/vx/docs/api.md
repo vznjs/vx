@@ -432,11 +432,12 @@ export interface CacheSettings {
 type · `src/graph/task-status.ts`
 
 Where a task's result came from, derived ONCE in core from the status.
-`none`: it never engaged the cache, or its hit's restore failed (a
-failed task, in no cache column).
+`no-cache`: it ran and no cache could answer (it declares none, or the
+run used none), so it is no miss. `none`: it never ran or restored: skipped,
+aborted, or failed before its command (a restore, a key).
 
 ```ts
-export type CacheSource = 'miss' | 'local' | 'remote' | 'none'
+export type CacheSource = 'miss' | 'local' | 'remote' | 'no-cache' | 'none'
 ```
 
 ## `CaptureConfig`
@@ -1901,6 +1902,7 @@ export interface OutcomeView {
   inputMoved?: string
   outputsMissing?: readonly string[]
   sandboxFailed?: true
+  executorFailed?: true
   allowed?: true
   blockedBy?: string
   otherPlatform?: { readonly needs: readonly string[]; readonly host: string }
@@ -2371,6 +2373,7 @@ export interface PluginSetupContext extends BaseContext, PluginSecrets {
   readonly cache: PluginCache
   readonly ci: boolean
   readonly branch: string | null
+  readonly forwardsArgs: boolean
   on<K extends PluginHookName>(hook: K, handler: PluginHookHandlers[K]): void
   measure(measure: Measure): void
 }
@@ -2925,6 +2928,7 @@ export interface RunRecord {
   timedOut?: true
   sandboxViolations?: number
   notReady?: 'timeout' | 'exited' | 'spawn'
+  observesKey?: false
   allowed?: true
   remoteError?: string
   peakCores?: number
@@ -4034,6 +4038,7 @@ export interface TaskTelemetry {
   otherPlatform?: { readonly needs: readonly string[]; readonly host: string }
   timedOut?: true
   allowed?: true
+  failReason?: string
   outputsMissing?: readonly string[]
   sandboxViolations?: number
   notReady?: 'timeout' | 'exited' | 'spawn'
@@ -4082,7 +4087,7 @@ const · `src/orchestrator/telemetry.ts`
 Bumped when the record shape changes. Readers MUST check `v`.
 
 ```ts
-export const TELEMETRY_SCHEMA_VERSION = 4
+export const TELEMETRY_SCHEMA_VERSION = 5
 ```
 
 ## `TelemetryContext`

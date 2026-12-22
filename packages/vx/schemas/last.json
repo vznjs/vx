@@ -32,6 +32,16 @@
               "ok": { "type": "boolean", "description": "false when it failed" }
             }
           }
+        },
+        "killedAfter": {
+          "type": "object",
+          "description": "a later run that was killed before it recorded anything; absent when none was",
+          "additionalProperties": false,
+          "required": ["pid", "startedAt"],
+          "properties": {
+            "pid": { "type": "number", "description": "its process" },
+            "startedAt": { "type": "number", "description": "epoch ms" }
+          }
         }
       }
     },
@@ -217,6 +227,10 @@
                 "sandboxFailed": {
                   "const": true,
                   "description": "the command exited 0 and the sandbox's refusals alone failed it; the exit is vx's 1"
+                },
+                "executorFailed": {
+                  "const": true,
+                  "description": "the plugin's executor it was placed on threw; the exit is vx's 1"
                 },
                 "allowed": {
                   "const": true,

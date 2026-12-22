@@ -89,7 +89,7 @@ export function conformance(name: string, target: Target): void {
       expect((await query([h]))[h]).toMatchObject({ durationMs: 1179, slowMs: 1420, runs: 4 })
     })
 
-    it('names a task flaky when one key failed then passed, or a run saw it flake, by any ref', async () => {
+    it('names a task flaky when one key failed after it recovered, or a run saw it flake, by any ref', async () => {
       const [mixed, once, seen, other, first] = [hash(), hash(), hash(), hash(), hash()]
       const report = (outcomes: unknown[], token = tokens.main) =>
         post('/v1/timings/upload', { timings: [], outcomes }, token)
@@ -98,6 +98,11 @@ export function conformance(name: string, target: Target): void {
       expect(
         (await report([{ hash: mixed, key: 'k1', outcome: 'pass' }], tokens.branch)).status,
       ).toBe(204)
+      // Passed since: recovered, as after an outage, until it fails again.
+      const flakyOf = async (h: string) =>
+        ((await (await ask(['refs/heads/main'], [h])).json()) as { flaky: string[] }).flaky
+      expect(await flakyOf(mixed)).toEqual([])
+      await report([{ hash: mixed, key: 'k1', outcome: 'fail' }])
       // A failure and a pass on DIFFERENT keys is a break, then a fix.
       await report([
         { hash: once, key: 'a', outcome: 'fail' },
@@ -151,6 +156,28 @@ export function conformance(name: string, target: Target): void {
         slowMs: 1000,
         runs: 2,
       })
+    })
+
+    // The peak and the slow run come down only through reports that agree with
+    // the row's duration: skipped as "not moving it", one 8 GB run held the
+    // reservation at 8 GB until the row was a day old.
+    it('lets one peak and one slow run fade, then stops writing', async () => {
+      const h = hash()
+      const usual = { hash: h, durationMs: 1000, cores: 2, rssBytes: 1000 }
+      await upload([{ ...usual, durationMs: 1000, rssBytes: 8000 }])
+      for (let i = 0; i < 40; i++) await upload([usual])
+      const row = async (name: string) => (await query([name]))[name] as Record<string, number>
+      const faded = await row(h)
+      // Within the tenth a decay takes: nothing left worth a write.
+      expect(faded['rssBytes']).toBeLessThanOrEqual(1112)
+      expect(faded['rssBytes']).toBeGreaterThanOrEqual(1000)
+      await upload([usual])
+      expect(await row(h)).toEqual(faded)
+
+      const s = hash()
+      await upload([{ hash: s, durationMs: 8000 }])
+      for (let i = 0; i < 60; i++) await upload([{ hash: s, durationMs: 1000 }])
+      expect((await row(s))['slowMs']).toBeLessThanOrEqual(1112)
     })
 
     it('keeps cores and memory when a report omits them', async () => {

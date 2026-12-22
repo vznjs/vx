@@ -544,10 +544,18 @@ describe('LocalHistoryProvider', () => {
   it('takes the flakiness signal from the same window as the rates', async () => {
     const cache = makeCache()
     try {
-      // Key K passed and then failed — the definitional flake — but both rows
+      // Key K failed, passed and failed — the definitional flake — but its rows
       // sit outside a 2-invocation window; inside it, one failure on its own
       // key is a legitimate break.
       recordAsInvocations(cache, [
+        mkRun({
+          hash: 'K',
+          project: 'pkg',
+          task: 'test',
+          status: 'failed',
+          durationMs: 10,
+          startedAt: 500,
+        }),
         mkRun({
           hash: 'K',
           project: 'pkg',
@@ -585,9 +593,9 @@ describe('LocalHistoryProvider', () => {
       expect(
         (await new LocalHistoryProvider(db, 2).loadFor(['pkg#test'])).get('pkg#test')!.failureMode,
       ).toBe('stable')
-      // Control: the whole history sees K fail after it passed.
+      // Control: the whole history sees K fail again after it passed.
       expect(
-        (await new LocalHistoryProvider(db, 4).loadFor(['pkg#test'])).get('pkg#test')!.failureMode,
+        (await new LocalHistoryProvider(db, 5).loadFor(['pkg#test'])).get('pkg#test')!.failureMode,
       ).not.toBe('stable')
     } finally {
       cache.close()
@@ -641,8 +649,8 @@ describe('LocalHistoryProvider', () => {
     // What a reservation learned from history packs on: the RSS maximum
     // (the OOM killer reads the maximum) and the CPU mean (one crowded
     // run's 2.84 cores for a build that uses 1.3 to 1.9 booked a whole
-    // Mac, main b5b83bb), over successful executions only — a hit reports
-    // nothing and a failure's usage is not what the task needs to succeed.
+    // Mac, main b5b83bb). A hit reports nothing. A failure's CPU is not what
+    // the task needs to succeed; its memory is, or the next run dies of it too.
     const cache = makeCache()
     const base = 1_000_000
     const unreported = (r: RunRecord): RunRecord => {
@@ -664,7 +672,6 @@ describe('LocalHistoryProvider', () => {
       row(1, { peakRssBytes: 300 * 1024 * 1024, cpuMs: 1500 }),
       row(2, { peakRssBytes: 900 * 1024 * 1024, cpuMs: 2600 }),
       row(3, { peakRssBytes: 100 * 1024 * 1024, cpuMs: 800 }),
-      // A failed execution's usage is not evidence.
       row(4, { status: 'failed', exitCode: 1, peakRssBytes: 5000 * 1024 * 1024, cpuMs: 9000 }),
       // A hit executed nothing; its zeros must not pull the maximum down or up.
       row(5, { cacheHit: true, peakRssBytes: 0, cpuMs: 0 }),
@@ -681,7 +688,7 @@ describe('LocalHistoryProvider', () => {
       ),
     ])
     const table = await new LocalHistoryProvider(indexDb(cache), 10).loadFor(['a#build', 'b#build'])
-    expect(table.get('a#build')?.maxPeakRssBytes).toBe(900 * 1024 * 1024)
+    expect(table.get('a#build')?.maxPeakRssBytes).toBe(5000 * 1024 * 1024)
     expect(table.get('a#build')?.maxCpuParallelism).toBeCloseTo((1.5 + 2.6 + 0.8) / 3, 5)
     expect(table.get('b#build')?.maxPeakRssBytes).toBeUndefined()
     expect(table.get('b#build')?.maxCpuParallelism).toBeUndefined()

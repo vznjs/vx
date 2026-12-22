@@ -19,8 +19,10 @@ import {
 } from '../history/index.js'
 import {
   exitCodeOf,
+  failedOnRefusals,
   isGroupTask,
   isKeyFailed,
+  observesKey,
   taskDefinition,
   type TaskNode,
   type TaskOutcome,
@@ -211,7 +213,8 @@ export function runRecordOf(o: RecordedOutcome, input: RunRecordContext): RunRec
     project: o.node.projectName,
     task: o.node.taskName,
     status: o.status,
-    exitCode: exitCodeOf(o),
+    // The command's own 0, beside its violations: vx's 1 named a failing command.
+    exitCode: failedOnRefusals(o) ? 0 : exitCodeOf(o),
     durationMs: o.durationMs,
     // Run-start wall time plus the task's own ns offset. Only a skip has
     // none: a zero-width mark at the run's end.
@@ -256,6 +259,7 @@ export function runRecordOf(o: RecordedOutcome, input: RunRecordContext): RunRec
   // A task that ran behind a failure names it too, so the flakiness
   // projection counts its outcome on no key (failure-mode.ts).
   if (blockedBy !== undefined) r.blockedBy = blockedBy
+  if (!observesKey(o)) r.observesKey = false
   if (o.timedOut === true) r.timedOut = true
   if (o.allowed === true) r.allowed = true
   if (o.sandbox?.violations !== undefined) r.sandboxViolations = o.sandbox.violations

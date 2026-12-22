@@ -35,6 +35,7 @@ export function keepsOutcome(o: TaskOutcome): boolean {
     o.timedOut !== true &&
     o.inputMoved === undefined &&
     o.restoreFailed !== true &&
+    o.executorFailed !== true &&
     o.sandbox === undefined &&
     !isKeyFailed(o) &&
     outputsFailedOf(o) === undefined

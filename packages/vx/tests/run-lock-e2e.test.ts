@@ -3,7 +3,7 @@
 // tree intact — the race of item 215 (both cleaning and restoring one
 // `dist/`) cannot start.
 import { Database } from 'bun:sqlite'
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync, utimesSync } from 'node:fs'
 import { rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
@@ -428,6 +428,57 @@ describe('two runs on one workspace', () => {
       } finally {
         await rm(shared, { recursive: true, force: true })
       }
+    },
+    TIMEOUT,
+  )
+
+  // `vx last` answered "what happened" with the run before the killed one: ok.
+  it(
+    'vx last names a later run that was killed, and no run that is live or over',
+    async () => {
+      await addProject(root, 'app', { config: SLOW, files: { 'src/index.js': 'export {}\n' } })
+      const app = path.join(root, 'packages', 'app')
+      const last = async () => {
+        const text = await vx(root, ['last'])
+        const json = JSON.parse((await vx(root, ['last', '--format', 'json'])).out) as {
+          killedAfter?: { pid: number }
+        }
+        return { said: text.out.includes('was killed before it ended'), pid: json.killedAfter?.pid }
+      }
+      const quiet = { said: false, pid: undefined }
+      await writeFile(path.join(app, 'release'), '')
+      expect((await vx(root, ['run', 'build', '--all'])).code).toBe(0)
+      expect(await last()).toEqual(quiet)
+      await rm(path.join(app, 'release'))
+      await rm(path.join(app, 'started'))
+      const run = Bun.spawn([process.execPath, BIN, 'run', 'build', '--all', '--force'], {
+        cwd: root,
+        env: { ...process.env },
+        stdout: 'ignore',
+        stderr: 'ignore',
+      })
+      const deadline = Date.now() + 10_000
+      while (!existsSync(path.join(app, 'started'))) {
+        if (Date.now() > deadline) throw new Error('the run never started its task')
+        await Bun.sleep(20)
+      }
+      expect(await last()).toEqual(quiet)
+      run.kill('SIGKILL')
+      await run.exited
+      await writeFile(path.join(app, 'release'), '')
+      expect(await last()).toEqual({ said: true, pid: run.pid })
+      // A run killed after it wrote its record is the one shown, not a later one:
+      // it took the lock before its own end.
+      const shown = JSON.parse((await vx(root, ['last', '--format', 'json'])).out) as {
+        invocation: { endedAt: number }
+      }
+      const lock = runLockPath(root)
+      const [entry] = readdirSync(lock)
+      const taken = new Date(shown.invocation.endedAt)
+      utimesSync(path.join(lock, entry!), taken, taken)
+      expect(await last()).toEqual(quiet)
+      expect((await vx(root, ['run', 'build', '--all'])).code).toBe(0)
+      expect(await last()).toEqual(quiet)
     },
     TIMEOUT,
   )

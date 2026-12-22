@@ -53,8 +53,9 @@ limits count on. Each folds into its row of the token's repository and ref:
 - `runs`: how many reports moved the row.
 
 A report that would not move the row (`durationMs` and `cores` within
-5%, no new `rssBytes` peak) is not written, unless the row is a day old:
-each write costs, and the fold would move it under 1.5%. Nor is one
+5%, `rssBytes` between the peak and its 0.9, `durationMs` no lower than
+`slowMs` × 0.9) is not written, unless the row is a day old: each write
+costs, and the fold would move it under 1.5%. Nor is one
 that lands in the millisecond its row was last written: a write retried
 after it landed counts once.
 
@@ -72,9 +73,10 @@ above), `outcome` one of:
 - `flaky`: it passed on a retry, so the run saw it flake.
 
 The server keeps, per repository (not per ref: a key is the same inputs
-on every branch), only the task and keys that failed, each with a flaky
-flag. A pass of a failed key, or a run's `flaky`, sets the flag; any
-other pass is stored nowhere. A task is **flaky** when one of its keys
+on every branch), only the task and keys that failed, each marked
+failed, recovered or flaky. A pass of a failed key makes it recovered, as
+after an outage. A failure of a recovered key, or a run's `flaky`, makes
+it flaky. Any other pass is stored nowhere. A task is **flaky** when one of its keys
 is. A key with nothing for `TIMING_DAYS` is deleted.
 
 ## Query

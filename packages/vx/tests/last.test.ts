@@ -723,6 +723,15 @@ describe('formatTaskRows', () => {
     // task that violated nothing must not read as though the sandbox were
     // involved.
     expect(noteOf(line)).toBe(`exit 1${want === '' ? '' : `  ${want}`}`)
+    // The command exited 0 and the refusals alone failed it, as the run said it.
+    if (n > 0)
+      expect(
+        noteOf(
+          L(
+            formatTaskRows([row('t', { status: 'failed', exitCode: 0, sandboxViolations: n })]),
+          )[0]!,
+        ),
+      ).toBe(`exited 0, ${want}`)
     // CONTROL: the row is otherwise intact, so none of the above can pass
     // on a formatter that dropped the line.
     expect(line).toContain('failed  miss')

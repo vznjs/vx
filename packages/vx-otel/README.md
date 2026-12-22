@@ -43,6 +43,7 @@ It **declines safely** (exports nothing) when no endpoint is set, so you can dec
 | `OTEL_EXPORTER_OTLP_<SIGNAL>_HEADERS`                   | one signal's headers, over the shared ones                                                                                                                                                                                                                  |
 | `OTEL_RESOURCE_ATTRIBUTES`                              | `k=v,k=v` resource attributes, percent-encoded (a malformed one is dropped whole and warned); its `service.name` names the service when `OTEL_SERVICE_NAME` is unset                                                                                        |
 | `OTEL_EXPORTER_OTLP_TIMEOUT`                            | per-request timeout in ms (default 15000, at most 2³¹−1); `OTEL_EXPORTER_OTLP_<SIGNAL>_TIMEOUT` for one signal; a value that is not a positive number warns and is not used. The `timeoutMs` option must be a positive number up to 2³¹−1, or it is refused |
+| `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE`     | `cumulative` sends the counts cumulative, for Prometheus; anything else sends deltas                                                                                                                                                                        |
 | `OTEL_EXPORTER_OTLP_COMPRESSION`                        | `gzip` or `none` (default), in any case; `OTEL_EXPORTER_OTLP_<SIGNAL>_COMPRESSION` for one signal, the `compression` option over both, refused if it is neither                                                                                             |
 | `OTEL_EXPORTER_OTLP_CERTIFICATE`                        | a PEM file of the CA that signed the collector's certificate (`_<SIGNAL>_` for one signal)                                                                                                                                                                  |
 | `OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE` / `_CLIENT_KEY` | PEM files of a client certificate and key, for a collector that asks for mutual TLS                                                                                                                                                                         |
@@ -118,7 +119,7 @@ It starts after any wait for a machine a remote executor reports (a worker's war
 
 <details><summary>Every task span attribute</summary>
 
-- `vx.cache.source`: `miss`, `local` or `remote`. None for a skipped task, one a stop aborted, or a failed hit whose restore threw.
+- `vx.cache.source`: `miss`, `local`, `remote`, or `no-cache` for a task that ran without one. None for a skipped or aborted task, a hit whose restore threw, or a key that could not be made.
 - On a hit, `vx.cache.restored`: `true` when it restored outputs, `false` when they were already up to date.
 - The exit code (`vx.task.exit_code`). None on a skipped task, which never ran.
 - CPU ms (`vx.cpu_ms`) and peak RSS (`vx.peak_rss_bytes`).
@@ -128,6 +129,7 @@ It starts after any wait for a machine a remote executor reports (a worker's war
 - On a server, each dependant's worker ran: `vx.task.carried`.
 - On a timed-out one, `vx.task.timed_out`.
 - On a failure its `exec.allowFailures` allowed, `vx.task.allowed_failure`: it failed no run.
+- On one whose exit code is vx's own, why it failed, as the terminal says it (`vx.task.fail_reason`: `cache key not derived`, `cache save failed`, `exited 0, 2 sandbox violations`).
 - On one whose command exited 0 but left a declared output matching no file, those outputs (`vx.task.outputs_missing`). The exit code 1 is vx's.
 - On a sandboxed one, its violation count (`vx.task.sandbox_violations`).
 - On a persistent one that never became ready, why (`vx.task.not_ready`).
@@ -165,18 +167,20 @@ That start is the `vx.run.started_at` every task's `vx.task.run_started_at` name
 **Metrics per run**:
 
 - `vx.tasks.total`, the terminal's total, not-run tasks included;
-- `vx.tasks.failed`;
+- `vx.tasks.failed{allowed=true|false}`: `true` counts the failures `exec.allowFailures` allowed, which failed no run;
 - `vx.tasks.cache_hits{source=local|remote}`;
 - what those hits did to the disk: `vx.tasks.cache_restored{source=local|remote}` and `vx.tasks.cache_up_to_date`;
 - the gauges `vx.run.duration_ms` and `vx.run.time_saved_ms` (what the hits' stored runs took), unit `ms`.
 
-The counts' unit is `{task}`. The `vx.run` span carries the same counts: `vx.run.hit_count`, `vx.run.up_to_date_count`, `vx.run.restored_local_count`, `vx.run.restored_remote_count`.
+The counts' unit is `{task}`. The `vx.run` span carries them as `vx.run.*_count`: `failed`, `allowed_failure`, `hit`, `up_to_date`, `restored_local` and `restored_remote`.
 
 The counts are DELTA sums over the run's own interval (start to end). So a backend adds runs rather than reading each as the series' new total.
 
+Prometheus stores only cumulative counts. Set `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=cumulative` to send them that way: each run is its own series.
+
 **Metrics per task** are gauges keyed by `cicd.pipeline.task.name`, `vx.task.project` and `vx.task.task`. At each task's end:
 
-- `vx.task.duration` (ms, with `vx.cache.source`, none on a failed restore);
+- `vx.task.duration` (ms, with `vx.cache.source`);
 - for a task the runner measured, `vx.task.cpu_time` (ms) and `vx.task.peak_memory` (bytes);
 - on a hit, `vx.task.time_saved` (ms);
 - `vx.task.admission_held` (ms) when an `admit` policy held it;

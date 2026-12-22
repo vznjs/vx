@@ -140,7 +140,7 @@ export const turbo: Adapter = {
   ],
   affected: (task, base) => [
     'env',
-    `TURBO_SCM_BASE=${base}`,
+    ...(base === undefined ? [] : [`TURBO_SCM_BASE=${base}`]),
     'node_modules/.bin/turbo',
     'run',
     task,

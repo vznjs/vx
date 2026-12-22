@@ -40,6 +40,9 @@ export interface Answer {
 export function outcomeOf(o: TaskOutcome, def: string): ServerOutcome | undefined {
   if (o.node.config.cache !== true || o.hash === undefined || o.hash === '') return undefined
   if (o.blockedBy !== undefined || o.taintedBy !== undefined) return undefined
+  // Nor does a command that never ran, or that ran while an input changed.
+  if (o.unstarted === true || o.executorFailed === true) return undefined
+  if (o.inputMoved !== undefined || o.cache?.driftedInput !== undefined) return undefined
   if (o.status === 'failed') return { hash: def, key: o.hash, outcome: 'fail' }
   if (o.status !== 'success') return undefined
   const flaky = (o.attempts?.count ?? 1) > 1 || o.attempts?.flaky !== undefined
