@@ -158,6 +158,13 @@ describe('vx lock refuses inputs that read another task’s outputs', () => {
     )
   })
 
+  it('refuses over a producer that declares outputs and no inputs', () => {
+    const gen: TaskConfig = { exec: { command: 'x' }, outputs: { files: ['src/gen/**'] } }
+    expect(refusal({ a: { gen, build: task(['src/**'], ['out.txt']) } })).toContain(
+      'matches a#gen\'s output "src/gen/**"',
+    )
+  })
+
   it('refuses with or without an edge, whichever is declared first', () => {
     const test = task(['**'], [], { dependsOn: ['build'] })
     expect(refusal(app({ test, build }))).toMatch(/^app#test reads "\*\*"/)
