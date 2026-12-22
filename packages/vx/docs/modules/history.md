@@ -259,7 +259,8 @@ The same rule, applied at the end of every run and by the doctor:
   task as it finishes, so its row carries the note (`flakyNote`).
 - Both read the shared store's flaky record, `task_outcomes` (v38), not
   this workspace's `runs`: every worktree of a repo judges a key on what
-  all of them saw. It keeps every executed outcome that names its key and
+  all of them saw. It keeps every executed outcome that says something of
+  its key (graph's `observesKey`: not a program that never started) and
   a key's first hit; a later hit replays a pass on record and adds none.
   Until the kept hits are written out, a key's entry stands for them:
   before a failure is judged, `recordEntryPasses` (index-db) writes it as
@@ -623,6 +624,7 @@ export interface RunRecord {
   timedOut?: true
   sandboxViolations?: number
   notReady?: 'timeout' | 'exited' | 'spawn'
+  observesKey?: false // the outcome says nothing of its key (graph's observesKey), so the flaky record keeps none; not stored
   allowed?: true // v61: a failure its exec.allowFailures allowed
   remoteError?: string // v40: each failed remote read or write of its key, `; `-joined
   peakCores?: number // v43: sampled, most cores one interval burned

@@ -288,6 +288,8 @@ export interface OutcomeView {
   outputsMissing?: readonly string[]
   /** The command exited 0 and the sandbox's refusals alone failed it (see `TaskOutcome`). */
   sandboxFailed?: true
+  /** The executor plugin threw: `exitCode` is vx's 1. */
+  executorFailed?: true
   /** A failure its `exec.allowFailures` allows: it fails no run (see `TaskOutcome`). */
   allowed?: true
   /** A skipped task: the failed (or aborted) task at the root of the block
@@ -343,7 +345,8 @@ export function outcomeWord(
  * `outcomeWord` with the exit code a failure carries: `failed (exit 9)`.
  * A hit whose restore failed ran nothing, so it has no exit to name, nor
  * does a task whose key could not be derived (`isKeyFailed`) or whose
- * output clean or save vx refused (`outputsFailedOf`): the step reads.
+ * output clean or save vx refused (`outputsFailedOf`): the step reads. Nor
+ * does one whose executor plugin threw.
  */
 export function outcomeLabel(
   o:
@@ -361,6 +364,7 @@ export function outcomeLabel(
         | 'inputMoved'
         | 'outputsMissing'
         | 'sandboxFailed'
+        | 'executorFailed'
         | 'allowed'
         | 'blockedBy'
         | 'otherPlatform'
@@ -368,6 +372,7 @@ export function outcomeLabel(
 ): string {
   if (o.status === 'failed' && o.restoreFailed === true) return 'failed (cache restore failed)'
   if (o.status === 'failed' && isKeyFailed(o)) return 'failed (cache key not derived)'
+  if (o.status === 'failed' && o.executorFailed === true) return 'failed (executor failed)'
   const step = o.status === 'failed' ? outputsFailedOf(o) : undefined
   if (step !== undefined)
     return step === 'save' ? 'failed (cache save failed)' : 'failed (output clean failed)'
@@ -510,6 +515,7 @@ export function projectOutcome(outcome: TaskOutcome): OutcomeView {
   if (outcome.inputMoved !== undefined) view.inputMoved = outcome.inputMoved
   if (outcome.outputsMissing !== undefined) view.outputsMissing = outcome.outputsMissing
   if (outcome.sandboxFailed === true) view.sandboxFailed = true
+  if (outcome.executorFailed === true) view.executorFailed = true
   if (outcome.allowed === true) view.allowed = true
   if (outcome.blockedBy !== undefined) view.blockedBy = outcome.blockedBy
   if (outcome.otherPlatform !== undefined) view.otherPlatform = outcome.otherPlatform

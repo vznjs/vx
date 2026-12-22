@@ -54,6 +54,7 @@ describe('markAllowed', () => {
       { inputMoved: 'a' },
       { outputsMissing: ['dist'] },
       { sandboxFailed: true },
+      { executorFailed: true },
       { restoreFailed: true },
       { fetchFailed: true },
       { sandbox: { violations: 1 } },

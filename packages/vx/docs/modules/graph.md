@@ -570,6 +570,8 @@ interface FailureFacts { // failed only
   notReady?: 'timeout' | 'exited' | 'spawn' // failed persistent task: why it never became ready
   inputMoved?: string // failed by inputs.stability.severity 'error': the input that changed ('' unnamed)
   outputsMissing?: readonly string[] // failed by vx's exit 1: the output globs an exit 0 left matching nothing
+  unstarted?: true // the command never started: vx could not spawn it, or its program is not there
+  executorFailed?: true // the plugin's executor threw: exitCode is vx's 1
   sandboxFailed?: true // failed by vx's exit 1: an exit 0 the sandbox's refusals alone failed
   restoreFailed?: true // a hit whose restore threw; in no cache count
   fetchFailed?: true // failed by vx's exit 1: a dependency's outputs from another machine could not come here
@@ -712,6 +714,7 @@ export class OutputsFailed extends Error {
 }
 export function markOutputsFailed<T extends object>(o: T, step: 'clean' | 'save'): T
 export function outputsFailedOf(o: object): 'clean' | 'save' | undefined
+export function observesKey(o): boolean // the command ran to its own end, on the bytes its key names: only such an outcome joins the flaky record
 export function failedOnRefusals(o): boolean // the command exited 0 and the sandbox refusals alone failed it
 ```
 

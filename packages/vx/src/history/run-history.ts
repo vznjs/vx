@@ -84,10 +84,15 @@ const OUTCOMES_PER_INSERT = 160
 
 /**
  * Whether a run says anything of its key, so the flaky record may keep it:
- * keyed, cached, and not run behind a failure (its bytes were not the key's).
+ * keyed, cached, its command run, and on the bytes the key names (not behind
+ * a failure, no input moved).
  */
 const keyed = (r: RunRecord): boolean =>
-  r.hash !== undefined && r.hash !== '' && r.cached !== false && r.blockedBy == null
+  r.hash !== undefined &&
+  r.hash !== '' &&
+  r.cached !== false &&
+  r.blockedBy == null &&
+  r.observesKey !== false
 
 /** A hit, as the orchestrator marks one (`isCacheHit`, run-records.ts). */
 const isHit = (r: RunRecord): boolean => r.cacheHit === true
@@ -804,6 +809,8 @@ export interface RunRecord {
   timedOut?: true
   sandboxViolations?: number
   notReady?: 'timeout' | 'exited' | 'spawn'
+  /** `false`: the outcome says nothing of its key (graph's `observesKey`), so the flaky record keeps none. Not stored. */
+  observesKey?: false
   /** A failure its `exec.allowFailures` allowed (v61): it failed no run. */
   allowed?: true
   /** Each remote read or write of its key that failed, `upload: <message>`, `; `-joined. */

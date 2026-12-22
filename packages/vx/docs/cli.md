@@ -1892,6 +1892,8 @@ and a failed task gets an error annotation.
 - A sandboxed task names its violation count, as every surface labels a failure.
 - A command that exited 0 and failed on its violations alone:
   `failed (exited 0, 1 sandbox violation)`.
+- A task whose executor plugin threw: `failed (executor failed)`. The
+  line above it holds the plugin's error.
 - In every output mode there, a task's own text (a frame, a server's
   output since ready) is fenced in `::stop-commands::`.
 - So a line it prints never becomes a workflow command.
@@ -6298,6 +6300,7 @@ then one row per task on the run's own grid. It reads as the run did.
 - `timed out`, `never ready: exited`.
 - `src/a.ts changed during the run`: an `inputs.stability.severity:
 'error'` failure, read from its kept output.
+- `executor failed` when the plugin it was placed on threw.
 - `2 sandbox violations`; `exited 0, 2 sandbox violations` when they alone
   failed it (its `exitCode` is the command's 0).
 - `after @demo/ui#build failed`, `after @demo/ui#test aborted`: a
@@ -7557,6 +7560,9 @@ when it passed only on a retry in this run.
 - A changed input that fails is what a red run usually means.
 - The first pass after only failures is a recovery (a missing tool
   installed), not a flake.
+- A command that never started (its program is missing) or ran while an
+  input changed says nothing of its key. It is no flake and is not retried
+  as one.
 - "After" is when each task started, not when a worktree sharing the
   record wrote it.
 - Only tasks with `cache: true` are judged: "same inputs, red after

@@ -38,8 +38,14 @@ export type FailureMode = 'stable' | 'flaky-recoverable' | 'flaky-fatal'
 function keyOutcomesSql(source: string, where = ''): string {
   // The flaky record keeps only rows that observed their key (run-history.ts
   // `observesKey`), so it carries none of the filter's columns.
+  // A failed `runs` row counts where that record holds one of its key: a
+  // command that never started left a row and no mark there.
   const keyed =
-    source === OUTCOMES ? '1' : `${KEYED_RUNS_SQL} AND cached IS NOT 0 AND blocked_by IS NULL`
+    source === OUTCOMES
+      ? '1'
+      : `${KEYED_RUNS_SQL} AND cached IS NOT 0 AND blocked_by IS NULL
+           AND (status <> 'failed' OR EXISTS (SELECT 1 FROM ${OUTCOMES} AS o
+             WHERE o.hash = ${source}.hash AND o.status = 'failed'))`
   // A `runs` id is run order. The flaky record's is write order, which
   // worktrees sharing it break: a pass one kept packed is written after
   // another's later failure, so it is read in the order the tasks started.

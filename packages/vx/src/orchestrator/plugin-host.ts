@@ -27,7 +27,7 @@ import {
   UserError,
 } from '../util/index.js'
 import { PLATFORMS, type ProjectConfig, type WorkspaceConfig } from '../config.js'
-import { checkGraph, type GraphRules, type TaskNode } from '../graph/index.js'
+import { checkGraph, type GraphRules, type OutcomeTiming, type TaskNode } from '../graph/index.js'
 import type {
   CacheContext,
   DiscoverContext,
@@ -956,8 +956,16 @@ export async function resolveCache(
 /** The plugin each resolved executor came from, so a hook of it that throws is named. */
 const executorPlugin = new WeakMap<TaskExecutor, string>()
 
-/** Each error `nameExecutorFailure` made, and the executor it names. */
-const failedOn = new WeakMap<object, string>()
+/** Where and when a plugin's `execute` threw, and under which key. */
+export interface ExecutorFailure {
+  readonly where: string
+  hash?: string
+  durationMs?: number
+  timing?: OutcomeTiming
+}
+
+/** Each error `nameExecutorFailure` made, and what it knows of the task. */
+const failedOn = new WeakMap<object, ExecutorFailure>()
 
 /**
  * A plugin executor's `execute` throw, named as every hook's is (`plugin 'p'
@@ -970,7 +978,7 @@ export function nameExecutorFailure(executor: TaskExecutor, err: unknown): unkno
   if (!executorPlugin.has(executor)) return err
   const named = new UserError(`${executorLabel(executor)} failed in execute: ${thrownMessage(err)}`)
   named.cause = err
-  failedOn.set(named, executor.name)
+  failedOn.set(named, { where: executor.name })
   return named
 }
 
@@ -986,10 +994,10 @@ export function watchedExecute<T>(executor: TaskExecutor, running: T | Promise<T
 }
 
 /**
- * The executor a task's error says failed it, if a plugin's did: the task
- * was placed there, and its row read `local` with no `where` to show.
+ * How a plugin's executor failed a task, if one did: the task was placed there
+ * and ran for a while under its key, and the bare throw carries none of it.
  */
-export function executorFailedOn(err: unknown): string | undefined {
+export function executorFailedOn(err: unknown): ExecutorFailure | undefined {
   return typeof err === 'object' && err !== null ? failedOn.get(err) : undefined
 }
 

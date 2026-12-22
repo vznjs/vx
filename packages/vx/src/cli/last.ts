@@ -1030,6 +1030,10 @@ function unwrittenOutputs(warnings: readonly string[]): Map<string, string[]> {
   return found
 }
 
+/** Whether a failed task's kept output is its executor plugin's throw: the row holds vx's exit 1 (`nameExecutorFailure`). */
+const threwOnExecutor = (f: { taskId: string; output: string }): boolean =>
+  f.output.startsWith(`[vx] ${f.taskId}: plugin '`) && f.output.includes("') failed in execute: ")
+
 /**
  * The per-task rows: failures first, then what executed or was skipped, then
  * cache hits. Hits are the noise of a warm run — 996 of a thousand rows on a
@@ -1048,6 +1052,8 @@ export function formatTaskRows(
   unwritten: ReadonlyMap<string, readonly string[]> = new Map(),
   /** The run read and wrote no cache (`--no-cache`): its rows say `no-cache`, as it did. */
   cacheOff = false,
+  /** Tasks their executor plugin failed. */
+  threw: ReadonlySet<string> = new Set(),
 ): ui.Block[] {
   if (tasks.length === 0) return []
   const failed = tasks.filter((t) => t.status === 'failed')
@@ -1079,7 +1085,9 @@ export function formatTaskRows(
                 : `exited 0, ${refusalsOf(t)}`
               : unwritten.has(`${t.project}#${t.task}`)
                 ? missingOutputsReason(unwritten.get(`${t.project}#${t.task}`)!)
-                : `exit ${t.exitCode}`
+                : threw.has(`${t.project}#${t.task}`)
+                  ? 'executor failed'
+                  : `exit ${t.exitCode}`
     const note = (
       failure + reasonParts(t, statusHere, inputMoved.get(`${t.project}#${t.task}`))
     ).trim()
@@ -1584,9 +1592,12 @@ function printRun(
   killed: KilledRun | null,
 ): number {
   const moved = new Map<string, string>()
+  const threw = new Set<string>()
   if (inv.failedCount > 0) {
-    for (const f of runFailures(db, inv.runId)?.tasks ?? [])
+    for (const f of runFailures(db, inv.runId)?.tasks ?? []) {
       if (f.inputMoved !== undefined) moved.set(f.taskId, f.inputMoved)
+      if (threwOnExecutor(f)) threw.add(f.taskId)
+    }
   }
   // The run's footer counts each skip: unsaid, "2 tasks · 0 hits · 1
   // failed" read as one passed.
@@ -1650,6 +1661,7 @@ function printRun(
     usual,
     unwrittenOutputs(warnings),
     cachesNothing(parseCachePolicy(inv.cachePolicy)),
+    threw,
   )
   if (taskRows.length > 0)
     blocks.push(ui.section('Tasks', String(detail?.tasks.length ?? 0), ...taskRows))

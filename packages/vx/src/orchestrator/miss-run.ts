@@ -83,6 +83,8 @@ export interface MissRun {
   outputsMissing?: readonly string[] | undefined
   /** The last attempt's command exited 0 and only the sandbox's refusals failed it. */
   sandboxFailed?: true | undefined
+  /** The last attempt's command never started (`TaskOutcome.unstarted`). */
+  unstarted?: true | undefined
   /** Its declarations cannot hold in its sandbox: refused unrun, never retried. */
   refusedUnrun?: true | undefined
   /** The write grants its refused outputs need, for the `fix:` line. */

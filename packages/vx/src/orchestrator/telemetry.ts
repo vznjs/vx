@@ -940,6 +940,7 @@ function failReasonOf(o: TaskOutcome): string | undefined {
     o.restoreFailed === true ||
     isKeyFailed(o) ||
     outputsFailedOf(o) !== undefined ||
+    o.executorFailed === true ||
     o.inputMoved !== undefined ||
     failedOnRefusals(o)
   return vxs && o.outputsMissing === undefined

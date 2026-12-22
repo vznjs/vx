@@ -120,6 +120,7 @@ const OUTCOMES: TaskOutcome[] = [
     durationMs: 6,
     hash: 'h-stray',
     sandboxFailed: true,
+    executorFailed: true,
     sandbox: { violations: 2, lines: [] },
   },
   {

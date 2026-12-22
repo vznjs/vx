@@ -165,6 +165,7 @@ const OUTCOME_VIEW: Required<Omit<OutcomeView, 'isGroup'>> = {
   restoreFailed: true,
   outputsMissing: ['dist/**'],
   sandboxFailed: true,
+  executorFailed: true,
   allowed: true,
   storedDurationMs: 2,
   storedCpuMs: 3,
