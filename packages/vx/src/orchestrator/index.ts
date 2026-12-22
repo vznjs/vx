@@ -64,7 +64,7 @@ export {
 // The CLI reads a recorded exit code; the runner's convention decodes it.
 // It records its own argv quoted as the runner quotes forwarded args.
 export { exitSignal, shellQuote } from '../exec/index.js'
-export { forwardedSignal } from './signals.js'
+export { forwardedSignal, forwardSuspends } from './signals.js'
 // `vx cache clean` waits for a run on the workspace before it evicts.
 export { acquireRunLock, holdLockFiles } from './run-lock.js'
 export { type LiveSnapshot, liveSocketPath } from './run-live.js'

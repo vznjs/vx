@@ -2074,7 +2074,8 @@ Ctrl-C and Ctrl-Z:
   alone, and each task hears it once: from vx, as SIGINT.
 - Through `bun vx`, which passes the Ctrl-C on to vx as well, it is
   still one stop; a second press is the second signal.
-- Ctrl-Z (SIGTSTP) stops each task's process group, then vx.
+- Ctrl-Z (SIGTSTP) stops each task's process group, then vx. `vx watch`
+  does the same with its tasks and dev servers.
 - `fg` or `bg` continues vx, and vx continues them.
 - Neither a `timeout` nor a task's duration counts the time stopped,
   nor does its live row's clock.
@@ -2882,7 +2883,9 @@ VX_WATCH_POLL=1 vx watch build   # poll from the start
 - It polls from the start and skips the 2 s probe. The loop says so once: `vx watch: polling every 250 ms (watch.poll)`.
 - A watcher the OS refuses for its watch limit (`ENOSPC`, `EMFILE`) is polled too, with one notice a watch naming the limit to raise.
 - So is one that meets the limit later, at a folder made during the watch: its whole project folder is polled from then on.
+- All polled folders are looked at in one round. A round that takes long is followed by a longer pause, so polling stays under about a sixth of a core.
 - The poller walks the same tree the event filter keeps. It never samples the always-ignored segments or the run's output folders.
+- Neither the poller nor the Linux watcher enters a folder git ignores whole (`.venv`, `target`), unless a task's inputs name a path in it or a task with no `inputs` may read it.
 - Unless a task's inputs can lie in one (`src/**/*.ts` beside an output `src/**/*.js`), or git tracks a file there.
 - It samples each file's later clock of mtime and ctime. A replacement that keeps the old mtime (`cp -p`, `rsync -a`, a `mv`) is an edit.
 - It samples each folder by its identity, as the OS watcher reports it. So a folder moved in is a change, though its files keep older times.
@@ -7143,7 +7146,7 @@ VX_RUN_CONCURRENCY=4 vx run build --all
 | `VX_LOCK_REVIEW_FILES`            | [`lock.reviewFiles`](schema.md#settings)           | `vx lock` writes each project's resolved config, pretty, to `vx.lock.json` beside its `vx.config`, for review; vx never reads it.                                                                                                                                                                                                                                                                |
 | `VX_WATCH_POLL`                   | [`watch.poll`](schema.md#settings)                 | Poll for changes from the start instead of the OS watcher.                                                                                                                                                                                                                                                                                                                                       |
 | `VX_WATCH_DEBOUNCE`               | [`watch.debounce`](schema.md#settings)             | `vx watch` waits this long after the last change before it re-runs (at most 1 s after the first).                                                                                                                                                                                                                                                                                                |
-| `VX_WATCH_POLL_INTERVAL`          | [`watch.pollInterval`](schema.md#settings)         | How often a polling `vx watch` re-walks a watched tree.                                                                                                                                                                                                                                                                                                                                          |
+| `VX_WATCH_POLL_INTERVAL`          | [`watch.pollInterval`](schema.md#settings)         | How often a polling `vx watch` looks at the watched files; less often where one look is slow.                                                                                                                                                                                                                                                                                                    |
 | `VX_CONFIG_WORKER_TIMEOUT`        | [`config.workerTimeout`](schema.md#settings)       | How long one config evaluation may await; at 5 s vx names the config still evaluating. A synchronous loop holds the thread the deadline needs, so vx names it from another thread and stops at the budget (exit 143).                                                                                                                                                                            |
 | `VX_DEBUG_TIMING`                 | [`debug.timing`](schema.md#settings)               | Print the run's stage timings to stderr.                                                                                                                                                                                                                                                                                                                                                         |
 | `VX_DEBUG_WATCH`                  | [`debug.watch`](schema.md#settings)                | `vx watch`: say on stderr each time the loop arms, with the projects it watches.                                                                                                                                                                                                                                                                                                                 |

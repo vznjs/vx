@@ -2744,6 +2744,7 @@ export async function terminateChildren(
   signal?: ForwardedSignal, // default SIGTERM
   graceMs?: number,
 ): Promise<void>
+export function forwardSuspends(children: () => Iterable<Child>): () => void // Ctrl-Z and `fg` for these and each run whose caller owns the signals; `vx watch` calls it once
 export function forwardSignals(args: {
   enabled: boolean // RunOptions.handleSignals
   log: Logger

@@ -15,6 +15,8 @@ import { WATCH_PROBE, modifiedBefore } from './watch-fs.js'
 const ABSENT = -1n
 /** A state no judgement saw (`unseen`): equal to none, since a digest is never negative. */
 const UNSEEN = -2n
+
+const MAC = process.platform === 'darwin'
 /** `settledState` of a directory with no entries. */
 const EMPTY_DIR = xxh3(Buffer.from(''))
 
@@ -266,6 +268,10 @@ export class ChangeJudge {
   private readonly noticed = new Set<string>()
   /** The inputs the last cycle's run moved under its keys (`drifted`). */
   private driftedLast = new Set<string>()
+  /** What a path written before the cycle began was when its late event came (a poll's). */
+  private readonly late = new Map<string, bigint>()
+  /** Each judged folder's identity (`replacedDir`). */
+  private readonly dirs = new Map<string, string>()
   /** Inputs seen in a state other than the judged one while the cycle ran, a command of it under way. */
   private readonly movedMidCycle = new Set<string>()
   /** Files git came to track after the arm (`tracked`). */
@@ -309,6 +315,9 @@ export class ChangeJudge {
     } catch {
       return
     }
+    // Written before the cycle began and heard after it, a poll's sweep being up
+    // to one interval late: the run read this state, and no judgement saw it.
+    if (t < c.from) this.late.set(abs, settledState(abs))
     if (t < c.from || t > c.to) return
     if (c.windows.writerDuring('', abs, t, t + racyWindowMs(t, FILE_HASH_RACY_MS)) !== undefined) {
       const was = this.lastState.get(abs)
@@ -404,7 +413,11 @@ export class ChangeJudge {
     // bytes, a path no file has: read as gone, its edit started no cycle,
     // where `vx run` refuses the key. The run names it.
     if (state === ABSENT && abs.includes('\uFFFD')) return false
-    if (prev !== undefined) return prev === state
+    const late = this.late.get(abs)
+    this.late.delete(abs)
+    const replaced = MAC && this.replacedDir(abs)
+    if (prev !== undefined)
+      return prev === state && (late === undefined || late === state) && !replaced
     // A new empty directory holds nothing a key reads: a file made in it
     // is the edit.
     // One a watch waits on (a project directory made again) is a change:
@@ -412,9 +425,30 @@ export class ChangeJudge {
     if (state === EMPTY_DIR && isDirectory(abs) && this.ctx.awaited?.(abs) !== true) return true
     if (state === ABSENT) {
       const listed = this.ctx.existedAtArm
-      return !ignored && listed !== undefined && !listed.has(spell(abs)) && !this.inNestedRepo(abs)
+      return (
+        !ignored &&
+        listed !== undefined &&
+        !listed.has(spell(abs)) &&
+        !this.inNestedRepo(abs) &&
+        !this.inArrivedDir(abs)
+      )
     }
     return modifiedBefore(abs, this.readSince())
+  }
+
+  // macOS reports a folder renamed over another as one event on the folder,
+  // and the two may hold the same names: only its identity tells them apart.
+  // One a task makes again every run (its `dist`) is no change.
+  private replacedDir(abs: string): boolean {
+    let id: string | undefined
+    try {
+      const st = fs.statSync(abs)
+      if (st.isDirectory()) id = `${st.ino}:${st.birthtimeMs}`
+    } catch {}
+    const was = this.dirs.get(abs)
+    if (id === undefined) this.dirs.delete(abs)
+    else this.dirs.set(abs, id)
+    return id !== undefined && was !== undefined && was !== id && !this.writtenDuringLastCycle(abs)
   }
 
   // A first sighting is a change only if written after the last run began,
@@ -427,6 +461,20 @@ export class ChangeJudge {
     const ran = this.lastCycle?.start
     if (ran === undefined || this.ctx.rereadPending?.() === true) return this.ctx.armedAt
     return Math.max(this.ctx.armedAt, ran - racyWindowMs(ran, FILE_HASH_RACY_MS))
+  }
+
+  // macOS reports a folder moved in whole as one event on the folder, none on
+  // its files: a cycle has read them all, and the first word of one is its
+  // deletion.
+  private inArrivedDir(abs: string): boolean {
+    const root = this.ctx.workspaceRoot + path.sep
+    for (let dir = path.dirname(abs); dir.startsWith(root); dir = path.dirname(dir)) {
+      const state = this.lastState.get(dir)
+      if (state === undefined || state === ABSENT || state === EMPTY_DIR) continue
+      // Git's listing holds each folder above a file.
+      if (this.ctx.existedAtArm?.has(dir) !== true) return true
+    }
+    return false
   }
 
   // Git lists a nested repository (a submodule, a vendored clone) as one

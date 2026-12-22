@@ -296,7 +296,7 @@ export const SETTINGS: readonly Setting[] = [
     path: 'watch.pollInterval',
     kind: { type: 'duration', timer: true },
     default: "'250ms'",
-    doc: 'How often a polling `vx watch` re-walks a watched tree.',
+    doc: 'How often a polling `vx watch` looks at the watched files; less often where one look is slow.',
   },
   {
     path: 'config.workerTimeout',

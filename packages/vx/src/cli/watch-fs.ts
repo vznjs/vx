@@ -88,6 +88,7 @@ export function pollWatcher(
   let previous = new Map<string, string>()
   let first = true
   const scan = (): void => {
+    const now = Date.now()
     const current = new Map<string, string>()
     const walk = (abs: string, rel: string): void => {
       let entries: fs.Dirent[]
@@ -142,7 +143,11 @@ export function pollWatcher(
           if (link) current.set(childRel, `link:${fs.readlinkSync(p)}`)
           else {
             const st = fs.statSync(p)
-            current.set(childRel, String(Math.max(st.mtimeMs, st.ctimeMs)))
+            const at = Math.max(st.mtimeMs, st.ctimeMs)
+            // Whole seconds are a coarse disk's: a second write in the same
+            // one carries the same time, so it is told once more when past.
+            const unsettled = at % 1000 === 0 && now - at < 2_000 ? ':?' : ''
+            current.set(childRel, `${at}:${st.size}:${st.ino}${unsettled}`)
           }
         } catch {
           // raced with a delete; the next scan settles it
@@ -162,15 +167,73 @@ export function pollWatcher(
     first = false
   }
   scan()
+  return pollRounds.join(scan, intervalMs)
+}
+
+/** Scanning's share of a core, at most: a round waits this many times its own length. */
+const POLL_REST = 6
+/** How long scans run before the event loop gets a turn (a key press, a task's exit). */
+const POLL_SLICE_MS = 10
+
+/**
+ * Every poller's scans, one round after another. A timer each made 1,500
+ * projects 1,500 timers that never caught up: idle, `vx watch` held a core
+ * from 25,000 files on. The next round starts `intervalMs` after the last one
+ * did, or later where that took long.
+ */
+class PollRounds {
+  private readonly scans = new Map<symbol, { scan: () => void; intervalMs: number }>()
+  private running = false
+  private timer: ReturnType<typeof setTimeout> | undefined
+
+  join(scan: () => void, intervalMs: number): WatchHandle {
+    const id = Symbol()
+    this.scans.set(id, { scan, intervalMs })
+    if (!this.running && this.timer === undefined) this.wait(intervalMs)
+    return {
+      close: () => {
+        this.scans.delete(id)
+        if (this.scans.size > 0 || this.timer === undefined) return
+        clearTimeout(this.timer)
+        this.timer = undefined
+      },
+    }
+  }
+
   // Deliberately NOT unref'd: once the native watcher is closed this timer
   // is the only thing keeping `vx watch` alive.
-  const timer = setInterval(scan, intervalMs)
-  return {
-    close(): void {
-      clearInterval(timer)
-    },
+  private wait(ms: number): void {
+    this.timer = setTimeout(() => {
+      this.timer = undefined
+      void this.round()
+    }, ms)
+  }
+
+  private async round(): Promise<void> {
+    this.running = true
+    const start = performance.now()
+    let spent = 0
+    let slice = start
+    let interval = Infinity
+    for (const [id, { scan, intervalMs }] of [...this.scans]) {
+      if (!this.scans.has(id)) continue
+      interval = Math.min(interval, intervalMs)
+      scan()
+      const now = performance.now()
+      if (now - slice < POLL_SLICE_MS) continue
+      spent += now - slice
+      await new Promise((resolve) => setImmediate(resolve))
+      slice = performance.now()
+    }
+    spent += performance.now() - slice
+    this.running = false
+    if (this.scans.size === 0) return
+    const wait = Math.max(interval - (performance.now() - start), spent * POLL_REST)
+    this.wait(wait)
   }
 }
+
+const pollRounds = new PollRounds()
 
 /**
  * The entries of `dir` whose names are not valid UTF-8, by the decoded name
@@ -220,6 +283,8 @@ export function armWatcher(
   skipDir: (rel: string) => boolean = (rel) => isIgnoredDir(rel.split('/')),
   /** Linux recursive only: the OS watch limit refused a directory made after the arm. */
   onLimit?: (code: string) => void,
+  /** Linux recursive only: folders git ignores whole that no input reaches. */
+  gitSkips?: (rel: string) => boolean,
 ): ArmedWatcher {
   let markReady: (ok: boolean) => void = () => {}
   let arrived = false
@@ -246,7 +311,7 @@ export function armWatcher(
   }
   const watcher: WatchHandle =
     recursive && process.platform === 'linux'
-      ? treeWatcher(dir, listener, skipDir, onLimit)
+      ? treeWatcher(dir, listener, skipDir, onLimit, gitSkips)
       : fs.watch(dir, { recursive, persistent: true }, (_event, filename) => listener(filename))
   const probe = path.join(dir, WATCH_PROBE)
   const ready = (async (): Promise<boolean> => {
@@ -313,10 +378,12 @@ function treeWatcher(
   listener: (filename: string) => void,
   skipDir: (rel: string) => boolean,
   onLimit?: (code: string) => void,
+  gitSkips: (rel: string) => boolean = () => false,
 ): WatchHandle {
   const skips = (rel: string): boolean => {
     const segments = rel.split('/')
     if (isIgnoredDir(segments) && segments.at(-1) !== 'node_modules') return true
+    if (gitSkips(rel)) return true
     return segments.includes('node_modules') && skipDir(rel)
   }
   const watchers = new Map<string, fs.FSWatcher>()
@@ -336,16 +403,24 @@ function treeWatcher(
   let closed = false
   let armed = false
   let warned = false
+  /** The watched directories directly under each one (`.` is the root). */
+  const below = new Map<string, Set<string>>()
   const drop = (rel: string): void => {
     // A directory is watched before anything under it, so a path with no
     // watch of its own has none below: a deleted file costs one lookup,
     // not a walk of every watch (an `rm -rf` of 10,000 files).
     if (!watchers.has(rel)) return
-    for (const [key, w] of watchers) {
-      if (key !== rel && !key.startsWith(rel + '/')) continue
-      w.close()
+    below.get(path.posix.dirname(rel))?.delete(rel)
+    const stack = [rel]
+    while (stack.length > 0) {
+      const key = stack.pop()!
+      watchers.get(key)?.close()
       watchers.delete(key)
       held.delete(key)
+      const kids = below.get(key)
+      if (kids === undefined) continue
+      stack.push(...kids)
+      below.delete(key)
     }
   }
   // Bun drops an event that repeats the last one for its name inside the
@@ -428,6 +503,12 @@ function treeWatcher(
     }
     w.on('error', () => drop(rel))
     watchers.set(rel, w)
+    if (rel !== '') {
+      const up = path.posix.dirname(rel)
+      const kids = below.get(up)
+      if (kids === undefined) below.set(up, new Set([rel]))
+      else kids.add(rel)
+    }
     try {
       held.set(rel, idOf(fs.statSync(abs)))
     } catch {
@@ -528,6 +609,8 @@ export class WatcherPool {
   constructor(
     private readonly skip: (dir: string, rel: string) => boolean,
     private readonly forcePoll = false,
+    /** A folder git ignores whole that no input reaches: no arm enters it. */
+    private readonly gitSkips: (dir: string, rel: string) => boolean = () => false,
   ) {
     if (forcePoll) ui.say('info', `vx watch: polling every ${pollIntervalMs()} ms (watch.poll)\n`)
   }
@@ -546,7 +629,13 @@ export class WatcherPool {
   }
 
   private poll(dir: string, recursive: boolean, onEvent: (filename: string) => void): WatchHandle {
-    return pollWatcher(dir, recursive, onEvent, pollIntervalMs(), (rel) => this.skip(dir, rel))
+    return pollWatcher(
+      dir,
+      recursive,
+      onEvent,
+      pollIntervalMs(),
+      (rel) => this.gitSkips(dir, rel) || this.skip(dir, rel),
+    )
   }
 
   // By slot, not by handle: an OS watcher that never proves delivery is
@@ -581,6 +670,7 @@ export class WatcherPool {
         WATCH_PROBE_TIMEOUT_MS,
         (rel) => this.skip(dir, rel),
         atLimit,
+        (rel) => this.gitSkips(dir, rel),
       )
     } catch (err) {
       // The OS's watch limit, not the directory: the loop said "watching"

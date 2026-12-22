@@ -434,6 +434,7 @@ export function armWatcher(
   timeoutMs?: number,
   skipDir?: (rel: string) => boolean, // on Linux, asked of a directory under node_modules only
   onLimit?: (code: string) => void, // Linux recursive: the watch limit refused a directory made after the arm
+  gitSkips?: (rel: string) => boolean, // Linux recursive: folders git ignores whole that no input reaches
 ): ArmedWatcher
 export function modifiedBefore(abs: string, t: number): boolean
 export function realDir(dir: string, realpath?: (p: string) => string): string | undefined // one not there: under its nearest ancestor that is

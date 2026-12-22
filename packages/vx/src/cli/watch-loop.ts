@@ -29,6 +29,7 @@ import {
   gitFiles,
   gitIgnored,
   isLink,
+  gitIgnoredDirs,
   makeFence,
   makeRootEventFilter,
   makeInputMatcher,
@@ -181,7 +182,7 @@ interface WatchLoopArgs {
   opts: CoreRunOptions
   affected?: AffectedScope | undefined
   /** The persistent tasks the initial run left running; the next cycle stops them before it starts. */
-  held: HeldPersistent | undefined
+  holds: { now: HeldPersistent | undefined }
   /** The initial run, still in flight: the loop's first cycle. */
   initial: InitialCycle | undefined
   initialRun: InitialRun
@@ -295,7 +296,12 @@ class WatchLoop {
   // A dev server stays up while the loop idles and across cycles; a cycle that
   // must restart it stops it before its graph, so the new one never meets the
   // old one's port.
-  private held: HeldPersistent | undefined
+  private get held(): HeldPersistent | undefined {
+    return this.args.holds.now
+  }
+  private set held(now: HeldPersistent | undefined) {
+    this.args.holds.now = now
+  }
   /** The watched projects: `rearm` replaces them. */
   private watched: readonly ProjectMeta[]
 
@@ -329,6 +335,9 @@ class WatchLoop {
   // Drop events for paths that do not matter: a `node_modules` write under a
   // project fired on every save of `bun install`, and vx's own cache writes
   // would loop.
+  /** The folders git ignores whole, and those of them no arm entered (`gitSkips`). */
+  private ignoredDirs: Set<string>
+  private readonly skippedDirs = new Set<string>()
   /** What existed and was tracked at the arm, so a file born and gone since is no deletion and a tracked one is the user's edit (watch-judge.ts). */
   private readonly atArm: ReturnType<typeof gitFiles>
   private isIgnoredPath: ReturnType<typeof makeWatchIgnore>
@@ -423,7 +432,6 @@ class WatchLoop {
     this.extraFiles = args.extraFiles
     this.configImportFiles = args.configImports
     this.wsConfigImportFiles = args.workspaceConfigImports
-    this.held = args.held
     this.watched = args.projects
     this.running = args.initial !== undefined
     this.lockSeen = args.initialRun.lock
@@ -449,7 +457,13 @@ class WatchLoop {
     // The poller skips what the event filter drops: the fixed segments and this
     // run's output containers. Read through `isIgnoredPath`, since `rearm`
     // replaces the filter.
-    this.pool = new WatcherPool((dir, rel) => this.isIgnoredPath(dir, rel, true), args.poll)
+    this.ignoredDirs =
+      process.platform === 'darwin' && !args.poll ? new Set() : gitIgnoredDirs(workspaceRoot)
+    this.pool = new WatcherPool(
+      (dir, rel) => this.isIgnoredPath(dir, rel, true),
+      args.poll,
+      (dir, rel) => this.gitSkips(path.join(dir, rel)),
+    )
     /** The instant the watchers go live, on the mtime clock (see `fsClockNow`): a path last modified before it is the initial run's, not an edit. */
     const armedAt = fsClockNow(this.cacheDir)
     this.changes = new ChangeJudge({
@@ -839,6 +853,8 @@ class WatchLoop {
     ) {
       for (const p of gitFiles(workspaceRoot)?.listed ?? []) this.atArm.listed.add(p)
       this.reachOf = undefined
+      if (this.ignoredDirs.size > 0) this.ignoredDirs = gitIgnoredDirs(workspaceRoot)
+      this.armSkipped()
     }
     restartTimings()
     // On the mtime clock, as the arm is: from `Date.now()` the run's own write
@@ -958,6 +974,32 @@ class WatchLoop {
       out.push({ proj, real })
     }
     return out
+  }
+
+  /** A folder git ignores whole and nothing reads: no arm enters it. */
+  private gitSkips(abs: string): boolean {
+    if (!this.ignoredDirs.has(abs)) return false
+    const near = (p: string): boolean => p === abs || isIn(abs, p) || isIn(p, abs)
+    if (
+      this.namedReach().some(near) ||
+      this.configImportFiles.some(near) ||
+      this.allDirs.some((p) => p === abs || isIn(abs, p)) ||
+      // A task with no key reads what it likes in its project.
+      [...this.uncached].some((p) => near(p) && !this.fenced(p, abs))
+    )
+      return false
+    this.skippedDirs.add(abs)
+    return true
+  }
+
+  /** The folders git ignores or a task reads changed: the trees are armed again when one passed over counts now. */
+  private armSkipped(): void {
+    if (![...this.skippedDirs].some((d) => !this.gitSkips(d))) return
+    this.skippedDirs.clear()
+    // A poll asks anew each time it looks.
+    if (!this.treeArms) return
+    this.dropMode()
+    this.armMode(this.watched)
   }
 
   private stale(dir: string): boolean {
@@ -1469,8 +1511,9 @@ class WatchLoop {
       this.armMode(next.projects)
     } else if (this.workspaceWide) this.wide = next.projects
     else this.rearmProjects(next.projects)
-    this.armImports()
     this.watched = next.projects
+    this.armSkipped()
+    this.armImports()
     this.links = gitFiles(this.workspaceRoot)?.links ?? this.links
     this.armLinks()
     this.armExtras()

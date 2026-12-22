@@ -236,7 +236,7 @@ export interface WatchSettings {
   poll?: boolean
   /** Wait this long after the last change before re-running (at most 1 s after the first). Omitted → `'150ms'`. */
   debounce?: Duration
-  /** How often a polling watch re-walks a tree. Omitted → `'250ms'`. */
+  /** How often a polling watch looks at the files; less often where one look is slow. Omitted → `'250ms'`. */
   pollInterval?: Duration
 }
 

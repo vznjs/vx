@@ -21,6 +21,7 @@ import {
   commandWindows,
   fingerprintClaims,
   forwardedSignal,
+  forwardSuspends,
   nestedRunRefusal,
   runCore as runOrchestrator,
   type HeldPersistent,
@@ -176,6 +177,9 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
     return 0
   }
   process.on('SIGTERM', () => stop.abort('SIGTERM'))
+  /** The servers held between cycles. */
+  const holds: { now: HeldPersistent | undefined } = { now: undefined }
+  forwardSuspends(() => [...(holds.now?.servers.values() ?? [])].map((s) => s.child))
   // A task runs in its own session (exec/kill-tree.ts): the terminal
   // closing reaches the loop alone, and the loop passes it on — unless vx
   // was started with it ignored (nohup).
@@ -363,10 +367,11 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
     // `dependencies.lock` alone, and the keys come from it.
     const claimsOf = (plugins: Parameters<typeof fingerprintClaims>[0]): Set<string> =>
       new Set([...fingerprintClaims(plugins).keys(), LOCKFILE_NAME, DEPENDENCIES_LOCK_NAME])
+    holds.now = held
     await runWatchLoop({
       opts,
       affected,
-      held,
+      holds,
       initial,
       initialRun,
       tasks: openingTasks,
