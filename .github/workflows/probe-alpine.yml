@@ -22,4 +22,4 @@ jobs:
             git config --global --add safe.directory "*"; git config --global user.name a; git config --global user.email a@a; bun install --ignore-scripts 2>&1 | tail -1
             bash probe/hermetic-alpine.sh /repo
             if command -v apk >/dev/null; then echo "##### with coreutils, util-linux, grep"; apk add --no-cache coreutils util-linux-misc grep dash >/dev/null; ls -la /usr/bin/setsid /bin/setsid; bash probe/hermetic-alpine.sh /repo 2>&1 | sed -n "/== hermetic/,/== bwrap/p"; fi'
-# 3
+# 4
