@@ -351,6 +351,8 @@ export class Orchestrator extends RunReport<Worker> {
    * first (`copy`), once.
    */
   private readonly kept = new Map<string, Kept>()
+  /** When core first handed over each task: a retry comes as a new job. */
+  private readonly firstAt = new Map<string, number>()
   /** The tasks core's probe found in no cache (`demand`): a worker uploads theirs asking nothing first. */
   missed: ReadonlySet<string> = new Set()
   private pumping = false
@@ -516,6 +518,7 @@ export class Orchestrator extends RunReport<Worker> {
     if (this.lost !== undefined) throw new Error(this.lost)
     return new Promise((resolve, reject) => {
       const need = this.o.need(req.taskId)
+      if (!this.firstAt.has(req.taskId)) this.firstAt.set(req.taskId, performance.now())
       const job: Job = {
         req,
         ...(nodes?.has(req.taskId) === true ? { up } : {}),
@@ -1466,6 +1469,7 @@ export class Orchestrator extends RunReport<Worker> {
       )
       if (cores !== a.cores) {
         a.cores = cores
+        a.most = Math.max(a.most ?? 0, cores)
         this.bound?.resize(a.label, cores, this.clock())
       }
     }
@@ -2029,8 +2033,10 @@ export class Orchestrator extends RunReport<Worker> {
       job.startedAt === undefined ? 0 : endAt - job.startedAt,
     )
     const sent = job.sentAt ?? endAt
+    const queued = Math.min(job.queuedAt ?? sent, sent)
     this.timeline.set(task, {
-      queued: Math.min(job.queuedAt ?? sent, sent),
+      first: Math.min(this.firstAt.get(task) ?? queued, queued),
+      queued,
       sent,
       began: Math.max(sent, Math.min(endAt, job.startedAt ?? sent)),
       end: endAt,

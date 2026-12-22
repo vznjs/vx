@@ -3082,6 +3082,59 @@ it("names the time a dependency's files took to come home", async () => {
   }
 })
 
+// CI run 50791473575: its last task failed at 318 s and passed again, and the footer read "files coming home 293.2s".
+it("names a retried task's failed attempts, not files coming home", async () => {
+  const h = await harness(new Map([node('t')]))
+  try {
+    h.o.asked(1, 1, 1, 1_000, [])
+    const w = await h.worker(2)
+    const first = h.o.execute(h.req('t'))
+    await w.batches()
+    await Bun.sleep(300)
+    await w.finish('t', 'k-t', { exitCode: 1, durationMs: 300 })
+    await first
+    // Core hands it over again, a job of its own.
+    const again = h.o.execute(h.req('t'))
+    await w.batches()
+    await w.finish('t', 'k-t', { exitCode: 0, durationMs: 1 })
+    await again
+    const d = h.o.driftOf(() => [])!
+    expect(d.failed >= 250 && d.failed < 500).toBe(true)
+    expect(d.home).toBe(0)
+  } finally {
+    await h.stop()
+  }
+})
+
+// 92 of 687 of this repository's runs ended before the ideal "no run could beat": it counted 2 declared cores where the
+// machine gave its tasks 4.
+it("counts its ideal on the cores the run's workers had", async () => {
+  const ids = ['t1', 't2', 't3', 't4']
+  const h = await harness(new Map(ids.map((id) => node(id))))
+  try {
+    h.o.spawned('small#1', { size: 'small', cpu: 2, memory: 100 })
+    const a = await h.worker(4, 'small#1')
+    const runs = ids.map((id) => h.o.execute(h.req(id)))
+    await a.batches()
+    await a.say({
+      type: 'report',
+      running: ['t1', 't2'],
+      batch: 1,
+      load: { cpu: 2, memory: 0, tasks: 2 },
+    })
+    await a.batches()
+    for (const id of ids) await a.finish(id, `k-${id}`, { exitCode: 0, durationMs: 400 })
+    await Promise.all(runs)
+    // On the 2 declared, two at a time: 400 ms later.
+    const small = [{ name: 'small', max: 1, cpu: 2, memory: 16e9 }]
+    expect(h.o.idealMs(() => [], small)! - h.o.perfectMs(() => [])!).toBeLessThan(300)
+    // What to declare is said in the cores declared.
+    expect(h.o.advice(() => [], small)[0]!.workers).toMatchObject([{ count: 1, cores: 2 }])
+  } finally {
+    await h.stop()
+  }
+})
+
 // Main 643d38d: docs#build.live's worker left, the deploy had it made
 // again in 18 s, and the footer read "files coming home 118.8s": the
 // second run took the task's place in the timeline, so the time from its

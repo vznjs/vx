@@ -1298,6 +1298,7 @@ What `drift` names:
 - their inputs reaching their worker
 - a dependency's files coming to this machine before the run hands over
   the task that waited on it
+- a task's failed or lost attempts, up to its last one starting to wait
 - an uncached dependency made again for it on another worker
 - the run's time after its last task
 
