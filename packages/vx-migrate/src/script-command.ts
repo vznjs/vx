@@ -32,7 +32,23 @@ import { shellQuote } from './nx-command.js'
  * none set, every such build failed "wireit must be launched with npm run".
  */
 export function readsLifecycleEvent(command: string): boolean {
-  return /\$\{?npm_lifecycle_event\b/.test(command) || /(^|&&|\|\||;)\s*wireit(\s|$)/.test(command)
+  return (
+    npmVarsNamed(command).includes('npm_lifecycle_event') ||
+    /(^|&&|\|\||;)\s*wireit(\s|$)/.test(command)
+  )
+}
+
+/**
+ * Each `npm_*` variable a command reads: `$npm_package_version`, and a name
+ * the manager sets however it is spelled (`node -p "process.env.npm_package_version"`
+ * read `undefined`). One the command assigns (`npm_config_yes=true npx …`) is not a read.
+ */
+export function npmVarsNamed(command: string): string[] {
+  return [
+    ...command.matchAll(
+      /\$\{?(npm_\w+)|(?<![\w-])(npm_(?:package|lifecycle|config)_\w+)(?!\w|=(?!=))/g,
+    ),
+  ].map((m) => (m[1] ?? m[2])!)
 }
 
 const YARN_RUN_BUILTIN = /(^|&&|\|\||;|\(|\|)\s*run\s/
@@ -88,6 +104,10 @@ export function runsHook(by: boolean | string | null, hook: string, body: string
  * (`prebuild`, `build`, `postbuild`), so a part reading it gets its own:
  * one value for the task, or none, was wrong for two of the three. A
  * script with no hooks is its body, verbatim.
+ *
+ * Where `"$@"` after the body means the same as the args appended as text
+ * (`plain`, `takesArgs`), the function is one line and the quoting is left
+ * out: a run prints the command, and 12 lines of it hid the output.
  */
 export function foldScriptHooks(
   pre: string | undefined,
@@ -101,6 +121,20 @@ export function foldScriptHooks(
   events = false,
 ): string {
   if (pre === undefined && post === undefined) return body
+  const list = [pre, body, post]
+  if (list.every((p) => p === undefined || plain(p)) && takesArgs(body)) {
+    const names = [`pre${name}`, name, `post${name}`]
+    const own = list.some((p) => p !== undefined && (events || readsLifecycleEvent(p)))
+    // `((` opens arithmetic in bash, macOS's sh.
+    const parts = list.flatMap((p, i) =>
+      p === undefined
+        ? []
+        : [
+            `(${own ? `npm_lifecycle_event=${shellQuote(names[i]!)}; ` : p.startsWith('(') ? ' ' : ''}${p}${i === 1 ? ' "$@"' : ''})`,
+          ],
+    )
+    return `vx_script() { ${own ? 'export npm_lifecycle_event; ' : ''}${parts.join(' && ')}; }; vx_script`
+  }
   const quoted = `'${body.replaceAll("'", `'\\''`)}'`
   const event = (part: string, as: string): string =>
     events || readsLifecycleEvent(part)
@@ -113,6 +147,15 @@ export function foldScriptHooks(
   ]
   return `vx_script() {\n${QUOTE_ARGS}\nset --\n${parts.join(' && ')}\n}\nvx_script`
 }
+
+/** A part that ends on its own line and reads no positional parameter: `)` may follow it. */
+const plain = (part: string): boolean =>
+  !/[#\n\r]|\\$|&\s*$|\$\{?[@*0-9]|\$\{[#!]|<</.test(part.trimEnd()) &&
+  !/\b(?:set|shift|getopts)\b/.test(part)
+
+/** Whether a word can follow `body`: it ends in a command's own word, not `;`, `)`, `}` or `done`. */
+const takesArgs = (body: string): boolean =>
+  /[\w"'./*@:=,%+-]$/.test(body) && !/(?:^|[\s;])(?:fi|done|esac)$/.test(body)
 
 /** Each argument single-quoted into `vx_a`, in sh alone (no spawn per arg). */
 const QUOTE_ARGS =

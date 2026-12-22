@@ -2087,5 +2087,7 @@
   "outputs/retry-starts-from-the-files-the-first-attempt-found": "critical",
   "outputs/second-writer-of-a-folder-saves-no-earlier-files": "critical",
   "outputs/task-between-two-writers-sees-only-the-first-ones-files": "critical",
-  "outputs/unsaved-run-starts-from-the-committed-output": "minor"
+  "outputs/unsaved-run-starts-from-the-committed-output": "minor",
+  "cache/registry-sign-in-replays": "major",
+  "config/built-manifest-is-no-new-package": "major"
 }

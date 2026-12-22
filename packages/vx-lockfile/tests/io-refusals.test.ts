@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
 import type { DiscoverContext } from '@vzn/vx'
-import { bun, pnpm } from '../src/index.js'
+import { bun, pnpm, yarn } from '../src/index.js'
 import { lockedKey } from './helpers/key.js'
 
 let root: string
@@ -44,24 +44,26 @@ it('an unparsable pnpm-workspace.yaml refuses the lock, named, not every workspa
   expect(await discover()).toHaveLength(1)
 })
 
-it('a settings file that is there but unreadable refuses the key, not folds as absent', async () => {
-  await mkdir(path.join(root, '.npmrc'))
-  await expect(lockedKey(pnpm(), root, path.join(root, '.vx', 'cache'))).rejects.toThrow('.npmrc')
+it('a root package.json that is there but unreadable refuses the yarn() key, not folds as absent', async () => {
+  await mkdir(path.join(root, 'package.json'))
+  await expect(lockedKey(yarn(), root, path.join(root, '.vx', 'cache'))).rejects.toThrow(
+    'package.json: cannot be read',
+  )
 })
 
-it('an unreadable settings file is no unhandled rejection when the key refuses first', async () => {
-  // The settings read starts before the lockfile's key and was awaited
+it('an unreadable root package.json is no unhandled rejection when the key refuses first', async () => {
+  // The manifest's read starts before the lockfile's key and was awaited
   // after it: a key that refused left the read's rejection unhandled, and
   // vx exits 1 on one, beside the refusal. A key slower than the read did
   // the same for a while (the flake this replaces).
-  await writeFile(path.join(root, 'bun.lockb'), '')
-  await mkdir(path.join(root, '.npmrc'))
+  await writeFile(path.join(root, 'yarn.lock'), '<<<<<<< HEAD\n')
+  await mkdir(path.join(root, 'package.json'))
   const escaped: unknown[] = []
   const onRejection = (e: unknown): void => void escaped.push(e)
   process.on('unhandledRejection', onRejection)
   try {
-    await expect(lockedKey(bun(), root, path.join(root, '.vx', 'cache'))).rejects.toThrow(
-      'bun.lockb',
+    await expect(lockedKey(yarn(), root, path.join(root, '.vx', 'cache'))).rejects.toThrow(
+      'merge conflict markers',
     )
     await Bun.sleep(10)
   } finally {

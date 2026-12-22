@@ -710,13 +710,13 @@ export async function listPackages(root: string): Promise<PackageMeta[]> {
 }
 
 /**
- * The members of `workspace`, and `nameless` collects each member
- * directory whose manifest has no `name`: the scripts mapper names them, since
- * their scripts map to nothing.
+ * The members of `workspace`, and `nameless` collects each one whose
+ * manifest has no `name`, under the name vx gives its project: its path, the
+ * root's `//`. The scripts mapper takes them; Turborepo runs none of them.
  */
 export async function discoverPackages(
   workspace: PackageWorkspace,
-  nameless?: string[],
+  nameless?: PackageMeta[],
 ): Promise<PackageMeta[]> {
   // Run all package globs concurrently. Disk-bound walks parallelize
   // well; serializing them just stretches the discovery phase by N×.
@@ -759,7 +759,7 @@ export async function discoverPackages(
   const byName = new Map<string, NonNullable<(typeof loaded)[number]>[]>()
   for (const entry of loaded) {
     if (entry === null) continue
-    const { dir, pkg } = entry
+    const { dir, pkg, configPath } = entry
     // npm and pnpm take `../ext/*`, but `--affected` asks git from the root
     // and sees nothing outside it: an edit there moved the task's key and
     // selected nothing, green.
@@ -771,7 +771,7 @@ export async function discoverPackages(
       )
     }
     if (!pkg.name) {
-      nameless?.push(dir)
+      nameless?.push({ name: rel || '//', dir, packageJson: pkg, configPath })
       continue
     }
     const group = byName.get(pkg.name)

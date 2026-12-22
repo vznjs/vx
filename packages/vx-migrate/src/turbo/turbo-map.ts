@@ -25,6 +25,7 @@ import {
 import { shellQuote } from '../nx-command.js'
 import {
   npmConfigVars,
+  npmVarsNamed,
   type Owner,
   readsLifecycleEvent,
   runsScriptHooks,
@@ -38,6 +39,7 @@ import {
   excludeSiblingOutputs,
   excludeWorkspaceOutputs,
   resolveSharedOutputs,
+  uncachedOutputs,
   resolveSharedWorkspaceOutputs,
   uncache,
   unkey,
@@ -550,6 +552,31 @@ function declares(meta: PackageMeta, dependency: string): boolean {
   })
 }
 
+/** Every name `declares` answers yes to. */
+function declaredNames(meta: PackageMeta): string[] {
+  const pj = meta.packageJson as unknown as Record<string, unknown>
+  return ['dependencies', 'devDependencies', 'optionalDependencies'].flatMap((field) => {
+    const deps = pj[field]
+    return typeof deps === 'object' && deps !== null ? Object.keys(deps) : []
+  })
+}
+
+/** What a task's `outputs` name, for the checks a task that runs uncached still takes part in. */
+function turboWrites(outputs: readonly string[]): { files: string[]; workspaceFiles: string[] } {
+  const files: string[] = []
+  const workspaceFiles: string[] = []
+  for (const raw of outputs) {
+    const mapped = minimatchToVx(turboGlobstar(raw), raw.startsWith('!'))
+    if (mapped === null) continue
+    const neg = mapped.startsWith('!') ? '!' : ''
+    const g = collapseDots(mapped.slice(neg.length))
+    const root = '$TURBO_ROOT$/'
+    if (g.startsWith(root)) workspaceFiles.push(neg + g.slice(root.length))
+    else files.push(neg + (WHOLE_PACKAGE.has(g) ? '**' : g))
+  }
+  return { files, workspaceFiles }
+}
+
 /** A script value that can become `exec.command` verbatim. */
 function usableScript(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0
@@ -985,6 +1012,13 @@ export async function mapTurboWorkspace(
     )
   }
   const rootCfg = withGlobal(await readTurboJson(rootFile, root))
+  const metaNamed = new Map(metas.map((m) => [m.name, m]))
+  const place = new Map(metas.map((m, i) => [m, i]))
+  /** The members `meta` depends on (`declares`), in the workspace's order. */
+  const declaredMetas = (meta: PackageMeta): PackageMeta[] =>
+    [...new Set(declaredNames(meta))]
+      .flatMap((d) => metaNamed.get(d) ?? [])
+      .sort((a, b) => place.get(a)! - place.get(b)!)
   const pnp = yarnPnp(root)
   const hookMemo = new Map<string, Owner>()
   const rootTasks = tasksOf(rootCfg)
@@ -1033,7 +1067,8 @@ export async function mapTurboWorkspace(
     explicitEnv(names, (e, literal, kept) => notes.push(envGap(field, e, literal, kept)))
   // Turbo 1's `globalDotEnv` files are hashed as `globalDependencies` are. A
   // `.env`-shaped one is gitignored as a rule, and a glob over git's files
-  // keyed nothing: the workspace probe keys them.
+  // keyed nothing: the workspace probe keys them. It stays named as a file
+  // too: a committed one's edit reaches `--affected` only that way.
   const rootMeta = metas.find((m) => path.resolve(m.dir) === path.resolve(root))
   const rootPkg = rootMeta?.packageJson ?? (await rootPackageJson(root))
   const globalFiles = [
@@ -1056,7 +1091,7 @@ export async function mapTurboWorkspace(
   const globals = opts.ownOnly
     ? { inputs: [], env: [], pass: [] }
     : {
-        inputs: globalFiles.filter((f) => !isDotenvGlob(f)),
+        inputs: globalFiles,
         env: [
           // Turbo's defaults sit before the user's list, so its `!` takes them back.
           ...envNames('globalEnv', [...TURBO_DEFAULT_ENV, ...(rootCfg.globalEnv ?? [])]),
@@ -1195,6 +1230,22 @@ export async function mapTurboWorkspace(
     const at = id.indexOf('#')
     return of.get(id.slice(0, at))?.has(id.slice(at + 1)) === true
   }
+  // Does running `name` reach a `^target` edge? One only some other task has
+  // (`test: ["^build"]` while `deploy` runs) brings nothing to this run.
+  const caretFrom = (
+    name: string,
+    target: string,
+    defFor: ReturnType<typeof definitions>['defFor'],
+  ): boolean => {
+    if (!caretNames.has(target)) return false
+    const seen = new Set([name])
+    for (const n of seen)
+      for (const d of defFor(n)?.dependsOn ?? []) {
+        if (d === `^${target}`) return true
+        if (!d.includes('#')) seen.add(d.startsWith('^') ? d.slice(1) : d)
+      }
+    return false
+  }
   const sidecarGroups = new Set<string>()
   for (const meta of metas) {
     const scripts = packageScripts(meta)
@@ -1234,7 +1285,7 @@ export async function mapTurboWorkspace(
       // reaches, depended on or not: `deploy: [build, test, lint]` ran each
       // package's `test` and `lint` where only one package has `deploy`
       // (checked on turbo 2.11.10), and vx ran neither. Left none only when
-      // each edge is a task of its own package some `^` edge names, which
+      // each edge is a task of its own package a `^` edge of this run names, which
       // its dependants' run reaches (`test: [build]` beside `^build`), or a
       // `^` edge in a package that depends on none.
       else if (
@@ -1247,8 +1298,8 @@ export async function mapTurboWorkspace(
             d !== name &&
             d !== `^${name}` &&
             (d.startsWith('^')
-              ? metas.some((m) => declares(meta, m.name))
-              : (own.has(d) || defined.has(d)) && !caretNames.has(d)),
+              ? declaredNames(meta).some((d) => metaNamed.has(d))
+              : (own.has(d) || defined.has(d)) && !caretFrom(name, d, defFor)),
         )
       )
         emitted.get(meta.name)!.add(name)
@@ -1301,10 +1352,14 @@ export async function mapTurboWorkspace(
   // `cache: false` does not stop it: a key-only node stores nothing, and
   // Turbo's no-op hashes the package's files cached or not.
   const keyOnly = new Map<string, Set<string>>()
+  const declaredBy = new Map<string, Set<string>>()
+  for (const m of metas)
+    for (const d of declaredNames(m))
+      if (d !== m.name) declaredBy.set(d, (declaredBy.get(d) ?? new Set()).add(m.name))
   for (const meta of metas) {
     const scripts = packageScripts(meta)
     const { defined, defFor } = definitions(meta)
-    const depended = metas.some((m) => m !== meta && declares(m, meta.name))
+    const depended = declaredBy.has(meta.name)
     for (const name of defined) {
       const def = defFor(name)
       const stops = depended && caretNames.has(name) && !(def?.dependsOn ?? []).includes(`^${name}`)
@@ -1513,7 +1568,6 @@ export async function mapTurboWorkspace(
   // (vercel/vercel's `//#generate:cache-keys`, which records the host) do
   // not, and a test cached on one platform hit on another. The reader
   // keys those files by a probe at the workspace root.
-  const metaNamed = new Map(metas.map((m) => [m.name, m]))
 
   // An entry group's `//#task` edge is the root's, and the root has no
   // group of that name (it runs only `//#` tasks): left to `entryEdges`,
@@ -1556,7 +1610,7 @@ export async function mapTurboWorkspace(
         if (envDependency(sel) !== null) continue
         const hash = sel.indexOf('#')
         const producers: [PackageMeta | undefined, string][] = sel.startsWith('^')
-          ? metas.filter((m) => declares(meta, m.name)).map((m) => [m, sel.slice(1)])
+          ? declaredMetas(meta).map((m) => [m, sel.slice(1)])
           : hash === -1
             ? [[meta, sel]]
             : [
@@ -1594,7 +1648,7 @@ export async function mapTurboWorkspace(
       const deps = (t.task!['dependsOn'] as string[] | undefined) ?? []
       const ids = (d: string): string[] =>
         d.startsWith('^')
-          ? metas.filter((m) => declares(meta, m.name)).map((m) => `${m.name}#${d.slice(1)}`)
+          ? declaredMetas(meta).map((m) => `${m.name}#${d.slice(1)}`)
           : [d.includes('#') ? d : `${meta.name}#${d}`]
       if (deps.some((d) => ids(d).some((i) => unfold.has(i))))
         inputs['tasks'] = [...deps, ...[...unfold].map((i) => `!${i}`)]
@@ -1813,31 +1867,37 @@ function pruneUnreachedPersistentNotes(
   note: string,
 ): void {
   const byName = new Map(metas.map((m) => [m.name, m]))
-  const below = (name: string): Set<string> => {
-    const seen = new Set<string>()
-    const queue = [name]
-    while (queue.length > 0) {
-      const m = byName.get(queue.pop()!)
-      if (m === undefined) continue
-      for (const d of metas)
-        if (!seen.has(d.name) && d.name !== name && declares(m, d.name)) {
-          seen.add(d.name)
-          queue.push(d.name)
-        }
-    }
-    return seen
-  }
+  const direct = new Map(metas.map((m) => [m.name, declaredNames(m).filter((d) => byName.has(d))]))
   const reached = new Set<string>()
+  // One walk per task name, from every package that waits on it: a walk per
+  // package and task costs the packages cubed.
+  const carets = new Map<string, Set<string>>()
   for (const p of projects)
     for (const t of p.tasks) {
       const deps = t.task?.['dependsOn']
       if (!Array.isArray(deps)) continue
       for (const d of deps) {
         if (typeof d !== 'string') continue
-        if (d.startsWith('^')) for (const q of below(p.name)) reached.add(`${q}#${d.slice(1)}`)
-        else reached.add(d.includes('#') ? d : `${p.name}#${d}`)
+        if (d.startsWith('^')) {
+          const task = d.slice(1)
+          if (!carets.has(task)) carets.set(task, new Set())
+          carets.get(task)!.add(p.name)
+        } else reached.add(d.includes('#') ? d : `${p.name}#${d}`)
       }
     }
+  for (const [task, from] of carets) {
+    const seen = new Set<string>()
+    const queue = [...from]
+    while (queue.length > 0) {
+      const name = queue.pop()!
+      for (const d of direct.get(name) ?? [])
+        if (d !== name && !seen.has(d)) {
+          seen.add(d)
+          reached.add(`${d}#${task}`)
+          queue.push(d)
+        }
+    }
+  }
   for (const p of projects)
     for (const t of p.tasks) {
       if (reached.has(`${p.name}#${t.name}`)) continue
@@ -1895,10 +1955,7 @@ function npmScriptEnv(
   // no import, gives every script both: a file the script runs reads them too
   // (`process.env.npm_package_version` in a Vite config or a build script
   // built `undefined`).
-  const named = new Set([
-    ...[...exec.command.matchAll(/\$\{?(npm_[A-Za-z0-9_]+)/g)].map((m) => m[1]),
-    ...(opts.filesRead?.(meta.dir) ?? []),
-  ])
+  const named = new Set([...npmVarsNamed(exec.command), ...(opts.filesRead?.(meta.dir) ?? [])])
   // `yarn run <name>` sets its own.
   const live = opts.manifestField === undefined && exec.command !== yarnRun(script)
   const wanted = (v: string) => named.has(v) || live
@@ -2177,10 +2234,12 @@ function buildTask(
 
   const files: unknown[] = []
   // `.env` files Turbo hashes although git ignores them; a glob over git's
-  // files keyed none of them. Probed instead, per package and at the root.
+  // files keyed none of them. Probed too, per package and at the root; named
+  // as files, a committed one's edit reaches `--affected`.
   let pkgDotenv = false
   // Any of them below the package root needs the walk.
   let pkgDotenvDeep = false
+  const dotenvFiles: string[] = []
   // The root-relative `.env` globs, probed at the workspace root.
   const wsDotenv = [...rootDotenv]
   // The task's own root-relative inputs; globalDependencies, root-relative
@@ -2227,11 +2286,15 @@ function buildTask(
       const body = wax
       const up = climbed(translated)
       if (!neg && isDotenvGlob(body)) {
-        if (body.startsWith('$TURBO_ROOT$/')) wsDotenv.push(body.slice('$TURBO_ROOT$/'.length))
-        else if (up !== null) wsDotenv.push(up)
-        else {
+        const atTop = body.startsWith('$TURBO_ROOT$/') ? body.slice('$TURBO_ROOT$/'.length) : up
+        if (atTop !== null) {
+          wsDotenv.push(atTop)
+          const g = body.startsWith('$TURBO_ROOT$/') ? rootGlob(atTop) : atTop
+          if (g !== null) wsFiles.push(...asNamed(false, withZeroSegments(g)))
+        } else {
           pkgDotenv = true
           if (body.includes('/')) pkgDotenvDeep = true
+          dotenvFiles.push(...withZeroSegments(translated))
         }
         continue
       }
@@ -2274,7 +2337,12 @@ function buildTask(
   // Turbo 1's task `dotEnv`: package-relative `.env` files it hashes,
   // gitignored as a rule, so read as files they keyed nothing.
   const dotEnv = (def as { dotEnv?: unknown }).dotEnv
-  if (Array.isArray(dotEnv) && dotEnv.some((f) => typeof f === 'string')) pkgDotenv = true
+  if (Array.isArray(dotEnv) && dotEnv.some((f) => typeof f === 'string')) {
+    pkgDotenv = true
+    dotenvFiles.push(...dotEnv.filter((f) => typeof f === 'string' && climbed(f) === null))
+  }
+  // `**/*` names them already.
+  if (!files.includes('**/*')) files.push(...asNamed(false, dotenvFiles))
 
   const keyEnv = uniq([...global('env'), ...envNames], hidden('env'))
 
@@ -2310,6 +2378,7 @@ function buildTask(
   // Turbo keys every task on its inputs, cached or not, and a dependant
   // folds that key: an uncached task's inputs still move its dependants.
   task['inputs'] = inputs
+  uncachedOutputs.set(task, turboWrites(def.outputs ?? []))
   if (!cacheEnabled) return { name, todos, task, uses }
 
   const outFiles: string[] = []

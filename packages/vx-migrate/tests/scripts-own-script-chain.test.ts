@@ -36,7 +36,7 @@ it("names the parts of a script that run this package's own tasks", () => {
     build: [],
     lint: [],
     check: [
-      "`pnpm run build`, `pnpm run lint` run this package's own tasks again inside the command, beside those tasks: name them under dependsOn and drop them from the command",
+      "`pnpm run build`, `pnpm run lint` run this package's own tasks again inside the command, beside those tasks: name them under dependsOn and drop them from the command, and to keep their order add `build` to `lint`'s dependsOn",
     ],
     ci: [
       "`npm run lint` runs this package's own task again inside the command, beside that task: name it under dependsOn and drop it from the command",
@@ -46,9 +46,8 @@ it("names the parts of a script that run this package's own tasks", () => {
     ],
     verify: [],
     setup: [],
-    unit: [
-      "`pnpm run lint` runs this package's own task again inside the command, beside that task: name it under dependsOn and drop it from the command",
-    ],
+    // After the command's own work, which an edge would run it before.
+    unit: [],
     plain: [],
   })
   // The lone delegation stays a group over its target.
@@ -89,7 +88,7 @@ it('names a run-s / run-p / npm-run-all part by every task it runs (M-48)', () =
       "`run-p build:*` runs this package's own tasks again inside the command, beside those tasks: name them under dependsOn and drop it from the command",
     ],
     ci: [
-      '`npm-run-all -s lint "build:js"` runs this package\'s own tasks again inside the command, beside those tasks: name them under dependsOn and drop it from the command',
+      '`npm-run-all -s lint "build:js"` runs this package\'s own tasks again inside the command, beside those tasks: name them under dependsOn and drop it from the command, and to keep their order add `lint` to `build:js`\'s dependsOn',
     ],
     one: [
       "`run-s lint` runs this package's own task again inside the command, beside that task: name it under dependsOn and drop it from the command",
@@ -191,11 +190,16 @@ it('reads start-server-and-test as running its scripts, and as ending with the t
   expect((task('preview').task as { exec: { persistent?: unknown } }).exec.persistent).toEqual({})
 })
 
-it('names a part whose only flags are quiet ones or the script arguments', () => {
+it('names a part whose only flags are quiet ones, not one that hands the script arguments', () => {
   const scripts: Record<string, string> = {
     build: 'tsc',
     lint: 'eslint .',
-    check: 'npm run lint --silent && npm run build -- --pretty',
+    check: 'npm run lint --silent && npm run build',
+    // Another command than the task: without `--fix` it fixes nothing.
+    args: 'npm run lint -- --fix',
+    argsFirst: 'npm run build -- --outDir lib/esm && vite build',
+    env: 'NODE_ENV=production npm run build && vite build',
+    runner: 'run-p "lint -- --fix" build',
     // CONTROL: `-w` runs another member's lint, not this package's.
     other: 'npm run lint -w b && vite build',
   }
@@ -212,7 +216,68 @@ it('names a part whose only flags are quiet ones or the script arguments', () =>
       s.includes("this package's own task"),
     )
   expect(own('check')).toEqual([
-    "`npm run lint --silent`, `npm run build -- --pretty` run this package's own tasks again inside the command, beside those tasks: name them under dependsOn and drop them from the command",
+    "`npm run lint --silent`, `npm run build` run this package's own tasks again inside the command, beside those tasks: name them under dependsOn and drop them from the command, and to keep their order add `lint` to `build`'s dependsOn",
   ])
-  expect(own('other')).toEqual([])
+  for (const n of ['other', 'args', 'argsFirst', 'env', 'runner']) expect(own(n)).toEqual([])
+})
+
+const plan = (scripts: Record<string, string>) =>
+  Object.fromEntries(
+    migrateScripts([
+      {
+        name: 'a',
+        dir: '/w/packages/a',
+        packageJson: { name: 'a', scripts } as never,
+        configPath: null,
+      },
+    ]).projects[0]!.tasks.map((t) => [
+      t.name,
+      {
+        dependsOn: t.task?.['dependsOn'],
+        own: t.todos.find((s) => s.includes("this package's own task")),
+      },
+    ]),
+  )
+
+// Named under one dependsOn, `clean` and `compile` ran at once: a green
+// build with no `dist` in 9 of 10 runs.
+it('names the edges that keep a chain in order', () => {
+  const chain = plan({
+    clean: 'rm -rf dist',
+    compile: 'tsc',
+    build: 'npm run clean && npm run compile',
+    'lint:a': 'oxlint . --fix',
+    'lint:b': 'eslint . --fix',
+    lint: 'run-s "lint:*"',
+    // CONTROL: run-p runs them at once itself.
+    both: 'run-p clean compile',
+    // Its `-s` is `--silent`.
+    quiet: 'run-p -s clean compile',
+  })
+  expect(chain['build']!.own).toEndWith("add `clean` to `compile`'s dependsOn")
+  expect(chain['lint']!.own).toEndWith("add `lint:a` to `lint:b`'s dependsOn")
+  expect(chain['both']!.own).toEndWith('drop it from the command')
+  expect(chain['quiet']!.own).toEndWith('drop it from the command')
+})
+
+// `typecheck` waited for `build` by convention, and the TODO over `build`
+// asked for the edge back: `vx lock` refused the loop.
+it('a script `build` runs does not wait for it, and no TODO asks for a loop', () => {
+  for (const scripts of [
+    { build: 'npm run typecheck && vite build', typecheck: 'tsc' },
+    { prebuild: 'npm run typecheck', build: 'vite build', typecheck: 'tsc' },
+    { build: 'npm run all && vite build', all: 'run-s typecheck', typecheck: 'tsc' },
+  ])
+    expect(plan(scripts)['typecheck']!.dependsOn).toEqual(['^build'])
+  // CONTROL: one build does not run still waits.
+  expect(plan({ build: 'vite build', typecheck: 'tsc' })['typecheck']!.dependsOn).toEqual(['build'])
+  // Followed, `two` would put `b` before `a` and `one` after it.
+  const both = plan({
+    a: 'x',
+    b: 'y',
+    one: 'npm run a && npm run b',
+    two: 'npm run b && npm run a',
+  })
+  expect(both['one']!.own).toBeDefined()
+  expect(both['two']!.own).toBeUndefined()
 })

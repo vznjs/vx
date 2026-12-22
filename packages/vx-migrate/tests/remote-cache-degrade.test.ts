@@ -508,9 +508,7 @@ for (const wire of ['turboCache', 'nxCache'] as const) {
       }
       expect({ exitCode: r.exitCode, warnings: r.warnings }).toEqual({
         exitCode: 0,
-        warnings: [
-          `${prefix} download ${hash} from ${srv.url}${base} failed: no answer within 700 ms`,
-        ],
+        warnings: [`${prefix} download ${hash} from ${srv.url}${base} failed: no bytes for 700 ms`],
       })
       expect(await Bun.file(path.join(root, OUT)).text()).toBe('console.log("app")\n')
     })

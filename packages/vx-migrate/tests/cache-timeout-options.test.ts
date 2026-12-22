@@ -7,7 +7,7 @@
 import { expect, it } from 'bun:test'
 import { nxCache } from '../src/nx-cache/index.js'
 import { turboCache } from '../src/turbo-cache/index.js'
-import { deadline } from '../src/remote-http.js'
+import { Deadline } from '../src/remote-http.js'
 
 const said = (make: () => unknown): string => {
   try {
@@ -69,8 +69,8 @@ it('an option past the longest timer is refused, as vxCache() refuses it', () =>
 // A timer past 2^31-1 ms fires after 1 ms: TURBO_REMOTE_CACHE_TIMEOUT=2592000
 // (30 days) or nxCache({ timeoutMs: 3e9 }) aborted every request at once.
 it('a deadline past the longest timer still waits', async () => {
-  const long = deadline(3e9)
-  const short = deadline(5)
+  const long = new Deadline(3e9).signal
+  const short = new Deadline(5).signal
   await Bun.sleep(40)
   expect([long.aborted, short.aborted]).toEqual([false, true])
 })

@@ -44,7 +44,8 @@ import {
 } from './nx-map.js'
 import { exportGraph } from './export-graph.js'
 import { lernaJsonText } from './lerna.js'
-import { nxDependencyRules } from './nx-boundaries.js'
+import type { DependencyRule } from '../dependency-rules.js'
+import { nxDependencyRules, ruledProjects, spareOrderOnly } from './nx-boundaries.js'
 export type {
   NxExecutors,
   NxExecutorTarget,
@@ -150,6 +151,9 @@ export function nx(options: NxPluginOptions = {}): VxPlugin {
   // hands both stages the same projects array (discover's, grown by what
   // it named), so its identity is the run's, as the mapping's is.
   let graphFor: readonly ProjectMeta[] | undefined
+  // The lint config's rules as the `config` stage declared them: `discover`,
+  // which has the graph, spares the edges Nx's lint never looks at.
+  let rules: DependencyRule[] | undefined
   let graph: Promise<LoadedGraph> | undefined
   const graphOf = (
     root: string,
@@ -199,6 +203,7 @@ export function nx(options: NxPluginOptions = {}): VxPlugin {
         // `vx lock` reads the module boundaries, the rules it checks.
         if (ctx.lock && workspace.run?.rules?.dependencies === undefined) {
           const dependencies = await nxDependencyRules(rootOf(ctx.workspaceRoot))
+          rules = dependencies
           if (dependencies !== undefined && dependencies.length > 0)
             workspace.run = {
               ...workspace.run,
@@ -243,6 +248,14 @@ export function nx(options: NxPluginOptions = {}): VxPlugin {
           names.add(name)
           dirs.add(dir)
           named.push({ dir, name })
+        }
+        if (rules !== undefined) {
+          const at = new Map([...found, ...named].map((m) => [path.resolve(m.dir), m.name]))
+          const spared = spareOrderOnly(
+            rules,
+            ruledProjects(graph, (dir) => at.get(path.resolve(root, dir))),
+          )
+          rules.splice(0, rules.length, ...spared)
         }
         const entries = withGraphEdges(root, graph, dirs, named)
         const covered = new Set(entries.map((e) => e.dir))

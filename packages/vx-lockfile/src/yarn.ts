@@ -545,10 +545,7 @@ function contentDirs(lock: Lockfile): Map<string, string> {
 /**
  * The directories `contentDirs` names, for the claim to hash, but a
  * classic `link:` to a directory `workspace` says is one: Yarn 1 links
- * that workspace as it would by its name. Berry's also `.yarnrc.yml`,
- * whose `packageExtensions` the digest reads: as an extra file it joins
- * the memo's identity, so an extension edit under an unchanged lockfile
- * digests anew rather than replaying the old closure.
+ * that workspace as it would by its name.
  */
 export function fileDeps(lock: Lockfile, workspace?: (dir: string) => boolean): string[] {
   const out = new Set<string>()
@@ -556,8 +553,7 @@ export function fileDeps(lock: Lockfile, workspace?: (dir: string) => boolean): 
     if (workspace !== undefined && /^.[^@]*@link:/.test(id) && workspace(dir)) continue
     out.add(dir)
   }
-  const dirs = [...out].sort()
-  return lock.generation === 'berry' ? [...dirs, YARNRC] : dirs
+  return [...out].sort()
 }
 
 export const YARNRC = '.yarnrc.yml'
@@ -793,7 +789,7 @@ export function resolutionsOf(manifest: string | undefined): Resolution[] {
  * the file: is-odd's entry keeps `is-number: "npm:^6.0.0"` while is-odd
  * installs the ^7 entry another package keys, so a lockfile-only bump of
  * that entry moved only the other package's key, and is-odd's dependents
- * replayed a stale output. The override's own text is a settings fold
+ * replayed a stale output. The override's own text folds from the manifest
  * (yarn-settings.ts); this is where it lands.
  */
 function override(

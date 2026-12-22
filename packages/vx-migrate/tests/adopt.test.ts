@@ -375,6 +375,32 @@ describe('vx-migrate ends with the lock', () => {
     }
   }, 30_000)
 
+  // The first run's install failed or was stopped after the configs were
+  // written; the next one said "already set up" and left the rest to nobody.
+  it('a second run finishes what a first one stopped halfway did not', async () => {
+    const { root, env } = await solidShaped()
+    try {
+      await migrate(root, env, ['--no-install'])
+      expect(await calls(root)).toBe('')
+      const r = await migrate(root, env, [])
+      expect([r.code, r.err]).toEqual([0, ''])
+      expect(r.out).toContain('already set up here')
+      expect(r.out).toContain('  next      vx run build --all\n')
+      expect(await calls(root)).toStartWith('add -D -w @vzn/vx')
+      expect(existsSync(path.join(root, '.vx/projects.lock'))).toBe(true)
+      // CONTROL: with all of it there, a third installs nothing.
+      const before = await calls(root)
+      const again = await migrate(root, env, [])
+      expect([again.code, again.out.includes('  lock  '), await calls(root)]).toEqual([
+        0,
+        false,
+        before,
+      ])
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  }, 30_000)
+
   it('--no-install writes no lock: the plugins it declares are not installed', async () => {
     const { root, env } = await solidShaped()
     try {
@@ -855,7 +881,8 @@ describe('install when PATH holds an unrunnable manager', () => {
   // `pnpm exec vx init` under pnpm 12: PATH's pnpm has no shebang (ENOEXEC).
   // A child process, since Bun.spawn looks PATH up in the startup env.
   let said = ''
-  const probe = async (execpath: string, pathPnpm = 'not a script\n') => {
+  let answered = false
+  const probe = async (execpath: string, pathPnpm = 'not a script\n', typed = '') => {
     const root = await tmp('vx-adopt-enoexec-')
     await mkdir(path.join(root, 'bin'))
     await mkdir(path.join(root, 'ws'))
@@ -884,7 +911,9 @@ try { await install(${JSON.stringify(path.join(root, 'ws'))}, ['@vzn/vx']) } cat
         npm_execpath: execpath === '' ? '' : path.join(root, execpath),
         npm_config_user_agent: '',
       },
+      stdin: Buffer.from(typed),
     })
+    answered = existsSync(path.join(root, 'bin', 'answered'))
     said = r.stdout.toString() + r.stderr.toString()
     const ran = path.join(root, 'real', 'ran')
     const out = existsSync(ran)
@@ -924,6 +953,13 @@ try { await install(${JSON.stringify(path.join(root, 'ws'))}, ['@vzn/vx']) } cat
     expect(said).toBe('')
     await probe('', '#!/bin/sh\necho why-it-failed >&2\nexit 1\n')
     expect(said).toContain('why-it-failed')
+  })
+
+  // Its output is held back, so Corepack's question was asked of nobody.
+  it('gives the manager no input to wait for', async () => {
+    const asks = '#!/bin/sh\nread a && echo "$a" > "$(dirname "$0")/answered"\nexit 0\n'
+    await probe('', asks, 'yes\n')
+    expect(answered).toBe(false)
   })
 
   it('names the spawn error when nothing else can run it', async () => {
