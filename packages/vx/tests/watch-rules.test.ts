@@ -802,6 +802,34 @@ describe.skipIf(!probeDelivered)("armWatcher drops another arm's probe", () => {
  * regression here.
  */
 describe('pollWatcher', () => {
+  it('rests longer than it looks, however long a look takes', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'vx-poll-rest-'))
+    await mkdir(path.join(dir, 'src'))
+    let looks = 0
+    // Asked once a look, for `src`: 30 ms each, as a big tree on a slow mount.
+    const w = pollWatcher(
+      dir,
+      true,
+      () => {},
+      5,
+      () => {
+        looks++
+        const until = performance.now() + 30
+        while (performance.now() < until);
+        return true
+      },
+    )
+    try {
+      await Bun.sleep(1_000)
+      // A look every 5 ms of rest was ~28 of them, a whole core.
+      expect(looks).toBeGreaterThan(1)
+      expect(looks).toBeLessThan(8)
+    } finally {
+      w.close()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
   const settle = async (seen: string[], want: string): Promise<void> => {
     const start = Date.now()
     while (!seen.includes(want) && Date.now() - start < 3000) await Bun.sleep(10)
@@ -1205,4 +1233,37 @@ it('a directory not there yet is placed by its nearest ancestor that is', () => 
   }
   expect(realDir('/ws/apps/web/site', fake)).toBe('/real/ws/apps/web/site')
   expect(realDir('/ws/apps', fake)).toBe('/real/ws/apps')
+})
+
+describe('the filter with projects inside projects', () => {
+  it('judges a path by every project above it, and by no other', () => {
+    const ignore = makeWatchIgnore(
+      '/w/.vx/cache',
+      new Map([
+        ['/w', ['out/**']],
+        ['/w/a', ['dist/**']],
+        ['/w/a/b', ['gen/**']],
+      ]),
+      new Map([
+        ['/w', [['a/b/gen/kept.ts']]],
+        ['/w/a', [['src/**']]],
+        ['/w/a/b', [['**/*.ts']]],
+        ['/w/ab', [['dist/**']]],
+      ]),
+    )
+    const heard = (file: string): boolean => !ignore('/w', file)
+    expect(
+      ['out/x', 'a/dist/x', 'a/b/gen/x', 'a/b/gen/kept.ts', 'a/b/gen/o.ts', 'ab/dist/x', 'a/x'].map(
+        (f) => [f, heard(f)],
+      ),
+    ).toEqual([
+      ['out/x', false],
+      ['a/dist/x', false],
+      ['a/b/gen/x', false],
+      ['a/b/gen/kept.ts', true],
+      ['a/b/gen/o.ts', true],
+      ['ab/dist/x', true],
+      ['a/x', true],
+    ])
+  })
 })

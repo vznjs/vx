@@ -162,15 +162,81 @@ export function pollWatcher(
     first = false
   }
   scan()
+  return pollRounds.join(scan, intervalMs)
+}
+
+/** Scanning's share of a core, at most: a round waits this many times its own length. */
+const POLL_REST = 6
+/** How long scans run before the event loop gets a turn (a key press, a task's exit). */
+const POLL_SLICE_MS = 10
+
+/**
+ * Every poller's scans, one round after another. A timer each made 1,500
+ * projects 1,500 timers that never caught up: idle, `vx watch` held a core
+ * from 25,000 files on. The next round starts `intervalMs` after the last one
+ * did, or later where that took long.
+ */
+class PollRounds {
+  private readonly scans = new Map<symbol, { scan: () => void; intervalMs: number }>()
+  private running = false
+  private timer: ReturnType<typeof setTimeout> | undefined
+  /** Slow rounds in a row; the line is said at the third (a first one is cold). */
+  private slow = 0
+
+  join(scan: () => void, intervalMs: number): WatchHandle {
+    const id = Symbol()
+    this.scans.set(id, { scan, intervalMs })
+    if (!this.running && this.timer === undefined) this.wait(intervalMs)
+    return {
+      close: () => {
+        this.scans.delete(id)
+        if (this.scans.size > 0 || this.timer === undefined) return
+        clearTimeout(this.timer)
+        this.timer = undefined
+      },
+    }
+  }
+
   // Deliberately NOT unref'd: once the native watcher is closed this timer
   // is the only thing keeping `vx watch` alive.
-  const timer = setInterval(scan, intervalMs)
-  return {
-    close(): void {
-      clearInterval(timer)
-    },
+  private wait(ms: number): void {
+    this.timer = setTimeout(() => {
+      this.timer = undefined
+      void this.round()
+    }, ms)
+  }
+
+  private async round(): Promise<void> {
+    this.running = true
+    const start = performance.now()
+    let spent = 0
+    let slice = start
+    let interval = Infinity
+    for (const [id, { scan, intervalMs }] of [...this.scans]) {
+      if (!this.scans.has(id)) continue
+      interval = Math.min(interval, intervalMs)
+      scan()
+      const now = performance.now()
+      if (now - slice < POLL_SLICE_MS) continue
+      spent += now - slice
+      await new Promise((resolve) => setImmediate(resolve))
+      slice = performance.now()
+    }
+    spent += performance.now() - slice
+    this.running = false
+    if (this.scans.size === 0) return
+    const wait = Math.max(interval - (performance.now() - start), spent * POLL_REST)
+    this.slow = wait > interval * 2 || this.slow >= 3 ? this.slow + 1 : 0
+    if (this.slow === 3)
+      ui.say(
+        'info',
+        `vx watch: one look at every watched file takes ${Math.round(spent)} ms, so polling looks every ${((wait + spent) / 1000).toFixed(1)} s\n`,
+      )
+    this.wait(wait)
   }
 }
+
+const pollRounds = new PollRounds()
 
 /**
  * The entries of `dir` whose names are not valid UTF-8, by the decoded name

@@ -4580,7 +4580,8 @@ devDependency with your workspace's own package manager.
   `npx`, `pnpm dlx`, `yarn dlx` (Yarn 2+) or `bunx`.
 - The global install is skipped when the `vx` on `PATH` is already that
   version.
-- The devDependency goes under the topmost `package.json`.
+- The devDependency goes under the topmost `package.json` that declares
+  a workspace; with none, the topmost.
 - Under pnpm, a plain `pnpm install` follows, as `vx upgrade` does.
 - The latest version is read from the registry that manager is
   configured for ([Which registry](#which-registry)).
@@ -4662,7 +4663,8 @@ edges.
 **Where it writes**
 
 - At the nearest workspace root up from the working directory, else at
-  the topmost `package.json` in the git work tree, else right there.
+  the topmost `package.json` in the git work tree that declares a
+  workspace, else the topmost one, else right there.
 - Outside git: the nearest `package.json`, or an outer one that declares
   a workspace, never a stray one above.
 - The report names the root under `root` when it is not the working
@@ -7143,7 +7145,7 @@ VX_RUN_CONCURRENCY=4 vx run build --all
 | `VX_LOCK_REVIEW_FILES`            | [`lock.reviewFiles`](schema.md#settings)           | `vx lock` writes each project's resolved config, pretty, to `vx.lock.json` beside its `vx.config`, for review; vx never reads it.                                                                                                                                                                                                                                                                |
 | `VX_WATCH_POLL`                   | [`watch.poll`](schema.md#settings)                 | Poll for changes from the start instead of the OS watcher.                                                                                                                                                                                                                                                                                                                                       |
 | `VX_WATCH_DEBOUNCE`               | [`watch.debounce`](schema.md#settings)             | `vx watch` waits this long after the last change before it re-runs (at most 1 s after the first).                                                                                                                                                                                                                                                                                                |
-| `VX_WATCH_POLL_INTERVAL`          | [`watch.pollInterval`](schema.md#settings)         | How often a polling `vx watch` re-walks a watched tree.                                                                                                                                                                                                                                                                                                                                          |
+| `VX_WATCH_POLL_INTERVAL`          | [`watch.pollInterval`](schema.md#settings)         | How often a polling `vx watch` looks at the watched files; less often where one look is slow.                                                                                                                                                                                                                                                                                                    |
 | `VX_CONFIG_WORKER_TIMEOUT`        | [`config.workerTimeout`](schema.md#settings)       | How long one config evaluation may await; at 5 s vx names the config still evaluating. A synchronous loop holds the thread the deadline needs, so vx names it from another thread and stops at the budget (exit 143).                                                                                                                                                                            |
 | `VX_DEBUG_TIMING`                 | [`debug.timing`](schema.md#settings)               | Print the run's stage timings to stderr.                                                                                                                                                                                                                                                                                                                                                         |
 | `VX_DEBUG_WATCH`                  | [`debug.watch`](schema.md#settings)                | `vx watch`: say on stderr each time the loop arms, with the projects it watches.                                                                                                                                                                                                                                                                                                                 |

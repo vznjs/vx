@@ -23,8 +23,7 @@ export function rawWrite(
 }
 
 /** Colours, cursor moves and OSC messages alone: a title or a progress mark, no row. */
-const onlyEscapes = (text: string): boolean =>
-  text.startsWith('\x1b') && Bun.stripANSI(text) === ''
+const onlyEscapes = (text: string): boolean => text.startsWith('\x1b') && Bun.stripANSI(text) === ''
 
 function take(stream: TerminalStream): void {
   if (real.has(stream)) return
