@@ -4,7 +4,7 @@
 // what `violations.ts` parses.
 
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { realpathSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -172,6 +172,32 @@ describe.skipIf(!runs)('vx-observe', () => {
     }
     expect(lost).toBe(0)
   })
+
+  // As an ordinary user, whose ids it moves on with threads: one yet to end
+  // took the signal, and the command read as killed, about 1 run in 100.
+  it('a command that signals its own group ends with its own status', async () => {
+    const tmp = await mkdtemp(path.join(os.tmpdir(), 'vx-observe-'))
+    try {
+      await chmod(tmp, 0o755)
+      const own = path.join(tmp, 'observe')
+      await copyFile(helper, own)
+      await chmod(own, 0o755)
+      const one = `setsid -w ${own} -1 0s /bin/sh -c "trap '' TERM; kill 0; exit 0" || echo "ended $?"`
+      const many = ['xargs', '-P40', '-I{}', '/bin/sh', '-c', one]
+      const user =
+        process.getuid?.() === 0
+          ? ['setpriv', '--reuid=65534', '--regid=65534', '--clear-groups']
+          : []
+      const p = Bun.spawnSync([...user, ...many], {
+        cwd: tmp,
+        stdin: Buffer.from('x\n'.repeat(1500)),
+      })
+      expect(p.stdout.toString() + p.stderr.toString()).toBe('')
+      expect(p.exitCode).toBe(0)
+    } finally {
+      await rm(tmp, { recursive: true, force: true })
+    }
+  }, 60_000)
 
   it('a signal still ends the call a program waits in', async () => {
     const r = await observe(
