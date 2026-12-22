@@ -337,6 +337,8 @@ export interface Build {
   outputs?: TaskConfig['outputs']
   /** turbo.json's `cache: false`. */
   uncached?: true
+  /** The command writes its own inputs back with the same bytes. */
+  rewritesInputs?: true
 }
 
 /** One task of turbo.json: the package's script, keyed on its files and the declared env. */
@@ -349,6 +351,7 @@ export function task(t: Build): TaskConfig {
       files: t.files ?? ['**/*'],
       ...(t.workspaceFiles === undefined ? {} : { workspaceFiles: t.workspaceFiles }),
       env,
+      ...(t.rewritesInputs === true ? { stability: { strategy: 'mutable' } } : {}),
     },
     ...(t.uncached === true ? {} : { outputs: t.outputs ?? { files: ['dist/**'] }, cache: true }),
   }

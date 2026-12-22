@@ -195,6 +195,9 @@ Benched: `build` over the repo's own `build` filter (`@calcom/web...`),
   turbo.json (`@calcom/prisma#build` and `#post-install`,
   `@calcom/embed-core#build`), and run on every arm under both tools,
   about 12 s. Not mapped: `lint`, `type-check`, the other apps.
+- `@calcom/prisma#post-install` generates into its own package and
+  `prisma format` writes `schema.prisma` back unchanged: its inputs
+  leave the generated folders out, with `inputs.stability` `mutable`.
 - Dependencies are named, not `^build`: of the 25 projects in the
   filter 14 have no build, and the 13 tasks are the other 11's.
 - `@calcom/app-store-cli#build` reads the apps' folders and writes the
