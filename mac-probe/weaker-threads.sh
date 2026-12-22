@@ -1,6 +1,6 @@
 #!/bin/bash
 # weaker-threads.sh <vx checkout> : 30 refused writes on threads of Node, Bun and Python and one relative one, with weakerWhenNested. Run it in an unprivileged container (docker run --security-opt seccomp=unconfined).
-export VXSRC=$1; cd /mnt/project-files/org/hardening-findings/sandbox-and-plugins; . ./mk.sh >/dev/null
+export VXSRC=$1; cd "$(dirname "$0")"; . ./mk.sh >/dev/null
 cat > a/src/t.mjs <<'J'
 import fs from 'node:fs'; import {Worker,isMainThread} from 'node:worker_threads'
 if(isMainThread){ await Promise.allSettled(Array.from({length:30},(_,i)=>fs.promises.writeFile('src/n'+i,'x'))); await new Promise(r=>new Worker(new URL(import.meta.url)).on('exit',r)) } else { try{fs.writeFileSync('src/w','x')}catch{}; process.chdir }
