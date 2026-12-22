@@ -507,14 +507,16 @@ export function askIgnoredOutputs(
   nodes: ReadonlyMap<string, TaskNode>,
 ): (files: GitFilesCache) => Promise<void> {
   if (gated.size === 0) return async () => {}
-  // The literal folder above each output is asked too: `dist/*.js` names no
-  // whole folder, and git may ignore `dist` all the same.
+  // Each literal folder above an output is asked too: `dist/*.js` and
+  // `coverage/unit/**` do not name `dist` or `coverage`, which git may ignore.
   const folders = new Map<string, string>()
   for (const [g, { projectDir }] of gated) {
     const at = relPosix(workspaceRoot, projectDir)
     for (const a of ignoreProbes(g) ?? [])
-      if (a.dir !== '' && a.dir !== at && a.dir.startsWith(at === '' ? '' : `${at}/`))
-        folders.set(`${a.dir}/`, a.dir)
+      for (let d = a.dir; d !== at && d.startsWith(at === '' ? '' : `${at}/`) && d !== '';) {
+        folders.set(`${d}/`, d)
+        d = d.slice(0, Math.max(0, d.lastIndexOf('/')))
+      }
   }
   const paths = [...gated.keys()].flatMap((g) => (ignoreProbes(g) ?? []).flatMap((a) => a.paths))
   paths.push(...folders.keys())
