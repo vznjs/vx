@@ -157,7 +157,7 @@ describe('mixedOutcomeKeyCount', () => {
 
   it('does not count a key that succeeded and later failed', async () => {
     // It may be the first failure of a break outside its inputs: only a pass
-    // after it, and another failure, say the result flips (M 2026-12-22).
+    // after it, and another failure, say the result flips (2026-12-22).
     const rows = [
       mkRun({ hash: 'K', project: 'pkg', task: 'test' }),
       mkRun({ hash: 'K', project: 'pkg', task: 'test', status: 'failed' }),
@@ -552,7 +552,7 @@ describe('detectFlaky', () => {
     })
   })
 
-  // One failure after a pass may be the first of a break (M 2026-12-22).
+  // One failure after a pass may be the first of a break (2026-12-22).
   it('a key that passed, then failed, is no flake, and neither is its next pass', async () => {
     const rows = [
       mkRun({ hash: 'K', project: 'pkg', task: 'test' }),

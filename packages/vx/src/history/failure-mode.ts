@@ -77,12 +77,13 @@ function keyOutcomesSql(source: string, where = ''): string {
 
 /**
  * Per-key outcome subquery: the distinct cache keys under `source` that
- * FAILED, PASSED AND FAILED AGAIN (M 2026-12-22), the rule the history server
+ * FAILED, PASSED AND FAILED AGAIN (2026-12-22), the rule the history server
  * keeps too. A failure whose key never succeeded is a legitimate break (a
  * changed input that fails), failures that end in a pass are a recovery (a
  * missing tool installed, a service brought up), and one failure after a pass
- * may be the first of a break (that service down): none is flakiness. One projection of the rule serves the
- * all-time query below and the windowed one in `history.ts`.
+ * may be the first of a break (that service down): none is flakiness. One
+ * projection of the rule serves the all-time query below and the windowed one
+ * in `history.ts`.
  */
 export function mixedOutcomeKeysSql(source: string, where = ''): string {
   return `SELECT project, task FROM (${keyOutcomesSql(source, where)})
