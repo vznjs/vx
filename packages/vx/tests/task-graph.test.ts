@@ -1939,6 +1939,31 @@ describe('task-graph.ts rows the C-30 sweep found unheld', () => {
     expect(message).toBe('dependsOn cycle: p#b -> p#c -> p#b — remove one edge of the loop')
   })
 
+  it('names the packages a cycle passes through', () => {
+    const lint = { lint: { ...cmd('x'), dependsOn: ['^lint'] } }
+    const message = thrown(() =>
+      buildTaskGraph({
+        projects: projects(
+          project('ui', lint),
+          project('utils', {}),
+          project('kit', {}),
+          project('runtime', lint),
+        ),
+        packageGraph: packageGraph({
+          ui: ['kit', 'utils'],
+          utils: ['runtime'],
+          runtime: ['ui'],
+          kit: [],
+        }),
+        requested: [{ project: 'ui', task: 'lint' }],
+      }),
+    )
+    expect(message).toBe(
+      'dependsOn cycle: ui#lint -> (utils) -> runtime#lint -> ui#lint — remove one edge of the loop; ' +
+        'the packages in parentheses lack the task and pass it on',
+    )
+  })
+
   it('excludeDependencies adds no order-only edge a kept edge already gives', () => {
     const nodes = buildTaskGraph({
       projects: projects(

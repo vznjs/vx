@@ -88,6 +88,7 @@ export function checkGraph(
   workspaceRoot?: string,
   rules?: GraphRules, // `exclusiveOutputs`: edge-ordered overlap
   refusals?: UserError[], // a refused `vx lock`: input overlaps pushed, not thrown
+  packageGraph?: PackageGraph, // names the packages a `^task` edge of a cycle passed through
 ): void // id keys, deps (a repeat dropped), cycle, output collisions, inputs reading outputs; `locked` skips the rules
 // Does `negatives` (an input list's `!` entries, `!` stripped) take back
 // every path `output` can select? (X-54)
@@ -264,6 +265,9 @@ error message formats the cycle path:
 ```
 dependsOn cycle: a#build -> b#build -> a#build — remove one edge of the loop
 ```
+
+A package without the task that a `^task` edge passed through is shown in
+parentheses: `ui#build -> (utils) -> runtime#build -> ui#build`.
 
 Both cross-project cycles and self-cycles (a task listing itself) are
 detected. Throws as `UserError` so the CLI prints cleanly.

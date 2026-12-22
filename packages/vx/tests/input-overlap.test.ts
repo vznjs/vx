@@ -837,3 +837,26 @@ describe('a wildcard exclusion that covers the whole output', () => {
     expect(reads(inputs, output)).toContain(`matches app#gen's output "${output}"`)
   })
 })
+
+// The writer never cleans, saves or restores what its own `!` leaves out.
+describe('an output its own task leaves out', () => {
+  const reads = (input: string, outputs: string[]) =>
+    refusal({ app: { gen: task(['a'], outputs), docs: task([input], ['out/**']) } })
+  const wsReads = (input: string, outputs: string[]) =>
+    refusal({ app: { gen: wsTask([], outputs) }, web: { docs: wsTask([input], ['out/**']) } })
+  it('may be read by another task', () => {
+    expect(reads('src/api/custom.ts', ['src/api/**', '!src/api/custom.ts'])).toBeNull()
+    expect(reads('docs/hand/**', ['docs/**', '!docs/hand/**'])).toBeNull()
+    expect(wsReads('docs/hand/a.md', ['docs/**', '!docs/hand/**'])).toBeNull()
+    expect(
+      refusal({
+        app: { gen: task(['a'], ['docs/**', '!docs/hand/**']) },
+        web: { docs: wsTask(['app/docs/hand/**'], ['out/**']) },
+      }),
+    ).toBeNull()
+  })
+  it('CONTROL: an input only partly left out is refused', () => {
+    expect(reads('src/api/*.ts', ['src/api/**', '!src/api/custom.ts'])).toContain('which matches')
+    expect(wsReads('docs/**', ['docs/**', '!docs/hand/**'])).toContain('which matches')
+  })
+})

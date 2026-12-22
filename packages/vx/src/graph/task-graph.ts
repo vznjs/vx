@@ -936,7 +936,7 @@ export function buildTaskGraph(options: BuildGraphOptions): Map<string, TaskNode
   // requested task still reaches it.
   if (expanded) keepReachedFromRequested(nodes)
 
-  checkGraph(nodes, options.workspaceRoot, options.rules, refusals)
+  checkGraph(nodes, options.workspaceRoot, options.rules, refusals, packageGraph)
   if (options.nestedProjects !== undefined && options.rules?.locked !== true)
     refuseNestedGlobs(nodes, options.nestedProjects, options.workspaceRoot, options.projectConfigs)
   if (options.projectConfigs !== undefined && options.workspaceRoot !== undefined)
@@ -1176,6 +1176,7 @@ export function checkGraph(
   rules?: GraphRules,
   /** Given at a refused `vx lock`: each input overlap's refusal is pushed here, not thrown. */
   refusals?: UserError[],
+  packageGraph?: PackageGraph,
 ): void {
   for (const [key, node] of nodes) {
     if (node.id !== key) {
@@ -1197,7 +1198,7 @@ export function checkGraph(
     delete node.outsideAdders
   }
   for (const node of nodes.values()) refuseSelfClean(node, workspaceRoot)
-  detectCycle(nodes)
+  detectCycle(nodes, packageGraph)
   const exclusive = rules?.exclusiveOutputs !== false
   const locked = rules?.locked === true
   // Under a lock an exclusive graph has no overlap to mark; a non-exclusive
@@ -1765,6 +1766,12 @@ function* indexedCandidates<T>(
   // glob is filed at its prefix and at each ancestor.
   const byPrefix = perSide()
   const overPrefix = perSide()
+  // Those of one prefix with what each name starts with: `r/a-*` never meets
+  // `r/b-*`, and 2,000 reports in one folder were compared pair by pair.
+  const samePrefix = Array.from(
+    { length: sides },
+    () => new Map<string, { i: number; name: string }[]>(),
+  )
   // A literal meets the globs filed at each of its ancestors.
   const globsUnder = perSide()
   const literals = perSide()
@@ -1773,6 +1780,8 @@ function* indexedCandidates<T>(
     prefix: string
     /** The directory its literal head names. */
     head: string
+    /** What the first name past `head` starts with, `''` when not certain. */
+    name: string
   }
   const trees: Tree[][] = []
   const paths: string[][] = []
@@ -1792,14 +1801,17 @@ function* indexedCandidates<T>(
         continue
       }
       const prefix = rootless(staticPrefix(tree))
-      file(byPrefix[s]!, prefix, i)
-      file(overPrefix[s]!, prefix, i)
       if (prefix !== '') file(overPrefix[s]!, '', i)
       fileAncestors(overPrefix[s]!, prefix, i)
       const lead = tree.slice(0, tree.search(GLOB_HEAD_END))
       const head = lead.slice(0, Math.max(0, lead.lastIndexOf('/')))
       file(globsUnder[s]!, head, i)
-      own.push({ prefix, head })
+      file(byPrefix[s]!, prefix, i)
+      const filed = { i, name: prefix === head ? lead.slice(lead.lastIndexOf('/') + 1) : '' }
+      const same = samePrefix[s]!.get(prefix)
+      if (same === undefined) samePrefix[s]!.set(prefix, [filed])
+      else same.push(filed)
+      own.push({ prefix, head, name: filed.name })
     }
     trees.push(own)
     paths.push(lits)
@@ -1824,8 +1836,9 @@ function* indexedCandidates<T>(
   }
   for (let i = 0; i < n; i++) {
     const o = across(side[i]!)
-    for (const { prefix, head } of trees[i]!) {
-      take(i, byPrefix[o]!.get(prefix))
+    for (const { prefix, head, name } of trees[i]!) {
+      for (const same of samePrefix[o]!.get(prefix) ?? [])
+        if (same.name.startsWith(name) || name.startsWith(same.name)) take(i, [same.i])
       if (prefix !== '') take(i, byPrefix[o]!.get(''))
       takeAncestors(i, byPrefix[o]!, prefix)
       take(i, overPrefix[o]!.get(prefix))
@@ -2094,6 +2107,8 @@ function positives(globs: readonly string[] | undefined): readonly string[] {
 interface Side {
   node: TaskNode
   globs: readonly string[]
+  /** A writer's `!` entries, as `globs` are spelled: what they take whole is no output of its. */
+  back?: readonly string[]
   reads: boolean
   /** The project's root-relative dir for rebased `files` globs. */
   rel?: string
@@ -2144,11 +2159,18 @@ function detectInputOverlaps(
     if (outFiles.length > 0) {
       const anchor =
         workspaceRoot === undefined ? undefined : taskGlobOf(relPosix(workspaceRoot, n.projectDir))
-      bucket(n.projectName).push({ node: n, globs: outFiles, reads: false, anchor })
+      bucket(n.projectName).push({
+        node: n,
+        globs: outFiles,
+        back: splitNegations(declaredOutputs!.files ?? []).negative,
+        reads: false,
+        anchor,
+      })
       filesWriters.push(n)
     }
     if (outWs.length > 0) {
-      const side = { node: n, globs: outWs, reads: false }
+      const back = splitNegations(declaredOutputs!.workspaceFiles ?? []).negative
+      const side = { node: n, globs: outWs, back, reads: false }
       rooted.push(side)
       wsWriters.push(side)
     }
@@ -2209,7 +2231,10 @@ function readsRootedOutputs(
     for (const node of filesWriters) {
       const rel = relPosix(workspaceRoot, node.projectDir)
       const globs = positives(node.config.outputs!.files).map((g) => rootedGlob(rel, g))
-      rooted.push({ node, globs, reads: false, rel, at: taskGlobOf(rel) })
+      const back = splitNegations(node.config.outputs!.files).negative.map((g) =>
+        rootedGlob(rel, g),
+      )
+      rooted.push({ node, globs, back, reads: false, rel, at: taskGlobOf(rel) })
     }
   }
   for (const [i, j] of overlapCandidates(
@@ -2529,6 +2554,7 @@ function readsOutputs(
       outputsOverlap(g, go) &&
       // Nor does `**\/*.ts` read a `schema.json/` nobody writes.
       (!file || outputCovers(g, go)) &&
+      !outputTakenBack(g, writer.back ?? []) &&
       (field !== 'files' ||
         at !== '' ||
         (writer.at ?? '') !== '' ||
@@ -2653,7 +2679,22 @@ function outputWithin(output: string, rel: string, at: string): string {
   return segs.length === dirs.length ? `${at}/**` : `${at}/${segs.slice(dirs.length).join('/')}`
 }
 
-function detectCycle(nodes: Map<string, TaskNode>): void {
+/** The packages without the task that a `^task` edge of a loop passed through, or none. */
+function passedThrough(from: TaskNode, to: TaskNode, packages: PackageGraph): string[] {
+  const came = new Map<string, string | undefined>([[from.projectName, undefined]])
+  for (const at of came.keys())
+    for (const d of packages.directDeps(at)) {
+      if (d === to.projectName) {
+        const way: string[] = []
+        for (let p = at; p !== from.projectName; p = came.get(p)!) way.unshift(p)
+        return way
+      }
+      if (!came.has(d)) came.set(d, at)
+    }
+  return []
+}
+
+function detectCycle(nodes: Map<string, TaskNode>, packages?: PackageGraph): void {
   // Iterative DFS over a Uint8Array of colors by node index: recursion
   // overflows on deep chains, and Map lookups dominated. 0 = WHITE, the
   // zero-init default.
@@ -2688,9 +2729,20 @@ function detectCycle(nodes: Map<string, TaskNode>): void {
           const path: string[] = []
           for (let i = 0; i < stack.length; i += 2) path.push(idsArr[stack[i]!]!)
           const startInPath = path.indexOf(idsArr[depIdx]!)
-          const cycle = [...path.slice(startInPath), idsArr[depIdx]!].join(' -> ')
+          const loop = [...path.slice(startInPath), idsArr[depIdx]!]
+          let through = false
+          const cycle = loop.map((id, i) => {
+            const [from, to] = [nodes.get(id)!, nodes.get(loop[i + 1] ?? '')]
+            const way =
+              packages === undefined || to === undefined || from.projectName === to.projectName
+                ? []
+                : passedThrough(from, to, packages)
+            through ||= way.length > 0
+            return way.length > 0 ? `${id} -> (${way.join(' -> ')})` : id
+          })
           throw new UserError(
-            `dependsOn cycle: ${cycle} — remove one edge of the loop`,
+            `dependsOn cycle: ${cycle.join(' -> ')} — remove one edge of the loop` +
+              (through ? '; the packages in parentheses lack the task and pass it on' : ''),
             'VX_E_CYCLE',
           )
         }

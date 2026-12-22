@@ -1471,4 +1471,24 @@ describe('collision rows the C-30 sweep found unheld', () => {
       outputsOverlap('dist/**', 'distx/*.js'),
     ]).toEqual([true, true, false])
   })
+
+  it('tasks naming their reports in one folder are not compared pair by pair', () => {
+    // 21 s of `vx lock` at 2,000: every pair shares the folder.
+    const tasks: Record<string, TaskConfig> = {}
+    for (let i = 0; i < 2_000; i++) tasks[`t${i}`] = task([], [`reports/p${i}-*.xml`])
+    const cpu = cpuClock()
+    graphNodes({ app: tasks })
+    expect(cpu()).toBeLessThan(2_000)
+  }, 60_000)
+
+  it('CONTROL: two names in one folder that can meet are refused', () => {
+    for (const [a, b] of [
+      ['r/a*.xml', 'r/ab-*.xml'],
+      ['r/a-*', 'r/*.xml'],
+      ['r/a-*.xml', 'r/**'],
+      ['a-*.xml', '*-b.xml'],
+      ['r/{a,b}-*', 'r/b-*'],
+    ] as const)
+      expect(() => graphNodes({ app: { x: task([a]), y: task([b]) } })).toThrow()
+  })
 })
