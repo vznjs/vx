@@ -145,6 +145,11 @@ export interface ScheduleOptions {
    */
   heldServers?: ReadonlyMap<string, Promise<readonly string[]>>
   /**
+   * Asked of a hit restored before its deps ended, once they all have and
+   * before its dependants start: a dep may have written over what it restored.
+   */
+  beforeRelease?: (node: TaskNode) => Promise<void> | undefined
+  /**
    * Pool assignment for tasks on an executor with its own capacity (a remote
    * pool): such a task takes one of the pool's slots, not a local one, so a
    * remote pool is never throttled by the local CPU count. Undefined: the local
@@ -238,6 +243,7 @@ class GraphRun {
   private settledIdle = 0
   /** Outcomes in, dependants released, still to finish (`trails`). */
   private settling = 0
+  private readonly startedEarly = new Set<string>()
   // Two ready queues, exec tier (misses, unstable tasks) and restore tier, each
   // a max-heap on (priority desc, enqueue seq asc), so ties keep
   // graph-insertion order. The exec queue drains first.
@@ -476,7 +482,22 @@ class GraphRun {
       this.heldRelease.add(id)
       return
     }
+    if (this.startedEarly.delete(id) && this.heldBack(id)) return
     this.release(id)
+  }
+
+  /** Whether `beforeRelease` still works on a hit: it is released, and the run ticks, once that is done. */
+  private heldBack(id: string): boolean {
+    const work = this.options.beforeRelease?.(this.nodes.get(id) as TaskNode)
+    if (work === undefined) return false
+    this.settling++
+    const done = (): void => {
+      this.settling--
+      this.release(id)
+      this.tick()
+    }
+    work.then(done, done)
+    return true
   }
 
   private blockOf(id: string): void {
@@ -524,8 +545,10 @@ class GraphRun {
       if (rem !== 0) continue
       // Restore-tier dependents were enqueued at startup; one that finished
       // early releases its own dependents now.
-      if (this.heldRelease.delete(d)) enter(d)
-      else if (!this.inRestoreTier(d)) {
+      if (this.heldRelease.delete(d)) {
+        this.startedEarly.delete(d)
+        if (!this.heldBack(d)) enter(d)
+      } else if (!this.inRestoreTier(d)) {
         this.execReady.push(d)
         this.readyAt.set(d, performance.now())
       }
@@ -574,6 +597,7 @@ class GraphRun {
   }
 
   private started(node: TaskNode): void {
+    if ((this.pending.get(node.id) ?? 0) > 0) this.startedEarly.add(node.id)
     try {
       this.options.onStart?.(node)
     } catch (err) {
@@ -975,7 +999,7 @@ class GraphRun {
     for (const s of idleServers(this.nodes, this.dependents, tier, between))
       if (holdsHere(s)) this.idle.add(s)
     for (const g of between)
-      if (holdsHere(g) && !this.idleGroups.has(g)) {
+      if ((holdsHere(g) || this.idle.has(g)) && !this.idleGroups.has(g)) {
         this.idleGroups.add(g)
         this.idle.add(g)
       }
