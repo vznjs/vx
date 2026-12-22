@@ -1517,6 +1517,47 @@ async function flaggedChanges(
   return out
 }
 
+/** The workspace's links `link` passes through, itself left out, as paths under `root`. */
+async function linksOnTheWay(
+  root: string,
+  link: string,
+  targets: Map<string, Promise<string | null>>,
+): Promise<string[]> {
+  const out: string[] = []
+  const under = (abs: string): string[] | null => {
+    const rel = path.relative(root, abs).split(path.sep)
+    return rel[0] === '..' || path.isAbsolute(rel[0]!) ? null : rel.filter((s) => s !== '')
+  }
+  let left = link.split('/')
+  let at = root
+  // Linux gives a path up after 40 links; so does this walk.
+  for (let hops = 0; left.length > 0 && hops < 40;) {
+    const next = path.join(at, left[0]!)
+    left = left.slice(1)
+    let asked = targets.get(next)
+    if (asked === undefined) targets.set(next, (asked = readlink(next).catch(() => null)))
+    const to = await asked
+    if (to === null) {
+      at = next
+      continue
+    }
+    hops++
+    const own = path.relative(root, next).split(path.sep).join('/')
+    if (own !== link) out.push(own)
+    const segs = under(path.resolve(path.dirname(next), to))
+    if (segs === null) return out
+    at = root
+    left = [...segs, ...left]
+  }
+  return out
+}
+
+/** Every folder above `p`, the root as `''`. */
+function* foldersAbove(p: string): Generator<string> {
+  for (let i = p.lastIndexOf('/'); i > 0; i = p.lastIndexOf('/', i - 1)) yield p.slice(0, i)
+  yield ''
+}
+
 /**
  * The links whose target changed: a changed file or a directory holding one. A
  * target git cannot diff (outside the workspace, or ignored) changes every run,
@@ -1535,6 +1576,8 @@ async function linkedChanges(
   const realRoot = await realpath(workspaceRoot).catch(() => workspaceRoot)
   const out: string[] = []
   const inside: Array<{ link: string; target: string; dir: boolean }> = []
+  const moved = new Set(changed)
+  const targets = new Map<string, Promise<string | null>>()
   for (const link of links) {
     let real: string
     let dir: boolean
@@ -1549,6 +1592,11 @@ async function linkedChanges(
       continue
     }
     if (dir) dirs.add(link)
+    // A link on the way there moved: the same path is another file now.
+    if ((await linksOnTheWay(realRoot, link, targets)).some((l) => moved.has(l))) {
+      out.push(link)
+      continue
+    }
     const rel = path.relative(realRoot, real)
     if (rel.startsWith('..') || path.isAbsolute(rel)) out.push(link)
     else inside.push({ link, target: rel.split(path.sep).join('/'), dir })
@@ -1567,15 +1615,31 @@ async function linkedChanges(
     // A name is a path, never pathspec magic (`:x`, `*`).
     ...(named.length === inside.length ? named.map((n) => `:(literal)${n}`) : ['.']),
   ])
-  const changedSet = new Set(changed)
-  const under = (p: string, dir: string): boolean => dir === '' || p.startsWith(`${dir}/`)
-  for (const { link, target, dir } of inside) {
-    const unseen = ignored.some((i) => {
-      const at = i.replace(/\/$/, '')
-      return at === target || under(target, at) || (dir && under(at, target))
+  // Ignored entries, a directory without its `/`, and the folders that hold one.
+  const unseen = new Set(ignored.map((i) => i.replace(/\/$/, '')))
+  const unseenIn = new Set([...unseen].flatMap((i) => [...foldersAbove(i)]))
+  const changedAt = new Set<string>()
+  const changedIn = new Set<string>()
+  const mark = (p: string): void => {
+    changedAt.add(p)
+    for (const f of foldersAbove(p)) changedIn.add(f)
+  }
+  for (const p of [...changed, ...out]) mark(p)
+  const hit = ({ target, dir }: { target: string; dir: boolean }): boolean =>
+    changedAt.has(target) ||
+    unseen.has(target) ||
+    [...foldersAbove(target)].some((f) => unseen.has(f)) ||
+    (dir && (changedIn.has(target) || unseenIn.has(target)))
+  // A link found changed is a changed path itself: one to its folder is asked again.
+  let left = inside
+  for (let before = -1; before !== left.length;) {
+    before = left.length
+    left = left.filter((l) => {
+      if (!hit(l)) return true
+      out.push(l.link)
+      mark(l.link)
+      return false
     })
-    const hit = dir ? changed.some((c) => under(c, target)) : changedSet.has(target)
-    if (unseen || hit) out.push(link)
   }
   return out
 }
