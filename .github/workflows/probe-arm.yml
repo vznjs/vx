@@ -18,8 +18,8 @@ jobs:
           ln -s "$PWD" /home/runner/vxsrc
           bun install --frozen-lockfile >/dev/null 2>&1 || bun install | tail -5
           printf '#!/bin/sh\nexec bun /home/runner/vxsrc/packages/vx/src/bin.ts "$@"\n' | sudo tee /usr/local/bin/vx >/dev/null; sudo chmod +x /usr/local/bin/vx
-          bun packages/vx-sandbox/src/bin.ts install 2>&1 | tail -5 || true
-          sudo apt-get install -y -q bubblewrap socat strace gdb >/dev/null 2>&1; uname -a; id
+          bun packages/vx-sandbox/src/bin.mjs install 2>&1 | tail -5 || true
+          sudo apt-get install -y -q bubblewrap socat strace gdb >/dev/null 2>&1; uname -a; id; bwrap --unshare-user --bind / / true; echo bwrap $?; sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: |
           cd arm-probe
           T() { l=$1; shift; echo "::group::$*"; timeout "$l" "$@" 2>&1 | tail -c 40000; echo "::endgroup::"; }
