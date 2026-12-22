@@ -8,6 +8,7 @@ it("times vx compiled with the release's flags", () => {
   expect(vxCompileFlags()).toEqual(
     expect.arrayContaining([
       '--no-compile-autoload-dotenv',
+      '--compile-exec-argv=--define=process.env.NODE_ENV:process.env.NODE_ENV',
       '--minify',
       '--bytecode',
       '--compile-jit-policy=16',

@@ -126,7 +126,9 @@ compiled binary no second copy of core transpiled from `node_modules`
    shebang `#!/usr/bin/env -S bun --no-env-file --no-install --config=/dev/null`. Bun runs the
    TypeScript directly.
 2. **As a standalone binary** — `bun build --compile
---no-compile-autoload-dotenv --no-compile-autoload-bunfig
+--no-compile-autoload-dotenv
+--compile-exec-argv=--define=process.env.NODE_ENV:process.env.NODE_ENV
+--no-compile-autoload-bunfig
 --compile-autoload-package-json --compile-autoload-tsconfig --minify --bytecode
 --compile-jit-policy=16 --format=esm --splitting --target=bun-<target> src/bin.ts
 --outfile dist/vx-<target>`. The cross-target binaries are published on
