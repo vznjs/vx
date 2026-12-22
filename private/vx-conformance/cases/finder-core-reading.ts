@@ -1090,4 +1090,47 @@ export default [
       { sh: 'test "$(cat packages/a/dist/all 2>/dev/null)" != obad1' },
     ],
   }),
+  defineCase({
+    id: 'outputs/finder-replay-keeps-an-edit-to-a-committed-page-a-root-task-updates',
+    category: 'outputs',
+    kind: 'correctness',
+    title: 'A replay does not undo an edit to a committed page that is both input and output',
+    why: 'A docs task often rewrites the generated part of a committed page and keeps the part written by hand. The page is among its inputs, so an edit is a new input. A tool that leaves it out replays the old page over the edit, and an edit that was not committed is lost.',
+    from: FROM,
+    workspace: {
+      projects: {
+        root: {
+          dir: '.',
+          tasks: {
+            docs: {
+              command:
+                't=$(tail -n +2 docs/api.md) && printf "%s\\n%s\\n" "$(cat src/v)" "$t" > docs/api.md',
+              inputs: ['src/**', 'docs/**'],
+              rootOutputs: ['docs/api.md'],
+            },
+          },
+          files: { 'src/v': 'v1\n', 'docs/api.md': 'v1\nfirst\n' },
+        },
+        a: { files: { 'src/i': '1' } },
+      },
+    },
+    steps: [
+      {
+        run: 'docs',
+        projects: ['root'],
+        expect: { exit: 0, files: { 'docs/api.md': 'v1\nfirst\n' } },
+      },
+      {
+        run: 'docs',
+        projects: ['root'],
+        expect: { exit: 0, files: { 'docs/api.md': 'v1\nfirst\n' } },
+      },
+      { write: { 'docs/api.md': 'v1\nedited\n' } },
+      {
+        run: 'docs',
+        projects: ['root'],
+        expect: { exit: 0, files: { 'docs/api.md': 'v1\nedited\n' } },
+      },
+    ],
+  }),
 ]
