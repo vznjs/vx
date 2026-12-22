@@ -535,6 +535,17 @@ Default: off. With no value, vx uses the first of these that applies:
 <summary><span class="vx-deeper-badge vx-deeper-details">Details</span> <span class="vx-deeper-title">Every rule</span></summary>
 <div class="vx-deeper-body">
 
+What selects a task:
+
+- Files git sees changed. A new answer of an `inputs.runtime` command or a
+  new value of an `inputs.env` variable selects nothing: name the file that
+  decides it as an input too (`workspaceFiles: ['.nvmrc']`).
+
+Asking origin:
+
+- A base this clone lacks is fetched from origin. vx says so after a
+  second, and gives up when origin says nothing for 30 s.
+
 Picking the base:
 
 - A `VX_AFFECTED_BASE` ref that does not resolve is named as its:

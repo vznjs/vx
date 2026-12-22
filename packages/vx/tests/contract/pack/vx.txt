@@ -91,6 +91,7 @@ src/graph/folds.ts
 src/graph/glob-meet.ts
 src/graph/index.ts
 src/graph/lanes.ts
+src/graph/nearest-holders.ts
 src/graph/outcome.ts
 src/graph/priorities.ts
 src/graph/ready-heap.ts
@@ -289,8 +290,10 @@ src/workspace/lockfile.ts
 src/workspace/migration.ts
 src/workspace/module-state.ts
 src/workspace/nested-dirs.ts
+src/workspace/origin-wait.ts
 src/workspace/package-graph.ts
 src/workspace/pipeline.ts
+src/workspace/plugin-skew.ts
 src/workspace/project-loader.ts
 src/workspace/repo-id.ts
 src/workspace/workspace.ts

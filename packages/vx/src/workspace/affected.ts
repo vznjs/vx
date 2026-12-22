@@ -34,6 +34,7 @@ import {
 } from './dependencies-lock.js'
 import { realpathOr, workspaceImport } from './config-imports.js'
 import { WORKSPACE_CONFIG_FILENAMES } from './project-loader.js'
+import { askOrigin } from './origin-wait.js'
 import { bunPatchFiles } from './fingerprint.js'
 import { inVxDir, PROJECT_CONFIG_FILENAMES, REVIEW_FILE, type ProjectMeta } from './workspace.js'
 
@@ -1946,13 +1947,13 @@ export async function defaultAffectedBase(
     if (failed !== undefined) {
       throw new UserError(
         `--affected has no base here: fetching it from origin failed (${failed}): ` +
-          'make origin reachable, or name the base: --affected=origin/main',
+          `make origin reachable, or name the base: --affected=${baseHere(workspaceRoot, baseBranch)}`,
         'VX_E_AFFECTED_BASE',
       )
     }
     throw new UserError(
       `--affected has no base here: ${baseBranch === undefined ? 'no origin/HEAD, main or master' : `no ${baseBranch} or origin/${baseBranch}`} ` +
-        'to compare with: set `baseBranch`, or name the base: --affected=origin/main',
+        `to compare with: set \`baseBranch\`, or name the base: --affected=${baseHere(workspaceRoot, baseBranch)}`,
       'VX_E_AFFECTED_BASE',
     )
   }
@@ -2325,6 +2326,15 @@ function trackingRef(workspaceRoot: string, name: string): string | undefined {
   return refs.find((r) => r === `origin/${name}`) ?? refs[0]
 }
 
+/** A base this clone has, for a refusal to name: its remote may not be called origin. */
+function baseHere(workspaceRoot: string, configured: string | undefined): string {
+  for (const name of configured === undefined ? ['main', 'master'] : [configured]) {
+    const ref = trackingRef(workspaceRoot, name)
+    if (ref !== undefined) return ref
+  }
+  return 'origin/main'
+}
+
 function isShallow(workspaceRoot: string): boolean {
   const proc = spawnGitSync(['rev-parse', '--is-shallow-repository'], workspaceRoot, 'ignore')
   return new TextDecoder().decode(proc.stdout).trim() === 'true'
@@ -2393,16 +2403,13 @@ async function fetchBaseBranch(
 /** The branch origin's HEAD names, asked of origin (a one-commit checkout has no `origin/HEAD`). */
 async function originDefaultBranch(workspaceRoot: string): Promise<string | undefined> {
   const proc = spawnGit(['ls-remote', '--symref', 'origin', 'HEAD'], workspaceRoot)
-  const [out, err, exit] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ])
+  const out = new Response(proc.stdout).text()
+  const { err, exit } = await askOrigin(proc, 'asking origin for its default branch')
   if (exit !== 0) {
     noteFetchFailure(workspaceRoot, err)
     return undefined
   }
-  return /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(out)?.[1]
+  return /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(await out)?.[1]
 }
 
 /**
@@ -2434,7 +2441,8 @@ async function fetchOnce(workspaceRoot: string, args: string[]): Promise<boolean
       cmd: [
         executablePath('git'),
         'fetch',
-        '--quiet',
+        // Its lines show that origin still answers (`askOrigin`).
+        '--progress',
         '--no-tags',
         '--no-recurse-submodules',
         // Git saves a filter in the clone's config, so a whole clone was left
@@ -2454,7 +2462,10 @@ async function fetchOnce(workspaceRoot: string, args: string[]): Promise<boolean
     throw err
   }
   fetchedInto.add(workspaceRoot)
-  const [err, exit] = await Promise.all([new Response(proc.stderr).text(), proc.exited])
+  const { err, exit } = await askOrigin(
+    proc,
+    `fetching ${args.at(-1)!.replace(/^\+?(?:refs\/heads\/)?|:.*$/g, '')} from origin`,
+  )
   if (exit === 0) fetchFailures.delete(workspaceRoot)
   else noteFetchFailure(workspaceRoot, err)
   return exit === 0
@@ -2462,9 +2473,10 @@ async function fetchOnce(workspaceRoot: string, args: string[]): Promise<boolean
 
 function noteFetchFailure(workspaceRoot: string, stderr: string): void {
   const lines = stderr
-    .split('\n')
+    .split(/[\r\n]/)
     .map((l) => l.trim())
-    .filter((l) => l.length > 0)
+    // What the server says of its progress is no reason.
+    .filter((l) => l.length > 0 && !/^remote: .*(?:\d%|done\.$)/.test(l))
   // git's refusal, not a warning before it: an origin that takes no filter
   // warns `filtering not recognized by server, ignoring`, then refuses.
   const line = (
