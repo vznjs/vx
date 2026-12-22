@@ -3,6 +3,7 @@
 // laptop on that branch derives.
 import { readFile } from 'node:fs/promises'
 import { type BranchFacts, branchCacheScope } from '@vzn/vx'
+import { headParents } from './head-parents.js'
 
 /**
  * What an Actions run knows of its branch. `scope`: none on a push to the
@@ -17,14 +18,14 @@ import { type BranchFacts, branchCacheScope } from '@vzn/vx'
  * otherwise share main's scope. `issue_comment` names no branch, so it writes
  * `pr-<n>`. A merge queue's run (`merge_group`) is trusted: no scope, compared
  * with `merge_group.base_sha`. A push to a branch named like a queue ref is not
- * one: anyone who can push can name one. `base`: a pull request's base commit
- * (`pull_request.base.sha`), what its merge checkout is compared with, no git
- * call needed. `refs`: what a remote reads (`githubRefs`).
+ * one: anyone who can push can name one. `base`: what a pull request's checkout
+ * is compared with (`mergedOnto`). `refs`: what a remote reads (`githubRefs`).
  */
 export async function githubBranch(
   env: Readonly<Record<string, string | undefined>>,
   baseBranch?: string,
   warn: (message: string) => void = () => {},
+  workspaceRoot?: string,
 ): Promise<BranchFacts> {
   if (env['GITHUB_ACTIONS'] !== 'true') return {}
   // The runner sets every one; a step that passes only some lost the rest.
@@ -39,7 +40,7 @@ export async function githubBranch(
       ? /^refs\/heads\/(.+)$/.exec(env['GITHUB_REF'] ?? '')?.[1]
       : undefined)
   const refs = githubRefs(env, event, trunk)
-  const facts = scopeOf(env, event, trunk)
+  const facts = scopeOf(env, event, trunk, workspaceRoot)
   return refs.length === 0 ? facts : { ...facts, refs }
 }
 
@@ -88,6 +89,7 @@ function scopeOf(
   env: Readonly<Record<string, string | undefined>>,
   event: ActionsEvent | undefined,
   baseBranch: string | undefined,
+  workspaceRoot: string | undefined,
 ): BranchFacts {
   const ref = env['GITHUB_REF'] ?? ''
   if (queued(env)) {
@@ -95,7 +97,7 @@ function scopeOf(
     return { trusted: true, ...(base !== undefined ? { base } : {}) }
   }
   const repo = stringOf(event?.repository?.full_name) ?? env['GITHUB_REPOSITORY']
-  const base = stringOf(event?.pull_request?.base?.sha)
+  const base = mergedOnto(event, workspaceRoot) ?? stringOf(event?.pull_request?.base?.sha)
   const withBase = (scope: string | undefined): { scope?: string; base?: string } => ({
     ...(scope !== undefined ? { scope } : {}),
     ...(base !== undefined ? { base } : {}),
@@ -121,11 +123,28 @@ function scopeOf(
   return { scope: branchCacheScope(repo, name) }
 }
 
+/**
+ * The base branch's commit a pull request's merge checkout was made on: its
+ * first parent. The event's `base.sha` may be the one it was opened on, and
+ * every change merged since then read as the pull request's. Undefined when
+ * HEAD is no merge of the pull request's head (a workflow that checks out the
+ * head itself).
+ */
+function mergedOnto(
+  event: ActionsEvent | undefined,
+  workspaceRoot: string | undefined,
+): string | undefined {
+  const head = stringOf(event?.pull_request?.head?.sha)
+  if (head === undefined || workspaceRoot === undefined) return undefined
+  const [first, second, ...more] = headParents(workspaceRoot)
+  return second === head && more.length === 0 ? first : undefined
+}
+
 interface ActionsEvent {
   repository?: { default_branch?: unknown; full_name?: unknown }
   pull_request?: {
     number?: unknown
-    head?: { ref?: unknown; repo?: { full_name?: unknown } }
+    head?: { ref?: unknown; sha?: unknown; repo?: { full_name?: unknown } }
     base?: { sha?: unknown }
   }
   issue?: { number?: unknown; pull_request?: unknown }
