@@ -11,6 +11,12 @@ const CARDS = ERRORS.map(cardOf)
 /** What vx printed for fifteen ordinary mistakes. */
 const PRINTED: [code: string, text: string][] = [
   [
+    'VX_E_LOCK',
+    `✗ vx lock --check  packages/ui/vx.config.ts evaluates differently from the lock here — its config, a file it imports, the environment it reads, or a plugin or vx version changed; run 'vx lock'
+  tasks.build.inputs.files[1]: (none) → "package.json"`,
+  ],
+  ['VX_E_LOCK', `✗ vx lock --check  packages/ui/vx.config.ts is not in the lock — run 'vx lock'`],
+  [
     'VX_E_CONFIG',
     `✗ vx lock  lock not written
 

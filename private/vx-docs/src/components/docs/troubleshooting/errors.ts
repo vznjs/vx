@@ -178,6 +178,8 @@ export const ERRORS: ErrorEntry[] = [
       '.vx/projects.lock',
       '.vx/dependencies.lock',
       'changed since `vx lock`',
+      'evaluates differently from the lock here',
+      'is not in the lock',
     ],
     fix: 'Run `vx lock`, then commit `.vx/projects.lock` and `.vx/dependencies.lock`.',
   },
