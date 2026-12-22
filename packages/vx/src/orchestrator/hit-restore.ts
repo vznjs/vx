@@ -49,6 +49,7 @@ import {
 } from '../util/index.js'
 import type { ExecuteArgs } from './execute-task.js'
 import { backdateOutputs } from './input-recheck.js'
+import { noteKept } from './kept-notes.js'
 import { entryHolds } from './miss-save.js'
 import { decodeOutputLog } from './output-log.js'
 import { taskPolicy } from './task-policy.js'
@@ -411,6 +412,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         wsOutputs.length > 0 ? 'workspace' : 'project',
       ) ?? (() => {})
     try {
+      await noteKept(args)
       if (!additive) {
         sweepRestoreTemps(node.projectDir, outputs, cleanArgs.committed)
         sweepRestoreTemps(args.run.workspaceRoot, wsOutputs, wsCleanArgs.committed)

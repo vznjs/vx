@@ -406,6 +406,8 @@ export async function backdateOutputs(
   args: ExecuteArgs,
   outputs: readonly string[],
   wsOutputs: readonly string[],
+  /** A killed run's note (kept-notes.ts): when it began, in place of this run's start. */
+  sinceMs?: number,
 ): Promise<void> {
   const { node } = args
   const inputs = {
@@ -441,7 +443,7 @@ export async function backdateOutputs(
   // own outputs would take a date before its last build as older and skip
   // (a watch cycle starts soon after the last).
   const startedMs =
-    Date.now() - Number(process.hrtime.bigint() - args.run.runStartHrTimeNs) / 1e6 - 1
+    (sinceMs ?? Date.now() - Number(process.hrtime.bigint() - args.run.runStartHrTimeNs) / 1e6) - 1
   const at = new Date(startedMs)
   // Back, never forward: a file the command left alone (it failed first) is
   // older than an edit made before the run, and dated later it read as

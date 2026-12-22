@@ -10,6 +10,7 @@
 //   save      task-save.ts       the one save verdict, carried out
 //   outcome   miss-outcome.ts    what it all adds up to
 
+import { noteKept } from './kept-notes.js'
 import { tagged } from '../ui/index.js'
 import path from 'node:path'
 import { fsClockNow, WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
@@ -335,6 +336,7 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
       m.addedBefore = node.projectDir
     }
   }
+  if (isLocalExecutor(args.executor)) await noteKept(args)
   const ran = await runAttempts(m, wallclockStartNs)
   m.guard.noteLeft()
   if ('outcome' in ran) return ran.outcome
