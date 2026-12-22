@@ -46,7 +46,8 @@ import type {
   VxPlugin,
   ConfigContext,
 } from './plugin.js'
-import { describeValue, skewNote } from './plugin.js'
+import { skewNote } from '../workspace/index.js'
+import { describeValue } from './plugin.js'
 import { bundledSource, type ProjectMeta } from '../workspace/index.js'
 import { answeredAsRecorded, extraHashesOf, hashExtra } from './lockfile-claim.js'
 import { readOnly, readOnlyNodes } from './read-only.js'

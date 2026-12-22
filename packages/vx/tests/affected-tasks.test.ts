@@ -195,3 +195,25 @@ describe('affectedRoots reasons', () => {
     expect(explain.reasons.get('app#zero')).toEqual({ kind: 'input', file: 'app/zero.txt' })
   })
 })
+
+// Each reader of root files asked the full glob question of every writer.
+it('2,000 readers of root files beside 2,000 writers are told apart by folder', () => {
+  const nodes = new Map<string, TaskNode>()
+  for (let i = 0; i < 2_000; i++) {
+    const n = node(`app#t${i}`, 'other.txt')
+    nodes.set(n.id, {
+      ...n,
+      projectName: `p${i}`,
+      projectDir: `/w/p${i}`,
+      config: {
+        ...n.config,
+        inputs: { files: ['src/**'], workspaceFiles: [`cfg/p${i}/*.json`] },
+        outputs: { files: ['dist/**'] },
+      },
+    } as TaskNode)
+  }
+  const start = process.cpuUsage()
+  affectedRoots(nodes, [...nodes.keys()], changes, projects, packageGraph, '/w')
+  const { user, system } = process.cpuUsage(start)
+  expect((user + system) / 1000).toBeLessThan(2_500)
+}, 60_000)

@@ -1,4 +1,4 @@
-import { readFileSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
 import type { ProjectConfig, WorkspaceConfig } from '../config.js'
 import {
@@ -23,7 +23,15 @@ import {
   thrownValueMessage,
   WATCHED_BUILTIN_NAMES,
 } from './config-eval.js'
-import { configImports, hasEsmExport, unprovidedBareImports } from './config-imports.js'
+import {
+  configImports,
+  hasEsmExport,
+  type ImportRound,
+  importRound,
+  mayImportLocal,
+  packageOf,
+  unprovidedBareImports,
+} from './config-imports.js'
 import { readOnce, unreadable } from './load-reads.js'
 import { buildCompiled, loadCompiled, loadedModules } from './config-bytecode.js'
 import { changedExports, exportState, type ExportState } from './module-state.js'
@@ -196,7 +204,7 @@ async function loadDefaultExport(
   /** The workspace root, where the load may run the config's bytecode bundle (config-bytecode.ts). */
   compiledRoot?: string,
   /** File texts read for the refusal, kept across one load's configs. */
-  reads = new Map<string, Promise<string>>(),
+  reads = sharedReads(),
   /** The round refused unprovided imports in the config and its closure already. */
   checked = false,
 ): Promise<unknown> {
@@ -396,11 +404,24 @@ function refuseUnprovided(source: string, file: string, configPath: string, kind
   )
 }
 
-const RELATIVE_IMPORT = /["']\.\.?\//
+/** What one load learned of the files its configs share, each asked once. */
+interface SharedReads {
+  texts: Map<string, Promise<string>>
+  round: ImportRound
+  /** Scripts whose bare imports all resolve. */
+  provided: Set<string>
+}
+
+function sharedReads(): SharedReads {
+  return { texts: new Map(), round: importRound(), provided: new Set() }
+}
+
 const SCRIPT = /\.[cm]?[jt]sx?$/
+/** What a config imports as an object it could change: a script, or data. */
+const SHARED = /\.([cm]?[jt]sx?|jsonc?|toml|ya?ml)$/
 
 /**
- * The same refusal for each script the config reaches by relative import
+ * The same refusal for each script of the workspace the config reaches
  * (`--no-install` covers only the shebang). Only source evaluation pays.
  * `reads` keeps each file's text for the load's other configs; `statics` gets
  * the statically imported scripts.
@@ -409,19 +430,21 @@ async function refuseUnprovidedClosure(
   source: string,
   configPath: string,
   kind: string,
-  reads: Map<string, Promise<string>>,
+  reads: SharedReads,
   statics?: Set<string>,
 ): Promise<void> {
-  if (!RELATIVE_IMPORT.test(source)) return
+  if (!mayImportLocal(source)) return
   const read = (file: string): Promise<string> => {
-    let text = reads.get(file)
-    if (text === undefined) reads.set(file, (text = Bun.file(file).text()))
+    let text = reads.texts.get(file)
+    if (text === undefined) reads.texts.set(file, (text = Bun.file(file).text()))
     return text
   }
-  for (const file of await configImports(configPath, source, read, statics)) {
-    if (!SCRIPT.test(file)) continue
+  for (const file of await configImports(configPath, source, read, statics, reads.round)) {
+    if (!SCRIPT.test(file) || reads.provided.has(file)) continue
     const text = await read(file).catch(() => null)
-    if (text !== null) refuseUnprovided(text, file, configPath, kind)
+    if (text === null || reads.provided.has(file)) continue
+    refuseUnprovided(text, file, configPath, kind)
+    reads.provided.add(file)
   }
 }
 
@@ -471,7 +494,13 @@ export function configLoadError(err: unknown, configPath: string, kind: string):
     return new UserError(`${kind} config ${configPath}: ${what}: ${message}`)
   }
   if (name === 'ResolveMessage') {
-    const spec = /Cannot find (?:package|module) ['"]([^'"]+)['"]/.exec(message)?.[1]
+    const named = /Cannot find (?:package|module) ['"]([^'"]+)['"]/.exec(message)?.[1]
+    // The message names the package alone where its `exports` lack the subpath.
+    const { specifier } = err as { specifier?: unknown }
+    const spec =
+      named !== undefined && typeof specifier === 'string' && specifier.startsWith(`${named}/`)
+        ? specifier
+        : named
     const what = spec === undefined ? message.replace(BUST_QUERY, '') : `cannot find '${spec}'`
     // The package the specifier names (`@vzn/vx-otel/x` → `@vzn/vx-otel`): a
     // missing plugin was told to install core.
@@ -479,7 +508,9 @@ export function configLoadError(err: unknown, configPath: string, kind: string):
       spec?.startsWith('@vzn/vx') === true
         ? `; add ${spec.split('/').slice(0, 2).join('/')} to the workspace's devDependencies and install`
         : ''
-    return new UserError(`${kind} config ${configPath}: ${what}${hint}`)
+    return new UserError(
+      `${kind} config ${configPath}: ${what}${hint || (spec === undefined ? '' : unbuiltNote(spec, configPath))}`,
+    )
   }
   if (name === 'BuildMessage') {
     const pos = (err as { position?: BuildPosition | null }).position ?? {}
@@ -496,6 +527,45 @@ export function configLoadError(err: unknown, configPath: string, kind: string):
     return new UserError(`${kind} config ${where}: ${message}`)
   }
   return null
+}
+
+/**
+ * What an installed package is missing, when an import of it did not resolve:
+ * a workspace package with `exports: './dist/index.js'` before its build.
+ */
+function unbuiltNote(spec: string, configPath: string): string {
+  if (/^[./]/.test(spec)) return ''
+  const pkg = packageOf(spec)
+  for (let dir = path.dirname(configPath); ; dir = path.dirname(dir)) {
+    const at = path.join(dir, 'node_modules', pkg)
+    let manifest: { exports?: unknown; module?: unknown; main?: unknown }
+    try {
+      manifest = JSON.parse(readFileSync(path.join(at, 'package.json'), 'utf8')) ?? {}
+    } catch {
+      if (dir === path.dirname(dir)) return ''
+      continue
+    }
+    const sub = `.${spec.slice(pkg.length)}`
+    const { exports } = manifest
+    const listed: Record<string, unknown> =
+      typeof exports === 'object' && Object.keys(exports ?? {}).some((k) => k.startsWith('.'))
+        ? (exports as Record<string, unknown>)
+        : { '.': exports ?? manifest.module ?? manifest.main }
+    if (exports !== undefined && !(sub in listed))
+      return Object.keys(listed).some((k) => k.includes('*'))
+        ? ''
+        : ` — ${pkg} is installed, but its package.json exports no "${sub}"`
+    const file = targets(listed[sub]).find((t) => !existsSync(path.join(at, t)))
+    return file === undefined
+      ? ''
+      : ` — ${pkg} is installed, but its ${file} is not there: build it first, or export its source`
+  }
+}
+
+/** Each file an `exports` entry may lead to, whatever the condition. */
+function targets(entry: unknown): string[] {
+  if (typeof entry === 'string') return [entry]
+  return entry !== null && typeof entry === 'object' ? Object.values(entry).flatMap(targets) : []
 }
 
 /**
@@ -589,14 +659,14 @@ interface ModuleWatch {
 
 async function watchSharedModules(
   prepared: ReadonlyArray<{ configPath: string; bytes: Uint8Array }>,
-  reads: Map<string, Promise<string>>,
+  reads: SharedReads,
 ): Promise<ModuleWatch> {
   const statics = await Promise.all(
     prepared.map(async ({ configPath, bytes }) => {
       if (loadedConfigs.has(configPath)) return undefined
       const text = new TextDecoder().decode(bytes)
-      // No relative import, no module to share: its own load checks it, as before.
-      if (!RELATIVE_IMPORT.test(text)) return undefined
+      // No local import, no module to share: its own load checks it, as before.
+      if (!mayImportLocal(text)) return undefined
       const own = new Set<string>()
       try {
         refuseUnprovided(text, configPath, configPath, 'Project')
@@ -615,7 +685,7 @@ async function watchSharedModules(
     if (own === undefined) return
     checked.add(configPath)
     for (const file of own) {
-      if (!SCRIPT.test(file)) continue
+      if (!SHARED.test(file)) continue
       const list = owners.get(file)
       if (list === undefined) owners.set(file, [configPath])
       else list.push(configPath)
@@ -706,7 +776,7 @@ export async function loadProjectConfigs(
   // More than one evaluation in flight: a change seen after one load may
   // be another's.
   let overlapping = false
-  const reads = new Map<string, Promise<string>>()
+  const reads = sharedReads()
   const loadOne = async (entry: (typeof prepared)[number]): Promise<ProjectConfig> => {
     const { configPath, bytes } = entry
     // A repeat load re-evaluates in a worker: the bust cannot reach the import
@@ -1460,8 +1530,9 @@ export async function loadWorkspaceConfig(root: string): Promise<WorkspaceConfig
         ? err
         : loadFailure(err, configPath, 'Workspace')
     }
-    if (mod.plugins?.some(isSkippedPlugin) === true)
-      mod = { ...mod, plugins: mod.plugins.filter((p) => !isSkippedPlugin(p)) }
+    // `find`, not `some`, which steps over a hole (`[a(), , b()]`).
+    if ((mod.plugins?.findIndex(isSkippedPlugin) ?? -1) >= 0)
+      mod = { ...mod, plugins: mod.plugins!.filter((p) => !isSkippedPlugin(p)) }
     // Set by a load that succeeded: a failed one may have left nothing in
     // the registry, and its fix must not be refused.
     if (since === undefined) workspaceLoadedAt.set(configPath, startedAt)

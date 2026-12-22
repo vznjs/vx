@@ -232,6 +232,29 @@ for (const edited of ['b', 'a'])
     expect(JSON.stringify(projects[`packages/${edited}`])).toContain(`echo ${edited}2`)
   })
 
+// Projects of one shape: git matched the edited project's tasks with the new
+// neighbour's and moved the new task there, with no conflict.
+it('a task added beside a new project of the same tasks stays in its own project', async () => {
+  const tasks = { build: 'echo b', lint: 'echo l', test: 'echo t' }
+  // Sorts before them all, so it takes the shared JSON from the first, d.
+  const first = Array.from({ length: 500 }, (_, i) => `q${i}`).find((n) => h(n) < h('d'))!
+  for (const [edited, added] of [
+    ['d', first],
+    ['b', between],
+  ] as const) {
+    if (root) await rm(root, { recursive: true, force: true })
+    await merged(
+      async (r) => {
+        for (const n of fourProjects) await addProject(r, n, tasksConfig(tasks))
+      },
+      (r) => Bun.write(configOf(r, edited), tasksConfig({ ...tasks, extra: 'echo e' })),
+      (r) => addProject(r, added, tasksConfig(tasks)),
+    )
+    const holders = Object.entries(await readLock()).filter(([, p]) => p.config?.tasks?.['extra'])
+    expect(holders.map(([dir]) => dir)).toEqual([`packages/${edited}`])
+  }
+})
+
 it('merges an edit to a task another project shares with a project that adds it', async () => {
   const outcome = await merged(
     async (r) => {

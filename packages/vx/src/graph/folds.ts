@@ -11,7 +11,7 @@ import {
   parseDependencySpec,
   type DependencySpec,
 } from '../util/index.js'
-import { standInsOf, type StandIns } from './stand-ins.js'
+import { standingFor, standInsOf, type StandIns } from './stand-ins.js'
 import type { TaskNode } from './task-graph.js'
 
 /**
@@ -222,9 +222,11 @@ export function selectFoldedDeps(
     }
   }
   if (standIns !== undefined) {
-    const ids = new Set<string>()
-    for (const d of selected) ids.add(d.node.id)
-    for (const d of deps) if (standIns[d.node.id]?.some((p) => ids.has(p))) selected.add(d)
+    const past = standingFor(
+      standIns,
+      Array.from(selected, (d) => d.node.id),
+    )
+    for (const d of deps) if (past.has(d.node.id)) selected.add(d)
   }
   const byUnit = new Map<string, FoldCandidate>()
   for (const d of selected) if (!byUnit.has(d.unit)) byUnit.set(d.unit, d)

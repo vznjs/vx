@@ -11,11 +11,12 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import { open, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'bun:test'
 import { applyMigration } from '../src/orchestrator/index.js'
+import { writeAllOrNone, writeNoFollow } from '../src/util/index.js'
 import type { MigrationPlan } from '../src/workspace/index.js'
 import { BIN, vxSync } from './helpers/vx.js'
 
@@ -160,4 +161,22 @@ it('vx lock refuses a .vx linked outside the workspace and writes no lock there'
     outsideRefused(path.join(root, '.vx', 'projects.lock'), path.join(root, '.vx')),
   )
   expect(readdirSync(outside)).toEqual(['workspace.mjs'])
+})
+
+// A network disk says it is full at the sync, not at the write: the half file
+// was renamed over the good one, and `vx lock` said it was written.
+it('a write the disk refuses at the sync leaves the old file', async () => {
+  const file = path.join(root, 'kept')
+  writeFileSync(file, 'old')
+  const probe = await open(file)
+  const proto = Object.getPrototypeOf(probe) as { sync: () => Promise<void> }
+  await probe.close()
+  const full = Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
+  vi.spyOn(proto, 'sync').mockRejectedValue(full)
+  const code = (e: NodeJS.ErrnoException) => e.code
+  expect(await writeAllOrNone([{ file, text: 'new', shown: 'kept' }], root).catch(code)).toBe(
+    'ENOSPC',
+  )
+  expect(await writeNoFollow(file, 'new', root).catch(code)).toBe('ENOSPC')
+  expect([readFileSync(file, 'utf8'), readdirSync(root).sort()]).toEqual(['old', ['.git', 'kept']])
 })

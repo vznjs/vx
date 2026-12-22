@@ -216,13 +216,17 @@ it('builds, refuses and runs random workspaces as the reference says', async () 
       cycles++
       const m =
         'error' in built
-          ? /^dependsOn cycle: (.+) — remove one edge of the loop$/.exec(built.error)
+          ? /^dependsOn cycle: (.+) — remove one edge of the loop(?:; the packages in parentheses lack the task and pass it on)?$/.exec(
+              built.error,
+            )
           : null
       if (m === null) {
         bad(`a cycle not refused as one: ${show(built)}`)
         continue
       }
-      const path = m[1]!.split(' -> ')
+      const path = m[1]!
+        .split(' -> ') // A package passed through is no task of the loop.
+        .filter((s) => !/^\(?p\d+\)?$/.test(s))
       const inner = path.slice(0, -1)
       if (path.length < 2 || path[0] !== path.at(-1) || new Set(inner).size !== inner.length)
         bad(`not a simple cycle: ${m[1]}`)

@@ -12,15 +12,18 @@
 //   - `vx lock --check` AUDITS it: full re-evaluation + deep equality.
 //
 // Text, laid out for the parse, then size, then merges (M, 2026-11-23):
-//   line 1   JSON: {"version":10,"nestedWorkspaces":[…]?}
+//   line 1   JSON: {"version":11,"nestedWorkspaces":[…]?}
 //   then     each project, in xxh3-of-name order: `<name>⇥{"path":…}`
 //            ("file" left out for vx.config.ts, `null` for none and no
 //            plugin; its config without the tasks), then each task in name
 //            order: its `#<pointer>`, its JSON (keys sorted) if no task
-//            above holds that pointer, then `⇥<task>`. The pointer is 7
+//            above holds that pointer, then `⇥<task>⇥<mark>`. The pointer is 7
 //            base-36 chars of the xxh3 of that JSON, so the same projects
 //            lock to the same text whatever lock was there, and a merge
-//            cannot point a task at JSON another branch changed
+//            cannot point a task at JSON another branch changed. The
+//            mark is 4 chars of the xxh32 of the project's name: git took
+//            two projects' alike tasks for one text, and merged a new
+//            task into the neighbour
 // A name line seldom changes, and each edit sits between two of them (the
 // project's or a task's above, its task's below), so git merges edits to
 // different projects, or a project added or removed beside one (a shared
@@ -57,7 +60,7 @@ import {
 export const LOCKFILE_NAME = '.vx/projects.lock'
 const ENTRY_KEYS = new Set(['path', 'file', 'by', 'config'])
 
-export const LOCKFILE_VERSION = 10
+export const LOCKFILE_VERSION = 11
 /** The config file a project line names by leaving `file` out. */
 const DEFAULT_FILE = 'vx.config.ts'
 
@@ -380,6 +383,7 @@ function decoded(text: string): Decoded {
       config ??= {}
       if (!isObj(config) || config['tasks'] !== undefined) throw malformed(dir)
       const own: Obj = {}
+      const tag = ownerTag(name)
       let last = ''
       while (text.charCodeAt(a) === 35) {
         // A pointer is `#` and 7 characters, a line of its own.
@@ -397,10 +401,12 @@ function decoded(text: string): Decoded {
         }
         if (text.charCodeAt(a) !== 9) throw lineBroken(text)
         const ne = end(a)
+        const te = ne - 5
+        if (text.charCodeAt(te) !== 9 || !text.startsWith(tag, te + 1)) throw lineBroken(text)
         const t =
           text.charCodeAt(a + 1) === 34
-            ? (JSON.parse(text.slice(a + 1, ne)) as unknown)
-            : text.slice(a + 1, ne)
+            ? (JSON.parse(text.slice(a + 1, te)) as unknown)
+            : text.slice(a + 1, te)
         // In name order, as `vx lock` writes them: a name twice is a merge that kept both.
         if (typeof t !== 'string' || t <= last) throw lineBroken(text)
         last = t
@@ -458,6 +464,14 @@ function configsOf(
     if (entry.config !== undefined) out.push([dir, entry.config])
   }
   return out
+}
+
+/**
+ * Whose task a task line is. Git matches equal lines of two projects, so
+ * a merge moved one project's new task to a neighbour with the same tasks.
+ */
+function ownerTag(project: string): string {
+  return Bun.hash.xxHash32(project).toString(36).slice(-4).padStart(4, '0')
 }
 
 /** A name as a line's key: as it is, unless a tab could break it or it reads as another line's. */
@@ -550,7 +564,7 @@ export function lockfileWrite(root: string, lock: Lockfile): PendingWrite {
       }
       // The name last: an edit's lines sit between two that seldom change,
       // so a project added or removed beside it is a hunk of its own.
-      lines.push(`\t${taskKey(t)}`)
+      lines.push(`\t${taskKey(t)}\t${ownerTag(r.name)}`)
     }
   }
   return { file: lockfilePath(root), text: `${lines.join('\n')}\n`, shown: LOCKFILE_NAME }

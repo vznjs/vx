@@ -44,6 +44,19 @@ describe('vx lock and a checkout path in an evaluated config', () => {
     )
   })
 
+  // Tried on the JSON text, where the quote after the path is `\\"`.
+  it('warns whatever ends the path, but not of a longer name', async () => {
+    const at = (command: string) =>
+      lock(
+        `import path from 'node:path'\nconst root = path.resolve(import.meta.dir, '../..')\n` +
+          `export default { tasks: { a: { exec: { command: \`${command}\` } } } }\n`,
+      )
+    for (const command of ['cp a "${root}"', 'cd ${root}; x', 'PATH=${root}:$PATH x'])
+      expect((await at(command)).err).toContain('holds this checkout')
+    for (const command of ['cp a ${root}-2/x', 'cp a ${root}.bak'])
+      expect((await at(command)).err).toBe('')
+  })
+
   it('says nothing of a relative path', async () => {
     const r = await lock(`export default { tasks: {
   gen: { exec: { command: 'bun ../../scripts/gen.ts' } },

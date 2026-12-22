@@ -88,6 +88,49 @@ describe('a shallow clone', () => {
     expect(commits(root)).toBe(2)
   })
 
+  it('deepens past an older merge base to the one a whole clone has', async () => {
+    // `mine` was cut from `next`, which main has merged since: main's merge
+    // reaches `start` by its first parent, and the newer base by its second.
+    const src = path.join(dir, 'long-branch')
+    await Bun.write(path.join(src, 'api.txt'), 'old\n')
+    await Bun.write(path.join(src, 'docs.txt'), '0\n')
+    gitInitCommit(src)
+    const g = gitIn(src)
+    const commit = async (file: string, text: string) => {
+      await writeFile(path.join(src, file), `${text}\n`)
+      g('add', '-A')
+      g('commit', '-qm', `${file} ${text}`)
+    }
+    g('config', 'uploadpack.allowFilter', 'true')
+    g('branch', '-M', 'main')
+    g('checkout', '-qb', 'next')
+    await commit('api.txt', 'new')
+    g('checkout', '-qb', 'mine')
+    await commit('web.txt', 'mine')
+    await commit('api.txt', 'old')
+    g('checkout', '-q', 'next')
+    for (let i = 1; i <= 12; i++) await commit('docs.txt', `${i}`)
+    g('checkout', '-q', 'main')
+    g('merge', '-q', '--no-ff', '-m', 'merge', 'next')
+    for (const depth of ['1', '5']) {
+      const root = await mkdtemp(path.join(dir, 'clone-'))
+      const all = depth === '5' ? ['--no-single-branch'] : []
+      gitIn(dir)('clone', '-q', '--depth', depth, ...all, '-b', 'mine', `file://${src}`, root)
+      expect(await changed(root, 'origin/main')).toEqual(['api.txt', 'web.txt'])
+    }
+  })
+
+  it('two reads at once in one clone find the same base', async () => {
+    const root = await clone('feat')
+    // git's own lock, as the other run's fetch holds it.
+    const lock = path.join(root, '.git/shallow.lock')
+    await writeFile(lock, '')
+    const read = changed(root, 'origin/main')
+    await Bun.sleep(300)
+    await rm(lock)
+    expect(await read).toEqual(['b.txt', 'c.txt'])
+  })
+
   it('reaches HEAD~1 by deepening', async () => {
     const root = await clone('feat')
     expect(await changed(root, 'HEAD~1')).toEqual(['c.txt'])
@@ -263,6 +306,16 @@ describe('a full clone that fetched one branch', () => {
       'b.txt',
       'c.txt',
     ])
+  })
+
+  it("leaves the clone's config as it was, whether or not origin has the name", async () => {
+    for (const ref of ['mian', 'origin/not-there', 'origin/main']) {
+      const root = await single('feat')
+      const config = path.join(root, '.git/config')
+      const before = await Bun.file(config).text()
+      await changed(root, ref).catch(() => {})
+      expect([ref, await Bun.file(config).text()]).toEqual([ref, before])
+    }
   })
 
   it('fetches nothing when the base is here', async () => {

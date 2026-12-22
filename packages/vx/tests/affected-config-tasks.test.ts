@@ -116,6 +116,27 @@ it('a group whose edges moved is selected', async () => {
   expect(plan.tasks.map((t) => t.id).sort()).toEqual(['app#build', 'app#ci', 'app#test'])
 })
 
+// A removed task or a project field (a tag) moves the project whole, which
+// reaches keyed tasks alone: the group's own moved definition was lost.
+it('a group whose edges moved is selected beside a new tag on its project', async () => {
+  const git = gitIn(root)
+  const ci = (deps: string, more = '') =>
+    `export default { ${more}tasks: { ci: { dependsOn: [${deps}] } } }\n`
+  await addProject(root, 'umbrella', { config: ci("'app#build'") })
+  vx('lock')
+  git('add', '-A')
+  git('commit', '-qm', 'umbrella')
+  await writeFile(
+    path.join(root, 'packages/umbrella/vx.config.mjs'),
+    ci("'app#build', 'app#test'", "tags: ['x'], "),
+  )
+  vx('lock')
+  const plan = JSON.parse(vx('run', 'ci', '--affected=HEAD', '--dry', '--format', 'json')) as {
+    tasks: Array<{ id: string }>
+  }
+  expect(plan.tasks.map((t) => t.id).sort()).toEqual(['app#build', 'app#test', 'umbrella#ci'])
+})
+
 it('an imported file that moves one task names the lock as that task’s input', async () => {
   // The label read "(every task in its project)" of a change that reached
   // one task: the config did not change, so the lock is the input shown.

@@ -492,3 +492,33 @@ it('a dependencies.lock closure change marks only the tasks of the projects it m
     await rm(ws, { recursive: true, force: true })
   }
 })
+
+// Each task repeated every step back to the edit: 236 MB for 12,000 packages.
+it('text: a long chain names its ends and how many steps it leaves out', async () => {
+  const names = Array.from({ length: 9 }, (_, i) => `p${i}`)
+  const ws = await makeWorkspace({
+    prefix: 'vx-affected-chain-',
+    git: false,
+    edges: Object.fromEntries(names.slice(1).map((n, i) => [n, [`p${i}`]])),
+  })
+  try {
+    for (const n of names)
+      await addProject(ws, n, {
+        config: cached(`\n      dependsOn: ['^build'],`),
+        files: { 'src/a.js': '1\n' },
+      })
+    await lock(ws)
+    gitInitCommit(ws)
+    await writeFile(path.join(ws, 'packages/p0/src/a.js'), '2\n')
+    const p = Bun.spawnSync({
+      cmd: [process.execPath, BIN, 'run', 'build', '--affected=HEAD', '--dry'],
+      cwd: ws,
+      env: { ...process.env, NO_COLOR: '1' },
+    })
+    const out = p.stdout.toString()
+    expect(out).toContain('via p5#build ← p4#build ← p3#build ← p2#build ← p1#build ← p0#build\n')
+    expect(out).toContain('via p7#build ← p6#build ← p5#build ← p4#build ← … 3 more … ← p0#build\n')
+  } finally {
+    await rm(ws, { recursive: true, force: true })
+  }
+})

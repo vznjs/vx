@@ -777,9 +777,8 @@ on, as the cache keys decide.
   path no cache key can see starts nothing — the pid file or log a dev
   server rewrites on every start made the loop re-run itself forever
   (item 237). A tracked file matching a pattern is not ignored, by git's
-  rule; outside a repository nothing is. A path inside a submodule makes
-  git refuse the batch; that path is skipped and the rest asked again
-  (`watch-ignore-submodule.test.ts`). A project reached through a symlink
+  rule; outside a repository nothing is. A path inside a submodule is asked
+  of the submodule's own git (`watch-ignore-submodule.test.ts`). A project reached through a symlink
   out of the root (`packages/x -> ../../shared/x`; one inside it is the
   project at its real directory) is watched at the link, which git refuses
   ("beyond a symbolic link"), so each path is asked, and looked up in

@@ -70,6 +70,39 @@ describe('--affected and a symlinked input', () => {
     expect((await changes()).paths.get('a')).toEqual(['src/d'])
   })
 
+  // Only where a link ends was compared with the diff: a build that reads
+  // through a link behind it was left out, and CI passed having tested nothing.
+  it('an edit behind a link inside a linked folder selects the outer link', async () => {
+    await symlink('../x.txt', path.join(root, 'shared/d/inner.txt'))
+    await symlink('../../../shared/d', path.join(root, 'packages/a/src/d'))
+    await symlink('../../../shared/d', path.join(root, 'packages/b/src/d'))
+    commit()
+    expect([...(await changes()).projects]).toEqual([])
+    await writeFile(path.join(root, 'shared', 'x.txt'), 'V2\n')
+    const c = await changes()
+    expect([c.paths.get('a'), c.paths.get('b')]).toEqual([['src/d'], ['src/d']])
+  })
+
+  it('a link on the way moved to another folder selects the link that passes it', async () => {
+    await mkdir(path.join(root, 'shared/e'))
+    await writeFile(path.join(root, 'shared/e/y.txt'), 'Y1\n')
+    await symlink('d', path.join(root, 'shared/current'))
+    await symlink('../../../shared/current', path.join(root, 'packages/a/src/cfg'))
+    await symlink('../../../shared/current/y.txt', path.join(root, 'packages/b/src/y.txt'))
+    commit()
+    await rm(path.join(root, 'shared/current'))
+    await symlink('e', path.join(root, 'shared/current'))
+    const c = await changes()
+    expect([c.paths.get('a'), c.paths.get('b')]).toEqual([['src/cfg'], ['src/y.txt']])
+  })
+
+  it('a link the disk refuses to follow counts as changed', async () => {
+    // Any error but "leads nowhere": a name too long is one no user or disk changes.
+    await symlink('n'.repeat(300), path.join(root, 'packages/a/src/y.txt'))
+    commit()
+    expect((await changes()).paths.get('a')).toEqual(['src/y.txt'])
+  })
+
   it('a link to a target git cannot diff is affected every run', async () => {
     await writeFile(path.join(root, 'secret.txt'), 'S\n')
     await symlink(path.join(outside, 'o.txt'), path.join(root, 'packages/a/src/o.txt'))
