@@ -413,6 +413,7 @@ export class LayeredCache implements CacheLayer {
         const got = await this.pullFrom(lane, hash, ctx, true)
         if (got === 'hit') {
           if (asking !== this.lanes) lane.landed(hash)
+          lane.savedByWorker(hash)
           return this.local.getIngested(hash)
         }
         if (got === 'stalled' || (got === 'none' && !nonePast.has(lane))) again.push(lane)

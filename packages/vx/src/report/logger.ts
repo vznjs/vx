@@ -34,6 +34,7 @@ import {
   ranUnsaved,
   type RunContext,
   type TaskBucket,
+  passedOnRetry,
 } from './summary.js'
 import { isGroupTask, isKeyFailed } from '../graph/index.js'
 import {
@@ -387,6 +388,7 @@ export function defaultLogger(
   let skippedCount = 0
   // Each finished task's cache bucket by its key, with a remote: its traffic moves it.
   const buckets = new Map<string, TaskBucket>()
+  const retried: string[] = []
   // The graph is done and vx's own closing steps run: the region stays, footer
   // and step rows, until the footer replaces it.
   let tail = false
@@ -574,6 +576,7 @@ export function defaultLogger(
               failed,
               ...(allowedFailed > 0 ? { allowed: allowedFailed } : {}),
               successful: succeeded + upToDate + restoredLocal + restoredRemote,
+              ...(retried.length > 0 ? { retried } : {}),
               skipped: skippedCount,
               total: total - stopped - notRun,
               ...(stopped > 0 ? { aborted: stopped } : {}),
@@ -1055,8 +1058,15 @@ export function defaultLogger(
     },
     runEnd() {
       // A long run says it ended where the user is not looking. Once:
-      // the status is dead after the first runEnd.
-      if (signals.notify && !statusDead && !tail && Date.now() - startedAtMs >= NOTIFY_AFTER_MS) {
+      // the status is dead after the first runEnd. Not for a stopped one:
+      // the tasks it left were announced as done.
+      if (
+        signals.notify &&
+        !stopping &&
+        !statusDead &&
+        !tail &&
+        Date.now() - startedAtMs >= NOTIFY_AFTER_MS
+      ) {
         const escape = notifyEscape(
           failed > 0
             ? `vx: ${failed} of ${total} task${total === 1 ? '' : 's'} failed`
@@ -1308,6 +1318,7 @@ export function defaultLogger(
       switch (outcome.status) {
         case 'success':
           succeeded++
+          if (passedOnRetry(outcome)) retried.push(node.id)
           if (ranNoCache(outcome)) noCache++
           if (outcome.cache?.saved === true) saved++
           else if (ranUnsaved(outcome)) notSaved++

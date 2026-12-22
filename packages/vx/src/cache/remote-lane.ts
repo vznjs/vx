@@ -400,6 +400,14 @@ export class RemoteLane {
   }
 
   /**
+   * `hash` was read from here after another machine of the run saved it: the
+   * task's save is this remote's, though this machine sent nothing.
+   */
+  savedByWorker(hash: string): void {
+    this.trafficOf(hash).landed = true
+  }
+
+  /**
    * Start the batch probe `presence` reads. A lane that reads, never writes, or
    * cannot batch ignores it.
    */

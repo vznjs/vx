@@ -1843,6 +1843,7 @@ Progress and notifications:
 - A run of 10 s or more ends with a desktop notification (OSC 9:
   Ghostty, iTerm2, WezTerm).
 - The notification reads `vx: 12 tasks done` or `vx: 1 of 12 tasks failed`.
+- A stopped run posts none.
 - The terminal is named by `TERM_PROGRAM` (or `WT_SESSION`, `ConEmuPID`);
   any other gets neither.
 - So do tmux and screen, even started from one of those, since there
@@ -1853,8 +1854,9 @@ Links:
 - Terminals known to open OSC 8 links: Ghostty, iTerm2 3.1+, WezTerm,
   VS Code, kitty, Konsole, VTE terminals, and the one `WT_SESSION` names.
 - Never inside tmux or screen.
-- There, a failed task's frame links each path that names a file in the
-  task's project, `src/a.ts:12:5` or `src/a.ts(12,5)`, coloured or not.
+- There, a failed task's frame links each path that names a file from the
+  task's project, else from the workspace root: `src/a.ts:12:5`,
+  `src/a.ts(12,5)` or `file:///…/a.js:12:5`, coloured or not.
 - The link opens that file, so a click from the workspace root opens the right one.
 - The text is the task's output unchanged; a successful task's frame is never linked.
 
@@ -7366,8 +7368,14 @@ The `cache` legend reads per layer: `local 1✓ 1∅ 2↓ 1↑ · remote 3↓ 4�
   miss and no `↓`.
 - `✓` means the local cache answered. A remote hit is never fresh,
   outputs or none: it is `↓` from the remote.
+- `∅` stays `∅` in a distributed run, whose uncached tasks' output travels
+  through the remote.
+- A task a worker saved there is a remote `↑`.
+- With several remotes, a task one of them restored is `↓`, whatever another answered.
 - `✗` is not a remote the run turned off (a refused token, no answer).
   That is the run's, on the `warn` row, and its tasks count as the others.
+- `12 success (1 on a retry: p7#test)`: a task that failed and passed when
+  run again. It names three at most.
 - `tasks     1 failed · 3 success · 4 total`: a pipe with no colour (an
   agent's shell) gets no bars, only each row's legend.
 - The region stays through vx's closing steps, worker rows gone. The
@@ -7570,7 +7578,7 @@ when it passed only on a retry in this run.
 
 ### Colors
 
-ANSI truecolor (`ansi-16m`) sequences, gated by env:
+Colours are gated by env:
 
 | Var                          | Effect                                                    |
 | ---------------------------- | --------------------------------------------------------- |
@@ -7578,6 +7586,7 @@ ANSI truecolor (`ansi-16m`) sequences, gated by env:
 | `FORCE_COLOR=0` / `=false`   | Force off, on a TTY too.                                  |
 | `FORCE_COLOR=…` (any other)  | Force on — `1`, `true`, `2`, `3`, the empty string, etc.  |
 | `CLICOLOR_FORCE=…` (not `0`) | Force on, below the two above.                            |
+| Jenkins                      | On only where its AnsiColor plugin sets `TERM`.           |
 | a CI (none of the above)     | On, though the output is a pipe; beats `TERM=dumb`.       |
 | (none of these)              | On iff `stdout.isTTY` and not `TERM=dumb`.                |
 | `TERM=dumb`                  | No live region; plain unless a row above turns colour on. |
@@ -7597,7 +7606,8 @@ pipe. Where vx's own output is plain, it strips the colours again.
   `TF_BUILD`, `JENKINS_URL` or `TEAMCITY_VERSION`.
 - Set to anything but empty, `0`, `false`, `no` or `off` (any case). A CI
   log gets the terminal's colours, the CI output flow and remote cache writes.
-- A viewer that shows raw escapes turns them off with `NO_COLOR`.
+- Jenkins shows a colour code as text unless its AnsiColor plugin is on, which sets `TERM`: with `TERM` unset or `dumb`, vx is plain there.
+- Another viewer that shows raw escapes turns them off with `NO_COLOR`.
 - `FORCE_COLOR=0` and `=false` mean off, as supports-color, chalk and
   Node read them.
 - `NO_COLOR=` (empty) has no effect (no-color.org).
@@ -7630,8 +7640,8 @@ pipe. Where vx's own output is plain, it strips the colours again.
 - Colour off (`NO_COLOR`, `FORCE_COLOR=0`) is colour only: on a terminal
   the live region still redraws. `TERM=dumb` turns both off.
 - `TERM` unset counts as a terminal that can paint and redraw.
-- `FORCE_COLOR=1`, `2` and `3` all mean on: vx writes truecolor
-  whatever the level, and does not read `COLORTERM`.
+- `FORCE_COLOR=1`, `2` and `3` all mean on.
+- 24-bit colour goes where the reader says it knows it: `COLORTERM=truecolor` or `24bit`, GitHub Actions, or `FORCE_COLOR=3`. Everywhere else vx writes the nearest of 256 colours, which macOS's Terminal and GitLab's job log show and 24-bit ones they hide.
 - vx writes UTF-8 whatever the locale says: `LANG=C` still gets its box
   lines and glyphs (`─`, `▰`, `…`).
 - On CI the run prints no live region, on a terminal too.

@@ -362,7 +362,8 @@ describe('formatRunSummary', () => {
     const trafficOf = (t: Traffic) => {
       const keys = new Map(
         Object.entries(t).map(([id, k]) => [
-          `h-${id}`,
+          // An uncached task has no key: its bytes travel under its id.
+          id === 'h#dev' ? id : `h-${id}`,
           { uploading: k.uploading ?? 0, failures: k.failures ?? [] },
         ]),
       )
@@ -405,7 +406,15 @@ describe('formatRunSummary', () => {
         'd#build': { failures: ['download: connection refused'] },
       }
       expect(legend({}, traffic, 3)).toBe(
-        'local 2✓ 1∅ 1↓ · remote 2✗ 1⇡ · 1 not saved · 3 not downloaded',
+        'local 2✓ 1∅ 1↓ · remote 1↓ 1✗ 1⇡ · 1 not saved · 3 not downloaded',
+      )
+    })
+
+    // Under a distributed run its log and outputs travel through the remote.
+    it('an uncached task stays ∅ whatever travelled for it, unless that failed', () => {
+      expect(legend({}, { 'h#dev': {}, 'a#build': {}, 'b#build': {} })).toBe(legend({}))
+      expect(legend({}, { 'h#dev': { failures: ['upload: 503'] } })).toBe(
+        'local 2✓ 1↓ 2↑ · remote 1↓ 1✗ · 1 not saved',
       )
     })
 
@@ -574,6 +583,29 @@ describe('formatRunSummary', () => {
         '3 miss · 1 no-cache · 2 up-to-date · 1 local · 1 remote',
       )
     })
+  })
+
+  // On CI a green run prints only the footer: the failed first try was
+  // nowhere, and the history that holds it goes with the machine.
+  it('names the tasks that passed on a retry, three at most', () => {
+    const passed = (id: string): TaskOutcome => ({
+      ...outcome(id, 'success'),
+      attempts: { count: 2 },
+    })
+    const tasks = (run: TaskOutcome[]): string =>
+      formatRunSummary(run, 10)
+        .find((l) => l.includes('success'))!
+        .trim()
+    expect(tasks([passed('p#test'), outcome('q#test', 'success')])).toBe(
+      '2 success (1 on a retry: p#test) · 2 total',
+    )
+    expect(tasks(['a', 'b', 'c', 'd', 'e'].map((p) => passed(`${p}#t`)))).toContain(
+      '(5 on a retry: a#t, b#t, c#t',
+    )
+    // A failure on every attempt passed nothing.
+    expect(
+      formatRunSummary([{ ...outcome('p#test', 'failed'), attempts: { count: 2 } }], 10).join(),
+    ).not.toContain('retry')
   })
 
   it('the info row sums what an admit policy held; no hold, no words', () => {

@@ -450,7 +450,12 @@ describe('the logger asks for a forecast only a second in', () => {
 })
 
 describe('a long run ends with a desktop notification', () => {
-  const end = (afterMs: number, env: Record<string, string>, failed: boolean): string => {
+  const end = (
+    afterMs: number,
+    env: Record<string, string>,
+    failed: boolean,
+    stop = false,
+  ): string => {
     const out = tty()
     const log = defaultLogger({ enabled: false }, { mode: 'broad' }, out, { env })
     const t0 = Date.now()
@@ -465,6 +470,7 @@ describe('a long run ends with a desktop notification', () => {
         exitCode: failed ? 1 : 0,
         durationMs: 5,
       } as TaskOutcome)
+      if (stop) log.runStop?.()
       now.mockReturnValue(t0 + afterMs)
       log.runEnd?.()
       // Once: a second runEnd says nothing more.
@@ -482,6 +488,11 @@ describe('a long run ends with a desktop notification', () => {
     expect(end(10_000, { TERM_PROGRAM: 'ghostty' }, true)).toContain(
       notifyEscape('vx: 1 of 2 tasks failed'),
     )
+  })
+
+  // Ctrl-C with one of four tasks started said `vx: 4 tasks done`.
+  it('not for a run that was stopped', () => {
+    expect(end(10_000, { TERM_PROGRAM: 'WezTerm' }, false, true)).not.toContain('\x1b]9;vx')
   })
 
   it('never sooner, and never where OSC 9 is not a notification', () => {
