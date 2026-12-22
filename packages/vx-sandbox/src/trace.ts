@@ -5,6 +5,7 @@
 
 import { createConnection } from 'node:net'
 import { observePath } from './seccomp-helper.js'
+import type { LogRecord } from './mac-log.js'
 import type { SrtModule } from './session.js'
 import { sandboxHost } from '@vzn/vx'
 import type { SandboxViolation } from '@vzn/vx'
@@ -241,6 +242,18 @@ export const collecting = new Map<string, SandboxViolation[]>()
 
 let collectorOn = false
 
+/** How the runtime tags a refusal in the macOS log: the command's key, then the session's own tag. */
+const LOG_TAG = /CMD64_[A-Za-z0-9+/=]+_END_(\w+_SBX)/
+
+/** This process's own tag: other runs on the machine write to the same log. */
+let session: string | undefined
+
+/** macOS: a refusal read from the system log, for the command it names. */
+export function takeLogRecord(record: LogRecord): void {
+  if (record.suffix !== session) return
+  collecting.get(record.key)?.push({ line: record.line, timestamp: new Date() })
+}
+
 /**
  * Start collecting SRT's store records for `command`; the returned function
  * stops and hands them over, with `settle` once every record the task's
@@ -273,12 +286,13 @@ export function collectRecords(
       },
     )
   }
+  session ??= LOG_TAG.exec(wrapped)?.[1]
   const key = Buffer.from(command.slice(0, 100)).toString('base64')
   const list: SandboxViolation[] = []
   collecting.set(key, list)
   return async (settle) => {
     if (settle && observer !== undefined) await observerCaughtUp(observer)
-    if (settle && process.platform === 'darwin') await logCaughtUp(wrapped)
+    if (settle && process.platform === 'darwin') await logCaughtUp()
     collecting.delete(key)
     return list
   }
@@ -294,22 +308,21 @@ let nextFence: Promise<void> | undefined
  * are, and waits for that one: ~20 ms, 101 ms the most seen (busy Intel
  * Mac), 500 ms at most. Tasks that end while one is under way share the next.
  */
-function logCaughtUp(wrapped: string): Promise<void> {
+function logCaughtUp(): Promise<void> {
   if (fence === undefined) {
-    fence = oneFence(wrapped).finally(() => (fence = undefined))
+    fence = oneFence().finally(() => (fence = undefined))
     return fence
   }
   nextFence ??= fence.then(() => {
     nextFence = undefined
-    fence = oneFence(wrapped).finally(() => (fence = undefined))
+    fence = oneFence().finally(() => (fence = undefined))
     return fence
   })
   return nextFence
 }
 
-async function oneFence(wrapped: string): Promise<void> {
-  const suffix = /CMD64_[A-Za-z0-9+/=]+_END_(_\w+_SBX)/.exec(wrapped)?.[1]
-  if (suffix === undefined) return
+async function oneFence(): Promise<void> {
+  if (session === undefined) return
   const key = Buffer.from(`vx-fence-${++fences}`).toString('base64')
   await new Promise<void>((resolve) => {
     const timer = setTimeout(resolve, 500)
@@ -320,7 +333,7 @@ async function oneFence(wrapped: string): Promise<void> {
       return 0
     }
     collecting.set(key, list)
-    const profile = `(version 1)(allow default)(deny file-read-data (literal "/private/etc/hosts") (with message "CMD64_${key}_END_${suffix}"))`
+    const profile = `(version 1)(allow default)(deny file-read-data (literal "/private/etc/hosts") (with message "CMD64_${key}_END_${session}"))`
     Bun.spawn(['/usr/bin/sandbox-exec', '-p', profile, '/bin/cat', '/etc/hosts'], {
       stdio: ['ignore', 'ignore', 'ignore'],
     })

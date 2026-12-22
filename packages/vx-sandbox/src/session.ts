@@ -35,7 +35,8 @@ import {
   taskTmpdir,
 } from './tmp.js'
 import { hostBridges, closeTaskNet } from './bridges.js'
-import { forgetTraceProbes } from './trace.js'
+import { followLog, stopLog } from './mac-log.js'
+import { forgetTraceProbes, takeLogRecord } from './trace.js'
 import { sandboxHost } from '@vzn/vx'
 import type { ProjectConfig, SandboxAvailability } from '@vzn/vx'
 
@@ -175,26 +176,6 @@ async function probeUncached(weakerNested: boolean): Promise<SandboxAvailability
     return trySandboxedTrue(SandboxManager, weakerNested)
   }
   return applyPolicyHere()
-}
-
-/**
- * Default `ignoreViolations` we install in the SRT global config.
- * These are well-known macOS shell-startup probes that SRT's own
- * sysctl allowlist doesn't cover — every binary launched by sh
- * (bash, sleep, mkdir, touch, etc.) sysctl-reads them at init, so
- * without this filter every task floods with noise that isn't
- * actionable security signal.
- *
- * Format mirrors SRT's: `'*'` is a wildcard pattern; entries in the
- * array are substring-matched against the violation details line.
- * Users can ADD to this via per-task `sandbox.ignore`;
- * those are applied at violation read-back time, on top of the
- * defaults installed here.
- */
-const DEFAULT_IGNORE_VIOLATIONS: Record<string, string[]> = {
-  '*': [
-    'kern.iossupportversion', // newer macOS sysctl SRT's allowlist misses
-  ],
 }
 
 /** Whether SRT is up in this process — set by `initSandbox`, cleared by `resetSandbox`. */
@@ -819,7 +800,7 @@ export function takeSession(): void {
 
 /**
  * One-time SRT initialization per orchestrator run. Starts the proxy
- * servers + (on macOS) the violation log monitor. Safe to call repeatedly
+ * servers + (on macOS) the reader of the system log. Safe to call repeatedly
  * — SRT itself returns early on the second call.
  *
  * The base config sets network to "block everything" (empty allowedDomains)
@@ -865,7 +846,6 @@ export async function initSandbox(own?: SessionNeeds): Promise<void> {
       ...(opts.allowAllUnixSockets === true ? { allowAllUnixSockets: true } : {}),
     },
     filesystem: { denyRead: [], allowWrite: [], denyWrite: [] },
-    ignoreViolations: DEFAULT_IGNORE_VIOLATIONS,
     ...linuxToolPaths(),
     ...(applyPath === undefined ? {} : { seccomp: { applyPath } }),
     ...(scopedDenyScan ? scopedScanConfig() : {}),
@@ -891,8 +871,8 @@ export async function initSandbox(own?: SessionNeeds): Promise<void> {
     await SandboxManager.initialize(
       config,
       undefined,
-      // enableLogMonitor — macOS-only; populates the SandboxViolationStore.
-      true,
+      // The runtime's reader of the macOS log loses records (`mac-log.ts`).
+      process.platform !== 'darwin',
     )
   } catch (err) {
     // SRT 0.0.83 cancels a start its own reset overtook and throws: the
@@ -913,6 +893,7 @@ export async function initSandbox(own?: SessionNeeds): Promise<void> {
     return
   }
   srtUp = true
+  if (process.platform === 'darwin') followLog(takeLogRecord)
   if (!wasUp && process.platform === 'linux' && procfsIsOwn()) {
     const { pids, paths } = sessionLeftovers(SandboxManager)
     sessionRelease = guardSession(pids, paths)
@@ -955,6 +936,7 @@ export async function resetSandbox(): Promise<void> {
 }
 
 function srtDown(): void {
+  stopLog()
   srtUp = false
   runtimeOwn.clear()
   perTaskRun = undefined

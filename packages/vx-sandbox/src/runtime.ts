@@ -1290,12 +1290,8 @@ export interface Denials {
  * was denied, and deciding on the user's behalf that a record was "just
  * traversal" is how a failure ends up with no explanation.
  *
- * macOS: the store is fed asynchronously from the unified log, read once
- * right after the child exits, with no settle window: one cost 300 ms on
- * every clean sandboxed task (clean `echo` 331 ms sandboxed vs 16 ms
- * plain), and a poll only halved the loss, since the log drops records
- * under load. Reporting there is lossy; enforcement is not, and a command
- * that could not proceed still fails on its own exit code.
+ * macOS: read from the system log as it comes (`mac-log.ts`), and after
+ * the child exits up to a refusal of vx's own (`logCaughtUp`).
  *
  * Linux: the store is fed by SRT's write observer, judged against the
  * GLOBAL `allowWrite` from `initialize` (empty here; the per-task list
@@ -1417,9 +1413,7 @@ async function attemptDenials(
     await unlink(straceLog).catch(() => undefined)
     liveTempFiles.delete(straceLog)
   }
-  // The task's own `ignore` lists, on top of the global defaults: SRT's
-  // macOS wrap does not thread `customConfig.ignoreViolations` through to
-  // the log monitor, whose filter is set once at `initSandbox`.
+  // The task's own `ignore` lists.
   const recorded = [...macViolations, ...linuxViolations]
   const violations = reportableViolations(recorded, {
     within: args.reportWithin,

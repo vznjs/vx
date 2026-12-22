@@ -7,6 +7,7 @@ import {
   keptOnMac,
   nestedWritesHint,
   othersOutputsHint,
+  reportableViolations,
   rootFileWriteHint,
   sandboxFix,
   type OutputOwner,
@@ -128,6 +129,20 @@ describe('sandboxFix', () => {
     expect(sandboxFix([v(line, ['network'], 'dev.test:443')], dir, dir)).toEqual({
       network: ['127.0.0.2:443'],
     })
+  })
+
+  // macOS refuses the link itself; the fix named the target, granted already.
+  it('names the link macOS refused', () => {
+    const at = (p: string) => path.join(dir, p)
+    mkdirSync(at('a/src'), { recursive: true })
+    writeFileSync(at('a/src/f'), '')
+    symlinkSync('src/f', at('a/lf'))
+    const line = `cat(7) deny(1) file-read-metadata ${at('a/lf')}`
+    const [seen] = reportableViolations([{ line, timestamp: new Date() }], {
+      within: dir,
+      config: { allowRead: [], allowWrite: [] },
+    })
+    expect(sandboxFix([seen!], at('a'), dir)?.read).toEqual(['lf'])
   })
 
   // A read through a link in a folder the sandbox lacks: the fix keyed the

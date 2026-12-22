@@ -975,6 +975,11 @@ function matchesIgnore(
   return false
 }
 
+function linkAt(at: string): { via: string; link: string } {
+  const via = toRealPath(path.dirname(at))
+  return { via, link: path.join(via, path.basename(at)) }
+}
+
 /** A seatbelt record: the operation, and what it was on where it names one. */
 const MAC_DENY_RE = /deny\(\d+\)\s+(\S+)(?:\s+(.+?))?\s*$/
 
@@ -1003,6 +1008,10 @@ function describeMacViolation(line: string): Partial<SandboxViolation> {
   return {
     target,
     ...(target.startsWith('/') ? { path: toRealPath(target) } : {}),
+    // The record names the link refused, whatever it leads to.
+    ...(which === 'read' && target.startsWith('/') && lstatOrAbsent(target)?.isSymbolicLink()
+      ? linkAt(target)
+      : {}),
     ...(which !== undefined ? { ignorable: [which] } : {}),
   }
 }

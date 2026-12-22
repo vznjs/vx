@@ -15,6 +15,8 @@ import {
   darwinAncestorRules,
   darwinGrantRules,
   darwinWallRules,
+  groupProfilePaths,
+  laidLinks,
   macProfileRules,
   sbplResolvedPath,
   seatbeltBrackets,
@@ -290,6 +292,42 @@ describe('darwinWallRules', () => {
     ).toBe(false)
   })
 
+  // The runtime names each wall in five rules of its own profile.
+  it("groups the runtime's own paths too, each still denied and no other", () => {
+    const names = Array.from({ length: 200 }, (_, i) => `/w/packages/p${i}`)
+    const odd = ['/w/packages/a+b', '/w/packages/é']
+    const profile = [
+      '(deny file-write*',
+      ...[...names, ...odd].map((p) => `  (subpath "${p}")`),
+      '  (with message "CMD64_x_END__y_SBX"))',
+      '(allow file-read*',
+      ...names.map((p) => `  (literal "${p}")`),
+      ')',
+      '(allow file-read* (subpath "/usr"))',
+    ].join('\n')
+    const out = groupProfilePaths(profile)
+    expect(out.split('\n').length).toBeLessThan(20)
+    expect(out).toContain('(subpath "/w/packages/a+b")\n  (subpath "/w/packages/é")')
+    expect(out).toEndWith('\n(allow file-read* (subpath "/usr"))')
+    const at = (part: string) =>
+      [...part.matchAll(/regex #"([^"]+)"/g)].map(([, re]) => {
+        expect(re!.length).toBeLessThan(1000)
+        return new RegExp(re!)
+      })
+    const [denied, allowed] = out.split('(allow file-read*\n').map(at) as [RegExp[], RegExp[]]
+    const hit = (all: RegExp[], p: string) => all.some((re) => re.test(p))
+    expect(names.every((p) => hit(denied, p) && hit(denied, `${p}/x`) && hit(allowed, p))).toBe(
+      true,
+    )
+    expect(hit(allowed, '/w/packages/p7/x')).toBe(false)
+    expect(hit(denied, '/w/packages/p200')).toBe(false)
+  })
+
+  it('CONTROL: a few paths stay as the runtime wrote them', () => {
+    const profile = '(deny file-write*\n  (subpath "/w/a")\n  (literal "/w/b")\n  (subpath "/w/c"))'
+    expect(groupProfilePaths(profile)).toBe(profile)
+  })
+
   it('CONTROL: no wall reached is no rule', () => {
     expect(darwinWallRules({ allowRead: ['/w/*'], allowWrite: [] }, [])).toEqual([])
   })
@@ -420,6 +458,18 @@ describe('the walls a darwin config reaches', () => {
       Object.defineProperty(process, 'platform', d)
     }
   }
+
+  // macOS asks for the link itself first: a grant naming one was refused.
+  it('a grant naming a link holds the link, read or write', async () => {
+    await writeFile(path.join(dir, 'src/f'), '')
+    await symlink('src/f', path.join(dir, 'lf'))
+    await symlink('src', path.join(dir, 'ld'))
+    const links = (allow: object) => [
+      ...laidLinks(asDarwin(() => resolveSandboxConfig({ allow }, dir, [], dir))),
+    ]
+    expect(links({ read: ['lf', 'ld/'] })).toEqual([path.join(dir, 'lf'), path.join(dir, 'ld')])
+    expect(links({ write: ['lf', 'ld/'] })).toEqual([path.join(dir, 'lf'), path.join(dir, 'ld')])
+  })
 
   it('a write-only glob reaches them; literal grants reach none', () => {
     const walls = [path.join(dir, 'packages/b'), path.join(dir, '.git')]

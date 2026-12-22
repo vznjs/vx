@@ -93,7 +93,7 @@ export function readGrantLinks(
 }
 
 /**
- * Linux: the links the dependencies' output reads are spelled through in
+ * The links the dependencies' output reads are spelled through in
  * the workspace (`out -> real` under `out/**`), hop by hop, for
  * `readGrantLinks`. SRT binds a read at the path it resolves to, and the
  * link lay in the walled project, so the dependant met ENOENT at the
@@ -104,7 +104,7 @@ export function dependencyReadLinks(
   reads: readonly string[],
   workspaceRoot: string,
 ): Array<{ at: string; text: string }> {
-  if (process.platform !== 'linux' || reads.length === 0) return []
+  if (reads.length === 0) return []
   const out: Array<{ at: string; text: string }> = []
   const seen = new Set<string>()
   for (const read of reads) {
@@ -124,13 +124,14 @@ export function dependencyReadLinks(
 }
 
 /**
- * Linux: the links a read grant passes through, hop by hop (`src -> lib2
+ * The links a read grant passes through, hop by hop (`src -> lib2
  * -> lib` is both), each at its real spelling: those inside the project,
  * those of a relative grant leaving it inside the workspace (`../sh/` over
  * a root `sh -> sh-real`: the workspace is walled too), and under
  * `hermetic` those outside it too, where the host's root is
  * hidden and a grant of `/usr/bin/python3 -> python3.12` bound the target
- * alone, so the program the task ran was not there.
+ * alone, so the program the task ran was not there. macOS asks for the
+ * link itself before what it leads to, so there each is a rule.
  */
 function readLinkSpellings(
   grant: string,
@@ -138,7 +139,6 @@ function readLinkSpellings(
   hermetic: boolean,
   root = projectDir,
 ): Array<{ at: string; text: string }> {
-  if (process.platform !== 'linux') return []
   const outside = grant.startsWith('~') || path.isAbsolute(grant)
   if (outside && !hermetic) return []
   const full = grant.startsWith('~')
@@ -356,7 +356,8 @@ export function resolveSandboxConfig(
           lstatOrAbsent(link.link)?.isSymbolicLink() === true &&
           statOrAbsent(link.target)?.isDirectory() !== true
         if (link !== undefined) linked.push(link)
-        if (file)
+        // macOS judges the link beside what it names, a write through it too.
+        if (file || process.platform === 'darwin')
           for (const l of readLinkSpellings(p, projectDir, false, root))
             if (!linkedReads.some((o) => o.at === l.at)) linkedReads.push(l)
         // A path named with escaped brackets is one path, which SRT would
