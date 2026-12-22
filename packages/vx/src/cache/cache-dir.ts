@@ -330,7 +330,16 @@ function refuseManifestDir(cacheDir: string, workspaceRoot: string | undefined):
 }
 
 // What vx itself leaves in a cache directory before or beside its index.
-const VX_OWN = new Set([DIR_LOCK, 'cache.db', 'cache.db-wal', 'cache.db-shm', 'compiled'])
+const VX_OWN = new Set([
+  DIR_LOCK,
+  'cache.db',
+  'cache.db-wal',
+  'cache.db-shm',
+  'compiled',
+  'committed',
+  'first-commit',
+  'kept',
+])
 
 // What marks a project or workspace directory: a vx config, the workspace file,
 // or a package manifest.

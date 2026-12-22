@@ -542,7 +542,7 @@ describe('a worker row says when it holds the critical path', () => {
     expect(r.waiting).toBe(4)
   })
 
-  it('a task waiting on two running tasks counts under both, a group counted', () => {
+  it('a task waiting on two running tasks counts under both, a group for none', () => {
     // g is a group over a and e; h waits on g and on e.
     const f = createForecast(
       graph(
@@ -562,10 +562,10 @@ describe('a worker row says when it holds the critical path', () => {
       ]),
       0,
     )
-    // The scheduler's count: g and h downstream of each.
+    // The scheduler's count: h downstream of each, and g runs nothing.
     expect([...r.blockedBy].sort(([x], [y]) => x.localeCompare(y))).toEqual([
-      ['p#a', 2],
-      ['p#e', 2],
+      ['p#a', 1],
+      ['p#e', 1],
     ])
   })
 })

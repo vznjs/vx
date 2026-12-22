@@ -2027,7 +2027,7 @@ export async function stampWorkspaceOutputs(args: {
 
 /**
  * The stamps of the committed files among `files`. No clean deletes one, so a
- * failed attempt's change stays for the retry: `committedMoved` tells.
+ * failed attempt's change is what a retry must undo.
  */
 export function stampCommitted(
   files: readonly string[],
@@ -2036,27 +2036,24 @@ export function stampCommitted(
   return stampFiles(files.filter(committed))
 }
 
-/** Whether a committed file among `files` was added, removed or touched since `before` (`stampCommitted`). */
-export function committedMoved(
-  files: readonly string[],
-  committed: (abs: string) => boolean,
-  before: ReadonlyMap<string, OutputStamp>,
-): boolean {
-  const changed = changedSince(files.filter(committed), before)
-  return changed === undefined || changed.length > 0
-}
-
 function stampFiles(files: readonly string[]): Map<string, OutputStamp> {
   const out = new Map<string, OutputStamp>()
   for (const f of files) {
-    try {
-      const st = lstatSync(f)
-      out.set(f, { size: st.size, mtimeMs: st.mtimeMs, ino: st.ino, ctimeMs: st.ctimeMs })
-    } catch {
-      // Gone between the walk and the stat: not a file the task found.
-    }
+    // Gone between the walk and the stat: not a file the task found.
+    const stamp = stampOf(f)
+    if (stamp !== undefined) out.set(f, stamp)
   }
   return out
+}
+
+/** `file`'s stamp, or undefined when it is not there. */
+export function stampOf(file: string): OutputStamp | undefined {
+  try {
+    const st = lstatSync(file)
+    return { size: st.size, mtimeMs: st.mtimeMs, ino: st.ino, ctimeMs: st.ctimeMs }
+  } catch {
+    return undefined
+  }
 }
 
 /**
@@ -3694,9 +3691,15 @@ function addedTo(
 export interface DirReads {
   readonly stats: Map<string, Stats | undefined>
   readonly entries: Map<string, Dirent[]>
+  /** What a link leads to → the newest write behind it (`behindSince`). */
+  readonly behind: Map<string, Promise<number>>
 }
 
-export const dirReads = (): DirReads => ({ stats: new Map(), entries: new Map() })
+export const dirReads = (): DirReads => ({
+  stats: new Map(),
+  entries: new Map(),
+  behind: new Map(),
+})
 
 let sweepReads: DirReads | undefined
 

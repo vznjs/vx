@@ -46,7 +46,7 @@ it('a task behind a keyed server that folds a keyless one is not saved, and is t
   expect(await once()).toEqual(['success', false, 'app#db'])
   expect(warnings.filter((w) => w.includes('not saved —')).at(-1)).toBe(
     '[vx] app#e2e: not saved — its key folds app#db, which declares no `inputs`, ' +
-      "so no later run derives it, nor any other task's that folds it; declare inputs on app#db",
+      "so no later run derives it, nor any other task's that folds it; declare inputs on app#db (all that decides what it writes; for something outside the workspace, `inputs.runtime`)",
   )
 }, 30_000)
 
@@ -87,6 +87,6 @@ it('a keyless upstream is named once a run, however many dependants it leaves un
   const said = warnings.filter((w) => w.includes('declares no `inputs`'))
   expect(said.length).toBe(1)
   expect(said[0]).toMatch(
-    /^\[vx\] [abc]#build: not saved — its key folds gen#build, which declares no `inputs`, so no later run derives it, nor any other task's that folds it; declare inputs on gen#build$/,
+    /^\[vx\] [abc]#build: not saved — its key folds gen#build, which declares no `inputs`, so no later run derives it, nor any other task's that folds it; declare inputs on gen#build \(all that decides what it writes; .*\)$/,
   )
 }, 30_000)

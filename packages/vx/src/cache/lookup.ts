@@ -12,6 +12,7 @@ import {
 } from './layer.js'
 import { type OutputFileRow } from '../memo/index.js'
 import { writeArtifactAndIndex } from './save.js'
+import { unsweptElsewhere } from './unswept.js'
 import {
   ORPHAN_GRACE_MS,
   SELECT_ENTRIES,
@@ -60,6 +61,8 @@ interface EntryRow {
   cpu_ms: number | null
   peak_rss_bytes: number | null
   inline_at: number | null
+  run_id: string | null
+  unswept: number | null
 }
 
 /**
@@ -133,6 +136,8 @@ async function adopt(ix: StoreIndex, hash: string, ctx: CacheGetContext): Promis
   if (blob !== null) return adopted(writeArtifactAndIndex(ix, hash, blob.bytes, meta()))
   const finalPath = tarPath(ix, hash)
   if (!artifactFileMayExist(ix, hash)) return false
+  // The index knows it, and the lookup passed it over (`unsweptElsewhere`).
+  if (ix.entryExists.get(hash) !== null) return false
   const tmpPath = tempPath(ix, hash)
   try {
     // A second name for the same bytes: the index step renames it over
@@ -189,6 +194,7 @@ async function readEntry(ix: StoreIndex, hash: string): Promise<CacheEntry | nul
     ix.rowless.add(hash)
     return null
   }
+  if (unsweptElsewhere(ix, row)) return null
 
   if (row.inline_at !== null) {
     if (row.inline_at < Date.now() - ORPHAN_GRACE_MS) ix.staleInline.add(hash)
@@ -269,7 +275,7 @@ async function getManyEntries(
       ix.rowless.add(r.key)
       continue
     }
-    if (seen.has(r.hash)) continue
+    if (seen.has(r.hash) || unsweptElsewhere(ix, r)) continue
     seen.add(r.hash)
     if (r.inline_at !== null) {
       if (r.inline_at < graceStart) ix.staleInline.add(r.hash)

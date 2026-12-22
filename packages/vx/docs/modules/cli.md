@@ -1261,9 +1261,9 @@ left out, the words are plain. The cache key is in `--dry --format json`.
 
 ```
   Plan 4    status  cache      usual    time   cpu    mem outputs  blocks worker         task
-            cached  local          —       —     —      —       —       1 local          @vzn/vx#format-check
-            cached  remote         —       —     —      —    12MB       2 local          @vzn/vx#lint  oxlint with tsgolint-backed type-aware checks
-            run     miss       ~4.2s       —     —      —       —       1 local          @vzn/vx#test
+            cached  local          —       —     —      —       —       0 local          @vzn/vx#format-check
+            cached  remote         —       —     —      —    12MB       0 local          @vzn/vx#lint  oxlint with tsgolint-backed type-aware checks
+            run     miss       ~4.2s       —     —      —       —       0 local          @vzn/vx#test
             run     no-cache       —       —     —      —       —       0 local          @vzn/vx#dev
 
   tasks      4 planned · 2 cache hits (1 local, 1 remote, 12 MB) · 1 would run · 1 no-cache
