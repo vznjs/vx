@@ -184,7 +184,7 @@ export class KeyedTasks {
   private readonly marks: Uint32Array
   private walks = 0
   /** The entries this run saved here, for the end sweep (`sweep`). */
-  private readonly savedHere: { args: ExecuteArgs; hash: string }[] = []
+  private readonly savedHere: { args: ExecuteArgs; hash: string; at: number }[] = []
   /** Whether any task keys on `inputs.workspaceFiles`. */
   private readonly readsWorkspace: boolean
   /** Windows opened so far: a `reachedSince` answer stands until another opens. */
@@ -432,7 +432,8 @@ export class KeyedTasks {
 
   /** An entry saved here under `hash`: the end sweep may take it back. */
   saved(args: ExecuteArgs, hash: string): void {
-    if (args.executor.capabilities?.remote !== true) this.savedHere.push({ args, hash })
+    if (args.executor.capabilities?.remote !== true)
+      this.savedHere.push({ args, hash, at: Date.now() })
   }
 
   /**
@@ -777,9 +778,14 @@ export class KeyedTasks {
       ).filter((w) => this.nodes.get(w)?.config.exec?.persistent === undefined)
       const above = this.above(id)
       const spared = new Set(writers.flatMap((w) => [...this.above(w)]))
-      for (const { args, hash } of this.savedHere) {
+      for (const { args, hash, at: savedAt } of this.savedHere) {
         const saved = args.node.id
         if (gone.has(hash) || !above.has(saved) || spared.has(saved)) continue
+        // Only a task that started after its save can have written it: it read the file as it was.
+        if (at > savedAt && writers.length > 0) {
+          const beside = run.commandWindows!.writersDuring(file, savedAt, savedAt)
+          if (!writers.some((w) => beside.includes(w))) continue
+        }
         // Its own rewrite of a file it declares too: its entry holds the bytes.
         if (writers.includes(saved) && args.node.addsToOutputsOf?.includes(id) === true) continue
         gone.add(hash)

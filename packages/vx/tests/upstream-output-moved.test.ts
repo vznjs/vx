@@ -607,3 +607,29 @@ it('an uncached dependency output deleted or rewritten mid-run is not replayed',
     await rm(path.join(lib, 'dist'), { recursive: true })
   }
 }, 30_000)
+
+it('a task that rewrites an output after its reader was saved costs that entry nothing', async () => {
+  const lib = await addProject(root, 'lib', {
+    config: `export default { tasks: {
+      build: { exec: { command: 'mkdir -p dist && cat src/a > dist/o' },
+        inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true },
+      stamp: { dependsOn: ['build', 'late#wait'], exec: { command: 'echo stamped >> dist/o' }, cache: false },
+    } }`,
+    files: { 'src/a': 'A\n' },
+  })
+  await addProject(root, 'late', {
+    config: `export default { tasks: { wait: { exec: { command: 'while [ ! -f ${marks}/ran ]; do sleep 0.01; done; sleep 1' }, cache: false } } }`,
+  })
+  await addProject(root, 'app', {
+    config: `export default { tasks: { build: { dependsOn: ['^build'],
+      exec: { command: 'mkdir -p dist && cat ../lib/dist/o > dist/o && echo x >> ${marks}/ran' },
+      inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true } } }`,
+    files: { 'src/a': 'x\n' },
+  })
+  const go = () => run({ cwd: root, tasks: ['build', 'stamp'], log: logger })
+  expect((await go()).ok).toBe(true)
+  expect(await readFile(path.join(lib, 'dist/o'), 'utf8')).toBe('A\nstamped\n')
+  expect(status.filter((l) => l.includes('are dropped'))).toEqual([])
+  expect((await go()).ok).toBe(true)
+  expect(await readFile(path.join(marks, 'ran'), 'utf8')).toBe('x\n')
+}, 30_000)
