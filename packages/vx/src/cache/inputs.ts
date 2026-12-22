@@ -3464,7 +3464,12 @@ function listingFor(
     nested,
     prefixes: plan.prefixes,
     literals: plan.literals,
-    holdsNone: plan.holdsNone,
+    // Git names nothing in a folder it ignores whole: a codegen's `src/gen/`
+    // had each task after it list the project twice.
+    holdsNone: (rel) =>
+      plan.holdsNone(rel) ||
+      args.gitFilesCache?.underIgnoredOutput(relPosix(args.workspaceRoot, path.join(root, rel))) ===
+        true,
   }
 }
 

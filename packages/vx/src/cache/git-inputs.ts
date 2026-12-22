@@ -46,6 +46,7 @@ import {
   sameDir,
   UserError,
   xxh3hex,
+  isLiteralPattern,
 } from '../util/index.js'
 import { FILE_HASH_RACY_MS, fileIdentity, racyWindowMs } from '../memo/index.js'
 
@@ -656,6 +657,22 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    * beside their producer keys up front (`dependsOnSiblingOutputs`).
    */
   ignoredOutputs: ReadonlySet<string> = new Set()
+  private ignoredTrees: { of: ReadonlySet<string>; dirs: ReadonlySet<string> } | undefined
+
+  /** Whether `rel` (root-relative) is, or is under, a folder `ignoredOutputs` names whole (`src/gen/**`). */
+  underIgnoredOutput(rel: string): boolean {
+    if (this.ignoredOutputs.size === 0) return false
+    if (this.ignoredTrees?.of !== this.ignoredOutputs) {
+      const dirs = new Set<string>()
+      for (const g of this.ignoredOutputs)
+        if (g.endsWith('/**') && isLiteralPattern(g.slice(0, -3))) dirs.add(g.slice(0, -3))
+      this.ignoredTrees = { of: this.ignoredOutputs, dirs }
+    }
+    const { dirs } = this.ignoredTrees!
+    for (let at = rel; at !== ''; at = at.slice(0, Math.max(0, at.lastIndexOf('/'))))
+      if (dirs.has(at)) return true
+    return false
+  }
 
   /** What `git status --ignored=matching` named, root-relative and sorted, and the root. */
   private ignored: IgnoredListing | null = null
@@ -1121,7 +1138,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     const snap = this.get(projectDir)
     if (snap === undefined) return undefined
     const pending = this.changed.get(projectDir)
-    if (pending !== undefined && this.pendingMatch(pending, inputGlobs)) return undefined
+    if (pending !== undefined && this.pendingMatch(projectDir, pending, inputGlobs))
+      return undefined
     return snap
   }
 
@@ -1133,14 +1151,22 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    */
   private readonly read = new WeakMap<readonly string[], Map<Bun.Glob, number>>()
 
-  private pendingMatch(pending: readonly string[], globs: readonly Bun.Glob[]): boolean {
+  private pendingMatch(
+    dir: string,
+    pending: readonly string[],
+    globs: readonly Bun.Glob[],
+  ): boolean {
+    const root = this.ignored?.root
+    // A listing never holds a path in a folder git ignores whole.
+    const unlisted = (rel: string): boolean =>
+      root !== undefined && this.underIgnoredOutput(relPosix(root, path.join(dir, rel)))
     let upTo = this.read.get(pending)
     if (upTo === undefined) this.read.set(pending, (upTo = new Map()))
     for (const g of globs) {
       let i = upTo.get(g) ?? 0
       if (i < 0) return true
       for (; i < pending.length; i++)
-        if (g.match(pending[i]!)) {
+        if (g.match(pending[i]!) && !unlisted(pending[i]!)) {
           upTo.set(g, -1)
           return true
         }
