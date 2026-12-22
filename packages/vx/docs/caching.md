@@ -333,7 +333,10 @@ add` under a clean filter (`core.autocrlf=true`, a `text` rule)
     it with a negated glob.
 
     Your globs are a **filter over the set git reports**, so a broad
-    glob never reaches a gitignored file. An entry that names one
+    glob never reaches a gitignored file, but one a dependency declares
+    in its outputs while `inputs.tasks` leaves that dependency out: the key
+    stands on its bytes alone (`orchestrator/unkeyed-outputs.ts`,
+    `tests/unkeyed-output-ignored.test.ts`). An entry that names one
     outright does: a literal (`.env.local`, `gen`), or a glob whose fixed
     prefix git ignores (`dist/**`, or a `gen` whose every file it
     ignores, where it lists nothing), walked on disk under that prefix

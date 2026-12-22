@@ -194,6 +194,7 @@ src/orchestrator/task-save.ts
 src/orchestrator/telemetry-host.ts
 src/orchestrator/telemetry.ts
 src/orchestrator/trailing-outputs.ts
+src/orchestrator/unkeyed-outputs.ts
 src/orchestrator/upstream-inputs.ts
 src/orchestrator/upstream.ts
 src/orchestrator/watch-kept.ts
