@@ -5,12 +5,15 @@ on:
 permissions:
   contents: read
 jobs:
-  first:
+  mac:
     runs-on: macos-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
         with: { persist-credentials: false }
       - uses: oven-sh/setup-bun@v2
         with: { bun-version: 1.4.5 }
-      - run: npm i -g pnpm@12 yarn >/dev/null 2>&1; bash mac-watch/firstuse.sh npm pnpm yarn bun 2>&1
+      - run: bun install --frozen-lockfile >/dev/null 2>&1 || bun install | tail -5
+      - run: perl -e 'alarm shift; exec @ARGV' 500 python3 mac-watch/bigwatch.py "$PWD" 2>&1
+      - if: always()
+        run: perl -e 'alarm shift; exec @ARGV' 1000 python3 mac-watch/ends.py "$PWD" 2>&1

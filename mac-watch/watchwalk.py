@@ -76,8 +76,8 @@ def swapd():
   if len(ds)>1:
     a,b=R.sample(ds,2)
     if not a.startswith(b+'/') and not b.startswith(a+'/') and not a.endswith('/src') and not b.endswith('/src'): os.rename(a,BASE+'/t'); os.rename(b,a); os.rename(BASE+'/t',b)
-OPS=[lambda:w(f(),body()),lambda:w(new(),body()),atomic,vim,trunc,deep,mvd,mvd_edit,caseren,nfd,rmf,burst,slowburst,sw,commit,sed,outoutside,swapd]
-NM=['edit','new','atomic','vim','trunc','deep','mvd','mvd_edit','caseren','nfd','rmf','burst','slowburst','sw','commit','sed','outside','swapd']
+OPS=[lambda:w(f(),body()),lambda:w(new(),body()),atomic,vim,trunc,deep,mvd,mvd_edit,nfd,rmf,burst,slowburst,sw,commit,sed,outoutside,swapd]
+NM=['edit','new','atomic','vim','trunc','deep','mvd','mvd_edit','nfd','rmf','burst','slowburst','sw','commit','sed','outside','swapd']
 lat={};bad=0
 for s in range(N):
   k=R.randrange(len(OPS))

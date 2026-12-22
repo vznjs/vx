@@ -20,10 +20,17 @@ def left(): return [x.strip()[:70] for x in subprocess.run(['ps','-A','-o','pid=
 def clean():
   for x in left(): os.kill(int(x.split()[0]),9)
 def go(name,verb,end):
-  m,sl=pty.openpty(); pid=os.fork()
-  if pid==0:
-    os.setsid(); import fcntl; fcntl.ioctl(sl,termios.TIOCSCTTY,0); [os.dup2(sl,i) for i in(0,1,2)]; os.close(m); os.chdir(WS); os.environ.clear(); os.environ.update(ENV)
-    os.execvp(VX[0],VX+[verb,f'p#{name}'] )
+  m,sl=pty.openpty(); rp,wp=os.pipe(); lead=os.fork()
+  if lead==0:
+    os.setsid(); import fcntl; fcntl.ioctl(sl,termios.TIOCSCTTY,0); a0=termios.tcgetattr(sl)
+    pid=os.fork()
+    if pid==0: [os.dup2(sl,i) for i in(0,1,2)]; os.close(m); os.close(sl); os.chdir(WS); os.environ.clear(); os.environ.update(ENV); os.execvp(VX[0],VX+[verb,f'p#{name}'])
+    os.close(m); [signal.signal(x,signal.SIG_IGN) for x in(signal.SIGINT,signal.SIGHUP,signal.SIGTERM)]
+    os.write(wp,f'{pid}\n'.encode()); _,st=os.waitpid(pid,0)
+    try: e='ok' if termios.tcgetattr(sl)[3]==a0[3] else 'CHANGED'
+    except termios.error: e='gone'
+    os.write(wp,f'{os.waitstatus_to_exitcode(st)} {e}\n'.encode()); time.sleep(.3); os._exit(0)
+  os.close(sl); pid=int(os.read(rp,20))
   out=b''
   def rd(t):
     nonlocal out; e=time.time()+t
@@ -31,32 +38,32 @@ def go(name,verb,end):
       if select.select([m],[],[],.05)[0]:
         try: out+=os.read(m,65536)
         except OSError: return
-  before=termios.tcgetattr(sl); e=time.time()+15
+  e=time.time()+15
   while not left() and time.time()<e: rd(.1)
-  if not left(): print(name,verb,end,'NEVER STARTED',out[-400:]); os.kill(pid,9); os.waitpid(pid,0); return
+  if not left(): print(name,verb,end,'NEVER STARTED',out[-400:]); os.kill(pid,9); os.waitpid(lead,0); return
   rd(.5); t=time.time()
   if end=='^C': os.write(m,b'\x03')
   elif end=='^C^C': os.write(m,b'\x03'); rd(.3); os.write(m,b'\x03')
   elif end=='TERM': os.kill(pid,15)
   elif end=='KILL': os.kill(pid,9)
   elif end=='HUP': os.kill(pid,1)
-  elif end=='CLOSE': os.close(sl); os.close(m)
-  st=None
+  elif end=='CLOSE': os.close(m)
+  st=None; ec=''
   while time.time()-t<14:
     if end!='CLOSE': rd(.05)
     else: time.sleep(.05)
-    p,s=os.waitpid(pid,os.WNOHANG)
-    if p: st=os.waitstatus_to_exitcode(s); break
+    if select.select([rp],[],[],0)[0]: st,ec=os.read(rp,40).decode().split(); break
   dt=time.time()-t; 
-  if st is None: os.kill(pid,9); os.waitpid(pid,0)
+  if st is None: os.kill(pid,9)
   g=time.time()
   while left() and time.time()-g<4: time.sleep(.1)
   L=left(); tt=''
   if end!='CLOSE':
     rd(.1)
     if end!='KILL':
-      a=termios.tcgetattr(sl); tt=' echo '+('ok' if a[3]==before[3] else 'CHANGED')+' cursor '+('ok' if out.rfind(b'\x1b[?25h')>=out.rfind(b'\x1b[?25l') else 'HIDDEN')
-    os.close(m); os.close(sl)
+      tt=' echo '+ec+' cursor '+('ok' if out.rfind(b'\x1b[?25h')>=out.rfind(b'\x1b[?25l') else 'HIDDEN')
+    os.close(m)
+  os.waitpid(lead,0); os.close(rp); os.close(wp)
   print(f'{name:7} {verb:5} {end:5} exit {st} in {"<1" if dt<1 else round(dt)}s{tt} left {[x.split(None,1)[1] for x in L]}',flush=True); clean()
 for v in('run','watch'):
   for e in('^C','^C^C','TERM','HUP','CLOSE','KILL'):
