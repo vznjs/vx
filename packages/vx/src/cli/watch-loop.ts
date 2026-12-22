@@ -1491,7 +1491,7 @@ class WatchLoop {
       try {
         this.aboveLinkArms.set(
           dir,
-          this.arm(dir, false, (filename) => this.aboveLinkEvent(dir, filename)),
+          this.pool.arm(dir, false, (filename) => this.aboveLinkEvent(dir, filename), false),
         )
         this.armedAs.set(dir, id)
         armed.push(dir)

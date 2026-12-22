@@ -285,6 +285,8 @@ export function armWatcher(
   onLimit?: (code: string) => void,
   /** Linux recursive only: folders git ignores whole that no input reaches. */
   gitSkips?: (rel: string) => boolean,
+  /** False writes no probe: a folder outside the workspace is not vx's to write in. */
+  prove = true,
 ): ArmedWatcher {
   let markReady: (ok: boolean) => void = () => {}
   let arrived = false
@@ -315,6 +317,7 @@ export function armWatcher(
       : process.platform === 'linux'
         ? watchFolder(dir, listener).handle
         : fs.watch(dir, { recursive, persistent: true }, (_event, filename) => listener(filename))
+  if (!prove) return { watcher, ready: Promise.resolve(true) }
   const probe = path.join(dir, WATCH_PROBE)
   const ready = (async (): Promise<boolean> => {
     // The probe is subject to the very race it detects: a write that lands in
@@ -696,7 +699,12 @@ export class WatcherPool {
 
   // By slot, not by handle: an OS watcher that never proves delivery is
   // swapped for a poller in place, and a drop must close what is there.
-  arm(dir: string, recursive: boolean, onEvent: (filename: string) => void): WatchHandle {
+  arm(
+    dir: string,
+    recursive: boolean,
+    onEvent: (filename: string) => void,
+    prove = true,
+  ): WatchHandle {
     if (this.closed) return CLOSED
     const watchers = this.watchers
     const at = watchers.length
@@ -727,6 +735,7 @@ export class WatcherPool {
         (rel) => this.skip(dir, rel),
         atLimit,
         (rel) => this.gitSkips(dir, rel),
+        prove,
       )
     } catch (err) {
       // The OS's watch limit, not the directory: the loop said "watching"

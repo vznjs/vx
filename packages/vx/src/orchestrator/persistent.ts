@@ -100,7 +100,7 @@ export function keyedServers(nodes: ReadonlyMap<string, TaskNode>): ReadonlySet<
 }
 
 /** No input file: no key sees an edit to what it serves, so no hold may keep it. */
-function keyBlind(node: TaskNode): boolean {
+export function keyBlind(node: TaskNode): boolean {
   const inputs = node.config.inputs
   return (inputs?.files?.length ?? 0) + (inputs?.workspaceFiles?.length ?? 0) === 0
 }
@@ -428,8 +428,7 @@ export function takeHeldServers(
   const stale: Child[] = []
   for (const [id, server] of held ?? []) {
     if (hasEnded(server.child)) {
-      // Drops what the dead child still holds of the run that started it.
-      server.handOver()
+      forgetServer(server.child)
       continue
     }
     const node = nodes.get(id)
@@ -451,14 +450,17 @@ export function takeHeldServers(
  * The kept server whose exit ends a foreground session, and its code. A server
  * that exits 0 is a daemon that forked and returned (schema.md), not the end of
  * the session: a `db: 'docker compose up -d'` beside `app#dev` stopped the dev
- * server right after the summary. It ends the wait only as the last.
+ * server right after the summary. It ends the wait only as the last one asked
+ * for: those kept because it stands on them do not outlive it.
  */
 export function sessionEnd(keepAlive: KeepAlive): Promise<{ code: number; i: number }> {
   return new Promise((resolve) => {
-    let left = keepAlive.children.length
+    const asked = keepAlive.nodes.map((n) => n.requested || n.surfaced === true)
+    const counts = (i: number): boolean => asked[i]! || !asked.includes(true)
+    let left = asked.filter((_, i) => counts(i)).length
     keepAlive.children.forEach((c, i) => {
       void serverExited(c).then((code) => {
-        left--
+        if (counts(i)) left--
         if (code !== 0 || left === 0) resolve({ code, i })
       })
     })
@@ -471,8 +473,8 @@ export interface HoldArgs {
   keyOf: (id: string) => string | undefined
   /** Where a held server's output, and the notice of its death, go. */
   outOf: (id: string) => HeldServer['out']
-  /** `HeldServer.spared`, for each. */
-  spared: boolean
+  /** Those with `HeldServer.spared`. */
+  spared: ReadonlySet<Child>
   /** The run's own stop signalled its servers: a stop landing after it chose to hold them. */
   stopped: () => boolean
 }
@@ -520,18 +522,8 @@ function heldServerMap(
       config: serverConfig(n, args.forwardArgs),
       ...(key === undefined ? {} : { key }),
       out,
-      ...(args.spared ? { spared: true as const } : {}),
-      handOver: () => {
-        handed.add(child)
-        // Its closures hold the run that started it, and the run that takes
-        // it holds this child: dropped at its exit, or each `vx watch` cycle
-        // that restarts a server kept every run before it.
-        void serverExited(child).then(() => {
-          exitSlots.delete(child)
-          exitNotes.delete(child)
-          liveTimes.delete(child)
-        })
-      },
+      ...(args.spared.has(child) ? { spared: true as const } : {}),
+      handOver: () => void handed.add(child),
     })
     // One that died during the graph was said then.
     if (!hasEnded(child)) sayHeldExit(child, n.id, out, state, handed, args.stopped)
@@ -576,6 +568,8 @@ export function failServer(
   const o = outcomes.get(id)
   if (o === undefined) return
   o.status = 'failed'
+  // One kept from an earlier cycle has a run to tell of now.
+  delete o.cache?.kept
   o.exitCode = typeof code === 'number' ? code : signalExitCode(code)
   // Its outcome was timed to ready: a server up 1.5 s read 17ms in the
   // footer and `vx last`. It ran until it died.
@@ -591,12 +585,18 @@ export function failServer(
   if (lived !== undefined) o.failedOutput ??= lived.output()
 }
 
+export interface Boot {
+  ready: Promise<void>
+  /** Says once, through `warn`, that readiness is slow, unless `stopped` by then. */
+  notice(warn: (line: string) => void, stopped: () => boolean): void
+}
+
 /**
  * The servers spawned and not yet ready, with the wait for it: a stop that
  * lets them start on (`CYCLE_KEEP_STARTING`) hands them to the next run as a
  * ready one is handed, and that run waits on the same promise.
  */
-export const starting = new WeakMap<Child, Promise<void>>()
+export const starting = new WeakMap<Child, Boot>()
 
 const liveTimes = new WeakMap<Child, { liveMs: () => number; output: () => string }>()
 
@@ -608,6 +608,17 @@ export function timeServer(child: Child, liveMs: () => number, output: () => str
   liveTimes.set(child, { liveMs, output })
 }
 
+/**
+ * Drops what an ended server holds of the run that started it: the run that
+ * took it over holds the child, so each `vx watch` cycle that restarts a
+ * server kept every run before it.
+ */
+export function forgetServer(child: Child): void {
+  exitSlots.delete(child)
+  exitNotes.delete(child)
+  liveTimes.delete(child)
+}
+
 export function livedOf(child: Child): { output: () => string } | undefined {
   return liveTimes.get(child)
 }
@@ -617,14 +628,14 @@ function holdAll(
   nodes: ReadonlyMap<string, TaskNode>,
   keyed: ReadonlySet<string>,
   outcomes: ReadonlyMap<string, TaskOutcome>,
-  spared: boolean,
+  spared: ReadonlySet<Child>,
 ): KeepAlive {
   const out: KeepAlive = { nodes: [], children: [] }
   for (const [id, child] of registry) {
     const node = nodes.get(id)!
     // Started on files its key does not describe: the next cycle's key may be the same.
     if (keyed.has(id)) {
-      if (keyBlind(node) && !spared) continue
+      if (keyBlind(node) && !spared.has(child)) continue
       if (outcomes.get(id)?.cache?.unkeyed === true) continue
     }
     out.nodes.push(node)
@@ -650,8 +661,8 @@ export async function disposeServers(args: {
   /** Keep the requested servers up: the CLI foreground, or a hold (which keeps them all). */
   keep: boolean
   hold: boolean
-  /** Under a hold, the cycle ended on an edit no server can meet (`CYCLE_KEEP_STARTING`): one no key can judge is kept too. */
-  spared: boolean
+  /** Under a hold, those still starting when an edit that cannot reach them ended the cycle (`CYCLE_KEEP_STARTING`): kept, though no key judges one. */
+  spared: ReadonlySet<Child>
   /** Under a hold, `keyedServers`: one of them with no input file is not kept (`keyBlind`). */
   keyed: ReadonlySet<string>
   /** The servers that had ended when a stop landed; undefined without a stop. */

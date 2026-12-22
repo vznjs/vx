@@ -5,7 +5,7 @@
 import type { CacheFlags, CachePolicy, RemoteCacheLayer } from '../cache/index.js'
 import type { TaskOutcome } from '../graph/index.js'
 import type { AffectedReason } from './affected-tasks.js'
-import type { EventBus, Logger } from '../report/index.js'
+import type { EventBus, Logger, RunEvent } from '../report/index.js'
 import type { TelemetrySink } from './telemetry.js'
 import type { CommandWindows } from './command-windows.js'
 import type { AffectedChanges, ProjectEntry, ProjectMeta } from '../workspace/index.js'
@@ -319,6 +319,12 @@ export interface HeldPersistent {
   servers: ReadonlyMap<string, HeldServer>
 }
 
+export interface ServerOut {
+  bus: EventBus
+  /** What it wrote since it was ready, until its outcome is logged. */
+  sinceReady?: RunEvent[]
+}
+
 export interface HeldServer {
   child: ReturnType<typeof Bun.spawn>
   /** The task's resolved config as the run that started it saw it: a later run keeps the server only while its own reads the same. */
@@ -328,7 +334,7 @@ export interface HeldServer {
   /** The next run keeps it with no key to compare: the edit that ended the last cannot reach it. */
   spared?: true
   /** Where what the server writes goes; a run that keeps it points this at its own bus. */
-  out: { bus: EventBus }
+  out: ServerOut
   /** A later run took the server (kept or stopped it): the hand-back's `stop()` and exit notice leave it alone. */
   handOver(): void
 }

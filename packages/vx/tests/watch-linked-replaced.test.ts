@@ -4,6 +4,7 @@
 // keeps one watch a path besides, so a project's own watch on the folder went
 // deaf with the link's.
 
+import { watch as watchDir } from 'node:fs'
 import { cp, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -42,6 +43,24 @@ describe('vx watch and a linked folder that is replaced', () => {
     await rename(`${dir}.new`, dir)
     await rm(`${dir}.old`, { recursive: true })
   }
+
+  it('nothing is written in the folders above the linked one', async () => {
+    const outside = await mkdtemp(path.join(os.tmpdir(), 'vx-watch-swap-'))
+    const seen = new Set<string>()
+    const spy = watchDir(outside, (_, name) => void seen.add(String(name)))
+    try {
+      const at = path.join(outside, 'deep', 'cfg')
+      await mkdir(at, { recursive: true })
+      await writeFile(path.join(at, 'x.txt'), 'v1\n')
+      await symlink(at, path.join(f.dir, 'src', 'l'))
+      await start('src/l/x.txt')
+      await Bun.sleep(100)
+      expect([...seen]).toEqual(['deep'])
+    } finally {
+      spy.close()
+      await rm(outside, { recursive: true, force: true })
+    }
+  }, 30_000)
 
   // The two renames of a swap met the loop between them: it noted the folder
   // that came as known, watched nothing, and the next edit was not heard.

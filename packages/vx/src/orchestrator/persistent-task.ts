@@ -19,7 +19,7 @@ import { hashArgsOf } from './execute-args.js'
 import type { ExecuteArgs } from './execute-task.js'
 import { commandWriteReach, mayWriteFingerprint, undeclaredWriteReach } from '../sandbox/index.js'
 import { encodeOutputLog, failedOutputHead, failedOutputTail } from './output-log.js'
-import { explainServerExit, livedOf, starting, timeServer } from './persistent.js'
+import { type Boot, explainServerExit, livedOf, starting, timeServer } from './persistent.js'
 import { CYCLE_KEEP_STARTING } from './run-stop.js'
 import { shellVerdict } from './shell-verdict.js'
 import { forwardedSignal, terminateChildren } from './signals.js'
@@ -266,23 +266,31 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
   // whose `readyWhen` never matched showed nothing at all.
   const readyWhen = step.persistent.readyWhen
   const noticeMs = testTimerMs('READY_NOTICE', READY_NOTICE_MS)
-  const notice =
-    readyWhen === undefined
-      ? undefined
-      : setTimeout(() => {
+  const began = performance.now()
+  let said = false
+  const boot: Boot = {
+    ready: spawn.ready,
+    notice: (warn, stopped) => {
+      if (readyWhen === undefined || said) return
+      const timer = setTimeout(
+        () => {
           // A server that traps SIGTERM runs out the kill grace after the
           // timeout gave up; the wait is over, and its failure says so.
-          if (isAborted(args.run.stopSignal) || spawn.gaveUp()) return
+          if (stopped() || spawn.gaveUp()) return
+          said = true
           const after = noticeMs < 1000 ? `${noticeMs} ms` : `${noticeMs / 1000} s`
           const unbounded = effectiveTimeout === undefined ? ', with no exec.timeout' : ''
-          warnOf(log)(
+          warn(
             `vx: ${node.id} not ready after ${after}: waiting for a line matching /${serverSecrets?.mask(readyWhen) ?? readyWhen}/ (readyWhen)${unbounded}`,
           )
-        }, noticeMs)
-  if (notice !== undefined) {
-    const quiet = (): void => clearTimeout(notice)
-    void spawn.ready.then(quiet, quiet)
+        },
+        Math.max(noticeMs - (performance.now() - began), 0),
+      )
+      const quiet = (): void => clearTimeout(timer)
+      void spawn.ready.then(quiet, quiet)
+    },
   }
+  boot.notice(warnOf(log), () => isAborted(args.run.stopSignal))
   // A cycle that ends on an edit that cannot reach the server hands it to the
   // next one still starting.
   const stopSignal = args.run.stopSignal
@@ -290,11 +298,11 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
   let handed = false
   try {
     if (booting !== undefined && stopSignal !== undefined && readyWhen !== undefined) {
-      starting.set(booting, spawn.ready)
+      starting.set(booting, boot)
       const settled = (): void => void starting.delete(booting)
       void spawn.ready.then(settled, settled)
-      const stopped = await readyOrStopped(spawn.ready, stopSignal, CYCLE_KEEP_STARTING)
-      handed = stopped && starting.has(booting)
+      await readyOrStopped(spawn.ready, stopSignal, CYCLE_KEEP_STARTING)
+      handed = stopSignal.reason === CYCLE_KEEP_STARTING
     } else await spawn.ready
   } catch (err) {
     // A shell that exited before ready can leave its group running
@@ -406,7 +414,9 @@ async function readyOrStopped(
     onStop = (): void => {
       if (reason === undefined || stop.reason === reason) resolve(true)
     }
-    stop.addEventListener('abort', onStop, { once: true })
+    // One already stopped sends no event.
+    if (stop.aborted) onStop()
+    else stop.addEventListener('abort', onStop, { once: true })
   })
   try {
     return await Promise.race([ready.then(() => false), stopped])
@@ -422,12 +432,13 @@ async function readyOrStopped(
 export async function awaitStarted(
   up: SucceededOutcome,
   child: ReturnType<typeof Bun.spawn>,
-  ready: Promise<void>,
+  boot: Boot,
   stop: AbortSignal,
   run: { startNs: bigint; log: Logger },
 ): Promise<TaskOutcome> {
   let failure: unknown
-  const stopped = await readyOrStopped(ready, stop).catch((err: unknown) => {
+  boot.notice(warnOf(run.log), () => stop.aborted)
+  const stopped = await readyOrStopped(boot.ready, stop).catch((err: unknown) => {
     failure = err
     return false
   })

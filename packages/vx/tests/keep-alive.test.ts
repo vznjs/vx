@@ -552,6 +552,31 @@ describe('foreground keep-alive ends when one requested server fails', () => {
     30_000,
   )
 
+  it('the last requested server ends the wait, exit 0 too', async () => {
+    const dir = await addProject(
+      root,
+      'app',
+      `export default { tasks: {
+        api: { exec: { command: 'echo $$ > pid.txt; echo READY; exec sleep 30', persistent: { readyWhen: 'READY' } } },
+        dev: { dependsOn: ['api'], exec: { command: 'echo READY; sleep 0.5', persistent: { readyWhen: 'READY' } } },
+      } }`,
+    )
+    const proc = track(
+      Bun.spawn([process.execPath, BIN, 'run', 'app#dev'], {
+        cwd: root,
+        stdout: 'ignore',
+        stderr: 'pipe',
+        env: { ...process.env, VX_RUN_KILL_GRACE: '200ms' },
+      }),
+    )
+    const pid = await waitForPid(path.join(dir, 'pid.txt'), 10_000)
+    expect(await proc.exited).toBe(0)
+    expect(await new Response(proc.stderr).text()).toContain(
+      'vx: app#dev exited with code 0; stopping 1 other persistent task',
+    )
+    expect(isAlive(pid)).toBe(false)
+  }, 30_000)
+
   // A failure skips only its dependants (M 2026-11-22), and a server is none:
   // `vx run dev --all` stopped every healthy server the moment an unrelated
   // task failed (C-60 had made it so, against a script that hung; that script

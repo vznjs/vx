@@ -263,6 +263,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'watch-project-dir-write',
     'watch-reach',
     'watch-ready-interrupt',
+    'watch-server-kept',
     'watch-recreated-dirs',
     'watch-restored-output',
     'watch-root-scope',

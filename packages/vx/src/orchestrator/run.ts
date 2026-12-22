@@ -236,6 +236,7 @@ import {
   hasEnded,
   disposeServers,
   failServer,
+  forgetServer,
   holdServers,
   keyedServers,
   onServerExit,
@@ -256,7 +257,13 @@ import {
 } from './run-artifacts.js'
 import { createSaveLane } from './save-lane.js'
 import { commandWindows } from './command-windows.js'
-import type { CoreRunOptions, HeldPersistent, RunOptions, RunSummary } from './options.js'
+import type {
+  CoreRunOptions,
+  HeldPersistent,
+  RunOptions,
+  RunSummary,
+  ServerOut,
+} from './options.js'
 import { withRunSettings } from './run-settings.js'
 import { KeyedTasks } from './upstream-inputs.js'
 import { backdateOutputs } from './input-recheck.js'
@@ -1747,6 +1754,14 @@ async function runOnBus(
           held.handOver()
           await stopServer(held.child)
         }
+        const { reason } = stop.signal
+        // A stop while its key was read: not taken, so the earlier run stops it.
+        if (
+          stop.signal.aborted &&
+          heldBefore.kept.has(node.id) &&
+          (!endsCycle(reason) || (reason !== CYCLE_KEEP_STARTING && starting.has(held.child)))
+        )
+          return { node, status: 'aborted', exitCode: 0, durationMs: 0 }
         // Still starting as the last cycle ended: this one waits on it.
         const boot = starting.get(held.child)
         const kept = keepServer(node)
@@ -1996,13 +2011,16 @@ async function runOnBus(
     for (const id of heldBefore.kept.keys())
       if (!keyedHeld.has(id) && outcomes.get(id)?.blockedBy !== undefined)
         keepServer(nodes.get(id)!)
+    const spared = new Set(stop.booting)
+    if (stop.signal.reason === CYCLE_KEEP_STARTING)
+      for (const c of persistentRegistry.values()) if (starting.has(c)) spared.add(c)
     const { keepAlive, crashed: crashedPersistent } = await disposeServers({
       registry: persistentRegistry,
       nodes,
       outcomes,
       keep: (foreground || hold) && !tornDown,
       hold,
-      spared: stop.signal.reason === CYCLE_KEEP_STARTING,
+      spared,
       keyed: keyedHeld,
       endedBeforeStop: stop.endedBeforeStop,
     })
@@ -2395,7 +2413,7 @@ async function runOnBus(
           // `vx watch dev | head`: the reader's EPIPE stops the watch as this
           // run prints its "running" list, and the kill it sends is no crash.
           stopped: () => stop.signal.aborted && !endsCycle(stop.signal.reason),
-          spared: stop.signal.reason === CYCLE_KEEP_STARTING,
+          spared,
         }),
       }
     }
@@ -2483,6 +2501,8 @@ async function runOnBus(
     // released here. Idempotent; safe even if installPlugins threw.
     disposePlugins?.()
     telemetry?.dispose()
+    for (const { child } of options.handoff?.keep?.servers.values() ?? [])
+      if (hasEnded(child)) forgetServer(child)
     // No-op after the normal path's teardown; on a throw, the only one.
     await teardown()
     // No-op after the normal close. On a throw this is the only close, and it
@@ -2505,20 +2525,18 @@ async function runOnBus(
  * Where each server's output goes. A cell of its own per server: a later
  * watch cycle that keeps the server points it at that cycle's bus
  * (`RunHandoff.keep`). What a server writes between ready and its logged
- * outcome is held: renderers keep pre-outcome output for a frame a ready
+ * outcome is held, in its cell, for one ready only in a later cycle: renderers keep pre-outcome output for a frame a ready
  * server never prints, so its first lines were lost.
  */
 function serverOutputs(bus: EventBus, log: Logger) {
-  const outs = new Map<string, { bus: EventBus }>()
-  const sinceReady = new Map<string, RunEvent[]>()
+  const outs = new Map<string, ServerOut>()
   return {
     log(id: string): Logger {
-      const out = { bus }
+      const out: ServerOut = { bus }
       outs.set(id, out)
       const emit = (event: RunEvent): void => {
-        const held = sinceReady.get(id)
-        if (held === undefined) out.bus.emit(event)
-        else held.push(event)
+        if (out.sinceReady === undefined) out.bus.emit(event)
+        else out.sinceReady.push(event)
       }
       return {
         ...log,
@@ -2528,22 +2546,22 @@ function serverOutputs(bus: EventBus, log: Logger) {
     },
     /** The server matched `readyWhen`: what it writes now waits for its outcome. */
     ready(id: string): void {
-      sinceReady.set(id, [])
+      const out = outs.get(id)
+      if (out !== undefined) out.sinceReady = []
     },
     /** Its outcome is logged: what it held goes out. */
     release(id: string): void {
-      if (sinceReady.size === 0) return
-      const held = sinceReady.get(id)
-      if (held === undefined) return
-      sinceReady.delete(id)
-      const out = outs.get(id) ?? { bus }
+      const out = outs.get(id)
+      const held = out?.sinceReady
+      if (out === undefined || held === undefined) return
+      delete out.sinceReady
       for (const event of held) out.bus.emit(event)
     },
     /** A server an earlier run held writes through its own cell. */
-    adopt(id: string, out: { bus: EventBus }): void {
+    adopt(id: string, out: ServerOut): void {
       outs.set(id, out)
     },
-    outOf: (id: string): { bus: EventBus } => outs.get(id) ?? { bus },
+    outOf: (id: string): ServerOut => outs.get(id) ?? { bus },
   }
 }
 

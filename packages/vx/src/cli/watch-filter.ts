@@ -5,6 +5,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import {
+  checkIgnoreSync,
   asTrees,
   braceAlternatives,
   dropTracked,
@@ -698,6 +699,21 @@ export function gitFiles(
   return { listed: files, tracked, links, dirty: modified }
 }
 
+/** A folder whose own `.gitignore` is `*`, as a tool marks its cache or virtual environment. */
+function ignoresItself(dir: string): boolean {
+  try {
+    const lines = fs.readFileSync(path.join(dir, '.gitignore'), 'utf8').split('\n')
+    return (
+      lines
+        .filter((l) => l.trim() !== '' && !l.startsWith('#'))
+        .join()
+        .trim() === '*'
+    )
+  } catch {
+    return false
+  }
+}
+
 /** The folders git ignores whole (`.venv`, `target`), absolute: no key sees inside one no input names. */
 export function gitIgnoredDirs(workspaceRoot: string): Set<string> {
   try {
@@ -718,12 +734,19 @@ export function gitIgnoredDirs(workspaceRoot: string): Set<string> {
       stderr: 'ignore',
     })
     if (proc.exitCode !== 0) return new Set()
+    // Git lists a folder whose every file is ignored too, and a new file there may not be.
+    const dirs = proc.stdout
+      .toString()
+      .split('\0')
+      .filter((p) => p.endsWith('/'))
+      .map((p) => p.slice(0, -1))
+    const itself = checkIgnoreSync(workspaceRoot, dirs, true)
+    if (itself === null) return new Set()
     return new Set(
-      proc.stdout
-        .toString()
-        .split('\0')
-        .filter((p) => p.endsWith('/'))
-        .map((p) => path.join(workspaceRoot, p.slice(0, -1))),
+      dirs
+        .map((p) => ({ p, abs: path.join(workspaceRoot, p) }))
+        .filter(({ p, abs }) => itself.has(p) || ignoresItself(abs))
+        .map(({ abs }) => abs),
     )
   } catch {
     return new Set()

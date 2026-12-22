@@ -69,6 +69,8 @@ export interface RunStop {
    * ends after it is the stop's own kill, and was named a crash.
    */
   readonly endedBeforeStop: ReadonlySet<Child> | undefined
+  /** Under `CYCLE_KEEP_STARTING`, the servers that were still starting: spared, whether ready since or not. */
+  readonly booting: ReadonlySet<Child>
   /** The graph finished: a server ending from here on is said by the end of the run. */
   graphDone(): void
   /**
@@ -162,6 +164,7 @@ export function runStop(args: {
       killGraceMs(SIGNAL_SHUTDOWN_GRACE_MS) + teardownTimeoutMs() * (1 + args.teardowns) + 2_000,
   })
   let aborting: Promise<void> | undefined
+  let booting: ReadonlySet<Child> = new Set()
   const onAbort = (): void => {
     args.onStop()
     // After a fail-fast, a server its kill ended is still no crash.
@@ -169,10 +172,12 @@ export function runStop(args: {
     // Every ready server is in the registry, the handed ones included: the
     // initial watch run is handed none, and its ready servers restarted.
     const ready = new Set(persistentRegistry.values())
+    // As they are now: one ready a moment later was neither spared nor taken.
+    const boots = new Set([...liveChildren, ...ready].filter((c) => starting.has(c)))
+    const { reason } = controller.signal
+    if (reason === CYCLE_KEEP_STARTING) booting = boots
     const spare = (c: Child): boolean =>
-      starting.has(c)
-        ? controller.signal.reason === CYCLE_KEEP_STARTING
-        : endsCycle(controller.signal.reason) && ready.has(c)
+      boots.has(c) ? reason === CYCLE_KEEP_STARTING : endsCycle(reason) && ready.has(c)
     aborting = terminateChildren(
       () => [...liveChildren, ...persistentRegistry.values()].filter((c) => !spare(c)),
       forwardedSignal(controller.signal.reason),
@@ -189,6 +194,9 @@ export function runStop(args: {
     },
     get aborting() {
       return aborting
+    },
+    get booting() {
+      return booting
     },
     get endedBeforeStop() {
       return endedBeforeStop

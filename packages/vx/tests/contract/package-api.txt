@@ -1385,7 +1385,7 @@ export interface HeldServer {
   config: string
   key?: string
   spared?: true
-  out: { bus: EventBus }
+  out: ServerOut
   handOver(): void
 }
 == type HistoryProvider (src/history/history.ts)
@@ -2708,6 +2708,11 @@ export interface SecretUnavailable extends Error {
 }
 == type SecretUnavailableReason (src/util/secrets.ts)
 export type SecretUnavailableReason = 'not-found' | 'no-terminal' | 'declined' | 'store-unavailable'
+== type ServerOut (src/orchestrator/options.ts)
+export interface ServerOut {
+  bus: EventBus
+  sinceReady?: RunEvent[]
+}
 == type ServerSpec (src/exec/executor.ts)
 export interface ServerSpec {
   readonly taskId: string

@@ -20,6 +20,7 @@ import { missingOutputs } from './attempt-outputs.js'
 import { resolveUnsaved } from './miss-save.js'
 import { decodeOutputLog } from './output-log.js'
 import type { ExecuteArgs } from './execute-task.js'
+import { keyBlind } from './persistent.js'
 import type { TaskPolicy } from './task-policy.js'
 import { expandGroupUpstream } from './upstream.js'
 
@@ -62,10 +63,14 @@ export function keptByKey(o: TaskOutcome): boolean {
 /**
  * A dependency ran its command this cycle: an uncached one may have rewritten
  * what its dependant reads under the same key (a key folds input keys, never
- * outputs), so nothing built on it is kept.
+ * outputs), so nothing built on it is kept. Nor on a server left up whose key
+ * sees no edit to what it serves.
  */
 function ranHere(o: TaskOutcome): boolean {
-  return (o.status === 'success' || o.status === 'failed') && o.cache?.kept !== true
+  return (
+    (o.status === 'success' || o.status === 'failed') &&
+    (o.cache?.kept !== true || (o.node.config.exec?.persistent !== undefined && keyBlind(o.node)))
+  )
 }
 
 /** Each file a pass left under its outputs, with its stamp, by the node that ran. */

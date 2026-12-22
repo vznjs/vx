@@ -1667,8 +1667,8 @@ Pinned persistent tasks:
 - So the pin is the visible evidence the dev server is still alive.
 - After the summary, a requested persistent task keeps vx in the
   foreground, with the persistent tasks it depends on.
-- That lasts until the last of them exits, or the first with a non-zero
-  code.
+- That lasts until the last one you asked for exits, or the first of all
+  with a non-zero code.
 - One that exits 0, a daemon that forked and returned, leaves the rest up.
 - The rest still up are then torn down: SIGTERM, a 2 s grace, SIGKILL.
 - One status line names the task and its code (`vx: @demo/web#dev exited

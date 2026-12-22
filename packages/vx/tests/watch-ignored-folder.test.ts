@@ -6,6 +6,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { describe, expect, it } from 'bun:test'
+import { gitIn } from './helpers/workspace.js'
 import {
   SETTLE_MS,
   executions,
@@ -58,6 +59,18 @@ describe.skipIf(process.platform !== 'linux')('vx watch and a folder git ignores
     await Bun.sleep(SETTLE_MS)
     await writeFile(path.join(f.dir, '.venv', '1', 'a.txt'), 'v2\n')
     await until(async () => (await executions(f.log)) === 3, 'the build on the edit in it')
+  }, 40_000)
+
+  it('is watched where git ignores only the files in it now', async () => {
+    // Beside a tracked file, or git names the folder above it.
+    gitIn(f.root)('add', '-A')
+    await mkdir(path.join(f.dir, 'src', 'gen'))
+    await writeFile(path.join(f.dir, 'src', 'gen', 'x.log'), 'log\n')
+    await start(cached(`'src/**'`), 'dist\n.venv\n*.log\n')
+    // Past the look at what changed while the watches were armed.
+    await Bun.sleep(SETTLE_MS)
+    await writeFile(path.join(f.dir, 'src', 'gen', 'new.txt'), 'v1\n')
+    await until(async () => (await executions(f.log)) === 2, 'the build with the new file')
   }, 40_000)
 
   for (const [who, inputs] of [
