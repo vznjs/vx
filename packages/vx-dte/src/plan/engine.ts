@@ -256,6 +256,8 @@ interface Plan {
   /** When each live worker is next given work. */
   readonly next: Map<Worker, number>
   readonly end: number
+  /** How much later it ends for the tasks it starts past a worker's cores (`plan3`): `end` counts none of it. */
+  readonly crowd?: number
   readonly held: number
   /** Per task, the worker it is planned on (see Slot.tag), NaN when none. */
   readonly tags?: Float64Array
@@ -365,7 +367,7 @@ export class Engine {
 
   constructor(
     g: EngineGraph,
-    private readonly sizes: readonly EngineSize[],
+    private sizes: readonly EngineSize[],
     opts: EngineOptions = {},
   ) {
     const n = (this.n = g.deps.length)
@@ -1462,6 +1464,7 @@ export class Engine {
     const st = new Float64Array(n).fill(-1)
     const on: (Slot | undefined)[] = Array.from({ length: n })
     let end = t
+    let crowd = 0
     let open = 0
     const todo: number[] = []
     for (let x = 0; x < n; x++) {
@@ -1828,6 +1831,7 @@ export class Engine {
           asks.push([bz, ask])
           askFor.push(i)
           bs = s
+          bC = 0
           bS = Math.max(r, joinAt)
           bK = Infinity
           bF = bS + ez
@@ -1869,6 +1873,7 @@ export class Engine {
       st[i] = bS
       on[i] = bs
       open--
+      crowd += bC
       if (bF + this.aft[i]! > end) end = bF + this.aft[i]!
     }
     const start: [number, number][] = []
@@ -1892,7 +1897,7 @@ export class Engine {
     for (const s of slots)
       if (s.tag !== undefined && s.tag < 0 && s.tag > -1e5)
         firstX[-1 - s.tag] = s.first + (s.guess ?? 0)
-    return { asks, start, next, end: open > 0 ? Infinity : end, held, tags, firstX, askFor }
+    return { asks, start, next, end: open > 0 ? Infinity : end, crowd, held, tags, firstX, askFor }
   }
 
   /**
@@ -2949,6 +2954,36 @@ export class Engine {
       const r2 = best()
       if (better(r2.p, r.p)) r = r2
       else soon = false
+    }
+    // a worker asked once some joined earns its startup only when the run ends sooner with it: the plan's own asks
+    // were never judged against none (real runs: 0.49 workers a run joined for nothing, 0.16 with this). Not while
+    // a task's time is unknown: the plan's end is a guess then
+    if (
+      !big &&
+      this.workers.some((w) => w.joinedAt !== undefined) &&
+      (r.extra.some((x) => x > 0) || r.p.asks.some(([, at]) => at <= t + 1e-6))
+    ) {
+      let measured = true
+      for (let i = 0; i < n && measured; i++)
+        if (state[i] !== DONE && this.kms[i] == null) measured = false
+      if (measured) {
+        const all = this.sizes
+        const live = all.map(() => 0)
+        for (const w of this.live()) live[w.size]!++
+        this.sizes = all.map((z, k) => ({ ...z, max: Math.min(z.max, live[k]!) }))
+        const was = soon
+        soon = false
+        let q = best()
+        soon = true
+        const q2 = best()
+        if (better(q2.p, q.p)) q = q2
+        this.sizes = all
+        const ends = (p: Plan): number => p.end + (p.crowd ?? 0)
+        if (ends(q.p) <= ends(r.p) + 1e-6) {
+          r = q
+          soon = q === q2
+        } else soon = was
+      }
     }
     // idle workers: a joined one leaves when the run without it ends no later and holds no more, unless it holds
     // what a task to come reads, or the run cannot ask for its size while its platform has work left

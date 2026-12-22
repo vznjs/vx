@@ -2192,3 +2192,25 @@ it('starts no short task with slack where the longest chain needs the cores next
   expect(r.endMs).toBeLessThanOrEqual(121_001)
   expect(r.workers.every((w) => w.ran.length > 0)).toBe(true)
 })
+
+// The plan's own asks were never judged against none: a third worker joined here, and the run ended as soon on two.
+it('asks no worker once some joined that ends the run no sooner', () => {
+  const t = (id: string, s: number, cores: number, deps: string[] = []) =>
+    ({ id, deps, exec: true, cache: true, ran: { ms: s * 1000, cores, memory: 1e8 } }) as SimTask
+  const graph = [
+    t('a', 111, 3),
+    t('b', 84, 2),
+    t('c', 87, 1),
+    t('d', 33, 1),
+    t('e', 60, 1),
+    t('f', 141, 1, ['a']),
+    t('g', 171, 4, ['b', 'c']),
+    t('h', 138, 3, ['e']),
+  ]
+  const r = simulate(graph, {
+    sizes: [{ name: 'small', cpu: 4, max: 9, memory: 64e9 }],
+    warmUpMs: () => 20_000,
+    likely: new Set(graph.map((x) => x.id)),
+  })
+  expect([r.endMs, r.workers.length]).toEqual([278_000, 2])
+})
