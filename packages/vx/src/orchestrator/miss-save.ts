@@ -530,6 +530,8 @@ export async function saveMiss(
       return
     }
     cache.memo.recordOutputStamps?.(a.hash, node.projectDir, a.workspaceRoot)
+    const compared = cache.memo.settleResaved?.(a.hash, node.projectDir, a.workspaceRoot)
+    if (compared !== undefined) await compared
     // The directory snapshot behind the next hit's skip-restore, taken at
     // run end from the run's list: the task wrote these directories
     // milliseconds ago, inside the snapshot's racy window, so a snapshot

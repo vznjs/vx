@@ -331,6 +331,8 @@ export interface TaskMemo {
    * every hit restores). Skips a file that no longer matches.
    */
   recordOutputStamps?(hash: string, projectDir: string, workspaceRoot: string): void
+  /** After it, where another checkout re-saved `hash` since this one's save (optional: its files read as moved). */
+  settleResaved?(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined
   /** A save the local store did not take (writes off): stamp its files in memory only. */
   stampUnstored?(
     hash: string,

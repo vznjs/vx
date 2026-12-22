@@ -267,6 +267,8 @@ export class Cache implements CacheLayer {
       store,
     )
     indexes.set(this, this.ix)
+    this.ix.localMemo.storedHere = (hash, rows, fileOf) =>
+      restoring.storedHere(this.ix, hash, rows, fileOf)
   }
 
   /** The run this cache saves for: each entry it writes records it (`entries.run_id`). */
