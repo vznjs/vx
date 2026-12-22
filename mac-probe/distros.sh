@@ -1,0 +1,18 @@
+# The sandbox on another distribution, as a container on a machine with Docker. bash distros.sh <image> <checkout>   (host: bun, node, docker)
+IMG=$1 CO=$2 H=$(cd "$(dirname "$0")"; pwd); B=$(dirname "$(readlink -f "$(command -v bun)")") N=$(dirname "$(dirname "$(readlink -f "$(command -v node)")")")
+cat > /tmp/in-distro.sh <<'X'
+export PATH=/hb:/hn/bin:$PATH
+P="bubblewrap socat strace ripgrep git python3 which findutils procps"
+if command -v dnf >/dev/null; then dnf install -y -q epel-release >/dev/null 2>&1; dnf install -y -q --setopt=install_weak_deps=False ${P/procps/procps-ng} perl openssl curl tar shadow-utils >/tmp/i 2>&1 || tail -3 /tmp/i
+elif command -v pacman >/dev/null; then pacman -Sy --noconfirm --needed ${P/procps/procps-ng} python perl openssl curl tar >/tmp/i 2>&1 || pacman -Sy --noconfirm --needed bubblewrap socat strace ripgrep git python which perl openssl >/tmp/i 2>&1 || tail -3 /tmp/i
+elif command -v zypper >/dev/null; then zypper -n -q in $P perl openssl curl tar gzip shadow >/tmp/i 2>&1 || tail -3 /tmp/i
+else apt-get update -qq >/dev/null 2>&1; apt-get install -y -qq ${P/ which/} perl openssl curl >/tmp/i 2>&1 || tail -3 /tmp/i; fi
+. /etc/os-release; echo "$PRETTY_NAME | $(bwrap --version) | $(strace --version | head -1) | socat $(socat -V | sed -n 2p | cut -d' ' -f3) | rg $(rg --version | head -1)"
+useradd -m u 2>/dev/null; chmod 777 /var/tmp; git config --system --add safe.directory '*'
+for who in root u; do echo "--- $who"
+run(){ if [ $who = root ]; then "$@"; else setpriv --reuid=u --regid=u --init-groups env HOME=/home/u "$@"; fi; }
+run timeout 60 bun /vx/packages/vx-sandbox/src/bin.mjs install 2>&1 | tail -3
+run timeout 200 python3 /h/parity.py /vx > /out/$ID-$VERSION_ID-$who.txt 2>&1; wc -l < /out/$ID-$VERSION_ID-$who.txt; done
+X
+mkdir -p /tmp/dout; chmod 777 /tmp/dout
+docker run --rm --privileged -v "$B:/hb:ro" -v "$N:/hn:ro" -v "$CO:/vx:ro" -v "$H:/h:ro" -v /tmp/dout:/out -v /tmp/in-distro.sh:/i.sh:ro "$IMG" bash /i.sh
