@@ -58,9 +58,9 @@ export const RSS_DECAY = 0.9
 const SLOW_DECAY = 0.9
 
 /**
- * A report within this share of the row (and no new memory peak) leaves
- * it as it is, unless the row is a day old: the fold would move it under
- * 1.5%, and each write is billed (D1's free plan: 100k rows a day). The
+ * A report within this share of the row, whose memory and slow run the
+ * decays would not lower either, leaves it as it is, unless the row is a
+ * day old: the fold would move it under 1.5%, and each write is billed (D1's free plan: 100k rows a day). The
  * day keeps a reported task's row past the sweep; `runs` counts the
  * reports that moved it.
  */
@@ -140,7 +140,9 @@ ON CONFLICT (issuer, repository, ref, hash) DO UPDATE SET
   updated_at = excluded.updated_at
 WHERE excluded.updated_at <> updated_at AND (abs(excluded.duration_ms - duration_ms) > duration_ms * ${NOISE}
   OR (excluded.cores IS NOT NULL AND (cores IS NULL OR abs(excluded.cores - cores) > cores * ${NOISE}))
-  OR (excluded.rss_bytes IS NOT NULL AND (rss_bytes IS NULL OR excluded.rss_bytes > rss_bytes))
+  OR (excluded.rss_bytes IS NOT NULL AND (rss_bytes IS NULL OR excluded.rss_bytes > rss_bytes
+    OR excluded.rss_bytes < CAST(rss_bytes * ${RSS_DECAY} AS INTEGER)))
+  OR excluded.duration_ms < CAST(coalesce(slow_ms, duration_ms) * ${SLOW_DECAY} AS INTEGER)
   OR excluded.updated_at - updated_at >= ${DAY_MS})`
 
 // A failure or a run's flake writes its row; a row already as it would

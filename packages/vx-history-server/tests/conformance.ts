@@ -153,6 +153,28 @@ export function conformance(name: string, target: Target): void {
       })
     })
 
+    // The peak and the slow run come down only through reports that agree with
+    // the row's duration: skipped as "not moving it", one 8 GB run held the
+    // reservation at 8 GB until the row was a day old.
+    it('lets one peak and one slow run fade, then stops writing', async () => {
+      const h = hash()
+      const usual = { hash: h, durationMs: 1000, cores: 2, rssBytes: 1000 }
+      await upload([{ ...usual, durationMs: 1000, rssBytes: 8000 }])
+      for (let i = 0; i < 40; i++) await upload([usual])
+      const row = async (name: string) => (await query([name]))[name] as Record<string, number>
+      const faded = await row(h)
+      // Within the tenth a decay takes: nothing left worth a write.
+      expect(faded['rssBytes']).toBeLessThanOrEqual(1112)
+      expect(faded['rssBytes']).toBeGreaterThanOrEqual(1000)
+      await upload([usual])
+      expect(await row(h)).toEqual(faded)
+
+      const s = hash()
+      await upload([{ hash: s, durationMs: 8000 }])
+      for (let i = 0; i < 60; i++) await upload([{ hash: s, durationMs: 1000 }])
+      expect((await row(s))['slowMs']).toBeLessThanOrEqual(1112)
+    })
+
     it('keeps cores and memory when a report omits them', async () => {
       const h = hash()
       await upload([{ hash: h, durationMs: 100 }])

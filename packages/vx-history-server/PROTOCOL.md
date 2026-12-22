@@ -53,8 +53,9 @@ limits count on. Each folds into its row of the token's repository and ref:
 - `runs`: how many reports moved the row.
 
 A report that would not move the row (`durationMs` and `cores` within
-5%, no new `rssBytes` peak) is not written, unless the row is a day old:
-each write costs, and the fold would move it under 1.5%. Nor is one
+5%, `rssBytes` between the peak and its 0.9, `durationMs` no lower than
+`slowMs` × 0.9) is not written, unless the row is a day old: each write
+costs, and the fold would move it under 1.5%. Nor is one
 that lands in the millisecond its row was last written: a write retried
 after it landed counts once.
 
