@@ -75253,6 +75253,7 @@
       "ref": "r0f2ej",
       "category": "outputs",
       "kind": "correctness",
+      "severity": "major",
       "title": "A build that copies a folder to `dist` gives the same tree every time",
       "why": "`cp -r src dist` makes `dist` when there is none, and copies into it, as `dist/src`, when there is. The task declares the folder `dist`, so it is gone before each build. Left there empty, the second build ships its files one folder too deep and the page is not found.",
       "from": [
