@@ -176,6 +176,65 @@ describe('an output that is a link', () => {
     await rig.run(files('current', 'out/**'))
     expect(await readlink(at('pkg/current'))).toBe('out/v1')
   })
+
+  it('to files the worker was sent is placed too', async () => {
+    const treeDigest = rig.tree({ 'v1/f': 'f' })
+    rig.fake.actions.set(execDigestFor('k-up').hash, {
+      exit_code: 0,
+      output_files: [{ path: 'lib/one.js', digest: rig.fake.put(new Uint8Array([1])) }],
+      output_directories: [
+        {
+          path: 'lib/dist',
+          tree_digest: { hash: treeDigest.hash, size_bytes: treeDigest.sizeBytes },
+        },
+      ],
+    })
+    await mkdir(at('shared'))
+    await writeFile(at('shared/v.css'), '.a{}')
+    await symlink('../../shared', at('pkg/src/css'))
+    const digest = 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391'
+    for (const target of ['../lib/one.js', '../lib/dist/v1', '../shared/v.css']) {
+      answer({ output_symlinks: [{ path: 'current', target }] })
+      await rig.run({
+        ...files('current'),
+        inputs: {
+          ...rig.request().inputs,
+          files: [{ path: 'pkg/src/css', digest }],
+          upstream: [{ taskId: 'lib#build', hash: 'k-up', outputs: [] }],
+        },
+      })
+      expect(await readlink(at('pkg/current'))).toBe(target)
+    }
+  })
+})
+
+describe('files a later task took away here', () => {
+  const upstream = (indirect: boolean) => ({
+    inputs: {
+      ...rig.request().inputs,
+      upstream: [
+        {
+          taskId: 'lib#build',
+          hash: 'k-taken',
+          outputs: ['lib/tmp.js'],
+          ...(indirect ? { indirect: true } : {}),
+        },
+      ],
+    },
+  })
+
+  it('are no loss below a dependency: a run here does not find them either', async () => {
+    answer({})
+    const res = await rig.run(upstream(true))
+    expect([res.exitCode, res.warns]).toEqual([0, []])
+  })
+
+  it('are one in a dependency itself (control)', async () => {
+    answer({})
+    expect(await refusal(rig.run(upstream(false)))).toContain(
+      'upstream lib#build outputs are neither on this machine nor in the remote store',
+    )
+  })
 })
 
 it('what a `!` takes back is neither brought nor recorded', async () => {
@@ -208,6 +267,12 @@ describe('a linked input', () => {
       'pkg/src/css': '-> ../../shared/css',
       'shared/css/v.css': '.a{}',
     })
+  })
+
+  it('that leads through itself has nothing behind it', async () => {
+    await symlink('loop/more', at('pkg/src/loop'))
+    await rig.run(linked('pkg/src/loop'))
+    expect(rig.sent()).toMatchObject({ 'pkg/src/loop': '-> loop/more' })
   })
 
   it("a dependency's link to a missing file reaches the worker", async () => {

@@ -284,6 +284,9 @@ upstream (`--force`) to fill the store again.
   machine, is refused the same way.
 - That is an upstream whose outputs the local index lists but are gone, or
   a deferred result no record could hold.
+- One further down, not in the task's own `dependsOn`, is not refused: a
+  later task took its files away here, so a run here does not find them
+  either.
 
 </details>
 

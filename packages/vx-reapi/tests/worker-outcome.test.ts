@@ -22,6 +22,31 @@ it('a worker that went away is asked again, and the task passes', async () => {
   expect([(await rig.run()).exitCode, n]).toEqual([0, 2])
 })
 
+it('asked again, it waits for a worker no longer than the first time', async () => {
+  let release!: () => void
+  const forever = new Promise<void>((r) => (release = r))
+  let n = 0
+  rig.fake.onExecute = () =>
+    ++n === 1
+      ? {
+          stages: ['EXECUTING'],
+          response: { status: { code: grpc.status.UNAVAILABLE, message: 'worker lost' } },
+        }
+      : { stages: ['QUEUED'], hold: forever, response: { result: { exit_code: 0 } } }
+  try {
+    const settled = await Promise.race([
+      rig.run({}, { queueTimeoutMs: 300 }).then(
+        () => 'ran',
+        (e: Error) => e.message,
+      ),
+      Bun.sleep(4000).then(() => 'unbounded'),
+    ])
+    expect(settled).toContain('no worker started the action within queueTimeoutMs (300ms)')
+  } finally {
+    release()
+  }
+})
+
 it('a command that failed is not run again', async () => {
   const before = rig.count('Execute')
   rig.fake.onExecute = () => ({ response: { result: { exit_code: 3 } } })

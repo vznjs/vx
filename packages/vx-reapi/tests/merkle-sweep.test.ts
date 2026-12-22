@@ -344,12 +344,16 @@ describe('buildInputTree', () => {
     const tree = await buildInputTree({
       workspaceRoot: root,
       paths: [],
-      treeGrafts: [
+      upstream: [
         {
-          path: 'out',
-          root: decoded.root!,
-          children: decoded.children,
-          childDigests: decoded.childDigests,
+          trees: [
+            {
+              path: 'out',
+              root: decoded.root!,
+              children: decoded.children,
+              childDigests: decoded.childDigests,
+            },
+          ],
         },
       ],
     })
@@ -366,7 +370,7 @@ describe('buildInputTree', () => {
     const tree = await buildInputTree({
       workspaceRoot: root,
       paths: [],
-      treeGrafts: [{ path: 'out', root: treeRoot, children: [child] }],
+      upstream: [{ trees: [{ path: 'out', root: treeRoot, children: [child] }] }],
     })
     expect(tree.blobs.map((b) => b.digest.hash)).toContain(sha256(encodeDirectory(child)).hash)
     expect(dangling(tree.root.hash, tree.blobs)).toEqual([])
@@ -395,7 +399,7 @@ describe('buildInputTree', () => {
     const tree = await buildInputTree({
       workspaceRoot: root,
       paths: [],
-      treeGrafts: [{ path: 'out', root: top!, children }],
+      upstream: [{ trees: [{ path: 'out', root: top!, children }] }],
     })
     expect(reads).toBeLessThanOrEqual(2)
     expect(dangling(tree.root.hash, tree.blobs)).toEqual([])
@@ -412,7 +416,7 @@ describe('buildInputTree', () => {
     const tree = await buildInputTree({
       workspaceRoot: root,
       paths: ['out/stale.txt'],
-      treeGrafts: [{ path: 'out', root: graftRoot, children: [] }],
+      upstream: [{ trees: [{ path: 'out', root: graftRoot, children: [] }] }],
     })
     const top = decodeDirectory(tree.blobs.find((b) => b.digest.hash === tree.root.hash)!.data)
     const both = {
@@ -438,7 +442,7 @@ describe('buildInputTree', () => {
     const tree = await buildInputTree({
       workspaceRoot: root,
       paths: [],
-      fileGrafts: [{ path: 'g.txt', digest: D('a', 1), isExecutable: false }],
+      upstream: [{ files: [{ path: 'g.txt', digest: D('a', 1), isExecutable: false }] }],
     })
     expect(tree.fileCount).toBe(1)
   })

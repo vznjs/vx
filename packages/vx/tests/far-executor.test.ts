@@ -191,6 +191,8 @@ describe('what the request names of the tasks below', () => {
       ['a#build', ['a/dist/o']],
       ['b#build', ['b/dist/o']],
     ])
+    // `b#all` is a group: what it stands for is `c#build`'s own.
+    expect(sent.get('c#build')!.inputs!.upstream.map((u) => u.indirect)).toEqual([true, undefined])
     expect(read('c/dist/o')).toBe('a1\nb1\nc2\n')
   })
 
@@ -436,6 +438,25 @@ describe('a task the far machine gives back', () => {
     const r = await vx(['a#build'])
     const { attempts } = r.outcomes.get('a#build')!
     expect([r.ok, attempts?.count, attempts?.failed?.length]).toEqual([false, 2, 1])
+  })
+
+  it("knows what the failed try changed: a found file no retry puts back isn't saved", async () => {
+    // No package.json on the far machine: the first try fails there.
+    const gen = task([], 'test -e package.json && echo o > out/o', ', retries: 1').replace(
+      'dist/**',
+      'out/**',
+    )
+    await workspace(
+      { a: `build: ${gen}` },
+      { files: { 'a/src/a': 'a', 'a/out/keep': 'as committed\n' } },
+    )
+    onStart = async (req) => {
+      if (req.attempt === 2) givesBack.add('a#build')
+      else await Bun.write(path.join(root, 'a/out/keep'), 'by the failed try\n')
+    }
+    const r = await vx(['a#build'])
+    expect(r.ok).toBe(true)
+    expect(r.said.join('\n')).toContain('a failed attempt changed or removed a file it found')
   })
 
   it('saves nothing below a task whose outputs never come here', async () => {

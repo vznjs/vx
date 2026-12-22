@@ -664,7 +664,9 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   restored on disk before this task runs, so an input-shipping executor can
   put them in the input root; a non-cacheable dependency's are its declared
   outputs found on disk, and a cacheable one with no local cache entry has
-  none; read up front for a plugin executor, never for the local floor),
+  none; `indirect` marks a task below that `dependsOn` does not name, whose
+  missing file a later task took away; read up front for a plugin executor,
+  never for the local floor),
   and `configDigest`.
   Present on the miss path of a cacheable task only; a task with no
   `cache` ships nothing. Built by `task-hash.describeTaskInputs` from the

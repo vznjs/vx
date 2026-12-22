@@ -3844,6 +3844,7 @@ export interface TaskInputs {
     readonly taskId: string
     readonly hash: string
     readonly outputs: readonly string[]
+    readonly indirect?: true
   }>
   readonly folded?: ReadonlyArray<{
     readonly taskId: string

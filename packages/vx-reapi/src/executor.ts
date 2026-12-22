@@ -36,8 +36,8 @@ import {
   sha256,
   type BaseTree,
   type Blob,
-  type FileGraft,
   type TreeGraft,
+  type UpstreamOutputs,
 } from './merkle.js'
 import {
   globToOutputPath,
@@ -770,141 +770,124 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
       // its vx key, so its bytes flow worker→CAS→worker and never transit
       // this machine. FALLBACK: from local disk (the upstream ran locally, so
       // core restored its outputs here before this task started).
-      const fileGrafts: FileGraft[] = []
-      const treeGrafts: TreeGraft[] = []
-      const symlinkGrafts: { path: string; target: string }[] = []
-      const localUpstreamPaths: string[] = []
       // Every upstream at once, and each one's trees at once: a remote-only
       // upstream costs a record read, a probe and a read per tree, and in
       // sequence N upstreams cost N times that.
       const grafts = await untilAborted(
         Promise.all(
-          req.inputs.upstream.map(
-            async (
-              up,
-            ): Promise<{
-              local?: string[]
-              files?: FileGraft[]
-              trees?: TreeGraft[]
-              symlinks?: { path: string; target: string }[]
-            }> => {
-              // LOCAL DISK IS TRUTH when the upstream's outputs are materialised
-              // here (core restored or produced them before this task started).
-              // Grafting from the remote execution record instead can DIVERGE: two
-              // machines racing a nondeterministic miss leave the artifact store
-              // and the execution record holding results of DIFFERENT executions
-              // under one pure-input key, and a worker fed the record would see
-              // bytes this machine's own tasks do not. The graft is for outputs
-              // that exist nowhere locally — a remote-only upstream.
-              // "Materialised here" is CHECKED: `up.outputs` comes from the local
-              // index, which says what an entry holds, not what is on this
-              // disk. Absent, the record below is the source. A link counts
-              // for itself: one to a missing file is an output too.
-              const here = await mapBounded(up.outputs, 64, (rel) =>
-                lstat(path.join(req.workspaceRoot, rel)).then(
-                  () => true,
-                  // quiet: absent, as counted below
-                  () => false,
-                ),
+          req.inputs.upstream.map(async (up): Promise<UpstreamOutputs> => {
+            // LOCAL DISK IS TRUTH when the upstream's outputs are materialised
+            // here (core restored or produced them before this task started).
+            // Grafting from the remote execution record instead can DIVERGE: two
+            // machines racing a nondeterministic miss leave the artifact store
+            // and the execution record holding results of DIFFERENT executions
+            // under one pure-input key, and a worker fed the record would see
+            // bytes this machine's own tasks do not. The graft is for outputs
+            // that exist nowhere locally — a remote-only upstream.
+            // "Materialised here" is CHECKED: `up.outputs` comes from the local
+            // index, which says what an entry holds, not what is on this
+            // disk. Absent, the record below is the source. A link counts
+            // for itself: one to a missing file is an output too.
+            const here = await mapBounded(up.outputs, 64, (rel) =>
+              lstat(path.join(req.workspaceRoot, rel)).then(
+                () => true,
+                // quiet: absent, as counted below
+                () => false,
+              ),
+            )
+            const present = up.outputs.filter((_, i) => here[i])
+            if (present.length > 0) {
+              if (present.length !== up.outputs.length && up.indirect !== true) {
+                warn(
+                  `[vx] vx-reapi: ${up.taskId} has ${up.outputs.length - present.length} output${up.outputs.length - present.length === 1 ? '' : 's'} recorded ` +
+                    `but missing on disk — grafting is not possible for a partial set, using what is here`,
+                )
+              }
+              return { local: present }
+            }
+            const known = ranHere.get(up.hash)
+            const record =
+              known === undefined ? await client.getActionResult(recordFor(up.hash)) : known
+            if (record === null) {
+              // An upstream with nothing to bring (no outputs, or one that
+              // ran here locally and wrote none) has no record either.
+              if (known === undefined && up.outputs.length === 0) return {}
+              // It ran here, and a later task took its files away (moved them
+              // into its own outputs): a run here does not find them either.
+              if (up.indirect === true) return {}
+              throw new UserError(
+                `upstream ${up.taskId} outputs are neither on this machine nor in the remote store — re-run it (e.g. --force)`,
               )
-              const present = up.outputs.filter((_, i) => here[i])
-              if (present.length > 0) {
-                if (present.length !== up.outputs.length) {
-                  warn(
-                    `[vx] vx-reapi: ${up.taskId} has ${up.outputs.length - present.length} output${up.outputs.length - present.length === 1 ? '' : 's'} recorded ` +
-                      `but missing on disk — grafting is not possible for a partial set, using what is here`,
+            }
+            // As the replay above: a record of a failed run is no output
+            // set. Grafted, the dependant ran on a failed build's outputs
+            // and was cached as a success.
+            if ((record.exit_code ?? 0) !== 0) {
+              throw new UserError(
+                `upstream ${up.taskId} outputs are in the remote store only as a failed run (exit ${record.exit_code}) — re-run it (e.g. --force)`,
+              )
+            }
+            // A record can OUTLIVE its blobs: the AC and the CAS evict on
+            // independent schedules. On THIS branch nothing is local (that is
+            // why we are grafting), so an evicted blob has no local path to
+            // demote to — the declared upstream's outputs exist NOWHERE. An
+            // action shipped without them is not a degraded build, it is a
+            // different one: a command that tolerates the absence exits 0, and
+            // vx caches that result under a key asserting those inputs were
+            // present. Which upstream bytes a command reads is unknowable —
+            // that is what `dependsOn` declares — so refuse, exactly as core's
+            // own materialisation path does. Verified in one round trip.
+            const referenced = [
+              ...(record.output_files ?? []).map((f) => f.digest),
+              ...(record.output_directories ?? []).map((d) => d.tree_digest),
+            ]
+            const gone = await client.findMissingBlobs(referenced)
+            if (gone.length > 0) {
+              throw new UserError(
+                `upstream ${up.taskId} outputs evicted from the remote store (${gone.length} blob${gone.length === 1 ? '' : 's'}) and never materialised locally — re-run it (e.g. --force)`,
+              )
+            }
+            const files = (record.output_files ?? []).map((f) => ({
+              path: f.path, // recorded workspace-relative — see the record write below
+              digest: f.digest,
+              isExecutable: f.is_executable === true,
+            }))
+            // A record's symlinks are outputs too (a worker's own, and a
+            // glob's last-segment matches); without them the
+            // action ran without an input it declared, and its result was
+            // cached.
+            const symlinks = (record.output_symlinks ?? []).map((sl) => ({
+              path: sl.path,
+              target: sl.target,
+            }))
+            const trees = await Promise.all(
+              (record.output_directories ?? []).map(async (d): Promise<TreeGraft | null> => {
+                const read = await readTree(client, d.tree_digest)
+                if (read === null) {
+                  // Raced an eviction between the completeness check and this
+                  // read; on this branch no local copy exists, so the loss is
+                  // real and silently dropping the graft is the same wrong-result
+                  // hazard as an evicted file.
+                  throw new UserError(
+                    `upstream ${up.taskId} tree ${d.tree_digest.hash.slice(0, 12)} evicted from CAS — re-run it (e.g. --force)`,
                   )
                 }
-                return { local: present }
-              }
-              const known = ranHere.get(up.hash)
-              const record =
-                known === undefined ? await client.getActionResult(recordFor(up.hash)) : known
-              if (record === null) {
-                // An upstream with nothing to bring (no outputs, or one that
-                // ran here locally and wrote none) has no record either.
-                if (known === undefined && up.outputs.length === 0) return {}
-                throw new UserError(
-                  `upstream ${up.taskId} outputs are neither on this machine nor in the remote store — re-run it (e.g. --force)`,
-                )
-              }
-              // As the replay above: a record of a failed run is no output
-              // set. Grafted, the dependant ran on a failed build's outputs
-              // and was cached as a success.
-              if ((record.exit_code ?? 0) !== 0) {
-                throw new UserError(
-                  `upstream ${up.taskId} outputs are in the remote store only as a failed run (exit ${record.exit_code}) — re-run it (e.g. --force)`,
-                )
-              }
-              // A record can OUTLIVE its blobs: the AC and the CAS evict on
-              // independent schedules. On THIS branch nothing is local (that is
-              // why we are grafting), so an evicted blob has no local path to
-              // demote to — the declared upstream's outputs exist NOWHERE. An
-              // action shipped without them is not a degraded build, it is a
-              // different one: a command that tolerates the absence exits 0, and
-              // vx caches that result under a key asserting those inputs were
-              // present. Which upstream bytes a command reads is unknowable —
-              // that is what `dependsOn` declares — so refuse, exactly as core's
-              // own materialisation path does. Verified in one round trip.
-              const referenced = [
-                ...(record.output_files ?? []).map((f) => f.digest),
-                ...(record.output_directories ?? []).map((d) => d.tree_digest),
-              ]
-              const gone = await client.findMissingBlobs(referenced)
-              if (gone.length > 0) {
-                throw new UserError(
-                  `upstream ${up.taskId} outputs evicted from the remote store (${gone.length} blob${gone.length === 1 ? '' : 's'}) and never materialised locally — re-run it (e.g. --force)`,
-                )
-              }
-              const files = (record.output_files ?? []).map((f) => ({
-                path: f.path, // recorded workspace-relative — see the record write below
-                digest: f.digest,
-                isExecutable: f.is_executable === true,
-              }))
-              // A record's symlinks are outputs too (a worker's own, and a
-              // glob's last-segment matches); without them the
-              // action ran without an input it declared, and its result was
-              // cached.
-              const symlinks = (record.output_symlinks ?? []).map((sl) => ({
-                path: sl.path,
-                target: sl.target,
-              }))
-              const trees = await Promise.all(
-                (record.output_directories ?? []).map(async (d): Promise<TreeGraft | null> => {
-                  const read = await readTree(client, d.tree_digest)
-                  if (read === null) {
-                    // Raced an eviction between the completeness check and this
-                    // read; on this branch no local copy exists, so the loss is
-                    // real and silently dropping the graft is the same wrong-result
-                    // hazard as an evicted file.
-                    throw new UserError(
-                      `upstream ${up.taskId} tree ${d.tree_digest.hash.slice(0, 12)} evicted from CAS — re-run it (e.g. --force)`,
-                    )
-                  }
-                  if (read === 'rootless') return null
-                  return {
-                    path: d.path,
-                    root: read.root,
-                    children: [...read.byDigest.values()],
-                    childDigests: [...read.byDigest.keys()],
-                  }
-                }),
-              )
-              return { files, symlinks, trees: trees.filter((t) => t !== null) }
-            },
-          ),
+                if (read === 'rootless') return null
+                return {
+                  path: d.path,
+                  root: read.root,
+                  children: [...read.byDigest.values()],
+                  childDigests: [...read.byDigest.keys()],
+                }
+              }),
+            )
+            return { files, symlinks, trees: trees.filter((t) => t !== null) }
+          }),
         ),
         req.signal,
       )
-      for (const g of grafts) {
-        append(localUpstreamPaths, g.local ?? [])
-        append(fileGrafts, g.files ?? [])
-        append(treeGrafts, g.trees ?? [])
-        append(symlinkGrafts, g.symlinks ?? [])
-      }
-
       const expected = new Map(req.inputs.files.map((f) => [f.path, f.digest]))
-      const inputPaths = [...expected.keys(), ...localUpstreamPaths]
+      const inputPaths = [...expected.keys(), ...grafts.flatMap((g) => g.local ?? [])]
       const caps = await untilAborted(capabilitiesOnce(), req.signal)
       const folded = await untilAborted(
         Promise.all(
@@ -928,9 +911,7 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
         // directory the tree never created. Outside root mode the two are
         // the same path and ensureDirs dedupes.
         ensureDirs: [workingDirectory, projectRel],
-        fileGrafts,
-        treeGrafts,
-        symlinkGrafts,
+        upstream: grafts,
       })
       // The tree is read after the key was taken. Bytes that moved in between
       // (an edit mid-run, `vx watch`) run as this action but must not be
@@ -1015,8 +996,12 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
       const queueBound = opts.queueTimeoutMs ?? req.timeoutMs
       const queued = new AbortController()
       let operation = ''
-      const queueTimer =
-        queueBound === undefined ? undefined : setTimeout(() => queued.abort(), queueBound)
+      let queueTimer: ReturnType<typeof setTimeout> | undefined
+      const armQueue = (): void => {
+        clearTimeout(queueTimer)
+        if (queueBound !== undefined) queueTimer = setTimeout(() => queued.abort(), queueBound)
+      }
+      armQueue()
       const armStall = (): void => {
         clearTimeout(queueTimer)
         executingAt ??= Bun.nanoseconds()
@@ -1080,6 +1065,7 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
             clearTimeout(stallTimer)
             stallTimer = undefined
             executingAt = undefined
+            armQueue()
             await untilAborted(Bun.sleep(500 * 2 ** died++), stop)
             continue
           }
@@ -1194,8 +1180,11 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
       const sent = [
         ...inputPaths,
         ...(req.inputs.folded ?? []).flatMap((f) => f.files.map((i) => i.path)),
+        ...tree.behind,
+        ...grafts.flatMap((g) => [...(g.files ?? []), ...(g.symlinks ?? [])].map((f) => f.path)),
       ]
-      const away = exitCode === 0 ? linkedAway(matReq, result, sent) : undefined
+      const sentTrees = grafts.flatMap((g) => (g.trees ?? []).map((t) => t.path))
+      const away = exitCode === 0 ? linkedAway(matReq, result, sent, sentTrees) : undefined
       if (away !== undefined) {
         throw new UserError(
           `${req.taskId} left its output ${away.path} a link to ${away.to}, which none of its outputs name: the files stayed on the worker — declare ${away.to} in outputs too, or run the task here with exec.remote: false`,

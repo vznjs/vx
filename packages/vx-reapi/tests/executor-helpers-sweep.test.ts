@@ -396,15 +396,13 @@ describe.if(CHUNKING_SUPPORTED)('the record’s output directories', () => {
     ])
   })
 
-  it('each match once, its Tree carrying every descendant, a hole left out, uploaded', async () => {
+  it('each match once, its Tree carrying every descendant, uploaded', async () => {
     const deeper = dir(['d'])
     const deep = dir([], { deeper })
-    const hole = dir(['never stored in the Tree'])
-    // `a`'s gen has a hole first and a real child after it.
     const genA = dir(['ga'], { deep })
-    const genB = dir(['gb'], { '0-hole': hole, deep })
+    const genB = dir(['gb'], { deep })
     const a = dir(['own.ts'], { gen: genA })
-    const b = dir([], { gen: genB })
+    const b = dir(['b.ts'], { gen: genB })
     const top = dir([], { a, b })
     executeReturning('mods', fake.put(encodeTree(top, [a, b, genA, genB, deep, deeper])))
     // The decomposition's own probe fails: an upload is the safe answer.
@@ -416,12 +414,20 @@ describe.if(CHUNKING_SUPPORTED)('the record’s output directories', () => {
     // Both globs collapse to `mods`; the second names the same matches again.
     await refusal(run('k-each', ['mods/*/gen/**', 'mods/*/g*/**']))
     const recorded = recordOf('k-each')
-    expect(recorded.map((d) => d.path)).toEqual(['pkg/mods/a/gen', 'pkg/mods/b/gen/deep'])
+    expect(recorded.map((d) => d.path)).toEqual(['pkg/mods/a/gen', 'pkg/mods/b/gen'])
     const treeA = decodeTreeWithBytes(fake.blobs.get(recorded[0]!.tree_digest.hash)!)
     expect(treeA.children.map((c) => c.files.map((f) => f.name))).toEqual([[], ['d']])
     const record = fullRecordOf('k-each')
-    expect(record.output_files.map((f) => f.path)).toEqual(['pkg/mods/b/gen/gb'])
+    expect(record.output_files ?? []).toEqual([])
     expect(record.output_symlinks ?? []).toEqual([])
+  })
+
+  // Recorded without it, every later run replayed the folder's loss as a hit.
+  it('a Tree that lacks a folder it names is not recorded', async () => {
+    const gen = dir(['g'], { hole: dir(['never stored in the Tree']) })
+    executeReturning('mods', fake.put(encodeTree(dir(['own.ts'], { gen }), [gen])))
+    await refusal(run('k-hole', ['mods/gen/**', 'mods/*.js']))
+    expect(fake.actions.has(execDigestFor('k-hole').hash)).toBe(false)
   })
 
   // A server's Tree may name one subtree under many names. Its match's Tree

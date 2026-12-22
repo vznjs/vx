@@ -210,6 +210,8 @@ export function linkedAway(
   req: ReturnedFor,
   result: ActionResult,
   sent: readonly string[],
+  /** Whole folders sent by reference: what they hold is not listed. */
+  sentDirs: readonly string[] = [],
 ): { path: string; to: string } | undefined {
   const at = (p: string): string =>
     toPosix(path.relative(req.workspaceRoot, path.resolve(req.cwd, p)))
@@ -228,7 +230,8 @@ export function linkedAway(
     const there =
       dirs.some((d) => under(to, d) || under(d, to)) ||
       has.some((p) => under(p, to) || (p !== rel && under(to, p))) ||
-      sent.some((p) => under(p, to))
+      sent.some((p) => under(p, to)) ||
+      sentDirs.some((d) => under(to, d) || under(d, to))
     if (!there) return { path: rel, to }
   }
   return undefined

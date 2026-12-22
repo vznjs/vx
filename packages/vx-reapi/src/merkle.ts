@@ -57,6 +57,8 @@ interface InputTree {
   known: ReadonlyMap<string, Directory>
   /** Where each file blob's bytes were read, by digest. */
   readFrom: ReadonlyMap<string, string>
+  /** The files and links behind the linked inputs, placed too. */
+  behind: ReadonlySet<string>
 }
 
 /** A tree built before and laid under this one by its digests, its blobs already sent. */
@@ -156,6 +158,16 @@ export interface TreeGraft {
    * is sure to match.
    */
   childDigests?: readonly string[]
+}
+
+/** One task's outputs, by where they are. */
+export interface UpstreamOutputs {
+  /** Read from this disk: each is in `paths` too. */
+  local?: readonly string[]
+  /** Already in the CAS. */
+  files?: readonly FileGraft[]
+  trees?: readonly TreeGraft[]
+  symlinks?: readonly { path: string; target: string }[]
 }
 
 interface CanonicalTree {
@@ -265,12 +277,11 @@ export async function buildInputTree(args: {
   ensureDirs?: readonly string[]
   /** Laid first: anything else named here lands over them. */
   bases?: readonly BaseTree[]
-  /** Files referenced by digest — upstream outputs already in the CAS. */
-  fileGrafts?: readonly FileGraft[]
-  /** An upstream record's symlinks, by workspace-relative path. */
-  symlinkGrafts?: readonly { path: string; target: string }[]
-  /** Directories grafted from upstream output Trees, re-canonicalised. */
-  treeGrafts?: readonly TreeGraft[]
+  /**
+   * What each task below left, in the order they ran: of two that write one
+   * file, the later one's is what a dependant reads.
+   */
+  upstream?: readonly UpstreamOutputs[]
   /**
    * The git blob OID the cache key folded for a path (for a symlink, of its
    * target). A file read with other bytes is reported in `moved`.
@@ -302,6 +313,8 @@ export async function buildInputTree(args: {
   const descend = (node: DirNode, seg: string, at: () => string): DirNode => {
     let next = node.dirs.get(seg)
     if (next !== undefined) return next
+    node.files.delete(seg)
+    node.symlinks.delete(seg)
     const raw = node.rawDirs.get(seg)
     if (raw === undefined) {
       next = emptyDir()
@@ -326,6 +339,19 @@ export async function buildInputTree(args: {
     }
     return { node, leaf: parts[parts.length - 1]! }
   }
+  // A name holds one thing: what is laid last.
+  const putFile = (node: DirNode, f: FileNode): void => {
+    node.symlinks.delete(f.name)
+    node.dirs.delete(f.name)
+    node.rawDirs.delete(f.name)
+    node.files.set(f.name, f)
+  }
+  const putLink = (node: DirNode, l: SymlinkNode): void => {
+    node.files.delete(l.name)
+    node.dirs.delete(l.name)
+    node.rawDirs.delete(l.name)
+    node.symlinks.set(l.name, l)
+  }
   /** A graft's directory laid over `target`, merging where both hold a directory. */
   const overlay = (target: DirNode, raw: RawDir, at: string): void => {
     const dir = opened(raw, () => at)
@@ -336,12 +362,10 @@ export async function buildInputTree(args: {
       if (had !== undefined && fromDisk.has(had) && had.digest.hash !== f.digest.hash) {
         shadowed.push(`${at}/${f.name}`)
       }
-      target.symlinks.delete(f.name)
-      target.files.set(f.name, f)
+      putFile(target, f)
     }
     for (const s of dir.symlinks) {
-      target.files.delete(s.name)
-      target.symlinks.set(s.name, s)
+      putLink(target, s)
     }
     for (const d of dir.directories) {
       target.files.delete(d.name)
@@ -433,32 +457,40 @@ export async function buildInputTree(args: {
   // A declared input is placed before the Tree grafts, whose files win over
   // it; an upstream's output read from disk after them, as it is that
   // upstream's own and lands beside theirs.
-  const later: (() => void)[] = []
-  const emptyDirs: string[] = []
+  const later = new Map<string, () => void>()
+  const ofUpstream = new Set((args.upstream ?? []).flatMap((up) => up.local ?? []))
+  const lay = (rel: string, place: () => void): void => {
+    if (ofUpstream.has(rel)) later.set(rel, place)
+    if (args.expected?.has(rel) === true || !ofUpstream.has(rel)) place()
+  }
+  const makeDir = (dir: string): void => {
+    const parts = dir.split('/')
+    let node = root
+    for (let i = 0; i < parts.length; i++) {
+      node = descend(node, parts[i]!, () => parts.slice(0, i + 1).join('/'))
+    }
+  }
   for (const [i, rel] of sorted.entries()) {
     const got = reads[i]!
     if (got.kind === 'gone') {
       moved.push(rel)
       continue
     }
-    const deferred = args.expected !== undefined && !args.expected.has(rel) && !behind.has(rel)
     if (got.kind === 'link') {
       const target = got.target
       const want = args.expected?.get(rel)
       if (want !== undefined && !carriesOid(new TextEncoder().encode(target), want)) moved.push(rel)
-      const place = (): void => {
+      lay(rel, () => {
         const { node, leaf } = insertAt(rel)
-        node.symlinks.set(leaf, { name: leaf, target })
-      }
-      if (deferred) later.push(place)
-      else place()
+        putLink(node, { name: leaf, target })
+      })
       continue
     }
     if (got.kind === 'dir' || got.kind === 'other') {
       // A keyed file that is now a directory (or a socket) is absent too.
       if (args.expected?.has(rel) === true) moved.push(rel)
       // An upstream's empty folder: a hit restores it here, so the worker has it.
-      else if (got.kind === 'dir') emptyDirs.push(rel)
+      else if (got.kind === 'dir') lay(rel, () => makeDir(rel))
       continue
     }
     // The owner-execute bit is what REAPI models; group/other add nothing a
@@ -490,22 +522,16 @@ export async function buildInputTree(args: {
         readFrom.set(digest.hash, path.join(args.workspaceRoot, rel))
       }
     }
-    const place = (): void => {
+    lay(rel, () => {
       const { node, leaf } = insertAt(rel)
       const file = { name: leaf, digest, is_executable: isExecutable }
-      if (!deferred) fromDisk.add(file)
-      node.files.set(leaf, file)
-    }
-    if (deferred) later.push(place)
-    else place()
+      if (!ofUpstream.has(rel)) fromDisk.add(file)
+      putFile(node, file)
+    })
     fileCount++
   }
 
-  // Ancestors first, so a nested graft finds the one above it to merge into.
-  const treeGrafts = [...(args.treeGrafts ?? [])].sort((a, b) =>
-    a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
-  )
-  for (const graft of treeGrafts) {
+  const placeTree = (graft: TreeGraft): void => {
     const { node, leaf } = insertAt(graft.path)
     const ours = canonicaliseTree(graft)
     const raw = { digest: ours.root, of: ours.known }
@@ -524,32 +550,34 @@ export async function buildInputTree(args: {
         raw,
         graft.path,
       )
-      continue
+      return
     }
+    node.files.delete(leaf)
+    node.symlinks.delete(leaf)
     node.rawDirs.set(leaf, raw)
   }
-  for (const place of later) place()
-  for (const graft of args.fileGrafts ?? []) {
-    const { node, leaf } = insertAt(graft.path)
-    node.files.set(leaf, { name: leaf, digest: graft.digest, is_executable: graft.isExecutable })
-    fileCount++
-  }
-  for (const graft of args.symlinkGrafts ?? []) {
-    const { node, leaf } = insertAt(graft.path)
-    node.symlinks.set(leaf, { name: leaf, target: graft.target })
-  }
-  for (const dir of [...(args.ensureDirs ?? []), ...emptyDirs]) {
-    if (dir === '') continue
-    const parts = dir.split('/')
-    let node = root
-    for (let i = 0; i < parts.length; i++) {
-      node = descend(node, parts[i]!, () => parts.slice(0, i + 1).join('/'))
+  for (const up of args.upstream ?? []) {
+    // Ancestors first, so a nested graft finds the one above it to merge into.
+    const trees = [...(up.trees ?? [])].sort((a, b) =>
+      a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
+    )
+    for (const graft of trees) placeTree(graft)
+    for (const rel of up.local ?? []) later.get(rel)?.()
+    for (const graft of up.files ?? []) {
+      const { node, leaf } = insertAt(graft.path)
+      putFile(node, { name: leaf, digest: graft.digest, is_executable: graft.isExecutable })
+      fileCount++
+    }
+    for (const graft of up.symlinks ?? []) {
+      const { node, leaf } = insertAt(graft.path)
+      putLink(node, { name: leaf, target: graft.target })
     }
   }
+  for (const dir of args.ensureDirs ?? []) if (dir !== '') makeDir(dir)
 
   const made = new Map<string, Directory>()
   const rootDigest = serialise(root, blobs, seen, made)
-  return { root: rootDigest, blobs, fileCount, shadowed, moved, known: made, readFrom }
+  return { root: rootDigest, blobs, fileCount, shadowed, moved, known: made, readFrom, behind }
 }
 
 /**

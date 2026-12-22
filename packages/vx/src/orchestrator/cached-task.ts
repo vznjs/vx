@@ -260,7 +260,8 @@ async function runMiss(
     storedCommand: secrets.text(policy.exec.command),
     stream: new AttemptStream(node, args.log),
     signal: new AttemptSignal(args, policy.timeout),
-    guard: new OutputGuard(args, policy),
+    // The one the attempts before it had: it knows what they found and changed.
+    guard: (back?.soFar?.attempt ?? 0) > 0 ? back!.from.guard : new OutputGuard(args, policy),
     sandbox: {
       violations: [],
       placeholders: [],

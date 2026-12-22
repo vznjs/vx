@@ -312,6 +312,11 @@ export interface TaskInputs {
     readonly taskId: string
     readonly hash: string
     readonly outputs: readonly string[]
+    /**
+     * Not in the task's own `dependsOn`, only below it. An output of it that is
+     * gone from this disk was taken away by a later task, as a run here finds.
+     */
+    readonly indirect?: true
   }>
   /**
    * The input files of every task this key folds, directly or through others:

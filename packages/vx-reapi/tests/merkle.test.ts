@@ -13,6 +13,7 @@ import {
   encodeDirectory,
   sha256,
   type TreeGraft,
+  type UpstreamOutputs,
 } from '../src/merkle.js'
 
 /** The tree with every file blob held: these fixtures are small, under the by-path bound. */
@@ -163,8 +164,12 @@ describe('a graft over declared inputs', () => {
     buildInputTree({
       workspaceRoot: root,
       paths: ['pkg/src/a.ts', 'pkg/src/b.ts'],
-      treeGrafts: [
-        { path: 'pkg/src', root: { files, directories: [], symlinks: [] }, children: [] },
+      upstream: [
+        {
+          trees: [
+            { path: 'pkg/src', root: { files, directories: [], symlinks: [] }, children: [] },
+          ],
+        },
       ],
     })
   const names = (tree: Awaited<ReturnType<typeof buildInputTree>>, at: string): string[] => {
@@ -242,9 +247,13 @@ describe('an upstream output nested under another upstream Tree graft', () => {
       workspaceRoot: ws,
       paths: [],
       expected: new Map(),
-      treeGrafts: [install],
-      fileGrafts: [
-        { path: 'app/node_modules/.prisma/client.js', digest: client, isExecutable: false },
+      upstream: [
+        {
+          trees: [install],
+          files: [
+            { path: 'app/node_modules/.prisma/client.js', digest: client, isExecutable: false },
+          ],
+        },
       ],
     })
     expect(listing(tree)).toEqual([
@@ -265,7 +274,9 @@ describe('an upstream output nested under another upstream Tree graft', () => {
       workspaceRoot: ws,
       paths: [],
       expected: new Map(),
-      treeGrafts: [{ path: 'app/node_modules/.prisma', root: clientDir, children: [] }, install],
+      upstream: [
+        { trees: [{ path: 'app/node_modules/.prisma', root: clientDir, children: [] }, install] },
+      ],
     })
     expect(listing(tree)).toEqual([
       'app/node_modules/.prisma/client.js',
@@ -278,7 +289,7 @@ describe('an upstream output nested under another upstream Tree graft', () => {
       workspaceRoot: ws,
       paths: ['app/node_modules/.prisma/client.js'],
       expected: new Map(),
-      treeGrafts: [install],
+      upstream: [{ trees: [install] }, { local: ['app/node_modules/.prisma/client.js'] }],
     })
     expect(listing(tree)).toEqual([
       'app/node_modules/.prisma/client.js',
@@ -293,9 +304,41 @@ describe('an upstream output nested under another upstream Tree graft', () => {
       workspaceRoot: ws,
       paths: ['lib/dist/tmp'],
       expected: new Map(),
-      treeGrafts: [install],
+      upstream: [{ trees: [install] }, { local: ['lib/dist/tmp'] }],
     })
     expect(listing(tree)).toEqual(['app/node_modules/liba/index.js', 'lib/dist/tmp/'])
+  })
+
+  it('of two tasks that write one name, the later one is read, whatever each left', async () => {
+    const digest = sha256(bytes('later'))
+    const dirOf = (name: string): Directory => ({
+      files: [{ name, digest, is_executable: false }],
+      directories: [],
+      symlinks: [],
+    })
+    await mkdir(path.join(ws, 'o'), { recursive: true })
+    await writeFile(path.join(ws, 'o', 'x'), 'here')
+    const kinds = {
+      file: [{ files: [{ path: 'o/x', digest, isExecutable: false }] }, ['o/x']],
+      link: [{ symlinks: [{ path: 'o/x', target: 't' }] }, ['o/x -> t']],
+      tree: [{ trees: [{ path: 'o/x', root: dirOf('in'), children: [] }] }, ['o/x/in']],
+      whole: [{ trees: [{ path: 'o', root: dirOf('x'), children: [] }] }, ['o/x']],
+      local: [{ local: ['o/x'] }, ['o/x']],
+    } satisfies Record<string, [UpstreamOutputs, string[]]>
+    const got: Record<string, unknown> = {}
+    const want: Record<string, unknown> = {}
+    for (const [a, [first]] of Object.entries(kinds))
+      for (const [b, [last, names]] of Object.entries(kinds)) {
+        if (a === b) continue
+        const tree = await buildInputTree({
+          workspaceRoot: ws,
+          paths: ['o/x'].filter(() => a === 'local' || b === 'local'),
+          upstream: [first, last],
+        })
+        got[`${a} then ${b}`] = listing(tree)
+        want[`${a} then ${b}`] = names
+      }
+    expect(got).toEqual(want)
   })
 
   it('a declared input under it stays beside it', async () => {
@@ -305,7 +348,7 @@ describe('an upstream output nested under another upstream Tree graft', () => {
       expected: new Map([
         ['app/node_modules/.prisma/client.js', '9a4b5e0e5f0d0f0bd2a4b8b5d3f2d6c0f36f1f7a'],
       ]),
-      treeGrafts: [install],
+      upstream: [{ trees: [install] }],
     })
     expect(listing(tree)).toEqual([
       'app/node_modules/.prisma/client.js',
@@ -345,7 +388,12 @@ describe('the input tree is canonical, and encodeDirectory is what makes it so',
     { path: 'mid.js', digest: d('m'), isExecutable: false },
   ]
   const build = (fileGrafts: typeof grafts) =>
-    buildInputTree({ workspaceRoot: root, paths: ['a/one.txt'], ensureDirs: [''], fileGrafts })
+    buildInputTree({
+      workspaceRoot: root,
+      paths: ['a/one.txt'],
+      ensureDirs: [''],
+      upstream: [{ files: fileGrafts }],
+    })
 
   it('graft ORDER does not move the tree digest', async () => {
     const forward = await build(grafts)

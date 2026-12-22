@@ -89,6 +89,8 @@ export async function decomposeOutputDir(
     }
     out.directories.push({ path: at, tree_digest: blob.digest })
   }
+  /** The first folder the Tree names and does not hold. */
+  let absent: string | undefined
   /** True: every entry is an output, and none is in `out` yet. */
   const split = (dir: Directory, at: string): boolean => {
     if (dir.files.length + dir.symlinks.length + dir.directories.length === 0) {
@@ -101,6 +103,7 @@ export async function decomposeOutputDir(
     for (const d of dir.directories) {
       const child = byDigest.get(d.digest.hash)
       const childAt = joinRel(at, d.name)
+      if (child === undefined) absent ??= childAt
       if (child !== undefined && split(child, childAt)) {
         below.push({ dir: child, at: childAt, hash: d.digest.hash })
       } else all = false
@@ -117,7 +120,12 @@ export async function decomposeOutputDir(
     for (const b of below) emit(b.dir, b.at, b.hash)
     return false
   }
-  if (split(tree.root, entry.path)) return whole
+  const isWhole = split(tree.root, entry.path)
+  if (absent !== undefined) {
+    warn(`[vx] vx-reapi: the Tree for ${entry.path} lacks its folder ${absent} — not recorded`)
+    return null
+  }
+  if (isWhole) return whole
 
   // Upload the Tree blobs the new entries point at: one probe for all, the
   // small ones batched, one past the batch limit streamed. One probe and write

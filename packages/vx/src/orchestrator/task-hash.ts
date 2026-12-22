@@ -560,6 +560,7 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
         ? []
         : [{ taskId: u.node.id, hash: u.hash, projectDir: u.node.projectDir }],
     )
+    const direct = new Set(expandGroupUpstream(args.upstream).map((u) => u.node.id))
     const rows = args.cache.memo.loadOutputFilesBatch(graft.map((g) => g.hash))
     return graft.map((g) => {
       const found = onDisk?.get(g.taskId)
@@ -575,7 +576,12 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
               : path.join(g.projectDir, r.path),
           ),
         )
-      return { taskId: g.taskId, hash: g.hash, outputs }
+      return {
+        taskId: g.taskId,
+        hash: g.hash,
+        outputs,
+        ...(direct.has(g.taskId) ? {} : { indirect: true as const }),
+      }
     })
   }
   let upstream: TaskInputs['upstream'] | undefined
