@@ -1336,6 +1336,7 @@ export function excludeDependencies(
 export function outputsOverlap(rawA: string, rawB: string): boolean {
   // Each brace alternative on its own: the checks read a brace as one opaque
   // segment.
+  if (!rawA.includes('{') && !rawB.includes('{')) return overlapOne(rawA, rawB)
   const as = braceAlternatives(rawA)
   const bs = braceAlternatives(rawB)
   if (as.length === 1 && bs.length === 1) return overlapOne(rawA, rawB)
@@ -1357,7 +1358,32 @@ export function outputCovers(glob: string, file: string): boolean {
   )
 }
 
+/**
+ * The folder every path of `raw` is in, or null where the text cannot tell.
+ * Kept: a mapper asks every output against every task's, and reading the two
+ * patterns again was all its time at 800 tasks in one project.
+ */
+const foldersOf = new Map<string, string | null>()
+const FOLDERS_KEPT = 20_000
+
+function folderOf(raw: string): string | null {
+  let folder = foldersOf.get(raw)
+  if (folder === undefined) {
+    const prefix = staticPrefix(raw)
+    folder = /^[!/]|^\.?$|(^|\/)\.\.(\/|$)/.test(prefix) ? null : prefix
+    if (foldersOf.size >= FOLDERS_KEPT) foldersOf.clear()
+    foldersOf.set(raw, folder)
+  }
+  return folder
+}
+
 function overlapOne(rawA: string, rawB: string): boolean {
+  const fa = folderOf(rawA)
+  const fb = folderOf(rawB)
+  if (fa !== null && fb !== null && fa !== fb) {
+    const [short, long] = fa.length < fb.length ? [fa, fb] : [fb, fa]
+    if (long[short.length] !== '/' || !long.startsWith(short)) return false
+  }
   for (const a of asTrees([rawA])) {
     for (const b of asTrees([rawB])) {
       const la = literalPath(a)
