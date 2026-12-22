@@ -57,7 +57,7 @@ import { resetSandbox } from '../sandbox/index.js'
 import { DeferredOutputs } from './deferred-outputs.js'
 import { encodeOutputLog } from './output-log.js'
 import { keepKeyRowsOf, setRunTimeout, workspaceCleanOf } from './task-hash.js'
-import { markSecretRows } from './miss-inputs.js'
+import { markSecretRows, sayUnmatchedInputs } from './miss-inputs.js'
 import { resolveDownloadModes } from './download-policy.js'
 import { trailable, TrailingOutputs } from './trailing-outputs.js'
 import {
@@ -914,10 +914,28 @@ async function runOnBus(
     ? undefined
     : new Map<string, { node: TaskNode; rows: TaskInputComponent[] }>()
   let envMask: ReturnType<typeof secretMask> | undefined
+  const rowsKept = (hash: string): boolean => {
+    if (keyRows.has(hash)) return true
+    try {
+      return keyRowsKept(indexDb(prepared.localCache), hash)
+    } catch {
+      // History is observability: an unreadable one describes nothing more.
+      return true
+    }
+  }
   keepKeyRowsOf(prepared.hashCache, {
     all: ingestRows !== undefined && prepared.hasRemoteLayer,
     take: (node, hash, rows) => {
       if (node.config.exec !== undefined) return void ingestRows?.set(hash, { node, rows })
+      if (!rowsKept(hash)) {
+        const files = rows.filter((r) => r.kind === 'file')
+        sayUnmatchedInputs(
+          node,
+          files.map((r) => ({ path: r.name })),
+          prepared.workspaceRoot,
+          log,
+        )
+      }
       // One mask for the run: a no-op's rows name no `exec.env`.
       if (envMask === undefined) envMask = secretMask([process.env], undefined)
       markSecretRows(rows, undefined, { mask: envMask })
@@ -1495,15 +1513,7 @@ async function runOnBus(
         return false
       }
     }
-    scope.keyRowsKept = (hash) => {
-      if (keyRows.has(hash)) return true
-      try {
-        return keyRowsKept(indexDb(prepared.localCache), hash)
-      } catch {
-        // History is observability: an unreadable one describes nothing more.
-        return true
-      }
-    }
+    scope.keyRowsKept = rowsKept
     if (ingestRows !== undefined) scope.dropKeyRows = (hash) => void ingestRows.delete(hash)
     scope.keepKeyRows = (hash, rows) => keyRows.set(hash, rows)
     if (taskTimeoutDefault !== undefined) scope.timeout = taskTimeoutDefault
