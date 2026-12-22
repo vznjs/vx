@@ -2060,5 +2060,10 @@
   "affected/added-dependency-selects-only-its-project": "major",
   "inputs/worktree-under-an-ignored-folder-edit-reruns": "critical",
   "cache/task-copying-beside-the-workspace-replays": "major",
-  "env/command-exit-trap-sees-the-status": "critical"
+  "env/command-exit-trap-sees-the-status": "critical",
+  "sandbox/root-generator-into-a-package-rebuilds-it": "critical",
+  "sandbox/file-checks-beside-background-jobs-hold": "critical",
+  "sandbox/dependency-folder-link-beside-excluded-files-readable": "major",
+  "sandbox/dependency-output-of-many-files-beside-excluded-ones-readable": "major",
+  "sandbox/granted-port-without-a-server-is-closed": "critical"
 }

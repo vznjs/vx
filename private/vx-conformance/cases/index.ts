@@ -44,6 +44,7 @@ import hardeningFixes from './hardening-fixes.ts'
 import recentFixes from './recent-fixes.ts'
 import runGuards from './run-guards.ts'
 import runModes from './run-modes.ts'
+import sandboxExact from './sandbox-exact.ts'
 import sandbox from './sandbox.ts'
 import viteTaskE2eA from './vite-task-e2e-a.ts'
 import viteTaskE2eB from './vite-task-e2e-b.ts'
@@ -122,6 +123,7 @@ export const CASES: Case[] = [
   ...runModes,
   ...runGuards,
   ...sandbox,
+  ...sandboxExact,
   ...watch,
   ...viteTaskE2eA,
   ...viteTaskE2eB,

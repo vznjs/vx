@@ -515,6 +515,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'sandbox-grant-ancestors.unsafe',
     'sandbox-grant-remove.unsafe',
     'sandbox-grant-through-link.unsafe',
+    'sandbox-grants-hold.unsafe',
     'sandbox-grants.unsafe',
     'sandbox-helper-env.unsafe',
     'sandbox-hermetic.unsafe',
