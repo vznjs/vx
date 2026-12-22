@@ -8,3 +8,7 @@ t('realpathSync(dir)',()=>fs.realpathSync(s));t('realpathSync.native(dir)',()=>f
 t('rmSync force',()=>fs.rmSync(f,{force:true}));t('unlinkSync',()=>fs.unlinkSync(f));t('rmdirSync',()=>fs.rmdirSync(s));fs.chmodSync('/tmp/q'+m,0o755);try{fs.chmodSync(s,0o700);console.log('still there',fs.readdirSync(s))}catch{console.log('gone')}}
 X
 bun /tmp/p.mjs
+VX="$PWD/packages/vx/src/bin.ts"
+go() { echo "#### $1"; for s in 1 2 3 4 5 6; do python3 mac-watch/macout.py "$VX" "$2" $s 30 2>&1 | cut -c1-1500 & [ $((s%3)) = 0 ] && wait; done; wait; }
+mkdir -p /tmp/plain; go "the Mac's own disk" /tmp/plain
+for f in ExFAT "Case-sensitive APFS" "HFS+J" ; do n=$(echo "$f" | tr -dc A-Za-z | cut -c1-8); hdiutil create -size 600m -fs "$f" -volname "$n" "/tmp/$n.dmg" >/dev/null 2>&1; hdiutil attach "/tmp/$n.dmg" >/dev/null 2>&1; go "$f" "/Volumes/$n"; done
