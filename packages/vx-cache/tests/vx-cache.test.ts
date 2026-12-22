@@ -485,11 +485,11 @@ describe('VxCacheLayer', () => {
     const said: string[] = []
     c.warn = (m) => said.push(m)
     expect(await c.put('ee55', new Blob([new Uint8Array(65)]), { durationMs: 1 })).toEqual({
-      refused: "65 bytes, over the server's upload limit of 64",
+      refused: "65 bytes, over the server's upload limit of 64 bytes (MAX_UPLOAD_BYTES)",
     })
     const before = srv.seen.length
     expect(await c.put('ee56', new Blob([new Uint8Array(65)]), { durationMs: 1 })).toEqual({
-      refused: "65 bytes, over the server's upload limit of 64",
+      refused: "65 bytes, over the server's upload limit of 64 bytes (MAX_UPLOAD_BYTES)",
     })
     expect(srv.seen.length).toBe(before)
     expect(said).toEqual([
@@ -640,7 +640,7 @@ describe("the server's limits", () => {
       expect([lookups[0], ...lookups.slice(1).sort((a, b) => a - b)]).toEqual([3, 1, 2])
       handle = made(2, 4)
       expect(await c.put('b1', new Blob(['12345']), { durationMs: 1 })).toEqual({
-        refused: "5 bytes, over the server's upload limit of 4",
+        refused: "5 bytes, over the server's upload limit of 4 bytes (MAX_UPLOAD_BYTES)",
       })
       // Refused again (a limit that names less than it takes): sent once more, no further.
       const refusing = createCacheServer({
@@ -666,7 +666,7 @@ describe("the server's limits", () => {
       expect(open).toBe(0)
       expect(lookups).toEqual([3, 1, 1, 1])
       expect(await c.put('b2', new Blob(['12345']), { durationMs: 1 })).toEqual({
-        refused: "5 bytes, over the server's upload limit of 4",
+        refused: "5 bytes, over the server's upload limit of 4 bytes (MAX_UPLOAD_BYTES)",
       })
       expect(said).toEqual([
         "[vx] vx-cache: an entry packs to 5 bytes, over the server's upload limit of 4 bytes (MAX_UPLOAD_BYTES): not uploaded",
