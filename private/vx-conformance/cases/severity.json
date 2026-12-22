@@ -2082,5 +2082,7 @@
   "cache/finder-output-two-packages-down-changed-mid-run-not-replayed": "critical",
   "cache/finder-direct-output-changed-mid-run-not-replayed": "critical",
   "watch/finder-edit-undone-mid-cycle-reruns": "major",
-  "watch/finder-file-added-and-gone-mid-cycle-reruns": "major"
+  "watch/finder-file-added-and-gone-mid-cycle-reruns": "major",
+  "cache/finder-server-source-edited-mid-test-not-replayed": "critical",
+  "cache/finder-server-source-unedited-mid-test": "critical"
 }

@@ -446,6 +446,55 @@ const distRewritten = (id: string, title: string, deep: boolean) =>
     ],
   })
 
+/** A dev server's source edited while a cached e2e test behind it runs, and put back once the run is over. */
+const serverEdited = (id: string, title: string, edited: boolean) =>
+  defineCase({
+    id,
+    category: 'cache',
+    kind: 'correctness',
+    title,
+    why: 'A dev server reloads its source on every save, so a test running against it sees the edit. Stored under the source from before, the result comes back once the edit is undone or stashed, for code that was never tested.',
+    from: ['persistent', 'upstream-input-moved'],
+    needs: ['persistent'],
+    workspace: {
+      projects: {
+        web: {
+          tasks: { dev: { command: 'sleep 60', persistent: true, inputs: ['src/**'] } },
+          files: { 'src/a.txt': 'old\n' },
+        },
+        app: {
+          deps: ['web'],
+          tasks: {
+            e2e: {
+              command: `mkdir -p dist ../../${MEET} && touch ../../${MEET}/started && ${hold('changed')} && cat ../web/src/a.txt > dist/o.txt`,
+              dependsOn: ['web#dev'],
+              inputs: ['src/**'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'src/a.txt': 'x\n', '.gitignore': 'dist/\n' },
+        },
+        editor: {
+          tasks: {
+            e2e: {
+              command: `mkdir -p ../../${MEET} && ${hold('started')} && ${edited ? "printf 'new\\n' > ../web/src/a.txt && " : ''}touch ../../${MEET}/changed`,
+              cache: false,
+            },
+          },
+        },
+      },
+    },
+    steps: [
+      { run: 'e2e', expect: { exit: 0, files: { [APP]: edited ? 'new\n' : 'old\n' } } },
+      { write: { 'packages/web/src/a.txt': 'old\n', 'packages/app/dist': null } },
+      {
+        run: 'e2e',
+        projects: ['app'],
+        expect: { exit: 0, files: { [APP]: 'old\n' } },
+      },
+    ],
+  })
+
 export default [
   reaches(
     'cache/finder-uncached-generator-behind-a-commandless-build',
@@ -569,6 +618,17 @@ export default [
   distRewritten(
     'cache/finder-direct-output-changed-mid-run-not-replayed',
     'A package’s build rewritten while an app bundles it does not come back in the app',
+    false,
+  ),
+  serverEdited(
+    'cache/finder-server-source-edited-mid-test-not-replayed',
+    'A dev server’s source edited while a test runs against it: the test’s result does not come back for the old source',
+    true,
+  ),
+  // The control: nobody edits.
+  serverEdited(
+    'cache/finder-server-source-unedited-mid-test',
+    'A test against a dev server whose source nobody edits gives the same result again',
     false,
   ),
 ]
