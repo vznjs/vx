@@ -9,9 +9,9 @@ jobs:
   mac:
     strategy: { fail-fast: false, matrix: { os: [macos-15, macos-latest] } }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v5
         with: { persist-credentials: false }
       - run: bash mac-watch/again.sh
-# 1797926072
+# 1797926887
