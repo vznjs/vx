@@ -469,24 +469,33 @@ export function sealOrchestrator(
    */
   const admitted = new Set<string>()
   /**
-   * Joins whose check could not run (GitHub's token endpoint or keys out of
-   * reach), tried again off the poll until `checkFor.ms` has passed: one
-   * such minute refused two healthy workers of a run (2026-11-30). A retry
-   * awaited in the poll held every admitted worker's messages for its 25 s.
+   * Joins whose token is being checked, off the poll: awaited there, each held
+   * every admitted worker's messages, 20 joining together for 2 s. One whose
+   * check could not run (GitHub's token endpoint or keys out of reach) is
+   * tried again until `checkFor.ms` has passed: one such minute refused two
+   * healthy workers of a run (2026-11-30).
    */
   const later = new Map<string, { b: Joined; since: number }>()
-  /** Retries settled, taken up by the next poll. */
+  /** Checks settled, taken up by the poll, which one ends early (`wake`). */
   const settled: { b: Joined; since: number; got: Admitted | Unchecked }[] = []
+  let wake: AbortController | undefined
+  let checking = 0
+  const check = (b: Joined, since: number): void => {
+    checking++
+    void admit(b.info ?? {})
+      .catch(unchecked)
+      .then((got) => {
+        checking--
+        settled.push({ b, since, got })
+        wake?.abort()
+      })
+  }
   const retry = (b: Joined, since: number): void => {
     later.set(b.id, { b, since })
     // Its worker hears this side, and beats so this side hears it: unsaid, both lost the other in 4 heartbeats.
     void me.send(b.id, { type: 'wait' }).catch(unsent('wait', b.id))
     setTimeout(() => {
-      if (!later.has(b.id)) return
-      void admit(b.info ?? {}).then(
-        (got) => settled.push({ b, since, got }),
-        (err: unknown) => settled.push({ b, since, got: unchecked(err) }),
-      )
+      if (later.has(b.id)) check(b, since)
     }, checkFor.againMs).unref()
   }
   /** A worker's first message, read: its info, and this side's answer. */
@@ -545,7 +554,7 @@ export function sealOrchestrator(
       const joined = async (
         b: Joined,
         since: number,
-        read?: Admitted | Unchecked,
+        checked?: { got: Admitted | Unchecked },
       ): Promise<void> => {
         const id = b.id
         if (sessions.has(id)) return
@@ -553,7 +562,11 @@ export function sealOrchestrator(
         let got: Admitted | Unchecked | string
         if (admitted.has(first as string))
           got = 'its join was the relay’s replay of another worker’s'
-        else got = read ?? (await admit(b.info ?? {}).catch(unchecked))
+        else if (checked === undefined && proof.psk === undefined) {
+          later.set(id, { b, since })
+          return check(b, since)
+        } else
+          got = checked === undefined ? await admit(b.info ?? {}).catch(unchecked) : checked.got
         if (got instanceof Unchecked) {
           if (got.outage && performance.now() - since < checkFor.ms) return retry(b, since)
           // A check that could not run is no mismatch: it was refused as
@@ -574,40 +587,56 @@ export function sealOrchestrator(
         await me.send(id, got.hello).catch(unsent('hello', id))
         out.push({ from: 'relay', body: { ...b, info: got.info } })
       }
-      for (const { b, since, got } of settled.splice(0)) {
-        if (later.get(b.id)?.since !== since) continue
-        later.delete(b.id)
-        await joined(b, since, got)
-      }
-      for (const m of await me.poll(signal)) {
-        if (m.from === 'relay') {
-          const b = m.body as { type?: string; id?: string; info?: Record<string, unknown> | null }
-          if (b.type === 'joined') {
-            // One already waiting on its check keeps its first minute.
-            if (!later.has(b.id!)) await joined(b as Joined, performance.now())
+      let read = false
+      for (;;) {
+        for (const { b, since, got } of settled.splice(0)) {
+          if (later.get(b.id)?.since !== since) continue
+          later.delete(b.id)
+          await joined(b, since, { got })
+        }
+        // A join this poll read is its to answer.
+        if (out.length > 0 || (read && (checking === 0 || signal?.aborted === true))) return out
+        if (later.size > 0) wake = new AbortController()
+        const until =
+          wake === undefined
+            ? signal
+            : AbortSignal.any([wake.signal, ...(signal === undefined ? [] : [signal])])
+        const messages = await me.poll(until).finally(() => (wake = undefined))
+        for (const m of messages) {
+          if (m.from === 'relay') {
+            const b = m.body as {
+              type?: string
+              id?: string
+              info?: Record<string, unknown> | null
+            }
+            if (b.type === 'joined') {
+              // One already waiting on its check keeps its first minute.
+              if (!later.has(b.id!)) await joined(b as Joined, performance.now())
+              continue
+            }
+            if (b.type === 'lost') {
+              sessions.delete(b.id!)
+              later.delete(b.id!)
+            }
+            out.push(m)
             continue
           }
-          if (b.type === 'lost') {
-            sessions.delete(b.id!)
-            later.delete(b.id!)
+          // One from a worker already gone is dropped; one that does not open
+          // loses its worker, whose tasks run again elsewhere.
+          const s = sessions.get(m.from)
+          if (s === undefined) continue
+          const body = await s.open(m.body)
+          if (body === REPLAY) continue
+          if (body === undefined) {
+            sessions.delete(m.from)
+            out.push({ from: 'relay', body: { type: 'lost', id: m.from } })
+            continue
           }
-          out.push(m)
-          continue
+          for (const one of body) out.push({ from: m.from, body: one })
         }
-        // One from a worker already gone is dropped; one that does not open
-        // loses its worker, whose tasks run again elsewhere.
-        const s = sessions.get(m.from)
-        if (s === undefined) continue
-        const body = await s.open(m.body)
-        if (body === REPLAY) continue
-        if (body === undefined) {
-          sessions.delete(m.from)
-          out.push({ from: 'relay', body: { type: 'lost', id: m.from } })
-          continue
-        }
-        for (const one of body) out.push({ from: m.from, body: one })
+        read = true
+        if (messages.length === 0) await Bun.sleep(0)
       }
-      return out
     },
     remove: (worker) => me.remove(worker),
     leave: () => me.leave(),

@@ -26,6 +26,8 @@ export interface RecordedWorker {
    * own use is measured, then its machine's cores less that use (`heard`).
    */
   cores: number
+  /** The most `cores` was. */
+  most?: number
   /** Its declared cores, held to its machine's: what the user said its tasks have. */
   readonly given: number
   readonly memory: number
@@ -81,6 +83,8 @@ interface Drift {
   readonly sending: number
   /** From a dependency's end on its worker to the run handing over the task that waited on it: its files coming to this machine. */
   readonly home: number
+  /** From a task first handed over to its last attempt: its attempts that failed or were lost. */
+  readonly failed: number
   /** Waiting on an uncached dependency made again for it: its files lay on a worker that left or stayed full. */
   readonly again: number
   /** The run's time after its last task. */
@@ -125,10 +129,10 @@ export class RunReport<W extends RecordedWorker> {
   >()
   /** Each uncached task made again for a dependant: from its ask to its end, each time. */
   protected readonly madeAgain = new Map<string, [number, number][]>()
-  /** Each task a worker ran: when it joined the queue, was sent, began and ended, and when its worker joined. */
+  /** Each task a worker ran: when it was first handed over, last joined the queue, was sent, began and ended, and when its worker joined. */
   protected readonly timeline = new Map<
     string,
-    { queued: number; sent: number; began: number; end: number; joined: number }
+    { first: number; queued: number; sent: number; began: number; end: number; joined: number }
   >()
   /** Each time the run asked for workers: when, how many, for which work, ending when. */
   protected readonly asks: {
@@ -413,6 +417,7 @@ export class RunReport<W extends RecordedWorker> {
       room: 0,
       sending: 0,
       home: 0,
+      failed: 0,
       again: 0,
       after: Math.max(0, until - this.timeline.get(id)!.end),
     }
@@ -450,7 +455,8 @@ export class RunReport<W extends RecordedWorker> {
       // The run hands a task over once its dependencies' files are on this
       // machine (main f04866b: 4.4 s of 6.0 s past the ideal, and no part
       // named it).
-      if (next !== undefined) out.home += Math.max(0, l.queued - this.timeline.get(next)!.end)
+      if (next !== undefined) out.home += Math.max(0, l.first - this.timeline.get(next)!.end)
+      out.failed += l.queued - l.first
       id = next
     }
     return out
@@ -481,14 +487,21 @@ export class RunReport<W extends RecordedWorker> {
    * joined, as many of each as joined.
    */
   private shapes(sizes: readonly Size[]): Size[] {
-    if (sizes.length > 0) return [...sizes]
+    // The cores its workers had, once measured, where more than declared.
+    if (sizes.length > 0) {
+      const most = new Map<string, number>()
+      for (const a of [...this.workers.values(), ...this.gone])
+        if (a.declared !== undefined)
+          most.set(a.declared.size, Math.max(most.get(a.declared.size) ?? 0, a.most ?? 0))
+      return sizes.map((s) => ({ ...s, cpu: Math.max(s.cpu, most.get(s.name) ?? 0) }))
+    }
     const by = new Map<string, Size>()
     for (const a of [...this.workers.values(), ...this.gone]) {
       const name = `${a.given}c/${a.platform ?? ''}`
       by.set(name, {
         name,
         max: (by.get(name)?.max ?? 0) + 1,
-        cpu: a.given,
+        cpu: Math.max(a.given, a.most ?? 0),
         memory: a.memory,
         platform: a.platform,
       })
@@ -522,7 +535,8 @@ export class RunReport<W extends RecordedWorker> {
               endMs: Math.round(r.from + f.endMs),
               workers: f.fleet.map((w) => ({
                 count: w.count,
-                cores: w.cores,
+                // As declared, which is what the reader sets.
+                cores: sizes.find((s) => s.name === w.size)?.cpu ?? w.cores,
                 memoryBytes: w.memory,
                 ...(w.platform === undefined ? {} : { platform: bare(w.platform) }),
                 ...(w.size === undefined || sizes.length === 0 ? {} : { size: w.size }),
@@ -890,6 +904,7 @@ function driftRow(
       ['waiting for room', d.room],
       ['sending inputs', d.sending],
       ['files coming home', d.home],
+      ['failed attempts', d.failed],
       ['a dependency made again', d.again],
       ['after the last task', d.after],
     ] as const

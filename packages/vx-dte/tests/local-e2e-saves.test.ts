@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
+import { shared } from '../src/worker.js'
 import { CORE_BIN, CORE_INDEX, DTE, LOCAL, root, setup, teardown, vx } from './local-e2e-fixture.ts'
 
 beforeEach(setup)
@@ -387,3 +388,24 @@ export default { plugins: [
     await rm(away, { recursive: true, force: true })
   }
 }, 90_000)
+
+// Each reads the whole index, whatever the project's size: four a task cost
+// 68 ms in a repository of 100,000 files.
+it('asks git for the checkout’s edits once for all tasks that wait on the answer', async () => {
+  let asks = 0
+  const over: ((n: number) => void)[] = []
+  const ask = shared(() => {
+    asks++
+    return new Promise<number>((r) => over.push(r))
+  })
+  const first = ask()
+  // Begun before they asked, the first may have missed their files.
+  const waiting = [ask(), ask(), ask()]
+  expect(asks).toBe(1)
+  over[0]!(1)
+  expect(await first).toBe(1)
+  await Bun.sleep(0)
+  expect(asks).toBe(2)
+  over[1]!(2)
+  expect(await Promise.all(waiting)).toEqual([2, 2, 2])
+})

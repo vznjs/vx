@@ -120,7 +120,7 @@ It asks which tasks main runs, then which a pull request runs (main's by default
 
 2. Commit the two workflows, `.vx/workspace.ts` and the lock files.
 
-3. Push.
+3. Push, and merge `vx-worker.yml` to your default branch first: GitHub starts a workflow only once it is there.
 
 </Steps>
 
@@ -200,7 +200,9 @@ Each machine's fields (`max`, `cpu`, `memory`, `platform`, `runsOn`): [Give heav
 
 #### What `vx dte init` writes
 
-- `ci.yml` runs `vx run`; `vx-worker.yml` runs each worker. Run it again with `--force` after you change `workers`.
+- `ci.yml` runs `vx run`; `vx-worker.yml` runs each worker. Run it again after you change `workers`: it writes the new sizes and keeps your own steps.
+- With `sandbox()` declared, workers install [the sandbox](../../sandboxing/sandbox-on-ci/) first.
+- A pull request from a fork or Dependabot gets no token from GitHub, so its run can't be distributed: it fails and says so.
 - It prints the `ALLOW` line naming both workflows. The relay accepts only them.
 
 </Deeper>

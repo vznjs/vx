@@ -12,7 +12,7 @@ import {
   thrownMessage,
 } from '../util/index.js'
 import type { RemoteKeyTraffic, RemoteTraffic } from './cache.js'
-import type { Uploaded } from './layer.js'
+import { NeverSent, type Uploaded } from './layer.js'
 import type { ArtifactInfo, RemoteCacheLayer } from './layered-cache.js'
 
 /**
@@ -144,6 +144,8 @@ export class RemoteLane {
   private readonly distrusted = new Set<string>()
   /** Keys another machine of the run saved where this one reads (`savedByRun`). */
   private readonly savedElsewhere = new Set<string>()
+  /** Keys whose bytes this remote can never take, each with why. */
+  readonly refused = new Map<string, string>()
 
   /**
    * A remote the run writes but does not read (`--force`): which up-front keys
@@ -469,9 +471,10 @@ export class RemoteLane {
         release = got.release
         if (known) this.remote.missing?.(hash)
         const meta = distrusted ? { ...about, replace: true as const } : about
-        const put = await this.asked('put', () => this.remote.put(hash, got.body, meta))
-        if (put === false) return
-        if (put === 'held') return void (holds = 'held')
+        const answer = await this.asked('put', () => this.remote.put(hash, got.body, meta))
+        if (answer === false) return
+        if (answer === 'held') return void (holds = 'held')
+        if (typeof answer === 'object') return void this.refused.set(hash, answer.refused)
         holds = true
         tally.count++
         tally.bytes += got.body.size
@@ -479,6 +482,7 @@ export class RemoteLane {
         key.landed = true
       } catch (err) {
         tally.failed++
+        if (err instanceof NeverSent) this.refused.set(hash, err.message)
         this.report('upload', hash, err)
       } finally {
         await release?.()

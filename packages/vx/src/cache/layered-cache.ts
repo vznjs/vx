@@ -217,14 +217,16 @@ export interface RemoteCacheLayer {
    * `replace`: the remote's copy did not read back, so these bytes go over it;
    * a wire that cannot overwrite returns `false`. `false`: nothing was sent and
    * nothing failed, so no upload is counted. `'held'`: the remote keeps the copy
-   * it had, maybe another build's, and no upload is counted. `taskId`: the
-   * task a message names; absent on what is no task's entry.
+   * it had, maybe another build's, and no upload is counted. `{ refused }`: not
+   * sent either, and this artifact never can be, the reason given (over the
+   * server's upload limit). `taskId`: the task a message names; absent on what
+   * is no task's entry.
    */
   put(
     hash: string,
     body: Blob,
     meta: { durationMs: number; taskId?: string; replace?: true },
-  ): Promise<void | false | 'held'>
+  ): Promise<void | false | 'held' | { readonly refused: string }>
   /**
    * The run found `hash` in no remote and a `put` follows: a wire that checks
    * before writing may skip that request.
@@ -401,9 +403,13 @@ export class LayeredCache implements CacheLayer {
     return this.asRemote(hash, materialized)
   }
 
+  copyOf(hash: string): Promise<string | undefined> {
+    return this.local.copyOf(hash)
+  }
+
   async getSaved(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null> {
     const here = await this.local.getIngested(hash)
-    if (here) {
+    if (here && (ctx?.copy === undefined || (await this.local.copyOf(hash)) === ctx.copy)) {
       for (const lane of this.lanes) if (lane.write) lane.savedByRun(hash)
       return here
     }
@@ -734,12 +740,31 @@ export class LayeredCache implements CacheLayer {
 
   /**
    * True once a remote the run reads holds `hash`, uploading the local entry
-   * where none does. A DTE worker restores from remotes alone, so a hit only
-   * this cache held would fail its dependant there.
+   * where none does, to one it only writes too. A DTE worker restores from
+   * remotes alone, so a hit only this cache held would fail its dependant there.
    */
   async share(hash: string): Promise<boolean> {
     for (const lane of this.readable) if ((await lane.has(hash)) !== null) return true
     return this.upload(hash, false)
+  }
+
+  /**
+   * `share` for a run that writes no remote: under a key of its own, so what
+   * the policy keeps from other runs stays kept, as `getSaved` reads past it.
+   */
+  async shareAs(hash: string, as: string): Promise<boolean> {
+    const entry = await this.local.getIngested(hash)
+    if (entry === null) return false
+    const about = { durationMs: entry.durationMs, taskId: entry.taskId }
+    return this.uploadTo(this.lanes, as, about, () => this.local.pinArtifactAs(hash, as))
+  }
+
+  refused(hash: string): string | undefined {
+    for (const lane of this.lanes) {
+      const why = lane.refused.get(hash)
+      if (why !== undefined) return why
+    }
+    return undefined
   }
 
   /** `share`, over a remote copy another machine of the run found corrupt. */
@@ -748,16 +773,23 @@ export class LayeredCache implements CacheLayer {
   }
 
   private async upload(hash: string, over: boolean): Promise<boolean> {
-    const lanes = this.readable.filter((l) => l.write)
+    const lanes = this.lanes.filter((l) => l.write)
     if (lanes.length === 0) return false
     const entry = await this.local.getIngested(hash)
     if (entry === null) return false
     if (over) for (const lane of lanes) lane.distrust(hash)
     const about = { durationMs: entry.durationMs, taskId: entry.taskId }
+    return this.uploadTo(lanes, hash, about, () => this.local.pinArtifact(hash))
+  }
+
+  private async uploadTo(
+    lanes: readonly RemoteLane[],
+    hash: string,
+    about: { durationMs: number; taskId?: string },
+    body: () => Promise<{ body: Blob; release: () => Promise<void> }>,
+  ): Promise<boolean> {
     const held = await Promise.all(
-      lanes.map((l) =>
-        l.upload(hash, about, () => this.local.pinArtifact(hash), this.local.uploads),
-      ),
+      lanes.map((l) => l.upload(hash, about, body, this.local.uploads)),
     )
     return held.some((h) => h !== false)
   }

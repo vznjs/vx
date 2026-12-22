@@ -222,6 +222,9 @@ describe('package boundaries', () => {
       'pruneOrphanPersistentNotes',
       'quoteTsLiteral',
       'reachDigests',
+      // Widened 2026-12-22: a worker says which folder a wildcard output
+      // left out, in core's words.
+      'reachedFolders',
       // Stream F: a plugin factory refuses a misspelt option, as core
       // refuses an unknown config field.
       'refuseUnknownOptions',
@@ -245,6 +248,7 @@ describe('package boundaries', () => {
       // Widened 2026-10-15: plugins draw output with core's components, so
       // every surface shares one look (M: logs are designed like UI).
       'ui',
+      'wholeTreeOf',
       // Widened (X-112): `@vzn/vx-reapi` and the executor example joined the
       // args after `--` on their own, and lost them where the local
       // executor kept them (a trailing comment).
@@ -252,6 +256,9 @@ describe('package boundaries', () => {
       // A distributed executor's worker runs a task as the local floor
       // would: sandbox, capture, probes and package manager of its machine.
       'workerRuntime',
+      // Widened 2026-12-22: a worker starts from the committed outputs the
+      // key folds (`ExecuteRequest.committedOutputs`).
+      'writeIndexBlobs',
     ]
     expect(actual).toEqual(expected)
   })

@@ -23,6 +23,7 @@ export {
 export { sandboxConfigRefusal } from '../sandbox/index.js'
 export { isPlaceholder } from '../util/index.js'
 export { missingOutputs } from './attempt-outputs.js'
+export { reachedFolders, wholeTreeOf } from './miss-save.js'
 export { outputsMissingFacts } from './attempt.js'
 export { affectedTaskProjects } from './affected-tasks.js'
 export { applyGraphStage } from './graph-stage.js'

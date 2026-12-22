@@ -1,6 +1,8 @@
 // The relay client's dials: how long it tries a relay that answers nothing,
 // and what it says when it gives up.
 
+import { createServer } from 'node:http'
+import { connect } from 'node:net'
 import { afterEach, expect, it } from 'bun:test'
 import { serveRelay } from '@vzn/vx-dte-server'
 import { join } from '../src/wire.js'
@@ -80,4 +82,69 @@ it('names the run another orchestrator already runs', async () => {
   expect((err as Error).message).toBe(
     `another orchestrator already runs ${R} on the relay: give each run its own VX_DTE_RUN`,
   )
+})
+
+// Bun's WebSocket reads no proxy variable: on a network that lets nothing
+// out but its proxy, no run reached its relay.
+it('reaches the relay through the proxy the environment names, NO_PROXY’s hosts aside', async () => {
+  const relay = serveRelay({ hostname: '127.0.0.1', port: 0 })
+  servers.push(relay)
+  const { port } = new URL(relay.url)
+  const asked: string[] = []
+  const proxy = createServer().on('connect', (req, client, head) => {
+    asked.push(req.url!)
+    const up = connect(Number(port), '127.0.0.1', () => {
+      client.write('HTTP/1.1 200 OK\r\n\r\n')
+      up.write(head)
+      up.pipe(client).pipe(up)
+    })
+    for (const s of [up, client]) s.on('error', () => s.destroy())
+  })
+  await new Promise<void>((ok) => proxy.listen(0, '127.0.0.1', ok))
+  const names = ['http_proxy', 'HTTP_PROXY', 'no_proxy', 'NO_PROXY']
+  const was = names.map((n) => [n, process.env[n]] as const)
+  for (const n of names) delete process.env[n]
+  try {
+    process.env['HTTP_PROXY'] = `http://127.0.0.1:${(proxy.address() as { port: number }).port}`
+    const a = await join(`http://relay.corp:${port}`, R, 'orchestrator', null, undefined)
+    await a.leave()
+    expect(asked).toEqual([`relay.corp:${port}`])
+    process.env['NO_PROXY'] = '127.0.0.1'
+    const b = await join(relay.url, crypto.randomUUID(), 'orchestrator', null, undefined)
+    await b.leave()
+    expect(asked).toHaveLength(1)
+  } finally {
+    for (const [n, v] of was)
+      if (v === undefined) delete process.env[n]
+      else process.env[n] = v
+    proxy.closeAllConnections()
+    proxy.close()
+  }
+}, 30_000)
+
+// Behind nginx's `location /dte/ { proxy_pass http://relay/; }`: the run signed `/dte/v1/…`, the relay was asked
+// `/v1/…`, and every run was refused as not signed by its key.
+it('joins a relay a proxy serves under a path', async () => {
+  const relay = await serveRelay({ port: 0, hostname: '127.0.0.1', auth: false } as never)
+  servers.push(relay)
+  const proxy = createServer()
+  proxy.on('upgrade', (req, socket, head) => {
+    const up = connect(Number(new URL(relay.url).port), '127.0.0.1', () => {
+      const lines = req.rawHeaders.flatMap((h, i) =>
+        i % 2 === 0 ? [`${h}: ${req.rawHeaders[i + 1]}`] : [],
+      )
+      up.write(`GET ${req.url!.replace(/^\/dte/, '')} HTTP/1.1\r\n${lines.join('\r\n')}\r\n\r\n`)
+      up.write(head)
+      up.pipe(socket).pipe(up)
+    })
+    up.on('error', () => socket.destroy())
+    socket.on('error', () => up.destroy())
+  })
+  await new Promise<void>((ok) => proxy.listen(0, '127.0.0.1', ok))
+  servers.push({ url: '', stop: async () => void proxy.close() })
+  const at = `http://127.0.0.1:${(proxy.address() as { port: number }).port}/dte/`
+  const o = await join(at, R, 'orchestrator', null, undefined)
+  const w = await join(at, R, 'worker', null, undefined)
+  await o.send(w.id, 'hi')
+  expect((await w.poll()).map((m) => m.body)).toEqual(['hi'])
 })

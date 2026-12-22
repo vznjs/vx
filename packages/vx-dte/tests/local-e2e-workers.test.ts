@@ -54,6 +54,14 @@ it('runs a task whose runtime probe answers a path under the checkout root', () 
   expect([r.exitCode, r.stdout.toString() + r.stderr.toString()]).toEqual([0, expect.anything()])
 }, 60_000)
 
+// The worker asked before it had the tool, so every such run failed.
+it('asks a probe of a tool the repository builds once the tool is there', () => {
+  expect(vx(['run', 'a#gen'], 'e2e-built').exitCode).toBe(0)
+  const r = vx(['run', 'r#built'], 'e2e-built')
+  const out = r.stdout.toString() + r.stderr.toString()
+  expect([r.exitCode, out]).toEqual([0, expect.not.stringContaining('refused worker')])
+}, 60_000)
+
 // A worker on another Bun failed each task keyed on \`bun --version\`, and
 // so the run, while workers that answered alike sat idle. It is refused, as
 // one on another commit is; with none left the run says so.
@@ -560,7 +568,9 @@ export default { plugins: [dte({ relay: ${JSON.stringify(relay.url)} })] }
     await read
     const all = out + (await new Response(p.stderr).text())
     expect(all.split(line).length - 1).toBe(1)
-    expect(all).not.toMatch(/warnings? above/)
+    // The one is its missing remote cache.
+    expect(all).toMatch(/ 1 warning above/)
+    expect(all).toContain('this run has no remote cache')
   } finally {
     await relay.stop()
   }

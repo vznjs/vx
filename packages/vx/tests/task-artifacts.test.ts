@@ -3,7 +3,18 @@
 // key, the one that needs them restores them, and a restored key saved
 // again is not uploaded twice.
 
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { randomBytes } from 'node:crypto'
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readlink,
+  rm,
+  stat,
+  symlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
@@ -191,7 +202,7 @@ it('masks the pieces of a secret the capture bound cut', async () => {
 // A run whose tasks run on other machines hands them its facts: its refs,
 // so they read as it does, and what its remotes lend, so one with no access
 // of its own reaches the remote with the run's.
-it('collects what each readable remote lends, by plugin, and the first end', async () => {
+it('collects what each remote lends, one the policy does not read too, by plugin, and the first end', async () => {
   const lending = (token: string, expiresAt?: number): RemoteCacheLayer => ({
     ...memoryRemote().layer,
     lend: async () => ({ token, ...(expiresAt === undefined ? {} : { expiresAt }) }),
@@ -216,7 +227,10 @@ it('collects what each readable remote lends, by plugin, and the first end', asy
   )
   expect(facts).toEqual({
     refs: ['refs/heads/feat', 'refs/heads/main'],
-    lent: { pa: 'a', pb: 'b' },
+    // `--force` reads no remote, and its workers' files still travel by one:
+    // lent nothing in a merge queue, they wrote where the run never looked.
+    lent: { pa: 'a', pb: 'b', pc: 'off' },
+    remote: true,
     expiresAt: 1000,
   })
   // One that cannot lend is said: unsaid, the run's workers went without it.
@@ -247,7 +261,7 @@ it('a lend that throws at once, or answers no token, lends nothing and is said',
     ],
     [],
   )
-  expect(facts).toEqual({ refs: [], lent: { pe: 'fine' }, expiresAt: 900 })
+  expect(facts).toEqual({ refs: [], lent: { pe: 'fine' }, remote: true, expiresAt: 900 })
   expect(said).toEqual([
     "lend of pa's access failed: no session",
     "lend of pb's access failed: it answered null, not { token, expiresAt? }",
@@ -533,6 +547,129 @@ it('share sends the entry over a remote copy another machine found corrupt', asy
   expect(await again.artifacts.restore(KEY, task(again.root))).toEqual([
     { text: 'ok\n', err: false },
   ])
+})
+
+// `vx run build`, then `vx run test`, under a policy that writes no remote:
+// the build is a hit this machine alone holds, and every test failed.
+it.each([
+  ['a small entry', { bytes: 10 }],
+  ['one kept as a file', { bytes: 3 << 20 }],
+])('shareAs hands %s on under a key of the run, past a read-only policy', async (_, { bytes }) => {
+  const remote = memoryRemote()
+  const root = path.join(dir, 'pr')
+  const task = (at: string) => ({
+    id: 'app#build',
+    projectDir: path.join(at, 'app'),
+    command: 'build',
+    outputs: { files: ['dist/**'], workspaceFiles: [] },
+  })
+  await mkdir(path.join(root, 'app', 'dist'), { recursive: true })
+  const out = randomBytes(bytes)
+  await writeFile(path.join(root, 'app', 'dist', 'out.js'), out, { mode: 0o755 })
+  await symlink('out.js', path.join(root, 'app', 'dist', 'link.js'))
+  const local = new Cache(path.join(root, '.vx', 'cache'), { read: true, write: true }, root)
+  caches.push(local)
+  const here = taskArtifacts(
+    layeredOver(local, remote.layer, {
+      policy: { localRead: true, localWrite: true, remoteRead: true, remoteWrite: false },
+    }),
+    root,
+  )
+  await here.save(KEY, task(root), { output: [{ text: 'ok\n', err: false }], durationMs: 12 })
+  expect(await here.share(KEY)).toBe(false)
+  expect(await here.shareAs!(KEY, 'aaaabbbbccccdddd')).toBe(true)
+  expect([...remote.store.keys()]).toEqual(['aaaabbbbccccdddd'])
+  const worker = await machine('worker', remote.layer)
+  expect(await worker.artifacts.restore('aaaabbbbccccdddd', task(worker.root))).toEqual([
+    { text: 'ok\n', err: false },
+  ])
+  const at = path.join(worker.root, 'app', 'dist')
+  expect(out.equals(await readFile(path.join(at, 'out.js')))).toBe(true)
+  expect((await stat(path.join(at, 'out.js'))).mode & 0o111).toBe(0o111)
+  expect(await readlink(path.join(at, 'link.js'))).toBe('out.js')
+  expect(await worker.artifacts.copyOf!('aaaabbbbccccdddd')).toBe((await here.copyOf!(KEY))!)
+})
+
+// A self-hosted worker keeps its cache folder: it held the library's build of
+// last week, the run took this week's of the same key off the remote, and the
+// app was built on the old one beside the new.
+it('a restore told which copy the run took lays no other build of the key', async () => {
+  const task = (root: string) => ({
+    id: 'app#build',
+    projectDir: path.join(root, 'app'),
+    command: 'build',
+    outputs: { files: ['dist/**'], workspaceFiles: [] },
+  })
+  const build = async (m: Awaited<ReturnType<typeof machine>>, bytes: string, at: number) => {
+    const out = path.join(m.root, 'app', 'dist', 'out.js')
+    await mkdir(path.dirname(out), { recursive: true })
+    await writeFile(out, bytes)
+    await utimes(out, at, at)
+    await m.artifacts.save(KEY, task(m.root), { output: [], durationMs: 1 })
+    return (await m.artifacts.copyOf!(KEY))!
+  }
+  const remote = memoryRemote()
+  const kept = await machine('kept', memoryRemote().layer)
+  const old = await build(kept, 'one', 1_790_000_000.1234)
+  const theirs = await build(await machine('other', remote.layer), 'two', 1_790_000_009.5678)
+  expect(theirs).not.toBe(old)
+
+  const worker = {
+    root: kept.root,
+    artifacts: taskArtifacts(layeredOver(kept.local, remote.layer), kept.root),
+  }
+  const lies = () => readFile(path.join(kept.root, 'app', 'dist', 'out.js'), 'utf8')
+  expect(await worker.artifacts.restore(KEY, { ...task(kept.root), copy: old })).toEqual([])
+  expect(await lies()).toBe('one')
+  expect(await worker.artifacts.restore(KEY, { ...task(kept.root), copy: theirs })).toEqual([])
+  expect(await lies()).toBe('two')
+  expect(await worker.artifacts.copyOf!(KEY)).toBe(theirs)
+  expect(await worker.artifacts.restore(KEY, { ...task(kept.root), copy: 'neither' })).toBeNull()
+})
+
+it('share sends to a remote the run writes but does not read', async () => {
+  const remote = memoryRemote()
+  const root = path.join(dir, 'w')
+  await mkdir(path.join(root, 'app'), { recursive: true })
+  const task = {
+    id: 'app#build',
+    projectDir: path.join(root, 'app'),
+    command: 'build',
+    outputs: { files: [], workspaceFiles: [] },
+  }
+  const local = new Cache(path.join(root, '.vx', 'cache'), { read: true, write: true }, root)
+  caches.push(local)
+  const policy = { localRead: true, localWrite: true, remoteRead: false, remoteWrite: true }
+  await taskArtifacts(local, root).save(KEY, task, { output: [], durationMs: 1 })
+  expect(await taskArtifacts(layeredOver(local, remote.layer, { policy }), root).share(KEY)).toBe(
+    true,
+  )
+  expect([...remote.store.keys()]).toEqual([KEY])
+})
+
+// A build over the server's upload limit failed two workers and the run:
+// `uploaded` said false alike for it and for a remote that was down.
+it('says why no remote can take an entry, and nothing for one that only failed', async () => {
+  const task = (root: string) => ({
+    id: 'app#build',
+    projectDir: path.join(root, 'app'),
+    command: 'build',
+    outputs: { files: [], workspaceFiles: [] },
+  })
+  const small = await machine('small', {
+    ...memoryRemote().layer,
+    put: async () => ({ refused: 'over the limit' }),
+  })
+  await small.artifacts.save(KEY, task(small.root), { output: [], durationMs: 1 })
+  expect(await small.artifacts.uploaded!(KEY)).toBe(false)
+  expect(await small.artifacts.refused!(KEY)).toBe('over the limit')
+  const down = await machine('down', {
+    ...memoryRemote().layer,
+    put: async () => Promise.reject(new Error('503')),
+  })
+  await down.artifacts.save(KEY, task(down.root), { output: [], durationMs: 1 })
+  expect(await down.artifacts.uploaded!(KEY)).toBe(false)
+  expect(await down.artifacts.refused!(KEY)).toBeUndefined()
 })
 
 it('share uploads nothing to a remote the run does not write', async () => {

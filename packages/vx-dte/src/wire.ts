@@ -220,7 +220,10 @@ export async function join(
   /** `dte({ headers })`: on every dial, the redials included. */
   extra: Readonly<Record<string, string>> = {},
 ): Promise<Participant> {
-  const base = `${relay.replace(/\/+$/, '')}/v1/sessions/${encodeURIComponent(run)}/`
+  const under = relay.replace(/\/+$/, '')
+  const base = `${under}/v1/sessions/${encodeURIComponent(run)}/`
+  // A proxy that serves the relay under a path takes it off, so the relay is asked, and signed for, from `/v1` on.
+  const prefix = new URL(under).pathname.replace(/\/$/, '').length
   const auth = bearer(token, extra)
   // The orchestrator signs each request by a key the relay keeps from its join.
   const prover =
@@ -229,7 +232,7 @@ export async function join(
     const h = await auth()
     if (prover !== undefined) {
       const { pathname, search } = new URL(url)
-      h[PROOF_HEADER] = await prover.proof(method, pathname + search, body)
+      h[PROOF_HEADER] = await prover.proof(method, pathname.slice(prefix) + search, body)
     }
     return h
   }
@@ -673,6 +676,7 @@ export async function join(
       const timer = setTimeout(done, ms)
       signal?.addEventListener('abort', done)
       waiters.add(done)
+      if (signal?.aborted === true) done()
     })
   /** Down the open socket; one that closes under it is redialed and asked again. */
   const over = async (down: (s: Socket) => Promise<void>, signal?: AbortSignal): Promise<void> => {
@@ -880,6 +884,12 @@ interface Joined {
   heartbeatMs: number
 }
 
+/** The proxy the environment names for `url`. */
+function proxyOf(url: string): string | undefined {
+  const name = url.startsWith('https:') ? 'https_proxy' : 'http_proxy'
+  return process.env[name] || process.env[name.toUpperCase()] || undefined
+}
+
 /**
  * The participant's websocket (PROTOCOL.md `socket`): messages arrive the
  * moment they are sent, with no poll between. Undefined when it fails to
@@ -899,6 +909,8 @@ async function connect(
     // Each body is zstd-compressed before it is sealed, and sealed bytes do
     // not compress: deflate would cost both ends CPU for base64's overhead.
     perMessageDeflate: false,
+    // Bun's WebSocket reads no proxy variable, as its fetch does; it does honour NO_PROXY.
+    proxy: proxyOf(base),
   } as unknown as string[])
   // An upgrade the relay holds is a dial that failed, as a request past two heartbeats.
   const wait = heartbeatMs === undefined ? REPLY_MS : replyMs(heartbeatMs)

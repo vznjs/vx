@@ -309,8 +309,9 @@ on:
     branches: [main]
 
 # A newer push to a pull request cancels its older run, and its workers.
+# Every other run is a group of its own: each commit gets its result.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -330,7 +331,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-      - run: bun install --frozen-lockfile --filter './'
+      # Every project: vx lock --check reads their configs.
+      - run: bun install --frozen-lockfile
       - run: bun vx lock --check
       # Name the tasks in both quotes, as 'build test --affected' and
       # 'build test --all': with none named, vx fails, listing them.
@@ -341,7 +343,8 @@ jobs:
 workers' below. Then it prints what is left to do:
 
 - a relay that admits them (its `ALLOW`, and how to deploy one)
-- a shared remote cache
+- a shared remote cache, with `github()` from `@vzn/vx-ci` beside it: it
+  tells the cache which branch a pull request reads
 - the commit
 
 What `vx dte init` writes:
@@ -362,8 +365,17 @@ What `vx dte init` writes:
   one, as `pnpm exec` does.
 - Yarn works too, but Bun reads no Plug'n'Play, so a Yarn workspace sets
   `nodeLinker: node-modules`.
-- `--dry` prints the files. A file you changed is kept unless you pass
-  `--force`.
+- With `sandbox()` declared, each machine that runs tasks gets its install
+  step, `npx @vzn/vx-sandbox install`.
+- `ci.yml` runs on a push to your default branch (`baseBranch`, else
+  `origin/HEAD`'s), each commit in a run of its own.
+- A pull request from a fork or from Dependabot gets no OIDC token from
+  GitHub, so it cannot be distributed: its run fails, saying so.
+- `--dry` prints the files. Run `vx dte init` again after changing the
+  sizes: in a file you changed it writes only the sizes. `--force` replaces
+  your changes too.
+- GitHub starts `vx-worker.yml` only once it is on the default branch: merge
+  it there first.
 
 A worker's job is its setup and one command, `vx dte worker`:
 
@@ -379,7 +391,7 @@ For the sizes above:
 # .github/workflows/vx-worker.yml
 # Written by vx dte init from dte() in .vx/workspace.ts: the workers of a
 # DTE run, which github() dispatches once per size. After changing the
-# sizes, run vx dte init --force.
+# sizes, run vx dte init again: it changes only their runners here.
 name: vx-worker
 
 on:
@@ -437,7 +449,8 @@ You need one pipeline file. Your `vx` job is the orchestrator.
   of workers it asks of a size.
 - It triggers with the job's own `CI_JOB_TOKEN`, so no worker starts before
   the run and no token is stored.
-- Each size's job is a matrix of `max` slots (`VX_DTE_SLOT`).
+- Each size's job is a matrix of `max` slots (`VX_DTE_SLOT`), which its
+  `rules` read. That needs GitLab 19.0 or later.
 - That pipeline runs only the slots the wave names (`VX_DTE_PICK`), at the
   run's commit.
 - Each slot takes its name from `VX_DTE_IDS`.
@@ -497,7 +510,7 @@ vx:
   id_tokens: { VX_DTE_TOKEN: { aud: https://relay.example.com } }
   before_script:
     - command -v git || (apt-get update -qq && apt-get install -qq -y --no-install-recommends git)
-    - bun install --frozen-lockfile --filter './'
+    - bun install --frozen-lockfile
   script:
     - bun vx lock --check
     - bun vx run $VX_TASKS
@@ -778,22 +791,30 @@ every task the one it runs depends on.
 - A dependant takes the files an upstream, cached or not, wrote on its
   worker as the upstream's, untracked or committed, not as its own edits.
 - That holds while they stay as left, so it is saved as a local run saves it.
-- Its dependants go to the worker it ran on, unless it is sandboxed with no
-  write grant and so leaves no file.
-- A dependant waits there up to 10 s. Past that, the upstream runs again
-  where the dependant can go, and the dependant follows it.
-- The same happens when that worker is gone or of another platform, or when
-  its uncached upstreams are on two workers.
+- Its files never go to another worker: each worker that takes a dependant
+  makes its own copy, once.
+- Workers make them at the same time: an idle one starts its copy while the
+  first runs, when more dependants wait for it than that worker has room for.
+- Later, a dependant goes to a worker that has the files. It waits there no
+  longer than the task takes to run, then a free worker makes a copy.
+- Two copies may differ, as two runs of an uncached task may.
+- A sandboxed one with no write grant leaves no file, so its dependants go
+  anywhere.
 - An idle worker holding such files stays while a task to come reads them.
-  No new worker is asked for such a task.
+- No new worker is asked for such a task where a copy takes longer than the
+  worker's start.
 - An uncached task whose `exec.worker` or `exec.platforms` rules out where
   its dependant runs refuses the run before a worker starts.
 - That refusal names both tasks: cache the upstream, or run both alike.
-- A task whose upload no remote took after three tries (too big, a 429, a
-  reset connection) is its worker's fault.
+- A task whose upload no remote took after three tries (a 429, a reset
+  connection) is its worker's fault.
 - That worker takes no more tasks, and the task runs on another. A second
   fault fails the run.
 - The run says each fault as it comes, naming the worker and its reason.
+- A task whose files are over the remote's upload limit fails, naming the
+  size and the limit. It is not run twice, and its worker goes on.
+- It passes with a warning when nothing in the run needs its files: no task
+  depends on it, and `cache.download` does not bring them home.
 - Before a task runs, its worker removes the files under its outputs that
   an earlier task left.
 - It keeps committed files (one reached through a linked output
@@ -809,10 +830,14 @@ every task the one it runs depends on.
   warning.
 - Such a task saves no entry, as core saves none.
 - A hit only this machine's cache holds (the remote evicted it, or this run
-  does not write the remote) is uploaded to the remotes the workers read.
+  does not write the remote) is uploaded for the workers.
+- Under a policy that writes no remote, it goes up under a key of this run
+  alone, so no other run reads it.
 - That upload happens before a task that depends on it is sent.
-- With no remote written, its dependant fails on the worker, naming the
+- Where no remote takes it, its dependant fails on the worker, naming the
   entry.
+- A run with no remote cache says so before its first task: workers hand
+  files back only through one.
 - A hit whose remote copy does not read back on a worker (a truncated
   upload) is sent again from this machine over that copy.
 - The task then runs again; this happens once per entry.
@@ -1280,8 +1305,8 @@ What `drift` names:
 - their inputs reaching their worker
 - a dependency's files coming to this machine before the run hands over
   the task that waited on it
-- an uncached dependency made again for it where its first worker left or
-  stayed full
+- a task's failed or lost attempts, up to its last one starting to wait
+- an uncached dependency made again for it on another worker
 - the run's time after its last task
 
 The `total` line:
@@ -1396,7 +1421,6 @@ next time (`TaskExecutor.advice`).
 
 `@vzn/vx-dte` reads these variables from the CI job it runs in:
 
-- `GITHUB_SHA`: the commit every worker checks out.
 - `GITHUB_API_URL`, `GITHUB_REPOSITORY` and `GITHUB_TOKEN`: the API
   `github()` dispatches, watches and cancels worker runs through.
 - `GITHUB_HEAD_REF` or `GITHUB_REF_NAME`, then `GITHUB_BASE_REF`: the ref
@@ -1409,8 +1433,8 @@ next time (`TaskExecutor.advice`).
   the job asks GitHub for its OIDC token.
 - `GITHUB_REPOSITORY_ID`: the repository a token must name.
 - `GITLAB_CI` and `CI_JOB_TOKEN`: `gitlab()` runs on GitLab CI.
-- `CI_API_V4_URL`, `CI_PROJECT_ID` and `CI_COMMIT_SHA`: the API, project
-  and commit `gitlab()` triggers each wave's pipeline with.
+- `CI_API_V4_URL` and `CI_PROJECT_ID`: the API and project `gitlab()`
+  triggers each wave's pipeline with, and reads its jobs from.
 - `CI_MERGE_REQUEST_SOURCE_BRANCH_NAME` or `CI_COMMIT_REF_NAME`, then
   `CI_MERGE_REQUEST_TARGET_BRANCH_NAME`: the ref worker pipelines run on.
 - `PATH`: a worker keeps the task's own bin directories, then its own
@@ -1582,6 +1606,10 @@ platform has no task left.
   `#fragment`. Absent, the adapter's own.
 - `VX_DTE_RELAY`, read when the run starts, beats `relay`, so a pipeline's
   `env` can switch distribution on.
+- With `github()` or `gitlab()` and `relay`, every CI job distributes its
+  `vx run`, and one with no token to do it fails, saying what it lacks.
+- Where some jobs should not (a release, a deploy), leave `relay` out and
+  set `VX_DTE_RELAY` in the pipeline that distributes.
 - `token` answers the relay's bearer token (default `VX_DTE_TOKEN`).
 - It is asked again a minute before the token's `exp`, when it has one.
 - `unmeasured`, `{ cpu, memory }`, is what a task with no measure keeps

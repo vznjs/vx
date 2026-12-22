@@ -74,7 +74,12 @@ export { run, planRun, prepareRun } from './orchestrator/index.js'
 // Which declared outputs matched nothing where a remote executor ran the
 // task (`ExecuteResult.outputsMissing`), and why (`outputsMissingFacts`):
 // core's rule, where the files are.
-export { missingOutputs, outputsMissingFacts } from './orchestrator/index.js'
+export {
+  missingOutputs,
+  outputsMissingFacts,
+  reachedFolders,
+  wholeTreeOf,
+} from './orchestrator/index.js'
 // The per-task duration history a `schedule` plugin learns from
 // (`@vzn/vx-history` does; a plugin package reaches core only
 // through this façade, which is what put these here).
@@ -348,3 +353,6 @@ export {
 } from './sandbox/index.js'
 export type { StreamTally } from './exec/index.js'
 export type { EmbeddedBinary } from './util/index.js'
+
+// Puts back the committed outputs a request names (`ExecuteRequest.committedOutputs`).
+export { writeIndexBlobs } from './cache/index.js'

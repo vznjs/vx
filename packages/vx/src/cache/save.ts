@@ -24,12 +24,14 @@ import {
   packArtifactBytes,
   packArtifactStream,
   planArtifact,
+  rekeyed,
   writeTree,
   type ArtifactScan,
 } from './archive.js'
 import {
   CorruptArtifactError,
   type DeclaredOutputs,
+  NeverSent,
   type IngestMeta,
   type SaveArgs,
   type TaskInputComponent,
@@ -280,6 +282,31 @@ export function localWritesEnabled(ix: StoreIndex): boolean {
   return ix.write
 }
 
+/**
+ * `pinArtifact`'s bytes as entry `as`, the key inside them changed: a file of
+ * its own, so a copy of any size is streamed.
+ */
+export async function pinArtifactAs(
+  ix: StoreIndex,
+  hash: string,
+  as: string,
+): Promise<{ body: Blob; release: () => Promise<void> }> {
+  const pin = await pinArtifact(ix, hash)
+  const file = tempPath(ix, as)
+  const release = (): Promise<void> => unlink(file).catch(() => undefined)
+  try {
+    const source = pin.body.size <= STREAM_DECODE_FROM ? await pin.body.bytes() : pin.body
+    const tar = await decodedTar(source as Uint8Array | Bun.BunFile, hash, ix.artifactCeiling)
+    await Bun.write(file, new Response(rekeyed(tar, as).pipeThrough(zstdEncoder())))
+  } catch (err) {
+    await release()
+    throw err
+  } finally {
+    await pin.release()
+  }
+  return { body: Bun.file(file), release }
+}
+
 export async function pinArtifact(
   ix: StoreIndex,
   hash: string,
@@ -322,7 +349,7 @@ export async function pinArtifact(
 
 function pastCeiling(ix: StoreIndex, size: number): Error {
   const [packed, ceiling] = sizesPast(size, ix.artifactCeiling)
-  return new Error(
+  return new NeverSent(
     `not sent to a remote: its outputs pack to ${packed}, past the ` +
       `${ceiling} cache.artifactCeiling a remote hit enforces; this machine keeps it`,
   )

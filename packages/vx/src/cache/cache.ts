@@ -367,6 +367,11 @@ export class Cache implements CacheLayer {
     return lookup.getIngested(this.ix, hash)
   }
 
+  async copyOf(hash: string): Promise<string | undefined> {
+    const entry = await lookup.getIngested(this.ix, hash)
+    return entry === null ? undefined : lookup.copyName(entry)
+  }
+
   getSaved(hash: string): Promise<CacheEntry | null> {
     return lookup.getIngested(this.ix, hash)
   }
@@ -480,6 +485,14 @@ export class Cache implements CacheLayer {
    */
   async pinArtifact(hash: string): Promise<{ body: Blob; release: () => Promise<void> }> {
     return saving.pinArtifact(this.ix, hash)
+  }
+
+  /** `pinArtifact`, as entry `as`. */
+  async pinArtifactAs(
+    hash: string,
+    as: string,
+  ): Promise<{ body: Blob; release: () => Promise<void> }> {
+    return saving.pinArtifactAs(this.ix, hash, as)
   }
 
   /** See `CacheLayer.recordInputs`. */

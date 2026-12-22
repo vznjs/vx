@@ -1076,7 +1076,7 @@ it('keeps an asked worker whose first task the plan moved past a warm-up', () =>
     t('t21', 159_000, 2, ['t9']),
     t('t22', 33_000, 1, ['t13', 't12']),
     t('t23', 21_000, 4, ['t22'], false),
-    t('t24', 12_000, 1, ['t22']),
+    t('t24', 12_000, 2, ['t22']),
   ]
   const r = simulate(graph, {
     sizes: [{ name: 'w', max: 1000, cpu: 4, memory: 64e9 }],
@@ -2145,4 +2145,72 @@ it('lets a worker go whose next task is more than a warm-up away', () => {
       busyTo = Math.max(busyTo, e)
     }
   }
+})
+
+// Three short tasks fill the Linux worker past its cores, so each takes longer than history by the clock. Read as
+// the machine's pace, that put the end of `lin` later than it was, and the Mac was asked too late.
+it('learns no slowness from the stretch of a worker the plan filled past its cores', () => {
+  const t = (id: string, ms: number, cores: number, deps: string[] = [], platform = 'linux-x64') =>
+    ({
+      id,
+      deps,
+      exec: true,
+      cache: true,
+      platform,
+      ran: { ms, cores, memory: 1e8 },
+    }) as SimTask
+  const graph = [
+    t('lin', 600_000, 1),
+    t('mac', 1_000, 1, ['lin'], 'darwin-arm64'),
+    t('f1', 10_000, 1.5),
+    t('f2', 1_000, 1),
+    t('f3', 30_000, 0.5),
+  ]
+  const r = simulate(graph, {
+    sizes: [
+      { name: 'small', cpu: 2, max: 9, memory: 64e9, platform: 'linux-x64' },
+      { name: 'mac', cpu: 2, max: 9, memory: 64e9, platform: 'darwin-arm64' },
+    ],
+    warmUpMs: () => 20_000,
+    home: 'linux-x64',
+    likely: new Set(graph.map((x) => x.id)),
+  })
+  expect(r.endMs).toBeLessThanOrEqual(621_001)
+})
+
+// `filler` fits beside `a` but not beside `long`, ready a second later: started there it held the longest chain 9 s
+// back, and a worker asked for `long` then joined for nothing.
+it('starts no short task with slack where the longest chain needs the cores next', () => {
+  const t = (id: string, ms: number, cores: number, deps: string[] = []) =>
+    ({ id, deps, exec: true, cache: true, ran: { ms, cores, memory: 1e8 } }) as SimTask
+  const graph = [t('a', 1_000, 0.5), t('long', 100_000, 1, ['a']), t('filler', 10_000, 1.5)]
+  const r = simulate(graph, {
+    sizes: [{ name: 'small', cpu: 2, max: 9, memory: 64e9 }],
+    warmUpMs: () => 20_000,
+    likely: new Set(graph.map((x) => x.id)),
+  })
+  expect(r.endMs).toBeLessThanOrEqual(121_001)
+  expect(r.workers.every((w) => w.ran.length > 0)).toBe(true)
+})
+
+// The plan's own asks were never judged against none: a third worker joined here, and the run ended as soon on two.
+it('asks no worker once some joined that ends the run no sooner', () => {
+  const t = (id: string, s: number, cores: number, deps: string[] = []) =>
+    ({ id, deps, exec: true, cache: true, ran: { ms: s * 1000, cores, memory: 1e8 } }) as SimTask
+  const graph = [
+    t('a', 111, 3),
+    t('b', 84, 2),
+    t('c', 87, 1),
+    t('d', 33, 1),
+    t('e', 60, 1),
+    t('f', 141, 1, ['a']),
+    t('g', 171, 4, ['b', 'c']),
+    t('h', 138, 3, ['e']),
+  ]
+  const r = simulate(graph, {
+    sizes: [{ name: 'small', cpu: 4, max: 9, memory: 64e9 }],
+    warmUpMs: () => 20_000,
+    likely: new Set(graph.map((x) => x.id)),
+  })
+  expect([r.endMs, r.workers.length]).toEqual([278_000, 2])
 })

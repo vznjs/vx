@@ -152,6 +152,8 @@ export interface ArtifactTask {
   readonly env?: Readonly<Record<string, string | undefined>>
   readonly secret?: readonly string[]
   readonly others?: ReadonlySet<string>
+  readonly keep?: boolean
+  readonly copy?: string
 }
 ```
 
@@ -238,6 +240,7 @@ export class Cache implements CacheLayer {
   async prefetch(_hash: string, _ctx?: CacheGetContext): Promise<boolean>
   async get(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
   getIngested(hash: string): Promise<CacheEntry | null>
+  async copyOf(hash: string): Promise<string | undefined>
   getSaved(hash: string): Promise<CacheEntry | null>
   holdsNothing(): boolean
   async getMany(
@@ -272,6 +275,10 @@ export class Cache implements CacheLayer {
   get localWritesEnabled(): boolean
   packArtifactBytes(args: SaveArgs): Promise<Uint8Array>
   async pinArtifact(hash: string): Promise<{ body: Blob; release: () => Promise<void> }>
+  async pinArtifactAs(
+    hash: string,
+    as: string,
+  ): Promise<{ body: Blob; release: () => Promise<void> }>
   recordInputs(hash: string, components: readonly TaskInputComponent[]): void
   async ingest(hash: string, body: Blob | Response, meta: IngestMeta): Promise<void>
   checkpointOffThread(): void
@@ -310,6 +317,7 @@ the access each remote lent, by plugin.
 export interface CacheFacts {
   readonly refs: readonly string[]
   readonly lent: Readonly<Record<string, string>>
+  readonly remote?: boolean
   readonly expiresAt?: number
 }
 ```
@@ -355,8 +363,11 @@ export interface CacheLayer {
   get(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
   getSaved?(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
   share?(hash: string): Promise<boolean>
+  shareAs?(hash: string, as: string): Promise<boolean>
   resend?(hash: string): Promise<boolean>
   uploaded?(hash: string): Promise<boolean | undefined>
+  copyOf?(hash: string): Promise<string | undefined>
+  refused?(hash: string): string | undefined
   getMany?(
     hashes: readonly string[],
     ctx?: (hash: string) => CacheGetContext,
@@ -825,6 +836,9 @@ export interface ExecuteRequest {
   readonly inputs?: TaskInputs
   readonly cacheKey?: string
   readonly unsaved?: boolean
+  readonly keepOutputs?: boolean
+  readonly rewrites?: 'mutable' | 'unchecked'
+  readonly committedOutputs?: ReadonlyMap<string, string>
   readonly refresh?: boolean
   readonly remoteOnly?: boolean
   readonly platform?: string
@@ -875,6 +889,7 @@ export interface ExecuteResult extends RunResult {
     readonly taskId: string
     readonly exitCode: number
     readonly began: boolean
+    readonly notReady?: 'timeout' | 'exited' | 'spawn'
   }[]
   readonly machine?: {
     readonly cores: number
@@ -1272,6 +1287,7 @@ One declared input file, as the cache key saw it.
 export interface InputFile {
   readonly path: string
   readonly digest: string
+  readonly behind?: ReadonlyArray<{ readonly path: string; readonly digest?: string }>
 }
 ```
 
@@ -2599,6 +2615,23 @@ O(nodes + edges), where one traversal per member is O(members × nodes).
 export function reachDigests(g: ReachGraph): string[]
 ```
 
+## `reachedFolders`
+
+function · `src/orchestrator/miss-save.ts`
+
+The folders a wildcard with no `**` reached that hold a file the save
+leaves out: it takes such a folder only while empty, so `dist/*` over
+`dist/index.html` and `dist/assets/a.js` saved the page alone, and a hit
+elsewhere restored no assets under a green run. `saved` holds the
+absolute paths the save takes; null counts every file.
+
+```ts
+export function reachedFolders(
+  set: OutputSet,
+  saved: Pick<ReadonlySet<string>, 'has'> | null,
+): ReachedFolder[]
+```
+
 ## `ReachGraph`
 
 type · `src/orchestrator/lockfile-claim.ts`
@@ -2691,7 +2724,11 @@ export interface RemoteCacheLayer {
   get(
     hash: string,
   ): Promise<{ body: Blob | Response; durationMs: number | undefined } | null | undefined>
-  put(hash: string, body: Blob, meta: { durationMs: number; replace?: true }): Promise<void | false>
+  put(
+    hash: string,
+    body: Blob,
+    meta: { durationMs: number; replace?: true },
+  ): Promise<void | false | { readonly refused: string }>
   missing?(hash: string): void
 }
 ```
@@ -3793,8 +3830,11 @@ export interface TaskArtifacts {
   restore(key: string, task: ArtifactTask): Promise<CapturedChunk[] | null>
   output(key: string): Promise<CapturedChunk[] | null>
   share(key: string): Promise<boolean>
+  shareAs?(key: string, as: string): Promise<boolean>
+  copyOf?(key: string): Promise<string | undefined>
   resend(key: string): Promise<boolean>
   uploaded?(key: string): Promise<boolean | undefined>
+  refused?(key: string): Promise<string | undefined>
 }
 ```
 
@@ -3970,6 +4010,7 @@ export interface TaskNode {
   outputsAddedToBy?: string[]
   outsideAdders?: TaskNode[]
   excludedUpstream?: TaskOutcome[]
+  outputWalls?: readonly string[]
 }
 ```
 
@@ -4419,6 +4460,18 @@ export interface WatchSettings {
 }
 ```
 
+## `wholeTreeOf`
+
+function · `src/orchestrator/miss-save.ts`
+
+What to write to save a reached folder: the glob down to the folder's
+parent, whole. The fixed head alone said `**` for `{dist,out}/*` and
+`ww/*\/*`, which takes the project's config.
+
+```ts
+export function wholeTreeOf(glob: string, folder: string): string
+```
+
 ## `withForwardArgs`
 
 function · `src/exec/runner.ts`
@@ -4610,6 +4663,18 @@ export interface WorkspaceRules {
   exclusiveOutputs?: boolean
   dependencies?: readonly DependencyRule[]
 }
+```
+
+## `writeIndexBlobs`
+
+function · `src/cache/git-inputs.ts`
+
+Write back what git holds for each file (absolute path → its index OID, as
+`stagedOid` answers), through the checkout's filters, in place: the bytes a
+key that folded that OID promises. Throws when git cannot give them.
+
+```ts
+export function writeIndexBlobs(files: ReadonlyMap<string, string>): void
 ```
 
 ## `WriteReach`

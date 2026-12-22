@@ -5,10 +5,14 @@ import { afterAll, expect, it, mock } from 'bun:test'
 
 const read: string[] = []
 const realReaddir = fs.readdir
+/** A folder the disk fails to list, once asked for. */
+let failing: string | undefined
 await mock.module('node:fs/promises', () => ({
   ...fs,
   readdir: (dir: string, opts: never) => {
     read.push(dir)
+    if (dir === failing)
+      return Promise.reject(Object.assign(new Error('EIO: i/o error, scandir'), { code: 'EIO' }))
     return realReaddir(dir, opts)
   },
 }))
@@ -60,6 +64,7 @@ it('sorts the files under outputs into stale and an upstream’s in time linear 
     new Set(['web/.next/kept.txt', 'web/.next/sub/x.js']),
     ['web/.next/sub'],
     [(f) => f.startsWith('web/.next/lib/')],
+    [],
   )
   const { user, system } = process.cpuUsage(start)
   expect([held, committed]).toEqual([['web/.next/lib/a.js'], ['web/.next/kept.txt']])
@@ -111,7 +116,7 @@ it('keeps a committed file reached through a linked output directory', async () 
   const under = await outputFiles(root, 'k', { files: ['dist/**'], workspaceFiles: [] })
   expect(under).toEqual(['k/dist/a.js', 'k/dist/away', 'k/dist/logo.txt'])
   const tracked = trackedPastLinks(root, new Set(['k/build/logo.txt', 'out/x', 'k/build/away']))
-  const { cleared, committed } = leftUnder(under, tracked, [], [])
+  const { cleared, committed } = leftUnder(under, tracked, [], [], [])
   expect(committed).toEqual(['k/dist/away', 'k/dist/logo.txt'])
   expect(cleared).toEqual(['k/dist/a.js'])
 })
@@ -151,4 +156,55 @@ it('leaves a read-only folder open after the clear before a run', async () => {
   } finally {
     await fs.chmod(dir, 0o755)
   }
+})
+
+// `.output/server/node_modules` (Nuxt, Nitro) is the build's: left by a failed
+// attempt or an older build, its files were saved as this one's.
+it('names the files of a node_modules under an output’s own folder, never the project’s', async () => {
+  for (const f of ['n/.output/server/node_modules/x/old.js', 'n/node_modules/dep/i.js', 'n/a.js']) {
+    await fs.mkdir(path.dirname(path.join(root, f)), { recursive: true })
+    await fs.writeFile(path.join(root, f), '')
+  }
+  const of = (glob: string) => outputFiles(root, 'n', { files: [glob], workspaceFiles: [] })
+  expect(await of('.output/**')).toEqual(['n/.output/server/node_modules/x/old.js'])
+  expect(await of('**/*.js')).toEqual(['n/a.js'])
+})
+
+// An entry keeps empty folders: an old build's came back with every hit.
+it('prunes what a clear emptied under an output whose first folder is a wildcard', async () => {
+  const at = path.join(root, 'w')
+  for (const d of ['build-web/old', 'src/empty'])
+    await fs.mkdir(path.join(at, d), { recursive: true })
+  const outputs = { files: ['build-*/**'], workspaceFiles: [] }
+  const empty: string[] = []
+  await outputFiles(root, 'w', outputs, empty)
+  await pruneDirs(root, 'w', outputs, [], [], empty, () => false)
+  expect((await fs.readdir(at, { recursive: true })).sort()).toEqual(['src', 'src/empty'])
+})
+
+// A root codegen's `packages/app/gen/**`: every package is nested in the root project, so none was cleared, and a
+// failed attempt's files, or an earlier commit's in a kept checkout, were saved with the build.
+it('clears what workspaceFiles names in a package under the root', async () => {
+  for (const f of ['r/gen/old/one.ts', 'r/src/a.ts']) {
+    await fs.mkdir(path.dirname(path.join(root, f)), { recursive: true })
+    await fs.writeFile(path.join(root, f), '')
+  }
+  const outputs = { files: ['r/src/**'], workspaceFiles: ['r/gen/**'] }
+  const under = await outputFiles(root, '', outputs)
+  const { cleared } = leftUnder(under, new Set<string>(), ['r'], [], outputs.workspaceFiles)
+  // `files` never crosses into another project.
+  expect(cleared).toEqual(['r/gen/old/one.ts'])
+  for (const f of cleared) await removeLeft(path.join(root, f))
+  await pruneDirs(root, '', outputs, ['r'], cleared, [], () => false)
+  expect(await fs.readdir(path.join(root, 'r/gen'))).toEqual([])
+})
+
+// Read as nothing there, an earlier build's files stayed and were saved with the new ones.
+it('fails on a folder the disk fails to list', async () => {
+  await fs.mkdir(path.join(root, 'io/dist/sub'), { recursive: true })
+  failing = path.join(root, 'io/dist/sub')
+  await expect(outputFiles(root, 'io', { files: ['dist/**'], workspaceFiles: [] })).rejects.toThrow(
+    'EIO',
+  )
+  failing = undefined
 })

@@ -573,10 +573,12 @@ endMs; workers: { count; cores; memoryBytes; platform?; size? }[] }`):
 - `TaskPlacement { taskId; projectName; projectDir; command; pinnedLocal;
 cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   before scheduling, so it cannot depend on anything resolved per attempt.
-- `InputFile { path; digest }` — one entry of `TaskInputs.files`: the
+- `InputFile { path; digest; behind? }` — one entry of `TaskInputs.files`: the
   workspace-relative POSIX path and the git blob OID of the WORKTREE
   bytes (for a symlink, of its target string) — the same digest the key
   folds, so an executor elsewhere reproduces what a hit would match.
+  `behind`: for a symlink, the files the key folds through it, and the
+  links on the way (no digest).
 - `executorFallback(reason)` / `isExecutorFallback(err)` — a remote
   executor's way to give a task back, and core's test for it (matched by
   name, so another copy of `@vzn/vx` is recognised); see below. Only the
@@ -620,7 +622,12 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   left out or a server that died under it, ran unkeyed or is keyless; or, with a remote layer composed, the policy
   writes no remote; an executor that saves results for dependants keeps
   them off the key too), `remoteOnly?` (`exec.remote: 'only'`:
-  leave outputs off this disk), `platform?` (one of the task's
+  leave outputs off this disk), `keepOutputs?` (`outputs.clean: false`),
+  `rewrites?` (`inputs.stability.strategy` when not `immutable`: whether a
+  write that left an input's bytes withholds the entry), `committedOutputs?`
+  (committed outputs an earlier build changed, absolute path to the blob the
+  key folds: an executor with its own checkout writes them with
+  `writeIndexBlobs`), `platform?` (one of the task's
   `exec.platforms` the executor's `platforms` lists: run it there; its key
   folds it), `worker?` (the type of the executor's `workers` to run it
   on: `exec.worker`, else the first with one of its platforms; unkeyed),
@@ -693,7 +700,7 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   executor's own store. Core counts the task as a remote hit, so the look's
   few milliseconds never become its usual time.
   A `servers` executor names in `deadServers` each server of the request
-  that failed where it ran (`{ taskId, exitCode, began }`): core fails
+  that failed where it ran (`{ taskId, exitCode, began, notReady? }`): core fails
   that server's row, and with `began: false` (it died or never became
   ready before the command began) skips the task blocked by it and says
   why as a warning, as a server here skips its dependants; with `true`

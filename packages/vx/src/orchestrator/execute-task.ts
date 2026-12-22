@@ -251,6 +251,8 @@ export interface RunContext {
    * here, for `serverDiedUnder` and the tasks not yet started.
    */
   carriedDied?: (id: string) => void
+  /** A machine took a dependant with these servers to start: from now on they ran. */
+  carriedRan?: (ids: readonly string[]) => void
   /**
    * Told once when an attempt's shell left a process running: it may still
    * write the outputs a dependent reads, so run.ts seeds the run's taint

@@ -13,12 +13,12 @@ import { CHANGED_NAMED } from './messages.js'
 /**
  * A commit of the tracked files as they are now (`HEAD`'s when none changed),
  * and its tree; both empty when git cannot say. `edited`: some changed, so
- * the commit is one made on `HEAD`.
+ * the commit is one made on `HEAD`. `head`: `HEAD`'s, which a remote may hold.
  */
 export async function snapshot(
   root: string,
-): Promise<{ commit: string; tree: string; edited?: true }> {
-  const none = { commit: '', tree: '' }
+): Promise<{ commit: string; tree: string; head: string; edited?: true }> {
+  const none = { commit: '', tree: '', head: '' }
   const head = (await git(['rev-parse', '--verify', '-q', 'HEAD^{commit}'], root))?.trim()
   if (head === undefined || head === '') return none
   // The working tree's tracked files staged into a copy of the index, which
@@ -62,13 +62,13 @@ export async function snapshot(
     const tree = (await git(['write-tree'], root, env))?.trim()
     if (tree === undefined || tree === '') return none
     const was = (await git(['rev-parse', `${head}^{tree}`], root))?.trim()
-    if (tree === was) return { commit: head, tree }
+    if (tree === was) return { commit: head, tree, head }
     // The commit is nobody's, so it needs no one's identity: a CI runner with
     // none made `git stash create` fail.
     const commit = (
       await git(['commit-tree', tree, '-p', head, '-m', 'vx dte'], root, IDENTITY)
     )?.trim()
-    return commit === undefined || commit === '' ? none : { commit, tree, edited: true }
+    return commit === undefined || commit === '' ? none : { commit, tree, head, edited: true }
   } finally {
     live.delete(dir)
     await rm(dir, { recursive: true, force: true })

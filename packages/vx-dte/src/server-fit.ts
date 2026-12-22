@@ -25,6 +25,8 @@ export interface ServerFit {
    * it got, a floor of what it asked for.
    */
   sample(server: string, users: readonly string[], cores: number, ms: number, capped: boolean): void
+  /** `server` stopped: started again, it starts anew. */
+  gone(server: string): void
   /** The server CPU charged to `task` since it began, in core-ms; taking it clears it. */
   take(task: string): number
   /** `server`'s model now: its base and each dependant's cost, cores. */
@@ -36,8 +38,15 @@ export interface ServerFit {
 export function serverFit(): ServerFit {
   const models = new Map<string, Model>()
   const owed = new Map<string, number>()
+  /** Servers that had a dependant: before its first, a server starts, and its base is what it uses idle. */
+  const served = new Set<string>()
   return {
     sample(server, users, cores, ms, capped) {
+      if (!served.has(server)) {
+        // The first look with one still spans the end of the start.
+        if (users.length > 0) served.add(server)
+        return
+      }
       let m = models.get(server)
       if (m === undefined) models.set(server, (m = { base: 0, cost: new Map() }))
       const cost = (u: string): number => m.cost.get(u) ?? 0
@@ -62,6 +71,9 @@ export function serverFit(): ServerFit {
       for (const u of users) total += cost(u)
       if (!(total > 0)) return
       for (const u of users) owed.set(u, (owed.get(u) ?? 0) + (cores * ms * cost(u)) / total)
+    },
+    gone(server) {
+      served.delete(server)
     },
     take(task) {
       const ms = owed.get(task) ?? 0

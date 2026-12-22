@@ -6,6 +6,7 @@ import { afterEach, expect, it, setSystemTime } from 'bun:test'
 import {
   githubProof,
   oidcToken,
+  type Proof,
   SealError,
   sealWorker,
   sealOrchestrator,
@@ -989,3 +990,84 @@ it('refuses a worker sealed for another run, whatever run its relay names', asyn
   expect(await o.poll()).toEqual([])
   expect((await until(a)).map((m) => (m.body as { type: string }).type)).toEqual(['refused'])
 })
+
+// Twenty joining together: the end of a task was heard 2 s late, each token
+// asked for once the last had come.
+/** What one ask of GitHub's token endpoint takes here. */
+const TOKEN_MS = 100
+const JOINERS = 20
+
+const joinRun = 'r1'
+const slow = (signMs: number): Proof => ({
+  sign: async (parts) => {
+    await Bun.sleep(signMs)
+    return parts.join('|')
+  },
+  check: async (token, parts) => token === parts.join('|'),
+  mismatch: 'x',
+})
+
+const peer = (id: string, over: Partial<Participant>): Participant => ({
+  id,
+  heartbeatMs: 3_000,
+  online: true,
+  resumed: () => {},
+  quiet: () => {},
+  send: async () => {},
+  poll: async () => [],
+  remove: async () => {},
+  leave: async () => {},
+  ...over,
+})
+
+it('hears a working worker while others join', async () => {
+  const toRun: RelayMessage[] = []
+  const toWorker = new Map<string, RelayMessage[]>()
+  const host = sealOrchestrator(
+    peer('host', {
+      poll: async () => {
+        if (toRun.length === 0) await Bun.sleep(1)
+        return toRun.splice(0)
+      },
+      send: async (to, body) => {
+        const q = toWorker.get(to) ?? []
+        toWorker.set(to, q)
+        q.push({ from: 'orchestrator', body })
+      },
+    }),
+    joinRun,
+    slow(TOKEN_MS),
+  )
+  const start = (id: string): Promise<Participant> =>
+    sealWorker(
+      async (info) => {
+        toRun.push({ from: 'relay', body: { type: 'joined', id, info } })
+        return peer(id, {
+          poll: async () => toWorker.get(id)?.splice(0) ?? [],
+          send: async (_to, body) => void toRun.push({ from: id, body }),
+        })
+      },
+      joinRun,
+      slow(0),
+      { cores: 4 },
+    )
+
+  const busy = await start('busy')
+  await host.poll()
+  await busy.poll()
+
+  await Promise.all(Array.from({ length: JOINERS }, (_, i) => start(`w${i}`)))
+  await busy.send('orchestrator', { type: 'end', task: 'a#build' })
+
+  const at = performance.now()
+  let heardAt: number | undefined
+  let joined = 0
+  while (heardAt === undefined || joined < JOINERS) {
+    for (const m of await host.poll()) {
+      if (m.from === 'busy') heardAt = performance.now() - at
+      else joined++
+    }
+  }
+  // Asked for together, the tokens take one ask, not twenty.
+  expect(heardAt).toBeLessThan(5 * TOKEN_MS)
+}, 30_000)
