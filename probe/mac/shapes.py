@@ -33,6 +33,7 @@ for n,(cmd,run) in C.items():
     def go(t):
         q=sh(VX+'run build --all',W); r=(sh(run,P) if run else None); s=sh(SNAP,P).stdout+((r.stdout+f'rc{r.returncode}') if r else '')
         line=[x.strip() for x in q.stdout.splitlines() if x.strip().startswith('cache')]
+        if os.environ.get('SHOW') and 'not saved' in q.stdout: say(t,(q.stdout+q.stderr)[-1200:])
         if q.returncode: say(t,'EXIT',q.returncode,(q.stdout+q.stderr)[-500:])
         return s,line
     a,l1=go('build v1'); time.sleep(1.1); open(P+'/src/a','w').write('v2\n'); b,l2=go('build v2'); open(P+'/src/a','w').write('v1\n'); c,l3=go('restore v1 over v2'); d,l4=go('again')
