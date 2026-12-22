@@ -2552,6 +2552,31 @@ function sameSecond(ctimeSec: number, mtimeSec: number, writtenSec: number): boo
 /** A private copy a run older than this may still have handed to `status`. */
 const STALE_INDEX_MS = 60_000
 
+/**
+ * Whether the index describes another checkout's files: its first entry, a
+ * file that stands here at the recorded size, has another inode or mtime. A
+ * copied checkout (`cp -r`, docker `COPY`) is so for every file, and `status`
+ * that may not write the index re-hashed them all on every run.
+ */
+function movedIndex(bytes: Uint8Array, indexFile: string, workspaceRoot: string): boolean {
+  if (GIT_LOCATION_ENV.some((name) => process.env[name] !== undefined)) return false
+  if (path.dirname(indexFile) !== path.join(workspaceRoot, '.git') || bytes.length < 96)
+    return false
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  if (view.getUint32(4) > 3 || view.getUint32(8) === 0) return false
+  const end = bytes.indexOf(0, 74)
+  try {
+    const st = lstatSync(path.join(workspaceRoot, Buffer.from(bytes.subarray(74, end)).toString()))
+    return (
+      st.size === view.getUint32(48) &&
+      (st.ino % 2 ** 32 !== view.getUint32(32) ||
+        Math.floor(st.mtimeMs / 1000) !== view.getUint32(20))
+    )
+  } catch {
+    return false
+  }
+}
+
 /** Whether `status` should read a refreshed copy of the index (`refreshedIndex`). */
 function racyIndex(
   read: { bytes: Uint8Array; st: Stats },
@@ -2822,7 +2847,9 @@ export async function startGitEnumeration(
   // dirty set came from, so the blob check lists it too.
   let statusCopy: string | undefined
   const statusRun =
-    read === undefined || indexFile === undefined || !racyIndex(read, facts!.objectFormat)
+    read === undefined ||
+    indexFile === undefined ||
+    (!racyIndex(read, facts!.objectFormat) && !movedIndex(read.bytes, indexFile, workspaceRoot))
       ? spawnStatus(undefined)
       : refreshedIndex(indexFile, read, spawnGit).then((copy) => {
           statusCopy = copy
