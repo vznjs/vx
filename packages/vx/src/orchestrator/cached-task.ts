@@ -313,9 +313,14 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
       ? fsClockNow(args.run.cacheDir ?? path.join(args.run.workspaceRoot, '.vx'))
       : undefined
   forgetLaid(args)
-  // An uncached task's dependants judge the hits it folds by what it finds.
+  // An uncached task's dependants judge the hits it folds by what it finds:
+  // only for one that may save. Each start looks at every task under it that
+  // no save found unmoved, so a run that saves nothing was tasks².
+  const writes = args.run.cachePolicy ?? FULL_CACHE_POLICY
   const seen =
-    (policy.save || wantsFacts) && keyedTasks !== undefined
+    keyedTasks !== undefined &&
+    (policy.save ||
+      (wantsFacts && (writes.localWrite || writes.remoteWrite) && keyedTasks.isUnderSave(node.id)))
       ? await keyedTasks.starting(args)
       : undefined
   // Last before the attempts, reading only the listed folders that moved

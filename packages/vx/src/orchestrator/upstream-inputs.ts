@@ -156,6 +156,8 @@ export class KeyedTasks {
   private readonly under = new Map<string, readonly string[]>()
   /** The tasks some key folds: only these are ever asked (`isDirty`). */
   private foldedAny: Set<string> | undefined
+  /** By `index`: the tasks a cached task's key folds, transitively (`isUnderSave`). */
+  private underSave: Uint8Array | undefined
   /** Each node's index into `marks`. */
   private readonly index = new Map<string, number>()
   /**
@@ -233,6 +235,20 @@ export class KeyedTasks {
   /** Whether any task's key folds task `id`'s. */
   isFolded(id: string): boolean {
     return (this.foldedAny ??= this.foldedByAny()).has(id)
+  }
+
+  /**
+   * Whether a task whose key folds task `id`'s, transitively, may save: only
+   * then does what a start finds (`starting`) reach a save. One walk a run.
+   */
+  isUnderSave(id: string): boolean {
+    if (this.underSave === undefined) {
+      this.underSave = new Uint8Array(this.nodeAt.length)
+      const from = this.nodeAt.filter((node) => node.config.cache === true)
+      this.walkFolded(from, (i) => (this.underSave![i] = 1))
+    }
+    const i = this.index.get(id)
+    return i !== undefined && this.underSave[i] === 1
   }
 
   /** A task dispatched: its key is the up-front one until `keyedNow` says otherwise. */
