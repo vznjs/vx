@@ -190,6 +190,7 @@ export {
   type PendingWrite,
   refuseSymlink,
   renameNew,
+  renameOver,
   writeAllOrNone,
   writeNoFollow,
 } from './write-file.js'

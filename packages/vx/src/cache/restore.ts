@@ -10,7 +10,7 @@ import {
   renameSync,
   type Stats,
 } from 'node:fs'
-import { chmod, mkdir, rename, rm, symlink, utimes } from 'node:fs/promises'
+import { chmod, mkdir, rm, symlink, utimes } from 'node:fs/promises'
 import path from 'node:path'
 import { isIndexFull, recordEntryPasses } from '../index-db/index.js'
 import {
@@ -23,6 +23,7 @@ import {
   OUT_OF_FDS_HINT,
   readUmask,
   renameNew,
+  renameOver,
   restorableOutput,
   restorableOutputDir,
   restoredMode,
@@ -740,7 +741,7 @@ async function copyTree(
     if (replaced.size > 0) {
       const over = await Promise.allSettled(
         [...replaced].map(([rel, temp]) =>
-          rename(temp, path.join(projectDir, rel)).catch(renamedIn(temp, rel)),
+          renameOver(temp, path.join(projectDir, rel)).catch(renamedIn(temp, rel)),
         ),
       )
       const failed = over.find((c) => c.status === 'rejected')
