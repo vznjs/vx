@@ -90,6 +90,7 @@ describe('a Linux CI job that runs a vx task', () => {
       'conformance.yml#conformance',
       'conformance.yml#merge',
       'real-repos.yml#real-repos',
+      'real-repos.yml#merge',
     ])
   })
 

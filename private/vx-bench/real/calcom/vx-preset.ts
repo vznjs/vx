@@ -341,10 +341,10 @@ export interface Build {
 
 /** One task of turbo.json: the package's script, keyed on its files and the declared env. */
 export function task(t: Build): TaskConfig {
-  const env = [...GLOBAL_ENV, ...(t.env ?? [])]
+  const env = [...new Set([...GLOBAL_ENV, ...(t.env ?? [])])]
   return {
     ...(t.dependsOn === undefined ? {} : { dependsOn: t.dependsOn }),
-    exec: { command: t.command, env: { passThrough: [...env, ...BOX_ENV] } },
+    exec: { command: t.command, env: { passThrough: [...new Set([...env, ...BOX_ENV])] } },
     inputs: {
       files: t.files ?? ['**/*'],
       ...(t.workspaceFiles === undefined ? {} : { workspaceFiles: t.workspaceFiles }),
