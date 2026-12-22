@@ -596,6 +596,18 @@ describe.skipIf(!available || process.platform !== 'linux')('runSandboxed, drive
     expect([r.exitCode, r.signal]).toEqual([143, undefined])
   })
 
+  it('a timeout ends the task by its SIGTERM whenever it lands', async () => {
+    // The shell around the command was told of a signal by one, and missed
+    // the command's end when both came at once; and a signal sent before
+    // `setsid` had run found no group. Each then ran to the SIGKILL.
+    const ends = await Promise.all(
+      Array.from({ length: 48 }, (_, i) =>
+        runSandboxed(args('sleep 10', { timeoutMs: 40 + i * 6 })).then((r) => r.signal),
+      ),
+    )
+    expect(ends.filter((s) => s === 'SIGKILL')).toEqual([])
+  })
+
   it("a timeout reaches the command's TERM trap, and a command that ignores it is killed at the grace (item 752)", async () => {
     // The timeout counts from the spawn, so it is also the window in which
     // bwrap, the tracer and `sh` start and the trap is set: at 300 ms a

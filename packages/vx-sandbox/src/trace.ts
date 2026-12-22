@@ -14,6 +14,9 @@ const { shellQuote, executablePath, helperEnv, taskShell, notify } = sandboxHost
 /** The trace's line when the box ended over programs still running (`leftInBox`). */
 const LEFT_IN_BOX = 'left running'
 
+/** Open in the in-sandbox watcher once it passed a signal on (`channelWatch`). */
+const SIGNALLED_FD = 9
+
 /** Whether the command ended with programs of its group still running, which the box's end killed. */
 export function leftInBox(trace: string): boolean {
   return new RegExp(`^${LEFT_IN_BOX}$`, 'm').test(trace)
@@ -33,6 +36,15 @@ export function cpuInBox(trace: string): number | undefined {
   return said === null ? undefined : Number(said[1])
 }
 
+function sleepTool(): string {
+  try {
+    return shellQuote(executablePath('sleep'))
+  } catch {
+    // The task's PATH may have one.
+    return 'sleep'
+  }
+}
+
 /**
  * The in-sandbox watcher's body: each signal name vx writes down fd 3 goes
  * to the command's group, and the end of the channel (vx closed it once
@@ -45,7 +57,10 @@ export function cpuInBox(trace: string): number | undefined {
  * host's init, the port held, for hours (2026-11-12).
  */
 function channelWatch(group: string, first = ''): string {
-  return `while IFS= read -r s; do ${first}kill -s "$s" -- "-${group}"; done; kill -s KILL -- "-${group}" 0`
+  // The group is there once `setsid` has run: a signal sent before then
+  // found none, and the command ran on to vx's SIGKILL.
+  const pass = `until kill -s "$s" -- "-${group}" || ! kill -0 "${group}"; do ${sleepTool()} 0.01; done`
+  return `while IFS= read -r s; do ${first}${pass}; done; kill -s KILL -- "-${group}" 0`
 }
 
 /**
@@ -171,27 +186,21 @@ export function ownGroupCommand(
   // The box ends with this shell, and the kernel then kills whatever still
   // runs in it. So it waits for the command's group as `untilGroupsGone`
   // does outside a box: to the end of the grace after a signal vx passed on
-  // (the watcher's USR1; vx's SIGKILL bounds it), else 250 ms, then says so
-  // in the trace. strace opened the log anew, so its own offset is not this
-  // shell's.
+  // (vx's SIGKILL bounds it), else 250 ms, then says so in the trace. strace
+  // opened the log anew, so its own offset is not this shell's.
+  // The watcher shows it passed one by holding SIGNALLED_FD open: told by a
+  // signal, bash's `wait` missed the end of a command that died of vx's in
+  // the same moment, and a timeout took the whole grace and read 137.
   const said = typeof trace === 'object' ? `>&${TRACE_FD}` : `>>/dev/fd/${TRACE_FD}`
-  let sleep = 'sleep'
-  try {
-    sleep = shellQuote(executablePath('sleep'))
-  } catch {
-    // The task's PATH may have one.
-  }
   const wait =
-    `wait "$c" 2>/dev/null; s=$?; while [ "$s" = 138 ] && kill -0 "$c" 2>/dev/null; do wait "$c" 2>/dev/null; s=$?; done; ` +
-    // It may have ended between the signal and the look: its own status is still kept.
-    `[ "$s" = 138 ] && { wait "$c" 2>/dev/null; s=$?; }; ` +
-    `i=0; while kill -0 -- "-$c" 2>/dev/null; do if [ -z "$sg" ] && [ $i -ge 25 ]; then echo '${LEFT_IN_BOX}' ${said}; break; fi; ${sleep} 0.01; i=$((i+1)); done; exit $s`
+    `wait "$c" 2>/dev/null; s=$?; ` +
+    `i=0; while kill -0 -- "-$c" 2>/dev/null; do if [ $i -ge 25 ] && ! [ -e "/proc/$w/fd/${SIGNALLED_FD}" ]; then echo '${LEFT_IN_BOX}' ${said}; break; fi; ${sleepTool()} 0.01; i=$((i+1)); done; exit $s`
   if (setsid === undefined) {
-    return { command: `${tag0} ${run} ${wait}`, forwards: false, traced: true, trace }
+    return { command: `${tag0} ${run} w=0; ${wait}`, forwards: false, traced: true, trace }
   }
-  const watch = `{ ${channelWatch('$c', 'kill -s USR1 $$; ')}; } 2>/dev/null <&3 3<&- &`
+  const watch = `{ ${channelWatch('$c', `exec ${SIGNALLED_FD}<&0; `)}; } 2>/dev/null <&3 3<&- & w=$!;`
   return {
-    command: `${tag0} sg=; trap 'sg=1' USR1; ${run} ${watch} ${wait}`,
+    command: `${tag0} ${run} ${watch} ${wait}`,
     forwards: true,
     traced: true,
     trace,
