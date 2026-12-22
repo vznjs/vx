@@ -19,7 +19,7 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { repo: calcom, ref: e54fd2f55 }
+          - { repo: medusa, ref: e54fd2f55 }
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -39,11 +39,17 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
       - name: Bench one rep
-        run: timeout 2700 bun private/vx-bench/real/nightly.ts --only ${{ matrix.repo }} --reps 1 || true
+        run: timeout 200 bun private/vx-bench/real/nightly.ts --only ${{ matrix.repo }} --reps 1 || true
       - name: What vx said
         if: always()
         run: |
           cd ~/.vx-nightly/${{ matrix.repo }}
-          VX_CACHE_DIR=.vx/cache ~/.vx-nightly/vx lock 2>&1 | tail -60 || true
-          for f in .vx-bench-vx-*.log; do echo "=== $f"; tail -c 12000 "$f"; done
-          git status --short | head -20
+          export VX_CACHE_DIR=.vx/cache NO_COLOR=1; V=~/.vx-nightly/vx
+          $V run build build:plugin --all --dry --format json > /tmp/dry.json || true
+          jq -r '.tasks[] | select(.id | test("loyalty|draft|integration")) | "\(.id) <- \((.deps // .dependsOn // []) | tostring)"' /tmp/dry.json | cut -c1-3000
+          jq -r '.tasks | length' /tmp/dry.json
+          jq -c 'del(.tasks) | keys' /tmp/dry.json; jq -c '.tasks[0]' /tmp/dry.json | cut -c1-900
+          cat packages/plugins/loyalty/vx.config.mjs packages/plugins/loyalty/package.json; ls -a packages/plugins/loyalty
+          $V show @medusajs/loyalty-plugin | head -60 || true
+          grep -n loyalty .vx/projects.lock | cut -c1-700 | head
+          git check-ignore -v packages/plugins/loyalty/src/admin/__admin-extensions__.js || true
