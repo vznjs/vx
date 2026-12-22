@@ -26,11 +26,11 @@
         "hash blob update": 2,
         "hash xxh3": 896,
         "spawn git": 3,
-        "sqlite statement": 229
+        "sqlite statement": 228
       },
       "cold run @100": {
         "hash xxh3": 5682,
-        "spawn git": 6,
+        "spawn git": 7,
         "sqlite statement": 2868
       },
       "up-to-date run @100": {
@@ -52,13 +52,13 @@
         "hash blob update": 2,
         "hash xxh3": 3421,
         "spawn git": 3,
-        "sqlite statement": 730
+        "sqlite statement": 729
       }
     },
     "time": {
-      "plan @100": 4.167,
-      "restore run @100": 6.706,
-      "up-to-date run @100": 4.737
+      "plan @100": 3.98,
+      "restore run @100": 7.112,
+      "up-to-date run @100": 4.161
     }
   }
 }
