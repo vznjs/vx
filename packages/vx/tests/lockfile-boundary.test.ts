@@ -197,7 +197,7 @@ describe('readLockfile — the boundary rejects malformed input loudly', () => {
   })
 
   it('quotes a version that is not a number, so the current one as a string reads apart', async () => {
-    // `"version":"10"` read "unsupported version 10 (this vx expects 10)".
+    // `"version":"10"` read "unsupported version 10 (this vx expects 11)".
     await writeRaw(JSON.stringify({ version: String(LOCKFILE_VERSION), projects: {} }))
     expect((await rejection(readLockfile(root))).message).toContain(
       `unsupported version "${LOCKFILE_VERSION}" (this vx expects ${LOCKFILE_VERSION})`,

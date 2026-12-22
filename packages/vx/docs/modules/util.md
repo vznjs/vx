@@ -714,6 +714,8 @@ paths, output file paths, etc.).
 ```ts
 export function toPosix(p: string): string
 export function relPosix(from: string, to: string): string
+// A path as a JS string literal a config can take
+export const jsString: (p: string) => string
 // `HOME`, else the user database's home, else undefined (a uid with no passwd entry and no HOME)
 export function homeDir(): string | undefined
 // An absolute `$XDG_CACHE_HOME`, else `~/Library/Caches` (macOS) or `~/.cache`; undefined with no home
@@ -1794,6 +1796,8 @@ vx's own env. So the key, the run token and the spawn agree on the names.
 export function envFlagOn(v: string | undefined): boolean
 // The provider the first CI variable on names (`CI_PROVIDERS`, most specific first), or null off CI.
 export function ciProvider(env?: Record<string, string | undefined>): string | null
+// `work` with `CI` turned: set where it is not, unset where it is.
+export function asOtherSideOfCi<T>(work: () => Promise<T>): Promise<T>
 ```
 
 Every reader of `CI` asks `envFlagOn`, and every reader of "is this CI"

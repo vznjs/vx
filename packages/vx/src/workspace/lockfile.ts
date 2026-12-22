@@ -216,7 +216,7 @@ export async function readLockfile(root: string): Promise<Lockfile | null> {
       )
     throw new UserError(
       // Quoted where it is not a number: `"10"` read "unsupported version 10
-      // (this vx expects 10)".
+      // (this vx expects 11)".
       `${LOCKFILE_NAME} has unsupported version ${typeof lock.version === 'number' ? lock.version : (JSON.stringify(lock.version) ?? 'none')} ` +
         `(this vx expects ${LOCKFILE_VERSION}) — re-run \`vx lock\``,
       'VX_E_LOCK',

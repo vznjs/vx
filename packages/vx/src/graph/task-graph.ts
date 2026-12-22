@@ -1975,7 +1975,7 @@ export function outputTakenBack(output: string, negatives: readonly string[]): b
     neg.forms.has(t) ||
     (neg.root && covers('**', t)) ||
     underOne(neg.dirs, staticPrefix(t)) ||
-    neg.globs.some((n) =>
+    neg.wild.some((n) =>
       isLiteralPattern(t)
         ? // `!**/gen/**` takes back the folder `src/gen` as `!src/gen/**` does.
           taskGlob(n).match(t) || (n.endsWith('/**') && within(n, `${t}/**`))
@@ -2032,8 +2032,8 @@ interface Takers {
   root: boolean
   /** The directories the others take back whole. */
   dirs: ReadonlySet<string>
-  /** The ones that name no one path or directory. */
-  globs: readonly string[]
+  /** Those with a wildcard before their end: each is matched. */
+  wild: readonly string[]
 }
 
 /** A list is asked about every output of its project: its patterns are read once. */
@@ -2049,7 +2049,7 @@ function takers(negatives: readonly string[]): Takers {
     forms: new Set(trees),
     root: whole.length < trees.length,
     dirs: new Set(whole.flatMap((n) => wholeSubtreePrefixes([n])?.[0] ?? [])),
-    globs: whole.filter((n) => !isLiteralPattern(n) && wholeSubtreePrefixes([n]) === null),
+    wild: whole.filter((n) => !isLiteralPattern(n) && wholeSubtreePrefixes([n]) === null),
   }
   takersOf.set(negatives, made)
   return made

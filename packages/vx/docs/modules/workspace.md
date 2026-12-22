@@ -119,6 +119,10 @@ From `src/workspace/repo-id.ts`:
 // (the remote's, the root commit's): the stores `vx cache clean` may delete
 // when its index names them.
 export function repoIdsOf(root: string): Promise<string[]>
+/** The repository `dir` is in, by walking up to a `.git`; null for none, or one another user owns. */
+export function locateGitDir(
+  dir: string,
+): { gitRoot: string; commonDir: string; gitDir: string } | null
 ```
 
 From `src/workspace/load-reads.ts`, what one load has read of the root:
@@ -347,6 +351,15 @@ export const WORKSPACE_CONFIG_FILENAMES = [
 // malformed JSON import, as a one-line UserError naming the config (and the
 // file, for a syntax error in an import); null for anything else.
 export function configLoadError(err: unknown, configPath: string, kind: string): UserError | null
+```
+
+From `src/workspace/plugin-skew.ts`:
+
+```ts
+// Each plugin package's version and the `@vzn/vx` range it asks for, by name.
+export const askedCore: Map<string, { version: string; range: string }>
+// Why a plugin's bug may come from versions that do not fit; '' when they do.
+export function skewNote(name: string, core?: string): string
 ```
 
 What the evaluated object may contain is `config-schema.ts`'s
@@ -1300,6 +1313,8 @@ export interface AffectedChanges {
   untrackedIn?: ReadonlyMap<string, ReadonlySet<string>> // project → its untracked changed paths, project-relative
   untracked?: ReadonlySet<string> // the changed paths git tracks neither now nor at the base, workspace-relative
   configTasks?: ReadonlyMap<string, ReadonlySet<string>> // project → the tasks its config edit moved in .vx/projects.lock (not whole)
+  movedGroups?: ReadonlyMap<string, ReadonlySet<string>> // a project whole by its lock entry → the tasks whose locked config moved
+  removedTasks?: ReadonlyMap<string, readonly string[]> // project → the tasks the base's lock held and this one does not
   externalMoved?: ReadonlyMap<string, ReadonlySet<string>> // project whole only through a claim → the dependency names that moved it ('' shared)
   workspaceKeyed?: string // the workspace config (or import) that moved while a key plugin claims no file: every keyed task
   workspaceSandboxed?: string // the workspace config (or import) that moved while a sandbox plugin is declared: every sandboxed task

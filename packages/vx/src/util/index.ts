@@ -30,7 +30,7 @@ export {
   REAL_STDOUT_WRITE,
 } from './errors.js'
 export { configErrorFrame, configRefusal } from './config-frame.js'
-export { ciProvider, envFlagOn } from './env-flag.js'
+export { asOtherSideOfCi, ciProvider, envFlagOn } from './env-flag.js'
 export { type EmbeddedBinary, embeddedBinaryPath, helperDirs } from './embedded-binary.js'
 export { noteWrite, outputPaced } from './out-pace.js'
 export { neverBlock, stopForNoReader, terminalFull, terminalsWritten } from './unread-terminal.js'

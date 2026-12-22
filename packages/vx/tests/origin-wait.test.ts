@@ -1,13 +1,15 @@
 // `--affected=mian` with the VPN off: git waited two minutes for origin and
 // vx said nothing, or waited for ever behind an origin that never answers.
-import { expect, it, vi } from 'bun:test'
+import { expect, it } from 'bun:test'
+import { onNotice } from '../src/util/index.js'
 import { askOrigin, whileLocked } from '../src/workspace/origin-wait.js'
 
 const sh = (script: string) =>
   Bun.spawn({ cmd: ['sh', '-c', script], stdin: 'ignore', stdout: 'ignore', stderr: 'pipe' })
 
 it('says what it waits for, and gives up on an origin that says nothing', async () => {
-  const wrote = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+  const said: string[] = []
+  const back = onNotice((n) => said.push(n.text))
   try {
     const limits = { sayAfterMs: 20, silentMs: 300 }
     // The background sleep holds stderr, as git's transport helper does.
@@ -17,14 +19,15 @@ it('says what it waits for, and gives up on an origin that says nothing', async 
         exit: expect.any(Number),
       },
     )
-    expect(wrote.mock.calls).toEqual([['vx: fetching mian from origin…\n']])
+    expect(said).toEqual(['fetching mian from origin…'])
   } finally {
-    wrote.mockRestore()
+    back()
   }
 })
 
 it('CONTROL: waits on while origin still answers, and says nothing of a quick one', async () => {
-  const wrote = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+  const said: string[] = []
+  const back = onNotice((n) => said.push(n.text))
   try {
     const slow = sh('for i in 1 2 3 4 5; do echo $i >&2; sleep 0.2; done; exit 3')
     expect(await askOrigin(slow, 'x', { sayAfterMs: 60_000, silentMs: 800 })).toEqual({
@@ -32,14 +35,15 @@ it('CONTROL: waits on while origin still answers, and says nothing of a quick on
       exit: 3,
     })
     expect(await askOrigin(sh('exit 0'), 'x')).toEqual({ err: '', exit: 0 })
-    expect(wrote.mock.calls).toEqual([])
+    expect(said).toEqual([])
   } finally {
-    wrote.mockRestore()
+    back()
   }
 })
 
 it('fetches again while another git holds its lock, less and less often, and says so', async () => {
-  const wrote = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+  const said: string[] = []
+  const back = onNotice((n) => said.push(n.text))
   const tries = async (why: string, limits?: { sayAfterMs: number; stopAfterMs: number }) => {
     let n = 0
     const done = await whileLocked(
@@ -57,9 +61,7 @@ it('fetches again while another git holds its lock, less and less often, and say
       'fatal: shallow file has changed since we read it',
     ])
       expect(await tries(why, now)).toEqual([true, 4])
-    expect(wrote.mock.calls[0]).toEqual([
-      'vx: waiting for another git that fetches into this clone…\n',
-    ])
+    expect(said[0]).toBe('waiting for another git that fetches into this clone…')
     expect(
       await tries("Unable to create 'x.lock': File exists.", { ...now, stopAfterMs: 0 }),
     ).toEqual([false, 1])
@@ -70,6 +72,6 @@ it('fetches again while another git holds its lock, less and less often, and say
     ])
       expect(await tries(why)).toEqual([false, 1])
   } finally {
-    wrote.mockRestore()
+    back()
   }
 })
