@@ -1698,6 +1698,44 @@ it('names a hit by the key it went up under where the policy writes no remote', 
   }
 })
 
+it('sends a hit shared under the run’s key again under a new one when a worker could not read it', async () => {
+  const up = {
+    id: 'up',
+    deps: [],
+    projectDir: '/ws',
+    config: { exec: { command: 'x' }, cache: true, outputs: { files: ['out/**'] } },
+  } as unknown as TaskNode
+  const h = await harness(
+    new Map([['up', up], node('t', ['up'])]),
+    undefined,
+    undefined,
+    (id) => `k-${id}`,
+  )
+  try {
+    const sent: [string, string][] = []
+    h.store.artifacts.share = async () => false
+    h.store.artifacts.resend = async () => false
+    h.store.artifacts.shareAs = async (key, as) => (
+      key === 'k-up' && sent.push([key, as]),
+      key === 'k-up'
+    )
+    const a = await h.worker(1)
+    void h.o.execute(h.req('t'))
+    await a.batches()
+    const first = (a.orders[0]!.deps[0] as DepOrder).key
+    await a.finish('t', a.orders[0]!.runKey, { exitCode: 1, durationMs: 0, unread: [first] })
+    await a.batches()
+    const again = (a.orders[1]!.deps[0] as DepOrder).key
+    expect(again).not.toBe(first)
+    expect(sent).toEqual([
+      ['k-up', first],
+      ['k-up', again],
+    ])
+  } finally {
+    await h.stop()
+  }
+})
+
 // Six tasks passed and the run failed, one line each, with no word that no
 // remote cache was declared (12-22).
 it('says a run has no remote cache before any worker joins, once', async () => {
@@ -4360,6 +4398,72 @@ it('an uncached task’s dependant waits on its worker, then has it made again o
     await h.stop()
   }
 })
+
+// The worker holding its files may be the one it may not go to: every other
+// waited for that one's free room, and the run hung beside idle workers.
+it('an uncached task’s dependant makes its own copy elsewhere when a retry leaves the worker holding it', async () => {
+  const h = await harness(new Map([node('g'), node('u', ['g'])]))
+  try {
+    const a = await h.worker(1, 'a')
+    const g = h.o.execute(h.req('g'))
+    expect(await a.batches()).toEqual([['g']])
+    await a.finish('g', runKey(R, 'g'), { exitCode: 0, durationMs: 200 })
+    await g
+    const first = h.o.execute(h.req('u'))
+    expect(await a.batches()).toEqual([['u']])
+    await a.finish('u', runKey(R, 'u'), { exitCode: 1, durationMs: 1 })
+    expect((await first).exitCode).toBe(1)
+    const b = await h.worker(1, 'b')
+    void h.o.execute({ ...h.req('u'), attempt: 2 } as ExecuteRequest)
+    expect(await b.batches()).toEqual([['g']])
+    await b.finish('g', runKey(R, 'g', 1))
+    expect(await b.batches()).toEqual([['u']])
+  } finally {
+    await h.stop()
+  }
+}, 20_000)
+
+it('asks the bigger worker a task needs when one it filled holds its uncached files', async () => {
+  const asked: string[] = []
+  let o: Orchestrator | undefined
+  const h = await harness(
+    new Map([node('g'), node('u', ['g'])]),
+    (id) =>
+      id === 'u'
+        ? { cores: 1, memory: 10, above: { cores: 1, memory: 100 } }
+        : { cores: 1, memory: 10 },
+    400,
+    undefined,
+    () => 1000,
+    {
+      sizes: [
+        { name: 'small', max: 1, cores: 1, memory: 100, platform: '', warmUpMs: 10 },
+        { name: 'big', max: 1, cores: 4, memory: 400, platform: '', warmUpMs: 10 },
+      ],
+      spawn: (size) => {
+        const id = `${size}#${asked.length + 1}`
+        o!.spawned(id, { size, cpu: size === 'big' ? 4 : 1, memory: size === 'big' ? 400 : 100 })
+        asked.push(id)
+        return id
+      },
+    },
+  )
+  o = h.o
+  try {
+    h.o.spawned('small#0', { size: 'small', cpu: 1, memory: 100 })
+    const a = await h.worker(1, 'small#0')
+    const g = h.o.execute(h.req('g'))
+    expect(await a.batches()).toEqual([['g']])
+    // A copy takes longer than a new worker's start.
+    await a.finish('g', runKey(R, 'g'), { exitCode: 0, durationMs: 180_000 })
+    await g
+    void h.o.execute(h.req('u'))
+    for (let i = 0; i < 40 && !asked.some((x) => x.startsWith('big')); i++) await Bun.sleep(25)
+    expect(asked.filter((x) => x.startsWith('big'))).toHaveLength(1)
+  } finally {
+    await h.stop()
+  }
+}, 20_000)
 
 // Made again on the worker its dependant's other upstreams lie on, and that
 // worker lost before it took it: the pin outlived the worker, and the task

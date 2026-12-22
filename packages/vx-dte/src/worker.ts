@@ -5,7 +5,7 @@
 // cache by the keys its order names, and its own files and output go
 // there under its key; the relay carries only orders and status.
 
-import { lstatSync, readFileSync, realpathSync } from 'node:fs'
+import { lstatSync, readFileSync, realpathSync, type Stats } from 'node:fs'
 import { lstat } from 'node:fs/promises'
 import os, { constants } from 'node:os'
 import path from 'node:path'
@@ -945,6 +945,7 @@ async function serve(
         return d === undefined ? [] : [[id, names(d.project, d.outputs)]]
       }),
     )
+    const rebuilt = new Set<string>()
     for (const id of claims.keys()) {
       const was = (await lie.get(id)) ?? new Map<string, Stamp>()
       const is = stampsOf(opts.root, was.keys())
@@ -955,8 +956,9 @@ async function serve(
           !own(f) &&
           ![...claims].some(([other, held]) => other !== id && held(f))
         )
-          changed.push(f)
+          rebuilt.add(f)
     }
+    changed.push(...rebuilt)
     const now = await stamps([...found.keys(), ...mine])
     const others = unchanged(found, now)
     const removed = [...found.keys(), ...mine]
@@ -967,6 +969,13 @@ async function serve(
     // holding it replayed the old bytes over a newer commit. Core saves no
     // such entry; nor does this.
     const linked = committed.filter((f) => !tracked.has(f))
+    // One another task changed in a project its key does not fold is not in it.
+    const ofIt = new Set([...strays, ...left, ...rebuilt])
+    const keyed = (f: string): boolean =>
+      m.keyedUnder === undefined ||
+      f === '.' ||
+      ofIt.has(f) ||
+      m.keyedUnder.some((p) => p === '' || f.startsWith(`${p}/`))
     const clean =
       res.exitCode === 0 &&
       res.timedOut !== true &&
@@ -974,7 +983,7 @@ async function serve(
       !stop.signal.aborted &&
       res.violations.length === 0 &&
       res.deadServers === undefined &&
-      changed.length === 0 &&
+      !changed.some(keyed) &&
       removed.length === 0 &&
       linked.length === 0 &&
       outputsMissing.length === 0
@@ -1426,15 +1435,14 @@ const sameStamp = (was: Stamp, is: Stamp | undefined): boolean =>
 function stampsOf(root: string, files: Iterable<string>): Map<string, Stamp> {
   const out = new Map<string, Stamp>()
   for (const f of files) {
-    const st = lstatSync(path.join(root, f), { throwIfNoEntry: false })
+    const st = statAt(path.join(root, f))
     if (st !== undefined)
       out.set(f, { size: st.size, mtimeMs: st.mtimeMs, ino: st.ino, ctimeMs: st.ctimeMs })
   }
   return out
 }
 
-const writtenSince = (file: string, ms: number): boolean =>
-  (lstatSync(file, { throwIfNoEntry: false })?.ctimeMs ?? 0) >= ms
+const writtenSince = (file: string, ms: number): boolean => (statAt(file)?.ctimeMs ?? 0) >= ms
 
 /** `ask` for all who ask while one runs: each gets an answer begun after it asked. */
 export function shared<T>(ask: () => Promise<T>): () => Promise<T> {
@@ -1645,17 +1653,22 @@ function parts(end: Extract<ToOrchestrator, { type: 'end' }>): ToOrchestrator[] 
 }
 
 /**
- * What `abs` is on this worker now, as a violation's `entry` carries it.
- * Under a file it is missing: Bun's `throwIfNoEntry` passes over ENOENT
- * alone, and a failed task's read of `cfg.json/x` failed its report.
+ * `abs`'s own stat, or undefined when it is missing. Under a file it is
+ * missing too: Bun's `throwIfNoEntry` passes over ENOENT alone, and a failed
+ * task's read of `cfg.json/x` failed its report.
  */
-export function entryAt(abs: string): 'file' | 'dir' | 'missing' {
-  let st
+function statAt(abs: string): Stats | undefined {
   try {
-    st = lstatSync(abs, { throwIfNoEntry: false })
+    return lstatSync(abs, { throwIfNoEntry: false })
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOTDIR') throw err
+    return undefined
   }
+}
+
+/** What `abs` is on this worker now, as a violation's `entry` carries it. */
+export function entryAt(abs: string): 'file' | 'dir' | 'missing' {
+  const st = statAt(abs)
   return st === undefined ? 'missing' : st.isDirectory() ? 'dir' : 'file'
 }
 

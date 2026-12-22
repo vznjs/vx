@@ -70,6 +70,11 @@ export interface RunOrder {
   made?: string[]
   /** The tasks it depends on itself, of `deps` and `made`: their files are held to what they left here. */
   direct?: string[]
+  /**
+   * The projects whose files its key may fold; absent, any file's. A tracked
+   * file another task changed elsewhere is no reason to save it under `runKey`.
+   */
+  keyedUnder?: string[]
   /** `ExecuteRequest.rewrites`. */
   rewrites?: 'mutable' | 'unchecked'
   /** Outputs to put back to the commit's bytes first: workspace-relative path to git blob, as its key folds them. */

@@ -990,6 +990,11 @@ export class Orchestrator extends RunReport<Worker> {
       biggers.set(key, b)
       return b
     }
+    /** Whether `job` may go to worker `a` at all: not the one its retry leaves, nor one it filled while a bigger may come. */
+    const may = (job: Job, a: Worker): boolean =>
+      takes(a, job) &&
+      avoids.get(job.req.taskId) !== a.id &&
+      (roomier(job.need, a.cores, a.memory) || !bigger(job.need))
     const sizeOf = (name: string): PlannerSize | undefined => p.sizes.find((z) => z.name === name)
     /** When a task that waits for its files' worker has waited long enough for a copy elsewhere. */
     let due = Infinity
@@ -1007,7 +1012,7 @@ export class Orchestrator extends RunReport<Worker> {
         // Not joined yet: it may wait for it, unless the files it reads are sooner had online.
         if (a === undefined) {
           const declared = this.spawnedAt.get(worker)?.declared
-          if (at || (declared !== undefined && !this.worthNew(job, sizeOf(declared.size))))
+          if (at || (declared !== undefined && !this.worthNew(job, sizeOf(declared.size), may)))
             return false
           return (
             declared === undefined ||
@@ -1015,17 +1020,14 @@ export class Orchestrator extends RunReport<Worker> {
             !bigger(job.need)
           )
         }
-        if (a.faulty) return false
+        if (!may(job, a)) return false
         // It still holds an earlier attempt, cancelled and not yet answered:
         // it drops an order for a task it runs, and that attempt's end would
         // be taken as this one's.
         const held = a.busy.get(task)
         if (held !== undefined && held !== job) return false
-        if (!roomier(job.need, a.cores, a.memory) && bigger(job.need)) return false
-        if (avoids.get(task) === a.id) return false
-        if (job.need.platform !== undefined && a.platform !== job.need.platform) return false
         if (!at) return true
-        const wait = this.copyWait(job, a, now)
+        const wait = this.copyWait(job, a, now, may)
         if (wait > 0) {
           if (wait < Infinity) due = Math.min(due, now + wait)
           return false
@@ -1041,7 +1043,7 @@ export class Orchestrator extends RunReport<Worker> {
       size: (task, size) => {
         const job = byId.get(task)
         if (job === undefined) return !this.pinnedAhead(nodes, task)
-        if (!this.worthNew(job, size)) return false
+        if (!this.worthNew(job, size, may)) return false
         const { need } = job
         return roomier(need, size.cores, size.memory) || !bigger(need)
       },
@@ -1198,11 +1200,11 @@ export class Orchestrator extends RunReport<Worker> {
     return undefined
   }
 
-  /** The first worker online that holds `k`'s files. */
-  private holder(k: Kept): Worker | undefined {
+  /** The first worker online that holds `k`'s files, and that `may` takes. */
+  private holder(k: Kept, may?: (a: Worker) => boolean): Worker | undefined {
     for (const id of k.workers) {
       const a = this.workers.get(id)
-      if (a?.faulty === false) return a
+      if (a?.faulty === false && may?.(a) !== false) return a
     }
     return undefined
   }
@@ -1228,7 +1230,12 @@ export class Orchestrator extends RunReport<Worker> {
    * makes its own copy, never while one with fewer to make has room, and
    * once the wait for that one has been as long as the copies take.
    */
-  private copyWait(job: Job, a: Worker, now: number): number {
+  private copyWait(
+    job: Job,
+    a: Worker,
+    now: number,
+    may: (job: Job, a: Worker) => boolean,
+  ): number {
     const lacks = this.lacks(job, a)
     if (lacks.length === 0) return 0
     // On their way: it follows once they are there.
@@ -1237,7 +1244,7 @@ export class Orchestrator extends RunReport<Worker> {
     if (mine === Infinity) return Infinity
     let least = mine
     for (const w of this.workers.values()) {
-      if (w === a || !takes(w, job)) continue
+      if (w === a || !may(job, w)) continue
       const ms = this.copyMs(job, w)
       if (ms >= mine) continue
       const used = this.used(w)
@@ -1253,15 +1260,19 @@ export class Orchestrator extends RunReport<Worker> {
 
   /**
    * Whether a new worker of `size` is worth asking for `job`: not when one
-   * online holds its uncached upstreams' files and a copy of them takes
-   * longer than the new one's start.
+   * online that `may` take it holds its uncached upstreams' files and a copy
+   * of them takes longer than the new one's start.
    */
-  private worthNew(job: Job, size: PlannerSize | undefined): boolean {
+  private worthNew(
+    job: Job,
+    size: PlannerSize | undefined,
+    may: (job: Job, a: Worker) => boolean,
+  ): boolean {
     if (job.reads === undefined || job.reads.length === 0) return true
     let ms = 0
     for (const d of job.reads) {
       const k = this.kept.get(d)!
-      if (this.holder(k) === undefined) return true
+      if (this.holder(k, (a) => may(job, a)) === undefined) return true
       ms += k.ms
     }
     return ms <= (size?.warmUpMs ?? 0)
@@ -1581,7 +1592,11 @@ export class Orchestrator extends RunReport<Worker> {
    * though the copy was sound.
    */
   private async resend(job: Job, keys: readonly string[]): Promise<boolean> {
-    const fresh = keys.filter((k) => typeof k === 'string' && job.reread?.has(k) !== true)
+    // One read under the run's own key is held here under the task's.
+    const own = new Map([...this.sharedAs].map(([k, as]) => [as, k]))
+    const fresh = [...new Set(keys.map((k) => own.get(k) ?? k))].filter(
+      (k) => typeof k === 'string' && job.reread?.has(k) !== true,
+    )
     if (fresh.length === 0) return false
     // Sent from this machine's copy: one still on its way is not here yet.
     await Promise.all(this.homing.values())
@@ -1595,8 +1610,9 @@ export class Orchestrator extends RunReport<Worker> {
             .resend(k)
             .then(async (took) => {
               // Under the run's key too: a remote may keep what it holds and
-              // not say so, another build of the key.
-              const as = runKey(this.keys, k)
+              // not say so, another build of the key. Under a new one where
+              // the run's was what did not read back.
+              const as = runKey(this.keys, k, this.sharedAs.has(k) ? 1 : 0)
               const moved = (await this.o.artifacts.shareAs?.(k, as)) === true
               if (moved) this.sharedAs.set(k, as)
               // What was sent: a worker beside this machine, on one cache
@@ -1728,6 +1744,7 @@ export class Orchestrator extends RunReport<Worker> {
         ...(made.length === 0 ? {} : { made }),
         ...direct(nodes, req.taskId),
         ...(req.rewrites === undefined ? {} : { rewrites: req.rewrites }),
+        ...keyedUnder(nodes, req.taskId, job.up, this.o.root),
         nested: node === undefined ? [] : wallsOf(node, this.o.root),
         command: withForwardArgs(req.command, req.forwardArgs),
         cwd: path.relative(this.o.root, req.cwd),
@@ -3231,6 +3248,28 @@ function direct(
   }
   add(id)
   return out.size === 0 ? {} : { direct: [...out] }
+}
+
+/**
+ * The projects whose files the key of `id` may fold, workspace-relative: its
+ * own and its upstreams'. None said where one names workspace files.
+ */
+function keyedUnder(
+  nodes: ReadonlyMap<string, TaskNode> | undefined,
+  id: string,
+  up: ReadonlySet<string> | undefined,
+  root: string,
+): { keyedUnder?: string[] } {
+  const out = new Set<string>()
+  for (const t of [id, ...(up ?? upstream(nodes, id))]) {
+    const n = nodes?.get(t)
+    if (n === undefined) return {}
+    const { inputs, outputs } = n.config
+    if ((inputs?.workspaceFiles?.length ?? 0) + (outputs?.workspaceFiles?.length ?? 0) > 0)
+      return {}
+    out.add(path.relative(root, n.projectDir))
+  }
+  return { keyedUnder: [...out] }
 }
 
 /** Whether worker `a` takes tasks of `need`'s platform. */

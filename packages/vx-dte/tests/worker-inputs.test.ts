@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { CORE_BIN, DTE, LOCAL } from './local-e2e-fixture.js'
+import { CORE_BIN, CORE_INDEX, DTE, LOCAL } from './local-e2e-fixture.js'
 
 let root = ''
 afterEach(async () => {
@@ -17,14 +17,25 @@ const task = (command: string, extra = ''): string =>
   `{ exec: { command: '${command}' }, ${extra} }`
 const CACHED = `inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true`
 
-async function workspace(files: Record<string, string>): Promise<void> {
+const REMOTE = `import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { definePlugin } from ${JSON.stringify(CORE_INDEX)}
+const at = (h) => process.env.STORE + '/' + h
+const store = definePlugin({ dir: process.env.STORE }, { cache: () => ({
+  has: async (h) => (existsSync(at(h)) ? {} : null),
+  get: async (h) => (existsSync(at(h)) ? { body: new Blob([readFileSync(at(h))]), durationMs: 1 } : null),
+  put: async (h, b) => writeFileSync(at(h), new Uint8Array(await b.arrayBuffer())),
+}) })`
+
+/** `remote`: a remote cache kept in a folder is declared too. */
+async function workspace(files: Record<string, string>, remote = false): Promise<void> {
   root = await mkdtemp(path.join(os.tmpdir(), 'vx-dte-inputs-'))
   const all = {
     'package.json': JSON.stringify({ name: 'ws', private: true }),
     '.gitignore': 'dist\n.vx/cache\n',
     '.vx/workspace.mjs': `import { dte } from ${JSON.stringify(DTE)}
 import { local } from ${JSON.stringify(LOCAL)}
-export default { plugins: [dte({ workers: { linux: { machines: { small: { max: 1, cpu: 2, memory: '1GB' } } } }, adapter: local() })] }
+${remote ? REMOTE : 'const store = undefined'}
+export default { plugins: [store, dte({ workers: { linux: { machines: { small: { max: 1, cpu: 2, memory: '1GB' } } } }, adapter: local() })] }
 `,
     ...files,
   }
@@ -254,4 +265,40 @@ it('fails a task that added a file its own inputs name, where the setting says s
   }).catch((e: Error) => e.message)
   expect(said).toContain('app/src/new.snap')
   expect(said).toContain('so the task fails')
+}, 60_000)
+
+// `--cache-download=none`: the worker's own save under the key is the only one.
+it('saves a task’s entry though another project’s committed file changed on its worker', async () => {
+  const store = await mkdtemp(path.join(os.tmpdir(), 'vx-dte-store-'))
+  process.env['STORE'] = store
+  try {
+    await writeFile(path.join(store, 'package.json'), '{"name":"e2e-remote"}')
+    const lib = CACHED.replace('dist/**', 'gen/**')
+    await workspace(
+      {
+        'lib/src/a': 'a',
+        'lib/gen/n': 'committed\n',
+        'lib/vx.config.mjs': `export default { name: 'lib', tasks: { build: ${task('echo built > gen/n', lib)} } }`,
+        'app/src/a': 'a',
+        'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task('sleep 1; mkdir -p dist && echo o > dist/o', CACHED)} } }`,
+      },
+      true,
+    )
+    const env = { CI: 'true', VX_DTE_RUN: crypto.randomUUID() }
+    await sh([CORE_BIN, 'run', 'lib#build', 'app#build', '--cache-download=none'], env)
+    const dry = await sh([CORE_BIN, 'run', 'app#build', '--dry', '--format=json'], { CI: 'true' })
+    expect(dry).toMatch(/"cacheStatus":"hit/)
+  } finally {
+    delete process.env['STORE']
+    await rm(store, { recursive: true, force: true })
+  }
+}, 60_000)
+
+// The commit's folder is a file once it ran: a stat below it says ENOTDIR.
+it('takes a task that puts a file where a committed folder was', async () => {
+  await workspace({
+    'app/gen/a': 'a\n',
+    'app/vx.config.mjs': `export default { name: 'app', tasks: { swap: ${task('rm -r gen && echo x > gen')} } }`,
+  })
+  expect(await dte('app#swap')).not.toContain('fault')
 }, 60_000)
