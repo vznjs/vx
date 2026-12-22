@@ -3463,9 +3463,9 @@ names until 0.0.397; it is the kinds record since.
 
 ```ts
 installPlugins(args: InstallPluginsArgs): Promise<() => void> // runs each setup; resolves to the uninstall
-interface InstallPluginsArgs { plugins; workspaceRoot; cacheDir; bus: EventBus; warn?; cache?(plugin): PluginCache; ci?; branch?; secrets?; step?; signal? }
+interface InstallPluginsArgs { plugins; workspaceRoot; cacheDir; bus: EventBus; warn?; cache?(plugin): PluginCache; ci?; branch?; forwardsArgs?; secrets?; step?; signal? }
 // What setup(ctx) receives: on(hook, handler) subscribes a lifecycle hook.
-interface PluginContext { workspaceRoot; cacheDir; warn(message); bus; cache: PluginCache; ci: boolean; branch: string | null; on<K extends PluginHookName>(hook: K, handler: PluginHookHandlers[K]) }
+interface PluginContext { workspaceRoot; cacheDir; warn(message); bus; cache: PluginCache; ci: boolean; branch: string | null; forwardsArgs: boolean; on<K extends PluginHookName>(hook: K, handler: PluginHookHandlers[K]) }
 type PluginHookName = keyof PluginHookHandlers
 // 'onRunStart' | 'onTaskStart' | 'onTaskStdout' | 'onTaskStderr' | 'onTaskComplete' | 'onRunStatus' | 'onRunEnd'
 ```

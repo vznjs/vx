@@ -152,7 +152,7 @@ it('answers the p50 and resource maxima loadFor answers for each task', async ()
         expect(slowDurationMs).toBeGreaterThanOrEqual(r.p50DurationMs!)
       return [id, r] as const
     })
-    expect([recent, sansSlow]).toEqual([recent, expected])
+    expect([recent, Object.fromEntries(sansSlow)]).toEqual([recent, Object.fromEntries(expected)])
     // CONTROL: a hit-only task carries its entry's numbers, its time the
     // longest producer's.
     if (recent >= 7) {
@@ -166,6 +166,26 @@ it('answers the p50 and resource maxima loadFor answers for each task', async ()
       expect(got.get('p#only-hits')?.maxPeakRssBytes).toBeGreaterThan(0)
     }
   }
+})
+
+// Killed for memory, it was packed as if it used none, and was killed again
+// on every run.
+it("reads a failed run's peak, never its time or cores", async () => {
+  const killed: RunRecord = {
+    ...run(30, 'inv-30', 'killed'),
+    status: 'failed',
+    exitCode: 137,
+    cacheHit: false,
+    durationMs: 10,
+    cpuMs: 40,
+    peakRssBytes: 500_000,
+  }
+  runHistory(cache).recordRunBundle({ runs: [killed], invocation: invocation('inv-30', 2_000) })
+  const history = new LocalHistoryProvider(indexDb(cache), 50)
+  const got = (await history.resourcesFor(['p#killed'])).get('p#killed')
+  expect(got).toEqual({ p50DurationMs: undefined, maxPeakRssBytes: 500_000 })
+  const full = (await history.loadFor(['p#killed'])).get('p#killed')
+  expect([full?.maxPeakRssBytes, full?.maxCpuParallelism]).toEqual([500_000, undefined])
 })
 
 // vx-history's timings file reads p50s alone (`durationsFor`): what

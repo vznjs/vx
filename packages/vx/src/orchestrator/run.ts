@@ -735,6 +735,7 @@ async function runOnBus(
       cache: prepared.cacheFor,
       ci: ciContext.ci,
       branch: prepared.branch(),
+      forwardsArgs: (options.forwardArgs?.length ?? 0) > 0,
       secrets,
       step,
       signal: signals.held?.signal,

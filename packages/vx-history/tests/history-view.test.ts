@@ -28,6 +28,15 @@ const cells = (text: string, id: string): string[] =>
     .split(/\s{2,}/)
 
 describe('renderHistory', () => {
+  it('lists a task with a known time and no execution in the window', () => {
+    const text = table([
+      row({ id: 'a#old', runs: 0, p50DurationMs: 2000 }),
+      row({ id: 'b#new', runs: 0 }),
+    ])
+    expect(cells(text, 'a#old')).toEqual(['a#old', '0', '2.00s', '—', '—', '—'])
+    expect(text).toContain('1 task with no execution in the window reserves nothing')
+  })
+
   it('lists a task with a declared reservation and no execution; counts the rest', () => {
     const text = table([
       row({ id: 'a#t', runs: 2 }),

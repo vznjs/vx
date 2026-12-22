@@ -60,8 +60,8 @@ export interface TaskHistory {
    *  the one rule `vx why`'s all-time query also applies). */
   failureMode: FailureMode
   /**
-   * The largest peak RSS of any successful execution in the window; undefined
-   * when none reported (hits never do). The floor a learned memory reservation
+   * The largest peak RSS of any execution in the window, a failed one's too;
+   * undefined when none reported (hits never do). The floor a learned memory reservation
    * packs on.
    */
   maxPeakRssBytes?: number
@@ -239,8 +239,7 @@ export class LocalHistoryProvider implements LocalHistory {
         SUM(CASE WHEN r.status = 'success' AND r.attempts > 1 THEN 1 ELSE 0 END) AS retried,
         GROUP_CONCAT(CASE WHEN (r.cache_hit IS NULL OR r.cache_hit = 0) AND r.status = 'success'
                           THEN r.duration_ms END) AS ds,
-        MAX(CASE WHEN (r.cache_hit IS NULL OR r.cache_hit = 0) AND r.status = 'success'
-                 THEN r.peak_rss_bytes
+        MAX(CASE WHEN (r.cache_hit IS NULL OR r.cache_hit = 0) THEN r.peak_rss_bytes
                  WHEN r.cache_hit = 1 THEN e.peak_rss_bytes END) AS rss,
         -- A hit's producer use only where no run here measured it (resourcesFor).
         COALESCE(
@@ -544,11 +543,13 @@ export class LocalHistoryProvider implements LocalHistory {
     }
     const executed = this.db
       .query(
+        // A failure's peak counts, its time and cores do not: a task killed for
+        // memory kept no reservation, and was killed beside the same tasks again.
         `SELECT r.project, r.task${this.byDef}, MAX(r.peak_rss_bytes) AS rss,
-           AVG(CASE WHEN r.cpu_ms IS NOT NULL AND r.duration_ms > 0
+           AVG(CASE WHEN r.status = 'success' AND r.cpu_ms IS NOT NULL AND r.duration_ms > 0
                     THEN ${NEED_SQL} END) AS cpu
          FROM main.runs r
-         WHERE r.id >= ? AND r.status = 'success' AND (r.cache_hit IS NULL OR r.cache_hit = 0)
+         WHERE r.id >= ? AND r.status IN ('success', 'failed') AND (r.cache_hit IS NULL OR r.cache_hit = 0)
          GROUP BY r.project, r.task${this.byDef}`,
       )
       .all(floor) as Executed[]

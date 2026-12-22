@@ -2362,6 +2362,8 @@ export interface PluginSetupContext extends BaseContext, PluginSecrets {
   readonly cache: PluginCache
   readonly ci: boolean
   readonly branch: string | null
+  /** Arguments follow `--`: a requested task's time is not the task's own. */
+  readonly forwardsArgs: boolean
   on<K extends PluginHookName>(hook: K, handler: PluginHookHandlers[K]): void
   measure(measure: Measure): void
 }

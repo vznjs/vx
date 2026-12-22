@@ -30,7 +30,10 @@ import {
 import type { CommandContext } from '@vzn/vx'
 import path from 'node:path'
 import type { HistoryRow } from './history-view.js'
+import { type Budgets, Packing, type ResourceEstimate } from './packing.js'
 import type { HistoryServer, Named, ServerOutcome, ServerTiming } from './history-server.js'
+
+export { admits, type Budgets, type ResourceEstimate } from './packing.js'
 
 export interface VxHistoryOptions {
   /** How many recent invocations to learn from. Default 20. */
@@ -160,6 +163,21 @@ function numberWarnings(options: VxHistoryOptions, warn: (m: string) => void): v
   if (bad.length > 0) {
     warn(`[vx] vx-history: ignores ${bad.join(', ')} — each must be a finite number above 0`)
   }
+}
+
+/** One warning naming the ids `reservations` and `assume` declare for no task: a renamed task lost its reservation unsaid. */
+function unknownIds(
+  options: VxHistoryOptions,
+  ids: ReadonlySet<string>,
+  warn: (m: string) => void,
+): void {
+  const of = (name: 'reservations' | 'assume'): string[] =>
+    Object.keys(options[name] ?? {}).flatMap((id) =>
+      ids.has(id) ? [] : [`${name}[${JSON.stringify(id)}]`],
+    )
+  const unknown = [...of('reservations'), ...of('assume')]
+  if (unknown.length > 0)
+    warn(`[vx] vx-history: no task with a command is named by ${unknown.join(', ')}`)
 }
 
 /**
@@ -492,11 +510,15 @@ export function vxHistory(options: VxHistoryOptions = {}): VxPlugin {
         )
         return undefined
       }
-      reservations = reservationsFor(nodes.keys(), table, options)
+      packing.reservations = reservationsFor(nodes.keys(), table, options)
       // Once a run: the server's numbers order it a second time.
       const assumed = { ...assumptions(options, ctx.warn), ...carried }
-      const order = (t: ReadonlyMap<string, TaskResources>): ReadonlyMap<string, number> =>
-        criticalPath([...nodes.values()], t, assumed)
+      const all = [...nodes.values()]
+      const order = (t: ReadonlyMap<string, TaskResources>): ReadonlyMap<string, number> => {
+        const chains = criticalPath(all, t, assumed)
+        packing.order(all, chains)
+        return chains
+      }
       // With a history server, its numbers re-rank what has not started
       // when they land; the run never waits on them.
       remote ??= await serverOf(ctx.warn)
@@ -540,7 +562,7 @@ export function vxHistory(options: VxHistoryOptions = {}): VxPlugin {
           const sha = `vx-history-server:${Bun.hash(JSON.stringify([...got])).toString(16)}`
           if (!provider.hasImported(sha)) provider.importTimings(sha, timings, needs, timedDefs)
           const fresh = await provider.resourcesFor(ids)
-          reservations = reservationsFor(nodes.keys(), fresh, options)
+          packing.reservations = reservationsFor(nodes.keys(), fresh, options)
           return order(fresh)
         })().catch((err: unknown) => {
           // Said after the run too, while teardown waits for it: a
@@ -625,6 +647,9 @@ export function vxHistory(options: VxHistoryOptions = {}): VxPlugin {
       }
     | undefined
   hooks.setup = async (ctx) => {
+    packing.begin()
+    if (hooks.admit !== undefined)
+      ctx.on('onTaskComplete', (node, o) => packing.finished(node, o.status === 'success'))
     remote ??= await serverOf(ctx.warn)
     // Off CI a run only reads, whatever token its shell holds: a copied
     // one wrote that machine's timings into CI's ref.
@@ -640,7 +665,9 @@ export function vxHistory(options: VxHistoryOptions = {}): VxPlugin {
           return
         const def = taskDefinitions([node]).get(node.id)
         if (def === undefined) return
-        sent.task(def, timing(outcome), outcomeOf(outcome, def))
+        // `vx test -- one.test.ts` times a sliver of the task, as core's own history has it.
+        const partial = ctx.forwardsArgs && node.requested
+        sent.task(def, partial ? undefined : timing(outcome), outcomeOf(outcome, def))
       })
       // A plugin's measure goes up as a task's timing: the run's last of each.
       try {
@@ -777,22 +804,16 @@ export function vxHistory(options: VxHistoryOptions = {}): VxPlugin {
   }
   // What the run's tasks reserve, learned in `schedule` (one history read
   // serves both) and declared in the options; asked at every dispatch.
-  let reservations: ReadonlyMap<string, ResourceEstimate> = new Map(
-    Object.entries(declaredOf(options) ?? {}),
-  )
+  const packing = new Packing(new Map(Object.entries(declaredOf(options) ?? {})))
   if (options.resources !== false || options.reservations !== undefined) {
     // Read on the first admit: every config evaluation runs this factory,
     // and the default budget is cgroup reads on Linux.
     let memoryMb: number | undefined
     hooks.admit = (task, ctx) =>
-      admits(
+      packing.admit(
         task.id,
         ctx.running.map((r) => r.id),
-        reservations,
-        {
-          cpus: ctx.concurrency,
-          memory: (memoryMb ??= memoryBudgetMb(options)),
-        },
+        { cpus: ctx.concurrency, memory: (memoryMb ??= memoryBudgetMb(options)) },
       )
   }
   return definePlugin(import.meta, hooks)
@@ -945,11 +966,6 @@ const MB = 1024 * 1024
 /** Reservations round up to this so a jittery RSS does not re-key the packing every run. */
 const MEMORY_STEP_MB = 64
 
-export interface ResourceEstimate {
-  readonly cpus?: number
-  readonly memory?: number
-}
-
 /**
  * What each task should reserve, from its history: memory is the largest peak
  * RSS in the window times `headroom`, rounded UP to 64 MB and omitted under one
@@ -1004,46 +1020,6 @@ export function withDeclared(
   return out
 }
 
-export interface Budgets {
-  /** Cores: the run's worker count, which the count gate already applies. */
-  readonly cpus: number
-  /** Megabytes. */
-  readonly memory: number
-}
-
-/**
- * The packing rule, per axis: a task reserving nothing is admitted; one
- * within the budget needs the headroom left by what runs; one over the
- * whole budget can never have it, so it runs alone — admitted only when
- * nothing else runs, which an idle machine always reaches, so it never
- * starves. Whole megabytes and cores, so sums are exact.
- */
-export function admits(
-  id: string,
-  running: readonly string[],
-  reservations: ReadonlyMap<string, ResourceEstimate>,
-  budgets: Budgets,
-): boolean {
-  const mine = reservations.get(id)
-  if (mine === undefined) return true
-  let cpus = 0
-  let memory = 0
-  for (const r of running) {
-    const theirs = reservations.get(r)
-    if (theirs === undefined) continue
-    cpus += theirs.cpus ?? 0
-    memory += theirs.memory ?? 0
-  }
-  return (
-    fitsAxis(mine.cpus ?? 0, cpus, running.length, budgets.cpus) &&
-    fitsAxis(mine.memory ?? 0, memory, running.length, budgets.memory)
-  )
-}
-
-function fitsAxis(cost: number, reserved: number, holders: number, budget: number): boolean {
-  if (cost === 0) return true
-  return cost <= budget ? reserved + cost <= budget : holders === 0
-}
 // `vx history` — the plugin's own surface for what it learned. The
 // reservations are decided at dispatch and shown nowhere by core (core
 // holds no notion of them), so without this a developer could not tell
@@ -1103,32 +1079,37 @@ async function historyCmd(
     }
   }
   numberWarnings(options, ctx.warn)
+  unknownIds(options, new Set(ids), ctx.warn)
   const window = windowOf(options)
   const cache = new Cache(ctx.cacheDir)
   let table: HistoryTable
+  let used: ReadonlyMap<string, TaskResources>
   try {
     // Each task's rows of its definition as it is now, as `schedule` reads
     // them: read with every definition's, a task whose command changed
     // showed the old command's peak and a reservation no run packs.
-    table = await localHistory(cache, {
+    const history = localHistory(cache, {
       recent: window,
       branch: currentBranch(ctx.workspaceRoot),
       // As a run reads them: a task whose command changed has no rows yet.
       defs: taskDefinitions(tasks as TaskNode[]),
-    }).loadFor(ids)
+    })
+    table = await history.loadFor(ids)
+    // What a run orders and packs by: it reads a timing older than the window.
+    used = await history.resourcesFor(ids)
   } finally {
     cache.close()
   }
-  const reservations = reservationsFor(ids, table, options)
+  const reservations = reservationsFor(ids, used, options)
   const budgets: Budgets = {
     cpus: ctx.concurrency,
     memory: memoryBudgetMb(options),
   }
   const rows: HistoryRow[] = ids.map((id) => {
-    const h = table.get(id)
+    const h = used.get(id)
     return {
       id,
-      runs: h?.runs ?? 0,
+      runs: table.get(id)?.runs ?? 0,
       p50DurationMs: h?.p50DurationMs ?? null,
       maxPeakRssBytes: h?.maxPeakRssBytes ?? null,
       maxCpuParallelism: h?.maxCpuParallelism ?? null,

@@ -820,7 +820,11 @@ describe('HistoryServer', () => {
     const saved = Bun.env.VX_HISTORY_URL
     const warned: string[] = []
     const setup = (o: Parameters<typeof vxHistory>[0]) =>
-      vxHistory(o).setup!({ ci: false, warn: (m: string) => warned.push(m) } as never)
+      vxHistory(o).setup!({
+        ci: false,
+        warn: (m: string) => warned.push(m),
+        on: () => {},
+      } as never)
     try {
       // Named as the workspace set it: it said `url`, an option never written.
       Bun.env.VX_HISTORY_URL = 'h.example'
@@ -852,6 +856,7 @@ describe('HistoryServer', () => {
       await vxHistory({ ...NAMED }).setup!({
         ci: false,
         warn: (m: string) => warned.push(m),
+        on: () => {},
       } as never)
       expect(warned).toEqual([
         '[vx] vx-history: VX_HISTORY_URL has blanks around it: "https://h.example/ " — the history server is not used',
