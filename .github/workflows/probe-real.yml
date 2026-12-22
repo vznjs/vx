@@ -1,4 +1,4 @@
-# Temporary: does every link in the docs and the source lead somewhere.
+# Temporary: the tasks turbo() gives against the ones vx init writes.
 name: probe-real
 
 on:
@@ -8,16 +8,31 @@ on:
 permissions: {}
 
 jobs:
-  links:
-    name: links
+  twoways:
+    name: twoways-${{ matrix.n }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { n: 0, urls: 'https://github.com/t3-oss/create-t3-turbo https://github.com/calcom/cal.com https://github.com/trpc/trpc https://github.com/documenso/documenso https://github.com/formbricks/formbricks https://github.com/wevm/viem https://github.com/supabase/supabase https://github.com/facebook/docusaurus' }
+          - { n: 1, urls: 'https://github.com/solidjs/solid https://github.com/payloadcms/payload https://github.com/better-auth/better-auth https://github.com/triggerdotdev/trigger.dev https://github.com/unkeyed/unkey https://github.com/chakra-ui/chakra-ui https://github.com/tamagui/tamagui https://github.com/rocicorp/mono' }
+          - { n: 2, urls: 'https://github.com/vueuse/vueuse https://github.com/novuhq/novu https://github.com/clerk/javascript https://github.com/heroui-inc/heroui https://github.com/makeplane/plane https://github.com/liveblocks/liveblocks https://github.com/elizaOS/eliza https://github.com/highlight/highlight' }
+          - { n: 3, urls: 'https://github.com/medusajs/medusa https://github.com/resend/react-email https://github.com/shadcn-ui/ui https://github.com/dubinc/dub https://github.com/mastra-ai/mastra https://github.com/baptisteArno/typebot.io https://github.com/n8n-io/n8n https://github.com/openstatusHQ/openstatus' }
+          - { n: 4, urls: 'https://github.com/withastro/astro https://github.com/vercel/ai https://github.com/langfuse/langfuse https://github.com/midday-ai/midday https://github.com/drizzle-team/drizzle-orm https://github.com/remotion-dev/remotion https://github.com/47ng/nuqs https://github.com/vercel/next.js' }
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - name: Install
+        run: bun install --frozen-lockfile
       - name: Probe
-        run: python3 probe/links.py probe/urls.txt
+        env:
+          VXREPO: ${{ github.workspace }}
+        run: python3 probe/twoways.py ${{ matrix.urls }}
