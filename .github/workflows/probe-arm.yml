@@ -1,0 +1,40 @@
+name: probe-arm
+on:
+  push:
+    branches: [claude/project-thread-8rojhb]
+    paths: [arm-probe/run.txt]
+permissions:
+  contents: read
+jobs:
+  arm:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.4.5 }
+      - run: |
+          ln -s "$PWD" /home/runner/vxsrc
+          bun install --frozen-lockfile >/dev/null 2>&1 || bun install | tail -5
+          printf '#!/bin/sh\nexec bun /home/runner/vxsrc/packages/vx/src/bin.ts "$@"\n' | sudo tee /usr/local/bin/vx >/dev/null; sudo chmod +x /usr/local/bin/vx
+          bun packages/vx-sandbox/src/bin.ts install 2>&1 | tail -5 || true
+          sudo apt-get install -y -q bubblewrap socat strace gdb >/dev/null 2>&1; uname -a; id
+      - run: |
+          cd arm-probe
+          T() { l=$1; shift; echo "::group::$*"; timeout "$l" "$@" 2>&1 | tail -c 40000; echo "::endgroup::"; }
+          T 300 python3 idioms.py
+          T 200 python3 promises.py
+          T 200 python3 netforms.py
+          T 200 python3 mixed-settings.py
+          T 200 python3 write-kept.py
+          T 200 python3 read-kept.py
+          T 200 python3 many-each-setting.py
+          T 100 bash hidden-pass-notes.sh
+          T 200 bash background-jobs.sh
+          T 200 python3 watch-grants.py
+          T 100 bash openat2-write.sh
+          T 100 bash odd-programs.sh
+          T 100 bash dir-facts.sh
+          T 200 python3 macviol.py /home/runner/vxsrc
+        env: { GITHUB_ACTIONS: '', CI: '' }

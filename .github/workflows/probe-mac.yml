@@ -2,6 +2,7 @@ name: probe-mac
 on:
   push:
     branches: [claude/project-thread-8rojhb]
+    paths: [mac-probe/run.txt]
 permissions:
   contents: read
 jobs:
