@@ -1,7 +1,7 @@
 # Two copies of one random workspace, one sandboxed: same edits, same runs; files and verdicts must match.
 # python3 twin.py <first seed> <last seed>
 import os,random,subprocess,sys,json,re,shutil
-VX='/Users/runner/vxsrc/packages'
+VX='/home/user/vx/packages'
 ENV=dict(os.environ,GIT_CONFIG_NOSYSTEM='1',GIT_CONFIG_GLOBAL='/dev/null',NO_COLOR='1')
 SCRIPT='''import crypto from 'node:crypto';import fs from 'node:fs';import path from 'node:path'
 const [,,spec]=process.argv;const s=JSON.parse(Buffer.from(spec,'base64'));let acc=''
@@ -92,7 +92,7 @@ for seed in range(int(sys.argv[1]),int(sys.argv[2])+1):
     if op=='force':args=args+['--force']
     a,b=run(RR[0],args),run(RR[1],args);ta,tb=tree(RR[0]),tree(RR[1])
     if a[:2]!=b[:2] or ta!=tb:
-      print(seed,step,op,'DIFF',a[0],b[0],{k:(a[1].get(k),b[1].get(k)) for k in a[1] if a[1].get(k)!=b[1].get(k)},[ (k,ta.get(k),tb.get(k)) for k in sorted(set(ta)|set(tb)) if ta.get(k)!=tb.get(k)][:4]);open(B+'/box.log','w').write(b[2]);open(B+'/plain.log','w').write(a[2]);print('   BOX',re.sub(r'\n+','\n   | ','\n'.join(l for l in b[2].split('\n') if re.search('deny|fix:|rror|vx:|ot permitted|enied|No such',l)))[:1500]);bad=True;break
+      print(seed,step,op,'DIFF',a[0],b[0],{k:(a[1].get(k),b[1].get(k)) for k in a[1] if a[1].get(k)!=b[1].get(k)},[ (k,ta.get(k),tb.get(k)) for k in sorted(set(ta)|set(tb)) if ta.get(k)!=tb.get(k)][:4]);open(B+'/box.log','w').write(b[2]);open(B+'/plain.log','w').write(a[2]);bad=True;break
     ok+=1
   if not bad:shutil.rmtree(B)
 print('ok steps',ok)
