@@ -279,6 +279,26 @@ describe('pnpm v13 lockfile', () => {
     )
   })
 
+  it('a peer some variants bind to an alias, which no version order reads', () => {
+    const v13 = `{
+	"lockfileVersion": "13.0",
+	"projects": { "b": { "dependencies": { "a": "1.0.0" } } },
+	"packages": {
+		"a@1.0.0": {
+			"peerDependencies": { "p": { "below": true } },
+			"snapshots": [
+				{ "peerDependencies": { "p": { "version": "1.0.0", "below": true } } },
+				{ "peerDependencies": { "p": { "version": "npm:q@1.0.0", "below": true } } },
+			],
+		},
+		"p@1.0.0": {},
+		"q@1.0.0": {},
+	},
+}
+`
+    expect(parseLockfile(v13).importers.get('b')?.has('a')).toBe(true)
+  })
+
   it('the staleness check reads `settings` where v13 keeps it', () => {
     const v13 = `{
 	"lockfileVersion": "13.0",

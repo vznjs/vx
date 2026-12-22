@@ -255,6 +255,14 @@ describe('pnpm(): node_modules/.pnpm/lock.yaml', () => {
     await aged('node_modules/.pnpm/lock.yaml')
     await write({ 'pnpm-lock.yaml': v13('6.0.0') })
     expect(await run(pnpm())).toBe('ok')
+    // One more dependency under the same version (`packageExtensions`).
+    await write({
+      'pnpm-lock.yaml': v13('6.0.0').replace(
+        '"is-number": "6.0.0" }',
+        '"is-number": "6.0.0", "left": "1.0.0" }',
+      ),
+    })
+    expect(await run(pnpm())).toContain("is-odd@3.0.1(peer@1.0.0)'s dependencies are not the ones")
     await write({ 'pnpm-lock.yaml': v13('6.0.1') })
     expect(await run(pnpm())).toContain('node_modules was installed from a different pnpm-lock')
   })

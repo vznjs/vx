@@ -257,7 +257,7 @@ These are refused the same way:
 - A lockfile holding git merge conflict markers. It names two installs at once, and yarn classic's format parsed one side of it without a word.
 - A v5 or v6 `pnpm-lock.yaml` that names a dependency it has no entry for, or a v9 one whose `snapshots` are all gone. A `link:` needs none.
 
-  A v9 file that lost single entries (a merge can drop them) is read, as pnpm 11 and 12 install from it. Each lost entry counts by its name. Repairing the file re-keys only the projects that reach it.
+  A v9 file that lost single entries (a merge can drop them) is read: pnpm 11 repairs it, and pnpm 12.4 installs from it as it stands. What a lost entry depended on is unknown, so a project that reaches one counts every entry in the file. Repairing the file re-keys only those projects.
 
 - A `pnpm-lock.yaml` or berry `yarn.lock` cut short: an entry, or its `dependencies`, that is not a mapping. Read as an entry with no dependencies, it left everything below it out of the key.
 

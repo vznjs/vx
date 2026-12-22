@@ -95,15 +95,31 @@ const sameMap = (a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>)
 /** A version, or a snapshot's key, without its peers; the patch it carries stays. */
 const unpeered = (v: string): string => /^[^(]*(?:\(patch_hash=[^)]*\))?/.exec(v)![0]
 
-/** Each package's dependencies over all its peer variants, by snapshot key less its peers. */
-function unpeeredSnapshots(lock: import('./pnpm.js').Lockfile): Map<string, Set<string>> {
-  const out = new Map<string, Set<string>>()
+/**
+ * Each package by snapshot key less its peers: what any of its variants
+ * depends on, and the names every variant has beside its peers.
+ */
+function unpeeredSnapshots(
+  lock: import('./pnpm.js').Lockfile,
+): Map<string, { deps: Set<string>; names: Set<string> }> {
+  const out = new Map<string, { deps: Set<string>; names: Set<string> }>()
   for (const [key, deps] of lock.snapshots) {
     const id = unpeered(key)
-    const all = out.get(id) ?? new Set()
+    const suffix = key.slice(id.length)
+    // Which peer a variant got is read, not recorded: no name of one counts,
+    // nor any name under a suffix pnpm hashed.
+    const hashed = suffix !== '' && !suffix.includes('@')
+    const names = new Set(
+      hashed ? [] : [...deps.keys()].filter((n) => !n.includes('#') && !suffix.includes(`(${n}@`)),
+    )
+    const had = out.get(id)
+    const all = had?.deps ?? new Set()
     for (const [name, version] of deps)
       all.add(unpeered(pnpmLock().snapshotKey(lock, name, version)))
-    out.set(id, all)
+    out.set(id, {
+      deps: all,
+      names: had === undefined ? names : new Set([...names].filter((n) => had.names.has(n))),
+    })
   }
   return out
 }
@@ -149,8 +165,8 @@ function pnpmCompare(want: import('./pnpm.js').Lockfile, recordText: string): st
         loose === undefined
           ? sameMap(reached, wanted!)
           : [...reached].every(([n, v]) =>
-              loose.snapshots.get(id(key))!.has(id(pnpmLock().snapshotKey(have, n, v))),
-            )
+              loose.snapshots.get(id(key))!.deps.has(id(pnpmLock().snapshotKey(have, n, v))),
+            ) && [...loose.snapshots.get(id(key))!.names].every((n) => reached.has(n))
       if (!same) return `${key}'s dependencies are not the ones the lockfile names`
       // One key, other bytes: a local tarball rebuilt keeps its version.
       const paren = key.indexOf('(')

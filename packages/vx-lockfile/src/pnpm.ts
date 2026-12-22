@@ -565,18 +565,14 @@ function buildGraph(lock: Lockfile, files: ReadonlyMap<string, string>): Graph {
   for (const dir of lock.importers.keys()) {
     node(importerNode(dir), `${importerNode(dir)}\nsections\0${lock.sections.get(dir)}`)
   }
-  let byPackage: Map<string, number[]> | undefined
-  /** Every peer variant's node, by package. */
-  const variants = (): Map<string, number[]> => {
-    if (byPackage === undefined) {
-      byPackage = new Map()
-      for (const key of lock.snapshots.keys()) {
-        const id = packageKey(key)
-        byPackage.set(id, [...(byPackage.get(id) ?? []), index.get(key)!])
-      }
-    }
-    return byPackage
-  }
+  let whole: string | undefined
+  /** Every entry the file holds. */
+  const entries = (): string =>
+    (whole ??= Bun.hash
+      .xxHash3(
+        stable([[...lock.snapshots].map(([k, deps]) => [k, [...deps]]), [...lock.resolutions]]),
+      )
+      .toString(16))
   const link = (from: number, by: string, dir: string, name: string, version: string): void => {
     if (version.startsWith('link:')) {
       const target = linkTarget(dir, version)
@@ -594,15 +590,14 @@ function buildGraph(lock: Lockfile, files: ReadonlyMap<string, string>): Graph {
       edges[from]!.push(i)
       return
     }
-    // pnpm 11 and 12 install a v9 file that lost an entry (a merge git
-    // resolved): what the entry named is in no install, and the mark moves
-    // the key once the file is whole. Older formats' pnpm refuses it, and a
-    // file cut after `snapshots:` would key every project on versions alone.
+    // A v9 file that lost an entry (a merge git resolved): pnpm 11 repairs
+    // it, pnpm 12.4 installs without the package. What the entry named is
+    // unknown, so every entry left counts, and the repair moves the key.
+    // Older formats' pnpm refuses it, and a file cut after `snapshots:`
+    // would key every project on versions alone.
     if (Number.parseInt(lock.version, 10) < 9 || lock.snapshots.size === 0)
       throw new Error(`pnpm-lock.yaml: no entry for ${key}, which ${by} names`)
-    const id = packageKey(key)
-    material[from] += `\nno entry\0${key}\0${lock.resolutions.get(id) ?? ''}`
-    edges[from]!.push(...(variants().get(id) ?? []))
+    material[from] += `\nno entry\0${key}\0${entries()}`
   }
   // A node folds the names it asks for as well as where they land: by
   // its edges alone, two aliases swapping targets (`foo: npm:x`, `bar:

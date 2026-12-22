@@ -529,10 +529,19 @@ function openPeers(
       versions.add(version)
     }
     if (versions.has('')) continue
-    const [highest, ...rest] = [...versions].sort((a, b) => Bun.semver.order(base(b), base(a)))
+    const [highest, ...rest] = [...versions].sort((a, b) => order(base(b), base(a)))
     if (highest !== undefined) out.set(n, [highest, ...rest])
   }
   return out
+}
+
+/** By version; one semver cannot read (an alias, a tarball) by its text. */
+function order(a: string, b: string): number {
+  try {
+    return Bun.semver.order(a, b)
+  } catch {
+    return a < b ? -1 : a > b ? 1 : 0
+  }
 }
 
 /** Whether `range` admits `version`; a range semver cannot read admits it. */

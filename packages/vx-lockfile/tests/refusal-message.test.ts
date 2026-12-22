@@ -218,8 +218,8 @@ describe('a pnpm-lock.yaml naming a package it has no entry for', () => {
   }
 })
 
-// A merge leaves such a file, pnpm 11 and 12 install from it and no plain
-// `pnpm install` repairs it: refused, no task ran at all.
+// A merge leaves such a file, pnpm 12.4 installs from it and no plain
+// `pnpm install` there repairs it: refused, no task ran at all.
 describe('a v9 pnpm-lock.yaml that lost one entry', () => {
   const text = (entry: string): string => `lockfileVersion: '9.0'
 
@@ -267,19 +267,13 @@ ${entry}
     expect(lost.get('packages/b')).toBe(whole.get('packages/b')!)
   })
 
-  it('folds every variant left of the package it names', () => {
-    const variant = (v: string): string => `
-  bar@2.0.0(left@1.0.0):
-    dependencies:
-      baz: ${v}
-
-  baz@1.0.0: {}
-
-  baz@2.0.0: {}
-`
-    expect(digests(variant('1.0.0')).get('packages/a')).not.toBe(
-      digests(variant('2.0.0')).get('packages/a'),
+  it('folds every entry left: what the lost one depended on is unknown', () => {
+    const baz = (v: string): string => `\n  baz@${v}: {}\n`
+    expect(digests(baz('1.0.0')).get('packages/a')).not.toBe(
+      digests(baz('2.0.0')).get('packages/a'),
     )
+    // CONTROL: b reaches no lost entry.
+    expect(digests(baz('1.0.0')).get('packages/b')).toBe(digests(baz('2.0.0')).get('packages/b')!)
   })
 })
 
