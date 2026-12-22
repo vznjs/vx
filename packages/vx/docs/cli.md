@@ -6213,6 +6213,8 @@ vx last --sql "SELECT task, AVG(peak_rss_bytes) FROM runs GROUP BY task"
 
 - `vx last 01a20a09-aa59`: a unique prefix of the id is enough.
 - A prefix several runs share fails and lists them.
+- A run killed outright (`kill -9`, out of memory) records nothing. Bare
+  `vx last` says so above the run before it, until the next run starts.
 - An unknown run id fails and points at `--list`. A stopped run's id says
   the run was stopped.
 
@@ -6749,6 +6751,8 @@ reads why without the terminal.
 <div class="vx-deeper-body">
 
 - `steps` and `warnings`: only when the run kept some.
+- `killedAfter`: `{ pid, startedAt }` of a later run that was killed, only
+  on the latest run.
 - `dir`: the failed task's project folder from the root, `.` for the root.
   Relative paths in its output start there.
 - `output`: its output as plain text, the first 8 KiB and last 56 KiB,

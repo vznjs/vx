@@ -37,6 +37,7 @@ import {
   liveSocketPath,
   exitSignal,
   ownRunTask,
+  killedRun,
   runFailures,
   shellQuote,
   taskLog,
@@ -1288,9 +1289,13 @@ export async function lastCmd(args: readonly string[]): Promise<number> {
 
     const inv = pickInvocation(db, parsed, noRuns, noRunsYet)
     const detail = getRun(db, inv.runId)
+    // The latest run is not this one when a later one was killed: it kept
+    // nothing, and the run before it read as the answer to "what happened".
+    const last = parsed.runId === undefined && parsed.failed !== true ? await killedRun(root) : null
+    const killed = last !== null && last.startedAt > inv.startedAt ? last : null
 
-    if (parsed.format === 'json') return printRunJson(db, inv, detail)
-    return printRun(db, root, inv, detail)
+    if (parsed.format === 'json') return printRunJson(db, inv, detail, killed)
+    return printRun(db, root, inv, detail, killed)
   } catch (err) {
     throw indexError(cache, err)
   } finally {
@@ -1531,8 +1536,15 @@ function pickInvocation(
   return inv
 }
 
+type KilledRun = NonNullable<Awaited<ReturnType<typeof killedRun>>>
+
 /** The run as JSON: its summary, its tasks with each failure's detail, steps and warnings. */
-function printRunJson(db: Database, inv: InvocationDetail, detail: RunDetail | null): number {
+function printRunJson(
+  db: Database,
+  inv: InvocationDetail,
+  detail: RunDetail | null,
+  killed: KilledRun | null,
+): number {
   const failures = new Map((runFailures(db, inv.runId)?.tasks ?? []).map((f) => [f.taskId, f]))
   const tasks = (detail?.tasks ?? []).map((t) => {
     const f = failures.get(`${t.project}#${t.task}`)
@@ -1557,6 +1569,7 @@ function printRunJson(db: Database, inv: InvocationDetail, detail: RunDetail | n
       tasks,
       ...(steps.length > 0 ? { steps } : {}),
       ...(warnings.length > 0 ? { warnings } : {}),
+      ...(killed !== null ? { killedAfter: killed } : {}),
     })}\n`,
   )
   return 0
@@ -1568,6 +1581,7 @@ function printRun(
   root: string,
   inv: InvocationDetail,
   detail: RunDetail | null,
+  killed: KilledRun | null,
 ): number {
   const moved = new Map<string, string>()
   if (inv.failedCount > 0) {
@@ -1579,6 +1593,15 @@ function printRun(
   const skipped = (detail?.tasks ?? []).filter((t) => t.status === 'skipped').length
   const allowed = (detail?.tasks ?? []).filter((t) => t.allowed === true).length
   const blocks: ui.Block[] = [
+    ...(killed === null
+      ? []
+      : [
+          ui.status(
+            'warn',
+            'vx last',
+            `a later run (pid ${killed.pid}, started ${fmtWhen(killed.startedAt)}) was killed before it ended, so nothing of it is recorded`,
+          ),
+        ]),
     ui.section(
       'Run',
       inv.runId,

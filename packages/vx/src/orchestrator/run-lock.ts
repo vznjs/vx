@@ -267,6 +267,28 @@ function procStat(pid: number | 'self'): string[] | null {
   }
 }
 
+/**
+ * The run that last held this workspace's lock and died holding it, when no
+ * run came since: every other end lets the lock go. It recorded nothing, so
+ * the lock is the one trace of it (`vx last`).
+ */
+export async function killedRun(
+  workspaceRoot: string,
+  dir?: string,
+): Promise<{ pid: number; startedAt: number } | null> {
+  const lockDir = runLockPath(workspaceRoot, dir)
+  try {
+    const h = await holder(lockDir)
+    if (h === null || h === 'free' || holderLive(h)) return null
+    const entry = path.join(lockDir, h.entry)
+    // A run's entry is empty; a watch or a clean names itself.
+    const st = lstatSync(entry)
+    return st.size === 0 ? { pid: h.pid, startedAt: Math.round(st.mtimeMs) } : null
+  } catch {
+    return null
+  }
+}
+
 /** This process's pid and start time as an entry names them, read once per process. */
 let ownId: string | undefined
 /** Tells this process's takings of a lock apart, and their staging names. */

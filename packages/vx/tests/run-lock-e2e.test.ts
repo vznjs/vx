@@ -431,6 +431,47 @@ describe('two runs on one workspace', () => {
     },
     TIMEOUT,
   )
+
+  // `vx last` answered "what happened" with the run before the killed one: ok.
+  it(
+    'vx last names a later run that was killed, and no run that is live or over',
+    async () => {
+      await addProject(root, 'app', { config: SLOW, files: { 'src/index.js': 'export {}\n' } })
+      const app = path.join(root, 'packages', 'app')
+      const last = async () => {
+        const text = await vx(root, ['last'])
+        const json = JSON.parse((await vx(root, ['last', '--format', 'json'])).out) as {
+          killedAfter?: { pid: number }
+        }
+        return { said: text.out.includes('was killed before it ended'), pid: json.killedAfter?.pid }
+      }
+      const quiet = { said: false, pid: undefined }
+      await writeFile(path.join(app, 'release'), '')
+      expect((await vx(root, ['run', 'build', '--all'])).code).toBe(0)
+      expect(await last()).toEqual(quiet)
+      await rm(path.join(app, 'release'))
+      await rm(path.join(app, 'started'))
+      const run = Bun.spawn([process.execPath, BIN, 'run', 'build', '--all', '--force'], {
+        cwd: root,
+        env: { ...process.env },
+        stdout: 'ignore',
+        stderr: 'ignore',
+      })
+      const deadline = Date.now() + 10_000
+      while (!existsSync(path.join(app, 'started'))) {
+        if (Date.now() > deadline) throw new Error('the run never started its task')
+        await Bun.sleep(20)
+      }
+      expect(await last()).toEqual(quiet)
+      run.kill('SIGKILL')
+      await run.exited
+      await writeFile(path.join(app, 'release'), '')
+      expect(await last()).toEqual({ said: true, pid: run.pid })
+      expect((await vx(root, ['run', 'build', '--all'])).code).toBe(0)
+      expect(await last()).toEqual(quiet)
+    },
+    TIMEOUT,
+  )
 })
 
 describe('taking turns', () => {

@@ -60,6 +60,11 @@ export function acquireRunLock(
   workspaceRoot: string,
   opts: { log: (line: string) => void; signal?: AbortSignal; dir?: string; of?: 'lock' },
 ): Promise<(() => Promise<void>) & { path: string; waited?: boolean }> // waited: another process held it; run() then loads again
+// The run a kill ended before it wrote its rows, which `vx last` names; null while the lock's holder lives.
+export function killedRun(
+  workspaceRoot: string,
+  dir?: string,
+): Promise<{ pid: number; startedAt: number } | null>
 // SQLite's lock on `<run lock>-files`: `vx lock` holds it exclusive while it
 // renames projects.lock and dependencies.lock, a run shared while it reads
 // both (`lockReader`), so no run pairs one new file with one old.
@@ -342,7 +347,8 @@ holds the lock while it waits for every process with the store open,
 waited on each other for ever, and a clear deleted the store under a
 run opening it (`SQLiteError: disk I/O error`; `tests/run-lock-e2e.test.ts`
 › "a run waiting for the lock holds neither the index nor the store
-open"). The lock is keyed by the workspace root's real
+open"). A run killed outright leaves its entry, the one trace of it:
+`killedRun(root)` reads it for `vx last`. The lock is keyed by the workspace root's real
 path, so a symlinked spelling and the canonical cwd a CLI gets (macOS's
 `/var` → `/private/var`) name one lock. It lives in this user's own
 directory under the temp directory (`vx-runs-<uid>`, mode 0700; one that
