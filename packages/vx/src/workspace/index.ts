@@ -109,3 +109,4 @@ export {
   type MigrationPlan,
   type RawExpr,
 } from './migration.js'
+export { askedCore, skewNote } from './plugin-skew.js'

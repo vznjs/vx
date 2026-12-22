@@ -5,6 +5,7 @@
 // loader, the lockfile's frozen path and the plugin `project` stage all
 // cross.
 
+import { skewNote } from './plugin-skew.js'
 import { validateExternal } from './external.js'
 import path from 'node:path'
 import {
@@ -544,7 +545,7 @@ export function validateWorkspace(config: WorkspaceConfig, configPath: string): 
         const hint =
           near === undefined ? ` (hooks: ${PLUGIN_HOOKS.join(', ')})` : ` — did you mean '${near}'?`
         throw new UserError(
-          `${configPath}: plugin '${pkg}' declares '${key}', which is no plugin hook${hint}`,
+          `${configPath}: plugin '${pkg}' declares '${key}', which is no plugin hook${skewNote(pkg) || hint}`,
         )
       }
       for (const cap of PLUGIN_FUNCTION_HOOKS) {

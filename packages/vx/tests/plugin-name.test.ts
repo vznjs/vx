@@ -10,7 +10,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterAll, describe, expect, it } from 'bun:test'
 import { definePlugin } from '../src/index.js'
-import { skewNote } from '../src/orchestrator/plugin.js'
+import { askedCore, skewNote } from '../src/workspace/plugin-skew.js'
 import { pluginFailure } from '../src/orchestrator/plugin-host.js'
 import { loadWorkspaceConfig } from '../src/workspace/index.js'
 import { PLUGIN_IMPORT, pluginOrigin, pluginSource, testPlugin } from './helpers/plugin.js'
@@ -183,6 +183,15 @@ describe('a plugin that asks for another core', () => {
     expect(skewNote(plugin.name, '0.0.665')).toBe(
       ' — @acme/vx-skew 0.0.650 asks for @vzn/vx ^0.0.650, and this vx is 0.0.665: install versions that match (`vx upgrade` moves them together)',
     )
+  })
+
+  it("names both versions of vx's own plugin, which asks for any core", () => {
+    askedCore.set('@vzn/vx-lockfile', { version: '0.0.600', range: '*' })
+    expect(skewNote('@vzn/vx-lockfile', '0.0.670')).toBe(
+      ' — @vzn/vx-lockfile 0.0.600 runs under vx 0.0.670: `vx upgrade` moves them together',
+    )
+    expect(skewNote('@vzn/vx-lockfile', '0.0.600')).toBe('')
+    askedCore.delete('@vzn/vx-lockfile')
   })
 
   it('CONTROL: says nothing when the range fits, or from source', () => {
