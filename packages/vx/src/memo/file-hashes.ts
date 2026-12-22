@@ -23,10 +23,19 @@ import { isPermissionError, UserError } from '../util/index.js'
 const STREAM_HASH_BYTES = 256 * 1024
 /** Files hashed at once in a batch: a run's misses, each up to one stream's buffers. */
 const HASH_WIDTH = 32
+interface FileHashRow {
+  mtime_ms: number
+  size_bytes: number
+  ctime_ms: number
+  ino: number
+  content_hash: string
+}
+
 /** What one streamed file holds at a time. */
 const STREAM_CHUNK_BYTES = 1024 * 1024
 
 export class FileHashStore {
+  private readonly met = new Map<string, FileHashRow>()
   private readonly selectFileHash: ReturnType<Database['prepare']>
   private readonly upsertFileHash: ReturnType<Database['prepare']>
   private objectFormat: 'sha1' | 'sha256' | null = null
@@ -209,22 +218,19 @@ export class FileHashStore {
     // this reason. Both fields come from the stat we already took.
     const ctimeMs = Math.floor(st.ctimeMs)
     const ino = Number(st.ino)
-    const row = this.selectFileHash.get(filePath) as
-      | {
-          mtime_ms: number
-          size_bytes: number
-          ctime_ms: number
-          ino: number
-          content_hash: string
-        }
-      | undefined
-    if (
-      row &&
-      row.mtime_ms === mtimeMs &&
-      row.size_bytes === size &&
-      row.ctime_ms === ctimeMs &&
-      row.ino === ino
-    ) {
+    const same = (r: FileHashRow | null | undefined): r is FileHashRow =>
+      r != null &&
+      r.mtime_ms === mtimeMs &&
+      r.size_bytes === size &&
+      r.ctime_ms === ctimeMs &&
+      r.ino === ino
+    // A row that matched once is asked of memory next: 1,600 test tasks over
+    // 1,600 sources asked SQLite 2.5 million times. The stat still decides.
+    const met = this.met.get(filePath)
+    if (same(met)) return fileIdentity(mode, met.content_hash)
+    const row = this.selectFileHash.get(filePath) as FileHashRow | null
+    if (same(row)) {
+      this.met.set(filePath, row)
       return fileIdentity(mode, row.content_hash)
     }
     const ch = await this.hashFileFromDisk(filePath)
