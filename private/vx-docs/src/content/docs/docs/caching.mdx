@@ -394,6 +394,7 @@ One that declares no `inputs` has no key, and every task behind it misses. `inpu
 - **In, when you say so:** the machine's platform, for a task that sets [`exec.platforms`](../remote-cache/#outputs-that-differ-by-machine).
 - **Out, when you say so:** a dependency only for order, `inputs.tasks: []`, as the [dev task](../dev-servers/) does.
 - **Excluded unless named:** files git ignores, an ignored `node_modules` included. A broad glob like `src/**` skips them.
+- **One exception:** a file a dependency lists in its `outputs`, when `inputs.tasks` leaves that dependency out, is in.
 - **Named, they are in:** an exact path or a glob whose fixed part git ignores (`.env.local`, `node_modules/.prisma/client/**`) keys them.
 - **The task's own outputs** are out, except a file git tracks. That one stays in the key by what git holds, and a miss writes git's version back first.
 - **A nested project's files** are out. A leading `**` passes over them; a glob that names its way into one (`*/dist/**`, a root `packages/**/*.ts`) is refused by `vx lock`.

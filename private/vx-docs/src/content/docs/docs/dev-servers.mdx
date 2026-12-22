@@ -328,17 +328,18 @@ An `interactive` task refuses `readyWhen`, since vx reads none of its output. `v
 ### How the run ends
 
 - `vx run dev` keeps vx in the foreground until the server exits or you press <kbd>Ctrl</kbd>+<kbd>C</kbd> (exit code 130; 143 for a SIGTERM, 129 for a SIGHUP).
-- When the server you asked for exits, vx stops the other servers and names its exit code.
+- When a server you asked for fails, vx stops the others and names its exit code. One that exits 0 leaves them up.
+- When the last server you asked for exits, the run ends.
 - A failure elsewhere skips only its dependents. Healthy servers stay up; `--fail-fast` stops everything at once.
 - At the end vx sends each server `SIGTERM`, then `SIGKILL` after `run.killGrace`.
 
 ### Servers in `vx watch`
 
 - A server starts once and stays up across cycles. Each cycle rebuilds what it depends on.
-- The server you asked for restarts only when its own config changed or it died.
+- The server you asked for restarts only when its own config changed, its folder was replaced, or it died.
 - A server only a dependent needs restarts when its key changed. With no `inputs.files`, that is every cycle.
 - The old server always stops first, so two never hold one port.
-- A failed dependency stops the server; the next good cycle starts it again.
+- The server you asked for stays up when a library it uses fails to build. One only a test needs is stopped.
 
 All of watch mode: [`vx watch`](../../cli/watch/).
 

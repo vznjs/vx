@@ -1977,7 +1977,7 @@ answer (an Nx graph, a manifest) never moves a run until `vx lock`, and
 
 ```ts
 export const LOCKFILE_NAME = '.vx/projects.lock'
-export const LOCKFILE_VERSION = 8
+export const LOCKFILE_VERSION = 11
 
 export interface LockedProject {
   name: string // the line's key, unique in the workspace

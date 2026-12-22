@@ -748,9 +748,9 @@ usual: `vx watch dev` over `dev: { dependsOn: ['^build'] }` rebuilds
 the libraries an edit reached, and the dev tool's own reload takes it
 from there. A server whose config changed, or that died, is stopped
 before the cycle's graph and started again; a stop that lands while it
-is going ends the cycle there, having run nothing (WD-22). One the
-cycle never reaches (a dependency failed) is stopped after it, by the
-hand-back it came from. A dependency-only server (`keyedServers`: none
+is going ends the cycle there, having run nothing (WD-22). A requested
+one whose dependency failed stays up; a dependency-only one is stopped
+after the cycle, by the hand-back it came from. A dependency-only server (`keyedServers`: none
 of the requested tasks stands on it) is kept only while its key is
 too: the hand-back carries the key (`HeldServer.key`), the cycle
 computes its own once when the task is reached, and on a change stops

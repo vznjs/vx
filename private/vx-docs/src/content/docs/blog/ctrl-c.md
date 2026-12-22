@@ -61,7 +61,7 @@ dropped, not waited on.
   session, so a closing terminal reaches only `vx`, which passes it on.
 - **An abort:** `run()` as a library call takes an `AbortSignal`.
 - **A readiness timeout:** a dev server whose `readyWhen` never matched.
-- **A dev server exits:** with three up, one exiting stops the others.
+- **A dev server exits:** with three up, one that fails stops the others.
 - **The normal end:** dev servers that other tasks needed stop when the
   graph is done.
 - **`vx watch`:** Ctrl-C mid-cycle stops that cycle's children.
