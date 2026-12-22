@@ -270,9 +270,12 @@ describe('darwinAncestorRules', () => {
     ])
   })
 
-  it('lists the anchor for a grant in it, and nothing above', () => {
-    // As on Linux: `ls` of the repository root names what is granted there.
-    expect(darwinAncestorRules({ allowRead: ['/w/x'], allowWrite: [] }, ['/w'])).toEqual([
+  it('lists the anchor for a grant of every file in it alone, and nothing above', () => {
+    // Bun fails on a file it is shown in the root and may not read.
+    expect(darwinAncestorRules({ allowRead: ['/w/x', '/w/*.md'], allowWrite: [] }, ['/w'])).toEqual(
+      [],
+    )
+    expect(darwinAncestorRules({ allowRead: ['/w/*'], allowWrite: [] }, ['/w'])).toEqual([
       '(allow file-read-data (literal "/w"))',
     ])
     expect(darwinAncestorRules({ allowRead: ['/w/x/y'], allowWrite: [] }, ['/w'])).toEqual([

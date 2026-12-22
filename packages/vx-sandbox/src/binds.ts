@@ -1416,7 +1416,7 @@ export async function readViews(
   viewStages.set(tag, stage)
   holdStage(stage)
   try {
-    dirs.forEach((d, i) => mkdirSync(path.join(stage, String(i)), { recursive: true }))
+    dirs.forEach((_, i) => mkdirSync(path.join(stage, String(i)), { recursive: true }))
     const kept: string[] = []
     const big: string[] = []
     const copies: Array<() => Promise<void>> = []

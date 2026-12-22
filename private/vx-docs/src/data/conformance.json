@@ -254,6 +254,7 @@
         "sandbox-fd-records",
         "sandbox-hint",
         "sandbox-host-helpers.unsafe",
+        "sandbox-host-ports",
         "sandbox-host-services.unsafe",
         "sandbox-listed-in-cwd.unsafe",
         "sandbox-mount-race.unsafe",

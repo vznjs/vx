@@ -647,7 +647,8 @@ describe.skipIf(!available)('a hermetic task runs a program its dependency built
     TIMEOUT,
   )
 
-  it(
+  // On macOS each file is a rule, and thousands are refused by name.
+  it.skipIf(process.platform !== 'linux')(
     'thousands of files with a link among them, beside excluded ones, are all there',
     async () => {
       await addProject(fixture.root, 'lib', {

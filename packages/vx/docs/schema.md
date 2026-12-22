@@ -2528,9 +2528,9 @@ export default defineProject({
   cache not yet filled) and is not reported.
 - `read: ['gen/x/*.json']` before `gen/x` exists matches nothing the same
   way.
-- `write: ['/dev/shm/']`, `read: ['/dev/nvidia*']`: on Linux a task has a
-  `/dev` of its own, with the usual devices. A grant there opens the
-  machine's own path. A read grant of a device can also write to it.
+- `write: ['/dev/shm/']`, `read: ['/dev/nvidia*']`: opens the machine's
+  own path. On Linux a task has a `/dev` of its own, with the usual devices.
+- A read grant of a device can also write to it.
 
 **Linux glob limits**
 
@@ -2843,8 +2843,9 @@ list names)`, and the `fix:` line names `localhost:<port>`.
 **vx as root (Linux)**
 
 - `chown`ed files, a checkout owned by another user: the sandbox gives root
-  no rights over other users' files. A granted file private to another
-  user is a violation. `chown` the checkout to the user vx runs as.
+  no rights over other users' files. `chown` the checkout to the user vx
+  runs as.
+- A granted file private to another user is a violation.
 - `tar x` as root sets each file's owner, which the sandbox refuses: use
   `tar x --no-same-owner`.
 - The machine's own settings (`/proc/sys`) stay read-only.
@@ -2928,6 +2929,8 @@ pack: {
 - On Linux a folder above a grant lists only that grant. A failed task
   that listed one is told the folder and what it hid (`go test` with
   `replace … => ../` saw no Go file there).
+- On macOS the workspace root itself lists only for a grant of every file
+  in it, `../../*`.
 - Any open of a folder but an `O_PATH` one counts as listing it,
   `O_DIRECTORY` or not (Go's `os.Open`, so esbuild, asks none).
 - The grant named is the deepest folder's, never the workspace root's:
@@ -3005,8 +3008,9 @@ pack: {
   does, and the run says once that reads go unreported.
 - `.bashrc`, `.zshrc`, `.gitconfig`, `.mcp.json`, `.vscode/`, `.idea/`,
   `.git/hooks`, `.git/config` at the workspace root: inside a write grant
-  these stay read-only, ignored by git or not. The files also up to three
-  levels below it, the folders up to two (not in `packages/app/`).
+  these stay read-only, ignored by git or not.
+- The files also up to three levels below it, the folders up to two (not in
+  `packages/app/`).
 - One of these the task makes there fails it (Linux), outside
   `node_modules`, with no retry: the sandbox keeps read-only only what
   exists, so a retry would meet the file it made read-only.

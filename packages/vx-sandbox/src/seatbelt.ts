@@ -361,8 +361,8 @@ export function darwinGrantRules(
  * a file, and come before the wall denies, which still win.
  *
  * A listing shows every name in the directory, where Linux's scaffold
- * shows only what it mounted: names, never a file's data. Not the anchor
- * itself: Bun, shown the workspace root's `package.json` it
+ * shows only what it mounted: names, never a file's data. The anchor
+ * itself only for a grant of every file in it (`../../*`): Bun, shown the workspace root's `package.json` it
  * may not read, failed with "Cannot read file" (EPERM).
  */
 export function darwinAncestorRules(
@@ -380,8 +380,7 @@ export function darwinAncestorRules(
     const cut = head.lastIndexOf('/')
     const top = named !== undefined ? path.dirname(named) : head.slice(0, cut) || '/'
     for (let d = top; inside(d); d = path.dirname(d)) literals.add(d)
-    // A grant of a file in the root itself: the root's listing goes with it.
-    if (anchors.includes(top)) literals.add(top)
+    if (anchors.includes(top) && g === path.join(top, '*')) literals.add(top)
     // A negated class is no grant on macOS (`seatbeltSpells`): no listing below it.
     if (named !== undefined || g.includes('\\') || NEGATED_CLASS.test(g)) continue
     let re = top === '/' ? '' : regexLiteral(top)
