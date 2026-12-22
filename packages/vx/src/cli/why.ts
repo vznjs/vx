@@ -81,7 +81,7 @@ export const WHAT_TO_DO: Readonly<Record<string, string>> = {
     'the workspace command printed something else: what it reads changed (a file, a tool version), or its output holds a timestamp or path to drop',
   forward: 'the arguments after -- differ; the same arguments share one entry',
   config:
-    "the task's evaluated config changed (its vx.config, a file it imports, or .vx/workspace.ts: a plugin that shapes it, such as sandbox(), or an outputs.clean or inputs.stability default it inherits); `vx show <that task>` prints it as it is now",
+    "the task's evaluated config changed (its vx.config, a file it imports, or .vx/workspace.ts: a plugin that shapes it, such as sandbox(), an outputs.clean or inputs.stability default it inherits, or VX_INPUTS_STABILITY_STRATEGY); `vx show <that task>` prints it as it is now",
   upstream: "a dependency's key moved; `vx why <that task>` says why",
   plugin: "a key plugin's material changed; that plugin decides what goes into the key",
   platform: 'it ran on another platform; each of its `exec.platforms` keeps its own entry',
