@@ -1,0 +1,30 @@
+name: probe-measure
+on:
+  push:
+    branches: [claude/project-thread-26gtby]
+    paths: ['.github/workflows/probe-measure.yml']
+permissions:
+  contents: read
+jobs:
+  arm:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm install -g bun@1.4.5 >/dev/null; bun install --ignore-scripts | tail -1; git config --global user.name a; git config --global user.email a@a; unset CI GITHUB_ACTIONS; echo "##### arm host"; bash probe/measure.sh "$PWD"
+  images:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          npm install -g bun@1.4.5 >/dev/null; bun install --ignore-scripts | tail -1; git config --global user.name a; git config --global user.email a@a
+          (unset CI GITHUB_ACTIONS; echo "##### x64 host"; bash probe/measure.sh "$PWD")
+          for img in oven/bun:1.4.5-alpine oven/bun:1.4.5; do for opt in "" "--user 1001:1001" "--read-only --tmpfs /tmp --tmpfs /var/tmp --tmpfs /root" "--memory 600m --cpus 1"; do
+            docker build -q -t t --build-arg I=$img - <<'D' >/dev/null
+          ARG I
+          FROM $I
+          RUN if command -v apk >/dev/null; then apk add --no-cache bash git python3; else apt-get update && apt-get install -y git python3; fi
+          D
+            echo "##### $img $opt"; docker run --rm $opt -e HOME=/tmp -v "$PWD:/repo:ro" t sh -c 'git config --global --add safe.directory "*"; git config --global user.name a; git config --global user.email a@a; bash /repo/probe/measure.sh /repo' 2>&1 | cut -c1-260
+          done; done
