@@ -88,12 +88,12 @@ export {
   ownWorkspaceOutputsSince,
   stampOutputs,
   stampCommitted,
-  committedMoved,
   stampWorkspaceOutputs,
   movedProbes,
   stopRuntimeProbes,
   answerRuntime,
   type OutputStamp,
+  stampOf,
   setLinkedOutputClash,
 } from './inputs.js'
 export {

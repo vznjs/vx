@@ -3,8 +3,8 @@
 // hrtime spans the runner already captures. Default path: profile.json
 // (cwd-relative).
 
-import os from 'node:os'
 import path from 'node:path'
+import { machineMemoryBytes, machineParallelism } from '../util/index.js'
 import type { DistributionGraph } from '../exec/index.js'
 import { deriveCacheSource, type TaskOutcome } from '../graph/index.js'
 
@@ -310,8 +310,8 @@ export function runMachines(
     max: 1,
     sizes: [
       {
-        cores: os.availableParallelism(),
-        memoryBytes: os.totalmem(),
+        cores: machineParallelism(),
+        memoryBytes: machineMemoryBytes(),
         max: 1,
         platform,
         startupHistMs: 0,

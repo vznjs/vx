@@ -8,11 +8,11 @@ import {
 } from '../cache/index.js'
 import { type TaskExecutor } from '../exec/index.js'
 import type { OutputOwner } from '../sandbox/index.js'
-import { isGroupTask, type TaskNode, type TaskOutcome } from '../graph/index.js'
+import { isGroupTask, RestoreDemoted, type TaskNode, type TaskOutcome } from '../graph/index.js'
 import type { CommandWindows } from './command-windows.js'
 import { type OutputDirSnapshot, type SaveFacts } from './miss-save.js'
 import type { FingerprintWatch } from './fingerprint-watch.js'
-import { currentHit, noteUpstreams } from './hit-restore.js'
+import { currentHit, noteEnded, noteUpstreams } from './hit-restore.js'
 import type { MissExplainer } from '../history/index.js'
 import type { DeferredOutputs } from './deferred-outputs.js'
 import type { TrailingOutputs } from './trailing-outputs.js'
@@ -29,7 +29,13 @@ import {
 import { hashArgsOf } from './execute-args.js'
 import { executePersistentTask } from './persistent-task.js'
 import type { KeyedTasks } from './upstream-inputs.js'
-import { executeCachedTask, type PreparedKey, readsCache, restoreProbed } from './cached-task.js'
+import {
+  executeCachedTask,
+  type PreparedKey,
+  readsCache,
+  restoreOrMiss,
+  restoreProbed,
+} from './cached-task.js'
 
 /** What every task of a run shares: built once per run. */
 export interface RunContext {
@@ -56,6 +62,8 @@ export interface RunContext {
   cacheDir?: string
   /** Anchor for hrtime spans across all tasks in this run. */
   runStartHrTimeNs: bigint
+  /** The same instant on the wall clock, which goes on while the machine sleeps (`Date.now()`'s ms). */
+  runStartedAtMs: number
   /**
    * The run's stop (a process signal or the embedder's abort). An attempt
    * that ends while it is aborted is `aborted`, whatever its exit: a task
@@ -211,6 +219,14 @@ export interface RunContext {
    * By task id, the dependants that add into that task's outputs.
    */
   overlapping?: ReadonlyMap<string, readonly TaskNode[]>
+  /**
+   * The later writers of what a task reads (`laterWritersOf`), and what a
+   * task depends on (`tasksUnder`); set with `overlapping`.
+   */
+  laterWriters?: {
+    of: (id: string) => readonly TaskNode[]
+    under: (id: string) => ReadonlySet<string>
+  }
   /** `vx watch`: each task's last result an unchanged key keeps (watch-kept.ts). */
   kept?: ReadonlyMap<string, TaskOutcome>
   /**
@@ -242,6 +258,8 @@ export interface RunContext {
   leftRunning?: (node: TaskNode) => void
   /** A `vx watch` cycle (`RunHandoff.watch`): an input edited mid-run is the next cycle's. */
   watch?: true
+  /** Whether anything shows or takes a passing hit's stored output; absent: something does. */
+  replayHeard?: (node: TaskNode) => boolean
   /** When each task settled its key: what a dependant's save re-checks under it (upstream-inputs.ts). */
   keyedTasks?: KeyedTasks
 }
@@ -345,7 +363,14 @@ export interface ExecuteArgs {
 export async function executeTask(args: ExecuteArgs): Promise<TaskOutcome> {
   if (isGroupTask(args.node)) return executeGroupTask(args)
   if (args.node.config.exec?.persistent !== undefined) return executePersistentTask(args)
-  if (args.run.overlapping !== undefined) noteUpstreams(args)
+  if (args.run.overlapping !== undefined) {
+    noteUpstreams(args)
+    return noteEnded(args, await executeCommand(args))
+  }
+  return executeCommand(args)
+}
+
+function executeCommand(args: ExecuteArgs): Promise<TaskOutcome> {
   // A probed hit needs none of the run path's set-up: the upstream folding,
   // timers and closures `executeCachedTask` builds on entry were ~15 µs of
   // each of a warm run's hits. The same branch there handles it
@@ -386,6 +411,29 @@ export function settleProbedHit(args: ExecuteArgs): (() => TaskOutcome) | undefi
   return now
 }
 /**
+ * Lay a hit's outputs again where a task before it wrote over them: it was
+ * restored first (`beforeRelease`). Its log was replayed then.
+ */
+export async function restoreAgain(
+  args: ExecuteArgs,
+  probed: { hash: string; hit: CacheEntry },
+): Promise<void> {
+  args.run.cache.memo.dropWarm?.()
+  const restore = {
+    args,
+    hash: probed.hash,
+    hit: probed.hit,
+    cacheOpStart: performance.now(),
+    taskStartNs: process.hrtime.bigint() - args.run.runStartHrTimeNs,
+  }
+  if (currentHit(restore) !== undefined) return
+  const { hash, cacheOpStart, taskStartNs } = restore
+  const hit = { ...probed.hit, stdout: '' }
+  if ((await restoreOrMiss(args, hash, hit, cacheOpStart, taskStartNs)) === null)
+    throw new RestoreDemoted(args.node.id)
+}
+
+/**
  * A group or no-op task: no `exec`, so nothing runs. The scheduler has
  * already ensured every dependency completed; we return success with its
  * key so a dependant's key still cascades through it: a no-op task's is
@@ -401,6 +449,9 @@ async function executeGroupTask(args: ExecuteArgs): Promise<TaskOutcome> {
     )
   }
   const wallclockNs = process.hrtime.bigint() - args.run.runStartHrTimeNs
+  // Its files are read now, after its dependencies wrote theirs: judged since
+  // the run's first keys, their writes withheld every dependant's save.
+  args.run.keyedTasks?.keyedNow(args)
   const hash = await keyOf(computeTaskHash(hashArgsOf(args)))
   return groupOutcome(args.node, args.upstream, hash, wallclockNs)
 }

@@ -34,6 +34,7 @@ starts, and its runtime's shells sit outside the command's group.
 ```ts
 export type Child = ReturnType<typeof Bun.spawn>
 export const VX_RUN_TREE_ENV = 'VX_RUN_TREE' // the token every spawn's environment carries
+export function outerRunEnded(): boolean // the vx that started the task this process runs under is gone
 export function treeToken(): string // `<vx pid>.<random>.<n>`, fresh per spawn
 export function markTree(child: Child, token: string): void // `child` was spawned with `token`
 export function killTree(
@@ -87,7 +88,7 @@ groups are polled every 20 ms, and only while one is left.
 
 A `kill -9` of vx, or the OOM killer, runs nothing in vx, so the kill
 has to live outside it. `spawnGuarded` wraps each task spawn and lists
-its group with the guard: one `sh` per vx process (argv0 `vx-group-guard`), its own group,
+its group with the guard: one `sh` per vx process (its `$0` is `vx-group-guard`), its own group,
 reading a pipe on its fd 3 whose write end vx holds. The spawned child
 gets a copy of that end and lists itself: its shell writes `+$$` first
 and closes the copy (`guardLine`; a program that is not a shell, the
@@ -314,6 +315,7 @@ any look saw, or nothing when no look landed.
 export interface TreeUsage {
   cpuMs: number
   rssBytes: number
+  pids?: readonly number[] // the members counted; Linux only
 }
 export function sampleTrees(
   roots: readonly number[],

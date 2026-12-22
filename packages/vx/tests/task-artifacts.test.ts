@@ -756,3 +756,32 @@ it('a restore stamps the files it lays, as a hit does', async () => {
   expect(rows.map((r) => [r.path, r.ino !== undefined])).toEqual([['dist/post/x', true]])
   expect(here.local.memo.isOutputsCurrent(app, rows)).toBe(true)
 })
+
+// A run looks at what lies under its saves once more at its end, and until
+// then answers no other run. A worker is of the run: it was told the key.
+it('a worker on the run’s own store reads an entry the run has not looked at yet', async () => {
+  const root = path.join(dir, 'shared')
+  await mkdir(path.join(root, 'app'), { recursive: true })
+  await writeFile(path.join(root, 'app', 'out.js'), 'built')
+  const open = (): Cache => {
+    const c = new Cache(path.join(root, '.vx', 'cache'), { read: true, write: true }, root)
+    caches.push(c)
+    return c
+  }
+  const task = {
+    id: 'app#build',
+    projectDir: path.join(root, 'app'),
+    command: 'build',
+    outputs: { files: ['out.js'], workspaceFiles: [] },
+  }
+  const run = open()
+  run.runId = 'run'
+  run.sweepsFor(root, Date.now())
+  await taskArtifacts(run, root).save(KEY, task, { output: [], durationMs: 1 })
+  const other = open()
+  other.runId = 'other'
+  expect(await taskArtifacts(other, root).restore(KEY, task)).toBeNull()
+  const worker = open()
+  worker.readsUnswept()
+  expect(await taskArtifacts(worker, root).restore(KEY, task)).toEqual([])
+})

@@ -82,8 +82,13 @@ export async function saveVerdict(
   if (!check.unkeyed) await backdateUnsaved(m)
   // An uncached task saves nothing, but a dependant folding its key would
   // save what it built from a dependency's moved output (one with none
-  // reads nothing after it).
-  if (passed && !policy.cacheable && args.noDependants !== true)
+  // reads nothing after it). `severity: 'error'` fails either kind.
+  if (
+    passed &&
+    !policy.cacheable &&
+    check.movedFails === undefined &&
+    (args.noDependants !== true || policy.stability.severity === 'error')
+  )
     await upstreamOutputsHeld(m, ran.result, check)
   if (!policy.cacheable || policy.remoteOnly || policy.deferred) return { kind: 'none' }
   return args.noDependants === true ? { kind: 'count' } : { kind: 'mark' }

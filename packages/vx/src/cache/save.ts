@@ -45,6 +45,7 @@ import {
   zstdEncoder,
 } from './zstd.js'
 import { WalCheckpointer } from './checkpointer.js'
+import { markUnswept } from './unswept.js'
 import { declaredName, treePlan, usageOfEntry } from './restore.js'
 import {
   NO_INDEX,
@@ -965,6 +966,7 @@ export function flushIndex(ix: StoreIndex): void {
   try {
     ix.db
       .transaction(() => {
+        markUnswept(ix)
         for (let i = 0; i < batch.length; i++) {
           // An error that rolls the whole transaction back (a full disk, a busy
           // lock) leaves nothing to go on in: the rest fail with it.
@@ -992,6 +994,7 @@ export function flushIndex(ix: StoreIndex): void {
     for (let i = 0; i < batch.length; i++) batch[i]!.settle(failed.get(i) ?? err)
     return
   }
+  if (ix.sweeps !== undefined) ix.sweeps.marked = true
   if (ix.checkpoints === 'armed') startCheckpointer(ix)
   for (let i = 0; i < batch.length; i++) batch[i]!.settle(failed.get(i))
 }

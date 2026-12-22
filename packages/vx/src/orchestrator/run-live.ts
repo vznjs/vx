@@ -25,7 +25,9 @@ import { isGroupTask, type TaskNode } from '../graph/index.js'
 import {
   type EventBus,
   type OutcomeView,
+  hearsReplay,
   projectOutcome,
+  type RunEvent,
   toWireEvent,
   type WireEvent,
 } from '../report/index.js'
@@ -199,7 +201,7 @@ export function serveLive(opts: {
     }
   }
 
-  const unsubscribe = opts.bus.subscribe((event) => {
+  const hear = (event: RunEvent): void => {
     if (event.kind === 'task:start') {
       const at = seen.get(event.node.id)
       if (typeof at === 'object') at.startedAt = Date.now()
@@ -230,7 +232,8 @@ export function serveLive(opts: {
       if (event.kind === 'run:done') peer.ending = true
       if (peer.ending && peer.pending.length === 0) drop(sock, peer)
     }
-  })
+  }
+  const unsubscribe = opts.bus.subscribe(hearsReplay(hear, () => followers > 0))
 
   let listener: UnixSocketListener<Peer> | undefined
   try {

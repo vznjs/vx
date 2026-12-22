@@ -229,6 +229,9 @@ function unreadable(rel: string, err: unknown): UserError {
   )
 }
 
+/** Names `hashDir` never reads: an install, git's own files, `vx watch`'s probe. */
+export const UNHASHED: ReadonlySet<string> = new Set(['node_modules', '.git', '.vx-watch-probe'])
+
 /**
  * Every file under `dir` but its `node_modules` and `.git`, as `rel\0hash`
  * lines in sorted order. Links are followed: a linked file is what a task
@@ -246,7 +249,7 @@ async function hashDir(dir: string): Promise<string> {
         // `vx watch` writes and removes its delivery probe (watch-fs.ts
         // WATCH_PROBE) in each folder it arms, recorded ones included: read
         // mid-walk it keyed a passing file or failed `vx lock` with ENOENT.
-        if (e.name === 'node_modules' || e.name === '.git' || e.name === '.vx-watch-probe') return
+        if (UNHASHED.has(e.name)) return
         const child = rel === '' ? e.name : `${rel}/${e.name}`
         if (e.isFile()) return void rels.push(child)
         if (e.isDirectory()) return walk(child, path.join(real, e.name), [...ancestors, real])

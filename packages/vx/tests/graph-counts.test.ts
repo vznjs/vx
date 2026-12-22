@@ -27,7 +27,7 @@ const node = (id: string, deps: string[] = [], group = false): TaskNode => ({
 })
 
 // A diamond under a group: diamonds double-count under naive sums, and a
-// group counts as the scheduler counts it.
+// group runs nothing, so it counts for none.
 const graph = (): Map<string, TaskNode> =>
   new Map(
     [
@@ -48,14 +48,14 @@ const folds = () => {
   return new IndexFoldMemo(db, true)
 }
 
-it('a row’s blocks is the scheduler’s own count, groups counted', () => {
+it('a row’s blocks is the scheduler’s own count, groups not counted', () => {
   const nodes = graph()
   const counts = graphCounts(nodes, folds(), 'graph-token')
   expect(counts).toEqual(computeReverseDepCount(nodes))
-  expect(counts.get('a#build')).toBe(4)
+  expect(counts.get('a#build')).toBe(3)
   // The live rows read the count they are handed, never a pass of their own.
   const live = createForecast(nodes, new Map(), 4, counts)(new Set(), new Map([['a#build', 0]]), 0)
-  expect(live.blockedBy.get('a#build')).toBe(4)
+  expect(live.blockedBy.get('a#build')).toBe(3)
 })
 
 it('a remembered graph’s counts are read back, not built again', () => {
@@ -68,7 +68,7 @@ it('a remembered graph’s counts are read back, not built again', () => {
   edited.get('c#build')!.deps = []
   const again = graphCounts(edited, memo, 'graph-token')
   expect(again).toEqual(first)
-  expect(again.get('a#build')).toBe(4)
+  expect(again.get('a#build')).toBe(3)
 })
 
 it('another token or another task set builds afresh', () => {
@@ -82,7 +82,7 @@ it('another token or another task set builds afresh', () => {
   const pruned = graph()
   pruned.delete('e#lint')
   pruned.get('b#build')!.deps = []
-  expect(graphCounts(pruned, memo, 'graph-token').get('a#build')).toBe(3)
+  expect(graphCounts(pruned, memo, 'graph-token').get('a#build')).toBe(2)
 })
 
 it('no token means no memo: counted from the nodes', () => {

@@ -38,7 +38,9 @@ let off = false
 
 // dash reads the script through its own descriptor, opened on /dev/fd/3 and
 // closed on exec; the script's `exec 3<&-` closes 3, so the task inherits none.
-const WAIT = '. /dev/fd/3'
+// bash names the file it sources in every error (`/dev/fd/3: line 18: …`), so
+// it evaluates what it read instead.
+const WAIT = 'if [ -n "$BASH_VERSION" ]; then eval "$(</dev/fd/3)"; else . /dev/fd/3; fi'
 
 function start(): Spare | undefined {
   const fds = heldPipe()
@@ -175,7 +177,7 @@ const SHELL_SET = new Set([
  * fails; the OLDPWD `cd` sets is not the task's), its env, then `command`
  * through `eval`, which numbers the command's lines from 1 as `sh -c` does
  * (sourced after the script's own lines, sh's "not found" named line 3 +
- * the env's size). Undefined when an env name is one sh cannot export or
+ * the env's size). All on one line: bash counts on from the `eval`'s own. Undefined when an env name is one sh cannot export or
  * sets itself: that task spawns fresh.
  */
 export function spareScript(
@@ -185,13 +187,13 @@ export function spareScript(
 ): string | undefined {
   // A script past what one pipe write lands whole would hold vx's thread.
   if (command.length > SCRIPT_BYTES) return undefined
-  let out = `exec 3<&-\ncd -P -- ${quote(cwd)} 2>/dev/null || exit 127\nunset OLDPWD\n`
+  let out = `exec 3<&-; cd -P -- ${quote(cwd)} 2>/dev/null || exit 127; unset OLDPWD; `
   for (const k in env) {
     const v = env[k]
     // Undefined unsets the name: a spawn drops it.
     if (v === undefined) continue
     if (!NAME.test(k) || SHELL_SET.has(k)) return undefined
-    out += `export ${k}=${quote(v)}\n`
+    out += `export ${k}=${quote(v)}; `
   }
   out += `eval ${quote(command)}\n`
   return Buffer.byteLength(out) > SCRIPT_BYTES ? undefined : out

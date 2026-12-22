@@ -42,7 +42,7 @@ async function scenario(
       let guard
       Bun.spawn = (cmd, opts) => {
         const child = spawn(cmd, opts)
-        if (opts?.argv0 === 'vx-group-guard') {
+        if (cmd.includes('vx-group-guard')) {
           guard = child
           writeFileSync(${JSON.stringify(path.join(dir, 'guard.pid'))}, String(child.pid))
         }
