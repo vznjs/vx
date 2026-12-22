@@ -160,6 +160,7 @@ src/orchestrator/persistent.ts
 src/orchestrator/placement.ts
 src/orchestrator/plan.ts
 src/orchestrator/plugin-host.ts
+src/orchestrator/plugin-throw.ts
 src/orchestrator/plugin.ts
 src/orchestrator/prepare.ts
 src/orchestrator/projects.ts

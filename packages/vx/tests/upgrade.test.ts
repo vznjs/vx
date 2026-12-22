@@ -983,7 +983,10 @@ describe('managedInstall', () => {
   })
 
   // Yarn 4 refuses a version younger than a day by default, and says no setting.
-  const hint = async (manager: ManagedInstall['manager'], files: Record<string, string>) => {
+  const hint = async (
+    manager: Parameters<typeof releaseAgeHint>[0]['manager'],
+    files: Record<string, string>,
+  ) => {
     const cwd = await tree(files)
     return releaseAgeHint({ manager, scope: 'project', cwd, plugins: ['@vzn/vx-otel'] })
   }

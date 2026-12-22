@@ -21,7 +21,8 @@ import type {
   TelemetrySink,
   TreeLoad,
 } from './telemetry.js'
-import { settleWithin, teardownTimeoutMs, thrownMessage } from '../util/index.js'
+import { settleWithin, teardownTimeoutMs } from '../util/index.js'
+import { pluginThrew } from './plugin-throw.js'
 import { createTelemetrySource } from './telemetry.js'
 import type { VxPlugin } from './plugin.js'
 
@@ -140,7 +141,7 @@ export async function subscribeTelemetry(
       accepted = list.map((sink) => checkSink(sink))
     } catch (err) {
       ctx.warn(
-        `[vx] plugin '${plugin.name}' telemetry failed to initialize; disabled for this run: ${thrownMessage(err)}`,
+        `[vx] plugin '${plugin.name}' telemetry failed to initialize; disabled for this run: ${pluginThrew(err)}`,
       )
       continue
     }

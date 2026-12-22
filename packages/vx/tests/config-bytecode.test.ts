@@ -90,13 +90,13 @@ describe('workspace config bytecode', () => {
   // A bug in a plugin's hook named the bundle's file and line, which no
   // author wrote, from the second run on.
   it(
-    "a hook's TypeError in the bundle names the plugin's file",
+    "a hook's TypeError in the bundle names the plugin's file and line",
     async () => {
       await writeFile(
         path.join(plugin, 'index.ts'),
         `import { definePlugin } from '@vzn/vx'\n` +
           `export default () => definePlugin(import.meta, {\n` +
-          `  config() { if (process.env.VX_PROBE_THROW) (undefined as any).x },\n` +
+          `  config() { const e: any = process.env; if (e.VX_PROBE_THROW) e.NOPE.x },\n` +
           `  commands: { probe: { description: 'probe', run() { console.log(JSON.stringify({ bundled: (new Error().stack ?? '').includes('/compiled/workspace-') })); return 0 } } },\n` +
           `})\n`,
       )
@@ -111,7 +111,7 @@ describe('workspace config bytecode', () => {
       expect(p.stderr.toString()).toContain(
         "plugin 'vx-probe' failed in config: undefined is not an object",
       )
-      expect(p.stderr.toString()).toContain('(at node_modules/vx-probe/index.ts)')
+      expect(p.stderr.toString()).toContain('(at node_modules/vx-probe/index.ts:3)')
     },
     TIMEOUT,
   )

@@ -29,9 +29,9 @@ import {
   settleWithin,
   stageTimes,
   teardownTimeoutMs,
-  thrownMessage,
 } from '../util/index.js'
 import { neverStarted, type RunEvent, type RunEventSubscriber } from '../report/index.js'
+import { pluginThrew } from './plugin-throw.js'
 import { freezeDeep } from './read-only.js'
 
 /**
@@ -535,7 +535,7 @@ export function createTelemetrySource(args: {
     if (disabled.has(sink)) return
     disabled.add(sink)
     warn?.(
-      `[vx] telemetry sink '${label(sink)}' threw in ${hook}; disabled for this run: ${thrownMessage(err)}`,
+      `[vx] telemetry sink '${label(sink)}' threw in ${hook}; disabled for this run: ${pluginThrew(err)}`,
     )
   }
   // Precompute which sinks want each kind, so per-event fan-out is a plain
@@ -820,7 +820,7 @@ export function createTelemetrySource(args: {
           } catch (err) {
             // A flush failure can never break the run — but it still costs
             // this sink its export, so say so rather than dropping it.
-            warn?.(`[vx] telemetry sink '${label(sink)}' failed to flush: ${thrownMessage(err)}`)
+            warn?.(`[vx] telemetry sink '${label(sink)}' failed to flush: ${pluginThrew(err)}`)
           } finally {
             pending.delete(sink)
           }

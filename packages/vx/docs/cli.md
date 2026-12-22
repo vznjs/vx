@@ -2172,6 +2172,7 @@ Default: off. A run without `--dry` executes.
 - With a remote it keeps the remote hits it found in the local index, so the `vx run` after it fetches them at once.
 - A task whose `inputs.files` read another task's outputs is keyed on those files as they are on disk now.
 - A run restores or runs that other task first, then keys the reader. So with those outputs deleted, or holding another entry's bytes, the plan can say `run` `miss` where the run hits.
+- A reader that leaves such a task out of its key (`inputs.tasks`) is planned as `run` when that task would run: its old files prove no hit.
 - A remote that can batch is asked once for every key. One that cannot, or whose batch failed, is asked for each key at once.
 - So an unreachable remote costs a plan its timeout about twice, not once per task.
 - The colour of the status word carries the outcome. Group tasks are left out of the panel; the JSON lists them.
@@ -3983,7 +3984,8 @@ notes from the Conventional Commits since the last tag, and dispatches
   other workflows, so `npm.yml` is dispatched rather than triggered.
 - A commit is released only when the last release is its ancestor, so an
   older tree never gets a higher version.
-- A commit that already carries a `v*` tag is a no-op.
+- A commit whose release is published is a no-op. A run cut short after the
+  tag is finished by running it again on that commit.
 - To cut a version by hand: push its tag (say `v1.0.0`), create a draft
   release for it, and dispatch `npm.yml` on the tag.
 - The next auto-release continues from a hand-cut version.
@@ -5617,7 +5619,7 @@ unreported`: the sandbox works but cannot report the reads it denies.
 
 - `plugins`: the seams each fills, in pipeline order (`config`, `discover`,
   `project`, `graph`, `key`, `fingerprint`, `measures`, `schedule`, `admit`,
-  `executor`, `sandbox`, `cache`, `telemetry`, `output`, `setup`, `commands`).
+  `executor`, `sandbox`, `cache`, `telemetry`, `output`, `setup`, `teardown`, `commands`).
 - With no plugin, the row reads `none`.
 - `plugins` reads the declarations. `otel()` with no endpoint declines
   each task at run time, yet still lists its seam.
