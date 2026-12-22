@@ -47,6 +47,7 @@ import {
 import { noteCommitted } from './committed-notes.js'
 import type { ExecuteArgs } from './execute-task.js'
 import { notePreRun, sweptAway, upstreamHeld, upstreamUnsure } from './hit-restore.js'
+import { bracketLiteralHint } from './miss-save.js'
 import { editedByHand, heldStat } from './task-hash.js'
 import type { TaskPolicy } from './task-policy.js'
 
@@ -609,7 +610,10 @@ function outputMatches(
     // save took the file a folder was declared for: as `out/` alone, it fails.
     if (folderWrittenAsFile(base, [g]).length > 0) required.push(g)
     else if (matchesAny(base, g, kept)) continue
-    else if (literalPath(normalizeGlob(g)) === null) optional.push(g)
+    // `app/[id]/out.js` typed for the folder of that name, which is there: a
+    // class matching nothing, so a hit restored without it in silence.
+    else if (literalPath(normalizeGlob(g)) === null && bracketLiteralHint([[base, g]]) === '')
+      optional.push(g)
     else required.push(g)
   }
   return { required, optional, declared: positive.length }
