@@ -115,7 +115,7 @@ it('a task that flaked on a key another worktree passed is not stable', async ()
     const { stats } = JSON.parse(at(wt, 'last', '--stats', '--format', 'json').out) as {
       stats: { runs: number; failureMode: string }[]
     }
-    expect(stats.map((s) => [s.runs, s.failureMode])).toEqual([[1, 'flaky-fatal']])
+    expect(stats.map((s) => [s.runs, s.failureMode])).toEqual([[1, 'flaky-recoverable']])
   } finally {
     await rm(main, { recursive: true, force: true })
     await rm(wt, { recursive: true, force: true })

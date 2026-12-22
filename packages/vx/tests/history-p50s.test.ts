@@ -363,3 +363,37 @@ it('a store that has timed nothing asks no per-task forecast', async () => {
     empty.close()
   }
 })
+
+// A killed task sends the history server nothing: its numbers there are of the
+// runs that passed, and in their place the larger peak seen here was lost.
+it('a peak seen here in a killed run outlives a smaller one from the server', async () => {
+  const store = new Cache(path.join(dir, 'killed'))
+  try {
+    runHistory(store).recordRunBundle({
+      runs: [
+        {
+          ...run(1, 'k', 't'),
+          status: 'failed',
+          cacheHit: false,
+          exitCode: 137,
+          peakRssBytes: 8_000,
+        },
+      ],
+      invocation: invocation('k', 9_000),
+    })
+    const history = new LocalHistoryProvider(indexDb(store))
+    const from = (maxPeakRssBytes?: number) =>
+      new Map([
+        ['p#t', { maxCpuParallelism: 2, ...(maxPeakRssBytes ? { maxPeakRssBytes } : {}) }],
+      ]) as never
+    const peak = async () => (await history.resourcesFor(['p#t'])).get('p#t')
+    history.importTimings('s1', new Map([['p#t', 5]]), from(2_000))
+    expect(await peak()).toMatchObject({ maxCpuParallelism: 2, maxPeakRssBytes: 8_000 })
+    history.importTimings('s2', new Map([['p#t', 5]]), from())
+    expect((await peak())?.maxPeakRssBytes).toBe(8_000)
+    history.importTimings('s3', new Map([['p#t', 5]]), from(9_000))
+    expect((await peak())?.maxPeakRssBytes).toBe(9_000)
+  } finally {
+    store.close()
+  }
+})

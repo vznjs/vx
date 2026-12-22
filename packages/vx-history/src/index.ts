@@ -649,7 +649,13 @@ export function vxHistory(options: VxHistoryOptions = {}): VxPlugin {
   hooks.setup = async (ctx) => {
     packing.begin()
     if (hooks.admit !== undefined)
-      ctx.on('onTaskComplete', (node, o) => packing.finished(node, o.status === 'success'))
+      // A server a remote worker starts, or one that has exited, holds no memory here.
+      ctx.on('onTaskComplete', (node, o) =>
+        packing.finished(
+          node,
+          o.status === 'success' && o.placement?.carried !== true && o.serverExit === undefined,
+        ),
+      )
     remote ??= await serverOf(ctx.warn)
     // Off CI a run only reads, whatever token its shell holds: a copied
     // one wrote that machine's timings into CI's ref.

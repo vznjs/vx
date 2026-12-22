@@ -10,7 +10,6 @@ import {
   expandHits,
   failuresTrimmed,
   type FailureMode,
-  failureModeOf,
   type FlakyTask,
   flakyTasks,
   getInvocation,
@@ -415,7 +414,8 @@ async function printStats(
       hitRate: h.hitRate,
       // The window is this checkout's; a flake is known to every checkout
       // of the repo, as a run and `vx info` say it.
-      failureMode: h.failureMode === 'stable' ? sharedMode(flaky.get(taskId)) : h.failureMode,
+      failureMode:
+        h.failureMode === 'stable' && flaky.has(taskId) ? 'flaky-recoverable' : h.failureMode,
       maxPeakRssBytes: h.maxPeakRssBytes ?? null,
       maxCpuParallelism: h.maxCpuParallelism ?? null,
     }))
@@ -467,14 +467,6 @@ async function printStats(
   ui.print('out', ui.section('Task stats', formatStats(stats)))
   return 0
 }
-
-const sharedMode = (f: FlakyTask | undefined): FailureMode =>
-  f === undefined
-    ? 'stable'
-    : failureModeOf(
-        { total: f.passes + f.failures, failures: f.failures, retried: 0 },
-        () => f.keys,
-      )
 
 /**
  * `vx last --stats`'s table. On a terminal too narrow for every column, cpu,
@@ -1299,8 +1291,10 @@ export async function lastCmd(args: readonly string[]): Promise<number> {
     const detail = getRun(db, inv.runId)
     // The latest run is not this one when a later one was killed: it kept
     // nothing, and the run before it read as the answer to "what happened".
+    // One that took the lock before this run's end is this run, killed after
+    // it wrote its record (a slow upload).
     const last = parsed.runId === undefined && parsed.failed !== true ? await killedRun(root) : null
-    const killed = last !== null && last.startedAt > inv.startedAt ? last : null
+    const killed = last !== null && last.startedAt > inv.endedAt ? last : null
 
     if (parsed.format === 'json') return printRunJson(db, inv, detail, killed)
     return printRun(db, root, inv, detail, killed)

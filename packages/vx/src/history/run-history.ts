@@ -188,11 +188,16 @@ export function newestRow<T extends { id: number }>(
   read: () => T | null,
   below = Number.MAX_SAFE_INTEGER,
 ): T | null {
+  let stuck: number | undefined
   for (;;) {
-    const row = read()
+    // Asked first: a run another vx writes out in between is in the rows then.
     const kept = keptRun(db, project, task, 'first_id < ? ORDER BY first_id DESC', below)
+    const row = read()
     if (kept === null || (row !== null && row.id > kept.firstId)) return row
-    if (expandRuns(db, [kept.run]) === 0) return row
+    // Nothing written: another vx just wrote it, so read again, or this index
+    // is read-only, and it is still there.
+    if (expandRuns(db, [kept.run]) === 0 && stuck === kept.run) return row
+    stuck = kept.run
   }
 }
 
@@ -204,11 +209,16 @@ export function firstRowAfter<T extends { id: number }>(
   read: () => T | null,
   above: number,
 ): T | null {
+  let stuck: number | undefined
   for (;;) {
-    const row = read()
+    // Asked first: a run another vx writes out in between is in the rows then.
     const kept = keptRun(db, project, task, 'first_id > ? ORDER BY first_id', above)
+    const row = read()
     if (kept === null || (row !== null && row.id < kept.firstId)) return row
-    if (expandRuns(db, [kept.run]) === 0) return row
+    // Nothing written: another vx just wrote it, so read again, or this index
+    // is read-only, and it is still there.
+    if (expandRuns(db, [kept.run]) === 0 && stuck === kept.run) return row
+    stuck = kept.run
   }
 }
 

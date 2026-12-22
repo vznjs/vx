@@ -660,7 +660,8 @@ async function classifyExit(
       definedPath: policy.exec.env?.define?.['PATH'],
     }
     const verdict = shellVerdict(shell)
-    if (programMissing(shell)) m.unstarted = true
+    // Elsewhere the program is looked up on that machine, not here.
+    if (args.executor.capabilities?.remote !== true && programMissing(shell)) m.unstarted = true
     // The line quotes the command's first word, which a config may have
     // built from a secret: masked as the task's own output is.
     if (verdict !== undefined)

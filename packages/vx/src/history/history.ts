@@ -724,7 +724,11 @@ export class LocalHistoryProvider implements LocalHistory {
       out.set(id, {
         p50DurationMs: had?.p50DurationMs,
         maxCpuParallelism: r.cpu,
-        ...(r.rss !== null ? { maxPeakRssBytes: r.rss } : {}),
+        // The larger peak: one seen here may be a task killed for memory, which
+        // sends the server nothing.
+        ...(r.rss !== null || had?.maxPeakRssBytes !== undefined
+          ? { maxPeakRssBytes: Math.max(r.rss ?? 0, had?.maxPeakRssBytes ?? 0) }
+          : {}),
         // A saturation measured here wins.
         ...(r.sc !== null ? { saturatedCores: r.sc } : {}),
         ...(r.sm !== null ? { saturatedMemoryBytes: r.sm } : {}),

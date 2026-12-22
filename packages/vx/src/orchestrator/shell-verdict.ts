@@ -54,10 +54,12 @@ export function programMissing(args: Parameters<typeof shellVerdict>[0]): boolea
   if (args.code !== 127 && args.code !== 126) return false
   const word = execWord(args.command)
   if (word === undefined) return false
-  const found = Bun.which(word.includes('/') ? path.resolve(args.cwd, word) : word, {
-    PATH: taskPathOf(args),
-  })
-  return found === null || args.hidden?.(found) === true
+  const taskPath = taskPathOf(args)
+  const at = word.includes('/') ? path.resolve(args.cwd, word) : word
+  const found = Bun.which(at, { PATH: taskPath })
+  if (found === null || args.hidden?.(found) !== true) return found === null
+  // The shell runs the first copy the sandbox shows.
+  return word.includes('/') || seenOnPath(word, taskPath, args.hidden) === undefined
 }
 
 /** The PATH the task's shell looked a word up on. */

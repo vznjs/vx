@@ -21,7 +21,6 @@ export {
   type FailureMode,
   type FlakyCandidate,
   type FlakyFinding,
-  failureModeOf,
   type FlakyTask,
   flakyTasks,
 } from './failure-mode.js'

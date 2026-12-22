@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'bun:test'
 import { criticalPath, type TaskNode } from '@vzn/vx'
 import { admits, Packing } from '../src/packing.js'
+import { vxHistory } from '../src/index.js'
 
 type Fixture = { deps?: string[]; server?: true; group?: true; requested?: true }
 
@@ -57,6 +58,34 @@ describe('a server that is up', () => {
     expect(p.admit('lib#b', ['lib#a'], budgets)).toBe(false)
     // CONTROL: beside a small one there is room for two.
     expect(packed(300).admit('lib#b', ['lib#a'], budgets)).toBe(true)
+  })
+
+  it('a hook tells of one that holds memory here alone: not carried, not exited', async () => {
+    const g = graph.get('app#dev')!
+    for (const [outcome, second] of [
+      [{}, false],
+      [{ placement: { carried: true } }, true],
+      [{ serverExit: 0 }, true],
+    ] as const) {
+      const plugin = vxHistory({
+        memory: 1000,
+        reservations: {
+          'app#dev': { memory: 600 },
+          'lib#a': { memory: 300 },
+          'lib#b': { memory: 300 },
+        },
+      })!
+      let done: (n: TaskNode, o: unknown) => void = () => {}
+      await plugin.setup!({
+        on: (e: string, h: never) => void (e === 'onTaskComplete' && (done = h)),
+        warn: () => {},
+        ci: false,
+      } as never)
+      done(g, { node: g, status: 'success', ...outcome })
+      expect(
+        plugin.admit!(graph.get('lib#b')!, { running: [graph.get('lib#a')!], concurrency: 4 }),
+      ).toBe(second)
+    }
   })
 
   it('larger than the budget, it still lets one task run at a time', () => {

@@ -32,6 +32,16 @@
               "ok": { "type": "boolean", "description": "false when it failed" }
             }
           }
+        },
+        "killedAfter": {
+          "type": "object",
+          "description": "a later run that was killed before it recorded anything; absent when none was",
+          "additionalProperties": false,
+          "required": ["pid", "startedAt"],
+          "properties": {
+            "pid": { "type": "number", "description": "its process" },
+            "startedAt": { "type": "number", "description": "epoch ms" }
+          }
         }
       }
     },

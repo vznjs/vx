@@ -3,7 +3,7 @@
 // tree intact — the race of item 215 (both cleaning and restoring one
 // `dist/`) cannot start.
 import { Database } from 'bun:sqlite'
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync, utimesSync } from 'node:fs'
 import { rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
@@ -467,6 +467,16 @@ describe('two runs on one workspace', () => {
       await run.exited
       await writeFile(path.join(app, 'release'), '')
       expect(await last()).toEqual({ said: true, pid: run.pid })
+      // A run killed after it wrote its record is the one shown, not a later one:
+      // it took the lock before its own end.
+      const shown = JSON.parse((await vx(root, ['last', '--format', 'json'])).out) as {
+        invocation: { endedAt: number }
+      }
+      const lock = runLockPath(root)
+      const [entry] = readdirSync(lock)
+      const taken = new Date(shown.invocation.endedAt)
+      utimesSync(path.join(lock, entry!), taken, taken)
+      expect(await last()).toEqual(quiet)
       expect((await vx(root, ['run', 'build', '--all'])).code).toBe(0)
       expect(await last()).toEqual(quiet)
     },

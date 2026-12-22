@@ -23,6 +23,7 @@ import {
   listRuns,
   localHistory,
   LocalHistoryProvider,
+  newestRow,
   projectsOf,
   type RunHits,
   runHistory,
@@ -493,6 +494,23 @@ it("the latest run's `vx why` leaves the older runs' hits packed", () => {
   expect(whyDidThisRerun(db, run, 'p7#build').hashChanged).toBe(false)
   expect(cacheKeyDiff(db, run, 'p7#build').previousRunId).toBe('run-48')
   expect(count(db, 'main.run_hits')).toBe(48)
+  cache.close()
+})
+
+it('a run another vx writes out while it is looked for is read, not skipped', () => {
+  const cache = new Cache(path.join(dir, 'cache'))
+  const db = indexDb(cache)
+  for (const id of ['run-1', 'run-2']) runHistory(cache).recordRuns([], undefined, hitsOf(id, 3))
+  let reads = 0
+  const row = newestRow(db, 'p1', 'build', () => {
+    const found = db
+      .query(`SELECT id, run_id AS runId FROM runs WHERE project = 'p1' ORDER BY id DESC LIMIT 1`)
+      .get() as { id: number; runId: string } | null
+    // The other vx lands between this read and what is done about it.
+    if (reads++ === 0) expandHits(db, { since: 0 })
+    return found
+  })
+  expect(row?.runId).toBe('run-2')
   cache.close()
 })
 
