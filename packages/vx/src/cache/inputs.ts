@@ -3489,6 +3489,11 @@ function listingFor(
     // had each task after it list the project twice.
     holdsNone: (rel) => plan.holdsNone(rel) || unlisted(rel),
     unlisted,
+    ignoredNew: (rel) =>
+      rel !== '' &&
+      args.gitFilesCache !== undefined &&
+      isRealDir(path.join(root, rel)) &&
+      args.gitFilesCache.ignoresNewFolder(args.workspaceRoot, root, rel),
   }
 }
 
@@ -3574,6 +3579,8 @@ export interface InputListing {
   holdsNone?: (rel: string) => boolean
   /** Whether git ignores `rel`, by what the run asked it of the declared outputs. */
   unlisted?: (rel: string) => boolean
+  /** Whether `rel` is a new folder git ignores whole; may ask git. */
+  ignoredNew?: (rel: string) => boolean
 }
 
 function reachOf(entries: readonly string[]): {
@@ -3749,7 +3756,8 @@ function addedTo(
       }
     }
   }
-  if (!candidates.some((c) => mayHoldNew(l, c, keyFiles, vxOwn))) return undefined
+  if (!candidates.some((c) => mayHoldNew(l, c, keyFiles, vxOwn) && l.ignoredNew?.(c) !== true))
+    return undefined
   for (const rel of runGitLsFiles(l.root, listingEnv(l.root, l.workspaceRoot)).files) {
     if (!candidates.some((c) => c === '' || rel === c || rel.startsWith(`${c}/`))) continue
     if (isInstalledPath(rel) || l.nested(rel)) continue
@@ -3826,6 +3834,14 @@ function subdirsOf(abs: string, ctimeMs: number): Dirent[] {
 /** Whether a ctime is from before the listing, past the racy window. */
 const before = (ctimeMs: number, listedAt: number): boolean =>
   ctimeMs < listedAt - racyWindowMs(ctimeMs, FILE_HASH_RACY_MS)
+
+function isRealDir(abs: string): boolean {
+  try {
+    return lstatSync(abs).isDirectory()
+  } catch {
+    return false
+  }
+}
 
 /** Names one `mayHoldNew` walk reads at most: past it, git answers. */
 const KNOWN_WALK_NAMES = 2_000

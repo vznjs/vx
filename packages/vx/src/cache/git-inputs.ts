@@ -678,6 +678,28 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     return false
   }
 
+  private newFolders = new Map<string, boolean>()
+
+  /**
+   * Whether git ignores the whole new folder `rel` of the project `dir`. Asked
+   * for the folder of that name in every project at once: a tool's undeclared
+   * `.cache/` had each dependant list each package again.
+   */
+  ignoresNewFolder(root: string, dir: string, rel: string): boolean {
+    const at = relPosix(root, path.join(dir, rel))
+    const known = this.newFolders.get(at)
+    if (known !== undefined) return known
+    const all = new Set([at])
+    for (const d of this.keys()) all.add(relPosix(root, path.join(d, rel)))
+    const asked = [...all].filter((d) => !d.startsWith('../') && !this.newFolders.has(d))
+    const hit = checkIgnoreSync(
+      root,
+      asked.map((d) => `${d}/`),
+    )
+    for (const d of asked) this.newFolders.set(d, hit?.has(`${d}/`) === true)
+    return this.newFolders.get(at) === true
+  }
+
   /** What `git status --ignored=matching` named, root-relative and sorted, and the root. */
   private ignored: IgnoredListing | null = null
   setIgnored(root: string, paths: readonly string[]): void {
