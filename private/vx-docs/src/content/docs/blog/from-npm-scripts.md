@@ -1,22 +1,21 @@
 ---
-title: 'From npm scripts or Vite Task'
+title: 'From npm scripts'
 date: 2026-10-09T11:20:00Z
 authors:
   - vzn
 tags:
   - migration
   - dx
-excerpt: 'One command turns package.json scripts or Vite Task config into vx tasks. npm pre and post hooks keep their order.'
+excerpt: 'One command turns package.json scripts into vx tasks. npm pre and post hooks keep their order.'
 ---
 
-`bunx @vzn/vx-migrate` turns your `package.json` scripts or Vite Task
-config into vx tasks. (Coming from [Turbo](../from-turborepo/) or
+`bunx @vzn/vx-migrate` turns your `package.json` scripts into vx
+tasks. (Coming from [Turbo](../from-turborepo/) or
 [Nx](../from-nx/)? They have their own posts.)
 
 ```mermaid
 flowchart LR
   P[package.json scripts] --> M[bunx @vzn/vx-migrate]
-  V["vite.config.* run.tasks"] --> M
   M --> C[vx.config.ts per package]
   M --> T[TODO list: inputs and outputs to fill in]
 ```
@@ -48,21 +47,6 @@ If your package manager skips these hooks (Yarn 2+, or npm with
 `ignore-scripts`), each hook stays its own task. Hooks like `prepack`
 never become tasks.
 
-## Vite Task
-
-A vite-plus repo keeps tasks in each package's `vite.config.*` under
-`run`. The migrator reads them the way `vp run` does:
-
-```sh frame="terminal"
-$ bunx @vzn/vx-migrate --from vite-task
-```
-
-`command`, `cwd`, `dependsOn` and cache settings map across. A command
-starting with `vp run x` becomes a `dependsOn` edge.
-
-Anything that does not map stays in the command with a TODO, so nothing
-gets lost.
-
-The full mapping table is in the
+The full mapping is in the
 [vx-migrate README](https://github.com/vznjs/vx/tree/main/packages/vx-migrate#readme).
 More at [vznjs.github.io/vx](https://vznjs.github.io/vx/).

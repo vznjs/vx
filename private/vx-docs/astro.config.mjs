@@ -59,6 +59,8 @@ export default defineConfig({
     '/introduction/': `${root}quickstart/`,
     '/blog/vx-prune/': `${root}blog/`,
     '/blog/prune-production/': `${root}blog/`,
+    // No migration from Vite Task (2026-12-22): the post is npm scripts alone.
+    '/blog/from-scripts-and-vite-task/': `${root}blog/from-npm-scripts/`,
     '/add-to-existing-repo/': `${root}quickstart/`,
     // Guides joined the Docs (2026-11-23): the index is the Docs' first page.
     '/guides/': `${root}docs/`,

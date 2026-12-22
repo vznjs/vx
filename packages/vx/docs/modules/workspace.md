@@ -2274,7 +2274,7 @@ writes and the lock step. It draws nothing: `writeMigration` answers with
 a `MigrationReport`; `applyMigration` (`src/orchestrator/migration.ts`)
 writes, then `report` draws it. Core knows no source format or ecosystem
 here: a mapper returns a `MigrationPlan` and `applyMigration` does the
-rest. `@vzn/vx-migrate` is one migrator; a Moon or Bazel one writes
+rest. `@vzn/vx-migrate` is one migrator; a Bazel one writes
 through the same seam (`private/vx-plugin-examples/migrators/makefile.ts`
 maps a Makefile).
 
