@@ -293,6 +293,51 @@ const upgraded = (id: string, how: 'affected' | 'watch', direct: boolean) =>
     ],
   })
 
+const waitFor = (file: string): string =>
+  `i=0; while [ ! -f ${file} ] && [ $i -lt 300 ]; do sleep 0.01; i=$((i+1)); done`
+
+/** `then`, run once per case: the first run that reaches it leaves `.home/<mark>`. */
+const once = (mark: string, then: string): string =>
+  `if [ ! -e ../../.home/${mark} ]; then touch ../../.home/${mark}; ${then}; fi`
+
+/** A sibling switches the folder to another branch's and back while a task reads it. */
+const cameAndWent = (id: string, change: string, undo: string, title: string) =>
+  defineCase({
+    id,
+    category: 'inputs',
+    kind: 'correctness',
+    title,
+    why: 'Switching to a branch and back while a build runs lets the build read the branch’s files. The key describes the branch it started on. Stored under it, the result replays the other branch’s code on every later run, until someone clears the cache by hand.',
+    from: FROM,
+    workspace: {
+      projects: {
+        a: {
+          tasks: {
+            read: {
+              command: `touch ../../.home/started; ${waitFor('../../.home/there')}; cat src/*.txt > out.txt; touch ../../.home/read; ${waitFor('../../.home/back')}`,
+              inputs: ['src/**'],
+              outputs: ['out.txt'],
+            },
+            meddle: {
+              command: once(
+                'meddled',
+                `${waitFor('../../.home/started')}; ${change}; touch ../../.home/there; ${waitFor('../../.home/read')}; ${undo}; touch ../../.home/back`,
+              ),
+              inputs: [],
+              cache: false,
+            },
+            all: { command: 'true', dependsOn: ['read', 'meddle'], inputs: [], outputs: [] },
+          },
+          files: { 'src/a.txt': 'main\n', '.gitignore': 'out.txt\n' },
+        },
+      },
+    },
+    steps: [
+      { run: 'all', expect: { exit: 0 } },
+      { run: 'read', expect: { exit: 0, files: { 'packages/a/out.txt': 'main\n' } } },
+    ],
+  })
+
 export default [
   reaches(
     'cache/finder-uncached-generator-behind-a-commandless-build',
@@ -382,4 +427,17 @@ export default [
   // The controls: the package's own link moves.
   upgraded('affected/finder-moved-own-link-selects-its-reader', 'affected', true),
   upgraded('watch/finder-moved-own-link-reruns', 'watch', true),
+  cameAndWent(
+    'inputs/finder-file-added-and-gone-mid-run-not-replayed',
+    "printf 'branch\\n' > src/b.txt",
+    'rm src/b.txt',
+    'A source file that comes and goes while a task reads it is not replayed',
+  ),
+  // The control: the branch changes a file both have.
+  cameAndWent(
+    'inputs/finder-file-edited-and-back-mid-run-not-replayed',
+    "printf 'branch\\n' > src/a.txt",
+    "printf 'main\\n' > src/a.txt",
+    'A source file edited and put back while a task reads it is not replayed',
+  ),
 ]
