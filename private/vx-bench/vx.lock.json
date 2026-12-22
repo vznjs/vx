@@ -282,6 +282,11 @@
       ],
       "exec": {
         "command": "bun real/merge-rows.ts real-repos.json real-repos-parts/*/real-repos.json",
+        "env": {
+          "define": {
+            "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0"
+          }
+        },
         "sandbox": {
           "allow": {
             "read": [

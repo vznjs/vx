@@ -3,9 +3,8 @@
 // ownership moves to the run's registry, and this is the one place that
 // decides which of them outlive the graph and how the rest go down.
 
-import { statSync } from 'node:fs'
 import { isGroupTask, type TaskNode, type TaskOutcome } from '../graph/index.js'
-import { killGraceMs } from '../util/index.js'
+import { killGraceMs, statOrAbsent } from '../util/index.js'
 import {
   holdGroups,
   killTree,
@@ -408,7 +407,7 @@ function serverConfig(node: TaskNode, forwardArgs: readonly string[] | undefined
 const heldDirs = new WeakMap<Child, string>()
 
 function dirIdentity(node: TaskNode): string {
-  const st = statSync(node.projectDir, { bigint: true, throwIfNoEntry: false })
+  const st = statOrAbsent(node.projectDir)
   return `${node.projectDir}\0${st?.dev}\0${st?.ino}`
 }
 

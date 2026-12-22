@@ -578,7 +578,9 @@ export function acme(): VxPlugin {
 
 ### Keep your own small entries
 
-`ctx.cache` stores your plugin's entries in the local cache and every remote. An entry is written once and holds at most 1 MiB. Plugins of one package share their entries, so give their names a prefix. A failure reads as an empty answer.
+`ctx.cache` stores your plugin's entries in the local cache and every remote. An entry is written once and holds at most 1 MiB.
+
+Plugins of one package share their entries, so give their names a prefix. A failure reads as an empty answer.
 
 ### Read the run's report
 

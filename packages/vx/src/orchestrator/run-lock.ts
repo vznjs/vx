@@ -47,6 +47,7 @@ import { outerRunEnded, VX_RUN_TASK_ENV, VX_RUN_WORKSPACE_ENV } from '../exec/in
 import {
   ignoreDir,
   isTmpdirRefusal,
+  lstatOrAbsent,
   procfsIsOwn,
   TMPDIR_HINT,
   UserError,
@@ -192,7 +193,7 @@ function ownLockRoot(lockDir: string): void {
   const uid = process.getuid?.()
   // Asked each time: a cleaned temp folder took it from under a `vx watch`.
   if (uid === undefined) return
-  const was = ownedRoots.has(root) ? lstatSync(root, { throwIfNoEntry: false }) : undefined
+  const was = ownedRoots.has(root) ? lstatOrAbsent(root) : undefined
   if (was?.isDirectory() === true && was.uid === uid) return
   // Not recursive: a temp directory that is not there is the warning
   // that names TMPDIR, never one vx makes.

@@ -179,6 +179,7 @@ export default defineProject({
       dependsOn: ['install'],
       exec: {
         command: 'bun real/merge-rows.ts real-repos.json real-repos-parts/*/real-repos.json',
+        env: NO_TRANSPILER_CACHE,
         sandbox: { allow: { read: ['**/*'], write: ['real-repos.json'] } },
       },
     },

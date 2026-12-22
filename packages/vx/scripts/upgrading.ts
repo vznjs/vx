@@ -34,6 +34,10 @@ const HEADER = /^(\w+)(?:\(([^)]*)\))?!?: (.+?)(?: \(#\d+\))?$/
  * same PR.
  */
 export const STEPS: Readonly<Record<string, { title?: string; steps: string }>> = {
+  'fix(vx-dte)!: end a distributed run as a run here ends': {
+    title: 'Fail a CI job that is set to distribute and cannot',
+    steps: 'To let a job distribute, add `permissions: id-token: write` to it.',
+  },
   'refactor(cli)!: drop the lock merge driver, name it .vx/projects.lock': {
     steps: [
       'Delete the old lock, the old attributes file and the merge driver, then lock again:',

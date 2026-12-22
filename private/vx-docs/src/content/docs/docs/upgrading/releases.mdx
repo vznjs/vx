@@ -26,13 +26,15 @@ For plugins only: a sandbox violation's `ignorable` can name `machLookup`, and c
 
 Every task runs once more after the upgrade: the cache format is v57. A committed file under `outputs.workspaceFiles` is part of the key.
 
-### End a distributed run as a run here ends
+### Fail a CI job that is set to distribute and cannot
 
 A CI job whose `dte()` names a relay fails when it gets no OIDC token (a pull request from a fork, a job with no `id-token: write`).
 
 Leave `relay` out of `dte()` and set `VX_DTE_RELAY` only in the jobs that distribute. Set but empty, it does not turn distribution off.
 
 A remote cache layer's `put` may answer `{ refused }`: why it can never take the entry.
+
+To let a job distribute, add `permissions: id-token: write` to it.
 
 ### Make commands, installs and terminal output do what they say
 

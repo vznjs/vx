@@ -1,6 +1,7 @@
 // A folder git ignores whole (`.venv`, `target`) was walked and watched like
 // any other: 40,000 files in one held a polling watch at a whole core, and
 // took the OS's watches from the sources. Entered only where a task may read.
+// Unsafe: a sandbox may not read another process's /proc/<pid>/fdinfo.
 
 import { readdirSync, readFileSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'

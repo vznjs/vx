@@ -36,6 +36,7 @@ import {
   toWireEvent,
   type WireEvent,
 } from '../report/index.js'
+import { statOrAbsent } from '../util/index.js'
 import { runLockPath } from './run-lock.js'
 
 /** One task as a live reader sees it. */
@@ -86,7 +87,7 @@ export function liveSocketPaths(workspaceRoot: string, lockDir?: string): string
   } catch {
     // No run made the folder yet.
   }
-  const born = new Map(aside.map((p) => [p, statSync(p, { throwIfNoEntry: false })?.ctimeMs ?? 0]))
+  const born = new Map(aside.map((p) => [p, statOrAbsent(p)?.ctimeMs ?? 0]))
   return [at, ...aside.sort((a, b) => born.get(b)! - born.get(a)!)]
 }
 

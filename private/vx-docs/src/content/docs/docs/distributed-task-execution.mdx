@@ -248,7 +248,9 @@ Names use letters, digits, `_` and `-`.
 
 `github()` needs `GITHUB_TOKEN` with `actions: write`, and `id-token: write` for its workers.
 
-With `relay` in `dte()`, every CI job distributes its `vx run`, and a job without a token fails and says so. If some jobs should not distribute, such as a release, leave `relay` out and set `VX_DTE_RELAY` in the pipeline that distributes.
+With `relay` in `dte()`, every CI job distributes its `vx run`, and a job without a token fails and says so.
+
+If some jobs should not distribute, such as a release, leave `relay` out and set `VX_DTE_RELAY` in the pipeline that distributes.
 
 **Environment variables:**
 

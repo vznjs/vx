@@ -697,8 +697,8 @@
 #2y88e3s
 {"dependsOn":["install"],"description":"real/nightly.ts: real repos on native config vs their own tool → real-repos.json","exec":{"command":"bun real/nightly.ts --reps 5 --json real-repos.json","env":{"define":{"BUN_RUNTIME_TRANSPILER_CACHE_PATH":"0"},"passThrough":["VX_NIGHTLY_DIR"]},"timeout":"170m"}}
 	bench.real	rxzp
-#2azc2lq
-{"dependsOn":["install"],"description":"real/merge-rows.ts: the row each repo’s job measured → real-repos.json","exec":{"command":"bun real/merge-rows.ts real-repos.json real-repos-parts/*/real-repos.json","sandbox":{"allow":{"read":["**/*"],"write":["real-repos.json"]}}}}
+#2y083ev
+{"dependsOn":["install"],"description":"real/merge-rows.ts: the row each repo’s job measured → real-repos.json","exec":{"command":"bun real/merge-rows.ts real-repos.json real-repos-parts/*/real-repos.json","env":{"define":{"BUN_RUNTIME_TRANSPILER_CACHE_PATH":"0"}},"sandbox":{"allow":{"read":["**/*"],"write":["real-repos.json"]}}}}
 	bench.real.merge	rxzp
 #gv6l4lk
 {"dependsOn":["@vzn/vx-bench#bench.vx","@vzn/vx-bench#bench.turbo","@vzn/vx-bench#bench.nx","@vzn/vx-bench#bench.vite-task"],"description":"every runner of the head-to-head, the rows the site reads"}
