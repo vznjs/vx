@@ -4,6 +4,7 @@ index.ts
 package.json
 src/adopt.ts
 src/adoption-plugin.ts
+src/bin.cjs
 src/bin.ts
 src/dependency-rules.ts
 src/dotenv-probe.ts

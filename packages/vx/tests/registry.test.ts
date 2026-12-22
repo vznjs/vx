@@ -110,6 +110,71 @@ describe('resolveRegistry', () => {
     expect(resolve(both).url).toBe('https://npm.example/')
   })
 
+  // Yarn and pnpm users behind a mirror were sent to registry.npmjs.org.
+  it("reads pnpm's and Yarn's own files, a scope first, with the login each keeps", () => {
+    const at = (files: Record<string, string>): [string, string | undefined] => {
+      const r = resolve(world(files), { TOKEN: 't0k' })
+      return [r.url, r.auth(`${r.url}@vzn/vx/latest`)]
+    }
+    const npmrc = '//m.example/:_authToken=npm\n'
+    const cases: [Record<string, string>, [string, string | undefined]][] = [
+      [
+        { 'work/pnpm-workspace.yaml': 'registry: https://m.example\n', '.npmrc': npmrc },
+        ['https://m.example/', 'Bearer npm'],
+      ],
+      [
+        {
+          'work/pnpm-workspace.yaml':
+            "registries:\n  default: https://m.example\n  '@vzn': https://vzn.example\n",
+        },
+        ['https://vzn.example/', undefined],
+      ],
+      [
+        { 'work/.yarnrc.yml': 'npmRegistryServer: https://m.example\nnpmAuthToken: "${TOKEN}"\n' },
+        ['https://m.example/', 'Bearer t0k'],
+      ],
+      [
+        {
+          'work/.yarnrc.yml':
+            'npmRegistryServer: https://m.example\nnpmScopes:\n  vzn:\n    npmRegistryServer: "${NONE:-https://vzn.example}"\n    npmAuthIdent: "az:tok"\n',
+        },
+        ['https://vzn.example/', `Basic ${btoa('az:tok')}`],
+      ],
+      [
+        {
+          'work/.yarnrc.yml':
+            'npmRegistryServer: https://m.example\nnpmRegistries:\n  //m.example:\n    npmAuthToken: own\n',
+        },
+        ['https://m.example/', 'Bearer own'],
+      ],
+      [
+        { '.yarnrc': 'registry "https://m.example/"\n', '.npmrc': npmrc },
+        ['https://m.example/', 'Bearer npm'],
+      ],
+    ]
+    expect(cases.map(([files]) => at(files))).toEqual(cases.map(([, want]) => want))
+  })
+
+  it('sends the username and base64 _password pair Azure Artifacts hands out', () => {
+    const r = resolve(
+      world({
+        '.npmrc': `registry=https://m.example/\n//m.example/:username=az\n//m.example/:_password=${btoa('tok')}\n`,
+      }),
+    )
+    expect(r.auth('https://m.example/@vzn/vx/latest')).toBe(`Basic ${btoa('az:tok')}`)
+  })
+
+  it("uses .npmrc's proxy and certificates for every registry", () => {
+    const net = (npmrc: string, env: Record<string, string> = {}, files = {}) =>
+      resolve(world({ '.npmrc': npmrc, ...files }), env).net!('https://registry.npmjs.org/x')
+    expect(net('')).toEqual({})
+    expect(net('proxy=http://p:1/\nhttps-proxy=http://p:2/\n')).toEqual({ proxy: 'http://p:2/' })
+    expect(net('proxy=http://p:1/\nnoproxy=.npmjs.org\n')).toEqual({})
+    expect(net('proxy=http://p:1/\n', { NO_PROXY: 'a,registry.npmjs.org' })).toEqual({})
+    expect(net('cafile=~/corp.pem\n', {}, { 'corp.pem': 'PEM' })).toEqual({ tls: { ca: 'PEM' } })
+    expect(net('ca[]="one\\ntwo"\nca[]="three"\n')).toEqual({ tls: { ca: 'one\ntwo\nthree' } })
+  })
+
   it('a bunfig that is not TOML is one refusal naming the file', () => {
     const w = world({ 'work/bunfig.toml': '[install\n' })
     expect(() => resolve(w)).toThrow(`${path.join(w.home, 'work', 'bunfig.toml')}: not valid TOML`)

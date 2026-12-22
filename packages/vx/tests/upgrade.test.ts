@@ -28,11 +28,14 @@ import {
   npmOwnedBinary,
   relock,
   parseUpgradeArgs,
+  projectManager,
+  releaseAgeHint,
   releaseBinary,
   replaceBinary,
   setCatalogs,
   setMemberPins,
   setYamlCatalog,
+  settleArgv,
   startedVersion,
   upgradeArgv,
   upgradeBinary,
@@ -918,7 +921,7 @@ describe('managedInstall', () => {
         'npm',
         { 'package-lock.json': '{}' },
         'optionalDependencies',
-        'npm install @vzn/vx@1.2.3 --save-optional',
+        'npm install @vzn/vx@1.2.3 --save-optional --include=optional',
       ],
     ]
     for (const [manager, lock, field, argv] of cases) {
@@ -939,8 +942,72 @@ describe('managedInstall', () => {
       })
       return upgradeArgv(managedInstall(path.join(root, BIN), root)!, '1.2.3').join(' ')
     }
-    expect(await argv('0.4.0')).toBe('npm install @vzn/vx@1.2.3 --save-dev --save-exact')
-    expect(await argv('^0.4.0')).toBe('npm install @vzn/vx@1.2.3 --save-dev')
+    expect(await argv('0.4.0')).toBe(
+      'npm install @vzn/vx@1.2.3 --save-dev --include=dev --save-exact',
+    )
+    expect(await argv('^0.4.0')).toBe('npm install @vzn/vx@1.2.3 --save-dev --include=dev')
+  })
+
+  // npm gives every package of an install one form: the plugin's exact pin
+  // came back a range beside a ranged core.
+  it('npm: exact pins and ranges beside each other each keep their form', async () => {
+    const root = await tree({
+      'package.json': JSON.stringify({
+        devDependencies: { '@vzn/vx': '^0.4.0', '@vzn/vx-ci': '0.4.0', '@vzn/vx-otel': '~0.4.0' },
+      }),
+      'package-lock.json': '{}',
+    })
+    const install = managedInstall(path.join(root, BIN), root)!
+    expect(
+      [upgradeArgv(install, '1.2.3'), settleArgv(install, '1.2.3')!].map((a) => a.join(' ')),
+    ).toEqual([
+      'npm install @vzn/vx@1.2.3 @vzn/vx-ci@1.2.3 @vzn/vx-otel@1.2.3 --save-dev --include=dev --save-exact',
+      'npm install @vzn/vx@1.2.3 @vzn/vx-otel@1.2.3 --save-dev --include=dev',
+    ])
+  })
+
+  it('devEngines.packageManager names the manager where nothing else does', async () => {
+    const manager = async (devEngines: unknown, more: object = {}): Promise<string> =>
+      projectManager(
+        await tree({
+          'package.json': JSON.stringify({ devEngines: { packageManager: devEngines }, ...more }),
+        }),
+        '/bin/vx',
+      )
+    expect([
+      await manager({ name: 'pnpm', version: '10.x' }),
+      await manager([{ name: 'corepack' }, { name: 'bun', version: '^1.4.0' }]),
+      await manager({ name: 'pnpm' }, { packageManager: 'yarn@4.0.0' }),
+      await manager({ name: 'other' }),
+    ]).toEqual(['pnpm', 'bun', 'yarn', 'npm'])
+  })
+
+  // Yarn 4 refuses a version younger than a day by default, and says no setting.
+  const hint = async (manager: ManagedInstall['manager'], files: Record<string, string>) => {
+    const cwd = await tree(files)
+    return releaseAgeHint({ manager, scope: 'project', cwd, plugins: ['@vzn/vx-otel'] })
+  }
+  it('releaseAgeHint names the setting of a manager that has a gate, by default or by its file', async () => {
+    expect([
+      await hint('yarn', { '.yarnrc.yml': '' }),
+      await hint('yarn', { 'yarn.lock': '' }),
+      await hint('npm', {}),
+      await hint('npm', { '.npmrc': 'min-release-age=7\n' }),
+      await hint('bun', { 'bunfig.toml': '[install]\nminimumReleaseAge = 9\n' }),
+    ]).toEqual([
+      "; if yarn refused a version younger than its npmMinimalAgeGate, add npmPreapprovedPackages: ['@vzn/*'] to .yarnrc.yml",
+      '',
+      '',
+      '; if npm refused a version younger than its min-release-age, add min-release-age-exclude[]=@vzn/* to .npmrc',
+      '; if bun refused a version younger than its minimumReleaseAge, add minimumReleaseAgeExcludes = ["@vzn/vx","@vzn/vx-darwin-arm64","@vzn/vx-darwin-x64","@vzn/vx-linux-arm64","@vzn/vx-linux-x64","@vzn/vx-otel"] under [install] to bunfig.toml',
+    ])
+  })
+
+  // npm wrote 0.0.670 into mise's 0.0.669 folder, and `mise ls` still said 0.0.669.
+  it('a vx mise installed is upgraded by mise', () => {
+    const at = '/home/u/.local/share/mise/installs/npm-vzn-vx/0.0.1'
+    const install = managedInstall(`${at}/lib/node_modules/@vzn/vx-linux-x64/vx`, '/')!
+    expect(upgradeArgv(install, '1.2.3').join(' ')).toBe('mise use -g npm:@vzn/vx@1.2.3')
   })
 
   it('a package.json that is not JSON is one refusal naming it, not "no package.json lists vx"', async () => {
@@ -1472,10 +1539,32 @@ describe('upgradeManaged: core and its plugins move together', () => {
     expect(existsSync(both.said)).toBe(false)
   })
 
-  it("pnpm's refusal names minimumReleaseAgeExclude with every package it pinned", async () => {
+  // After `git checkout .` took an upgrade back, or a Ctrl-C cut one short:
+  // "already at", and the next install brought the old vx back.
+  it('one installed at the release still moves a package.json, a catalog or a member naming the old one', async () => {
+    const ran = async (deps: object, files: Record<string, string> = {}): Promise<boolean> => {
+      const { root, said, run } = await project('9.9.9', '9.9.9')
+      await writeFile(path.join(root, 'package.json'), JSON.stringify({ devDependencies: deps }))
+      for (const [f, text] of Object.entries(files)) await writeFile(path.join(root, f), text)
+      await run()
+      return existsSync(said)
+    }
+    const catalog = (v: string) => ({
+      'pnpm-workspace.yaml': `catalog:\n  entries:\n    '@vzn/vx': ${v}\n`,
+    })
+    expect([
+      await ran({ '@vzn/vx': '9.9.8' }),
+      await ran({ '@vzn/vx': '9.9.9', '@vzn/vx-otel': '^8.0.0' }),
+      await ran({ '@vzn/vx': 'catalog:' }, catalog('^9.9.8')),
+      await ran({ '@vzn/vx': 'catalog:' }, catalog('9.9.8')),
+      await ran({ '@vzn/vx': '^9.9.0', '@vzn/vx-otel': 'latest' }),
+    ]).toEqual([true, true, false, true, false])
+  })
+
+  it("pnpm's refusal names the minimumReleaseAgeExclude that lets every package of a release in", async () => {
     const { run } = await project('0.0.1', '0.0.1', 1)
     await expect(run()).rejects.toThrow(
-      'vx upgrade: pnpm add @vzn/vx@9.9.9 @vzn/vx-otel@9.9.9 --save-dev failed (exit 1) — vx changed nothing itself; if pnpm refused a version published within its minimumReleaseAge, list @vzn/vx, @vzn/vx-otel under minimumReleaseAgeExclude in pnpm-workspace.yaml',
+      "vx upgrade: pnpm add @vzn/vx@9.9.9 @vzn/vx-otel@9.9.9 --save-dev failed (exit 1) — vx changed nothing itself; if pnpm refused a version younger than its minimumReleaseAge, add minimumReleaseAgeExclude: ['@vzn/*'] to pnpm-workspace.yaml",
     )
   })
 })
@@ -1506,6 +1595,10 @@ describe('upgradeManaged: a catalogued vx moves in its catalog', () => {
     expect(
       setYamlCatalog('catalogs:\n  default:\n    "@vzn/vx": 0.0.1\n', '', '@vzn/vx', '9.9.9'),
     ).toBe('catalogs:\n  default:\n    "@vzn/vx": 9.9.9\n')
+    // pnpm 12: the default catalog's settings, its packages one level down.
+    const entries = (v: string): string =>
+      `catalog:\n  unused: prune\n  entries:\n    "@vzn/vx": ${v}\n`
+    expect(setYamlCatalog(entries('^0.0.1'), '', '@vzn/vx', '9.9.9')).toBe(entries('^9.9.9'))
     // None there, or a flow mapping it does not read: undefined, never a guess.
     expect(setYamlCatalog(yaml, 'other', '@vzn/vx', '9.9.9')).toBeUndefined()
     expect(setYamlCatalog(yaml, '', '@vzn/vx-otel', '9.9.9')).toBeUndefined()
@@ -1660,6 +1753,11 @@ describe('upgradeManaged: a member pinning vx moves with the root', () => {
         name: 'docs',
         devDependencies: { '@vzn/vx': '>=0.0.1' },
       }),
+      // A plugin the root does not list, which takes no other core as its peer.
+      'tools/cfg/package.json': JSON.stringify({
+        name: 'cfg',
+        dependencies: { '@vzn/vx': '0.0.1', '@vzn/vx-history': '0.0.1' },
+      }),
     }
     for (const [rel, body] of Object.entries(files)) {
       await mkdir(path.dirname(path.join(root, rel)), { recursive: true })
@@ -1669,7 +1767,10 @@ describe('upgradeManaged: a member pinning vx moves with the root', () => {
     await writeLockfile(root, {
       version: LOCKFILE_VERSION,
       projects: Object.fromEntries(
-        ['web', 'api', 'docs'].map((n) => [`apps/${n}`, { name: n, file: 'vx.config.ts', config }]),
+        ['apps/web', 'apps/api', 'apps/docs', 'tools/cfg'].map((d) => [
+          d,
+          { name: path.basename(d), file: 'vx.config.ts', config },
+        ]),
       ),
     })
     const install = {
@@ -1682,7 +1783,12 @@ describe('upgradeManaged: a member pinning vx moves with the root', () => {
     // The root's `add` moved only the root: web kept 0.0.1, two releases in one workspace.
     expect(await setMemberPins(install, '9.9.9')).toEqual([
       path.join('apps', 'web', 'package.json'),
+      path.join('tools', 'cfg', 'package.json'),
     ])
+    expect(JSON.parse(readFileSync(path.join(root, 'tools/cfg/package.json'), 'utf8'))).toEqual({
+      name: 'cfg',
+      dependencies: { '@vzn/vx': '9.9.9', '@vzn/vx-history': '9.9.9' },
+    })
     expect(readFileSync(path.join(root, 'apps/web/package.json'), 'utf8')).toBe(
       `${JSON.stringify(
         {

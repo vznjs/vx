@@ -349,7 +349,7 @@ function projectDir(root: string, meta: ProjectMeta): string {
 type Inherited = {
   clean: boolean | undefined
   stability: InputStability | undefined
-  env: InputStability
+  env: { [K in keyof InputStability]?: InputStability[K] | undefined }
 }
 
 function inheriting(raw: TaskConfig, d: Inherited): TaskConfig {

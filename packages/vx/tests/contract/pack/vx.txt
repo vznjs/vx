@@ -220,6 +220,7 @@ src/ui/kit.ts
 src/ui/links.ts
 src/ui/live-region.ts
 src/ui/refusal.ts
+src/ui/shared-terminal.ts
 src/ui/terminal-signals.ts
 src/ui/terminal.ts
 src/ui/theme.ts

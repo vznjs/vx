@@ -4196,6 +4196,9 @@ vx 0.0.640 (/repo/node_modules/@vzn/vx-linux-x64/vx, handed off from /usr/local/
   your checkout would run as you.
 - An npm install's launcher does the walk in the shell, a test per level
   and no fork, and `exec`s the local vx.
+- The binary looks once more where the launcher could not see: a working
+  directory reached through a link, or Yarn 2+, which starts the launcher
+  with Node.
 - The compiled binary checks one path per level before it loads
   anything, then becomes the local vx (`execve`), stdio and pid
   included: a signal, even a SIGKILL, reaches the run itself.
@@ -4239,7 +4242,7 @@ Default: the latest release.
 - A `TAG` that names the running version says `already at` without
   asking the registry.
 - An exact version pin in `package.json` stays exact; npm is given
-  `--save-exact` for it.
+  `--save-exact` for it. Each plugin's pin keeps its own form too.
 - Under Yarn PnP the binary sits in the project's `.yarn/unplugged`;
   that project's `package.json` is the one moved.
 
@@ -4346,9 +4349,12 @@ The first that names one wins:
 2. `npm_config_registry` in the environment
 3. `registry` in a `.npmrc`, the nearest from the working directory up,
    then the user's (`~/.npmrc`, or `npm_config_userconfig`)
-4. bunfig.toml's `[install.scopes]` `vzn`, then `install.registry`, the
+4. `pnpm-workspace.yaml` (`registries`, `registry`), `.yarnrc.yml`
+   (`npmScopes.vzn.npmRegistryServer`, `npmRegistryServer`) or `.yarnrc`,
+   the nearest from the working directory up, then the user's
+5. bunfig.toml's `[install.scopes]` `vzn`, then `install.registry`, the
    nearest from the working directory up, then `~/.bunfig.toml`
-5. registry.npmjs.org
+6. registry.npmjs.org
 
 <details class="vx-deeper" data-level="3">
 <summary><span class="vx-deeper-badge vx-deeper-details">Details</span> <span class="vx-deeper-title">Every rule</span></summary>
@@ -4356,8 +4362,13 @@ The first that names one wins:
 
 - The credential configured for that registry is sent to URLs under it
   only.
-- In a `.npmrc`: `//<host>/<path>/:_authToken` or `:_auth`. In bunfig:
-  `token`, or user and password. `${VAR}` is read from the environment.
+- In a `.npmrc`: `//<host>/<path>/:_authToken`, `:_auth`, or `:username`
+  with `:_password`. In `.yarnrc.yml`: `npmAuthToken` or `npmAuthIdent`.
+  In bunfig: `token`, or user and password. `${VAR}` is read from the
+  environment.
+- A `.npmrc`'s `https-proxy`, `proxy`, `noproxy`, `ca` and `cafile` count
+  for every registry, as `HTTPS_PROXY`, `NO_PROXY` and
+  `NODE_EXTRA_CA_CERTS` in the environment do.
 - A mirror must pass on npm's signature: the check above does not change.
 - A host it cannot reach (no route, a proxy that is down) is one line,
   never a stack:
@@ -4384,6 +4395,7 @@ The path names the install:
 | pnpm global            | `…/pnpm/global/…`, `$PNPM_HOME/global/<n>`             | `pnpm add -g @vzn/vx@<v>`                      |
 | bun global             | `~/.bun/install/global`, `$BUN_INSTALL/install/global` | `bun add -g @vzn/vx@<v>`                       |
 | yarn global            | `…/yarn/global/…`                                      | `yarn global add @vzn/vx@<v>`                  |
+| mise                   | `…/mise/installs/npm-…`                                | `mise use -g npm:@vzn/vx@<v>`                  |
 | a project's dependency | the package.json that lists `@vzn/vx`                  | its manager's add, same field                  |
 
 A pnpm 11+ global, or a project under `enableGlobalVirtualStore`, runs from
@@ -4408,7 +4420,8 @@ pnpm add @vzn/vx@0.0.2 @vzn/vx-otel@0.0.2 --save-dev
 - A project's package.json is the tree's root. For a hoisted workspace,
   it is the nearest one above the current directory that lists `@vzn/vx`.
 - Its manager is its lockfile (`pnpm-lock.yaml`, `bun.lock`,
-  `yarn.lock`, `package-lock.json`), else `packageManager`.
+  `yarn.lock`, `package-lock.json`), else `packageManager`, else
+  `devEngines.packageManager`.
 - Else pnpm beside a `pnpm-workspace.yaml` (a workspace not installed
   yet), else npm.
 - The field it is listed in is kept (`--save-dev`, `--dev`, …).
@@ -4419,19 +4432,23 @@ pnpm add @vzn/vx@0.0.2 @vzn/vx-otel@0.0.2 --save-dev
   moves in the same install, to the same release.
 - That is because every @vzn package releases together.
 - A plugin left behind is installed even when core is already at the
-  release: `› vx upgrade  plugins → 0.0.2`.
+  release: `› vx upgrade  package.json → 0.0.2`. So is a `package.json`, a
+  catalog or a member's pin that names an older one.
+- npm also gets `--include=dev` (`--include=optional`), so vx is installed
+  under `NODE_ENV=production` too.
 - A plugin in another field than core is refused, so no install moves a
   dependency's field.
 - One listed as `catalog:` or `catalog:<name>` moves in its catalog:
   `pnpm-workspace.yaml` or a file its `include` names, `.yarnrc.yml`, or Bun's root `package.json`.
 - Then the manager installs, so every member on that catalog moves too.
   An `add` would pin the root alone and leave the members behind.
-- Another project that pins one of them itself gets the new version in
-  its own `package.json`, its `^` or `~` kept.
+- Another project that pins `@vzn/vx` or a plugin itself gets the new
+  version in its own `package.json`, its `^` or `~` kept.
 - That happens before the install: `pins set in apps/web/package.json`.
-- The versions are pinned, so pnpm's `minimumReleaseAge` refuses a
-  release too young rather than mixing releases.
-- That error names `minimumReleaseAgeExclude`.
+- The versions are pinned, so a manager's minimum release age refuses a
+  release too young rather than mixing releases. Yarn 4's default is a day.
+- That error names the setting that lets `@vzn/*` in. Under Yarn:
+  `npmPreapprovedPackages: ['@vzn/*']` in `.yarnrc.yml`.
 - Under pnpm, a plain `pnpm install` follows. pnpm's `add` can leave a
   peer set linked that the lockfile it wrote no longer names.
 - The lockfile plugin refuses such a tree.
@@ -4579,14 +4596,17 @@ devDependency with your workspace's own package manager.
   workspace's own, else one on `PATH`. It never uses Yarn 2+, which has
   no `yarn global`. npm installs into its own global prefix.
 - A hint that names vx-migrate uses the workspace's own one-off runner:
-  `npx`, `pnpm dlx`, `yarn dlx` (Yarn 2+) or `bunx`.
+  `npx` (Yarn too), `pnpm dlx` or `bunx`.
 - The global install is skipped when the `vx` on `PATH` is already that
   version.
-- The devDependency goes under the topmost `package.json`.
+- The devDependency goes under the topmost `package.json` that declares a
+  workspace; with none, the topmost.
 - Under pnpm, a plain `pnpm install` follows, as `vx upgrade` does.
 - The latest version is read from the registry that manager is
   configured for ([Which registry](#which-registry)).
 - A failed install stops init.
+- Yarn's Plug'n'Play is refused before anything is written: plugins load
+  from `node_modules`. Set `nodeLinker: node-modules` in `.yarnrc.yml`.
 - Before the first install there is no lockfile, so init declares the
   `@vzn/vx-lockfile` plugin of the manager it installs with.
 
@@ -4664,7 +4684,8 @@ edges.
 **Where it writes**
 
 - At the nearest workspace root up from the working directory, else at
-  the topmost `package.json` in the git work tree, else right there.
+  the topmost `package.json` in the git work tree that declares a
+  workspace, else the topmost one, else right there.
 - Outside git: the nearest `package.json`, or an outer one that declares
   a workspace, never a stray one above.
 - The report names the root under `root` when it is not the working
@@ -4687,7 +4708,8 @@ edges.
 - Where a kept `vx.config` already declares tasks (a re-run), `next:` names one to run, such as `vx run hi`.
 - Where that `package.json` has scripts, or declares a workspace
   (`workspaces`, `pnpm-workspace.yaml`), `next:` first names
-  `bunx @vzn/vx-migrate`.
+  vx-migrate, with your package manager's runner (`npx @vzn/vx-migrate`).
+- Under npm, pnpm and Yarn that needs no Bun: the released vx carries one.
 - That makes each package's scripts its tasks. It maps over the root
   `vx.config.ts` init wrote, while that file is unchanged.
 - The `@vzn/vx` import needs no install: the running vx serves its own

@@ -4,13 +4,15 @@
 // named, an npm workspace got `bun add -g` on a machine with no Bun. npm's
 // global went in with `--prefix .`: into the cwd's lib/ and bin/, off PATH.
 
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { initInstalls } from '../src/cli/init.js'
 import { migrateHint } from '../src/cli/select.js'
-import { workspaceRunner } from '../src/cli/upgrade.js'
+import { withoutNodeModules, workspaceRunner } from '../src/cli/upgrade.js'
+import { vx } from './helpers/vx.js'
 
 let root: string
 const ws: Record<string, string> = {}
@@ -60,7 +62,9 @@ describe('the global install vx init runs', () => {
       [],
       has('npm'),
     )
-    expect(steps.map((s) => s.argv.join(' '))).toEqual(['npm install @vzn/vx@1.2.3 --save-dev'])
+    expect(steps.map((s) => s.argv.join(' '))).toEqual([
+      'npm install @vzn/vx@1.2.3 --save-dev --include=dev',
+    ])
   })
 
   it("is the starting manager's, npm going to its own prefix", () => {
@@ -131,6 +135,52 @@ describe('the global install vx init runs', () => {
   })
 })
 
+// `.vx/workspace.ts` imports the lockfile plugin, which no node_modules held:
+// every verb was refused with "install the workspace's dependencies first".
+describe("Yarn's Plug'n'Play", () => {
+  it('is what a Yarn 2+ project has unless its linker says otherwise', async () => {
+    const at = async (name: string, files: Record<string, string>): Promise<boolean> => {
+      const dir = path.join(root, name)
+      await mkdir(dir)
+      for (const [f, text] of Object.entries(files)) await writeFile(path.join(dir, f), text)
+      return withoutNodeModules(dir)
+    }
+    const berry = { 'package.json': JSON.stringify({ packageManager: 'yarn@4.9.2' }) }
+    expect([
+      await at('pnp', berry),
+      await at('pnp-said', { ...berry, '.yarnrc.yml': 'nodeLinker: pnp\n' }),
+      await at('pnp-installed', { 'yarn.lock': '', '.pnp.cjs': '' }),
+      await at('nm', { ...berry, '.yarnrc.yml': 'nodeLinker: node-modules\n' }),
+      await at('pnpm-linker', { ...berry, '.yarnrc.yml': 'nodeLinker: pnpm\n' }),
+      await at('one', { 'yarn.lock': '# yarn lockfile v1\n' }),
+    ]).toEqual([true, true, true, false, false, false])
+  })
+
+  it('stops vx init before it writes, a Turbo repo too', async () => {
+    for (const [name, files] of [
+      // A source checkout declares the plugin only where one is installed.
+      ['refused', { 'node_modules/@vzn/vx-lockfile/package.json': '{}' }],
+      ['refused-turbo', { 'turbo.json': '{}' }],
+    ] as const) {
+      const dir = path.join(root, name)
+      await mkdir(path.join(dir, 'node_modules/@vzn/vx-lockfile'), { recursive: true })
+      const all = {
+        'package.json': JSON.stringify({ name, packageManager: 'yarn@4.9.2' }),
+        'yarn.lock': '\n__metadata:\n',
+        ...files,
+      }
+      for (const [f, text] of Object.entries(all)) await writeFile(path.join(dir, f), text)
+      Bun.spawnSync({ cmd: ['git', 'init', '-q'], cwd: dir })
+      const r = await vx(dir, ['init'])
+      expect([r.code, r.err]).toEqual([
+        1,
+        "✗ vx init  vx plugins load from node_modules, and Yarn's Plug'n'Play makes none — set nodeLinker: node-modules in .yarnrc.yml, run yarn install, then vx init again\n",
+      ])
+      expect(existsSync(path.join(dir, '.vx'))).toBe(false)
+    }
+  })
+})
+
 describe('the vx-migrate line', () => {
   it("names the workspace's own runner", () => {
     expect(Object.fromEntries(Object.entries(ws).map(([k, d]) => [k, workspaceRunner(d)]))).toEqual(
@@ -139,9 +189,10 @@ describe('the vx-migrate line', () => {
         pnpm: 'pnpm dlx',
         bun: 'bunx',
         yarn1: 'npx',
-        berry: 'yarn dlx',
-        corepack: 'yarn dlx',
-        berrylock: 'yarn dlx',
+        // `yarn dlx` keeps the package zipped, where Bun reads none of it.
+        berry: 'npx',
+        corepack: 'npx',
+        berrylock: 'npx',
       },
     )
   })

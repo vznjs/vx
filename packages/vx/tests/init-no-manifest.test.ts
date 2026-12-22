@@ -618,7 +618,14 @@ describe('initInstalls', () => {
       initInstalls('1.2.3', 'bun/1.4', '/r', '1.2.3', '/bin/bun', ['@vzn/vx-lockfile']),
     ).toEqual([
       {
-        argv: ['npm', 'install', '@vzn/vx@1.2.3', '@vzn/vx-lockfile@1.2.3', '--save-dev'],
+        argv: [
+          'npm',
+          'install',
+          '@vzn/vx@1.2.3',
+          '@vzn/vx-lockfile@1.2.3',
+          '--save-dev',
+          '--include=dev',
+        ],
         cwd: '/r',
       },
     ])

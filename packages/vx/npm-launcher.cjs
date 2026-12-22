@@ -141,12 +141,22 @@ if (bin !== undefined) {
   run('bun', ['--no-env-file', '--no-install', '--config=/dev/null', source, ...args])
 } else {
   const supported = SUPPORTED.join(', ')
+  // A platform vx ships for, its package not there: an install that left the
+  // optional ones out, or a lockfile npm wrote on another platform, which
+  // names that one alone (npm/cli#4828) and decides every later install.
+  if (SUPPORTED.includes(key) && !noGlibc) {
+    process.stderr.write(
+      `${base}: ${name}-${key} is not installed, the package with ${base}'s binary for this platform.\n` +
+        `  Install again without --omit=optional. If that does not bring it, the lockfile\n` +
+        `  was written on another platform and lost it: remove node_modules and the\n` +
+        `  lockfile, then install. Or install Bun (>=1.4.5) to run ${base} from source.\n`,
+    )
+    process.exit(1)
+  }
   process.stderr.write(
     `${base}: no prebuilt binary for ${key}${noGlibc ? ' without glibc (musl)' : ''}.\n` +
       `  Supported platforms: ${supported}.\n` +
-      `  If your platform should be supported, reinstall so npm fetches the\n` +
-      `  matching ${name}-${key} optionalDependency, or install Bun (>=1.4.5) to\n` +
-      `  run ${base} from source.\n`,
+      `  Install Bun (>=1.4.5) to run ${base} from source.\n`,
   )
   process.exit(1)
 }

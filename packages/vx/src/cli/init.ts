@@ -20,10 +20,12 @@ import {
   globalManager,
   isCompiledBinary,
   projectManager,
+  releaseAgeHint,
   startedVersion,
   targetVersion,
   settleArgv,
   upgradeArgv,
+  withoutNodeModules,
   type ManagedInstall,
 } from './upgrade.js'
 import { VERSION } from '../version.js'
@@ -165,9 +167,9 @@ export async function initCmd(args: readonly string[]): Promise<number> {
  * Inside git, the topmost directory that declares a workspace, else the topmost
  * package.json: a monorepo's root, wherever below it init ran. The topmost
  * alone took a small package.json of git hooks over the workspace the user
- * stood in, whose packages then had no edges. Outside git `dirs` reach `/`, and the topmost took a stray
- * package.json in the home directory; there it is the nearest one, or the
- * outermost above it that declares a workspace.
+ * stood in, whose packages then had no edges. Outside git `dirs` reach `/`, and
+ * the topmost took a stray package.json in the home directory; there it is the
+ * nearest one, or the outermost above it that declares a workspace.
  */
 function packageRoot(dirs: readonly string[], inGit: boolean): string | null {
   const has = (d: string, f: string): boolean => existsSync(path.join(d, f))
@@ -280,7 +282,7 @@ export function initInstalls(
       plugins: [...plugins],
     }
     out.push({ argv: upgradeArgv(install, version), cwd: pkgRoot })
-    const settle = settleArgv(install)
+    const settle = settleArgv(install, version)
     if (settle !== undefined) out.push({ argv: settle, cwd: pkgRoot })
   }
   return out
@@ -370,14 +372,31 @@ async function install(
     const code = await proc.exited
     if (code !== 0) {
       const missing = notServed(said)
+      const tooYoung =
+        s.cwd === null
+          ? ''
+          : releaseAgeHint({
+              manager: projectManager(s.cwd, process.execPath),
+              scope: 'project',
+              cwd: s.cwd,
+              plugins: [...plugins],
+            })
       throw new UserError(
         missing === undefined
-          ? `vx init: ${s.argv.join(' ')} failed (exit ${code}); its output is above — fix what it names, then run vx init again`
+          ? `vx init: ${s.argv.join(' ')} failed (exit ${code}); its output is above — fix what it names, then run vx init again${tooYoung}`
           : `vx init: the npm registry does not serve ${missing} yet (404), as a release can take minutes to reach it; run the same vx init command again`,
       )
     }
   }
   return steps.map((s) => s.argv.join(' '))
+}
+
+/** Before anything is installed or written: what init writes imports a plugin. */
+function refusePlugAndPlay(root: string): void {
+  if (projectManager(root, process.execPath) !== 'yarn' || !withoutNodeModules(root)) return
+  throw new UserError(
+    "vx init: vx plugins load from node_modules, and Yarn's Plug'n'Play makes none — set nodeLinker: node-modules in .yarnrc.yml, run yarn install, then vx init again",
+  )
 }
 
 const PLUGINS_MANIFEST = `${JSON.stringify({ name: 'workspace-plugins', private: true }, null, 2)}\n`
@@ -620,6 +639,7 @@ async function starter(
       existsSync(path.join(pkgRoot!, 'node_modules', '@vzn', 'vx-lockfile', 'package.json')))
       ? found
       : null
+  if (plugin === 'yarn') refusePlugAndPlay(pkgRoot!)
   const plugins = plugin === null ? [] : ['@vzn/vx-lockfile']
   const installs = args.json === true || args.dry ? await install(pkgRoot, true, plugins) : []
   const ext = args.mjs ? 'mjs' : 'ts'
@@ -812,6 +832,8 @@ async function migrate(dirs: readonly string[], args: InitArgs): Promise<number>
     args.mode !== undefined && `--${args.mode}`,
     args.json === true && '--format=json',
   ].filter((f): f is string => typeof f === 'string')
+  const root = dirs.find(adoptsFrom)
+  if (root !== undefined) refusePlugAndPlay(root)
   // vx-migrate installs the project's own vx.
   if (!args.dry) await install(null, false)
   // An exact version: `bun x` may answer `@latest` from its cache.

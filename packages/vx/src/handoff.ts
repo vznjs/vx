@@ -89,9 +89,11 @@ export function upgradesOnlyItself(argv: readonly string[]): boolean {
  * The project-local vx to run instead of this one, or null: the workspace
  * root's ({@link workspaceFile}) `node_modules/@vzn/vx`, run through its
  * `.bin/vx`. Null once handed
- * off (one hop), for a vx that is not a standalone compiled binary (source;
- * an npm install, whose launcher already walked), outside a workspace,
- * when the local one is this binary, and when another user owns it.
+ * off (one hop), for a vx run from source, outside a workspace, when the
+ * local one is this binary, and when another user owns it. An npm install's
+ * launcher walked already, by names alone: it misses a workspace reached
+ * through a link or around an embedded clone, and Yarn 2+ skips its shell
+ * half. So one outside the root's node_modules is looked up here too.
  */
 export async function localVx(
   cwd: string,
@@ -101,10 +103,10 @@ export async function localVx(
 ): Promise<string | null> {
   // Empty is unset, as the launcher's `[ -z "${VX_HANDED_OFF-}" ]` reads it.
   if (process.env['VX_HANDED_OFF'] || !compiled) return null
-  if (execPath.includes('/node_modules/')) return null
   const file = await workspaceFile(cwd)
   if (file === null) return null
   const root = workspaceRootOf(file)
+  if (execPath.startsWith(`${root === '/' ? '' : root}/node_modules/`)) return null
   if (!(await Bun.file(`${root}/node_modules/@vzn/vx/package.json`).exists())) return null
   const bin = `${root}/node_modules/.bin/vx`
   const { realpathSync, statSync } = await import('node:fs')
@@ -112,7 +114,21 @@ export async function localVx(
     const real = realpathSync(bin)
     // One another user planted would run as you.
     if (statSync(real).uid !== uid) return null
-    return real === realpathSync(execPath) ? null : bin
+    // An npm install's `.bin/vx` is its launcher; the binary it starts lies
+    // beside that package or under it.
+    const pkg = real.slice(0, real.lastIndexOf('/'))
+    const platform = `vx-${process.platform}-${process.arch}/vx`
+    const self = realpathSync(execPath)
+    const own = [real, `${pkg}/../${platform}`, `${pkg}/node_modules/@vzn/${platform}`].some(
+      (f) => {
+        try {
+          return realpathSync(f) === self
+        } catch {
+          return false
+        }
+      },
+    )
+    return own ? null : bin
   } catch {
     return null
   }
