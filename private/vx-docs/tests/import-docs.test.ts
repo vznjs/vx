@@ -7,6 +7,8 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'bun:test'
+import { Glob } from 'bun'
+import { markdownToHtml } from 'satteri'
 import {
   GENERATED_MARK,
   SITE_SKIP_CLOSE,
@@ -97,6 +99,44 @@ describe('prose', () => {
   it('an unterminated code span is prose; a fence closes only on its own marker', () => {
     expect(body('architecture.md', 'a ` then <rel>')).toBe('a ` then &lt;rel&gt;')
     expect(body('architecture.md', '~~~\n```\n<x>\n~~~\n<y>')).toBe('~~~\n```\n<x>\n~~~\n&lt;y&gt;')
+  })
+})
+
+describe('html and spans across lines', () => {
+  it('a bare fold keeps its tags, and a placeholder beside them is still text', () => {
+    const fold = '<details><summary>Details</summary>\n\nunder <hash><br>x\n\n</details>'
+    expect(body('architecture.md', fold)).toBe(fold.replace('<hash>', '&lt;hash&gt;'))
+  })
+
+  it('a code span that breaks over two lines, or holds a backtick, is code', () => {
+    for (const text of [
+      'says `cannot remove\n<path>: EACCES` once',
+      '- a ``<lock> holds: run `vx lock` ``',
+    ])
+      expect(body('architecture.md', text)).toBe(text)
+    // A cell's stray backtick never pairs with the next row's.
+    expect(body('architecture.md', '| ` | <a> |\n| <b> | ` |')).toBe(
+      '| ` | &lt;a&gt; |\n| &lt;b&gt; | ` |',
+    )
+  })
+
+  it('no imported page shows a tag or an escape as text', async () => {
+    const out = await mkdtemp(path.join(tmpdir(), 'vx-import-'))
+    await importDocs(undefined, out)
+    const wrong: string[] = []
+    for (const f of new Glob('**/*.md').scanSync({ cwd: out })) {
+      const page = (await readFile(path.join(out, f), 'utf8')).replace(/^---\n[\s\S]*?\n---\n/, '')
+      const { html } = markdownToHtml(page)
+      const text = html.replace(/<pre[\s\S]*?<\/pre>/g, '')
+      const shown = [
+        ...text.matchAll(/<code>[^<]*&amp;lt;[^<]*/g),
+        ...text.replace(/<code>[^<]*/g, '').matchAll(/&lt;\/?(?:details|summary|br)&gt;/g),
+        ...text.matchAll(/<details[^>]*>(?!\s*<summary>)/g),
+      ]
+      for (const [what] of shown) wrong.push(`${f}: ${what}`)
+    }
+    await rm(out, { recursive: true, force: true })
+    expect(wrong).toEqual([])
   })
 })
 

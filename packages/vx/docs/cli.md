@@ -979,7 +979,7 @@ Who gets them:
 - That is because nothing says which command the args were meant for.
 - Any other core verb refuses a `--` (`vx show forwards nothing after --`, `VX_E_USAGE`).
 - A group (a task with no command) takes none, so a request that names
-  only groups is refused (`args after \`--\` reach no task`).
+  only groups is refused (``args after `--` reach no task``).
 - Forwarded args scope to user-requested tasks only; dependsOn-pulled
   deps don't see them, so upstream cache identity stays clean.
 - A persistent task gets them too, with or without a `readyWhen`.
