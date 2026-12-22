@@ -2,6 +2,7 @@
 """mac-net.py <vx checkout> [extra allow as JSON]: programs that download from a granted public host, plain and sandboxed; sandboxed, every `fix:` line is applied for up to 5 rounds. Prints the first and the last round. Any system."""
 import os,json,subprocess,tempfile,shutil,sys,re
 SRC=os.path.realpath(sys.argv[1]);X=json.loads(sys.argv[2]) if len(sys.argv)>2 else {}
+os.environ['PATH']+=''.join(':'+v+'/bin' for k,v in sorted(os.environ.items()) if k.startswith('GOROOT_1_'))[:300]
 E=dict(os.environ,GIT_CONFIG_NOSYSTEM='1',GIT_CONFIG_GLOBAL='/dev/null',NO_COLOR='1'); [E.pop(k,None) for k in('CI','GITHUB_ACTIONS')]
 w=os.path.realpath(tempfile.mkdtemp(prefix='nt',dir='/var/tmp'));sh=lambda c,t=100,d=w:subprocess.run(c,shell=True,cwd=d,env=E,capture_output=True,text=True,errors='replace',timeout=t)
 os.makedirs(w+'/.vx');os.makedirs(w+'/node_modules/@vzn');os.makedirs(w+'/p/src')
