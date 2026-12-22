@@ -5,12 +5,12 @@ def sh(c,d,t=600):
     try: r=S.run(c,shell=True,cwd=d,env=env,capture_output=True,text=True,errors='replace',timeout=t); return r.returncode,r.stdout+r.stderr
     except S.TimeoutExpired: return 124,'timeout'
 def parse(p):
-    out={}; proj=None; last=None
+    out={}; proj=None; last=None; seen={}; h=None
     for l in open(p):
         l=l.rstrip('\n')
         if l.startswith('\t'): out[proj+'#'+l[1:].split('\t')[0]]=last
-        elif l.startswith('{'): last=json.loads(l)
-        elif l.startswith('#') : pass
+        elif l.startswith('{'): last=seen[h]=json.loads(l)
+        elif l.startswith('#') : h=l.split('\t')[0]; last=seen.get(h)
         else: proj=l.split('\t')[0]
     return out
 def flat(o,p=''):
