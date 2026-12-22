@@ -162,15 +162,106 @@ function ignoredOf(exitCode: number, stdout: Uint8Array): Set<string> | null {
   return out
 }
 
-/** The `paths` (relative to `cwd`) git ignores; null when git cannot say. */
+// `--no-index`, always: with the index git compares every path asked with
+// every tracked file (one path per project of elastic/kibana: 4.7 s, 0.04 s
+// without). What the index would have taken back, `dropTracked` does.
+const checkIgnoreCmd = (cwd: string): string[] => [
+  executablePath('git'),
+  ...gitCaseArgs(cwd),
+  ...CHECK_IGNORE,
+  '--no-index',
+]
+
+const listTrackedCmd = (cwd: string): string[] => [
+  executablePath('git'),
+  ...gitCaseArgs(cwd),
+  'ls-files',
+  '-z',
+  '-c',
+]
+
+/** What git tracks under `cwd`, relative to it; null when git cannot say. */
+export function trackedSync(cwd: string): string[] | null {
+  try {
+    const r = Bun.spawnSync({
+      cmd: listTrackedCmd(cwd),
+      env: gitEnv(),
+      cwd,
+      stdout: 'pipe',
+      stderr: 'ignore',
+    })
+    return r.exitCode === 0 ? new TextDecoder().decode(r.stdout).split('\0') : null
+  } catch {
+    return null
+  }
+}
+
+/** Takes out of `hit` each path that is one of `tracked` or a directory holding one. */
+export function dropTracked(hit: Set<string>, tracked: Iterable<string>): void {
+  if (hit.size === 0) return
+  // As git compares names there: macOS's default volume folds case.
+  const fold = process.platform === 'darwin'
+  const key = (p: string): string => {
+    const bare = p.endsWith('/') ? p.slice(0, -1) : p
+    return fold ? bare.toLowerCase() : bare
+  }
+  const asked = new Set([...hit].map(key))
+  const parents = new Set([...asked].map((p) => p.slice(0, Math.max(p.lastIndexOf('/'), 0))))
+  const held = new Set<string>()
+  // Files of one directory come in a row, so its parents are looked up once.
+  let dir: string | undefined
+  let files = false
+  for (const t of tracked) {
+    const at = Math.max(t.lastIndexOf('/'), 0)
+    if (dir === undefined || at !== dir.length || !t.startsWith(dir)) {
+      dir = t.slice(0, at)
+      let d = fold ? dir.toLowerCase() : dir
+      files = parents.has(d)
+      for (; d !== ''; d = d.slice(0, Math.max(d.lastIndexOf('/'), 0)))
+        if (asked.has(d)) held.add(d)
+    }
+    if (files) {
+      const f = fold ? t.toLowerCase() : t
+      if (asked.has(f)) held.add(f)
+    }
+  }
+  if (held.size > 0) for (const p of hit) if (held.has(key(p))) hit.delete(p)
+}
+
+/** Finds the nested repository (a `.git` file or directory) a path below `root` lies in, if any. */
+export function nestedRepos(root: string): (abs: string) => string | undefined {
+  const known = new Map<string, string | undefined>()
+  const at = (dir: string): string | undefined => {
+    if (!dir.startsWith(root + path.sep)) return undefined
+    if (known.has(dir)) return known.get(dir)
+    const repo = existsSync(path.join(dir, '.git')) ? dir : at(path.dirname(dir))
+    known.set(dir, repo)
+    return repo
+  }
+  return (abs) => at(path.dirname(abs))
+}
+
+/** Takes out of `hit` each path a nested repository holds: its own rules say, not `cwd`'s. */
+function dropNested(cwd: string, hit: Set<string>): void {
+  const root = path.resolve(cwd)
+  const nested = nestedRepos(root)
+  for (const p of hit) if (nested(path.join(root, p)) !== undefined) hit.delete(p)
+}
+
+/**
+ * The `paths` (relative to `cwd`) git ignores; null when git cannot say.
+ * `tracked`: what git tracks there (relative to `cwd`), when the caller has it
+ * already; null has git list it.
+ */
 export async function checkIgnore(
   cwd: string,
   paths: readonly string[],
+  tracked: () => Promise<Iterable<string> | null> = async () => null,
 ): Promise<Set<string> | null> {
   if (paths.length === 0) return new Set()
   try {
     const proc = Bun.spawn({
-      cmd: [executablePath('git'), ...gitCaseArgs(cwd), ...CHECK_IGNORE],
+      cmd: checkIgnoreCmd(cwd),
       env: gitEnv(),
       cwd,
       stdin: stdinOf(paths),
@@ -178,7 +269,13 @@ export async function checkIgnore(
       stderr: 'ignore',
     })
     const stdout = await new Response(proc.stdout).bytes()
-    return ignoredOf(await proc.exited, stdout)
+    const hit = ignoredOf(await proc.exited, stdout)
+    if (hit === null || hit.size === 0) return hit
+    const held = (await tracked()) ?? trackedSync(cwd)
+    if (held === null) return null
+    dropTracked(hit, held)
+    dropNested(cwd, hit)
+    return hit
   } catch {
     return null
   }
@@ -186,7 +283,7 @@ export async function checkIgnore(
 
 /**
  * {@link checkIgnore} for `vx lock`, which builds its graph synchronously.
- * `byRules`: what the ignore rules match, tracked or not (`--no-index`): a
+ * `byRules`: what the ignore rules match, tracked or not: a
  * directory holding a file added with `-f` is otherwise not reported.
  */
 export function checkIgnoreSync(
@@ -197,19 +294,20 @@ export function checkIgnoreSync(
   if (paths.length === 0) return new Set()
   try {
     const r = Bun.spawnSync({
-      cmd: [
-        executablePath('git'),
-        ...gitCaseArgs(cwd),
-        ...CHECK_IGNORE,
-        ...(byRules ? ['--no-index'] : []),
-      ],
+      cmd: checkIgnoreCmd(cwd),
       env: gitEnv(),
       cwd,
       stdin: stdinOf(paths),
       stdout: 'pipe',
       stderr: 'ignore',
     })
-    return ignoredOf(r.exitCode, r.stdout)
+    const hit = ignoredOf(r.exitCode, r.stdout)
+    if (byRules || hit === null || hit.size === 0) return hit
+    const tracked = trackedSync(cwd)
+    if (tracked === null) return null
+    dropTracked(hit, tracked)
+    dropNested(cwd, hit)
+    return hit
   } catch {
     return null
   }

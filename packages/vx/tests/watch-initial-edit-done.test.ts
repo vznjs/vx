@@ -126,6 +126,45 @@ it('an edit to a finished task, made while another task of its project runs, sta
   await until(async () => (await out()) === 'new\n', 'the output built from the edit')
 }, 40_000)
 
+// As committed again, git names it no more, so nothing judged it.
+it('an uncommitted edit undone during the initial run, after its task finished, starts a cycle', async () => {
+  const { lib, go, root } = await fixture(false)
+  await writeFile(path.join(lib, 'src', 'a.txt'), 'committed\n')
+  const git = gitIn(root)
+  git('add', '-A')
+  git('commit', '-qm', 'init')
+  await writeFile(path.join(lib, 'src', 'a.txt'), 'old\n')
+  watch = startWatch(root, ['--all'])
+  const w = watch
+  const out = output(lib)
+  await finished(w, lib)
+  await writeFile(path.join(lib, 'src', 'a.txt'), 'committed\n')
+  await writeFile(go, '')
+  await until(async () => (await out()) === 'committed\n', 'the output built from the undone edit')
+}, 40_000)
+
+// Git lists no ignored file, so one a task's inputs name was never looked at.
+it('an ignored input edited during the initial run, after its task finished, starts a cycle', async () => {
+  const { lib, go, root } = await fixture(false)
+  await writeFile(
+    path.join(lib, 'vx.config.mjs'),
+    `export default { tasks: { build: {
+      exec: { command: 'mkdir -p dist && cat .env.local > dist/out.txt' },
+      inputs: { files: ['.env.local'] }, outputs: { files: ['dist/**'] }, cache: true,
+    } } }`,
+  )
+  await writeFile(path.join(root, '.gitignore'), 'dist\n.env.local\n')
+  await writeFile(path.join(lib, '.env.local'), 'old\n')
+  watch = startWatch(root, ['--all'])
+  const w = watch
+  const out = output(lib)
+  await finished(w, lib)
+  await writeFile(path.join(lib, '.env.local'), 'new\n')
+  await writeFile(go, '')
+  await until(async () => (await out()) === 'new\n', 'the output built from the edit')
+  expect(w.out()).toContain('changed lib .env.local')
+}, 40_000)
+
 // CONTROL: the command's own write, in its window, moves no key.
 it('a file the initial run wrote in its own project starts no cycle', async () => {
   const { lib, go, root } = await oneProject()

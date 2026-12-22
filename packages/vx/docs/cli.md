@@ -1667,9 +1667,9 @@ Pinned persistent tasks:
 - So the pin is the visible evidence the dev server is still alive.
 - After the summary, a requested persistent task keeps vx in the
   foreground, with the persistent tasks it depends on.
-- That lasts until it, or with several the first of them, exits.
-- One kept only as a dependency that exits 0, a daemon that forked and
-  returned, does not end it.
+- That lasts until the last one you asked for exits, or the first of all
+  with a non-zero code.
+- One that exits 0, a daemon that forked and returned, leaves the rest up.
 - The rest still up are then torn down: SIGTERM, a 2 s grace, SIGKILL.
 - One status line names the task and its code (`vx: @demo/web#dev exited
 with code 1; stopping 1
@@ -2074,7 +2074,8 @@ Ctrl-C and Ctrl-Z:
   alone, and each task hears it once: from vx, as SIGINT.
 - Through `bun vx`, which passes the Ctrl-C on to vx as well, it is
   still one stop; a second press is the second signal.
-- Ctrl-Z (SIGTSTP) stops each task's process group, then vx.
+- Ctrl-Z (SIGTSTP) stops each task's process group, then vx. `vx watch`
+  does the same with its tasks and dev servers.
 - `fg` or `bg` continues vx, and vx continues them.
 - Neither a `timeout` nor a task's duration counts the time stopped,
   nor does its live row's clock.
@@ -2677,7 +2678,8 @@ Every other flag is `vx run`'s ([Flags](#flags)).
 - A new project's folder is watched from before that cycle runs, so an edit made during it queues.
 - A config added and not locked is no project yet.
 - With no lock at start, the first cycle fails saying so, and the watch waits for one.
-- Under `--filter` or `--affected` the scope is the one resolved at start. A new project joins it only as a dependency of it.
+- Under `--filter` the scope is the one resolved at start. A new project joins it only as a dependency of it.
+- Under `--affected` each cycle compares with the base again: it runs what the branch and your edits reach, and what an earlier cycle ran.
 
 **Folders removed and made again**
 
@@ -2782,18 +2784,17 @@ Every other flag is `vx run`'s ([Flags](#flags)).
 
 **What a cycle runs**
 
-- Each cycle runs with the same options, save one: the `--affected` diff is read once, for the initial run.
-- A later cycle runs the requested task in every project of the scope fixed at start, and the cache keys decide what executes.
-- Asking the startup diff again would keep an edit made since out of every cycle.
+- Each cycle runs with the same options. It runs the requested task in every project of the scope, and the cache keys decide what executes.
+- `--affected` is read again for each cycle, so an edit made since the start counts.
 - A task no key can answer for (an uncached one, or a cached one that failed) keeps the last cycle's result. Its row says `kept`.
 - A kept failure's frame shows the output of the run that failed, so its reason stays in view.
-- That holds when its key is the one it ran under and no path that started the cycle lies in its project.
+- That holds when its key is the one it ran under and no path that started the cycle lies in its project. A package inside another project is its own.
 - So editing the app runs no uncached generator it builds on, and an edit elsewhere runs no failing lint again.
 - A path outside every project, a timeout, a proven flake or a result its key does not vouch for keeps nothing.
-- A pass whose declared outputs were deleted since keeps nothing: it runs and writes them again.
+- A pass whose declared outputs were edited or deleted since keeps nothing: it runs and writes them again.
 - A task with no `inputs`, or one whose key reads such a task's, runs every cycle: that key is new each run.
 - Events that arrive during a cycle queue and run after it.
-- A cycle starts ~150 ms after the last event, and at most 1 s after the first, so a writer that never pauses holds no edit back.
+- A cycle starts ~150 ms after the last event, and at most 1 s after the first (`watch.debounce` where that is more), so a writer that never pauses holds no edit back.
 
 **Exit**
 
@@ -2882,7 +2883,9 @@ VX_WATCH_POLL=1 vx watch build   # poll from the start
 - It polls from the start and skips the 2 s probe. The loop says so once: `vx watch: polling every 250 ms (watch.poll)`.
 - A watcher the OS refuses for its watch limit (`ENOSPC`, `EMFILE`) is polled too, with one notice a watch naming the limit to raise.
 - So is one that meets the limit later, at a folder made during the watch: its whole project folder is polled from then on.
+- All polled folders are looked at in one round. A round that takes long is followed by a longer pause, so polling stays under about a sixth of a core.
 - The poller walks the same tree the event filter keeps. It never samples the always-ignored segments or the run's output folders.
+- Neither the poller nor the Linux watcher enters a folder git ignores whole (`.venv`, `target`), unless a task's inputs name a path in it or a task with no `inputs` may read it.
 - Unless a task's inputs can lie in one (`src/**/*.ts` beside an output `src/**/*.js`), or git tracks a file there.
 - It samples each file's later clock of mtime and ctime. A replacement that keeps the old mtime (`cp -p`, `rsync -a`, a `mv`) is an edit.
 - It samples each folder by its identity, as the OS watcher reports it. So a folder moved in is a change, though its files keep older times.
@@ -2897,7 +2900,7 @@ A root file a plugin claims starts a cycle: a lockfile under `@vzn/vx-lockfile` 
 A config edit alone changes no command, since every cycle reads its configs from `.vx/projects.lock`. The watch says so, and each cycle runs the locked config, as a run does, until `vx lock`:
 
 ```ansi
-[38;2;234;179;8m![0m [1mvx watch[0m  [38;2;203;213;225mpackages/web/vx.config.ts changed; runs read the lock, so run [0m[1m`vx lock`[0m[38;2;203;213;225m to apply it[0m
+[38;2;234;179;8m![0m [1mvx watch[0m  [38;2;203;213;225mpackages/web/vx.config.ts changed; runs read the lock: if its tasks changed, run [0m[1m`vx lock`[0m[38;2;203;213;225m to apply it[0m
 ```
 
 <details class="vx-deeper" data-level="3">
@@ -2945,23 +2948,25 @@ Each edit rebuilds only the libraries it reaches on the way to the app. The serv
 
 **When it restarts**
 
-- A requested server, and one it depends on, restarts only when its own task config or forwarded args changed, or when it died.
+- A requested server, and one it depends on, restarts only when its own task config or forwarded args changed, when its project's folder was moved or made again, or when it died.
 - A server only another task depends on restarts when its key changed: a file in its `inputs.files`, its config, or what it depends on.
 - So `vx watch e2e` boots its api once, and again only after an edit the api's key sees. `e2e` never tests the old one.
 - With no `inputs.files`, that server restarts every cycle: no key sees its edits.
+- `vx watch e2e dev` names the server, so it stays up past an edit to its source and `e2e` may meet the old code. vx does not save that pass: the next `vx run e2e` runs it.
 - The old one is always stopped first (the kill grace, then SIGKILL), so the two never hold one port.
 
 **When it stops**
 
 - One that dies while watch idles is said: `vx: @demo/web#dev exited with code 3`. The next change starts it again.
 - What it left running in its process group is SIGKILLed then, so no orphan holds its port until the next change.
-- A cycle in which a task the server depends on fails stops it.
+- A requested server stays up when a library it uses fails to build. One only a test depends on is stopped.
 - So does a cycle that no longer starts it: its dependants all hit, or the selection changed.
 - Stopping watch stops the server too.
 
 **A server not ready yet**
 
 - An edit while a cycle waits only on a server that has not printed its `readyWhen` line stops that cycle and starts the next.
+- The server starts again only when the edit is in its own project, in one it depends on, or in no project. Any other edit is built while the server goes on starting.
 - So a fix reaches a server stuck before ready, in the initial run too. The servers already up stay up through it.
 - A file the server writes as it boots (a timestamped config bundle, a pid file) stops no further cycle, so the server is not restarted for good.
 - That is a file git does not track in a running server's project, no task's inputs name, that stopped one of the cycles in a row before and is written again as the next starts.
@@ -7142,8 +7147,8 @@ VX_RUN_CONCURRENCY=4 vx run build --all
 | `VX_HISTORY_RETENTION`            | [`history.retention`](schema.md#settings)          | `vx cache clean` drops run history and hash memos older than this.                                                                                                                                                                                                                                                                                                                               |
 | `VX_LOCK_REVIEW_FILES`            | [`lock.reviewFiles`](schema.md#settings)           | `vx lock` writes each project's resolved config, pretty, to `vx.lock.json` beside its `vx.config`, for review; vx never reads it.                                                                                                                                                                                                                                                                |
 | `VX_WATCH_POLL`                   | [`watch.poll`](schema.md#settings)                 | Poll for changes from the start instead of the OS watcher.                                                                                                                                                                                                                                                                                                                                       |
-| `VX_WATCH_DEBOUNCE`               | [`watch.debounce`](schema.md#settings)             | `vx watch` waits this long after the last change before it re-runs (at most 1 s after the first).                                                                                                                                                                                                                                                                                                |
-| `VX_WATCH_POLL_INTERVAL`          | [`watch.pollInterval`](schema.md#settings)         | How often a polling `vx watch` re-walks a watched tree.                                                                                                                                                                                                                                                                                                                                          |
+| `VX_WATCH_DEBOUNCE`               | [`watch.debounce`](schema.md#settings)             | `vx watch` waits this long after the last change before it re-runs (at most 1 s after the first, or this long where it is more).                                                                                                                                                                                                                                                                 |
+| `VX_WATCH_POLL_INTERVAL`          | [`watch.pollInterval`](schema.md#settings)         | How often a polling `vx watch` looks at the watched files; less often where one look is slow.                                                                                                                                                                                                                                                                                                    |
 | `VX_CONFIG_WORKER_TIMEOUT`        | [`config.workerTimeout`](schema.md#settings)       | How long one config evaluation may await; at 5 s vx names the config still evaluating. A synchronous loop holds the thread the deadline needs, so vx names it from another thread and stops at the budget (exit 143).                                                                                                                                                                            |
 | `VX_DEBUG_TIMING`                 | [`debug.timing`](schema.md#settings)               | Print the run's stage timings to stderr.                                                                                                                                                                                                                                                                                                                                                         |
 | `VX_DEBUG_WATCH`                  | [`debug.watch`](schema.md#settings)                | `vx watch`: say on stderr each time the loop arms, with the projects it watches.                                                                                                                                                                                                                                                                                                                 |

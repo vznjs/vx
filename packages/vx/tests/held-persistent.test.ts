@@ -5,11 +5,13 @@
 // (C-57).
 
 import { readFileSync, writeFileSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import { cp, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
 import { CYCLE_INTERRUPT, type HeldPersistent } from '../src/orchestrator/index.js'
+import { KeptResults } from '../src/cli/watch-kept.js'
+import type { TaskOutcome } from '../src/graph/index.js'
 import { createEventBus, defaultLogger, type Logger } from '../src/report/index.js'
 import { run } from './helpers/orchestrator.js'
 
@@ -70,6 +72,42 @@ it("a held server's output reaches the run's logger until it is stopped", async 
   const node = r.outcomes[0]!.node
   bus.emit({ kind: 'task:stdout', node, chunk: 'AFTER-STOP' })
   expect(heard).not.toContain('AFTER-STOP')
+}, 30_000)
+
+// A typo saved in a library took the running dev server down with it.
+it('a requested server stays up while what it depends on fails', async () => {
+  const app = await addProject(root, 'app', {
+    config: `export default { tasks: {
+      gen: { inputs: { files: ['src/**'] }, exec: { command: '! grep -q bad src/a.txt' } },
+      dev: { dependsOn: ['gen'], exec: { command: 'echo READY; exec sleep 30', persistent: { readyWhen: 'READY' } } },
+    } }`,
+    files: { 'src/a.txt': 'v0' },
+  })
+  const quiet: Logger = { status() {}, taskStdout() {}, taskStderr() {}, taskComplete() {} }
+  const cycle = (keep?: HeldPersistent) =>
+    run({
+      cwd: root,
+      tasks: ['dev'],
+      projects: ['app'],
+      log: quiet,
+      handleSignals: false,
+      handoff: { holdPersistent: true, ...(keep !== undefined ? { keep } : {}) },
+    })
+  const first = (await cycle()).persistent!
+  const child = first.servers.get('app#dev')!.child
+  let held = first
+  try {
+    for (const v of ['bad', 'fixed']) {
+      writeFileSync(path.join(app, 'src', 'a.txt'), v)
+      const r = await cycle(held)
+      expect(r.ok).toBe(v === 'fixed')
+      await held.stop()
+      held = r.persistent!
+      expect(held.servers.get('app#dev')?.child).toBe(child)
+    }
+  } finally {
+    await held?.stop()
+  }
 }, 30_000)
 
 // C-60: a foreground run that failed holds no server; the watch loop's
@@ -211,6 +249,54 @@ it("a kept server's key still reaches its cached dependant", async () => {
   } finally {
     await held.stop()
   }
+}, 30_000)
+
+// A server named on the command line stays up past its own key, still serving
+// the old source. What a test passed against it was saved under the new one.
+it('a pass against a kept server older than its key is kept, not saved', async () => {
+  const app = await addProject(root, 'app', {
+    config: `export default { tasks: {
+      dev: { inputs: { files: ['src/**'] }, exec: { command: 'echo READY; exec sleep 30', persistent: { readyWhen: 'READY' } } },
+      e2e: {
+        dependsOn: ['dev'], inputs: { files: ['e2e.txt'] }, outputs: { files: [] }, cache: true,
+        exec: { command: 'echo ran >> ../../e2e.log' },
+      },
+    } }`,
+    files: { 'src/a.txt': 'v0', 'e2e.txt': '' },
+  })
+  const quiet: Logger = { status() {}, taskStdout() {}, taskStderr() {}, taskComplete() {} }
+  const cycle = (keep?: HeldPersistent, kept?: ReadonlyMap<string, TaskOutcome>) =>
+    run({
+      cwd: root,
+      tasks: ['dev', 'e2e'],
+      projects: ['app'],
+      log: quiet,
+      handleSignals: false,
+      handoff: {
+        holdPersistent: true,
+        ...(keep !== undefined ? { keep } : {}),
+        ...(kept !== undefined ? { kept } : {}),
+      },
+    })
+  const runs = (): number =>
+    readFileSync(path.join(root, 'e2e.log'), 'utf8').split('\n').filter(Boolean).length
+  const last = new KeptResults()
+  const first = (await cycle()).persistent!
+  writeFileSync(path.join(app, 'src', 'a.txt'), 'v1')
+  const second = await cycle(first)
+  await first.stop()
+  last.record(second.outcomes)
+  expect(runs()).toBe(2)
+  // The next save is elsewhere: the pass stands within the watch.
+  const third = await cycle(
+    second.persistent!,
+    last.forCycle([path.join(root, 'README.md')], [app], root),
+  )
+  await second.persistent!.stop()
+  await third.persistent!.stop()
+  expect(runs()).toBe(2)
+  await (await cycle()).persistent!.stop()
+  expect(runs()).toBe(3)
 }, 30_000)
 
 // `vx watch` stops a cycle that waits on a server never ready (WD-15).
@@ -388,12 +474,14 @@ it('a held run keeps a dependency-only server while its key is unchanged', async
   const app = await addProject(root, 'app', {
     config: `export default { tasks: {
       db: { inputs: { files: ['db.txt'] }, exec: { command: 'echo READY; exec sleep 30', persistent: { readyWhen: 'READY' } } },
+      cfg: { inputs: { files: [], workspaceFiles: ['cfg.yml'] }, exec: { command: 'echo READY; exec sleep 30', persistent: { readyWhen: 'READY' } } },
       mq: { exec: { command: 'echo up >> ../../mq.log; echo READY; exec sleep 30', persistent: { readyWhen: 'READY' } } },
       web: { inputs: { files: ['web.txt'] }, exec: { command: 'echo READY; exec sleep 30', persistent: { readyWhen: 'READY' } } },
-      e2e: { dependsOn: ['db', 'mq'], exec: { command: 'true' } },
+      e2e: { dependsOn: ['db', 'cfg', 'mq'], exec: { command: 'true' } },
     } }`,
     files: { 'db.txt': 'v1', 'web.txt': 'v1' },
   })
+  writeFileSync(path.join(root, 'cfg.yml'), 'v1')
   const quiet: Logger = { status() {}, taskStdout() {}, taskStderr() {}, taskComplete() {} }
   const cycle = async (keep?: HeldPersistent) => {
     const r = await run({
@@ -419,6 +507,10 @@ it('a held run keeps a dependency-only server while its key is unchanged', async
     all.push(await cycle(all[0]))
     const [db2, , web2] = pids(all[1]!)
     expect([db2 === db1, web2 === web1]).toEqual([true, true])
+    // One that reads only root files has a key too.
+    const cfg = all.map((h) => h.servers.get('app#cfg')!.child)
+    expect(cfg[1]).toBe(cfg[0]!)
+    writeFileSync(path.join(root, 'cfg.yml'), 'v2')
     writeFileSync(path.join(app, 'db.txt'), 'v2')
     writeFileSync(path.join(app, 'web.txt'), 'v2')
     const old = all[1]!.servers.get('app#db')!.child
@@ -429,8 +521,81 @@ it('a held run keeps a dependency-only server while its key is unchanged', async
       old.signalCode ?? old.exitCode,
       web3 === web1,
     ]).toEqual([true, 'SIGTERM', true])
+    expect(all[2]!.servers.get('app#cfg')!.child).not.toBe(cfg[0]!)
     expect(readFileSync(path.join(root, 'mq.log'), 'utf8')).toBe('up\nup\nup\n')
   } finally {
     for (const h of all.reverse()) await h.stop()
   }
 }, 30_000)
+
+// A branch switch that removes a project's folder and makes it again left the
+// server running in the deleted one: every file it opened was gone.
+it('a server whose project folder was made again is started again in the new one', async () => {
+  const config = `export default { tasks: { dev: { exec: {
+    command: 'echo READY; exec sleep 30', persistent: { readyWhen: 'READY' },
+  } } } }`
+  const app = await addProject(root, 'app', config)
+  const cycle = (keep?: HeldPersistent) =>
+    run({
+      cwd: root,
+      tasks: ['dev'],
+      projects: ['app'],
+      log: { status() {}, taskStdout() {}, taskStderr() {}, taskComplete() {} },
+      handleSignals: false,
+      handoff: { holdPersistent: true, ...(keep !== undefined ? { keep } : {}) },
+    })
+  let held = (await cycle()).persistent!
+  const next = async () => {
+    const before = held.servers.get('app#dev')!.child
+    const r = await cycle(held)
+    await held.stop()
+    held = r.persistent!
+    return held.servers.get('app#dev')!.child === before
+  }
+  try {
+    writeFileSync(path.join(app, 'a.txt'), 'an edit')
+    expect(await next()).toBe(true)
+    await rename(app, path.join(root, 'aside'))
+    await cp(path.join(root, 'aside'), app, { recursive: true })
+    await rm(path.join(root, 'aside'), { recursive: true })
+    expect(await next()).toBe(false)
+    expect(await next()).toBe(true)
+  } finally {
+    await held.stop()
+  }
+}, 30_000)
+
+// Each cycle that restarted a server kept the run before it, and that one the
+// run before: 120 saves of 400 projects held 860 MB.
+it('a cycle that restarts a server lets go of the runs before it', async () => {
+  const app = await addProject(root, 'app', {
+    config: `export default { tasks: {
+      dev: { inputs: { files: ['src/**'] }, exec: { command: 'echo READY; exec sleep 30', persistent: { readyWhen: 'READY' } } },
+      e2e: { dependsOn: ['dev'], exec: { command: 'true' } },
+    } }`,
+    files: { 'src/a.txt': 'v' },
+  })
+  const seen: WeakRef<object>[] = []
+  let held: HeldPersistent | undefined
+  for (let i = 0; i < 10; i++) {
+    writeFileSync(path.join(app, 'src', 'a.txt'), `v${i}`)
+    const r = await run({
+      cwd: root,
+      tasks: ['e2e'],
+      projects: ['app'],
+      log: { status() {}, taskStdout() {}, taskStderr() {}, taskComplete() {} },
+      handleSignals: false,
+      handoff: { holdPersistent: true, ...(held !== undefined ? { keep: held } : {}) },
+    })
+    await held?.stop()
+    held = r.persistent!
+    seen.push(new WeakRef(r.outcomes[0]!))
+  }
+  await held!.stop()
+  await Bun.sleep(50)
+  Bun.gc(true)
+  await Bun.sleep(50)
+  Bun.gc(true)
+  // The collector reads the stack too, so the last ones may stay.
+  expect(seen.filter((r) => r.deref() !== undefined).length).toBeLessThan(5)
+}, 60_000)

@@ -245,3 +245,77 @@ it("a second save of a new input while its server boots is not taken for the ser
   w.proc.kill('SIGTERM')
   expect(await w.proc.exited).toBe(0)
 }, 40_000)
+
+// Every save anywhere restarted a server still starting, so a slow one never
+// came up while its developer kept saving. Nor did the save wait for it.
+it('an edit elsewhere is built beside a starting server, which starts once', async () => {
+  root = await makeWorkspace({ prefix: 'vx-watch-ready-' })
+  outside = await mkdtemp(path.join(os.tmpdir(), 'vx-watch-ready-marks-'))
+  const gate = path.join(outside, 'gate')
+  const slow = await addProject(
+    root,
+    'slow',
+    `export default { tasks: { dev: { exec: {
+      command: 'echo $$ >> ${outside}/slow; while [ ! -f ${gate} ]; do sleep 0.05; done; echo READY; exec sleep 1000',
+      persistent: { readyWhen: 'READY' },
+    } } } }`,
+  )
+  const lib = await addProject(
+    root,
+    'lib',
+    `export default { tasks: { dev: { inputs: { files: ['src/**'] }, exec: { command: 'cat src/a.txt >> ${outside}/fast' } } } }`,
+  )
+  for (const dir of [slow, lib]) await Bun.write(path.join(dir, 'src', 'a.txt'), 'one\n')
+  watch = startWatch(root, ['--all'], {}, 'dev')
+  const w = watch
+  await until(() => w.out().includes('watching '), 'the watching marker')
+  for (const v of ['two', 'three']) {
+    await writeFile(path.join(lib, 'src', 'a.txt'), `${v}\n`)
+    await until(async () => (await lines('fast')).at(-1) === v, `the edit ${v} built`)
+  }
+  expect(await lines('slow')).toHaveLength(1)
+  // One in its own project still reaches it, handed over or not.
+  await writeFile(path.join(slow, 'src', 'a.txt'), 'two\n')
+  await until(async () => (await lines('slow')).length === 2, 'the slow server started again')
+  await writeFile(path.join(lib, 'src', 'a.txt'), 'four\n')
+  await until(async () => (await lines('fast')).at(-1) === 'four', 'the edit four built')
+  await writeFile(gate, '')
+  await until(() => w.out().includes('▸ slow#dev running'), 'the slow server ready')
+  const pids = (await lines('slow')).map(Number)
+  expect(pids.map((p) => isAlive(p))).toEqual([false, true])
+  w.proc.kill('SIGTERM')
+  expect(await w.proc.exited).toBe(0)
+  expect(isAlive(pids[1]!)).toBe(false)
+}, 60_000)
+
+it('a server that dies after it was handed over still starting fails its task', async () => {
+  root = await makeWorkspace({ prefix: 'vx-watch-ready-' })
+  outside = await mkdtemp(path.join(os.tmpdir(), 'vx-watch-ready-marks-'))
+  const gate = path.join(outside, 'gate')
+  await addProject(
+    root,
+    'slow',
+    `export default { tasks: { dev: { exec: {
+      command: 'echo $$ >> ${outside}/slow; while [ ! -f ${gate} ]; do sleep 0.05; done; echo no port; exit 3',
+      persistent: { readyWhen: 'READY' },
+    } } } }`,
+  )
+  const lib = await addProject(
+    root,
+    'lib',
+    `export default { tasks: { dev: { inputs: { files: ['src/**'] }, exec: { command: 'cat src/a.txt >> ${outside}/fast' } } } }`,
+  )
+  await Bun.write(path.join(lib, 'src', 'a.txt'), 'one\n')
+  watch = startWatch(root, ['--all'], {}, 'dev')
+  const w = watch
+  await until(() => w.out().includes('watching '), 'the watching marker')
+  await writeFile(path.join(lib, 'src', 'a.txt'), 'two\n')
+  await until(async () => (await lines('fast')).at(-1) === 'two', 'the edit built')
+  await writeFile(gate, '')
+  await until(() => w.out().includes('[vx] slow#dev: not ready: '), 'the failure')
+  await until(() => /slow#dev.*failed.*exit 3/.test(w.out()), 'its exit code')
+  expect(w.out()).toContain('no port')
+  expect(await lines('slow')).toHaveLength(1)
+  w.proc.kill('SIGTERM')
+  expect(await w.proc.exited).toBe(0)
+}, 60_000)

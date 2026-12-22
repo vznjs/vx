@@ -5,7 +5,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { FILE_HASH_RACY_MS, fsClockNow, racyWindowMs } from '../memo/index.js'
-import { namedIgnoredReach, repoFacts } from '../cache/index.js'
+import { filesBehind, namedIgnoredReach, repoFacts } from '../cache/index.js'
 import {
   type CommandWindows,
   forwardedSignal,
@@ -15,6 +15,7 @@ import {
   type CoreRunOptions,
 } from '../orchestrator/index.js'
 import {
+  type AffectedChanges,
   LOCKFILE_NAME,
   NO_LOCK,
   type ProjectMeta,
@@ -26,27 +27,33 @@ import {
   isWorkspaceConfigFile,
   gitDirty,
   gitFiles,
+  gitIgnored,
+  isLink,
+  gitIgnoredDirs,
   makeFence,
   makeRootEventFilter,
   makeInputMatcher,
   makeWatchIgnore,
   shapesWatchedSet,
 } from './watch-filter.js'
-import { CLOSED, realDir, type WatchHandle, WatcherPool } from './watch-fs.js'
+import { CLOSED, LOOK_AGAIN_MS, realDir, type WatchHandle, WatcherPool } from './watch-fs.js'
 import { ChangeJudge } from './watch-judge.js'
-import type { KeptResults } from './watch-kept.js'
+import { deepest, type KeptResults } from './watch-kept.js'
 import { type WatchCycle, watchCycle } from './watch-cycle.js'
 import {
+  asTrees,
   limitSetting,
   maskedLine,
+  normalizeGlob,
   ownOutputFile,
   printable,
+  relPosix,
   restartTimings,
   untimed,
 } from '../util/index.js'
 import * as ui from '../ui/index.js'
 import { sayNotice } from '../ui/index.js'
-import { isCacheHit, type TaskNode } from '../graph/index.js'
+import { isCacheHit, outputsOverlap, type TaskNode } from '../graph/index.js'
 import { type Logger, resolveOutputView } from '../report/index.js'
 
 /** A failed cycle's first timed retry, and the longest wait between two (`retryLater`). */
@@ -92,6 +99,31 @@ function isDirectory(abs: string): boolean {
   }
 }
 
+const isIn = (dir: string, p: string): boolean => p.startsWith(dir + path.sep)
+
+/** What a link points to in the end, or undefined for a dangling one. */
+function targetOf(link: string): { real: string; dir: boolean } | undefined {
+  try {
+    const real = fs.realpathSync(link)
+    return { real, dir: fs.statSync(real).isDirectory() }
+  } catch {
+    return undefined
+  }
+}
+
+/** Where a dangling link leads. */
+function awayTarget(link: string): string | undefined {
+  try {
+    let at = link
+    // To a link that dangles in turn: the last one names what is missing.
+    for (let hops = 0; hops < 40 && isLink(at); hops++)
+      at = realDir(path.resolve(fs.realpathSync(path.dirname(at)), fs.readlinkSync(at))) ?? at
+    return at
+  } catch {
+    return undefined
+  }
+}
+
 /** A plan asked only for its keys asks no store. */
 const KEYS_ONLY = { localRead: false, localWrite: false, remoteRead: false, remoteWrite: false }
 
@@ -124,6 +156,8 @@ export interface InitialRun {
   readonly lock: string
   /** Git's index as it started (`indexStamp`): a commit, checkout or stash rewrites it. */
   readonly index: string
+  /** The files git found untracked or modified as it started. */
+  readonly dirty: Promise<ReadonlySet<string> | undefined>
 }
 
 /** The initial run, when the loop arms while it is still in flight. */
@@ -140,10 +174,28 @@ export interface InitialCycle {
   failed?: string
 }
 
+/** `vx watch --affected`: what the branch and the edits so far reach. */
+export interface AffectedScope {
+  /** The requested tasks the runs so far kept. */
+  readonly ran: Set<string>
+  /** `--affected`'s diff of the tree as it is now. */
+  readonly now: () => Promise<Pick<CoreRunOptions, 'affected' | 'handoff'>>
+}
+
+/** Note the requested tasks a run kept, for the cycles after it. */
+export function noteAffected(
+  scope: AffectedScope | undefined,
+  outcomes: readonly { node: { id: string; requested?: boolean } }[],
+): void {
+  if (scope === undefined) return
+  for (const o of outcomes) if (o.node.requested === true) scope.ran.add(o.node.id)
+}
+
 interface WatchLoopArgs {
   opts: CoreRunOptions
+  affected?: AffectedScope | undefined
   /** The persistent tasks the initial run left running; the next cycle stops them before it starts. */
-  held: HeldPersistent | undefined
+  holds: { now: HeldPersistent | undefined }
   /** The initial run, still in flight: the loop's first cycle. */
   initial: InitialCycle | undefined
   initialRun: InitialRun
@@ -257,7 +309,12 @@ class WatchLoop {
   // A dev server stays up while the loop idles and across cycles; a cycle that
   // must restart it stops it before its graph, so the new one never meets the
   // old one's port.
-  private held: HeldPersistent | undefined
+  private get held(): HeldPersistent | undefined {
+    return this.args.holds.now
+  }
+  private set held(now: HeldPersistent | undefined) {
+    this.args.holds.now = now
+  }
   /** The watched projects: `rearm` replaces them. */
   private watched: readonly ProjectMeta[]
 
@@ -291,6 +348,11 @@ class WatchLoop {
   // Drop events for paths that do not matter: a `node_modules` write under a
   // project fired on every save of `bun install`, and vx's own cache writes
   // would loop.
+  /** The folders git ignores whole, and those of them no arm entered (`gitSkips`). */
+  private ignoredDirs: Set<string>
+  private readonly skippedDirs = new Set<string>()
+  /** The folders links a key reads lead to. */
+  private linkedDirs: readonly string[] = []
   /** What existed and was tracked at the arm, so a file born and gone since is no deletion and a tracked one is the user's edit (watch-judge.ts). */
   private readonly atArm: ReturnType<typeof gitFiles>
   private isIgnoredPath: ReturnType<typeof makeWatchIgnore>
@@ -341,8 +403,19 @@ class WatchLoop {
   private readonly importArms = new Map<string, WatchHandle>()
   private importNames = new Map<string, Set<string>>()
   private readonly staleNamed = new Map<string, number>()
-  private readonly linkArms = new Map<string, { target: string; handle: WatchHandle }>()
+  private readonly linkArms = new Map<
+    string,
+    { link: string; label: string; target: string; held: string; handle: WatchHandle }
+  >()
+  /** Per folder above a linked one: each child that leads there, as it was, and the links that need it. */
+  private aboveLinks: ReadonlyMap<
+    string,
+    ReadonlyMap<string, { id: string; links: ReadonlyMap<string, string> }>
+  > = new Map()
+  private readonly aboveLinkArms = new Map<string, WatchHandle>()
   private links: Set<string>
+  /** Under `--affected`, every path a judgement found changed (`withEdits`). */
+  private readonly edits = new Set<string>()
   private readonly extraArms = new Map<string, { at: string; handle: WatchHandle }>()
   /** Recorded files and folders the one stream hears (`oneStream`): no arm opened or closed for them. */
   private streamedExtras = new Map<string, boolean>()
@@ -380,7 +453,6 @@ class WatchLoop {
     this.extraFiles = args.extraFiles
     this.configImportFiles = args.configImports
     this.wsConfigImportFiles = args.workspaceConfigImports
-    this.held = args.held
     this.watched = args.projects
     this.running = args.initial !== undefined
     this.lockSeen = args.initialRun.lock
@@ -406,7 +478,13 @@ class WatchLoop {
     // The poller skips what the event filter drops: the fixed segments and this
     // run's output containers. Read through `isIgnoredPath`, since `rearm`
     // replaces the filter.
-    this.pool = new WatcherPool((dir, rel) => this.isIgnoredPath(dir, rel, true), args.poll)
+    this.ignoredDirs =
+      process.platform === 'darwin' && !args.poll ? new Set() : gitIgnoredDirs(workspaceRoot)
+    this.pool = new WatcherPool(
+      (dir, rel) => this.isIgnoredPath(dir, rel, true),
+      args.poll,
+      (dir, rel) => this.gitSkips(path.join(dir, rel)),
+    )
     /** The instant the watchers go live, on the mtime clock (see `fsClockNow`): a path last modified before it is the initial run's, not an edit. */
     const armedAt = fsClockNow(this.cacheDir)
     this.changes = new ChangeJudge({
@@ -420,19 +498,13 @@ class WatchLoop {
       serverDirs: () => this.serverDirs(),
       uncached: () => this.uncached,
       namedIgnored: () => {
-        if (this.reachOf !== this.namedIgnored) {
-          this.reachOf = this.namedIgnored
-          this.reach =
-            this.atArm === undefined
-              ? this.namedIgnored
-              : namedIgnoredReach(workspaceRoot, this.namedIgnored, this.atArm.listed)
-        }
+        const reach = this.namedReach()
         // A recorded extra is keyed though git ignores it: the copy an
         // install makes in `node_modules` (`yarn install` after a `file:`
         // edit) re-keys its readers, and dropped as ignored it built nothing.
         return this.extraFiles.size === 0
-          ? this.reach
-          : [...this.reach, ...this.extraFiles, ...this.extraTargets]
+          ? reach
+          : [...reach, ...this.extraFiles, ...this.extraTargets]
       },
       extras: () => (this.extraFiles.size === 0 ? [] : [...this.extraFiles, ...this.extraTargets]),
       fenced: (ownDir, abs) => this.fenced(ownDir, abs),
@@ -442,7 +514,7 @@ class WatchLoop {
         : {}),
 
       rereadPending: () => this.reread,
-      declaredOutput: (abs) => this.isOutputPath(path.dirname(abs), path.basename(abs)),
+      declaredOutput: (abs) => this.isDeclaredOutput(abs),
       input: (abs) => this.isInputPath(abs),
     })
     if (args.failed !== undefined) this.failedCycle(args.failed, args.initialRun.from)
@@ -504,7 +576,7 @@ class WatchLoop {
     // An edit made during the initial run predates the arm, so no event finds
     // it, and watch idled over stale output. One to a task the run was running
     // its re-check found; any other is heard here.
-    const { heard, inWindow } = this.heardSinceRun()
+    const { heard, inWindow } = this.heardSinceRun(await args.initialRun.dirty)
     // Armed while the run waits on a server: its keys come when it returns.
     if (args.initial !== undefined) {
       if (!heard) {
@@ -580,8 +652,24 @@ class WatchLoop {
       for (const p of own) this.stoppedLast.add(p)
       if (again) return
       this.interruptedBy = label
-      c.interrupt()
+      // A server still starting goes on when the edit cannot reach it: the
+      // next cycle builds the rest and waits on it. A slow one never came up
+      // while its developer kept saving elsewhere.
+      c.interrupt(!this.reachesWaiting(c, changes.changed))
     }, debounceMs())
+  }
+
+  /** Whether an edit is in a project a server still starting is built from, or in none. */
+  private reachesWaiting(c: WatchCycle, changed: readonly string[]): boolean {
+    const names = c.waitingProjects()
+    const byName = new Map(this.watched.map((p) => [p.name, p]))
+    for (const n of names) for (const d of byName.get(n)?.deps ?? []) names.add(d)
+    const byDir = new Map(this.watched.map((p) => [p.dir, p.name]))
+    const dirs = new Set(byDir.keys())
+    return changed.some((f) => {
+      const dir = deepest(f, dirs, this.workspaceRoot)
+      return dir === undefined || names.has(byDir.get(dir)!)
+    })
   }
 
   /** The project directories of the servers the last cycle left running and of those the cycle under way started. */
@@ -606,7 +694,7 @@ class WatchLoop {
         sayNotice(
           'warn',
           'vx watch',
-          `${printable(path.relative(this.workspaceRoot, abs))} changed; runs read the lock, so run \`vx lock\` to apply it`,
+          `${printable(path.relative(this.workspaceRoot, abs))} changed; runs read the lock: if its tasks changed, run \`vx lock\` to apply it`,
         )
   }
 
@@ -617,15 +705,19 @@ class WatchLoop {
     changes.sawEvent(abs)
     if (this.running) return this.interruptIfWaiting()
     if (this.debounceTimer) {
-      if (performance.now() - this.windowOpened >= DEBOUNCE_MAX_MS) return
       clearTimeout(this.debounceTimer)
     } else this.windowOpened = performance.now()
-    this.debounceTimer = setTimeout(() => {
-      this.debounceTimer = null
-      if (this.running) return
-      const first = changes.judge()
-      if (first !== undefined) void this.cycle(first)
-    }, debounceMs())
+    const wait = debounceMs()
+    const left = this.windowOpened + Math.max(DEBOUNCE_MAX_MS, wait) - performance.now()
+    this.debounceTimer = setTimeout(
+      () => {
+        this.debounceTimer = null
+        if (this.running) return
+        const first = changes.judge()
+        if (first !== undefined) void this.cycle(first)
+      },
+      Math.min(wait, left),
+    )
   }
 
   /** A cycle failed: `start` on the mtime clock, its end now. */
@@ -802,6 +894,8 @@ class WatchLoop {
     ) {
       for (const p of gitFiles(workspaceRoot)?.listed ?? []) this.atArm.listed.add(p)
       this.reachOf = undefined
+      if (this.ignoredDirs.size > 0) this.ignoredDirs = gitIgnoredDirs(workspaceRoot)
+      this.armSkipped()
     }
     restartTimings()
     // On the mtime clock, as the arm is: from `Date.now()` the run's own write
@@ -811,12 +905,19 @@ class WatchLoop {
     // and the dev tool reloads. The run stops the others before its graph.
     const before = this.held
     const kept = this.kept.forCycle(changes.changed, this.allDirs, workspaceRoot)
+    const scope = this.args.affected
+    for (const p of scope === undefined ? [] : changes.changed) this.edits.add(p)
+    const diff = scope === undefined ? undefined : await untimed(scope.now)
+    const affected = diff?.affected === undefined ? undefined : this.withEdits(diff.affected)
     const current = watchCycle(
       {
         ...opts,
+        ...(affected !== undefined ? { affected } : {}),
         handoff: {
           ...opts.handoff,
-          ...(kept ? { kept } : {}),
+          ...diff?.handoff,
+          ...(scope !== undefined ? { affectedBefore: scope.ran } : {}),
+          kept,
           ...(before ? { keep: before } : {}),
           ...(judged ? { commandWindows: judged.windows } : {}),
         },
@@ -827,6 +928,7 @@ class WatchLoop {
     this.current = current
     const cycle = await runOrchestrator(current.opts)
     this.kept.record(cycle.outcomes)
+    noteAffected(scope, cycle.outcomes)
     changes.drifted(
       cycle.outcomes.flatMap((o) =>
         o.cache?.driftedInput === undefined ? [] : [o.cache.driftedInput],
@@ -841,6 +943,36 @@ class WatchLoop {
     if (cycle.refused !== undefined) sayNotice('error', 'vx watch', cycle.refused)
     changes.lastCycle = { start, end: Date.now() }
     return undefined
+  }
+
+  /**
+   * `--affected`'s diff and every edit the watch has heard: git names neither
+   * an ignored file a task's inputs do nor one put back since.
+   */
+  private withEdits(diff: AffectedChanges): AffectedChanges | undefined {
+    // What an install wrote lies in no project: any task may key it.
+    const installed = [...this.extraFiles, ...this.extraTargets]
+    if (this.changes.changed.some((p) => installed.some((e) => p === e || isIn(e, p))))
+      return undefined
+    const projects = new Set(diff.projects)
+    const changed = new Set(diff.changed)
+    const paths = new Map([...diff.paths].map(([name, list]) => [name, new Set(list)]))
+    for (const p of this.edits) {
+      changed.add(relPosix(this.workspaceRoot, p))
+      let owner: ProjectMeta | undefined
+      for (const proj of this.watched)
+        if (isIn(proj.dir, p) && (owner === undefined || proj.dir.length > owner.dir.length))
+          owner = proj
+      if (owner === undefined) continue
+      projects.add(owner.name)
+      paths.set(owner.name, (paths.get(owner.name) ?? new Set()).add(relPosix(owner.dir, p)))
+    }
+    return {
+      ...diff,
+      projects,
+      changed: [...changed],
+      paths: new Map([...paths].map(([name, list]) => [name, [...list]])),
+    }
   }
 
   /** After a cycle: re-read the watched set if an event asked, and hear a re-lock made meanwhile. */
@@ -885,6 +1017,34 @@ class WatchLoop {
     return out
   }
 
+  /** A folder git ignores whole and nothing reads: no arm enters it. */
+  private gitSkips(abs: string): boolean {
+    if (!this.ignoredDirs.has(abs)) return false
+    const near = (p: string): boolean => p === abs || isIn(abs, p) || isIn(p, abs)
+    if (
+      this.namedReach().some(near) ||
+      this.configImportFiles.some(near) ||
+      // Behind a link a key reads every file, ignored or not.
+      this.linkedDirs.some((d) => isIn(d, abs)) ||
+      this.allDirs.some((p) => p === abs || isIn(abs, p)) ||
+      // A task with no key reads what it likes in its project.
+      [...this.uncached].some((p) => near(p) && !this.fenced(p, abs))
+    )
+      return false
+    this.skippedDirs.add(abs)
+    return true
+  }
+
+  /** The folders git ignores or a task reads changed: the trees are armed again when one passed over counts now. */
+  private armSkipped(): void {
+    if (![...this.skippedDirs].some((d) => !this.gitSkips(d))) return
+    this.skippedDirs.clear()
+    // A poll asks anew each time it looks.
+    if (!this.treeArms) return
+    this.dropMode()
+    this.armMode(this.watched)
+  }
+
   private stale(dir: string): boolean {
     return this.armedAs.get(dir) !== inodeOf(dir)
   }
@@ -907,6 +1067,7 @@ class WatchLoop {
     const dir = path.dirname(abs)
     if (this.streamedAncestors.has(dir)) this.ancestorEvent(dir, path.basename(abs))
     if (this.streamedImports.has(dir)) this.importEvent(dir, path.basename(abs))
+    this.aboveLinkEvent(path.dirname(path.join(this.realRoot, filename)), path.basename(abs))
     for (const [extra, isDir] of this.streamedExtras)
       if (abs === extra || (isDir && abs.startsWith(extra + path.sep))) this.extraEvent(extra, abs)
   }
@@ -1166,23 +1327,63 @@ class WatchLoop {
 
   /** A link came, went or moved: the set `armLinks` reads is stale. */
   private linkChanged(abs: string): boolean {
-    if (this.links.has(abs)) return true
-    try {
-      return fs.lstatSync(abs).isSymbolicLink()
-    } catch {
-      return false
+    return this.links.has(abs) || isLink(abs)
+  }
+
+  /** The links a key can read: those git lists, and the ignored ones the inputs name or name a folder of. */
+  private keyedLinks(): Set<string> {
+    const links = new Set(this.links)
+    for (const n of this.namedReach()) {
+      if (this.links.has(n) || this.isDeclaredOutput(n)) continue
+      if (isLink(n)) links.add(n)
+      else if (isDirectory(n)) for (const rel of filesBehind(n, true)) links.add(path.join(n, rel))
+    }
+    return links
+  }
+
+  /** Whether a declared workspace input names `link`, or anything below a link to a folder. */
+  private rootInputReaches(link: string, dir: boolean): boolean {
+    const at = relPosix(this.workspaceRoot, link).replace(/[\\*?[\]{}!]/g, '\\$&')
+    return asTrees(this.workspaceInputs.filter((g) => !normalizeGlob(g).startsWith('!'))).some(
+      (g) => outputsOverlap(g, dir ? `${at}/**` : at),
+    )
+  }
+
+  /** The targets of the links in the folder `real`, and in theirs: the key follows each (`behindLink`). */
+  private targetsBehind(
+    real: string,
+    found: Map<string, boolean>,
+    away: (target: string) => void,
+  ): void {
+    for (const rel of filesBehind(real, true)) {
+      const inner = path.join(real, rel)
+      if (this.isDeclaredOutput(inner)) continue
+      const t = targetOf(inner)
+      if (t === undefined) {
+        const target = awayTarget(inner)
+        if (target !== undefined) away(target)
+        continue
+      }
+      if (found.has(t.real)) continue
+      found.set(t.real, t.dir)
+      if (t.dir) this.targetsBehind(t.real, found, away)
     }
   }
 
   /**
-   * What each symlink under a watched project points to: the key reads it
-   * wherever it lies (cache/linked-inputs.ts), and the project's arm hears only
-   * the link. A file target's directory non-recursively, a directory target
-   * recursively; each event names the link. Re-read when a link comes or goes.
+   * What each symlink under a watched project, or a declared workspace input,
+   * points to: the key reads it wherever it lies (cache/linked-inputs.ts), and
+   * the project's arm hears only the link. A file target's directory
+   * non-recursively, a directory target recursively, with the targets of the
+   * links in it; each event names the link. Re-read when a link comes or goes.
    */
   private armLinks(): void {
-    const want = new Map<string, { proj: ProjectMeta; real: string; dir: boolean }>()
-    for (const link of this.links) {
+    const away: { link: string; label: string; target: string }[] = []
+    const want = new Map<
+      string,
+      { link: string; label: string; target: string; dir: boolean; at: string }
+    >()
+    for (const link of this.keyedLinks()) {
       let proj: ProjectMeta | undefined
       for (const p of this.watched)
         if (
@@ -1190,38 +1391,128 @@ class WatchLoop {
           (proj === undefined || p.dir.length > proj.dir.length)
         )
           proj = p
-      if (proj === undefined) continue
-      try {
-        const real = fs.realpathSync(link)
-        want.set(link, { proj, real, dir: fs.statSync(real).isDirectory() })
-      } catch {
-        // Dangling: its target string is all the key reads, and the link's own arm hears that.
+      // Outside every watched project only a declared workspace input keys it:
+      // a repository may hold thousands of links no task reads.
+      if (proj === undefined && !this.workspaceWide) continue
+      const t = targetOf(link)
+      if (proj === undefined && !this.rootInputReaches(link, t?.dir ?? true)) continue
+      const label =
+        proj === undefined
+          ? `root ${path.relative(this.workspaceRoot, link)}`
+          : `${proj.name} ${path.relative(proj.dir, link)}`
+      if (t === undefined) {
+        // The key reads its target string, until what it leads to is there.
+        const target = awayTarget(link)
+        if (target !== undefined) away.push({ link, label, target })
+        if (!this.changes.pending.has(link)) this.changes.seed(link)
+        continue
       }
+      const targets = new Map([[t.real, t.dir]])
+      if (t.dir && !this.isOwnOutput(link))
+        this.targetsBehind(t.real, targets, (target) => away.push({ link, label, target }))
+      for (const [target, dir] of targets)
+        want.set(`${link}\0${target}`, { link, label, target, dir, at: path.basename(target) })
     }
-    for (const [link, armed] of this.linkArms) {
-      if (want.get(link)?.real === armed.target) continue
+    this.linkedDirs = [...want.values()].filter((w) => w.dir).map((w) => w.target)
+    for (const [key, armed] of this.linkArms) {
+      // By its folder too: one removed and put back keeps its path, and the arm on
+      // the one that went hears nothing.
+      if (want.has(key) && !this.stale(armed.held)) continue
       armed.handle.close()
-      this.linkArms.delete(link)
+      this.linkArms.delete(key)
     }
-    for (const [link, { proj, real, dir }] of want) {
-      if (this.linkArms.has(link)) continue
-      const name = path.basename(real)
-      const label = `${proj.name} ${path.relative(proj.dir, link)}`
+    for (const [key, { link, label, target, dir, at: name }] of want) {
+      if (this.linkArms.has(key)) continue
       try {
-        const handle = this.arm(dir ? real : path.dirname(real), dir, (filename) => {
+        const held = dir ? target : path.dirname(target)
+        // Before the arm: one replaced between the two is found replaced later.
+        const id = inodeOf(held) ?? ''
+        const handle = this.arm(held, dir, (filename) => {
           if (!dir && filename !== name) return
           // A declared output behind it is no input (cache/linked-inputs.ts):
           // `www -> dist` re-ran the task on its own write, without end.
-          const at = dir ? path.join(real, filename) : real
-          if (this.isOutputPath(path.dirname(at), path.basename(at))) return
+          const at = dir ? path.join(target, filename) : target
+          if (this.isDeclaredOutput(at)) return
+          // A link that came in there points somewhere not watched yet.
+          if (dir && isLink(at)) this.reread = true
           this.trigger(label, link)
         })
-        this.linkArms.set(link, { target: real, handle })
-        this.changes.seed(link)
+        this.linkArms.set(key, { link, label, target, held, handle })
+        this.armedAs.set(held, id)
+        // One heard and not judged yet is an edit: recorded here it read as seen.
+        if (!this.changes.pending.has(link)) this.changes.seed(link)
       } catch (err) {
-        sayCannot(`cannot watch ${real}`, err)
+        sayCannot(`cannot watch ${target}`, err)
       }
     }
+    this.armAboveLinks(want.values(), away)
+  }
+
+  /** Hears a folder a link leads to, or one above it, go and come back. */
+  private armAboveLinks(
+    here: Iterable<{ link: string; label: string; target: string; dir: boolean }>,
+    away: Iterable<{ link: string; label: string; target: string }>,
+  ): void {
+    const above = new Map<string, Map<string, { id: string; links: Map<string, string> }>>()
+    // `was`: the folder at `from` as the links were read. Asked again here, one
+    // that came meanwhile read as known, and nothing armed it.
+    const climb = (link: string, label: string, from: string, was: string): void => {
+      // Up to the first folder that holds the workspace too: one that moves takes both.
+      for (let at = from; !(this.realRoot + path.sep).startsWith(at + path.sep);) {
+        const dir = path.dirname(at)
+        if (dir === at) return
+        const names = above.get(dir) ?? new Map()
+        above.set(dir, names)
+        const name = path.basename(at)
+        const child = names.get(name) ?? { id: inodeOf(at) ?? '', links: new Map<string, string>() }
+        if (at === from) child.id = was
+        names.set(name, child)
+        child.links.set(link, label)
+        at = dir
+      }
+    }
+    for (const { link, label, target, dir } of here) {
+      const held = dir ? target : path.dirname(target)
+      climb(link, label, held, this.armedAs.get(held) ?? '')
+    }
+    for (const { link, label, target } of away) climb(link, label, target, '')
+    this.aboveLinks = above
+    const streamed = (dir: string): boolean =>
+      this.inStream(path.join(this.workspaceRoot, path.relative(this.realRoot, dir)))
+    for (const [dir, handle] of this.aboveLinkArms) {
+      if (above.has(dir) && !this.stale(dir)) continue
+      handle.close()
+      this.aboveLinkArms.delete(dir)
+    }
+    const armed: string[] = []
+    for (const dir of above.keys()) {
+      const id = inodeOf(dir)
+      if (this.aboveLinkArms.has(dir) || id === undefined || streamed(dir)) continue
+      try {
+        this.aboveLinkArms.set(
+          dir,
+          this.pool.arm(dir, false, (filename) => this.aboveLinkEvent(dir, filename), false),
+        )
+        this.armedAs.set(dir, id)
+        armed.push(dir)
+      } catch (err) {
+        sayCannot(`cannot watch ${dir}`, err)
+      }
+    }
+    // One that came or went before its arm was there sent no event.
+    for (const dir of armed)
+      for (const name of above.get(dir)!.keys()) this.aboveLinkEvent(dir, name)
+  }
+
+  private aboveLinkEvent(dir: string, name: string): void {
+    const child = this.aboveLinks.get(dir)?.get(name)
+    const id = inodeOf(path.join(dir, name)) ?? ''
+    if (child === undefined || child.id === id || this.stop.aborted) return
+    // Made again just after it went sends no second event (`LOOK_AGAIN_MS`).
+    if (id === '') setTimeout(() => this.aboveLinkEvent(dir, name), LOOK_AGAIN_MS).unref()
+    for (const [link, label] of child.links) this.trigger(label, link)
+    // Now, not at the next re-read: an edit in the new folder comes any moment.
+    this.armLinks()
   }
 
   /**
@@ -1355,8 +1646,9 @@ class WatchLoop {
       this.armMode(next.projects)
     } else if (this.workspaceWide) this.wide = next.projects
     else this.rearmProjects(next.projects)
-    this.armImports()
     this.watched = next.projects
+    this.armSkipped()
+    this.armImports()
     this.links = gitFiles(this.workspaceRoot)?.links ?? this.links
     this.armLinks()
     this.armExtras()
@@ -1476,15 +1768,20 @@ class WatchLoop {
    * `atArm`'s, and git's answer again now the watchers are armed, since an
    * edit between the two reached neither. An
    * edit before its task keyed it re-runs to a hit. `inWindow` is what the
-   * keys must judge: a write inside a command's window, and a file gone.
+   * keys must judge: a write inside a command's window, a file gone, and one
+   * in `dirtyAtStart` that was put back.
    */
-  private heardSinceRun(): { heard: boolean; inWindow: string[] } {
+  private heardSinceRun(dirtyAtStart: ReadonlySet<string> | undefined): {
+    heard: boolean
+    inWindow: string[]
+  } {
     const { initialRun } = this.args
     let heard = false
     const inWindow: string[] = []
     const dirty = new Set(this.atArm?.dirty)
     if (this.atArm !== undefined)
       for (const abs of gitDirty(this.workspaceRoot) ?? []) dirty.add(abs)
+    for (const abs of this.namedIgnoredFiles()) dirty.add(abs)
     for (const abs of dirty) {
       let t: number
       try {
@@ -1505,7 +1802,49 @@ class WatchLoop {
       }
       if (this.hear(abs)) heard = true
     }
+    // Modified as the run started and as committed now, it was put back
+    // during it: git names it no more, and the keys say what the run read.
+    if (this.atArm !== undefined)
+      for (const abs of dirtyAtStart ?? []) if (!dirty.has(abs)) inWindow.push(abs)
     return { heard, inWindow }
+  }
+
+  /**
+   * The git-ignored files a task's inputs name (`.env.local`), which git's
+   * listings leave out, less a task's outputs. One not there is named too: it
+   * may have been deleted since the run read it.
+   */
+  private namedIgnoredFiles(): string[] {
+    const ignored = gitIgnored(this.workspaceRoot, this.namedIgnored)
+    return [...ignored].flatMap((n) => {
+      if (this.isDeclaredOutput(n)) return []
+      try {
+        if (!fs.statSync(n).isDirectory()) return [n]
+        return fs
+          .readdirSync(n, { recursive: true, withFileTypes: true })
+          .filter((e) => e.isFile())
+          .map((e) => path.join(e.parentPath, e.name))
+          .filter((f) => !this.isDeclaredOutput(f))
+      } catch {
+        return [n]
+      }
+    })
+  }
+
+  /** `namedIgnored`, less what git's listing answers in full (`namedIgnoredReach`). */
+  private namedReach(): readonly string[] {
+    if (this.reachOf !== this.namedIgnored) {
+      this.reachOf = this.namedIgnored
+      this.reach =
+        this.atArm === undefined
+          ? this.namedIgnored
+          : namedIgnoredReach(this.workspaceRoot, this.namedIgnored, this.atArm.listed)
+    }
+    return this.reach
+  }
+
+  private isDeclaredOutput(abs: string): boolean {
+    return this.isOutputPath(path.dirname(abs), path.basename(abs))
   }
 
   /** `abs` as an event no watcher delivered: true when it is pending, a change at its judgement. */
@@ -1520,8 +1859,17 @@ class WatchLoop {
         if (abs.startsWith(proj.dir + path.sep))
           this.projectEvent(proj, path.relative(proj.dir, abs))
     }
-    if (!this.changes.pending.has(abs)) return false
-    this.changes.unseen([abs])
+    // Behind a link a key reads: the event names the link, as its arm's does.
+    const real = path.join(this.realRoot, rel)
+    const heard = [abs]
+    for (const { link, label, target } of this.linkArms.values()) {
+      if (real !== target && !real.startsWith(target + path.sep)) continue
+      this.trigger(label, link)
+      heard.push(link)
+    }
+    const pending = heard.filter((p) => this.changes.pending.has(p))
+    if (pending.length === 0) return false
+    this.changes.unseen(pending)
     return true
   }
 

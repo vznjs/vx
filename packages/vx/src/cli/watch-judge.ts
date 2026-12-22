@@ -15,6 +15,8 @@ import { WATCH_PROBE, modifiedBefore } from './watch-fs.js'
 const ABSENT = -1n
 /** A state no judgement saw (`unseen`): equal to none, since a digest is never negative. */
 const UNSEEN = -2n
+
+const MAC = process.platform === 'darwin'
 /** `settledState` of a directory with no entries. */
 const EMPTY_DIR = xxh3(Buffer.from(''))
 
@@ -106,7 +108,7 @@ function isUnder(roots: readonly string[], p: string): boolean {
  * mode, a directory's files by bytes and mode (cache/linked-inputs.ts keys
  * their bytes), nothing for a dangling link.
  */
-function behindState(link: string, seen?: Map<string, string>): string {
+function behindState(link: string, seen = new Map<string, string>()): string {
   let real: string
   let st: fs.Stats
   try {
@@ -117,21 +119,23 @@ function behindState(link: string, seen?: Map<string, string>): string {
   }
   if (st.isFile()) return `${contentState(real)}:${st.mode & 0o7777}`
   if (!st.isDirectory()) return ''
-  const known = seen?.get(real)
+  const known = seen.get(real)
   if (known !== undefined) return known
+  // A loop of links ends where it began.
+  seen.set(real, '')
   // The watch's own probe lands there while the link's arm goes live: seeded
   // with it, the first save behind the link read as a change.
   const state = filesBehind(real)
     .filter((rel) => path.basename(rel) !== WATCH_PROBE)
     .map((rel) => {
       try {
-        return `${rel}\0${fileBehindState(path.join(real, rel))}`
+        return `${rel}\0${fileBehindState(path.join(real, rel), seen)}`
       } catch {
         return rel
       }
     })
     .join('\n')
-  seen?.set(real, state)
+  seen.set(real, state)
   return state
 }
 
@@ -144,14 +148,16 @@ const behind = new Map<string, { stat: string; state: bigint }>()
  * started an "up-to-date" cycle. A digest is reused only for the same stat,
  * and only once its write is past the racy window.
  */
-function fileBehindState(abs: string): string {
+function fileBehindState(abs: string, seen: Map<string, string>): string {
   const f = fs.statSync(abs, { bigint: true })
   const stat = `${f.ino}:${f.size}:${f.mtimeNs}:${f.ctimeNs}`
   const mode = Number(f.mode) & 0o7777
+  // A link in there to a folder: the key follows it too.
+  if (f.isDirectory()) return behindState(abs, seen)
   // A link to a pipe or device is named, never read, as the key does.
   if (!f.isFile()) return `special:${mode}`
-  const seen = behind.get(abs)
-  if (seen?.stat === stat) return `${seen.state}:${mode}`
+  const known = behind.get(abs)
+  if (known?.stat === stat) return `${known.state}:${mode}`
   const state = contentState(abs)
   const ms = Number(f.mtimeNs / 1_000_000n)
   if (Date.now() - ms > racyWindowMs(ms, FILE_HASH_RACY_MS)) behind.set(abs, { stat, state })
@@ -259,9 +265,17 @@ export class ChangeJudge {
   // such cycle starts from the idle timer (CI: the storm ran, the notice never
   // came).
   private readonly streak = { abs: '', n: 0 }
+  /** The same, by folder, where each cycle's file is another one: a log named by its time. */
+  private readonly filesIn = { dir: '', n: 0 }
   private readonly noticed = new Set<string>()
   /** The inputs the last cycle's run moved under its keys (`drifted`). */
   private driftedLast = new Set<string>()
+  /** What a path written before the cycle began was when its late event came (a poll's). */
+  private readonly late = new Map<string, bigint>()
+  /** Each judged folder's identity (`replacedDir`). */
+  private readonly dirs = new Map<string, string>()
+  /** Inputs seen in a state other than the judged one while the cycle ran, a command of it under way. */
+  private readonly movedMidCycle = new Set<string>()
   /** Files git came to track after the arm (`tracked`). */
   private readonly trackedSince = new Set<string>()
 
@@ -303,9 +317,22 @@ export class ChangeJudge {
     } catch {
       return
     }
+    // Written before the cycle began and heard after it, a poll's sweep being up
+    // to one interval late: the run read this state, and no judgement saw it.
+    if (t < c.from) this.late.set(abs, settledState(abs))
     if (t < c.from || t > c.to) return
-    if (c.windows.writerDuring('', abs, t, t + racyWindowMs(t, FILE_HASH_RACY_MS)) !== undefined)
+    if (c.windows.writerDuring('', abs, t, t + racyWindowMs(t, FILE_HASH_RACY_MS)) !== undefined) {
+      const was = this.lastState.get(abs)
+      if (
+        c.to === Infinity &&
+        typeof was === 'bigint' &&
+        this.ctx.input?.(abs) === true &&
+        settledState(abs) !== was &&
+        !this.serverMayHaveWritten(abs)
+      )
+        this.movedMidCycle.add(abs)
       return
+    }
     if (this.serverMayHaveWritten(abs)) return
     this.lastState.set(abs, UNSEEN)
   }
@@ -332,11 +359,17 @@ export class ChangeJudge {
    * first move still starts one: an editor's save over a formatter's write
    * settles to the state judged before the run, and only that cycle formats
    * it. A user's edit put back inside the second run's command is the gap,
-   * as any write inside a command's window is (`sawEvent`).
+   * as any write inside a command's window is (`sawEvent`). An input seen in
+   * another state while the run was under way counts too: a task that failed
+   * or saves nothing never re-checks what it read.
    */
-  drifted(moved: readonly (string | null)[]): void {
+  drifted(reported: readonly (string | null)[]): void {
     const before = this.driftedLast
     this.driftedLast = new Set()
+    const moved = new Set(reported)
+    for (const abs of this.movedMidCycle)
+      if (this.lastState.get(abs) === settledState(abs)) moved.add(abs)
+    this.movedMidCycle.clear()
     const unseen: (string | null)[] = []
     for (const abs of moved) {
       if (abs !== null) {
@@ -382,7 +415,11 @@ export class ChangeJudge {
     // bytes, a path no file has: read as gone, its edit started no cycle,
     // where `vx run` refuses the key. The run names it.
     if (state === ABSENT && abs.includes('\uFFFD')) return false
-    if (prev !== undefined) return prev === state
+    const late = this.late.get(abs)
+    this.late.delete(abs)
+    const replaced = MAC && this.replacedDir(abs)
+    if (prev !== undefined)
+      return prev === state && (late === undefined || late === state) && !replaced
     // A new empty directory holds nothing a key reads: a file made in it
     // is the edit.
     // One a watch waits on (a project directory made again) is a change:
@@ -390,9 +427,30 @@ export class ChangeJudge {
     if (state === EMPTY_DIR && isDirectory(abs) && this.ctx.awaited?.(abs) !== true) return true
     if (state === ABSENT) {
       const listed = this.ctx.existedAtArm
-      return !ignored && listed !== undefined && !listed.has(spell(abs)) && !this.inNestedRepo(abs)
+      return (
+        !ignored &&
+        listed !== undefined &&
+        !listed.has(spell(abs)) &&
+        !this.inNestedRepo(abs) &&
+        !this.inArrivedDir(abs)
+      )
     }
     return modifiedBefore(abs, this.readSince())
+  }
+
+  // macOS reports a folder renamed over another as one event on the folder,
+  // and the two may hold the same names: only its identity tells them apart.
+  // One a task makes again every run (its `dist`) is no change.
+  private replacedDir(abs: string): boolean {
+    let id: string | undefined
+    try {
+      const st = fs.statSync(abs)
+      if (st.isDirectory()) id = `${st.ino}:${st.birthtimeMs}`
+    } catch {}
+    const was = this.dirs.get(abs)
+    if (id === undefined) this.dirs.delete(abs)
+    else this.dirs.set(abs, id)
+    return id !== undefined && was !== undefined && was !== id && !this.writtenDuringLastCycle(abs)
   }
 
   // A first sighting is a change only if written after the last run began,
@@ -405,6 +463,20 @@ export class ChangeJudge {
     const ran = this.lastCycle?.start
     if (ran === undefined || this.ctx.rereadPending?.() === true) return this.ctx.armedAt
     return Math.max(this.ctx.armedAt, ran - racyWindowMs(ran, FILE_HASH_RACY_MS))
+  }
+
+  // macOS reports a folder moved in whole as one event on the folder, none on
+  // its files: a cycle has read them all, and the first word of one is its
+  // deletion.
+  private inArrivedDir(abs: string): boolean {
+    const root = this.ctx.workspaceRoot + path.sep
+    for (let dir = path.dirname(abs); dir.startsWith(root); dir = path.dirname(dir)) {
+      const state = this.lastState.get(dir)
+      if (state === undefined || state === ABSENT || state === EMPTY_DIR) continue
+      // Git's listing holds each folder above a file.
+      if (this.ctx.existedAtArm?.has(dir) !== true) return true
+    }
+    return false
   }
 
   // Git lists a nested repository (a submodule, a vendored clone) as one
@@ -565,13 +637,19 @@ export class ChangeJudge {
     // made is the user's though it lies in the cycle: taken for the run's own,
     // an edit to `node_modules/.gen/**` after its task ran never re-ran.
     const extras = this.ctx.extras?.() ?? []
+    // One the inputs name is judged by state alone, as one git lists is: an
+    // edit made while another task of the project ran was taken for that task's
+    // own write, and the build that reads it stayed on the old bytes. Unless a
+    // task declares it as its output.
+    const inputs = this.ctx.namedIgnored?.() ?? []
     const editForUncached = (p: string): boolean =>
+      (isUnder(inputs, p) &&
+        (this.ctx.declaredOutput?.(p) !== true || !this.writtenDuringLastCycle(p))) ||
       ([...this.ctx.uncached()].some(
         (dir) => p.startsWith(dir + path.sep) && this.ctx.fenced?.(dir, p) !== true,
-      ) ||
-        (this.ctx.namedIgnored?.() ?? []).some((n) => p === n || p.startsWith(n + path.sep))) &&
-      // No task writes a dependency copy: an install mid-cycle is judged by state.
-      (this.lastState.get(p) === UNSEEN || isUnder(extras, p) || !this.writtenDuringLastCycle(p))
+      ) &&
+        // No task writes a dependency copy: an install mid-cycle is judged by state.
+        (this.lastState.get(p) === UNSEEN || isUnder(extras, p) || !this.writtenDuringLastCycle(p)))
     // A path still there names the cycle before a gone one: an editor or
     // `sed -i` saving through a temporary file fires that file first, and
     // the cycle was announced by a name already renamed away.
@@ -644,8 +722,17 @@ export class ChangeJudge {
     const byServer = this.ctx.held()
     if (!this.writtenDuringLastCycle(firstAbs, true)) {
       this.streak.n = 0
+      this.filesIn.n = 0
       return named
     }
+    const dir = path.dirname(firstAbs)
+    this.filesIn.n =
+      this.streak.abs === firstAbs || !fs.existsSync(firstAbs)
+        ? 0
+        : this.filesIn.dir === dir
+          ? this.filesIn.n + 1
+          : 1
+    this.filesIn.dir = dir
     this.streak.n = this.streak.abs === firstAbs ? this.streak.n + 1 : 1
     this.streak.abs = firstAbs
     if (this.streak.n >= 3 && !this.noticed.has(firstAbs)) {
@@ -664,6 +751,15 @@ export class ChangeJudge {
               this.ctx.input?.(firstAbs) === true
               ? `vx watch: ${first} has started 3 cycles in a row, written during the cycle before each, and a task's inputs name it. If you are saving it as the runs go, nothing is wrong; if a task rewrites it every run, declare it in outputs or add it to .gitignore.\n`
               : `vx watch: ${first} has started 3 cycles in a row, written by the cycle before each — a task rewrites it every run. Declare it in outputs (an output never starts a cycle) or add it to .gitignore (a git-ignored path never does); until then every run re-runs.\n`,
+        'out',
+      )
+    }
+    if (this.filesIn.n >= 3 && !this.noticed.has(dir) && !this.tracked(firstAbs)) {
+      this.noticed.add(dir)
+      const at = printable(`${path.relative(this.ctx.workspaceRoot, dir)}${path.sep}`)
+      ui.say(
+        'warn',
+        `vx watch: files in ${at} have started 3 cycles in a row, written ${byServer ? 'while a server was running' : 'during the cycle before each'}. If a task writes them, declare them in outputs or add them to .gitignore; until then every run re-runs.\n`,
         'out',
       )
     }

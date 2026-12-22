@@ -16,6 +16,7 @@ import {
 import { markUnsaved, markWrittenOutputs, saveMiss, unsavedOutputBytes } from './miss-save.js'
 import type { MissRun } from './miss-run.js'
 import { forgetUndeclaredWrites } from './task-process.js'
+import { noteLeft } from './watch-kept.js'
 
 export type SaveVerdict =
   /**
@@ -223,6 +224,7 @@ export async function applySave(
           outputs,
           wsOutputs,
         })
+        if (args.run.kept !== undefined) noteLeft(node, marked.files)
         // Withheld for another reason (a process it left, a server gone):
         // its key still claims outputs that went as it ended.
         if (marked.thin && outputsGone(m, ran)) check.unkeyed = true
@@ -262,6 +264,7 @@ export async function applySave(
             outputs,
             wsOutputs,
           })
+          if (args.run.kept !== undefined) noteLeft(node, marked.files)
           if (marked.thin && outputsGone(m, ran)) check.unkeyed = true
         } catch (err) {
           if (!isErrno(err)) throw err

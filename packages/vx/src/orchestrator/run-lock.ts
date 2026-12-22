@@ -190,7 +190,10 @@ const ownedRoots = new Set<string>()
 function ownLockRoot(lockDir: string): void {
   const root = path.dirname(lockDir)
   const uid = process.getuid?.()
-  if (uid === undefined || ownedRoots.has(root)) return
+  // Asked each time: a cleaned temp folder took it from under a `vx watch`.
+  if (uid === undefined) return
+  const was = ownedRoots.has(root) ? lstatSync(root, { throwIfNoEntry: false }) : undefined
+  if (was?.isDirectory() === true && was.uid === uid) return
   // Not recursive: a temp directory that is not there is the warning
   // that names TMPDIR, never one vx makes.
   try {

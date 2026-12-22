@@ -224,7 +224,7 @@ describe('vx watch loop (e2e)', () => {
     // Said, or the cycle read as the edit applied: it printed `changed` and
     // a hit, the same as an edit that changed nothing.
     const hint = noticed(
-      'vx watch: packages/app/vx.config.mjs changed; runs read the lock, so run `vx lock` to apply it',
+      'vx watch: packages/app/vx.config.mjs changed; runs read the lock: if its tasks changed, run `vx lock` to apply it',
       'warn',
     )
     expect(w.err()).toContain(hint)
@@ -458,7 +458,7 @@ describe('vx watch loop (e2e)', () => {
     expect(await readFile(said, 'utf8')).toBe('ONE\n')
     expect(w.err()).toContain(
       noticed(
-        'vx watch: shared/preset.mjs changed; runs read the lock, so run `vx lock` to apply it',
+        'vx watch: shared/preset.mjs changed; runs read the lock: if its tasks changed, run `vx lock` to apply it',
         'warn',
       ),
     )

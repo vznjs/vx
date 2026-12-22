@@ -8,10 +8,19 @@
 // it ran under and no path in its project changed since (the loop leaves
 // those out): the same inputs, the same command, the same files on disk.
 
-import { isGroupTask, isKeyFailed, outputsFailedOf, type TaskOutcome } from '../graph/index.js'
+import {
+  isGroupTask,
+  isKeyFailed,
+  outputsFailedOf,
+  type TaskNode,
+  type TaskOutcome,
+} from '../graph/index.js'
+import { lstatOrAbsent } from '../util/index.js'
 import { missingOutputs } from './attempt-outputs.js'
+import { resolveUnsaved } from './miss-save.js'
 import { decodeOutputLog } from './output-log.js'
 import type { ExecuteArgs } from './execute-task.js'
+import { keyBlind } from './persistent.js'
 import type { TaskPolicy } from './task-policy.js'
 import { expandGroupUpstream } from './upstream.js'
 
@@ -24,12 +33,17 @@ import { expandGroupUpstream } from './upstream.js'
 export function keepsOutcome(o: TaskOutcome): boolean {
   const { node } = o
   if (isGroupTask(node) || node.config.exec?.persistent !== undefined) return false
-  if (o.hash === undefined || o.taintedBy !== undefined || o.attempts?.flaky !== undefined)
+  const outrun = o.serverOutrun === true
+  if (
+    o.hash === undefined ||
+    (o.taintedBy !== undefined && !outrun) ||
+    o.attempts?.flaky !== undefined
+  )
     return false
   const c = o.cache
   if (c?.unkeyed === true || c?.keylessBy !== undefined || c?.driftedInput !== undefined)
     return false
-  if (o.status === 'success') return node.config.cache !== true || c?.off === true
+  if (o.status === 'success') return node.config.cache !== true || c?.off === true || outrun
   return (
     o.status === 'failed' &&
     o.timedOut !== true &&
@@ -41,28 +55,89 @@ export function keepsOutcome(o: TaskOutcome): boolean {
   )
 }
 
+/** A cached pass not saved only because the server it met is older than its key: its key alone says when it runs. */
+export function keptByKey(o: TaskOutcome): boolean {
+  return o.serverOutrun === true && o.status === 'success' && o.node.config.cache === true
+}
+
 /**
  * A dependency ran its command this cycle: an uncached one may have rewritten
  * what its dependant reads under the same key (a key folds input keys, never
- * outputs), so nothing built on it is kept.
+ * outputs), so nothing built on it is kept. Nor on a server left up whose key
+ * sees no edit to what it serves.
  */
 function ranHere(o: TaskOutcome): boolean {
-  return (o.status === 'success' || o.status === 'failed') && o.cache?.kept !== true
+  return (
+    (o.status === 'success' || o.status === 'failed') &&
+    (o.cache?.kept !== true || (o.node.config.exec?.persistent !== undefined && keyBlind(o.node)))
+  )
+}
+
+/** Each file a pass left under its outputs, with its stamp, by the node that ran. */
+const left = new WeakMap<TaskNode, ReadonlyMap<string, string>>()
+
+function stampOf(abs: string): string {
+  const s = lstatOrAbsent(abs)
+  return s === undefined ? '' : `${s.ino} ${s.size} ${s.mtimeMs} ${s.ctimeMs}`
+}
+
+/** Remember the output `files` (absolute) `node` leaves, as its command ended. */
+export function noteLeft(node: TaskNode, files: readonly string[]): void {
+  left.set(node, new Map(files.map((f) => [f, stampOf(f)])))
+}
+
+/**
+ * Whether the outputs `from`'s pass left are the ones on disk. One edited or
+ * deleted since is not that result, though the key is the same: a dependant
+ * built over it was saved. With none noted (they stayed on another machine)
+ * they are not. A later task adding to these outputs (`outputsAddedToBy`)
+ * changes them on purpose, so then they need only be there.
+ */
+async function leftHeld(args: ExecuteArgs, policy: TaskPolicy, from: TaskNode): Promise<boolean> {
+  const was = left.get(from)
+  if (was === undefined) return false
+  if ((args.node.outputsAddedToBy?.length ?? 0) > 0)
+    return [...was.keys()].every((f) => stampOf(f) !== '')
+  const now = await resolveUnsaved({
+    node: args.node,
+    workspaceRoot: args.run.workspaceRoot,
+    nestedProjectDirs: args.outputNestedDirs ?? args.nestedProjectDirs,
+    outputs: policy.outputs,
+    wsOutputs: policy.wsOutputs,
+  })
+  const files = [...now.outputFiles, ...now.wsOutputFiles]
+  return files.length === was.size && files.every((f) => was.get(f) === stampOf(f))
 }
 
 /** The task's kept result from an earlier cycle when its key is the same, else undefined: it runs. */
-export function keptOutcome(
+export async function keptOutcome(
   args: ExecuteArgs,
   policy: TaskPolicy,
   hash: string,
   startNs: bigint,
-): TaskOutcome | undefined {
+): Promise<TaskOutcome | undefined> {
   const last = args.run.kept?.get(args.node.id)
-  if (last === undefined || last.hash !== hash || expandGroupUpstream(args.upstream).some(ranHere))
-    return undefined
+  if (last === undefined || last.hash !== hash) return undefined
+  let upstream = expandGroupUpstream(args.upstream)
+  if (keptByKey(last)) {
+    // Saved, it would be a hit whatever uncached task ran again below it. Not
+    // once the server it met is replaced, nor when a cached one below it ran.
+    if (args.taintedUpstream !== true) return undefined
+    upstream = upstream.filter(
+      ({ node: { config } }) => config.cache === true || config.exec?.persistent !== undefined,
+    )
+  }
+  if (upstream.some(ranHere)) return undefined
   // A pass whose outputs were deleted since is not the same files on disk:
   // kept, it left them gone and its dependant read nothing.
-  if (last.status === 'success' && outputsGone(args, policy)) return undefined
+  if (last.status === 'success' && policy.outputs.length + policy.wsOutputs.length > 0) {
+    if (args.noDependants === true) {
+      if (outputsGone(args, policy)) return undefined
+    } else {
+      if (!(await leftHeld(args, policy, last.node))) return undefined
+      left.set(args.node, left.get(last.node)!)
+    }
+  }
   const timing = { startNs, endNs: startNs }
   const cache = { ...last.cache, kept: true as const }
   if (last.status === 'failed') {
@@ -87,7 +162,6 @@ export function keptOutcome(
 }
 
 function outputsGone(args: ExecuteArgs, policy: TaskPolicy): boolean {
-  if (policy.outputs.length + policy.wsOutputs.length === 0) return false
   if (policy.deferred || args.executor.capabilities?.remote === true) return false
   const nested = args.outputNestedDirs ?? args.nestedProjectDirs
   return (

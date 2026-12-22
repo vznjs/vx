@@ -210,7 +210,7 @@ export function historyRetentionMs(): number
 // file and link under `dir`, relative and sorted, `.git`, `node_modules`,
 // `.vx/cache` and `.yarn/cache` skipped. `vx watch` judges a change behind
 // a link by the same list.
-export function filesBehind(dir: string): string[]
+export function filesBehind(dir: string, linksOnly?: boolean): string[] // linksOnly: the links among them
 
 // abs (a real path) as the workspace whose run bounds link spells it, or
 // undefined outside it: what the re-check's look for another writer

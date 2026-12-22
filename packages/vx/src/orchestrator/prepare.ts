@@ -926,6 +926,7 @@ async function buildGraph(
       {
         named: new Set(scope.tasks.filter((t) => t.includes('#'))),
         outright: new Set(options.handoff?.selectedOutright),
+        before: options.handoff?.affectedBefore,
       },
       options.handoff?.affectedReasons && { reasons: options.handoff?.affectedReasons },
     )
@@ -1080,7 +1081,7 @@ async function enumerateGit(
       ? undefined
       : graphCounts(nodes, hashCache.folds, hashCache.graph)
   await applied
-  await settleIgnored(gitFilesCache)
+  await settleIgnored(gitFilesCache, enumeration)
   await warming
   mark('git enumeration')
   return { gitFilesCache, dependents, nestedDirsByProject: asked.nestedDirsByProject }

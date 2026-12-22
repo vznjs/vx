@@ -1,4 +1,4 @@
-// Ctrl-Z (SIGTSTP) during `vx run`: vx stops its tasks with it and
+// Ctrl-Z (SIGTSTP) during `vx run` and `vx watch`: vx stops its tasks with it and
 // continues them with it. A file of its own: with the rest of the signal
 // tests it was 45 s, more than a whole shard's share of the suite.
 
@@ -66,7 +66,7 @@ async function untilState(pid: number, want: 'stopped' | 'S', timeoutMs: number)
 // Ctrl-Z stops the terminal's foreground group, which is vx's alone: a
 // task runs in its own session. vx stopped and its tasks ran on, so an
 // interactive one kept reading the terminal the shell had taken back.
-describe.skipIf(process.platform !== 'linux')('Ctrl-Z (SIGTSTP) during vx run', () => {
+describe.skipIf(process.platform !== 'linux')('Ctrl-Z (SIGTSTP)', () => {
   let fixture: Fixture
   beforeEach(async () => {
     fixture = await makeWorkspace()
@@ -195,6 +195,69 @@ describe.skipIf(process.platform !== 'linux')('Ctrl-Z (SIGTSTP) during vx run', 
         expect([await proc.exited, out.includes('timed out')]).toEqual([1, true])
       } finally {
         proc.kill('SIGKILL')
+      }
+    },
+    TIMEOUT,
+  )
+
+  // A watch owns its signals for all its cycles, so no run of one hears a
+  // Ctrl-Z: its tasks and servers ran on, and an interactive one read what
+  // was typed in the shell.
+  it(
+    'stops and continues the task of a watch cycle and the server it holds',
+    async () => {
+      const dir = await addProject(
+        fixture.root,
+        'app',
+        `
+          export default {
+            tasks: {
+              dev: { exec: { command: 'echo $$ > dev.txt; echo READY; exec sleep 60', persistent: { readyWhen: 'READY' } } },
+              slow: { exec: { command: 'if [ -f go ]; then echo $$ > pid.txt; exec sleep 60; fi' }, inputs: { files: ['src/**'] } },
+            },
+          }
+        `,
+      )
+      await writeFile(path.join(fixture.root, '.gitignore'), '*.txt\ngo\n')
+      const proc = Bun.spawn([process.execPath, BIN, 'watch', 'slow', 'dev', '--all'], {
+        cwd: fixture.root,
+        env: { ...process.env },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      })
+      const pids: number[] = []
+      const suspend = async (): Promise<void> => {
+        proc.kill('SIGTSTP')
+        expect(await untilState(proc.pid, 'stopped', 5_000)).toBe('stopped')
+        for (const pid of pids) expect(await untilState(pid, 'stopped', 5_000)).toBe('stopped')
+        proc.kill('SIGCONT')
+        for (const pid of pids) expect(await untilState(pid, 'S', 5_000)).toBe('S')
+      }
+      try {
+        const reader = proc.stdout.getReader()
+        for (let out = ''; !out.includes('watching ');) {
+          const { value, done } = await reader.read()
+          if (done) throw new Error(`watch ended: ${out}`)
+          out += new TextDecoder().decode(value)
+        }
+        pids.push(await waitForPid(path.join(dir, 'dev.txt'), 10_000))
+        // Between cycles.
+        await suspend()
+        await writeFile(path.join(dir, 'go'), '')
+        await Bun.write(path.join(dir, 'src', 'a'), '1')
+        pids.push(await waitForPid(path.join(dir, 'pid.txt'), 10_000))
+        await suspend()
+        proc.kill('SIGTERM')
+        await proc.exited
+        for (const pid of pids) expect(await waitForDead(pid, 3_000)).toBe(true)
+      } finally {
+        proc.kill('SIGKILL')
+        for (const pid of pids)
+          try {
+            process.kill(pid, 'SIGKILL')
+          } catch {
+            // gone
+          }
       }
     },
     TIMEOUT,

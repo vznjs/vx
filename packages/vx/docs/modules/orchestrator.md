@@ -41,6 +41,8 @@ export function runCore(options: CoreRunOptions): Promise<RunSummary>
 export function planCore(options: CoreRunOptions): Promise<RunPlan>
 // The abort reason `vx watch` stops a cycle with: the run's own work stops, its ready servers, handed in (`RunHandoff.keep`) or made ready by the run, are spared.
 export const CYCLE_INTERRUPT: 'vx:cycle-interrupt'
+// The same for an edit that cannot reach a server still starting: that one goes on, and the next cycle waits on it (`awaitStarted`).
+export const CYCLE_KEEP_STARTING: 'vx:cycle-keep-starting'
 export function projectNamed(typed: string, projects): string | undefined // `cart` as `@scope/cart`, when that is the one such project
 export function projectAtDir(typed: string, root: string, projects): string | undefined // the project whose directory `typed` is: `alpha` for `p/a`
 export function nestedRunRefusal(workspaceRoot: string, verb: string): UserError | undefined // a task's `vx run`, `vx pipeline` or `vx watch` in its own workspace; `vx watch` asks before its first run
@@ -48,6 +50,7 @@ export function ownRunTask(workspaceRoot: string): string | undefined // the tas
 export function shouldShortCircuit(nodes, policy): boolean
 export function invocationCommand(line: readonly string[] | string): string // the args after `--` as `<n arguments>`; a string is split as sh splits words
 export function runLockPath(workspaceRoot: string, dir?: string): string // the lock directory
+export function liveSocketPaths(workspaceRoot: string, lockDir?: string): string[] // that one, then each run's that outlives its lock with a server
 export function liveSocketPath(workspaceRoot: string, lockDir?: string): string // `<lock>.sock`: the run in progress answers `vx last --live` there
 export interface LiveSnapshot {
   live: { runId; command; pid; startedAt; elapsedMs }
@@ -480,11 +483,13 @@ export interface RunOptions {
 }
 // What only vx's own CLI hands run(): not on the façade's RunOptions.
 export interface RunHandoff {
+  secretAnswers?: Map<string, Promise<string>> // what `ctx.secret` prompts were answered, for every cycle of one watch
   staged?: ReadonlyMap<string, ProjectEntry> // the CLI's own selection load, reused once (below)
   discovered?: { root: string; projects: ProjectMeta[] } // the selection pass's discovery, reused once when the root matches
   selectedByDiff?: boolean // `projects` came from a git diff: bare names judged workspace-wide (item 1024)
   selectedByFilter?: boolean // `projects` came from --filter or --affected: --all beside it is the filter's selection, widened for a task only others declare
   selectedOutright?: readonly string[] // projects a non-affected --filter named: their tasks run beside affected ones (X-10)
+  affectedBefore?: ReadonlySet<string> // vx watch: tasks an earlier cycle ran as affected, so an edit undone runs them again
   affectedReasons?: Map<string, AffectedReason> // planRun (`--dry`) collects why `--affected` kept each request
   remoteRequested?: string // the setting whose spec named a remote axis ('--cache-policy')
   remoteReadOnlyByDefault?: boolean // the default policy writes no remote; the CLI passes it off CI
@@ -573,6 +578,7 @@ export function executeTask(args: ExecuteArgs): Promise<TaskOutcome>
 export function settleProbedHit(args: ExecuteArgs): (() => TaskOutcome) | undefined
 // watch-kept.ts: an outcome a later `vx watch` cycle may keep while its key holds
 export function keepsOutcome(o: TaskOutcome): boolean
+export function keptByKey(o: TaskOutcome): boolean // a cached pass left unsaved because the server it met is older than its key: its key alone says when it runs again
 // attempt-outputs.ts: the declared globs a run matched no file for, where the files are (a remote executor's worker);
 // a trailing-slash glob (`out/`) matches only a folder
 export function missingOutputs(sets: readonly OutputSet[]): string[]
@@ -2742,6 +2748,7 @@ export async function terminateChildren(
   signal?: ForwardedSignal, // default SIGTERM
   graceMs?: number,
 ): Promise<void>
+export function forwardSuspends(children: () => Iterable<Child>): () => void // Ctrl-Z and `fg` for these and each run whose caller owns the signals; `vx watch` calls it once
 export function forwardSignals(args: {
   enabled: boolean // RunOptions.handleSignals
   log: Logger
@@ -2823,9 +2830,9 @@ plugin's setup, before a setup that throws, or in the lock's wait exits
 130 with the plugins torn down and no lock left); `tests/abort.test.ts`
 (`RunOptions.signal`: the running child and its dependents `aborted`,
 a stubborn child SIGKILLed, an already-aborted signal runs nothing);
-`tests/keep-alive.test.ts` (one requested server exiting ends the
-foreground session: the other is torn down, exit 1 on a crash, 0 on a
-clean exit); `tests/cache-hygiene.test.ts` (an interrupted run
+`tests/keep-alive.test.ts` (one server exiting non-zero ends the
+foreground session: the other is torn down and vx exits 1; one exiting
+0 ends it only as the last); `tests/cache-hygiene.test.ts` (an interrupted run
 publishes nothing).
 
 A sweep of this file (item 861, 19 mutants) found the group guard

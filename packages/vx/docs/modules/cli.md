@@ -434,13 +434,20 @@ export function armWatcher(
   timeoutMs?: number,
   skipDir?: (rel: string) => boolean, // on Linux, asked of a directory under node_modules only
   onLimit?: (code: string) => void, // Linux recursive: the watch limit refused a directory made after the arm
+  gitSkips?: (rel: string) => boolean, // Linux recursive: folders git ignores whole that no input reaches
+  prove?: boolean, // false writes no probe: a folder outside the workspace
 ): ArmedWatcher
 export function modifiedBefore(abs: string, t: number): boolean
 export function realDir(dir: string, realpath?: (p: string) => string): string | undefined // one not there: under its nearest ancestor that is
 export const CLOSED: WatchHandle // watches nothing: a dropped slot, an arm not made
 export class WatcherPool {
   constructor(skip: (dir: string, rel: string) => boolean) // what the poller leaves unsampled
-  arm(dir: string, recursive: boolean, onEvent: (filename: string) => void): WatchHandle // OS watcher, poller on no proof, an OS watch limit (at arm or later) or VX_WATCH_POLL
+  arm(
+    dir: string,
+    recursive: boolean,
+    onEvent: (filename: string) => void,
+    prove?: boolean,
+  ): WatchHandle // OS watcher, poller on no proof, an OS watch limit (at arm or later) or VX_WATCH_POLL
   proved(): Promise<void> // every arm so far proved delivery or fell back
   closeAll(): void // and every arm or fallback after it is CLOSED
 }
@@ -777,9 +784,8 @@ on, as the cache keys decide.
   path no cache key can see starts nothing — the pid file or log a dev
   server rewrites on every start made the loop re-run itself forever
   (item 237). A tracked file matching a pattern is not ignored, by git's
-  rule; outside a repository nothing is. A path inside a submodule makes
-  git refuse the batch; that path is skipped and the rest asked again
-  (`watch-ignore-submodule.test.ts`). A project reached through a symlink
+  rule; outside a repository nothing is. A path inside a submodule is asked
+  of the submodule's own git (`watch-ignore-submodule.test.ts`). A project reached through a symlink
   out of the root (`packages/x -> ../../shared/x`; one inside it is the
   project at its real directory) is watched at the link, which git refuses
   ("beyond a symbolic link"), so each path is asked, and looked up in
