@@ -221,6 +221,78 @@ const watched = (id: string, chained: boolean) =>
     ],
   })
 
+/**
+ * a reads `src/cfg/t.txt`: `src/cfg` links to `shared/current`, itself a link to
+ * v1. The upgrade moves it to v2. `direct`: the package's own link moves instead.
+ */
+const upgraded = (id: string, how: 'affected' | 'watch', direct: boolean) =>
+  defineCase({
+    id,
+    ...(how === 'watch' ? { category: 'watch' as const, kind: 'correctness' as const } : {}),
+    title:
+      how === 'affected'
+        ? 'Moving a shared `current` link to a new version selects its readers'
+        : 'Watch hears a shared `current` link move to a new version',
+    why: 'Packages link to one shared `current`, so an upgrade is one link moved. Every file the reader opens through it is another file from then on.',
+    from: FROM,
+    workspace: {
+      projects: {
+        a: {
+          tasks: {
+            build: {
+              command: 'mkdir -p dist && cat src/cfg/t.txt > dist/o.txt',
+              inputs: ['src/**'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'src/a.txt': 'a\n', '.gitignore': 'dist/\n' },
+        },
+        b: {
+          tasks: { build: { command: 'true', inputs: ['src/**'], outputs: [] } },
+          files: { 'src/b.txt': 'b\n' },
+        },
+      },
+      files: { 'shared/v1/t.txt': '1\n', 'shared/v2/t.txt': '2\n' },
+    },
+    steps: [
+      {
+        link: {
+          'packages/a/src/cfg': direct ? '../../../shared/v1' : '../../../shared/current',
+          'shared/current': 'v1',
+        },
+      },
+      { commit: 'links' },
+      ...(how === 'watch'
+        ? [
+            {
+              watch: 'build',
+              phases: [
+                { expect: { files: { 'packages/a/dist/o.txt': '1\n' } } },
+                {
+                  sh: direct
+                    ? 'ln -sfn ../../../shared/v2 packages/a/src/cfg'
+                    : 'ln -sfn v2 shared/current',
+                  expect: { files: { 'packages/a/dist/o.txt': '2\n' } },
+                },
+              ],
+            },
+          ]
+        : [
+            {
+              link: direct
+                ? { 'packages/a/src/cfg': '../../../shared/v2' }
+                : { 'shared/current': 'v2' },
+            },
+            { commit: 'upgrade' },
+            {
+              affected: 'build',
+              base: 'HEAD~1',
+              expect: { exit: 0, ran: ['a#build'], notRan: ['b#build'] },
+            },
+          ]),
+    ],
+  })
+
 export default [
   reaches(
     'cache/finder-uncached-generator-behind-a-commandless-build',
@@ -305,4 +377,9 @@ export default [
   linked('affected/finder-file-inside-a-linked-folder-selects-the-reader', false),
   watched('watch/finder-link-inside-a-linked-folder-reruns', true),
   watched('watch/finder-file-inside-a-linked-folder-reruns', false),
+  upgraded('affected/finder-moved-current-link-selects-its-readers', 'affected', false),
+  upgraded('watch/finder-moved-current-link-reruns', 'watch', false),
+  // The controls: the package's own link moves.
+  upgraded('affected/finder-moved-own-link-selects-its-reader', 'affected', true),
+  upgraded('watch/finder-moved-own-link-reruns', 'watch', true),
 ]

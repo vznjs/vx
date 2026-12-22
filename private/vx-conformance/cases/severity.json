@@ -1,4 +1,8 @@
 {
+  "affected/finder-moved-current-link-selects-its-readers": "major",
+  "watch/finder-moved-current-link-reruns": "major",
+  "affected/finder-moved-own-link-selects-its-reader": "major",
+  "watch/finder-moved-own-link-reruns": "major",
   "watch/finder-link-inside-a-linked-folder-reruns": "major",
   "watch/finder-file-inside-a-linked-folder-reruns": "major",
   "affected/finder-link-inside-a-linked-folder-selects-the-reader": "major",
