@@ -124,8 +124,13 @@ export class FingerprintWatch {
         if (hash !== '') moved.push(rel)
         continue
       }
-      if (st.isFile() && !this.since(st.ctimeMs)) continue
-      if (st.isDirectory() ? this.writtenUnder(abs, spared) : !spared(abs, st.ctimeMs)) {
+      if (st.isFile() && st.ctimeMs < this.at - racyWindowMs(st.ctimeMs, FILE_HASH_RACY_MS))
+        continue
+      if (
+        st.isDirectory()
+          ? this.writtenUnder(abs, spared)
+          : this.since(st.ctimeMs) && !spared(abs, st.ctimeMs)
+      ) {
         moved.push(rel)
         continue
       }
@@ -137,8 +142,9 @@ export class FingerprintWatch {
     return moved
   }
 
+  /** One written just before the read (an install, then the run at once) is judged by its bytes. */
   private since(ctimeMs: number): boolean {
-    return ctimeMs >= this.at - racyWindowMs(ctimeMs, FILE_HASH_RACY_MS)
+    return ctimeMs >= this.at
   }
 
   /** Whether a file under `dir`, of those its hash reads, was written since the run read it. */
