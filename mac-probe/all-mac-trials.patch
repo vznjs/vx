@@ -39,7 +39,7 @@ index 07cc41f..1596ebe 100644
 +function darwinTempRules(): string[] {
 +  const t = darwinUserTemp().replace(/[.^$+{}()|*?[\]]/g, '[$&]')
 +  return [
-+    `(allow file-read* file-write* (regex #"^${t}/([^/]+[.]${'[A-Za-z0-9]'.repeat(10)}(/.*)?|xcrun_db.*)$"))`,
++    `(allow file-read* file-write* (regex #"^${t}/[^/]+[.]${'[A-Za-z0-9]'.repeat(10)}(/.*)?$") (regex #"^${t}/xcrun_db"))`,
 +    `(allow file-read* file-write* (regex #"^${t}/TemporaryItems(/NSIRD_[^/]+(/.*)?)?$"))`,
 +  ]
 +}
