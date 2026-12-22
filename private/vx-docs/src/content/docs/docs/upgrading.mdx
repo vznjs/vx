@@ -7,7 +7,7 @@ import { Aside, Steps } from '@astrojs/starlight/components'
 import { Levels, Deeper, Concept, Quiz, Walkthrough, Frame, Compare, Takeaway, NextStep } from '../../../components/learn'
 import { Report, RunTable } from '../../../components/motion'
 
-You, your team and your agents all run the same vx. One command keeps it current: it moves vx, and every `@vzn` plugin with it, to the newest release.
+You, your team and your agents all run the same vx. One command writes the newest release of vx, and of every `@vzn` plugin, into `package.json`.
 
 ```sh
 vx upgrade
@@ -16,17 +16,16 @@ vx upgrade
 <Levels />
 
 <Walkthrough title="@demo moves from 0.0.663 to 0.0.664">
-<Frame title="1. vx upgrade installs the release and locks again">
+<Frame title="1. vx upgrade writes the release, you install and lock">
 
 <Report title={'vx upgrade'}
   sections={[
-    { label: 'project', items: ['0.0.663 → 0.0.664', '@vzn/vx', '@vzn/vx-lockfile'] },
+    { label: 'package.json', items: ['0.0.663 → 0.0.664', '@vzn/vx', '@vzn/vx-lockfile'], focus: true },
     { label: 'global', items: ['0.0.663 → 0.0.664'] },
-    { label: 'vx lock', items: ['4 project configs', '.vx/projects.lock', '.vx/dependencies.lock'], focus: true },
   ]}
 />
 
-The project moves first, then the global vx. Then `vx lock` runs for you.
+`package.json` first, then the global vx. Now install as you always do, and run `vx lock`.
 
 </Frame>
 <Frame title="2. Commit what changed">
@@ -77,7 +76,7 @@ Old key **801fcbed** on 0.0.663. One real build on 0.0.664, then a hit under the
 
 <Steps>
 
-1. Run `vx upgrade` in the workspace. It installs the release with your package manager, moves every `@vzn` plugin to the same version, then runs `vx lock`.
+1. Run `vx upgrade` in the workspace. It writes the version into `package.json` for vx and every `@vzn` plugin. Install, then run `vx lock`.
 
 2. Open [What changed in each release](../../docs/upgrading/releases/), pick your old version, and make each change it shows. Check yours with `vx --version`.
 
@@ -140,7 +139,7 @@ vx upgrade 0.0.664    # or v0.0.664
 
 ### A global vx beside the project's
 
-Inside a project, a global `vx upgrade` moves both to one version: the project's first, then the global. `vx upgrade -g` moves only the global one and never touches `package.json`.
+Inside a project, a global `vx upgrade` moves both to one version: the project's `package.json` first, then the global. `vx upgrade -g` moves only the global one and never touches `package.json`.
 
 ### A registry mirror
 
@@ -158,24 +157,24 @@ CI installs what the lockfile pins, so a commit from step 3 is the whole CI upgr
 
 | Your vx was installed…  | `vx upgrade` runs                                        |
 | ----------------------- | -------------------------------------------------------- |
-| in a project            | its package manager's add, same field: `npm install @vzn/vx@<v> --save-dev` |
+| in a project            | nothing: it writes the version into `package.json`       |
 | with `bun add -g`       | `bun add -g @vzn/vx@<v>`                                 |
 | with `pnpm add -g`      | `pnpm add -g @vzn/vx@<v>`                                |
 | with `npm install -g`   | `npm install -g --prefix <prefix> @vzn/vx@<v>`           |
 | with `yarn global add`  | `yarn global add @vzn/vx@<v>`                            |
 | as a binary, by hand    | downloads the release and replaces itself                |
 
-- **Plugins move too.** Every `@vzn/vx-*` plugin in the same `package.json` installs at the same version.
-- **Catalogs move.** A vx listed as `catalog:` changes in its catalog, so every package on it moves.
-- **Members move.** Another project that pins vx or a plugin itself gets the new version in its `package.json`.
+- **Plugins move too.** Every `@vzn/vx-*` plugin gets the same version.
+- **Every project moves.** Another project that pins vx or a plugin gets the new version in its own `package.json`.
+- **Catalogs stay.** A vx listed as `catalog:` has no version in `package.json`. vx says so and leaves it: change your catalog yourself.
 - **The download is checked.** A hand-installed binary checks npm's signature and the file's hash first. Any mismatch refuses, and nothing is replaced.
 - **A broken binary is undone.** The new vx must answer `--version` within 10 s, or the old one comes back and the command exits 1.
-- **The lock follows.** After an install inside a workspace, the new vx runs `vx lock`. If that fails, it prints `vx lock failed: run vx lock`.
+- **The lock follows a binary.** One that replaced itself inside a workspace runs `vx lock`. If that fails, it prints `vx lock failed: run vx lock`.
 - **Already there.** On the version you run, it prints `already at <version>` and downloads nothing.
 
 | Exit code | When |
 | --- | --- |
-| `0` | installed, or already at that version |
+| `0` | written, installed, or already at that version |
 | `1` | anything refused or undone: no network, a directory it cannot write, a bad signature, a binary that does not start, a failed install |
 
 Every message and edge rule: [the `vx upgrade` reference](../../cli/upgrade/).

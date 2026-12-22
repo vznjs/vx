@@ -18,6 +18,10 @@ Pick the vx you run, from `vx --version`. The list keeps only the releases after
 
 <Deeper level="details" title="In the next release">
 
+### Write package.json only, run no install
+
+In a project, vx upgrade writes the new version into package.json only. After it, install with your package manager, then run vx lock. A catalog is left as it is.
+
 ### Drop the migration from Vite Task
 
 `vx-migrate --from vite-task` → removed; a repo with `vite-plus` migrates from its package.json scripts.

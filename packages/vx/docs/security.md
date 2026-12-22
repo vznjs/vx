@@ -349,8 +349,9 @@ downgrade vx to an older signed release; the tarball URL must be https.
 The new binary is staged in a fresh directory, never a name another user
 could plant a link at.
 
-A vx a package manager installed is upgraded by that manager, which
-checks its own integrity. npm packages publish with provenance; every
+In a project vx only writes the version into `package.json`; your package
+manager installs it and checks its own integrity, as it does for a global
+it installed. npm packages publish with provenance; every
 third-party action in CI runs from a full commit SHA; and a workflow
 hands an event's or a dispatcher's value to a script through `env`,
 never pasted in (a release tag is checked as a version first); every
