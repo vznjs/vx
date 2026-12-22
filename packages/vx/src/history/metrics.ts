@@ -641,8 +641,7 @@ export const KEYLESS_ADVICE =
 /** Why a key that folds a task with no `inputs` never hits, and the fix. */
 function keylessNote(taskId: string, keylessBy: string): string {
   return keylessBy === taskId
-    ? 'never cached: this task declares no `inputs`, so each run derives a new key; declare its `inputs` ' +
-        KEYLESS_ADVICE
+    ? `never cached: this task declares no \`inputs\`, so each run derives a new key; declare its \`inputs\` ${KEYLESS_ADVICE}`
     : `never cached: its key includes ${keylessBy}, which declares no \`inputs\`, so each run derives a new key; declare inputs on ${keylessBy} ${KEYLESS_ADVICE}`
 }
 

@@ -16,7 +16,9 @@ const before = (i: number): string[] =>
   [i - 1, i - 2, i - 3].filter((j) => j >= 0).map((j) => `p${String(j)}`)
 const kinds = {
   'groups of groups': (i: number) =>
-    `{ tasks: { build: { dependsOn: [${before(i).map((p) => `'${p}#build'`).join(', ')}] } } }`,
+    `{ tasks: { build: { dependsOn: [${before(i)
+      .map((p) => `'${p}#build'`)
+      .join(', ')}] } } }`,
   "no-op builds behind each other's": () =>
     `{ tasks: { build: { dependsOn: ['^build'], inputs: { files: ['src/**'] } } } }`,
   'packages that declare no build': () => `{ tasks: { other: { exec: { command: 'true' } } } }`,
