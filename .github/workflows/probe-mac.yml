@@ -16,3 +16,4 @@ jobs:
           npm install -g bun@1.4.5 >/dev/null; bun install --ignore-scripts | tail -1; brew install bash coreutils grep ripgrep 2>&1 | tail -3
           git config --global user.name a; git config --global user.email a@a
           unset GITHUB_ACTIONS CI; export VX_REQUIRE_SANDBOX=1; bash probe/hermetic-mac.sh "$PWD"
+# 2
