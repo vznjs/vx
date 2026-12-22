@@ -581,10 +581,10 @@ function isFile(dir: string | undefined, path: string): boolean {
   }
 }
 
-/** Does a same-project `dependsOn` path lead from task `from` to task `to`? */
 /** Each list's tasks by name: asked per pair, so built once per list. */
 const indexOf = new WeakMap<readonly GeneratedTask[], Map<string, number>>()
 
+/** Does a same-project `dependsOn` path lead from task `from` to task `to`? */
 function reaches(tasks: readonly GeneratedTask[], from: number, to: number): boolean {
   let byName = indexOf.get(tasks)
   if (byName === undefined || byName.size !== tasks.length) {

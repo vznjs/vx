@@ -16,6 +16,8 @@ import { planRun as corePlanRun } from '../src/orchestrator/index.js'
 import { type Logger } from '../src/report/index.js'
 import { planRun } from './helpers/orchestrator.js'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
+import { noticed } from './helpers/notice.js'
+import { BIN, vxSync } from './helpers/vx.js'
 import { cpuClock } from './helpers/cpu-clock.js'
 
 const silent = new Proxy({}, { get: () => () => undefined }) as Logger
@@ -860,3 +862,42 @@ describe('an output its own task leaves out', () => {
     expect(wsReads('docs/**', ['docs/**', '!docs/hand/**'])).toContain('which matches')
   })
 })
+
+// Nothing keyed the ignored bytes, so the first build replayed for good.
+it('refuses a wildcard read that spells an ignored output folder', async () => {
+  const root = await makeWorkspace({ prefix: 'vx-overlap-spelled-' })
+  try {
+    await Bun.write(path.join(root, '.gitignore'), 'node_modules\ndist\n')
+    await addProject(root, 'lib', {
+      config: `export default { tasks: { build: { exec: { command: 'mkdir -p dist && echo 1 > dist/o' },
+        inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true } } }\n`,
+    })
+    const reader = (glob: string) =>
+      addProject(root, 'app', {
+        config: `export default { tasks: { pack: { exec: { command: 'true' },
+          inputs: { files: [], workspaceFiles: ['${glob}'] }, outputs: { files: [] }, cache: true } } }\n`,
+      })
+    const lock = () => vxSync(root, ['lock'], { bin: BIN })
+    await reader('packages/*/dist/**')
+    const spelled = lock()
+    expect(spelled.code).toBe(1)
+    expect(noticed(spelled.err)).toContain(`matches lib#build's output "dist/**"`)
+    // CONTROL: `**` only happens on it, and keys the files git lists.
+    await reader('packages/**/*.md')
+    expect(lock().code).toBe(0)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}, 30_000)
+
+it('answers a root glob shared by 1,400 tasks once', () => {
+  const projects: Record<string, Record<string, TaskConfig>> = {}
+  for (let i = 0; i < 700; i++)
+    projects[`p${i}`] = {
+      build: { ...task(['src/**'], []), outputs: { files: [], workspaceFiles: [`r/p${i}.json`] } },
+      lint: { ...wsTask(['*.config.js', 'r*.md'], []) },
+    }
+  const cpu = cpuClock()
+  expect(refusal(projects)).toBeNull()
+  expect(cpu()).toBeLessThan(3_000)
+}, 60_000)

@@ -659,3 +659,13 @@ it('unkeying a no-op leaves a group, not an empty task', () => {
   unkey(t)
   expect(t).toEqual({ exec: { command: 'x' } })
 })
+
+// `vx lock` hung on a project of 800 tasks: each pair read both patterns again.
+it('excludes the siblings of 800 tasks without re-reading every pair', () => {
+  const tasks = Array.from({ length: 800 }, (_, i) => task(`t${i}`, [`out/t${i}/**`]))
+  const start = process.cpuUsage()
+  excludeSiblingOutputs(tasks)
+  const { user, system } = process.cpuUsage(start)
+  expect(tasks[0]!.task!.inputs!.files).toHaveLength(800)
+  expect((user + system) / 1000).toBeLessThan(6_000)
+}, 60_000)
