@@ -21,7 +21,7 @@ it('names lerna.json packages a lone root does not reach', async () => {
     const root = meta('r', dir, { build: 'lerna run build' })
     await writeFile(path.join(dir, 'lerna.json'), '{ "packages": ["modules/*", "tools/*"] }')
     expect(notes([root])).toEqual([
-      'lerna.json lists the packages ("modules/*", "tools/*"), but package.json declares no `workspaces`, so vx sees the root alone: add `"workspaces": ["modules/*", "tools/*"]` to package.json and run `vx init` again',
+      'lerna.json lists the packages ("modules/*", "tools/*"), but package.json declares no `workspaces`, so vx sees the root alone: add `"workspaces": ["modules/*", "tools/*"]` to package.json and run `vx-migrate` again',
     ])
     // A byte-order mark is stripped, as Lerna strips it.
     await writeFile(path.join(dir, 'lerna.json'), '\uFEFF{ "packages": ["modules/*"] }')

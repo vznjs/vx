@@ -161,3 +161,33 @@ it('a reader with no `dependsOn` stays cached: Nx has no task to read outputs fr
   expect(t.task!['cache']).toBe(true)
   expect(t.todos.join('\n')).not.toContain('depends on')
 })
+
+it('a reader whose project has none of the targets it depends on stays cached', async () => {
+  // `targetDefaults` gives every `test` a `build` edge; `scripts` builds
+  // nothing, so Nx links nothing and caches its test. vx never did, and
+  // named a producer to migrate that never existed.
+  const metas = [await meta('scripts'), await meta('api')]
+  const test = {
+    command: 'vitest run',
+    cache: true,
+    dependsOn: ['build'],
+    inputs: ['{projectRoot}/**/*', { dependentTasksOutputFiles: '**/*.js' }],
+  }
+  // CONTROL: api has a build vx maps nothing for, so its test may read it.
+  const dotnet = { executor: '@nx/dotnet:build' }
+  const nodes = {
+    scripts: { data: { root: 'libs/scripts', targets: { test } } },
+    api: { data: { root: 'libs/api', targets: { test, build: dotnet } } },
+  }
+  const m = await mapNxWorkspace(
+    root,
+    metas,
+    { nodes, dependencies: { scripts: [], api: [] } } as NxGraph,
+    { cacheable: new Set() },
+  )
+  const t = (p: string) =>
+    m.projects.find((x) => x.name === p)!.tasks.find((x) => x.name === 'test')!
+  expect(t('scripts').task!['cache']).toBe(true)
+  expect(t('scripts').todos).toEqual([])
+  expect(t('api').task!['dependsOn']).toEqual(['build'])
+})

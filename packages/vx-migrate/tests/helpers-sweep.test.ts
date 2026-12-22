@@ -58,7 +58,7 @@ describe('pruneOrphanPersistentNotes', () => {
   })
 })
 
-describe('resolveSharedOutputs: an edge keeps no pair cached (core default rules, X-53)', () => {
+describe('resolveSharedOutputs: what an edge between two writers of one folder keeps cached (X-53)', () => {
   function task(name: string, outputs: string[], dependsOn: string[] = []): GeneratedTask {
     return {
       name,
@@ -74,7 +74,7 @@ describe('resolveSharedOutputs: an edge keeps no pair cached (core default rules
   }
   const cached = (ts: GeneratedTask[]) => ts.map((t) => t.task!['cache'] !== undefined)
 
-  it('the keeper depending on the other task does not keep both', () => {
+  it('the one that runs first keeps its cache, as the later one would restore the folder without it', () => {
     expect(
       cached(
         resolveSharedOutputs([
@@ -82,7 +82,7 @@ describe('resolveSharedOutputs: an edge keeps no pair cached (core default rules
           task('build', ['dist/**'], ['^build', 'gen']),
         ]),
       ),
-    ).toEqual([false, true])
+    ).toEqual([true, false])
   })
 
   it('a dependant of the keeper is uncached, and names the keeper', () => {
