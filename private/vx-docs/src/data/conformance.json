@@ -1,6 +1,6 @@
 {
   "coverage": {
-    "ported": 395,
+    "ported": 398,
     "rest": {
       "pending": [
         "affected-config-tasks",
@@ -17,6 +17,7 @@
         "force-replaces",
         "git-layouts",
         "ignored-glob-warning",
+        "inputs-scan-reach",
         "key-not-derived",
         "key-portable",
         "lock-edges",
@@ -25,6 +26,7 @@
         "peak-memory-exact",
         "prepared-key",
         "project-stage-lock",
+        "restore-keeps-empty",
         "restore-odd-names",
         "server-died-under-task",
         "signal-tstp",
@@ -32,7 +34,6 @@
         "submodule-unchecked-config",
         "task-typo-verb",
         "uncached-workspace-output-key",
-        "vx-lockfile/ignored-member",
         "vx-lockfile/installed-layout",
         "vx-lockfile/sparse-checkout",
         "watch-cache-dir-change",
@@ -259,6 +260,8 @@
         "sandbox-odd-names.unsafe",
         "sandbox-openat2.unsafe",
         "sandbox-others-outputs-outside.unsafe",
+        "sandbox-plugin-keys.unsafe",
+        "sandbox-plugin-seam.unsafe",
         "sandbox-port-bridge-ready.unsafe",
         "sandbox-port-held.unsafe",
         "sandbox-prewarm.unsafe",
@@ -330,7 +333,6 @@
         "vx-ci/gitlab",
         "vx-ci/lazy-load",
         "vx-ci/off-actions",
-        "vx-ci/setup",
         "vx-ci/unknown-options",
         "vx-devtools/hostile-tokens",
         "vx-devtools/key-cache",
@@ -417,7 +419,6 @@
         "vx-lockfile/pnpm-workspace-precise",
         "vx-lockfile/refusal-message",
         "vx-lockfile/rehoist-identity",
-        "vx-lockfile/settings",
         "vx-lockfile/unknown-options",
         "vx-lockfile/yarn",
         "vx-lockfile/yarn-bound-descriptor",
@@ -751,10 +752,15 @@
         "vx-plugin-examples/plugins/project",
         "vx-plugin-examples/plugins/schedule",
         "vx-plugin-examples/plugins/telemetry",
+        "vx-sandbox/plugin",
+        "vx-sandbox/install",
         "vx-servers/compose",
         "vx-servers/worker-url"
       ],
       "internal": [
+        "added-input-known-folder",
+        "added-input-own-outputs",
+        "added-input-subdirs",
         "admit-warning-prefix",
         "alive-helper.unsafe",
         "archive-extract-meta",
@@ -803,6 +809,7 @@
         "config-literal-path-hint",
         "consumer-types.unsafe",
         "core-source-key.unsafe",
+        "core-without-sandbox",
         "dependencies-lock",
         "dev",
         "dispatched-verbs",
@@ -893,9 +900,11 @@
         "paced-writer",
         "output-dirs-snapshot",
         "output-flood-fairness.unsafe",
+        "output-gone-before-save",
         "output-log",
         "output-memory.unsafe",
         "output-stamps-link",
+        "output-stamps-shared-save",
         "package-entry-shims.unsafe",
         "painted-output",
         "persistent-lifecycle-properties.unsafe",
@@ -974,6 +983,7 @@
         "sqlite-query-only.unsafe",
         "staged-once",
         "stale-hit-memo",
+        "star-pattern",
         "stat-or-absent",
         "stall-watch",
         "status-line",
@@ -1011,7 +1021,9 @@
         "umask-read-race",
         "uncached-key-once",
         "upstream-input-chain",
+        "upstream-input-scale",
         "upstream-input-window-race",
+        "upstream-output-gone-before-save",
         "user-error-classify",
         "util-hash",
         "util-num",
@@ -1037,6 +1049,7 @@
         "watch-edit-before-arm",
         "watch-ignore-submodule",
         "watch-judge-extras-link",
+        "watch-judge-fifo",
         "watch-judge-large-file",
         "watch-judge-label",
         "watch-judge-retry",
@@ -1050,6 +1063,7 @@
         "watch-timing",
         "watch-tracked-output-notice",
         "watch-ws-import-in-project",
+        "why-rows-free",
         "workspace-files-shared-memo",
         "workspace-output-config",
         "written-rows",
@@ -1200,6 +1214,7 @@
         "vx-docs/llms",
         "vx-docs/mermaid-ids",
         "vx-docs/motion-budget",
+        "vx-docs/motion-stories",
         "vx-docs/og-image",
         "vx-docs/page-structure",
         "vx-docs/play-cache-sim",
@@ -1249,19 +1264,19 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 1993,
-        "can": 1993,
-        "of": 2062
+        "pass": 1995,
+        "can": 1995,
+        "of": 2064
       },
       "correctness": {
-        "pass": 1658,
-        "can": 1658,
-        "of": 1719
+        "pass": 1659,
+        "can": 1659,
+        "of": 1720
       },
       "efficiency": {
-        "pass": 335,
-        "can": 335,
-        "of": 343
+        "pass": 336,
+        "can": 336,
+        "of": 344
       },
       "graph": {
         "pass": 288,
@@ -1279,9 +1294,9 @@
         "of": 196
       },
       "cache": {
-        "pass": 114,
-        "can": 114,
-        "of": 137
+        "pass": 115,
+        "can": 115,
+        "of": 138
       },
       "inputs": {
         "pass": 487,
@@ -1294,9 +1309,9 @@
         "of": 327
       },
       "config": {
-        "pass": 31,
-        "can": 31,
-        "of": 31
+        "pass": 32,
+        "can": 32,
+        "of": 32
       },
       "env": {
         "pass": 142,
@@ -1316,19 +1331,19 @@
     },
     "turbo": {
       "all": {
-        "pass": 1341,
-        "can": 1734,
-        "of": 2062
+        "pass": 1343,
+        "can": 1736,
+        "of": 2064
       },
       "correctness": {
-        "pass": 1096,
-        "can": 1410,
-        "of": 1719
+        "pass": 1097,
+        "can": 1411,
+        "of": 1720
       },
       "efficiency": {
-        "pass": 245,
-        "can": 324,
-        "of": 343
+        "pass": 246,
+        "can": 325,
+        "of": 344
       },
       "graph": {
         "pass": 189,
@@ -1346,9 +1361,9 @@
         "of": 196
       },
       "cache": {
-        "pass": 91,
-        "can": 111,
-        "of": 137
+        "pass": 92,
+        "can": 112,
+        "of": 138
       },
       "inputs": {
         "pass": 348,
@@ -1361,9 +1376,9 @@
         "of": 327
       },
       "config": {
-        "pass": 26,
-        "can": 31,
-        "of": 31
+        "pass": 27,
+        "can": 32,
+        "of": 32
       },
       "env": {
         "pass": 131,
@@ -1383,19 +1398,19 @@
     },
     "nx": {
       "all": {
-        "pass": 1380,
-        "can": 1779,
-        "of": 2062
+        "pass": 1382,
+        "can": 1781,
+        "of": 2064
       },
       "correctness": {
-        "pass": 1100,
-        "can": 1443,
-        "of": 1719
+        "pass": 1101,
+        "can": 1444,
+        "of": 1720
       },
       "efficiency": {
-        "pass": 280,
-        "can": 336,
-        "of": 343
+        "pass": 281,
+        "can": 337,
+        "of": 344
       },
       "graph": {
         "pass": 228,
@@ -1413,9 +1428,9 @@
         "of": 196
       },
       "cache": {
-        "pass": 84,
-        "can": 105,
-        "of": 137
+        "pass": 85,
+        "can": 106,
+        "of": 138
       },
       "inputs": {
         "pass": 363,
@@ -1428,9 +1443,9 @@
         "of": 327
       },
       "config": {
-        "pass": 18,
-        "can": 31,
-        "of": 31
+        "pass": 19,
+        "can": 32,
+        "of": 32
       },
       "env": {
         "pass": 135,
@@ -1450,19 +1465,19 @@
     },
     "vite-task": {
       "all": {
-        "pass": 980,
-        "can": 1338,
-        "of": 2062
+        "pass": 982,
+        "can": 1340,
+        "of": 2064
       },
       "correctness": {
-        "pass": 822,
-        "can": 1123,
-        "of": 1719
+        "pass": 823,
+        "can": 1124,
+        "of": 1720
       },
       "efficiency": {
-        "pass": 158,
-        "can": 215,
-        "of": 343
+        "pass": 159,
+        "can": 216,
+        "of": 344
       },
       "graph": {
         "pass": 172,
@@ -1480,9 +1495,9 @@
         "of": 196
       },
       "cache": {
-        "pass": 74,
-        "can": 91,
-        "of": 137
+        "pass": 75,
+        "can": 92,
+        "of": 138
       },
       "inputs": {
         "pass": 315,
@@ -1495,9 +1510,9 @@
         "of": 327
       },
       "config": {
-        "pass": 20,
-        "can": 31,
-        "of": 31
+        "pass": 21,
+        "can": 32,
+        "of": 32
       },
       "env": {
         "pass": 129,
@@ -1519,17 +1534,17 @@
       "all": {
         "pass": 1070,
         "can": 1359,
-        "of": 2062
+        "of": 2064
       },
       "correctness": {
         "pass": 920,
         "can": 1169,
-        "of": 1719
+        "of": 1720
       },
       "efficiency": {
         "pass": 150,
         "can": 190,
-        "of": 343
+        "of": 344
       },
       "graph": {
         "pass": 101,
@@ -1549,7 +1564,7 @@
       "cache": {
         "pass": 86,
         "can": 108,
-        "of": 137
+        "of": 138
       },
       "inputs": {
         "pass": 348,
@@ -1564,7 +1579,7 @@
       "config": {
         "pass": 16,
         "can": 26,
-        "of": 31
+        "of": 32
       },
       "env": {
         "pass": 118,
@@ -1584,19 +1599,19 @@
     },
     "moon": {
       "all": {
-        "pass": 1212,
-        "can": 1651,
-        "of": 2062
+        "pass": 1214,
+        "can": 1653,
+        "of": 2064
       },
       "correctness": {
-        "pass": 968,
-        "can": 1360,
-        "of": 1719
+        "pass": 969,
+        "can": 1361,
+        "of": 1720
       },
       "efficiency": {
-        "pass": 244,
-        "can": 291,
-        "of": 343
+        "pass": 245,
+        "can": 292,
+        "of": 344
       },
       "graph": {
         "pass": 179,
@@ -1614,9 +1629,9 @@
         "of": 196
       },
       "cache": {
-        "pass": 87,
-        "can": 111,
-        "of": 137
+        "pass": 88,
+        "can": 112,
+        "of": 138
       },
       "inputs": {
         "pass": 352,
@@ -1629,9 +1644,9 @@
         "of": 327
       },
       "config": {
-        "pass": 24,
-        "can": 31,
-        "of": 31
+        "pass": 25,
+        "can": 32,
+        "of": 32
       },
       "env": {
         "pass": 134,
@@ -23753,6 +23768,72 @@
         "moon": {
           "status": "n/a",
           "detail": "No moon task setting names which installed packages key a task; inputs are files, globs and variables."
+        }
+      }
+    },
+    {
+      "id": "cache/registry-sign-in-replays",
+      "ref": "yi34tq",
+      "category": "cache",
+      "kind": "efficiency",
+      "severity": "major",
+      "title": "A registry token a CI job writes into .npmrc replays the tasks",
+      "why": "CI signs in to a private registry with a token that lives for one job, and writes it into the repository’s `.npmrc`. The token decides who may download, not what is installed, so no task’s result depends on it. A runner that keys the file as it stands gives every job keys of its own: nothing is ever replayed, and every job uploads it all again.",
+      "from": [
+        "vx-lockfile/settings"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "pass"
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "Nix reads no package.json or lockfile and installs nothing into node_modules: what a build depends on is written in Nix."
+        },
+        "moon": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "config/built-manifest-is-no-new-package",
+      "ref": "5z9h6q",
+      "category": "config",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "A package.json a build writes into its ignored output folder does not block the next run",
+      "why": "A library that ships two module formats writes a `package.json` beside each. With packages listed as `packages/**`, that file matches the list, though git ignores the folder and no clone has it. A runner that takes it for a package the lockfile lacks refuses until an install, and that install writes build output into the lockfile.",
+      "from": [
+        "vx-lockfile/ignored-member"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "pass"
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "Nix reads no package.json or lockfile and installs nothing into node_modules: what a build depends on is written in Nix."
+        },
+        "moon": {
+          "status": "pass"
         }
       }
     },

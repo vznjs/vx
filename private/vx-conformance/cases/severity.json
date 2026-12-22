@@ -2060,5 +2060,7 @@
   "affected/added-dependency-selects-only-its-project": "major",
   "inputs/worktree-under-an-ignored-folder-edit-reruns": "critical",
   "cache/task-copying-beside-the-workspace-replays": "major",
-  "env/command-exit-trap-sees-the-status": "critical"
+  "env/command-exit-trap-sees-the-status": "critical",
+  "cache/registry-sign-in-replays": "major",
+  "config/built-manifest-is-no-new-package": "major"
 }
