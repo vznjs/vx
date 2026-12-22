@@ -124,6 +124,25 @@ async function holdsText(file: string, text: string): Promise<boolean> {
   }
 }
 
+/**
+ * Makes `file` with these bytes, on the disk when it returns: a network disk
+ * that is full says so only when asked to sync, and the half file was then
+ * renamed over the good one.
+ */
+async function writeWhole(file: string, bytes: string | Uint8Array): Promise<void> {
+  const fh = await open(file, 'wx').catch(async (err: NodeJS.ErrnoException) => {
+    if (err.code !== 'ENOENT') throw err
+    await mkdir(path.dirname(file), { recursive: true })
+    return await open(file, 'wx')
+  })
+  try {
+    await fh.writeFile(bytes)
+    await fh.sync()
+  } finally {
+    await fh.close()
+  }
+}
+
 /** A file to write: its path, its bytes, and the name a refusal shows. */
 export interface PendingWrite {
   file: string
@@ -159,7 +178,7 @@ export async function writeAllOrNone(
   try {
     for (; at < files.length; at++) {
       track(files[at]!.file + tag)
-      await Bun.write(files[at]!.file + tag, files[at]!.text)
+      await writeWhole(files[at]!.file + tag, files[at]!.text)
     }
     // A rename over a directory fails only after the ones before it landed.
     for (at = 0; at < files.length; at++)
@@ -198,12 +217,7 @@ export async function writeNoFollow(file: string, text: string, root: string): P
   const tmp = `${file}.tmp-${process.pid}-${Math.random().toString(36).slice(2)}`
   track(tmp)
   try {
-    const fh = await open(tmp, 'wx')
-    try {
-      await fh.writeFile(text)
-    } finally {
-      await fh.close()
-    }
+    await writeWhole(tmp, text)
     await rename(tmp, file)
     inFlight.delete(tmp)
   } catch (err) {
