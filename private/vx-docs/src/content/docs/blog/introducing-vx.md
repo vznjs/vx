@@ -228,7 +228,7 @@ On real repositories, each tool on its own native config:
 | vueuse/vueuse, cold build | %bench.real.vueuse.cold.vx% | %bench.real.vueuse.cold.rival% |
 | create-t3-turbo, nothing changed | %bench.real.create-t3-turbo.noop.vx% | %bench.real.create-t3-turbo.noop.rival% |
 
-<small>[Real repos](../../compare/real-repos/) · each row's commit, machine and date on that page</small>
+<small>[Real repos](../../compare/real-repos/) · each row's commit, machine and date on that page · most of solid's difference is one script vx's config runs as a single command</small>
 
 ## Thousands of projects, still quick
 
