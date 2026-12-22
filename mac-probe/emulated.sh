@@ -6,7 +6,7 @@ import sys,json
 open('a/vx.config.mjs','w').write("export default { tasks: { t: { exec: { command: %s, sandbox: { %s } } } } }"%(json.dumps(sys.argv[1]),sys.argv[2]))
 P
 vx lock > /tmp/lk 2>&1 || cat /tmp/lk; s=$(date +%s); perl -e 'alarm 60; exec @ARGV' vx run a#t --output-logs full > /tmp/o 2>&1; r=$?; echo "### $n: exit $r $(( $(date +%s)-s ))s (want $4)"; grep -vE "^ *(Summary|projects|info|time|cache)|^$|a \\$" /tmp/o | cut -c1-260 | head -${5:-12}; }
-R="allow: { read: ['.'], write: ['dist/'] }"
+R="${WEAK:+weakerWhenNested: true, }allow: { read: ['.'], write: ['dist/'] }"
 T plain 'mkdir -p dist; cat src/i > dist/o; cat dist/o' "$R" 0
 T 'hidden read' 'cat ../b/src/h; true' "$R" 1
 T 'refused write' 'echo x > src/new; true' "$R" 1
