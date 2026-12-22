@@ -19,6 +19,7 @@ import {
 } from '../history/index.js'
 import {
   exitCodeOf,
+  failedOnRefusals,
   isGroupTask,
   isKeyFailed,
   taskDefinition,
@@ -211,7 +212,8 @@ export function runRecordOf(o: RecordedOutcome, input: RunRecordContext): RunRec
     project: o.node.projectName,
     task: o.node.taskName,
     status: o.status,
-    exitCode: exitCodeOf(o),
+    // The command's own 0, beside its violations: vx's 1 named a failing command.
+    exitCode: failedOnRefusals(o) ? 0 : exitCodeOf(o),
     durationMs: o.durationMs,
     // Run-start wall time plus the task's own ns offset. Only a skip has
     // none: a zero-width mark at the run's end.

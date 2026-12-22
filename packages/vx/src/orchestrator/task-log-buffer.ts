@@ -162,10 +162,10 @@ export class TaskLogBuffer {
 
   /**
    * task.end: decide retention.
-   *   - cacheSource !== 'miss' (a hit) → DROP: the executed run already stored
+   *   - neither 'miss' nor 'no-cache' (a hit) → DROP: the executed run already stored
    *     these bytes; a hit resolves by hash to that run.
    *   - 'skipped' / 'aborted' → DROP (no meaningful output; a tearing-down run).
-   *   - a success/failed MISS → RETAIN the tail, under the run budget: adding a
+   *   - a success/failed that ran → RETAIN the tail, under the run budget: adding a
    *     task that would exceed `RUN_LOG_BUDGET_CHARS` evicts oldest retained
    *     SUCCESS tails first; failed tails are evicted only by newer failed tails
    *     (oldest first) once failures alone exceed the budget.
@@ -173,7 +173,7 @@ export class TaskLogBuffer {
   finish(taskId: string, status: TaskStatus, cacheSource: CacheSource, hash?: string): void {
     const acc = this.inFlight.get(taskId)
     this.inFlight.delete(taskId)
-    if (cacheSource !== 'miss') return
+    if (cacheSource !== 'miss' && cacheSource !== 'no-cache') return
     if (status !== 'success' && status !== 'failed') return
     if (acc === undefined) return
 

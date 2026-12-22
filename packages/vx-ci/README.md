@@ -65,6 +65,10 @@ The block holds:
   file reads `exited 0, no file matched dist/**`.
 - A task whose command exited 0 but whose save vx refused reads
   `cache save failed`.
+- One the sandbox's refusals alone failed reads
+  `exited 0, 1 sandbox violation`.
+- One whose cache key could not be made reads `cache key not derived`: not
+  executed either.
 - A sandboxed task's row shows its violation count.
 - A task that retried or proved flaky carries the run's own row mark
   after its status: `✅ ran · flaky - failed 1× before · 2 attempts`.

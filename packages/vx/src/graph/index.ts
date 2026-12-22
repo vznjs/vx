@@ -23,6 +23,7 @@ export { criticalPath } from './critical-path.js'
 export { taskDefinition, taskDefinitions } from './definition.js'
 export {
   exitCodeOf,
+  failedOnRefusals,
   type InputChanges,
   RestoreDemoted,
   isKeyFailed,

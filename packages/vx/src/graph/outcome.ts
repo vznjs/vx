@@ -89,6 +89,13 @@ export function outputsFailedOf(o: object): OutputsStep | undefined {
   return (o as Record<symbol, OutputsStep | undefined>)[OUTPUTS_FAILED]
 }
 
+/** Whether the command exited 0 and the sandbox's refusals alone failed it: the 1 is vx's. */
+export function failedOnRefusals(
+  o: Pick<TaskOutcome, 'sandboxFailed' | 'timedOut' | 'notReady'>,
+): boolean {
+  return o.sandboxFailed === true && o.timedOut !== true && o.notReady === undefined
+}
+
 /** What moved in a missed task's key since the last entry saved for it. */
 export interface InputChanges {
   /** How many components changed, appeared or went. 0: the same key, its entry gone. */

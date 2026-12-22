@@ -124,6 +124,21 @@
       "def": "f11e4a5bab26809a"
     },
     {
+      "project": "b",
+      "task": "stray",
+      "status": "failed",
+      "exitCode": 0,
+      "durationMs": 6,
+      "startedAt": 1004994,
+      "endedAt": 1005000,
+      "runId": "run-1",
+      "cached": true,
+      "cacheHit": false,
+      "hash": "h-stray",
+      "sandboxViolations": 2,
+      "def": "11d53e7c9af74b17"
+    },
+    {
       "project": "c",
       "task": "e2e",
       "status": "aborted",
@@ -274,6 +289,7 @@
       "hash": "h-test",
       "attempts": 2,
       "timedOut": true,
+      "failReason": "b/x.ts changed during the run, exit 1, 1 sandbox violation",
       "sandboxViolations": 1,
       "failedAttempts": [
         {
@@ -304,7 +320,8 @@
       "cacheSource": "none",
       "exitCode": 1,
       "durationMs": 3,
-      "hash": "h-restore"
+      "hash": "h-restore",
+      "failReason": "cache restore failed"
     },
     {
       "taskId": "b#pack",
@@ -316,6 +333,18 @@
       "durationMs": 8,
       "hash": "h-pack",
       "outputsMissing": ["dist/**"]
+    },
+    {
+      "taskId": "b#stray",
+      "project": "b",
+      "task": "stray",
+      "status": "failed",
+      "cacheSource": "miss",
+      "exitCode": 1,
+      "durationMs": 6,
+      "hash": "h-stray",
+      "failReason": "exited 0, 2 sandbox violations",
+      "sandboxViolations": 2
     },
     {
       "taskId": "c#e2e",
@@ -357,7 +386,7 @@
       "project": "c",
       "task": "off",
       "status": "success",
-      "cacheSource": "miss",
+      "cacheSource": "no-cache",
       "exitCode": 0,
       "durationMs": 5
     },
@@ -471,6 +500,18 @@
       "durationMs": 8,
       "hash": "h-pack",
       "outputsMissing": ["dist/**"],
+      "startedAt": 0,
+      "endedAt": 0
+    },
+    {
+      "taskId": "b#stray",
+      "status": "failed",
+      "exitCode": 1,
+      "durationMs": 6,
+      "hash": "h-stray",
+      "sandboxFailed": true,
+      "sandboxViolations": 2,
+      "sandboxViolationLines": [],
       "startedAt": 0,
       "endedAt": 0
     },

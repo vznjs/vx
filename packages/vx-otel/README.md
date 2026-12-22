@@ -119,7 +119,7 @@ It starts after any wait for a machine a remote executor reports (a worker's war
 
 <details><summary>Every task span attribute</summary>
 
-- `vx.cache.source`: `miss`, `local` or `remote`. None for a skipped task, one a stop aborted, or a failed hit whose restore threw.
+- `vx.cache.source`: `miss`, `local`, `remote`, or `no-cache` for a task that ran without one. None for a skipped or aborted task, a hit whose restore threw, or a key that could not be made.
 - On a hit, `vx.cache.restored`: `true` when it restored outputs, `false` when they were already up to date.
 - The exit code (`vx.task.exit_code`). None on a skipped task, which never ran.
 - CPU ms (`vx.cpu_ms`) and peak RSS (`vx.peak_rss_bytes`).
@@ -129,6 +129,7 @@ It starts after any wait for a machine a remote executor reports (a worker's war
 - On a server, each dependant's worker ran: `vx.task.carried`.
 - On a timed-out one, `vx.task.timed_out`.
 - On a failure its `exec.allowFailures` allowed, `vx.task.allowed_failure`: it failed no run.
+- On one whose exit code is vx's own, why it failed, as the terminal says it (`vx.task.fail_reason`: `cache key not derived`, `cache save failed`, `exited 0, 2 sandbox violations`).
 - On one whose command exited 0 but left a declared output matching no file, those outputs (`vx.task.outputs_missing`). The exit code 1 is vx's.
 - On a sandboxed one, its violation count (`vx.task.sandbox_violations`).
 - On a persistent one that never became ready, why (`vx.task.not_ready`).
@@ -171,7 +172,7 @@ That start is the `vx.run.started_at` every task's `vx.task.run_started_at` name
 - what those hits did to the disk: `vx.tasks.cache_restored{source=local|remote}` and `vx.tasks.cache_up_to_date`;
 - the gauges `vx.run.duration_ms` and `vx.run.time_saved_ms` (what the hits' stored runs took), unit `ms`.
 
-The counts' unit is `{task}`. The `vx.run` span carries the same counts: `vx.run.failed_count`, `vx.run.allowed_failure_count`, `vx.run.hit_count`, `vx.run.up_to_date_count`, `vx.run.restored_local_count`, `vx.run.restored_remote_count`.
+The counts' unit is `{task}`. The `vx.run` span carries them as `vx.run.*_count`: `failed`, `allowed_failure`, `hit`, `up_to_date`, `restored_local` and `restored_remote`.
 
 The counts are DELTA sums over the run's own interval (start to end). So a backend adds runs rather than reading each as the series' new total.
 
@@ -179,7 +180,7 @@ Prometheus stores only cumulative counts. Set `OTEL_EXPORTER_OTLP_METRICS_TEMPOR
 
 **Metrics per task** are gauges keyed by `cicd.pipeline.task.name`, `vx.task.project` and `vx.task.task`. At each task's end:
 
-- `vx.task.duration` (ms, with `vx.cache.source`, none on a failed restore);
+- `vx.task.duration` (ms, with `vx.cache.source`);
 - for a task the runner measured, `vx.task.cpu_time` (ms) and `vx.task.peak_memory` (bytes);
 - on a hit, `vx.task.time_saved` (ms);
 - `vx.task.admission_held` (ms) when an `admit` policy held it;

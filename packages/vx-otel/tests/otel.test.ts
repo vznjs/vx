@@ -1280,6 +1280,7 @@ const FULL_TASK: Required<TaskTelemetry> = {
   blockedBy: 'lib#build',
   timedOut: true,
   allowed: true,
+  failReason: 'cache save failed',
   outputsMissing: ['dist/**', 'types/*.d.ts'],
   carried: true,
   otherPlatform: { needs: ['darwin-arm64'], host: 'linux-x64' },
@@ -1383,6 +1384,7 @@ describe('OTLP losslessness', () => {
       'cpuMs',
       'durationMs',
       'exitCode',
+      'failReason',
       'failedAttempts',
       'fetchMs',
       'flaky',
@@ -1434,7 +1436,7 @@ describe('OTLP losslessness', () => {
     expect(a['vx.arch']).toBe('x64')
     expect(a['vx.version']).toBe('1.2.3')
     // The schema version a reader must check before trusting any of the above.
-    expect(a['vx.telemetry.schema']).toBe('4')
+    expect(a['vx.telemetry.schema']).toBe('5')
   })
 
   it('carries the run tallies when the summary is known', () => {
@@ -1571,6 +1573,7 @@ describe('OTLP losslessness', () => {
     expect(a['vx.task.platform_host']).toBe('linux-x64')
     expect(a['vx.task.timed_out']).toBe(true)
     expect(a['vx.task.allowed_failure']).toBe(true)
+    expect(a['vx.task.fail_reason']).toBe('cache save failed')
     expect(a['vx.task.outputs_missing']).toEqual({
       values: [{ stringValue: 'dist/**' }, { stringValue: 'types/*.d.ts' }],
     })

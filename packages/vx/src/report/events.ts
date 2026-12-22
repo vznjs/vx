@@ -7,6 +7,7 @@ import { exitSignal } from '../exec/index.js'
 import type { InputChanges, TaskNode, TaskOutcome } from '../graph/index.js'
 import {
   exitCodeOf,
+  failedOnRefusals,
   isGroupTask,
   isKeyFailed,
   markOutputsFailed,
@@ -375,13 +376,7 @@ export function outcomeLabel(
     if (o.outputsMissing !== undefined) return missingOutputsLabel(o.outputsMissing, violations)
     // The shell's exit 0 failed on the refusals alone: `exit 1` names
     // nothing the command did.
-    if (
-      o.sandboxFailed === true &&
-      o.timedOut !== true &&
-      o.notReady === undefined &&
-      violations !== undefined &&
-      violations > 0
-    )
+    if (failedOnRefusals(o) && violations !== undefined && violations > 0)
       return `failed (exited 0, ${violations} sandbox violation${violations === 1 ? '' : 's'})`
     const label = failedLabel(o.exitCode, o.timedOut, violations, o.notReady, o.inputMoved)
     return o.allowed === true ? `${label.slice(0, -1)}, allowed)` : label

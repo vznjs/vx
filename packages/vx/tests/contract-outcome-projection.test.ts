@@ -114,6 +114,15 @@ const OUTCOMES: TaskOutcome[] = [
     outputsMissing: ['dist/**'],
   },
   {
+    node: node('b#stray'),
+    status: 'failed',
+    exitCode: 1,
+    durationMs: 6,
+    hash: 'h-stray',
+    sandboxFailed: true,
+    sandbox: { violations: 2, lines: [] },
+  },
+  {
     node: node('c#e2e'),
     status: 'aborted',
     exitCode: 130,

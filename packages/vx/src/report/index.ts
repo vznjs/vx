@@ -12,6 +12,7 @@ export {
   missingOutputsReason,
   projectNode,
   projectOutcome,
+  outcomeLabel,
   ranNoCache,
   type Measure,
   type RunEvent,

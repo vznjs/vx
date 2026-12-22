@@ -6296,7 +6296,8 @@ then one row per task on the run's own grid. It reads as the run did.
 - `timed out`, `never ready: exited`.
 - `src/a.ts changed during the run`: an `inputs.stability.severity:
 'error'` failure, read from its kept output.
-- `2 sandbox violations`.
+- `2 sandbox violations`; `exited 0, 2 sandbox violations` when they alone
+  failed it (its `exitCode` is the command's 0).
 - `after @demo/ui#build failed`, `after @demo/ui#test aborted`: a
   skipped task. Rows older than those columns read as before.
 - `after @demo/ui#test did not pass`: skipped behind a task with no row
@@ -6449,7 +6450,7 @@ log in its cache entry, so a passing task's log reads too.
   one store at once: it holds the later run's output.
 - No log kept: an uncached task that passed, a cached one its run did
   not save (`not saved` in the footer), a skip, or a failed task past the
-  newest 50 failed runs, up to 8 MB. Only then does stderr name the limits.
+  newest 50 failed runs, up to 8 MB (stderr says so).
 - Then stdout is empty and stderr says so, exit 0.
 - `c#after did not run: c#gate blocked it (vx last --log c#gate)`: a
   skip names what blocked it.

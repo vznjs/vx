@@ -331,6 +331,7 @@ traces.resourceSpans[].scopeSpans[].spans[vx.task].attributes.vx.task.carried: b
 traces.resourceSpans[].scopeSpans[].spans[vx.task].attributes.vx.task.command: stringValue
 traces.resourceSpans[].scopeSpans[].spans[vx.task].attributes.vx.task.duration_ms: intValue
 traces.resourceSpans[].scopeSpans[].spans[vx.task].attributes.vx.task.exit_code: intValue
+traces.resourceSpans[].scopeSpans[].spans[vx.task].attributes.vx.task.fail_reason: stringValue
 traces.resourceSpans[].scopeSpans[].spans[vx.task].attributes.vx.task.flaky.failures: intValue
 traces.resourceSpans[].scopeSpans[].spans[vx.task].attributes.vx.task.flaky.passes: intValue
 traces.resourceSpans[].scopeSpans[].spans[vx.task].attributes.vx.task.hash: stringValue

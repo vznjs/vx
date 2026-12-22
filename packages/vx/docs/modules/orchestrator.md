@@ -3802,11 +3802,11 @@ holds the list to the file.
 ### Purpose
 
 THE versioned, serializable contract every telemetry consumer speaks
-(`TELEMETRY_SCHEMA_VERSION = 4`). Exporters (otel, a custom sink) receive
+(`TELEMETRY_SCHEMA_VERSION = 5`). Exporters (otel, a custom sink) receive
 these records instead of re-deriving facts from the rendering-oriented
-`WireEvent` stream — `cacheSource` is derived once (`none` for a task
-that never engaged the cache, and for a `failed` hit whose restore threw:
-neither a miss nor a hit), git/CI/host context
+`WireEvent` stream — `cacheSource` is derived once (`no-cache` for a task
+that ran without a cache; `none` for one that never ran, a `failed` hit
+whose restore threw and a key never made: none is a miss or a hit), git/CI/host context
 is pre-folded, bigint wallclock spans are decimal strings.
 
 ### Public surface
@@ -3859,7 +3859,7 @@ is pre-folded, bigint wallclock spans are decimal strings.
 
 ### Records
 
-What a sink receives, field by field (`TELEMETRY_SCHEMA_VERSION` 4;
+What a sink receives, field by field (`TELEMETRY_SCHEMA_VERSION` 5;
 held to the source by `telemetry-doc.test.ts`). An optional field is
 additive: a consumer treats it as absent when a producer predates it.
 
@@ -3911,6 +3911,7 @@ interface TaskTelemetry {
   otherPlatform?: { needs: readonly string[]; host: string } // on a skipped task, its `exec.platforms` leave the machine out
   timedOut?: true // on a failed task, vx's own timeout killed it
   allowed?: true // on a failed task, its exec.allowFailures allowed the exit: it failed no run
+  failReason?: string // on a failed task whose exit code is vx's own: why, in the terminal's words
   outputsMissing?: readonly string[] // on a failed task whose command exited 0: the outputs that matched no file
   sandboxViolations?: number
   notReady?: 'timeout' | 'exited' | 'spawn' // a persistent task never ready

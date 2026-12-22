@@ -17,10 +17,11 @@ export type TaskStatus =
 
 /**
  * Where a task's result came from, derived ONCE in core from the status.
- * `none`: it never engaged the cache, or its hit's restore failed (a
- * failed task, in no cache column).
+ * `no-cache`: it ran and no cache could answer (it declares none, or the
+ * run used none), so it is no miss. `none`: it never ran or restored: skipped,
+ * aborted, or failed before its command (a restore, a key).
  */
-export type CacheSource = 'miss' | 'local' | 'remote' | 'none'
+export type CacheSource = 'miss' | 'local' | 'remote' | 'no-cache' | 'none'
 
 /**
  * A status's cache source: `success`/`failed` ran (a miss), the two hit

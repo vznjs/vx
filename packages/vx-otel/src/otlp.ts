@@ -143,6 +143,7 @@ const VX_ATTR = {
   taskPlatformHost: 'vx.task.platform_host',
   taskTimedOut: 'vx.task.timed_out',
   taskAllowedFailure: 'vx.task.allowed_failure',
+  taskFailReason: 'vx.task.fail_reason',
   taskOutputsMissing: 'vx.task.outputs_missing',
   taskSandboxViolations: 'vx.task.sandbox_violations',
   taskNotReady: 'vx.task.not_ready',
@@ -534,7 +535,7 @@ export function taskSpanAttributes(t: TaskTelemetry, run: TaskSpanRunContext): K
     intAttr(VX_ATTR.taskDurationMs, t.durationMs),
   ]
   // `none` is core's word for a task that never engaged the cache (skipped,
-  // aborted, a restore that threw): no source, as the README says.
+  // aborted, a restore that threw, a key not derived): no source, as the README says.
   if (t.cacheSource !== 'none') attrs.push(strAttr(VX_ATTR.cacheSource, t.cacheSource))
   // A skipped task never ran: core's 1 (blocked) or 0 (other platform) is
   // no process's exit.
@@ -558,6 +559,8 @@ export function taskSpanAttributes(t: TaskTelemetry, run: TaskSpanRunContext): K
   if (t.timedOut === true) attrs.push(boolAttr(VX_ATTR.taskTimedOut, true))
   // Its `exec.allowFailures` allowed the exit: a failure that failed no run.
   if (t.allowed === true) attrs.push(boolAttr(VX_ATTR.taskAllowedFailure, true))
+  // The exit code is vx's own, and this is why it failed the task.
+  if (t.failReason !== undefined) attrs.push(strAttr(VX_ATTR.taskFailReason, t.failReason))
   // The command exited 0 and these declared outputs matched no file: the
   // exit code 1 is vx's.
   if (t.outputsMissing !== undefined)

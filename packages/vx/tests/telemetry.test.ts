@@ -12,7 +12,7 @@ import { describe, expect, it } from 'bun:test'
 import { localWorkspaceSource, writeLocalWorkspace } from './helpers/local-workspace.js'
 import { gitInitCommit } from './helpers/workspace.js'
 import type { TaskNode, TaskOutcome } from '../src/graph/index.js'
-import { deriveCacheSource } from '../src/graph/index.js'
+import { deriveCacheSource, markKeyFailed } from '../src/graph/index.js'
 import { run } from './helpers/orchestrator.js'
 import { invocationCommand } from '../src/orchestrator/run.js'
 import { busLogger, createEventBus } from '../src/report/events.js'
@@ -291,6 +291,52 @@ describe('createTelemetrySource — projection', () => {
     expect(r.kind === 'task.end' && [r.status, r.cacheSource]).toEqual(['failed', 'none'])
   })
 
+  const ended = (config: object, over: Partial<TaskOutcome>, mark = (_o: TaskOutcome) => {}) => {
+    const { sink, records } = recorder()
+    const node = mkNode('a#build', 'tsc')
+    node.config = { ...node.config, ...config }
+    const outcome = mkOutcome(node, over)
+    mark(outcome)
+    createTelemetrySource({ sinks: [sink], run: RUN }).subscriber({
+      kind: 'task:complete',
+      node,
+      outcome,
+    })
+    const r = records[0]!
+    return r.kind === 'task.end' ? [r.cacheSource, r.failReason] : []
+  }
+
+  it('a task that ran without a cache is no miss: cacheSource no-cache', () => {
+    expect(ended({ cache: true }, { status: 'success' })[0]).toBe('miss')
+    expect(ended({ cache: undefined }, { status: 'success' })[0]).toBe('no-cache')
+    expect(ended({ cache: undefined }, { status: 'failed', exitCode: 1 })[0]).toBe('no-cache')
+    expect(ended({ cache: undefined }, { status: 'skipped' })[0]).toBe('none')
+    // `--no-cache`: the run used none.
+    expect(ended({ cache: true }, { status: 'success', cache: { off: true } })[0]).toBe('no-cache')
+  })
+
+  it("a failure whose exit code is vx's own says why, as the terminal does", () => {
+    const failed = { status: 'failed', exitCode: 1 } as const
+    const cached = { cache: true }
+    expect(ended(cached, failed)).toEqual(['miss', undefined])
+    expect(ended(cached, { ...failed, restoreFailed: true })).toEqual([
+      'none',
+      'cache restore failed',
+    ])
+    expect(ended(cached, failed, markKeyFailed)).toEqual(['none', 'cache key not derived'])
+    expect(ended(cached, { ...failed, inputMoved: 'src/a.ts' })).toEqual([
+      'miss',
+      'src/a.ts changed during the run, exit 1',
+    ])
+    expect(
+      ended(cached, { ...failed, sandboxFailed: true, sandbox: { violations: 2, lines: [] } }),
+    ).toEqual(['miss', 'exited 0, 2 sandbox violations'])
+    expect(ended(cached, { ...failed, fetchFailed: true })).toEqual([
+      'miss',
+      "a dependency's outputs could not be fetched",
+    ])
+  })
+
   it('task.end carries every fact it copies, each under its own name', () => {
     // A `--cache-download=none` task's deferred `outputs` had no reader on the
     // streaming record, so dropping its copy left the suite green (654).
@@ -323,7 +369,7 @@ describe('createTelemetrySource — projection', () => {
       project: 'a',
       task: 'build',
       status: 'success',
-      cacheSource: 'miss',
+      cacheSource: 'no-cache',
       exitCode: 0,
       durationMs: 12,
       hash: 'h',

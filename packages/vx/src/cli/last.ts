@@ -950,9 +950,9 @@ function reasonParts(
       const signal = exitSignal(t.exitCode)
       if (signal !== undefined) parts.push(`128 + ${signal}`)
     }
-    if (t.sandboxViolations !== null && t.sandboxViolations > 0) {
-      parts.push(`${t.sandboxViolations} sandbox violation${t.sandboxViolations === 1 ? '' : 's'}`)
-    }
+    // One whose command exited 0 failed on these alone: said with the exit.
+    const refusals = refusalsOf(t)
+    if (refusals !== '' && (t.exitCode !== 0 || t.notReady !== null)) parts.push(refusals)
     if (t.allowed) parts.push('allowed')
   } else if (t.status === 'skipped' && t.blockedBy !== null) {
     // A blocker that is itself a skip is a platform skip: a failure's
@@ -977,6 +977,11 @@ function reasonParts(
   if (t.remoteError !== null) parts.push(`remote \u2717 ${t.remoteError}`)
   return parts.map((p) => `  ${p}`).join('')
 }
+
+const refusalsOf = (t: RunSummaryRow): string =>
+  t.sandboxViolations === null || t.sandboxViolations === 0
+    ? ''
+    : `${t.sandboxViolations} sandbox violation${t.sandboxViolations === 1 ? '' : 's'}`
 
 const OTHER_PLATFORM = 'needs another platform'
 
@@ -1067,7 +1072,9 @@ export function formatTaskRows(
           : t.cached === true && t.cacheHit === null
             ? 'cache restore failed'
             : t.exitCode === 0 && t.notReady === null
-              ? 'cache save failed'
+              ? refusalsOf(t) === ''
+                ? 'cache save failed'
+                : `exited 0, ${refusalsOf(t)}`
               : unwritten.has(`${t.project}#${t.task}`)
                 ? missingOutputsReason(unwritten.get(`${t.project}#${t.task}`)!)
                 : `exit ${t.exitCode}`
