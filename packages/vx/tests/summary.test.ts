@@ -436,8 +436,9 @@ describe('formatRunSummary', () => {
       )
     })
 
-    it('a layer the run did not use is not shown', () => {
-      expect(legend({ remote: false }, {})).toBe('local 2✓ 1∅ 1↓ 2↑ · 1 not saved')
+    it("a layer the run did not use is not shown, but a hit from the executor's own store is", () => {
+      expect(legend({ remote: false }, {})).toBe('local 2✓ 1∅ 1↓ 2↑ · remote 1↓ · 1 not saved')
+      expect(legend({ local: false }, {})).not.toContain('✓')
     })
 
     // A save with no local write and no upload: the remote held its key. It
