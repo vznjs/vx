@@ -263,9 +263,9 @@ here, itself or in a brace group.
 
 ## UI
 
-| File                                 | Topic                                                                                                                                                                       |
-| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`ui.md`](./ui.md#srcui--the-ui-kit) | `src/ui/{theme,components,terminal,kit,live-region,ansi,terminal-signals,links,refusal,version-line}.ts` — the only module that draws: tokens, components, panels, streams. |
+| File                                 | Topic                                                                                                                                                                                       |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`ui.md`](./ui.md#srcui--the-ui-kit) | `src/ui/{theme,components,terminal,kit,live-region,shared-terminal,ansi,terminal-signals,links,refusal,version-line}.ts` — the only module that draws: tokens, components, panels, streams. |
 
 ## Utilities
 

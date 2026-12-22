@@ -35,6 +35,8 @@ colour, the bytes a test or `grep` reads.
 - `kit.ts`: what the façade exports as `ui` (components and streams, no
   live region).
 - `live-region.ts`: the run's bottom region (`createOutputWriter`).
+- `shared-terminal.ts`: while the region is up, every other write to the
+  terminal (a plugin's `console.log`, `ui.say`) goes above it.
 - `ansi.ts`: reading a task's own escapes (`hasEscape`, `leavesStyle`,
   `styleWatch` for a log read back in pieces, `endStyle`, `STYLE_END`,
   `lastRedraw`).

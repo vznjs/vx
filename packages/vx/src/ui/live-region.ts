@@ -5,6 +5,7 @@
 // never interleaves with what scrolls above it.
 
 import { noteWrite, rawBytes } from '../util/index.js'
+import { ownTerminal, rawWrite } from './shared-terminal.js'
 import { dumbTerminal } from './theme.js'
 
 /** Erase the current line and return the cursor to column 0. */
@@ -103,10 +104,10 @@ function writeSliced(stream: StatusStream, text: string): void {
     // Never between the halves of a surrogate pair.
     const c = text.charCodeAt(end - 1)
     if (c >= 0xd800 && c <= 0xdbff) end--
-    noteWrite(stream, stream.write(rawBytes(text.slice(at, end))))
+    noteWrite(stream, rawWrite(stream, rawBytes(text.slice(at, end))))
     at = end
   }
-  noteWrite(stream, stream.write(rawBytes(at === 0 ? text : text.slice(at))))
+  noteWrite(stream, rawWrite(stream, rawBytes(at === 0 ? text : text.slice(at))))
 }
 
 export function createOutputWriter(
@@ -274,7 +275,7 @@ export function createOutputWriter(
       shown = false
       shownRows = 0
     }
-    if (text !== '') noteWrite(stream, stream.write(rawBytes(text)))
+    if (text !== '') noteWrite(stream, rawWrite(stream, rawBytes(text)))
   }
   /** Whether a frame may show the region now. */
   const showable = (): boolean => !dead && current !== null && atLineStart && holds === 0
@@ -300,7 +301,7 @@ export function createOutputWriter(
       const lines = fitted(current!)
       const region = lines.join('\n')
       if (shown && region === shownText) {
-        if (text !== '') noteWrite(stream, stream.write(rawBytes(text)))
+        if (text !== '') noteWrite(stream, rawWrite(stream, rawBytes(text)))
         lastDraw = now()
         return
       }
@@ -311,7 +312,7 @@ export function createOutputWriter(
       shownLineRows = lines.map(lineRows)
       shownText = region
     }
-    if (text !== '') noteWrite(stream, stream.write(rawBytes(text)))
+    if (text !== '') noteWrite(stream, rawWrite(stream, rawBytes(text)))
     lastDraw = now()
   }
   /**
@@ -346,6 +347,18 @@ export function createOutputWriter(
     const since = now() - lastDraw
     if (since >= minRedrawMs) draw()
   }
+
+  // Another writer's chunk lands at once, above the region; the region comes
+  // back with the next frame.
+  const release =
+    enabled && (stream as unknown) === process.stdout
+      ? ownTerminal((chunk, raw) => {
+          takeDown()
+          raw(chunk)
+          atLineStart = chunk.endsWith('\n')
+          if (showable()) frame()
+        })
+      : (): void => undefined
 
   return {
     enabled,
@@ -397,13 +410,13 @@ export function createOutputWriter(
       // Held stdout is older than this chunk.
       flushHeld()
       if (!enabled) {
-        noteWrite(target, target.write(rawBytes(chunk)))
+        noteWrite(target, rawWrite(target, rawBytes(chunk)))
         return
       }
       // What this stream holds is older than the chunk: it lands first,
       // with the region erased, and the region returns after the chunk.
       takeDown()
-      noteWrite(target, target.write(rawBytes(chunk)))
+      noteWrite(target, rawWrite(target, rawBytes(chunk)))
       if (showable()) draw()
     },
     setStatus(line, o = {}) {
@@ -418,6 +431,7 @@ export function createOutputWriter(
     },
     clearStatus() {
       if (!enabled || dead) return
+      release()
       dead = true
       current = null
       cancelTrailing()
