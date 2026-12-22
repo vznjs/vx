@@ -147,6 +147,30 @@ describe('resolveRegistry', () => {
         },
         ['https://m.example/', 'Bearer own'],
       ],
+      // `yarn npm login` writes the user's own file.
+      [
+        {
+          'work/.yarnrc.yml': 'npmRegistryServer: https://m.example\n',
+          '.yarnrc.yml': 'npmRegistries:\n  //m.example:\n    npmAuthToken: user\n',
+        },
+        ['https://m.example/', 'Bearer user'],
+      ],
+      // A login kept for another server stays with it.
+      [
+        {
+          'work/.yarnrc.yml': 'npmRegistryServer: https://m.example\n',
+          '.yarnrc.yml': 'npmRegistryServer: https://other.example\nnpmAuthToken: theirs\n',
+        },
+        ['https://m.example/', undefined],
+      ],
+      // The project's bunfig, over a user's file of another manager.
+      [
+        {
+          'work/bunfig.toml': '[install]\nregistry = "https://m.example/"\n',
+          '.yarnrc': 'registry "https://registry.yarnpkg.com"\n',
+        },
+        ['https://m.example/', undefined],
+      ],
       [
         { '.yarnrc': 'registry "https://m.example/"\n', '.npmrc': npmrc },
         ['https://m.example/', 'Bearer npm'],

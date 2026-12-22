@@ -394,7 +394,7 @@ async function install(
 /** What starts a project's own bin, with its own manager. */
 function binRunner(pkgRoot: string): string {
   const manager = projectManager(pkgRoot, process.execPath)
-  return { npm: 'npx', pnpm: 'pnpm exec', yarn: 'yarn', bun: 'bunx' }[manager]
+  return { npm: 'npx @vzn/vx', pnpm: 'pnpm exec vx', yarn: 'yarn vx', bun: 'bunx @vzn/vx' }[manager]
 }
 
 /** Before anything is installed or written: what init writes imports a plugin. */
@@ -751,7 +751,7 @@ async function starter(
   const lock = await lockAfterMigration(root)
   // With no global vx, the lines to type start the project's own.
   const own = (line: string): string =>
-    noGlobal === undefined ? line : line.replace(/\bvx (?=lock|run)/g, `${binRunner(pkgRoot!)} vx `)
+    noGlobal === undefined ? line : line.replace(/\bvx (?=lock|run)/g, `${binRunner(pkgRoot!)} `)
   rows.push(['lock', lock.code === 0 ? lock.said.replace(/^locked /, '') : 'not written'], null, [
     'next',
     lock.code === 0

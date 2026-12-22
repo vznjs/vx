@@ -64,7 +64,7 @@ it("goes on with the project's own vx, and starts that one", async () => {
   expect(r.out).toContain(
     "no global vx: npm install -g @vzn/vx@1.2.3 failed (exit 243); the project's own runs",
   )
-  expect(r.out).toMatch(/then npx vx lock && npx vx run <task>/)
+  expect(r.out).toMatch(/then npx @vzn\/vx lock && npx @vzn\/vx run <task>/)
   expect(r.out).not.toMatch(/installed +npm install -g/)
 }, 30_000)
 

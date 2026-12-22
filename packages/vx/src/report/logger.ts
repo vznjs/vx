@@ -29,6 +29,7 @@ import {
 } from './status-line.js'
 import {
   cacheBucketOf,
+  taskBucket,
   formatSummarySection,
   neverStarted,
   ranUnsaved,
@@ -1308,7 +1309,7 @@ export function defaultLogger(
       // task was held for the run and never read.
       const bucket = runContext?.cache?.remote === true ? cacheBucketOf(outcome) : undefined
       if (bucket !== undefined) {
-        const entry = { task: node.id, bucket }
+        const entry = taskBucket(outcome, bucket)
         if (outcome.hash !== undefined) buckets.set(outcome.hash, entry)
         buckets.set(node.id, entry)
       }

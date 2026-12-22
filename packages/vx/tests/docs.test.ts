@@ -39,7 +39,7 @@ describe('where the pages come from', () => {
       (open: boolean) =>
       async (url: string, init?: RequestInit): Promise<Response> => {
         if (!url.startsWith('https://api.github.com/')) return new Response('# cli')
-        const auth = (init?.headers as Record<string, string>)['authorization']
+        const auth = (init?.headers as Record<string, string> | undefined)?.['authorization']
         if (auth !== undefined) return new Response('', { status: 401 })
         return open
           ? Response.json([{ name: 'cli.md', type: 'file' }])

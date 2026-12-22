@@ -412,6 +412,12 @@ describe('formatRunSummary', () => {
 
     // Under a distributed run its log and outputs travel through the remote.
     it('an uncached task stays ∅ whatever travelled for it, unless that failed', () => {
+      const h = run.at(-1)!
+      // Run here, its log went to the remote: one task's bytes there.
+      expect(legend({}, { 'h#dev': {}, 'a#build': {}, 'b#build': {} })).toBe(
+        'local 2✓ 1↓ · remote 1↓ 3↑ · 1 not saved',
+      )
+      h.placement = { where: 'small#1' }
       expect(legend({}, { 'h#dev': {}, 'a#build': {}, 'b#build': {} })).toBe(legend({}))
       expect(legend({}, { 'h#dev': { failures: ['upload: 503'] } })).toBe(
         'local 2✓ 1↓ 2↑ · remote 1↓ 1✗ · 1 not saved',

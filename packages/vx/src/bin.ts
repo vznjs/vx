@@ -16,16 +16,26 @@ let rejected = false
  * source. No verb is the name of a JS file that is there.
  */
 async function actAsBun(argv: readonly string[]): Promise<boolean> {
-  const script = argv.find((a) => !a.startsWith('-'))
+  // A fork's own flags (`execArgv`) come before its script, some with a value.
+  const preloads: string[] = []
+  let at = 0
+  for (; argv[at]?.startsWith('-') === true; at++) {
+    if (/^(?:--import|--require|--preload|-r)$/.test(argv[at]!)) preloads.push(argv[++at] ?? '')
+    else if (/^(?:--conditions|-C|--loader|-l|--define|-d|--env-file)$/.test(argv[at]!)) at++
+  }
+  const script = argv[at]
   if (script === undefined || !/\.[cm]?[jt]sx?$/.test(script)) return false
-  // A fork's own flags (`execArgv`) come before its script.
-  if (argv[0] !== script && process.send === undefined) return false
+  if (at > 0 && process.send === undefined) return false
   if (!(await Bun.file(script).exists())) return false
   // In this process: a restart under BUN_BE_BUN would lose a fork's channel, and
   // the variable would turn a vx the script starts into Bun too.
-  const file = require('node:path').resolve(script) as string
-  process.argv = [process.execPath, file, ...argv.slice(argv.indexOf(script) + 1)]
+  const { resolve } = require('node:path') as typeof import('node:path')
+  const file = resolve(script)
+  process.argv = [process.execPath, file, ...argv.slice(at + 1)]
+  // `import.meta.main` and `require.main === module` ask it.
+  ;(Bun as { main: string }).main = file
   settled = true
+  for (const p of preloads) await import(Bun.resolveSync(p, process.cwd()))
   await import(file)
   return true
 }

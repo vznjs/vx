@@ -22,6 +22,7 @@ afterEach(async () => {
 /** What `args` write on a terminal; stopped once `until` shows. */
 async function onTerminal(args: string[], until?: string): Promise<string> {
   let screen = ''
+  const decoder = new TextDecoder()
   const seen = Promise.withResolvers<void>()
   const proc = Bun.spawn([process.execPath, BIN, ...args], {
     cwd: root,
@@ -30,7 +31,7 @@ async function onTerminal(args: string[], until?: string): Promise<string> {
       cols: 100,
       rows: 40,
       data: (_term, data) => {
-        screen += new TextDecoder().decode(data)
+        screen += decoder.decode(data, { stream: true })
         if (until !== undefined && screen.includes(until)) seen.resolve()
       },
     },
@@ -73,6 +74,8 @@ it('a plugin that prints from a hook writes whole lines above the table', async 
         if (r.kind !== 'task.end') return
         console.log('LOGGED'); console.error('ERRORED')
         process.stdout.write('PART'); process.stdout.write('IAL\\n')
+        // One letter in two chunks of bytes.
+        process.stdout.write(Buffer.from([79, 0xc3])); process.stdout.write(Buffer.from([0xa9, 79, 10]))
       } }) }`,
     )}] }\n`,
   )
@@ -80,6 +83,7 @@ it('a plugin that prints from a hook writes whole lines above the table', async 
   expect(lines(screen, 'LOGGED')).toEqual([true, true])
   expect(lines(screen, 'ERRORED')).toEqual([true, true])
   expect(lines(screen, 'PARTIAL')).toEqual([true, true])
+  expect(lines(screen, 'OéO')).toEqual([true, true])
 }, 30_000)
 
 it('vx watch says it is watching on a line of its own beside a server', async () => {

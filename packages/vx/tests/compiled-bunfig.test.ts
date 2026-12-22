@@ -81,6 +81,21 @@ else { console.log(process.argv.slice(1).join(' ')); setTimeout(() => process.ex
   expect(run('child.mjs', 'a', '--b')).toEqual([4, `${await realpath(ws)}/child.mjs a --b`])
   // Control: no such file is still a verb vx does not know.
   expect(run('absent.mjs')).toEqual([1, ''])
+  // It is the main module, as under `bun`.
+  await writeFile(path.join(ws, 'main.ts'), 'if (import.meta.main) console.log("main")\n')
+  await writeFile(path.join(ws, 'main.cjs'), 'if (require.main === module) console.log("main")\n')
+  expect([run('main.ts'), run('main.cjs')]).toEqual([
+    [0, 'main'],
+    [0, 'main'],
+  ])
+  await writeFile(path.join(ws, 'pre.mjs'), 'globalThis.loaded = 1\n')
+  await writeFile(path.join(ws, 'late.mjs'), 'process.send(globalThis.loaded)\n')
+  const late = fork(path.join(ws, 'late.mjs'), [], {
+    cwd: ws,
+    execPath: bin,
+    execArgv: ['--import', './pre.mjs'],
+  })
+  expect(await new Promise((done) => late.on('message', done).on('exit', done))).toBe(1)
   const child = fork(path.join(ws, 'child.mjs'), [], { execPath: bin })
   const answer = new Promise((resolve) => {
     child.on('message', resolve)

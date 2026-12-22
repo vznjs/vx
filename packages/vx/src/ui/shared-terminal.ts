@@ -5,8 +5,8 @@
 export type TerminalStream = NodeJS.WriteStream
 type Write = TerminalStream['write']
 
-/** Takes a chunk another writer sent to `stream`; `raw` puts bytes there. */
-export type TakeWrite = (chunk: string, raw: (text: string) => boolean) => void
+/** Told of another writer's chunk; `put` writes it as it came, `endsLine` says it ends a row. */
+export type TakeWrite = (put: () => void, endsLine: boolean) => void
 
 /** The region that owns the terminal; the last one created wins. */
 let owner: TakeWrite | undefined
@@ -29,16 +29,19 @@ function take(stream: TerminalStream): void {
   if (real.has(stream)) return
   const own = stream.write
   real.set(stream, own)
-  const raw = (text: string): boolean => own.call(stream, text)
   stream.write = Object.assign(
     (chunk: string | Uint8Array, ...rest: unknown[]): boolean => {
       const text = typeof chunk === 'string' ? chunk : undefined
       if (owner === undefined || text === '' || (text !== undefined && onlyEscapes(text)))
         return (own as (...a: unknown[]) => boolean).call(stream, chunk, ...rest)
+      // Its own bytes: decoded, a letter two chunks share came out as two marks.
       let ok = true
-      owner(text ?? Buffer.from(chunk as Uint8Array).toString(), (t) => (ok = raw(t)))
-      const done = rest.find((r) => typeof r === 'function') as (() => void) | undefined
-      if (done !== undefined) queueMicrotask(done)
+      owner(
+        () => {
+          ok = (own as (...a: unknown[]) => boolean).call(stream, chunk, ...rest)
+        },
+        text === undefined ? (chunk as Uint8Array).at(-1) === 10 : text.endsWith('\n'),
+      )
       return ok
     },
     // What another redirect left on it (`REAL_STDOUT_WRITE`).

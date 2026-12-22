@@ -173,40 +173,48 @@ export function resolveRegistry(
     return { url: withSlash(httpUrl(npmUrl, where)), auth, net }
   }
 
-  for (const dir of home === undefined ? ancestors(cwd) : [...ancestors(cwd), home]) {
-    const found = pnpmRegistry(scope, dir, env) ?? yarnRegistry(scope, dir, env)
-    // pnpm and Yarn 1 keep their logins in `.npmrc`; Yarn 2+ its own beside the server.
+  // The nearest folder's file wins, whichever manager wrote it; the user's come last.
+  const dirs = home === undefined ? ancestors(cwd) : [...ancestors(cwd), home]
+  const userBunfig = env['XDG_CONFIG_HOME'] ?? home
+  for (const [i, dir] of dirs.entries()) {
+    const found = pnpmRegistry(scope, dir, env) ?? yarnRegistry(scope, dir, dirs.slice(i), env)
+    // pnpm and Yarn 1 keep their logins in `.npmrc`; Yarn 2+ in its own files.
     if (found !== undefined) return { auth, ...found, net }
+    const bun = bunfigRegistry(scope, path.join(dir, 'bunfig.toml'), env)
+    if (bun !== undefined) return { ...bun, net }
   }
-
-  const bunfigs = [
-    ...ancestors(cwd).map((d) => path.join(d, 'bunfig.toml')),
-    ...((env['XDG_CONFIG_HOME'] ?? home) === undefined
-      ? []
-      : [path.join((env['XDG_CONFIG_HOME'] ?? home)!, '.bunfig.toml')]),
-  ]
-  for (const file of bunfigs) {
-    const text = readText(file)
-    if (text === undefined) continue
-    let install: Bunfig | undefined
-    try {
-      install = (Bun.TOML.parse(text) as { install?: Bunfig }).install
-    } catch (err) {
-      throw new UserError(
-        `${file}: not valid TOML (${err instanceof Error ? err.message : String(err)})`,
-      )
-    }
-    const found =
-      bunRegistry(install?.scopes?.[scope] ?? install?.scopes?.[scope.slice(1)], env, file) ??
-      bunRegistry(install?.registry, env, file)
-    if (found === undefined) continue
-    return {
-      url: found.url,
-      auth: (target) => (withSlash(target).startsWith(found.url) ? found.auth : undefined),
-      net,
-    }
-  }
+  const bun =
+    userBunfig === undefined
+      ? undefined
+      : bunfigRegistry(scope, path.join(userBunfig, '.bunfig.toml'), env)
+  if (bun !== undefined) return { ...bun, net }
   return { url: NPMJS, auth: () => undefined, net }
+}
+
+/** What `file` (a bunfig.toml) names for `scope`, with its login. */
+function bunfigRegistry(
+  scope: string,
+  file: string,
+  env: Env,
+): { url: string; auth: Registry['auth'] } | undefined {
+  const text = readText(file)
+  if (text === undefined) return undefined
+  let install: Bunfig | undefined
+  try {
+    install = (Bun.TOML.parse(text) as { install?: Bunfig }).install
+  } catch (err) {
+    throw new UserError(
+      `${file}: not valid TOML (${err instanceof Error ? err.message : String(err)})`,
+    )
+  }
+  const found =
+    bunRegistry(install?.scopes?.[scope] ?? install?.scopes?.[scope.slice(1)], env, file) ??
+    bunRegistry(install?.registry, env, file)
+  if (found === undefined) return undefined
+  return {
+    url: found.url,
+    auth: (target) => (withSlash(target).startsWith(found.url) ? found.auth : undefined),
+  }
 }
 
 /** npm's credential lookup: the target's own path, then each parent, under its host. */
@@ -287,10 +295,15 @@ function pnpmRegistry(scope: string, dir: string, env: Env): { url: string } | u
   return { url: withSlash(httpUrl(expandNpm(url, env), file)) }
 }
 
-/** Yarn 2+'s `.yarnrc.yml`, a scope's own server first, with its login; Yarn 1's `.yarnrc`. */
+/**
+ * Yarn 2+'s `.yarnrc.yml`, a scope's own server first; Yarn 1's `.yarnrc`. The
+ * login is looked for from there up to the user's own file (`logins`), where
+ * `yarn npm login` writes it.
+ */
 function yarnRegistry(
   scope: string,
   dir: string,
+  logins: readonly string[],
   env: Env,
 ): { url: string; auth?: Registry['auth'] } | undefined {
   const file = path.join(dir, '.yarnrc.yml')
@@ -301,10 +314,21 @@ function yarnRegistry(
     const url = withSlash(httpUrl(expandYarn(from['npmRegistryServer'] as string, env), file))
     // A login sits beside the server, or under the server's own entry, with
     // or without its scheme.
-    const servers = Object.entries(table(rc['npmRegistries']))
-    const entry = servers.find(([k]) => withSlash(k.replace(/^https?:/, '')) === nerfDart(url))
+    const tables = logins.flatMap((d) => {
+      const file = d === dir ? rc : readYaml(path.join(d, '.yarnrc.yml'))
+      const servers = Object.entries(table(file['npmRegistries']))
+      const entry = servers.find(([k]) => withSlash(k.replace(/^https?:/, '')) === nerfDart(url))
+      // A bare login in another file is for the server that file names.
+      const beside = [table(table(file['npmScopes'])[scope.slice(1)]), file].filter(
+        (t) =>
+          d === dir ||
+          (typeof t['npmRegistryServer'] === 'string' &&
+            withSlash(expandYarn(t['npmRegistryServer'], env)) === url),
+      )
+      return [...beside.slice(0, -1), table(entry?.[1]), ...beside.slice(-1)]
+    })
     const text = (key: string): string | undefined => {
-      const v = [own, table(entry?.[1]), rc].map((t) => t[key]).find((x) => typeof x === 'string')
+      const v = tables.map((t) => t[key]).find((x) => typeof x === 'string')
       return v === undefined ? undefined : expandYarn(v as string, env)
     }
     const token = text('npmAuthToken')

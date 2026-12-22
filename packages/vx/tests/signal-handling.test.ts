@@ -384,6 +384,8 @@ describe('signal handling during vx run (e2e)', () => {
       // The second only once vx has heard the first: two back to back can
       // land as one, and then the row drives the first-signal path.
       await waitForContent(path.join(dir, 'heard.txt'), 'heard\n')
+      // No faster than a person: at once, it is a script runner's copy.
+      await Bun.sleep(100)
       proc.kill('SIGINT')
       const code = await proc.exited
       expect(code).toBe(130)

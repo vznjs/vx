@@ -356,10 +356,10 @@ export function createOutputWriter(
   // back with the next frame.
   const release =
     enabled && (stream as unknown) === process.stdout
-      ? ownTerminal((chunk, raw) => {
+      ? ownTerminal((put, endsLine) => {
           takeDown()
-          raw(chunk)
-          atLineStart = chunk.endsWith('\n')
+          put()
+          atLineStart = endsLine
           if (showable()) frame()
         })
       : (): void => undefined

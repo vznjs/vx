@@ -36,7 +36,8 @@ export function nearest(
 ): string | undefined {
   // Two edits rewrite half of a word of four letters or fewer (`--poll`
   // read as `--all`, `vx test` as `last`), whichever side is the short one
-  // (`vx prune` as `run`), unless they swap two letters.
+  // (`vx prune` as `run`), unless they swap two letters or `name` ends with
+  // all of it (`./lib`, `lib`).
   const short = (w: string): boolean => maxEdits === 2 && w.replace(/^-+/, '').length <= 4
   // The same word in another case is the nearest whatever its length:
   // `--ALL` is three edits from `--all`, `BUILD` five from `build`.
@@ -53,7 +54,8 @@ export function nearest(
     // Edits that rewrite the whole of both leave nothing in common:
     // `--filter=x9` offered the root, `//`.
     if (d >= Math.max(name.length, c.length)) continue
-    if ((short(name) || short(c)) && d === 2 && !sameLetters(name, c)) continue
+    if ((short(name) || (short(c) && !name.endsWith(c))) && d === 2 && !sameLetters(name, c))
+      continue
     if (d < bestD) {
       bestD = d
       best = c
