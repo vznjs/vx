@@ -148,6 +148,7 @@ export { gitEnv, helperEnv, hideEnvFromTasks } from './hide-env.js'
 export {
   checkIgnore,
   checkIgnoreSync,
+  dropTracked,
   gitCaseArgs,
   ignoreCaseLies,
   ignoredByGlobs,
@@ -155,10 +156,12 @@ export {
   ignoreProbes,
   ignoredUnder,
   listedSync,
+  nestedRepos,
   newFilesIgnoredSync,
   skipWorktreeSync,
   sparseCheckoutSet,
   sparseLeftDirsSync,
+  trackedSync,
   uncheckedSubmoduleSync,
   wholeIgnored,
 } from './git-ignored.js'

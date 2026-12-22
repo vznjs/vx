@@ -1181,6 +1181,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'gates',
     'git-env',
     'git-ignorecase',
+    'git-ignored-scale',
     'git-listing-temp',
     'git-oid',
     'git-optional-locks',

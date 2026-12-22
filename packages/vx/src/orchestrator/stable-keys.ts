@@ -17,7 +17,13 @@ import {
   type TaskNode,
   type TaskOutcome,
 } from '../graph/index.js'
-import { type CacheLayer, freshProbe, type GitFilesCache, namedOutright } from '../cache/index.js'
+import {
+  type CacheLayer,
+  freshProbe,
+  type GitEnumeration,
+  type GitFilesCache,
+  namedOutright,
+} from '../cache/index.js'
 import {
   braceAlternatives,
   checkIgnore,
@@ -500,25 +506,36 @@ export function gatedOutputs(
  *
  * The same spawn asks whether git ignores a new file in each directory a task
  * names outright (`namedOutright`), which was a synchronous `check-ignore` on
- * the key path. A probe git refuses (past a symlink, in a submodule) fails the
- * whole spawn, so the outputs are then asked alone and the directories later.
+ * the key path. A probe git refuses (past a symlink) fails the whole spawn, so the outputs are then asked alone and the directories later.
  */
 export function askIgnoredOutputs(
   gated: ReadonlyMap<string, { projectDir: string; glob: string }>,
   workspaceRoot: string,
   nodes: ReadonlyMap<string, TaskNode>,
-): (files: GitFilesCache) => Promise<void> {
+): (files: GitFilesCache, git: GitEnumeration) => Promise<void> {
   if (gated.size === 0) return async () => {}
   const paths = [...gated.keys()].flatMap((g) => (ignoreProbes(g) ?? []).flatMap((a) => a.paths))
   if (paths.length === 0) return async () => {}
   const dirs = namedDirs(nodes, workspaceRoot)
+  // The run's own listing, where it covers every path asked.
+  const enumeration = Promise.withResolvers<GitEnumeration>()
+  const tracked = async (): Promise<readonly string[] | null> => {
+    const git = await enumeration.promise
+    const covered = (p: string): boolean =>
+      git.scopes.some((s) => s === '.' || p === s || p.startsWith(`${s}/`))
+    return paths.every(covered) ? git.tracked : null
+  }
   const asked: Promise<{ hit: Set<string> | null; dirs: readonly string[] }> =
     dirs.length === 0
-      ? checkIgnore(workspaceRoot, paths).then((hit) => ({ hit, dirs }))
-      : checkIgnore(workspaceRoot, [...paths, ...dirs.map(freshProbe)]).then(async (hit) =>
-          hit !== null ? { hit, dirs } : { hit: await checkIgnore(workspaceRoot, paths), dirs: [] },
+      ? checkIgnore(workspaceRoot, paths, tracked).then((hit) => ({ hit, dirs }))
+      : checkIgnore(workspaceRoot, [...paths, ...dirs.map(freshProbe)], tracked).then(
+          async (hit) =>
+            hit !== null
+              ? { hit, dirs }
+              : { hit: await checkIgnore(workspaceRoot, paths, tracked), dirs: [] },
         )
-  return async (files) => {
+  return async (files, git) => {
+    enumeration.resolve(git)
     const { hit, dirs: answered } = await asked
     files.ignoredOutputs = wholeIgnored(gated.keys(), hit, (g) => {
       const { projectDir, glob } = gated.get(g)!

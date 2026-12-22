@@ -1079,7 +1079,7 @@ async function enumerateGit(
       ? undefined
       : graphCounts(nodes, hashCache.folds, hashCache.graph)
   await applied
-  await settleIgnored(gitFilesCache)
+  await settleIgnored(gitFilesCache, enumeration)
   await warming
   mark('git enumeration')
   return { gitFilesCache, dependents, nestedDirsByProject: asked.nestedDirsByProject }
