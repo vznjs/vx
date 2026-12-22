@@ -960,7 +960,7 @@ function refuseNestedGlobs(
 ): void {
   for (const n of nodes.values()) {
     const inner = nested.get(n.projectName)
-    if (inner === undefined || inner.length === 0 || isGroupTask(n)) continue
+    if (inner === undefined || inner.length === 0) continue
     for (const side of ['inputs', 'outputs'] as const) {
       const globs = n.config[side]?.files
       // As the key reads a take-back: a literal folder is its tree.
