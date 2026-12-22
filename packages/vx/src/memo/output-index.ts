@@ -747,6 +747,37 @@ export class OutputIndex {
       }
     }
     if (stamps.size > 0) this.pendingStamps.set(hash, stamps)
+    // Another checkout re-saved the key since this one's save: its rows hold
+    // its files' times, and every dependant here read these files as moved.
+    if (saved !== undefined && current === undefined && !this.held.has(hash)) {
+      this.stamped.set(
+        hash,
+        saved.rows.map((r): StampedRow => {
+          if (r.path.endsWith('/') || r.mode === LINK_MODE) return r
+          const ws = r.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
+          const s = lstatOrAbsent(
+            ws
+              ? path.join(workspaceRoot, r.path.slice(WORKSPACE_OUTPUT_PREFIX.length))
+              : path.join(projectDir, r.path),
+          )
+          if (
+            s === undefined ||
+            s.size !== r.size ||
+            !modeMatches(s.mode, r.mode) ||
+            !(Math.abs(s.mtimeMs - r.mtimeMs) < 1 || secondOf(s.mtimeMs, r.mtimeMs)) ||
+            !(stampGrainMs(s.ctimeMs) === 0 || s.ctimeMs < now - racyWindowMs(s.ctimeMs, 0))
+          )
+            return r
+          return {
+            ...r,
+            ino: s.ino,
+            ctimeMs: Math.floor(s.ctimeMs),
+            stampMtimeMs: Math.floor(s.mtimeMs),
+          }
+        }),
+      )
+      return
+    }
     this.stamped.set(
       hash,
       rows.map((r): StampedRow => {
