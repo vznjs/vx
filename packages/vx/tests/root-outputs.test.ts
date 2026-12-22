@@ -18,7 +18,7 @@ import path from 'node:path'
 import { afterEach, expect, it } from 'bun:test'
 import { addProject, git, gitInitCommit, makeWorkspace } from './helpers/workspace.js'
 import { cleanOutputs, cleanWorkspaceOutputs, resolveOutputs } from '../src/cache/index.js'
-import { outputExcluded } from '../src/util/index.js'
+import { outputExcluded, relPosix } from '../src/util/index.js'
 import { BIN, vxSync } from './helpers/vx.js'
 
 const TIMEOUT = 60_000
@@ -249,7 +249,7 @@ it('a link whose target the other outputs name only in part is followed', async 
   await symlink('rel', path.join(root, 'current'))
   const found = async (...outputs: string[]) =>
     (await resolveOutputs({ projectDir: root, outputs, nestedProjectDirs: [] }))
-      .map((f) => path.relative(root, f))
+      .map((f) => relPosix(root, f))
       .sort()
   expect(await found('current', 'rel/*.txt')).toEqual([
     'current/a.txt',

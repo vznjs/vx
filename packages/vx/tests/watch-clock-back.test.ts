@@ -52,5 +52,5 @@ it('a cache dir on another file system lends no clock to the sources', () => {
   const cache = path.join(own, 'cache')
   mkdirSync(cache, { recursive: true })
   expect(sourceClockDir(cache, dir)).toBe(cache)
-  expect(sourceClockDir('/proc', dir)).toBe(own)
+  expect(sourceClockDir('/dev', dir)).toBe(own)
 })
