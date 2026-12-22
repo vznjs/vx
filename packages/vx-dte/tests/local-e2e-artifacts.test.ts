@@ -3,6 +3,7 @@
 // (local-e2e-fixture.ts).
 
 import { lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
@@ -125,7 +126,7 @@ it('brings a worker’s files home as made, and hands them to a dependant on ano
  * A remote cache over `store`, as a content-addressed one keeps it: first
  * write wins, and a write lands whole or not at all.
  */
-async function remote(store: string): Promise<void> {
+async function remote(store: string, adapter = 'local()'): Promise<void> {
   await mkdir(store, { recursive: true })
   const plugin = path.join(path.dirname(store), 'plugin')
   await mkdir(plugin, { recursive: true })
@@ -138,12 +139,12 @@ import { definePlugin } from ${JSON.stringify(CORE_INDEX)}
 import { dte } from ${JSON.stringify(DTE)}
 import { local } from ${JSON.stringify(LOCAL)}
 export default { plugins: [
-  dte({ workers: { linux: { machines: { small: { max: 2, cpu: 1, memory: '1GB' } } } }, adapter: local() }),
+  dte({ workers: { linux: { machines: { small: { max: 2, cpu: 1, memory: '1GB' } } } }, adapter: ${adapter} }),
   definePlugin({ dir: ${JSON.stringify(plugin)} }, { cache: () => ({
     has: async (h) => (existsSync(${at('h')}) ? {} : null),
     get: async (h) => (existsSync(${at('h')}) ? { body: new Blob([readFileSync(${at('h')})]), durationMs: 1 } : null),
     put: async (h, b) => {
-      if (existsSync(${at('h')})) return
+      if (existsSync(${at('h')})) return 'held'
       const tmp = ${at('h')} + '.' + process.pid + '.' + Math.random()
       writeFileSync(tmp, new Uint8Array(await b.arrayBuffer()))
       renameSync(tmp, ${at('h')})
@@ -210,6 +211,49 @@ it('lands a key two workers made at once as made, from the remote cache and from
     await rm(away, { recursive: true, force: true })
   }
 }, 180_000)
+
+// Two CI jobs of one commit both built the library, each its own (a random
+// chunk name). The other job's reached the cache first: this run's worker built
+// the app on its own one while the run brought home the other job's.
+it('ends with an app beside the library it was built on, when another job stored its own first', async () => {
+  const away = await mkdtemp(path.join(os.tmpdir(), 'vx-dte-pair-'))
+  try {
+    const at = (name: string) => JSON.stringify(path.join(away, name)).slice(1, -1)
+    await mkdir(path.join(root, 'pair'))
+    await writeFile(
+      path.join(root, 'pair/vx.config.mjs'),
+      `const inputs = { files: ['vx.config.mjs'] }
+export default { name: 'pair', tasks: {
+  lib: { exec: { command: 'mkdir -p lib && head -c 8 /dev/urandom | cksum > lib/id && if mkdir ${at('first')}; then until [ -e ${at('go')} ]; do sleep 0.05; done; fi' }, inputs, outputs: { files: ['lib/**'] }, cache: true },
+  app: { dependsOn: ['lib'], exec: { command: 'mkdir -p app && cat lib/id > app/loads' }, inputs, outputs: { files: ['app/**'] }, cache: true },
+} }
+`,
+    )
+    // Each worker with a store of its own, as on separate machines.
+    await remote(
+      path.join(away, 'store'),
+      '(({ spawn, ...rest }) => ({ ...rest, spawn: (a) => spawn({ ...a, cacheDir: undefined }) }))(local())',
+    )
+    const other = path.join(away, 'other')
+    Bun.spawnSync(['git', 'clone', '-q', root, other])
+    const run = start(root, ['pair#app'])
+    for (let i = 0; i < 1200 && !existsSync(path.join(away, 'first')); i++) await Bun.sleep(50)
+    const { VX_DTE_RUN: _, ...env } = process.env
+    const plain = Bun.spawnSync([process.execPath, CORE_BIN, 'run', 'pair#lib'], {
+      cwd: other,
+      env: { ...env, CI: 'true' },
+    })
+    expect([plain.exitCode, (await readdir(path.join(away, 'store'))).length]).toEqual([0, 1])
+    await writeFile(path.join(away, 'go'), '')
+    const { code, out } = await done(run)
+    expect([code, out]).toEqual([0, out])
+    const id = (dir: string, file: string) => readFile(path.join(dir, 'pair', file), 'utf8')
+    expect(await id(root, 'app/loads')).toBe(await id(root, 'lib/id'))
+    expect(await id(root, 'lib/id')).not.toBe(await id(other, 'lib/id'))
+  } finally {
+    await rm(away, { recursive: true, force: true })
+  }
+}, 90_000)
 
 // Under every download mode a remote-only task's files stay on the workers,
 // and a dependant run here reads this machine's own state.

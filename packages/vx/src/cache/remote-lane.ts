@@ -12,6 +12,7 @@ import {
   thrownMessage,
 } from '../util/index.js'
 import type { RemoteKeyTraffic, RemoteTraffic } from './cache.js'
+import type { Uploaded } from './layer.js'
 import type { ArtifactInfo, RemoteCacheLayer } from './layered-cache.js'
 
 /**
@@ -155,7 +156,7 @@ export class RemoteLane {
   private readonly uploadQueue: Array<() => Promise<void>> = []
   private activeUploads = 0
   private drainWaiters: Array<() => void> = []
-  /** Set by `stop()`: the run was stopped, so no upload starts and the drain waits on none. */
+  /** Set by `stop()`: no upload starts and the drain waits on none. */
   private stopped = false
   private onStop: () => void = () => {}
   private readonly stopping = new Promise<void>((resolve) => {
@@ -202,22 +203,22 @@ export class RemoteLane {
    * never breaks a run, and a `get` that never settled held its task and the
    * run forever. It bounds the wait for an answer; the body's bytes are
    * bounded apart, by the time between them (`endsOnStop`). The throw is a
-   * miss, said as every failure is; `'0ms'` bounds nothing.
+   * miss, said as every failure is; `'0ms'` bounds nothing. A layer whose server
+   * is there names its own bound (`answerMs`): one that starts on the first
+   * request answered after 4 s, and each hit asked meanwhile was run instead.
    */
   private bounded<T>(answer: Promise<T>): Promise<T> {
     const ms = teardownTimeoutMs()
     if (ms === 0) return answer
     let timer: ReturnType<typeof setTimeout> | undefined
     const late = new Promise<never>((_, reject) => {
-      timer = setTimeout(
-        () =>
-          reject(
-            new Stalled(
-              `get() did not answer within ${ms} ms (run.pluginTimeout) — degraded to a miss`,
-            ),
-          ),
-        ms,
-      )
+      const say = (after: string) =>
+        reject(new Stalled(`get() did not answer within ${after} — degraded to a miss`))
+      timer = setTimeout(() => {
+        const own = this.remote.answerMs
+        if (typeof own === 'number' && own > ms) timer = setTimeout(say, own - ms, `${own} ms`)
+        else say(`${ms} ms (run.pluginTimeout)`)
+      }, ms)
     })
     return Promise.race([answer, late]).finally(() => clearTimeout(timer))
   }
@@ -426,23 +427,23 @@ export class RemoteLane {
 
   /**
    * Queue a PUT in this remote's pool; `body` is asked for when the job starts.
-   * Resolves true once the remote holds `hash`. `absent`: no remote held it
-   * when the run asked.
+   * Resolves true once the remote took `hash`, `'held'` where it kept the copy it
+   * had. `absent`: no remote held it when the run asked.
    */
   upload(
     hash: string,
-    durationMs: number,
+    about: { durationMs: number; taskId?: string },
     body: () => Promise<{ body: Blob; release?: () => Promise<void> }>,
     tally: { count: number; bytes: number; ms: number; failed: number },
     absent = false,
-  ): Promise<boolean> {
+  ): Promise<Uploaded> {
     const key = this.trafficOf(hash)
     key.uploading++
     this.traffic.inFlight++
-    const { promise, resolve } = Promise.withResolvers<boolean>()
+    const { promise, resolve } = Promise.withResolvers<Uploaded>()
     this.uploadQueue.push(async () => {
       let release: (() => Promise<void>) | undefined
-      let holds = false
+      let holds: Uploaded = false
       try {
         if (this.stopped) return
         // A key whose bytes here did not read back is sent over them.
@@ -450,17 +451,19 @@ export class RemoteLane {
         const elsewhere = this.savedElsewhere.has(hash)
         const known = !distrusted && !elsewhere && (absent || this.absent.has(hash))
         if (!distrusted) {
-          if (this.held.has(hash)) return void (holds = true)
+          if (this.held.has(hash)) return void (holds = 'held')
           if (!known && (!this.read || elsewhere) && (await this.holds(hash)))
-            return void (holds = true)
+            return void (holds = 'held')
         }
         if (this.stopped) return
         const start = performance.now()
         const got = await body()
         release = got.release
         if (known) this.remote.missing?.(hash)
-        const meta = distrusted ? { durationMs, replace: true as const } : { durationMs }
-        if ((await this.asked('put', () => this.remote.put(hash, got.body, meta))) === false) return
+        const meta = distrusted ? { ...about, replace: true as const } : about
+        const put = await this.asked('put', () => this.remote.put(hash, got.body, meta))
+        if (put === false) return
+        if (put === 'held') return void (holds = 'held')
         holds = true
         tally.count++
         tally.bytes += got.body.size
@@ -484,7 +487,7 @@ export class RemoteLane {
     return promise
   }
 
-  /** Settles when the run is stopped. */
+  /** Settles when the run is stopped (`stopReads`). */
   get whenStopped(): Promise<void> {
     return this.stopping
   }
@@ -498,14 +501,19 @@ export class RemoteLane {
     await new Promise<void>((resolve) => this.drainWaiters.push(resolve))
   }
 
+  /** The run was stopped: it waits on no read. */
+  stopReads(): void {
+    this.onStop()
+  }
+
   /**
-   * The run was stopped: queued uploads never start and the drain stops waiting
-   * on ones in flight, which a plugin cannot be asked to cancel. A slow remote
-   * must not hold a stopped run past the signal's exit bound.
+   * Queued uploads never start and the drain stops waiting on ones in flight,
+   * which a plugin cannot be asked to cancel. A slow remote must not hold a
+   * stopped run past the signal's exit bound.
    */
   stop(): void {
     this.stopped = true
-    this.onStop()
+    this.stopReads()
     for (const resolve of this.drainWaiters.splice(0)) resolve()
   }
 

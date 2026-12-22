@@ -11,6 +11,7 @@ import {
 import path from 'node:path'
 import {
   Cache,
+  hasIndex,
   historyRetentionMs,
   holdCacheDir,
   holdStore,
@@ -433,9 +434,9 @@ async function clearHeld(
     return refuse('cache clean', args, err.message, errorCode(err))
   }
   const self = dir === null ? undefined : path.resolve(dir)
-  if (dir !== null && existsSync(path.join(dir, 'cache.db'))) {
-    // An index SQLite cannot read is what its own refusal sends here to
-    // clear: today's store stands in for the one it recorded.
+  if (dir !== null && hasIndex(dir, 'cache')) {
+    // An index that does not open (damaged, or the disk is full, which this
+    // frees) names no store: today's stands in for the one it recorded.
     let store: string | undefined = storeRoot ?? undefined
     try {
       // No store root: given today's, the index answers with it, never
@@ -443,8 +444,8 @@ async function clearHeld(
       const cache = new Cache(dir, undefined, undefined, undefined, 'preview')
       store = cache.storeDir
       cache.close()
-    } catch (err) {
-      if (!isUserError(err)) throw err
+    } catch {
+      // quiet: whatever is wrong with it goes with the clear
     }
     targets.push(dir)
     // The index is a file in the checkout (committed, or restored from a CI
@@ -464,9 +465,11 @@ async function clearHeld(
     // A folder there with no store.db is not a store and stays.
     for (const id of ids) {
       const store = path.join(stores!, id)
-      if (isStore(store)) targets.push(store)
+      if (isStore(store) || LEFTOVER.test(id)) targets.push(store)
     }
   }
+  // What a clean killed while it deleted left of these stores.
+  targets.push(...targets.filter((t) => t !== dir).map((t) => t + REMOVING))
   // `cache.dir: '.vx'` (or the root) would take the workspace config and
   // the lock with it.
   const dotVx = path.join(root, '.vx')
@@ -532,7 +535,9 @@ async function clearHeld(
     const holds: (() => void)[] = []
     const asides: string[] = []
     try {
-      for (const t of [...doomed].sort()) {
+      // A leftover is nobody's: no run opens it, so nothing is held or renamed.
+      const leftover = (t: string): boolean => LEFTOVER.test(path.basename(t))
+      for (const t of doomed.filter((d) => !leftover(d)).sort()) {
         holds.push(await holdStore(t, waiting))
         if (t === shared) holds.push(await holdCacheDir(t, 'exclusive', waiting))
       }
@@ -543,7 +548,7 @@ async function clearHeld(
           // after it. Deleted where it stood, a run in another checkout
           // opening it mid-delete made a store.db there that the delete then
           // took, with the entry the run saved.
-          const aside = e === t && t !== self ? moveAside(t) : undefined
+          const aside = e === t && t !== self && !leftover(t) ? moveAside(t) : undefined
           if (aside !== undefined) asides.push(aside)
           else kept.push(...removeWhatCan(e))
         }
@@ -583,9 +588,13 @@ async function clearHeld(
   return 0
 }
 
+/** What `moveAside` names a store it is deleting: the store's id, then this. */
+const REMOVING = '.removing'
+const LEFTOVER = /^[0-9a-f]{16}\.removing$/
+
 /** `dir` renamed beside itself, over a crashed clean's leftover, or undefined where it cannot be. */
 function moveAside(dir: string): string | undefined {
-  const aside = `${dir}.removing`
+  const aside = dir + REMOVING
   try {
     rmSync(aside, { recursive: true, force: true })
     renameSync(dir, aside)
@@ -606,7 +615,7 @@ function removeWhatCan(p: string): string[] {
     return []
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code
-    if (code !== 'EACCES' && code !== 'EPERM' && code !== 'ENOTEMPTY') throw err
+    if (code !== 'EACCES' && code !== 'EPERM' && code !== 'ENOTEMPTY' && code !== 'EBUSY') throw err
   }
   let left: string[] = []
   try {
@@ -621,8 +630,9 @@ function removeWhatCan(p: string): string[] {
   try {
     rmSync(p, { recursive: true, force: true })
     return []
-  } catch {
-    return [p]
+  } catch (err) {
+    // A mount point (a container's cache volume) stays, and is empty: clean.
+    return (err as NodeJS.ErrnoException).code === 'EBUSY' ? [] : [p]
   }
 }
 
@@ -643,6 +653,6 @@ function isStore(stored: string): boolean {
   return (
     path.basename(path.dirname(dir)) === 'stores' &&
     path.basename(path.dirname(path.dirname(dir))) === 'vx' &&
-    existsSync(path.join(dir, 'store.db'))
+    hasIndex(dir, 'store')
   )
 }

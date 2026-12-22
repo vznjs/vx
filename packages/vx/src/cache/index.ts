@@ -20,6 +20,7 @@ export {
   cachePolicyEnvRefusal,
   cachesNothing,
   flushMemos,
+  hasIndex,
   historyFiles,
   holdCacheDir,
   holdStore,
@@ -40,7 +41,6 @@ export {
   vxCacheEntries,
   makeIgnoredCacheDir,
 } from './cache.js'
-export { encodeEntryInputs } from './save.js'
 export { historyRetentionMs } from './prune.js'
 export { ABSENT_INPUT, absentOr, CACHE_VERSION, foldHead } from './key-fold.js'
 export {

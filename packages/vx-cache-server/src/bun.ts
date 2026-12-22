@@ -4,9 +4,9 @@
 
 import { parseArgs } from 'node:util'
 import { oidcAuth, parseAllow, Refusal, statusLine } from '@vzn/vx-devtools'
-import { isCount } from './protocol.js'
+import { isCount, parseDuration } from './protocol.js'
 import { createCacheServer, DEFAULT_LIMITS, limitsFrom } from './server.js'
-import type { Blobs } from './store.js'
+import type { Blobs, Held } from './store.js'
 
 const USAGE = `usage: vx-cache-server [--port 8080] [--host 0.0.0.0]
   ALLOW           who may take part, space separated, each issuer:owner/repo:workflow
@@ -53,6 +53,9 @@ export function s3Blobs(client: Bun.S3Client): Blobs {
     }
     if (!res.ok) {
       const said = method === 'GET' ? await res.text() : (await res.body?.cancel(), await why(name))
+      // S3 answers an object it lacks 403 to a key without s3:ListBucket; one
+      // that may not read at all then misses, and its upload names the refusal.
+      if (res.status === 403 && /<Code>AccessDenied<\/Code>/.test(said)) return null
       throw new Error(`the bucket answered ${method} ${res.status}${reasonOf(said)}`)
     }
     return res
@@ -70,18 +73,20 @@ export function s3Blobs(client: Bun.S3Client): Blobs {
       return ''
     }
   }
-  /** Its size, off a HEAD: null when the bucket has none. */
-  const sizeOf = async (name: string): Promise<number | null> => {
+  /** What a HEAD says of it: null when the bucket has none. */
+  const headOf = async (name: string): Promise<Held | null> => {
     const res = await ask(name, 'HEAD')
     if (res === null) return null
     // Number(null) is 0: a HEAD naming no length is no size, not an empty artifact.
     const length = res.headers.get('content-length')
     const size = length === null || length.trim() === '' ? Number.NaN : Number(length)
     if (!isCount(size)) throw new Error('the bucket answered HEAD with no Content-Length')
-    return size
+    return { size, ...durationIn(res) }
   }
+  /** The HEADs on their way, shared by every check that asks meanwhile. */
+  const asking = new Map<string, Promise<Held | null>>()
   return {
-    async put(name, body, size) {
+    async put(name, body, size, durationMs) {
       let seen = 0
       const counted = body.pipeThrough(
         new TransformStream<Uint8Array, Uint8Array>({
@@ -95,24 +100,65 @@ export function s3Blobs(client: Bun.S3Client): Blobs {
           },
         }),
       )
-      await client.write(name, new Response(counted))
+      // Not `client.write`: Bun's S3 client reads the body to its end without
+      // waiting for the bucket, so a server held every upload in memory.
+      const res = await fetch(client.presign(name, { method: 'PUT' }), {
+        method: 'PUT',
+        body: counted,
+        headers: {
+          'content-length': String(size),
+          'content-type': `${BINARY}${durationMs === undefined ? '' : `${DURATION}${durationMs}`}`,
+        },
+      })
+      if (!res.ok)
+        throw new Error(`the bucket answered PUT ${res.status}${reasonOf(await res.text())}`)
+      await res.body?.cancel()
+      // One asked before these bytes landed says there are none.
+      asking.delete(name)
     },
     async get(name) {
       const res = await ask(name, 'GET')
       if (res === null) return null
       const length = res.headers.get('content-length')
       const named = length === null || length.trim() === '' ? Number.NaN : Number(length)
-      if (isCount(named)) return { body: res.body ?? new Blob([]).stream(), size: named }
+      if (isCount(named))
+        return { body: res.body ?? new Blob([]).stream(), size: named, ...durationIn(res) }
       // Sent chunked: Number(null) named it 0 bytes in vx-size, and a client
       // holding the download to that read every one as a miss.
       await res.body?.cancel()
-      const size = await sizeOf(name)
-      if (size === null) return null
+      const held = await headOf(name)
+      if (held === null) return null
       const again = await ask(name, 'GET')
-      return again === null ? null : { body: again.body ?? new Blob([]).stream(), size }
+      return again === null ? null : { body: again.body ?? new Blob([]).stream(), ...held }
     },
-    size: sizeOf,
+    // A push starts a matrix of jobs that all ask about the same keys at once:
+    // ten jobs of 3,000 sent 60,000 HEADs, and the last check took 7 s.
+    head: (name, bucket) => {
+      if (bucket === true) return headOf(name)
+      const known = asking.get(name)
+      if (known !== undefined) return known
+      const asked = headOf(name).finally(() => {
+        if (asking.get(name) === asked) asking.delete(name)
+      })
+      asking.set(name, asked)
+      return asked
+    },
   }
+}
+
+const BINARY = 'application/octet-stream'
+/**
+ * The task's time, kept as a parameter of the object's Content-Type: a
+ * presigned upload may carry one, where S3 refuses an `x-amz-meta-*` header
+ * its signature does not name, and Bun signs none.
+ */
+const DURATION = '; vx-duration-ms='
+
+function durationIn(res: Response): { durationMs?: number } {
+  const type = res.headers.get('content-type') ?? ''
+  const at = type.indexOf(DURATION)
+  const durationMs = at < 0 ? undefined : parseDuration(type.slice(at + DURATION.length))
+  return durationMs === undefined ? {} : { durationMs }
 }
 
 /** ` <Code>: <Message>` of an S3 error document, or nothing. */
@@ -135,7 +181,15 @@ export function listen(
   hostname: string,
   port: number,
 ): Bun.Server<undefined> {
-  return Bun.serve({ hostname, port, maxRequestBodySize: Number.MAX_SAFE_INTEGER, fetch })
+  return Bun.serve({
+    hostname,
+    port,
+    maxRequestBodySize: Number.MAX_SAFE_INTEGER,
+    // Over the client's own 30 s: Bun's 10 s hung up on a request whose bucket
+    // took longer to start its answer.
+    idleTimeout: 60,
+    fetch,
+  })
 }
 
 function main(argv: string[]): void {

@@ -93,6 +93,7 @@ import {
   isOutOfFds,
   isUserError,
   SecretBroker,
+  teardownTimeoutMs,
   thrownMessage,
   owedIfStranded,
   relPosix,
@@ -512,6 +513,9 @@ function detachOnStop(held: HeldPersistent, detach: () => void): HeldPersistent 
   }
 }
 
+/** A stopped run's time for its finished tasks' uploads, where `run.pluginTimeout` is off. */
+const STOPPED_UPLOADS_MS = 3_000
+
 /** Thrown out of a load that waited for the run lock, to load again holding it. */
 const LOADED_BEFORE_WAIT = new Error('loaded before the run lock was free')
 
@@ -866,10 +870,13 @@ async function runOnBus(
     held: signals.held,
     ...(terminal !== null ? { drained: () => terminal.drained() } : {}),
     teardowns: prepared.plugins.filter((p) => p.teardown).length,
-    onStop: () => {
+    onStop: (reason) => {
       log.runStop?.()
       stopRuntimeProbes(hashCache.runtime, hashCache.workspaceRuntime)
-      cache.stopUploads?.()
+      // What finished goes out once the sweep has judged it (`vx:uploads`); an
+      // interrupted watch cycle starts its next one at once.
+      if (reason === CYCLE_INTERRUPT) cache.stopUploads?.()
+      else cache.stopReads?.()
       keeper?.stop()
     },
   })
@@ -1207,6 +1214,7 @@ async function runOnBus(
     // execution. The layer ingests hits locally and dedups, so execute-task's
     // `cache.get` awaits the in-flight promise (one GET per key).
     let prefetchDone: Promise<void> = Promise.resolve()
+    const graphDone = Promise.withResolvers<void>()
     /** `--profile`'s run events beside the tasks: the cache probe's. */
     const runSpans: Record<string, unknown>[] = []
     // A remote that is read answers which tasks it holds: demand settles
@@ -1232,6 +1240,7 @@ async function runOnBus(
           concurrency: options.downloadConcurrency ?? networkConcurrency(),
           remoteRead: policy.remoteRead,
           remoteWrite: policy.remoteWrite,
+          ended: graphDone.promise,
           spans: options.profile === undefined ? undefined : runSpans,
         }),
       )
@@ -1833,6 +1842,8 @@ async function runOnBus(
     await trailing.settle()
     for (const l of trailing.lost)
       warnOf(log)(`[vx] ${l.id} ran, and its files did not come back to this machine: ${l.message}`)
+    // A stopped task's process may still write in its grace.
+    if (stop.signal.aborted) await stop.aborting?.catch(() => {})
     // Every save has landed: the inputs under them, once more (upstream-inputs.ts).
     const removed = await keyedTasks.sweep(scope, log, (askers) =>
       movedProbes([hashCache.runtime, hashCache.workspaceRuntime], askers),
@@ -1876,7 +1887,6 @@ async function runOnBus(
       (!stop.signal.aborted || stop.signal.reason === CYCLE_INTERRUPT)
     // A stop already signalled every server once and waits out its grace:
     // a SIGTERM here, while a server ran its cleanup, cut it short.
-    if (stop.signal.aborted) await stop.aborting?.catch(() => {})
     await Promise.all(servers.stopping)
     const { keepAlive, crashed: crashedPersistent } = await disposeServers({
       registry: persistentRegistry,
@@ -2098,8 +2108,22 @@ async function runOnBus(
     // settle. Deferred saves have all settled: the scheduler finishes a task
     // only once its save landed.
     await step('vx:uploads', async () => {
+      graphDone.resolve()
       await prefetchDone
-      await Promise.all([cache.drainUploads?.(), keeper?.settled()])
+      // A cancelled CI job's finished tasks were run again by the next one: a
+      // stop sends them too, for as long as a CI waits before it kills.
+      let late: ReturnType<typeof setTimeout> | undefined
+      const bound = (): void => {
+        late = setTimeout(() => cache.stopUploads?.(), teardownTimeoutMs() || STOPPED_UPLOADS_MS)
+      }
+      if (stop.signal.aborted) bound()
+      else stop.signal.addEventListener('abort', bound, { once: true })
+      try {
+        await Promise.all([cache.drainUploads?.(), keeper?.settled()])
+      } finally {
+        stop.signal.removeEventListener('abort', bound)
+        clearTimeout(late)
+      }
     })
     // The run ends once its uploads have: the footer is printed after them, and
     // a slow remote's drain read as no time at all (a 6.4 s run said 3.2 s).

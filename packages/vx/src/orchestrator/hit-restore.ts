@@ -486,6 +486,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         files: outputs,
         workspaceFiles: wsOutputs,
         ...(absent !== undefined ? { absent } : {}),
+        ...datedAt(args),
       })
       if (leftovers !== undefined && leftovers.rels.length > 0) {
         await cleanOutputPaths({
@@ -623,6 +624,30 @@ function heldFor(args: ExecuteArgs): Held | undefined {
   const held = readUpstreamHeld(args)
   heldOf.set(args, held)
   return held
+}
+
+/** The moment a run's hits are dated, and the tasks dated later than it, by run. */
+const datesOf = new WeakMap<object, { at: number; late: Set<string> }>()
+
+/**
+ * What a hit's files are dated: the run's first restore, the same for every
+ * hit, as a dependency restored beside its dependant must not come out newer.
+ * That moment is after the run took its lock, so later than any file an
+ * earlier run wrote (`tests/restore-mtime.test.ts`). Under a dependency that
+ * ran since, or was itself dated so, it is now.
+ */
+function datedAt(args: ExecuteArgs): { datedAt?: number } {
+  let dates = datesOf.get(args.run)
+  if (dates === undefined) datesOf.set(args.run, (dates = { at: Date.now(), late: new Set() }))
+  const { at, late } = dates
+  const isLate = (o: TaskOutcome): boolean =>
+    o.groupUpstream !== undefined
+      ? o.groupUpstream.some(isLate)
+      : !isCacheHit(o.status) || late.has(o.node.id)
+  // A hit restored before its dependencies ended has none of them yet.
+  if (!args.upstream.some((o) => o !== undefined && isLate(o))) return { datedAt: at }
+  late.add(args.node.id)
+  return {}
 }
 
 /** The upstream outcomes each task of a run with an overlapping pair saw, by run, then task id. */

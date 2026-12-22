@@ -56,7 +56,7 @@ beforeEach(() => {
 
 it('asks R2 again on 10001 and 10058', async () => {
   const f = fixture([r2Error(10058), r2Error(10001)])
-  expect(await f.blobs.size('a/b/c/d')).toBe(5)
+  expect(await f.blobs.head('a/b/c/d')).toEqual({ size: 5 })
   expect(f.calls).toEqual(['head', 'head', 'head'])
   const g = fixture([r2Error(10001)])
   const got = await g.blobs.get('a/b/c/d')
@@ -69,10 +69,10 @@ it('asks R2 again on 10001 and 10058', async () => {
 
 it('fails after three tries, and on any other error at once', async () => {
   const f = fixture([r2Error(10001), r2Error(10001), r2Error(10001)])
-  await expect(f.blobs.size('a/b/c/d')).rejects.toThrow('(10001)')
+  await expect(f.blobs.head('a/b/c/d')).rejects.toThrow('(10001)')
   expect(f.calls).toEqual(['head', 'head', 'head'])
   const g = fixture([new Error('head: Object name not valid (10020)')])
-  await expect(g.blobs.size('a/b/c/d')).rejects.toThrow('(10020)')
+  await expect(g.blobs.head('a/b/c/d')).rejects.toThrow('(10020)')
   expect(g.calls).toEqual(['head'])
 })
 

@@ -18,7 +18,15 @@ import {
   writeFileSync,
 } from 'node:fs'
 import path from 'node:path'
-import { closeDb } from '../index-db/index.js'
+import {
+  closeDb,
+  indexFileIn,
+  type IndexKind,
+  indexNames,
+  isSharedIndex,
+  openNamed,
+  soleName,
+} from '../index-db/index.js'
 import {
   DOT_VX_GITIGNORE,
   IGNORE_ALL,
@@ -48,10 +56,7 @@ const OLD_STAMPS = /^config-stamps\.json(\.\d+\.tmp)?$/
 
 /** What vx writes in a cache directory besides its artifacts. */
 const VX_CACHE_NAMES = new Set([
-  'cache.db',
-  'cache.db-wal',
-  'cache.db-shm',
-  'cache.db-journal',
+  ...indexNames('cache'),
   DIR_LOCK,
   // Every other record vx keeps lives in cache.db, and the config bundle
   // always in `.vx/cache/compiled`, so any directory here is the user's.
@@ -98,7 +103,9 @@ export function vxCacheEntries(cacheDir: string): string[] {
 export function openCacheDir(
   cacheDir: string,
   workspaceRoot?: string,
-  index = 'cache.db',
+  kind: IndexKind = 'cache',
+  /** `indexFileIn` of the two, where the caller asked already. */
+  file?: string,
 ): string | null {
   const [ignore, ignoreText] = ignoreFileFor(cacheDir)
   try {
@@ -110,7 +117,7 @@ export function openCacheDir(
     return null
   }
   try {
-    accessSync(path.join(cacheDir, index), constants.W_OK)
+    accessSync(file ?? indexFileIn(cacheDir, kind), constants.W_OK)
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code
     // A FILE at `cacheDir` passed the `access` above; mkdir names it.
@@ -118,7 +125,7 @@ export function openCacheDir(
     if (code !== 'ENOENT') return errorText(err)
     refuseManifestDir(cacheDir, workspaceRoot)
   }
-  if (index === 'cache.db') refuseForeignCacheDir(cacheDir, workspaceRoot)
+  if (kind === 'cache') refuseForeignCacheDir(cacheDir, workspaceRoot)
   writeIgnore(ignore, ignoreText)
   return null
 }
@@ -161,7 +168,7 @@ export function storeBlocked(
         if (refused !== null) return refused
       }
     }
-    if (make) return openCacheDir(storeDir, undefined, 'store.db')
+    if (make) return openCacheDir(storeDir, undefined, 'store')
     try {
       accessSync(storeDir, constants.W_OK)
     } catch (err) {
@@ -169,7 +176,7 @@ export function storeBlocked(
       return mkdirBlocked(storeDir, true)
     }
     try {
-      accessSync(path.join(storeDir, 'store.db'), constants.W_OK)
+      accessSync(indexFileIn(storeDir, 'store'), constants.W_OK)
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return errorText(err)
       refuseManifestDir(storeDir, undefined)
@@ -178,6 +185,11 @@ export function storeBlocked(
   } catch (err) {
     return errorText(err)
   }
+}
+
+/** Whether `dir` holds an index of `kind`, this machine's or another's. */
+export function hasIndex(dir: string, kind: IndexKind): boolean {
+  return indexNames(kind).some((n) => n.endsWith('.db') && existsSync(path.join(dir, n)))
 }
 
 /** Why `mkdir` (`-p` with `recursive`) of `dir` would fail, asked without making it. */
@@ -330,7 +342,7 @@ function refuseManifestDir(cacheDir: string, workspaceRoot: string | undefined):
 }
 
 // What vx itself leaves in a cache directory before or beside its index.
-const VX_OWN = new Set([DIR_LOCK, 'cache.db', 'cache.db-wal', 'cache.db-shm', 'compiled'])
+const VX_OWN = new Set([DIR_LOCK, ...indexNames('cache'), 'compiled'])
 
 // What marks a project or workspace directory: a vx config, the workspace file,
 // or a package manifest.
@@ -403,13 +415,17 @@ function errorText(err: unknown): string {
  * delete store.db under a run in another. A run holds the store open from its
  * run lock to its end, and in WAL every connection keeps a shared lock: SQLite
  * grants an exclusive one only to a sole holder. The run path pays nothing.
+ * Without WAL (`isSharedIndex`) an idle connection holds no lock, so there a
+ * run holds `STORE_LOCK` (`joinStore`).
  */
 export async function holdStore(
   storeDir: string,
   log: (line: string) => void,
 ): Promise<() => void> {
-  const file = path.join(storeDir, 'store.db')
-  if (!existsSync(file)) return () => {}
+  const index = indexFileIn(storeDir, 'store')
+  if (!existsSync(index)) return () => {}
+  const shared = isSharedIndex(index)
+  const file = shared ? path.join(storeDir, STORE_LOCK) : index
   const started = performance.now()
   let said = false
   for (;;) {
@@ -417,7 +433,7 @@ export async function holdStore(
     try {
       // Never made here: a clean that won the store deletes it, and this
       // one then has nothing to wait for.
-      db = new Database(file, { readwrite: true, create: false })
+      db = openNamed(shared ? soleName(file) : file, shared)
       db.exec('PRAGMA busy_timeout = 0')
       db.exec('PRAGMA locking_mode = EXCLUSIVE')
     } catch {
@@ -440,6 +456,26 @@ export async function holdStore(
     }
     // Jittered: two waiters trying in step would each meet the other's try.
     await Bun.sleep(25 + Math.random() * 50)
+  }
+}
+
+/** What a run holds shared in a store kept without WAL (`holdStore`). */
+const STORE_LOCK = 'store.lock'
+
+/**
+ * A run's hold on a store kept without WAL, until it is closed; a clean's hold
+ * answers SQLITE_BUSY, as the store's own file does under WAL.
+ */
+export function joinStore(storeDir: string): Database {
+  const db = new Database(path.join(storeDir, STORE_LOCK))
+  try {
+    db.exec('PRAGMA busy_timeout = 1000')
+    db.exec('BEGIN')
+    db.query('SELECT count(*) FROM sqlite_master').get()
+    return db
+  } catch (err) {
+    closeDb(db)
+    throw err
   }
 }
 
@@ -470,7 +506,7 @@ export async function holdCacheDir(
     let before: Stats
     try {
       let seen = statOrAbsent(file)
-      if (seen === undefined && !existsSync(path.join(dir, 'cache.db'))) {
+      if (seen === undefined && !existsSync(indexFileIn(dir, 'cache'))) {
         if (mode === 'exclusive') return () => {}
         // The run makes the index next and must hold it, or a clean elsewhere
         // deletes it under the run. A directory the open refuses a first index
@@ -491,7 +527,7 @@ export async function holdCacheDir(
         seen = statSync(file)
       }
       before = seen
-      db = new Database(file)
+      db = openNamed(mode === 'exclusive' ? soleName(file) : file, true)
       db.exec('PRAGMA busy_timeout = 0')
     } catch {
       return () => {}

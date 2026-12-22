@@ -1,6 +1,9 @@
 @vzn/vx-cache ACTIONS_ID_TOKEN_REQUEST_TOKEN
 @vzn/vx-cache ACTIONS_ID_TOKEN_REQUEST_URL
 @vzn/vx-cache GITHUB_ACTIONS
+@vzn/vx-cache GITHUB_EVENT_NAME
+@vzn/vx-cache GITHUB_EVENT_PATH
+@vzn/vx-cache GITHUB_REPOSITORY
 @vzn/vx-cache GITLAB_CI
 @vzn/vx-cache VX_CACHE_TOKEN
 @vzn/vx-cache VX_CACHE_URL
@@ -78,6 +81,9 @@
 @vzn/vx-history ACTIONS_ID_TOKEN_REQUEST_TOKEN
 @vzn/vx-history ACTIONS_ID_TOKEN_REQUEST_URL
 @vzn/vx-history GITHUB_ACTIONS
+@vzn/vx-history GITHUB_EVENT_NAME
+@vzn/vx-history GITHUB_EVENT_PATH
+@vzn/vx-history GITHUB_REPOSITORY
 @vzn/vx-history GITLAB_CI
 @vzn/vx-history VX_HISTORY_TOKEN
 @vzn/vx-history VX_HISTORY_URL

@@ -5,6 +5,7 @@ import { existsSync, linkSync, renameSync, utimesSync } from 'node:fs'
 import { lstat, mkdir, readdir, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import {
+  assertWritten,
   UserError,
   diskBytes,
   formatBytes,
@@ -42,9 +43,11 @@ import {
   zstdContentSize,
   zstdEncoder,
 } from './zstd.js'
+import { isIndexLocked } from '../index-db/index.js'
 import { WalCheckpointer } from './checkpointer.js'
 import { declaredName, treePlan, usageOfEntry } from './restore.js'
 import {
+  BUSY_TIMEOUT_MS,
   NO_INDEX,
   StoreIndex,
   guard,
@@ -58,23 +61,14 @@ import {
 /** SQLite's own default, back on a connection whose checkpoint thread failed. */
 const WAL_AUTOCHECKPOINT = 1000
 
-/**
- * An entry's key components as its one `entry_inputs` row: JSON `[kind, name,
- * hash]` triples in (kind, name) order, the first of a repeat kept.
- */
-export function encodeEntryInputs(components: readonly TaskInputComponent[]): string {
-  const byId = new Map<string, TaskInputComponent>()
-  for (const c of components) {
-    const id = `${c.kind}\0${c.name}`
-    if (!byId.has(id)) byId.set(id, c)
-  }
-  const ids = [...byId.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
-  return JSON.stringify(
-    ids.map((id) => {
-      const c = byId.get(id)!
-      return [c.kind, c.name, c.hash]
-    }),
-  )
+/** An entry's key components as its one `entry_inputs` row (`key-rows.ts`). */
+function insertInputs(
+  ix: StoreIndex,
+  hash: string,
+  components: readonly TaskInputComponent[],
+): void {
+  const kept = ix.entryKeyRows.keep(components)
+  ix.insertEntryInput.run(hash, kept.components, kept.files)
 }
 
 /** The lstats `treeBytes` has in flight at once. */
@@ -278,7 +272,7 @@ export function recordInputs(
   components: readonly TaskInputComponent[],
 ): void {
   if (!ix.write || components.length === 0) return
-  ix.insertEntryInput.run(hash, encodeEntryInputs(components))
+  ix.db.transaction(() => insertInputs(ix, hash, components)).immediate()
 }
 
 export function localWritesEnabled(ix: StoreIndex): boolean {
@@ -371,7 +365,10 @@ export async function ingest(
     if (length > cap) throw past()
     if (body instanceof Blob) {
       if (length <= held && held > 0) small = await body.bytes()
-      else await Bun.write(tmpPath, body)
+      else {
+        await Bun.write(tmpPath, body)
+        await assertWritten(tmpPath)
+      }
     } else {
       let source = body.body
       if (source === null) small = new Uint8Array(0)
@@ -396,6 +393,7 @@ export async function ingest(
           }),
         )
         await Bun.write(tmpPath, new Response(counted ?? null))
+        await assertWritten(tmpPath)
       }
     }
   } catch (err) {
@@ -538,6 +536,12 @@ export async function packArtifactToTemp(
     throw err
   }
   await sink.end()
+  try {
+    await assertWritten(tmpPath)
+  } catch (err) {
+    await unlink(tmpPath).catch(() => undefined)
+    throw err
+  }
   return { tmpPath }
 }
 
@@ -699,7 +703,8 @@ export async function writeArtifactAndIndex(
     const endWrite = span('save: write temp')
     // A failed write leaves the temp, an orphan only an hour on. Off this
     // thread even when small: creating the file on the main thread cost more.
-    await writeFile(temp, compressed).catch(async (err: unknown) => {
+    const written = writeFile(temp, compressed).then(() => assertWritten(temp))
+    await written.catch(async (err: unknown) => {
       await unlink(temp).catch(() => undefined)
       throw err
     })
@@ -813,7 +818,6 @@ export async function writeArtifactAndIndex(
   const deleteStdout = ix.deleteStdout
   const outputs = ix.outputs
   let outputBytes = 0
-  const insertEntryInput = ix.insertEntryInput
   const inputComponents = meta.inputComponents
   // The artifact goes live INSIDE the IMMEDIATE write transaction: renamed
   // first and indexed after, a failed commit left bytes beside the previous
@@ -890,7 +894,7 @@ export async function writeArtifactAndIndex(
     // INSERT OR IGNORE: identical inputs derive this same hash, so a
     // re-save's row is identical — keep the first, skip the rest.
     if (inputComponents !== undefined && inputComponents.length > 0) {
-      insertEntryInput.run(hash, encodeEntryInputs(inputComponents))
+      insertInputs(ix, hash, inputComponents)
     }
   }
   const endTx = span('save: index tx')
@@ -930,6 +934,9 @@ export function indexInBatch(ix: StoreIndex, write: () => void): Promise<void> {
   })
 }
 
+/** A write's wait once a save of this run has waited `BUSY_TIMEOUT_MS` in vain. */
+const STUCK_LOCK_TIMEOUT_MS = 50
+
 export function flushIndex(ix: StoreIndex): void {
   const batch = ix.indexQueue
   if (batch.length === 0) return
@@ -962,8 +969,18 @@ export function flushIndex(ix: StoreIndex): void {
       })
       .immediate()
   } catch (err) {
+    // Waited out once: whoever holds the lock is stuck, and every later save of
+    // the run waited as long again (200 tasks took 178 s for 2 s).
+    if (!ix.lockStuck && isIndexLocked(err)) {
+      ix.lockStuck = true
+      ix.db.exec(`PRAGMA busy_timeout = ${STUCK_LOCK_TIMEOUT_MS}`)
+    }
     for (let i = 0; i < batch.length; i++) batch[i]!.settle(failed.get(i) ?? err)
     return
+  }
+  if (ix.lockStuck) {
+    ix.lockStuck = false
+    ix.db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
   }
   if (ix.checkpoints === 'armed') startCheckpointer(ix)
   for (let i = 0; i < batch.length; i++) batch[i]!.settle(failed.get(i))

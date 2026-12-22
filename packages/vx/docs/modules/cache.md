@@ -62,6 +62,8 @@ the `history` module's (history.md), and the tables `index-db`'s
 - `prune.ts` — `prune` / `stats` / `orphanStats`: eviction, orphans,
   and the history retention (`historyRetentionMs`, 30 days by default;
   `vx cache clean` names it).
+- `last-boot.ts` — the first open after another boot: drops what a power
+  cut may have left with its size and dates and no bytes.
 - `cache-dir.ts` — the directory itself: made private, its `*` ignore,
   the manifests and the locks a clean takes (`holdCacheDir`, `holdStore`).
 - `cache.ts` — the `Cache` class: it opens a `StoreIndex` and delegates
@@ -97,7 +99,8 @@ export interface CacheLayer {
   markRemoteAbsent?(hashes: Iterable<string>): void
   probeBeforeUpload?(hashes: Promise<readonly string[]>): void // `--force`: one batch probe per remote written but not read; a key it holds is not uploaded
   drainUploads?(): Promise<void> // await the background write-through uploads
-  stopUploads?(): void // a stopped run: start no more uploads, and let drainUploads resolve now
+  stopReads?(): void // a stopped run: give up every remote read
+  stopUploads?(): void // start no more uploads, and let drainUploads resolve now
   key(input: CacheKeyInput): Promise<string>
   get(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
   getSaved?(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null> // past the read policy: an entry this run's agent saved; a failed download asked again (savedDownloadBudgetMs)
@@ -373,9 +376,6 @@ export function indexDb(cache: Cache): Database
 // it cannot write keeps no history).
 export function valueDigest(cache: Cache): (value: string) => string
 export function indexWritable(cache: Cache): boolean
-// An entry's key rows as its one `entry_inputs` row; the history keeps an
-// uncached run's the same way (`key_inputs`).
-export function encodeEntryInputs(components: readonly TaskInputComponent[]): string
 // What such a reader throws for `err`: a page SQLite cannot read is the
 // open's own refusal, naming the file (`vx last`, `vx why`).
 export function indexError(cache: Cache, err: unknown): unknown
@@ -410,6 +410,7 @@ export function taskEntryHashes(layer: CacheLayer, taskId: string): string[] // 
 // ignore): all a clear of a dir the user named may delete (item 968).
 // `cache.lock` is last, so a clear deletes it last: a waiting run takes a
 // missing lock as the clear's end.
+export function hasIndex(dir: string, kind: IndexKind): boolean // it holds a cache or store index, whichever its file system takes
 export function vxCacheEntries(cacheDir: string): string[]
 // Make a cache dir and its ignore file before any index opens (`vx
 // watch`'s clock); a `*` only into a named dir it made.
@@ -626,7 +627,12 @@ SQLite stores metadata, and the small artifacts above:
   nx#28608); a warm open reads and takes no lock.
 
 WAL mode is on (`PRAGMA journal_mode = WAL`) for non-blocking readers
-during writes.
+during writes, on a local disk. WAL works between the processes of one
+machine only, so in a directory on a network or virtual machine's file system
+(`onNetworkFs`) the index is another file, `cache.shared.db` (a store's is
+`store.shared.db`), with `journal_mode = TRUNCATE` (`indexFileIn`). An idle
+connection holds no lock there, so a run holds `store.lock` for a
+`vx cache clean` to wait on (`joinStore`).
 
 The task's output rides both the artifact and the `entries` row, so a
 hit replays it without opening the artifact. It is both streams in the
@@ -828,7 +834,7 @@ Outputs` additionally refuses when the archive cannot produce an output
 ### `CACHE_VERSION` / `SCHEMA_VERSION`
 
 `CACHE_VERSION` is currently `'vx-cache-v56'`; `SCHEMA_VERSION` is
-`'v61'`. Bump `CACHE_VERSION` when:
+`'v62'`. Bump `CACHE_VERSION` when:
 
 - A new field is added to the cache KEY derivation (folded inside
   `key()`).
@@ -849,18 +855,17 @@ creates nothing on disk: no directory, no `.gitignore`, no database
 (item 900). So does `'preview'` (a dry prune, and a `vx run --dry` with
 no remote to probe). A shared `store.db` with no file or no tables yet is read
 the same way, so a reading verb never writes a store another opener may
-be making. A `cache.db` SQLite cannot read (`SQLITE_NOTADB`,
-`SQLITE_CORRUPT*` from the open's first statements) is refused by both
-opens with a `UserError` naming the file and the remedy (remove it with
-its `-wal` and `-shm`; the index holds nothing a run cannot rebuild):
-it reached every verb as a raw stack (item 1005). Corruption deeper in
-the file, past the pages the open reads, surfaces where it is read, and
-there too as the same `UserError`: every lookup, save, prune, retention
+be making. An index file SQLite cannot read (`SQLITE_NOTADB`,
+`SQLITE_CORRUPT*`), `cache.db` or `store.db`, never blocks a run either:
+a writing open (`openIndex`) drops it with its `-wal` and `-shm`, makes a
+new one and says so in one line (`Cache.replaced`). It reads the same file
+damaged twice first, so it never takes the new one of a run beside it. A
+reading verb changes nothing: it refuses with a `UserError` naming the
+file. Damage deeper in the file surfaces where it is read, as the same
+`UserError`: every lookup, save, prune, retention
 pass, stats read, run record and config-evaluation read or write passes
-through `guard` (A-8). Before, every task of a run failed on it as an
-"internal error" and `vx cache clean` printed a stack. A shared
-`store.db` damaged in the pages its own open reads is refused by its
-name the same way, and `vx info` reports a page its orphan scan or
+through `guard`. That run's close drops the file, so the next run starts a
+new one. `vx info` reports a page its orphan scan or
 flaky read meets as `cacheIndexError` (2026-11-17). The open that drops them records it:
 `Cache.schemaReset` carries a `SchemaReset`, `{ from, to }`, on that one open (null on
 every later one). A `CACHE_VERSION` bump alone keeps the index and
@@ -935,11 +940,12 @@ embedder via `RunOptions.remoteCache`. Core builds every
   artifact packed in memory goes at once (bounded per remote;
   `run()` awaits `drainUploads()` before `cache.close()`, and before the
   telemetry summary, which reports them). A stopped run (Ctrl-C,
-  SIGTERM, an embedder's abort) calls `stopUploads()`: queued uploads
-  never start and the drain stops waiting on the ones in flight. A read
-  in flight is given up too: the lookup is not awaited, and a download's
-  body errors, so its ingest removes its temp and lands nothing; the next
-  run fetches it again. Each upload is tallied on the
+  SIGTERM, an embedder's abort) calls `stopReads()`: a lookup is not
+  awaited, and a download's body errors, so its ingest removes its temp
+  and lands nothing; the next run fetches it again. The tasks that
+  finished are swept and their uploads sent, for `run.pluginTimeout` (3 s)
+  at most, then `stopUploads()`: queued uploads never start and the drain
+  stops waiting on the ones in flight. Each upload is tallied on the
   local `Cache` it wraps (`uploads`: count, bytes, summed ms, failed),
   so every plugin's remote reports without a seam method. Remote
   errors are logged, not thrown — the task already succeeded; failed
@@ -978,6 +984,8 @@ export interface RemoteCacheLayer {
   open?(ctx: RemoteOpenContext): Promise<void>
   /** Optional: this run's access (an OIDC exchange's token, never a stored secret), lent to a machine that runs its tasks; asked after `open`. */
   lend?(): Promise<LentAccess | undefined>
+  /** Optional: how long a `get` may take to answer, once the server is known to be there; waited for past `run.pluginTimeout`. */
+  readonly answerMs?: number | undefined
   /** Existence probe (drives the plan path's `--dry` remote prediction); `null` = absent. */
   has(hash: string): Promise<ArtifactInfo | null>
   /** Optional batch probe: the stored subset in one round-trip; `null` = use per-hash. */
@@ -986,8 +994,12 @@ export interface RemoteCacheLayer {
   get(
     hash: string,
   ): Promise<{ body: Blob | Response; durationMs: number | undefined } | null | undefined>
-  /** Store an artifact (fire-and-forget from LayeredCache's PoV). File-backed when local holds it. A held key keeps its bytes unless `replace`. `false`: nothing sent, nothing failed; no upload counted. */
-  put(hash: string, body: Blob, meta: { durationMs: number; replace?: true }): Promise<void | false>
+  /** Store an artifact (fire-and-forget from LayeredCache's PoV). File-backed when local holds it. A held key keeps its bytes unless `replace`. `false`: nothing sent, nothing failed; `'held'`: the remote kept the copy it had; no upload counted for either. */
+  put(
+    hash: string,
+    body: Blob,
+    meta: { durationMs: number; taskId?: string; replace?: true },
+  ): Promise<void | false | 'held'>
   /** Optional: the run found `hash` in no remote and a `put` follows; a wire that checks first can skip it. */
   missing?(hash: string): void
 }
@@ -996,6 +1008,7 @@ export class LayeredCache implements CacheLayer {
   constructor(local: Cache, remotes: readonly ResolvedRemote[], uploadConcurrency?: number) // declared order
   prefetch(hash: string, ctx?: CacheGetContext): Promise<boolean>
   drainUploads(): Promise<void>
+  stopReads(): void
   stopUploads(): void
   // CacheLayer methods — see docs/modules/cache.md.
 }
@@ -1182,7 +1195,8 @@ local concerns.
   answered within `run.pluginTimeout` (3 s), or a body that sends no
   bytes for as long (`endsOnStop`), is a miss, warned by plugin, and the
   task runs here; a body that keeps streaming is never cut. `'0ms'`
-  bounds no download. Every other call is awaited: a `put` holds `drainUploads()`, which the
+  bounds no download. A layer whose server is there names a longer bound
+  for the answer (`answerMs`), read once those 3 s pass. Every other call is awaited: a `put` holds `drainUploads()`, which the
   run awaits before it closes, unless the run was stopped; a plugin's
   call that never settles is marked as its hook (`cache <method>`), so a
   run it strands names the plugin. The layer bounds its own requests: the
@@ -1241,10 +1255,17 @@ export class RemoteLane {
     hash: string,
     fresh?: boolean,
   ): Promise<{ body: Blob | Response; durationMs?: number } | null | undefined> // undefined: no answer
-  upload(hash, durationMs, body: () => { body: Blob; release? }, tally): void
+  upload(
+    hash,
+    about: { durationMs; taskId? },
+    body: () => { body: Blob; release? },
+    tally,
+    absent?,
+  ): Promise<Uploaded> // 'held': the remote kept the copy it had
   distrust(hash: string): void // its bytes here did not read back: uploaded again, held or not
   drain(): Promise<void>
-  stop(): void // no upload starts; drain and reads stop waiting
+  stopReads(): void // reads stop waiting
+  stop(): void // no upload starts either; the drain stops waiting
   get whenStopped(): Promise<void> // settles at stop()
   close(): void // says the held-back repeats
   report(op: RemoteOp, subject: string | { batch: string }, err: unknown): void

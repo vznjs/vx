@@ -176,15 +176,17 @@ function readHeadDirect(
  * The git dir and common dir behind `workspaceRoot` when its refs are files
  * this reads. Null for reftable (git 2.45): HEAD names `refs/heads/.invalid`,
  * so the files say nothing true, and a leftover `packed-refs` was read as the
- * answer. Throws with no `.git` at the root.
+ * answer. Throws outside a work tree.
  */
 function refDirsOf(workspaceRoot: string): { gitDir: string; commonDir: string } | null {
-  let gitDir = path.join(workspaceRoot, '.git')
+  const top = workTree(workspaceRoot)
+  if (top === undefined) throw new Error('no .git')
+  let gitDir = path.join(top, '.git')
   const st = fs.statSync(gitDir)
   if (st.isFile()) {
     const m = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(gitDir, 'utf8'))
     if (m === null) return null
-    gitDir = path.resolve(workspaceRoot, m[1]!.trim())
+    gitDir = path.resolve(top, m[1]!.trim())
   }
   let commonDir = gitDir
   const commonFile = path.join(gitDir, 'commondir')
@@ -203,7 +205,7 @@ function refDirsOf(workspaceRoot: string): { gitDir: string; commonDir: string }
 /**
  * `refs/remotes/origin/HEAD`'s target from the files, as `git symbolic-ref
  * --short` names it (`origin/main`): `undefined` when the files cannot say
- * (no `.git` at the root, reftable), null when there is no such symbolic
+ * (no `.git`, reftable), null when there is no such symbolic
  * ref. A symbolic ref is never packed, so a missing file is git's answer
  * too.
  */
@@ -237,7 +239,8 @@ function ciBranch(env: NodeJS.ProcessEnv | Record<string, string | undefined>): 
  * work whose timings must not pollute the shared baseline. Most reliable first:
  * 1. GitLab `CI_DEFAULT_BRANCH`.
  * 2. GitHub Actions: the event payload's `repository.default_branch`.
- * 3. `git symbolic-ref --short refs/remotes/origin/HEAD`, without `origin/`.
+ * 3. `git symbolic-ref --short refs/remotes/origin/HEAD`, without `origin/`,
+ *    while that branch exists.
  *    Null when none resolve; consumers then count all runs. Never throws.
  */
 export function captureDefaultBranch(
@@ -288,7 +291,8 @@ export function captureDefaultBranch(
       // git unavailable / no remote HEAD ref: null.
     }
   }
-  if (ref === null) return null
+  // No fetch moves `origin/HEAD`: after a rename it names a branch that is gone.
+  if (ref === null || !existingRefs(workspaceRoot, [`refs/remotes/${ref}`]).size) return null
   // `refs/remotes/origin/HEAD` → `origin/main`; strip the remote prefix.
   const slash = ref.indexOf('/')
   const name = slash >= 0 ? ref.slice(slash + 1) : ref
@@ -394,17 +398,20 @@ export interface WorkspaceIdentity {
   path?: string
 }
 
-/** Where `root` sits in the work tree whose `.git` is nearest above it. */
-function workTreePath(root: string): string | undefined {
-  const abs = path.resolve(root)
-  for (let dir = abs; ;) {
-    if (fs.existsSync(path.join(dir, '.git'))) {
-      return relPosix(dir, abs) || '.'
-    }
+/** The folder at or above `root` that holds the nearest `.git`. */
+function workTree(root: string): string | undefined {
+  for (let dir = path.resolve(root); ;) {
+    if (fs.existsSync(path.join(dir, '.git'))) return dir
     const up = path.dirname(dir)
     if (up === dir) return undefined
     dir = up
   }
+}
+
+/** Where `root` sits in its work tree. */
+function workTreePath(root: string): string | undefined {
+  const top = workTree(root)
+  return top === undefined ? undefined : relPosix(top, path.resolve(root)) || '.'
 }
 
 /**
@@ -562,26 +569,26 @@ function existingRefs(workspaceRoot: string, refs: readonly string[]): Set<strin
   try {
     const dirs = refDirsOf(workspaceRoot)
     if (dirs !== null) {
-      const packed = path.join(dirs.commonDir, 'packed-refs')
-      const packedRefs = new Set(
-        fs.existsSync(packed)
-          ? fs
-              .readFileSync(packed, 'utf8')
-              .split('\n')
-              .map((line) => line.slice(line.indexOf(' ') + 1))
-          : [],
-      )
-      return new Set(
+      const have = new Set(
         refs.filter(
           (r) =>
-            packedRefs.has(r) ||
-            fs.existsSync(path.join(dirs.gitDir, r)) ||
-            fs.existsSync(path.join(dirs.commonDir, r)),
+            fs.existsSync(path.join(dirs.gitDir, r)) || fs.existsSync(path.join(dirs.commonDir, r)),
         ),
       )
+      const packed = path.join(dirs.commonDir, 'packed-refs')
+      if (have.size < refs.length && fs.existsSync(packed)) {
+        const lines = new Set(
+          fs
+            .readFileSync(packed, 'utf8')
+            .split('\n')
+            .map((line) => line.slice(line.indexOf(' ') + 1)),
+        )
+        for (const r of refs) if (lines.has(r)) have.add(r)
+      }
+      return have
     }
   } catch {
-    // no `.git` at the root: ask git.
+    // no `.git`: ask git.
   }
   try {
     const proc = Bun.spawnSync({

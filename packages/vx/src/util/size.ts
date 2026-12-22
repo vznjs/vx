@@ -89,8 +89,9 @@ export function treeBytes(p: string): number {
   } catch (err) {
     // A directory this user cannot list (another user's store, a task's
     // 0700 output) is a size nobody here can read, not a failed report.
+    // One gone since the look above (a clean beside this) holds nothing.
     const code = (err as NodeJS.ErrnoException).code
-    if (code === 'EACCES' || code === 'EPERM') return 0
+    if (code === 'EACCES' || code === 'EPERM' || code === 'ENOENT') return 0
     throw err
   }
   return names.reduce((n, e) => n + treeBytes(path.join(p, e)), diskBytes(st))

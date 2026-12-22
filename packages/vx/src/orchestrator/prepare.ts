@@ -595,6 +595,7 @@ async function openStore(
       warnOf(log)(`[vx] waiting for a vx cache clean of ${resolvedStore} to finish…`)
     }
   }
+  for (const line of localCache.replaced) warnOf(log)(`[vx] ${line}`)
   const unwritable = localCache.readOnlyNotice()
   if (unwritable !== null) warnOf(log)(`[vx] ${unwritable}`)
   const policy: CachePolicy = unwritable === null ? wanted : { ...wanted, localWrite: false }
@@ -808,8 +809,14 @@ async function openLayer(options: CoreRunOptions, log: Logger, ws: Workspace, st
   // factories that ran are owed their teardown.
   const unowe = owedIfStranded(() => teardownPlugins(plugins, warnOf(log)))
   try {
+    // Read here, not with the run's other settings: the lanes are built with it.
+    const uploadConcurrency = resolveSetting(
+      'cache.concurrency.upload',
+      ws.workspaceConfig,
+      options.uploadConcurrency,
+    ).value as number | undefined
     cache = options.remoteCache
-      ? new LayeredCache(localCache, remotes, options.uploadConcurrency)
+      ? new LayeredCache(localCache, remotes, uploadConcurrency)
       : await resolveCache(plugins, {
           workspaceRoot,
           cacheDir: ws.cacheDir,
@@ -819,9 +826,7 @@ async function openLayer(options: CoreRunOptions, log: Logger, ws: Workspace, st
           localCache,
           policy,
           remotes,
-          ...(options.uploadConcurrency !== undefined
-            ? { uploadConcurrency: options.uploadConcurrency }
-            : {}),
+          ...(uploadConcurrency !== undefined ? { uploadConcurrency } : {}),
         })
   } catch (err) {
     // A cache plugin that throws or breaks the contract is refused by name,

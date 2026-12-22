@@ -40,10 +40,12 @@ import * as saving from './save.js'
 import * as pruning from './prune.js'
 import {
   DEFAULT_STORE,
+  openIndex,
   type SchemaReset,
-  StoreIndex,
+  type StoreIndex,
   type StoreOptions,
   digestValue,
+  dropDamaged,
   flushAccessed,
   guard,
   historyFilesOf,
@@ -186,6 +188,8 @@ function closeStore(ix: StoreIndex): void {
   if (ix.checkpoints instanceof WalCheckpointer) ix.checkpoints.terminate()
   ix.checkpoints = undefined
   closeDb(ix.db)
+  if (ix.storeHold !== undefined) closeDb(ix.storeHold)
+  dropDamaged(ix)
 }
 
 /**
@@ -257,15 +261,7 @@ export class Cache implements CacheLayer {
     storeRoot?: string | null,
     store: StoreOptions = DEFAULT_STORE,
   ) {
-    this.ix = new StoreIndex(
-      cacheDir,
-      localPolicy,
-      repoDir,
-      artifactCeiling,
-      mode,
-      storeRoot,
-      store,
-    )
+    this.ix = openIndex(cacheDir, localPolicy, repoDir, artifactCeiling, mode, storeRoot, store)
     indexes.set(this, this.ix)
   }
 
@@ -302,6 +298,11 @@ export class Cache implements CacheLayer {
    */
   get storeReset(): SchemaReset | null {
     return this.ix.storeReset
+  }
+
+  /** A line for each damaged index file THIS open replaced with a new one. */
+  get replaced(): readonly string[] {
+    return this.ix.replaced
   }
 
   /** The memos a task's key and hit read on this machine (`TaskMemo`). */
@@ -512,5 +513,11 @@ export * from './layer.js'
 export * from './policy.js'
 export { zstdContentSize } from './zstd.js'
 export { DEFAULT_STORE, type SchemaReset, type StoreOptions } from './store-index.js'
-export { holdCacheDir, holdStore, makeIgnoredCacheDir, vxCacheEntries } from './cache-dir.js'
+export {
+  hasIndex,
+  holdCacheDir,
+  holdStore,
+  makeIgnoredCacheDir,
+  vxCacheEntries,
+} from './cache-dir.js'
 export { storedLog } from './store-index.js'

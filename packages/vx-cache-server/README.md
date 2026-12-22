@@ -104,6 +104,9 @@ bun packages/vx-cache-server/src/bun.ts --port 8080
 
   `AWS_BUCKET` is not read: name the bucket in `S3_BUCKET`.
 
+- The key needs `s3:GetObject`, `s3:PutObject` and `s3:ListBucket`.
+  Without `s3:ListBucket`, S3 answers `403` for an object that is not
+  there; the server reads that as a miss.
 - A node keeps no state of its own, so any number of them serve one
   bucket behind a balancer.
 - A read the bucket answers `500` or `503` (`SlowDown`) is asked up to
