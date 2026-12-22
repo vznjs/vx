@@ -116,6 +116,24 @@ describe('a rule that fails nobody', () => {
   })
 })
 
+it('a rule off in one block and an error in a later one is an error', async () => {
+  const off = { rules: { '@nx/enforce-module-boundaries': 'off' } }
+  const depConstraints = [{ sourceTag: 'a', notDependOnLibsWithTags: ['b'] }]
+  const on = { rules: { '@nx/enforce-module-boundaries': ['error', { depConstraints }] } }
+  const rules = [{ from: 'tag:a', deny: ['tag:b'] }]
+  await writeFile(
+    path.join(root, 'eslint.config.mjs'),
+    `export default ${JSON.stringify([off, on])}`,
+  )
+  expect(await nxDependencyRules(root)).toEqual(rules)
+  await rm(path.join(root, 'eslint.config.mjs'))
+  await writeFile(
+    path.join(root, '.eslintrc.json'),
+    JSON.stringify({ ...off, overrides: [{ files: ['*.ts'], ...on }] }),
+  )
+  expect(await nxDependencyRules(root)).toEqual(rules)
+})
+
 // Nx's lint reads imports; `vx lock` checks every edge.
 describe('spareOrderOnly', () => {
   const node = (name: string, tags: string[], dependsOn: unknown[] = []) => ({
@@ -125,7 +143,11 @@ describe('spareOrderOnly', () => {
   const projects = ruledProjects(
     {
       nodes: {
-        web: node('web', ['app'], ['^build', 'gen:build', { projects: ['tool'], target: 'build' }]),
+        web: node(
+          'web',
+          ['app'],
+          ['^build', 'gen:build:types', { projects: ['tool'], target: 'build' }],
+        ),
         server: node('server', ['app']),
         gen: node('gen', ['app']),
         tool: node('tool', ['app']),

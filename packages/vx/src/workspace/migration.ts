@@ -460,7 +460,12 @@ export async function writeMigration(
     if (projects.includes(p)) return p.tasks
     const at = metas.find((m) => m.dir === p.dir)?.configPath
     const text = at ? readFileSync(at, 'utf8') : ''
-    return p.tasks.filter((t) => ['', "'", '"'].some((q) => text.includes(`${q}${t.name}${q}:`)))
+    const keys = new Set(
+      [...text.matchAll(/(?:'([^'\n]+)'|"([^"\n]+)"|([\w$]+))\s*:/g)].map(
+        (m) => m[1] ?? m[2] ?? m[3],
+      ),
+    )
+    return p.tasks.filter((t) => keys.has(t.name))
   }
   const firstTask = nextTask(plan.projects.flatMap(declared))
   // The line is the next thing to type, naming what that run would refuse

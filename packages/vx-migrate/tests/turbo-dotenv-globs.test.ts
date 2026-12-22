@@ -3,7 +3,7 @@
 // (`apps/*/.env`, `.env.*`) an edit to `hosting/docker/.env.example`
 // re-keyed every task and Turbo's none. Turbo's `*` matches a hidden name
 // (probed on 2.11.6: `apps/.h/.env`, `.x.env`); the shell's does not.
-import { mkdir, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { describe, expect, it } from 'bun:test'
 import { planRun } from '@vzn/vx/testing'
@@ -97,7 +97,7 @@ describe('dotenvGlobsProbe', () => {
         `do [ -f "$f" ] && printf '%s\\n' "$f"; done; ` +
         "find . \\( -name node_modules -o -name .git \\) -prune -o -type f -name '.env.*local' -print 2>/dev/null | sed 's|^\\./||'; " +
         "find x \\( -name node_modules -o -name .git \\) -prune -o -type f -name '.env' -print 2>/dev/null | sed 's|^\\./||'; } " +
-        `| sort -u); [ -z "$p" ] || { printf '%s\\n' "$p"; printf '%s\\n' "$p" | GIT_DIR=/dev/null git hash-object --no-filters --stdin-paths; }`,
+        `| sort -u); [ -z "$p" ] || { printf '%s\\n' "$p"; printf '%s\\n' "$p" | while IFS= read -r f; do [ -r "$f" ] && printf '%s\\n' "$f"; done | GIT_DIR=/dev/null git hash-object --no-filters --stdin-paths; }`,
       mid: null,
       starDir: null,
       brace: null,
@@ -133,5 +133,9 @@ describe('a file that is no text', () => {
       expect(before[i]).toContain('.env.x\n')
       expect(say(p)).not.toBe(before[i]!)
     })
+    // One that cannot be read is keyed by name: git stops at it.
+    await chmod(path.join(dir, '.env.x'), 0)
+    if (process.getuid?.() === 0) return
+    for (const p of probes) expect(say(p)).toBe(p === DOTENV_PROBE ? './.env.x\n' : '.env.x\n')
   })
 })

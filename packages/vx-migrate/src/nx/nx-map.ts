@@ -1028,6 +1028,8 @@ function buildTask(
       const targets = nodeMap[p]?.data?.targets ?? {}
       return (
         Object.hasOwn(targets, t) &&
+        // Left out below: an edge to it would publish nothing, green.
+        !isReleasePublish(targets[t]!.executor) &&
         runsAlikeFirst({ ...target, cache: cacheWanted }, targets[t]!, p === nodeName)
       )
     },
@@ -1619,6 +1621,8 @@ function mapCommand(
       return { ...rest, command, envInputs: [] }
     const flags = shellFiles.flatMap((f) => ['--dotenv', shellQuote(f)])
     if (envFile !== undefined) flags.push('--envFile', shellQuote(envFile))
+    if (flags.length > 0)
+      for (const [name, v] of Object.entries(rest.env)) if (v === '') flags.push('--empty', name)
     for (const s of readyAll) flags.push('--ready-when', shellQuote(s))
     return {
       ...rest,

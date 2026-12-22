@@ -648,6 +648,17 @@ describe('resolveSharedOutputs — a task that finishes what one before it wrote
     expect(apart[1]!.todos.join()).not.toContain('runs after it')
   })
 
+  it('a path the earlier task leaves to it with a `!` keeps both cached', () => {
+    const tasks = resolveSharedOutputs([
+      task('build', ['dist/**', '!dist/index.css']),
+      task('styles', ['dist/index.css'], ['build']),
+    ])
+    expect(tasks.map((t) => [t.task!['cache'], t.todos])).toEqual([
+      [true, []],
+      [true, []],
+    ])
+  })
+
   it('reads what a task that runs uncached writes too, through a group', () => {
     // ngrx: `build-package` is not cached and `build` copies files into its
     // dist: green, with nothing but the copies in it.

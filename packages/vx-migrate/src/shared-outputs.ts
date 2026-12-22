@@ -297,17 +297,19 @@ function keepEarlierWork(tasks: GeneratedTask[]): void {
   })
 }
 
-/** The first of `theirs` that `mine` also writes, with the glob of `mine` that does. */
+/** The first of `theirs` that `mine` also writes, with the glob of `mine` that does; a `!` of either gives a path to the other. */
 function clash(theirs: readonly string[], mine: readonly string[]): [string, string] | undefined {
-  const neg = mine.filter((g) => g.startsWith('!')).map((g) => g.slice(1))
+  const takenBack = (globs: readonly string[], g: string) =>
+    globs.some((n) => n.startsWith('!') && outputCovers(n.slice(1), g))
   const own = { files: positive(mine) }
   const other = { files: positive(theirs) }
   for (const ga of other.files) {
-    if (neg.some((n) => outputCovers(n, ga)) || isBuildInfo(ga)) continue
+    if (takenBack(mine, ga) || isBuildInfo(ga)) continue
     for (const gb of own.files)
       if (
         !isBuildInfo(gb) &&
         outputsOverlap(ga, gb) &&
+        !takenBack(theirs, gb) &&
         !separable(ga, gb) &&
         !besideTree(other, ga, own, gb)
       )

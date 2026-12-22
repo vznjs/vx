@@ -38,8 +38,7 @@ function fromJson(text: string): unknown[] | undefined {
     const rules = (c as { rules?: Record<string, unknown> } | null)?.rules
     for (const r of RULE_NAMES) {
       const entry = rules?.[r]
-      if (entry !== undefined && !isError(Array.isArray(entry) ? entry[0] : entry)) return undefined
-      const options = Array.isArray(entry) ? entry[1] : undefined
+      const options = Array.isArray(entry) && isError(entry[0]) ? entry[1] : undefined
       const dc = (options as { depConstraints?: unknown } | undefined)?.depConstraints
       if (Array.isArray(dc)) return dc
     }
@@ -50,20 +49,20 @@ function fromJson(text: string): unknown[] | undefined {
 /** ESLint's three spellings of "fails the lint". */
 const isError = (severity: unknown): boolean => severity === 'error' || severity === 2
 
-/** The literal after the rule's `depConstraints:` in JS source. */
+/** The literal after the rule's `depConstraints:` in JS source, where the rule is an error. */
 function fromSource(text: string): unknown[] | undefined {
   for (const r of RULE_NAMES) {
-    const at = text.indexOf(r)
-    if (at === -1) continue
-    const severity = /^['"]?\s*:\s*\[?\s*(?:['"](\w+)['"]|(\d))/.exec(text.slice(at + r.length))
-    if (severity !== null && !isError(severity[1] ?? Number(severity[2]))) return undefined
-    const m = /depConstraints['"]?\s*:\s*\[/.exec(text.slice(at))
-    if (m === null) return undefined
-    try {
-      const v = new Literal(text, at + m.index + m[0].length - 1).value()
-      return Array.isArray(v) ? v : undefined
-    } catch {
-      return undefined
+    for (let at = text.indexOf(r); at !== -1; at = text.indexOf(r, at + 1)) {
+      const severity = /^['"]?\s*:\s*\[?\s*(?:['"](\w+)['"]|(\d))/.exec(text.slice(at + r.length))
+      if (severity !== null && !isError(severity[1] ?? Number(severity[2]))) continue
+      const m = /depConstraints['"]?\s*:\s*\[/.exec(text.slice(at))
+      if (m === null) break
+      try {
+        const v = new Literal(text, at + m.index + m[0].length - 1).value()
+        return Array.isArray(v) ? v : undefined
+      } catch {
+        return undefined
+      }
     }
   }
   return undefined
@@ -98,7 +97,8 @@ export function ruledProjects(
       ...own.flatMap((e) => (e.type === 'implicit' ? [e.target] : [])),
       ...Object.values(graph.nodes[node]?.data?.targets ?? {}).flatMap((t) =>
         (Array.isArray(t.dependsOn) ? t.dependsOn : []).flatMap((d: unknown) => {
-          if (typeof d === 'string') return [d.slice(0, Math.max(0, d.lastIndexOf(':')))]
+          // `<project>:<target>`, and either may hold a `:`.
+          if (typeof d === 'string') return [...names.keys()].filter((n) => d.startsWith(`${n}:`))
           const { projects } = (d ?? {}) as { projects?: unknown }
           return Array.isArray(projects) ? projects : [projects]
         }),

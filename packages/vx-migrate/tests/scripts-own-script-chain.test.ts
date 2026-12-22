@@ -251,10 +251,13 @@ it('names the edges that keep a chain in order', () => {
     lint: 'run-s "lint:*"',
     // CONTROL: run-p runs them at once itself.
     both: 'run-p clean compile',
+    // Its `-s` is `--silent`.
+    quiet: 'run-p -s clean compile',
   })
   expect(chain['build']!.own).toEndWith("add `clean` to `compile`'s dependsOn")
   expect(chain['lint']!.own).toEndWith("add `lint:a` to `lint:b`'s dependsOn")
   expect(chain['both']!.own).toEndWith('drop it from the command')
+  expect(chain['quiet']!.own).toEndWith('drop it from the command')
 })
 
 // `typecheck` waited for `build` by convention, and the TODO over `build`

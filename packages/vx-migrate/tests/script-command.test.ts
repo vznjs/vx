@@ -165,6 +165,12 @@ describe('foldScriptHooks runs the hooks as npm does', () => {
     ])
   })
 
+  it("a part that opens with a group is no arithmetic to bash, macOS's sh", async () => {
+    const line = foldScriptHooks('(cd . && echo pre)', '(true) && echo b', undefined, 'b')
+    const r = Bun.spawnSync(['bash', '--posix', '-c', line])
+    expect([r.exitCode, r.stdout.toString()]).toEqual([0, 'pre\nb\n'])
+  })
+
   it.each([
     'echo a # note',
     'echo "$1"',

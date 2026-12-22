@@ -1079,7 +1079,7 @@ A different key, or no snapshot, runs `node_modules/.bin/nx graph --file=<snapsh
 
 ```sh
 nx-exec <executor> --project <name> --target <name> [--configuration <name>] [--options '<json>'] [--dotenv <file>]... [--outputs-option <name>]... [overrides…]
-nx-env [--dotenv <file>]... [--envFile <file>] [--ready-when <string>]... -- <command> [args…]
+nx-env [--dotenv <file>]... [--envFile <file>] [--empty <name>]... [--ready-when <string>]... -- <command> [args…]
 ```
 
 - It runs under the workspace's Node, since executors are Node programs.
@@ -1096,6 +1096,7 @@ nx-env [--dotenv <file>]... [--envFile <file>] [--ready-when <string>]... -- <co
 - Anything else on the line is an override: what `vx run <target> -- --otp=123` appends.
 - Nx's own `createOverrides` parses it, and the executor gets it as `nx run <p>:<t> --otp=123` would hand it.
 - `--dotenv` files are loaded into its environment first (see `.env` files above).
+- `--empty <name>` (`nx-env`) keeps a variable the target's `env` sets to nothing, which Nx's loader would fill.
 - An override of an `--outputs-option` exits 2 with a message naming it, before the executor runs (see Arguments above).
 - The exit code is the outcome `nx run` reports: the executor's returned result when it returns one, else its last yielded result.
 - A server executor keeps the process alive for as long as it yields.

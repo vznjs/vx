@@ -77,6 +77,10 @@ describe('the scripts migration — the next: line is a step that run would not 
     const declares = (tasks: string) => writeFile(config, `export default { tasks: ${tasks} }\n`)
     await declares("{ clean: { exec: { command: 'rm -rf dist' } } }")
     expect(nextLine(root)).toBe('next: vx run clean --all')
+    await declares(
+      "{ 'build:js': { exec: { command: 'tsc' } }, clean: { exec: { command: 'x' } } }",
+    )
+    expect(nextLine(root)).toBe('next: vx run clean --all')
     await declares("{ build: { exec: { command: 'tsc' } } }")
     expect(nextLine(root)).toBe('next: vx run build --all')
   })

@@ -3,11 +3,12 @@ import { shellQuote } from './nx-command.js'
 // Each probe prints the names it found, then one hash per file: core folds a
 // probe's output as text, and refused the bytes of a picture or a Latin-1
 // `.env`. git hashes them all in one process, none when there is no file; with
-// no repository to find, as in one it reads stdin's paths from the top.
-const HASHED = 'GIT_DIR=/dev/null git hash-object --no-filters'
-const HASH_ARGS = `[ $# = 0 ] || { printf '%s\\n' "$@"; ${HASHED} -- "$@"; }`
+// no repository to find, as in one it reads stdin's paths from the top. One
+// that cannot be read is keyed by its name: git stops at it, and the run with it.
+const HASHED = `while IFS= read -r f; do [ -r "$f" ] && printf '%s\\n' "$f"; done | GIT_DIR=/dev/null git hash-object --no-filters --stdin-paths`
+const HASH_ARGS = `[ $# = 0 ] || { printf '%s\\n' "$@"; printf '%s\\n' "$@" | ${HASHED}; }`
 const hashList = (list: string): string =>
-  `p=$(${list}); [ -z "$p" ] || { printf '%s\\n' "$p"; printf '%s\\n' "$p" | ${HASHED} --stdin-paths; }`
+  `p=$(${list}); [ -z "$p" ] || { printf '%s\\n' "$p"; printf '%s\\n' "$p" | ${HASHED}; }`
 
 /**
  * Every `.env`-shaped file under the probe's directory, name and bytes, in a

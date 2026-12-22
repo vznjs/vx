@@ -33,7 +33,7 @@ const graph = {
   dependencies: { a: [{ source: 'a', target: 'b', type: 'static' }] },
 }
 
-async function map(migration: boolean) {
+async function map(migration: boolean, g: unknown = graph) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'vx-nx-publish-'))
   try {
     await writeFile(path.join(root, 'package.json'), '{"name":"root","private":true}')
@@ -43,7 +43,7 @@ async function map(migration: boolean) {
       packageJson: { name: n },
       configPath: null,
     }))
-    return await mapNxWorkspace(root, metas, parseNxGraph(JSON.stringify(graph), 'g'), {
+    return await mapNxWorkspace(root, metas, parseNxGraph(JSON.stringify(g), 'g'), {
       cacheable: new Set(),
       migration,
     })
@@ -71,5 +71,17 @@ describe('nx-release-publish', () => {
       ['b', []],
     ])
     expect(mapped.notes).toEqual([])
+  })
+
+  // As an edge to the task it does not have, `ship` was green and published nothing.
+  it('a target that opens with a call to it keeps the call', async () => {
+    const own = structuredClone(graph)
+    const targets = own.nodes.a.data.targets as Record<string, unknown>
+    targets['ship'] = {
+      executor: 'nx:run-commands',
+      options: { commands: ['nx nx-release-publish a', 'echo done'], parallel: false },
+    }
+    const ship = (await map(false, own)).projects[0]!.tasks.find((t) => t.name === 'ship')!
+    expect((ship.task!['exec'] as { command: string }).command).toContain('nx nx-release-publish a')
   })
 })

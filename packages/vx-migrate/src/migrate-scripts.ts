@@ -272,7 +272,8 @@ function runnerSteps(part: string, scripts: readonly (readonly [string, string])
   let open = false
   for (const w of words.slice(at + 1)) {
     if (w === '--' || /^["'].*\s.*["']$/.test(w)) return []
-    if (/^(?:-p|--parallel|-s|--sequential|--serial)$/.test(w)) {
+    // `run-s` and `run-p` hold one mode, and read `-s` as `--silent`.
+    if (runner === 'npm-run-all' && /^(?:-p|--parallel|-s|--sequential|--serial)$/.test(w)) {
       parallel = w === '-p' || w === '--parallel'
       open = false
       continue

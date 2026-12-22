@@ -125,11 +125,12 @@ export function foldScriptHooks(
   if (list.every((p) => p === undefined || plain(p)) && takesArgs(body)) {
     const names = [`pre${name}`, name, `post${name}`]
     const own = list.some((p) => p !== undefined && (events || readsLifecycleEvent(p)))
+    // `((` opens arithmetic in bash, macOS's sh.
     const parts = list.flatMap((p, i) =>
       p === undefined
         ? []
         : [
-            `(${own ? `npm_lifecycle_event=${shellQuote(names[i]!)}; ` : ''}${p}${i === 1 ? ' "$@"' : ''})`,
+            `(${own ? `npm_lifecycle_event=${shellQuote(names[i]!)}; ` : p.startsWith('(') ? ' ' : ''}${p}${i === 1 ? ' "$@"' : ''})`,
           ],
     )
     return `vx_script() { ${own ? 'export npm_lifecycle_event; ' : ''}${parts.join(' && ')}; }; vx_script`
