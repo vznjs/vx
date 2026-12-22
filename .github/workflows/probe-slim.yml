@@ -1,0 +1,27 @@
+name: probe-slim
+on:
+  push:
+    branches: [claude/project-thread-8rojhb]
+    paths: [mac-probe/run42.txt]
+permissions:
+  contents: read
+jobs:
+  slim:
+    runs-on: ubuntu-slim
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.4.5 }
+      - run: |
+          id; nproc; free -m; uname -a; cat /etc/os-release | head -2; cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max; cat /proc/self/uid_map; cat /proc/sys/kernel/unprivileged_userns_clone /proc/sys/user/max_user_namespaces; sudo -n true && echo sudo; unshare -Ur true && echo userns; grep -E "Seccomp|CapEff" /proc/self/status; df -h / /tmp | tail -2; which node npm git python3 strace bwrap socat; ulimit -n
+      - run: bash mac-probe/pub.sh 2>&1 | tail -150
+        if: always()
+        env: { GITHUB_ACTIONS: '', CI: '' }
+      - run: |
+          mkdir -p ~/w && cd ~/w && npm init -y >/dev/null && npm i @vzn/vx @vzn/vx-sandbox --no-audit --no-fund | tail -1; npx vx-sandbox install 2>&1 | tail -40; echo rc $?; which strace bwrap socat
+        if: always()
+      - run: bash mac-probe/pub.sh 2>&1 | tail -150
+        if: always()
+        env: { GITHUB_ACTIONS: '', CI: '' }
