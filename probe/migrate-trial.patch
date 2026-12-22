@@ -16,7 +16,7 @@ index 14422fac6..b43408170 100644
    return out.includes('\0') || /[?@+*!]\(/.test(out) ? null : out
  }
 diff --git a/packages/vx-migrate/src/nx/nx-map.ts b/packages/vx-migrate/src/nx/nx-map.ts
-index 542d9fde7..a864443ad 100644
+index 542d9fde7..2f5244a65 100644
 --- a/packages/vx-migrate/src/nx/nx-map.ts
 +++ b/packages/vx-migrate/src/nx/nx-map.ts
 @@ -43,6 +43,7 @@ import {
@@ -32,20 +32,23 @@ index 542d9fde7..a864443ad 100644
      task['outputs'] = outputs
      task['cache'] = true
 -  }
-+  } else uncachedOutputs.set(task, outFiles)
++  } else uncachedOutputs.set(task, { files: outFiles, workspaceFiles: wsOutFiles })
  
    const generated: GeneratedTask = { name: variant.name, todos, task }
    if (cacheEnabled && readsDependents)
 diff --git a/packages/vx-migrate/src/shared-outputs.ts b/packages/vx-migrate/src/shared-outputs.ts
-index dbbd817f0..465be1016 100644
+index dbbd817f0..bf7adcd0e 100644
 --- a/packages/vx-migrate/src/shared-outputs.ts
 +++ b/packages/vx-migrate/src/shared-outputs.ts
-@@ -242,12 +242,55 @@ function takenBack(c: Cached, g: string): boolean {
+@@ -242,12 +242,66 @@ function takenBack(c: Cached, g: string): boolean {
  const hits = (k: Cached, ga: string, gb: string): boolean =>
    !k.back.has(gb) && outputsOverlap(ga, gb)
  
 +/** What an uncached task declares it writes; its config carries no outputs, so no clash was seen. */
-+export const uncachedOutputs = new WeakMap<object, string[]>()
++export const uncachedOutputs = new WeakMap<
++  object,
++  { files: string[]; workspaceFiles: string[] }
++>()
 +
 +/**
 + * A cached task that adds to a tree a task before it wrote (ngrx's `build`
@@ -53,31 +56,39 @@ index dbbd817f0..465be1016 100644
 + * it runs uncached and cleans nothing.
 + */
 +function keepEarlierWork(tasks: GeneratedTask[]): void {
-+  const writes = tasks.map((t, i) => ({
-+    index: i,
-+    files:
-+      cachedOutputs(t, i)?.files ??
-+      (t.task === null ? [] : (uncachedOutputs.get(t.task) ?? []).filter((g) => !g.startsWith('!'))),
-+  }))
++  // Project and workspace outputs apart: one project's own path spelled from
++  // the root is a shape no tool writes for only one of the pair.
++  const pools = (t: GeneratedTask): { own: string[]; ws: string[]; neg: string[] } => {
++    const o = t.task?.['outputs'] as { files?: unknown; workspaceFiles?: unknown } | undefined
++    const u = t.task === null ? undefined : uncachedOutputs.get(t.task)
++    const all = [o?.files, o?.workspaceFiles, u?.files, u?.workspaceFiles].flatMap((v) =>
++      Array.isArray(v) ? v.filter((g): g is string => typeof g === 'string') : [],
++    )
++    return {
++      own: positive(o?.files ?? u?.files),
++      ws: positive(o?.workspaceFiles ?? u?.workspaceFiles),
++      neg: all.filter((g) => g.startsWith('!')).map((g) => g.slice(1)),
++    }
++  }
++  const writes = tasks.map(pools)
 +  tasks.forEach((t, i) => {
-+    const c = cachedOutputs(t, i)
-+    if (c === null) return
-+    for (const w of writes) {
-+      if (w.index === i) continue
-+      const pair = w.files
-+        .flatMap((ga) => c.files.map((gb) => [ga, gb] as const))
-+        .find(
-+          ([ga, gb]) =>
-+            outputsOverlap(ga, gb) &&
-+            !separable(ga, gb) &&
-+            !c.neg.some((n) => outputCovers(n, ga)) &&
-+            !(isLiteralPattern(ga) && TSBUILDINFO.test(ga)) &&
-+            !(isLiteralPattern(gb) && TSBUILDINFO.test(gb)),
-+        )
-+      if (pair === undefined || !reaches(tasks, i, w.index)) continue
-+      uncache(t.task!)
++    if (t.task === null || t.task['cache'] === undefined) return
++    const mine = writes[i]!
++    const clashes = (ga: string, gb: string): boolean =>
++      outputsOverlap(ga, gb) &&
++      !separable(ga, gb) &&
++      !mine.neg.some((n) => outputCovers(n, ga)) &&
++      !(isLiteralPattern(ga) && TSBUILDINFO.test(ga)) &&
++      !(isLiteralPattern(gb) && TSBUILDINFO.test(gb))
++    for (const [j, w] of writes.entries()) {
++      if (j === i) continue
++      const pair = (['own', 'ws'] as const)
++        .flatMap((k) => w[k].flatMap((ga) => mine[k].map((gb) => [ga, gb] as const)))
++        .find(([ga, gb]) => clashes(ga, gb))
++      if (pair === undefined || !reaches(tasks, i, j)) continue
++      uncache(t.task)
 +      t.todos.push(
-+        `declares the output ${sharing(pair[1], pair[0], JSON.stringify(tasks[w.index]!.name))} and runs after it — ` +
++        `declares the output ${sharing(pair[1], pair[0], JSON.stringify(tasks[j]!.name))} and runs after it — ` +
 +          "vx cleans a cached task's outputs before it runs, which would delete that task's work; " +
 +          'this one runs uncached. Give it its own output path to cache it.',
 +      )
@@ -97,7 +108,7 @@ index dbbd817f0..465be1016 100644
    tasks.forEach((t, i) => {
      const c = cachedOutputs(t, i)
 diff --git a/packages/vx-migrate/src/turbo/turbo-map.ts b/packages/vx-migrate/src/turbo/turbo-map.ts
-index afba3442f..f759b7fe1 100644
+index afba3442f..b20c7e7d4 100644
 --- a/packages/vx-migrate/src/turbo/turbo-map.ts
 +++ b/packages/vx-migrate/src/turbo/turbo-map.ts
 @@ -38,6 +38,7 @@ import {
@@ -114,7 +125,7 @@ index afba3442f..f759b7fe1 100644
    task['inputs'] = inputs
 -  if (!cacheEnabled) return { name, todos, task, uses }
 +  if (!cacheEnabled) {
-+    uncachedOutputs.set(task, [...(def.outputs ?? [])])
++    uncachedOutputs.set(task, { files: [...(def.outputs ?? [])], workspaceFiles: [] })
 +    return { name, todos, task, uses }
 +  }
  
