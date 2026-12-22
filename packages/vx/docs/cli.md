@@ -841,6 +841,8 @@ inputs stop at every project below it.
   turns a directory into a project changes the key of the project that held it.
 - So that project is selected too.
 - "New" means none of the changed ones in that directory was there at the base.
+- A directory the base had no file in selects the new project alone: it took
+  no file from the project above it.
 
 </div>
 </details>

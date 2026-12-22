@@ -1066,7 +1066,7 @@ async function pathOwners(
         if (!claimedOwned.has(name)) claimedOwned.set(name, gone)
       }
     }
-    for (const name of parentsOfNewNested(args.workspaceRoot, atBase, projects)) {
+    for (const name of await parentsOfNewNested(args.workspaceRoot, base, atBase, projects)) {
       owned.add(name)
       addWhole(name)
     }
@@ -1239,27 +1239,47 @@ function dirIndex(projects: readonly ProjectMeta[]): DirIndex {
  * The projects a new nested project took files from: inputs stop at nested
  * projects, so a new marker re-keys the parent, while containment maps the
  * change to the new project alone. New is judged at the base (`atBase` holds
- * the markers there).
+ * the markers there), and a folder with no file there took none.
  */
-function parentsOfNewNested(
+async function parentsOfNewNested(
   workspaceRoot: string,
+  base: string,
   atBase: ReadonlyMap<string, Uint8Array | null>,
   projects: readonly ProjectMeta[],
-): Set<string> {
-  const out = new Set<string>()
+): Promise<Set<string>> {
+  /** Each new project's folder, and the project above it. */
+  const found = new Map<string, string>()
   const dirToName = dirIndex(projects)
   const existed = new Set<string>()
   for (const [rel, bytes] of atBase) if (bytes !== null) existed.add(path.posix.dirname(rel))
   for (const rel of atBase.keys()) {
-    if (existed.has(path.posix.dirname(rel))) continue
-    const dir = path.resolve(workspaceRoot, path.posix.dirname(rel))
+    const key = path.posix.dirname(rel)
+    if (existed.has(key)) continue
+    const dir = path.resolve(workspaceRoot, key)
     if (dirToName.get(dir) === undefined) continue
     let parent: string | undefined
     for (let d = path.dirname(dir); parent === undefined; d = path.dirname(d)) {
       parent = dirToName.get(d)?.name
       if (path.dirname(d) === d) break
     }
-    if (parent !== undefined) out.add(parent)
+    if (parent !== undefined) found.set(key, parent)
+  }
+  const out = new Set<string>()
+  const keys = [...found.keys()]
+  // Below the length git takes on one command line.
+  for (let i = 0; i < keys.length; i += 500) {
+    const had = await gitPaths(workspaceRoot, [
+      'ls-tree',
+      '-z',
+      '--name-only',
+      base,
+      '--',
+      ...keys.slice(i, i + 500).map((key) => `:(literal)${key}/`),
+    ])
+    for (const file of had) {
+      const parent = found.get(path.posix.dirname(file))
+      if (parent !== undefined) out.add(parent)
+    }
   }
   return out
 }

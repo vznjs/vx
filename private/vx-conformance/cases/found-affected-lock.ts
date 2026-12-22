@@ -384,4 +384,68 @@ export default [
       { run: 'build', expect: { exit: 0, notRan: ['app#build'] } },
     ],
   }),
+  defineCase({
+    id: 'affected/new-package-spares-packages-behind-a-root-task',
+    category: 'affected',
+    kind: 'efficiency',
+    title: 'Adding a package does not select the packages that wait for a task of the root',
+    why: 'Every test here waits for a small check at the root of the repository. Adding a package changes nothing that check reads, nor anything the other packages read. A tool that counts the root as changed runs the tests of the whole repository for one new package.',
+    from: ['affected'],
+    needs: ['affected'],
+    workspace: {
+      projects: {
+        root: {
+          dir: '.',
+          tasks: { check: { command: 'cat conf/rules', inputs: ['conf/**'], cache: false } },
+          files: { 'conf/rules': 'r\n' },
+        },
+        a: {
+          tasks: {
+            test: { command: 'cat src/a.txt', dependsOn: ['root#check'], inputs: ['src/**'] },
+          },
+          files: { 'src/a.txt': 'a\n' },
+        },
+        b: {
+          tasks: {
+            test: { command: 'cat src/a.txt', dependsOn: ['root#check'], inputs: ['src/**'] },
+          },
+          files: { 'src/a.txt': 'b\n' },
+        },
+      },
+    },
+    steps: [
+      // As most repositories list their members: a new one edits no root file.
+      {
+        sh: `sed -i -z 's#"workspaces": *\\[[^]]*\\]#"workspaces": ["packages/*"]#' package.json && grep -q 'packages/[*]' package.json`,
+      },
+      { install: true },
+      { commit: 'members' },
+      {
+        write: {
+          'packages/c/package.json': '{ "name": "c", "version": "0.0.0", "private": true }\n',
+          'packages/c/src/a.txt': 'c\n',
+        },
+      },
+      { install: true },
+      {
+        configure: (ws) => ({
+          ...ws,
+          projects: {
+            ...ws.projects,
+            c: {
+              tasks: {
+                test: { command: 'cat src/a.txt', dependsOn: ['root#check'], inputs: ['src/**'] },
+              },
+            },
+          },
+        }),
+      },
+      { commit: 'c' },
+      {
+        affected: 'test',
+        base: 'HEAD~1',
+        expect: { exit: 0, ran: ['c#test'], notRan: ['a#test', 'b#test'] },
+      },
+    ],
+  }),
 ]

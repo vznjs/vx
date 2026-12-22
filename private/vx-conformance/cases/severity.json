@@ -2073,5 +2073,6 @@
   "inputs/generated-file-excluded-by-a-wildcard-runs": "major",
   "inputs/file-left-out-of-another-tasks-outputs-is-read": "minor",
   "cache/file-ignored-by-its-name-rebuilds-its-reader": "critical",
-  "inputs/exclusion-of-the-git-folder-runs": "minor"
+  "inputs/exclusion-of-the-git-folder-runs": "minor",
+  "affected/new-package-spares-packages-behind-a-root-task": "minor"
 }

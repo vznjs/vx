@@ -538,6 +538,23 @@ describe('affectedProjects', () => {
     expect(await select()).toEqual(['a', 'sub'])
   })
 
+  it('a new project in a folder the base had no file in spares the project above it', async () => {
+    await mkdir(path.join(root, 'packages/a/fresh'), { recursive: true })
+    await writeFile(path.join(root, 'packages/a/fresh/data.txt'), 'data')
+    await writeFile(path.join(root, 'packages/a/fresh/vx.config.mjs'), 'export default {}\n')
+    const fresh: ProjectMeta = {
+      name: 'fresh',
+      dir: path.join(root, 'packages/a/fresh'),
+      configPath: path.join(root, 'packages/a/fresh/vx.config.mjs'),
+    }
+    const affected = await affectedProjects({
+      workspaceRoot: root,
+      since: 'HEAD',
+      projects: [...projects, fresh],
+    })
+    expect([...affected]).toEqual(['fresh'])
+  })
+
   it('a manifest a discover plugin makes a project of selects the project above it', async () => {
     // No config: the plugin reads `packages/a/sub/package.json`, so that
     // file is what made `sub` a project, and `a` lost `sub`'s files.
