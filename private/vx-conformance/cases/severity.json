@@ -2060,5 +2060,12 @@
   "affected/added-dependency-selects-only-its-project": "major",
   "inputs/worktree-under-an-ignored-folder-edit-reruns": "critical",
   "cache/task-copying-beside-the-workspace-replays": "major",
-  "env/command-exit-trap-sees-the-status": "critical"
+  "env/command-exit-trap-sees-the-status": "critical",
+  "affected/group-gains-an-edge-as-its-project-loses-a-task": "critical",
+  "affected/linked-group-gains-an-edge-as-its-project-loses-a-task": "critical",
+  "affected/upstream-task-deleted-selects-dependant": "critical",
+  "cache/unordered-read-of-ignored-output-saves-nothing-stale": "critical",
+  "affected/edit-in-a-workspace-below-the-repository-root": "critical",
+  "affected/same-bytes-in-a-workspace-below-the-repository-root": "major",
+  "affected/assume-unchanged-file-in-a-workspace-below-the-repository-root": "major"
 }
