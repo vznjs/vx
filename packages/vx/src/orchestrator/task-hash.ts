@@ -1,4 +1,4 @@
-import { lstatSync, type Stats, statfsSync } from 'node:fs'
+import { lstatSync, type Stats } from 'node:fs'
 import path from 'node:path'
 import { notedCommitted } from './committed-notes.js'
 import type { InputStability, TaskConfig } from '../config.js'
@@ -49,6 +49,7 @@ import {
   relPosix,
   secretMask,
   span,
+  onNetworkFs,
   taskEnvSource,
   UserError,
   xxh3hex,
@@ -677,7 +678,7 @@ export async function movedInput(
     for (const [abs, st] of reached) {
       if (
         !writtenDuring(st.ctimeMs, commandFrom!, f.behindCtimes?.get(abs)) ||
-        onNetworkFs(abs, st.dev, linkDev)
+        networkDev(abs, st.dev, linkDev)
       )
         continue
       // Outside the workspace no check for another writer can place a
@@ -699,36 +700,18 @@ export async function movedInput(
   return undefined
 }
 
-/** Linux statfs magics of file systems whose stamps a server's clock sets. */
-const NETWORK_FS = new Set([
-  0x6969, // nfs
-  0x517b, // smb
-  0xff534d42, // cifs
-  0xfe534d42, // smb2
-  0x65735546, // fuse (sshfs, s3fs, …)
-  0x01021997, // 9p
-  0x00c36400, // ceph
-  0x5346414f, // afs
-  0x0bd00bd0, // lustre
-  0x6a656a63, // virtiofs
-  0x786f4256, // vboxsf
-])
 const networkDevs = new Map<number, boolean>()
 
 /**
  * Whether `abs`, on device `dev`, lies on a network file system: asked once
  * a device. Where no magic tells (macOS), any device but the link's own.
  */
-function onNetworkFs(abs: string, dev: number, linkDev: number): boolean {
+function networkDev(abs: string, dev: number, linkDev: number): boolean {
   if (process.platform !== 'linux') return dev !== linkDev
   let known = networkDevs.get(dev)
   if (known === undefined) {
-    try {
-      // Its folder: a link's own statfs answers for its target's file system.
-      known = NETWORK_FS.has(Number(statfsSync(path.dirname(abs)).type))
-    } catch {
-      known = false
-    }
+    // Its folder: a link's own statfs answers for its target's file system.
+    known = onNetworkFs(path.dirname(abs))
     networkDevs.set(dev, known)
   }
   return known

@@ -62,6 +62,7 @@ import {
   renameNew,
   restoredMode,
   settleEach,
+  assertWritten,
   statOrAbsent,
   UserError,
   writableUnder,
@@ -663,6 +664,7 @@ export async function writeTree(plan: ArtifactPlan, dir: string): Promise<Artifa
     // stat is not the file its row describes.
     const n = await Bun.write(to, i.body)
     if (n !== i.size) throw new TarFormatError(`${i.name}: ${n} bytes, ${i.size} declared`)
+    await assertWritten(to)
     const at = new Date(times[i.name]![1])
     await utimes(to, at, at)
   })
@@ -1781,7 +1783,7 @@ class Extractor {
       // `writeFile`, not `Bun.write`: for a buffer `Bun.write` writes on the
       // calling thread, so concurrent restores ran one after another. The
       // thread-pool write overlaps their I/O.
-      const write = writeFile(tmp, body)
+      const write = writeFile(tmp, body).then(() => assertWritten(tmp))
       // A write that fails before `commit` or `abort` awaits it is no unhandled
       // rejection; `Promise.all` still sees the error.
       write.catch(() => undefined)
@@ -1795,6 +1797,7 @@ class Extractor {
     } finally {
       await sink.end()
     }
+    await assertWritten(tmp)
   }
 
   /** A symlink: made apart from the target like a file, renamed over it on commit. */
@@ -2056,7 +2059,10 @@ class Extractor {
           const side = siblingTemp(s.target)
           try {
             if (s.link !== undefined) await symlink(s.link, side)
-            else await copyFile(s.tmp, side)
+            else {
+              await copyFile(s.tmp, side)
+              await assertWritten(side)
+            }
           } catch (err) {
             await unlink(side).catch(() => undefined)
             throw err
@@ -2084,6 +2090,7 @@ class Extractor {
         if (s.link !== undefined) await symlink(s.link, side)
         else {
           await copyFile(s.tmp, side)
+          await assertWritten(side)
           chmodSync(side, restoredMode(mode))
           if (t !== undefined) utimesSync(side, t, t)
         }

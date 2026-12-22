@@ -28,6 +28,7 @@ import {
   restoredMode,
   settleEach,
   span,
+  assertWritten,
   printable,
   statOrAbsent,
   UserError,
@@ -619,9 +620,14 @@ async function copyTree(
     }
     return path.join(projectDir, rel)
   }
+  const write = async (to: string, rel: string): Promise<number> => {
+    const n = await src.write(to, rel)
+    await assertWritten(to)
+    return n
+  }
   const copy = async (to: string, rel: string): Promise<number> => {
     try {
-      return await src.write(to, rel)
+      return await write(to, rel)
     } catch (err) {
       if (
         (err as NodeJS.ErrnoException).code !== 'EACCES' ||
@@ -629,7 +635,7 @@ async function copyTree(
         !reopen(path.dirname(to))
       )
         throw err
-      return await src.write(to, rel)
+      return await write(to, rel)
     }
   }
   // A file left in place that already holds the entry's bytes stays, its

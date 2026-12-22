@@ -5,6 +5,7 @@ import { existsSync, linkSync, renameSync, utimesSync } from 'node:fs'
 import { lstat, mkdir, readdir, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import {
+  assertWritten,
   UserError,
   diskBytes,
   formatBytes,
@@ -362,7 +363,10 @@ export async function ingest(
     if (length > cap) throw past()
     if (body instanceof Blob) {
       if (length <= held && held > 0) small = await body.bytes()
-      else await Bun.write(tmpPath, body)
+      else {
+        await Bun.write(tmpPath, body)
+        await assertWritten(tmpPath)
+      }
     } else {
       let source = body.body
       if (source === null) small = new Uint8Array(0)
@@ -387,6 +391,7 @@ export async function ingest(
           }),
         )
         await Bun.write(tmpPath, new Response(counted ?? null))
+        await assertWritten(tmpPath)
       }
     }
   } catch (err) {
@@ -529,6 +534,12 @@ export async function packArtifactToTemp(
     throw err
   }
   await sink.end()
+  try {
+    await assertWritten(tmpPath)
+  } catch (err) {
+    await unlink(tmpPath).catch(() => undefined)
+    throw err
+  }
   return { tmpPath }
 }
 
@@ -690,7 +701,8 @@ export async function writeArtifactAndIndex(
     const endWrite = span('save: write temp')
     // A failed write leaves the temp, an orphan only an hour on. Off this
     // thread even when small: creating the file on the main thread cost more.
-    await writeFile(temp, compressed).catch(async (err: unknown) => {
+    const written = writeFile(temp, compressed).then(() => assertWritten(temp))
+    await written.catch(async (err: unknown) => {
       await unlink(temp).catch(() => undefined)
       throw err
     })
