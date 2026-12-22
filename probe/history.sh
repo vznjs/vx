@@ -3,7 +3,7 @@
 # cache gives back is compared with a build that uses none. TASKS, FILTERS, N, EVERY from the environment.
 set -ufo pipefail
 name=$1 url=$2 commit=$3 pm=$4 plug=$5; W=$RUNNER_TEMP/$name; OUT=$RUNNER_TEMP/out; export OUT; mkdir -p "$W" "$OUT"; cd "$W"
-git init -q; git remote add origin "$url"; [ "$commit" = HEAD ] && commit=$(git ls-remote origin HEAD | cut -f1); git fetch -q --depth $((N+40)) origin "$commit"
+git init -q; git remote add origin "$url"; [ "$commit" = HEAD ] && commit=$(git ls-remote origin HEAD | head -1 | cut -f1); git fetch -q --depth $((N+40)) origin "$commit"
 export HUSKY=0 CYPRESS_INSTALL_BINARY=0 PUPPETEER_SKIP_DOWNLOAD=1 PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 NODE_OPTIONS=--max-old-space-size=8192 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 NEXT_TELEMETRY_DISABLED=1
 corepack enable; VX="bun $GITHUB_WORKSPACE/packages/vx/src/bin.ts"
 args=(); for f in $FILTERS; do args+=(--filter "$f"); done; [ ${#args[@]} = 0 ] && args=(--all)
@@ -17,7 +17,7 @@ while read -r c <&3; do i=$((i+1))
  git checkout -q -f "$c" || { echo "$i checkout failed"; continue; }
  mkdir -p .vx; printf "import { %s } from '@vzn/vx-lockfile'\nimport { %s } from '@vzn/vx-migrate'\nexport default { plugins: [%s(), %s()] }\n" "$pm" "$plug" "$plug" "$pm" > .vx/workspace.ts
  sig=$(git ls-files -s '*package.json' '*lock*' .npmrc .yarnrc.yml pnpm-workspace.yaml | sha1sum)
- if [ "$sig" != "$last" ]; then case $pm in yarn) yarn install --immutable;; pnpm) pnpm install --frozen-lockfile;; npm) npm ci;; esac > "$OUT/install$i.log" 2>&1 || { echo "$i install failed"; tail -5 "$OUT/install$i.log"; }; last=$sig; fi
+ if [ "$sig" != "$last" ]; then case $pm in yarn) yarn install --immutable;; pnpm) pnpm install --frozen-lockfile;; npm) npm ci || npm install --no-audit --no-fund;; esac > "$OUT/install$i.log" 2>&1 || { echo "$i install failed"; tail -5 "$OUT/install$i.log"; }; last=$sig; fi
  mkdir -p node_modules/@vzn; for l in vx vx-migrate vx-lockfile; do rm -rf "node_modules/@vzn/$l"; ln -s "$GITHUB_WORKSPACE/packages/$l" "node_modules/@vzn/$l"; done
  $VX lock > "$OUT/lock$i.log" 2>&1 || { echo "$i lock refused"; tail -8 "$OUT/lock$i.log" | cut -c1-300; continue; }
  timeout 1500 $VX run $TASKS "${args[@]}" > "$OUT/warm$i.log" 2>&1; r=$?
