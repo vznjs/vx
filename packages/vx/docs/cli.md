@@ -2020,6 +2020,9 @@ write here; the flag does not change them.
 - `none` leaves outputs in the remote CAS and fetches them **lazily**:
   only when a locally-placed task in the same run actually needs them.
 - So a CI job that only wants the verdict moves no output bytes at all.
+- A task whose outputs stay remote still clears its declared outputs here before
+  it runs, so the last build never lies beside a green run. `outputs.clean: false`
+  keeps them.
 - `exec.remote: 'only'` still means never: `--cache-download` cannot
   override it in either direction.
 - **It never affects a cache key**: transfer tuning cannot change what a command produces.

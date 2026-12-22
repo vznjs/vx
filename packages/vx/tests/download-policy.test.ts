@@ -575,7 +575,7 @@ describe('--cache-download end to end', () => {
     }
   })
 
-  it('a deferred task writes NO local entry, and leaves the tree alone', async () => {
+  it('a deferred task writes NO local entry, and clears the last build', async () => {
     const a = await fixture()
     try {
       const stale = path.join(a.root, 'packages', 'pkg-a', 'out', 'gen.txt')
@@ -591,8 +591,8 @@ describe('--cache-download end to end', () => {
       })
       expect(r.ok).toBe(true)
       expect(fake().materialized).toEqual([])
-      // never-clean: the deferred task did not wipe what was there.
-      expect(await readFile(stale, 'utf8')).toBe('STALE')
+      // Left there, the next step outside vx took the old build after a green run.
+      expect(existsSync(stale)).toBe(false)
       // A second run must MISS (no entry was written), not hit.
       const again = await run({
         cwd: a.root,
