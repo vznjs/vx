@@ -98,30 +98,29 @@ export interface SecretMask {
 }
 
 /**
- * The secret values `process.env` holds, found once for a run: each built
- * task walked the whole environment twice more (0.1 ms a task at 200
- * variables). Its names a task's `env.secret` adds are still read per task.
+ * The variables of `process.env` that hold a secret, found once for a run:
+ * each built task walked the whole environment twice more (0.1 ms a task at
+ * 200 variables). Their values are read for each mask: a plugin may renew a
+ * token mid-run.
  */
 export class ProcessSecrets {
-  readonly found: readonly string[]
+  readonly names: readonly string[]
   constructor() {
-    const found = new Set<string>()
-    secretsIn(process.env, (value) => found.add(value))
-    this.found = [...found]
+    const names: string[] = []
+    for (const name in process.env) {
+      let secret = false
+      addSecrets(name, process.env[name], () => (secret = true))
+      if (secret) names.push(name)
+    }
+    this.names = names
   }
 }
 
-/** Each value of `source` its variable's name or a URL's password makes a secret, to `add`. */
-function secretsIn(
-  source: Readonly<Record<string, string | undefined>>,
-  add: (value: string) => void,
-): void {
-  for (const name in source) {
-    const value = source[name]
-    if (value === undefined) continue
-    if (secretNamed(name)) add(value)
-    if (value.includes('://') && value.includes('@')) for (const pw of urlPasswords(value)) add(pw)
-  }
+/** `value`, if its variable's name makes it a secret, and the password of a URL in it, to `add`. */
+function addSecrets(name: string, value: string | undefined, add: (value: string) => void): void {
+  if (value === undefined) return
+  if (secretNamed(name)) add(value)
+  if (value.includes('://') && value.includes('@')) for (const pw of urlPasswords(value)) add(pw)
 }
 
 /**
@@ -142,12 +141,13 @@ export function secretMask(
   }
   for (const source of sources) {
     if (source === undefined) continue
-    const ours = source instanceof ProcessSecrets
-    if (ours) for (const value of source.found) add(value)
-    else secretsIn(source, add)
-    for (const name of named) add(ownEnv(ours ? process.env : source, name))
+    const known = source instanceof ProcessSecrets
+    const env = known ? process.env : source
+    if (known) for (const name of source.names) addSecrets(name, env[name], add)
+    else for (const name in env) addSecrets(name, env[name], add)
+    for (const name of named) add(ownEnv(env, name))
     // This process's secrets: the environment's and the held ones.
-    if (ours || source === process.env) for (const value of held) add(value)
+    if (env === process.env) for (const value of held) add(value)
   }
   if (values.size === 0) return null
   const found = [...values]

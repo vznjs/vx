@@ -1637,8 +1637,8 @@ export interface SecretMask {
   maskCut(head: string, tail: string): [string, string] // also the pieces a cut left
 }
 export class ProcessSecrets {
-  readonly found: readonly string[]
-} // what `process.env` holds as it is built: a run finds it once and hands it to `secretMask` in its place
+  readonly names: readonly string[]
+} // the secret variables of `process.env`: a run finds them once and hands them to `secretMask` in its place; each mask reads their values
 export function secretMask(
   sources: readonly (Record<string, string | undefined> | ProcessSecrets | undefined)[],
   named?: readonly string[], // the task's `exec.env.secret`: masked whatever the name

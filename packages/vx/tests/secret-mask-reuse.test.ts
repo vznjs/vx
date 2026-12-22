@@ -14,7 +14,7 @@ it('the same values reuse one mask; a changed value builds its own', () => {
   expect(changed?.mask('tok-111111 tok-333333 pw-222222')).toBe('tok-111111 *** ***')
 })
 
-it('ProcessSecrets reads the environment once, for every mask built from it', () => {
+it('ProcessSecrets finds the secret variables once and reads their values for each mask', () => {
   process.env['ONCE_TOKEN'] = 'tok-444444'
   process.env['ONCE_URL'] = 'pg://u:pw-555555@db/x'
   process.env['ONCE_PLAIN'] = 'word-666666'
@@ -28,6 +28,9 @@ it('ProcessSecrets reads the environment once, for every mask built from it', ()
     expect(
       mask?.mask('tok-444444 pw-555555 word-666666 tok-777777 held-888888 tok-999999').split(' '),
     ).toEqual(['***', '***', '***', 'tok-777777', '***', '***'])
+    // Renewed mid-run by a plugin: the new value is masked.
+    process.env['ONCE_TOKEN'] = 'tok-000000'
+    expect(secretMask([own])?.mask('tok-000000')).toBe('***')
   } finally {
     for (const n of ['ONCE_TOKEN', 'ONCE_URL', 'ONCE_PLAIN', 'ONCE_LATER_TOKEN'])
       delete process.env[n]
