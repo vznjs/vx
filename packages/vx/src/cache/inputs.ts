@@ -3463,6 +3463,9 @@ function listingFor(
 ): InputListing {
   const root = args.projectDir
   let committed: ((abs: string) => boolean) | undefined
+  const unlisted = (rel: string): boolean =>
+    args.gitFilesCache?.underIgnoredOutput(relPosix(args.workspaceRoot, path.join(root, rel))) ===
+    true
   return {
     root,
     workspaceRoot: args.workspaceRoot,
@@ -3484,10 +3487,8 @@ function listingFor(
     literals: plan.literals,
     // Git names nothing in a folder it ignores whole: a codegen's `src/gen/`
     // had each task after it list the project twice.
-    holdsNone: (rel) =>
-      plan.holdsNone(rel) ||
-      args.gitFilesCache?.underIgnoredOutput(relPosix(args.workspaceRoot, path.join(root, rel))) ===
-        true,
+    holdsNone: (rel) => plan.holdsNone(rel) || unlisted(rel),
+    unlisted,
   }
 }
 
@@ -3571,6 +3572,8 @@ export interface InputListing {
    * `rel` (its own output folder): a name added there needs no `git ls-files`.
    */
   holdsNone?: (rel: string) => boolean
+  /** Whether git ignores `rel`, by what the run asked it of the declared outputs. */
+  unlisted?: (rel: string) => boolean
 }
 
 function reachOf(entries: readonly string[]): {
@@ -3739,6 +3742,7 @@ function addedTo(
             dirLinkInput(path.resolve(abs, e.name), undefined))) &&
         !l.nested(rel) &&
         !isInstalledPath(rel) &&
+        l.unlisted?.(rel) !== true &&
         !keyFiles.has(path.resolve(abs, e.name))
       ) {
         candidates.push(rel)

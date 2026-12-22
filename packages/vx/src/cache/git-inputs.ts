@@ -657,13 +657,15 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    * beside their producer keys up front (`dependsOnSiblingOutputs`).
    */
   ignoredOutputs: ReadonlySet<string> = new Set()
+  /** Folders above a declared output (`dist` for `dist/*.js`) git ignores, root-relative. */
+  ignoredFolders: ReadonlySet<string> = new Set()
   private ignoredTrees: { of: ReadonlySet<string>; dirs: ReadonlySet<string> } | undefined
 
   /** Whether `rel` (root-relative) is, or is under, a folder `ignoredOutputs` names whole (`src/gen/**`). */
   underIgnoredOutput(rel: string): boolean {
-    if (this.ignoredOutputs.size === 0) return false
+    if (this.ignoredOutputs.size === 0 && this.ignoredFolders.size === 0) return false
     if (this.ignoredTrees?.of !== this.ignoredOutputs) {
-      const dirs = new Set<string>()
+      const dirs = new Set<string>(this.ignoredFolders)
       for (const g of this.ignoredOutputs) {
         const dir = g.endsWith('/**') ? g.slice(0, -3) : g
         if (isLiteralPattern(dir)) dirs.add(dir)

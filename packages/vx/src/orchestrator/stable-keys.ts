@@ -456,13 +456,11 @@ export function gatedOutputs(
     const inputs = n.config.inputs?.files
     const outputs = outputsOf.get(n.projectName)
     if (inputs === undefined || outputs === undefined) continue
-    let back: string[] | undefined
     let rel: string | undefined
     for (const o of outputs.reachedBy(inputs)) {
       rel ??= relPosix(workspaceRoot, n.projectDir)
-      back ??= inputs.filter((g) => g.startsWith('!')).map((g) => g.slice(1))
       const rooted = rel === '' ? o : `${rel}/${o}`
-      if (out.has(rooted) || (back.length > 0 && outputTakenBack(o, back))) continue
+      if (out.has(rooted)) continue
       out.set(rooted, { projectDir: n.projectDir, glob: o })
     }
   }
@@ -509,7 +507,17 @@ export function askIgnoredOutputs(
   nodes: ReadonlyMap<string, TaskNode>,
 ): (files: GitFilesCache) => Promise<void> {
   if (gated.size === 0) return async () => {}
+  // The literal folder above each output is asked too: `dist/*.js` names no
+  // whole folder, and git may ignore `dist` all the same.
+  const folders = new Map<string, string>()
+  for (const [g, { projectDir }] of gated) {
+    const at = relPosix(workspaceRoot, projectDir)
+    for (const a of ignoreProbes(g) ?? [])
+      if (a.dir !== '' && a.dir !== at && a.dir.startsWith(at === '' ? '' : `${at}/`))
+        folders.set(`${a.dir}/`, a.dir)
+  }
   const paths = [...gated.keys()].flatMap((g) => (ignoreProbes(g) ?? []).flatMap((a) => a.paths))
+  paths.push(...folders.keys())
   if (paths.length === 0) return async () => {}
   const dirs = namedDirs(nodes, workspaceRoot)
   const asked: Promise<{ hit: Set<string> | null; dirs: readonly string[] }> =
@@ -525,6 +533,8 @@ export function askIgnoredOutputs(
       const listed = files.get(projectDir)
       return listed === undefined || listed.some((f) => taskGlob(glob).match(f))
     })
+    if (hit !== null)
+      files.ignoredFolders = new Set([...folders].flatMap(([p, d]) => (hit.has(p) ? [d] : [])))
     if (hit !== null && answered.length > 0)
       files.answerNewFilesIgnored(answered, (d) => hit.has(freshProbe(d)))
   }
