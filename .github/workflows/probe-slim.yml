@@ -18,5 +18,7 @@ jobs:
           bun install --frozen-lockfile >/dev/null 2>&1; node packages/vx-sandbox/src/bin.mjs install 2>&1 | tail -1
           for f in $(find -L node_modules/.bun/@anthropic-ai+sandbox-runtime*/ -path '*dist/utils/platform.js' | sort -u); do sed -i "s/includes('microsoft')/match(\/microsoft(?!-standard)\/)/" $f; grep -n 'microsoft(' $f; done
           mkdir -p ~/b; printf '#!/bin/sh\nexec bun %s/packages/vx/src/bin.ts "$@"\n' "$PWD" > ~/b/vx; chmod +x ~/b/vx; export PATH=~/b:$PATH
-          WEAK=1 bash mac-probe/emulated.sh "$PWD" 2>&1 | tail -90
+          uname -r; for r in main patched; do echo "=== $r"
+            [ $r = main ] || { git apply mac-probe/observer-on-older-linux.patch; sudo apt-get install -y clang lld >/dev/null 2>&1; (cd packages/vx-sandbox/src/observe; clang --version | head -1; clang --target=x86_64-linux-gnu -O2 -ffreestanding -nostdlib -static -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-pic -fno-ident -fuse-ld=lld -Wl,--build-id=none -Wl,-z,noexecstack -s -o vx-observe-x64 vx-observe.c && ls -l vx-observe-x64); }
+            bash mac-probe/weaker-threads.sh "$PWD"; bash mac-probe/weaker-strace.sh "$PWD" 2>&1 | head -7; done
         env: { GITHUB_ACTIONS: '', CI: '' }
