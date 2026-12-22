@@ -37,7 +37,7 @@ import {
   type TaskNode,
   ui,
 } from '@vzn/vx'
-import { nestedIn, Orchestrator, runKey } from '../src/orchestrator.js'
+import { Orchestrator, runKey, wallsOf } from '../src/orchestrator.js'
 import type { Need, PlanTask, Size } from '../src/plan/model.js'
 import { advise } from '../src/plan/advise.js'
 import { replay } from '../src/plan/replay.js'
@@ -4821,8 +4821,8 @@ it('a worker saves under the run key a task whose project holds an untracked fil
       cores: 1,
       memory: 0,
     })
-    // b's stray is its own output; c writes its own; d's is ignored; e's
-    // is a nested project's.
+    // b's stray is its own output; c leaves a new file, which the run holds
+    // to c's inputs; d's is ignored; e's is a nested project's.
     const tasks = [
       order('a', 'a'),
       order('b', 'b'),
@@ -4854,7 +4854,7 @@ it('a worker saves under the run key a task whose project holds an untracked fil
         }
       }
     expect(await code).toBe(0)
-    expect(saved.sort()).toEqual([runKey(R, 'a'), 'k-b', 'k-c', 'k-d', 'k-e'].sort())
+    expect(saved.sort()).toEqual([runKey(R, 'a'), runKey(R, 'c'), 'k-b', 'k-d', 'k-e'].sort())
     expect(ends.get('a')).toEqual(['a/src/zz.txt'])
   } finally {
     await served.stop()
@@ -7319,7 +7319,7 @@ it('names a tracked file a task changed as the workspace does, in a repository s
   await writeFile(path.join(ws, 'a/gen/g.txt'), '2\n')
   const outputs = { files: ['gen/**'], workspaceFiles: [] }
   const m = { project: 'a', nested: [], outputs } as unknown as RunOrder
-  expect(await changedTracked(ws, 'HEAD', m)).toEqual(['a/gen/g.txt', 'a/in.txt'])
+  expect(await changedTracked(ws, 'HEAD')).toEqual(['a/gen/g.txt', 'a/in.txt'])
 })
 
 // A worker clears what an earlier task left under a task's outputs, but
@@ -7351,37 +7351,6 @@ it('refuses a checkout whose tracked files git cannot list', async () => {
   expect(() => trackedFiles(ws)).toThrow(/git ls-files/)
   // Outside git nothing is tracked.
   expect(trackedFiles(await tmp())).toEqual(new Set())
-})
-
-// A pathspec is a glob unless told otherwise: a project at `p*` named its
-// sibling `pa`'s changed files as its own, and its entry was withheld.
-it('names only the tracked files under a project whose directory has glob characters', async () => {
-  const ws = await tmp()
-  const git = (...a: string[]) =>
-    Bun.spawnSync(
-      [
-        'git',
-        '-c',
-        'user.email=t@vx.local',
-        '-c',
-        'user.name=t',
-        '-c',
-        'commit.gpgsign=false',
-        ...a,
-      ],
-      { cwd: ws },
-    )
-  for (const d of ['p*', 'pa']) {
-    await mkdir(path.join(ws, d), { recursive: true })
-    await writeFile(path.join(ws, d, 'in.txt'), '1\n')
-  }
-  git('init', '-q')
-  git('add', '-A')
-  git('commit', '-qm', 'i')
-  await writeFile(path.join(ws, 'pa/in.txt'), '2\n')
-  const outputs = { files: [], workspaceFiles: [] }
-  const m = { project: 'p*', nested: [], outputs } as unknown as RunOrder
-  expect(await changedTracked(ws, 'HEAD', m)).toEqual([])
 })
 
 // git quotes a path with a quote, a non-ASCII byte or a newline unless
@@ -7519,7 +7488,7 @@ it('snapshots every tracked file as it is on disk, deletions, modes and intent-t
 
 // A git that failed answered "nothing changed", and the task's rewrite of
 // a tracked file was saved under its clean key.
-it('a diff git cannot answer names the project as changed, never nothing', async () => {
+it('a diff git cannot answer names the checkout as changed, never nothing', async () => {
   const ws = await tmp()
   await mkdir(path.join(ws, 'a'), { recursive: true })
   await writeFile(path.join(ws, 'a/in.txt'), '1\n')
@@ -7530,8 +7499,8 @@ it('a diff git cannot answer names the project as changed, never nothing', async
   git('commit', '-qm', 'i')
   const outputs = { files: [], workspaceFiles: [] }
   const m = { project: 'a', nested: [], outputs } as unknown as RunOrder
-  expect(await changedTracked(ws, 'HEAD', m)).toEqual([])
-  expect(await changedTracked(ws, '0'.repeat(40), m)).toEqual(['a'])
+  expect(await changedTracked(ws, 'HEAD')).toEqual([])
+  expect(await changedTracked(ws, '0'.repeat(40))).toEqual(['.'])
 })
 
 // A worker checkout whose prepare rewrote a tracked file joined on HEAD's
@@ -8070,26 +8039,10 @@ it('takes a dependency by name once it was sent whole', async () => {
   }
 })
 
-// 2026-10-25: read for each order, a run of 9000 tasks walked every task
-// 9000 times to find the projects nested in each one's.
-it('finds the projects nested in a task’s once per graph and project', () => {
-  let walks = 0
-  const nodes = new (class extends Map<string, TaskNode> {
-    override values(): MapIterator<TaskNode> {
-      walks++
-      return super.values()
-    }
-  })()
-  for (const [id, dir] of [
-    ['a#x', '/r/a'],
-    ['a#y', '/r/a'],
-    ['b#x', '/r/a/b'],
-    ['c#x', '/r/c'],
-  ] as const)
-    nodes.set(id, { projectDir: dir } as unknown as TaskNode)
-  for (let i = 0; i < 100; i++) expect(nestedIn(nodes, '/r/a', '/r')).toEqual(['a/b'])
-  expect(nestedIn(nodes, '/r/c', '/r')).toEqual([])
-  expect(walks).toBe(1)
+it('stops a task’s outputs where core does, a project with no task in the run included', () => {
+  const node = { projectDir: '/r/a', outputWalls: ['/r/a/b'] } as unknown as TaskNode
+  expect(wallsOf(node, '/r')).toEqual(['a/b'])
+  expect(wallsOf({ projectDir: '/r/c' } as unknown as TaskNode, '/r')).toEqual([])
 })
 
 // 2026-10-25: planned after each task's end, 2000 tasks made 1281 plans,

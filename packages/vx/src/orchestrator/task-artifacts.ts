@@ -42,6 +42,8 @@ export interface ArtifactTask {
    * upstream's, which an additive task builds on, not its entry's.
    */
   readonly others?: ReadonlySet<string>
+  /** `outputs.clean: false`: a restore leaves its earlier entries' files. */
+  readonly keep?: boolean
 }
 
 /** What a task's run left besides its files: its output, and its time and usage. */
@@ -183,6 +185,7 @@ export function taskArtifacts(cache: CacheLayer, workspaceRoot: string): TaskArt
       // task left here is not this one's: an additive task's caller spares
       // what its upstream's glob covers, so under DTE it stayed beside the
       // new files and the run's save kept it (2026-12-03). As a hit does.
+      if (task.keep === true) return decodeOutputLog(entry.stdout)
       const prefix = WORKSPACE_OUTPUT_PREFIX
       const left = ownLeftovers(
         { cache, taskId: task.id, projectDir: task.projectDir, workspaceRoot },

@@ -45,6 +45,7 @@ import {
   keysSorted,
   lstatOrAbsent,
   memoParts,
+  realPath,
   relPosix,
   secretMask,
   span,
@@ -493,7 +494,12 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
   // Learned BEFORE the key folds it: an edit in between then reads as a
   // move at the re-check (a withheld save), never as content the key
   // did not fold matching it (a stale entry).
-  const hashFile = (f: string): Promise<string> => args.cache.memo.hashFile(f)
+  const linkedDigests = new Map<string, string>()
+  const hashFile = async (f: string): Promise<string> => {
+    const digest = await args.cache.memo.hashFile(f)
+    linkedDigests.set(f, digest)
+    return digest
+  }
   const behind = new Map<string, string>()
   const behindCtimes = new Map<string, Map<string, number>>()
   await Promise.all(
@@ -512,11 +518,19 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
     fileHashes: new Map(sorted.map((f, i) => [f, digests[i]!])),
   })
   // A file gone since the enumeration is no input: the task will not read it.
-  const files: InputFile[] = sorted.flatMap((f, i) =>
-    digests[i] === ABSENT_INPUT
-      ? []
-      : [{ path: relPosix(input.workspaceRoot, f), digest: digests[i]! }],
-  )
+  // Link targets are real paths, and the workspace may be reached through a link.
+  const realRoot = behindCtimes.size === 0 ? '' : realPath(input.workspaceRoot)
+  const files: InputFile[] = sorted.flatMap((f, i) => {
+    if (digests[i] === ABSENT_INPUT) return []
+    const file = { path: relPosix(input.workspaceRoot, f), digest: digests[i]! }
+    const reached = behindCtimes.get(f)
+    if (reached === undefined || reached.size === 0) return [file]
+    const through = [...reached.keys()].map((p) => {
+      const digest = linkedDigests.get(p)
+      return { path: relPosix(realRoot, p), ...(digest === undefined ? {} : { digest }) }
+    })
+    return [{ ...file, behind: through }]
+  })
   const indexedAt = args.gitFilesCache?.enumeratedAtMs ?? 0
   const facts: InputFact[] = sorted.map((f, i) => {
     const fact: InputFact = {

@@ -66,6 +66,12 @@ export interface RunOrder {
    * they wrote is no stray or edit of its own.
    */
   made?: string[]
+  /** The tasks it depends on itself, of `deps` and `made`: their files are held to what they left here. */
+  direct?: string[]
+  /** `ExecuteRequest.rewrites`. */
+  rewrites?: 'mutable' | 'unchecked'
+  /** Outputs to put back to the commit's bytes first: workspace-relative path to git blob, as its key folds them. */
+  committed?: Record<string, string>
   /** Workspace-relative projects inside `project`, whose files are not its outputs. */
   nested: string[]
   command: string

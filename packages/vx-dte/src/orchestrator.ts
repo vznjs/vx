@@ -500,6 +500,21 @@ export class Orchestrator extends RunReport<Worker> {
         }
         return mine !== null && mine(file)
       }
+      // A file its key read through a link is held to the commit's too. One outside the workspace or
+      // installed is the machine's, as the tools are.
+      if (tree !== undefined)
+        for (const link of req.inputs.files)
+          for (const f of link.behind ?? []) {
+            if (f.path.startsWith('../') || /(^|\/)node_modules\//.test(f.path)) continue
+            const has = tree.files.get(f.path)
+            if (made(f.path) || own(f.path) || (has !== undefined && (f.digest ?? has) === has))
+              continue
+            throw new UserError(
+              has === undefined
+                ? `${req.taskId} keys ${f.path} through ${link.path}, and git does not track it, so no worker has it: git add it (and commit it for workers on CI), or leave the link out of the task's inputs`
+                : `${req.taskId} keys ${f.path} through ${link.path}, and it is on disk other than the commit workers check out holds it: commit it, or run the task without dte`,
+            )
+          }
       const off =
         tree === undefined
           ? undefined
@@ -1564,7 +1579,7 @@ export class Orchestrator extends RunReport<Worker> {
           : {
               project: path.relative(this.o.root, n.projectDir),
               outputs: { files: [...outs.files], workspaceFiles: [...(outs.workspaceFiles ?? [])] },
-              nested: nestedIn(nodes, n.projectDir, this.o.root),
+              nested: wallsOf(n, this.o.root),
             }
       of.set(id, d)
     }
@@ -1637,12 +1652,21 @@ export class Orchestrator extends RunReport<Worker> {
         // A held key keeps its entry, and restored here it replaced the
         // forced run's fresh bytes with the ones it bypassed (2026-10-25).
         ...(req.refresh === true ? { fresh: true as const } : {}),
+        ...(req.committedOutputs === undefined
+          ? {}
+          : {
+              committed: Object.fromEntries(
+                [...req.committedOutputs].map(([f, blob]) => [path.relative(this.o.root, f), blob]),
+              ),
+            }),
         // A HEAD per upload was the workers' only remote probe: the run
         // already knows the key is in no cache (2026-10-25).
         ...(req.refresh !== true && this.missed.has(req.taskId) ? { absent: true as const } : {}),
         deps,
         ...(made.length === 0 ? {} : { made }),
-        nested: node === undefined ? [] : nestedIn(nodes!, node.projectDir, this.o.root),
+        ...direct(nodes, req.taskId),
+        ...(req.rewrites === undefined ? {} : { rewrites: req.rewrites }),
+        nested: node === undefined ? [] : wallsOf(node, this.o.root),
         command: withForwardArgs(req.command, req.forwardArgs),
         cwd: path.relative(this.o.root, req.cwd),
         project: node === undefined ? '' : path.relative(this.o.root, node.projectDir),
@@ -2096,6 +2120,7 @@ export class Orchestrator extends RunReport<Worker> {
         command: job.req.command,
         outputs: job.req.outputs,
         env: job.req.env,
+        ...(job.req.keepOutputs === true ? { keep: true } : {}),
         ...(node?.config.exec?.env?.secret === undefined
           ? {}
           : { secret: node.config.exec.env.secret }),
@@ -2264,6 +2289,8 @@ export class Orchestrator extends RunReport<Worker> {
    */
   private async clear(job: Job, node: TaskNode | undefined): Promise<void> {
     if (job.req.outputs.files.length + job.req.outputs.workspaceFiles.length === 0) return
+    // `outputs.clean: false`: a miss here keeps them too.
+    if (job.req.keepOutputs === true) return
     this.inTree ??= listTree(this.o.root, this.o.tree)
     const tree = await this.inTree
     // No list of the committed files: none is told from the rest.
@@ -2274,7 +2301,7 @@ export class Orchestrator extends RunReport<Worker> {
       return d === undefined ? [] : [names(d.project, d.outputs)]
     })
     const project = path.relative(this.o.root, node?.projectDir ?? job.req.cwd)
-    const nested = node === undefined ? [] : nestedIn(nodes!, node.projectDir, this.o.root)
+    const nested = node === undefined ? [] : wallsOf(node, this.o.root)
     const empty: string[] = []
     const under = await outputFiles(this.o.root, project, job.req.outputs, empty)
     const { workspaceFiles } = job.req.outputs
@@ -2986,48 +3013,10 @@ export function runKey(run: string, task: string, send = 0): string {
   return Bun.hash.xxHash3(id).toString(16).padStart(16, '0')
 }
 
-/**
- * The projects inside `dir`, root-relative, once per graph and project:
- * read for each order, a run of 9000 tasks walked every task 9000 times
- * (2026-10-25).
- */
-export function nestedIn(
-  nodes: ReadonlyMap<string, TaskNode>,
-  dir: string,
-  root: string,
-): string[] {
-  let of = nested.get(nodes)
-  if (of === undefined) {
-    of = {
-      dirs: [...new Set([...nodes.values()].map((n) => n.projectDir))].sort(),
-      by: new Map(),
-    }
-    nested.set(nodes, of)
-  }
-  let out = of.by.get(dir)
-  if (out === undefined) {
-    // Sorted, the ones under `dir` lie together: each project read every
-    // project, 16 million reads for 4000 (2026-11-05).
-    const under = dir + path.sep
-    let lo = 0
-    let hi = of.dirs.length
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1
-      if (of.dirs[mid]! < under) lo = mid + 1
-      else hi = mid
-    }
-    const found: string[] = []
-    for (let i = lo; i < of.dirs.length && of.dirs[i]!.startsWith(under); i++)
-      found.push(path.relative(root, of.dirs[i]!))
-    out = found.sort()
-    of.by.set(dir, out)
-  }
-  return [...out]
+/** Where `node`'s outputs stop, root-relative: core's own answer, which counts projects this run leaves out. */
+export function wallsOf(node: TaskNode, root: string): string[] {
+  return (node.outputWalls ?? []).map((d) => path.relative(root, d)).sort()
 }
-const nested = new WeakMap<
-  ReadonlyMap<string, TaskNode>,
-  { dirs: string[]; by: Map<string, readonly string[]> }
->()
 
 /** A tree's files, each path with its identity as core keys it, and its submodules' (gitlinks); `dirs` once asked. */
 type Tree = { files: Map<string, string>; links: string[]; dirs?: Set<string> }
@@ -3152,6 +3141,25 @@ function upstream(nodes: ReadonlyMap<string, TaskNode> | undefined, id: string):
   }
   walk(id)
   return out
+}
+
+/** The tasks `id` depends on itself, a group's in its place. */
+function direct(
+  nodes: ReadonlyMap<string, TaskNode> | undefined,
+  id: string,
+): { direct?: string[] } {
+  const out = new Set<string>()
+  const seen = new Set<string>()
+  const add = (t: string): void => {
+    for (const d of nodes?.get(t)?.deps ?? []) {
+      if (seen.has(d)) continue
+      seen.add(d)
+      if (nodes!.get(d)?.config.exec === undefined) add(d)
+      else out.add(d)
+    }
+  }
+  add(id)
+  return out.size === 0 ? {} : { direct: [...out] }
 }
 
 /** Whether worker `a` takes tasks of `need`'s platform. */

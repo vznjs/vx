@@ -1204,6 +1204,13 @@ async function applyKeyStages(
   }
   refuseFiltersThroughGroups(nodes)
   refuseCacheInOutputs(nodes, gitFilesCache.vxDirs, cacheDir, workspaceRoot, nestedDirsByProject)
+  // An executor on another machine sees only the run's tasks: told apart by
+  // those, a nested project with none in the run was packed with its parent.
+  const walls = outputWallsOf(nestedDirsByProject)
+  for (const n of nodes.values()) {
+    const w = walls.get(n.projectName)
+    if (w !== undefined && w.length > 0) n.outputWalls = w
+  }
   // The nodes are what the graph token names only while nothing edited them.
   if (hasGraphHook || hasHook(plugins, 'key') || excludes(options)) hashCache.graph = undefined
   let keyOnly: ReadonlyMap<string, TaskNode> = new Map()

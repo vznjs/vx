@@ -281,6 +281,12 @@ export interface InputFile {
   readonly path: string
   /** Git blob OID of the WORKTREE bytes — for a symlink, of its target string — the same digest the key folds. */
   readonly digest: string
+  /**
+   * For a symlink, the files whose bytes the key folds through it and the links
+   * on the way (those without a digest), workspace-relative, `../` outside it.
+   * The task's own outputs are left out, and what lies in a dependency's project.
+   */
+  readonly behind?: ReadonlyArray<{ readonly path: string; readonly digest?: string }>
 }
 
 /**
@@ -350,6 +356,20 @@ export interface ExecuteRequest {
    * write.
    */
   readonly unsaved?: boolean
+  /** `outputs.clean: false`: what an earlier run left under the outputs stays. */
+  readonly keepOutputs?: boolean
+  /**
+   * `inputs.stability.strategy`, absent for the default `'immutable'`: whether
+   * a write to an input that left its bytes withholds the entry
+   * (`ExecuteResult.changed` names the file).
+   */
+  readonly rewrites?: 'mutable' | 'unchecked'
+  /**
+   * Committed outputs an earlier build left with other bytes, by absolute
+   * path with the git blob the key folds. This disk holds the blobs already;
+   * an executor with its own checkout writes them (`writeIndexBlobs`).
+   */
+  readonly committedOutputs?: ReadonlyMap<string, string>
   /**
    * Cache reads are off for this run (`--force` / `--no-cache`), or remote
    * reads are (`--cache-policy=remote:`). An executor with its own record of

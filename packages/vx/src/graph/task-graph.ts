@@ -102,6 +102,11 @@ export interface TaskNode {
    * `deps`, so a key is the same whatever the selection.
    */
   excludedUpstream?: TaskOutcome[]
+  /**
+   * Folders inside `projectDir` its outputs never reach, absolute: every nested
+   * project of the workspace, in the run or not, and every nested workspace.
+   */
+  outputWalls?: readonly string[]
 }
 
 export function taskId(project: string, task: string): string {

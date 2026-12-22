@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
+import { shared } from '../src/worker.js'
 import { CORE_BIN, CORE_INDEX, DTE, LOCAL, root, setup, teardown, vx } from './local-e2e-fixture.ts'
 
 beforeEach(setup)
@@ -390,17 +391,21 @@ export default { plugins: [
 
 // Each reads the whole index, whatever the project's size: four a task cost
 // 68 ms in a repository of 100,000 files.
-it('asks git twice for a task without outputs: once before it, once after', async () => {
-  const trace = path.join(root, '../', `${path.basename(root)}.trace`)
-  try {
-    const r = vx(['run', 'c#x1', 'c#x2'], 'git-calls', { GIT_TRACE: trace })
-    expect(r.exitCode).toBe(0)
-    const calls = (await readFile(trace, 'utf8')).split('\n')
-    const of = (what: string) =>
-      calls.filter((l) => l.includes(what) && l.includes(':(literal)c')).length
-    expect(of('built-in: git diff --name-only')).toBe(2)
-    expect(of('built-in: git ls-files --others')).toBe(2)
-  } finally {
-    await rm(trace, { force: true })
-  }
-}, 60_000)
+it('asks git for the checkout’s edits once for all tasks that wait on the answer', async () => {
+  let asks = 0
+  const over: ((n: number) => void)[] = []
+  const ask = shared(() => {
+    asks++
+    return new Promise<number>((r) => over.push(r))
+  })
+  const first = ask()
+  // Begun before they asked, the first may have missed their files.
+  const waiting = [ask(), ask(), ask()]
+  expect(asks).toBe(1)
+  over[0]!(1)
+  expect(await first).toBe(1)
+  await Bun.sleep(0)
+  expect(asks).toBe(2)
+  over[1]!(2)
+  expect(await Promise.all(waiting)).toEqual([2, 2, 2])
+})

@@ -80,6 +80,7 @@ const NODE_PARTS = memoParts<TaskNode, HashCache>({
   taskName: unread('part of `id`'),
   surfaced: unread('display only'),
   worker: unread('placement only, as `exec.worker` in the config hash'),
+  outputWalls: unread('where outputs stop, from the projects `nestedDirsByProject` folds'),
   excludedUpstream: onlyAbsent('its key folds an outcome this run decides'),
 })
 

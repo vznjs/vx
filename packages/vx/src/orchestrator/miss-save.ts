@@ -857,7 +857,10 @@ export interface ReachedFolder {
  * elsewhere restored no assets under a green run. `saved` holds the
  * absolute paths the save takes; null counts every file.
  */
-export function reachedFolders(set: OutputSet, saved: ReadonlySet<string> | null): ReachedFolder[] {
+export function reachedFolders(
+  set: OutputSet,
+  saved: Pick<ReadonlySet<string>, 'has'> | null,
+): ReachedFolder[] {
   const { base, globs } = set
   const { positive, negative } = splitNegations(globs)
   const trees = asTrees(positive)

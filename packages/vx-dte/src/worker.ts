@@ -15,6 +15,10 @@ import {
   ui,
   machineParallelism,
   missingOutputs,
+  reachedFolders,
+  wholeTreeOf,
+  writeIndexBlobs,
+  restorableOutput,
   outputsMissingFacts,
   workerRuntime,
   isUserError,
@@ -237,11 +241,35 @@ async function serve(
   /** Of `present`, which files each holds: a task that clears one makes it absent. */
   const holds = new Map<string, (file: string) => boolean>()
   /**
-   * The files under its outputs each task that passed here left, with their
-   * stamps then: its dependants' reads, not their edits, where the run says
-   * its run here is the one it took (`RunOrder.made`).
+   * The files under its outputs each task left here, run or restored, with
+   * their stamps then: a dependant reads them so, and its key names no others.
    */
-  const wrote = new Map<string, Promise<[string, Stamp][]>>()
+  const lie = new Map<string, Promise<Map<string, Stamp>>>()
+  const lay = (task: string, project: string, outputs: RunOrder['outputs']): void => {
+    lie.set(
+      task,
+      outputFiles(opts.root, project, outputs)
+        .then((files) => stampsOf(opts.root, files))
+        // quiet: a walk that fails names none, and its dependants are withheld
+        .catch(() => new Map<string, Stamp>()),
+    )
+  }
+  /** Tracked files this checkout holds otherwise than the commit. */
+  const edits = shared(() => changedTracked(opts.root, base.commit))
+  const committedIn = new Map<string, readonly string[]>()
+  /** The commit's files of a task's project, listed once: each task read every path of the repository. */
+  const committedUnder = (m: RunOrder): readonly string[] => {
+    let of = committedIn.get(m.project)
+    if (of === undefined) {
+      const at = m.project === '' ? '' : `${m.project}/`
+      const nested = m.nested.map((n) => `${n}/`)
+      of = [...tracked].filter((f) => f.startsWith(at) && !nested.some((n) => f.startsWith(n)))
+      committedIn.set(m.project, of)
+    }
+    return of
+  }
+  /** The commands running here: `met` once another that may write anywhere ran beside it. */
+  const commands = new Set<{ readonly wide: boolean; met: boolean }>()
   /** Where each task that ran here puts its files: an order after names it alone (`RunOrder.made`). */
   const placed = new Map<string, Pick<RunOrder, 'project' | 'outputs'>>()
   // Each task runs in a process group of its own, which a Ctrl-C or a CI
@@ -551,7 +579,7 @@ async function serve(
 
   const runTask = async (m: RunOrder, free: () => void): Promise<void> => {
     // A run of it here supersedes what an earlier one left.
-    wrote.delete(m.task)
+    lie.delete(m.task)
     placed.set(m.task, { project: m.project, outputs: m.outputs })
     const stop = new AbortController()
     running.set(m.task, stop)
@@ -573,6 +601,7 @@ async function serve(
           .then((log) => {
             if (log === null)
               throw new UserError(`${d.task}'s entry ${d.key} is in no cache this worker reads`)
+            lay(d.task, d.project, d.outputs)
           })
         present.set(d.key, got)
         holds.set(d.key, names(d.project, d.outputs))
@@ -658,6 +687,12 @@ async function serve(
       (dir) => [...upstream, ...holds.values()].some((held) => held(`${dir}/x`)),
       true,
     )
+    // This checkout holds what the last build left in a committed output: the
+    // key folds the commit's, and a command that adds to it starts from those.
+    if (m.committed !== undefined)
+      writeIndexBlobs(
+        new Map(Object.entries(m.committed).map(([f, blob]) => [path.join(opts.root, f), blob])),
+      )
     // Built here: the walls, real paths and grants are this machine's.
     const serves = (m.servers ?? []).map((sv) => sv.task)
     // Counted a user once its server is up: `onServer` makes the set.
@@ -723,9 +758,15 @@ async function serve(
     const strays = await untrackedUnder(opts.root, m, [names(m.project, m.outputs), ...cachedDeps])
     // What its upstreams left here, taken before its command: a write of its
     // own is never taken for theirs.
-    const made = new Map<string, Stamp[]>()
-    for (const u of m.made ?? [])
-      for (const [f, st] of (await wrote.get(u)) ?? []) made.set(f, [...(made.get(f) ?? []), st])
+    const lies = await Promise.all(
+      [...m.deps.map((d) => d.task), ...(m.made ?? [])].flatMap((id) => lie.get(id) ?? []),
+    )
+    const wide = m.sandbox === undefined || (m.sandbox.config.allow?.write?.length ?? 0) > 0
+    const command = { wide, met: usersOf.size > 0 || [...commands].some((c) => c.wide) }
+    if (wide) for (const c of commands) c.met = true
+    commands.add(command)
+    // A write's ctime is the kernel's last tick, up to 10 ms back.
+    const ranFrom = Date.now() - 10
     ui.print('out', ui.status('info', m.task, ui.dim('running')))
     const crowd = load.mark()
     const {
@@ -741,6 +782,7 @@ async function serve(
         throw err
       })
       .finally(() => {
+        commands.delete(command)
         for (const sv of serves) usersOf.get(sv)?.delete(m.task)
       })
     trees.drop(m.task, res.cpuMs)
@@ -794,6 +836,25 @@ async function serve(
           ])
     if (outputsMissing.length > 0)
       ui.print('err', ui.status('error', m.task, `no file matched ${outputsMissing.join(', ')}`))
+    // `dist/*` takes `dist/assets` only while empty (core's rule). A run here
+    // keeps its files and saves no entry; from a worker they come back only
+    // through one, which would lack them, so the task fails and says why.
+    const reached = res.exitCode === 0 && outputsMissing.length === 0 ? leftOut(opts.root, m) : ''
+    if (reached !== '') {
+      ui.print('err', ui.status('error', m.task, reached))
+      return reply(
+        m,
+        m.runKey,
+        undefined,
+        {
+          ...res,
+          exitCode: 1,
+          violations: [],
+          output: [...output, { text: `${reached}\n`, err: true }],
+        },
+        true,
+      )
+    }
     // Its violations name the orchestrator's paths. As JSON first: the swap
     // round-trips them through JSON, which leaves a Date a string.
     // Each path as this checkout holds it: the orchestrator's disk lacks
@@ -830,18 +891,50 @@ async function serve(
     // upstream left it: the run keyed it after those files landed there. One
     // only restored here is not marked: a restore keeps a file holding its
     // bytes, and says nothing of what it wrote.
+    // A file the command added (a snapshot) is no output either: core says
+    // whether the key's globs match it. Tracked files are asked of the whole
+    // checkout: one another task here changed is in this key too when an
+    // input names it, or a dependency's does.
     const own = names(m.project, m.outputs)
-    const edited = await changedTracked(opts.root, base.commit, m)
-    const raw = [...edited.filter((f) => f === whole(m) || !own(f)), ...strays]
-    // Only the files it would be blamed for are stated.
-    const blamed = raw.filter((f) => made.has(f))
-    const left = await stamps(blamed.map((f) => path.join(opts.root, f)))
-    const asLeft = new Set(
-      blamed.filter((f) =>
-        made.get(f)!.some((st) => sameStamp(st, left.get(path.join(opts.root, f)))),
-      ),
+    const [edited, left] = await Promise.all([
+      edits(),
+      untrackedUnder(opts.root, m, [own, ...cachedDeps]),
+    ])
+    const raw = new Set([
+      ...edited.filter((f) => f === '.' || !own(f)),
+      ...strays,
+      ...left,
+      // Written and put back while it ran, as a `prepack` does its
+      // `package.json`: git sees nothing, and the command may have read it.
+      // Under `'mutable'` only another command's write counts.
+      ...(m.rewrites === undefined || (m.rewrites === 'mutable' && command.met)
+        ? committedUnder(m).filter((f) => !own(f) && writtenSince(path.join(opts.root, f), ranFrom))
+        : []),
+    ])
+    const at = stampsOf(opts.root, raw)
+    const changed = [...raw].filter(
+      (f) => !lies.some((was) => was.has(f) && sameStamp(was.get(f)!, at.get(f))),
     )
-    const changed = raw.filter((f) => !asLeft.has(f))
+    // Nor is a dependency's output another task, or this one, changed here
+    // the one its key names: core's `upstreamOutputsHeld`, for a run here.
+    const claims = new Map(
+      (m.direct ?? []).flatMap((id): [string, (file: string) => boolean][] => {
+        const d = m.deps.find((x) => x.task === id) ?? placed.get(id)
+        return d === undefined ? [] : [[id, names(d.project, d.outputs)]]
+      }),
+    )
+    for (const id of claims.keys()) {
+      const was = (await lie.get(id)) ?? new Map<string, Stamp>()
+      const is = stampsOf(opts.root, was.keys())
+      for (const [f, st] of was)
+        if (
+          !sameStamp(st, is.get(f)) &&
+          !raw.has(f) &&
+          !own(f) &&
+          ![...claims].some(([other, held]) => other !== id && held(f))
+        )
+          changed.push(f)
+    }
     const now = await stamps([...found.keys(), ...mine])
     const others = unchanged(found, now)
     const removed = [...found.keys(), ...mine]
@@ -864,24 +957,17 @@ async function serve(
       linked.length === 0 &&
       outputsMissing.length === 0
     const key = clean && m.key !== undefined ? m.key : m.runKey
-    // A cached task's only when its key would take the result: a refused
-    // one's files are no dependant's reads (a timed-out codegen's
-    // half-written output). An uncached one's result is the run's either way.
-    // Nor one that left a process running or ran past its timeout: a late
-    // write would land after the save read its bytes.
+    // A half-written output (a timeout, a process left running) is no
+    // dependant's read. Taken beside the save, off its critical path: a
+    // dependant awaits it.
     if (
-      m.key === undefined
-        ? res.exitCode === 0 &&
-          !stop.signal.aborted &&
-          res.leftRunning !== true &&
-          res.timedOut !== true
-        : clean
-    ) {
-      // Taken beside the save, off its critical path: a dependant awaits it.
-      // quiet: a walk that fails marks nothing, and its dependants are withheld
-      const got = stamped(opts.root, edited, m).catch(() => [])
-      wrote.set(m.task, got)
-    }
+      res.exitCode === 0 &&
+      !stop.signal.aborted &&
+      res.leftRunning !== true &&
+      res.timedOut !== true &&
+      res.violations.length === 0
+    )
+      lay(m.task, m.project, m.outputs)
     await reply(m, key, others, {
       ...res,
       ...(served > 0 ? { cpuMs: (res.cpuMs ?? 0) + served } : {}),
@@ -1314,35 +1400,43 @@ const sameStamp = (was: Stamp, is: Stamp | undefined): boolean =>
   is.ino === was.ino &&
   is.ctimeMs === was.ctimeMs
 
-/**
- * The files under its outputs a dependant could be blamed for, with their
- * stamps: committed ones the run has other bytes of (`edited`) and untracked
- * ones git does not ignore, under its project, and its workspace outputs. An ignored tree
- * in it (`dist`, `node_modules`) is never walked: no dependant's check reads it.
- */
-async function stamped(
-  root: string,
-  edited: readonly string[],
-  m: RunOrder,
-): Promise<[string, Stamp][]> {
-  // A test or a lint declares none: nothing to ask git for.
-  if (m.outputs.files.length === 0 && (m.outputs.workspaceFiles ?? []).length === 0) return []
-  const own = names(m.project, m.outputs)
-  const untracked = await untrackedUnder(root, m, [])
-  // Outside the project, git's checks above see none: its workspace outputs
-  // are listed as they are.
-  const outside = await outputFiles(root, m.project, {
-    files: [],
-    workspaceFiles: m.outputs.workspaceFiles,
-  })
-  const files = [...new Set([...edited, ...untracked, ...outside])].filter(
-    (f) => f !== whole(m) && own(f),
-  )
-  const at = await stamps(files.map((f) => path.join(root, f)))
-  return files.flatMap((f): [string, Stamp][] => {
-    const st = at.get(path.join(root, f))
-    return st === undefined ? [] : [[f, st]]
-  })
+/** `lstat` stamps by workspace-relative file, those gone left out. Sync: a dependency's thousands of files took seconds one await each. */
+function stampsOf(root: string, files: Iterable<string>): Map<string, Stamp> {
+  const out = new Map<string, Stamp>()
+  for (const f of files) {
+    const st = lstatSync(path.join(root, f), { throwIfNoEntry: false })
+    if (st !== undefined)
+      out.set(f, { size: st.size, mtimeMs: st.mtimeMs, ino: st.ino, ctimeMs: st.ctimeMs })
+  }
+  return out
+}
+
+const writtenSince = (file: string, ms: number): boolean =>
+  (lstatSync(file, { throwIfNoEntry: false })?.ctimeMs ?? 0) >= ms
+
+/** `ask` for all who ask while one runs: each gets an answer begun after it asked. */
+export function shared<T>(ask: () => Promise<T>): () => Promise<T> {
+  let running: Promise<unknown> | undefined
+  let next: Promise<T> | undefined
+  const start = (): Promise<T> => {
+    const p = ask()
+    const over: Promise<void> = p.then(
+      () => {},
+      () => {},
+    )
+    running = over
+    void over.then(() => {
+      if (running === over) running = undefined
+    })
+    return p
+  }
+  return () => {
+    if (running === undefined) return start()
+    return (next ??= running.then(() => {
+      next = undefined
+      return start()
+    }))
+  }
 }
 
 /** Of `found`, the files still as they were. */
@@ -1357,11 +1451,8 @@ function unchanged(
   return out
 }
 
-/** The project itself, named when git could not say which of its files. */
-const whole = (m: RunOrder): string => (m.project === '' ? '.' : m.project)
-
-/** Tracked files under the task's project it changed, its outputs too, workspace-relative, nested projects' aside. */
-export async function changedTracked(root: string, base: string, m: RunOrder): Promise<string[]> {
+/** The checkout's tracked files that differ from `base`, workspace-relative. */
+export async function changedTracked(root: string, base: string): Promise<string[]> {
   const p = Bun.spawn(
     [
       'git',
@@ -1375,8 +1466,7 @@ export async function changedTracked(root: string, base: string, m: RunOrder): P
       '--no-renames',
       base,
       '--',
-      // Literal: a project at `p*` named its sibling `pa`'s files.
-      m.project === '' ? '.' : `:(literal)${m.project}`,
+      '.',
     ],
     {
       cwd: root,
@@ -1387,9 +1477,9 @@ export async function changedTracked(root: string, base: string, m: RunOrder): P
   )
   const [out, exit] = await Promise.all([new Response(p.stdout).text(), p.exited])
   // A git that could not say is no proof the task changed nothing: the
-  // project itself is named, and its entry is withheld.
-  if (exit !== 0) return [whole(m)]
-  return out.split('\0').filter((f) => f !== '' && !m.nested.some((n) => f.startsWith(`${n}/`)))
+  // checkout itself is named, and its entry is withheld.
+  if (exit !== 0) return ['.']
+  return out.split('\0').filter((f) => f !== '')
 }
 
 /**
@@ -1416,7 +1506,7 @@ async function untrackedUnder(
   )
   const [out, exit] = await Promise.all([new Response(p.stdout).text(), p.exited])
   // A git that could not say is no proof there are none.
-  if (exit !== 0) return [whole(m)]
+  if (exit !== 0) return [m.project === '' ? '.' : m.project]
   return out
     .split('\0')
     .filter(
@@ -1545,4 +1635,33 @@ export function entryAt(abs: string): 'file' | 'dir' | 'missing' {
     if ((err as NodeJS.ErrnoException).code !== 'ENOTDIR') throw err
   }
   return st === undefined ? 'missing' : st.isDirectory() ? 'dir' : 'file'
+}
+
+/** What a one-level wildcard output reached and would leave out of the entry, said; '' for nothing. */
+function leftOut(root: string, m: RunOrder): string {
+  const of = (
+    base: string,
+    globs: readonly string[],
+    nestedDirs: string[],
+    scope?: 'workspace',
+  ) => {
+    const saved = restorableOutput(globs, scope)
+    return reachedFolders(
+      { base, globs, nestedDirs, ...(scope === undefined ? {} : { scope }) },
+      { has: (abs) => saved(path.relative(base, abs)) },
+    )
+  }
+  const [r] = [
+    ...of(
+      path.join(root, m.project),
+      m.outputs.files,
+      m.nested.map((n) => path.join(root, n)),
+    ),
+    ...of(root, m.outputs.workspaceFiles, [], 'workspace'),
+  ]
+  if (r === undefined) return ''
+  return (
+    `outputs ${r.glob} reach the folder ${r.folder}, which a wildcard saves only while empty, and ` +
+    `${r.file} is in it: it would not come back from this worker. Write ${wholeTreeOf(r.glob, r.folder)}`
+  )
 }

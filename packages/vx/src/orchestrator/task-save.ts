@@ -66,7 +66,7 @@ export async function saveVerdict(
     policy.save &&
     nothingLeftRunning(m, ran) &&
     (await keyStillTrue(m, ran.result, check)) &&
-    (await upstreamOutputsHeld(m, check)) &&
+    (await upstreamOutputsHeld(m, ran.result, check)) &&
     (await upstreamInputsHeld(m, check)) &&
     (await noServerDied(m))
   ) {
@@ -83,7 +83,8 @@ export async function saveVerdict(
   // An uncached task saves nothing, but a dependant folding its key would
   // save what it built from a dependency's moved output (one with none
   // reads nothing after it).
-  if (passed && !policy.cacheable && args.noDependants !== true) await upstreamOutputsHeld(m, check)
+  if (passed && !policy.cacheable && args.noDependants !== true)
+    await upstreamOutputsHeld(m, ran.result, check)
   if (!policy.cacheable || policy.remoteOnly || policy.deferred) return { kind: 'none' }
   return args.noDependants === true ? { kind: 'count' } : { kind: 'mark' }
 }
