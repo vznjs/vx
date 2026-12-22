@@ -226,7 +226,7 @@ describe('workspace config bytecode', () => {
   )
 
   // Imported statically and with `import()`, a package bundled once and
-  // loaded again would run as two copies; the source shares one.
+  // loaded again would run as two copies; it is left out of the bundle.
   it(
     'a package imported both statically and with `import()` keeps one copy',
     async () => {
@@ -247,10 +247,92 @@ describe('workspace config bytecode', () => {
           `} } } })\n`,
       )
       expect(probe()).toMatchObject({ value: 1, bundled: false })
-      expect(probe()).toMatchObject({ value: 1, bundled: false })
+      expect(probe()).toMatchObject({ value: 1, bundled: true })
     },
     TIMEOUT,
   )
+
+  // The lazy package loads the shared one from node_modules itself: only the
+  // file `import()` names was looked at, so it got a second copy.
+  for (const [how, load] of [
+    ['`import()`', `await import('vx-lazy')`],
+    ['a `createRequire` function', `createRequire(import.meta.url)('vx-lazy')`],
+  ])
+    it(
+      `a package shared with one loaded by ${how} keeps one copy`,
+      async () => {
+        for (const [name, source] of [
+          ['vx-shared', 'export const seen = new Set()\n'],
+          ['vx-lazy', `import { seen } from 'vx-shared'\nexport const add = () => seen.add(1)\n`],
+        ]) {
+          const dir = path.join(root, 'node_modules', name!)
+          await mkdir(dir, { recursive: true })
+          await writeFile(
+            path.join(dir, 'package.json'),
+            JSON.stringify({ name, type: 'module', main: 'index.js' }),
+          )
+          await writeFile(path.join(dir, 'index.js'), source!)
+        }
+        await writeFile(
+          path.join(plugin, 'index.ts'),
+          `import { createRequire } from 'node:module'\nimport { definePlugin } from '@vzn/vx'\n` +
+            `import { seen } from 'vx-shared'\nvoid createRequire\n` +
+            `export default () => definePlugin(import.meta, { commands: { probe: { description: 'probe', async run() {\n` +
+            `  ;(${load}).add()\n` +
+            `  console.log(JSON.stringify({ value: seen.size }))\n  return 0\n` +
+            `} } } })\n`,
+        )
+        for (let run = 0; run < 3; run++) expect(probe()).toMatchObject({ value: 1 })
+      },
+      TIMEOUT,
+    )
+
+  // Three ordinary kinds of package ran differently from the bundle: the
+  // plugin passed `vx lock` and the first run, then every run failed.
+  for (const [kind, files, body] of [
+    [
+      'a CommonJS default export',
+      { 'index.js': `exports.__esModule = true\nexports.default = () => 'ran'\n` },
+      `import dep from 'dep'\nconst got = () => dep()\n`,
+    ],
+    [
+      'an optional package that is not installed',
+      {
+        'index.js': `module.exports = () => {\n  try { require('not-there') } catch (e) { return e.code === 'MODULE_NOT_FOUND' ? 'ran' : 'no code' }\n}\n`,
+      },
+      `import dep from 'dep'\nconst got = () => dep()\n`,
+    ],
+    [
+      'a file imported for its side effect under `sideEffects: false`',
+      {
+        'index.mjs': `import './register.mjs'\nexport const get = () => globalThis.registered\n`,
+        'register.mjs': `globalThis.registered = 'ran'\n`,
+      },
+      `import { get as got } from 'dep'\n`,
+    ],
+  ] as const)
+    it(
+      `${kind} runs the same on every run`,
+      async () => {
+        await writeFile(path.join(root, 'package.json'), '{"name":"root","type":"module"}')
+        const dep = path.join(root, 'node_modules', 'dep')
+        await mkdir(dep, { recursive: true })
+        for (const [name, text] of Object.entries(files))
+          await writeFile(path.join(dep, name), text)
+        await writeFile(
+          path.join(dep, 'package.json'),
+          JSON.stringify({ name: 'dep', main: Object.keys(files)[0], sideEffects: false }),
+        )
+        await writeFile(
+          path.join(root, '.vx', 'workspace.ts'),
+          `import { definePlugin } from '@vzn/vx'\n${body}` +
+            `export default { plugins: [definePlugin(import.meta, { commands: { probe: { description: 'probe', run() {\n` +
+            `  console.log(JSON.stringify({ value: got() }))\n  return 0\n} } } })] }\n`,
+        )
+        for (let run = 0; run < 3; run++) expect(probe()).toMatchObject({ value: 'ran' })
+      },
+      TIMEOUT,
+    )
 
   // The source load is Bun resolving each specifier anew: a file added where
   // it now looks first is what runs, though every bundled file is unchanged.
