@@ -1280,6 +1280,20 @@ export function excludeDependencies(
   }
   const keyOnly = new Map<string, TaskNode>()
   const dropped = new Map<string, string[]>()
+  // The excluded tasks with a scheduled one somewhere below, found once from
+  // below: each task that lost an edge walked every excluded task under it.
+  const above = new Map<string, string[]>()
+  const leads = new Set<string>()
+  for (const [id, node] of nodes) {
+    if (scheduled.has(id)) continue
+    for (const dep of node.deps) {
+      if (scheduled.has(dep)) leads.add(id)
+      const list = above.get(dep)
+      if (list === undefined) above.set(dep, [id])
+      else list.push(id)
+    }
+  }
+  for (const id of leads) for (const up of above.get(id) ?? []) leads.add(up)
   for (const [id, node] of nodes) {
     if (!scheduled.has(id)) {
       keyOnly.set(id, node)
@@ -1306,7 +1320,7 @@ export function excludeDependencies(
         if (!node.deps.includes(dep)) order.add(dep)
         continue
       }
-      stack.push(...nodes.get(dep)!.deps)
+      if (leads.has(dep)) stack.push(...nodes.get(dep)!.deps)
     }
     if (order.size === 0) continue
     node.orderOnly = [...order].sort()
@@ -1888,7 +1902,7 @@ function collide(
       const back =
         ga === gb || (aInB && bInA)
           ? ''
-          : ((aInB || isLiteralPattern(ga)
+          : ((aInB || namesFile(ga)
               ? (takes(b, ga) ?? takes(a, gb))
               : (takes(a, gb) ?? takes(b, ga))) ?? '')
       const folder = [
