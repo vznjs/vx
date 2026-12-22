@@ -1,14 +1,16 @@
 #!/bin/bash
-# again.sh: why files of an earlier build stay on an exFAT disk.
-VX="$PWD/packages/vx/src/bin.ts"; M="$PWD/mac-watch/macout.py"
-hdiutil create -size 900m -fs ExFAT -volname EX /tmp/EX.dmg >/dev/null; hdiutil attach /tmp/EX.dmg >/dev/null
-cat > /tmp/dbg.mjs <<'X'
-import * as fs from 'node:fs'; import path from 'node:path'; const a=process.argv[2]; const J=s=>JSON.stringify(s).replace(/[^\x20-\x7e]/g,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'))
-const g=[...new Bun.Glob('**').scanSync({cwd:a+'/dist',onlyFiles:false,followSymlinks:false,dot:true})];console.log('glob in dist',J(g));console.log('glob dist/**',J([...new Bun.Glob('dist/**').scanSync({cwd:a,onlyFiles:false,dot:true})]))
-const walk=(d)=>{for(const e of fs.readdirSync(d,{withFileTypes:true})){const p=d+'/'+e.name;let r='',l='';try{r=fs.realpathSync(p)}catch(x){r=x.code}try{const s=fs.lstatSync(p);l=(s.isDirectory()?'dir':s.isFile()?'file':s.isSymbolicLink()?'link':'?')+' ino '+s.ino+' size '+s.size}catch(x){l=x.code}
-console.log(J(p.slice(a.length)),'dirent',e.isDirectory()?'dir':e.isFile()?'file':e.isSymbolicLink()?'link':'?',l,'real',r===p?'same':J(r));if(e.isDirectory())walk(p)}}
-walk(a+'/dist');try{for(const f of g){const p=a+'/dist/'+f;if(fs.lstatSync(p).isFile()){fs.renameSync(p,a+'/zz');console.log('rename ok',J(f));fs.unlinkSync(a+'/zz');console.log('gone',!fs.existsSync(p))}}}catch(x){console.log('ERR',x.code,x.message)}
-X
-mkdir -p /tmp/plain
-for r in /Volumes/EX /tmp/plain; do echo "#### ASCII $r"; for s in 1 2 3 4 5 6; do ASCII=1 python3 "$M" "$VX" $r $s 30 2>&1 | cut -c1-900 & [ $((s%3)) = 0 ] && wait; done; done
-for s in 1 2 5; do echo "#### DBG names $s"; DBG=/tmp/dbg.mjs python3 "$M" "$VX" /Volumes/EX $s 30 2>&1 | cut -c1-3500; echo "#### DBG ascii $s"; ASCII=1 DBG=/tmp/dbg.mjs python3 "$M" "$VX" /Volumes/EX $s 30 2>&1 | cut -c1-3500; done
+# again.sh: vx's coloured output in Apple's Terminal.app: a picture of the window, as base64 in the log
+sw_vers; defaults read /System/Applications/Utilities/Terminal.app/Contents/Info CFBundleShortVersionString
+cat > /tmp/show.command <<Y
+#!/bin/bash
+printf '\033[8;34;118t'; clear
+echo "TERM=\$TERM COLORTERM=\$COLORTERM TERM_PROGRAM=\$TERM_PROGRAM"
+cat "$PWD/mac-watch/sample.ansi"
+for c in "ok 34;197;94" "warn 234;179;8" "error 239;68;68" "info 6;182;212" "aborted 249;115;22" "notRun 168;85;247" "local 56;189;248" "remote 37;99;235" "heading 167;139;250" "term 34;211;238" "value 203;213;225"; do set -- \$c; printf '%-9s \033[38;2;%sm%s sample text\033[0m\n' "\$1" "\$2" "\$1"; done
+sleep 60
+Y
+chmod +x /tmp/show.command; open -a Terminal /tmp/show.command; sleep 12
+osascript -e 'tell application "Terminal" to set bounds of front window to {0, 30, 1000, 760}' 2>&1; sleep 2
+screencapture -x -R0,30,1000,730 /tmp/s.png; sips -Z 1400 -s format jpeg -s formatOptions 60 /tmp/s.png --out /tmp/s.jpg >/dev/null; ls -la /tmp/s.png /tmp/s.jpg
+osascript -e 'tell application "Terminal" to get name of current settings of front window' 2>&1
+echo BEGINB64; base64 -i /tmp/s.jpg | fold -w 3000; echo ENDB64

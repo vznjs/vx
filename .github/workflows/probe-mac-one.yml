@@ -7,15 +7,11 @@ permissions:
   contents: read
 jobs:
   mac:
-    runs-on: macos-latest
+    strategy: { fail-fast: false, matrix: { os: [macos-15, macos-latest] } }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
         with: { persist-credentials: false }
-      - uses: oven-sh/setup-bun@v2
-        with: { bun-version: 1.4.5 }
-      - run: bun install --frozen-lockfile >/dev/null 2>&1 || bun install | tail -5
       - run: bash mac-watch/again.sh
-# 1797921467
-# 1797921955
-# 1797922622
+# 1797926072
