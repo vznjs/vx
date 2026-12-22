@@ -8,20 +8,12 @@ on:
 permissions: {}
 
 jobs:
-  history:
-    name: ${{ matrix.name }}
+  clerk:
+    name: clerk
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 40
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: angular-eslint, url: 'https://github.com/angular-eslint/angular-eslint', commit: 'HEAD', pm: pnpm, plug: nx, tasks: 'build', filters: '', n: 16, every: 5 }
-          - { name: ngrx, url: 'https://github.com/ngrx/platform', commit: 'HEAD', pm: pnpm, plug: nx, tasks: 'build', filters: './modules/*', n: 14, every: 5 }
-          - { name: lerna, url: 'https://github.com/lerna/lerna', commit: 'HEAD', pm: npm, plug: nx, tasks: 'build', filters: '', n: 14, every: 5 }
-          - { name: transloco, url: 'https://github.com/jsverse/transloco', commit: 'HEAD', pm: pnpm, plug: nx, tasks: 'build', filters: '', n: 14, every: 5 }
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -32,13 +24,8 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 22
+          node-version: 24
       - name: Install
         run: bun install --frozen-lockfile
       - name: Probe
-        env:
-          TASKS: ${{ matrix.tasks }}
-          FILTERS: ${{ matrix.filters }}
-          N: ${{ matrix.n }}
-          EVERY: ${{ matrix.every }}
-        run: timeout 6600 bash probe/history.sh ${{ matrix.name }} ${{ matrix.url }} ${{ matrix.commit }} ${{ matrix.pm }} ${{ matrix.plug }}
+        run: bash probe/clerk.sh
