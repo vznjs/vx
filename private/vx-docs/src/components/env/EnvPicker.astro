@@ -36,8 +36,10 @@
 
 <script>
   const MASK_WORDS = ['TOKEN', 'SECRET', 'KEY', 'PASSWORD', 'PASSWD', 'PASSPHRASE', 'CREDENTIAL']
-  const masked = (n: string) =>
-    !/(_FILE|_PATH|_DIR)$/.test(n) && (MASK_WORDS.some((w) => n.includes(w)) || n.endsWith('_PASS'))
+  const masked = (name: string) => {
+    const n = name.toUpperCase()
+    return !/(_FILE|_PATH|_DIR)$/.test(n) && (MASK_WORDS.some((w) => n.includes(w)) || n.endsWith('_PASS'))
+  }
   const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;')
   const k = (s: string) => `<span class="k">${esc(s)}</span>`
   const s = (v: string) => `<span class="s">'${esc(v)}'</span>`
