@@ -14,7 +14,7 @@ W=$GITHUB_REPOSITORY:probe-real.yml
 sed -i -e "s#acme/app:ci.yml#$W#g; s#acme/app:vx-worker.yml#$W#g" -e 's#https://dte.example.com#http://localhost:8080#; s#https://cache.example.com#http://localhost:8081#; s#https://history.example.com#http://localhost:8082#' \
  -e "s#^S3_ENDPOINT=.*#S3_ENDPOINT=http://172.17.0.1:9000#; s#^S3_ACCESS_KEY_ID=.*#S3_ACCESS_KEY_ID=minioadmin#; s#^S3_SECRET_ACCESS_KEY=.*#S3_SECRET_ACCESS_KEY=minioadmin#" .env
 cat .env
-docker run -d --name minio -p 9000:9000 --entrypoint sh minio/minio -c 'mkdir -p /data/vx-cache && minio server /data'
+docker run -d --name s3 -p 9000:9090 -e COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS=vx-cache -e initialBuckets=vx-cache adobe/s3mock; sleep 8; curl -s http://localhost:9000/
 echo "### up"; docker compose up -d --quiet-pull 2>&1 | tail -8; sleep 12
 docker compose ps; docker compose logs 2>&1 | tail -20
 for p in 8080 8081 8082; do echo "-- $p"; curl -s -m5 http://localhost:$p/v1/capabilities; echo; done
