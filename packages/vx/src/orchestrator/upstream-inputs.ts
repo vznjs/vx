@@ -17,7 +17,7 @@
 import { lstatSync, statSync } from 'node:fs'
 import { lstat, stat } from 'node:fs/promises'
 import path from 'node:path'
-import { foldedDeps, type TaskNode } from '../graph/index.js'
+import { foldedDeps, type TaskNode, type TaskOutcome } from '../graph/index.js'
 import {
   ABSENT_INPUT,
   type DirReads,
@@ -264,6 +264,11 @@ export class KeyedTasks {
       (config.outputs?.clean ?? args.run.cleanOutputs ?? true) === false
     )
       this.keepers.add(id)
+  }
+
+  /** The outcomes task `id` was dispatched over: what its own dependencies left. */
+  upstreamOf(id: string): readonly TaskOutcome[] {
+    return this.keyed.get(id)?.args.upstream ?? []
   }
 
   /** Whether a write in contract may have reached keyed task `id` since it was last found unmoved. */

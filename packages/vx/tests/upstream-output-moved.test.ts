@@ -89,6 +89,50 @@ it('a dependency output a checkout puts back mid-run leaves the dependant unsave
   expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('B\n')
 }, 30_000)
 
+// A bundler follows its dependency's build into the build of the package
+// under it: a task two steps down is read as readily as a direct one.
+it('an output two packages down, rewritten mid-run, is not replayed', async () => {
+  await rm(root, { recursive: true, force: true })
+  root = await makeWorkspace({
+    prefix: 'vx-upstream-moved-',
+    edges: { app: ['ui'], ui: ['core'] },
+  })
+  const build = (command: string) => `export default { tasks: { build: {
+      exec: { command: ${JSON.stringify(command)} },
+      dependsOn: ['^build'], inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+    } } }`
+  const files = { 'src/a': 'x\n' }
+  const core = await addProject(root, 'core', {
+    config: build('mkdir -p dist && echo good > dist/o'),
+    files,
+  })
+  await addProject(root, 'ui', {
+    config: build('mkdir -p dist && echo ../core/dist/o > dist/o'),
+    files,
+  })
+  const app = await addProject(root, 'app', {
+    config: build(
+      `touch ${marks}/started && while [ ! -f ${marks}/go ]; do sleep 0.01; done && mkdir -p dist && cat $(cat ../ui/dist/o) > dist/o`,
+    ),
+    files,
+  })
+  await writeFile(path.join(root, '.gitignore'), '.vx/cache/\ndist/\n')
+  gitIn(root)('add', '-A')
+  gitIn(root)('commit', '-q', '-m', 'fixture')
+
+  const running = run({ cwd: root, tasks: ['build'], log: logger })
+  while (!existsSync(path.join(marks, 'started'))) await Bun.sleep(5)
+  await writeFile(path.join(core, 'dist/o'), 'changed\n')
+  await writeFile(path.join(marks, 'go'), '')
+  expect((await running).ok).toBe(true)
+  expect(status.filter((l) => l.includes('changed while it ran'))).toHaveLength(1)
+
+  // Before the fix: core's build was put back, and app replayed the changed one.
+  expect((await run({ cwd: root, tasks: ['build'], log: logger })).ok).toBe(true)
+  expect(await readFile(path.join(core, 'dist/o'), 'utf8')).toBe('good\n')
+  expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('good\n')
+}, 30_000)
+
 // Ignored outputs too: a sibling task or another process rewrites them as
 // readily as a checkout puts committed ones back.
 it('a dependency output git ignores, rewritten mid-run, is not replayed', async () => {

@@ -493,29 +493,39 @@ async function onlyCtimeMoved(fact: InputFact, from: number, cache: CacheLayer):
 export async function upstreamOutputsHeld(m: MissRun, check: KeyCheck): Promise<boolean> {
   const { args } = m
   if (args.executor.capabilities?.remote === true) return true
+  // Every task below, not the direct ones alone: a bundler follows a
+  // dependency's build into the build of the package under it.
   const deps: TaskOutcome[] = []
-  const add = (o: TaskOutcome): void => {
-    if (o.groupUpstream !== undefined) o.groupUpstream.forEach(add)
-    else if (isPassStatus(o.status) && o.hash !== undefined) deps.push(o)
+  const seen = new Set<string>()
+  const stack = [...args.upstream]
+  for (let o = stack.pop(); o !== undefined; o = stack.pop()) {
+    if (seen.has(o.node.id)) continue
+    seen.add(o.node.id)
+    if (o.groupUpstream === undefined && isPassStatus(o.status) && o.hash !== undefined)
+      deps.push(o)
+    stack.push(...(o.groupUpstream ?? args.run.keyedTasks?.upstreamOf(o.node.id) ?? []))
   }
-  args.upstream.forEach(add)
   if (deps.length === 0) return true
   const { memo } = args.run.cache
-  const { node } = args
+  // A task between may write into the outputs of one below it (a minifier
+  // over its build's `dist`): its own rows answer for those files.
+  const tasks = [args.node, ...deps.map((d) => d.node)]
   const root = args.run.workspaceRoot
   let unread: TaskOutcome[] | undefined
   let moved: TaskOutcome | undefined
   for (const d of deps) {
     const rows = memo.stampedRowsOf?.(d.hash!)
     if (rows === undefined) (unread ??= []).push(d)
-    else if (outputMoved(rows, d.node.projectDir, root, node)) {
+    else if (outputMoved(rows, d.node.projectDir, root, { node: d.node, tasks })) {
       moved = d
       break
     }
   }
   if (moved === undefined && unread !== undefined) {
     const read = memo.loadOutputFilesBatch(unread.map((d) => d.hash!))
-    moved = unread.find((d) => outputMoved(read.get(d.hash!) ?? [], d.node.projectDir, root, node))
+    moved = unread.find((d) =>
+      outputMoved(read.get(d.hash!) ?? [], d.node.projectDir, root, { node: d.node, tasks }),
+    )
   }
   if (moved === undefined) return true
   warnOf(args.log)(
@@ -542,21 +552,22 @@ function outputMoved(
   rows: readonly OutputFileRow[],
   projectDir: string,
   root: string,
-  node: TaskNode,
+  over: { node: TaskNode; tasks: readonly TaskNode[] },
 ): boolean {
   if (rows.length === 0) return false
-  const claims = claimsOf(node, root)
-  const near = claims !== undefined && atOrUnder(projectDir, node.projectDir)
+  // Asked only of a file found moved: every file against every task below
+  // was tasks² matches a save.
+  const spared = (abs: string): boolean =>
+    over.tasks.some((t) => t !== over.node && claimsOf(t, root)?.(abs) === true)
   const base = projectDir.endsWith('/') ? projectDir : `${projectDir}/`
   for (const r of rows as readonly StampedOutputRow[]) {
     if (r.path.endsWith('/')) continue
     const ws = r.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
     const abs = ws ? path.join(root, r.path.slice(WORKSPACE_OUTPUT_PREFIX.length)) : base + r.path
-    if ((near || ws) && claims?.(abs) === true) continue
     // A link's row holds its target's length and CRC-32: one repointed
     // (`ln -sfn`) while the dependant ran led it to other bytes.
     if (r.mode === LINK_MODE) {
-      if (!linkHeld(abs, r)) return true
+      if (!linkHeld(abs, r) && !spared(abs)) return true
       continue
     }
     const s = lstatOrAbsent(abs)
@@ -567,10 +578,15 @@ function outputMoved(
       Math.floor(s.ctimeMs) !== r.ctimeMs ||
       s.size !== r.size ||
       Math.abs(s.mtimeMs - (r.stampMtimeMs ?? r.mtimeMs)) >= 1
-    )
+    ) {
+      if (spared(abs)) continue
       return true
+    }
     if (r.racyDigest !== undefined) {
-      if (digestOrAbsent(abs, s.size) !== r.racyDigest) return true
+      if (digestOrAbsent(abs, s.size) !== r.racyDigest) {
+        if (spared(abs)) continue
+        return true
+      }
       // Held, and its second is over: a later write moves the ctime, so the
       // stat answers from here on and no other dependant reads it again.
       if (s.ctimeMs < Date.now() - racyWindowMs(s.ctimeMs, 0)) delete r.racyDigest
