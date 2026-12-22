@@ -145,6 +145,15 @@ describe('nx-env', () => {
     })
   })
 
+  // A target's `env: { API_URL: '' }` got the committed file's value back.
+  it('a name set to nothing stays empty, whichever file names it', async () => {
+    await writeFile(path.join(cwd, '.env'), 'A=file\nB=file\n')
+    await writeFile(path.join(cwd, '.env.custom'), 'C=custom\n')
+    const args = ['--dotenv', '.env', '--envFile', '.env.custom', '--']
+    const r = await nxEnv([...args, 'printf "%s|" "$A" "$B" "$C"'], { A: '', C: '' })
+    expect(r).toEqual({ code: 0, out: '|file||', err: '' })
+  })
+
   // The line lists every candidate, the same on every machine: a missing
   // one loads nothing, and Nx's switch is read where the task runs.
   it('a missing candidate loads nothing; NX_LOAD_DOT_ENV_FILES=false loads none', async () => {

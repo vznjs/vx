@@ -8,6 +8,7 @@ import {
   excludeWorkspaceOutputs,
   resolveSharedOutputs,
   resolveSharedWorkspaceOutputs,
+  uncachedOutputs,
   unkey,
 } from '../src/shared-outputs.js'
 
@@ -627,23 +628,38 @@ describe('excludeWorkspaceOutputs — workspace inputs against every output (X-5
   })
 })
 
-describe('resolveSharedOutputs — a keeper that depends on the task it cleans', () => {
-  it('tells the user the keeper deletes that task’s output', () => {
+describe('resolveSharedOutputs — a task that finishes what one before it wrote', () => {
+  it('runs uncached and declares nothing, so it clears nothing', () => {
     // mastra, 2026-11-20: build (api-extractor over dist) depends on
     // build:lib (tsdown into dist); build's clean deleted build:lib's work.
     const tasks = resolveSharedOutputs([
       task('build:lib', ['dist/**']),
       task('build', ['dist/**'], ['build:lib']),
     ])
-    expect(tasks[1]!.task!['cache']).toBe(true)
+    expect(tasks[0]!.task!['cache']).toBe(true)
+    expect([tasks[1]!.task!['cache'], tasks[1]!.task!['outputs']]).toEqual([undefined, undefined])
     expect(tasks[1]!.todos).toEqual([
-      'depends on "build:lib" and declares its output "dist/**": vx cleans a task\'s outputs ' +
-        'before it runs, so this task deletes what "build:lib" wrote there and runs without it. ' +
-        'Give each task its own output path.',
+      'declares the output "dist/**" that "build:lib" also declares and runs after it — ' +
+        "vx clears a task's outputs before it runs, which would delete that task's work, so this " +
+        'one runs uncached and declares none. Give it its own output path to cache it.',
     ])
     // CONTROL: no edge between them, no such word.
     const apart = resolveSharedOutputs([task('build:lib', ['dist/**']), task('build', ['dist/**'])])
-    expect(apart[1]!.todos).toEqual([])
+    expect(apart[1]!.todos.join()).not.toContain('runs after it')
+  })
+
+  it('reads what a task that runs uncached writes too, through a group', () => {
+    // ngrx: `build-package` is not cached and `build` copies files into its
+    // dist: green, with nothing but the copies in it.
+    const before = { name: 'pkg', todos: [], task: { exec: { command: 'tsc' } } }
+    uncachedOutputs.set(before.task, { files: ['dist/**'], workspaceFiles: [] })
+    const group = { name: 'g', todos: [], task: { dependsOn: ['pkg'] } }
+    const tasks = resolveSharedOutputs([before, group, task('build', ['dist/**'], ['g'])])
+    expect(tasks[2]!.task!['cache']).toBeUndefined()
+    // CONTROL: another path keeps its cache.
+    expect(
+      resolveSharedOutputs([before, group, task('build', ['lib/**'], ['g'])])[2]!.task!['cache'],
+    ).toBe(true)
   })
 })
 
@@ -659,3 +675,14 @@ it('unkeying a no-op leaves a group, not an empty task', () => {
   unkey(t)
   expect(t).toEqual({ exec: { command: 'x' } })
 })
+
+// One task per test file is a common Nx shape: every pair of a package's
+// globs was matched, 30 s for these where one second does.
+it('maps a package of a thousand tasks with an output each', () => {
+  const many = Array.from({ length: 1_000 }, (_, i) => ({
+    ...task(`t${i}`, [`reports/${i}.xml`]),
+  }))
+  for (const t of many) (t.task!['inputs'] as { files: string[] }).files = ['src/**']
+  const out = excludeSiblingOutputs(resolveSharedOutputs(many))
+  expect(out.every((t) => t.task!['cache'] === true && t.todos.length === 0)).toBe(true)
+}, 5_000)

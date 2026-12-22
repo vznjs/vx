@@ -27,6 +27,9 @@ function loadTaskEnv(nx, env, files, envFile) {
   // Nx's switch, read where the task runs, as Nx reads it.
   if (env['NX_LOAD_DOT_ENV_FILES'] === 'false') return
   const { loadAndExpandDotEnvFile, unloadDotEnvFile } = nx('nx/src/tasks-runner/task-env')
+  // A name set to '' is set: Nx lays the target's `env` over the files, and
+  // its loader fills an empty one.
+  const empty = Object.keys(env).filter((k) => env[k] === '')
   if (files.length > 0) {
     loadAndExpandDotEnvFile(
       files.map((f) => path.resolve(f)),
@@ -39,6 +42,7 @@ function loadTaskEnv(nx, env, files, envFile) {
     const result = loadAndExpandDotEnvFile(file, env)
     if (result && result.error) throw result.error
   }
+  for (const k of empty) env[k] = ''
 }
 
 module.exports = { loadTaskEnv }

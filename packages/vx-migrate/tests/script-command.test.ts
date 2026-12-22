@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'bun:test'
 import { withForwardArgs } from '@vzn/vx'
-import { foldScriptHooks, scriptCommand, yarnPnp } from '../src/script-command.js'
+import { foldScriptHooks, npmVarsNamed, scriptCommand, yarnPnp } from '../src/script-command.js'
 
 describe('scriptCommand — a script body becomes the task command', () => {
   it('inlines a body that stands on its own in sh', () => {
@@ -150,10 +150,46 @@ describe('foldScriptHooks runs the hooks as npm does', () => {
       out: ['prebuild:x', 'build:x a', 'postbuild:x'],
     })
     // CONTROL: a part that reads no event is written as before.
-    expect(foldScriptHooks('echo pre', e, undefined, 'b')).toContain('(echo pre\n)')
+    expect(foldScriptHooks('echo pre', 'echo b', undefined, 'b')).toContain('{ (echo pre) &&')
+  })
+
+  // Twelve lines of quoting were printed above every such task's output.
+  it('is one line where a plain part follows another, arguments and all', async () => {
+    const line = foldScriptHooks('echo pre', "printf '[%s]'", 'echo post', 'b')
+    expect(line).toBe(
+      `vx_script() { (echo pre) && (printf '[%s]' "$@") && (echo post); }; vx_script`,
+    )
+    expect((await run(line, ['a b', "it's", '$HOME'])).out).toEqual([
+      'pre',
+      "[a b][it's][$HOME]post",
+    ])
+  })
+
+  it.each([
+    'echo a # note',
+    'echo "$1"',
+    'sleep 0 &',
+    'for f in a; do echo $f; done',
+    '(echo a)',
+    'set -- x; echo $#',
+  ])('CONTROL: %s keeps the quoting', (body) => {
+    expect(foldScriptHooks('echo pre', body, undefined, 'b')).toContain('\n')
   })
 
   it('CONTROL: a script with no hooks is its body, verbatim', () => {
     expect(foldScriptHooks(undefined, 'tsc -b && echo x', undefined, 'x')).toBe('tsc -b && echo x')
+  })
+})
+
+describe('npmVarsNamed', () => {
+  it.each([
+    ['echo $npm_package_version ${npm_config_x}', ['npm_package_version', 'npm_config_x']],
+    [`node -p "process.env.npm_package_version"`, ['npm_package_version']],
+    // One it assigns, or a word that only ends in one, is no read.
+    ['npm_config_yes=true npx x', []],
+    ['./my_npm_package_name.sh', []],
+    [`node -e "process.env.npm_package_name==='a'"`, ['npm_package_name']],
+  ])('%s', (command, names) => {
+    expect(npmVarsNamed(command)).toEqual(names)
   })
 })

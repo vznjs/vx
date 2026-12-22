@@ -7,7 +7,12 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { describe, expect, it } from 'bun:test'
 import { planRun } from '@vzn/vx/testing'
-import { dotenvGlobsProbe } from '../src/dotenv-probe.js'
+import {
+  DOTENV_PROBE,
+  DOTENV_PROBE_TOP,
+  dotenvGlobsProbe,
+  ignoredFilesProbe,
+} from '../src/dotenv-probe.js'
 import { silent, useTurboWorkspace } from './helpers/turbo-workspace.js'
 
 const ws = useTurboWorkspace({
@@ -88,16 +93,45 @@ describe('dotenvGlobsProbe', () => {
       climb: dotenvGlobsProbe(['../.env']),
     }).toEqual({
       word:
-        'LC_ALL=C; export LC_ALL; { for f in apps/*/.env apps/.[!.]*/.env apps/..?*/.env *.env .*.env .env; ' +
+        'LC_ALL=C; export LC_ALL; p=$({ for f in apps/*/.env apps/.[!.]*/.env apps/..?*/.env *.env .*.env .env; ' +
         `do [ -f "$f" ] && printf '%s\\n' "$f"; done; ` +
         "find . \\( -name node_modules -o -name .git \\) -prune -o -type f -name '.env.*local' -print 2>/dev/null | sed 's|^\\./||'; " +
         "find x \\( -name node_modules -o -name .git \\) -prune -o -type f -name '.env' -print 2>/dev/null | sed 's|^\\./||'; } " +
-        `| sort -u | while IFS= read -r f; do printf '%s\\n' "$f"; cat -- "$f"; echo .; done`,
+        `| sort -u); [ -z "$p" ] || { printf '%s\\n' "$p"; printf '%s\\n' "$p" | GIT_DIR=/dev/null git hash-object --no-filters --stdin-paths; }`,
       mid: null,
       starDir: null,
       brace: null,
       quote: null,
       climb: null,
+    })
+  })
+})
+
+// core reads a probe's output as text: a Latin-1 `.env`, or a picture an
+// uncached task wrote, stopped every task that reads it.
+describe('a file that is no text', () => {
+  it('is keyed by every probe, and an edit moves it', async () => {
+    const dir = path.join(ws.root, 'bin')
+    await mkdir(dir, { recursive: true })
+    const say = (probe: string) => {
+      const r = Bun.spawnSync(['sh', '-c', probe], { cwd: dir })
+      expect([r.exitCode, r.stderr.toString()]).toEqual([0, ''])
+      return new TextDecoder('utf-8', { fatal: true }).decode(r.stdout)
+    }
+    const probes = [
+      DOTENV_PROBE,
+      DOTENV_PROBE_TOP,
+      dotenvGlobsProbe(['.env*'])!,
+      ignoredFilesProbe(['.env.x']),
+    ]
+    // CONTROL: no file is no error.
+    expect(probes.map(say)).toEqual(['', '', '', ''])
+    await writeFile(path.join(dir, '.env.x'), new Uint8Array([0x4e, 0x3d, 0xe9, 0, 0xff]))
+    const before = probes.map(say)
+    await writeFile(path.join(dir, '.env.x'), new Uint8Array([0x4e, 0x3d, 0xe8, 0, 0xff]))
+    probes.forEach((p, i) => {
+      expect(before[i]).toContain('.env.x\n')
+      expect(say(p)).not.toBe(before[i]!)
     })
   })
 })

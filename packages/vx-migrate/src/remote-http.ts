@@ -105,21 +105,50 @@ export function remoteLabel(url: string, team: string | undefined): string {
  * timed out." and nothing else; core's degrade line already names the
  * request, the artifact and the server, so the cause names the deadline
  * that was spent. The name rides the signal's reason, not a catch around
- * `fetch`: the deadline covers the body too, and a body read past it
- * (core's ingest, the signed download's temp) rejects with the reason
- * (measured on Bun 1.4.2), where a catch around `fetch` never saw it.
- * Unref'd, as `AbortSignal.timeout`'s timer is.
+ * `fetch`: a body read past it (core's ingest, the signed download's temp)
+ * rejects with the reason (measured on Bun 1.4.2), where a catch around
+ * `fetch` never saw it. Unref'd, as `AbortSignal.timeout`'s timer is.
+ *
+ * `waits` turns it into a limit on each wait for a hit's bytes
+ * (`OutageBreaker.send` calls it): one limit over the whole body threw away
+ * every download longer than it, however fast the bytes came.
  */
-export function deadline(timeoutMs: number): AbortSignal {
-  const controller = new AbortController()
-  // A timer past 2^31-1 ms fires after 1 ms: a 30-day
-  // TURBO_REMOTE_CACHE_TIMEOUT aborted every request as it started. Turbo
-  // defines that value, so it is held here; an option is refused at the call.
-  setTimeout(
-    () => controller.abort(new Error(`no answer within ${timeoutMs} ms`)),
-    Math.min(timeoutMs, MAX_TIMER_MS),
-  ).unref()
-  return controller.signal
+export class Deadline {
+  private readonly controller = new AbortController()
+  readonly signal = this.controller.signal
+  private timer: ReturnType<typeof setTimeout> | undefined
+
+  constructor(private readonly timeoutMs: number) {
+    this.arm('no answer within')
+  }
+
+  /** A read of the body starts (true) or got its answer (false). */
+  waits(on: boolean): void {
+    if (on) this.arm('no bytes for')
+    else clearTimeout(this.timer)
+  }
+
+  private arm(what: string): void {
+    clearTimeout(this.timer)
+    // A timer past 2^31-1 ms fires after 1 ms: a 30-day
+    // TURBO_REMOTE_CACHE_TIMEOUT aborted every request as it started. Turbo
+    // defines that value, so it is held here; an option is refused at the call.
+    this.timer = setTimeout(
+      () => this.controller.abort(new Error(`${what} ${this.timeoutMs} ms`)),
+      Math.min(this.timeoutMs, MAX_TIMER_MS),
+    )
+    this.timer.unref()
+  }
+}
+
+/**
+ * An upload's deadline: `timeoutMs`, or the time its bytes take at 128 KiB/s
+ * where that is longer. A flat one lost every upload of a CI job whose line
+ * several big artifacts shared. The body stays a Blob, which a 307 to a
+ * storage URL can send again, so its progress cannot be read.
+ */
+export function uploadDeadlineMs(timeoutMs: number, bytes: number): number {
+  return Math.max(timeoutMs, Math.ceil((bytes * 1000) / (128 * 1024)))
 }
 
 /** The longest delay a timer holds. */
@@ -325,7 +354,12 @@ export class OutageBreaker {
   private generation = 0
   constructor(private readonly now: () => number = Date.now) {}
 
-  async send(request: () => Promise<Response>, settleOnBody = false): Promise<Response> {
+  async send(
+    request: () => Promise<Response>,
+    settleOnBody = false,
+    /** `Deadline.waits`, for a body judged here. */
+    waits: (on: boolean) => void = () => {},
+  ): Promise<Response> {
     let probe = false
     if (this.openUntil !== undefined) {
       if (this.now() < this.openUntil || this.probing)
@@ -351,10 +385,12 @@ export class OutageBreaker {
     return new Response(
       new ReadableStream<Uint8Array>({
         async pull(controller) {
+          waits(true)
           const chunk = await reader.read().catch((err: unknown) => {
             settle(true)
             controller.error(err)
           })
+          waits(false)
           if (chunk === undefined) return
           if (chunk.done) {
             settle(false)
@@ -362,6 +398,7 @@ export class OutageBreaker {
           } else controller.enqueue(chunk.value)
         },
         async cancel(reason) {
+          waits(false)
           settle(false)
           await reader.cancel(reason)
         },

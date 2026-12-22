@@ -17,6 +17,7 @@ interface Options {
   incremental?: unknown
   tsBuildInfoFile?: unknown
   outDir?: unknown
+  declarationDir?: unknown
   rootDir?: unknown
   outFile?: unknown
   noEmit?: unknown
@@ -63,19 +64,26 @@ function extended(read: ReadText, from: string, ext: string): string | null {
   }
 }
 
-/** The buildinfo path tsc writes for the project `file` (tsc's `getTsBuildInfoEmitOutputFilePath`). */
-function buildInfoOf(read: ReadText, file: string, build: boolean): string | null {
-  return projectOf(read, file, build)?.info ?? null
-}
+/** Options a command states, which win over the tsconfig's; each path absolute. */
+type Flags = { [K in keyof Options]?: string | boolean }
 
-/** The buildinfo tsc writes for the project `file`, and its outDir when it names one. */
+/**
+ * The buildinfo tsc writes for the project `file` (tsc's
+ * `getTsBuildInfoEmitOutputFilePath`), and the dirs it emits into when it names any.
+ */
 function projectOf(
   read: ReadText,
   file: string,
   build: boolean,
-): { info: string | null; outDir: string | undefined; noEmit: boolean } | null {
+  flags: Flags = {},
+): {
+  info: string | null
+  outDir: string | undefined
+  declarationDir: string | undefined
+  noEmit: boolean
+} | null {
   const configDir = path.dirname(file)
-  const opts: { [K in keyof Options]?: string | boolean } = {}
+  const opts: Flags = { ...flags }
   const seen = new Set<string>()
   // The nearest file that states a field decides it; a path is relative to that file.
   const visit = (at: string, depth: number): void => {
@@ -86,7 +94,13 @@ function projectOf(
     const o = cfg.compilerOptions ?? {}
     for (const k of ['composite', 'incremental', 'noEmit'] as const)
       if (opts[k] === undefined && typeof o[k] === 'boolean') opts[k] = o[k]
-    for (const k of ['tsBuildInfoFile', 'outDir', 'rootDir', 'outFile'] as const) {
+    for (const k of [
+      'tsBuildInfoFile',
+      'outDir',
+      'declarationDir',
+      'rootDir',
+      'outFile',
+    ] as const) {
       const v = o[k]
       if (opts[k] !== undefined || typeof v !== 'string') continue
       opts[k] = v.startsWith('${configDir}')
@@ -110,16 +124,19 @@ function projectOf(
   const { files, include } = own as { files?: unknown; include?: unknown }
   if (Array.isArray(files) && files.length === 0 && include === undefined) return null
   const outDir = opts.outDir as string | undefined
-  const noEmit = opts.noEmit === true
+  const emits = {
+    outDir,
+    declarationDir: opts.declarationDir as string | undefined,
+    noEmit: opts.noEmit === true,
+  }
   // tsc 5.6+ writes a buildinfo for every project `-b` builds. A plain `tsc`
   // writes none, but still emits into its outDir.
   if (!build && opts.incremental !== true && opts.composite !== true)
-    return { info: null, outDir, noEmit }
-  if (typeof opts.tsBuildInfoFile === 'string')
-    return { info: opts.tsBuildInfoFile, outDir, noEmit }
+    return { info: null, ...emits }
+  if (typeof opts.tsBuildInfoFile === 'string') return { info: opts.tsBuildInfoFile, ...emits }
   const bare = (p: string) => p.slice(0, p.length - path.extname(p).length)
   if (typeof opts.outFile === 'string')
-    return { info: `${bare(opts.outFile)}.tsbuildinfo`, outDir, noEmit }
+    return { info: `${bare(opts.outFile)}.tsbuildinfo`, ...emits }
   const config = bare(file)
   const rootDir = opts.rootDir as string | undefined
   const at =
@@ -128,7 +145,7 @@ function projectOf(
       : rootDir === undefined
         ? path.join(outDir, path.basename(config))
         : path.resolve(outDir, path.relative(rootDir, config))
-  return { info: `${at}.tsbuildinfo`, outDir, noEmit }
+  return { info: `${at}.tsbuildinfo`, ...emits }
 }
 
 /** A project argument's tsconfig: a directory names its `tsconfig.json`. */
@@ -179,8 +196,8 @@ function tscProjects(
   read: ReadText,
   dir: string,
   command: string,
-): { file: string; build: boolean; noEmit: boolean }[] {
-  const seen: { file: string; build: boolean; noEmit: boolean }[] = []
+): { file: string; build: boolean; flags: Flags }[] {
+  const seen: { file: string; build: boolean; flags: Flags }[] = []
   for (const segment of withScripts(read, dir, command).split(/&&|\|\||[;|&()\n]/)) {
     const words = segment.trim().split(/\s+/)
     const at = words.findIndex((w) => TSC.test(w))
@@ -188,7 +205,8 @@ function tscProjects(
     const args = words.slice(at + 1)
     if (args.some((a) => /^(?:-w|--watch|--clean)$/.test(a))) continue
     const build = args[0] === '-b' || args[0] === '--build'
-    const noEmit = args.includes('--noEmit')
+    // `-b` takes none of these.
+    const flags = build ? {} : flagsOf(args, dir)
     const files: string[] = []
     if (build) {
       const named = args.slice(1).filter((a) => !a.startsWith('-'))
@@ -203,7 +221,7 @@ function tscProjects(
       const file = queue.shift()!
       if (visited.has(file)) continue
       visited.add(file)
-      seen.push({ file, build, noEmit })
+      seen.push({ file, build, flags })
       if (!build) continue
       const refs = parse(read, file)?.references
       if (!Array.isArray(refs)) continue
@@ -222,28 +240,47 @@ function tscProjects(
  */
 export function tscBuildInfo(read: ReadText, dir: string, command: string): string[] {
   const out = new Set<string>()
-  for (const { file, build } of tscProjects(read, dir, command)) {
-    const info = buildInfoOf(read, file, build)
-    if (info === null) continue
+  for (const { file, build, flags } of tscProjects(read, dir, command)) {
+    const info = projectOf(read, file, build, flags)?.info
+    if (info === null || info === undefined) continue
     const rel = path.relative(dir, info).split(path.sep).join('/')
     if (!rel.startsWith('../') && !path.isAbsolute(rel)) out.add(rel)
   }
   return [...out]
 }
 
+/** The options on a `tsc` command line that say where it writes. */
+function flagsOf(args: readonly string[], dir: string): Flags {
+  const out: Flags = {}
+  args.forEach((a, i) => {
+    const name = a.replace(/^--/, '')
+    const value = args[i + 1]
+    if (name === 'noEmit' || name === 'incremental' || name === 'composite')
+      out[name] = value !== 'false'
+    else if (
+      (name === 'outDir' || name === 'declarationDir' || name === 'tsBuildInfoFile') &&
+      value !== undefined
+    )
+      out[name] = path.resolve(dir, value.replace(/^(["'])(.*)\1$/, '$2'))
+  })
+  return out
+}
+
 /**
- * The outDirs `command`'s `tsc` runs emit into, relative to the package
+ * The dirs (`outDir`, `declarationDir`) `command`'s `tsc` runs emit into, relative to the package
  * `dir` (POSIX), each inside it: docusaurus's `tsc` emits into `lib/`
  * (tsconfig.base.json's `${configDir}/lib`), not the `dist/` guessed for it.
  */
 export function tscOutDirs(read: ReadText, dir: string, command: string): string[] {
   const out = new Set<string>()
-  for (const { file, build, noEmit } of tscProjects(read, dir, command)) {
-    const p = noEmit ? null : projectOf(read, file, build)
-    const outDir = p?.noEmit === true ? undefined : p?.outDir
-    if (outDir === undefined) continue
-    const rel = path.relative(dir, outDir).split(path.sep).join('/')
-    if (rel !== '' && !rel.startsWith('../') && !path.isAbsolute(rel)) out.add(rel)
+  for (const { file, build, flags } of tscProjects(read, dir, command)) {
+    const p = projectOf(read, file, build, flags)
+    if (p === null || p.noEmit) continue
+    for (const at of [p.outDir, p.declarationDir]) {
+      if (at === undefined) continue
+      const rel = path.relative(dir, at).split(path.sep).join('/')
+      if (rel !== '' && !rel.startsWith('../') && !path.isAbsolute(rel)) out.add(rel)
+    }
   }
   return [...out]
 }

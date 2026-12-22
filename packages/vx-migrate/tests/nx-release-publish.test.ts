@@ -1,6 +1,8 @@
 // `nx-release-publish` (@nx/js:release-publish), which Nx adds to every
 // package, is not written by a migration: one note names the package
-// manager's own publish (P2-8). `nx()` still runs it through nx-exec.
+// manager's own publish (P2-8). `nx()` leaves it out too: two packages that
+// need each other close a loop of `^nx-release-publish` edges, which Nx's own
+// release ignores and `vx lock` refused the whole repo for.
 
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
@@ -62,12 +64,11 @@ describe('nx-release-publish', () => {
     ])
   })
 
-  // Control: the plugin runs the repo as Nx does, the target included.
-  it('nx() keeps it', async () => {
+  it('nx() has no task for it either, and says nothing', async () => {
     const mapped = await map(false)
     expect(mapped.projects.map((p) => [p.name, p.tasks.map((t) => t.name)])).toEqual([
-      ['a', ['build', 'nx-release-publish']],
-      ['b', ['nx-release-publish']],
+      ['a', ['build']],
+      ['b', []],
     ])
     expect(mapped.notes).toEqual([])
   })

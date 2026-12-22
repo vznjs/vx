@@ -20,7 +20,7 @@ import { join } from 'node:path'
 import {
   isLiteralPattern,
   outputCovers,
-  outputsOverlap,
+  outputsOverlap as coreOverlap,
   globTakenBack,
   type GeneratedTask,
 } from '@vzn/vx'
@@ -138,7 +138,36 @@ export function wildcardCleanTodo(glob: string): string {
   )
 }
 
+const heads = new Map<string, readonly string[]>()
+
+/** The names a glob's path opens with, up to its first wildcard; none where one is spelled unusually. */
+function headOf(glob: string): readonly string[] {
+  let head = heads.get(glob)
+  if (head === undefined) {
+    const all = glob.split('/')
+    const end = all.findIndex((s) => !/^\w[\w.-]*$/.test(s))
+    head = end === -1 ? all : all.slice(0, end)
+    heads.set(glob, head)
+  }
+  return head
+}
+
+/**
+ * Core's `outputsOverlap`, asked only of a pair whose leading names agree:
+ * `reports/1.xml` beside `reports/2.xml` never meets. A task is asked about
+ * every other of its package, so 200 with an output each took 40,000 matches
+ * a package, and `vx lock` over five such 10 s.
+ */
+function outputsOverlap(a: string, b: string): boolean {
+  const ha = headOf(a)
+  const hb = headOf(b)
+  const n = Math.min(ha.length, hb.length)
+  for (let i = 0; i < n; i++) if (ha[i] !== hb[i]) return false
+  return coreOverlap(a, b)
+}
+
 const TSBUILDINFO = /(?:^|\/)[^/]*tsbuildinfo[^/]*$/i
+const isBuildInfo = (g: string): boolean => isLiteralPattern(g) && TSBUILDINFO.test(g)
 
 interface Cached {
   index: number
@@ -202,8 +231,13 @@ function apart(dir: string, other: string): boolean {
  * `dist-x.tsbuildinfo` no tool writes: tldraw's 35 build-types ran
  * uncached. Both are one segment, and the tree's owner declares `X/**` too.
  */
-function besideTree(a: Cached, ga: string, b: Cached, gb: string): boolean {
-  const root = (c: Cached, g: string) => c.files.includes(`${g}/**`)
+function besideTree(
+  a: Pick<Cached, 'files'>,
+  ga: string,
+  b: Pick<Cached, 'files'>,
+  gb: string,
+): boolean {
+  const root = (c: Pick<Cached, 'files'>, g: string) => c.files.includes(`${g}/**`)
   const named = (g: string) => !g.includes('/') && /[^*?]/.test(g)
   return ga !== gb && named(ga) && named(gb) && (root(a, ga) || root(b, gb))
 }
@@ -217,12 +251,78 @@ function takenBack(c: Cached, g: string): boolean {
 const hits = (k: Cached, ga: string, gb: string): boolean =>
   !k.back.has(gb) && outputsOverlap(ga, gb)
 
+/** What a task that runs uncached writes, as its source config says: its vx task declares no outputs. */
+export const uncachedOutputs = new WeakMap<object, Writes>()
+
+interface Writes {
+  readonly files: readonly string[]
+  readonly workspaceFiles: readonly string[]
+}
+
+/** What `task` writes, cached (its `outputs`) or not (`uncachedOutputs`). */
+function writesOf(task: Record<string, unknown>): Writes {
+  const o = task['outputs'] as { files?: unknown; workspaceFiles?: unknown } | undefined
+  const strings = (v: unknown): string[] =>
+    Array.isArray(v) ? v.filter((g): g is string => typeof g === 'string') : []
+  return o === undefined
+    ? (uncachedOutputs.get(task) ?? { files: [], workspaceFiles: [] })
+    : { files: strings(o.files), workspaceFiles: strings(o.workspaceFiles) }
+}
+
+/**
+ * A cached task that finishes a tree a task before it wrote (ngrx's `build`
+ * after `build-package`, both `dist`): vx clears its outputs before it runs,
+ * so it built without that work, green, and saved the rest. It runs uncached
+ * with no outputs, and clears nothing.
+ */
+function keepEarlierWork(tasks: GeneratedTask[]): void {
+  tasks.forEach((t, i) => {
+    if (t.task === null || t.task['cache'] === undefined) return
+    const mine = writesOf(t.task)
+    for (const j of below(tasks, i)) {
+      const earlier = tasks[j]!
+      if (j === i || earlier.task === null) continue
+      const theirs = writesOf(earlier.task)
+      const pair =
+        clash(theirs.files, mine.files) ?? clash(theirs.workspaceFiles, mine.workspaceFiles)
+      if (pair === undefined) continue
+      uncache(t.task)
+      t.todos.push(
+        `declares the output ${sharing(pair[1], pair[0], JSON.stringify(earlier.name))} and runs after it — ` +
+          "vx clears a task's outputs before it runs, which would delete that task's work, so this " +
+          'one runs uncached and declares none. Give it its own output path to cache it.',
+      )
+      return
+    }
+  })
+}
+
+/** The first of `theirs` that `mine` also writes, with the glob of `mine` that does. */
+function clash(theirs: readonly string[], mine: readonly string[]): [string, string] | undefined {
+  const neg = mine.filter((g) => g.startsWith('!')).map((g) => g.slice(1))
+  const own = { files: positive(mine) }
+  const other = { files: positive(theirs) }
+  for (const ga of other.files) {
+    if (neg.some((n) => outputCovers(n, ga)) || isBuildInfo(ga)) continue
+    for (const gb of own.files)
+      if (
+        !isBuildInfo(gb) &&
+        outputsOverlap(ga, gb) &&
+        !separable(ga, gb) &&
+        !besideTree(other, ga, own, gb)
+      )
+        return [ga, gb]
+  }
+  return undefined
+}
+
 /**
  * Uncache every task whose declared outputs overlap a keeper's, in place,
  * and return the tasks. Deterministic: keepers are chosen in declaration
  * order, so the same graph maps the same way every run.
  */
 export function resolveSharedOutputs(tasks: GeneratedTask[]): GeneratedTask[] {
+  keepEarlierWork(tasks)
   const cached: Cached[] = []
   tasks.forEach((t, i) => {
     const c = cachedOutputs(t, i)
@@ -286,10 +386,7 @@ export function resolveSharedOutputs(tasks: GeneratedTask[]): GeneratedTask[] {
       const sharedFiles = c.files.filter((gb) =>
         kept.some((k) => k.files.some((ga) => hits(k, ga, gb))),
       )
-      if (
-        sharedFiles.length === c.files.length &&
-        sharedFiles.every((g) => isLiteralPattern(g) && TSBUILDINFO.test(g))
-      ) {
+      if (sharedFiles.length === c.files.length && sharedFiles.every(isBuildInfo)) {
         c.files = c.files.filter((g) => !sharedFiles.includes(g))
         const outputs = t.task!['outputs'] as { files: string[] }
         outputs.files = outputs.files.filter((g) => !sharedFiles.includes(g))
@@ -312,15 +409,6 @@ export function resolveSharedOutputs(tasks: GeneratedTask[]): GeneratedTask[] {
           "cached tasks on one path would delete each other's work; this one runs uncached. " +
           'Give it its own output path to cache it.',
       )
-      // mastra's build (api-extractor over dist/index.d.ts) depends on
-      // build:lib (tsdown into dist): build's clean deletes what build:lib
-      // wrote, and the build fails. vx is right to clean; the user is told.
-      if (reaches(tasks, clash.index, c.index))
-        tasks[clash.index]!.todos.push(
-          `depends on "${c.name}" and declares its output ${JSON.stringify(theirs)}: vx cleans ` +
-            `a task's outputs before it runs, so this task deletes what "${c.name}" wrote there ` +
-            'and runs without it. Give each task its own output path.',
-        )
     }
   }
   return tasks
@@ -402,6 +490,7 @@ export function unkey(task: Record<string, unknown>): void {
 
 /** No cache: `outputs` and `inputs.stability` go with it, as they mean nothing without. */
 export function uncache(task: Record<string, unknown>): void {
+  if (task['outputs'] !== undefined) uncachedOutputs.set(task, writesOf(task))
   delete task['cache']
   delete task['outputs']
   const inputs = task['inputs'] as Record<string, unknown> | undefined
@@ -454,11 +543,14 @@ export function excludeSiblingOutputs(
   tasks.forEach((t, index) => {
     const inputs = inputsOf(t)
     if (inputs === undefined) return
+    // Kept beside the list, which grows by one `!` per writer.
+    let selects = positive(inputs.files)
+    const listed = new Set(inputs.files)
     for (const w of writers) {
       if (w.index === index) continue
       for (const out of w.files) {
-        if (inputs.files.includes(`!${out}`)) continue
-        const read = positive(inputs.files).filter(
+        if (listed.has(`!${out}`)) continue
+        const read = selects.filter(
           (g) =>
             outputsOverlap(g, out) &&
             (!isLiteralPattern(g) || !isFile(dir, g) || outputCovers(out, g)),
@@ -491,7 +583,7 @@ export function excludeSiblingOutputs(
         // a literal above. With no edge a `!` would cancel the glob, a `!`
         // the user never wrote that `vx lock` refuses (Nx, an output git
         // does not ignore): the reader runs uncached.
-        const inside = positive(inputs.files).filter((g) => globTakenBack(g, [out]) !== null)
+        const inside = selects.filter((g) => globTakenBack(g, [out]) !== null)
         // `{src,dist}/**` beside `dist/**`: dropped whole, src left the key.
         const part = inside.find((g) => globTakenBack(g, [out]) === 'part')
         const reached = reaches(tasks, index, w.index)
@@ -512,8 +604,9 @@ export function excludeSiblingOutputs(
         }
         if (inside.length > 0) {
           inputs.files = inputs.files.filter((g) => !inside.includes(g))
+          selects = positive(inputs.files)
           // Its `!` entries alone select nothing, which `vx lock` refuses.
-          if (positive(inputs.files).length === 0) inputs.files = []
+          if (selects.length === 0) inputs.files = []
           // A no-op with nothing left to key is a group: its dependsOn.
           const rest = inputs as Record<string, unknown>
           const material = ['workspaceFiles', 'env', 'runtime', 'workspaceRuntime']
@@ -524,7 +617,10 @@ export function excludeSiblingOutputs(
           )
             unkey(t.task!)
         }
-        if (positive(inputs.files).length > 0) inputs.files.push(`!${out}`)
+        if (selects.length > 0) {
+          inputs.files.push(`!${out}`)
+          listed.add(`!${out}`)
+        }
       }
     }
   })
@@ -550,23 +646,33 @@ function isFile(dir: string | undefined, path: string): boolean {
 }
 
 /** Does a same-project `dependsOn` path lead from task `from` to task `to`? */
-function reaches(tasks: readonly GeneratedTask[], from: number, to: number): boolean {
-  const byName = new Map(tasks.map((t, i) => [t.name, i]))
-  const seen = new Set([from])
+const reaches = (tasks: readonly GeneratedTask[], from: number, to: number): boolean =>
+  below(tasks, from).has(to)
+
+/** Each list's tasks by name: asked per pair of tasks, so built once per list. */
+const indexOf = new WeakMap<readonly GeneratedTask[], ReadonlyMap<string, number>>()
+
+/** Every task a same-project `dependsOn` path leads to from task `from`. */
+function below(tasks: readonly GeneratedTask[], from: number): Set<number> {
+  let byName = indexOf.get(tasks)
+  if (byName === undefined) {
+    byName = new Map(tasks.map((t, i) => [t.name, i]))
+    indexOf.set(tasks, byName)
+  }
+  const seen = new Set<number>()
   const queue = [from]
-  for (let i = queue.shift(); i !== undefined; i = queue.shift()) {
+  for (let i = queue.pop(); i !== undefined; i = queue.pop()) {
     const deps = tasks[i]!.task?.['dependsOn']
     if (!Array.isArray(deps)) continue
     for (const d of deps) {
       const next = typeof d === 'string' ? byName.get(d) : undefined
-      if (next === to) return true
       if (next !== undefined && !seen.has(next)) {
         seen.add(next)
         queue.push(next)
       }
     }
   }
-  return false
+  return seen
 }
 
 const positive = (v: unknown): string[] =>

@@ -1,5 +1,6 @@
 import path from 'node:path'
 import type { DependencyRule } from '../dependency-rules.js'
+import { type NxGraph, nxTags } from './nx-map.js'
 
 const RULE_NAMES = ['@nx/enforce-module-boundaries', '@nrwl/nx/enforce-module-boundaries']
 const FLAT = ['eslint.config.mjs', 'eslint.config.js', 'eslint.config.cjs', 'eslint.config.ts']
@@ -10,7 +11,8 @@ const LEGACY = ['.eslintrc.json', '.eslintrc']
  * as vx's lock-time dependency rules. A flat config is read, never run:
  * importing it loads ESLint's plugins on every vx run, for a rule only
  * `vx lock` checks. So the constraints must be a literal array there; a
- * spread or a variable maps nothing. Undefined when no rule is found.
+ * spread or a variable maps nothing. Undefined when no rule is found, or it
+ * is `off` or `warn`: neither fails Nx's lint, and `vx lock` can only refuse.
  */
 export async function nxDependencyRules(root: string): Promise<DependencyRule[] | undefined> {
   for (const name of [...FLAT, ...LEGACY]) {
@@ -36,6 +38,7 @@ function fromJson(text: string): unknown[] | undefined {
     const rules = (c as { rules?: Record<string, unknown> } | null)?.rules
     for (const r of RULE_NAMES) {
       const entry = rules?.[r]
+      if (entry !== undefined && !isError(Array.isArray(entry) ? entry[0] : entry)) return undefined
       const options = Array.isArray(entry) ? entry[1] : undefined
       const dc = (options as { depConstraints?: unknown } | undefined)?.depConstraints
       if (Array.isArray(dc)) return dc
@@ -44,11 +47,16 @@ function fromJson(text: string): unknown[] | undefined {
   return undefined
 }
 
+/** ESLint's three spellings of "fails the lint". */
+const isError = (severity: unknown): boolean => severity === 'error' || severity === 2
+
 /** The literal after the rule's `depConstraints:` in JS source. */
 function fromSource(text: string): unknown[] | undefined {
   for (const r of RULE_NAMES) {
     const at = text.indexOf(r)
     if (at === -1) continue
+    const severity = /^['"]?\s*:\s*\[?\s*(?:['"](\w+)['"]|(\d))/.exec(text.slice(at + r.length))
+    if (severity !== null && !isError(severity[1] ?? Number(severity[2]))) return undefined
     const m = /depConstraints['"]?\s*:\s*\[/.exec(text.slice(at))
     if (m === null) return undefined
     try {
@@ -59,6 +67,99 @@ function fromSource(text: string): unknown[] | undefined {
     }
   }
   return undefined
+}
+
+/** A project as a rule sees it, and the ones it waits for with no import of theirs. */
+export interface RuledProject {
+  readonly name: string
+  readonly tags: readonly string[]
+  /** Names reached only through `implicitDependencies` or a target's `dependsOn`. */
+  readonly orderOnly: readonly string[]
+}
+
+/** Each graph node vx has a project for, named by `nameOf` (undefined: none). */
+export function ruledProjects(
+  graph: NxGraph,
+  nameOf: (root: string) => string | undefined,
+): RuledProject[] {
+  const names = new Map<string, string>()
+  for (const [node, n] of Object.entries(graph.nodes)) {
+    const name = nameOf(n?.data?.root ?? '')
+    if (name !== undefined) names.set(node, name)
+  }
+  const edges = (graph.dependencies ?? {}) as Record<
+    string,
+    readonly { target?: string; type?: string }[]
+  >
+  return [...names].map(([node, name]) => {
+    const own = Array.isArray(edges[node]) ? edges[node] : []
+    const imported = new Set(own.filter((e) => e.type !== 'implicit').map((e) => e.target))
+    const ordered = [
+      ...own.flatMap((e) => (e.type === 'implicit' ? [e.target] : [])),
+      ...Object.values(graph.nodes[node]?.data?.targets ?? {}).flatMap((t) =>
+        (Array.isArray(t.dependsOn) ? t.dependsOn : []).flatMap((d: unknown) => {
+          if (typeof d === 'string') return [d.slice(0, Math.max(0, d.lastIndexOf(':')))]
+          const { projects } = (d ?? {}) as { projects?: unknown }
+          return Array.isArray(projects) ? projects : [projects]
+        }),
+      ),
+    ]
+    const orderOnly = new Set(
+      ordered.flatMap((t) => (imported.has(t as string) ? [] : (names.get(t as string) ?? []))),
+    )
+    orderOnly.delete(name)
+    return { name, tags: nxTags(graph.nodes[node]), orderOnly: [...orderOnly] }
+  })
+}
+
+/**
+ * `rules` with room for each edge Nx's lint never looks at: it reads imports,
+ * and `vx lock` checks every edge, so `implicitDependencies: ["server"]`
+ * ("build this first") refused a repo whose own lint is green. A dependency
+ * reached that way and refused is let through its rule, for every project the
+ * rule selects: vx has no rule for one edge.
+ */
+export function spareOrderOnly(
+  rules: readonly DependencyRule[],
+  projects: readonly RuledProject[],
+): DependencyRule[] {
+  const byName = new Map(projects.map((p) => [p.name, p]))
+  const matches = (glob: string, s: string): boolean =>
+    new RegExp(
+      `^${glob
+        .split('*')
+        .map((x) => RegExp.escape(x))
+        .join('.*')}$`,
+    ).test(s)
+  const picks = (sel: string, p: RuledProject): boolean =>
+    sel.startsWith('tag:') ? p.tags.some((t) => matches(sel.slice(4), t)) : matches(sel, p.name)
+  return rules.flatMap((rule) => {
+    const spared = new Set(
+      projects.flatMap((p) =>
+        picks(rule.from, p) ? p.orderOnly.filter((d) => byName.has(d)) : [],
+      ),
+    )
+    if (spared.size === 0) return rule
+    const refused = (list: readonly string[], d: string) =>
+      list.some((s) => picks(s, byName.get(d)!))
+    const allow = rule.allow && [
+      ...rule.allow,
+      ...[...spared].filter((d) => !refused(rule.allow!, d)),
+    ]
+    // A deny cannot except one project: the tag gives way to the others it names.
+    const deny = rule.deny?.flatMap((s) =>
+      [...spared].some((d) => picks(s, byName.get(d)!))
+        ? projects.filter((p) => picks(s, p) && !spared.has(p.name)).map((p) => p.name)
+        : [s],
+    )
+    // Neither left is a rule that says nothing, which `vx lock` refuses.
+    if (allow === undefined && deny!.length === 0) return []
+    return {
+      from: rule.from,
+      ...(allow !== undefined ? { allow } : {}),
+      ...(deny !== undefined && deny.length > 0 ? { deny } : {}),
+    }
+  })
 }
 
 /**

@@ -2,7 +2,7 @@
 // asked three times, then left alone for 30 s, then probed once.
 
 import { afterAll, describe, expect, it } from 'bun:test'
-import { OutageBreaker } from '../src/remote-http.js'
+import { OutageBreaker, uploadDeadlineMs } from '../src/remote-http.js'
 import { NxRemoteCache, resolveNxCacheConfig } from '../src/nx-cache/index.js'
 import { resolveTurboCacheConfig, TurboRemoteCache } from '../src/turbo-cache/index.js'
 
@@ -160,7 +160,7 @@ describe('a hit whose body stalls past the deadline is an outage too', () => {
       )!,
     )
     expect(await count(() => c.get('abc'))).toEqual([
-      ...Array(3).fill('no answer within 50 ms'),
+      ...Array(3).fill('no bytes for 50 ms'),
       ...Array(3).fill(OPEN),
     ])
   })
@@ -170,10 +170,62 @@ describe('a hit whose body stalls past the deadline is an outage too', () => {
       resolveNxCacheConfig({ url: stalled.url.origin, token: '', timeoutMs: 50, retries: 0 }, {})!,
     )
     expect(await count(() => c.get('abc'))).toEqual([
-      ...Array(3).fill('no answer within 50 ms'),
+      ...Array(3).fill('no bytes for 50 ms'),
       ...Array(3).fill(OPEN),
     ])
   })
+})
+
+// One limit over the whole body threw away every download longer than it,
+// though bytes came all the time: 12 of 12 at 6 MB/s, on every run.
+describe('a body that outlasts the deadline is kept while its bytes come', () => {
+  let answer: () => Response
+  const slow = Bun.serve({ port: 0, fetch: () => answer() })
+  afterAll(() => void slow.stop(true))
+  const drip = () => {
+    let left = 8
+    return new Response(
+      new ReadableStream({
+        async pull(c) {
+          await Bun.sleep(40)
+          if (left-- === 0) c.close()
+          else c.enqueue(new Uint8Array([left]))
+        },
+      }),
+    )
+  }
+  for (const [name, get] of [
+    [
+      'turboCache()',
+      () =>
+        new TurboRemoteCache(
+          resolveTurboCacheConfig(
+            { url: slow.url.origin, token: 't', timeoutMs: 200, retries: 0 },
+            {},
+          )!,
+        ).get('abc'),
+    ],
+    [
+      'nxCache()',
+      () =>
+        new NxRemoteCache(
+          resolveNxCacheConfig(
+            { url: slow.url.origin, token: '', timeoutMs: 200, retries: 0 },
+            {},
+          )!,
+        ).get('abc'),
+    ],
+  ] as const)
+    it(name, async () => {
+      answer = drip
+      const hit = await get()
+      expect([...new Uint8Array(await hit!.body.arrayBuffer())]).toEqual([7, 6, 5, 4, 3, 2, 1, 0])
+    })
+})
+
+it('an upload has its deadline, or the time its bytes take at 128 KiB/s', () => {
+  expect(uploadDeadlineMs(30_000, 1024)).toBe(30_000)
+  expect(uploadDeadlineMs(30_000, 20 * 1024 * 1024)).toBe(160_000)
 })
 
 describe('a GET body read no further is cancelled', () => {

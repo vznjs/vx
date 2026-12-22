@@ -540,7 +540,7 @@ describe('migrateScripts', () => {
     const at = (outside: Record<string, unknown>) =>
       migrateScripts([meta], outside, '/w').notes.filter((n) => n.includes('the workspace root'))
     expect(at({ scripts: { prelint: 'echo', lint: 'eslint .', dev: 'pnpm -r dev' } })).toEqual([
-      'package.json (the workspace root) not mapped: it has no "name", and vx names a project by it; give it one and run `vx init` again to map 1 of its scripts (lint)',
+      'package.json (the workspace root) not mapped: it has no "name", and vx names a project by it; give it one and run `vx-migrate` again to map 1 of its scripts (lint)',
     ])
     // CONTROL: nothing that would map keeps the old note.
     expect(at({ scripts: { dev: 'pnpm -r dev' } })).toEqual([nameless])
@@ -688,6 +688,11 @@ describe('migrateScripts', () => {
       }
       expect(outputsOf('tsc')).toBe("'lib/**'")
       expect(outputsOf('tsc -p tsconfig.build.json')).toBe("'out/**'")
+      // One of two folders was named, and a cached run brought back half.
+      expect(outputsOf('tsc && tsc -p tsconfig.build.json')).toBe("'lib/**', 'out/**'")
+      expect(outputsOf('esbuild a --outdir=web && esbuild b --outdir=ssr')).toBe(
+        "'web/**', 'ssr/**'",
+      )
       // CONTROL: `--noEmit` writes nothing; the guess stays.
       expect(outputsOf('tsc --noEmit')).toBe("'dist/**'")
     } finally {
@@ -1250,6 +1255,18 @@ describe('migrateScripts', () => {
         },
       },
     })
+  })
+
+  it('a name read without its `$` is defined too; INIT_CWD is a TODO', () => {
+    // `node -p "process.env.npm_package_version"` printed `undefined`.
+    const version = 'node -p "process.env.npm_package_version"'
+    const p = project({ version, cwd: 'cp x $INIT_CWD' }, { name: 'app', version: '1.0.0' })
+    const task = (n: string) => p?.tasks.find((t) => t.name === n)
+    expect(task('version')?.task?.['exec']).toEqual({
+      command: version,
+      env: { define: { npm_package_version: { raw: 'pkg.version' } } },
+    })
+    expect(task('cwd')?.todos.filter((t) => t.includes('$INIT_CWD'))).toHaveLength(1)
   })
 
   it('a $npm_* read twice is one TODO (D-35)', () => {
@@ -2234,6 +2251,7 @@ describe('vx init — the generated build is not a cached no-op', () => {
           [
             ui.report(`vx-migrate ${VERSION}`, [
               ['kept', ".vx/workspace.mjs and the projects' vx.config files"],
+              ['lock', '1 project config → .vx/projects.lock, .vx/dependencies.lock'],
               ['note', 'vx is already set up here; --force regenerates them from turbo.json'],
               null,
               ['next', 'vx run build --all'],
@@ -2526,7 +2544,7 @@ describe('vx init on a workspace with no scripts', () => {
       )
       const lines = (await vx(root, ['init', '--dry'])).out.split('\n')
       expect(row(lines.join('\n'), 'note').filter((l) => l.startsWith('not mapped'))).toEqual([
-        'not mapped: the root — its package.json has no "name", and vx names a project by it; give it one and run `vx init` again',
+        'not mapped: the root — its package.json has no "name", and vx names a project by it; give it one and run `vx-migrate` again',
       ])
       // The scripts exist: the headline said there were none (M-59).
       expect(row(lines.join('\n'), 'tasks')).toEqual(['none: no package.json script became a task'])

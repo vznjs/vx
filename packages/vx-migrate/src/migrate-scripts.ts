@@ -44,6 +44,7 @@ import {
   readsLifecycleEvent,
   runsHook,
   npmConfigVars,
+  npmVarsNamed,
   npmVarsReadIn,
   runsScriptHooks,
 } from './script-command.js'
@@ -98,9 +99,12 @@ function namedOutputs(command: string): string[] | undefined {
     const d = m[1]!
     return /\.[a-z]+$/i.test(d) || d.split('/').includes('node_modules') ? undefined : d
   }
-  const flag = /\s(?:--outDir|--out-dir|--outdir|-d)[\s=](\S+)/.exec(` ${command} `)
-  const out = dir(flag?.[1])
-  if (out !== undefined) return [`${out}/**`]
+  // Each one: `tsc --outDir dist/cjs && tsc --outDir dist/esm` writes two.
+  const flags = ` ${command} `.matchAll(
+    /\s(?:--outDir|--out-dir|--outdir|--declarationDir|-d)[\s=](?=(\S+))/g,
+  )
+  const out = new Set([...flags].flatMap((m) => dir(m[1]) ?? []))
+  if (out.size > 0) return [...out].map((d) => `${d}/**`)
   for (const segment of command.split(/[;&|()]+/)) {
     const words = segment.trim().split(/\s+/)
     const at =
@@ -185,10 +189,9 @@ function cacheTodo(command: string, buildInfo: BuildInfo = NO_BUILD_INFO): strin
   const words = ` ${command.replace(/[;&|()]/g, ' ')} `
   const hit = BUILD_OUTPUTS.find(([re]) => re.test(words))
   // `dist/**` is a guess; the outDir tsc emits into is not.
-  const dirs =
-    hit?.[1] ??
-    namedOutputs(command) ??
-    (buildInfo.outDirs.length > 0 ? buildInfo.outDirs.map((d) => `${d}/**`) : ['dist/**'])
+  const emitted = buildInfo.outDirs.map((d) => `${d}/**`)
+  const said = [...(namedOutputs(command) ?? []), ...emitted]
+  const dirs = hit?.[1] ?? (said.length > 0 ? [...new Set(said)] : ['dist/**'])
   const outside = buildInfo.files.filter(
     (rel) => !dirs.some((d) => d.endsWith('/**') && rel.startsWith(d.slice(0, -2))),
   )
@@ -240,16 +243,49 @@ export function delegatedScript(command: string): string | null {
 }
 
 /**
- * A delegation with only output flags or the script's own arguments after the
- * name (`npm run lint --silent`, `pnpm run test -- --coverage`), stripped to
- * the delegation: it still runs that script. Any other flag stays (`-w pkg`
- * runs another member's), so the result is not a delegation.
+ * A delegation with only output flags after the name (`npm run lint
+ * --silent`), stripped to the delegation: it still runs that script. Any other
+ * flag stays (`-w pkg` runs another member's), and so do arguments (`npm run
+ * eslint -- --fix` is another command), so the result is not a delegation.
  */
 function withoutQuietArgs(part: string): string {
   return part.replace(
-    /^(\S+(?: \S+)?? [^\s-]\S*)((?:\s+(?:--silent|-s|--if-present|--loglevel[= ]\w+))*)(?:\s+--(?:\s.*)?)?$/,
+    /^(\S+(?: \S+)?? [^\s-]\S*)((?:\s+(?:--silent|-s|--if-present|--loglevel[= ]\w+))*)(?:\s+--)?$/,
     '$1',
   )
+}
+
+/**
+ * The scripts a `run-s` / `run-p` / `npm-run-all` / `start-server-and-test`
+ * part runs, in turn: each step's run at once. None for a part that is not
+ * those scripts alone: with variables in front, or handing one arguments
+ * (`run-p "lint:* -- --fix"`).
+ */
+function runnerSteps(part: string, scripts: readonly (readonly [string, string])[]): string[][] {
+  const words = part.match(/"[^"]*"|'[^']*'|\S+/g) ?? []
+  const at = words.findIndex((w) => RUNNER_WORD.test(w))
+  if (at < 0 || words.slice(0, at).some((w) => /=|^cross-env$/.test(w))) return []
+  const runner = words[at]!
+  if (SERVER_TEST.test(runner)) return [scriptRefs(part, scripts)]
+  const steps: string[][] = []
+  let parallel = runner === 'run-p'
+  let open = false
+  for (const w of words.slice(at + 1)) {
+    if (w === '--' || /^["'].*\s.*["']$/.test(w)) return []
+    if (/^(?:-p|--parallel|-s|--sequential|--serial)$/.test(w)) {
+      parallel = w === '-p' || w === '--parallel'
+      open = false
+      continue
+    }
+    const refs = scriptRefs(`run-s ${w}`, scripts)
+    if (!parallel) steps.push(...refs.map((r) => [r]))
+    else if (open) steps.at(-1)!.push(...refs)
+    else {
+      steps.push(refs)
+      open = true
+    }
+  }
+  return steps
 }
 
 /** What `<manager> <name>`, with no `run`, runs as the manager's own command. */
@@ -308,14 +344,21 @@ function npmEnv(
   folded: boolean,
   manifest: { readonly name?: unknown; readonly version?: unknown; readonly config?: unknown },
   /** The ones the package's own files read (`npmVarsReadIn`): as if the command named them. */
-  filesRead: ReadonlySet<string> = new Set(),
+  filesRead: ReadonlySet<string>,
+  berry: boolean,
 ): { define: Record<string, unknown>; unset: string[]; readsManifest: boolean } {
   const define: Record<string, unknown> = {}
   const unset: string[] = []
   let readsManifest = false
   if (!folded && (readsLifecycleEvent(command) || filesRead.has('npm_lifecycle_event')))
     define['npm_lifecycle_event'] = script
-  const named = [...command.matchAll(/\$\{?(npm_[A-Za-z0-9_]+)/g)].map((m) => m[1]!)
+  const named = [
+    ...npmVarsNamed(command),
+    // Set beside the `npm_` names: by every manager, and by Yarn 2+.
+    ...[...command.matchAll(/\$\{?(INIT_CWD|PROJECT_CWD)\b/g)]
+      .map((m) => m[1]!)
+      .filter((v) => berry || v === 'INIT_CWD'),
+  ]
   const config = npmConfigVars(manifest)
   for (const v of [...named, ...filesRead]) {
     if (v! in define || unset.includes(v!)) continue
@@ -772,7 +815,7 @@ function lernaPackages(dir: string): string[] | undefined {
 
 function lernaNote(globs: readonly string[]): string {
   const list = globs.map((g) => JSON.stringify(g)).join(', ')
-  return `lerna.json lists the packages (${list}), but package.json declares no \`workspaces\`, so vx sees the root alone: add \`"workspaces": [${list}]\` to package.json and run \`vx init\` again`
+  return `lerna.json lists the packages (${list}), but package.json declares no \`workspaces\`, so vx sees the root alone: add \`"workspaces": [${list}]\` to package.json and run \`vx-migrate\` again`
 }
 
 /**
@@ -797,8 +840,6 @@ const PNP_NOTE =
  * A runner of this package's scripts by name: `run-p build:*`, and
  * start-server-and-test's `start-server-and-test preview :4173 test:e2e`.
  */
-const RUNS_OWN =
-  /(?:^|\s)(?:run-s|run-p|npm-run-all|start-server-and-test|server-test|start-test)(?:\s|$)/
 const RUNNER_WORD = /^(?:run-s|run-p|npm-run-all|start-server-and-test|server-test|start-test)$/
 const SERVER_TEST = /^(?:start-server-and-test|server-test|start-test)$/
 
@@ -1048,14 +1089,14 @@ export function migrateScripts(
   } else if (clash !== undefined && outsideDir !== undefined && unnamedMaps().length > 0) {
     const would = unnamedMaps()
     notes.push(
-      `${clash.name} (the workspace root) not mapped: ${relPosix(outsideDir, clash.dir)} has the same "name", and vx names a project by it; rename the root's and run \`vx init\` again to map ${would.length} of its scripts (${would.slice(0, 8).join(', ')}${would.length > 8 ? ', …' : ''})`,
+      `${clash.name} (the workspace root) not mapped: ${relPosix(outsideDir, clash.dir)} has the same "name", and vx names a project by it; rename the root's and run \`vx-migrate\` again to map ${would.length} of its scripts (${would.slice(0, 8).join(', ')}${would.length > 8 ? ', …' : ''})`,
     )
   } else if (rootName === 'package.json' && outsideDir !== undefined && unnamedMaps().length > 0) {
     // react's nameless root: "its scripts run the workspace" was not why, and
     // 30 of its scripts (`build`, `lint`, `test`) map once it has a name.
     const would = unnamedMaps()
     notes.push(
-      `package.json (the workspace root) not mapped: it has no "name", and vx names a project by it; give it one and run \`vx init\` again to map ${would.length} of its scripts (${would.slice(0, 8).join(', ')}${would.length > 8 ? ', …' : ''})`,
+      `package.json (the workspace root) not mapped: it has no "name", and vx names a project by it; give it one and run \`vx-migrate\` again to map ${would.length} of its scripts (${would.slice(0, 8).join(', ')}${would.length > 8 ? ', …' : ''})`,
     )
   } else if (rootName !== undefined && !(rootKept && mapsOf(root) > 0)) {
     // A nameless root's vx.config is skipped (vx names projects by their
@@ -1118,6 +1159,28 @@ export function migrateScripts(
     const text = Object.entries(scripts).filter(
       (e): e is [string, string] => typeof e[1] === 'string',
     )
+    // What `build` runs by name, through further scripts: `typecheck` in
+    // `build: npm run typecheck && vite build` cannot wait for `build`.
+    const inBuild = new Set<string>()
+    const walk = ['prebuild', 'build', 'postbuild']
+    for (let n = walk.pop(); n !== undefined; n = walk.pop())
+      for (const r of typeof scripts[n] === 'string' ? scriptRefs(scripts[n] as string, text) : [])
+        if (!inBuild.has(r)) walk.push((inBuild.add(r), r))
+    // The edges the config holds, and those its TODOs ask for: one that would
+    // close a loop is not asked for.
+    const edges = new Map<string, Set<string>>()
+    const waits = (from: string, on: string): void => {
+      edges.set(from, (edges.get(from) ?? new Set()).add(on))
+    }
+    const reaches = (from: string, to: string, seen = new Set<string>()): boolean =>
+      from === to ||
+      (!seen.has(from) &&
+        [...(seen.add(from), edges.get(from) ?? [])].some((d) => reaches(d, to, seen)))
+    for (const n of names) {
+      const d = isTask(n) ? delegatedScript(scripts[n] as string) : null
+      if (d !== null && isTask(d)) waits(n, d)
+      if (AFTER_BUILD.has(n) && hasBuild && !inBuild.has(n)) waits(n, 'build')
+    }
     for (const name of names) {
       if (!isTask(name)) continue
 
@@ -1136,7 +1199,7 @@ export function migrateScripts(
         // `vitest` through `npm run test:unit` is two tasks, not a subprocess.
         const task: Record<string, unknown> = { dependsOn: [delegate] }
         if (AFTER_BUILD.has(name) && hasBuild && delegate !== 'build') {
-          task['dependsOn'] = [delegate, 'build']
+          task['dependsOn'] = inBuild.has(name) ? [delegate] : [delegate, 'build']
         }
         tasks.push({ name, todos, task })
         continue
@@ -1169,41 +1232,70 @@ export function migrateScripts(
       }
       // A chain of this package's own scripts (`check: pnpm run build && pnpm
       // run lint`) ran each again inside the command, beside the task of that
-      // name: `vx run check` built twice. The chain's order may matter, so it
-      // is named rather than turned into a group. Through `run-s` / `run-p` /
-      // `npm-run-all` too (`build: run-p build:*`), each segment naming every
-      // task it runs. A persistent one has PERSISTENT_TODO.
+      // name: `vx run check` built twice. Named rather than turned into a
+      // group, with the edges that keep the chain's order: `clean` and
+      // `compile` under one dependsOn ran at once, a green build with no
+      // `dist`. Through `run-s` / `run-p` / `npm-run-all` too (`build: run-p
+      // build:*`), each segment naming every task it runs. A persistent one
+      // has PERSISTENT_TODO.
       const persistent = isPersistent(name, scripts)
-      let ranTasks = 0
       // The folded hooks too: `prebuild: npm run clean` ran clean again inside build.
       const others = metas.filter((m) => m !== meta).map((m) => m.dir)
-      const ownRuns = [...hooks.map((h) => scripts[h] as string), own]
-        .flatMap((c) => stillHere(c.split(/&&|\|\||;/), meta.dir, others))
-        .map((part) => part.trim())
-        .filter((part) => {
-          const d = delegatedScript(part) ?? delegatedScript(withoutQuietArgs(part))
-          if (d !== null) {
-            if (d === name || !isTask(d)) return false
-            ranTasks++
-            return true
-          }
-          if (persistent || !RUNS_OWN.test(part)) return false
-          const refs = new Set(scriptRefs(part, text).filter((r) => r !== name && isTask(r)))
-          ranTasks += refs.size
-          return refs.size > 0
-        })
-      if (ownRuns.length > 0) {
+      const chain = [
+        hook(`pre${name}`) ? (scripts[`pre${name}`] as string) : '',
+        own,
+        hook(`post${name}`) ? (scripts[`post${name}`] as string) : '',
+      ].flatMap((c) => stillHere(c.split(/&&|;/), meta.dir, others))
+      const ownRuns: string[] = []
+      const steps: string[][] = []
+      for (const whole of chain.map((c) => c.trim()).filter((c) => c !== '')) {
+        // `x || exit 1` is x; behind any other `||`, x's failure is not the task's.
+        const part = whole.replace(/\s*\|\|\s*exit(?:\s+\d+)?$/, '')
+        const d = delegatedScript(part) ?? delegatedScript(withoutQuietArgs(part))
+        const ran = (d !== null ? [[d]] : persistent ? [] : runnerSteps(part, text))
+          .map((step) => step.filter((r) => r !== name && isTask(r)))
+          .filter((step) => step.length > 0)
+        // A `cd` inside the package (`stillHere`) does nothing by itself.
+        if (/^cd\s/.test(part)) continue
+        // What follows the command's own work must follow it still.
+        if (ran.length === 0) break
+        ownRuns.push(part)
+        steps.push(...ran)
+      }
+      const order: [string, string][] = []
+      for (const [i, step] of steps.entries())
+        for (const t of new Set(step))
+          for (const before of new Set(steps[i - 1] ?? []))
+            if (t !== before && !edges.get(t)?.has(before)) order.push([t, before])
+      const ranTasks = new Set(steps.flat())
+      const asked = [...order, ...[...ranTasks].map((t): [string, string] => [name, t])].filter(
+        ([from, on]) => !edges.get(from)?.has(on),
+      )
+      for (const [from, on] of asked) waits(from, on)
+      const loops = asked.some(([from, on]) => reaches(on, from))
+      if (loops) for (const [from, on] of asked) edges.get(from)!.delete(on)
+      if (ownRuns.length > 0 && !loops) {
         const list = ownRuns.map((r) => `\`${r}\``).join(', ')
+        const keep = order.map(([t, before]) => `\`${before}\` to \`${t}\`'s dependsOn`)
         todos.push(
           `${list} ${ownRuns.length === 1 ? 'runs' : 'run'} this package's own ${
-            ranTasks === 1
+            ranTasks.size === 1
               ? 'task again inside the command, beside that task: name it'
               : 'tasks again inside the command, beside those tasks: name them'
-          } under dependsOn and drop ${ownRuns.length === 1 ? 'it' : 'them'} from the command`,
+          } under dependsOn and drop ${ownRuns.length === 1 ? 'it' : 'them'} from the command${
+            keep.length === 0 ? '' : `, and to keep their order add ${keep.join(', ')}`
+          }`,
         )
       }
       const exec: Record<string, unknown> = { command }
-      const npm = npmEnv(command, name, hooks.length > 0, meta.packageJson, filesRead(meta.dir))
+      const npm = npmEnv(
+        command,
+        name,
+        hooks.length > 0,
+        meta.packageJson,
+        filesRead(meta.dir),
+        berry,
+      )
       if (Object.keys(npm.define).length > 0) exec['env'] = { define: npm.define }
       if (npm.readsManifest) readsManifest = true
       for (const v of npm.unset) {
@@ -1222,7 +1314,7 @@ export function migrateScripts(
         const reach = undeclaredTscTodo(tsc.read, meta, metas, own, root?.dir)
         if (reach !== null) todos.push(reach)
       } else if (AFTER_BUILD.has(name) && hasBuild) {
-        task['dependsOn'] = ['build']
+        task['dependsOn'] = [inBuild.has(name) ? '^build' : 'build']
       }
       tasks.push({ name, todos, task })
     }
@@ -1248,7 +1340,12 @@ export function migrateScripts(
     const [name, hook, command] = lifecycleBuilds[0]!
     const more = lifecycleBuilds.length - 1
     notes.push(
-      `${lifecycleBuilds.length === 1 ? 'a package builds' : `${lifecycleBuilds.length} packages build`} only in a lifecycle script (\`${hook}: ${command}\` in ${name}${more > 0 ? ` and ${more} more` : ''}), which the package manager runs on pack or install and vx never runs: add a \`build\` script running it and run \`vx init\` again`,
+      `${lifecycleBuilds.length === 1 ? 'a package builds' : `${lifecycleBuilds.length} packages build`} only in a lifecycle script (\`${hook}: ${command}\` in ${name}${more > 0 ? ` and ${more} more` : ''}), which the package manager runs on pack or install and vx never runs: ${
+        // A second run keeps a config that is there, and adds no script to it.
+        projects.some((p) => p.name === name)
+          ? "add a `build` task running it to that package's vx config, then run `vx lock`"
+          : 'add a `build` script running it and run `vx-migrate` again'
+      }`,
     )
   }
   const lerna = metas.length === 1 ? lernaPackages(metas[0]!.dir) : undefined

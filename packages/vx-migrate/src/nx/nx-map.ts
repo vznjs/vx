@@ -32,6 +32,7 @@ import { manifestGraph, type ManifestGraph } from '../manifest-graph.js'
 import { guardOutputs, mapRunCommands, NX_ENV_READY, shellQuote } from '../nx-command.js'
 import {
   npmConfigVars,
+  npmVarsNamed,
   type Owner,
   runsScriptHooks,
   scriptCommand,
@@ -43,6 +44,7 @@ import {
   excludeSiblingOutputs,
   excludeWorkspaceOutputs,
   resolveSharedOutputs,
+  uncachedOutputs,
   resolveSharedWorkspaceOutputs,
   wildcardOutput,
   wildcardTodo,
@@ -101,7 +103,7 @@ interface NxNode {
   }
 }
 
-type NxEdge = { source?: string; target?: string }
+type NxEdge = { source?: string; target?: string; type?: string }
 
 /** The two shapes a graph file takes, reduced to the one the mapper reads. */
 export interface NxGraph {
@@ -342,7 +344,7 @@ const RUNS_NX = /(?:^|[\s;&|('"/])(?:nx(?:-exec|-env)?|lerna)\s|NX_TASK_TARGET_|
  * A node's tags as vx takes them: a blank one would be refused at load, and
  * `npm:public` / `npm:private` are Nx's own, read off package.json.
  */
-function nxTags(node: NxNode | undefined): string[] {
+export function nxTags(node: NxNode | undefined): string[] {
   const tags = node?.data?.tags
   return Array.isArray(tags)
     ? tags.filter(
@@ -549,7 +551,10 @@ export async function mapNxWorkspace(
       // publish`, which skips a private package and a published version
       // and rewrites `workspace:` ranges first: no one line is that, and a
       // failing placeholder per package was the migration's loudest gap.
-      if (opts.migration === true && isReleasePublish(target.executor)) {
+      // Its `^nx-release-publish` closes a loop between two packages that
+      // need each other, which Nx's own release ignores: live, `vx lock`
+      // refused the repo for a target nobody wrote.
+      if (isReleasePublish(target.executor)) {
         releasePublish++
         continue
       }
@@ -716,7 +721,7 @@ export async function mapNxWorkspace(
           `nx.json \`sync.globalGenerators\` (${globalSync.map((g) => JSON.stringify(g)).join(', ')}): ` +
             `Nx runs them before a run, and vx does not — ${syncAdvice}`,
         ]
-  if (releasePublish > 0)
+  if (releasePublish > 0 && opts.migration === true)
     notes.push(
       `\`@nx/js:release-publish\` on ${releasePublish} project${releasePublish === 1 ? '' : 's'} ` +
         '(`nx-release-publish`, Nx release’s publish step) is not written: publish with your ' +
@@ -1018,10 +1023,14 @@ function buildTask(
     opts.manifestField,
     opts.filesRead?.(meta.dir) ?? new Set(),
     opts.executors,
-    (p, t) =>
-      !(p === nodeName && t === targetName) &&
-      metaByNode.has(p) &&
-      Object.hasOwn(nodeMap[p]?.data?.targets ?? {}, t),
+    (p, t) => {
+      if ((p === nodeName && t === targetName) || !metaByNode.has(p)) return false
+      const targets = nodeMap[p]?.data?.targets ?? {}
+      return (
+        Object.hasOwn(targets, t) &&
+        runsAlikeFirst({ ...target, cache: cacheWanted }, targets[t]!, p === nodeName)
+      )
+    },
     cacheWanted && !persistentTarget(target) ? outputsOptions(targetName, target, options) : [],
   )
 
@@ -1165,9 +1174,10 @@ function buildTask(
   // dependant reads upstream its own `^` inputs already name, and twins
   // for the uncached one's `^` inputs would key nothing new.
   if (mapped !== null) {
-    // No `inputs` is Nx's `default` and `^default`: the project's `default`
-    // named input (its whole tree unless declared) and each dependency's. No
-    // gap to report (487 lines per run on refine).
+    // No `inputs` is every file of the project, and each dependency's
+    // `default`. The project's own `default` narrows nothing here, though
+    // written out it would: Nx re-ran a test whose edited spec it leaves
+    // out, and vx replayed the pass. What it names elsewhere is kept.
     if (target.inputs === undefined)
       expandNxInputs(
         cacheEnabled ? ['default', '^default'] : ['default'],
@@ -1176,7 +1186,7 @@ function buildTask(
         inputs,
         todos,
       )
-    if (inputs.files.length === 0 && target.inputs === undefined) inputs.files.push('**/*')
+    if (target.inputs === undefined) inputs.files.splice(0, Infinity, '**/*')
     // Before the env block: a dependency's `{ env }` passes through too.
     if (cacheEnabled)
       for (const edge of upstream.resolve(nodeName, inputs, todos))
@@ -1296,7 +1306,7 @@ function buildTask(
       outputs['workspaceFiles'] = withoutTakenBackBut(wsOutFiles, namedOut, negOut)
     task['outputs'] = outputs
     task['cache'] = true
-  }
+  } else uncachedOutputs.set(task, { files: outFiles, workspaceFiles: wsOutFiles })
 
   const generated: GeneratedTask = { name: variant.name, todos, task }
   if (cacheEnabled && readsDependents)
@@ -1482,7 +1492,7 @@ function npmScriptEnv(
 ): Record<string, unknown> {
   const env: Record<string, unknown> = {}
   const unset = new Set<string>()
-  const named = [...command.matchAll(/\$\{?(npm_[A-Za-z0-9_]+)/g)].map((m) => m[1]!)
+  const named = npmVarsNamed(command)
   const config = npmConfigVars(manifest)
   for (const v of [...named, ...filesRead]) {
     if (v === 'npm_lifecycle_event' && folded) continue
@@ -1547,6 +1557,21 @@ interface TaskDotenv {
 }
 
 /**
+ * May the target `caller` opens with run before it instead of inside it?
+ * Not when it would start before what `caller` waits for (Nx finishes
+ * `dependsOn` first), and not when nothing says where it writes: `caller`'s
+ * clean would delete that (ngrx's `build` packs into the folder its undeclared
+ * `build-package` filled).
+ */
+function runsAlikeFirst(caller: NxTarget, called: NxTarget, sameProject: boolean): boolean {
+  const waits = new Set((called.dependsOn ?? []).map((d) => JSON.stringify(d)))
+  return (
+    (caller.dependsOn ?? []).every((d) => sameProject && waits.has(JSON.stringify(d))) &&
+    !(caller.cache === true && (caller.outputs?.length ?? 0) > 0 && !called.outputs?.length)
+  )
+}
+
+/**
  * An executor line hands `nx-exec` every candidate; a shell line runs under
  * `nx-env` with them only when one is committed (or for a run-commands
  * `envFile`). Never what this disk holds: the lock is every machine's.
@@ -1567,7 +1592,7 @@ function mapCommand(
   manifestField: MapNxOptions['manifestField'],
   filesRead: ReadonlySet<string>,
   executors: NxExecutors | undefined,
-  isTarget: (project: string, target: string) => boolean,
+  runsFirst: (project: string, target: string) => boolean,
   outputsOptions: readonly string[],
 ): MappedCommand | null {
   const executor = target.executor
@@ -1608,7 +1633,7 @@ function mapCommand(
   if (executor === 'nx:run-commands' || plain) {
     const rc = mapRunCommands(
       plain ? { ...options, command: target.command } : options,
-      { projectRel, projectName, isTarget, outputsOptions },
+      { projectRel, projectName, runsFirst, outputsOptions },
       todos,
     )
     if (rc === null) return line(PLACEHOLDER)

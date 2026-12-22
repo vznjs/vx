@@ -1,15 +1,23 @@
 import { shellQuote } from './nx-command.js'
 
+// Each probe prints the names it found, then one hash per file: core folds a
+// probe's output as text, and refused the bytes of a picture or a Latin-1
+// `.env`. git hashes them all in one process, none when there is no file; with
+// no repository to find, as in one it reads stdin's paths from the top.
+const HASHED = 'GIT_DIR=/dev/null git hash-object --no-filters'
+const HASH_ARGS = `[ $# = 0 ] || { printf '%s\\n' "$@"; ${HASHED} -- "$@"; }`
+const hashList = (list: string): string =>
+  `p=$(${list}); [ -z "$p" ] || { printf '%s\\n' "$p"; printf '%s\\n' "$p" | ${HASHED} --stdin-paths; }`
+
 /**
  * Every `.env`-shaped file under the probe's directory, name and bytes, in a
  * stable order. Git ignores them, so a glob over git's files keys none of them;
  * this is a superset of what a `.env` glob names, so an edit to one misses and
- * nothing else is lost. node_modules and.git are pruned. Each file ends on a
- * `.`: core trims a probe's output, so a newline added to the last file keyed
- * nothing.
+ * nothing else is lost. node_modules and .git are pruned.
  */
-export const DOTENV_PROBE =
-  'find . \\( -name node_modules -o -name .git \\) -prune -o -type f \\( -name \'.env*\' -o -name \'*.env\' \\) -print | LC_ALL=C sort | while IFS= read -r f; do echo "$f"; cat -- "$f"; echo .; done'
+export const DOTENV_PROBE = hashList(
+  "find . \\( -name node_modules -o -name .git \\) -prune -o -type f \\( -name '.env*' -o -name '*.env' \\) -print | LC_ALL=C sort",
+)
 
 /**
  * The same for a package whose `.env` globs all sit at its root (`.env*`,
@@ -19,21 +27,19 @@ export const DOTENV_PROBE =
  * spent ~45 ms of ~145 in probes). `LC_ALL=C` keeps the glob order, and so
  * the key, the same on every machine.
  */
-export const DOTENV_PROBE_TOP =
-  'LC_ALL=C; export LC_ALL; for f in .env* .*.env *.env; do [ -f "$f" ] && { printf \'%s\\n\' "$f"; cat -- "$f"; echo .; }; done; :'
+export const DOTENV_PROBE_TOP = `LC_ALL=C; export LC_ALL; set --; for f in .env* .*.env *.env; do [ -f "$f" ] && set -- "$@" "$f"; done; ${HASH_ARGS}`
 
 /**
  * The named root-relative files, name and bytes, run at the workspace root:
  * the files an uncached producer writes that a task reads
- * (`dependencyOutputs`), read after it ran. Core trims a probe's output, so each file ends on a `.`:
- * a trailing newline added to the last one is still an edit.
+ * (`dependencyOutputs`), read after it ran.
  */
 export function ignoredFilesProbe(rels: readonly string[]): string {
-  return `for f in ${rels.map(shellQuote).join(' ')}; do [ -f "$f" ] && { printf '%s\\n' "$f"; cat -- "$f"; echo .; }; done; :`
+  return `set --; for f in ${rels.map(shellQuote).join(' ')}; do [ -f "$f" ] && set -- "$@" "$f"; done; ${HASH_ARGS}`
 }
 
 /** How every `dotenvGlobsProbe` line opens, and no other probe's. */
-export const DOTENV_GLOBS_HEAD = 'LC_ALL=C; export LC_ALL; { '
+export const DOTENV_GLOBS_HEAD = 'LC_ALL=C; export LC_ALL; p=$({ '
 
 /**
  * The files the root-relative `.env` globs name, name and bytes, run at the
@@ -81,5 +87,5 @@ export function dotenvGlobsProbe(globs: readonly string[]): string | null {
       : [`for f in ${[...words].join(' ')}; do [ -f "$f" ] && printf '%s\\n' "$f"; done`]),
     ...finds.map((f) => `${f} 2>/dev/null | sed 's|^\\./||'`),
   ]
-  return `${DOTENV_GLOBS_HEAD}${list.join('; ')}; } | sort -u | while IFS= read -r f; do printf '%s\\n' "$f"; cat -- "$f"; echo .; done`
+  return `LC_ALL=C; export LC_ALL; ${hashList(`{ ${list.join('; ')}; } | sort -u`)}`
 }

@@ -25,6 +25,7 @@ import {
 import { shellQuote } from '../nx-command.js'
 import {
   npmConfigVars,
+  npmVarsNamed,
   type Owner,
   readsLifecycleEvent,
   runsScriptHooks,
@@ -38,6 +39,7 @@ import {
   excludeSiblingOutputs,
   excludeWorkspaceOutputs,
   resolveSharedOutputs,
+  uncachedOutputs,
   resolveSharedWorkspaceOutputs,
   uncache,
   unkey,
@@ -550,6 +552,31 @@ function declares(meta: PackageMeta, dependency: string): boolean {
   })
 }
 
+/** Every name `declares` answers yes to. */
+function declaredNames(meta: PackageMeta): string[] {
+  const pj = meta.packageJson as unknown as Record<string, unknown>
+  return ['dependencies', 'devDependencies', 'optionalDependencies'].flatMap((field) => {
+    const deps = pj[field]
+    return typeof deps === 'object' && deps !== null ? Object.keys(deps) : []
+  })
+}
+
+/** What a task's `outputs` name, for the checks a task that runs uncached still takes part in. */
+function turboWrites(outputs: readonly string[]): { files: string[]; workspaceFiles: string[] } {
+  const files: string[] = []
+  const workspaceFiles: string[] = []
+  for (const raw of outputs) {
+    const mapped = minimatchToVx(turboGlobstar(raw), raw.startsWith('!'))
+    if (mapped === null) continue
+    const neg = mapped.startsWith('!') ? '!' : ''
+    const g = collapseDots(mapped.slice(neg.length))
+    const root = '$TURBO_ROOT$/'
+    if (g.startsWith(root)) workspaceFiles.push(neg + g.slice(root.length))
+    else files.push(neg + (WHOLE_PACKAGE.has(g) ? '**' : g))
+  }
+  return { files, workspaceFiles }
+}
+
 /** A script value that can become `exec.command` verbatim. */
 function usableScript(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0
@@ -985,6 +1012,13 @@ export async function mapTurboWorkspace(
     )
   }
   const rootCfg = withGlobal(await readTurboJson(rootFile, root))
+  const metaNamed = new Map(metas.map((m) => [m.name, m]))
+  const place = new Map(metas.map((m, i) => [m, i]))
+  /** The members `meta` depends on (`declares`), in the workspace's order. */
+  const declaredMetas = (meta: PackageMeta): PackageMeta[] =>
+    [...new Set(declaredNames(meta))]
+      .flatMap((d) => metaNamed.get(d) ?? [])
+      .sort((a, b) => place.get(a)! - place.get(b)!)
   const pnp = yarnPnp(root)
   const hookMemo = new Map<string, Owner>()
   const rootTasks = tasksOf(rootCfg)
@@ -1247,7 +1281,7 @@ export async function mapTurboWorkspace(
             d !== name &&
             d !== `^${name}` &&
             (d.startsWith('^')
-              ? metas.some((m) => declares(meta, m.name))
+              ? declaredNames(meta).some((d) => metaNamed.has(d))
               : (own.has(d) || defined.has(d)) && !caretNames.has(d)),
         )
       )
@@ -1301,10 +1335,14 @@ export async function mapTurboWorkspace(
   // `cache: false` does not stop it: a key-only node stores nothing, and
   // Turbo's no-op hashes the package's files cached or not.
   const keyOnly = new Map<string, Set<string>>()
+  const declaredBy = new Map<string, Set<string>>()
+  for (const m of metas)
+    for (const d of declaredNames(m))
+      if (d !== m.name) declaredBy.set(d, (declaredBy.get(d) ?? new Set()).add(m.name))
   for (const meta of metas) {
     const scripts = packageScripts(meta)
     const { defined, defFor } = definitions(meta)
-    const depended = metas.some((m) => m !== meta && declares(m, meta.name))
+    const depended = declaredBy.has(meta.name)
     for (const name of defined) {
       const def = defFor(name)
       const stops = depended && caretNames.has(name) && !(def?.dependsOn ?? []).includes(`^${name}`)
@@ -1513,7 +1551,6 @@ export async function mapTurboWorkspace(
   // (vercel/vercel's `//#generate:cache-keys`, which records the host) do
   // not, and a test cached on one platform hit on another. The reader
   // keys those files by a probe at the workspace root.
-  const metaNamed = new Map(metas.map((m) => [m.name, m]))
 
   // An entry group's `//#task` edge is the root's, and the root has no
   // group of that name (it runs only `//#` tasks): left to `entryEdges`,
@@ -1556,7 +1593,7 @@ export async function mapTurboWorkspace(
         if (envDependency(sel) !== null) continue
         const hash = sel.indexOf('#')
         const producers: [PackageMeta | undefined, string][] = sel.startsWith('^')
-          ? metas.filter((m) => declares(meta, m.name)).map((m) => [m, sel.slice(1)])
+          ? declaredMetas(meta).map((m) => [m, sel.slice(1)])
           : hash === -1
             ? [[meta, sel]]
             : [
@@ -1594,7 +1631,7 @@ export async function mapTurboWorkspace(
       const deps = (t.task!['dependsOn'] as string[] | undefined) ?? []
       const ids = (d: string): string[] =>
         d.startsWith('^')
-          ? metas.filter((m) => declares(meta, m.name)).map((m) => `${m.name}#${d.slice(1)}`)
+          ? declaredMetas(meta).map((m) => `${m.name}#${d.slice(1)}`)
           : [d.includes('#') ? d : `${meta.name}#${d}`]
       if (deps.some((d) => ids(d).some((i) => unfold.has(i))))
         inputs['tasks'] = [...deps, ...[...unfold].map((i) => `!${i}`)]
@@ -1813,31 +1850,37 @@ function pruneUnreachedPersistentNotes(
   note: string,
 ): void {
   const byName = new Map(metas.map((m) => [m.name, m]))
-  const below = (name: string): Set<string> => {
-    const seen = new Set<string>()
-    const queue = [name]
-    while (queue.length > 0) {
-      const m = byName.get(queue.pop()!)
-      if (m === undefined) continue
-      for (const d of metas)
-        if (!seen.has(d.name) && d.name !== name && declares(m, d.name)) {
-          seen.add(d.name)
-          queue.push(d.name)
-        }
-    }
-    return seen
-  }
+  const direct = new Map(metas.map((m) => [m.name, declaredNames(m).filter((d) => byName.has(d))]))
   const reached = new Set<string>()
+  // One walk per task name, from every package that waits on it: a walk per
+  // package and task costs the packages cubed.
+  const carets = new Map<string, Set<string>>()
   for (const p of projects)
     for (const t of p.tasks) {
       const deps = t.task?.['dependsOn']
       if (!Array.isArray(deps)) continue
       for (const d of deps) {
         if (typeof d !== 'string') continue
-        if (d.startsWith('^')) for (const q of below(p.name)) reached.add(`${q}#${d.slice(1)}`)
-        else reached.add(d.includes('#') ? d : `${p.name}#${d}`)
+        if (d.startsWith('^')) {
+          const task = d.slice(1)
+          if (!carets.has(task)) carets.set(task, new Set())
+          carets.get(task)!.add(p.name)
+        } else reached.add(d.includes('#') ? d : `${p.name}#${d}`)
       }
     }
+  for (const [task, from] of carets) {
+    const seen = new Set<string>()
+    const queue = [...from]
+    while (queue.length > 0) {
+      const name = queue.pop()!
+      for (const d of direct.get(name) ?? [])
+        if (d !== name && !seen.has(d)) {
+          seen.add(d)
+          reached.add(`${d}#${task}`)
+          queue.push(d)
+        }
+    }
+  }
   for (const p of projects)
     for (const t of p.tasks) {
       if (reached.has(`${p.name}#${t.name}`)) continue
@@ -1895,10 +1938,7 @@ function npmScriptEnv(
   // no import, gives every script both: a file the script runs reads them too
   // (`process.env.npm_package_version` in a Vite config or a build script
   // built `undefined`).
-  const named = new Set([
-    ...[...exec.command.matchAll(/\$\{?(npm_[A-Za-z0-9_]+)/g)].map((m) => m[1]),
-    ...(opts.filesRead?.(meta.dir) ?? []),
-  ])
+  const named = new Set([...npmVarsNamed(exec.command), ...(opts.filesRead?.(meta.dir) ?? [])])
   // `yarn run <name>` sets its own.
   const live = opts.manifestField === undefined && exec.command !== yarnRun(script)
   const wanted = (v: string) => named.has(v) || live
@@ -2310,6 +2350,7 @@ function buildTask(
   // Turbo keys every task on its inputs, cached or not, and a dependant
   // folds that key: an uncached task's inputs still move its dependants.
   task['inputs'] = inputs
+  uncachedOutputs.set(task, turboWrites(def.outputs ?? []))
   if (!cacheEnabled) return { name, todos, task, uses }
 
   const outFiles: string[] = []

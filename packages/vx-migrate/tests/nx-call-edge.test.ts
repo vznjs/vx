@@ -73,7 +73,8 @@ describe('a leading nx call in a serial run-commands line', () => {
     expect(got).toMatchObject({
       build: ['cd ../.. && cpy LICENSE dist', ['build-package'], 0],
       other: ['true', ['@s/b#build'], 0],
-      only: ['true', ['build-package', '@s/b#build'], 0],
+      // Its second call follows the first; two edges would run at once.
+      only: ['cd ../.. && pnpm nx build b', ['build-package'], 1],
       parallel: [expect.stringContaining('nx build-package a'), [], 1],
       forwarded: [expect.stringContaining('nx build-package a'), [], 1],
       later: [expect.stringContaining('nx build-package a'), [], 1],

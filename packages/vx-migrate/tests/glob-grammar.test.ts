@@ -12,6 +12,17 @@ describe('minimatchToVx: what the sweep found unheld', () => {
     expect(minimatchToVx('x.@(js|ts)', true)).toBe('x.{js,ts}')
   })
 
+  // `vx init` wrote `{js}`, and `vx lock` refuses a brace with one alternative.
+  it.each([
+    ['x.@(js)', false, 'x.js'],
+    ['x.@(js)', true, 'x.js'],
+    ['x.+(js)', true, 'x.js'],
+    // CONTROL: an optional one is two alternatives.
+    ['x.?(js)', false, 'x.{js,}'],
+  ])('%s (negated: %p) needs no brace', (glob, negated, vx) => {
+    expect(minimatchToVx(glob, negated)).toBe(vx)
+  })
+
   it.each([
     // An extglob nested in another: the inner one translates, the outer
     // one would stay a literal that matches nothing.
