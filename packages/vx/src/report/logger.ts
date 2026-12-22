@@ -146,6 +146,8 @@ export interface DefaultLogger extends Logger {
   serverStopped(id: string): void
   /** Where task output waits for its frame: the run's cache directory, once known. */
   spoolIn(dir: string): void
+  /** Whether this view prints a passing hit's replayed output. */
+  showsReplay(node: TaskNode): boolean
   /** Resolves once everything written is with its stream: a slow reader paces frames. */
   drained(): Promise<void>
 }
@@ -1037,6 +1039,10 @@ export function defaultLogger(
     serverStopped: (id) => void stoppedServers.add(id),
     spoolIn: (dir) => spool.in(dir),
     drained: () => pace.drained(),
+    showsReplay: (node) =>
+      view.mode === 'full' ||
+      (view.mode === 'focused' && isPrimary(node)) ||
+      node.config.exec?.interactive === true,
     forecast(graph, load) {
       if (statusDead || forecastTimer !== null) return
       graphForecast = graph

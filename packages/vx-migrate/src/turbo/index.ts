@@ -94,7 +94,7 @@ export function turbo(options: TurboPluginOptions = {}): VxPlugin {
           workspace.cache = { ...workspace.cache, policy: forcedPolicy(workspace.cache?.policy) }
         // `turbo run --affected` compares with TURBO_SCM_BASE when set, and
         // on GitHub Actions with what the event names.
-        const base = Bun.env['TURBO_SCM_BASE']?.trim() || githubActionsBase()
+        const base = Bun.env['TURBO_SCM_BASE']?.trim() || githubActionsBase(ctx.workspaceRoot)
         if (base) ctx.setBranch({ base })
         // ...up to TURBO_SCM_HEAD. vx's head is the checkout (HEAD and its
         // working tree): a head at HEAD's commit is that, any other is said.
@@ -139,10 +139,18 @@ function atHead(root: string, ref: string): boolean {
   return proc.exitCode === 0 && head === at
 }
 
+/** HEAD's parents, as its commit lists them: a shallow clone has no `HEAD^1` to resolve. */
+function headParents(root: string): string[] {
+  const proc = Bun.spawnSync(['git', 'cat-file', 'commit', 'HEAD'], { cwd: root, stderr: 'ignore' })
+  const [head = ''] = proc.stdout.toString().split('\n\n', 1)
+  return [...head.matchAll(/^parent ([0-9a-f]+)$/gm)].map((m) => m[1]!)
+}
+
 /**
  * Turbo's `--affected` base on GitHub Actions when `TURBO_SCM_BASE` is
  * unset (`get_github_base_ref`): a pull request's `GITHUB_BASE_REF` (vx
- * takes the event's base commit, else `origin/<ref>`), else
+ * takes the commit its merge checkout is built on, else the event's base
+ * commit, else `origin/<ref>`), else
  * the push event's `before`, or the parent of its first commit when the
  * push is new or forced. vx guessed `origin/HEAD`, which on a push to the
  * default branch is the commit itself: nothing was affected where Turbo
@@ -150,7 +158,7 @@ function atHead(root: string, ref: string): boolean {
  * `futureFlags.githubActionsRemoteBaseRefFallback` is turbo.json's, which a
  * run does not read.
  */
-function githubActionsBase(): string | undefined {
+function githubActionsBase(root: string): string | undefined {
   if (!Bun.env['GITHUB_ACTIONS']) return undefined
   const ref = Bun.env['GITHUB_BASE_REF']
   const event = actionsEvent()
@@ -158,7 +166,11 @@ function githubActionsBase(): string | undefined {
   // base commit is the base, else the remote branch (core fetches it).
   if (ref) {
     const sha = event?.pull_request?.base?.sha
-    return typeof sha === 'string' && sha !== '' ? sha : `origin/${ref}`
+    if (typeof sha !== 'string' || sha === '') return `origin/${ref}`
+    // The event's base can be main as it was when the request was opened:
+    // everything merged since was affected too.
+    const [onto, merged] = headParents(root)
+    return onto !== undefined && merged === event?.pull_request?.head?.sha ? onto : sha
   }
   if (event === undefined) return undefined
   const before = typeof event.before === 'string' ? event.before : ''
@@ -176,7 +188,7 @@ type ActionsEvent = {
   before?: unknown
   forced?: unknown
   commits?: unknown
-  pull_request?: { base?: { sha?: unknown } }
+  pull_request?: { base?: { sha?: unknown }; head?: { sha?: unknown } }
 }
 
 function actionsEvent(): ActionsEvent | undefined {
@@ -242,10 +254,13 @@ const textOf = (file: string): Promise<string> =>
  * `turbo.json` / `turbo.jsonc`, every package manifest, the root's,
  * `.yarnrc.yml`, `.npmrc`, `pnpm-workspace.yaml` and the microfrontends configs.
  */
-async function run(root: string, projects: readonly ProjectMeta[]): Promise<AdoptionRun> {
-  const dirs = [root, ...projects.map((m) => m.dir)]
-  const [metas, configs, yarnrc, rootManifest, hookConfigs] = await Promise.all([
-    withManifests(projects),
+async function run(root: string, all: readonly ProjectMeta[]): Promise<AdoptionRun> {
+  // Turborepo runs no script of a member without a name.
+  const metas = (await withManifests(all)).filter(
+    (m) => m.packageJson.name || path.resolve(m.dir) === path.resolve(root),
+  )
+  const dirs = [root, ...metas.map((m) => m.dir)]
+  const [configs, yarnrc, rootManifest, hookConfigs] = await Promise.all([
     Promise.all(
       dirs.flatMap((d) => ['turbo.json', 'turbo.jsonc'].map((f) => textOf(path.join(d, f)))),
     ),

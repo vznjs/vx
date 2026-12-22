@@ -514,6 +514,28 @@ describe('every input the digest must read', () => {
     expect(movedDirs(text('2.1.3'), text('2.1.4'))).toEqual(['apps/web'])
   })
 
+  it('a dependency named again as `workspace:` links the workspace, not the npm copy', () => {
+    // Bun 1.4.5 links packages/ms for web (isolated linker): read by the
+    // published range, web had no edge to it and built before it.
+    const text = (section: string) =>
+      doc(
+        `"": { "name": "root" },
+    "apps/web": { "name": "web", "dependencies": { "ms": "^2.0.0" }, "${section}": { "ms": "workspace:*" } },
+    "packages/ms": { "name": "ms", "version": "3.0.0" }`,
+        `"ms": ["ms@workspace:packages/ms"],
+    "web": ["web@workspace:apps/web"],
+    "web/ms": ["ms@2.1.3", "", {}, "sha512-ms"]`,
+        `\n  "configVersion": 1,`,
+      )
+    for (const section of ['devDependencies', 'optionalDependencies'])
+      expect(importerLinks(parseLockfile(text(section))).get('apps/web')?.deps).toEqual({
+        ms: 'packages/ms',
+      })
+    // CONTROL: two ranges on the registry are no link.
+    const npm = text('devDependencies').replaceAll('workspace:*', '^2.1.0')
+    expect(importerLinks(parseLockfile(npm)).get('apps/web')?.deps).toEqual({})
+  })
+
   it("a git dependency's short tuple: its commit and its own dependencies move what reaches it", () => {
     // Bun 1.4 writes a git package as `[id, { deps }, commit]`: no registry
     // field, so the metadata is the second slot, not the third.
@@ -559,7 +581,7 @@ describe('bun()', () => {
     // over, with no remedy (2026-09-20). Refusing is right — the
     // alternative to reading the lockfile is a WRONG key — so the message
     // is the whole of what the adopter gets.
-    expect(bun().fingerprint?.files).toEqual(['bun.lock', 'bunfig.toml', '.npmrc'])
+    expect(bun().fingerprint?.files).toEqual(['bun.lock'])
     let message = ''
     try {
       ;(

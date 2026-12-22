@@ -16,6 +16,11 @@ export class Cache implements CacheLayer {
   )
   get runId(): string | undefined
   set runId(runId: string | undefined)
+  sweepsFor(root: string, sinceMs: number): void
+  swept(): void
+  readsUnswept(): void
+  unsweptOf(root: string, hashes: readonly string[]): Map<string, number>
+  passSwept(hashes: readonly string[]): void
   get remoteHits(): RemoteHits
   get storeDir(): string | undefined
   get schemaReset(): SchemaReset | null
@@ -89,6 +94,9 @@ export class FingerprintWatch {
   moved(): readonly string[] | undefined
   movedOutside(): readonly string[] | undefined
   async movedExtras(): Promise<readonly string[] | undefined>
+  async movedExtrasBut(
+    spared: (abs: string, ctimeMs: number) => boolean,
+  ): Promise<readonly string[] | undefined>
   say(log: Logger): void
 }
 == class GitFilesCache (src/cache/git-inputs.ts)
@@ -1283,6 +1291,10 @@ export interface FingerprintChange {
     string,
     { readonly before: Uint8Array | null; readonly after: Uint8Array | null }
   >
+  readonly recorded?: {
+    readonly extras: Readonly<Record<string, string>>
+    of(project: string): string | undefined
+  }
 }
 == type FingerprintClaim (src/orchestrator/plugin.ts)
 export interface FingerprintClaim {
@@ -3082,6 +3094,7 @@ export type Tone = 'ok' | 'warn' | 'error' | 'info'
 export interface TreeUsage {
   cpuMs: number
   rssBytes: number
+  pids?: readonly number[]
 }
 == type UncoveredRead (src/exec/executor.ts)
 export interface UncoveredRead {

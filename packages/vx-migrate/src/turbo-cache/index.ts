@@ -30,7 +30,7 @@ import {
 import {
   checkRemoteUrl,
   Cooldown,
-  deadline,
+  Deadline,
   headerValueFault,
   hideTokens,
   hidingErrors,
@@ -40,6 +40,7 @@ import {
   OutageBreaker,
   refusal,
   remoteLabel,
+  uploadDeadlineMs,
   withRetry,
 } from '../remote-http.js'
 import { keyedByRef, readScopes, remoteScope, type RemoteScope } from './scope.js'
@@ -78,12 +79,12 @@ export interface TurboCacheOptions {
    */
   signatureKey?: string
   /**
-   * Per-request deadline for HEAD/GET/POST, or `TURBO_REMOTE_CACHE_TIMEOUT`
+   * The longest silence on HEAD/GET/POST, or `TURBO_REMOTE_CACHE_TIMEOUT`
    * / turbo.json's `remoteCache.timeout` (whole seconds); default 30 s.
-   * 0 is no deadline, as in Turbo.
+   * 0 is no limit, as in Turbo.
    */
   timeoutMs?: number
-  /** … and for PUT, or `TURBO_REMOTE_CACHE_UPLOAD_TIMEOUT` / `remoteCache.uploadTimeout`; default 60 s. */
+  /** The deadline of a PUT, or `TURBO_REMOTE_CACHE_UPLOAD_TIMEOUT` / `remoteCache.uploadTimeout`; default 60 s, more for a big artifact. */
   uploadTimeoutMs?: number
   /** Resends of a request answered 429 / 5xx or never connected (default 1, Turbo's); 0 turns them off. */
   retries?: number
@@ -657,7 +658,8 @@ export class TurboRemoteCache implements RemoteCacheLayer {
     if (this.bearer() === undefined) return undefined
     const timeoutMs = init.timeoutMs ?? this.config.timeoutMs
     // 0 is Turbo's "no deadline".
-    const signal = () => (timeoutMs === 0 ? undefined : deadline(timeoutMs))
+    let limit: Deadline | undefined
+    const signal = () => (timeoutMs === 0 ? undefined : (limit = new Deadline(timeoutMs)).signal)
     // The batch query is never preflighted, as in Turbo.
     const preflight = this.config.preflight && method !== 'POST'
     let sent = { url: '', auth: true }
@@ -684,6 +686,7 @@ export class TurboRemoteCache implements RemoteCacheLayer {
             this.cooldown,
           ),
         method === 'GET',
+        (on) => limit?.waits(on),
       ),
       this.hidden,
     )
@@ -940,10 +943,11 @@ export class TurboRemoteCache implements RemoteCacheLayer {
     if (this.key !== undefined) {
       headers['x-artifact-tag'] = await artifactTag(this.key, hash, this.config.teamId ?? '', body)
     }
+    const { uploadTimeoutMs } = this.config
     const res = await this.request('PUT', `/${hash}`, {
       body,
       headers,
-      timeoutMs: this.config.uploadTimeoutMs,
+      timeoutMs: uploadTimeoutMs === 0 ? 0 : uploadDeadlineMs(uploadTimeoutMs, body.size),
     })
     if (res === undefined) return false
     // Turbo's client takes any 2xx (`error_for_status`); a server's 201 or

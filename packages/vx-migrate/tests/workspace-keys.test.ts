@@ -220,6 +220,28 @@ describe('the affected base', () => {
     // A pull request's checkout has no local `main`: its base commit is the base.
     const pr = { pull_request: { base: { sha: 'b'.repeat(40) } } }
     expect(await gha({ GITHUB_BASE_REF: 'main' }, pr)).toBe('b'.repeat(40))
+    // On its merge checkout, the commit it is merged onto: main moved on since
+    // the event's base, and what others merged is not this request's.
+    const git = (...args: string[]) => {
+      const who = ['-c', 'user.name=t', '-c', 'user.email=t@t']
+      const r = Bun.spawnSync(['git', ...who, ...args], { cwd: root })
+      return r.stdout.toString().trim()
+    }
+    git('init', '-qb', 'main')
+    git('commit', '-q', '--allow-empty', '-m', 'opened')
+    const opened = git('rev-parse', 'HEAD')
+    git('switch', '-qc', 'pr')
+    git('commit', '-q', '--allow-empty', '-m', 'mine')
+    const head = git('rev-parse', 'HEAD')
+    git('switch', '-q', 'main')
+    git('commit', '-q', '--allow-empty', '-m', 'theirs')
+    const theirs = git('rev-parse', 'HEAD')
+    git('merge', '-q', '--no-ff', '-m', 'merge', 'pr')
+    const request = { pull_request: { base: { sha: opened }, head: { sha: head } } }
+    expect(await gha({ GITHUB_BASE_REF: 'main' }, request)).toBe(theirs)
+    // CONTROL: with the head itself checked out, the event's base.
+    git('switch', '-q', 'pr')
+    expect(await gha({ GITHUB_BASE_REF: 'main' }, request)).toBe(opened)
     expect(await gha({ GITHUB_BASE_REF: '' }, { before: sha })).toBe(sha)
     expect(await gha({}, { before: zero, commits: [{ id: 'c1' }, { id: 'c2' }] })).toBe('c1^')
     expect(await gha({}, { before: sha, forced: true, commits: [{ id: 'c1' }] })).toBe('c1^')

@@ -47,3 +47,26 @@ it("drops a persistent task's readiness note when no edge reaches it, keeps it w
     await rm(root, { recursive: true, force: true })
   }
 })
+
+// Each `^` task walked its package's whole closure and tested every package at
+// each step: 13 s at 1,000 packages, minutes at 2,000.
+it('maps 1,500 packages in one chain', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'vx-turbo-chain-'))
+  try {
+    const tasks = { build: { dependsOn: ['^build'], outputs: ['dist/**'] } }
+    await writeFile(path.join(root, 'turbo.json'), JSON.stringify({ tasks }))
+    const metas = Array.from({ length: 1_500 }, (_, i): PackageMeta => {
+      const dependencies = i === 0 ? {} : { [`p${i - 1}`]: 'workspace:*' }
+      return {
+        name: `p${i}`,
+        dir: path.join(root, 'packages', `p${i}`),
+        packageJson: { name: `p${i}`, scripts: { build: 'tsc' }, dependencies } as never,
+        configPath: null,
+      }
+    })
+    const m = await mapTurboWorkspace(root, metas, { splice: (_k, v) => v, persistentTodo: '' })
+    expect(m.projects).toHaveLength(1_500)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}, 30_000)

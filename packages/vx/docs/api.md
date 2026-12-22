@@ -222,6 +222,11 @@ export class Cache implements CacheLayer {
   )
   get runId(): string | undefined
   set runId(runId: string | undefined)
+  sweepsFor(root: string, sinceMs: number): void
+  swept(): void
+  readsUnswept(): void
+  unsweptOf(root: string, hashes: readonly string[]): Map<string, number>
+  passSwept(hashes: readonly string[]): void
   get remoteHits(): RemoteHits
   get storeDir(): string | undefined
   get schemaReset(): SchemaReset | null
@@ -1027,6 +1032,10 @@ export interface FingerprintChange {
     string,
     { readonly before: Uint8Array | null; readonly after: Uint8Array | null }
   >
+  readonly recorded?: {
+    readonly extras: Readonly<Record<string, string>>
+    of(project: string): string | undefined
+  }
 }
 ```
 
@@ -4169,6 +4178,7 @@ type · `src/exec/proc-sample.ts`
 export interface TreeUsage {
   cpuMs: number
   rssBytes: number
+  pids?: readonly number[]
 }
 ```
 

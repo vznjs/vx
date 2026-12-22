@@ -82,6 +82,7 @@ async function classifyWith(
   fixture: Fixture,
   tasks: string[],
   shape: (cache: CacheLayer) => CacheLayer,
+  settle?: () => Promise<void>,
 ): Promise<Classified> {
   const prepared = await prepareRun(
     { cwd: fixture.root, tasks, log: silentLogger(fixture) },
@@ -97,6 +98,7 @@ async function classifyWith(
       gitFilesCache: prepared.gitFilesCache,
       hashCache: prepared.hashCache,
       concurrency: 4,
+      ...(settle !== undefined ? { settle } : {}),
     })
     return {
       restoreTier: sc.restoreTier,
@@ -117,6 +119,22 @@ describe('local cache short-circuit', () => {
 
   afterEach(async () => {
     await rm(fixture.root, { recursive: true, force: true })
+  })
+
+  it('a look at what a killed run left that fails costs the run nothing', async () => {
+    await addProject(fixture.root, 'lib', {
+      files: { 'src/a.txt': 'a' },
+      config: `export default { tasks: { build: { exec: { command: 'true' },
+        inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true } } }`,
+    })
+    await run({ cwd: fixture.root, tasks: ['build'], log: silentLogger(fixture) })
+    const got = await classifyWith(
+      fixture,
+      ['build'],
+      (cache) => cache,
+      () => Promise.reject(new Error('SQLITE_BUSY')),
+    )
+    expect([...got.hitIds]).toEqual(['lib#build'])
   })
 
   it(

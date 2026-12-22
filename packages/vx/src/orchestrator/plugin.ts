@@ -30,6 +30,7 @@ import {
 import * as ui from '../ui/index.js'
 import type { ProjectMeta } from '../workspace/index.js'
 import type { EventBus, Logger, Measure, RunEvent, RunStartInfo } from '../report/index.js'
+import { hearsReplay } from '../report/index.js'
 import { pluginThrew } from './plugin-throw.js'
 import { readOnlyViews } from './read-only.js'
 import { unlessStopped } from './signals.js'
@@ -563,6 +564,15 @@ export interface FingerprintChange {
     string,
     { readonly before: Uint8Array | null; readonly after: Uint8Array | null }
   >
+  /**
+   * What `vx lock` recorded of the file at the base: each extra file's hash
+   * and each project's digest. A claimant whose reading of the file rests on
+   * another file compares `before` with it. Absent without a record.
+   */
+  readonly recorded?: {
+    readonly extras: Readonly<Record<string, string>>
+    of(project: string): string | undefined
+  }
 }
 
 export interface FingerprintContext extends BaseContext {
@@ -1081,7 +1091,7 @@ export async function installPlugins(args: InstallPluginsArgs): Promise<() => vo
         }
         const onFail = (err: unknown): void => fail(hook, err)
         const kind = HOOK_EVENTS[hook]
-        const dispose = bus.subscribe((live) => {
+        const hear = (live: RunEvent): void => {
           if (live.kind !== kind || disabled.has(plugin)) return
           // Not awaited: the bus is synchronous and plugin work stays off the
           // critical path. A rejection is caught like a throw. Each part's
@@ -1122,8 +1132,9 @@ export async function installPlugins(args: InstallPluginsArgs): Promise<() => vo
             return
           }
           if (ret instanceof Promise) ret.catch(onFail)
-        })
-        disposers.push(dispose)
+        }
+        const output = kind === 'task:stdout' || kind === 'task:stderr'
+        disposers.push(bus.subscribe(hearsReplay(hear, () => output)))
       },
     }
 

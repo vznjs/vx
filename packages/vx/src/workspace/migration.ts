@@ -454,7 +454,20 @@ export async function writeMigration(
       }
     }
   }
-  const firstTask = nextTask(plan.projects.flatMap((p) => p.tasks))
+  // A kept config declares only the tasks it did before: `vx run build` for a
+  // `build` script added since found no such task.
+  const declared = (p: GeneratedProject): GeneratedTask[] => {
+    if (projects.includes(p)) return p.tasks
+    const at = metas.find((m) => m.dir === p.dir)?.configPath
+    const text = at ? readFileSync(at, 'utf8') : ''
+    const keys = new Set(
+      [...text.matchAll(/(?:'([^'\n]+)'|"([^"\n]+)"|([\w$]+))\s*:/g)].map(
+        (m) => m[1] ?? m[2] ?? m[3],
+      ),
+    )
+    return p.tasks.filter((t) => keys.has(t.name))
+  }
+  const firstTask = nextTask(plan.projects.flatMap(declared))
   // The line is the next thing to type, naming what that run would refuse
   // without: a git work tree and, with nothing mapped, a task.
   const run = `vx run ${firstTask} --all`

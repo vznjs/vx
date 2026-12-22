@@ -35,7 +35,7 @@ opt _out_ via `cache: false`. We chose the strictest of the three.
 
 Core keys no package file: no `package.json`, lockfile or install
 setting is a part of its own. A `package.json` keys a task as an input
-it lists (step 11), a lockfile or install setting as a plugin's key
+it lists (step 11), a lockfile as a plugin's key
 material (step 9), as `@vzn/vx-lockfile`'s `bun()`, `pnpm()`, `npm()` and
 `yarn()` add them. Without a lockfile plugin an install moves no key, so
 a JS workspace declares one (`vx init` and `@vzn/vx-migrate` write it).
@@ -156,10 +156,11 @@ over (in order):
    `yarn()` are the same for their lockfiles (`npm()` reads
    `npm-shrinkwrap.json` over `package-lock.json`, as npm does; `bun()`
    refuses a `bun.lockb` with no `bun.lock`, which it cannot read), and
-   this repo declares `bun()`. Each also claims its manager's install
-   settings (`pnpm()`: `pnpm-workspace.yaml` with the local files its `include` names, `.npmrc`, the root `package.json`'s `pnpm` field; `bun()`:
-   `bunfig.toml`, `.npmrc`; `npm()`: `.npmrc`; `yarn()`: `.yarnrc.yml`, `.yarnrc`, `.npmrc`, the root `package.json`'s `workspaces.nohoist`, `installConfig`, `resolutions` and dependency ranges)
-   and folds each whole into every task. The key folds the lockfile,
+   this repo declares `bun()`. `yarn()` also folds the root
+   `package.json`'s `resolutions` and dependency ranges, which `yarn.lock`
+   does not record. No package manager setting is in a key: a plugin may
+   read one to read its lockfile right (pnpm's `nodeLinker`, Yarn's
+   catalogs), and never claims it. The key folds the lockfile,
    never `node_modules`, so a run after a `git pull` that brought a
    lockfile change, with no install, would save a build made against the
    old packages under the new lockfile's key; each plugin refuses such a
@@ -937,9 +938,9 @@ remote executor's own store.
 
 The CLI maps three flags to a policy (precedence: start all-on → apply
 `--cache-policy` → `--no-cache` forces all off → `--force` forces both reads
-off): `--no-cache` = everything off (no read, no write; outputs
-are still cleaned); `--force` = reads off / writes on (re-execute, outputs
-cleaned; the local entry is replaced, a remote keeps the key it has); `--cache-policy=<spec>` = explicit per-layer control.
+off): `--no-cache` = everything off (no read, no write; outputs are
+still cleaned: clearing belongs to running, not to the cache); `--force` = reads off / writes on (re-execute, outputs cleaned;
+the local entry is replaced, a remote keeps the key it has); `--cache-policy=<spec>` = explicit per-layer control.
 Off CI, unless a spec names the remote, `remoteWrite` starts off: a key
 holds only declared inputs, so a laptop's undeclared tool or file could
 replay on CI. See `docs/cli.md` § Cache control.
@@ -1087,8 +1088,10 @@ back a committed output of a dependency while its dependant runs, or a
 sibling task or another process that rewrites an ignored `dist`, would
 file bytes no key names. The save checks each dependency's outputs against
 the stamps its save or restore left, and withholds the entry when one
-moved: `[vx] app#build: an output of lib#build changed while it ran (the
-task itself, a checkout, a stash, another process) — …`. Every task
+moved: ``[vx] app#build: an output of lib#build changed while it ran (the
+task itself, a checkout, a stash, another process): `packages/lib/dist/a.js`
+— …``. One whose ctime alone moved is named so, with the way out: a command
+that hard-links it copies it instead. Every task
 whose key folds the withheld one's saves nothing either (`ran over
 app#build's outputs, …`), and an uncached task with dependants is held
 the same way. A dependant
@@ -1139,7 +1142,19 @@ under a save this run made, each file once and all at once on the thread
 pool (one at a time held the site's 9,603-task cold run's end ~105 ms,
 now ~75), and drops each entry built
 over one that moved, naming it. Its remote upload waited for this sweep, so
-it is dropped too. A file
+it is dropped too. The same sweep looks at the outputs under each save,
+however deep: a bundler reads its dependency's `dist` and what that imports,
+two and three packages down, where the save checked one. A task ordered
+between, which rewrites those files in contract, moves nothing.
+
+A run killed before that sweep (`kill -9`, a machine gone) leaves entries
+nothing looked at a last time. They are marked in the store as they are
+saved, and no other run takes a marked entry until its run has passed it. The
+next run in the same checkout looks at what lies under them: what still holds
+is passed, so a killed run's work is kept, and what moved is built again.
+Another checkout builds its own.
+
+A file
 whose ctime alone moved during the command, its bytes and mtime as the
 key found them (a hard link such as `cp -al src dist`, a chmod, a chown),
 is withheld too, since an edit undone with its mtime put back looks the
@@ -1263,7 +1278,9 @@ exits 0, each positive literal path of `outputs.files` and
 path that no `!` entry takes back; a directory satisfies itself. A
 wildcard (`dist/**`, `.next/**`, `*.tsbuildinfo`) may match nothing
 beside one that matched: a shared list such as Turbo's
-`["dist/**", ".next/**"]` fits every package. A task whose outputs
+`["dist/**", ".next/**"]` fits every package. One whose brackets, read as
+typed, name a path on disk (`app/[id]/out.js`) is no such list: it fails,
+and the line gives `app/\[id\]/out.js`. A task whose outputs
 matched nothing at all fails, naming every one (an empty `dist/` does not
 satisfy `dist/**`, since the clean keeps that root). Either failure holds
 cached or not, and nothing is saved, said as a warning like the run's
@@ -1427,8 +1444,16 @@ Skipped when:
   `outputs.clean`): the command sees last run's outputs (tsc's
   `.tsbuildinfo`). You opt out of the clean-tree guarantee: the save
   stores every file the outputs match after the run, so a leftover from
-  an older build is cached and restored everywhere. A retry cleans as
-  usual; a hit's restore still removes what its entry does not hold.
+  an older build is cached and restored everywhere. When part of what
+  the last run left is gone (`dist/` deleted, `.tsbuildinfo` still
+  there), the rest is cleaned too, or the tool would write only half a
+  build. A retry cleans as usual; a hit's restore still removes what its
+  entry does not hold.
+
+A committed output the task rewrites starts from what git holds, as on a
+clean checkout: a command that appends to it (`cat x >> out/log`) writes the
+same file every run, cached, uncached or under `--no-cache`. An edit of your
+own is never written over.
 
 A directory of this user's that withholds its own write (a task's
 `chmod 555 dist/ro`, which a hit restores too) gets owner write for the
@@ -1517,10 +1542,9 @@ With the rule off, an edge fixes the order, and the dependant is
   task that removes a committed file under its outputs saves nothing
   the same way (Strict output ownership). Each says so in a `[vx]`
   warning, and `vx why` repeats it;
-- before a **retry**, what the failed attempt added is removed, so its
-  partial outputs are neither left nor saved; a failed attempt that
-  changed or removed a file it found saves nothing on the retry's pass,
-  since no retry puts that file back;
+- before a **retry**, what the failed attempt added is removed and what
+  it changed or removed is put back, so each attempt starts from the same
+  files and a pass is saved;
 - it **cleans by recorded rows**, never by glob, before a run (nothing:
   stale files of its own are its command's to clean, as under Turbo) and
   before a restore (its rows only, pruning emptied directories only
@@ -1563,26 +1587,26 @@ whose dependants otherwise start while its files are still coming.
 
 A task's cache becomes invalid when any of these change:
 
-| Trigger                                                                                                                                  | Mechanism                                                                                                                                                                                               |
-| ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Edit a file in the task's `inputs.files` set                                                                                             | step 11 of key derivation                                                                                                                                                                               |
-| Edit a file in the task's `inputs.workspaceFiles` set (root-anchored; may live in ANY project's dir — the documented boundary exception) | step 11 — resolved workspace files join the same input-file list                                                                                                                                        |
-| Any package manager updates a lockfile (`pnpm`, `npm`, `yarn`, `bun`)                                                                    | step 9 — the `key` material of the plugin that claims it (`@vzn/vx-lockfile`: only the projects whose dependency closure moved); **NOT a trigger** with no such plugin, since core keys no package file |
-| Edit an install setting (`.npmrc`, `bunfig.toml`, `pnpm-workspace.yaml`, `.yarnrc.yml`, `.yarnrc`)                                       | step 9 — the claiming lockfile plugin folds it whole into every task; **NOT a trigger** without one                                                                                                     |
-| Edit `package.json`'s `workspaces` field                                                                                                 | membership: a project that joins or leaves changes which projects exist and which nested dirs its parent's globs exclude (step 11)                                                                      |
-| Edit the project's `package.json` (dep / version / scripts change)                                                                       | step 11 — when a task's inputs list it (`**` does); a dependency change re-keys through the lockfile; **NOT a trigger** otherwise                                                                       |
-| Edit the task's `vx.config.ts`                                                                                                           | step 3 (task config hash)                                                                                                                                                                               |
-| Edit a config file that the task config imports                                                                                          | step 3 once `vx lock` evaluates it again: a run reads the lock and checks no imported file                                                                                                              |
-| Change CLI `forwardArgs` (after `--`)                                                                                                    | step 4                                                                                                                                                                                                  |
-| Change a `inputs.env` host value                                                                                                         | step 5                                                                                                                                                                                                  |
-| Change the combined stdout+stderr of a `inputs.runtime` command (resolved at hash time)                                                  | step 6                                                                                                                                                                                                  |
-| Change the combined stdout+stderr of a `inputs.workspaceRuntime` command (resolved at hash time)                                         | step 7                                                                                                                                                                                                  |
-| Upstream task's cache key changes (because its inputs changed)                                                                           | step 8                                                                                                                                                                                                  |
-| Bump `CACHE_VERSION`                                                                                                                     | step 1 — orphans every entry                                                                                                                                                                            |
-| Change `exec.env.passThrough` _values_ alone                                                                                             | **NOT a trigger** by design — passThrough values are host-specific                                                                                                                                      |
-| Change a file not in `inputs.files` / `inputs.workspaceFiles`                                                                            | **NOT a trigger** by design — declare it explicitly                                                                                                                                                     |
-| Edit `.vx/projects.lock`                                                                                                                 | **NOT a trigger** — globally excluded from inputs (v24); it's vx's own metadata, never a task input                                                                                                     |
-| Change a file in a nested project's dir                                                                                                  | **NOT a trigger** for the parent's `files` globs — project boundaries are hard (workspaceFiles is the explicit exception)                                                                               |
+| Trigger                                                                                                                                  | Mechanism                                                                                                                                                                                                       |
+| ---------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Edit a file in the task's `inputs.files` set                                                                                             | step 11 of key derivation                                                                                                                                                                                       |
+| Edit a file in the task's `inputs.workspaceFiles` set (root-anchored; may live in ANY project's dir — the documented boundary exception) | step 11 — resolved workspace files join the same input-file list                                                                                                                                                |
+| Any package manager updates a lockfile (`pnpm`, `npm`, `yarn`, `bun`)                                                                    | step 9 — the `key` material of the plugin that claims it (`@vzn/vx-lockfile`: only the projects whose dependency closure moved); **NOT a trigger** with no such plugin, since core keys no package file         |
+| Edit a package manager setting (`.npmrc`, `bunfig.toml`, `pnpm-workspace.yaml`, `.yarnrc.yml`, `.yarnrc`)                                | **NOT a trigger**, unless the task's inputs list the file. A Yarn catalog or package extensions entry, or pnpm's `nodeLinker`, that changes which packages a project reaches is one through the lockfile digest |
+| Edit `package.json`'s `workspaces` field                                                                                                 | membership: a project that joins or leaves changes which projects exist and which nested dirs its parent's globs exclude (step 11)                                                                              |
+| Edit the project's `package.json` (dep / version / scripts change)                                                                       | step 11 — when a task's inputs list it (`**` does); a dependency change re-keys through the lockfile; **NOT a trigger** otherwise                                                                               |
+| Edit the task's `vx.config.ts`                                                                                                           | step 3 (task config hash)                                                                                                                                                                                       |
+| Edit a config file that the task config imports                                                                                          | step 3 once `vx lock` evaluates it again: a run reads the lock and checks no imported file                                                                                                                      |
+| Change CLI `forwardArgs` (after `--`)                                                                                                    | step 4                                                                                                                                                                                                          |
+| Change a `inputs.env` host value                                                                                                         | step 5                                                                                                                                                                                                          |
+| Change the combined stdout+stderr of a `inputs.runtime` command (resolved at hash time)                                                  | step 6                                                                                                                                                                                                          |
+| Change the combined stdout+stderr of a `inputs.workspaceRuntime` command (resolved at hash time)                                         | step 7                                                                                                                                                                                                          |
+| Upstream task's cache key changes (because its inputs changed)                                                                           | step 8                                                                                                                                                                                                          |
+| Bump `CACHE_VERSION`                                                                                                                     | step 1 — orphans every entry                                                                                                                                                                                    |
+| Change `exec.env.passThrough` _values_ alone                                                                                             | **NOT a trigger** by design — passThrough values are host-specific                                                                                                                                              |
+| Change a file not in `inputs.files` / `inputs.workspaceFiles`                                                                            | **NOT a trigger** by design — declare it explicitly                                                                                                                                                             |
+| Edit `.vx/projects.lock`                                                                                                                 | **NOT a trigger** — globally excluded from inputs (v24); it's vx's own metadata, never a task input                                                                                                             |
+| Change a file in a nested project's dir                                                                                                  | **NOT a trigger** for the parent's `files` globs — project boundaries are hard (workspaceFiles is the explicit exception)                                                                                       |
 
 The cascade in step 8 is what makes monorepo caching work: edit a
 file in `lib/`, and every package that depends on `lib`'s `build` task
@@ -1822,11 +1846,9 @@ atomic directory under the temp directory, keyed by the workspace root
 holder's pid, so a lock a killed run left behind is reclaimed once its
 pid is gone. The temp directory is the one each process sees, `TMPDIR`
 included: two shells that set different ones (a `nix develop` shell
-sets its own, as can direnv or `sudo`) hold two locks and do not take
-turns (item 970). Run them under one `TMPDIR`. A lock under the
-workspace would survive a reboot that `/tmp` does not, and where a
-holder's start time is not readable (off Linux) a pid reused since
-would read as a live holder forever. Where the directory cannot be made at all (another user's
+sets its own, as can direnv or `sudo`) hold two such locks. So a run also
+holds SQLite's lock on `.vx/tmp/run.lock`, which the system releases with
+the process: those take turns too. Where the directory cannot be made at all (another user's
 lock, a temp directory this user cannot write) the run says so once and
 proceeds unlocked — a courtesy between cooperating runs, never a
 refusal — and a restore that then loses its staged files to the other

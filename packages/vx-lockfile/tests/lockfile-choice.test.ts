@@ -52,8 +52,8 @@ function npmLock(version: string): string {
 }
 
 describe('npm(): npm-shrinkwrap.json', () => {
-  it('claims both lockfiles and .npmrc', () => {
-    expect(npm().fingerprint?.files).toEqual(['npm-shrinkwrap.json', 'package-lock.json', '.npmrc'])
+  it('claims both lockfiles', () => {
+    expect(npm().fingerprint?.files).toEqual(['npm-shrinkwrap.json', 'package-lock.json'])
   })
 
   it('keys on npm-shrinkwrap.json alone', async () => {

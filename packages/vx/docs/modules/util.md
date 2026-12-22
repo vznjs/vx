@@ -790,6 +790,8 @@ export const BUN_GLOB_WILDCARDS: RegExp // /[*?[\]{}]/ — Bun.Glob's own
 export const EXTGLOB: RegExp // /[!@+*?]\(/
 // C0/C1 controls and DEL as `\xNN`, for a file name vx prints (L-31).
 export function printable(s: string): string
+// `a, b, c and 4 more`: the names a message gives.
+export function firstThree(items: readonly string[]): string
 // Whether `s` holds a char `printable` escapes: a project or task name may not.
 export function hasControl(s: string): boolean
 // Whether vx may write or delete at `real`, where a link landed: under `realBase`, not in its own `.git`.
@@ -1283,6 +1285,7 @@ Spans, accumulated per call:
 - `stable keys`
 - `task hash`
 - `upstream inputs sweep`
+- `upstream outputs sweep`
 
 ### Invariants
 
@@ -2467,6 +2470,7 @@ machine's own numbers stand.
 ```ts
 machineParallelism(probe?): number   // cores, capped by the CPU quota, rounded UP, ≥ 1
 machineMemoryBytes(probe?): number   // os.totalmem(), capped by the memory limit
+allowedCores(status?): number         // the CPUs the kernel lets this process run on (Linux; elsewhere the count)
 cgroupCpuQuota(probe?): number | undefined          // cores as a fraction (1.5 for --cpus=1.5)
 cgroupMemoryLimitBytes(probe?): number | undefined  // bytes
 interface CgroupProbe { root?: string; procSelfCgroup?: string }

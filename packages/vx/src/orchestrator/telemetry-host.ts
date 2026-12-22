@@ -11,7 +11,7 @@
 //
 // See docs/design/observability-architecture-2026-06.md §1, §3.
 
-import type { EventBus } from '../report/index.js'
+import { type EventBus, hearsReplay } from '../report/index.js'
 import type { TaskNode, TaskOutcome } from '../graph/index.js'
 import type {
   RunContextRecord,
@@ -162,7 +162,7 @@ export async function subscribeTelemetry(
   })
   // The bus's unsubscribe is idempotent, so it is the handle's dispose as
   // is.
-  const dispose = bus.subscribe(source.subscriber)
+  const dispose = bus.subscribe(hearsReplay(source.subscriber, () => source.wantsLog))
   return {
     emitSummary: (summary) => source.emitSummary(summary),
     flush: (step) => source.flush(step),

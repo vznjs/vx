@@ -1329,6 +1329,11 @@ export interface FingerprintClaims {
     after: Uint8Array | null
     /** Changed files the claimant names (a patch, a `file:` directory), each side. */
     extras?: ReadonlyMap<string, { before: Uint8Array | null; after: Uint8Array | null }>
+    /** The base's `vx lock` record of the file: the extras' hashes, each project's digest. */
+    recorded?: {
+      extras: Readonly<Record<string, string>>
+      of: (project: string) => string | undefined
+    }
   }): Promise<
     Iterable<string | { readonly project: string; readonly moved: readonly string[] }> | undefined
   >
@@ -1816,7 +1821,7 @@ inputs to a re-key.
 ### Purpose
 
 Read the root files a plugin claims, once per run. Core folds none of
-them into a key (2026-10-14): a lockfile or install setting keys a task
+them into a key (2026-10-14): a lockfile keys a task
 only through the plugin that claims it, and its `key` hook decides how.
 The bytes read here are what the run compares against when a task may
 have rewritten one (`orchestrator/fingerprint-watch.ts`,
@@ -1888,7 +1893,9 @@ second claimant for one file. `fingerprintClaims(plugins)` in
 `plugin-host.ts` indexes the claims. `--affected`
 (`workspace/affected.ts`) asks the claimant's `affected` with the file's
 bytes at the base ref and in the working tree and selects the projects
-it names; `undefined` ("cannot tell") selects every project. An
+it names; `undefined` ("cannot tell") selects every project.
+`change.recorded` is what the base's `vx lock` recorded of the file: a
+project whose base side digests otherwise now is answered whole. An
 unclaimed root file is an ordinary path, owned by the root project.
 `vx watch` re-reads the set on a claimed file's change, and the keys
 decide. `@vzn/vx-lockfile` (`bun()`, `pnpm()`, `npm()`, `yarn()`) are
@@ -1896,23 +1903,23 @@ the claimants, over the shell in [`orchestrator.md`](./orchestrator.md#srcorches
 
 What each claims:
 
-| Plugin   | Lockfile                                       | Install settings                                                                                                             |
-| -------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm()` | `pnpm-lock.yaml`                               | `pnpm-workspace.yaml`, `.npmrc`, `package.json` (its `pnpm` field)                                                           |
-| `bun()`  | `bun.lock` (a lone `bun.lockb` is refused)     | `bunfig.toml`, `.npmrc`                                                                                                      |
-| `npm()`  | `npm-shrinkwrap.json` over `package-lock.json` | `.npmrc`                                                                                                                     |
-| `yarn()` | `yarn.lock`                                    | `.yarnrc.yml`, `.yarnrc`, `.npmrc`, `package.json` (`workspaces.nohoist`, `installConfig`, `resolutions`, dependency ranges) |
+| Plugin   | Claims                                                         |
+| -------- | -------------------------------------------------------------- |
+| `pnpm()` | `pnpm-lock.yaml`                                               |
+| `bun()`  | `bun.lock` (a lone `bun.lockb` is refused)                     |
+| `npm()`  | `npm-shrinkwrap.json` over `package-lock.json`                 |
+| `yarn()` | `yarn.lock`, `package.json` (`resolutions`, dependency ranges) |
 
 Under yarn 1, `yarn()` also names each workspace's `package.json` through
 `extraFiles`: yarn.lock records no workspace's ranges, so one moved to a
 range another already keys changes the install with yarn.lock byte for byte.
 
-An install setting moves `node_modules` under a byte-identical lockfile:
-bun 1.4.2 with `[install] linker = "isolated"` rewrote no byte of
-`bun.lock` and moved every dependency out of the root `node_modules`
-(D-7), and a Yarn 4 catalog flip rewrote no byte of `yarn.lock`
-(turborepo#12635). So each plugin folds its settings whole into every
-task. Only the root copies are read.
+No package manager setting is claimed (2026-12-22): vx sits above the
+package manager, so `.npmrc`, `bunfig.toml`, `.yarnrc.yml` and
+`pnpm-workspace.yaml` reach no key, no `--affected` diff and no watch. A
+plugin reads one to read its lockfile right: pnpm's `nodeLinker` says which
+peer variants a project sees, and Yarn's catalogs and package extensions
+name entries `yarn.lock` does not point at (turborepo#12635).
 
 Deliberately unclaimed: `.vx/workspace.{ts,mts,js,mjs,cts,cjs}`.
 Everything it declares — `concurrency`, `cache.dir`, `timeout`, the

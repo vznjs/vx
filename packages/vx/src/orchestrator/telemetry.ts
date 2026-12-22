@@ -446,6 +446,8 @@ export interface TelemetryContext {
 export interface TelemetrySource {
   /** Subscribe this to the run event bus to stream records to the sinks. */
   readonly subscriber: RunEventSubscriber
+  /** A sink asked for `task.log` records. */
+  readonly wantsLog: boolean
   /** Fan the per-run summary to every sink's `onRunSummary` (crash-isolated). */
   emitSummary(summary: RunSummaryRecord): void
   /**
@@ -767,6 +769,7 @@ export function createTelemetrySource(args: {
   >()
   return {
     subscriber,
+    wantsLog,
     ...(wantsSample ? { track } : {}),
     endServers(final, keep) {
       for (const [id, held] of heldEnds) {

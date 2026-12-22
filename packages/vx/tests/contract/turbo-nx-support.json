@@ -427,7 +427,7 @@
   {
     "key": "nx.json release",
     "status": "not-applicable",
-    "reason": "Nx versioning and publishing; `nx-release-publish` targets still run through `nx-exec`."
+    "reason": "Nx versioning and publishing; `nx-release-publish` targets are left out."
   },
   {
     "key": "nx.json sync",

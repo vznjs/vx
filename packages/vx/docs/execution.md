@@ -676,9 +676,8 @@ an optional hook (`accepts`, `demand`, …) that is not a function.
 ## Cache control flags
 
 `--no-cache` turns all four cache axes off: every task runs, nothing
-is read or written, and `cleanOutputs` is skipped — the user is
-debugging and managing the tree themselves; silently wiping `dist/`
-mid-debug would be hostile.
+is read or written. Outputs are still cleaned first: clearing belongs to
+running, not to the cache. `outputs.clean: false` keeps them.
 
 `--force` turns only the READ axes off: every task re-executes, but
 fresh artifacts are still written (outputs ARE cleaned so the saved

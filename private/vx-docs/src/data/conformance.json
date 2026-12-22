@@ -1,13 +1,15 @@
 {
   "coverage": {
-    "ported": 397,
+    "ported": 403,
     "rest": {
       "pending": [
         "affected-config-tasks",
         "affected-diff-early",
         "affected-workspace-plugin",
         "cache-dir-in-inputs",
+        "changed-while-it-ran",
         "clean-readonly-dir",
+        "committed-notes",
         "compiled-bunfig",
         "compiled-tsconfig-paths",
         "crash-recovery",
@@ -15,6 +17,7 @@
         "deferred-output-empty",
         "everyday-ops-differential",
         "force-replaces",
+        "kept-notes",
         "git-layouts",
         "ignored-glob-warning",
         "inputs-scan-reach",
@@ -34,7 +37,7 @@
         "submodule-unchecked-config",
         "task-typo-verb",
         "uncached-workspace-output-key",
-        "vx-lockfile/ignored-member",
+        "unswept-saves",
         "vx-lockfile/installed-layout",
         "vx-lockfile/sparse-checkout",
         "watch-cache-dir-change",
@@ -128,7 +131,7 @@
         "graph-memo",
         "graph-memo-run",
         "handoff",
-        "held-servers",
+        "held-server-under-idle",
         "help-bad-setting-env",
         "help-colors",
         "help-lazy-plugins",
@@ -231,6 +234,7 @@
         "plugin-thrown-values",
         "plugin-unknown-options",
         "plugin-warn-secret-mask",
+        "probes-together",
         "proc-sample-env",
         "proc-sample.unsafe",
         "projects-lock-format",
@@ -245,6 +249,7 @@
         "remote-prefetch",
         "remote-sandbox-arm.unsafe",
         "run-end-lines",
+        "run-lock-own-tmpdir",
         "runtime-path-delimiter",
         "sandbox-abort-before-spawn.unsafe",
         "sandbox-arg-too-long.unsafe",
@@ -425,10 +430,10 @@
         "vx-lockfile/pnpm-workspace-precise",
         "vx-lockfile/refusal-message",
         "vx-lockfile/rehoist-identity",
-        "vx-lockfile/settings",
         "vx-lockfile/unknown-options",
         "vx-lockfile/yarn",
         "vx-lockfile/yarn-bound-descriptor",
+        "vx-lockfile/yarn-catalog-affected",
         "vx-lockfile/yarn-catalog-precise",
         "vx-lockfile/yarn-classic-link-workspace",
         "vx-lockfile/yarn-classic-root-deps",
@@ -808,6 +813,7 @@
         "consumer-types.unsafe",
         "core-source-key.unsafe",
         "core-without-sandbox",
+        "default-build-order",
         "dependencies-lock",
         "dev",
         "dispatched-verbs",
@@ -817,6 +823,7 @@
         "events",
         "exec-word-quotes",
         "execute-task",
+        "exit-signal",
         "external-patterns",
         "extra-moved-mid-run",
         "exit-before-stop.unsafe",
@@ -824,6 +831,7 @@
         "exit-codes-complete",
         "exit-held-loop",
         "link-named-hint",
+        "restored-folder-spelling",
         "file-url-paths",
         "fixture-helpers",
         "fold-memo",
@@ -1262,24 +1270,24 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 1995,
-        "can": 1995,
-        "of": 2064
+        "pass": 2020,
+        "can": 2020,
+        "of": 2089
       },
       "correctness": {
-        "pass": 1660,
-        "can": 1660,
-        "of": 1721
+        "pass": 1680,
+        "can": 1680,
+        "of": 1741
       },
       "efficiency": {
-        "pass": 335,
-        "can": 335,
-        "of": 343
+        "pass": 340,
+        "can": 340,
+        "of": 348
       },
       "graph": {
-        "pass": 288,
-        "can": 288,
-        "of": 295
+        "pass": 289,
+        "can": 289,
+        "of": 296
       },
       "failure": {
         "pass": 144,
@@ -1292,9 +1300,9 @@
         "of": 196
       },
       "cache": {
-        "pass": 114,
-        "can": 114,
-        "of": 137
+        "pass": 132,
+        "can": 132,
+        "of": 155
       },
       "inputs": {
         "pass": 487,
@@ -1302,14 +1310,14 @@
         "of": 500
       },
       "outputs": {
-        "pass": 316,
-        "can": 316,
-        "of": 327
+        "pass": 321,
+        "can": 321,
+        "of": 332
       },
       "config": {
-        "pass": 31,
-        "can": 31,
-        "of": 31
+        "pass": 32,
+        "can": 32,
+        "of": 32
       },
       "env": {
         "pass": 142,
@@ -1329,24 +1337,24 @@
     },
     "turbo": {
       "all": {
-        "pass": 1341,
-        "can": 1736,
-        "of": 2064
+        "pass": 1347,
+        "can": 1758,
+        "of": 2089
       },
       "correctness": {
-        "pass": 1096,
-        "can": 1412,
-        "of": 1721
+        "pass": 1101,
+        "can": 1429,
+        "of": 1741
       },
       "efficiency": {
-        "pass": 245,
-        "can": 324,
-        "of": 343
+        "pass": 246,
+        "can": 329,
+        "of": 348
       },
       "graph": {
-        "pass": 189,
-        "can": 248,
-        "of": 295
+        "pass": 190,
+        "can": 249,
+        "of": 296
       },
       "failure": {
         "pass": 54,
@@ -1359,9 +1367,9 @@
         "of": 196
       },
       "cache": {
-        "pass": 91,
-        "can": 111,
-        "of": 137
+        "pass": 94,
+        "can": 127,
+        "of": 155
       },
       "inputs": {
         "pass": 348,
@@ -1369,14 +1377,14 @@
         "of": 500
       },
       "outputs": {
-        "pass": 241,
-        "can": 314,
-        "of": 327
+        "pass": 242,
+        "can": 318,
+        "of": 332
       },
       "config": {
-        "pass": 26,
-        "can": 31,
-        "of": 31
+        "pass": 27,
+        "can": 32,
+        "of": 32
       },
       "env": {
         "pass": 131,
@@ -1396,24 +1404,24 @@
     },
     "nx": {
       "all": {
-        "pass": 1381,
-        "can": 1781,
-        "of": 2064
+        "pass": 1389,
+        "can": 1804,
+        "of": 2089
       },
       "correctness": {
-        "pass": 1101,
-        "can": 1445,
-        "of": 1721
+        "pass": 1108,
+        "can": 1463,
+        "of": 1741
       },
       "efficiency": {
-        "pass": 280,
-        "can": 336,
-        "of": 343
+        "pass": 281,
+        "can": 341,
+        "of": 348
       },
       "graph": {
-        "pass": 228,
-        "can": 254,
-        "of": 295
+        "pass": 229,
+        "can": 255,
+        "of": 296
       },
       "failure": {
         "pass": 82,
@@ -1426,9 +1434,9 @@
         "of": 196
       },
       "cache": {
-        "pass": 84,
-        "can": 105,
-        "of": 137
+        "pass": 89,
+        "can": 123,
+        "of": 155
       },
       "inputs": {
         "pass": 363,
@@ -1436,14 +1444,14 @@
         "of": 500
       },
       "outputs": {
-        "pass": 229,
-        "can": 314,
-        "of": 327
+        "pass": 230,
+        "can": 317,
+        "of": 332
       },
       "config": {
-        "pass": 18,
-        "can": 31,
-        "of": 31
+        "pass": 19,
+        "can": 32,
+        "of": 32
       },
       "env": {
         "pass": 135,
@@ -1463,24 +1471,24 @@
     },
     "vite-task": {
       "all": {
-        "pass": 981,
-        "can": 1340,
-        "of": 2064
+        "pass": 986,
+        "can": 1357,
+        "of": 2089
       },
       "correctness": {
-        "pass": 823,
-        "can": 1125,
-        "of": 1721
+        "pass": 827,
+        "can": 1139,
+        "of": 1741
       },
       "efficiency": {
-        "pass": 158,
-        "can": 215,
-        "of": 343
+        "pass": 159,
+        "can": 218,
+        "of": 348
       },
       "graph": {
-        "pass": 172,
-        "can": 209,
-        "of": 295
+        "pass": 173,
+        "can": 210,
+        "of": 296
       },
       "failure": {
         "pass": 57,
@@ -1493,9 +1501,9 @@
         "of": 196
       },
       "cache": {
-        "pass": 74,
-        "can": 91,
-        "of": 137
+        "pass": 76,
+        "can": 103,
+        "of": 155
       },
       "inputs": {
         "pass": 315,
@@ -1503,14 +1511,14 @@
         "of": 500
       },
       "outputs": {
-        "pass": 213,
-        "can": 314,
-        "of": 327
+        "pass": 214,
+        "can": 317,
+        "of": 332
       },
       "config": {
-        "pass": 20,
-        "can": 31,
-        "of": 31
+        "pass": 21,
+        "can": 32,
+        "of": 32
       },
       "env": {
         "pass": 129,
@@ -1530,24 +1538,24 @@
     },
     "nix": {
       "all": {
-        "pass": 1070,
-        "can": 1361,
-        "of": 2064
+        "pass": 1074,
+        "can": 1376,
+        "of": 2089
       },
       "correctness": {
-        "pass": 920,
-        "can": 1171,
-        "of": 1721
+        "pass": 924,
+        "can": 1184,
+        "of": 1741
       },
       "efficiency": {
         "pass": 150,
-        "can": 190,
-        "of": 343
+        "can": 192,
+        "of": 348
       },
       "graph": {
-        "pass": 101,
-        "can": 104,
-        "of": 295
+        "pass": 102,
+        "can": 105,
+        "of": 296
       },
       "failure": {
         "pass": 54,
@@ -1561,8 +1569,8 @@
       },
       "cache": {
         "pass": 86,
-        "can": 108,
-        "of": 137
+        "can": 119,
+        "of": 155
       },
       "inputs": {
         "pass": 348,
@@ -1570,14 +1578,14 @@
         "of": 500
       },
       "outputs": {
-        "pass": 237,
-        "can": 321,
-        "of": 327
+        "pass": 240,
+        "can": 324,
+        "of": 332
       },
       "config": {
         "pass": 16,
         "can": 26,
-        "of": 31
+        "of": 32
       },
       "env": {
         "pass": 118,
@@ -1597,24 +1605,24 @@
     },
     "moon": {
       "all": {
-        "pass": 1213,
-        "can": 1653,
-        "of": 2064
+        "pass": 1225,
+        "can": 1678,
+        "of": 2089
       },
       "correctness": {
-        "pass": 969,
-        "can": 1362,
-        "of": 1721
+        "pass": 978,
+        "can": 1382,
+        "of": 1741
       },
       "efficiency": {
-        "pass": 244,
-        "can": 291,
-        "of": 343
+        "pass": 247,
+        "can": 296,
+        "of": 348
       },
       "graph": {
-        "pass": 179,
-        "can": 223,
-        "of": 295
+        "pass": 180,
+        "can": 224,
+        "of": 296
       },
       "failure": {
         "pass": 88,
@@ -1627,9 +1635,9 @@
         "of": 196
       },
       "cache": {
-        "pass": 87,
-        "can": 111,
-        "of": 137
+        "pass": 95,
+        "can": 129,
+        "of": 155
       },
       "inputs": {
         "pass": 352,
@@ -1637,14 +1645,14 @@
         "of": 500
       },
       "outputs": {
-        "pass": 196,
-        "can": 317,
-        "of": 327
+        "pass": 198,
+        "can": 322,
+        "of": 332
       },
       "config": {
-        "pass": 24,
-        "can": 31,
-        "of": 31
+        "pass": 25,
+        "can": 32,
+        "of": 32
       },
       "env": {
         "pass": 134,
@@ -23766,6 +23774,72 @@
         "moon": {
           "status": "n/a",
           "detail": "No moon task setting names which installed packages key a task; inputs are files, globs and variables."
+        }
+      }
+    },
+    {
+      "id": "cache/registry-sign-in-replays",
+      "ref": "yi34tq",
+      "category": "cache",
+      "kind": "efficiency",
+      "severity": "major",
+      "title": "A registry token a CI job writes into .npmrc replays the tasks",
+      "why": "CI signs in to a private registry with a token that lives for one job, and writes it into the repository’s `.npmrc`. The token decides who may download, not what is installed, so no task’s result depends on it. A runner that keys the file as it stands gives every job keys of its own: nothing is ever replayed, and every job uploads it all again.",
+      "from": [
+        "vx-lockfile/settings"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "pass"
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "Nix reads no package.json or lockfile and installs nothing into node_modules: what a build depends on is written in Nix."
+        },
+        "moon": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "config/built-manifest-is-no-new-package",
+      "ref": "5z9h6q",
+      "category": "config",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "A package.json a build writes into its ignored output folder does not block the next run",
+      "why": "A library that ships two module formats writes a `package.json` beside each. With packages listed as `packages/**`, that file matches the list, though git ignores the folder and no clone has it. A runner that takes it for a package the lockfile lacks refuses until an install, and that install writes build output into the lockfile.",
+      "from": [
+        "vx-lockfile/ignored-member"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "pass"
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "Nix reads no package.json or lockfile and installs nothing into node_modules: what a build depends on is written in Nix."
+        },
+        "moon": {
+          "status": "pass"
         }
       }
     },
@@ -75004,6 +75078,899 @@
           "status": "fail",
           "step": 1,
           "detail": "packages/a/status.txt is missing, expected \"4\\n\""
+        },
+        "moon": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "cache/uncached-generator-behind-a-commandless-build",
+      "ref": "bu00ke",
+      "category": "cache",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "A build made from source an uncached task has just rewritten is not an old one",
+      "why": "The generator reads a schema that lives outside the workspace, so it runs every time. When it writes new source, everything built from that source must be built from the new bytes. A project without a command of its own between the two changes nothing about that.",
+      "from": [
+        "noop-behind-generator"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 4,
+          "detail": "packages/app/dist/o.txt is \"v1\\na\\n\", expected \"v2\\na\\n\""
+        },
+        "nx": {
+          "status": "fail",
+          "step": 4,
+          "detail": "packages/app/dist/o.txt is \"v1\\na\\n\", expected \"v2\\na\\n\""
+        },
+        "vite-task": {
+          "status": "fail",
+          "step": 4,
+          "detail": "packages/app/dist/o.txt is \"v1\\na\\n\", expected \"v2\\na\\n\""
+        },
+        "nix": {
+          "status": "fail",
+          "step": 1,
+          "detail": "exited 100, expected success"
+        },
+        "moon": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "cache/uncached-generator-in-a-project-with-no-build",
+      "ref": "4lqtqe",
+      "category": "cache",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "A build made from source an uncached task has just rewritten is not an old one",
+      "why": "The generator reads a schema that lives outside the workspace, so it runs every time. When it writes new source, everything built from that source must be built from the new bytes. A project without a command of its own between the two changes nothing about that.",
+      "from": [
+        "noop-behind-generator"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 4,
+          "detail": "packages/app/dist/o.txt is \"v1\\na\\n\", expected \"v2\\na\\n\""
+        },
+        "nx": {
+          "status": "fail",
+          "step": 4,
+          "detail": "packages/app/dist/o.txt is \"v1\\na\\n\", expected \"v2\\na\\n\""
+        },
+        "vite-task": {
+          "status": "fail",
+          "step": 4,
+          "detail": "packages/app/dist/o.txt is \"v1\\na\\n\", expected \"v2\\na\\n\""
+        },
+        "nix": {
+          "status": "fail",
+          "step": 1,
+          "detail": "exited 100, expected success"
+        },
+        "moon": {
+          "status": "fail",
+          "step": 4,
+          "detail": "packages/app/dist/o.txt is \"v1\\na\\n\", expected \"v2\\na\\n\""
+        }
+      }
+    },
+    {
+      "id": "cache/uncached-generator-behind-a-build-with-a-command",
+      "ref": "74totq",
+      "category": "cache",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "A build made from source an uncached task has just rewritten is not an old one",
+      "why": "The generator reads a schema that lives outside the workspace, so it runs every time. When it writes new source, everything built from that source must be built from the new bytes. A project without a command of its own between the two changes nothing about that.",
+      "from": [
+        "noop-behind-generator"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 4,
+          "detail": "packages/app/dist/o.txt is \"v1\\na\\n\", expected \"v2\\na\\n\""
+        },
+        "nx": {
+          "status": "fail",
+          "step": 4,
+          "detail": "packages/app/dist/o.txt is \"v1\\na\\n\", expected \"v2\\na\\n\""
+        },
+        "vite-task": {
+          "status": "fail",
+          "step": 4,
+          "detail": "packages/app/dist/o.txt is \"v1\\na\\n\", expected \"v2\\na\\n\""
+        },
+        "nix": {
+          "status": "fail",
+          "step": 1,
+          "detail": "exited 100, expected success"
+        },
+        "moon": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "cache/cached-generator-behind-a-commandless-build",
+      "ref": "nfpjub",
+      "category": "cache",
+      "kind": "efficiency",
+      "severity": "major",
+      "title": "A build made from source a cached task has just rewritten is replayed by the next run",
+      "why": "The generator and the build both ran and passed, and nothing changed after. The second run has nothing left to do. A tool that builds again costs one more full build for every schema change.",
+      "from": [
+        "noop-behind-generator"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 6,
+          "detail": "ran app#build, expected it replayed or left out"
+        },
+        "nx": {
+          "status": "fail",
+          "step": 6,
+          "detail": "ran app#build, expected it replayed or left out"
+        },
+        "vite-task": {
+          "status": "fail",
+          "step": 5,
+          "detail": "packages/app/dist/o.txt is \"v1\\na\\n\", expected \"v2\\na\\n\""
+        },
+        "nix": {
+          "status": "fail",
+          "step": 1,
+          "detail": "exited 100, expected success"
+        },
+        "moon": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "cache/cached-generator-in-a-project-with-no-build",
+      "ref": "hl1a6z",
+      "category": "cache",
+      "kind": "efficiency",
+      "severity": "major",
+      "title": "A build made from source a cached task has just rewritten is replayed by the next run",
+      "why": "The generator and the build both ran and passed, and nothing changed after. The second run has nothing left to do. A tool that builds again costs one more full build for every schema change.",
+      "from": [
+        "noop-behind-generator"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 6,
+          "detail": "ran app#build, expected it replayed or left out"
+        },
+        "nx": {
+          "status": "fail",
+          "step": 6,
+          "detail": "ran app#build, expected it replayed or left out"
+        },
+        "vite-task": {
+          "status": "fail",
+          "step": 5,
+          "detail": "packages/app/dist/o.txt is \"v1\\na\\n\", expected \"v2\\na\\n\""
+        },
+        "nix": {
+          "status": "fail",
+          "step": 1,
+          "detail": "exited 100, expected success"
+        },
+        "moon": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "cache/output-two-packages-down-changed-mid-run-not-replayed",
+      "ref": "6t00zv",
+      "category": "cache",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "A package two levels down, its build rewritten while an app bundles it, does not come back in the app",
+      "why": "A development build started in another terminal, or a checkout, can rewrite a package’s built files while an app further up bundles them. A bundler follows imports, so it also reads packages its own package never names. Stored, the app comes back later with files no build of that package made.",
+      "from": [
+        "upstream-output-moved"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/app/dist/o.txt is \"DEV\\n\", expected \"A\\n\""
+        },
+        "nx": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/app/dist/o.txt is \"DEV\\n\", expected \"A\\n\""
+        },
+        "vite-task": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/app/dist/o.txt is \"DEV\\n\", expected \"A\\n\""
+        },
+        "nix": {
+          "status": "fail",
+          "step": 1,
+          "detail": "exited 100, expected success"
+        },
+        "moon": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/app/dist/o.txt is \"DEV\\n\", expected \"A\\n\""
+        }
+      }
+    },
+    {
+      "id": "cache/direct-output-changed-mid-run-not-replayed",
+      "ref": "85a89t",
+      "category": "cache",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "A package’s build rewritten while an app bundles it does not come back in the app",
+      "why": "A development build started in another terminal, or a checkout, can rewrite a package’s built files while an app further up bundles them. A bundler follows imports, so it also reads packages its own package never names. Stored, the app comes back later with files no build of that package made.",
+      "from": [
+        "upstream-output-moved"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/app/dist/o.txt is \"DEV\\n\", expected \"A\\n\""
+        },
+        "nx": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/app/dist/o.txt is \"DEV\\n\", expected \"A\\n\""
+        },
+        "vite-task": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/app/dist/o.txt is \"DEV\\n\", expected \"A\\n\""
+        },
+        "nix": {
+          "status": "fail",
+          "step": 1,
+          "detail": "exited 100, expected success"
+        },
+        "moon": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/app/dist/o.txt is \"DEV\\n\", expected \"A\\n\""
+        }
+      }
+    },
+    {
+      "id": "cache/server-source-edited-mid-test-not-replayed",
+      "ref": "unhik4",
+      "category": "cache",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "A dev server’s source edited while a test runs against it: the test’s result does not come back for the old source",
+      "why": "A dev server reloads its source on every save, so a test running against it sees the edit. Stored under the source from before, the result comes back once the edit is undone or stashed, for code that was never tested.",
+      "from": [
+        "persistent",
+        "upstream-input-moved"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/app/dist/o.txt is \"new\\n\", expected \"old\\n\""
+        },
+        "nx": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/app/dist/o.txt is \"new\\n\", expected \"old\\n\""
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task has no long-running task it stops when the run ends."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "A derivation is a build that ends: Nix has no long-running task."
+        },
+        "moon": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/app/dist/o.txt is \"new\\n\", expected \"old\\n\""
+        }
+      }
+    },
+    {
+      "id": "cache/server-source-unedited-mid-test",
+      "ref": "4g6axa",
+      "category": "cache",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "A test against a dev server whose source nobody edits gives the same result again",
+      "why": "A dev server reloads its source on every save, so a test running against it sees the edit. Stored under the source from before, the result comes back once the edit is undone or stashed, for code that was never tested.",
+      "from": [
+        "persistent",
+        "upstream-input-moved"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task has no long-running task it stops when the run ends."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "A derivation is a build that ends: Nix has no long-running task."
+        },
+        "moon": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "cache/linked-folder-of-a-package-edited-mid-run-not-replayed",
+      "ref": "tm8r8q",
+      "category": "cache",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "A file behind a linked folder of a package, edited while an app builds on it, does not come back in the app",
+      "why": "Packages share icons, schemas or snippets through a link to one folder. An app that bundles the package from source reads the file as it is at that moment. Stored under the text from before the edit, the build comes back once the edit is undone.",
+      "from": [
+        "upstream-input-moved"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 7,
+          "detail": "packages/app/dist/o.txt is \"1\\nMID\\n\", expected \"1\\nold\\n\""
+        },
+        "nx": {
+          "status": "fail",
+          "step": 7,
+          "detail": "packages/app/dist/o.txt is \"1\\nMID\\n\", expected \"1\\nold\\n\""
+        },
+        "vite-task": {
+          "status": "fail",
+          "step": 7,
+          "detail": "packages/app/dist/o.txt is \"1\\nMID\\n\", expected \"1\\nold\\n\""
+        },
+        "nix": {
+          "status": "fail",
+          "step": 4,
+          "detail": "exited 100, expected success"
+        },
+        "moon": {
+          "status": "fail",
+          "step": 7,
+          "detail": "packages/app/dist/o.txt is \"1\\nMID\\n\", expected \"1\\nold\\n\""
+        }
+      }
+    },
+    {
+      "id": "cache/own-folder-of-a-package-edited-mid-run-not-replayed",
+      "ref": "7ivalv",
+      "category": "cache",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "A package’s source edited while an app builds on it does not come back in the app",
+      "why": "Packages share icons, schemas or snippets through a link to one folder. An app that bundles the package from source reads the file as it is at that moment. Stored under the text from before the edit, the build comes back once the edit is undone.",
+      "from": [
+        "upstream-input-moved"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 6,
+          "detail": "packages/app/dist/o.txt is \"1\\nMID\\n\", expected \"1\\nold\\n\""
+        },
+        "nx": {
+          "status": "fail",
+          "step": 6,
+          "detail": "packages/app/dist/o.txt is \"1\\nMID\\n\", expected \"1\\nold\\n\""
+        },
+        "vite-task": {
+          "status": "fail",
+          "step": 6,
+          "detail": "packages/app/dist/o.txt is \"1\\nMID\\n\", expected \"1\\nold\\n\""
+        },
+        "nix": {
+          "status": "fail",
+          "step": 4,
+          "detail": "exited 100, expected success"
+        },
+        "moon": {
+          "status": "fail",
+          "step": 6,
+          "detail": "packages/app/dist/o.txt is \"1\\nMID\\n\", expected \"1\\nold\\n\""
+        }
+      }
+    },
+    {
+      "id": "cache/source-deleted-before-a-dependant-starts-not-replayed",
+      "ref": "n8q8qq",
+      "category": "cache",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "A package’s source deleted before an app builds on it, and restored later, is not missing from the app",
+      "why": "A file is deleted by mistake, or moved out of the way for a moment, while a run goes. A task that starts after it works without the file. Stored under the sources from before, that result comes back once the file is restored.",
+      "from": [
+        "upstream-input-moved"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 4,
+          "detail": "packages/app/dist/o.txt is \"1\\nA\\n\", expected \"1\\nA\\nB\\n\""
+        },
+        "nx": {
+          "status": "fail",
+          "step": 4,
+          "detail": "packages/app/dist/o.txt is \"1\\nA\\n\", expected \"1\\nA\\nB\\n\""
+        },
+        "vite-task": {
+          "status": "fail",
+          "step": 4,
+          "detail": "packages/app/dist/o.txt is \"1\\nA\\n\", expected \"1\\nA\\nB\\n\""
+        },
+        "nix": {
+          "status": "fail",
+          "step": 2,
+          "detail": "exited 100, expected success"
+        },
+        "moon": {
+          "status": "fail",
+          "step": 4,
+          "detail": "packages/app/dist/o.txt is \"1\\nA\\n\", expected \"1\\nA\\nB\\n\""
+        }
+      }
+    },
+    {
+      "id": "cache/source-kept-before-a-dependant-starts",
+      "ref": "piq4zb",
+      "category": "cache",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "An app built on a package while another of its tasks runs gives the same build again",
+      "why": "A file is deleted by mistake, or moved out of the way for a moment, while a run goes. A task that starts after it works without the file. Stored under the sources from before, that result comes back once the file is restored.",
+      "from": [
+        "upstream-input-moved"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "pass"
+        },
+        "nix": {
+          "status": "fail",
+          "step": 2,
+          "detail": "exited 100, expected success"
+        },
+        "moon": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "cache/source-edited-while-a-runtime-input-answers-not-replayed",
+      "ref": "nxffs7",
+      "category": "cache",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "A source edited while a runtime input answers, and put back, is not in the next build",
+      "why": "Keying a build on a tool’s version takes a moment, and a save in the editor can fall into it. The build then runs on the edit. Remembered for the sources from before, it comes back once the edit is undone, on every later run.",
+      "from": [
+        "upstream-input-moved"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "n/a",
+          "detail": "Turborepo inputs are files and variables, never a command’s output."
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task inputs are files and variables, never a command’s output."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "Evaluation reads files and variables, never a command’s output."
+        },
+        "moon": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/app/dist/o.txt is \"A\\nEDIT\\n\", expected \"A\\nB\\n\""
+        }
+      }
+    },
+    {
+      "id": "cache/source-kept-while-a-runtime-input-answers",
+      "ref": "veyv8a",
+      "category": "cache",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "A build keyed on a runtime input while another task of its package ends gives the same build again",
+      "why": "Keying a build on a tool’s version takes a moment, and a save in the editor can fall into it. The build then runs on the edit. Remembered for the sources from before, it comes back once the edit is undone, on every later run.",
+      "from": [
+        "upstream-input-moved"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "n/a",
+          "detail": "Turborepo inputs are files and variables, never a command’s output."
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task inputs are files and variables, never a command’s output."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "Evaluation reads files and variables, never a command’s output."
+        },
+        "moon": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "outputs/clean-task-before-a-cached-build-leaves-the-build",
+      "ref": "au1u5b",
+      "category": "outputs",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "A build that depends on a clean task of another package is there after a cached run",
+      "why": "Many repositories have one clean script that empties every build folder, and builds that run after it. When the build comes from the cache it must still land after the clean. Laid down first, it is deleted again, and a green run leaves no build to deploy.",
+      "from": [
+        "overlapping-outputs"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "pass"
+        },
+        "nix": {
+          "status": "pass"
+        },
+        "moon": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "cache/server-for-cached-tests-not-started-behind-a-root-task",
+      "ref": "h55bmt",
+      "category": "cache",
+      "kind": "efficiency",
+      "severity": "major",
+      "title": "A server only a cached test needs is not started when an uncached root task runs first",
+      "why": "A server is started only to serve the tasks that need it. Here the only one replays from the cache, and a small task that is never cached runs before it. That task changes nothing the test reads, so the server still serves nobody, and booting it costs its whole start-up time on every run.",
+      "from": [
+        "held-servers"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 2,
+          "detail": "ran api#dev, expected it replayed or left out"
+        },
+        "nx": {
+          "status": "fail",
+          "step": 2,
+          "detail": "ran api#dev, expected it replayed or left out"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task has no long-running task it stops when the run ends."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "A derivation is a build that ends: Nix has no long-running task."
+        },
+        "moon": {
+          "status": "fail",
+          "step": 1,
+          "detail": "did not finish within 30 s"
+        }
+      }
+    },
+    {
+      "id": "cache/server-for-cached-tests-not-started-behind-an-uncached-task",
+      "ref": "icaqkm",
+      "category": "cache",
+      "kind": "efficiency",
+      "severity": "major",
+      "title": "A server only a cached test needs is not started when an uncached task of its package runs first",
+      "why": "A server is started only to serve the tasks that need it. Here the only one replays from the cache, and a small task that is never cached runs before it. That task changes nothing the test reads, so the server still serves nobody, and booting it costs its whole start-up time on every run.",
+      "from": [
+        "held-servers"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 2,
+          "detail": "ran api#dev, expected it replayed or left out"
+        },
+        "nx": {
+          "status": "fail",
+          "step": 2,
+          "detail": "ran api#dev, expected it replayed or left out"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task has no long-running task it stops when the run ends."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "A derivation is a build that ends: Nix has no long-running task."
+        },
+        "moon": {
+          "status": "fail",
+          "step": 1,
+          "detail": "did not finish within 30 s"
+        }
+      }
+    },
+    {
+      "id": "outputs/second-writer-of-a-folder-saves-no-earlier-files",
+      "ref": "knwyp2",
+      "category": "outputs",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "A task that adds to a folder another task fills saves only what this build made",
+      "why": "Docs add one page per source file to the dist the build filled. After a page is renamed, the old page lies there from the last run. Saved with the new ones, it comes back on every machine, while a clean checkout never makes it.",
+      "from": [
+        "outputs-start-state"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/app/dist/docs/old.html exists, expected none"
+        },
+        "nx": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/app/dist/docs/old.html exists, expected none"
+        },
+        "vite-task": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/app/dist/docs/old.html exists, expected none"
+        },
+        "nix": {
+          "status": "pass"
+        },
+        "moon": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/app/dist/docs/old.html exists, expected none"
+        }
+      }
+    },
+    {
+      "id": "outputs/task-between-two-writers-sees-only-the-first-ones-files",
+      "ref": "kyegq6",
+      "category": "outputs",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "A test between two tasks that fill one folder never sees the later task’s old files",
+      "why": "The build fills dist, the test reads it, and the type step adds declarations after the test passed. When only the test changes, the declarations of the last run still lie in dist. A test that sees them can pass here, be saved as passed, and fail on a clean checkout.",
+      "from": [
+        "outputs-start-state"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/app/seen/o.txt is \"a.d.ts\\na.js\\n\", expected \"a.js\\n\""
+        },
+        "nx": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/app/seen/o.txt is \"a.d.ts\\na.js\\n\", expected \"a.js\\n\""
+        },
+        "vite-task": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/app/seen/o.txt is \"a.d.ts\\na.js\\n\", expected \"a.js\\n\""
+        },
+        "nix": {
+          "status": "pass"
+        },
+        "moon": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "outputs/retry-starts-from-the-files-the-first-attempt-found",
+      "ref": "anhqma",
+      "category": "outputs",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "A retry finds its dependency’s files as they were, not as the failed attempt left them",
+      "why": "A step that edits the built files in place fails halfway and is tried again. If the second attempt starts on half-edited files, the edit is applied twice, the attempt passes, and that result is saved for everyone.",
+      "from": [
+        "outputs-start-state"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "n/a",
+          "detail": "Turborepo does not retry a failed task."
+        },
+        "nx": {
+          "status": "n/a",
+          "detail": "Nx does not retry a failed task."
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task does not retry a failed task."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "Nix does not retry a failed build."
+        },
+        "moon": {
+          "status": "fail",
+          "step": 1,
+          "detail": "packages/app/dist/a.js is \"a\\nbanner\\nbanner\\n\", expected \"a\\nbanner\\n\""
+        }
+      }
+    },
+    {
+      "id": "outputs/unsaved-run-starts-from-the-committed-output",
+      "ref": "a1rwu5",
+      "category": "outputs",
+      "kind": "correctness",
+      "severity": "minor",
+      "title": "A task that adds to a committed file writes the same file on every run that saves nothing",
+      "why": "The task appends to a file git tracks, and these runs save nothing, as a pull request’s may. A clean checkout gives the committed line and the added one. Started on what its last run left, each run adds the line again, and the file never matches the one CI makes.",
+      "from": [
+        "outputs-start-state"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 2,
+          "detail": "packages/app/log/list.txt is \"base\\na\\na\\n\", expected \"base\\na\\n\""
+        },
+        "nx": {
+          "status": "n/a",
+          "detail": "Nx has no run that reads the cache and writes nothing to it."
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "No run reads the cache and writes nothing to it."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "Building writes the store: no build reads it without writing."
+        },
+        "moon": {
+          "status": "fail",
+          "step": 2,
+          "detail": "packages/app/log/list.txt is \"base\\na\\na\\n\", expected \"base\\na\\n\""
+        }
+      }
+    },
+    {
+      "id": "graph/packages-that-share-dependencies-forty-deep",
+      "ref": "80jbe8",
+      "category": "graph",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "Forty packages that share dependencies, and build nothing themselves, end at once",
+      "why": "Source-only packages have a build that only waits for the builds before it. Each depends on the three before it, so the paths from the last to the first are more than a billion. A tool that follows each path never ends.",
+      "from": [
+        "nested-group-diamonds"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "pass"
+        },
+        "nix": {
+          "status": "pass"
         },
         "moon": {
           "status": "pass"

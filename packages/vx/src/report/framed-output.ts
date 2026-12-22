@@ -1204,12 +1204,16 @@ export function formatFrameClose(
 }
 
 /** What ran: a requested task gets the args after `--`, as execute-task.ts appends them. */
-export function shownCommand(node: TaskNode, forwardArgs: readonly string[]): string {
+export function shownCommand(
+  node: TaskNode,
+  forwardArgs: readonly string[],
+  /** For a task that declares no `env`: what a caller of many worked out once. */
+  own?: (command: string) => string,
+): string {
   const exec = node.config.exec
-  return maskedCommand(
-    withForwardArgs(exec?.command ?? '', node.requested ? forwardArgs : []),
-    exec?.env,
-  )
+  const command = withForwardArgs(exec?.command ?? '', node.requested ? forwardArgs : [])
+  if (own !== undefined && exec?.env === undefined) return own(command)
+  return maskedCommand(command, exec?.env)
 }
 
 function persistentMark(node: TaskNode, colors: ColorSupport): string {
