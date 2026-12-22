@@ -49,8 +49,8 @@ export interface Adapter {
   edited?: string[][]
   /** Run `task` in every project declaring it, or in `projects` and what they depend on. */
   run(task: string, projects?: string[], opts?: RunOptions): string[]
-  /** Run `task` where the changes since `base` reach. */
-  affected(task: string, base: string): string[]
+  /** Run `task` where the changes since `base` reach, or since the base the tool finds itself. */
+  affected(task: string, base: string | undefined): string[]
   /** Run `task` as `run` does, then again as files change, until stopped (SIGINT). A tool lacking `watch` has none. */
   watch?(task: string, projects?: string[]): string[]
   /** What the tool reports about its last run, per `project#task`, from its own output, files or API. */

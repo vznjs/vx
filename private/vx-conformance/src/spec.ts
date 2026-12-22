@@ -222,8 +222,11 @@ export type Step =
   | { sh: string }
   /** Change the workspace's task definitions; the tool's config is written again. */
   | { configure: (ws: WorkspaceSpec) => WorkspaceSpec }
-  /** Run `task` only where the changes since `base` reach. */
-  | { affected: string; base: string; expect: Expect }
+  /**
+   * Run `task` only where the changes since `base` reach; with no `base`, the tool finds what
+   * to compare with itself, from what its CI job says (`env`).
+   */
+  | { affected: string; base?: string; env?: Record<string, string>; expect: Expect }
   /**
    * Start the tool's watch mode for `watch` (in every project that declares
    * it, or in `projects` and what they depend on), then play each phase:
@@ -393,6 +396,8 @@ export type Feature =
   | 'package-manager'
   /** A workspace that is not a git repository: files keyed by reading them. */
   | 'without-git'
+  /** In a CI job, the tool finds itself which commit a pull request is compared with. */
+  | 'affected-ci'
   /** A task's own run time in the run's report. */
   | 'report-duration'
   /** A task's CPU time in the run's report. */
@@ -442,7 +447,7 @@ export function needsOf(c: Case): Feature[] {
   const needs = new Set(c.needs)
   for (const s of c.steps) {
     if ('install' in s) needs.add('package-manager')
-    if ('affected' in s) needs.add('affected')
+    if ('affected' in s) needs.add(s.base === undefined ? 'affected-ci' : 'affected')
     if ('watch' in s) needs.add('watch')
     if (!('run' in s)) continue
     if (s.only || s.select) needs.add('filter')

@@ -814,6 +814,7 @@
   "affected/several-commits": "critical",
   "affected/branch-base-is-merge-base": "major",
   "affected/merge-commit-first-parent": "critical",
+  "affected/pull-request-behind-main": "major",
   "affected/tag-base": "critical",
   "affected/annotated-tag-base": "critical",
   "affected/shallow-clone": "critical",

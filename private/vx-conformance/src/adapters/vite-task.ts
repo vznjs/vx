@@ -32,6 +32,7 @@ export const viteTask: Adapter = {
     'ready-port': 'Vite Task has no long-running task it waits on.',
     'dependency-bin': 'No Vite Task task puts a directory of programs on its dependants’ PATH.',
     affected: 'Vite Task does not select tasks by what git says changed.',
+    'affected-ci': 'Vite Task does not select tasks by what git says changed.',
     'task-pattern': 'Dependencies name tasks exactly: no pattern over task names.',
     timeout: 'Vite Task has no per-task time limit.',
     retries: 'Vite Task does not retry a failed task.',

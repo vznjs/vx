@@ -1,6 +1,6 @@
 {
   "coverage": {
-    "ported": 395,
+    "ported": 397,
     "rest": {
       "pending": [
         "affected-config-tasks",
@@ -17,6 +17,7 @@
         "force-replaces",
         "git-layouts",
         "ignored-glob-warning",
+        "inputs-scan-reach",
         "key-not-derived",
         "key-portable",
         "lock-edges",
@@ -25,6 +26,7 @@
         "peak-memory-exact",
         "prepared-key",
         "project-stage-lock",
+        "restore-keeps-empty",
         "restore-odd-names",
         "server-died-under-task",
         "signal-tstp",
@@ -259,6 +261,8 @@
         "sandbox-odd-names.unsafe",
         "sandbox-openat2.unsafe",
         "sandbox-others-outputs-outside.unsafe",
+        "sandbox-plugin-keys.unsafe",
+        "sandbox-plugin-seam.unsafe",
         "sandbox-port-bridge-ready.unsafe",
         "sandbox-port-held.unsafe",
         "sandbox-prewarm.unsafe",
@@ -324,13 +328,11 @@
         "vx-cache/token-echo",
         "vx-cache/url-source",
         "vx-cache/vx-cache",
-        "vx-ci/cache-scope",
         "vx-ci/empty-options",
         "vx-ci/github",
         "vx-ci/gitlab",
         "vx-ci/lazy-load",
         "vx-ci/off-actions",
-        "vx-ci/setup",
         "vx-ci/unknown-options",
         "vx-devtools/hostile-tokens",
         "vx-devtools/key-cache",
@@ -393,6 +395,7 @@
         "vx-history/history-view",
         "vx-history/lazy-load",
         "vx-history/live-upload",
+        "vx-history/packing",
         "vx-history/resource-estimates",
         "vx-history/server-answers",
         "vx-history/timings-file",
@@ -751,10 +754,15 @@
         "vx-plugin-examples/plugins/project",
         "vx-plugin-examples/plugins/schedule",
         "vx-plugin-examples/plugins/telemetry",
+        "vx-sandbox/plugin",
+        "vx-sandbox/install",
         "vx-servers/compose",
         "vx-servers/worker-url"
       ],
       "internal": [
+        "added-input-known-folder",
+        "added-input-own-outputs",
+        "added-input-subdirs",
         "admit-warning-prefix",
         "alive-helper.unsafe",
         "archive-extract-meta",
@@ -803,6 +811,7 @@
         "config-literal-path-hint",
         "consumer-types.unsafe",
         "core-source-key.unsafe",
+        "core-without-sandbox",
         "dependencies-lock",
         "dev",
         "dispatched-verbs",
@@ -893,9 +902,11 @@
         "paced-writer",
         "output-dirs-snapshot",
         "output-flood-fairness.unsafe",
+        "output-gone-before-save",
         "output-log",
         "output-memory.unsafe",
         "output-stamps-link",
+        "output-stamps-shared-save",
         "package-entry-shims.unsafe",
         "painted-output",
         "persistent-lifecycle-properties.unsafe",
@@ -974,6 +985,7 @@
         "sqlite-query-only.unsafe",
         "staged-once",
         "stale-hit-memo",
+        "star-pattern",
         "stat-or-absent",
         "stall-watch",
         "status-line",
@@ -1011,7 +1023,9 @@
         "umask-read-race",
         "uncached-key-once",
         "upstream-input-chain",
+        "upstream-input-scale",
         "upstream-input-window-race",
+        "upstream-output-gone-before-save",
         "user-error-classify",
         "util-hash",
         "util-num",
@@ -1037,6 +1051,7 @@
         "watch-edit-before-arm",
         "watch-ignore-submodule",
         "watch-judge-extras-link",
+        "watch-judge-fifo",
         "watch-judge-large-file",
         "watch-judge-label",
         "watch-judge-retry",
@@ -1050,6 +1065,7 @@
         "watch-timing",
         "watch-tracked-output-notice",
         "watch-ws-import-in-project",
+        "why-rows-free",
         "workspace-files-shared-memo",
         "workspace-output-config",
         "written-rows",
@@ -1200,6 +1216,7 @@
         "vx-docs/llms",
         "vx-docs/mermaid-ids",
         "vx-docs/motion-budget",
+        "vx-docs/motion-stories",
         "vx-docs/og-image",
         "vx-docs/page-structure",
         "vx-docs/play-cache-sim",
@@ -1249,9 +1266,9 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 1993,
-        "can": 1993,
-        "of": 2062
+        "pass": 1994,
+        "can": 1994,
+        "of": 2063
       },
       "correctness": {
         "pass": 1658,
@@ -1259,9 +1276,9 @@
         "of": 1719
       },
       "efficiency": {
-        "pass": 335,
-        "can": 335,
-        "of": 343
+        "pass": 336,
+        "can": 336,
+        "of": 344
       },
       "graph": {
         "pass": 288,
@@ -1274,9 +1291,9 @@
         "of": 154
       },
       "affected": {
-        "pass": 196,
-        "can": 196,
-        "of": 196
+        "pass": 197,
+        "can": 197,
+        "of": 197
       },
       "cache": {
         "pass": 114,
@@ -1316,9 +1333,9 @@
     },
     "turbo": {
       "all": {
-        "pass": 1341,
-        "can": 1734,
-        "of": 2062
+        "pass": 1342,
+        "can": 1735,
+        "of": 2063
       },
       "correctness": {
         "pass": 1096,
@@ -1326,9 +1343,9 @@
         "of": 1719
       },
       "efficiency": {
-        "pass": 245,
-        "can": 324,
-        "of": 343
+        "pass": 246,
+        "can": 325,
+        "of": 344
       },
       "graph": {
         "pass": 189,
@@ -1341,9 +1358,9 @@
         "of": 154
       },
       "affected": {
-        "pass": 151,
-        "can": 193,
-        "of": 196
+        "pass": 152,
+        "can": 194,
+        "of": 197
       },
       "cache": {
         "pass": 91,
@@ -1385,7 +1402,7 @@
       "all": {
         "pass": 1380,
         "can": 1779,
-        "of": 2062
+        "of": 2063
       },
       "correctness": {
         "pass": 1100,
@@ -1395,7 +1412,7 @@
       "efficiency": {
         "pass": 280,
         "can": 336,
-        "of": 343
+        "of": 344
       },
       "graph": {
         "pass": 228,
@@ -1410,7 +1427,7 @@
       "affected": {
         "pass": 143,
         "can": 196,
-        "of": 196
+        "of": 197
       },
       "cache": {
         "pass": 84,
@@ -1452,7 +1469,7 @@
       "all": {
         "pass": 980,
         "can": 1338,
-        "of": 2062
+        "of": 2063
       },
       "correctness": {
         "pass": 822,
@@ -1462,7 +1479,7 @@
       "efficiency": {
         "pass": 158,
         "can": 215,
-        "of": 343
+        "of": 344
       },
       "graph": {
         "pass": 172,
@@ -1477,7 +1494,7 @@
       "affected": {
         "pass": 0,
         "can": 0,
-        "of": 196
+        "of": 197
       },
       "cache": {
         "pass": 74,
@@ -1519,7 +1536,7 @@
       "all": {
         "pass": 1070,
         "can": 1359,
-        "of": 2062
+        "of": 2063
       },
       "correctness": {
         "pass": 920,
@@ -1529,7 +1546,7 @@
       "efficiency": {
         "pass": 150,
         "can": 190,
-        "of": 343
+        "of": 344
       },
       "graph": {
         "pass": 101,
@@ -1544,7 +1561,7 @@
       "affected": {
         "pass": 0,
         "can": 0,
-        "of": 196
+        "of": 197
       },
       "cache": {
         "pass": 86,
@@ -1584,9 +1601,9 @@
     },
     "moon": {
       "all": {
-        "pass": 1212,
-        "can": 1651,
-        "of": 2062
+        "pass": 1213,
+        "can": 1652,
+        "of": 2063
       },
       "correctness": {
         "pass": 968,
@@ -1594,9 +1611,9 @@
         "of": 1719
       },
       "efficiency": {
-        "pass": 244,
-        "can": 291,
-        "of": 343
+        "pass": 245,
+        "can": 292,
+        "of": 344
       },
       "graph": {
         "pass": 179,
@@ -1609,9 +1626,9 @@
         "of": 154
       },
       "affected": {
-        "pass": 153,
-        "can": 194,
-        "of": 196
+        "pass": 154,
+        "can": 195,
+        "of": 197
       },
       "cache": {
         "pass": 87,
@@ -30834,6 +30851,41 @@
           "status": "fail",
           "step": 9,
           "detail": "exited 1, expected success"
+        }
+      }
+    },
+    {
+      "id": "affected/pull-request-behind-main",
+      "ref": "kp328v",
+      "category": "affected",
+      "kind": "efficiency",
+      "severity": "major",
+      "title": "A pull request job runs only what the pull request changed, however far main has moved",
+      "why": "GitHub checks out a pull request merged into main as it is now, while the job’s event can still name main as it was when the pull request was opened. Comparing with that old commit also selects everything others merged since. The set grows with the pull request’s age, and uncached work such as a preview deploy runs again for projects nobody here touched.",
+      "from": [
+        "vx-ci/cache-scope"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "n/a",
+          "detail": "`nx affected` compares with `--base`, `NX_BASE` or `defaultBase`; reading the pull request from CI is a separate action’s job (`nrwl/nx-set-shas`)."
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task does not select tasks by what git says changed."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build builds the attributes it is named: no git change selects them."
+        },
+        "moon": {
+          "status": "pass"
         }
       }
     },
