@@ -37,8 +37,10 @@ import { ChangeJudge } from './watch-judge.js'
 import type { KeptResults } from './watch-kept.js'
 import { type WatchCycle, watchCycle } from './watch-cycle.js'
 import {
+  asTrees,
   limitSetting,
   maskedLine,
+  normalizeGlob,
   ownOutputFile,
   printable,
   restartTimings,
@@ -46,7 +48,7 @@ import {
 } from '../util/index.js'
 import * as ui from '../ui/index.js'
 import { sayNotice } from '../ui/index.js'
-import { isCacheHit, type TaskNode } from '../graph/index.js'
+import { isCacheHit, outputsOverlap, type TaskNode } from '../graph/index.js'
 import { type Logger, resolveOutputView } from '../report/index.js'
 
 /** A failed cycle's first timed retry, and the longest wait between two (`retryLater`). */
@@ -1174,14 +1176,23 @@ class WatchLoop {
     }
   }
 
+  /** Whether a declared workspace input names the link, or anything below a link to a folder. */
+  private rootInputReaches(link: string, dir: boolean): boolean {
+    const rel = path.relative(this.workspaceRoot, link).split(path.sep).join('/')
+    const at = rel.replace(/[\\*?[\]{}!]/g, '\\$&')
+    return asTrees(this.workspaceInputs.filter((g) => !normalizeGlob(g).startsWith('!'))).some(
+      (g) => outputsOverlap(g, dir ? `${at}/**` : at),
+    )
+  }
+
   /**
-   * What each symlink under a watched project points to: the key reads it
+   * What each symlink under a watched project, or a declared workspace input, points to: the key reads it
    * wherever it lies (cache/linked-inputs.ts), and the project's arm hears only
    * the link. A file target's directory non-recursively, a directory target
    * recursively; each event names the link. Re-read when a link comes or goes.
    */
   private armLinks(): void {
-    const want = new Map<string, { proj: ProjectMeta; real: string; dir: boolean }>()
+    const want = new Map<string, { proj: ProjectMeta | undefined; real: string; dir: boolean }>()
     for (const link of this.links) {
       let proj: ProjectMeta | undefined
       for (const p of this.watched)
@@ -1190,10 +1201,14 @@ class WatchLoop {
           (proj === undefined || p.dir.length > proj.dir.length)
         )
           proj = p
-      if (proj === undefined) continue
+      // Outside every watched project only a declared workspace input keys it:
+      // a repository may hold thousands of links no task reads.
+      if (proj === undefined && !this.workspaceWide) continue
       try {
         const real = fs.realpathSync(link)
-        want.set(link, { proj, real, dir: fs.statSync(real).isDirectory() })
+        const dir = fs.statSync(real).isDirectory()
+        if (proj === undefined && !this.rootInputReaches(link, dir)) continue
+        want.set(link, { proj, real, dir })
       } catch {
         // Dangling: its target string is all the key reads, and the link's own arm hears that.
       }
@@ -1206,7 +1221,10 @@ class WatchLoop {
     for (const [link, { proj, real, dir }] of want) {
       if (this.linkArms.has(link)) continue
       const name = path.basename(real)
-      const label = `${proj.name} ${path.relative(proj.dir, link)}`
+      const label =
+        proj === undefined
+          ? `root ${path.relative(this.workspaceRoot, link)}`
+          : `${proj.name} ${path.relative(proj.dir, link)}`
       try {
         const handle = this.arm(dir ? real : path.dirname(real), dir, (filename) => {
           if (!dir && filename !== name) return
