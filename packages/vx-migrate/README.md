@@ -226,7 +226,7 @@ Rules:
 - Example: vercel/ai's `turbo run type-check` builds each example through its script-less `type-check: [build]`.
 - Example: kitchen-sink's `turbo run test` builds `@repo/ui` for `admin`, which has no `test` script.
 - Elsewhere it is no group when its dependants' run reaches each edge.
-- That is an edge to a task of its own package some `^` edge names (`test: [build]` beside `^build`), or a `^` edge in a package that depends on none.
+- That is an edge to a task of its own package a `^` edge of the same run names (`test: [build, ^build]`), or a `^` edge in a package that depends on none.
 - Otherwise it is a group, since Turbo runs a no-op node's edges in every package.
 - Example: `turbo run deploy` over `deploy: [build, test, lint]` ran each package's `test` and `lint` where one package has `deploy`.
 - That was checked on turbo 2.11.10.
@@ -308,7 +308,8 @@ Rules:
 - An input with no safe form widens to `**/*` with a todo.
 - A wildcard `X/**` input, `!` or not, also lists `X`, as outputs do.
 - Turbo's `**` matches zero segments, so `*/**` keys on the package-root files too.
-- A `.env`-shaped input is gitignored as a rule, so git never reports it as a file. It is keyed by a probe instead.
+- A `.env`-shaped input is gitignored as a rule, so git never reports it as a file. It is keyed by a probe.
+- It is named as a file too, so an edit to a committed one reaches `--affected`.
 - Such inputs: `.env*`, `.env.local`, a task's Turbo 1 `dotEnv`, create-turbo's `globalDependencies: ["**/.env.*local"]`.
 - For a package, the probe hashes the `.env` files it can name (`inputs.runtime`).
 - For a root entry, it hashes the files its root-relative globs name, hidden ones too, as Turbo's `*` matches them (`workspaceRuntime`).
@@ -908,6 +909,7 @@ vx keys the whole file, where Nx leaves other projects' `paths` entries out. So 
 - A target may read them with no `dependsOn` edge left to a migrated task. Its producer is then a project vx did not migrate, such as a .NET project.
 - That target is written uncached, with a todo naming the producer: its key would see nothing it reads.
 - A `^build` edge on a project Nx links to no dependency (a leaf library's inferred `build`) reads nothing, and stays cached.
+- So does a `build` edge in a project with no `build` target.
 
 `{ workingDirectory }` hashes the directory Nx was started from. A vx task runs in its project dir from wherever vx is started.
 

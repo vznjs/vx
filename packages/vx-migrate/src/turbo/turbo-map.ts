@@ -1067,7 +1067,8 @@ export async function mapTurboWorkspace(
     explicitEnv(names, (e, literal, kept) => notes.push(envGap(field, e, literal, kept)))
   // Turbo 1's `globalDotEnv` files are hashed as `globalDependencies` are. A
   // `.env`-shaped one is gitignored as a rule, and a glob over git's files
-  // keyed nothing: the workspace probe keys them.
+  // keyed nothing: the workspace probe keys them. It stays named as a file
+  // too: a committed one's edit reaches `--affected` only that way.
   const rootMeta = metas.find((m) => path.resolve(m.dir) === path.resolve(root))
   const rootPkg = rootMeta?.packageJson ?? (await rootPackageJson(root))
   const globalFiles = [
@@ -1090,7 +1091,7 @@ export async function mapTurboWorkspace(
   const globals = opts.ownOnly
     ? { inputs: [], env: [], pass: [] }
     : {
-        inputs: globalFiles.filter((f) => !isDotenvGlob(f)),
+        inputs: globalFiles,
         env: [
           // Turbo's defaults sit before the user's list, so its `!` takes them back.
           ...envNames('globalEnv', [...TURBO_DEFAULT_ENV, ...(rootCfg.globalEnv ?? [])]),
@@ -1229,6 +1230,22 @@ export async function mapTurboWorkspace(
     const at = id.indexOf('#')
     return of.get(id.slice(0, at))?.has(id.slice(at + 1)) === true
   }
+  // Does running `name` reach a `^target` edge? One only some other task has
+  // (`test: ["^build"]` while `deploy` runs) brings nothing to this run.
+  const caretFrom = (
+    name: string,
+    target: string,
+    defFor: ReturnType<typeof definitions>['defFor'],
+  ): boolean => {
+    if (!caretNames.has(target)) return false
+    const seen = new Set([name])
+    for (const n of seen)
+      for (const d of defFor(n)?.dependsOn ?? []) {
+        if (d === `^${target}`) return true
+        if (!d.includes('#')) seen.add(d.startsWith('^') ? d.slice(1) : d)
+      }
+    return false
+  }
   const sidecarGroups = new Set<string>()
   for (const meta of metas) {
     const scripts = packageScripts(meta)
@@ -1268,7 +1285,7 @@ export async function mapTurboWorkspace(
       // reaches, depended on or not: `deploy: [build, test, lint]` ran each
       // package's `test` and `lint` where only one package has `deploy`
       // (checked on turbo 2.11.10), and vx ran neither. Left none only when
-      // each edge is a task of its own package some `^` edge names, which
+      // each edge is a task of its own package a `^` edge of this run names, which
       // its dependants' run reaches (`test: [build]` beside `^build`), or a
       // `^` edge in a package that depends on none.
       else if (
@@ -1282,7 +1299,7 @@ export async function mapTurboWorkspace(
             d !== `^${name}` &&
             (d.startsWith('^')
               ? declaredNames(meta).some((d) => metaNamed.has(d))
-              : (own.has(d) || defined.has(d)) && !caretNames.has(d)),
+              : (own.has(d) || defined.has(d)) && !caretFrom(name, d, defFor)),
         )
       )
         emitted.get(meta.name)!.add(name)
@@ -2217,10 +2234,12 @@ function buildTask(
 
   const files: unknown[] = []
   // `.env` files Turbo hashes although git ignores them; a glob over git's
-  // files keyed none of them. Probed instead, per package and at the root.
+  // files keyed none of them. Probed too, per package and at the root; named
+  // as files, a committed one's edit reaches `--affected`.
   let pkgDotenv = false
   // Any of them below the package root needs the walk.
   let pkgDotenvDeep = false
+  const dotenvFiles: string[] = []
   // The root-relative `.env` globs, probed at the workspace root.
   const wsDotenv = [...rootDotenv]
   // The task's own root-relative inputs; globalDependencies, root-relative
@@ -2267,11 +2286,15 @@ function buildTask(
       const body = wax
       const up = climbed(translated)
       if (!neg && isDotenvGlob(body)) {
-        if (body.startsWith('$TURBO_ROOT$/')) wsDotenv.push(body.slice('$TURBO_ROOT$/'.length))
-        else if (up !== null) wsDotenv.push(up)
-        else {
+        const atTop = body.startsWith('$TURBO_ROOT$/') ? body.slice('$TURBO_ROOT$/'.length) : up
+        if (atTop !== null) {
+          wsDotenv.push(atTop)
+          const g = body.startsWith('$TURBO_ROOT$/') ? rootGlob(atTop) : atTop
+          if (g !== null) wsFiles.push(...asNamed(false, withZeroSegments(g)))
+        } else {
           pkgDotenv = true
           if (body.includes('/')) pkgDotenvDeep = true
+          dotenvFiles.push(...withZeroSegments(translated))
         }
         continue
       }
@@ -2314,7 +2337,12 @@ function buildTask(
   // Turbo 1's task `dotEnv`: package-relative `.env` files it hashes,
   // gitignored as a rule, so read as files they keyed nothing.
   const dotEnv = (def as { dotEnv?: unknown }).dotEnv
-  if (Array.isArray(dotEnv) && dotEnv.some((f) => typeof f === 'string')) pkgDotenv = true
+  if (Array.isArray(dotEnv) && dotEnv.some((f) => typeof f === 'string')) {
+    pkgDotenv = true
+    dotenvFiles.push(...dotEnv.filter((f) => typeof f === 'string' && climbed(f) === null))
+  }
+  // `**/*` names them already.
+  if (!files.includes('**/*')) files.push(...asNamed(false, dotenvFiles))
 
   const keyEnv = uniq([...global('env'), ...envNames], hidden('env'))
 

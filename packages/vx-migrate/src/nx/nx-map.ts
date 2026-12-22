@@ -1137,7 +1137,8 @@ function buildTask(
   const readsDependents =
     inputs.dependentOutputs.length > 0 &&
     Array.isArray(target.dependsOn) &&
-    target.dependsOn.length > 0
+    target.dependsOn.length > 0 &&
+    !namesNoTarget(target.dependsOn, nodeMap[nodeName])
   const orphanReader = readsDependents && !deps.some((d) => !d.includes('#inputs:'))
   if (orphanReader && cacheWanted && !persistent) {
     todos.push(orphanReaderTodo(inputs.dependentOutputs, target.dependsOn))
@@ -1438,6 +1439,19 @@ const dependentReaders = new WeakMap<
   GeneratedTask,
   { globs: string[]; transitive: string[]; dependsOn: unknown }
 >()
+
+/**
+ * Every edge is a bare name the project has no target for: `targetDefaults`
+ * says `test` depends on `build`, and this project has nothing to build. Nx
+ * links no task there and hashes no output.
+ */
+function namesNoTarget(dependsOn: readonly unknown[], node: NxNode | undefined): boolean {
+  const targets = node?.data?.targets
+  return (
+    targets !== undefined &&
+    dependsOn.every((d) => typeof d === 'string' && !/[:^*]/.test(d) && !Object.hasOwn(targets, d))
+  )
+}
 
 function orphanReaderTodo(globs: readonly string[], dependsOn: unknown): string {
   return `reads ${globs.map((g) => `\`${g}\``).join(', ')} from the outputs of the tasks it depends on, and no task it depends on is migrated (dependsOn ${JSON.stringify(dependsOn ?? [])}) — uncached here, so it never replays output generated from an older input; migrate the producer and depend on it to cache this task`
