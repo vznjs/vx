@@ -10,6 +10,7 @@ import {
   executablePath,
   gitCaseArgs,
   gitEnv,
+  gitFailure,
   gitSpawnRefusal,
   ignoreCaseLies,
   isSpawnRefused,
@@ -17,7 +18,6 @@ import {
   isUserError,
   keysSorted,
   lstatOrAbsent,
-  notAWorkTree,
   parseCheckAttrOutput,
   relPosix,
   sameDir,
@@ -1904,9 +1904,11 @@ export async function defaultAffectedBase(
  * commit. Asked only after a failure.
  */
 function noHistoryRefusal(workspaceRoot: string): UserError | undefined {
-  const tree = spawnGitSync(['rev-parse', '--is-inside-work-tree'], workspaceRoot, 'pipe')
+  const args = ['rev-parse', '--is-inside-work-tree']
+  const tree = spawnGitSync(args, workspaceRoot, 'pipe')
   if (tree.exitCode !== 0) {
-    return notAWorkTree(workspaceRoot, new TextDecoder().decode(tree.stderr).trim())
+    const stderr = new TextDecoder().decode(tree.stderr).trim()
+    return gitFailure(workspaceRoot, args.join(' '), tree.exitCode, stderr)
   }
   if (revParse(workspaceRoot, 'HEAD') === undefined) {
     return new UserError(
