@@ -92,6 +92,12 @@ export interface TaskArtifacts {
    */
   share(key: string): Promise<boolean>
   /**
+   * This machine's entry `key` uploaded as entry `as`, whatever the run's
+   * policy says of the remotes: where `share` finds none it may write, the
+   * run's other machines restore it under `as`, a key only this run knows.
+   */
+  shareAs?(key: string, as: string): Promise<boolean>
+  /**
    * This machine's entry `key` uploaded over each written remote's copy,
    * which another machine of the run found corrupt. True when one took it.
    */
@@ -102,6 +108,11 @@ export interface TaskArtifacts {
    * run reads the remotes alone, so false there means only this one has it.
    */
   uploaded?(key: string): Promise<boolean | undefined>
+  /**
+   * Once `uploaded` said false: why no remote can ever take entry `key` (its
+   * size, over a limit), or undefined where the upload only failed.
+   */
+  refused?(key: string): Promise<string | undefined>
 }
 
 export function taskArtifacts(cache: CacheLayer, workspaceRoot: string): TaskArtifacts {
@@ -214,6 +225,8 @@ export function taskArtifacts(cache: CacheLayer, workspaceRoot: string): TaskArt
     },
 
     share: (key) => cache.share?.(key) ?? Promise.resolve(false),
+    shareAs: (key, as) => cache.shareAs?.(key, as) ?? Promise.resolve(false),
+    refused: async (key) => cache.refused?.(key),
     resend: (key) => cache.resend?.(key) ?? Promise.resolve(false),
     uploaded: (key) => cache.uploaded?.(key) ?? Promise.resolve(undefined),
   }
@@ -230,11 +243,17 @@ export interface CacheFacts {
   readonly refs: readonly string[]
   /** Plugin name → the token its remote's `lend` gave. */
   readonly lent: Readonly<Record<string, string>>
+  /** Whether the run has a remote at all, the one way another machine's files come back. */
+  readonly remote?: boolean
   /** Epoch ms: the first lent token's end, before which to ask again. */
   readonly expiresAt?: number
 }
 
-/** The run's `CacheFacts`: each readable remote's `lend`, asked now; one that throws lends nothing, said. */
+/**
+ * The run's `CacheFacts`: each remote's `lend`, asked now; one that throws
+ * lends nothing, said. One the policy keeps from being read (`--force`) too:
+ * what the run's own machines make still travels through it.
+ */
 export async function cacheFacts(
   remotes: readonly ResolvedRemote[],
   refs: readonly string[],
@@ -243,7 +262,7 @@ export async function cacheFacts(
   let expiresAt: number | undefined
   await Promise.all(
     remotes.map(async (r) => {
-      if (r.plugin === undefined || r.remote.lend === undefined || !r.read) return
+      if (r.plugin === undefined || r.remote.lend === undefined) return
       // Through a promise, and checked: a plugin's synchronous throw skipped
       // the catch and rejected every remote's answer, and a `null` or a
       // numeric token met `.token` as a TypeError.
@@ -275,5 +294,10 @@ export async function cacheFacts(
       if (got.expiresAt !== undefined) expiresAt = Math.min(expiresAt ?? Infinity, got.expiresAt)
     }),
   )
-  return { refs, lent, ...(expiresAt === undefined ? {} : { expiresAt }) }
+  return {
+    refs,
+    lent,
+    remote: remotes.length > 0,
+    ...(expiresAt === undefined ? {} : { expiresAt }),
+  }
 }

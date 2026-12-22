@@ -234,6 +234,9 @@ export interface IngestMeta {
   outputs?: DeclaredOutputs
 }
 
+/** An entry no remote can take, whatever is tried: its reason is the entry's own. */
+export class NeverSent extends Error {}
+
 /**
  * Bytes that are not the artifact their key names: they do not decompress or
  * parse, or a remote's digest or signature check failed. The hit becomes a
@@ -422,6 +425,11 @@ export interface CacheLayer {
    */
   share?(hash: string): Promise<boolean>
   /**
+   * The local entry uploaded as `as`, a key of this run alone, whatever the
+   * run's policy says of the remotes (`TaskArtifacts.shareAs`).
+   */
+  shareAs?(hash: string, as: string): Promise<boolean>
+  /**
    * The local entry uploaded over each written remote's copy, which another
    * machine found corrupt (`TaskArtifacts.resend`). True when one took it.
    */
@@ -431,6 +439,8 @@ export interface CacheLayer {
    * it, or already held it; undefined when this run sent it to none.
    */
   uploaded?(hash: string): Promise<boolean | undefined>
+  /** Why no remote can ever take entry `hash`, once its upload found out: its size, not a fault. */
+  refused?(hash: string): string | undefined
   /** Optional batched `get`; without it the short-circuit probes hash by hash. */
   getMany?(
     hashes: readonly string[],

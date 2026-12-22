@@ -976,7 +976,7 @@ export class VxCacheLayer implements RemoteCacheLayer {
     hash: string,
     body: Blob,
     meta: { durationMs: number; replace?: true },
-  ): Promise<void | false> {
+  ): Promise<void | false | { refused: string }> {
     return this.guard(this.store(hash, body, meta))
   }
 
@@ -984,7 +984,7 @@ export class VxCacheLayer implements RemoteCacheLayer {
     hash: string,
     body: Blob,
     meta: { durationMs: number; replace?: true },
-  ): Promise<void | false> {
+  ): Promise<void | false | { refused: string }> {
     if (this.disabled || this.writesRefused) return false
     // With no token a job reads only: nothing is uploaded, and none counted.
     // Core asks a write only where its policy writes the remote (on CI, or a
@@ -1008,18 +1008,18 @@ export class VxCacheLayer implements RemoteCacheLayer {
       this.saidNoReplace = true
       return false
     }
-    if (this.overLimit(hash, body)) return false
+    const over = this.overLimit(hash, body)
+    if (over !== undefined) return over
     return this.upload({ hash, body })
   }
 
   /** Says an artifact over the upload limit the server last named, which is not sent. */
-  private overLimit(hash: string, body: Blob): boolean {
+  private overLimit(hash: string, body: Blob): { refused: string } | undefined {
     const max = this.limits?.maxUploadBytes
-    if (max === undefined || body.size <= max) return false
-    this.warn(
-      `[vx] vx-cache: ${hash} is ${body.size} bytes, over the server's upload limit of ${max}: not uploaded`,
-    )
-    return true
+    if (max === undefined || body.size <= max) return undefined
+    const refused = `${body.size} bytes, over the server's upload limit of ${max}`
+    this.warn(`[vx] vx-cache: ${hash} is ${refused}: not uploaded`)
+    return { refused }
   }
 
   /**
@@ -1030,7 +1030,10 @@ export class VxCacheLayer implements RemoteCacheLayer {
    * (`cache.concurrency.upload`): a cap of four here held a 1,500-task cold run
    * 11 s past its last task on a remote 40 ms away, the setting unheard.
    */
-  private async upload(item: { hash: string; body: Blob }): Promise<void | false> {
+  private async upload(item: {
+    hash: string
+    body: Blob
+  }): Promise<void | false | { refused: string }> {
     // Queued before the remote or its writes were turned off.
     if (this.disabled || this.writesRefused) return false
     // Sent again after a 5xx, a 429 or a reset connection, up to `retries` + 1 tries (3),
@@ -1050,9 +1053,10 @@ export class VxCacheLayer implements RemoteCacheLayer {
     if (res.ok) return
     // Sent before any answer named the limits: the 413 names them
     // (PROTOCOL.md), so it is said as a later one is, never a failure.
-    if (res.status === 413 && this.overLimit(item.hash, item.body)) {
+    const over = res.status === 413 ? this.overLimit(item.hash, item.body) : undefined
+    if (over !== undefined) {
       await res.body?.cancel()
-      return false
+      return over
     }
     throw await refusal(res, this.hidden)
   }

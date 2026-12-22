@@ -395,8 +395,26 @@ async function serve(
     // remotes alone, so the task is this worker's fault, run elsewhere.
     const saved = keys.at(-1)!
     const kept = Date.now()
-    if ((await artifacts.uploaded?.(saved)) === false)
-      throw new Error(`no remote cache took its entry ${saved} (this worker's log says why)`)
+    if ((await artifacts.uploaded?.(saved)) === false) {
+      const why = await artifacts.refused?.(saved)
+      if (why === undefined || bare)
+        throw new Error(`no remote cache took its entry ${saved} (this worker's log says why)`)
+      // No worker's upload would be taken: the task fails once, saying so, and
+      // this worker goes on. As its fault, the task was built again on another
+      // worker, and both left the run. Where nothing reads its files, it passes.
+      const spare = m.spare === true && res.exitCode === 0
+      const text = `${m.task}'s files cannot reach the run's other machines: ${why}\n`
+      return reply(
+        m,
+        // `m.runKey` may hold the entry refused.
+        Bun.hash.xxHash3(`${m.runKey}\0refused`).toString(16).padStart(16, '0'),
+        undefined,
+        spare
+          ? { ...res, unsent: why }
+          : { ...res, exitCode: res.exitCode || 1, output: [...output, { text, err: true }] },
+        true,
+      )
+    }
     if (result.exitCode === 0)
       for (const k of keys) {
         present.set(k, Promise.resolve())

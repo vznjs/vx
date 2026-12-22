@@ -458,9 +458,13 @@ describe('VxCacheLayer', () => {
     const c = layer(srv.url, write)
     const said: string[] = []
     c.warn = (m) => said.push(m)
-    expect(await c.put('ee55', new Blob([new Uint8Array(65)]), { durationMs: 1 })).toBe(false)
+    expect(await c.put('ee55', new Blob([new Uint8Array(65)]), { durationMs: 1 })).toEqual({
+      refused: "65 bytes, over the server's upload limit of 64",
+    })
     const before = srv.seen.length
-    expect(await c.put('ee56', new Blob([new Uint8Array(65)]), { durationMs: 1 })).toBe(false)
+    expect(await c.put('ee56', new Blob([new Uint8Array(65)]), { durationMs: 1 })).toEqual({
+      refused: "65 bytes, over the server's upload limit of 64",
+    })
     expect(srv.seen.length).toBe(before)
     expect(said).toEqual([
       "[vx] vx-cache: ee55 is 65 bytes, over the server's upload limit of 64: not uploaded",
@@ -607,7 +611,9 @@ describe("the server's limits", () => {
       expect((await c.hasMany(keys))?.size).toBe(0)
       expect([lookups[0], ...lookups.slice(1).sort((a, b) => a - b)]).toEqual([3, 1, 2])
       handle = made(2, 4)
-      expect(await c.put('b1', new Blob(['12345']), { durationMs: 1 })).toBe(false)
+      expect(await c.put('b1', new Blob(['12345']), { durationMs: 1 })).toEqual({
+        refused: "5 bytes, over the server's upload limit of 4",
+      })
       // Refused again (a limit that names less than it takes): sent once more, no further.
       const refusing = createCacheServer({
         blobs: memBlobs(blobs),
@@ -631,7 +637,9 @@ describe("the server's limits", () => {
       ).rejects.toThrow('HTTP 400')
       expect(open).toBe(0)
       expect(lookups).toEqual([3, 1, 1, 1])
-      expect(await c.put('b2', new Blob(['12345']), { durationMs: 1 })).toBe(false)
+      expect(await c.put('b2', new Blob(['12345']), { durationMs: 1 })).toEqual({
+        refused: "5 bytes, over the server's upload limit of 4",
+      })
       expect(said).toEqual([
         "[vx] vx-cache: b1 is 5 bytes, over the server's upload limit of 4: not uploaded",
         "[vx] vx-cache: b2 is 5 bytes, over the server's upload limit of 4: not uploaded",

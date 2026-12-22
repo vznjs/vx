@@ -88,6 +88,8 @@ export interface RunOrder {
   timeoutMs?: number
   /** Its files may come to the orchestrator after its `end`, which then carries its output (`log`). */
   trail?: true
+  /** Nothing in the run reads its files, this machine included: one no remote can take is no failure. */
+  spare?: true
   outputs: { files: string[]; workspaceFiles: string[] }
   /** Its recorded peak: the worker starts it when that much is free. */
   cores: number
@@ -273,6 +275,8 @@ export type PartList = (typeof PART_LISTS)[number]
 /** A result as JSON carries it: its output stays in the cache entry, and a violation's time is a string. */
 export type WiredResult = Omit<ExecuteResult, 'violations' | 'outputs' | 'stdout' | 'stderr'> & {
   violations?: (Omit<ExecuteResult['violations'][number], 'timestamp'> & { timestamp: string })[]
+  /** Why its files reached no other machine, of a `spare` order: the result stands. */
+  unsent?: string
   /** The share of a core each runnable thread got on the worker while it ran (`ExecuteResult.machine.cpuShare`). */
   cpuShare?: number
   /** Workspace-relative files under its outputs the task removed (an upstream's, a committed one): this machine removes them too. */

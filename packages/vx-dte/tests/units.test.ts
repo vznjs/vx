@@ -1663,6 +1663,65 @@ it('holds a task for a machine from the moment core hands it over, and a stop th
   }
 })
 
+// `vx run build`, then `vx run test`, where the policy writes no remote: the
+// build is a hit no worker can read, and every test failed (12-22).
+it('names a hit by the key it went up under where the policy writes no remote', async () => {
+  const h = await harness(
+    new Map([
+      [
+        'up',
+        {
+          id: 'up',
+          deps: [],
+          projectDir: '/ws',
+          config: { exec: { command: 'x' }, cache: true, outputs: { files: ['out/**'] } },
+        } as unknown as TaskNode,
+      ],
+      node('t', ['up']),
+    ]),
+    undefined,
+    undefined,
+    (id) => `k-${id}`,
+  )
+  try {
+    const sent: [string, string][] = []
+    h.store.artifacts.share = async () => false
+    h.store.artifacts.shareAs = async (key, as) => (sent.push([key, as]), true)
+    const a = await h.worker(1)
+    void h.o.execute(h.req('t'))
+    await a.batches()
+    const key = (a.orders[0]!.deps[0] as DepOrder).key
+    expect(sent).toEqual([['k-up', key]])
+    expect(key).toMatch(/^[0-9a-f]{16}$/)
+  } finally {
+    await h.stop()
+  }
+})
+
+// Six tasks passed and the run failed, one line each, with no word that no
+// remote cache was declared (12-22).
+it('says a run has no remote cache before any worker joins, once', async () => {
+  const said: string[] = []
+  const h = await harness(
+    new Map([node('t1'), node('t2')]),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { warn: (m) => said.push(m) },
+  )
+  try {
+    h.cache.facts = { refs: [], lent: {}, remote: false }
+    for (const id of ['t1', 't2']) void h.o.execute(h.req(id))
+    await Bun.sleep(20)
+    expect(said.filter((m) => m.includes('no remote cache'))).toEqual([
+      '[vx] this run has no remote cache, and workers hand files back only through one: declare a cache plugin, such as vxCache(), in .vx/workspace.ts',
+    ])
+  } finally {
+    await h.stop()
+  }
+})
+
 // M (2026-12-08): "you should use my definitions, and then during the first
 // run, as you know, after the startup, what's the use by the system, you can
 // adjust that. Either add or remove more". A small declared 3 on a 4-core
@@ -4751,6 +4810,88 @@ it('a worker uploads a key the run found missing, and its run key, asking the re
         [runKey(R, 'v'), true],
       ]),
     )
+  } finally {
+    await served.stop()
+  }
+})
+
+// A build over the cache server's upload limit was its worker's fault: it was
+// built again on a second one, and both left the run (12-22).
+it('ends a task no remote can take once: failed, or passed where nothing reads its files', async () => {
+  const root = await checkout()
+  const served = servedRelay()
+  try {
+    const o = sealOrchestrator(
+      await join(served.url, R, 'orchestrator', null, undefined),
+      R,
+      secretProof('s'),
+    )
+    const saved: [string, number][] = []
+    const code = runWorker({
+      relay: served.url,
+      run: R,
+      root,
+      token: async () => undefined,
+      proof: secretProof('s'),
+      artifacts: () => ({
+        async save(key, task) {
+          saved.push([key, task.outputs.files.length])
+        },
+        output: async () => null,
+        restore: async () => null,
+        share: async () => false,
+        resend: async () => false,
+        uploaded: async (key) => key !== 'k-big' && key !== 'k-spare',
+        refused: async () => 'over the limit',
+      }),
+    })
+    const order = (task: string, more: Partial<RunOrder> = {}): RunOrder => ({
+      task,
+      key: `k-${task}`,
+      runKey: runKey(R, task),
+      deps: [],
+      nested: [],
+      command: 'mkdir -p dist && echo x > dist/x',
+      cwd: '',
+      project: '',
+      env: {},
+      outputs: { files: ['dist/**'], workspaceFiles: [] },
+      cores: 1,
+      memory: 0,
+      ...more,
+    })
+    const ends = new Map<string, unknown>()
+    const send = [order('big'), order('spare', { spare: true }), order('ok')]
+    let to: string | undefined
+    for (let i = 0; i < 100 && ends.size < 3; i++)
+      for (const { from, body } of flat(await o.poll())) {
+        const m = body as { type: string; id?: string; task: string; key: string; result: never }
+        const next = (): Promise<unknown> =>
+          o.send(to!, {
+            type: 'batch',
+            n: 4 - send.length,
+            root,
+            realRoot: root,
+            tasks: [send.shift()!],
+          })
+        if (from === 'relay' && m.type === 'joined') {
+          to = m.id!
+          await o.send(to, { type: 'welcome', name: 'a', cache: { refs: [], lent: {} } })
+          await next()
+        } else if (m.type === 'end') {
+          const { exitCode, unsent } = m.result as { exitCode: number; unsent?: string }
+          ends.set(m.task, [exitCode, unsent, m.key.startsWith('k-')])
+          await (send.length > 0 ? next() : o.send(from, { type: 'exit' }))
+        }
+      }
+    expect(await code).toBe(0)
+    expect(Object.fromEntries(ends)).toEqual({
+      big: [1, undefined, false],
+      spare: [0, 'over the limit', false],
+      ok: [0, undefined, true],
+    })
+    // The log alone, under a key no later run asks for.
+    expect(saved.map(([, files]) => files)).toEqual([1, 0, 1, 0, 1])
   } finally {
     await served.stop()
   }

@@ -248,6 +248,9 @@ const RELEND_MS = 4 * 60_000
  */
 const RELEND_FLOOR_MS = 30_000
 
+const NO_REMOTE =
+  'this run has no remote cache, and workers hand files back only through one: declare a cache plugin, such as vxCache(), in .vx/workspace.ts'
+
 /**
  * A batch's orders past this go in another: the relay takes a body of
  * 1 MiB at most, and sealing it grows it by a third.
@@ -329,6 +332,8 @@ export class Orchestrator extends RunReport<Worker> {
   private readonly keys: string
   /** Each hit's key, once on a remote a worker reads (`TaskArtifacts.share`). */
   private readonly shared = new Map<string, Promise<boolean>>()
+  /** The run's own key a hit went up under where the policy writes no remote (`TaskArtifacts.shareAs`). */
+  private readonly sharedAs = new Map<string, string>()
   /** Keys a worker could not read, sent again over the remotes' copy: once each, whether one reached a remote. */
   private readonly resent = new Map<string, Promise<boolean>>()
   /** Tasks whose files are still coming to this machine after they ended (`trail`); settled, never rejected. */
@@ -408,6 +413,9 @@ export class Orchestrator extends RunReport<Worker> {
   async execute(req: ExecuteRequest): Promise<ExecuteResult> {
     if (this.lost !== undefined) throw new Error(this.lost)
     this.handed.add(req.taskId)
+    // Asked before a worker joins: a run with no remote says so while no task ran.
+    // quiet: a worker that joins asks again, and says what failed
+    this.cache().catch(() => {})
     try {
       return await this.take(req)
     } finally {
@@ -602,6 +610,22 @@ export class Orchestrator extends RunReport<Worker> {
     return down
   }
 
+  /** Whether a task of the run depends on `id`, itself or through a group. */
+  private hasReader(id: string, nodes: ReadonlyMap<string, TaskNode> | undefined): boolean {
+    if (nodes === undefined) return true
+    const down = this.down(nodes)
+    const seen = new Set<string>()
+    const stack = [...(down.get(id) ?? [])]
+    while (stack.length > 0) {
+      const t = stack.pop()!
+      if (seen.has(t)) continue
+      seen.add(t)
+      if (nodes.get(t)?.config.exec?.command !== undefined) return true
+      stack.push(...(down.get(t) ?? []))
+    }
+    return false
+  }
+
   /** A task to come, after `id`, may read its files: one of its dependants has not ended. A group passes it on. */
   private read(id: string, p: Planner, nodes: ReadonlyMap<string, TaskNode> | undefined): boolean {
     if (nodes === undefined) return true
@@ -646,6 +670,9 @@ export class Orchestrator extends RunReport<Worker> {
     })
     void asked.then(
       (f) => {
+        // Said before a worker is waited for: the run found out at its end,
+        // once per task, with every task run.
+        if (held === undefined && f.remote === false) this.warn(NO_REMOTE)
         if ((f.expiresAt === undefined && !short) || this.ended) return
         const left = (f.expiresAt ?? Infinity) - Date.now()
         this.relend = setTimeout(
@@ -1523,8 +1550,16 @@ export class Orchestrator extends RunReport<Worker> {
       keys.map((k) => {
         let got = this.shared.get(k)
         if (got === undefined) {
-          // quiet: a key no remote took fails on the worker, by name
-          got = this.o.artifacts.share(k).catch(() => false)
+          const as = runKey(this.keys, k)
+          got = this.o.artifacts
+            .share(k)
+            .then(async (held) => {
+              if (held || (await this.o.artifacts.shareAs?.(k, as)) !== true) return held
+              this.sharedAs.set(k, as)
+              return true
+            })
+            // quiet: a key no remote took fails on the worker, by name
+            .catch(() => false)
           this.shared.set(k, got)
         }
         return got
@@ -1636,7 +1671,8 @@ export class Orchestrator extends RunReport<Worker> {
         const key = this.savedAs.get(id) ?? this.upstreamKeys.get(id) ?? this.o.keyOf(id)
         if (d === undefined || key === undefined) continue
         a.has.add(id)
-        deps.push({ task: id, key, project: d.project, outputs: d.outputs, nested: d.nested })
+        const as = this.sharedAs.get(key) ?? key
+        deps.push({ task: id, key: as, project: d.project, outputs: d.outputs, nested: d.nested })
       }
       // A task sent here leaves its outputs here for its dependants.
       a.has.add(req.taskId)
@@ -1680,6 +1716,10 @@ export class Orchestrator extends RunReport<Worker> {
           : { secret: [...node.config.exec.env.secret] }),
         ...(req.timeoutMs === undefined ? {} : { timeoutMs: req.timeoutMs }),
         ...(req.download === 'trailing' ? { trail: true as const } : {}),
+        ...((req.remoteOnly === true || req.download === 'deferred') &&
+        !this.hasReader(req.taskId, nodes)
+          ? { spare: true as const }
+          : {}),
         outputs: {
           files: [...req.outputs.files],
           workspaceFiles: [...req.outputs.workspaceFiles],
@@ -2091,6 +2131,10 @@ export class Orchestrator extends RunReport<Worker> {
       this.usedMs += Math.min(head.cpuMs / share, a.cores * ms)
       this.needMs += Math.min(job.need.cores, a.cores) * ms
     }
+    if (head.unsent !== undefined)
+      this.warn(
+        `${task}: its files reached no cache: ${head.unsent}. Nothing in this run needs them, so the result stands, but is not saved`,
+      )
     this.savedAs.set(task, key)
     this.ranOn.set(task, a.id)
     // Eager only: a trailing one's dependants took their keys up front, from
@@ -2979,7 +3023,7 @@ function said(text: string): string {
 }
 
 function result(r: WiredResult, log: readonly CapturedChunk[]): ExecuteResult {
-  const { cpuShare: _, removed: __, unread: ___, ...rest } = r
+  const { cpuShare: _, removed: __, unread: ___, unsent: ____, ...rest } = r
   const violations = (r.violations ?? []).map((v) => ({ ...v, timestamp: new Date(v.timestamp) }))
   const of = (err: boolean) =>
     log

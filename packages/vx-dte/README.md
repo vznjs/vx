@@ -331,8 +331,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-      # Every project: vx lock --check reads their configs, and a pull request
-      # from a fork or Dependabot, which gets no OIDC token, runs its tasks here.
+      # Every project: vx lock --check reads their configs.
       - run: bun install --frozen-lockfile
       - run: bun vx lock --check
       # Name the tasks in both quotes, as 'build test --affected' and
@@ -371,7 +370,7 @@ What `vx dte init` writes:
 - `ci.yml` runs on a push to your default branch (`baseBranch`, else
   `origin/HEAD`'s), each commit in a run of its own.
 - A pull request from a fork or from Dependabot gets no OIDC token from
-  GitHub, so its tasks run in `ci.yml`'s own job.
+  GitHub, so it cannot be distributed: its run fails, saying so.
 - `--dry` prints the files. Run `vx dte init` again after changing the
   sizes: in a file you changed it writes only the sizes. `--force` replaces
   your changes too.
@@ -807,11 +806,15 @@ every task the one it runs depends on.
 - An uncached task whose `exec.worker` or `exec.platforms` rules out where
   its dependant runs refuses the run before a worker starts.
 - That refusal names both tasks: cache the upstream, or run both alike.
-- A task whose upload no remote took after three tries (too big, a 429, a
-  reset connection) is its worker's fault.
+- A task whose upload no remote took after three tries (a 429, a reset
+  connection) is its worker's fault.
 - That worker takes no more tasks, and the task runs on another. A second
   fault fails the run.
 - The run says each fault as it comes, naming the worker and its reason.
+- A task whose files are over the remote's upload limit fails, naming the
+  size and the limit. It is not run twice, and its worker goes on.
+- It passes with a warning when nothing in the run needs its files: no task
+  depends on it, and `cache.download` does not bring them home.
 - Before a task runs, its worker removes the files under its outputs that
   an earlier task left.
 - It keeps committed files (one reached through a linked output
@@ -827,10 +830,14 @@ every task the one it runs depends on.
   warning.
 - Such a task saves no entry, as core saves none.
 - A hit only this machine's cache holds (the remote evicted it, or this run
-  does not write the remote) is uploaded to the remotes the workers read.
+  does not write the remote) is uploaded for the workers.
+- Under a policy that writes no remote, it goes up under a key of this run
+  alone, so no other run reads it.
 - That upload happens before a task that depends on it is sent.
-- With no remote written, its dependant fails on the worker, naming the
+- Where no remote takes it, its dependant fails on the worker, naming the
   entry.
+- A run with no remote cache says so before its first task: workers hand
+  files back only through one.
 - A hit whose remote copy does not read back on a worker (a truncated
   upload) is sent again from this machine over that copy.
 - The task then runs again; this happens once per entry.
@@ -1599,9 +1606,10 @@ platform has no task left.
   `#fragment`. Absent, the adapter's own.
 - `VX_DTE_RELAY`, read when the run starts, beats `relay`, so a pipeline's
   `env` can switch distribution on.
-- Set but empty (`VX_DTE_RELAY=`), it switches distribution off.
-- With `github()` or `gitlab()` and `relay`, every CI job that may ask for
-  a token distributes its `vx run`: a release or deploy job says no this way.
+- With `github()` or `gitlab()` and `relay`, every CI job distributes its
+  `vx run`, and one with no token to do it fails, saying what it lacks.
+- Where some jobs should not (a release, a deploy), leave `relay` out and
+  set `VX_DTE_RELAY` in the pipeline that distributes.
 - `token` answers the relay's bearer token (default `VX_DTE_TOKEN`).
 - It is asked again a minute before the token's `exp`, when it has one.
 - `unmeasured`, `{ cpu, memory }`, is what a task with no measure keeps
