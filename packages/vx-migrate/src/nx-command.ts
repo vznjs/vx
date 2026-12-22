@@ -41,7 +41,7 @@ interface NxCommandContext {
   /** The Nx project name, what `{projectName}` expands to. */
   readonly projectName: string
   /** Whether a vx task runs Nx project `project`'s `target`: what a leading `nx <target> <project>` may become. */
-  readonly isTarget?: (project: string, target: string) => boolean
+  readonly runsFirst?: (project: string, target: string) => boolean
   /** The options the cached outputs were resolved from: a forwarded argument naming one is refused. */
   readonly outputsOptions?: readonly string[]
 }
@@ -482,19 +482,27 @@ export function mapRunCommands(
   // A command that runs another target under Nx, ahead of the rest of a
   // serial line (ngrx's `build` opens with `nx build-package <project>`),
   // ran Nx inside the task and kept two cached tasks on one output with no
-  // edge between them; as an edge, the target runs first as Nx ran it. One
-  // Nx would hand options or arguments to stays a command.
+  // edge between them; as an edge, the target runs first as Nx ran it. The
+  // first call only: edges hold no order between them, so `nx clean a`,
+  // `nx build a` as two of them ran at once. One this target sets a
+  // variable for stays a command, as the edge's task never sees it, and so
+  // does one Nx would hand options or arguments to.
   const nxCalls: { project: string; target: string }[] = []
-  if ((!parallel || entries.length === 1) && readyWhen.length === 0 && ctx.isTarget) {
-    while (entries.length > 0) {
-      const e = entries[0]!
-      const m = NX_CALL.exec(e.command.trim())
-      if (m === null || (forwardAll(e) && (unknown.length > 0 || argsOption))) break
-      const project = m[1] ?? m[4]!
-      const target = m[2] ?? m[3]!
-      if (!ctx.isTarget(project, target)) break
+  const first = entries[0]
+  if (
+    first !== undefined &&
+    (!parallel || entries.length === 1) &&
+    readyWhen.length === 0 &&
+    envFile === undefined &&
+    Object.keys(env).length === 0 &&
+    !(forwardAll(first) && (unknown.length > 0 || argsOption))
+  ) {
+    const m = NX_CALL.exec(first.command.trim())
+    const project = m?.[1] ?? m?.[4]
+    const target = m?.[2] ?? m?.[3]
+    if (project !== undefined && target !== undefined && ctx.runsFirst?.(project, target)) {
       nxCalls.push({ project, target })
-      entries.shift()
+      entries = entries.slice(1)
     }
   }
   const calls = nxCalls.length > 0 ? { nxCalls } : {}
@@ -555,7 +563,10 @@ export function mapRunCommands(
   const only = commands.length === 1 ? commands[0]! : undefined
   if (only !== undefined && only.runtime === 'append' && only.baked.length === 0 && guard === '') {
     const line = only.tail === undefined ? only.text : `${only.text} ${only.tail}`
-    return { command: `${cd}${line}`, env, readyWhen: pattern, envFile, ...ready, ...calls }
+    // `cd x && a & b` puts the `cd` in the background with `a`: `b` ran in
+    // the project's folder.
+    const at = /(^|[^&<>])&(?![&>])/.test(line) ? cd.replace(/ && $/, ' || exit; ') : cd
+    return { command: `${at}${line}`, env, readyWhen: pattern, envFile, ...ready, ...calls }
   }
   // A subshell per command, as Nx gives each a shell of its own; a comment
   // in one must not swallow the `)` that closes it.

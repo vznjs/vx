@@ -10,7 +10,7 @@ import { describe, expect, it } from 'bun:test'
 import { run } from '@vzn/vx/testing'
 import { migrateTurbo } from '../src/migrate-turbo.js'
 import type { PackageMeta } from '../src/packages.js'
-import { onceReader, tscBuildInfo } from '../src/tsc-buildinfo.js'
+import { onceReader, tscBuildInfo, tscOutDirs } from '../src/tsc-buildinfo.js'
 import { silent, useTurboWorkspace } from './helpers/turbo-workspace.js'
 
 // tsc's incremental contract: emit only a source the buildinfo does not hold.
@@ -263,5 +263,26 @@ describe('tscBuildInfo', () => {
         'pnpm build:types && pnpm build:swc',
       ),
     ).toEqual(['tsconfig.tsbuildinfo'])
+  })
+})
+
+// `tsc -p a && tsc -p b --declarationDir types`: one of the two folders was
+// named, and a cached run brought back half the build.
+describe('tscOutDirs', () => {
+  const files: Record<string, object> = {
+    '/p/tsconfig.json': { compilerOptions: { outDir: 'lib', declarationDir: 'types' } },
+    '/p/esm.json': { compilerOptions: { outDir: 'dist/esm' } },
+    '/p/cjs.json': { compilerOptions: { outDir: 'dist/cjs' } },
+  }
+  const dirs = (command: string) =>
+    tscOutDirs((f) => (files[f] ? JSON.stringify(files[f]) : ''), '/p', command)
+  it.each([
+    ['tsc', ['lib', 'types']],
+    ['tsc -p esm.json && tsc -p cjs.json', ['dist/esm', 'dist/cjs']],
+    ['tsc --outDir out --declarationDir out/types', ['out', 'out/types']],
+    ['tsc --noEmit', []],
+    ['tsc --noEmit false', ['lib', 'types']],
+  ])('%s', (command, expected) => {
+    expect(dirs(command)).toEqual(expected)
   })
 })

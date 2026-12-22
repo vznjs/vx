@@ -108,7 +108,7 @@ A key a new upstream release adds fails vx's tests until it has a row here.
 | `useDaemonProcess` | not applicable | vx has no daemon; Nx's setting still applies when vx asks Nx for the graph. |
 | `useInferencePlugins` | mapped, with a note | Applied by Nx when it builds the graph; vx sees the targets that result. |
 | `analytics` | not applicable | Nx usage analytics. |
-| `release` | not applicable | Nx versioning and publishing; `nx-release-publish` targets still run through `nx-exec`. |
+| `release` | not applicable | Nx versioning and publishing; `nx-release-publish` targets are left out. |
 | `sync` | not supported | Global sync generators never run; under `nx()` `vx lock` warns to run `nx sync`, and a migration notes keeping their output by hand. |
 | `migrate` | not applicable | Settings for `nx migrate`. |
 | `conformance` | not applicable | Nx Powerpack conformance rules. |

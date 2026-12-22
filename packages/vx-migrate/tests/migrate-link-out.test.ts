@@ -115,3 +115,27 @@ it('a link named by itself is replaced by its target, not negated', async () => 
   expect(inputs['files']).not.toContain('!root.cfg')
   expect(inputs['workspaceFiles']).toContain('cfg.txt')
 })
+
+// `app/[id]/page.tsx`: the brackets are a folder's name, and as a glob they
+// took back `app/i/…`, so the link stayed an input and `vx lock` refused it.
+it('a link in a bracketed folder is taken back by its own name', async () => {
+  await writeFile(path.join(root, 'turbo.json'), JSON.stringify({ tasks: { build: {} } }))
+  await mkdir(path.join(root, 'shared', '[x]'), { recursive: true })
+  await writeFile(path.join(root, 'shared', '[x]', 'a.ts'), 'a\n')
+  const dir = path.join(root, 'packages', 'a')
+  await mkdir(path.join(dir, '[id]'), { recursive: true })
+  await symlink('../../../shared/[x]/a.ts', path.join(dir, '[id]', 'a.ts'))
+  const git = (...args: string[]) => Bun.spawnSync({ cmd: ['git', ...args], cwd: root })
+  git('init', '-q')
+  git('add', '-A')
+  const packageJson = { name: 'a', scripts: { build: 'tsc' } } as never
+  const [p] = (await migrateTurbo(root, [{ name: 'a', dir, packageJson, configPath: null }]))
+    .projects
+  const { inputs } = p!.tasks[0]!.task as {
+    inputs: { files: string[]; workspaceFiles: string[] }
+  }
+  const back = inputs.files.filter((g) => g.startsWith('!') && g.includes('id'))
+  expect([back.length, inputs.workspaceFiles.length]).toEqual([1, 1])
+  expect(new Bun.Glob(back[0]!.slice(1)).match('[id]/a.ts')).toBe(true)
+  expect(new Bun.Glob(inputs.workspaceFiles[0]!).match('shared/[x]/a.ts')).toBe(true)
+})

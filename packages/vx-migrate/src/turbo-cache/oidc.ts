@@ -4,7 +4,7 @@
 // (vercel/setup-turborepo-remote-cache-action, read); any other server names
 // its token URL.
 
-import { deadline, hideTokens } from '../remote-http.js'
+import { Deadline, hideTokens } from '../remote-http.js'
 
 /** `turboCache({ oidc })`: `true` is Vercel's hosted cache with its defaults. */
 export interface TurboOidcOptions {
@@ -76,7 +76,7 @@ async function send(
     let res: Response | undefined
     let failure: unknown
     try {
-      res = await fetchImpl(url, { ...init, signal: deadline(TIMEOUT_MS) })
+      res = await fetchImpl(url, { ...init, signal: new Deadline(TIMEOUT_MS).signal })
     } catch (err) {
       failure = err
     }

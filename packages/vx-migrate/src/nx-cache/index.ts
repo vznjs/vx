@@ -23,7 +23,7 @@ import {
 import {
   checkRemoteUrl,
   Cooldown,
-  deadline,
+  Deadline,
   headerValueFault,
   hideTokens,
   hidingErrors,
@@ -33,6 +33,7 @@ import {
   OutageBreaker,
   refusal,
   remoteLabel,
+  uploadDeadlineMs,
   withRetry,
 } from '../remote-http.js'
 
@@ -45,7 +46,7 @@ export interface NxCacheOptions {
    * token, nothing asked.
    */
   token?: string
-  /** Per-request deadline (default 30 s). */
+  /** The longest silence of a request (default 30 s); an upload gets longer when it is big. */
   timeoutMs?: number
   /** Resends of a request answered 429 / 5xx or never connected (default 1); 0 turns them off. */
   retries?: number
@@ -163,6 +164,11 @@ export class NxRemoteCache implements RemoteCacheLayer {
       headers['Accept'] = 'application/octet-stream'
     }
     const url = `${this.config.url}/v1/cache/${hash}`
+    const ms =
+      body === undefined
+        ? this.config.timeoutMs
+        : uploadDeadlineMs(this.config.timeoutMs, body.size)
+    let limit: Deadline | undefined
     const res = await hidingErrors(
       this.breaker.send(
         () =>
@@ -172,13 +178,14 @@ export class NxRemoteCache implements RemoteCacheLayer {
                 method,
                 headers,
                 ...(body === undefined ? {} : { body }),
-                signal: deadline(this.config.timeoutMs),
+                signal: (limit = new Deadline(ms)).signal,
               }),
             this.config.retries,
             this.wait,
             this.cooldown,
           ),
         method === 'GET',
+        (on) => limit?.waits(on),
       ),
       this.hidden,
     )

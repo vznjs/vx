@@ -36,7 +36,7 @@ it('leaves out a root named as a member and says why', async () => {
   const { dirs, note } = await plan('app')
   expect(dirs).toEqual([path.join('packages', 'app')])
   expect(note).toStartWith(
-    'app (the workspace root) not mapped: packages/app has the same "name", and vx names a project by it; rename the root\'s and run `vx init` again to map 2 of its scripts',
+    'app (the workspace root) not mapped: packages/app has the same "name", and vx names a project by it; rename the root\'s and run `vx-migrate` again to map 2 of its scripts',
   )
 })
 
