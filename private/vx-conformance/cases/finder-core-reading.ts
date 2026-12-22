@@ -1,7 +1,7 @@
 // Open vx bugs found by reading core, 22 December 2026: vx fails the first
 // four, the watch case and the linked --affected case on main e54fd2f. Kept on a branch so each can be
 // compared with other tools; the file joins the suite with the fixes.
-import { defineCase, type TaskSpec, type WorkspaceSpec } from '../src/spec.ts'
+import { defineCase, MEET, type TaskSpec, type WorkspaceSpec } from '../src/spec.ts'
 
 const SCHEMA = '../../../outside/schema'
 const GEN = 'packages/ui/src/gen.txt'
@@ -375,6 +375,77 @@ const watchedBack = (id: string, change: string, undo: string, title: string) =>
     ],
   })
 
+const hold = (mark: string) =>
+  `i=0; while [ ! -e ../../${MEET}/${mark} ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done`
+
+/** app bundles lib, reached directly or through mid; an uncached task rewrites lib's dist while app builds. */
+const distRewritten = (id: string, title: string, deep: boolean) =>
+  defineCase({
+    id,
+    category: 'cache',
+    kind: 'correctness',
+    title,
+    why: 'A development build started in another terminal, or a checkout, can rewrite a package’s built files while an app further up bundles them. A bundler follows imports, so it also reads packages its own package never names. Stored, the app comes back later with files no build of that package made.',
+    from: ['upstream-output-moved'],
+    workspace: {
+      projects: {
+        lib: {
+          tasks: {
+            build: {
+              command: 'mkdir -p dist && cat src/a.txt > dist/o.txt',
+              inputs: ['src/**'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'src/a.txt': 'A\n', '.gitignore': 'dist/\n' },
+        },
+        mid: {
+          deps: ['lib'],
+          tasks: {
+            build: {
+              command: 'mkdir -p dist && cat src/a.txt > dist/o.txt',
+              dependsOn: ['^build'],
+              inputs: ['src/**'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'src/a.txt': 'M\n', '.gitignore': 'dist/\n' },
+        },
+        app: {
+          deps: deep ? ['mid'] : ['lib'],
+          tasks: {
+            build: {
+              command: `mkdir -p dist ../../${MEET} && touch ../../${MEET}/started && ${hold('changed')} && cat ../lib/dist/o.txt > dist/o.txt`,
+              dependsOn: ['^build'],
+              inputs: ['src/**'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'src/a.txt': 'x\n', '.gitignore': 'dist/\n' },
+        },
+        dev: {
+          tasks: {
+            build: {
+              command: `mkdir -p ../../${MEET} && ${hold('started')} && printf 'DEV\\n' > ../lib/dist/o.txt && touch ../../${MEET}/changed`,
+              cache: false,
+            },
+          },
+        },
+      },
+    },
+    steps: [
+      { run: 'build', expect: { exit: 0, files: { [APP]: 'DEV\n' } } },
+      {
+        write: { 'packages/lib/dist': null, 'packages/mid/dist': null, 'packages/app/dist': null },
+      },
+      {
+        run: 'build',
+        projects: ['app'],
+        expect: { exit: 0, files: { 'packages/lib/dist/o.txt': 'A\n', [APP]: 'A\n' } },
+      },
+    ],
+  })
+
 export default [
   reaches(
     'cache/finder-uncached-generator-behind-a-commandless-build',
@@ -488,5 +559,16 @@ export default [
     "printf 'three\\n' > packages/a/src/b.txt",
     'rm packages/a/src/b.txt',
     'A watch runs again after a file came and went while it was running',
+  ),
+  distRewritten(
+    'cache/finder-output-two-packages-down-changed-mid-run-not-replayed',
+    'A package two levels down, its build rewritten while an app bundles it, does not come back in the app',
+    true,
+  ),
+  // The control: the app depends on the package itself.
+  distRewritten(
+    'cache/finder-direct-output-changed-mid-run-not-replayed',
+    'A package’s build rewritten while an app bundles it does not come back in the app',
+    false,
   ),
 ]
