@@ -3629,6 +3629,21 @@ function belowOf(positive: readonly string[]): (rel: string) => boolean {
 
 const belowMemo = new Map<string, (rel: string) => boolean>()
 
+/** The listed folders `l`'s entries reach, and the root: one walk for every task with the same entries. */
+function reachedDirs(l: InputListing, known: ReadonlySet<string>): Iterable<string> {
+  if (l.below === undefined) return known
+  let memo = reachedMemo.get(l.listed)
+  if (memo === undefined) reachedMemo.set(l.listed, (memo = new Map()))
+  let dirs = memo.get(l.below)
+  if (dirs === undefined) {
+    dirs = [...known].filter((dir) => dir === '' || listingReaches(l, dir))
+    memo.set(l.below, dirs)
+  }
+  return dirs
+}
+
+const reachedMemo = new WeakMap<readonly string[], Map<InputListing['below'], string[]>>()
+
 const listingReaches = (l: InputListing, rel: string): boolean =>
   reaches(l.prefixes, rel) && (rel === '' || l.below === undefined || l.below(rel))
 
@@ -3679,10 +3694,10 @@ function addedTo(
     if (existsOnDisk(path.resolve(l.root, lit))) candidates.push(lit)
   }
   const known = listedDirs(l.listed)
-  for (const dir of known) {
+  for (const dir of reachedDirs(l, known)) {
     // The root holds every prefix: `gen/**` over a `gen/` that held no listed
     // file is reached through it.
-    const reached = listingReaches(l, dir)
+    const reached = (dir !== '' && l.below !== undefined) || listingReaches(l, dir)
     if (dir !== '' && (!reached || l.nested(`${dir}/`))) continue
     const abs = dir === '' ? l.root : path.resolve(l.root, dir)
     let entries
