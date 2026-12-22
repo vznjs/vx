@@ -20,6 +20,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, setSystemTime, spyOn } from 'bun:test'
 import { Cache } from '../src/cache/index.js'
 import { lockfileClaim } from '../src/index.js'
+import { measureFsClockLag, setFsClockLag } from '../src/memo/fs-clock.js'
 import { movedInput } from '../src/orchestrator/task-hash.js'
 import { FingerprintWatch } from '../src/orchestrator/fingerprint-watch.js'
 import { readClaimedFiles } from '../src/workspace/index.js'
@@ -35,6 +36,10 @@ const realLstat = fs.lstatSync
 beforeEach(() => {
   root = mkdtempSync(path.join(os.tmpdir(), 'vx-second-'))
   cache = new Cache(path.join(root, 'cache'))
+  // A run of another file in this process measured its clock, and the clock
+  // set here read as one set back by years: every window held every stamp.
+  measureFsClockLag(root)
+  setFsClockLag(0)
   // Every stat of a file under the root reports `stamp` for ctime and mtime.
   spyOn(fs, 'lstatSync').mockImplementation(((p: fs.PathLike, o?: fs.StatOptions) => {
     const st = realLstat(p, o as never)

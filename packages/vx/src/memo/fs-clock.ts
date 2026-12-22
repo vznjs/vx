@@ -28,15 +28,18 @@ import path from 'node:path'
 export const FS_CLOCK_TICK_MS = 20
 
 let lagMs = 0
+/** When the lag was measured, on both clocks (`noticeClockStep`). */
+let base: { wall: number; mono: number } | undefined
 
 /** The lag every racy window is widened by: 0 unless measured past the tick. */
 function fsClockLag(): number {
   return lagMs
 }
 
-/** Widen every racy window by `ms`, when it is past the tick. */
+/** Widen every racy window by `ms`, when it is past the tick; no step is noticed until the next measure. */
 export function setFsClockLag(ms: number): void {
   lagMs = ms > FS_CLOCK_TICK_MS ? ms : 0
+  base = undefined
 }
 
 /**
@@ -137,8 +140,6 @@ function otherDevice(a: string, b: string): boolean {
     return false
   }
 }
-
-let base: { wall: number; mono: number } | undefined
 
 /**
  * The machine's clock set back since the run measured its lag (NTP, a VM

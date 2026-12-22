@@ -53,9 +53,16 @@ describe('vx watch and a linked folder that is replaced', () => {
       await mkdir(at, { recursive: true })
       await writeFile(path.join(at, 'x.txt'), 'v1\n')
       await symlink(at, path.join(f.dir, 'src', 'l'))
+      // macOS starts to listen some time after the call: heard before and after.
+      const heard = (name: string): Promise<void> =>
+        until(async () => {
+          await writeFile(path.join(outside, name), `${Date.now()}`)
+          return seen.has(name)
+        }, `the event of ${name}`)
+      await heard('before')
       await start('src/l/x.txt')
-      await Bun.sleep(100)
-      expect([...seen]).toEqual(['deep'])
+      await heard('after')
+      expect([...seen].filter((n) => n !== 'deep')).toEqual(['before', 'after'])
     } finally {
       spy.close()
       await rm(outside, { recursive: true, force: true })
