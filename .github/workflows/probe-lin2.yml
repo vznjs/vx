@@ -1,0 +1,27 @@
+name: probe-lin2
+on:
+  push:
+    branches: [claude/project-thread-8rojhb]
+    paths: [mac-probe/lin2.txt]
+permissions:
+  contents: read
+jobs:
+  lin:
+    runs-on: ${{ matrix.os }}
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-24.04-arm, ubuntu-26.04], job: [1, 2, 3, 4, 5] } }
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.4.5 }
+      - run: |
+          sudo mkdir -p /home/user; sudo ln -s "$PWD" /home/user/vx
+          bun install --frozen-lockfile >/dev/null 2>&1 || bun install | tail -5
+          printf "#!/bin/sh\nexec bun /home/user/vx/packages/vx/src/bin.ts \"\$@\"\n" | sudo tee /usr/local/bin/vx >/dev/null; sudo chmod +x /usr/local/bin/vx; uname -rm; head -2 /etc/os-release; nproc; free -m | sed -n 2p; cat /proc/sys/kernel/yama/ptrace_scope
+      - run: time bun packages/vx-sandbox/src/bin.mjs install
+      - run: |
+          bwrap --version; strace --version | head -1
+          cd mac-probe; git config --global user.name x; git config --global user.email x@x
+          T() { l=$1; shift; echo "::group::$*"; timeout "$l" "$@" 2>&1 | tail -c 90000; echo "::endgroup::"; }
+          ALL=1 T 1500 bash mac-suite.sh /home/user/vx ${{ matrix.job }} 5
