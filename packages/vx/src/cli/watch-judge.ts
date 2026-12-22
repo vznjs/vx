@@ -565,13 +565,19 @@ export class ChangeJudge {
     // made is the user's though it lies in the cycle: taken for the run's own,
     // an edit to `node_modules/.gen/**` after its task ran never re-ran.
     const extras = this.ctx.extras?.() ?? []
+    // One the inputs name is judged by state alone, as one git lists is: an
+    // edit made while another task of the project ran was taken for that task's
+    // own write, and the build that reads it stayed on the old bytes. Unless a
+    // task declares it as its output.
+    const inputs = this.ctx.namedIgnored?.() ?? []
     const editForUncached = (p: string): boolean =>
+      (isUnder(inputs, p) &&
+        (this.ctx.declaredOutput?.(p) !== true || !this.writtenDuringLastCycle(p))) ||
       ([...this.ctx.uncached()].some(
         (dir) => p.startsWith(dir + path.sep) && this.ctx.fenced?.(dir, p) !== true,
-      ) ||
-        (this.ctx.namedIgnored?.() ?? []).some((n) => p === n || p.startsWith(n + path.sep))) &&
-      // No task writes a dependency copy: an install mid-cycle is judged by state.
-      (this.lastState.get(p) === UNSEEN || isUnder(extras, p) || !this.writtenDuringLastCycle(p))
+      ) &&
+        // No task writes a dependency copy: an install mid-cycle is judged by state.
+        (this.lastState.get(p) === UNSEEN || isUnder(extras, p) || !this.writtenDuringLastCycle(p)))
     // A path still there names the cycle before a gone one: an editor or
     // `sed -i` saving through a temporary file fires that file first, and
     // the cycle was announced by a name already renamed away.

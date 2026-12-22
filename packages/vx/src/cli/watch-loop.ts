@@ -26,6 +26,7 @@ import {
   isWorkspaceConfigFile,
   gitDirty,
   gitFiles,
+  gitIgnored,
   makeFence,
   makeRootEventFilter,
   makeInputMatcher,
@@ -442,7 +443,7 @@ class WatchLoop {
         : {}),
 
       rereadPending: () => this.reread,
-      declaredOutput: (abs) => this.isOutputPath(path.dirname(abs), path.basename(abs)),
+      declaredOutput: (abs) => this.isDeclaredOutput(abs),
       input: (abs) => this.isInputPath(abs),
     })
     if (args.failed !== undefined) this.failedCycle(args.failed, args.initialRun.from)
@@ -1217,7 +1218,8 @@ class WatchLoop {
           this.trigger(label, link)
         })
         this.linkArms.set(link, { target: real, handle })
-        this.changes.seed(link)
+        // One heard and not judged yet is an edit: recorded here it read as seen.
+        if (!this.changes.pending.has(link)) this.changes.seed(link)
       } catch (err) {
         sayCannot(`cannot watch ${real}`, err)
       }
@@ -1485,6 +1487,7 @@ class WatchLoop {
     const dirty = new Set(this.atArm?.dirty)
     if (this.atArm !== undefined)
       for (const abs of gitDirty(this.workspaceRoot) ?? []) dirty.add(abs)
+    for (const abs of this.namedIgnoredFiles()) dirty.add(abs)
     for (const abs of dirty) {
       let t: number
       try {
@@ -1506,6 +1509,32 @@ class WatchLoop {
       if (this.hear(abs)) heard = true
     }
     return { heard, inWindow }
+  }
+
+  /**
+   * The git-ignored files a task's inputs name (`.env.local`), which git's
+   * listings leave out, less a task's outputs. One not there is named too: it
+   * may have been deleted since the run read it.
+   */
+  private namedIgnoredFiles(): string[] {
+    const ignored = gitIgnored(this.workspaceRoot, this.namedIgnored)
+    return [...ignored].flatMap((n) => {
+      if (this.isDeclaredOutput(n)) return []
+      try {
+        if (!fs.statSync(n).isDirectory()) return [n]
+        return fs
+          .readdirSync(n, { recursive: true, withFileTypes: true })
+          .filter((e) => e.isFile())
+          .map((e) => path.join(e.parentPath, e.name))
+          .filter((f) => !this.isDeclaredOutput(f))
+      } catch {
+        return [n]
+      }
+    })
+  }
+
+  private isDeclaredOutput(abs: string): boolean {
+    return this.isOutputPath(path.dirname(abs), path.basename(abs))
   }
 
   /** `abs` as an event no watcher delivered: true when it is pending, a change at its judgement. */
