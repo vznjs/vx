@@ -1985,7 +1985,6 @@ function detectInputOverlaps(
   for (const n of nodes.values()) {
     const declaredOutputs = n.config.outputs
     const inputs = n.config.inputs
-    if (inputs === undefined) continue
     const outFiles = positives(declaredOutputs?.files ?? [])
     const outWs = positives(declaredOutputs?.workspaceFiles ?? [])
     if (outFiles.length > 0) {
@@ -1999,7 +1998,7 @@ function detectInputOverlaps(
       rooted.push(side)
       wsWriters.push(side)
     }
-    if (isGroupTask(n)) continue
+    if (inputs === undefined || isGroupTask(n)) continue
     const inFiles = positives(inputs.files)
     const inWs = positives(inputs.workspaceFiles ?? [])
     if (inFiles.length > 0) {
