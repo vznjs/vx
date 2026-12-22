@@ -399,6 +399,9 @@ async function executeGroupTask(args: ExecuteArgs): Promise<TaskOutcome> {
     )
   }
   const wallclockNs = process.hrtime.bigint() - args.run.runStartHrTimeNs
+  // Its files are read now, after its dependencies wrote theirs: judged since
+  // the run's first keys, their writes withheld every dependant's save.
+  args.run.keyedTasks?.keyedNow(args)
   const hash = await keyOf(computeTaskHash(hashArgsOf(args)))
   return groupOutcome(args.node, args.upstream, hash, wallclockNs)
 }
