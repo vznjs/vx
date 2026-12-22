@@ -155,6 +155,24 @@ describe.skipIf(!runs)('vx-observe', () => {
   })
 
   // Its handler has no SA_RESTART on purpose, and adding it hung Python.
+  it('a signal that lands as it starts reaches the command', async () => {
+    let lost = 0
+    // Each lands somewhere in the ~2 ms from the exec to the command's own.
+    for (let i = 0; i < 400; i++) {
+      const p = Bun.spawn([helper, '-1', '0', '/bin/sleep', '0.2'], {
+        detached: true,
+        stdio: ['ignore', 'ignore', 'ignore'],
+      })
+      await Bun.sleep(0)
+      const until = performance.now() + (i % 40) * 0.05
+      while (performance.now() < until);
+      process.kill(-p.pid, 'SIGTERM')
+      await p.exited
+      if (p.signalCode !== 'SIGTERM') lost++
+    }
+    expect(lost).toBe(0)
+  })
+
   it('a signal still ends the call a program waits in', async () => {
     const r = await observe(
       false,
