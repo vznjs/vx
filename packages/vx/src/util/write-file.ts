@@ -114,7 +114,7 @@ function directoryInTheWay(err: unknown, shown: string): unknown {
  * same bytes moved its mtime, and every `vx watch` and editor on the
  * workspace took a `vx lock` that changed nothing for an edit.
  */
-export async function holdsText(file: string, text: string): Promise<boolean> {
+async function holdsText(file: string, text: string): Promise<boolean> {
   try {
     if (!(await lstat(file)).isFile()) return false
     return (await readFile(file, 'utf8')) === text

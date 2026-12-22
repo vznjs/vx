@@ -57,10 +57,10 @@ import {
   errorCode,
   secretMask,
   secretNamed,
+  gitEnv,
   type SecretMask,
   refuseSymlink,
   exitOnStop,
-  holdsText,
   writeAllOrNone,
   writeNoFollow,
 } from '../util/index.js'
@@ -770,6 +770,39 @@ function finalProjects(
   return Object.fromEntries(entries)
 }
 
+/** `config` with the lists the key reads as sets sorted: disks list a folder in different orders. */
+function setsSorted(config: ProjectConfig): ProjectConfig {
+  if (config.tasks === undefined) return config
+  const sorted = <T>(o: T, ...sets: (keyof T)[]): T => {
+    // A review copy is a file anyone edits: any value may sit here.
+    if (o === null || typeof o !== 'object' || Array.isArray(o)) return o
+    const out = { ...o }
+    for (const k of sets) {
+      const v = out[k]
+      if (Array.isArray(v) && v.every((x) => typeof x === 'string'))
+        out[k] = v.toSorted() as typeof v
+    }
+    return out
+  }
+  const tasks = Object.entries(config.tasks).map(([name, t]) => {
+    const task = sorted(t, 'dependsOn')
+    if (task?.inputs) task.inputs = sorted(task.inputs, 'env', 'files', 'workspaceFiles')
+    if (task?.outputs) task.outputs = sorted(task.outputs, 'files', 'workspaceFiles')
+    if (task?.exec?.env)
+      task.exec = { ...task.exec, env: sorted(task.exec.env, 'passThrough', 'secret') }
+    return [name, task] as const
+  })
+  return { ...config, tasks: Object.fromEntries(tasks) }
+}
+
+/** Whether two configs are one to the key. */
+function sameConfig(a: ProjectConfig | undefined, b: ProjectConfig | undefined): boolean {
+  if (a === undefined || b === undefined) return a === b
+  return Bun.deepEquals(a, b, true) || Bun.deepEquals(setsSorted(a), setsSorted(b), true)
+}
+
+const LOCK_PATHSPECS = [`:(exclude,glob)**/${REVIEW_FILE}`, ':(exclude,glob)**/.vx/*.lock']
+
 function configured(all: readonly ProjectMeta[]): ConfiguredMeta[] {
   return all.filter((m): m is ConfiguredMeta => m.configPath !== null)
 }
@@ -868,7 +901,7 @@ interface Review {
 /** Each configured project's review copy: its resolved config, pretty. */
 function sameJson(text: string, config: ProjectConfig): boolean {
   try {
-    return Bun.deepEquals(JSON.parse(text), JSON.parse(JSON.stringify(config)), true)
+    return sameConfig(JSON.parse(text), JSON.parse(JSON.stringify(config)))
   } catch {
     return false
   }
@@ -933,7 +966,11 @@ async function writeLock(
     while (next < reviews.length) {
       const i = next++
       const r = reviews[i]!
-      if (await holdsText(r.file, r.text)) {
+      // A copy a formatter laid out its own way still says the same.
+      const held = await Bun.file(r.file)
+        .text()
+        .catch(() => null)
+      if (held !== null && (held === r.text || sameJson(held, r.config))) {
         results[i] = null
         continue
       }
@@ -959,6 +996,14 @@ async function writeLock(
         : `remove what stands at ${relPosix(root, first.file)}, then run vx lock again`,
     })
     return 1
+  }
+  // The lock's own order where only the disk's listing order moved.
+  const before = await readLockfile(root).catch(() => null)
+  for (const [dir, entry] of Object.entries(check.fresh.projects)) {
+    const was = Object.hasOwn(before?.projects ?? {}, dir)
+      ? before?.projects[dir]?.config
+      : undefined
+    if (was !== undefined && sameConfig(was, entry.config)) entry.config = was
   }
   // Both renames under one exclusive hold: a run reads both under a shared one.
   const held = await holdLockFiles(root, 'exclusive')
@@ -1276,7 +1321,33 @@ async function lockLeaks(
       }),
     ),
   )
-  return scan((project, value) => texts.get(project)?.some((t) => t.includes(value)) === true)
+  // Text git tracks is published already, whichever way the config read it.
+  const asked = new Map<string, boolean>()
+  const tracked = (value: string): boolean => {
+    // git reads each line as a pattern of its own.
+    if (value.includes('\n')) return false
+    let hit = asked.get(value)
+    if (hit === undefined) {
+      hit =
+        Bun.spawnSync(
+          // On stdin: a process list shows arguments. A lock never vouches for itself.
+          ['git', 'grep', '-qF', '-f', '-', '--', '.', ...LOCK_PATHSPECS],
+          {
+            cwd: root,
+            env: gitEnv(),
+            stdin: Buffer.from(value),
+            stdout: 'ignore',
+            stderr: 'ignore',
+          },
+        ).exitCode === 0
+      asked.set(value, hit)
+    }
+    return hit
+  }
+  return scan(
+    (project, value) =>
+      texts.get(project)?.some((t) => t.includes(value)) === true || tracked(value),
+  )
 }
 
 /** A config's text and each local module's it imports, as `vx watch` finds them. */
@@ -1438,7 +1509,7 @@ async function unsteadyConfigs(
     return (
       fresh.file !== undefined &&
       locked?.file === fresh.file &&
-      !Bun.deepEquals(fresh.config, locked.config, true)
+      !sameConfig(fresh.config, locked.config)
     )
   })
   if (drift.length === 0) return new Set()
@@ -1542,7 +1613,7 @@ async function checkLock(root: string, json: boolean): Promise<number> {
               configDiff(locked.config, fresh.config)
                 .map((d) => `\n  ${maskedLine(d)}`)
                 .join('')
-            : check.staged && !Bun.deepEquals(fresh.config, locked.config, true)
+            : check.staged && !sameConfig(fresh.config, locked.config)
               ? `${rel} evaluates differently from the lock here — its config, a file ` +
                 `it imports, the environment it reads, or a plugin or vx version changed; run 'vx lock'` +
                 // What changed: a config that reads the environment shows no file diff.

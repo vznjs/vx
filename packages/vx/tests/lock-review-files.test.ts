@@ -36,7 +36,7 @@ it('writes the lock a line per project, a pretty review copy per config, and .vx
   expect(lines[1]).toBe('a\t{"path":"packages/a","file":"vx.config.mjs"}')
   expect(lines[2]).toMatch(/^#[0-9a-z]{7}$/)
   expect(lines[3]).toStartWith('{')
-  expect(lines[4]).toBe('\tbuild')
+  expect(lines[4]).toMatch(/^\tbuild\t[0-9a-z]{4}$/)
   const review = (await text(path.join(dir, 'vx.lock.json')))!
   const locked = (await readLockfile(r))!.projects['packages/a']!.config!
   expect(JSON.parse(review)).toMatchObject(locked)
@@ -325,4 +325,37 @@ it('a checkout under eol=crlf leaves the locks as vx wrote them', async () => {
     expect(await text(path.join(r, '.vx', f))).not.toContain('\r')
   expect(vx(r, 'lock', '--check')).toMatchObject({ code: 0 })
   expect(vx(r, 'run', 'build', '--all').code).toBe(0)
+})
+
+// Two disks list a folder in two orders: the lock was red on CI, and each
+// machine rewrote the other's, though every cache key was the same.
+it('a list vx reads as a set, in another order, is no drift and no new lock', async () => {
+  const r = (root = await makeWorkspace({ prefix: 'vx-lock-order-' }))
+  const config = (names: string[], files: string[]) =>
+    `const exec = { command: 'true' }
+export default { tasks: { a: { exec }, b: { exec },
+  test: { dependsOn: ${JSON.stringify(names)}, inputs: { files: ${JSON.stringify(files)} }, exec } } }
+`
+  const dir = await addProject(r, 'p', { config: config(['a', 'b'], ['x.ts', 'y.ts']) })
+  const files = [path.join(r, '.vx/projects.lock'), path.join(dir, 'vx.lock.json')]
+  expect(vx(r, 'lock').code).toBe(0)
+  const before = await Promise.all(files.map(text))
+  await Bun.write(path.join(dir, 'vx.config.mjs'), config(['b', 'a'], ['y.ts', 'x.ts']))
+  expect(vx(r, 'lock', '--check').code).toBe(0)
+  expect(vx(r, 'lock').code).toBe(0)
+  expect(await Promise.all(files.map(text))).toEqual(before)
+  // CONTROL: a dependency gone is drift.
+  await Bun.write(path.join(dir, 'vx.config.mjs'), config(['b'], ['y.ts', 'x.ts']))
+  expect(vx(r, 'lock', '--check').code).toBe(1)
+})
+
+it('a review copy a formatter laid out its own way is left as it is', async () => {
+  const r = (root = await makeWorkspace({ prefix: 'vx-lock-format-' }))
+  const dir = await addProject(r, 'a', { config: CONFIG })
+  expect(vx(r, 'lock').code).toBe(0)
+  const copy = path.join(dir, 'vx.lock.json')
+  const formatted = JSON.stringify(JSON.parse((await text(copy))!), null, 4)
+  await Bun.write(copy, formatted)
+  expect(vx(r, 'lock').code).toBe(0)
+  expect(await text(copy)).toBe(formatted)
 })
