@@ -1,0 +1,81 @@
+diff --git a/packages/vx-sandbox/src/runtime.ts b/packages/vx-sandbox/src/runtime.ts
+index 07cc41f..8659b90 100644
+--- a/packages/vx-sandbox/src/runtime.ts
++++ b/packages/vx-sandbox/src/runtime.ts
+@@ -1385,6 +1385,7 @@ async function runSandboxedOnce(args: SandboxedRunArgs): Promise<AttemptResult>
+       SandboxManager.getSandboxViolationStore(),
+       srtCommand,
+       observerSocket(wrapped),
++      wrapped,
+     )
+     started = spawnAttempt(args, prepared.wrap, takeRecords, SandboxManager, start)
+     if (!('result' in started)) ended = await awaitAttempt(args, started.spawned, tag)
+diff --git a/packages/vx-sandbox/src/trace.ts b/packages/vx-sandbox/src/trace.ts
+index c0004e6..9479153 100644
+--- a/packages/vx-sandbox/src/trace.ts
++++ b/packages/vx-sandbox/src/trace.ts
+@@ -204,6 +204,7 @@ export function collectRecords(
+   store: ReturnType<SrtModule['SandboxManager']['getSandboxViolationStore']>,
+   command: string,
+   observer: string | undefined,
++  wrapped = '',
+ ): (settle: boolean) => Promise<SandboxViolation[]> {
+   if (!collectorOn) {
+     collectorOn = true
+@@ -224,11 +225,56 @@ export function collectRecords(
+   collecting.set(key, list)
+   return async (settle) => {
+     if (settle && observer !== undefined) await observerCaughtUp(observer)
++    if (settle && process.platform === 'darwin') await logCaughtUp(wrapped)
+     collecting.delete(key)
+     return list
+   }
+ }
+ 
++let fences = 0
++let fence: Promise<void> | undefined
++let nextFence: Promise<void> | undefined
++
++/**
++ * macOS: every record of the tasks that have ended is read. The log keeps
++ * its order, so vx makes one refusal of its own, tagged as this session's
++ * are, and waits for that one: ~20 ms, 101 ms the most seen (busy Intel
++ * Mac), 500 ms at most. Tasks that end while one is under way share the next.
++ */
++function logCaughtUp(wrapped: string): Promise<void> {
++  if (fence === undefined) {
++    fence = oneFence(wrapped).finally(() => (fence = undefined))
++    return fence
++  }
++  nextFence ??= fence.then(() => {
++    nextFence = undefined
++    fence = oneFence(wrapped).finally(() => (fence = undefined))
++    return fence
++  })
++  return nextFence
++}
++
++async function oneFence(wrapped: string): Promise<void> {
++  const suffix = /CMD64_[A-Za-z0-9+/=]+_END_(_\w+_SBX)/.exec(wrapped)?.[1]
++  if (suffix === undefined) return
++  const key = Buffer.from(`vx-fence-${++fences}`).toString('base64')
++  await new Promise<void>((resolve) => {
++    const timer = setTimeout(resolve, 500)
++    const list: SandboxViolation[] = []
++    list.push = () => {
++      clearTimeout(timer)
++      resolve()
++      return 0
++    }
++    collecting.set(key, list)
++    const profile = `(version 1)(allow default)(deny file-read-data (literal "/private/etc/hosts") (with message "CMD64_${key}_END_${suffix}"))`
++    Bun.spawn(['/usr/bin/sandbox-exec', '-p', profile, '/bin/cat', '/etc/hosts'], {
++      stdio: ['ignore', 'ignore', 'ignore'],
++    })
++  })
++  collecting.delete(key)
++}
++
+ /**
+  * The Unix socket SRT's Linux write observer listens on, from the command
+  * it wrapped (`--setenv SRT_OBSERVE_SOCK <path>`); none when the listener
