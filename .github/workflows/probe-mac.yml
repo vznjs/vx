@@ -22,5 +22,6 @@ jobs:
       - run: |
           cd mac-probe
           T() { l=$1; shift; echo "::group::$*"; perl -e 'alarm shift; exec @ARGV' "$l" "$@" 2>&1 | tail -c 60000; echo "::endgroup::"; }
-          T 1500 python3 macviol.py /Users/runner/vxsrc
+          T 900 python3 mac-tools.py /Users/runner/vxsrc 6
+          T 500 python3 twin.py 1 25
         env: { GITHUB_ACTIONS: '', CI: '' }
