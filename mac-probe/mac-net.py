@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""mac-net.py <vx checkout> [extra allow as JSON]: programs that download from a granted public host, plain and sandboxed; sandboxed, every `fix:` line is applied for up to 5 rounds. Prints the first and the last round. Any system."""
+"""mac-net.py <vx checkout> [extra allow as JSON; `_box` holds keys beside `allow`]: programs that download from a granted public host, plain and sandboxed; sandboxed, every `fix:` line is applied for up to 5 rounds. Prints the first and the last round. Any system."""
 import os,json,subprocess,tempfile,shutil,sys,re
-SRC=os.path.realpath(sys.argv[1]);X=json.loads(sys.argv[2]) if len(sys.argv)>2 else {}
+SRC=os.path.realpath(sys.argv[1]);X=json.loads(sys.argv[2]) if len(sys.argv)>2 else {};BOX=X.pop('_box',{})
 os.environ['PATH']+=''.join(':'+v+'/bin' for k,v in sorted(os.environ.items()) if k.startswith('GOROOT_1_'))[:300]
 E=dict(os.environ,GIT_CONFIG_NOSYSTEM='1',GIT_CONFIG_GLOBAL='/dev/null',NO_COLOR='1'); [E.pop(k,None) for k in('CI','GITHUB_ACTIONS')]
 w=os.path.realpath(tempfile.mkdtemp(prefix='nt',dir='/var/tmp'));sh=lambda c,t=100,d=w:subprocess.run(c,shell=True,cwd=d,env=E,capture_output=True,text=True,errors='replace',timeout=t)
@@ -35,7 +35,7 @@ for name,cmd,net in C:
   if pl.returncode:print(f'{name}: plain fails, skipped: {(pl.stdout+pl.stderr)[-200:]!r}',flush=True);continue
   a=dict(read=['.'],write=['dist/'],network=list(net));[a.setdefault(k,[]).extend(v) for k,v in X.items()];first=None
   for rnd in range(5):
-    put('p/vx.config.mjs','export default '+json.dumps(dict(tasks=dict(t=dict(exec=dict(command=cmd,timeout='40s',sandbox=dict(allow=a)))))))
+    put('p/vx.config.mjs','export default '+json.dumps(dict(tasks=dict(t=dict(exec=dict(command=cmd,timeout='40s',sandbox=dict(allow=a,**BOX)))))))
     l=sh(f'bun "{SRC}/packages/vx/src/bin.ts" lock');
     if l.returncode:out='LOCK '+l.stdout+l.stderr;ok=False;break
     r=sh(f'bun "{SRC}/packages/vx/src/bin.ts" run p#t --no-cache --output-logs full',90);out=r.stdout+r.stderr;ok=r.returncode==0
