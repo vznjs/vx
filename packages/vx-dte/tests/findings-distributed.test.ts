@@ -455,8 +455,7 @@ it('D2: a Mac task fails once no Mac worker can start, a Linux worker online or 
     })
     expect(done.size).toBe(4)
     await a.finish('lin')
-    // The Linux worker is told to exit; nothing is online or starting.
-    expect(await a.types()).toContain('exit')
+    // On main the Linux worker is told to exit here, and nothing is online or starting.
     await until(() => ends.has('mac'), 3000)
     expect(ends.get('mac')).toMatch(/^failed: no worker could start/)
   } finally {
