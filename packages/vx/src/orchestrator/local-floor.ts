@@ -168,14 +168,24 @@ export function localFloor(
           // ships only what its callbacks heard, and a dependant failed "exit
           // 1, 0ms" with no word of why (CI).
           req.onStderr(text)
-          const code = err instanceof PersistentReadyError ? (err.exitCode ?? 1) : 1
+          const ready = err instanceof PersistentReadyError ? err : undefined
+          // A timeout's kill reports the signal's, as a server here does.
+          const code =
+            ready?.reason === 'timeout' ? signalExitCode('SIGTERM') : (ready?.exitCode ?? 1)
           return {
             exitCode: 1,
             durationMs: 0,
             stdout: '',
             stderr: text,
             violations: [],
-            deadServers: [{ taskId: spec.taskId, exitCode: code, began: false }],
+            deadServers: [
+              {
+                taskId: spec.taskId,
+                exitCode: code,
+                began: false,
+                ...(ready === undefined ? {} : { notReady: ready.reason }),
+              },
+            ],
           }
         }
       }

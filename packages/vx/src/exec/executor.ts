@@ -515,6 +515,8 @@ export interface ExecuteResult extends RunResult {
     readonly taskId: string
     readonly exitCode: number
     readonly began: boolean
+    /** Why it never got ready, when it did not: its row says so. */
+    readonly notReady?: 'timeout' | 'exited' | 'spawn'
   }[]
   /**
    * The cores and memory of the machine `where` names, as it reports them:
@@ -931,10 +933,12 @@ export function assertExecuteResult(
     dead !== undefined &&
     (!Array.isArray(dead) ||
       dead.some(
-        (d: { taskId?: unknown; exitCode?: unknown; began?: unknown } | null) =>
+        (d: { taskId?: unknown; exitCode?: unknown; began?: unknown; notReady?: unknown } | null) =>
           typeof d?.taskId !== 'string' ||
           !Number.isInteger(d.exitCode) ||
-          typeof d.began !== 'boolean',
+          typeof d.began !== 'boolean' ||
+          (d.notReady !== undefined &&
+            !['timeout', 'exited', 'spawn'].includes(d.notReady as string)),
       ))
   )
     fail('deadServers is not an array of { taskId, exitCode, began }')

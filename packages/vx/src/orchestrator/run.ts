@@ -1325,6 +1325,8 @@ async function runOnBus(
     // what has not yet started hears it before it dispatches.
     // Carried servers that died where they ran (`carriedDied`).
     const carriedDead = new Set<string>()
+    // And those a machine was sent with a dependant.
+    const carriedRan = new Set<string>()
     const serverDied = (id: string): boolean => {
       if (carriedDead.has(id)) return true
       const child = persistentRegistry.get(id)
@@ -1416,6 +1418,9 @@ async function runOnBus(
       inputStability,
       serverReady: serverOut.ready,
       carriedDied: (id) => carriedDead.add(id),
+      carriedRan: (ids) => {
+        for (const id of ids) carriedRan.add(id)
+      },
     }
     if (hasServers)
       scope.serverDiedUnder = async (node) => {
@@ -1905,6 +1910,14 @@ async function runOnBus(
       if (!keepAlive.nodes.some((n) => n.id === id)) terminal?.serverStopped(id)
     // A `setup` hook may have written: what was stat'ed before it proves no hit.
     if (prepared.plugins.some((p) => p.setup !== undefined)) prepared.localCache.memo.dropWarm()
+
+    // A carried server no machine was sent ran nowhere: as one left idle, it has no outcome.
+    for (const id of placements.carried) {
+      const at = carriedRan.has(id) ? -1 : fold.outcomes.findIndex((o) => o.node.id === id)
+      if (at < 0 || fold.outcomes[at]!.status !== 'success') continue
+      fold.outcomes.splice(at, 1)
+      outcomes.delete(id)
+    }
 
     // A packed hit is kept with the bundle, and a written row is in: neither
     // is a row of the bundle.
