@@ -636,6 +636,19 @@ describe('--cache-download end to end', () => {
         true,
       ])
       expect(fake().materialized).toEqual([])
+
+      // Its files brought here and saved, it is a hit still, counted once: as
+      // a save too it left the footer -1 misses, and the bar threw.
+      const status: string[] = []
+      const here = await run({
+        cwd: a.root,
+        tasks: ['gen'],
+        projects: ['pkg-a'],
+        log: { ...silent(), status: (l: string) => status.push(l) } as never,
+        handleSignals: false,
+      })
+      expect(here.outcomes[0]!.status).toBe('cache-hit-remote')
+      expect(status.join('\n')).toContain('remote 1↓')
     } finally {
       a.cleanup()
     }

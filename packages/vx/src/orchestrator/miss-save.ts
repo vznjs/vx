@@ -269,7 +269,8 @@ export function withSaveFacts(o: TaskOutcome, f: SaveFacts): TaskOutcome {
   if (f.driftedInput !== undefined) cache.driftedInput = f.driftedInput
   if (f.artifactBytes !== undefined) cache.artifactBytes = f.artifactBytes
   if (f.outputBytes !== undefined) cache.outputBytes = f.outputBytes
-  if (f.saved !== undefined) cache.saved = f.saved
+  // One answered from the executor's own store is a hit, as one a cache layer restored.
+  if (f.saved !== undefined && o.status !== 'cache-hit-remote') cache.saved = f.saved
   return o
 }
 
