@@ -479,6 +479,28 @@ async function onlyCtimeMoved(fact: InputFact, from: number, cache: CacheLayer):
 }
 
 /**
+ * A hit's output rows, read from the index once a run: every save built on
+ * the same hits asked for them again. A task that saves in this process has
+ * stamped rows and never gets here.
+ */
+const rowsRead = new WeakMap<object, Map<string, readonly OutputFileRow[]>>()
+
+function readRows(
+  run: object,
+  memo: MissRun['args']['run']['cache']['memo'],
+  deps: readonly TaskOutcome[],
+): ReadonlyMap<string, readonly OutputFileRow[]> {
+  let kept = rowsRead.get(run)
+  if (kept === undefined) rowsRead.set(run, (kept = new Map()))
+  const asked = deps.flatMap((d) => (kept.has(d.hash!) ? [] : [d.hash!]))
+  if (asked.length > 0) {
+    const read = memo.loadOutputFilesBatch(asked)
+    for (const hash of asked) kept.set(hash, read.get(hash) ?? [])
+  }
+  return kept
+}
+
+/**
  * Did each dependency's outputs stay as its task left them while this one
  * ran? The key folds a dependency's input key, never its bytes: a checkout
  * or stash that put a dependency's committed output back mid-run, or a
@@ -514,7 +536,7 @@ export async function upstreamOutputsHeld(m: MissRun, check: KeyCheck): Promise<
     }
   }
   if (moved === undefined && unread !== undefined) {
-    const read = memo.loadOutputFilesBatch(unread.map((d) => d.hash!))
+    const read = readRows(args.run, memo, unread)
     moved = unread.find((d) => outputMoved(read.get(d.hash!) ?? [], d.node.projectDir, root, node))
   }
   if (moved === undefined) return true
