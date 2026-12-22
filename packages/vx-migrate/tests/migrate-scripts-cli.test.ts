@@ -1,4 +1,4 @@
-// A repo with package.json scripts and no Turbo, Nx or Vite Task config:
+// A repo with package.json scripts and no Turbo or Nx config:
 // vx-migrate maps the scripts, one vx.config.ts per package, and declares
 // the lockfile plugin its lockfile calls for. `vx init` hands such a repo
 // here (2026-10-14: core reads no package.json).
