@@ -8,7 +8,7 @@ permissions:
 jobs:
   mac:
     runs-on: ${{ matrix.os }}
-    strategy: { fail-fast: false, matrix: { os: [macos-latest] } }
+    strategy: { fail-fast: false, matrix: { os: [macos-latest], job: [list, stop, twin] } }
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
@@ -23,6 +23,9 @@ jobs:
       - run: |
           cd mac-probe
           T() { l=$1; shift; echo "::group::$*"; perl -e 'alarm shift; exec @ARGV' "$l" "$@" 2>&1 | tail -c 60000; echo "::endgroup::"; }
-          mkdir -p /tmp/web; echo '{"private":true}' >/tmp/web/package.json; (cd /tmp/web; npm i --no-audit --no-fund --silent vite vitest typescript eslint jest esbuild rollup webpack webpack-cli next react react-dom)
-          T 1300 python3 web-follow.py /Users/runner/vxsrc /tmp/web
+          case ${{ matrix.job }} in
+          list) mkdir -p /tmp/web; echo '{"private":true}' >/tmp/web/package.json; (cd /tmp/web; npm i --no-audit --no-fund --silent next react react-dom); T 900 python3 mac-list.py /Users/runner/vxsrc /tmp/web;;
+          stop) for h in cpu INT TERM timeout INTgroup; do T 400 python3 mac-stop.py /Users/runner/vxsrc $h; done;;
+          twin) T 900 python3 twin.py 1 12;;
+          esac
         env: { GITHUB_ACTIONS: '', CI: '' }
