@@ -391,6 +391,8 @@ export class Orchestrator extends RunReport<Worker> {
   private readonly deps = new WeakMap<ReadonlyMap<string, TaskNode>, Map<string, DepPlace | null>>()
   /** `made`'s answers, once per graph. */
   private readonly outs = new WeakMap<ReadonlyMap<string, TaskNode>, Map<string, DepFiles | null>>()
+  /** Each graph's projects as `keyedUnder` names them, null for one whose key may fold any file. */
+  private readonly dirs = new WeakMap<ReadonlyMap<string, TaskNode>, Map<string, string | null>>()
   /** Each graph's dependants of each task, walked once (`skipped`). */
   private readonly dependants = new WeakMap<ReadonlyMap<string, TaskNode>, Map<string, string[]>>()
   /** Each graph's tasks' uncached upstreams, whose files lie on one worker only (`pinUp`). */
@@ -1659,6 +1661,34 @@ export class Orchestrator extends RunReport<Worker> {
   }
 
   /**
+   * The projects whose files the key of `id` may fold, workspace-relative: its
+   * own and its upstreams'. None said where one names workspace files.
+   */
+  private keyedUnder(
+    nodes: ReadonlyMap<string, TaskNode> | undefined,
+    id: string,
+    up: ReadonlySet<string> | undefined,
+  ): { keyedUnder?: string[] } {
+    if (nodes === undefined) return {}
+    let of = this.dirs.get(nodes)
+    if (of === undefined) this.dirs.set(nodes, (of = new Map()))
+    const out = new Set<string>()
+    for (const t of [id, ...(up ?? upstream(nodes, id))]) {
+      let dir = of.get(t)
+      if (dir === undefined) {
+        const n = nodes.get(t)
+        const { inputs, outputs } = n?.config ?? {}
+        const wide = (inputs?.workspaceFiles?.length ?? 0) + (outputs?.workspaceFiles?.length ?? 0)
+        dir = n === undefined || wide > 0 ? null : path.relative(this.o.root, n.projectDir)
+        of.set(t, dir)
+      }
+      if (dir === null) return {}
+      out.add(dir)
+    }
+    return { keyedUnder: [...out] }
+  }
+
+  /**
    * Upstream `id`'s project and declared outputs, or undefined: its files on
    * the worker it ran on are no dependant's stray or edit (`RunOrder.made`).
    */
@@ -1747,7 +1777,7 @@ export class Orchestrator extends RunReport<Worker> {
         ...(made.length === 0 ? {} : { made }),
         ...direct(nodes, req.taskId),
         ...(req.rewrites === undefined ? {} : { rewrites: req.rewrites }),
-        ...keyedUnder(nodes, req.taskId, job.up, this.o.root),
+        ...this.keyedUnder(nodes, req.taskId, job.up),
         nested: node === undefined ? [] : wallsOf(node, this.o.root),
         command: withForwardArgs(req.command, req.forwardArgs),
         cwd: path.relative(this.o.root, req.cwd),
@@ -3251,28 +3281,6 @@ function direct(
   }
   add(id)
   return out.size === 0 ? {} : { direct: [...out] }
-}
-
-/**
- * The projects whose files the key of `id` may fold, workspace-relative: its
- * own and its upstreams'. None said where one names workspace files.
- */
-function keyedUnder(
-  nodes: ReadonlyMap<string, TaskNode> | undefined,
-  id: string,
-  up: ReadonlySet<string> | undefined,
-  root: string,
-): { keyedUnder?: string[] } {
-  const out = new Set<string>()
-  for (const t of [id, ...(up ?? upstream(nodes, id))]) {
-    const n = nodes?.get(t)
-    if (n === undefined) return {}
-    const { inputs, outputs } = n.config
-    if ((inputs?.workspaceFiles?.length ?? 0) + (outputs?.workspaceFiles?.length ?? 0) > 0)
-      return {}
-    out.add(path.relative(root, n.projectDir))
-  }
-  return { keyedUnder: [...out] }
 }
 
 /** Whether worker `a` takes tasks of `need`'s platform. */

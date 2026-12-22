@@ -568,7 +568,9 @@ export default { plugins: [dte({ relay: ${JSON.stringify(relay.url)} })] }
     await read
     const all = out + (await new Response(p.stderr).text())
     expect(all.split(line).length - 1).toBe(1)
-    expect(all).not.toMatch(/warnings? above/)
+    // The one is its missing remote cache.
+    expect(all).toMatch(/ 1 warning above/)
+    expect(all).toContain('this run has no remote cache')
   } finally {
     await relay.stop()
   }

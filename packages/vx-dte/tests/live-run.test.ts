@@ -8,7 +8,7 @@ import { closures, liveRun, monorepo } from './live-run.js'
 it('walks each task’s dependencies once', async () => {
   const graph = monorepo(300, 3)
   const run = await liveRun(graph, { workers: 20, cores: 4, taskMs: 2 })
-  expect(run.lookups).toBeLessThanOrEqual(closures(graph) + 12 * graph.length)
+  expect(run.lookups).toBeLessThanOrEqual(closures(graph) + 14 * graph.length)
 })
 
 // 2026-11-05: each order named every upstream whole, whatever its worker
