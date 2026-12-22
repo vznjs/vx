@@ -181,4 +181,61 @@ describe('restore-path git spawns', () => {
     },
     TIMEOUT,
   )
+
+  // Git names nothing in a folder it ignores whole, so a write there moves no
+  // listing: 200 packages listed theirs 5 times each, 1,000 `git ls-files` in a
+  // cold run (2026-12-22).
+  it(
+    'an ignored folder generated inside src/ lists no project again',
+    async () => {
+      const { root } = fixture
+      await writeFile(path.join(root, '.gitignore'), 'gen\n')
+      for (const name of ['a', 'b']) {
+        const dir = path.join(root, 'packages', name)
+        await mkdir(path.join(dir, 'src'), { recursive: true })
+        await writeFile(path.join(dir, 'package.json'), JSON.stringify({ name, version: '0.0.0' }))
+        await writeFile(path.join(dir, 'schema'), 'v1')
+        await writeFile(path.join(dir, 'src', 'in.txt'), 'v1')
+        await writeFile(
+          path.join(dir, 'vx.config.mjs'),
+          `export default {
+      tasks: {
+        codegen: {
+          exec: { command: 'mkdir -p src/gen && cat schema > src/gen/a' },
+          inputs: { files: ['schema'] }, outputs: { files: ['src/gen/**'] }, cache: true,
+        },
+        build: {
+          dependsOn: ['codegen'],
+          exec: { command: 'cat src/gen/a' },
+          inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true,
+        },
+        test: {
+          dependsOn: ['build'],
+          exec: { command: 'echo ran >> ../../.stamp-${name}' },
+          inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true,
+        },
+      },
+    }
+    `,
+        )
+      }
+      await lock(root)
+      const listedAgain = async (): Promise<string[]> =>
+        (await readFile(fixture.gitLog, 'utf8')).split('\n').filter((l) => l.includes('--others'))
+      // Cold, then restored over a deleted folder.
+      expect(await vx(fixture, true)).toBe(0)
+      expect(await listedAgain()).toEqual([])
+      for (const p of ['a', 'b'])
+        await rm(path.join(root, 'packages', p, 'src/gen'), { recursive: true })
+      expect(await vx(fixture, true)).toBe(0)
+      expect(await listedAgain()).toEqual([])
+      expect(await stampLines(fixture, 'a')).toBe(1)
+      // A file added beside it is still an input.
+      await writeFile(path.join(root, 'packages/a/src/new.txt'), 'n')
+      expect(await vx(fixture, true)).toBe(0)
+      expect(await stampLines(fixture, 'a')).toBe(2)
+      expect(await stampLines(fixture, 'b')).toBe(1)
+    },
+    TIMEOUT,
+  )
 })

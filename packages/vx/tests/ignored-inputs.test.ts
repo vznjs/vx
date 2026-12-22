@@ -475,3 +475,31 @@ it(
   },
   TIMEOUT,
 )
+
+// Written by a task that says nothing of it, a `.gitignore` left the folder
+// it had ignored out of every later key.
+it('a .gitignore an unsaid write changed stops vouching for an ignored output', async () => {
+  const at = await makeWorkspace({ prefix: 'vx-rules-' })
+  try {
+    await Bun.write(path.join(at, 'app/.gitignore'), 'gen/\n')
+    for (const args of [
+      ['init', '-q'],
+      ['add', '-A'],
+      ['commit', '-qm', 'x'],
+    ])
+      gitIn(at)(...args)
+    await Bun.sleep(100)
+    const cache = new GitFilesCache()
+    cache.setIgnored(at, ['app/gen/'])
+    cache.enumeratedAtMs = Date.now()
+    cache.ignoredOutputs = new Set(['app/gen/**'])
+    expect(cache.underIgnoredOutput('app/gen/a.ts')).toBe(true)
+    cache.delete(path.join(at, 'app'))
+    expect(cache.underIgnoredOutput('app/gen/a.ts')).toBe(true)
+    await Bun.write(path.join(at, 'app/.gitignore'), '\n')
+    cache.delete(path.join(at, 'app'))
+    expect(cache.underIgnoredOutput('app/gen/a.ts')).toBe(false)
+  } finally {
+    await rm(at, { recursive: true, force: true })
+  }
+})

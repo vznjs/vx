@@ -739,8 +739,10 @@ export function splitNegations(globs: readonly string[]): { positive: string[]; 
 export function outputMatcher(globs: readonly string[]): (rel: string) => boolean
 // What no output glob selects in `scope`: the project root's `.git`, `.vx`
 // and `vx.lock.json` (the workspace's: every project's `vx.lock.json`), and
-// a `node_modules` unless a glob names it or, in a project, it is under
-// the literal directory of a glob that matches it (`.output/**`)
+// a `node_modules` unless a glob names it or it is under the literal
+// directory of a glob that matches it (`.output/**`), for a workspace glob
+// one that holds no project (`setProjectRels`, set as a run loads them)
+export function setProjectRels(workspaceRoot: string, rels: readonly string[]): void
 export function outputExcluded(
   globs: readonly string[],
   scope: 'project' | 'workspace',

@@ -44,7 +44,7 @@ The cache key for one task is a **16-hex xxHash3 digest**, seed-chained
 over (in order):
 
 1. **`CACHE_VERSION`** — the key-derivation sentinel
-   (currently `'vx-cache-v56'`, in `src/cache/key-fold.ts`). Bumped when
+   (currently `'vx-cache-v57'`, in `src/cache/key-fold.ts`). Bumped when
    the key derivation or the artifact container changes, or stored bytes
    are wrong under an unchanged key. See
    [§ Bumping CACHE_VERSION](#bumping-cache_version). The **vx version**
@@ -338,7 +338,9 @@ add` under a clean filter (`core.autocrlf=true`, a `text` rule)
     outright does: a literal (`.env.local`, `gen`), or a glob whose fixed
     prefix git ignores (`dist/**`, or a `gen` whose every file it
     ignores, where it lists nothing), walked on disk under that prefix
-    only (2026-10-16). Such a file is hashed from disk with the
+    only (2026-10-16). Each entry answers for itself: in
+    `['**', 'gen/*.ts']` the second one takes `gen/a.ts`, and `**` takes
+    nothing git ignores there. Such a file is hashed from disk with the
     blob formula an untracked file gets, and is never stored or
     restored. `--affected` reflects only what git sees, so an edit to
     one never selects a task on its own (as in Nx); `vx watch` re-runs
@@ -1136,7 +1138,10 @@ write by its bytes:
 ``[vx] app#build: `packages/lib/src/a.ts`, an input of lib#build, changed
 after that task's key was taken — …``, naming the run's task that may
 have written it. A write in that moment's own tick is judged by its
-bytes. A write no window covers (a task writing into another project, an
+bytes. A branch switched and switched back while the task ran (`git checkout`,
+`git stash` and `git stash pop`) can leave every file as it was: where a folder the globs
+reach changed and git's `HEAD` or stash moved since the listing, the
+entry is withheld as for a new file. A write no window covers (a task writing into another project, an
 editor) is found once the graph is done: one sweep `lstat`s every input
 under a save this run made, each file once and all at once on the thread
 pool (one at a time held the site's 9,603-task cold run's end ~105 ms,
@@ -1378,7 +1383,10 @@ build's own, Nitro's `.output/server/node_modules/**` under `.output/**`
 or Next standalone's under `.next/standalone/**`, is saved, restored and
 cleaned like the rest (until 2026-11-12 the save dropped it, and a hit
 restored a server missing its imports); a project's installed one, reached
-only by a wildcard (`**/*.js`) or by any `workspaceFiles` glob, never is.
+only by a wildcard (`**/*.js`), never is. A `workspaceFiles` glob owns those under its
+literal directory too (`dist/apps/web/**`), unless a project lies at or
+below that directory: `packages/web/**/*.js` would clean installed packages
+(until v57 it owned none, and a hit restored a server without its packages).
 Until 2026-09-27 `**/*.js` cleaned every
 installed `.js`, and a `workspaceFiles` output glob reached even `.git`.
 No clean deletes a file git tracks (2026-10-14). Under an output
@@ -1418,8 +1426,10 @@ lists the committed files it leaves; after a passing run, one lstat each
 says whether one is gone (none, and no stat, for outputs git tracks
 nothing under). Under `outputs.clean: false` the first attempt cleans
 nothing, so no list is taken: that opt-out keeps this gap.
-A committed file under `outputs.workspaceFiles` is keyed only where
-`inputs.workspaceFiles` reaches it. Until then the
+A committed file under `outputs.workspaceFiles` is keyed the same way, by
+its index OID beside the task's inputs, and `--affected` selects the task
+for an edit to one: left out until v57, a hit wrote the saved bytes over
+a newer commit or a hand edit. Until 2026-10-14 the
 clean deleted a committed file under an output, and a reader with no edge
 to its producer failed naming only the file (vueuse's
 `metadata/index.json`). Untracked files under the glob are cleaned as
@@ -2316,7 +2326,11 @@ file, symlink, FIFO, socket and device the output globs cover (a link is unlinke
 followed). An output directory that is a symlink (`dist -> real-out`) is
 followed by the clean as by the save and restore, named by a glob
 (`dist/**`) or a literal (`dist`) alike, so its target is the
-output and an entry holds only what its run wrote; one that
+output and an entry holds only what its run wrote. Where its target is an output
+of the task under its own name (`current -> rel/2` beside `rel/**`), a link
+an entry names (`current`) is stored as the link: followed, a hit wrote one
+version's files into another's folder (until v57). Where the other entries
+name only part of the target (`rel/*.txt`), the link is followed. One that
 resolves outside the project refuses the task, naming the link, and
 nothing is deleted through it; so does one, in either scope, that
 resolves into a directory an entry of the task's own `inputs.files` or
@@ -2334,8 +2348,9 @@ resolves into the root's own `.git` (any case) or its `.vx`: for the root
 project and `outputs.workspaceFiles` those are inside, and `dist -> .git`
 under `dist/**` had the clean delete the repository. A recorded row
 reached through such a link is never removed either. The clean prunes the directories it emptied (before a miss it keeps
-the directory a wildcard glob is rooted at, `dist` for `dist/**`, as the
-task writes there; a glob with no fixed directory, Turbo's `**/dist/**`,
+the directory a wildcard glob is rooted at, `dist` for `dist/**`, which may
+be mounted or watched, and removes one named itself, `dist` or `dist/`,
+unless it is a mount; a glob with no fixed directory, Turbo's `**/dist/**`,
 prunes the directories it matches, so `dist/old` goes and `dist` stays:
 until 2026-11-23 it pruned none, a miss saved the emptied `dist/old` as
 an output and a stray tree there made every later hit restore), so a task whose
@@ -3086,6 +3101,11 @@ breaking footer).
   `invocations` gained `aborted_count`, the tasks `--fail-fast` killed,
   which have no `runs` row: `vx last` read such a run as fewer tasks than
   its footer, and said nothing of them. The index resets once.
+- **`CACHE_VERSION` v56 → v57** (2026-12-22), `SCHEMA_VERSION` unmoved:
+  stored bytes wrong under a key the change does not move. An output that
+  is a link into the task's other outputs (`current -> rel/2`) was stored as a copy of
+  its files, and an `outputs.workspaceFiles` folder without the
+  `node_modules` its build wrote; a v56 entry may be either.
 - **`SCHEMA_VERSION` v57 → v58** (2026-11-23), `CACHE_VERSION` unmoved:
   `failures` gained `dir`, the failed task's project directory, so
   `vx last --format json` says where its output's relative paths start.

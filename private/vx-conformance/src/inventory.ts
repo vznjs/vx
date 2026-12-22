@@ -16,6 +16,9 @@ export const VERDICTS: Record<Verdict, string> = {
 
 export const INVENTORY: Record<Verdict, string[]> = {
   pending: [
+    'input-key-gaps',
+    'root-outputs',
+    'worktree-resave',
     'abort',
     'aborted-outcome',
     'absent-input',
@@ -1076,6 +1079,9 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'vx-servers/worker-url',
   ],
   internal: [
+    'git-calls-flat',
+    'list-inputs-ahead',
+    'watch-clock-back',
     'added-input-known-folder',
     'added-input-own-outputs',
     'added-input-subdirs',

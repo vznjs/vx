@@ -8,7 +8,7 @@
 
 import type { Database } from 'bun:sqlite'
 import { lazyStatement, isIndexFull, isIndexLocked } from '../index-db/index.js'
-import { lstatSync, readlinkSync } from 'node:fs'
+import { lstatSync, readlinkSync, statSync } from 'node:fs'
 import { open } from 'node:fs/promises'
 import path from 'node:path'
 
@@ -20,13 +20,22 @@ import { isPermissionError, UserError } from '../util/index.js'
  * vouches no OID for (LFS and other filtered files, untracked ones) held
  * every byte at once, ~650 MiB over the floor for four 150 MiB files.
  */
-const STREAM_HASH_BYTES = 8 * 1024 * 1024
+const STREAM_HASH_BYTES = 256 * 1024
 /** Files hashed at once in a batch: a run's misses, each up to one stream's buffers. */
 const HASH_WIDTH = 32
+interface FileHashRow {
+  mtime_ms: number
+  size_bytes: number
+  ctime_ms: number
+  ino: number
+  content_hash: string
+}
+
 /** What one streamed file holds at a time. */
 const STREAM_CHUNK_BYTES = 1024 * 1024
 
 export class FileHashStore {
+  private readonly met = new Map<string, FileHashRow>()
   private readonly selectFileHash: ReturnType<Database['prepare']>
   private readonly upsertFileHash: ReturnType<Database['prepare']>
   private objectFormat: 'sha1' | 'sha256' | null = null
@@ -209,22 +218,19 @@ export class FileHashStore {
     // this reason. Both fields come from the stat we already took.
     const ctimeMs = Math.floor(st.ctimeMs)
     const ino = Number(st.ino)
-    const row = this.selectFileHash.get(filePath) as
-      | {
-          mtime_ms: number
-          size_bytes: number
-          ctime_ms: number
-          ino: number
-          content_hash: string
-        }
-      | undefined
-    if (
-      row &&
-      row.mtime_ms === mtimeMs &&
-      row.size_bytes === size &&
-      row.ctime_ms === ctimeMs &&
-      row.ino === ino
-    ) {
+    const same = (r: FileHashRow | null | undefined): r is FileHashRow =>
+      r != null &&
+      r.mtime_ms === mtimeMs &&
+      r.size_bytes === size &&
+      r.ctime_ms === ctimeMs &&
+      r.ino === ino
+    // A row that matched once is asked of memory next: 1,600 test tasks over
+    // 1,600 sources asked SQLite 2.5 million times. The stat still decides.
+    const met = this.met.get(filePath)
+    if (same(met)) return fileIdentity(mode, met.content_hash)
+    const row = this.selectFileHash.get(filePath) as FileHashRow | null
+    if (same(row)) {
+      this.met.set(filePath, row)
       return fileIdentity(mode, row.content_hash)
     }
     const ch = await this.hashFileFromDisk(filePath)
@@ -380,6 +386,22 @@ export class FileHashStore {
     return out
   }
 
+  private reading = 0
+  private readonly waiting: (() => void)[] = []
+
+  /** `readHash`, at most HASH_WIDTH files at once: a key asks for all of its files together. */
+  private async hashFileFromDisk(filePath: string): Promise<string> {
+    if (this.reading >= HASH_WIDTH) await new Promise<void>((go) => this.waiting.push(go))
+    else this.reading++
+    try {
+      return await this.readHash(filePath)
+    } finally {
+      const next = this.waiting.shift()
+      if (next === undefined) this.reading--
+      else next()
+    }
+  }
+
   /**
    * Git blob OID of the file's bytes:
    * `hex(HASH("blob " + byteLength + "\0" + content))`, where HASH is
@@ -387,11 +409,13 @@ export class FileHashStore {
    * the same value the index stores. Computed in-process — no git
    * spawn per file.
    */
-  private async hashFileFromDisk(filePath: string): Promise<string> {
+  private async readHash(filePath: string): Promise<string> {
     let bytes: Uint8Array
     try {
       const file = Bun.file(filePath)
-      const size = file.size
+      // Not `file.size`: 0 when the stat fails, and `bytes()` then answers an
+      // empty file, whose digest the memo kept under the file's real stat.
+      const size = statSync(filePath).size
       if (size > STREAM_HASH_BYTES) {
         const streamed = await this.hashStream(filePath, size)
         if (streamed !== undefined) return streamed
@@ -409,6 +433,9 @@ export class FileHashStore {
     return this.hashBytes(bytes, filePath)
   }
 
+  /** Free buffers of `hashStream`, at most one per file hashed at once. */
+  private readonly buffers: Buffer[] = []
+
   /**
    * `hashBytes` of `file` read a chunk at a time. The blob header names the
    * size before the bytes, so a file that grew or shrank under the read
@@ -418,8 +445,9 @@ export class FileHashStore {
     const hasher = new Bun.CryptoHasher(this.objectFormat ?? this.detectObjectFormat(filePath))
     hasher.update(`blob ${size}\0`)
     // One buffer reused: a Bun.file stream read ahead ~40 MiB a file.
-    const buf = Buffer.allocUnsafe(STREAM_CHUNK_BYTES)
     const fh = await open(filePath, 'r')
+    // Reused across files: one a file was freed only by a later collection.
+    const buf = this.buffers.pop() ?? Buffer.allocUnsafe(STREAM_CHUNK_BYTES)
     try {
       let read = 0
       for (;;) {
@@ -431,6 +459,7 @@ export class FileHashStore {
       }
       return read === size ? hasher.digest('hex') : undefined
     } finally {
+      this.buffers.push(buf)
       await fh.close()
     }
   }

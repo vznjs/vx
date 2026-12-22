@@ -35,7 +35,7 @@ const ENUMERATION = [
   // The blob sizes a cold cache has not learned (A-60).
   '--no-optional-locks cat-file --batch-check=%(objectname) %(objectsize)',
   // A fresh checkout's index is racily clean: refreshed once, in a copy.
-  '--no-optional-locks update-index -q --refresh',
+  '--no-optional-locks update-index -q --refresh --force-write-index',
 ]
 
 describe('git spawns on a cold run', () => {

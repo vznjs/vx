@@ -12,6 +12,7 @@ import {
   type OutputDirRow,
   type OutputFileRow,
   type OutputIndex,
+  rowPath,
   type StampProbe,
 } from './output-index.js'
 import { STAT_FIELDS, StatThread } from './stat-thread.js'
@@ -46,6 +47,7 @@ export interface StoreMemo {
     holds?: (files: readonly string[]) => boolean,
   ): Promise<void>
   recordOutputStamps(hash: string, projectDir: string, workspaceRoot: string): void
+  settleResaved(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined
   stampUnstored(
     hash: string,
     projectDir: string,
@@ -292,11 +294,46 @@ export class LocalMemo implements StoreMemo {
     return this.outputs.recordOutputDirs(hash, projectDir, prefixes, holds)
   }
 
+  /**
+   * Whether the stored entry's files hold the bytes these rows' files have
+   * here; the store sets it. Asked only where another checkout re-saved a key.
+   */
+  storedHere:
+    | ((
+        hash: string,
+        rows: readonly OutputFileRow[],
+        fileOf: (rel: string) => string,
+      ) => Promise<boolean>)
+    | undefined
+
   /** Stamp `hash`'s output rows once a save or restore left the tree equal to the entry. */
   recordOutputStamps(hash: string, projectDir: string, workspaceRoot: string): void {
     const dated = this.datedMtimes.get(hash)
     this.datedMtimes.delete(hash)
-    this.outputs.recordOutputStamps(hash, projectDir, workspaceRoot, dated)
+    const own = this.outputs.recordOutputStamps(hash, projectDir, workspaceRoot, dated)
+    if (own !== undefined) this.resaved.set(hash, own)
+  }
+
+  /** The rows this process saved of keys another checkout re-saved since, until `settleResaved`. */
+  private readonly resaved = new Map<string, readonly OutputFileRow[]>()
+
+  /**
+   * After `recordOutputStamps`: where another checkout re-saved `hash` since
+   * this one's save, its files are stamped once the entry's bytes prove to be
+   * theirs. Undefined, as a rule: nothing to compare.
+   */
+  settleResaved(
+    hash: string,
+    projectDir: string,
+    workspaceRoot: string,
+  ): Promise<void> | undefined {
+    const own = this.resaved.get(hash)
+    if (own === undefined) return undefined
+    this.resaved.delete(hash)
+    const fileOf = (rel: string): string => rowPath(rel, projectDir, workspaceRoot)
+    return this.storedHere?.(hash, own, fileOf).then((same) => {
+      if (same) this.outputs.stampOwnRows(hash, own, projectDir, workspaceRoot)
+    })
   }
 
   /** In memory only: see `OutputIndex.stampUnstored`. */

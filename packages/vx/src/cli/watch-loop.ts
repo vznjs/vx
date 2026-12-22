@@ -4,7 +4,13 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { FILE_HASH_RACY_MS, fsClockNow, racyWindowMs } from '../memo/index.js'
+import {
+  FILE_HASH_RACY_MS,
+  clockOffset,
+  fsClockNow,
+  racyWindowMs,
+  sourceClockDir,
+} from '../memo/index.js'
 import { namedIgnoredReach, repoFacts } from '../cache/index.js'
 import {
   type CommandWindows,
@@ -118,6 +124,8 @@ const debounceMs = (): number => limitSetting('VX_WATCH_DEBOUNCE', DEBOUNCE_MS)
 export interface InitialRun {
   /** Its start, on the mtime clock (`fsClockNow`). */
   readonly from: number
+  /** The clock's offset then (`onClockNow`). */
+  readonly offset: number
   /** Its commands' windows: a write inside one may be the run's own. */
   readonly windows: CommandWindows
   /** The lock as it read it (`lockStamp`). */
@@ -241,6 +249,8 @@ class WatchLoop {
   // The watched set as of the last cycle: `rearm` replaces these after an
   // event that can change it, and every filter below reads the current one.
   private cacheDir: string
+  /** Where the watch reads the sources' clock (`sourceClockDir`). */
+  private readonly clockIn: string
   private workspaceWide: boolean
   private projectDirs: readonly string[]
   private workspaceInputs: readonly string[]
@@ -369,6 +379,7 @@ class WatchLoop {
     const workspaceRoot = args.workspaceRoot
     this.workspaceRoot = workspaceRoot
     this.cacheDir = args.cacheDir
+    this.clockIn = sourceClockDir(args.cacheDir, args.workspaceRoot)
     this.workspaceWide = args.workspaceWide
     this.projectDirs = args.projectDirs
     this.workspaceInputs = args.workspaceInputs
@@ -408,11 +419,11 @@ class WatchLoop {
     // replaces the filter.
     this.pool = new WatcherPool((dir, rel) => this.isIgnoredPath(dir, rel, true), args.poll)
     /** The instant the watchers go live, on the mtime clock (see `fsClockNow`): a path last modified before it is the initial run's, not an edit. */
-    const armedAt = fsClockNow(this.cacheDir)
+    const armedAt = fsClockNow(this.clockIn)
     this.changes = new ChangeJudge({
       workspaceRoot,
       armedAt,
-      clock: () => fsClockNow(this.cacheDir),
+      clock: () => fsClockNow(this.clockIn),
       // A server this cycle started is the cycle's too: after a cycle whose
       // server was stopped mid-boot, the next one's boot writes had no server
       // to own them, each started a cycle, and the server restarted forever.
@@ -632,7 +643,7 @@ class WatchLoop {
   private failedCycle(message: string, start: number): void {
     // A new cause, or one an edit met, starts the waits over.
     if (!this.changes.retry || message !== this.lastFailure) this.retryDelay = RETRY_FIRST_MS
-    this.changes.failed = { start, end: fsClockNow(this.cacheDir) }
+    this.changes.failed = { start, end: fsClockNow(this.clockIn) }
     this.lastFailure = message
     this.retryLater()
   }
@@ -702,7 +713,8 @@ class WatchLoop {
           // after the arm is its own, as a later cycle's is. Unset, a server
           // booting behind the arm that wrote a git-ignored file beside a task
           // with no inputs ran one more cycle, which restarted the server.
-          changes.lastCycle = { start: this.args.initialRun.from, end: Date.now() }
+          const { from, offset } = this.args.initialRun
+          changes.lastCycle = { start: from, end: Date.now(), offset }
           if (initial.failed !== undefined)
             this.failedCycle(initial.failed, this.args.initialRun.from)
           const { keys } = initial
@@ -806,7 +818,8 @@ class WatchLoop {
     restartTimings()
     // On the mtime clock, as the arm is: from `Date.now()` the run's own write
     // within a tick read as an edit.
-    const start = fsClockNow(this.cacheDir)
+    const start = fsClockNow(this.clockIn)
+    const offset = clockOffset()
     // A server whose task is unchanged stays up: the cycle rebuilds its deps
     // and the dev tool reloads. The run stops the others before its graph.
     const before = this.held
@@ -839,7 +852,7 @@ class WatchLoop {
     // What this cycle did not take (a server whose task did not run).
     await before?.stop()
     if (cycle.refused !== undefined) sayNotice('error', 'vx watch', cycle.refused)
-    changes.lastCycle = { start, end: Date.now() }
+    changes.lastCycle = { start, end: Date.now(), offset }
     return undefined
   }
 

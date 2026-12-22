@@ -89,12 +89,15 @@ export async function workspaceGlobOwners(
   // selects any task declaring the list; an untracked one only a task whose
   // outputs it is not.
   const byList = new Map<string, { tracked: boolean; loose: string[] }>()
-  const matchesOf = (ws: readonly string[]) => {
-    const key = ws.join('\0')
+  const matchesOf = (ws: readonly string[], outs: readonly string[] = []) => {
+    const key = `${ws.join('\0')}\n${outs.join('\0')}`
     let found = byList.get(key)
     if (found !== undefined) return found
     found = { tracked: false, loose: [] }
-    const probe = { inputs: { files: [], workspaceFiles: ws } } as unknown as TaskConfig
+    const probe = {
+      inputs: { files: [], workspaceFiles: ws },
+      outputs: { files: [], workspaceFiles: outs },
+    } as unknown as TaskConfig
     for (const rel of changed) {
       const loose = untracked.has(rel)
       if (!declaresInput(probe, null, rel, dirLinks.has(rel))) continue
@@ -110,15 +113,20 @@ export async function workspaceGlobOwners(
   const declaresMatch = (config: ProjectConfig, projectAbs: string): boolean => {
     let projectDir: string | undefined
     for (const task of Object.values(config.tasks ?? {})) {
-      const ws = task.inputs?.workspaceFiles
-      if (ws === undefined || ws.length === 0) continue
+      if (task.inputs === undefined) continue
+      const ws = task.inputs.workspaceFiles ?? []
+      // A committed file under its root outputs is in its key too.
+      const outs = task.outputs?.workspaceFiles
+      if (ws.length === 0 && (outs === undefined || outs.length === 0)) continue
       const input = (rel: string): boolean => {
         const loose = untracked.has(rel)
         if (loose) projectDir ??= relPosix(root, projectAbs)
         return declaresInput(task, null, rel, dirLinks.has(rel), loose, projectDir)
       }
       // A hand-edited lock entry that is no list is asked path by path.
-      const found = Array.isArray(ws) ? matchesOf(ws) : { tracked: changed.some(input), loose: [] }
+      const found = Array.isArray(ws)
+        ? matchesOf(ws, outs)
+        : { tracked: changed.some(input), loose: [] }
       if (found.tracked || found.loose.some(input)) return true
       if (nested.some((dir) => workspaceFilesReachInto(task, dir))) return true
     }

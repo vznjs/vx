@@ -6,7 +6,7 @@
 import { chmod, mkdir, mkdtemp, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import { statSync } from 'node:fs'
 import { indexDb, Cache } from '../src/cache/index.js'
 import { FILE_HASH_RACY_MS } from '../src/memo/index.js'
@@ -298,5 +298,64 @@ describe('file_hashes retention', () => {
     expect(paths()).toEqual(['/gone/old', '/kept/fresh'])
     await cache.prune({ olderThanMs: 0 })
     expect(paths()).toEqual(['/kept/fresh'])
+  })
+})
+
+describe('Cache.hashFile', () => {
+  // A key asked for all of its files at once, and held every byte of them:
+  // 2,000 images of 1 MB took 1.6 GB.
+  it('reads a bounded number of files at once, whoever asks', async () => {
+    const files = Array.from({ length: 200 }, (_, i) => path.join(dir, `f${i}`))
+    await Promise.all(files.map((f) => writeFile(f, f)))
+    const real = Bun.file
+    let open = 0
+    let most = 0
+    const spy = spyOn(Bun, 'file').mockImplementation(((p: string) => {
+      const file = real(p)
+      return {
+        size: file.size,
+        bytes: async () => {
+          most = Math.max(most, ++open)
+          await Bun.sleep(1)
+          open--
+          return file.bytes()
+        },
+      }
+    }) as unknown as typeof Bun.file)
+    try {
+      const digests = await Promise.all(files.map((f) => cache.memo.hashFile(f)))
+      expect(new Set(digests).size).toBe(files.length)
+    } finally {
+      spy.mockRestore()
+    }
+    expect(most).toBeGreaterThan(1)
+    expect(most).toBeLessThanOrEqual(32)
+  })
+
+  // `Bun.file(p).size` is 0 when the disk fails that one look, and `bytes()`
+  // then answers an empty file: its digest was kept under the file's real stat.
+  it('never takes a failed look at the size for an empty file', async () => {
+    const file = path.join(dir, 'a.txt')
+    await aged(file, 'content')
+    const real = Bun.file
+    const spy = spyOn(Bun, 'file').mockImplementation(((p: string) => {
+      const f = real(p)
+      let looked = false
+      return {
+        get size() {
+          looked = true
+          return 0
+        },
+        bytes: async () => (looked ? new Uint8Array() : f.bytes()),
+      }
+    }) as unknown as typeof Bun.file)
+    let first: string
+    try {
+      first = await cache.memo.hashFile(file)
+    } finally {
+      spy.mockRestore()
+    }
+    expect(first).toBe(cache.memo.hashBytes(new TextEncoder().encode('content'), file))
+    expect(await cache.memo.hashFile(file)).toBe(first)
   })
 })

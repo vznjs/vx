@@ -1264,14 +1264,14 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 2018,
-        "can": 2018,
-        "of": 2087
+        "pass": 2026,
+        "can": 2026,
+        "of": 2095
       },
       "correctness": {
-        "pass": 1678,
-        "can": 1678,
-        "of": 1739
+        "pass": 1686,
+        "can": 1686,
+        "of": 1747
       },
       "efficiency": {
         "pass": 340,
@@ -1299,14 +1299,14 @@
         "of": 155
       },
       "inputs": {
-        "pass": 487,
-        "can": 487,
-        "of": 500
+        "pass": 490,
+        "can": 490,
+        "of": 503
       },
       "outputs": {
-        "pass": 321,
-        "can": 321,
-        "of": 332
+        "pass": 326,
+        "can": 326,
+        "of": 337
       },
       "config": {
         "pass": 32,
@@ -1331,14 +1331,14 @@
     },
     "turbo": {
       "all": {
-        "pass": 1347,
-        "can": 1756,
-        "of": 2087
+        "pass": 1353,
+        "can": 1764,
+        "of": 2095
       },
       "correctness": {
-        "pass": 1101,
-        "can": 1427,
-        "of": 1739
+        "pass": 1107,
+        "can": 1435,
+        "of": 1747
       },
       "efficiency": {
         "pass": 246,
@@ -1366,14 +1366,14 @@
         "of": 155
       },
       "inputs": {
-        "pass": 348,
-        "can": 480,
-        "of": 500
+        "pass": 350,
+        "can": 483,
+        "of": 503
       },
       "outputs": {
-        "pass": 242,
-        "can": 318,
-        "of": 332
+        "pass": 246,
+        "can": 323,
+        "of": 337
       },
       "config": {
         "pass": 27,
@@ -1398,14 +1398,14 @@
     },
     "nx": {
       "all": {
-        "pass": 1388,
-        "can": 1802,
-        "of": 2087
+        "pass": 1390,
+        "can": 1810,
+        "of": 2095
       },
       "correctness": {
-        "pass": 1107,
-        "can": 1461,
-        "of": 1739
+        "pass": 1109,
+        "can": 1469,
+        "of": 1747
       },
       "efficiency": {
         "pass": 281,
@@ -1433,14 +1433,14 @@
         "of": 155
       },
       "inputs": {
-        "pass": 363,
-        "can": 500,
-        "of": 500
+        "pass": 364,
+        "can": 503,
+        "of": 503
       },
       "outputs": {
-        "pass": 230,
-        "can": 317,
-        "of": 332
+        "pass": 231,
+        "can": 322,
+        "of": 337
       },
       "config": {
         "pass": 19,
@@ -1465,14 +1465,14 @@
     },
     "vite-task": {
       "all": {
-        "pass": 985,
-        "can": 1355,
-        "of": 2087
+        "pass": 990,
+        "can": 1363,
+        "of": 2095
       },
       "correctness": {
-        "pass": 826,
-        "can": 1137,
-        "of": 1739
+        "pass": 831,
+        "can": 1145,
+        "of": 1747
       },
       "efficiency": {
         "pass": 159,
@@ -1500,14 +1500,14 @@
         "of": 155
       },
       "inputs": {
-        "pass": 315,
-        "can": 481,
-        "of": 500
+        "pass": 317,
+        "can": 484,
+        "of": 503
       },
       "outputs": {
-        "pass": 214,
-        "can": 317,
-        "of": 332
+        "pass": 217,
+        "can": 322,
+        "of": 337
       },
       "config": {
         "pass": 21,
@@ -1532,14 +1532,14 @@
     },
     "nix": {
       "all": {
-        "pass": 1074,
-        "can": 1374,
-        "of": 2087
+        "pass": 1081,
+        "can": 1382,
+        "of": 2095
       },
       "correctness": {
-        "pass": 924,
-        "can": 1182,
-        "of": 1739
+        "pass": 931,
+        "can": 1190,
+        "of": 1747
       },
       "efficiency": {
         "pass": 150,
@@ -1567,14 +1567,14 @@
         "of": 155
       },
       "inputs": {
-        "pass": 348,
-        "can": 437,
-        "of": 500
+        "pass": 351,
+        "can": 440,
+        "of": 503
       },
       "outputs": {
-        "pass": 240,
-        "can": 324,
-        "of": 332
+        "pass": 244,
+        "can": 329,
+        "of": 337
       },
       "config": {
         "pass": 16,
@@ -1599,14 +1599,14 @@
     },
     "moon": {
       "all": {
-        "pass": 1224,
-        "can": 1676,
-        "of": 2087
+        "pass": 1228,
+        "can": 1684,
+        "of": 2095
       },
       "correctness": {
-        "pass": 977,
-        "can": 1380,
-        "of": 1739
+        "pass": 981,
+        "can": 1388,
+        "of": 1747
       },
       "efficiency": {
         "pass": 247,
@@ -1634,14 +1634,14 @@
         "of": 155
       },
       "inputs": {
-        "pass": 352,
-        "can": 497,
-        "of": 500
+        "pass": 353,
+        "can": 500,
+        "of": 503
       },
       "outputs": {
-        "pass": 198,
-        "can": 322,
-        "of": 332
+        "pass": 201,
+        "can": 327,
+        "of": 337
       },
       "config": {
         "pass": 25,
@@ -74997,6 +74997,294 @@
         },
         "moon": {
           "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "inputs/new-file-read-beside-a-broken-submodule",
+      "ref": "qrt54s",
+      "category": "inputs",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "A new source file is built although a submodule elsewhere lost its repository",
+      "why": "A submodule’s `.git` names a folder that a cleanup, a half-done clone or a moved checkout can leave missing. `git status` then fails for the whole repository, while git still lists its files. A runner that learns of new files from `git status` alone replays the build from before the new file, green, with no word that git failed.",
+      "from": [
+        "input-key-gaps"
+      ],
+      "outcomes": {
+        "moon": {
+          "status": "pass"
+        },
+        "nix": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "pass"
+        },
+        "vx": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "inputs/file-added-and-gone-mid-run-not-replayed",
+      "ref": "2gmurw",
+      "category": "inputs",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "A source file that comes and goes while a task reads it is not replayed",
+      "why": "Switching to a branch and back while a build runs lets the build read the branch’s files. The key describes the branch it started on. Stored under it, the result replays the other branch’s code on every later run, until someone clears the cache by hand.",
+      "from": [
+        "input-key-gaps"
+      ],
+      "outcomes": {
+        "moon": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/a/out.txt is \"main\\nother\\n\", expected \"main\\n\""
+        },
+        "nix": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/a/out.txt is \"main\\nother\\n\", expected \"main\\n\""
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/a/out.txt is \"main\\nother\\n\", expected \"main\\n\""
+        },
+        "vite-task": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/a/out.txt is \"main\\nother\\n\", expected \"main\\n\""
+        },
+        "vx": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "inputs/non-utf8-root-input-behind-an-uncached-task",
+      "ref": "jbohts",
+      "category": "inputs",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "An edit to a root input whose name is not UTF-8 is seen behind an uncached task too",
+      "why": "A file from an old system may carry a name that is not UTF-8. It is an input like any other. A tool that refuses it on one run and leaves it out on the next replays the old build after an edit, with no word about it.",
+      "from": [
+        "input-key-gaps"
+      ],
+      "outcomes": {
+        "moon": {
+          "status": "fail",
+          "step": 4,
+          "detail": "packages/a/dist/all is \"obad1\", a stale result"
+        },
+        "nix": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "fail",
+          "step": 4,
+          "detail": "packages/a/dist/all is \"obad1\", a stale result"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "pass"
+        },
+        "vx": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "outputs/replay-keeps-an-edit-to-a-committed-page-a-task-updates",
+      "ref": "p8w59e",
+      "category": "outputs",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "A replay keeps a hand edit in a committed page the task updates",
+      "why": "A task writes the generated part of a committed page at the root of the repository, and people write the rest. The page is an input and an output. A replay of the page as it was undoes the edit, committed or not, under a green run.",
+      "from": [
+        "root-outputs"
+      ],
+      "outcomes": {
+        "moon": {
+          "status": "pass"
+        },
+        "nix": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "pass"
+        },
+        "vx": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "outputs/replay-keeps-a-package-page-committed-at-the-root",
+      "ref": "mtnjyg",
+      "category": "outputs",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "A replay never writes over a newer commit of a page a package writes at the root",
+      "why": "A package generates an API page into the root’s `docs`, and the page is committed. Someone corrects the page and commits it. The next run may write the page anew or leave it, but the old page put back from a store loses a commit nobody asked it to touch.",
+      "from": [
+        "root-outputs"
+      ],
+      "outcomes": {
+        "moon": {
+          "status": "pass"
+        },
+        "nix": {
+          "status": "fail",
+          "step": 7,
+          "detail": "docs/api.md is \"v1\\n\", a stale result"
+        },
+        "nx": {
+          "status": "fail",
+          "step": 7,
+          "detail": "docs/api.md is \"v1\\n\", a stale result"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "fail",
+          "step": 7,
+          "detail": "docs/api.md is \"v1\\n\", a stale result"
+        },
+        "vx": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "outputs/node-modules-inside-a-root-output-come-back",
+      "ref": "cmambw",
+      "category": "outputs",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "Packages a build copies into its output folder at the root come back with it",
+      "why": "A server build copies the packages it needs beside itself, into `dist/apps/web/node_modules`. They are the build’s own files. A replay that leaves them out gives back a server that does not start, and says nothing.",
+      "from": [
+        "root-outputs"
+      ],
+      "outcomes": {
+        "moon": {
+          "status": "pass"
+        },
+        "nix": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "fail",
+          "step": 3,
+          "detail": "dist/apps/web/node_modules/dep/index.js is missing, expected \"v1\\n\""
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "pass"
+        },
+        "vx": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "outputs/link-to-the-newest-build-comes-back-as-a-link",
+      "ref": "9wpli1",
+      "category": "outputs",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "A `current` link to the newest build comes back on the build it named",
+      "why": "A build writes `rel/<version>` and points `current` at it, the way a server switches releases. Going back to an older source replays the older build. `current` must then lead to that build. A link left on the newer one, or on a folder that is gone, serves the wrong release or none.",
+      "from": [
+        "root-outputs"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "fail",
+          "step": 7,
+          "detail": "packages/a/current/f is \"2\\n\", expected \"1\\n\""
+        },
+        "vite-task": {
+          "status": "pass"
+        },
+        "nix": {
+          "status": "pass"
+        },
+        "moon": {
+          "status": "fail",
+          "step": 8,
+          "detail": "packages/a/current is not a symlink"
+        }
+      }
+    },
+    {
+      "id": "outputs/folder-copied-into-an-output-lands-in-place-twice",
+      "ref": "r0f2ej",
+      "category": "outputs",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "A build that copies a folder to `dist` gives the same tree every time",
+      "why": "`cp -r src dist` makes `dist` when there is none, and copies into it, as `dist/src`, when there is. The task declares the folder `dist`, so it is gone before each build. Left there empty, the second build ships its files one folder too deep and the page is not found.",
+      "from": [
+        "root-outputs"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/a/dist/a.txt is \"a\\n\", expected \"v2\\n\""
+        },
+        "nx": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/a/dist/a.txt is \"a\\n\", expected \"v2\\n\""
+        },
+        "moon": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/a/dist/a.txt is \"a\\n\", expected \"v2\\n\""
+        },
+        "nix": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/a/dist/a.txt is \"a\\n\", expected \"v2\\n\""
         }
       }
     },

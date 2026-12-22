@@ -15,7 +15,7 @@
 import path from 'node:path'
 import { parseRunArgs, resolveRunOptions, type RunArgs, spacedHint } from './run.js'
 import { refuse, seeHelp } from './help.js'
-import { clockDir, fsClockNow } from '../memo/index.js'
+import { clockDir, clockOffset, fsClockNow, sourceClockDir } from '../memo/index.js'
 import { makeIgnoredCacheDir } from '../cache/index.js'
 import {
   commandWindows,
@@ -226,7 +226,10 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
   // first cycle, and no edit the watch hears fixes it.
   makeIgnoredCacheDir(opts.cacheDir ?? opening.cacheDir)
   const initialRun: InitialRun = {
-    from: fsClockNow(clockDir(opts.cacheDir ?? opening.cacheDir, workspaceRoot)),
+    from: fsClockNow(
+      sourceClockDir(clockDir(opts.cacheDir ?? opening.cacheDir, workspaceRoot), workspaceRoot),
+    ),
+    offset: clockOffset(),
     windows: commandWindows(),
     lock: lockStamp(workspaceRoot),
     index: indexStamp(workspaceRoot),

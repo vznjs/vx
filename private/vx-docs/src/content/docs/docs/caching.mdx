@@ -274,7 +274,7 @@ Every new key adds an entry, and no run deletes one. `vx info` reports the size.
 <Report title={'vx info'}
   sections={[
     { label: 'cache store', items: ['~/.cache/vx/stores/3e72a2ed9be15889', '176 KB'], focus: true },
-    { label: 'cache versions', items: ['keys vx-cache-v56', 'index schema v61'] },
+    { label: 'cache versions', items: ['keys vx-cache-v57', 'index schema v61'] },
     { label: 'cache entries', items: ['13', '9.6 KB'], focus: true },
   ]}
 />
@@ -405,7 +405,9 @@ Every part, in order: [Caching in depth](in-depth/).
 
 <Deeper level="details" title="What happens to outputs">
 
-- Declared outputs are emptied before every run that writes the cache.
+- Declared outputs are cleared before every run.
+- `dist` removes the folder itself, so `cp -r public dist` gives the same tree each time.
+- `dist/**` and `dist/*` remove only what is inside. Write it so for a folder you mount or watch.
 - A hit rewrites only the files that differ from the entry.
 - Then it removes the files the entry does not hold, so `dist/` ends as the cache stored it.
 - A hit that finds the outputs already as stored writes nothing: **up-to-date**.

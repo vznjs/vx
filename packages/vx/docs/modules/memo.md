@@ -49,6 +49,9 @@ export interface StoreMemo {
     holds?: (files: readonly string[]) => boolean,
   ): Promise<void>
   recordOutputStamps(hash: string, projectDir: string, workspaceRoot: string): void
+  // Another checkout re-saved the key since this one's save: this one's files
+  // are stamped once the entry proves to hold their bytes. Undefined otherwise.
+  settleResaved(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined
   stampUnstored(
     hash: string,
     projectDir: string,
@@ -184,9 +187,14 @@ export function racyWindowMs(stampMs: number, windowMs: number): number
 // How far the workspace's file system clock runs behind `Date.now()`
 // (fs-clock.ts): measured once a run from a stamp written in the cache dir
 // (prepare.ts), and every racy window is widened by it when it is past the
-// kernel's 20 ms tick. Set by a test to simulate a lagging file system.
-export function measureFsClockLag(dir: string): void
+// kernel's 20 ms tick. A cache dir on another file system says nothing of
+// the sources' clock, so `workspaceDir` (`.vx`) is then measured too. Set by
+// a test to simulate a lagging file system.
+export function measureFsClockLag(dir: string, workspaceDir?: string): void
 export function setFsClockLag(lagMs: number): void
+// Before each re-check: a machine clock set back since the measure (NTP, a VM
+// resumed) widens every window by the step, so the bytes decide.
+export function noticeClockStep(): void
 
 // "Now" on the clock that stamps the next write (fs-clock.ts): a stamp read
 // off a file written and removed in `dir`, `Date.now()` less the lag when
@@ -200,6 +208,13 @@ export function fsClockNow(dir: string): number
 // stamp) stamps in: the cache dir once made, else `.vx`. The stamp file
 // lives an instant, and a `git add -A` in the committed `.vx` failed on it.
 export function clockDir(cacheDir: string, workspaceRoot: string): string
+// Where `vx watch` takes the moments it dates source edits by: `.vx` when the
+// cache dir is on another file system.
+export function sourceClockDir(cacheDir: string, workspaceRoot: string): string
+// The wall clock less a clock nothing sets, kept beside a moment; `onClockNow`
+// moves the moment back by what the wall clock was set back since.
+export function clockOffset(): number
+export function onClockNow(ms: number, offset: number): number
 // What a stamp's own precision may hide: 1000 ms for a whole-second stamp,
 // 2000 for an even one (FAT), else 0.
 export function stampGrainMs(stampMs: number): number

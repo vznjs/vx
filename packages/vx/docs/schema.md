@@ -1953,7 +1953,7 @@ outputs: {
 | Write            | Means                                              |
 | ---------------- | -------------------------------------------------- |
 | `dist/**`        | everything under `dist`; may match nothing         |
-| `dist`           | the same tree, but `dist` must exist after the run |
+| `dist`, `dist/`  | the folder itself, and it must exist after the run |
 | `dist/index.js`  | this file, which must exist after the run          |
 | `!dist/**/*.tmp` | except temp files: not cleaned, saved or restored  |
 | `[]`             | the task writes no files (`oxlint`, `vitest run`)  |
@@ -1993,7 +1993,14 @@ each path.
 
 **How a path is read.**
 
-- `dist` and `dist/` name the whole tree, as `dist/**` does.
+- `dist` and `dist/` name the folder with everything in it. vx removes it
+  whole before a run, so `cp -r public dist` and `mkdir dist` do the same
+  every time.
+- `dist/**` and `dist/*` name what is inside. vx empties `dist` and leaves
+  the folder standing, for a mount or a program that watches it; copy into
+  it with `cp -r public/. dist`.
+- A `dist` that is a mount, or holds a committed or a `!` file, is emptied of
+  the rest and stays.
 - `dist/` names a folder: a file named `dist` matches nothing, and the task
   fails saying a folder was declared and a file was written.
 - Each alternative of `{dist,types}/` or `{dist/,types/}` names a folder too.
@@ -2007,6 +2014,8 @@ each path.
   `node_modules`: write `node_modules/**` to make it an output.
 - `.output/**` takes `.output/server/node_modules/**`: a `node_modules`
   under a glob's own literal folder is the build's.
+- `workspaceFiles: ['dist/apps/web/**']` takes the ones under
+  `dist/apps/web` too, as long as no project lies there.
 
 **Project boundaries.**
 
