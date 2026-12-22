@@ -809,6 +809,9 @@ type DependsOn<D, K extends string> =
  */
 type Known<T, Shape> = { [P in keyof T]: P extends keyof Shape ? unknown : never }
 
+/** `Known` for each value of a record or element of a list. */
+type KnownEach<T, Shape> = { [K in keyof T]: Known<T[K], Shape> }
+
 /** `T[P]` when `T` has it; `unknown` (no keys to check) when it does not. */
 type At<T, P extends PropertyKey> = T extends { readonly [Q in P]?: infer V } ? V : unknown
 
@@ -874,7 +877,12 @@ export function defineProject<const T extends ProjectConfig>(
               Extract<keyof NonNullable<T['tasks']>, string>
             >
             exec?: Known<At<NonNullable<T['tasks']>[K], 'exec'>, ExecConfig>
-            inputs?: Known<At<NonNullable<T['tasks']>[K], 'inputs'>, InputsConfig>
+            inputs?: Known<At<NonNullable<T['tasks']>[K], 'inputs'>, InputsConfig> & {
+              stability?: Known<
+                At<At<NonNullable<T['tasks']>[K], 'inputs'>, 'stability'>,
+                InputStability
+              >
+            }
             outputs?: Known<At<NonNullable<T['tasks']>[K], 'outputs'>, TaskOutputs>
           }
       }
@@ -887,15 +895,28 @@ export function defineWorkspace<T extends WorkspaceConfig>(
   config: T &
     Known<T, WorkspaceConfig> & {
       run?: Known<At<T, 'run'>, RunSettings> & {
-        rules?: Known<At<At<T, 'run'>, 'rules'>, WorkspaceRules>
+        logs?: Known<At<At<T, 'run'>, 'logs'>, RunLogs>
+        secrets?: Known<At<At<T, 'run'>, 'secrets'>, NonNullable<RunSettings['secrets']>>
+        rules?: Known<At<At<T, 'run'>, 'rules'>, WorkspaceRules> & {
+          dependencies?: KnownEach<At<At<At<T, 'run'>, 'rules'>, 'dependencies'>, DependencyRule>
+        }
       }
-      cache?: Known<At<T, 'cache'>, CacheSettings>
+      cache?: Known<At<T, 'cache'>, CacheSettings> & {
+        upload?: Known<At<At<T, 'cache'>, 'upload'>, NonNullable<CacheSettings['upload']>>
+        store?: Known<At<At<T, 'cache'>, 'store'>, NonNullable<CacheSettings['store']>>
+        concurrency?: Known<
+          At<At<T, 'cache'>, 'concurrency'>,
+          NonNullable<CacheSettings['concurrency']>
+        >
+      }
       inputs?: Known<At<T, 'inputs'>, WorkspaceInputs> & {
         stability?: Known<At<At<T, 'inputs'>, 'stability'>, InputStability>
       }
       outputs?: Known<At<T, 'outputs'>, WorkspaceOutputs>
       lock?: Known<At<T, 'lock'>, LockSettings>
       watch?: Known<At<T, 'watch'>, WatchSettings>
+      history?: Known<At<T, 'history'>, HistorySettings>
+      pipelines?: KnownEach<At<T, 'pipelines'>, Pipeline>
     },
 ): T {
   return config
