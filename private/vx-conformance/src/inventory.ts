@@ -40,6 +40,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'affected-pass-through',
     'affected-shallow',
     'affected-sparse-tasks',
+    'affected-subfolder',
     'affected-submodule',
     'affected-tasks',
     'affected-unicode',
