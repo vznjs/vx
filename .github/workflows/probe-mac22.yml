@@ -23,5 +23,5 @@ jobs:
       - run: |
           cd mac-probe
           T() { l=$1; shift; echo "::group::$*"; perl -e 'alarm shift; exec @ARGV' "$l" "$@" 2>&1 | tail -c 90000; echo "::endgroup::"; }
-          T 900 python3 mac-ops.py "$GITHUB_WORKSPACE"
+          T 900 env GRANT=1 python3 mac-ops.py "$GITHUB_WORKSPACE" java 'chrome headless' osascript textutil sips scutil dscl pbcopy php 'swift repl script' system_profiler sysctl
         env: { GITHUB_ACTIONS: '', CI: '' }

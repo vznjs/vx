@@ -37,4 +37,15 @@ for i,(n,c) in enumerate(C.items()):
     for d in re.findall(r'^fix: .*',o,re.M):ops[d[:200]]=1
     if b and not tail:tail=' '.join(l for l in o.split('OUTPUT')[-1].split('─ SANDBOX')[0].split('\n') if l.strip() and not l.startswith(('├','└','::')))[:260]
     shutil.rmtree(W+f'/p{i}/dist',ignore_errors=True)
+  if os.environ.get('GRANT') and ok<3: # what the refusals name, granted by hand, round after round
+    al={'read':['.'],'write':['dist/'],'machLookup':set(),'systemInfo':set()};rounds=0;left=''
+    while rounds<8:
+      rounds+=1;put(f'p{i}/vx.config.mjs','export default '+json.dumps({'tasks':{'t':{'exec':{'command':c,'sandbox':{'allow':{k:sorted(v) for k,v in al.items() if v}}}}}}));sh(V+'lock');good=0;new=0
+      for _ in range(4):
+        b,o=sh(V+f'run p{i}#t --output-logs full');good+=b==0;shutil.rmtree(W+f'/p{i}/dist',ignore_errors=True)
+        for m in re.findall(r'deny\(\d+\) mach-lookup (\S+)',o):new+=m not in al['machLookup'];al['machLookup'].add(m)
+        for m in re.findall(r'deny\(\d+\) sysctl-read (\S+)',o):new+=m not in al['systemInfo'];al['systemInfo'].add(m)
+        if b:left=' | '.join(sorted(set(re.findall(r'deny\(\d+\) (?!mach|sysctl)(.*)',o))))[:200]+' :: '+' '.join(o.split('OUTPUT')[-1].split('Summary')[0].split())[:300]
+      if good==4 or not new:break
+    print(f'   granted by hand: {good} of 4 after {rounds} rounds, {len(al["machLookup"])} services, {len(al["systemInfo"])} facts: {sorted(al["machLookup"])}'+(f' LEFT {left}' if good<4 else ''))
   print(f'{n}: {ok} of 3'+(''.join('\n      '+k for k in ops))+(f'\n      says: {tail}' if ok<3 else ''),flush=True)
