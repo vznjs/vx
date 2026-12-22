@@ -573,6 +573,55 @@ const deletedWhileWaiting = (id: string, title: string, kept: boolean) =>
     ],
   })
 
+/**
+ * A build is keyed on a command's output, as a tool's version. While that command answers, a source is
+ * edited and another task of the package ends. The edit is undone after the run. `kept`: nothing is edited.
+ */
+const editedWhileProbed = (id: string, title: string, kept: boolean) =>
+  defineCase({
+    id,
+    category: 'cache',
+    kind: 'correctness',
+    title,
+    why: 'Keying a build on a tool’s version takes a moment, and a save in the editor can fall into it. The build then runs on the edit. Remembered for the sources from before, it comes back once the edit is undone, on every later run.',
+    from: ['upstream-input-moved'],
+    needs: ['runtime-inputs'],
+    workspace: {
+      projects: {
+        app: {
+          tasks: {
+            build: {
+              command: 'mkdir -p dist && cat src/*.txt > dist/o.txt',
+              inputs: ['src/**'],
+              runtime: ['sh probe.sh'],
+              outputs: ['dist/**'],
+            },
+            lint: { command: hold('edited'), inputs: ['schema'], cache: false },
+          },
+          files: { 'src/a.txt': 'A\n', 'src/b.txt': 'B\n', schema: 's\n', '.gitignore': 'dist/\n' },
+        },
+        // Brings lint into the run.
+        all: { tasks: { build: { command: 'true', dependsOn: ['app#lint'], cache: false } } },
+        dev: {
+          tasks: {
+            build: {
+              command: `mkdir -p ../../${MEET} && ${hold('asked')} && ${kept ? 'true' : "printf 'EDIT\\n' > ../../packages/app/src/b.txt"} && touch ../../${MEET}/edited && sleep 0.4 && touch ../../${MEET}/go`,
+              cache: false,
+            },
+          },
+        },
+      },
+      files: {
+        'probe.sh': `mkdir -p ${MEET}; touch ${MEET}/asked; i=0; while [ ! -e ${MEET}/go ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i+1)); done; echo v1\n`,
+      },
+    },
+    steps: [
+      { run: 'build', expect: { exit: 0 } },
+      { write: { 'packages/app/src/b.txt': 'B\n', 'packages/app/dist': null } },
+      { run: 'build', projects: ['app'], expect: { exit: 0, files: { [APP]: 'A\nB\n' } } },
+    ],
+  })
+
 /** A dev server's source edited while a cached e2e test behind it runs, and put back once the run is over. */
 const serverEdited = (id: string, title: string, edited: boolean) =>
   defineCase({
@@ -778,6 +827,17 @@ export default [
   deletedWhileWaiting(
     'cache/finder-source-kept-before-a-dependant-starts',
     'An app built on a package while another of its tasks runs gives the same build again',
+    true,
+  ),
+  editedWhileProbed(
+    'cache/finder-source-edited-while-a-runtime-input-answers-not-replayed',
+    'A source edited while a runtime input answers, and put back, is not in the next build',
+    false,
+  ),
+  // The control: nothing is edited.
+  editedWhileProbed(
+    'cache/finder-source-kept-while-a-runtime-input-answers',
+    'A build keyed on a runtime input while another task of its package ends gives the same build again',
     true,
   ),
 ]

@@ -2088,5 +2088,7 @@
   "cache/finder-server-source-edited-mid-test-not-replayed": "critical",
   "cache/finder-server-source-unedited-mid-test": "critical",
   "cache/finder-source-deleted-before-a-dependant-starts-not-replayed": "critical",
-  "cache/finder-source-kept-before-a-dependant-starts": "critical"
+  "cache/finder-source-kept-before-a-dependant-starts": "critical",
+  "cache/finder-source-edited-while-a-runtime-input-answers-not-replayed": "critical",
+  "cache/finder-source-kept-while-a-runtime-input-answers": "critical"
 }
