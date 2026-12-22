@@ -3217,6 +3217,9 @@ function indexStampOf(file: string | undefined): string | undefined {
  * key that folded that OID promises. Throws when git cannot give them.
  */
 export function writeIndexBlobs(files: ReadonlyMap<string, string>): void {
+  // One git per repository: one per file cost 1.7 ms each on the main thread,
+  // 2 s before a task with 1,000 committed outputs.
+  const repos = new Map<string, { dir: string; blobs: IndexBlob[] }>()
   for (const [abs, held] of files) {
     const colon = held.indexOf(':')
     const oid = colon === -1 ? held : held.slice(colon + 1)
@@ -3225,36 +3228,91 @@ export function writeIndexBlobs(files: ReadonlyMap<string, string>): void {
     mkdirSync(dir, { recursive: true })
     const facts = repoFacts(dir)
     if (facts === null) throw new Error(`git could not give ${abs} as committed: no repository`)
+    let repo = repos.get(facts.gitDir)
+    if (repo === undefined) repos.set(facts.gitDir, (repo = { dir, blobs: [] }))
     // `--path` is the top's, whatever the cwd: an attribute file below it
     // names the filters.
-    const proc = Bun.spawnSync({
-      cmd: [
-        executablePath('git'),
-        'cat-file',
-        '--filters',
-        `--path=${facts.prefix}${path.basename(abs)}`,
-        oid,
-      ],
-      env: gitEnv(),
-      cwd: dir,
-      stdout: 'pipe',
-      stderr: 'pipe',
-    })
-    if (proc.exitCode !== 0)
-      throw new Error(`git could not give ${abs} as committed: ${proc.stderr.toString().trim()}`)
-    // Beside it and renamed over: a read-only output is replaced, not opened,
-    // and a hard link's other name keeps its bytes.
-    // The mode a checkout gives it: the index's, under the umask.
-    const want = (held.startsWith('100755:') ? 0o777 : 0o666) & ~peekUmask()
-    const temp = `${abs}.vx-${process.pid}-${Date.now().toString(36)}`
-    try {
-      writeFileSync(temp, proc.stdout)
-      chmodSync(temp, want)
-      renameSync(temp, abs)
-    } catch (err) {
-      rmSync(temp, { force: true })
-      throw err
+    repo.blobs.push({ abs, held, oid, at: `${facts.prefix}${path.basename(abs)}` })
+  }
+  for (const { dir, blobs } of repos.values()) {
+    // The batch reads a line per file, so a name holding a line end is asked alone.
+    const lines = blobs.filter((b) => !/[\n\r]/.test(b.at))
+    const batched = lines.length > 1 ? lines : []
+    if (batched.length > 0) {
+      const bytes = filteredBlobs(dir, batched)
+      for (const [i, b] of batched.entries()) writeIndexBlob(b, bytes[i]!)
     }
+    for (const b of blobs) if (!batched.includes(b)) writeIndexBlob(b, filteredBlob(dir, b))
+  }
+}
+
+interface IndexBlob {
+  abs: string
+  held: string
+  oid: string
+  at: string
+}
+
+function filteredBlob(cwd: string, b: IndexBlob): Uint8Array {
+  const proc = Bun.spawnSync({
+    cmd: [executablePath('git'), 'cat-file', '--filters', `--path=${b.at}`, b.oid],
+    env: gitEnv(),
+    cwd,
+    stdout: 'pipe',
+    stderr: 'pipe',
+  })
+  if (proc.exitCode !== 0)
+    throw new Error(`git could not give ${b.abs} as committed: ${proc.stderr.toString().trim()}`)
+  return proc.stdout
+}
+
+/** Each blob through the checkout's filters, in `blobs`' order, by one `git cat-file --batch`. */
+function filteredBlobs(cwd: string, blobs: readonly IndexBlob[]): Uint8Array[] {
+  // Git's header states the size before the filters, so a CRLF checkout's
+  // bytes are cut at a header no content can hold.
+  const mark = `vx-${crypto.randomUUID()}`
+  const proc = Bun.spawnSync({
+    cmd: [executablePath('git'), 'cat-file', '--filters', `--batch=${mark}`],
+    env: gitEnv(),
+    cwd,
+    stdin: Buffer.from(blobs.map((b) => `${b.oid} ${b.at}\n`).join('')),
+    stdout: 'pipe',
+    stderr: 'pipe',
+  })
+  const out = proc.stdout
+  const header = Buffer.from(`${mark}\n`)
+  const found: Uint8Array[] = []
+  let at = proc.exitCode === 0 && out.subarray(0, header.length).equals(header) ? 0 : -1
+  while (at !== -1) {
+    const from = at + header.length
+    const next = out.indexOf(`\n${mark}\n`, from - 1)
+    found.push(out.subarray(from, next === -1 ? out.length - 1 : next))
+    at = next === -1 ? -1 : next + 1
+  }
+  // One missing answers `<oid> missing`, with no header: the count tells.
+  if (found.length !== blobs.length)
+    throw new Error(
+      `git could not give ${blobs[0]!.abs} and ${blobs.length - 1} more as committed: ` +
+        (proc.stderr.toString().trim() || `it answered ${found.length} of ${blobs.length}`),
+    )
+  return found
+}
+
+/**
+ * Beside it and renamed over: a read-only output is replaced, not opened, and
+ * a hard link's other name keeps its bytes.
+ */
+function writeIndexBlob(b: IndexBlob, bytes: Uint8Array): void {
+  // The mode a checkout gives it: the index's, under the umask.
+  const want = (b.held.startsWith('100755:') ? 0o777 : 0o666) & ~peekUmask()
+  const temp = `${b.abs}.vx-${process.pid}-${Date.now().toString(36)}`
+  try {
+    writeFileSync(temp, bytes)
+    chmodSync(temp, want)
+    renameSync(temp, b.abs)
+  } catch (err) {
+    rmSync(temp, { force: true })
+    throw err
   }
 }
 
