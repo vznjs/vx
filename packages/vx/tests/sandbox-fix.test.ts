@@ -248,6 +248,9 @@ describe('sandboxFix', () => {
     expect(at('network-outbound', 'remote:*:443')).toBeUndefined()
     expect(at('network-outbound', '/private/var/run/mDNSResponder')).toBeUndefined()
     expect(at('network-outbound', '/tmp/db.sock')).toEqual({ unixSockets: ['/tmp/db.sock'] })
+    expect(at('network-outbound', path.join(dir, 'tmp/a.sock'))).toEqual({
+      unixSockets: ['tmp/a.sock'],
+    })
     expect(at('network-outbound', 'remote:localhost:5432')).toEqual({ network: ['localhost:5432'] })
     expect(at('network-bind', 'local:*:0')).toEqual({ localBinding: true })
     expect(at('network-inbound', 'local:*:80')).toEqual({ localBinding: true })
@@ -268,13 +271,18 @@ describe('sandboxFix', () => {
   it('grants no write to a file the sandbox keeps, and says so', () => {
     const p = path.join(toRealPath(dir), 'dist/g/.git/hooks/commit-msg.sample')
     const denial = v(`deny(1) file-write-create ${p}`, ['write'], p)
-    expect(sandboxFix([denial], dir, dir)).toBeUndefined()
     const kept = (allowWrite: string[]) =>
       keptOnMac([denial], { allowWrite }, dir).map((h) => [h.hint, h.line])
+    // CONTROL: with no grant there, the write is one to make.
+    expect(kept([])).toEqual([])
+    expect(sandboxFix([denial], dir, dir)?.write).toHaveLength(1)
     expect(kept([path.join(toRealPath(dir), 'dist')])).toEqual([
       [true, expect.stringMatching(/dist\/g\/\.git\/hooks\/commit-msg\.sample.*no grant makes/)],
     ])
-    expect(kept([])).toEqual([])
+    expect(sandboxFix([denial], dir, dir)).toBeUndefined()
+    // `.git/HEAD` marks a repository; a write grant covers it.
+    const head = v('deny(1) file-write-create x', ['write'], path.join(dir, 'dist/.git/HEAD'))
+    expect(keptOnMac([head], { allowWrite: [path.join(dir, 'dist')] }, dir)).toEqual([])
   })
 
   it('grants the folder once a respelled negation takes it back', () => {

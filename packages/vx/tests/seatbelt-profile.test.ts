@@ -264,23 +264,25 @@ describe('darwinWallRules', () => {
 
   // macOS reads the profile in time that grows with the square of its
   // rules: a root task beside 1,000 packages started 2 s later (12-22).
-  it('names walls beside each other in one rule, 50 at most', () => {
+  it('names walls beside each other in one rule, in patterns macOS takes', () => {
     const walls = Array.from({ length: 120 }, (_, i) => `/w/packages/p${i}.js`)
+    // A folder a pattern may read another way keeps a rule each.
+    const odd = ['/w/packages/a+b', '/w/a^b/x', '/w/a^b/y', '/w/é/x', '/w/é/y', '/w/.git']
     const rules = darwinWallRules(
       {
         allowRead: ['/w/**', '/w/packages/p3.js/src'],
         allowWrite: [],
-        wallsReached: {
-          read: [...walls, "/w/packages/it's".replace("'", '+'), '/w/.git'],
-          write: [],
-        },
+        wallsReached: { read: [...walls, ...odd], write: [] },
       },
       [],
     )
-    // 119 in three, the one with a grant inside, the odd name, `.git`.
-    expect(rules).toHaveLength(6)
+    expect(rules.filter((r) => r.startsWith('(deny file-read-data (subpath')).toSorted()).toEqual(
+      odd.map((w) => `(deny file-read-data (subpath "${w}"))`).toSorted(),
+    )
     const patterns = rules.flatMap((r) => /regex #"([^"]+)"/.exec(r)?.[1] ?? [])
-    const shut = (p: string): boolean => patterns.some((re) => new RegExp(re).test(p))
+    expect(patterns).toHaveLength(2)
+    expect(patterns.every((re) => re.length < 1000)).toBe(true)
+    const shut = (f: string): boolean => patterns.some((re) => new RegExp(re).test(f))
     expect(walls.filter((w) => !shut(w))).toEqual(['/w/packages/p3.js'])
     expect(shut('/w/packages/p7.js/a/b')).toBe(true)
     expect(

@@ -112,6 +112,8 @@ function isHit(rel: string, gitConfig: boolean): boolean {
 /** Whether a write grant leaves an absolute path read-only by its name, itself or as a folder. */
 export function keptByName(abs: string, gitConfig = false): boolean {
   const rel = abs.slice(1)
+  // `isHit` takes `.git/HEAD` as the mark of a repository, not as a file kept.
+  if (lower(rel).endsWith('.git/head')) return false
   return isHit(rel, gitConfig) || isHit(`${rel}/x`, gitConfig)
 }
 

@@ -5,7 +5,6 @@
 
 import os from 'node:os'
 import path from 'node:path'
-import { keptByName } from './deny-scan.js'
 import { credentialStorePaths } from './request.js'
 import { sandboxHost } from '@vzn/vx'
 import type {
@@ -653,7 +652,8 @@ export function sandboxFix(
     if (kind === 'network' && SEATBELT.test(v.line)) {
       if (v.target.startsWith('/')) {
         // The resolver: opened, it would tell any host's name past the proxy.
-        if (v.target !== '/private/var/run/mDNSResponder') fix.unixSockets.add(v.target)
+        if (v.target !== '/private/var/run/mDNSResponder')
+          fix.unixSockets.add(grantPath(v.path ?? v.target, dirs))
       } else if (/\snetwork-(?:bind|inbound)\s/.test(v.line)) localBinding = true
       else {
         const port = /^remote:localhost:(\d+)$/.exec(v.target)?.[1]
@@ -661,9 +661,8 @@ export function sandboxFix(
       }
       continue
     }
-    // Its config files stay read-only under any write grant (`keptOnMac`).
-    if (kind === 'write' && SEATBELT.test(v.line) && v.path !== undefined && keptByName(v.path))
-      continue
+    // The task has the grant already: `keptOnMac`'s note says why it holds not.
+    if (v.kept === true) continue
     // A loopback host passes only an entry naming its port (task-proxy.ts),
     // reached as `localhost`; `0.0.0.0` or `::ffff:7f00:1` alone, a lock refused.
     if (kind === 'network' && LOOPBACK_REFUSED.test(v.line))

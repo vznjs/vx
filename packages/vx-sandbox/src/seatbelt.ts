@@ -428,10 +428,10 @@ function regexLiteral(p: string): string {
   return p.replace(/[.^$+{}()|*?[\]]/g, (ch) => `[${ch}]`)
 }
 
-/** Names one pattern holds: macOS refuses the whole profile from about 150 on. */
-const WALLS_A_RULE = 50
-/** Short enough that 50 stay under that limit, and read the same in a pattern. */
-const PLAIN_NAME = /^[A-Za-z0-9._@-]{1,24}$/
+/** macOS refuses the whole profile for a pattern over 1,025 bytes ("Error reading string"). */
+const PATTERN_CHARS = 900
+/** A path that reads the same in a pattern, one byte a character. */
+const PLAIN_PATH = /^[A-Za-z0-9._@/ -]+$/
 
 /**
  * macOS: the walls a glob grant reaches, denied at the profile's tail
@@ -445,7 +445,7 @@ const PLAIN_NAME = /^[A-Za-z0-9._@-]{1,24}$/
  *
  * Walls beside each other share a rule: macOS reads the profile again at
  * every start, in time that grows with the square of its rules (Intel,
- * 1,000 walls: 963 ms with a rule each, 96 ms by 50 names).
+ * 1,000 walls: 963 ms with a rule each, 96 ms as patterns).
  */
 export function darwinWallRules(
   c: Pick<ResolvedSandboxConfig, 'wallsReached' | 'allowRead' | 'allowWrite'>,
@@ -456,7 +456,7 @@ export function darwinWallRules(
     const beside = new Map<string, string[]>()
     for (const w of walls) {
       const at = `(subpath "${sbplResolvedPath(w, 'wall')}")`
-      if (PLAIN_NAME.test(path.basename(w)) && !literals.some((l) => atOrUnder(l, w))) {
+      if (PLAIN_PATH.test(w) && !literals.some((l) => atOrUnder(l, w))) {
         const dir = path.dirname(w)
         const list = beside.get(dir)
         if (list === undefined) beside.set(dir, [w])
@@ -472,16 +472,27 @@ export function darwinWallRules(
           : `(deny ${op} (require-all ${at} ${kept.join(' ')}))`,
       )
     }
-    for (const [dir, all] of beside)
-      for (let i = 0; i < all.length; i += WALLS_A_RULE) {
-        const group = all.slice(i, i + WALLS_A_RULE)
-        const names = group.map((w) => regexLiteral(path.basename(w))).join('|')
+    for (const [dir, all] of beside) {
+      const head = `^${dir === '/' ? '' : regexLiteral(dir)}/(`
+      let group: string[] = []
+      let names = ''
+      const close = (): void => {
         rules.push(
           group.length === 1
-            ? `(deny ${op} (subpath "${sbplResolvedPath(group[0]!, 'wall')}"))`
-            : `(deny ${op} (regex #"^${dir === '/' ? '' : regexLiteral(dir)}/(${names})(/|$)"))`,
+            ? `(deny ${op} (subpath "${group[0]}"))`
+            : `(deny ${op} (regex #"${head}${names})(/|$)"))`,
         )
+        group = []
+        names = ''
       }
+      for (const w of all) {
+        const name = regexLiteral(path.basename(w))
+        if (group.length > 0 && head.length + names.length + name.length > PATTERN_CHARS) close()
+        names += group.length === 0 ? name : `|${name}`
+        group.push(w)
+      }
+      close()
+    }
   }
   // A baseline is a name the filesystem handed back, never a pattern: a
   // bracket in it does not make it a glob.

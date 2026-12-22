@@ -142,6 +142,8 @@ export interface SandboxViolation {
    * it is, never at the wall.
    */
   landed?: true
+  /** macOS: a config file the sandbox keeps read-only inside a write grant (`.git/hooks`). */
+  kept?: true
   ignorable?: readonly ('read' | 'write' | 'network' | 'systemInfo' | 'machLookup')[]
 }
 

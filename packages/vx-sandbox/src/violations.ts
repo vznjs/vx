@@ -1404,8 +1404,10 @@ export function keptOnMac(
       MAC_DENY_RE.test(v.line) &&
       keptByName(v.path, config.gitConfig === true) &&
       granted(v.path)
-    )
+    ) {
+      v.kept = true
       hit.add(v.path)
+    }
   return keptLines(hit, [], cwd, config.gitConfig === true)
 }
 
