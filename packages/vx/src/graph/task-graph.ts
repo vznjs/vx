@@ -2209,7 +2209,7 @@ function refuseOverlaps(
     if (refusals === undefined) throw err
     refusals.push(err)
   }
-  const reads = dependencyReads(nodes)
+  const { reads, dependsOn } = dependencyReads(nodes)
   const left = new Map<string, Overlap[]>()
   // Reads of an unfolded dependency's output: they stand only where the
   // reader's glob keys the bytes, which it does not for an output git
@@ -2231,8 +2231,11 @@ function refuseOverlaps(
   const globs = new Set([...left.keys(), ...decoupled.keys()])
   const asks = [...globs].flatMap((g) => ignoreProbes(g) ?? [])
   const prefixes = new Set<string>()
-  for (const list of left.values()) {
+  for (const [g, list] of left) {
     for (const o of list) for (const p of o.prefixes) if (p !== '') prefixes.add(p).add(`${p}/`)
+    // The output's own folders: `packages/*/dist/**` spells an ignored one too.
+    if (list.some((o) => o.reach.some((r) => wildFolder(r.glob))))
+      for (const d of literalFolders(g)) prefixes.add(d).add(`${d}/`)
   }
   for (const list of decoupled.values()) {
     for (const o of list) {
@@ -2248,7 +2251,19 @@ function refuseOverlaps(
   const named = (p: string): boolean =>
     p !== '' && ignored !== null && (ignored.has(p) || ignored.has(`${p}/`))
   for (const [g, list] of left) {
-    for (const o of list) if (!pass.has(g) || o.prefixes.some(named)) refuse(o.refuse())
+    // A literal folder after a wildcard (`packages/*/dist/**`) asks for an ignored
+    // output by name as `packages/a/dist/**` does; `**/*` only happens on it.
+    const hidden = literalFolders(g)
+      .filter(named)
+      .map((d) => d.slice(d.lastIndexOf('/') + 1))
+    // A reader whose key folds the writer needs none of its bytes.
+    const spelled = (o: Overlap): boolean =>
+      !dependsOn(o.reader, o.writer) &&
+      o.reach.some((r) => afterWildcard(r.glob).some((seg) => hidden.includes(seg)))
+    for (const o of list) {
+      if (!pass.has(g) || o.prefixes.some(named) || (hidden.length > 0 && spelled(o)))
+        refuse(o.refuse())
+    }
   }
   for (const [g, list] of decoupled) {
     // Not ignored whole: the key waits and hashes the bytes. A wildcard folder
@@ -2265,6 +2280,30 @@ function refuseOverlaps(
       if (blind !== undefined && !o.parts.every(keyed)) refuse(o.unkeyed(blind.glob, unknown))
     }
   }
+}
+
+/** The folders an output's literal start names, outermost first: `a`, `a/dist` of `a/dist/**`. */
+function literalFolders(glob: string): string[] {
+  const out: string[] = []
+  for (const a of alternativesOf(glob)) {
+    let at = ''
+    for (const seg of a.split('/').slice(0, -1)) {
+      const lit = literalPath(seg)
+      if (lit === null) break
+      at = at === '' ? lit : `${at}/${lit}`
+      out.push(at)
+    }
+  }
+  return out
+}
+
+/** The literal segments a glob spells below its first wildcard. */
+function afterWildcard(glob: string): string[] {
+  return alternativesOf(glob).flatMap((a) => {
+    const segs = a.split('/').map((seg) => literalPath(seg))
+    const first = segs.indexOf(null)
+    return first === -1 ? [] : segs.slice(first).filter((seg) => seg !== null)
+  })
 }
 
 /**
@@ -2288,7 +2327,7 @@ function wildFolder(glob: string): boolean {
  */
 function dependencyReads(
   nodes: ReadonlyMap<string, TaskNode>,
-): (reader: TaskNode, writer: TaskNode) => boolean {
+): Record<'reads' | 'dependsOn', (reader: TaskNode, writer: TaskNode) => boolean> {
   const nodeOf = (id: string): TaskNode => nodes.get(id)!
   const deps = new Map<string, Set<string>>()
   const folded = new Map<string, Set<string>>()
@@ -2310,9 +2349,12 @@ function dependencyReads(
     memo.set(root.id, out)
     return out
   }
-  return (reader, writer) =>
-    closure(deps, reader, (n) => n.deps.flatMap((d) => nodes.get(d) ?? [])).has(writer.id) &&
+  const dependsOn = (reader: TaskNode, writer: TaskNode): boolean =>
+    closure(deps, reader, (n) => n.deps.flatMap((d) => nodes.get(d) ?? [])).has(writer.id)
+  const reads = (reader: TaskNode, writer: TaskNode): boolean =>
+    dependsOn(reader, writer) &&
     !closure(folded, reader, (n) => foldedDeps(n, nodeOf).map((c) => c.node)).has(writer.id)
+  return { reads, dependsOn }
 }
 
 /**
