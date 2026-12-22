@@ -18,26 +18,26 @@ jobs:
       fail-fast: false
       matrix:
         r:
-          - { name: shadcn-ui, url: 'https://github.com/shadcn-ui/ui', pm: pnpm, plug: turbo }
-          - { name: nuqs, url: 'https://github.com/47ng/nuqs', pm: pnpm, plug: turbo }
-          - { name: openapi-ts, url: 'https://github.com/hey-api/openapi-ts', pm: pnpm, plug: turbo }
-          - { name: scalar, url: 'https://github.com/scalar/scalar', pm: pnpm, plug: turbo }
-          - { name: trigger, url: 'https://github.com/triggerdotdev/trigger.dev', pm: pnpm, plug: turbo }
-          - { name: tldraw, url: 'https://github.com/tldraw/tldraw', pm: yarn, plug: turbo }
-          - { name: hono-middleware, url: 'https://github.com/honojs/middleware', pm: yarn, plug: turbo }
-          - { name: sanity, url: 'https://github.com/sanity-io/sanity', pm: pnpm, plug: turbo }
-          - { name: refine, url: 'https://github.com/refinedev/refine', pm: pnpm, plug: turbo }
-          - { name: remotion, url: 'https://github.com/remotion-dev/remotion', pm: bun, plug: turbo }
-          - { name: xyflow, url: 'https://github.com/xyflow/xyflow', pm: pnpm, plug: turbo }
-          - { name: heroui, url: 'https://github.com/heroui-inc/heroui', pm: pnpm, plug: turbo }
-          - { name: tanstack-query, url: 'https://github.com/TanStack/query', pm: pnpm, plug: nx }
-          - { name: typescript-eslint, url: 'https://github.com/typescript-eslint/typescript-eslint', pm: pnpm, plug: nx }
-          - { name: sentry-js, url: 'https://github.com/getsentry/sentry-javascript', pm: yarn, plug: nx }
-          - { name: ngxtension, url: 'https://github.com/ngxtension/ngxtension-platform', pm: pnpm, plug: nx }
-          - { name: analog, url: 'https://github.com/analogjs/analog', pm: pnpm, plug: nx }
-          - { name: spartan, url: 'https://github.com/spartan-ng/spartan', pm: pnpm, plug: nx }
-          - { name: storybook-addon, url: 'https://github.com/ng-primitives/ng-primitives', pm: pnpm, plug: nx }
-          - { name: rspack-examples, url: 'https://github.com/swc-project/pkgs', pm: pnpm, plug: turbo }
+          - { name: ngp, url: 'https://github.com/ng-primitives/ng-primitives', pm: pnpm, plug: nx }
+          - { name: tldraw, url: 'https://github.com/tldraw/tldraw', pm: pnpm, plug: nx }
+          - { name: hono, url: 'https://github.com/honojs/middleware', pm: pnpm, plug: nx }
+          - { name: sentry, url: 'https://github.com/getsentry/sentry-javascript', pm: pnpm, plug: nx }
+          - { name: remotion, url: 'https://github.com/remotion-dev/remotion', pm: pnpm, plug: nx }
+          - { name: taiga, url: 'https://github.com/taiga-family/taiga-ui', pm: pnpm, plug: nx }
+          - { name: nx-dotnet, url: 'https://github.com/nx-dotnet/nx-dotnet', pm: pnpm, plug: nx }
+          - { name: rxangular, url: 'https://github.com/rx-angular/rx-angular', pm: pnpm, plug: nx }
+          - { name: angular-three, url: 'https://github.com/angular-threejs/angular-three', pm: pnpm, plug: nx }
+          - { name: testing-library, url: 'https://github.com/testing-library/angular-testing-library', pm: pnpm, plug: nx }
+          - { name: novu, url: 'https://github.com/novuhq/novu', pm: pnpm, plug: nx }
+          - { name: redwood, url: 'https://github.com/cedarjs/cedar', pm: pnpm, plug: nx }
+          - { name: aws-pt, url: 'https://github.com/awslabs/nx-plugin-for-aws', pm: pnpm, plug: nx }
+          - { name: lingui, url: 'https://github.com/lingui/js-lingui', pm: pnpm, plug: nx }
+          - { name: million, url: 'https://github.com/TanStack/router', pm: pnpm, plug: nx }
+          - { name: code-pushup, url: 'https://github.com/code-pushup/cli', pm: pnpm, plug: nx }
+          - { name: nx-extend, url: 'https://github.com/TriPSs/nx-extend', pm: pnpm, plug: nx }
+          - { name: docusign, url: 'https://github.com/zenstackhq/zenstack', pm: pnpm, plug: nx }
+          - { name: mikro, url: 'https://github.com/nestjs/nest-cli', pm: pnpm, plug: nx }
+          - { name: form, url: 'https://github.com/TanStack/form', pm: pnpm, plug: nx }
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -54,6 +54,7 @@ jobs:
       - name: Probe
         env:
           TASKS: build
+          KEEPDIR: ${{ matrix.r.name == 'ngp' && 'dist' || '' }}
           NAME: ${{ matrix.r.name }}
           URL: ${{ matrix.r.url }}
           PM: ${{ matrix.r.pm }}
