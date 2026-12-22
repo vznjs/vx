@@ -1414,7 +1414,7 @@ Paths start at the project folder. vx always leaves out what git ignores, its ow
 - `src/.` reads as `src/`: a trailing `/.` is a trailing `/`.
 - `.` or `./` alone is refused: write `**`.
 - `!src` takes the whole `src` tree back out.
-- `!src/*.gen.ts` takes a generated `src/a.gen.ts` back out as a file. An output that is a folder with a dot in its name needs `!build/A.app/**`.
+- `!src/*.gen.ts` takes a generated `a.gen.ts` back out as a file. An output that is a folder with a dot in its name needs `!build/A.app/**`.
 - `['src/**', '!src/gen/**', 'src/gen/keep.ts']` is refused: a `!` entry subtracts wherever it sits, so `keep.ts` would never be an input.
 - So is `src/gen/*.ts` there, or after `!src/gen/*`: every file it matches is taken back.
 - So are `src/gen/` there, whose whole tree is, and `{src/gen,lib}/*.ts`, whose `src/gen` alternative is.
