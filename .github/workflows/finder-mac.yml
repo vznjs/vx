@@ -14,6 +14,8 @@ jobs:
       - run: |
           npm i -g bun@1.4.5 && bun install --frozen-lockfile
           export VXREPO=$PWD PYTHONUNBUFFERED=1; F=$PWD/finder-mac; ulimit -n 10000
-          cd $HOME; python3 $F/watch-burst.py $HOME/wb1 5000 || true
+          cd $HOME; for i in 1 2 3; do bash $F/folder-out.sh $HOME/fo$i; done; bash $F/folder-out.sh $HOME/fo9 --poll || true
+          python3 $F/watch-burst.py $HOME/wb1 5000 || true
           python3 $F/watch-burst.py $HOME/wb2 40000 || true
           for i in 3 4 5; do python3 $F/watch-burst.py $HOME/wb$i 1000 | grep -v ^right; done || true
+          GWDIR=$HOME/gw JOBS=3 ROUNDS=3 python3 $F/graphwatch.py $(seq 1 12) || true
