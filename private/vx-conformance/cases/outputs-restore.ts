@@ -655,4 +655,174 @@ export const outputsRestore = [
       { run: 'build', expect: { exit: 0, ran: ['a#build'] } },
     ],
   }),
+
+  defineCase({
+    id: 'outputs/link-through-another-link-replayed',
+    category: 'outputs',
+    kind: 'correctness',
+    title: 'An output link that reaches its target through another output link is replayed',
+    why: 'Every Mac framework holds a `Current` link to its version folder and links that go through `Current`, because Apple requires that layout. A package install writes the same shape. The tool that made the links decides how they read, so a runner that refuses them runs the build again every time. After a replay each link must read as it did and open the same file.',
+    from: ['output-links'],
+    workspace: one({
+      command:
+        'rm -rf dist && mkdir -p dist/Versions/A && cat src/a.txt > dist/Versions/A/App && ln -s A dist/Versions/Current && ln -s Versions/Current/App dist/App',
+      inputs: ['src/**'],
+      outputs: ['dist/**'],
+    }),
+    steps: [
+      { run: 'build', expect: { exit: 0 } },
+      { sh: `rm -rf ${A}/dist` },
+      {
+        run: 'build',
+        expect: {
+          exit: 0,
+          notRan: ['a#build'],
+          files: { [`${A}/dist/App`]: 'a\n' },
+        },
+      },
+      {
+        check: {
+          links: {
+            [`${A}/dist/Versions/Current`]: 'A',
+            [`${A}/dist/App`]: 'Versions/Current/App',
+          },
+        },
+      },
+    ],
+  }),
+
+  defineCase({
+    id: 'outputs/replay-adds-a-folder-under-a-read-only-one',
+    category: 'outputs',
+    kind: 'correctness',
+    title:
+      'Going back to a build that had another folder works where the output folder is read-only',
+    why: 'Copies out of the Nix store, Bazel or the Go module cache arrive with no write bit, and some builds take it away on purpose. Going back to an earlier build then puts a folder under one nobody may write to. The user owns that folder and the bytes are in the cache, so the run must end with the earlier build in place, not with a permission error on every try.',
+    from: ['restore-sibling-dir'],
+    workspace: one({
+      command:
+        'mkdir -p dist && chmod -R u+w dist && rm -rf dist && v=$(cat src/a.txt) && mkdir -p dist/d-$v && echo $v > dist/d-$v/f && chmod -R a-w dist',
+      inputs: ['src/**'],
+      outputs: ['dist/**'],
+    }),
+    steps: [
+      { run: 'build', expect: { exit: 0, files: { [`${A}/dist/d-a/f`]: 'a\n' } } },
+      { write: { [`${A}/src/a.txt`]: 'b\n' } },
+      { run: 'build', expect: { exit: 0, files: { [`${A}/dist/d-b/f`]: 'b\n' } } },
+      { write: { [`${A}/src/a.txt`]: 'a\n' } },
+      {
+        run: 'build',
+        expect: { exit: 0, files: { [`${A}/dist/d-a/f`]: 'a\n' } },
+      },
+    ],
+  }),
+
+  defineCase({
+    id: 'outputs/replayed-dependency-is-not-newer-than-its-dependant',
+    category: 'outputs',
+    kind: 'efficiency',
+    title: 'On a fresh machine a replayed dependency is not newer than the build made from it',
+    why: 'Tools such as make and `tsc -b` compare dates: a dependency newer than what was built from it means out of date. A CI machine starts empty and takes both from the cache. If the dependency’s files land last, the next tool to look rebuilds what is already right, and its writes over a finished build keep the edited package out of the cache on every run.',
+    from: ['restore-order'],
+    workspace: {
+      projects: {
+        lib: {
+          tasks: {
+            build: {
+              command: 'mkdir -p dist && cat src/a.txt > dist/out.txt',
+              inputs: ['src/**'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'src/a.txt': 'lib\n', '.gitignore': 'dist/\n' },
+        },
+        app: {
+          deps: ['lib'],
+          tasks: {
+            build: {
+              command:
+                'mkdir -p dist && cat ../lib/dist/out.txt > dist/out.txt && i=0 && while [ $i -lt 3000 ]; do echo $i > dist/f$i.txt; i=$((i+1)); done',
+              dependsOn: ['^build'],
+              inputs: ['src/**'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'src/a.txt': 'app\n', '.gitignore': 'dist/\n' },
+        },
+        top: {
+          deps: ['lib', 'app'],
+          tasks: {
+            build: {
+              command:
+                'mkdir -p dist && if [ ../lib/dist/out.txt -nt ../app/dist/out.txt ]; then echo rebuild; else echo current; fi > dist/out.txt && cat src/a.txt >> dist/out.txt',
+              dependsOn: ['^build'],
+              inputs: ['src/**'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'src/a.txt': 'one\n', '.gitignore': 'dist/\n' },
+        },
+      },
+    },
+    steps: [
+      {
+        run: 'build',
+        expect: { exit: 0, files: { 'packages/top/dist/out.txt': 'current\none\n' } },
+      },
+      { sh: 'rm -rf packages/lib/dist packages/app/dist packages/top/dist' },
+      { write: { 'packages/top/src/a.txt': 'two\n' } },
+      {
+        run: 'build',
+        expect: { exit: 0, files: { 'packages/top/dist/out.txt': 'current\ntwo\n' } },
+      },
+    ],
+  }),
+
+  defineCase({
+    id: 'outputs/replay-puts-a-folder-in-place-of-a-committed-link',
+    category: 'outputs',
+    kind: 'correctness',
+    title:
+      'A replay whose output has a folder where git holds a link to a source folder leaves the sources alone',
+    why: 'Repositories that are used straight from git commit their built folder, and one build may link a folder to its sources where the next writes real files. A clean checkout then holds the committed link while the cache holds the folder. Files written through the link replace the sources, on a green run, and an edit nobody committed there is gone. The link itself is an output, so the folder takes its place.',
+    from: ['committed-through-link'],
+    workspace: {
+      projects: {
+        a: {
+          tasks: {
+            build: {
+              command:
+                'rm -rf dist && mkdir -p dist && if grep -q folder src/kind.txt; then mkdir dist/icons && echo small > dist/icons/a.svg; else ln -s ../src/icons dist/icons; fi',
+              inputs: ['src/**'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: {
+            'src/kind.txt': 'link\n',
+            'src/icons/a.svg': 'source\n',
+            'dist/readme.txt': 'committed\n',
+          },
+        },
+      },
+    },
+    steps: [
+      { run: 'build', expect: { exit: 0 } },
+      { sh: `git add -f ${A}/dist` },
+      { commit: 'the built folder' },
+      { write: { [`${A}/src/kind.txt`]: 'folder\n' } },
+      { run: 'build', expect: { exit: 0, files: { [`${A}/dist/icons/a.svg`]: 'small\n' } } },
+      {
+        sh: `git checkout -q -- ${A}/dist 2>/dev/null || { rm -rf ${A}/dist && git checkout -q -- ${A}/dist; }`,
+      },
+      { check: { links: { [`${A}/dist/icons`]: '../src/icons' } } },
+      {
+        run: 'build',
+        expect: {
+          exit: 0,
+          files: { [`${A}/src/icons/a.svg`]: 'source\n', [`${A}/dist/icons/a.svg`]: 'small\n' },
+        },
+      },
+      { check: { dirs: [`${A}/dist/icons`] } },
+    ],
+  }),
 ]
