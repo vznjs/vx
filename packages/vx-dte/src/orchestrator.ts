@@ -45,7 +45,15 @@ import {
   type WiredResult,
 } from './messages.js'
 import { Usage } from './usage.js'
-import { FEWEST_CORES, leaves, otherCores, Planner, type Need, type Size } from './plan/index.js'
+import {
+  FEWEST_CORES,
+  leaves,
+  otherCores,
+  Planner,
+  type Need,
+  type PlannerSize,
+  type Size,
+} from './plan/index.js'
 import { RelayError, unsent, type Participant } from './wire.js'
 import { ORCHESTRATOR, Trace } from './trace.js'
 import {
@@ -93,12 +101,10 @@ interface Job {
   ranAt?: number
   /** Where its worker says that time went, ms (`end.spent`): the profile shows it. */
   spent?: { check: number; save: number; upload: number }
-  /** When it first waited on the worker holding an upstream's files (`kept`). */
-  pinnedAt?: number
-  /** Its upstreams already ran again for it: it waits on their worker however long. */
-  fellBack?: true
-  /** An uncached task run again for a dependant (`kept`): its result is the run's alone. */
-  again?: { readonly only?: string; readonly avoid?: string }
+  /** A worker's own copy of an uncached task (`kept`), made for its dependants there: no result of the run's. */
+  copy?: true
+  /** Its uncached upstreams that left files, while it waits (`kept`). */
+  reads?: readonly string[]
   /** Dependency keys it ran again for, sent again from this machine (`resend`). */
   reread?: Set<string>
   /** Its upstreams, once the graph named it: walked again at every pump, 8000 queued spent 5 ms a pump on it (2026-10-25). */
@@ -109,12 +115,22 @@ interface Job {
   avoid?: string
 }
 
+/** An uncached task that ran, and where its files are. */
+interface Kept {
+  readonly workers: Set<string>
+  readonly req: ExecuteRequest
+  readonly need: Need
+  /** How long its run took: what one more copy costs. */
+  readonly ms: number
+  /** The workers whose copy failed, and why: none is made there again. */
+  readonly failed: Map<string, string>
+  /** Dependency keys a copy ran again for (`Job.reread`). */
+  reread?: Set<string>
+}
+
 /** An upstream's files, as an order names them (`DepOrder`). */
 type DepFiles = Pick<DepOrder, 'project' | 'outputs'>
 type DepPlace = Pick<DepOrder, 'project' | 'outputs' | 'nested'>
-
-/** The longest a task waits on the worker holding its upstream's files before they are made again (2026-10-23: 10 s on any wait). */
-const PIN_WAIT_MS = 10_000
 
 /** No task began or ended this long: the run says what it waits on, each time again. */
 const STALL_MS = 60_000
@@ -218,8 +234,6 @@ export interface OrchestratorOptions {
   readonly adapter?: boolean
   /** Default `STALL_MS`. */
   readonly stallMs?: number
-  /** How long a task waits on the worker holding its upstream's files (`PIN_WAIT_MS`). */
-  readonly pinWaitMs?: number
 }
 
 /**
@@ -330,15 +344,11 @@ export class Orchestrator extends RunReport<Worker> {
   /** A failed start was given another worker (`failed`). */
   private restarts = 0
   /**
-   * Each uncached task a worker ran: its files are there alone, so its
-   * dependants go there (2026-10-25). An uncached task declares no
-   * outputs, and a dependant elsewhere did not find them (#4407).
+   * Each uncached task a worker ran, by the workers its files are on: no
+   * cache carries them, so a worker that takes a dependant makes its own copy
+   * first (`copy`), once.
    */
-  private readonly kept = new Map<string, { worker: string; req: ExecuteRequest; need: Need }>()
-  /** Of `kept`, those running again for a dependant. */
-  private readonly remaking = new Set<string>()
-  /** Of `kept`, those that failed running again: their dependants fail, saying why. */
-  private readonly unmade = new Map<string, string>()
+  private readonly kept = new Map<string, Kept>()
   /** The tasks core's probe found in no cache (`demand`): a worker uploads theirs asking nothing first. */
   missed: ReadonlySet<string> = new Set()
   private pumping = false
@@ -865,35 +875,33 @@ export class Orchestrator extends RunReport<Worker> {
   private pump(): void {
     const p = this.planner()
     if (p === undefined) return
+    // One that faulted takes no more tasks: its place is another's once its
+    // last one ended. One started by hand is nobody's to replace.
+    for (const a of [...this.workers.values()])
+      if (a.faulty && a.busy.size === 0 && this.spawnedAt.has(a.label)) this.letGo(a)
     const byId = this.waiting
     const nodes = this.o.nodes()
     const now = performance.now()
-    // Where each waiting task may go as its upstreams' files lie (`pin`).
-    const pins = new Map<string, { only?: string; avoid?: string }>()
+    // The worker each retry goes elsewhere than (`avoiding`).
+    const avoids = new Map<string, string>()
     for (const [id, job] of [...byId]) {
-      const up =
-        job.up ?? (nodes?.has(id) === true ? (job.up = upstream(nodes, id)) : upstream(nodes, id))
-      // Made again for a dependant: on the worker it was made for while that one is online,
-      // or a run alternates between two workers' copies for good.
-      const again = job.again?.only
-      const pin =
-        again !== undefined && this.workers.get(again)?.faulty === false
-          ? job.again!
-          : this.pin(job, up)
-      if (pin === 'done') {
+      if (nodes?.has(id) === true) job.up ??= upstream(nodes, id)
+      job.reads = this.kept.size === 0 ? [] : [...(job.up ?? [])].filter((d) => this.kept.has(d))
+      const why = this.uncopied(job)
+      if (why !== undefined) {
+        // Said on its stream too: a row's frame is what the task wrote, and a
+        // result's stderr alone left v0.0.666's release row a bare "failed
+        // (exit 1)" when a lost worker's upstream failed being made again.
+        job.req.onStderr(`${why}\n`)
+        job.resolve(result({ exitCode: 1, durationMs: 0 }, [{ text: `${why}\n`, err: true }]))
         // It ended: the planner lets it go.
         byId.delete(id)
         p.drop(id, this.clock())
-      } else if (pin === 'wait') p.hold(id)
-      else {
-        p.ready(id)
-        // Set when free too for one made again earlier: `job.again` below is
-        // for one made again during this pass, and read for one whose pin
-        // had lapsed it tied the task to a lost worker, beside an idle one,
-        // for good.
-        if (pin.only !== undefined || pin.avoid !== undefined || job.again !== undefined)
-          pins.set(id, pin)
+        continue
       }
+      p.ready(id)
+      const avoid = this.avoiding(job)
+      if (avoid !== undefined) avoids.set(id, avoid)
     }
     const byLabel = new Map<string, Worker>()
     for (const a of this.workers.values()) byLabel.set(a.label, a)
@@ -933,6 +941,9 @@ export class Orchestrator extends RunReport<Worker> {
       biggers.set(key, b)
       return b
     }
+    const sizeOf = (name: string): PlannerSize | undefined => p.sizes.find((z) => z.name === name)
+    /** When a task that waits for its files' worker has waited long enough for a copy elsewhere. */
+    let due = Infinity
     const pending = new Map<Worker, { cores: number; memory: number; servers: Set<string> }>()
     // whether a task to come reads a kept task's files, once a pump
     const read = new Map<string, boolean>()
@@ -940,16 +951,15 @@ export class Orchestrator extends RunReport<Worker> {
       on: (task, worker, at) => {
         const a = byLabel.get(worker)
         const job = byId.get(task)
-        // One made again during this pass (`remake`) has its own pin.
-        const pin = pins.get(task) ?? job?.again
         // Not handed over yet: what it needs is unknown, so any worker may take it once it is,
         // but one not joined only if no uncached upstream's files will pin it elsewhere.
         if (job === undefined)
           return a === undefined ? !at && !this.pinnedAhead(nodes, task) : !a.faulty
-        // Not joined yet: it may wait for it, unless pinned to a worker online.
+        // Not joined yet: it may wait for it, unless the files it reads are sooner had online.
         if (a === undefined) {
-          if (at || pin?.only !== undefined) return false
           const declared = this.spawnedAt.get(worker)?.declared
+          if (at || (declared !== undefined && !this.worthNew(job, sizeOf(declared.size))))
+            return false
           return (
             declared === undefined ||
             roomier(job.need, declared.cpu, declared.memory) ||
@@ -963,10 +973,14 @@ export class Orchestrator extends RunReport<Worker> {
         const held = a.busy.get(task)
         if (held !== undefined && held !== job) return false
         if (!roomier(job.need, a.cores, a.memory) && bigger(job.need)) return false
-        if (pin?.only !== undefined && pin.only !== a.id) return false
-        if (pin?.avoid !== undefined && pin.avoid === a.id) return false
+        if (avoids.get(task) === a.id) return false
         if (job.need.platform !== undefined && a.platform !== job.need.platform) return false
         if (!at) return true
+        const wait = this.copyWait(job, a, now)
+        if (wait > 0) {
+          if (wait < Infinity) due = Math.min(due, now + wait)
+          return false
+        }
         // A worker running nothing of the run takes any task: the memory its machine uses itself
         // is no task's. Held to all its memory, a task that filled its worker (booked a whole one)
         // never fit an idle one, and a failed-jobs rerun waited 25 min beside it on
@@ -976,10 +990,10 @@ export class Orchestrator extends RunReport<Worker> {
       },
       // A worker the CI has not started blocks no ask: no worker is promised, so each the plan needs is asked (2026-11-19).
       size: (task, size) => {
-        // Pinned to a worker online: no new one may take it.
-        if ((pins.get(task) ?? byId.get(task)?.again)?.only !== undefined) return false
-        const need = byId.get(task)?.need
-        if (need === undefined) return !this.pinnedAhead(nodes, task)
+        const job = byId.get(task)
+        if (job === undefined) return !this.pinnedAhead(nodes, task)
+        if (!this.worthNew(job, size)) return false
+        const { need } = job
         return roomier(need, size.cores, size.memory) || !bigger(need)
       },
       // A server base a start brings is booked once on its worker: a worker it fills takes no more this pass.
@@ -1023,7 +1037,8 @@ export class Orchestrator extends RunReport<Worker> {
         if (a === undefined) return false
         if (a.busy.size > 0) return true
         for (const [id, k] of this.kept) {
-          if (k.worker !== a.id) continue
+          // One of the workers that hold them stays, not each.
+          if (this.holder(k) !== a) continue
           let r = read.get(id)
           if (r === undefined) read.set(id, (r = this.read(id, p, nodes)))
           if (r) return true
@@ -1041,38 +1056,18 @@ export class Orchestrator extends RunReport<Worker> {
         p.again(id)
         continue
       }
-      byId.delete(id)
-      job.worker = a.id
-      job.sentAt = performance.now()
-      // The run moved: a stall said as a batch was on its way listed its tasks "sent 0 s ago".
-      this.movedAt = job.sentAt
-      a.usage.sent(job.sentAt)
-      a.busy.set(id, job)
-      job.held = {
-        cores: Math.min(this.booking(job.need).cores, a.cores),
-        memory: Math.min(job.need.memory, a.memory),
+      // Its own copy of each uncached upstream first; then it goes to
+      // whichever worker holds them and has room.
+      const lacks = this.lacks(job, a)
+      if (lacks.length > 0) {
+        p.again(id)
+        for (const up of lacks) this.copy(a, up, this.kept.get(up)!, batches)
+        continue
       }
-      job.booked = job.held.cores
-      this.trace.slice({
-        track: ORCHESTRATOR,
-        name: id,
-        cat: 'queue',
-        from: job.queuedAt ?? job.sentAt,
-        to: job.sentAt,
-        args: { to: a.label },
-      })
-      a.usedCores += job.held.cores
-      a.usedMemory += job.held.memory
-      // A server it starts there books its base once, while it runs.
-      for (const sv of job.need.servers ?? [])
-        if (!a.serving.has(sv.id)) {
-          a.serving.set(sv.id, sv.cores)
-          a.usedCores += sv.cores
-        }
-      const batch = batches.get(a)
-      if (batch === undefined) batches.set(a, [job])
-      else batch.push(job)
+      byId.delete(id)
+      this.place(a, job, batches)
     }
+    this.copyAhead(p, nodes, d.leave, batches)
     for (const [a, jobs] of batches) this.send(a, jobs)
     // Idle workers no forecast task needs leave.
     const leave: string[] = []
@@ -1092,7 +1087,42 @@ export class Orchestrator extends RunReport<Worker> {
       const cancelled = this.release(unjoined)
       if (cancelled.length > 0) this.o.cancel?.(cancelled)
     }
-    this.wake(now, d.due === Infinity ? undefined : this.startedAt + d.due)
+    due = Math.min(due, d.due === Infinity ? Infinity : this.startedAt + d.due)
+    this.wake(now, due === Infinity ? undefined : due)
+  }
+
+  /** `job` starts on `a`: its cores and memory booked, its order in `batches`. */
+  private place(a: Worker, job: Job, batches: Map<Worker, Job[]>): void {
+    job.worker = a.id
+    job.sentAt = performance.now()
+    // The run moved: a stall said as a batch was on its way listed its tasks "sent 0 s ago".
+    this.movedAt = job.sentAt
+    a.usage.sent(job.sentAt)
+    a.busy.set(job.req.taskId, job)
+    job.held = {
+      cores: Math.min(this.booking(job.need).cores, a.cores),
+      memory: Math.min(job.need.memory, a.memory),
+    }
+    job.booked = job.held.cores
+    this.trace.slice({
+      track: ORCHESTRATOR,
+      name: job.req.taskId,
+      cat: 'queue',
+      from: job.queuedAt ?? job.sentAt,
+      to: job.sentAt,
+      args: { to: a.label },
+    })
+    a.usedCores += job.held.cores
+    a.usedMemory += job.held.memory
+    // A server it starts there books its base once, while it runs.
+    for (const sv of job.need.servers ?? [])
+      if (!a.serving.has(sv.id)) {
+        a.serving.set(sv.id, sv.cores)
+        a.usedCores += sv.cores
+      }
+    const batch = batches.get(a)
+    if (batch === undefined) batches.set(a, [job])
+    else batch.push(job)
   }
 
   /** A pump at `at`, when the planner asked to decide again. */
@@ -1112,27 +1142,177 @@ export class Orchestrator extends RunReport<Worker> {
     this.due = { at, timer }
   }
 
+  /** The worker a retry of `job` goes elsewhere than, while another can take it. */
+  private avoiding(job: Job): string | undefined {
+    if (job.avoid === undefined) return undefined
+    for (const w of this.workers.values()) if (w.id !== job.avoid && takes(w, job)) return job.avoid
+    return undefined
+  }
+
+  /** The first worker online that holds `k`'s files. */
+  private holder(k: Kept): Worker | undefined {
+    for (const id of k.workers) {
+      const a = this.workers.get(id)
+      if (a?.faulty === false) return a
+    }
+    return undefined
+  }
+
+  /** The uncached upstreams `job` reads whose files `a` lacks. */
+  private lacks(job: Job, a: Worker): string[] {
+    return (job.reads ?? []).filter((d) => !this.kept.get(d)!.workers.has(a.id))
+  }
+
+  /** What the copies `job` needs on `a` take (ms); Infinity where one failed. */
+  private copyMs(job: Job, a: Worker): number {
+    let ms = 0
+    for (const d of this.lacks(job, a)) {
+      const k = this.kept.get(d)!
+      ms += k.failed.has(a.id) ? Infinity : k.ms
+    }
+    return ms
+  }
+
   /**
-   * Where `job` may go, as its upstreams' files no cache holds lie (`kept`):
-   * on the worker holding them, waiting there up to `PIN_WAIT_MS`. Past
-   * that, with that worker gone, or with them on more than one, each
-   * upstream not on the worker holding most runs again where the job may
-   * go, and the job waits for it. `'wait'`: not yet; `'done'`: it failed.
+   * How long `job` still waits before `a` takes it (ms; Infinity: until
+   * something else happens). A worker lacking files of its uncached upstreams
+   * makes its own copy, never while one with fewer to make has room, and
+   * once the wait for that one has been as long as the copies take.
    */
-  private pin(
-    job: Job,
-    up: ReadonlySet<string>,
-  ): 'wait' | 'done' | { only?: string; avoid?: string } {
-    const where = this.pinUp(job, up)
-    const avoid = job.avoid
-    if (typeof where !== 'object' || avoid === undefined) return where
-    if (where.only !== undefined || where.avoid !== undefined) return where
-    // With no other worker that can take it, it runs where it failed rather than wait.
-    const platform = job.need.platform
-    for (const w of this.workers.values())
-      if (w.id !== avoid && !w.faulty && (platform === undefined || w.platform === platform))
-        return { avoid }
-    return where
+  private copyWait(job: Job, a: Worker, now: number): number {
+    const lacks = this.lacks(job, a)
+    if (lacks.length === 0) return 0
+    // On their way: it follows once they are there.
+    if (lacks.some((d) => a.busy.has(d))) return Infinity
+    const mine = this.copyMs(job, a)
+    if (mine === Infinity) return Infinity
+    let least = mine
+    for (const w of this.workers.values()) {
+      if (w === a || !takes(w, job)) continue
+      const ms = this.copyMs(job, w)
+      if (ms >= mine) continue
+      const used = this.used(w)
+      if (
+        used.cores + Math.min(this.booking(job.need).cores, w.cores) <= w.cores &&
+        used.memory + Math.min(job.need.memory, w.memory) <= w.memory
+      )
+        return Infinity
+      least = Math.min(least, ms)
+    }
+    return Math.max(0, mine - least - (now - (job.queuedAt ?? now)))
+  }
+
+  /**
+   * Whether a new worker of `size` is worth asking for `job`: not when one
+   * online holds its uncached upstreams' files and a copy of them takes
+   * longer than the new one's start.
+   */
+  private worthNew(job: Job, size: PlannerSize | undefined): boolean {
+    if (job.reads === undefined || job.reads.length === 0) return true
+    let ms = 0
+    for (const d of job.reads) {
+      const k = this.kept.get(d)!
+      if (this.holder(k) === undefined) return true
+      ms += k.ms
+    }
+    return ms <= (size?.warmUpMs ?? 0)
+  }
+
+  /** Why `job` can run nowhere: a copy of what it reads failed on each worker that could make it. */
+  private uncopied(job: Job): string | undefined {
+    let why: string | undefined
+    for (const w of this.workers.values()) {
+      if (!takes(w, job)) continue
+      if (this.copyMs(job, w) < Infinity) return undefined
+      for (const d of this.lacks(job, w)) why ??= this.kept.get(d)!.failed.get(w.id)
+    }
+    return why
+  }
+
+  /** Worker `a` makes its own copy of uncached `id`, once what that reads is there. */
+  private copy(
+    a: Worker,
+    id: string,
+    k: Pick<Kept, 'req' | 'need' | 'reread'>,
+    batches: Map<Worker, Job[]>,
+  ): boolean {
+    if (a.busy.has(id)) return false
+    const up = upstream(this.o.nodes(), id)
+    for (const d of up) if (this.kept.get(d)?.workers.has(a.id) === false) return false
+    this.place(
+      a,
+      {
+        req: k.req,
+        need: k.need,
+        up,
+        queuedAt: performance.now(),
+        copy: true,
+        ...(k.reread === undefined ? {} : { reread: k.reread }),
+        resolve: () => {},
+        reject: () => {},
+      },
+      batches,
+    )
+    return true
+  }
+
+  /**
+   * Idle workers make their copy of an uncached task while it runs, when more
+   * of its dependants wait for it alone than its own worker has cores for:
+   * made one after the other, each ran it only once the first had ended.
+   */
+  private copyAhead(
+    p: Planner,
+    nodes: ReadonlyMap<string, TaskNode> | undefined,
+    leaving: readonly string[],
+    batches: Map<Worker, Job[]>,
+  ): void {
+    if (nodes === undefined) return
+    const idle = [...this.workers.values()].filter(
+      (a) => !a.faulty && a.busy.size === 0 && !leaving.includes(a.label),
+    )
+    if (idle.length === 0) return
+    const running = new Map<string, { a: Worker; job: Job }>()
+    for (const a of this.workers.values())
+      for (const [id, job] of a.busy) {
+        const n = nodes.get(id)
+        if (job.copy !== true && n !== undefined && leaves(n)) running.set(id, { a, job })
+      }
+    for (const [id, { a: on, job }] of running) {
+      const waiting = this.readers(nodes, id).filter(
+        (r) =>
+          p.has(r) &&
+          !p.ended(r) &&
+          [...upstream(nodes, r)].every((d) => running.has(d) || !p.has(d) || p.ended(d)),
+      )
+      for (const a of idle) {
+        const cores = waiting.reduce((sum, r) => {
+          const need = this.o.need(r)
+          return takes(a, { need }) ? sum + Math.min(this.booking(need).cores, a.cores) : sum
+        }, 0)
+        // What the workers making it already will take.
+        let had = 0
+        for (const w of this.workers.values()) if (w === on || w.busy.has(id)) had += w.cores
+        if (cores > had && a.usedCores + Math.min(job.need.cores, a.cores) <= a.cores)
+          this.copy(a, id, job, batches)
+      }
+    }
+  }
+
+  /** The tasks that run a command after `id`, groups passed through. */
+  private readers(nodes: ReadonlyMap<string, TaskNode>, id: string): string[] {
+    const down = this.down(nodes)
+    const seen = new Set<string>()
+    const stack = [...(down.get(id) ?? [])]
+    const out: string[] = []
+    while (stack.length > 0) {
+      const t = stack.pop()!
+      if (seen.has(t)) continue
+      seen.add(t)
+      if (nodes.get(t)?.config.exec?.command !== undefined) out.push(t)
+      else stack.push(...(down.get(t) ?? []))
+    }
+    return out
   }
 
   /**
@@ -1157,117 +1337,9 @@ export class Orchestrator extends RunReport<Worker> {
     }
     for (const d of ups) {
       const k = this.kept.get(d)
-      if (k !== undefined && this.workers.get(k.worker)?.faulty === false) return true
+      if (k !== undefined && this.holder(k) !== undefined) return true
     }
     return false
-  }
-
-  /** Where `job` may go as its upstreams' files lie (`pin`, before a retry's own rule). */
-  private pinUp(
-    job: Job,
-    up: ReadonlySet<string>,
-  ): 'wait' | 'done' | { only?: string; avoid?: string } {
-    if (job.again !== undefined) {
-      const { only } = job.again
-      const waited = performance.now() - (job.pinnedAt ?? performance.now())
-      const there = only === undefined || this.workers.get(only)?.faulty === false
-      return there && waited < this.pinWaitMs ? job.again : {}
-    }
-    // Nothing kept or made again: no upstream can pin it.
-    if (this.kept.size === 0 && this.remaking.size === 0 && this.unmade.size === 0) return {}
-    const held = new Map<string, string[]>()
-    for (const id of up) {
-      const why = this.unmade.get(id)
-      if (why !== undefined) {
-        // Said on its stream too: a row's frame is what the task wrote, and a
-        // result's stderr alone left v0.0.666's release row a bare "failed
-        // (exit 1)" when a lost worker's upstream failed being made again.
-        job.req.onStderr(`${why}\n`)
-        job.resolve(result({ exitCode: 1, durationMs: 0 }, [{ text: `${why}\n`, err: true }]))
-        return 'done'
-      }
-      if (this.remaking.has(id)) return 'wait'
-      const k = this.kept.get(id)
-      if (k === undefined) continue
-      const on = held.get(k.worker)
-      if (on === undefined) held.set(k.worker, [id])
-      else on.push(id)
-    }
-    if (held.size === 0) return {}
-    const now = performance.now()
-    if (job.pinnedAt === undefined) {
-      job.pinnedAt = now
-      setTimeout(() => this.pumpSoon(), this.pinWaitMs + 50).unref?.()
-    }
-    // A worker of another platform cannot take it: they run again on one that can.
-    const platform = job.need.platform
-    const live = [...held].filter(([w]) => {
-      const a = this.workers.get(w)
-      return a?.faulty === false && (platform === undefined || a.platform === platform)
-    })
-    live.sort((x, y) => y[1].length - x[1].length)
-    const target = live[0]?.[0]
-    if (target !== undefined && held.size === 1) {
-      if (job.fellBack === true || now - job.pinnedAt < this.pinWaitMs) return { only: target }
-      // Its worker stayed full: they run again on another, and it follows.
-      this.remake(held.get(target)!, { avoid: target })
-    } else
-      for (const [w, ids] of held)
-        if (w !== target) this.remake(ids, target === undefined ? { platform } : { only: target })
-    job.fellBack = true
-    delete job.pinnedAt
-    return 'wait'
-  }
-
-  private get pinWaitMs(): number {
-    return this.o.pinWaitMs ?? PIN_WAIT_MS
-  }
-
-  /**
-   * `ids`, uncached tasks that ran, run again where `where` says, for a
-   * dependant: on its place, which the plan refused when one names another
-   * worker type or platform (`apart`).
-   */
-  private remake(
-    ids: readonly string[],
-    where: { only?: string; avoid?: string; platform?: string | undefined },
-  ): void {
-    for (const id of ids) {
-      const k = this.kept.get(id)
-      if (k === undefined || this.remaking.has(id)) continue
-      this.remaking.add(id)
-      this.kept.delete(id)
-      const done = (why: string | undefined): void => {
-        this.remaking.delete(id)
-        if (why !== undefined) this.unmade.set(id, why)
-        this.pumpSoon()
-      }
-      this.pumpSoon()
-      this.enqueue([
-        {
-          req: k.req,
-          need: where.platform === undefined ? k.need : { ...k.need, platform: where.platform },
-          queuedAt: performance.now(),
-          pinnedAt: performance.now(),
-          again: {
-            ...(where.only === undefined ? {} : { only: where.only }),
-            ...(where.avoid === undefined ? {} : { avoid: where.avoid }),
-          },
-          resolve: (r) =>
-            done(
-              r.exitCode === 0
-                ? undefined
-                : `${id} ran again for it and failed (exit ${r.exitCode})${said(r.stdout + r.stderr)}`,
-            ),
-          reject: (err) =>
-            done(
-              `${id} ran again for it and failed: ${err instanceof Error ? err.message : String(err)}`,
-            ),
-        },
-      ])
-      if (where.only !== undefined || where.avoid !== undefined)
-        setTimeout(() => this.pumpSoon(), this.pinWaitMs + 50).unref?.()
-    }
   }
 
   /**
@@ -1532,7 +1604,7 @@ export class Orchestrator extends RunReport<Worker> {
         // the checkout's bytes, not the ones it left there.
         const here =
           this.homes.has(id) &&
-          (this.kept.get(id)?.worker === a.id ||
+          (this.kept.get(id)?.workers.has(a.id) === true ||
             (this.ranOn.get(id) === a.id &&
               this.savedAs.has(id) &&
               this.savedAs.get(id) === this.o.keyOf(id)))
@@ -1743,6 +1815,11 @@ export class Orchestrator extends RunReport<Worker> {
     delete job.ranAt
     delete job.batch
     const begun = a.started.delete(job.req.taskId)
+    // Nobody's result: made again there or elsewhere if a dependant still needs one.
+    if (job.copy === true) {
+      if (begun) a.faulty = true
+      return undefined
+    }
     // Stopped, it runs nowhere again; the cancel sent its worker has no one to answer it.
     // Begun there, its row names that worker, as an answered cancel's does.
     if (job.req.signal?.aborted === true) {
@@ -1839,6 +1916,49 @@ export class Orchestrator extends RunReport<Worker> {
     a.usage.book(job.held?.cores ?? 0)
   }
 
+  /** Worker `a` made its copy of an uncached task, or failed to. */
+  private async copied(
+    a: Worker,
+    job: Job,
+    key: string,
+    head: WiredResult,
+    endAt: number,
+  ): Promise<void> {
+    const task = job.req.taskId
+    a.started.delete(task)
+    a.ran++
+    a.done.push(task)
+    a.usage.record(head, job.sentAt, false)
+    const runs = this.madeAgain.get(task)
+    const run: [number, number] = [job.queuedAt ?? endAt, endAt]
+    if (runs === undefined) this.madeAgain.set(task, [run])
+    else runs.push(run)
+    // Ended before the run it copies: none of its dependants waits yet.
+    let k = this.kept.get(task)
+    if (k === undefined)
+      this.kept.set(
+        task,
+        (k = {
+          workers: new Set(),
+          failed: new Map(),
+          req: job.req,
+          need: job.need,
+          ms: Math.max(0, head.durationMs),
+        }),
+      )
+    if (head.exitCode === 0) k.workers.add(a.id)
+    else {
+      a.has.delete(task)
+      // A failure's log comes along for the reason it gives its dependant:
+      // its own row is over, and v0.0.666's publish failed again unseen.
+      // quiet: unread, the reason still says it failed, and the cache warns its own faults.
+      const log = await this.o.artifacts.output(key).catch(() => null)
+      const text = (log ?? []).map((c) => c.text).join('')
+      k.failed.set(a.id, `${task} ran again for it and failed (exit ${head.exitCode})${said(text)}`)
+    }
+    this.pumpSoon()
+  }
+
   /** Worker `a` ran `task` and saved it under `key`: it is done there, and done here once restored. */
   private async finish(
     a: Worker,
@@ -1864,10 +1984,10 @@ export class Orchestrator extends RunReport<Worker> {
         this.unhold(a, job)
         a.started.delete(task)
         const again = this.retry(a, job, `could not read ${head.unread.join(', ')}`)
-        if (again !== undefined) {
-          this.enqueue([again])
-          this.pumpSoon()
-        }
+        if (again !== undefined) this.enqueue([again])
+        const k = job.copy === true ? this.kept.get(task) : undefined
+        if (k !== undefined && job.reread !== undefined) k.reread = job.reread
+        this.pumpSoon()
         return
       }
     }
@@ -1876,6 +1996,7 @@ export class Orchestrator extends RunReport<Worker> {
     a.busy.delete(task)
     const room = job.held?.cores ?? 1
     this.unhold(a, job)
+    if (job.copy === true) return this.copied(a, job, key, head, endAt)
     // its command's own time, what its `ran` could not say (`Engine.finished`); a failure's says nothing of the run's speed
     this.bound?.finished(
       task,
@@ -1905,23 +2026,13 @@ export class Orchestrator extends RunReport<Worker> {
       job.startedAt === undefined ? 0 : endAt - job.startedAt,
     )
     const sent = job.sentAt ?? endAt
-    // Made again for a dependant: its first run stays the task's own, or
-    // the wait from its dependencies' end to this second ask read as
-    // files coming home (main 643d38d: 118.8 s of them, for a build made
-    // again in 18 s).
-    if (job.again !== undefined) {
-      const runs = this.madeAgain.get(task)
-      const run: [number, number] = [Math.min(job.queuedAt ?? sent, sent), endAt]
-      if (runs === undefined) this.madeAgain.set(task, [run])
-      else runs.push(run)
-    } else
-      this.timeline.set(task, {
-        queued: Math.min(job.queuedAt ?? sent, sent),
-        sent,
-        began: Math.max(sent, Math.min(endAt, job.startedAt ?? sent)),
-        end: endAt,
-        joined: a.joinedAt,
-      })
+    this.timeline.set(task, {
+      queued: Math.min(job.queuedAt ?? sent, sent),
+      sent,
+      began: Math.max(sent, Math.min(endAt, job.startedAt ?? sent)),
+      end: endAt,
+      joined: a.joinedAt,
+    })
     this.took.set(task, {
       ms: held,
       // The cores it held, or used if more, over the time it held: its
@@ -1960,15 +2071,15 @@ export class Orchestrator extends RunReport<Worker> {
     else this.homes.delete(task)
     const node = this.o.nodes()?.get(task)
     if (head.exitCode === 0 && node !== undefined && leaves(node))
-      this.kept.set(task, { worker: a.id, req: job.req, need: job.need })
+      this.kept.set(task, {
+        // Beside the copies made while it ran.
+        workers: new Set([a.id, ...(this.kept.get(task)?.workers ?? [])]),
+        failed: this.kept.get(task)?.failed ?? new Map(),
+        req: job.req,
+        need: job.need,
+        ms: Math.max(0, head.durationMs),
+      })
     this.pumpSoon()
-    if (job.again !== undefined) {
-      // A failure's log comes along for the reason it gives its dependant:
-      // its own row is over, and v0.0.666's publish failed again unseen.
-      // quiet: unread, the reason still says it failed, and the cache warns its own faults.
-      const log = head.exitCode === 0 ? [] : await this.o.artifacts.output(key).catch(() => null)
-      return job.resolve(result(head, log ?? []))
-    }
     const restore = () =>
       this.o.artifacts.restore(key, {
         id: task,
@@ -2449,7 +2560,7 @@ export class Orchestrator extends RunReport<Worker> {
             if (j === undefined) continue
             this.begun(a, m.task)
             this.unhold(a, j)
-            this.bound?.finished(m.task, this.clock())
+            if (j.copy !== true) this.bound?.finished(m.task, this.clock())
             // Its worker still says it holds it while it saves.
             j.startedAt = here(m.startedAt) ?? j.startedAt ?? now
             j.ranAt = here(m.ranAt) ?? now
@@ -3019,6 +3130,10 @@ function upstream(nodes: ReadonlyMap<string, TaskNode> | undefined, id: string):
   walk(id)
   return out
 }
+
+/** Whether worker `a` takes tasks of `need`'s platform. */
+const takes = (a: Worker, { need }: { need: Need }): boolean =>
+  !a.faulty && (need.platform === undefined || a.platform === need.platform)
 
 /** A size naming no platform is this machine's, as `dte()` planned it. */
 const placeOf = (d: Declared): string => d.place ?? d.platform ?? hostPlatform()

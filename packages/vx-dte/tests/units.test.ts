@@ -1355,7 +1355,6 @@ async function harness(
     cancel?: (ids: readonly string[]) => void
     lost?: (id: string) => void
     sent?: Map<string, number>
-    pinWaitMs?: number
     warn?: (m: string) => void
     status?: (m: string) => void
     warmUp?: (size: string) => number | undefined
@@ -3081,14 +3080,7 @@ it("names the time a dependency's files took to come home", async () => {
 // second run took the task's place in the timeline, so the time from its
 // dependencies' end to that second ask counted as their files coming.
 it('names the time a dependant waited on a dependency made again', async () => {
-  const h = await harness(
-    new Map([node('d'), node('g'), node('x'), node('y'), node('u', ['g'])]),
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    { pinWaitMs: 50 },
-  )
+  const h = await harness(new Map([node('d'), node('g'), node('x'), node('y'), node('u', ['g'])]))
   const done = { exitCode: 0, durationMs: 10, cpuMs: 10 }
   try {
     h.o.asked(1, 5, 5, 1_000, [])
@@ -4197,26 +4189,19 @@ it('an uncached task’s dependant has its files made again when their worker is
 })
 
 it('an uncached task’s dependant waits on its worker, then has it made again on another', async () => {
-  const h = await harness(
-    new Map([node('g'), node('x'), node('u', ['g'])]),
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    { pinWaitMs: 200 },
-  )
+  const h = await harness(new Map([node('g'), node('x'), node('u', ['g'])]))
   try {
     const a = await h.worker(1, 'a')
     const g = h.o.execute(h.req('g'))
     expect(await a.batches()).toEqual([['g']])
-    await a.finish('g', runKey(R, 'g'))
+    await a.finish('g', runKey(R, 'g'), { exitCode: 0, durationMs: 200 })
     await g
     void h.o.execute(h.req('x'))
     expect(await a.batches()).toEqual([['x']])
     const b = await h.worker(1, 'b')
     const began = performance.now()
     const u = h.o.execute(h.req('u'))
-    // a stays full with x: past the wait, g runs again on b, and u follows it.
+    // a stays full with x: once u waited as long as g takes, b makes its own copy.
     expect(await b.batches()).toEqual([['g']])
     expect(performance.now() - began).toBeGreaterThanOrEqual(150)
     await b.finish('g', runKey(R, 'g', 1))
@@ -4251,7 +4236,7 @@ it('an uncached task made again for a worker that is then lost runs on another',
     expect(await b.batches()).toEqual([['g2']])
     await b.finish('g2', runKey(R, 'g2'))
     await g2
-    // u reads g1 and g3 on a and g2 on b: g2 is made again for a, which x fills.
+    // u reads g1 and g3 on a, which x fills, and g2 on b.
     const u = h.o.execute(h.req('u'))
     await Bun.sleep(100)
     await a.leave()
@@ -4266,8 +4251,8 @@ it('an uncached task made again for a worker that is then lost runs on another',
       }
       if (got.includes('u')) break
     }
-    // g2 made again here, then x, g1 and g3 (a's), then u.
-    expect([...sends.keys()].sort()).toEqual(['g1', 'g2', 'g3', 'u', 'x'])
+    // Copies of g1 and g3 (a's), then u; x again.
+    expect([...sends.keys()].sort()).toEqual(['g1', 'g3', 'u', 'x'])
     expect((await u).exitCode).toBe(0)
   } finally {
     await h.stop()
@@ -4275,22 +4260,14 @@ it('an uncached task made again for a worker that is then lost runs on another',
 })
 
 it('an uncached task made again for its dependant and failing fails the dependant, saying why', async () => {
-  const h = await harness(
-    new Map([node('g'), node('x'), node('u', ['g'])]),
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    { pinWaitMs: 100 },
-  )
+  const h = await harness(new Map([node('g'), node('u', ['g'])]))
   try {
     const a = await h.worker(1, 'a')
     const g = h.o.execute(h.req('g'))
     expect(await a.batches()).toEqual([['g']])
     await a.finish('g', runKey(R, 'g'))
     await g
-    void h.o.execute(h.req('x'))
-    expect(await a.batches()).toEqual([['x']])
+    h.o.failed('worker#1', 'exited 137')
     const b = await h.worker(1, 'b')
     const said: string[] = []
     const u = h.o.execute({
@@ -4305,6 +4282,110 @@ it('an uncached task made again for its dependant and failing fails the dependan
     expect(got.stderr).toBe('g ran again for it and failed (exit 2):\ng out\n')
     // The row's frame shows what its stream carried.
     expect(said).toEqual(['g ran again for it and failed (exit 2):\ng out\n'])
+  } finally {
+    await h.stop()
+  }
+})
+
+it('an uncached task’s dependant waits for the worker that has its files when a copy elsewhere fails', async () => {
+  const h = await harness(new Map([node('g'), node('x'), node('u', ['g'])]))
+  try {
+    const a = await h.worker(1, 'a')
+    const g = h.o.execute(h.req('g'))
+    expect(await a.batches()).toEqual([['g']])
+    await a.finish('g', runKey(R, 'g'))
+    await g
+    void h.o.execute(h.req('x'))
+    expect(await a.batches()).toEqual([['x']])
+    const b = await h.worker(1, 'b')
+    const u = h.o.execute(h.req('u'))
+    expect(await b.batches()).toEqual([['g']])
+    await b.finish('g', runKey(R, 'g', 1), { exitCode: 2, durationMs: 1 })
+    await Bun.sleep(50)
+    await a.finish('x', runKey(R, 'x'))
+    expect(await a.batches()).toEqual([['u']])
+    await a.finish('u', runKey(R, 'u'))
+    expect((await u).exitCode).toBe(0)
+    expect(b.orders.map((o) => o.task)).toEqual(['g'])
+  } finally {
+    await h.stop()
+  }
+})
+
+/** Runs each task sent in 20 ms, naming each: until the run ends. */
+async function serving(
+  w: Awaited<ReturnType<Awaited<ReturnType<typeof harness>>['worker']>>,
+  sent: string[],
+): Promise<void> {
+  for (;;) {
+    // quiet: the run is over
+    const got = await w.poll().catch(() => undefined)
+    if (got === undefined) return
+    for (const { body } of got) {
+      const m = body as { type: string; tasks?: SentOrder[] }
+      if (m.type === 'exit') return
+      for (const t of m.type === 'batch' ? m.tasks! : []) {
+        sent.push(t.task)
+        setTimeout(
+          () =>
+            void w.finish(t.task, `k-${t.task}`, { exitCode: 0, durationMs: 20 }).catch(() => {}),
+          20,
+        )
+      }
+    }
+  }
+}
+
+// Each reader still waiting after 10 s had it made on the other worker, the
+// two taking turns: 12 readers, 9 runs of it (12-21).
+it('an uncached task read by many runs once on each worker, at the same time', async () => {
+  const readers = Array.from({ length: 12 }, (_, i) => `r${i}`)
+  const h = await harness(new Map([node('g'), ...readers.map((r) => node(r, ['g']))]))
+  try {
+    const a = await h.worker(2, 'a')
+    const b = await h.worker(2, 'b')
+    const g = h.o.execute(h.req('g'))
+    // The idle one makes its own copy while the first runs.
+    const [onA, onB] = await Promise.all([a.batches(), b.batches()])
+    expect([onA, onB]).toEqual([[['g']], [['g']]])
+    await a.finish('g')
+    await b.finish('g')
+    await g
+    const sent: [string[], string[]] = [[], []]
+    void serving(a, sent[0])
+    void serving(b, sent[1])
+    await Promise.all(readers.map((r) => h.o.execute(h.req(r))))
+    expect(sent.map((s) => s.filter((t) => t === 'g'))).toEqual([[], []])
+    expect(sent.every((s) => s.length > 0)).toBe(true)
+  } finally {
+    await h.stop()
+  }
+})
+
+// A copy made the first worker's forgotten, so readers of other sets had it
+// made back there: 6 libraries and 18 apps took 105 runs (12-21).
+it('uncached tasks read in many sets each run at most once a worker', async () => {
+  const libs = Array.from({ length: 6 }, (_, i) => `l${i}`)
+  const apps = Array.from({ length: 18 }, (_, i) => `a${i}`)
+  const h = await harness(
+    new Map([
+      ...libs.map((l) => node(l)),
+      ...apps.map((x, i) =>
+        node(
+          x,
+          [0, 1, 3].map((k) => libs[(i + k) % 6]!),
+        ),
+      ),
+    ]),
+  )
+  try {
+    const sent: [string[], string[]] = [[], []]
+    void serving(await h.worker(2, 'a'), sent[0])
+    void serving(await h.worker(2, 'b'), sent[1])
+    await Promise.all(libs.map((l) => h.o.execute(h.req(l))))
+    const got = await Promise.all(apps.map((x) => h.o.execute(h.req(x))))
+    expect(got.every((r) => r.exitCode === 0)).toBe(true)
+    for (const s of sent) expect(s.length).toBe(new Set(s).size)
   } finally {
     await h.stop()
   }
@@ -8351,7 +8432,7 @@ it('an uncached task read by a Linux and a Mac task runs once on each, not for g
     run('lin')
     run('mac')
     await until(() => ends.size === 3, 3000)
-    expect([[...ends].sort(), gens]).toEqual([
+    expect([[...ends].sort(([x], [y]) => x.localeCompare(y)), gens]).toEqual([
       [
         ['gen', 'passed'],
         ['lin', 'passed'],
@@ -8501,7 +8582,7 @@ async function saving(cached: string[], ran: boolean) {
   const two = await h.worker(1, asked[1], PLAT['small'])
   const [t1] = (await one.batches()).flat()
   const [t2] = (await two.batches()).flat()
-  expect([t1, t2].sort()).toEqual(['a', 'b'])
+  expect(new Set([t1, t2])).toEqual(new Set(['a', 'b']))
   if (ran) await one.say({ type: 'ran', task: t1, startedAt: Date.now() - 50, ranAt: Date.now() })
   await Bun.sleep(300)
   await one.finish(t1!)

@@ -778,14 +778,18 @@ every task the one it runs depends on.
 - A dependant takes the files an upstream, cached or not, wrote on its
   worker as the upstream's, untracked or committed, not as its own edits.
 - That holds while they stay as left, so it is saved as a local run saves it.
-- Its dependants go to the worker it ran on, unless it is sandboxed with no
-  write grant and so leaves no file.
-- A dependant waits there up to 10 s. Past that, the upstream runs again
-  where the dependant can go, and the dependant follows it.
-- The same happens when that worker is gone or of another platform, or when
-  its uncached upstreams are on two workers.
+- Its files never go to another worker: each worker that takes a dependant
+  makes its own copy, once.
+- Workers make them at the same time: an idle one starts its copy while the
+  first runs, when more dependants wait for it than that worker has room for.
+- Later, a dependant goes to a worker that has the files. It waits there no
+  longer than the task takes to run, then a free worker makes a copy.
+- Two copies may differ, as two runs of an uncached task may.
+- A sandboxed one with no write grant leaves no file, so its dependants go
+  anywhere.
 - An idle worker holding such files stays while a task to come reads them.
-  No new worker is asked for such a task.
+- No new worker is asked for such a task where a copy takes longer than the
+  worker's start.
 - An uncached task whose `exec.worker` or `exec.platforms` rules out where
   its dependant runs refuses the run before a worker starts.
 - That refusal names both tasks: cache the upstream, or run both alike.
@@ -1280,8 +1284,7 @@ What `drift` names:
 - their inputs reaching their worker
 - a dependency's files coming to this machine before the run hands over
   the task that waited on it
-- an uncached dependency made again for it where its first worker left or
-  stayed full
+- an uncached dependency made again for it on another worker
 - the run's time after its last task
 
 The `total` line:
