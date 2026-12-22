@@ -20,13 +20,13 @@ while read -r c <&3; do i=$((i+1))
  if [ "$sig" != "$last" ]; then case $pm in yarn) yarn install --immutable;; pnpm) pnpm install --frozen-lockfile;; npm) npm ci;; esac > "$OUT/install$i.log" 2>&1 || { echo "$i install failed"; tail -5 "$OUT/install$i.log"; }; last=$sig; fi
  mkdir -p node_modules/@vzn; for l in vx vx-migrate vx-lockfile; do rm -rf "node_modules/@vzn/$l"; ln -s "$GITHUB_WORKSPACE/packages/$l" "node_modules/@vzn/$l"; done
  $VX lock > "$OUT/lock$i.log" 2>&1 || { echo "$i lock refused"; tail -8 "$OUT/lock$i.log" | cut -c1-300; continue; }
- timeout 1500 $VX run $TASKS "${args[@]}" --continue > "$OUT/warm$i.log" 2>&1; r=$?
+ timeout 1500 $VX run $TASKS "${args[@]}" > "$OUT/warm$i.log" 2>&1; r=$?
  echo "$i $(git log -1 --format='%h %s' | cut -c1-70) | exit $r |$(sum "$OUT/warm$i.log")"
- [ $i = 1 ] && [ $r != 0 ] && grep -aE '\[vx\]| failed ' "$OUT/warm1.log" | cut -c1-250 | head -12
+ [ $r != 0 ] && [ "${shown:-0}" -lt 3 ] && { shown=$((${shown:-0}+1)); grep -aE "\[vx\]|✗| failed " "$OUT/warm$i.log" | cut -c1-260 | head -10; }
  git status --short | head -5
  if [ $((i % EVERY)) = 0 ] || [ $i = "$N" ]; then
-  hashes > "$OUT/walk"; wipe; $VX run $TASKS "${args[@]}" --continue > "$OUT/hit$i.log" 2>&1; echo "   restored: exit $? |$(sum "$OUT/hit$i.log")"; hashes > "$OUT/hit"
-  for k in 1 2; do wipe; $VX run $TASKS "${args[@]}" --continue --no-cache > "$OUT/cold$i-$k.log" 2>&1; hashes > "$OUT/cold$k"; done; echo "   cold:|$(sum "$OUT/cold$i-2.log")"
+  hashes > "$OUT/walk"; wipe; $VX run $TASKS "${args[@]}" > "$OUT/hit$i.log" 2>&1; echo "   restored: exit $? |$(sum "$OUT/hit$i.log")"; hashes > "$OUT/hit"
+  for k in 1 2; do wipe; $VX run $TASKS "${args[@]}" --no-cache > "$OUT/cold$i-$k.log" 2>&1; hashes > "$OUT/cold$k"; done; echo "   cold:|$(sum "$OUT/cold$i-2.log")"
   bun -e 'const r=f=>new Map(require("fs").readFileSync(process.env.OUT+"/"+f,"utf8").split("\n").filter(Boolean).map(l=>{const i=l.lastIndexOf(" ");return[l.slice(0,i),l.slice(i+1)]}));const [w,h,a,b]=["walk","hit","cold1","cold2"].map(r);const g=(n,l)=>{const m={};for(const f of l){const k=f.split("/").slice(0,4).join("/");(m[k]??=[]).push(f)}console.log("   "+n+": "+l.length);for(const[k,v]of Object.entries(m).slice(0,12))console.log("      "+v.length+" "+k+"  e.g. "+v[0])};const steady=[...a].filter(([f,x])=>b.get(f)===x);console.log("   files cold "+a.size+", same twice "+steady.length+", restored "+h.size);g("RESTORED DIFFERS",steady.filter(([f,x])=>h.has(f)&&h.get(f)!==x).map(x=>x[0]));g("RESTORED HAS MORE",[...h.keys()].filter(f=>!a.has(f)&&!b.has(f)));g("not restored",steady.filter(([f])=>!h.has(f)).map(x=>x[0]));g("walk differs from restored",[...h].filter(([f,x])=>w.get(f)!==x).map(x=>x[0]))'
  fi
 done 3< "$OUT/commits"
