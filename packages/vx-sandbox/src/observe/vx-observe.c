@@ -888,9 +888,17 @@ static void stopped(int pid, int status) {
  * runtime mounts the /proc the command sees after every mount of ours.
  */
 static int boxed;
-static int machines(const char *path, u64 n) {
+static int machines(int pid, const char *path, u64 n) {
   static char as[2 * PATH_CAP + 32];
-  as[plain(path, n, as)] = 0;
+  /* By where it leads, a link the task made included; as text where it leads nowhere. */
+  long m = 0, fd = S4(NR_openat, AT_FDCWD, theirs(pid, path, n), O_PATH | O_CLOEXEC, 0);
+  if (fd >= 0) {
+    char name[40] = "/proc/self/fd/";
+    name[14 + digits(name + 14, (u32)fd)] = 0;
+    m = S4(NR_readlinkat, AT_FDCWD, name, as, sizeof as - 1);
+    S1(NR_close, fd);
+  }
+  as[m > 0 ? (u64)m : plain(path, n, as)] = 0;
   return starts(as, "/proc/sys/") || starts(as, "/proc/sysrq-trigger") || starts(as, "/proc/irq/") ||
          starts(as, "/proc/bus/");
 }
@@ -960,7 +968,7 @@ static int observe(int listener, const struct notif *q, int reads) {
       }
       leads((int)q->pid, a, n, c->kind != WRITE && !(flags & O_NOFOLLOW) ? 1 : -1);
     }
-    if (boxed && c->kind == OPEN && n1 && machines(abs1, n1) && S0(NR_geteuid) == 0) return EROFS;
+    if (boxed && c->kind == OPEN && n1 && S0(NR_geteuid) == 0 && machines((int)q->pid, abs1, n1)) return EROFS;
     if (starts(c->name, "unlink") || starts(c->name, "rename") || starts(c->name, "rmdir")) gone++;
     return 0;
   }

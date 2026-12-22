@@ -190,6 +190,12 @@ describe.skipIf(!available || process.platform !== 'linux')('a sandbox grant hol
     const r = await box(`x=$(cat ${at}); echo "$x" > ${at}`, {})
     expect(r.exitCode).not.toBe(0)
     expect(r.stderr).toMatch(/not permitted|Permission denied|Read-only/)
+    // Nor by another name for it.
+    for (const other of ['$TMPDIR/l', '/proc/self/root/proc/sys/vm/swappiness']) {
+      const by = await box(`ln -s ${at} "$TMPDIR/l"; x=$(cat ${at}); echo "$x" > ${other}`, {})
+      expect(by.exitCode).not.toBe(0)
+      expect(by.stderr).toMatch(/not permitted|Permission denied|Read-only/)
+    }
     // CONTROL: its own process's files are its own.
     expect(await box('echo hi > /proc/self/comm && cat /proc/self/comm', {})).toMatchObject({
       exitCode: 0,

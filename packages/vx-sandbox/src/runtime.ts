@@ -178,7 +178,6 @@ const {
   drainOrAbort,
   lineEnds,
   POST_EXIT_CUT_LINE,
-  executablePath,
   shellQuote,
   withForwardArgs,
   signalExitCode,
@@ -360,7 +359,7 @@ function besideTheLine(command: string, tag: string, tmp: string): string {
   if (bytes + quotes * 150 < 32_768 || bytes >= 128 * 1024) return command
   const file = path.join(tmp, `vx-command-${tag}.sh`)
   writeFileSync(file, command)
-  return `eval "$(${shellQuote(executablePath('cat'))} ${shellQuote(file)})"`
+  return `. ${shellQuote(file)}`
 }
 
 async function wrapIn(
@@ -574,14 +573,10 @@ async function wrapIn(
     process.platform === 'linux'
       ? await readViews(
           allowRead,
-          [
-            ...filesystem.allowWrite,
-            ...filesystem.denyRead,
-            ...(filesystem.denyWrite ?? []),
-            ...links.map(([, at]) => at),
-          ],
+          [...filesystem.allowWrite, ...filesystem.denyRead, ...(filesystem.denyWrite ?? [])],
           baselines.cwd,
           tag,
+          links,
         )
       : { views: [], reads: allowRead }
   if (viewed.views.length > 0) allowRead.splice(0, allowRead.length, ...viewed.reads)

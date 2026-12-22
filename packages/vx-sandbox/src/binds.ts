@@ -308,6 +308,7 @@ function wallViews(
     if (after.links.some((l) => atOrUnder(l, dir))) continue
     const stage = viewStages.get(after.tag) ?? viewStage(vx, after.tag)
     viewStages.set(after.tag, stage)
+    holdStage(stage)
     const view = path.join(stage, `w${views.size}`)
     const point = (at: string, folder: boolean): void => {
       const to = path.join(view, path.relative(dir, at))
@@ -1175,12 +1176,22 @@ function mountPoints(): ReadonlySet<string> {
   )
 }
 
+/** Sets a folder's mode, where it differs: a folder another user owns keeps its own. */
+function settleMode(dir: string, mode: number): void {
+  if ((lstatSync(dir).mode & 0o7777) === mode) return
+  try {
+    chmodSync(dir, mode)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EPERM') throw err
+  }
+}
+
 /** Makes `to` hold what `from` holds, entry by entry, `to` itself and each folder both have kept. */
 function settleInto(from: string, to: string): void {
   // The task may have left either read-only (`chmod 555`), and its mode is an output's.
   const mode = lstatSync(from).mode & 0o7777
   chmodSync(from, mode | 0o700)
-  chmodSync(to, mode | 0o700)
+  settleMode(to, mode | 0o700)
   const kept = new Map(readdirSync(from, { withFileTypes: true }).map((e) => [e.name, e]))
   for (const e of readdirSync(to, { withFileTypes: true })) {
     const new_ = kept.get(e.name)
@@ -1200,7 +1211,7 @@ function settleInto(from: string, to: string): void {
     renameSync(at, path.join(to, name))
     if (held !== undefined) chmodSync(path.join(to, name), held)
   }
-  chmodSync(to, mode)
+  settleMode(to, mode)
 }
 
 /**
@@ -1215,7 +1226,8 @@ function settleInto(from: string, to: string): void {
  * the stage is bound AS the task's directory, under the binds of its
  * other grants; the output directory is then a plain directory inside it.
  * The host's directory stays as it was meanwhile: a concurrent task still
- * reads it, and a killed run loses nothing (its stage is swept). After the
+ * reads it, and a run killed while the task runs loses nothing (its stage is
+ * swept). After the
  * task the host's directory is made to hold what the staged one does (it goes
  * when the task removed it and made none); the rest (mount points bwrap made,
  * a stray write vx reports) goes with the stage. Returns the line and the
@@ -1358,6 +1370,7 @@ export function dropReadViews(tag: string): void {
   if (stage === undefined) return
   viewStages.delete(tag)
   rmSync(stage, { recursive: true, force: true })
+  dropStage(stage)
 }
 
 /**
@@ -1373,11 +1386,14 @@ export async function readViews(
   others: readonly string[],
   cwd: string,
   tag: string,
+  /** The links the wrap lays, `[target, at]`: one in a view is laid there. */
+  links: ReadonlyArray<readonly [string, string]>,
 ): Promise<ReadViews> {
   const none = { views: [], reads: [...reads] }
   if (reads.length <= VIEW_FROM) return none
   const files: string[] = []
   const rest: string[] = []
+  const laid = new Set(links.map(([, at]) => at))
   for (const r of reads) (lstatOrAbsent(r)?.isFile() === true ? files : rest).push(r)
   const count = new Map<string, number>()
   for (const f of files)
@@ -1385,7 +1401,7 @@ export async function readViews(
       count.set(d, (count.get(d) ?? 0) + 1)
   // A folder with a mount in or around it keeps its own.
   const busy = new Set<string>([cwd])
-  for (const o of [...rest, ...others, cwd])
+  for (const o of [...rest.filter((r) => !laid.has(r)), ...others, cwd])
     for (let d = o; d !== path.dirname(d); d = path.dirname(d)) busy.add(d)
   const tops = [...count]
     .filter(([d, n]) => n > VIEW_FROM && !busy.has(d) && !rest.some((r) => atOrUnder(d, r)))
@@ -1398,6 +1414,7 @@ export async function readViews(
   const stage = viewStage(root, tag)
   const made = new Set<string>()
   viewStages.set(tag, stage)
+  holdStage(stage)
   try {
     dirs.forEach((d, i) => mkdirSync(path.join(stage, String(i)), { recursive: true }))
     const kept: string[] = []
@@ -1425,6 +1442,15 @@ export async function readViews(
         await utimes(at, st.atime, st.mtime)
       })
     }
+    const inView = new Set<string>()
+    for (const [target, link] of links) {
+      const i = dirs.findIndex((d) => atOrUnder(link, d))
+      if (i === -1 || inView.has(link)) continue
+      inView.add(link)
+      const at = path.join(stage, String(i), path.relative(dirs[i]!, link))
+      mkdirSync(path.dirname(at), { recursive: true })
+      symlinkSync(target, at)
+    }
     for (let i = 0; i < copies.length; i += 64)
       await Promise.all(copies.slice(i, i + 64).map((copy) => copy()))
     return {
@@ -1432,7 +1458,7 @@ export async function readViews(
         ...dirs.map((d, i): [string, string] => [path.join(stage, String(i)), d]),
         ...big.map((f): [string, string] => [f, f]),
       ],
-      reads: [...rest, ...kept],
+      reads: [...rest.filter((r) => !inView.has(r)), ...kept],
       stage,
     }
   } catch {

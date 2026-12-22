@@ -312,10 +312,18 @@ export async function bridgesGone(ports: readonly number[]): Promise<void> {
 /** The host ports, as the tables spell them, a listener holds on 127.0.0.1 or every address; `v6`: on `::1` too. */
 function listening(v6: boolean): Set<string> {
   const held = new Set<string>()
-  for (const [file, any, loop] of [
-    ['/proc/net/tcp', '00000000', '0100007F'],
-    ['/proc/net/tcp6', '00000000000000000000000000000000', '00000000000000000000000001000000'],
-  ] as const) {
+  // An IPv6 socket may hold an IPv4 address, as every Java server's does.
+  const mapped = '0000000000000000FFFF0000'
+  const holds = new Set([
+    '00000000',
+    '0100007F',
+    '0'.repeat(32),
+    `${mapped}00000000`,
+    `${mapped}0100007F`,
+    // `::1` does not hold 127.0.0.1's port; every address does.
+    ...(v6 ? ['00000000000000000000000001000000'] : []),
+  ])
+  for (const file of ['/proc/net/tcp', '/proc/net/tcp6']) {
     let table: string
     try {
       table = readFileSync(file, 'utf8')
@@ -326,8 +334,7 @@ function listening(v6: boolean): Set<string> {
       const f = line.trim().split(/\s+/)
       if (f[3] !== '0A' || f[1] === undefined) continue
       const [addr, port] = f[1].split(':')
-      // `::1` does not hold 127.0.0.1's port; every address does.
-      if (addr === any || ((v6 || file === '/proc/net/tcp') && addr === loop)) held.add(port!)
+      if (holds.has(addr!)) held.add(port!)
     }
   }
   return held

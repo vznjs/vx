@@ -4,7 +4,7 @@
 
 import path from 'node:path'
 import os from 'node:os'
-import { existsSync, lstatSync, readlinkSync, realpathSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, readlinkSync, realpathSync } from 'node:fs'
 import { scratchWrites } from './binds.js'
 import { wallsGlobsReach } from './seatbelt.js'
 import { sandboxHost } from '@vzn/vx'
@@ -614,7 +614,12 @@ function scanOrNothing(pattern: string, base: string): Iterable<string> {
   const glob = new Bun.Glob(scannable(pattern))
   try {
     // Materialised here: the throw comes from the first step, not the call.
-    return [...glob.scanSync({ cwd: base, onlyFiles: false, dot: true })]
+    const hits = [...glob.scanSync({ cwd: base, onlyFiles: false, dot: true })]
+    // It lists no device: those of the folder itself are matched here.
+    if (atOrUnder(base, '/dev'))
+      for (const name of readdirSync(base))
+        if (!hits.includes(name) && glob.match(name)) hits.push(name)
+    return hits
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code
     if (code === 'ENOENT' || code === 'ENOTDIR') return []

@@ -36,3 +36,14 @@ it.skipIf(process.platform !== 'linux')(
     expect(readFileSync(file, 'utf8')).toBe('--ro-bind\0/a b\0/a b\0--bind\0/x\0/x\0')
   },
 )
+
+it.skipIf(process.platform !== 'linux')(
+  'a line vx made long goes to its file behind an empty variable too',
+  () => {
+    const file = path.join(dir, 'args')
+    const line = `LC_ALL= exec /usr/bin/bwrap ${'--ro-bind /a /a '.repeat(8_000)}-- sh -c true`
+    const out = collapseArgsProfile(line, undefined, file)
+    expect(out.length).toBeLessThan(300)
+    expect(out).toStartWith('LC_ALL= exec /bin/sh -c ')
+  },
+)

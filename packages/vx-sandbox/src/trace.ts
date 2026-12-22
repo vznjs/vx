@@ -183,6 +183,8 @@ export function ownGroupCommand(
   }
   const wait =
     `wait "$c" 2>/dev/null; s=$?; while [ "$s" = 138 ] && kill -0 "$c" 2>/dev/null; do wait "$c" 2>/dev/null; s=$?; done; ` +
+    // It may have ended between the signal and the look: its own status is still kept.
+    `[ "$s" = 138 ] && { wait "$c" 2>/dev/null; s=$?; }; ` +
     `i=0; while kill -0 -- "-$c" 2>/dev/null; do if [ -z "$sg" ] && [ $i -ge 25 ]; then echo '${LEFT_IN_BOX}' ${said}; break; fi; ${sleep} 0.01; i=$((i+1)); done; exit $s`
   if (setsid === undefined) {
     return { command: `${tag0} ${run} ${wait}`, forwards: false, traced: true, trace }

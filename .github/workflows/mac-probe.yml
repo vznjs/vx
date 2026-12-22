@@ -23,5 +23,5 @@ jobs:
           T() { l=$1; shift; echo "::group::$*"; perl -e 'alarm shift; exec @ARGV' "$l" "$@" 2>&1 | tail -c 30000; echo "::endgroup::"; }
           for s in links-in-grants mac-links mac-temp-walls mac-bg mac-shells mac-sign mac-java; do T 75 bash $s.sh "$V"; done
           for s in mac-own mac-list mac-causes mac-escape mac-net; do T 80 python3 $s.py "$V"; done
-          T 90 bash mac-browser.sh "$V"
+          T 90 python3 mac-fw.py; T 90 bash mac-browser.sh "$V"
         env: { GITHUB_ACTIONS: '', CI: '' }

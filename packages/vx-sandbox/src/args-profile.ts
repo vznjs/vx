@@ -80,7 +80,7 @@ export function collapseArgsProfile(
   if (profile === undefined) {
     // vx's own edits can make a line long that was short when SRT looked
     // (a wall per project under `writeRoot`): one argument holds 128 KiB.
-    const bwrap = /^(?:\w+=\S+ )*(?:exec )?(\S*bwrap) /.exec(wrapped)?.[1]
+    const bwrap = /^(?:\w+=\S* )*(?:exec )?(\S*bwrap) /.exec(wrapped)?.[1]
     if (bwrap === undefined || Buffer.byteLength(wrapped) < 100_000) return wrapped
     const at = '/proc/0/fd/0'
     return collapseArgsProfile(
