@@ -14,6 +14,7 @@ import {
   readFileSync,
   realpathSync,
   statSync,
+  writeFileSync,
 } from 'node:fs'
 import path from 'node:path'
 import { gitEnv } from '../util/index.js'
@@ -252,8 +253,26 @@ export function parseRemoteUrl(url: string): string | null {
  */
 async function firstCommit(commonDir: string, root: string): Promise<string | null> {
   if (existsSync(path.join(commonDir, 'shallow'))) return null
+  // Kept in the workspace: git reads every commit to answer, 0.6 s a run at
+  // 400,000 of them, and a history only grows. Only where a run made
+  // `.vx/cache`: a reading verb writes nothing into a fresh workspace.
+  const kept = path.join(root, '.vx', 'cache', 'first-commit')
+  try {
+    const [dir, oid] = readFileSync(kept, 'utf8').split('\n')
+    if (dir === commonDir && /^[0-9a-f]{40,64}$/.test(oid ?? '')) return oid!
+  } catch {
+    // Not asked yet.
+  }
   const roots = await git(root, ['rev-list', '--max-parents=0', 'HEAD'])
-  return roots?.split(/\r?\n/).filter(Boolean).sort()[0] ?? null
+  const first = roots?.split(/\r?\n/).filter(Boolean).sort()[0] ?? null
+  if (first !== null) {
+    try {
+      writeFileSync(kept, `${commonDir}\n${first}`)
+    } catch {
+      // No cache folder yet, or one vx cannot write: asked again next run.
+    }
+  }
+  return first
 }
 
 async function git(cwd: string, args: string[]): Promise<string | null> {
