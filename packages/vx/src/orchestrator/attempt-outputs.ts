@@ -701,8 +701,13 @@ function firstMatchOne(
     // waited its turn on a busy run's loop with the task's slot held (1.1 ms
     // a build on the bench's cold run, against 0.05 ms).
     try {
-      for (const rel of taskGlob(tree).scanSync({ ...SCAN, cwd: base })) {
-        if (rel !== '' && kept(rel) && held(path.join(base, rel))) return rel
+      // From its own folder: `Bun.Glob` lists every folder on the way down, and
+      // one holding a folder per package cost each save packages.
+      const at = prefix !== '' && isDir(path.join(base, prefix)) ? `${prefix}/` : ''
+      const scan = taskGlob(tree.slice(at.length)).scanSync({ ...SCAN, cwd: path.join(base, at) })
+      for (const below of scan) {
+        const rel = at + below
+        if (below !== '' && kept(rel) && held(path.join(base, rel))) return rel
       }
     } catch {
       // A directory it cannot list holds something: the save names it.
