@@ -1,0 +1,18 @@
+name: probe-rocky
+on:
+  push:
+    branches: [claude/project-thread-8rojhb]
+    paths: [mac-probe/rocky.txt]
+permissions:
+  contents: read
+jobs:
+  d:
+    runs-on: ubuntu-24.04
+    strategy: { fail-fast: false, matrix: { img: ["rockylinux:9", "almalinux:9"] } }
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.4.5 }
+      - run: bun install --frozen-lockfile >/dev/null 2>&1; bash mac-probe/rocky.sh ${{ matrix.img }}
