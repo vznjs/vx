@@ -1429,6 +1429,7 @@ export interface DirReads {
   readonly behind: Map<string, Promise<number>> // what a link leads to → the newest write behind it
 }
 export function dirReads(): DirReads
+export function listAhead(reads: DirReads): void // lists the folders a look stat'd: the next look at one unmoved lists none
 export function withDirReads<T>(reads: DirReads | undefined, fn: () => T): T
 
 export async function resolveInputs(args: ResolveInputsArgs): Promise<ResolvedInputs>

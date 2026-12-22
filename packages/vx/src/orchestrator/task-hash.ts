@@ -924,10 +924,11 @@ export async function inputListingOf(
     ...inputsArgs(args),
     inputs: { files, ...(workspaceFiles !== undefined ? { workspaceFiles } : {}) },
   })
+  let keyFiles: ReadonlySet<string> | undefined
   return {
     files: resolved.files,
     added: (vxOwn, quick) =>
-      addedInput(resolved.listings, new Set(resolved.files), listedAt, vxOwn, quick),
+      addedInput(resolved.listings, (keyFiles ??= new Set(resolved.files)), listedAt, vxOwn, quick),
     listings: resolved.listings,
   }
 }

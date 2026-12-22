@@ -3868,6 +3868,33 @@ export function addedInput(
   return undefined
 }
 
+/** A listed folder `addedTo` asks: its path, and whether a positive entry reaches it. */
+interface AskedDir {
+  dir: string
+  abs: string
+  reached: boolean
+  /** Its folders as last read, when none of them was an unlisted one to walk. */
+  clear?: readonly Dirent[]
+}
+
+/** The folders a listing asks, once per listing: a miss's start, its save and the end sweep each ask all. */
+const askedDirsMemo = new WeakMap<InputListing, readonly AskedDir[]>()
+function askedDirs(l: InputListing): readonly AskedDir[] {
+  let asked = askedDirsMemo.get(l)
+  if (asked === undefined) {
+    const found: AskedDir[] = []
+    for (const dir of reachedDirs(l)) {
+      if (dir !== '' && l.nested(`${dir}/`)) continue
+      // The root holds every prefix: `gen/**` over a `gen/` that held no listed
+      // file is reached through it.
+      const reached = dir !== '' || listingReaches(l, dir)
+      found.push({ dir, abs: dir === '' ? l.root : path.resolve(l.root, dir), reached })
+    }
+    askedDirsMemo.set(l, (asked = found))
+  }
+  return asked
+}
+
 function addedTo(
   l: InputListing,
   keyFiles: ReadonlySet<string>,
@@ -3882,13 +3909,9 @@ function addedTo(
   }
   const known = listedDirs(l.listed)
   let movedDir: string | undefined
-  for (const dir of reachedDirs(l)) {
-    // The root holds every prefix: `gen/**` over a `gen/` that held no listed
-    // file is reached through it.
-    const reached = dir !== '' || listingReaches(l, dir)
-    if (dir !== '' && l.nested(`${dir}/`)) continue
-    const abs = dir === '' ? l.root : path.resolve(l.root, dir)
-    let entries
+  for (const asked of askedDirs(l)) {
+    const { dir, abs, reached } = asked
+    let entries: readonly Dirent[]
     let moved
     try {
       const st = dirStat(abs)
@@ -3903,14 +3926,18 @@ function addedTo(
       candidates.push(dir)
       continue
     }
+    if (!moved && asked.clear === entries) continue
+    let walked = false
     for (const e of entries) {
       const rel = dir === '' ? e.name : `${dir}/${e.name}`
       if (e.isDirectory()) {
         if (known.has(rel) || e.name === 'node_modules' || l.nested(`${rel}/`)) continue
-        if (!listingReaches(l, rel) || l.holdsNone?.(rel) === true || ignoredPath(l, rel)) continue
+        if (!listingReaches(l, rel) || l.holdsNone?.(rel) === true) continue
         // An unlisted directory this one did not gain: a name added in it, or
         // below, moved only its own ctime (an empty `src/gen/` the command
         // or an editor wrote into).
+        walked = true
+        if (ignoredPath(l, rel)) continue
         if (moved || unlistedMoved(l, path.resolve(abs, e.name), rel, listedAt))
           candidates.push(rel)
       } else if (!moved || !reached) {
@@ -3929,6 +3956,7 @@ function addedTo(
         candidates.push(rel)
       }
     }
+    if (!moved && !walked) asked.clear = entries
   }
   if (!candidates.some((c) => mayHoldNew(l, c, keyFiles, vxOwn)))
     // A name that came and went: a tool's own temp file as a rule, but a file
@@ -4041,6 +4069,17 @@ function subdirsOf(abs: string, ctimeMs: number): Dirent[] {
   // A ctime in the racy window may yet be shared by a change after this read.
   if (before(ctimeMs, Date.now())) subdirs.set(abs, { ctimeMs, dirs })
   return dirs
+}
+
+/** Lists the folders `reads` stat'd, as of those ctimes: the next look at one unmoved lists none. */
+export function listAhead(reads: DirReads): void {
+  for (const [abs, st] of reads.stats) {
+    try {
+      if (st?.isDirectory() === true) subdirsOf(abs, st.ctimeMs)
+    } catch {
+      // Gone or unreadable: the look that needs it says so.
+    }
+  }
 }
 
 /** Whether a ctime is from before the listing, past the racy window. */

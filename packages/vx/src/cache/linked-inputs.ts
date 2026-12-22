@@ -76,6 +76,8 @@ interface RunBounds {
     | undefined
   /** Made real, deepest first, at the first link: links are rare. */
   real?: ProjectAt[]
+  /** Each task's project made real once: every link asks it of every task its own folds. */
+  readonly dirs: Map<string, string>
   readonly reach: Map<string, ReadonlyMap<string, readonly Declared[]>>
   readonly outs: Map<string, readonly OutputList[]>
 }
@@ -99,7 +101,13 @@ export function setLinkBounds(
   projects: readonly ProjectAt[],
   task: RunBounds['task'],
 ): void {
-  boundsByRoot.set(workspaceRoot, { projects, task, reach: new Map(), outs: new Map() })
+  boundsByRoot.set(workspaceRoot, {
+    projects,
+    task,
+    dirs: new Map(),
+    reach: new Map(),
+    outs: new Map(),
+  })
 }
 
 function realOr(p: string): string {
@@ -108,6 +116,12 @@ function realOr(p: string): string {
   } catch {
     return p
   }
+}
+
+function realDir(run: RunBounds, dir: string): string {
+  let real = run.dirs.get(dir)
+  if (real === undefined) run.dirs.set(dir, (real = realOr(dir)))
+  return real
 }
 
 const within = (dir: string, p: string, sep: string = path.sep): boolean =>
@@ -467,10 +481,12 @@ function outputsHere(bounds: LinkBounds): readonly OutputList[] {
     const node = bounds.run.task(id)
     if (node === undefined) continue
     // The root project's `outputs.workspaceFiles` are its own outputs too.
-    const dir = realOr(node.projectDir)
+    const dir = realDir(bounds.run, node.projectDir)
     const files = [
       ...(node.config.outputs?.files ?? []),
-      ...(dir === realOr(bounds.root) ? (node.config.outputs?.workspaceFiles ?? []) : []),
+      ...(dir === realDir(bounds.run, bounds.root)
+        ? (node.config.outputs?.workspaceFiles ?? [])
+        : []),
     ]
     if (files.length > 0 && dir === bounds.own) {
       const { positive, negative } = splitNegations(files)

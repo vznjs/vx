@@ -1182,16 +1182,21 @@ async function runOnBus(
     let counted: ReadonlyMap<string, number> | undefined = prepared.dependents
     const blocksNow = (): ReadonlyMap<string, number> =>
       (counted ??= graphCounts(nodes, hashCache.folds, hashCache.graph))
-    // Every row's `usual` and the forecast's timings: history read once, on the
-    // first row that asks, so a run that executes nothing never reads it, and
-    // early rows are not left without one.
-    let p50s: ReadonlyMap<string, number> | undefined
-    const p50sNow = (): ReadonlyMap<string, number> => {
-      if (p50s !== undefined) return p50s
+    // Local short-circuit: derive every stable, cacheable, locally-read task's
+    // key and probe local once. Confirmed hits become the restore tier, run
+    // ahead of their deps as slot backfill; execute reuses each probe. Off:
+    // both maps are empty.
+    // Set below, once the keys are taken: a row may ask before.
+    let shortCircuit: ShortCircuit = emptyShortCircuit()
+    // Every row's `usual` and the forecast's timings: history read on the
+    // first row that asks, so a run that executes nothing never reads it. A
+    // row asks for the tasks not known to replay: after one edit in 200
+    // projects, 3 of 600. The forecast, or a replayed task's row, asks for all.
+    const readP50s = (known: (id: string) => boolean): ReadonlyMap<string, number> => {
       const ids: string[] = []
-      for (const n of nodes.values()) if (!isGroupTask(n)) ids.push(n.id)
+      for (const n of nodes.values()) if (!isGroupTask(n) && !known(n.id)) ids.push(n.id)
       try {
-        p50s = new LocalHistoryProvider(
+        return new LocalHistoryProvider(
           indexDb(prepared.localCache),
           undefined,
           prepared.branch(),
@@ -1199,15 +1204,27 @@ async function runOnBus(
         ).p50sNow(ids)
       } catch {
         // History is observability: an unreadable one knows no task.
-        p50s = new Map()
+        return new Map()
       }
-      return p50s
+    }
+    let p50s: ReadonlyMap<string, number> | undefined
+    const p50sNow = (): ReadonlyMap<string, number> => (p50s ??= readP50s(() => false))
+    let ranP50s: { left: ReadonlySet<string>; of: ReadonlyMap<string, number> } | undefined
+    const usualOf = (id: string): number | undefined => {
+      if (p50s === undefined) {
+        if (ranP50s === undefined) {
+          const left = new Set(shortCircuit.restoreTier)
+          ranP50s = { left, of: readP50s((n) => left.has(n)) }
+        }
+        if (!ranP50s.left.has(id)) return ranP50s.of.get(id)
+      }
+      return p50sNow().get(id)
     }
     // The live rows' `cpu` and `mem`; it looks only once the live list asks.
     const liveUsage = createLiveUsage()
     const runContext = {
       blocks: blocksNow,
-      usual: (id: string) => p50sNow().get(id),
+      usual: usualOf,
       usage: liveUsage.usage,
       ...(footers.length > 0 ? { executorRows: () => footers.flatMap(reports.footer) } : {}),
       ...(placers.length > 0
@@ -1302,11 +1319,6 @@ async function runOnBus(
       )
     }
 
-    // Local short-circuit: derive every stable, cacheable, locally-read task's
-    // key and probe local once. Confirmed hits become the restore tier, run
-    // ahead of their deps as slot backfill; execute reuses each probe. Off:
-    // both maps are empty.
-    let shortCircuit: ShortCircuit = emptyShortCircuit()
     // Before any key: what an up-front key answers for from (upstream-inputs.ts).
     const keyedTasks = new KeyedTasks(
       nodes,

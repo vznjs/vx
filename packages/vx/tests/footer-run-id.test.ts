@@ -88,3 +88,27 @@ it('the live region has the run id from the run start', async () => {
   expect(live).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-/)
   expect(recorded()).toContain(live!)
 }, 60_000)
+
+it('a logger may ask a task its usual time as the run starts', async () => {
+  const usual: unknown[] = []
+  const quiet = () => undefined
+  const once = () =>
+    run({
+      cwd: root,
+      projects: ['a'],
+      tasks: ['build'],
+      handleSignals: false,
+      log: {
+        runStart: (info) => {
+          usual.push(info.context?.usual?.('a#build'))
+        },
+        taskStdout: quiet,
+        taskStderr: quiet,
+        taskComplete: quiet,
+        status: quiet,
+      },
+    })
+  await once()
+  await once()
+  expect(usual[1]).toBeNumber()
+}, 60_000)

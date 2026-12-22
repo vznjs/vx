@@ -482,7 +482,10 @@ async function runAttempt(
         commandWriteReach(node, args.run.workspaceRoot, args.nestedProjectDirs),
         rootOutputDirs(args.run.workspaceRoot, cfg.outputs?.workspaceFiles),
       ) ?? (() => {}))
-  if (!refused) args.run.executing?.(node.id)
+  if (!refused) {
+    args.run.executing?.(node.id)
+    args.run.keyedTasks?.commandStarted()
+  }
   try {
     running = Promise.resolve(
       refused

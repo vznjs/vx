@@ -54,6 +54,7 @@ export {
   addedInput,
   type DirReads,
   dirReads,
+  listAhead,
   withDirReads,
   type InputListing,
   cleanOutputs,

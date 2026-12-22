@@ -495,6 +495,15 @@ export function gatedOutputs(
         for (const alt of braceAlternatives(glob)) po.add(alt, literalPrefix(alt))
   }
   if (outputsOf.size === 0) return out
+  // Most projects take back the same outputs with the same entries: asked once.
+  const taken = new Map<string, boolean>()
+  const takenBack = (o: string, back: readonly string[]): boolean => {
+    if (back.length === 0) return false
+    const key = `${o}\0${back.join('\0')}`
+    let is = taken.get(key)
+    if (is === undefined) taken.set(key, (is = outputTakenBack(o, back)))
+    return is
+  }
   for (const n of nodes.values()) {
     const inputs = n.config.inputs?.files
     const outputs = outputsOf.get(n.projectName)
@@ -506,7 +515,7 @@ export function gatedOutputs(
       rel ??= relPosix(workspaceRoot, n.projectDir)
       back ??= inputs.filter((g) => g.startsWith('!')).map((g) => g.slice(1))
       const rooted = rel === '' ? o : `${rel}/${o}`
-      if (out.has(rooted) || (back.length > 0 && outputTakenBack(o, back))) continue
+      if (out.has(rooted) || takenBack(o, back)) continue
       out.set(rooted, { projectDir: n.projectDir, glob: o })
     }
   }

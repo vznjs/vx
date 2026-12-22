@@ -50,7 +50,7 @@ export async function lateServers(
   )
   if (servers.length === 0) return undefined
   const lateOf = new Map<string, TaskNode[]>()
-  const keptOut = restoreTierExclusions(nodes, args.workspaceRoot)
+  let keptOut: ReturnType<typeof restoreTierExclusions> | undefined
   const idle = new Set(servers.map((s) => s.id))
   for (const n of nodes.values()) {
     for (const d of n.deps) if (idle.has(d)) (lateOf.get(d) ?? lateOf.set(d, []).get(d)!).push(n)
@@ -71,10 +71,10 @@ export async function lateServers(
         if (restoreTier.has(d.id)) continue
         if (
           d.config.cache !== true ||
-          keptOut.has(d.id) ||
           shortCircuit.preProbed.has(d.id) ||
           shortCircuit.remoteAsk.has(d.id) ||
-          remoteOnly?.has(d.id) === true
+          remoteOnly?.has(d.id) === true ||
+          (keptOut ??= restoreTierExclusions(nodes, args.workspaceRoot)).has(d.id)
         )
           holds = false
         late.set(d.id, d)
