@@ -1594,11 +1594,16 @@ export class Orchestrator extends RunReport<Worker> {
           sent = this.o.artifacts
             .resend(k)
             .then(async (took) => {
-              // A remote that keeps what it holds: another build of the key, say.
+              // Under the run's key too: a remote may keep what it holds and
+              // not say so, another build of the key.
               const as = runKey(this.keys, k)
-              if (took || (await this.o.artifacts.shareAs?.(k, as)) !== true) return took
-              this.sharedAs.set(k, as)
-              return true
+              const moved = (await this.o.artifacts.shareAs?.(k, as)) === true
+              if (moved) this.sharedAs.set(k, as)
+              // What was sent: a worker beside this machine, on one cache
+              // folder, may have put the remote's copy in this one's place.
+              const copy = await this.o.artifacts.copyOf?.(k)
+              if (copy !== undefined) this.copies.set(k, copy)
+              return took || moved
             })
             .catch(() => false)
           this.resent.set(k, sent)
