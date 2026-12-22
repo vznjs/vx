@@ -1,0 +1,246 @@
+diff --git a/packages/vx/src/cli/watch-kept.ts b/packages/vx/src/cli/watch-kept.ts
+index 87589dcb5..3308c771e 100644
+--- a/packages/vx/src/cli/watch-kept.ts
++++ b/packages/vx/src/cli/watch-kept.ts
+@@ -3,7 +3,7 @@
+ // as the last cycle that ran it left it.
+ 
+ import path from 'node:path'
+-import { keepsOutcome } from '../orchestrator/index.js'
++import { keepsOutcome, keptByKey } from '../orchestrator/index.js'
+ import type { TaskOutcome } from '../graph/index.js'
+ 
+ export class KeptResults {
+@@ -41,11 +41,10 @@ export class KeptResults {
+       changed.length === 0 ||
+       changed.some((p) => !projectDirs.some((d) => d !== workspaceRoot && under(p, d)))
+     ) {
+-      this.last.clear()
+-      return undefined
+-    }
+-    for (const [id, o] of this.last)
+-      if (changed.some((p) => under(p, o.node.projectDir))) this.last.delete(id)
++      for (const [id, o] of this.last) if (!keptByKey(o)) this.last.delete(id)
++    } else
++      for (const [id, o] of this.last)
++        if (!keptByKey(o) && changed.some((p) => under(p, o.node.projectDir))) this.last.delete(id)
+     return this.last.size === 0 ? undefined : new Map(this.last)
+   }
+ }
+diff --git a/packages/vx/src/graph/outcome.ts b/packages/vx/src/graph/outcome.ts
+index 57bbf927a..b4e4ae32f 100644
+--- a/packages/vx/src/graph/outcome.ts
++++ b/packages/vx/src/graph/outcome.ts
+@@ -260,6 +260,8 @@ interface OutcomeBase {
+    * verdict reads it.
+    */
+   taintedBy?: string
++  /** `taintedBy` is a server `vx watch` kept past its own key: the result stands while the watch keeps both. */
++  serverOutrun?: true
+   /**
+    * When the run keeps its bytes in a remote, a task that ran and saved no
+    * entry: its whole output as `encodeOutputLog` stores it, secrets masked.
+diff --git a/packages/vx/src/orchestrator/index.ts b/packages/vx/src/orchestrator/index.ts
+index d33bac7b8..801fa46e1 100644
+--- a/packages/vx/src/orchestrator/index.ts
++++ b/packages/vx/src/orchestrator/index.ts
+@@ -51,7 +51,7 @@ export type {
+   RunSummary,
+ } from './options.js'
+ export { commandWindows, type CommandWindows } from './command-windows.js'
+-export { keepsOutcome } from './watch-kept.js'
++export { keepsOutcome, keptByKey } from './watch-kept.js'
+ // Re-surface the cache policy contract (defined in the cache module) so
+ // embedders constructing RunOptions.cache and the package façade can
+ // reach it without importing the cache module directly.
+diff --git a/packages/vx/src/orchestrator/run.ts b/packages/vx/src/orchestrator/run.ts
+index af2a2a792..47023a415 100644
+--- a/packages/vx/src/orchestrator/run.ts
++++ b/packages/vx/src/orchestrator/run.ts
+@@ -761,6 +761,9 @@ async function runOnBus(
+   // up; the rest go now, before anything binds their ports. A stop meanwhile
+   // ends the run here, having run nothing.
+   const heldBefore = takeHeldServers(options.handoff?.keep?.servers, nodes, options.forwardArgs)
++  // The kept servers whose key moved since they started: for good, since the
++  // process may still be on its way back when the edit is undone.
++  const outrun = new Set<string>()
+   const keyedHeld: ReadonlySet<string> =
+     options.handoff?.holdPersistent === true ? keyedServers(nodes) : new Set()
+   for (const server of heldBefore.kept.values()) server.out.bus = bus
+@@ -1596,6 +1599,8 @@ async function runOnBus(
+         exitCode: 0,
+         durationMs: 0,
+         timing: { startNs: at, endNs: at },
++        // Up since an earlier cycle: what ran against it stands (watch-kept.ts).
++        cache: { kept: true },
+       }
+     }
+     let lockBroken: boolean | undefined
+@@ -1684,7 +1689,15 @@ async function runOnBus(
+           await stopServer(held.child)
+         }
+         const kept = keepServer(node)
+-        if (kept !== undefined) return hash === undefined ? kept : { ...kept, hash }
++        // A requested server stays up past its own key and may still serve the
++        // old source, so a dependant is not saved under the new one.
++        if (kept !== undefined) {
++          if (hash !== held.key) {
++            outrun.add(node.id)
++            taintSeeds.add(node.id)
++          }
++          return hash === undefined ? kept : { ...kept, hash }
++        }
+         // Computed once: the spawn reads it back.
+         if (hash !== undefined) shortCircuit.uncachedKeys.set(node.id, hash)
+         return executeWithDedup(node, up)
+@@ -1743,7 +1756,10 @@ async function runOnBus(
+         }
+         if (cacheOff) (o.cache ??= {}).off = true
+         const root = taintedRan.get(o.node.id)
+-        if (root !== undefined && o.blockedBy === undefined) o.taintedBy = root
++        if (root !== undefined && o.blockedBy === undefined) {
++          o.taintedBy = root
++          if (outrun.has(root)) o.serverOutrun = true
++        }
+         taint.settled(o)
+         judgeFlaky(o)
+         log.taskComplete(o.node, o)
+@@ -2272,7 +2288,7 @@ async function runOnBus(
+         persistent: holdServers(keepAlive, {
+           forwardArgs: options.forwardArgs,
+           outOf: serverOut.outOf,
+-          keyOf: (id) => (keyedHeld.has(id) ? outcomes.get(id)?.hash : undefined),
++          keyOf: (id) => (outrun.has(id) ? undefined : outcomes.get(id)?.hash),
+           // `vx watch dev | head`: the reader's EPIPE stops the watch as this
+           // run prints its "running" list, and the kill it sends is no crash.
+           stopped: () => stop.signal.aborted && stop.signal.reason !== CYCLE_INTERRUPT,
+diff --git a/packages/vx/src/orchestrator/watch-kept.ts b/packages/vx/src/orchestrator/watch-kept.ts
+index 124d9fe34..0b20255a9 100644
+--- a/packages/vx/src/orchestrator/watch-kept.ts
++++ b/packages/vx/src/orchestrator/watch-kept.ts
+@@ -23,12 +23,17 @@ import type { TaskPolicy } from './task-policy.js'
+ export function keepsOutcome(o: TaskOutcome): boolean {
+   const { node } = o
+   if (isGroupTask(node) || node.config.exec?.persistent !== undefined) return false
+-  if (o.hash === undefined || o.taintedBy !== undefined || o.attempts?.flaky !== undefined)
++  const outrun = o.serverOutrun === true
++  if (
++    o.hash === undefined ||
++    (o.taintedBy !== undefined && !outrun) ||
++    o.attempts?.flaky !== undefined
++  )
+     return false
+   const c = o.cache
+   if (c?.unkeyed === true || c?.keylessBy !== undefined || c?.driftedInput !== undefined)
+     return false
+-  if (o.status === 'success') return node.config.cache !== true || c?.off === true
++  if (o.status === 'success') return node.config.cache !== true || c?.off === true || outrun
+   return (
+     o.status === 'failed' &&
+     o.timedOut !== true &&
+@@ -40,13 +45,20 @@ export function keepsOutcome(o: TaskOutcome): boolean {
+   )
+ }
+ 
++/** A cached pass kept only because its server is older than its key: its key alone says when it runs. */
++export function keptByKey(o: TaskOutcome): boolean {
++  return o.serverOutrun === true && o.status === 'success' && o.node.config.cache === true
++}
++
+ /**
+  * A dependency ran its command this cycle: an uncached one may have rewritten
+  * what its dependant reads under the same key (a key folds input keys, never
+  * outputs), so nothing built on it is kept.
+  */
+-function ranHere(o: TaskOutcome): boolean {
+-  if (o.groupUpstream !== undefined) return o.groupUpstream.some(ranHere)
++function ranHere(o: TaskOutcome, keyedOnly = false): boolean {
++  if (o.groupUpstream !== undefined) return o.groupUpstream.some((u) => ranHere(u, keyedOnly))
++  const { cache, exec } = o.node.config
++  if (keyedOnly && cache !== true && exec?.persistent === undefined) return false
+   return (o.status === 'success' || o.status === 'failed') && o.cache?.kept !== true
+ }
+ 
+@@ -58,7 +70,13 @@ export function keptOutcome(
+   startNs: bigint,
+ ): TaskOutcome | undefined {
+   const last = args.run.kept?.get(args.node.id)
+-  if (last === undefined || last.hash !== hash || args.upstream.some(ranHere)) return undefined
++  if (last === undefined || last.hash !== hash) return undefined
++  if (keptByKey(last)) {
++    // Saved, it would be a hit whatever uncached task ran again below it. Not
++    // once the server it met is replaced, nor when a cached one below it ran.
++    if (args.taintedUpstream !== true || args.upstream.some((u) => ranHere(u, true)))
++      return undefined
++  } else if (args.upstream.some((u) => ranHere(u))) return undefined
+   // A pass whose outputs were deleted since is not the same files on disk:
+   // kept, it left them gone and its dependant read nothing.
+   if (last.status === 'success' && outputsGone(args, policy)) return undefined
+diff --git a/packages/vx/tests/held-persistent.test.ts b/packages/vx/tests/held-persistent.test.ts
+index 60cd0d83e..9d4f882fa 100644
+--- a/packages/vx/tests/held-persistent.test.ts
++++ b/packages/vx/tests/held-persistent.test.ts
+@@ -10,6 +10,8 @@ import path from 'node:path'
+ import { afterEach, beforeEach, expect, it } from 'bun:test'
+ import { addProject, makeWorkspace } from './helpers/workspace.js'
+ import { CYCLE_INTERRUPT, type HeldPersistent } from '../src/orchestrator/index.js'
++import { KeptResults } from '../src/cli/watch-kept.js'
++import type { TaskOutcome } from '../src/graph/index.js'
+ import { createEventBus, defaultLogger, type Logger } from '../src/report/index.js'
+ import { run } from './helpers/orchestrator.js'
+ 
+@@ -213,6 +215,54 @@ it("a kept server's key still reaches its cached dependant", async () => {
+   }
+ }, 30_000)
+ 
++// A server named on the command line stays up past its own key, still serving
++// the old source. What a test passed against it was saved under the new one.
++it('a pass against a kept server older than its key is kept, not saved', async () => {
++  const app = await addProject(root, 'app', {
++    config: `export default { tasks: {
++      dev: { inputs: { files: ['src/**'] }, exec: { command: 'echo READY; exec sleep 30', persistent: { readyWhen: 'READY' } } },
++      e2e: {
++        dependsOn: ['dev'], inputs: { files: ['e2e.txt'] }, outputs: { files: [] }, cache: true,
++        exec: { command: 'echo ran >> ../../e2e.log' },
++      },
++    } }`,
++    files: { 'src/a.txt': 'v0', 'e2e.txt': '' },
++  })
++  const quiet: Logger = { status() {}, taskStdout() {}, taskStderr() {}, taskComplete() {} }
++  const cycle = (keep?: HeldPersistent, kept?: ReadonlyMap<string, TaskOutcome>) =>
++    run({
++      cwd: root,
++      tasks: ['dev', 'e2e'],
++      projects: ['app'],
++      log: quiet,
++      handleSignals: false,
++      handoff: {
++        holdPersistent: true,
++        ...(keep !== undefined ? { keep } : {}),
++        ...(kept !== undefined ? { kept } : {}),
++      },
++    })
++  const runs = (): number =>
++    readFileSync(path.join(root, 'e2e.log'), 'utf8').split('\n').filter(Boolean).length
++  const last = new KeptResults()
++  const first = (await cycle()).persistent!
++  writeFileSync(path.join(app, 'src', 'a.txt'), 'v1')
++  const second = await cycle(first)
++  await first.stop()
++  last.record(second.outcomes)
++  expect(runs()).toBe(2)
++  // The next save is elsewhere: the pass stands within the watch.
++  const third = await cycle(
++    second.persistent!,
++    last.forCycle([path.join(root, 'README.md')], [app], root),
++  )
++  await second.persistent!.stop()
++  await third.persistent!.stop()
++  expect(runs()).toBe(2)
++  await (await cycle()).persistent!.stop()
++  expect(runs()).toBe(3)
++}, 30_000)
++
+ // `vx watch` stops a cycle that waits on a server never ready (WD-15).
+ // That stop took down the servers the cycle was handed too: an unchanged
+ // dev server restarted on an edit to its neighbour's.

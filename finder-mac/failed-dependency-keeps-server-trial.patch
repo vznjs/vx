@@ -1,0 +1,63 @@
+diff --git a/packages/vx/src/orchestrator/run.ts b/packages/vx/src/orchestrator/run.ts
+index af2a2a792..7fa1221b0 100644
+--- a/packages/vx/src/orchestrator/run.ts
++++ b/packages/vx/src/orchestrator/run.ts
+@@ -1878,6 +1878,11 @@ async function runOnBus(
+     // a SIGTERM here, while a server ran its cleanup, cut it short.
+     if (stop.signal.aborted) await stop.aborting?.catch(() => {})
+     await Promise.all(servers.stopping)
++    // A dependency that failed this cycle keeps a requested server from
++    // starting, and is no reason to stop the one already up.
++    for (const id of heldBefore.kept.keys())
++      if (!keyedHeld.has(id) && outcomes.get(id)?.blockedBy !== undefined)
++        keepServer(nodes.get(id)!)
+     const { keepAlive, crashed: crashedPersistent } = await disposeServers({
+       registry: persistentRegistry,
+       nodes,
+diff --git a/packages/vx/tests/held-persistent.test.ts b/packages/vx/tests/held-persistent.test.ts
+index 60cd0d83e..549f1b44a 100644
+--- a/packages/vx/tests/held-persistent.test.ts
++++ b/packages/vx/tests/held-persistent.test.ts
+@@ -72,6 +72,42 @@ it("a held server's output reaches the run's logger until it is stopped", async
+   expect(heard).not.toContain('AFTER-STOP')
+ }, 30_000)
+ 
++// A typo saved in a library took the running dev server down with it.
++it('a requested server stays up while what it depends on fails', async () => {
++  const app = await addProject(root, 'app', {
++    config: `export default { tasks: {
++      gen: { inputs: { files: ['src/**'] }, exec: { command: '! grep -q bad src/a.txt' } },
++      dev: { dependsOn: ['gen'], exec: { command: 'echo READY; exec sleep 30', persistent: { readyWhen: 'READY' } } },
++    } }`,
++    files: { 'src/a.txt': 'v0' },
++  })
++  const quiet: Logger = { status() {}, taskStdout() {}, taskStderr() {}, taskComplete() {} }
++  const cycle = (keep?: HeldPersistent) =>
++    run({
++      cwd: root,
++      tasks: ['dev'],
++      projects: ['app'],
++      log: quiet,
++      handleSignals: false,
++      handoff: { holdPersistent: true, ...(keep !== undefined ? { keep } : {}) },
++    })
++  const first = (await cycle()).persistent!
++  const child = first.servers.get('app#dev')!.child
++  let held = first
++  try {
++    for (const v of ['bad', 'fixed']) {
++      writeFileSync(path.join(app, 'src', 'a.txt'), v)
++      const r = await cycle(held)
++      expect(r.ok).toBe(v === 'fixed')
++      await held.stop()
++      held = r.persistent!
++      expect(held.servers.get('app#dev')?.child).toBe(child)
++    }
++  } finally {
++    await held?.stop()
++  }
++}, 30_000)
++
+ // C-60: a foreground run that failed holds no server; the watch loop's
+ // cycle still does, so a failing test does not stop its dev server.
+ it('a held run hands its server back though another task failed', async () => {

@@ -14,15 +14,14 @@ jobs:
       - run: |
           npm i -g bun@1.4.5 && bun install --frozen-lockfile
           export VXREPO=$PWD PYTHONUNBUFFERED=1; F=$PWD/finder-mac; ulimit -n 10000
-          mkdir -p $HOME/tools && (cd $HOME/tools && echo '{"private":true}' > package.json && npm i --ignore-scripts nx@24.1.1 turbo@2.11.17 2>&1 | tail -2); export RVTOOLS=$HOME/tools
-          cd $HOME
-          for t in vx turbo nx; do MTDIR=$HOME/mtd-$t python3 $F/moved-then-deleted.py $t > $HOME/mt.$t 2>&1 & done; wait; cat $HOME/mt.*
-          bash $F/case-run.sh $HOME/cr
-          echo "== shapewalk"; MWDIR=$HOME/sw JOBS=3 python3 $F/shapewalk.py $(seq 1 14) || true
-          echo "== shapewalk run"; RUN=1 MWDIR=$HOME/sw JOBS=3 python3 $F/shapewalk.py $(seq 101 108) || true
-          echo "== undo"; for h in 200 500 800; do UNC=1 HOLD=$h OFFS=0,60,120,150,180,240,300 python3 $F/undo-window.py $HOME/uw$h & done; wait
-          echo "== with the patch"; (cd $VXREPO && git apply finder-mac/moved-folder-trial.patch)
-          MTDIR=$HOME/mtd2 python3 $F/moved-then-deleted.py vx || true
-          bash $F/case-run.sh $HOME/cr2; python3 $F/watch-burst.py $HOME/wb 1000 | grep -v ^right || true
-          bash $F/moved-in.sh $HOME/m2 2>&1 | grep -v "up to date" || true
-          (cd $VXREPO/packages/vx && for t in tests/watch*judge*.test.ts tests/watch-loop*.test.ts; do bun test $t > /tmp/t.log 2>&1 && echo "$t pass" || { echo "$t FAIL"; grep -E "^.fail|^error" /tmp/t.log | head -5; }; done) || true
+          export JOBS=3 SGDIR=$HOME/sg RMDIR_=$HOME/rm OUTDIR=$HOME/wo RSDIR=$HOME/rs KSDIR=$HOME/ks; mkdir -p $HOME/shim
+          printf '#!/bin/sh\n[ "$1" = -k ] && shift 2\ns=$1; shift\nexec perl -e "alarm shift; exec @ARGV" "$s" "$@"\n' > $HOME/shim/timeout; chmod +x $HOME/shim/timeout; export PATH=$HOME/shim:$PATH; cd $HOME
+          echo "== reruns"; python3 $F/rerunmodel.py $(seq 1 9) || true
+          echo "== output"; python3 $F/watch-output.py $(seq 1 9) || true
+          echo "== output in a terminal"; python3 $F/keys-server.py | sed '/-----/,$d' || true
+          echo "== config shapes"; python3 $F/relock-shape.py $(seq 1 12) || true
+          echo "== servers"; NAMED=0 python3 $F/servergraph.py $(seq 1 6) || true
+          echo "== with the two server patches"; (cd $VXREPO && git apply finder-mac/outrun-server-not-saved-trial.patch finder-mac/failed-dependency-keeps-server-trial.patch)
+          NAMED=1 python3 $F/servergraph.py $(seq 11 16) || true
+          python3 $F/rerunmodel.py $(seq 21 26) || true; python3 $F/keys-server.py | sed '/-----/,$d' || true
+          (cd $VXREPO/packages/vx && bun test tests/held-persistent.test.ts 2>&1 | tail -8) || true
