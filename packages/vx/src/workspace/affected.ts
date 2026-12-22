@@ -2009,12 +2009,12 @@ async function baseBranchRef(
       : Promise.resolve(''),
     text([
       'for-each-ref',
-      '--format=%(refname:short)',
+      '--format=%(refname:short)%0a%(symref:short)',
       '--end-of-options',
-      ...(configured === undefined
-        ? ['refs/remotes/origin']
-        : [`refs/remotes/origin/${configured}`]),
-      ...names.map((n) => `refs/heads/${n}`),
+      // By name: git checks every branch of `refs/remotes/origin` for a clash.
+      // `HEAD` is listed only where the branch it names is there.
+      ...(configured === undefined ? ['refs/remotes/origin/HEAD'] : []),
+      ...names.flatMap((n) => [`refs/remotes/origin/${n}`, `refs/heads/${n}`]),
     ]),
     text(['symbolic-ref', '--short', '-q', 'HEAD']).then(
       async (h) => h || (await rebasing(workspaceRoot, text)),
