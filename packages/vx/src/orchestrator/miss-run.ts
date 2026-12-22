@@ -16,6 +16,7 @@ import {
   heldSecrets,
   killGraceMs,
   maskedStreams,
+  ProcessSecrets,
   secretMask,
   type SecretMask,
 } from '../util/index.js'
@@ -109,6 +110,7 @@ export class TaskSecrets {
   constructor(
     private readonly env: NodeJS.ProcessEnv,
     private readonly exec: ExecConfig,
+    private readonly own: ProcessSecrets | NodeJS.ProcessEnv = process.env,
   ) {
     this.mask = this.build()
     this.held = heldSecrets()
@@ -126,7 +128,7 @@ export class TaskSecrets {
   }
 
   private build(): SecretMask | null {
-    return secretMask([process.env, this.env, this.exec.env?.define], this.exec.env?.secret)
+    return secretMask([this.own, this.env, this.exec.env?.define], this.exec.env?.secret)
   }
 }
 

@@ -210,6 +210,7 @@ export {
   maskedLine,
   MASKED,
   maskStreams,
+  ProcessSecrets,
   secretMask,
   secretNamed,
   type SecretMask,

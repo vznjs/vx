@@ -95,6 +95,7 @@ import {
   isFsRefusal,
   isOutOfFds,
   isUserError,
+  ProcessSecrets,
   SecretBroker,
   thrownMessage,
   owedIfStranded,
@@ -1452,6 +1453,7 @@ async function runOnBus(
     const explainMiss =
       telemetry === undefined ? undefined : createMissExplainer(indexDb(prepared.localCache))
     const lateProbes = probesAfterWrites(nodes, workspaceRoot)
+    let ownSecrets: ProcessSecrets | undefined
     // The scheduler's fail-fast stop, as the retry loop of a task already
     // in flight sees it. Under `--fail-fast` it is also each attempt's stop:
     // what it kills ends `aborted`, never cached.
@@ -1479,6 +1481,7 @@ async function runOnBus(
       gitFilesCache,
       hashCache,
       probesAfterWrites: lateProbes,
+      processSecrets: () => (ownSecrets ??= new ProcessSecrets()),
       ...overlappingOf(nodes),
       fingerprintWatch,
       keyedProjects: keyed,

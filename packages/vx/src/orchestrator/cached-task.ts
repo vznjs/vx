@@ -571,7 +571,7 @@ function addedOf(described: {
 
 function prepareMiss(args: ExecuteArgs, policy: TaskPolicy): PreparedMiss {
   const env = taskEnv(args.node, policy.exec, args.run.workspaceRoot)
-  return { env, secrets: new TaskSecrets(env, policy.exec) }
+  return { env, secrets: new TaskSecrets(env, policy.exec, args.run.processSecrets?.()) }
 }
 
 /**

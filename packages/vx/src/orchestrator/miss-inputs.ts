@@ -105,7 +105,7 @@ export async function describeMiss(
             ownWsOutput?.(relPosix(args.run.workspaceRoot, f.path)) !== true,
         )
 
-  const secrets = ready ?? new TaskSecrets(env, policy.exec)
+  const secrets = ready ?? new TaskSecrets(env, policy.exec, args.run.processSecrets?.())
   markSecretRows(captured, cfg.exec?.env?.secret, secrets)
   let inputs = described?.inputs
   const inputChanges =

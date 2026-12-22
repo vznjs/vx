@@ -3362,10 +3362,10 @@ export function committedOutputOids(
   }
   // The changed set is a handful of files beside a task's thousands: each is
   // asked whether it is an own output first, then found among the inputs.
-  const names = sortedKeys(staged)
+  const names = changedNames(staged)
   if (plan !== null && outputs.length > 0)
-    for (let i = lowerBoundOf(names, base); names[i]?.startsWith(base) === true; i++)
-      if (ownOnly(plan, names[i]!.slice(base.length))) offer(names[i]!)
+    for (const abs of changedNames(staged, base))
+      if (ownOnly(plan, abs.slice(base.length))) offer(abs)
   if (rootOutputs.length > 0) {
     const takes = outputMatcher(rootOutputs)
     for (const abs of names) if (takes(relPosix(workspaceRoot, abs))) offer(abs)
@@ -3377,13 +3377,18 @@ const keysOf = new WeakMap<ReadonlyMap<string, string>, string[]>()
 
 /**
  * The keys of `map` in order, taken once: 9,000 tasks each looked through
- * 15,000 changed files. A map that grew or shrank since is taken again.
+ * 15,000 changed files. A map that grew or shrank since is taken again. With
+ * `base` (ends in a separator), those under it only.
  */
-function sortedKeys(map: ReadonlyMap<string, string>): readonly string[] {
+export function changedNames(map: ReadonlyMap<string, string>, base = ''): readonly string[] {
   let keys = keysOf.get(map)
   if (keys === undefined || keys.length !== map.size)
     keysOf.set(map, (keys = [...map.keys()].sort()))
-  return keys
+  if (base === '') return keys
+  const from = lowerBoundOf(keys, base)
+  let to = from
+  while (keys[to]?.startsWith(base) === true) to++
+  return keys.slice(from, to)
 }
 
 /** `FilesPlan.ownOnly`, memoised: asked only of a path `inPlan` refused. */

@@ -501,21 +501,31 @@ export function stripTrailingSlash(p: string): string {
  */
 export function asTrees(patterns: readonly string[]): string[] {
   const out: string[] = []
-  for (const raw of patterns) {
-    const alternatives = raw.includes('{') ? braceAlternatives(raw) : [raw]
-    for (const alt of alternatives) {
-      const p = normalizeGlob(alt)
-      if (!namesOnePath(p)) {
-        out.push(p)
-        continue
-      }
-      const lit = stripTrailingSlash(p)
-      if (lit.length === 0) continue
-      out.push(lit, `${lit}/**`)
+  for (const raw of patterns) for (const tree of treesOf(raw)) out.push(tree)
+  // Two patterns, or alternatives, can fold to one entry (`{./src,src}`).
+  return out.length < 2 ? out : [...new Set(out)]
+}
+
+/** One pattern's trees, read once: every project declares the same few, and each task asks. */
+const trees = new Map<string, readonly string[]>()
+const TREES_KEPT = 4096
+
+function treesOf(raw: string): readonly string[] {
+  let out = trees.get(raw) as string[] | undefined
+  if (out !== undefined) return out
+  out = []
+  for (const alt of raw.includes('{') ? braceAlternatives(raw) : [raw]) {
+    const p = normalizeGlob(alt)
+    if (!namesOnePath(p)) {
+      out.push(p)
+      continue
     }
+    const lit = stripTrailingSlash(p)
+    if (lit.length > 0) out.push(lit, `${lit}/**`)
   }
-  // Two alternatives can fold to one entry (`{./src,src}`).
-  return [...new Set(out)]
+  if (trees.size >= TREES_KEPT) trees.clear()
+  trees.set(raw, out)
+  return out
 }
 
 /**

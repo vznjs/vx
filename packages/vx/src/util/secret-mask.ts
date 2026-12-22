@@ -98,13 +98,39 @@ export interface SecretMask {
 }
 
 /**
+ * The variables of `process.env` that hold a secret, found once for a run:
+ * each built task walked the whole environment twice more (0.1 ms a task at
+ * 200 variables). Their values are read for each mask: a plugin may renew a
+ * token mid-run.
+ */
+export class ProcessSecrets {
+  readonly names: readonly string[]
+  constructor() {
+    const names: string[] = []
+    for (const name in process.env) {
+      let secret = false
+      addSecrets(name, process.env[name], () => (secret = true))
+      if (secret) names.push(name)
+    }
+    this.names = names
+  }
+}
+
+/** `value`, if its variable's name makes it a secret, and the password of a URL in it, to `add`. */
+function addSecrets(name: string, value: string | undefined, add: (value: string) => void): void {
+  if (value === undefined) return
+  if (secretNamed(name)) add(value)
+  if (value.includes('://') && value.includes('@')) for (const pw of urlPasswords(value)) add(pw)
+}
+
+/**
  * The mask for these variables (a process's env, a task's `define`), or
  * null when none is secret-named with a value worth masking: the common
  * run pays one name test per variable and nothing per byte. `named` are
  * the task's `env.secret`: masked whatever the name.
  */
 export function secretMask(
-  sources: ReadonlyArray<Readonly<Record<string, string | undefined>> | undefined>,
+  sources: ReadonlyArray<Readonly<Record<string, string | undefined>> | ProcessSecrets | undefined>,
   named: readonly string[] = [],
 ): SecretMask | null {
   const values = new Set<string>()
@@ -115,16 +141,14 @@ export function secretMask(
   }
   for (const source of sources) {
     if (source === undefined) continue
-    for (const name in source) {
-      const value = source[name]
-      if (secretNamed(name)) add(value)
-      if (value?.includes('://') === true && value.includes('@'))
-        for (const pw of urlPasswords(value)) add(pw)
-    }
-    for (const name of named) add(ownEnv(source, name))
+    const known = source instanceof ProcessSecrets
+    const env = known ? process.env : source
+    if (known) for (const name of source.names) addSecrets(name, env[name], add)
+    else for (const name in env) addSecrets(name, env[name], add)
+    for (const name of named) add(ownEnv(env, name))
+    // This process's secrets: the environment's and the held ones.
+    if (env === process.env) for (const value of held) add(value)
   }
-  // This process's secrets: the environment's and the held ones.
-  if (sources.includes(process.env)) for (const value of held) add(value)
   if (values.size === 0) return null
   const found = [...values]
   for (const m of masks) if (sameValues(m.values, found)) return m.mask

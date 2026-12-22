@@ -47,6 +47,7 @@ import {
   type Tail,
   ciProvider,
   noteWrite,
+  ProcessSecrets,
   relPosix,
 } from '../util/index.js'
 import * as ui from '../ui/index.js'
@@ -350,6 +351,8 @@ export function defaultLogger(
   // The live run's forecast (live region only). Finished ids feed it; the
   // set is kept only where a region can show the answer.
   const finished = new Set<string>()
+  /** This process's secrets, found once a run for the frames' masks. */
+  let ownSecrets: ProcessSecrets | undefined
   let forecastFn: Forecast | undefined
   let graphForecast: (() => Forecast) | undefined
   let forecastTimer: ReturnType<typeof setTimeout> | null = null
@@ -954,6 +957,7 @@ export function defaultLogger(
       writer.writeTo(errOut, `${rows.join('\n')}\n`)
     },
     runStart(info) {
+      ownSecrets = undefined
       total = info.total
       requestedCount = info.requestedCount ?? requestedCount
       runContext = info.context
@@ -1188,7 +1192,10 @@ export function defaultLogger(
     // whole, as the stored log is.
     const mask =
       !isCacheHit(outcome.status) && output.any
-        ? secretMask([process.env, node.config.exec?.env?.define], node.config.exec?.env?.secret)
+        ? secretMask(
+            [(ownSecrets ??= new ProcessSecrets()), node.config.exec?.env?.define],
+            node.config.exec?.env?.secret,
+          )
         : null
     const dropped =
       preReady && (preReady.out.dropped > 0 || preReady.err.dropped > 0)
