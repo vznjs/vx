@@ -693,16 +693,16 @@ export function buildTaskGraph(options: BuildGraphOptions): Map<string, TaskNode
 
   // `^name` from `start`: edges to the nearest holders of `name` below it,
   // passing through visited packages, ones declaring no `name`, and a default
-  // build on a cycle. True when it found a holder. `past` holds edges already
-  // passed, which each new edge stands in for.
+  // build on a cycle. True when it found a holder. `past` is the edge the walk
+  // goes on from, which each new edge stands in for.
   function walkHolders(
     frame: Frame,
     name: string,
     visited: Set<string>,
     start: string,
-    past: readonly string[],
+    past?: string,
   ): boolean {
-    const frontier: Array<[project: string, past: readonly string[]]> = packageGraph
+    const frontier: Array<[project: string, past: string | undefined]> = packageGraph
       .directDeps(start)
       .map((d) => [d, past])
     let held = false
@@ -713,10 +713,9 @@ export function buildTaskGraph(options: BuildGraphOptions): Map<string, TaskNode
       if (visit(frame, target, name, false)) {
         held = true
         const id = taskId(target, name)
-        if (via.length > 0) addStandIn(frame.node, id, via)
+        if (via !== undefined) addStandIn(frame.node, id, via)
         if (isCycleBuild(target, name)) {
-          const next = [...via, id]
-          for (const d of packageGraph.directDeps(target)) frontier.push([d, next])
+          for (const d of packageGraph.directDeps(target)) frontier.push([d, id])
         }
       } else for (const d of packageGraph.directDeps(target)) frontier.push([d, via])
     }
@@ -728,7 +727,7 @@ export function buildTaskGraph(options: BuildGraphOptions): Map<string, TaskNode
   // hit after a cycle member changed.
   function goPast(frame: Frame, project: string, name: string, visited: Set<string>): void {
     if (isCycleBuild(project, name))
-      walkHolders(frame, name, visited, project, [taskId(project, name)])
+      walkHolders(frame, name, visited, project, taskId(project, name))
   }
 
   // `task` or `build.*` in the declaring project.
@@ -781,7 +780,7 @@ export function buildTaskGraph(options: BuildGraphOptions): Map<string, TaskNode
     }
     const visited = new Set<string>([projectName])
     if (!isTaskPattern(task)) {
-      const held = walkHolders(frame, task, visited, projectName, [])
+      const held = walkHolders(frame, task, visited, projectName)
       if (!held && !declaredAnywhere(projectName, task)) {
         if (undeclaredDeps === undefined) throw undeclaredDepsError(id, task, declared ?? [])
         undeclaredDeps(id, task)
@@ -888,10 +887,10 @@ export function buildTaskGraph(options: BuildGraphOptions): Map<string, TaskNode
     const frame = newFrame(x)
     let reaching: Set<string> | null = null
     const visited = new Set<string>([x.projectName])
-    const frontier: Array<[project: string, past: readonly string[]]> = packageGraph
+    const frontier: Array<[project: string, past: string | undefined]> = packageGraph
       .directDeps(x.projectName)
-      .map((d) => [d, []])
-    const push = (from: string, via: readonly string[]): void => {
+      .map((d) => [d, undefined])
+    const push = (from: string, via: string | undefined): void => {
       for (const d of packageGraph.directDeps(from)) frontier.push([d, via])
     }
     while (frontier.length > 0) {
@@ -921,8 +920,8 @@ export function buildTaskGraph(options: BuildGraphOptions): Map<string, TaskNode
       visit(frame, target, name, false)
       drain()
       if (nodes.size !== size) reaching = null
-      if (via.length > 0) addStandIn(x, to, via)
-      if (isChainGroup(task, name) && onCycle(target)) push(target, [...via, to])
+      if (via !== undefined) addStandIn(x, to, via)
+      if (isChainGroup(task, name) && onCycle(target)) push(target, to)
     }
     settleDeps(x)
   }
