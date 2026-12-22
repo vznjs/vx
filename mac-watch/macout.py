@@ -28,6 +28,7 @@ for e in json.load(open('src/plan.json')):
         if e['x']: os.chmod(p,0o755)
 ''')
 NAMES=['a','A','b','B','caf\u00e9','cafe\u0301','\u00c5ngstrom','A\u030angstrom','index.js','Index.js','.DS_Store','._x','with space','\ud55c\uae00','\u1112\u1161\u11ab\u1100\u1173\u11af','x','\U0001f600.txt','straße','STRASSE']
+if os.environ.get('ASCII'): NAMES=['a','b','c','index.js','main.css','x','with space','lib','.hidden','assets']
 import unicodedata
 fold=lambda s:unicodedata.normalize('NFD',s).casefold() 
 def plan():
@@ -58,6 +59,7 @@ def snap():
 def run(*a):
     r=subprocess.run(['bun',VX,*a],cwd=W,env=env,stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=120); return r.returncode,r.stdout+r.stderr
 for a in(['init','-q'],['add','-A'],['commit','-qm','i']): subprocess.run(['git',*a],cwd=W,env=env,check=True)
+DBG=os.environ.get('DBG')
 print('dir',W,'links',LINKS,run('lock')[0])
 seen=[];bad=0
 for i in range(STEPS):
@@ -72,5 +74,8 @@ for i in range(STEPS):
     elif s!=ref:
         bad+=1; print('step',i,'WRONG hit',hit,{k:(ref.get(k),s.get(k)) for k in set(ref)|set(s) if ref.get(k)!=s.get(k)})
     elif 'miss' in o: print('step',i,'MISSED AGAIN',[l for l in o.splitlines() if 'miss' in l][:2])
+    if DBG: print('step',i,'again' if ref is not None else 'new',json.dumps(pl)[:700],'| said',[' '.join(l.split())[:260] for l in o.splitlines() if 'a#build' in l or '[vx]' in l][:4]); print('   disk',json.dumps(sorted(s))[:900])
+    if DBG and bad:
+        print(subprocess.run(['bun',DBG,W+'/a'],capture_output=True,text=True).stdout[:3500]); break
     if bad>4: break
 print('seed',SEED,'steps',i+1,'bad',bad)
