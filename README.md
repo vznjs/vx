@@ -140,12 +140,12 @@ supports but gets wrong.
 
 | Tool              | Cases passed   | Issues |
 | ----------------- | -------------- | ------ |
-| **vx**            | 2,017 of 2,086 | **0**  |
-| Nx 24.1.1         | 1,386 of 2,086 | 414    |
-| Turborepo 2.11.17 | 1,346 of 2,086 | 409    |
-| moon 2.6.5        | 1,223 of 2,086 | 452    |
-| Nix 2.34.6        | 1,074 of 2,086 | 300    |
-| Vite Task 1.4.0   | 983 of 2,086   | 370    |
+| **vx**            | 2,019 of 2,088 | **0**  |
+| Nx 24.1.1         | 1,388 of 2,088 | 414    |
+| Turborepo 2.11.17 | 1,348 of 2,088 | 409    |
+| moon 2.6.5        | 1,225 of 2,088 | 452    |
+| Nix 2.34.6        | 1,074 of 2,088 | 300    |
+| Vite Task 1.4.0   | 985 of 2,088   | 370    |
 
 vx has 0 issues in every area: cache, inputs, outputs, affected, sandbox
 and watch. Every case, every tool: [conformance](https://vznjs.github.io/vx/conformance/).

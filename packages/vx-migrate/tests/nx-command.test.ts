@@ -3,7 +3,7 @@
 // a program of its own (parallel, forwarding) — what it DOES under sh.
 // `nx.test.ts` drives the same shapes through a real `vx run`, and
 // `nx-exec-live.test.ts` holds them to real Nx.
-import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
@@ -37,6 +37,18 @@ describe('where Nx ran it, with its placeholders expanded', () => {
       },
       todos: [],
     })
+  })
+
+  it('a program in the background leaves the next one at the root too', async () => {
+    const { out } = line({ command: 'echo server & pwd' }, { projectRel: 'a', projectName: 'a' })
+    const dir = await realpath(await mkdtemp(path.join(tmpdir(), 'vx-nx-bg-')))
+    try {
+      await mkdir(path.join(dir, 'a'))
+      const sh = Bun.spawnSync(['sh', '-c', out!.command], { cwd: path.join(dir, 'a') })
+      expect(sh.stdout.toString().split('\n')).toContain(dir)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 
   it('expands {projectName} and {workspaceRoot}', () => {

@@ -43,7 +43,8 @@ exports.loadAndExpandDotEnvFile = (file, env) => {
       error = e
     }
   }
-  for (const k in all) if (!Object.prototype.hasOwnProperty.call(env, k)) env[k] = all[k]
+  // Nx's expansion fills a name that is set but empty.
+  for (const k in all) if (!env[k]) env[k] = all[k]
   return error ? { parsed: all, error } : { parsed: all }
 }
 exports.unloadDotEnvFile = (file, env) => {

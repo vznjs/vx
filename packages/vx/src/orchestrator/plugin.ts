@@ -564,6 +564,15 @@ export interface FingerprintChange {
     string,
     { readonly before: Uint8Array | null; readonly after: Uint8Array | null }
   >
+  /**
+   * What `vx lock` recorded of the file at the base: each extra file's hash
+   * and each project's digest. A claimant whose reading of the file rests on
+   * another file compares `before` with it. Absent without a record.
+   */
+  readonly recorded?: {
+    readonly extras: Readonly<Record<string, string>>
+    of(project: string): string | undefined
+  }
 }
 
 export interface FingerprintContext extends BaseContext {

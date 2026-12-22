@@ -163,6 +163,9 @@ describe('pnpm(): nodeLinker hoisted', () => {
   it('reads the linker from pnpm-workspace.yaml or .npmrc', () => {
     expect(hoistedLinker('nodeLinker: hoisted\n', undefined)).toBe(true)
     expect(hoistedLinker(undefined, 'node-linker = hoisted\n')).toBe(true)
+    // pnpm 12's object form: read as no linker, a's react moved no key of b.
+    expect(hoistedLinker('nodeLinker:\n  type: hoisted\n', undefined)).toBe(true)
+    expect(hoistedLinker('nodeLinker:\n  type: isolated\n', undefined)).toBe(false)
     expect(hoistedLinker('nodeLinker: isolated\n', 'registry=x\n')).toBe(false)
     expect(hoistedLinker('nodeLinker: pnp\n', undefined)).toBe(false)
     expect(hoistedLinker(undefined, undefined)).toBe(false)
@@ -189,6 +192,18 @@ describe('pnpm(): nodeLinker hoisted', () => {
         path.join(root, 'pnpm-workspace.yaml'),
         "packages:\n  - 'packages/*'\nnodeLinker: hoisted\n",
       )
+      expect(await keyOfB('18.2.0')).not.toBe(await keyOfB('18.3.1'))
+    })
+
+    // pnpm 12.15+ reads settings from the files `include` names too.
+    it('and under a linker an included file sets', async () => {
+      await writeFile(
+        path.join(root, 'pnpm-workspace.yaml'),
+        "packages:\n  - 'packages/*'\ninclude:\n  ./policies.yaml: [nodeLinker]\n",
+      )
+      await writeFile(path.join(root, 'policies.yaml'), 'nodeLinker: isolated\n')
+      expect(await keyOfB('18.2.0')).toBe(await keyOfB('18.3.1'))
+      await writeFile(path.join(root, 'policies.yaml'), 'nodeLinker: hoisted\n')
       expect(await keyOfB('18.2.0')).not.toBe(await keyOfB('18.3.1'))
     })
   })

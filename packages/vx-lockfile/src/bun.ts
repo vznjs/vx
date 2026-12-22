@@ -100,10 +100,13 @@ export function parseLockfile(text: string): Lockfile {
     const key = dir === '' ? '.' : dir
     workspaces.set(key, depsOf(m))
     workspaceSections.set(key, sectionsOf(m))
-    workspaceInstalled.set(
-      key,
+    const installed = new Map(
       depsOf(m, ['devDependencies', 'optionalDependencies', 'dependencies']),
     )
+    // Named a second time as `workspace:`, Bun links the workspace.
+    for (const [name, spec] of depsOf(m, ['optionalDependencies', 'devDependencies']))
+      if (spec.startsWith('workspace:')) installed.set(name, spec)
+    workspaceInstalled.set(key, installed)
     workspacePeers.set(key, peerOnly(m))
     if (typeof m['name'] === 'string') workspaceDirs.set(m['name'], key)
     // The root's is in every key and packs into none: a release bump of it
@@ -249,8 +252,9 @@ function workspaceSpecTarget(
   const rest = spec.slice('workspace:'.length)
   if (rest.startsWith('/')) return undefined
   if (rest.startsWith('.')) return joinPosix(dir, rest)
-  const alias = ALIAS.exec(rest)
-  return alias === null ? undefined : lock.workspaceDirs.get(alias[1]!)
+  // A bare range names the workspace of the dependency's own name, also
+  // where the layout holds a registry copy another section asked for.
+  return lock.workspaceDirs.get(ALIAS.exec(rest)?.[1] ?? key) ?? lock.workspaceDirs.get(key)
 }
 
 /**

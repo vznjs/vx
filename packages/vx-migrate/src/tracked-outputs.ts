@@ -12,6 +12,7 @@ import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { outputCovers } from '@vzn/vx'
+import { literalGlob } from './glob-grammar.js'
 import { relPosix } from './paths.js'
 import type * as SharedOutputs from './shared-outputs.js'
 
@@ -457,11 +458,15 @@ function takeBackLinksOut(
         if (!pos.some(names(local)) || neg.some(names(local))) continue
         // The link named by itself goes, not taken back: `vx lock` refuses a
         // `!` that cancels a named file.
-        const bare = (g: unknown) => typeof g === 'string' && g.replace(/^(\.\/)+/, '') === local
+        const bare = (g: unknown) =>
+          typeof g === 'string' && [local, literalGlob(local)].includes(g.replace(/^(\.\/)+/, ''))
         const kept = inputs.files.filter((g) => !bare(g))
-        inputs.files = pos.some((g) => !bare(g) && names(local)(g)) ? [...kept, `!${local}`] : kept
+        inputs.files = pos.some((g) => !bare(g) && names(local)(g))
+          ? [...kept, `!${literalGlob(local)}`]
+          : kept
         const ws = Array.isArray(inputs.workspaceFiles) ? inputs.workspaceFiles : []
-        if (!ws.includes(target)) inputs.workspaceFiles = [...ws, target]
+        const named = literalGlob(target)
+        if (!ws.includes(named)) inputs.workspaceFiles = [...ws, named]
       }
     }
   }

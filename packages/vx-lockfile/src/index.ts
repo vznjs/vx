@@ -3,8 +3,8 @@
 // lockfile instead of the whole file, and giving core the project edges
 // the lockfile records (`discover`).
 //
-// Core keys no package file: without a plugin here, no lockfile, install
-// setting or `package.json` reaches any key. Each plugin CLAIMS its
+// Core keys no package file: without a plugin here, no lockfile or
+// `package.json` reaches any key. Each plugin CLAIMS its
 // lockfile (`VxPlugin.fingerprint`) through core's `lockfileClaim`: each
 // task folds one digest per project — what that project can reach through
 // its dependencies, by resolved identity — and `--affected` names the
@@ -12,8 +12,10 @@
 // parsers; the claim, the per-project key (which folds the root
 // importer's digest into every project: the root's tools are on every
 // task's PATH), the memo (one parse per file content, edges included),
-// the per-run read and the diff are core's. The plugin also claims the
-// manager's install settings, folded whole into every task. A task's
+// the per-run read and the diff are core's. The manager's settings files
+// (`.npmrc`, `bunfig.toml`, `.yarnrc.yml`, `pnpm-workspace.yaml`) are read
+// only to read the lockfile as the manager does, never claimed: vx sits
+// above the package manager, and how it is configured is no input. A task's
 // inputs are only what its config lists: a task reading `package.json`
 // lists it (`**` covers it).
 //
@@ -136,27 +138,17 @@ interface Manager {
   readonly extraFiles?: (text: string, root: string, affected: boolean) => readonly string[]
   /** Dirs the manager's workspace walk never enters (default `node_modules`). */
   readonly skippedDirs?: readonly string[]
-  /** Root files no lockfile records that lay the install out: folded whole into every task. */
-  readonly settings: readonly string[]
   /**
-   * A settings file's bytes as the key folds them, where the lockfile
-   * records part of what it says per project; undefined folds them whole.
+   * What the manager's settings files say of how this lockfile reads, ''
+   * for nothing: part of the digests' identity, so a memo of the same bytes
+   * read another way is not replayed.
    */
-  readonly settingsText?: (file: string, text: string, root?: string) => string | undefined
+  readonly reading?: (root: string) => string
   /**
-   * The other root-relative files a settings file has the manager read
-   * (pnpm-workspace.yaml's `include`): an edit to one selects every project
-   * under `--affected`, as an edit to the file itself does.
+   * The part of the root package.json the lockfile does not record, folded
+   * into every task. Undefined for one that does not parse, folded whole.
    */
-  readonly includes?: (file: string, text: string) => readonly string[]
-  /**
-   * The settings text an `--affected` diff compares, where it is not the
-   * key's: the key reads Yarn's catalogs through the digest, but the base
-   * side's digest reads the working tree's `.yarnrc.yml`, so a catalog edit
-   * selects every project. Default `settingsText`. `root`: the workspace
-   * root, whose yarn.lock says how Yarn folds the root package.json.
-   */
-  readonly affectedText?: (file: string, text: string, root?: string) => string | undefined
+  readonly rootManifest?: (text: string, root: string) => string | undefined
   /**
    * Whether the manager lists a manifest its workspace globs match;
    * undefined lists every one.
@@ -179,6 +171,8 @@ interface Manager {
   readonly unrecorded?: (
     patterns: readonly string[],
   ) => (name: string, pkg: Record<string, unknown>) => boolean
+  /** The workspace globs as the manager reads them, where a `!` one says more or less than it matches. */
+  readonly memberGlobs?: (globs: readonly string[]) => readonly string[]
   /** The manager reads package.json as JSONC (trailing commas, comments): bun does. */
   readonly jsoncManifests?: true
   /** The file names a manifest may have (default `package.json` alone). */
@@ -224,19 +218,11 @@ const MANAGERS = {
     name: 'pnpm',
     files: ['pnpm-lock.yaml'],
     // The working tree's linker on both sides of an `--affected` diff: a
-    // changed one is a settings change, which selects every project.
-    digest: (t, files, root) =>
-      pnpmLock().importerDigests(
-        pnpmParse(t),
-        files,
-        pnpmSettings().hoistedLinker(pnpmWorkspaceYaml(root), readText(path.join(root, '.npmrc'))),
-      ),
+    // changed one moves the digests `vx lock` records, which select.
+    digest: (t, files, root) => pnpmLock().importerDigests(pnpmParse(t), files, pnpmHoisted(root)),
     external: (t, files, root) =>
-      pnpmLock().importerExternal(
-        pnpmParse(t),
-        files,
-        pnpmSettings().hoistedLinker(pnpmWorkspaceYaml(root), readText(path.join(root, '.npmrc'))),
-      ),
+      pnpmLock().importerExternal(pnpmParse(t), files, pnpmHoisted(root)),
+    reading: (root) => (pnpmHoisted(root) ? 'hoisted' : ''),
     importers: (t) => pnpmLock().importerLinks(pnpmParse(t)),
     extraFiles: (t, root) => [
       ...pnpmLock().fileDeps(pnpmParse(t)),
@@ -245,24 +231,6 @@ const MANAGERS = {
     recorded: (t) => pnpmLock().recordedImporters(t),
     // pnpm's walk skips bower_components as it does node_modules (pnpm 10).
     skippedDirs: ['node_modules', 'bower_components'],
-    // The root manifest for its `pnpm` field: pnpm reads install
-    // settings there that the lockfile does not record.
-    settings: ['pnpm-workspace.yaml', '.npmrc', 'package.json', 'package.json5', 'package.yaml'],
-    settingsText: (file, text, root) =>
-      file === 'pnpm-workspace.yaml'
-        ? pnpmSettings().workspaceSettings(
-            root === undefined ? text : pnpmSettings().withIncludes(text, root),
-          )
-        : file.startsWith('package.')
-          ? pnpmSettings().packageSettings(text, file)
-          : undefined,
-    includes: (file, text) =>
-      file === 'pnpm-workspace.yaml'
-        ? pnpmSettings()
-            .includedFiles(text)
-            .map((f) => path.posix.normalize(f))
-            .filter((f) => !f.startsWith('../'))
-        : [],
     // pnpm reads a package.json5 or package.yaml where there is no
     // package.json, and records its dependencies like any other's.
     manifests: ['package.json', 'package.json5', 'package.yaml'],
@@ -289,7 +257,6 @@ const MANAGERS = {
     // `{"type":"module"}` (probed on 1.4.4); no version is listed.
     member: (pkg) => typeof pkg['name'] === 'string' && pkg['name'] !== '',
     extraFiles: (t) => [...bunLock().patchFiles(t), ...bunLock().fileDeps(bunParse(t))],
-    settings: ['bunfig.toml', '.npmrc'],
     jsoncManifests: true,
   },
   npm: {
@@ -307,7 +274,7 @@ const MANAGERS = {
       }
       return out
     },
-    settings: ['.npmrc'],
+    memberGlobs: (globs) => npmLock().memberGlobs(globs),
   },
   yarn: {
     name: 'yarn',
@@ -315,7 +282,8 @@ const MANAGERS = {
     digest: (t, files, root) => {
       const lock = yarnParse(t)
       // The working tree's file on both sides of an `--affected` diff: a
-      // changed one is a settings change, which selects every project.
+      // changed catalog or extension moves the digests `vx lock` records,
+      // which select.
       const rc =
         lock.generation === 'berry' ? readText(path.join(root, yarnLock().YARNRC)) : undefined
       // Root `resolutions` Yarn 4 records on no entry: the edges they add.
@@ -379,25 +347,16 @@ const MANAGERS = {
       for (const [dir, id] of lock.workspaces) out.set(dir, lock.entries.get(id)!.deps)
       return out
     },
-    // `.yarnrc` is Yarn 1's: `ignore-scripts true` there changes the install
-    // under an unchanged yarn.lock (probed, yarn 1.22). Yarn 1 reads an
-    // option `.yarnrc` leaves unset from `.npmrc`: `production=true` there
-    // dropped every devDependency (probed, yarn 1.22).
-    // The root package.json for `workspaces.nohoist`, `installConfig`,
-    // `resolutions` and its dependency ranges (Berry: the field each sits
-    // in), which lay the install out and the lockfile does not record
-    // (yarn-settings.ts).
-    settings: ['.yarnrc.yml', '.yarnrc', '.npmrc', 'package.json'],
-    settingsText: (file, text, root) =>
-      file === 'package.json'
-        ? yarnSettings().packageSettings(text, root !== undefined && yarnBerry(root))
-        : file === '.yarnrc.yml'
-          ? yarnSettings().yarnrcSettings(text)
-          : undefined,
-    affectedText: (file, text, root) =>
-      file === 'package.json'
-        ? yarnSettings().packageSettings(text, root !== undefined && yarnBerry(root))
-        : undefined,
+    // An excluded folder takes the packages below it with it (Yarn 2+).
+    memberGlobs: (globs) =>
+      globs.flatMap((g) => (g.startsWith('!') ? [g, `${g.replace(/\/+$/, '')}/**`] : [g])),
+    reading: (root) => {
+      const rc = readText(path.join(root, '.yarnrc.yml'))
+      return rc === undefined ? '' : yarnSettings().dependencyRules(rc)
+    },
+    // For `resolutions` and its dependency ranges (Berry: the field each
+    // sits in), which yarn.lock does not record (yarn-settings.ts).
+    rootManifest: (text, root) => yarnSettings().rootManifest(text, yarnBerry(root)),
     async manifestImporters(t, root, manifest) {
       const lock = yarnParse(t)
       if (lock.generation !== 'classic') return undefined
@@ -405,7 +364,9 @@ const MANAGERS = {
       const manifests = new Map<string, Record<string, unknown>>()
       if (pkg !== null) manifests.set('.', pkg)
       // Yarn 1 takes no `!` glob: it links the directory anyway.
-      const globs = globsOf(pkg).filter((g) => typeof g !== 'string' || !g.startsWith('!'))
+      const globs = globsOf(pkg).filter(
+        (g): g is string => typeof g === 'string' && !g.startsWith('!'),
+      )
       for (const dir of await workspaceDirs(root, globs)) {
         const m = await manifest(path.join(root, dir))
         if (m !== null) manifests.set(dir, m)
@@ -456,6 +417,7 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
     file: string,
     root: string,
     affected: boolean,
+    reading: string,
   ): LockfileClaimHooks<LockfileImporter> => {
     const guarded = guardedFor(file)
     return lockfileClaim<LockfileImporter>({
@@ -465,7 +427,7 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
       // digestVersion hashes this package's source: the guarded wrappers'
       // text is the same for every manager, and differs between a source
       // load and the config's bytecode bundle.
-      identity: `@vzn/vx-lockfile/${manager.name}@${digestVersion()}`,
+      identity: `@vzn/vx-lockfile/${manager.name}@${digestVersion()}${reading === '' ? '' : `\0${reading}`}`,
       scope,
       links: guarded((text: string) => manager.importers(text)),
       recorded: guarded((text: string) => {
@@ -493,24 +455,29 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
     })
   }
   // One part name for every file: `npm shrinkwrap` renames the lockfile,
-  // and the same install keys the same. Per workspace root: a digest may
-  // read a root settings file. `--affected` reads its claims with no root
-  // for links: a path under a workspace is its project's change there,
-  // never a lockfile's.
-  const rooted = new Map<string, { file: string; claim: LockfileClaimHooks<LockfileImporter> }[]>()
-  const rootless = new Map<
-    string,
-    { file: string; claim: LockfileClaimHooks<LockfileImporter> }[]
-  >()
-  const claimsAt = (
-    root: string,
-    affected = false,
-  ): { file: string; claim: LockfileClaimHooks<LockfileImporter> }[] => {
-    const memo = affected ? rootless : rooted
-    let at = memo.get(root)
+  // and the same install keys the same. Per workspace root and the reading
+  // its settings give, asked once per run. `--affected` reads its claims
+  // with no root for links: a path under a workspace is its project's
+  // change there, never a lockfile's.
+  type Claims = { file: string; claim: LockfileClaimHooks<LockfileImporter> }[]
+  const claims = new Map<string, Claims>()
+  const readings = new WeakMap<object, string>()
+  const readingOf = (ctx: { readonly workspaceRoot: string }): string => {
+    let reading = readings.get(ctx)
+    if (reading === undefined) {
+      reading = manager.reading?.(ctx.workspaceRoot) ?? ''
+      readings.set(ctx, reading)
+    }
+    return reading
+  }
+  const claimsAt = (ctx: { readonly workspaceRoot: string }, affected = false): Claims => {
+    const root = ctx.workspaceRoot
+    const reading = readingOf(ctx)
+    const id = `${affected}\0${root}\0${reading}`
+    let at = claims.get(id)
     if (at === undefined) {
-      at = manager.files.map((file) => ({ file, claim: claimOf(file, root, affected) }))
-      memo.set(root, at)
+      at = manager.files.map((file) => ({ file, claim: claimOf(file, root, affected, reading) }))
+      claims.set(id, at)
     }
     return at
   }
@@ -531,7 +498,7 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
   ): Promise<
     { importers: ReadonlyMap<string, LockfileImporter>; file: string | undefined } | undefined
   > => {
-    for (const { file, claim } of claimsAt(ctx.workspaceRoot)) {
+    for (const { file, claim } of claimsAt(ctx)) {
       const importers = await claim.links(ctx)
       if (importers === undefined) continue
       if (importers.size > 0 || manager.manifestImporters === undefined) return { importers, file }
@@ -542,38 +509,41 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
     await refuseUnreadable(ctx.workspaceRoot)
     return undefined
   }
-  const settingsPerRun = new WeakMap<object, Promise<Record<string, string>>>()
+  const manifestPerRun = new WeakMap<object, Promise<string | undefined>>()
   const refusedPerRun = new WeakMap<object, Promise<void>>()
   const installedPerRun = new WeakMap<object, Promise<void>>()
   return definePlugin(import.meta, {
     fingerprint: {
-      files: [...manager.files, ...manager.settings],
-      // A settings file lays out every project's install: every project,
-      // unless all that moved is what the lockfile records per project.
+      files: [...manager.files, ...(manager.rootManifest === undefined ? [] : [ROOT_MANIFEST])],
       affected: (change, ctx) => {
-        const claim = claimsAt(ctx.workspaceRoot, true).find((c) => c.file === change.file)?.claim
+        const claim = claimsAt(ctx, true).find((c) => c.file === change.file)?.claim
         if (claim !== undefined) return claim.fingerprint.affected(change, ctx)
-        // An added or removed file moves every install.
-        const folded = (bytes: Uint8Array | null): string | undefined => {
-          if (bytes === null) return undefined
-          const text = new TextDecoder().decode(bytes)
-          return manager.affectedText !== undefined
-            ? manager.affectedText(change.file, text, ctx.workspaceRoot)
-            : manager.settingsText?.(change.file, text)
-        }
-        // A file it includes moved: what that file lays out is unknown here.
-        if (change.extras !== undefined && change.extras.size > 0) return undefined
+        // The root manifest: every project, unless the part it folds is as it was.
+        const folded = (bytes: Uint8Array | null): string | undefined =>
+          bytes === null
+            ? ''
+            : manager.rootManifest?.(new TextDecoder().decode(bytes), ctx.workspaceRoot)
         const before = folded(change.before)
         return before !== undefined && before === folded(change.after) ? [] : undefined
       },
-      // A settings file folds into every key alike: nothing per project.
-      digests: (file, ctx) =>
-        claimsAt(ctx.workspaceRoot)
-          .find((c) => c.file === file)
-          ?.claim.fingerprint.digests?.(file, ctx),
+      // The root manifest folds into every key alike: nothing per project.
+      digests: async (file, ctx) => {
+        const claim = claimsAt(ctx).find((c) => c.file === file)?.claim
+        const reading = scope === 'workspace' ? readingOf(ctx) : ''
+        if (claim === undefined || reading === '') return claim?.fingerprint.digests?.(file, ctx)
+        // The key folds how the file reads, which no diff of it shows: recorded,
+        // `--affected` sees it move.
+        const text = await textOrNull(path.join(ctx.workspaceRoot, file))
+        if (text === null) return undefined
+        const digest = hex(reading)
+        return {
+          hash: hex(text),
+          projects: Object.fromEntries(ctx.projects.map((p) => [p.name, digest])),
+        }
+      },
       // The names a task's `inputs.external` selects from, for `vx lock`.
       external: async (file, ctx) =>
-        claimsAt(ctx.workspaceRoot)
+        claimsAt(ctx)
           .find((c) => c.file === file)
           ?.claim.fingerprint.external?.(file, ctx),
       // The files the key hashes, so the key's own claim answers, from its
@@ -581,24 +551,22 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
       // changed path, and a classic `link:` to a workspace named without
       // the root widened an edit under that workspace to all.
       extraFiles: async (file, bytes, ctx) => {
-        const claim = claimsAt(ctx.workspaceRoot).find((c) => c.file === file)?.claim
-        if (claim !== undefined)
-          return (await claim.fingerprint.extraFiles?.(file, bytes, ctx)) ?? []
-        return manager.includes?.(file, new TextDecoder().decode(bytes)) ?? []
+        const claim = claimsAt(ctx).find((c) => c.file === file)?.claim
+        return (await claim?.fingerprint.extraFiles?.(file, bytes, ctx)) ?? []
       },
     },
     async key(task, ctx) {
-      let settings = settingsPerRun.get(ctx)
-      if (settings === undefined) {
-        settings = readSettings(ctx.workspaceRoot, manager.settings, manager.settingsText)
+      let manifest = manifestPerRun.get(ctx)
+      if (manifest === undefined && manager.rootManifest !== undefined) {
+        manifest = foldedManifest(ctx.workspaceRoot, manager.rootManifest)
         // Awaited only after the lockfile's key: a rejection before then (a
         // refused key, a key slower than the read) was unhandled, and vx
         // exits 1 on one. Every key still awaits it below.
-        settings.catch(() => {})
-        settingsPerRun.set(ctx, settings)
+        manifest.catch(() => {})
+        manifestPerRun.set(ctx, manifest)
       }
       let deps: Readonly<Record<string, string>> | undefined
-      for (const { file, claim } of claimsAt(ctx.workspaceRoot)) {
+      for (const { file, claim } of claimsAt(ctx)) {
         deps = await claim.key(task, ctx)
         if (deps === undefined) continue
         // A key from this lockfile names its install: refused, once per run,
@@ -628,17 +596,21 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
         }
         await refused
       }
-      const folded = await settings
-      return deps === undefined && Object.keys(folded).length === 0
-        ? undefined
-        : { ...deps, ...folded }
+      // The whole file's hash says nothing of how it reads.
+      const reading = scope === 'workspace' ? readingOf(ctx) : ''
+      if (deps !== undefined && reading !== '')
+        deps = { ...deps, [`${manager.name}:reading`]: hex(reading) }
+      const folded = await manifest
+      return folded === undefined ? deps : { ...deps, [ROOT_MANIFEST]: folded }
     },
     async discover(ctx) {
       const manifest = manifestReader(ctx.workspaceRoot, manifests, manager.jsoncManifests === true)
       // The staleness check's walk overlaps the lockfile read.
-      const dirs = workspaceGlobs(ctx.workspaceRoot, manager.name, manifest).then((globs) =>
-        workspaceDirs(ctx.workspaceRoot, globs, manager.skippedDirs, manifests),
-      )
+      const dirs = workspaceGlobs(ctx.workspaceRoot, manager.name, manifest).then((list) => {
+        const globs = list.filter((g): g is string => typeof g === 'string')
+        const read = manager.memberGlobs?.(globs) ?? globs
+        return workspaceDirs(ctx.workspaceRoot, read, manager.skippedDirs, manifests)
+      })
       dirs.catch(() => {})
       const read = await readImporters(ctx, manifest)
       if (read === undefined) {
@@ -667,7 +639,7 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
       // disk.
       if (file !== undefined) {
         const recorded = new Map(
-          await claimsAt(ctx.workspaceRoot)
+          await claimsAt(ctx)
             .find((c) => c.file === file)!
             .claim.recorded(ctx),
         )
@@ -687,6 +659,7 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
           manifest,
           manager.member,
           linksUnrecorded,
+          (d) => machineLocal(ctx.workspaceRoot, d, manifests),
           optional.length > 0 ? manager.unrecorded?.(optional) : undefined,
         )
         if (missing.length > 0) {
@@ -813,32 +786,27 @@ function listed(names: readonly string[]): string {
     : `${names.slice(0, 5).join(', ')} and ${names.length - 5} more`
 }
 
-/** Each present settings file's content hash, by name. */
-async function readSettings(
+const ROOT_MANIFEST = 'package.json'
+
+const hex = (of: string | Uint8Array): string => Bun.hash.xxHash3(of).toString(16).padStart(16, '0')
+
+/** The hash of what `fold` keeps of the root package.json; undefined with none there. */
+async function foldedManifest(
   workspaceRoot: string,
-  files: readonly string[],
-  settingsText?: (file: string, text: string, root?: string) => string | undefined,
-): Promise<Record<string, string>> {
-  const out: Record<string, string> = {}
-  for (const file of files) {
-    let bytes: Uint8Array
-    try {
-      bytes = await Bun.file(path.join(workspaceRoot, file)).bytes()
-    } catch (err) {
-      // Only an absent file is absent: one there but unreadable (EACCES,
-      // a directory) folded as none, and the key named no setting at all.
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue
-      throw new UserError(
-        `${file}: cannot be read (${err instanceof Error ? err.message : String(err)})`,
-      )
-    }
-    const text = settingsText?.(file, new TextDecoder().decode(bytes), workspaceRoot)
-    out[file] = Bun.hash
-      .xxHash3(text ?? bytes)
-      .toString(16)
-      .padStart(16, '0')
+  fold: (text: string, root: string) => string | undefined,
+): Promise<string | undefined> {
+  let bytes: Uint8Array
+  try {
+    bytes = await Bun.file(path.join(workspaceRoot, ROOT_MANIFEST)).bytes()
+  } catch (err) {
+    // Only an absent file is absent: one there but unreadable (EACCES,
+    // a directory) folded as none, and the key named no range at all.
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw new UserError(
+      `${ROOT_MANIFEST}: cannot be read (${err instanceof Error ? err.message : String(err)})`,
+    )
   }
-  return out
+  return hex(fold(new TextDecoder().decode(bytes), workspaceRoot) ?? bytes)
 }
 
 async function textOrNull(file: string): Promise<string | null> {
@@ -1093,29 +1061,36 @@ async function workspaceGlobs(
  */
 async function workspaceDirs(
   root: string,
-  globs: readonly unknown[],
+  globs: readonly string[],
   skipped: readonly string[] = ['node_modules'],
   names: readonly string[] = ['package.json'],
 ): Promise<string[]> {
   const manifest = names.length === 1 ? names[0] : `{${names.join(',')}}`
-  const strip = (p: string): string => p.replace(/^\.\//, '').replace(/\/+$/, '')
-  const excluded = globs
-    .filter((p): p is string => typeof p === 'string' && p.startsWith('!'))
-    // Matched as the manager does, over `<glob>/package.json`: a `**`
-    // ending a negated glob matches zero directories, so `!**/fixtures/**`
-    // leaves out `packages/fixtures` itself, as pnpm and npm install it.
-    .map((p) => new Bun.Glob(`${strip(p.slice(1))}/package.json`))
+  const excluded = matcherOf(globs.filter((p) => p.startsWith('!')).map((p) => p.slice(1)))
   const dirs = new Set<string>()
   for (const pattern of globs) {
-    if (typeof pattern !== 'string' || pattern.startsWith('!')) continue
-    const glob = new Bun.Glob(`${strip(pattern)}/${manifest}`)
+    if (pattern.startsWith('!')) continue
+    const glob = new Bun.Glob(`${stripped(pattern)}/${manifest}`)
     for await (const file of glob.scan({ cwd: root, onlyFiles: true })) {
       const dir = path.dirname(file).split(path.sep).join('/')
       if (dir === '.' || dir.split('/').some((seg) => skipped.includes(seg))) continue
-      if (!excluded.some((g) => g.match(`${dir}/package.json`))) dirs.add(dir)
+      if (!excluded(dir)) dirs.add(dir)
     }
   }
   return [...dirs].sort()
+}
+
+const stripped = (glob: string): string => glob.replace(/^\.\//, '').replace(/\/+$/, '')
+
+/**
+ * Whether one of the globs names a directory. Matched as the manager does,
+ * over `<glob>/package.json`: a `**` ending a glob matches zero
+ * directories, so `!**\/fixtures/**` leaves out `packages/fixtures` itself,
+ * as pnpm and npm install it.
+ */
+function matcherOf(globs: readonly string[]): (dir: string) => boolean {
+  const list = globs.map((g) => new Bun.Glob(`${stripped(g)}/package.json`))
+  return (dir) => list.some((g) => g.match(`${dir}/package.json`))
 }
 
 /**
@@ -1132,6 +1107,7 @@ async function staleness(
   manifest: (dir: string) => Promise<Record<string, unknown> | null>,
   member: ((pkg: Record<string, unknown>) => boolean) | undefined,
   linksUnrecorded: boolean,
+  ignoredDirs: (dirs: readonly string[]) => Promise<ReadonlySet<string>>,
   unrecorded?: (name: string, pkg: Record<string, unknown>) => boolean,
 ): Promise<string[]> {
   const dirOf = (importer: string): string => (importer === '.' ? root : path.join(root, importer))
@@ -1145,11 +1121,16 @@ async function staleness(
     const n = (await manifest(dirOf(d)))?.['name']
     if (typeof n === 'string') names.add(n)
   }
+  const unlisted: string[] = []
   for (const d of dirs) {
     if (importers.has(d)) continue
     const pkg = await manifest(dirOf(d))
-    if (pkg === null || member?.(pkg) !== false) missing.push(`the workspace ${d}`)
+    if (pkg === null || member?.(pkg) !== false) unlisted.push(d)
   }
+  // A manifest a build wrote (`dist/cjs/package.json`) is no workspace the
+  // lockfile lacks: refused, the install that was asked for added it.
+  const ignored = unlisted.length === 0 ? undefined : await ignoredDirs(unlisted)
+  for (const d of unlisted) if (ignored?.has(d) !== true) missing.push(`the workspace ${d}`)
   for (const [importer, deps] of recorded) {
     const pkg = await manifest(dirOf(importer))
     if (pkg === null) continue
@@ -1378,6 +1359,10 @@ export function yarn(options: LockfileOptions = {}): VxPlugin {
 }
 
 /** pnpm-workspace.yaml with the files its `include` names merged in; undefined when absent. */
+function pnpmHoisted(root: string): boolean {
+  return pnpmSettings().hoistedLinker(pnpmWorkspaceYaml(root), readText(path.join(root, '.npmrc')))
+}
+
 function pnpmWorkspaceYaml(root: string): string | undefined {
   const text = readText(path.join(root, 'pnpm-workspace.yaml'))
   return text === undefined ? undefined : pnpmSettings().withIncludes(text, root)

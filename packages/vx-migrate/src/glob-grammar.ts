@@ -11,7 +11,8 @@ const EXTGLOB = /([?@+*!])\(([^()]*)\)/g
  * or null when it has no safe form. Character classes pass through (vx
  * reads them the same way); vx has no extglobs, so Nx's own default
  * `production` negation, `?(*.)+(spec|test).[jt]s?(x)`, excluded nothing:
- * - `?(a|b)` is `{a,b,}` and `@(a|b)` is `{a,b}`;
+ * - `?(a|b)` is `{a,b,}`, `@(a|b)` is `{a,b}` and `@(a)` is `a` (core
+ *   refuses a brace with one alternative);
  * - `+(a|b)` and `*(a|b)` narrow to one repetition, which only a
  *   NEGATION may do — it then excludes fewer files, never more;
  * - `!(…)` or nesting is null.
@@ -22,9 +23,10 @@ export function minimatchToVx(glob: string, negated: boolean): string | null {
     const alts = body.split('|')
     if (alts.some((a) => /[{},]/.test(a))) return '\0'
     if (kind === '?') return `{${alts.join(',')},}`
-    if (kind === '@') return `{${alts.join(',')}}`
+    const one = alts.length === 1 ? alts[0]! : `{${alts.join(',')}}`
+    if (kind === '@') return one
     if (!negated || kind === '!') return '\0'
-    return kind === '+' ? `{${alts.join(',')}}` : `{${alts.join(',')},}`
+    return kind === '+' ? one : `{${alts.join(',')},}`
   })
   return out.includes('\0') || /[?@+*!]\(/.test(out) ? null : out
 }
