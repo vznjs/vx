@@ -8,13 +8,20 @@ import type { TaskOutcome } from '../graph/index.js'
 
 export class KeptResults {
   private readonly last = new Map<string, TaskOutcome>()
+  private readonly ran = new Set<string>()
 
   /** A cycle's outcomes: each one that may stand replaces the last, any other drops it. */
   record(outcomes: readonly TaskOutcome[]): void {
     for (const o of outcomes) {
+      this.ran.add(o.node.id)
       if (keepsOutcome(o)) this.last.set(o.node.id, o)
       else this.last.delete(o.node.id)
     }
+  }
+
+  /** Every task by one of the bare `names` a cycle has run so far. */
+  requested(names: readonly string[]): string[] {
+    return [...this.ran].filter((id) => names.includes(id.slice(id.lastIndexOf('#') + 1)))
   }
 
   /** Forget every result: a cycle that failed before its run said nothing of what it changed. */

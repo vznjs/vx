@@ -69,7 +69,6 @@ const processTerminal: SecretTerminal = {
  * `closePrompts` says the status line is up.
  */
 export class SecretBroker {
-  private readonly memo = new Map<string, Promise<string>>()
   private prompting: Promise<unknown> = Promise.resolve()
   private closed = false
 
@@ -80,6 +79,8 @@ export class SecretBroker {
     private readonly terminal: SecretTerminal = processTerminal,
     /** Quiets the terminal's live region until the release it returns. */
     private readonly quiet: () => () => void = () => () => undefined,
+    /** A watch's own, shared by its cycles. */
+    private readonly memo: Map<string, Promise<string>> = new Map(),
   ) {}
 
   /** `plugin`'s keychain: its entries live under its package name. */

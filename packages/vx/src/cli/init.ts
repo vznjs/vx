@@ -169,15 +169,21 @@ export async function initCmd(args: readonly string[]): Promise<number> {
  */
 function packageRoot(dirs: readonly string[], inGit: boolean): string | null {
   const has = (d: string, f: string): boolean => existsSync(path.join(d, f))
-  if (inGit) return dirs.findLast((d) => has(d, 'package.json')) ?? null
+  // The topmost that declares a workspace: a package.json above it that
+  // declares none (a tools-only root) holds none of its projects.
+  if (inGit)
+    return dirs.findLast(declaresWorkspace) ?? dirs.findLast((d) => has(d, 'package.json')) ?? null
   const at = dirs.findIndex((d) => has(d, 'package.json'))
   if (at === -1) return null
   const outer = dirs
     .slice(at + 1)
-    .findLast(
-      (d) => has(d, 'package.json') && (has(d, 'pnpm-workspace.yaml') || declaresWorkspaces(d)),
-    )
+    .findLast(declaresWorkspace)
   return outer ?? dirs[at]!
+}
+
+function declaresWorkspace(dir: string): boolean {
+  if (!existsSync(path.join(dir, 'package.json'))) return false
+  return existsSync(path.join(dir, 'pnpm-workspace.yaml')) || declaresWorkspaces(dir)
 }
 
 function declaresWorkspaces(dir: string): boolean {
@@ -261,6 +267,7 @@ export function initInstalls(
   onPath?: (bin: string) => boolean,
 ): { argv: string[]; cwd: string | null }[] {
   const out: { argv: string[]; cwd: string | null }[] = []
+  const globals: typeof out = []
   if (globalAt !== version) {
     // Yarn 2+ has no `yarn global`: the workspace's own manager, as with no runner.
     const ua = /^(npm|pnpm|yarn|bun)\/(\d+)/.exec(userAgent ?? '')
@@ -269,7 +276,7 @@ export function initInstalls(
         ? undefined
         : (ua[1] as ManagedInstall['manager'])
     const manager = globalManager(pkgRoot ?? process.cwd(), execPath, asked, onPath)
-    out.push({ argv: upgradeArgv({ manager, scope: 'global', cwd: '' }, version), cwd: null })
+    globals.push({ argv: upgradeArgv({ manager, scope: 'global', cwd: '' }, version), cwd: null })
   }
   if (pkgRoot !== null) {
     const install: ManagedInstall = {
@@ -283,7 +290,7 @@ export function initInstalls(
     const settle = settleArgv(install)
     if (settle !== undefined) out.push({ argv: settle, cwd: pkgRoot })
   }
-  return out
+  return [...out, ...globals]
 }
 
 /** The version the global `vx` on PATH answers: not a runner's cache, not a project's bin. */
@@ -331,6 +338,7 @@ async function install(
   pkgRoot: string | null,
   dry: boolean,
   plugins: readonly string[] = [],
+  noGlobal: { why?: string } = {},
 ): Promise<string[]> {
   if (VERSION === '0.0.0') return []
   const version = initVersion(await targetVersion(undefined, 'vx init'))
@@ -343,6 +351,7 @@ async function install(
     plugins,
   )
   if (dry) return steps.map((s) => s.argv.join(' '))
+  const ran: string[] = []
   for (const s of steps) {
     const bin = Bun.which(s.argv[0]!, { PATH: process.env['PATH'] ?? '' })
     if (bin === null) {
@@ -369,6 +378,12 @@ async function install(
     }
     const code = await proc.exited
     if (code !== 0) {
+      // The project has its own vx: a global folder that is not this user's
+      // (a system Node) stops nothing.
+      if (s.cwd === null && pkgRoot !== null) {
+        noGlobal.why = `no global vx: ${s.argv.join(' ')} failed; the project's own runs with ${runnerOf(pkgRoot)} vx`
+        continue
+      }
       const missing = notServed(said)
       throw new UserError(
         missing === undefined
@@ -376,8 +391,23 @@ async function install(
           : `vx init: the npm registry does not serve ${missing} yet (404), as a release can take minutes to reach it; run the same vx init command again`,
       )
     }
+    ran.push(s.argv.join(' '))
   }
-  return steps.map((s) => s.argv.join(' '))
+  return ran
+}
+
+/** What starts a project's own bin, with its own manager. */
+const runnerOf = (pkgRoot: string): string =>
+  ({ npm: 'npx', pnpm: 'pnpm exec', yarn: 'yarn', bun: 'bunx' })[
+    projectManager(pkgRoot, process.execPath)
+  ]
+
+/** Yarn 2+ with no node_modules linker: a plugin's import resolves from no folder there. */
+function refusePnp(pkgRoot: string): void {
+  if (!existsSync(path.join(pkgRoot, '.pnp.cjs'))) return
+  throw new UserError(
+    "vx init: Yarn's Plug'n'Play has no node_modules, where vx finds its plugins; set nodeLinker: node-modules in .yarnrc.yml, run yarn install, then vx init again",
+  )
 }
 
 const PLUGINS_MANIFEST = `${JSON.stringify({ name: 'workspace-plugins', private: true }, null, 2)}\n`
@@ -704,7 +734,10 @@ async function starter(
     return 0
   }
   for (const f of files) refuseSymlink(path.join(root, f.path), root)
-  const ran = await install(pkgRoot, false, plugins)
+  if (plugin === 'yarn') refusePnp(pkgRoot!)
+  const noGlobal: { why?: string } = {}
+  const ran = await install(pkgRoot, false, plugins, noGlobal)
+  if (noGlobal.why !== undefined) notes.push(noGlobal.why)
   if (ran.length > 0) rows.push(['installed', ...ran])
   for (const f of files) {
     await writeNoFollow(path.join(root, f.path), f.contents, root).catch(
@@ -725,7 +758,10 @@ async function starter(
   rows.push(['lock', lock.code === 0 ? lock.said.replace(/^locked /, '') : 'not written'], null, [
     'next',
     lock.code === 0
-      ? await runNext(root, kept, noGit, gitInit, next)
+      ? (await runNext(root, kept, noGit, gitInit, next)).replace(
+          /\bvx (lock|run) /g,
+          noGlobal.why === undefined ? 'vx $1 ' : `${runnerOf(pkgRoot!)} vx $1 `,
+        )
       : `fix the above, then vx lock and ${next}`,
   ])
   ui.print('out', ui.report(`vx init ${VERSION}`, rows))

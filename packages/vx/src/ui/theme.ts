@@ -24,7 +24,7 @@ const HUE: Record<Style, string> = {
   remote: '#2563eb', // blue-600
   heading: '#a78bfa', // violet-400: the brand's first stop
   term: '#22d3ee', // cyan-400: a flag, a selector, an example to type
-  value: '#cbd5e1', // slate-300: the fact, one step under a name
+  value: '', // the fact: the terminal's own text colour, which its background was chosen for
   muted: '',
   strong: '',
   label: '',
@@ -109,7 +109,10 @@ function clicolorForce(): boolean {
 
 /** A CI log gets the same colours as a terminal; one whose viewer shows raw escapes is turned off with `NO_COLOR`. */
 function onCi(): boolean {
-  return ciProvider() !== null
+  const provider = ciProvider()
+  // Jenkins shows a colour code as text unless its AnsiColor plugin is on, and that one sets TERM.
+  if (provider === 'jenkins') return !!process.env['TERM'] && !dumbTerminal()
+  return provider !== null
 }
 
 /** `TERM=dumb` can neither paint nor move the cursor: vx prints to it as off a terminal. */
@@ -125,10 +128,22 @@ const UNDERLINE = '\x1b[4m'
 // Bun.color('red', 'ansi') emits the colour number as a raw byte, so vx
 // paints 24-bit. Bun.color is FFI work per call; a run paints the same
 // handful of hues thousands of times, so each is converted once.
+let known: boolean | undefined
+/**
+ * Whether the reader knows 24-bit colour. One that does not (GitLab's job log,
+ * Terminal.app, GNU screen) takes `38;2;234;179;8` as five codes, 8 being
+ * "hidden": every warning's mark went missing. 256 colours all of them know.
+ */
+function trueColor(): boolean {
+  return (known ??=
+    /^(truecolor|24bit)$/.test(process.env['COLORTERM'] ?? '') ||
+    process.env['GITHUB_ACTIONS'] === 'true' ||
+    process.env['FORCE_COLOR'] === '3')
+}
 const ansiCache = new Map<string, string>()
 function ansiFor(hex: string): string {
   let v = ansiCache.get(hex)
-  if (v === undefined) ansiCache.set(hex, (v = Bun.color(hex, 'ansi-16m') ?? ''))
+  if (v === undefined) ansiCache.set(hex, (v = Bun.color(hex, trueColor() ? 'ansi-16m' : 'ansi-256') ?? ''))
   return v
 }
 
@@ -156,14 +171,16 @@ export function paintHex(
 }
 
 // The underline in the rule's grey (SGR 58): a terminal without it underlines in the text's colour.
-const UNDER_RULE = `${UNDERLINE}\x1b[58;2;110;118;129m`
+const underRule = (): string =>
+  trueColor() ? `${UNDERLINE}\x1b[58;2;110;118;129m` : UNDERLINE
 
 /** A title line underlined end to end, gaps included, each hue kept. */
 export function underlined(line: string, c: ColorSupport): string {
   if (!c.enabled) return line.trimEnd()
   // A trailing reset is the line's own end: re-opening the underline there left an empty pair.
   const body = line.endsWith(RESET) ? line.slice(0, -RESET.length) : line
-  return `${UNDER_RULE}${body.replaceAll(RESET, RESET + UNDER_RULE)}${RESET}`
+  const rule = underRule()
+  return `${rule}${body.replaceAll(RESET, RESET + rule)}${RESET}`
 }
 
 /** `text` in a style; `bold` adds weight to a hue. */

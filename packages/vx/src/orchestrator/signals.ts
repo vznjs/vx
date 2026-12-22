@@ -222,6 +222,27 @@ export interface SignalForwarding {
   remove(): void
 }
 
+/** The children of each run whose caller owns the signals (`handleSignals: false`). */
+const suspendable = new Set<() => Child[]>()
+
+/**
+ * Ctrl-Z and `fg` for a verb that owns its signals for more than one run
+ * (`vx watch`): the tasks of the run in flight and `held`, the servers kept
+ * between runs, stop and go on with vx, as a run's own do.
+ */
+export function forwardSuspends(held: () => Iterable<Child>): void {
+  const all = (): Set<Child> => new Set([...held(), ...[...suspendable].flatMap((c) => c())])
+  process.on('SIGTSTP', () => {
+    markStopped(true)
+    for (const child of all()) pauseTree(child, 'SIGSTOP')
+    process.kill(process.pid, 'SIGSTOP')
+  })
+  process.on('SIGCONT', () => {
+    for (const child of all()) pauseTree(child, 'SIGCONT')
+    markStopped(false)
+  })
+}
+
 export function forwardSignals(args: {
   /** `RunOptions.handleSignals` — an embedder that owns the process's signals opts out. */
   enabled: boolean
@@ -326,6 +347,7 @@ export function forwardSignals(args: {
     for (const child of everyChild()) pauseTree(child, 'SIGCONT')
     markStopped(false)
   }
+  if (!args.enabled) suspendable.add(everyChild)
   if (args.enabled) {
     // A Ctrl-C or hang-up vx was started deaf to (`&` in a script, nohup) stays ignored.
     if (!startedIgnoring('SIGINT')) process.on('SIGINT', onSigint)
@@ -339,6 +361,7 @@ export function forwardSignals(args: {
   if (heard !== undefined) onSignal(heard)
   return {
     remove: () => {
+      suspendable.delete(everyChild)
       process.off('SIGINT', onSigint)
       process.off('SIGTERM', onSigterm)
       process.off('SIGHUP', onSighup)

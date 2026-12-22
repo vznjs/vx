@@ -88,3 +88,4 @@ export { lineNotice, messageParts, refusalNotice, sayLine, sayNotice } from './r
 // from the moment ui loads: every vx entry loads it before a run
 // (tests/notice.test.ts).
 onNotice((n) => (n.kind === 'line' ? say(n.tone, n.text) : sayLine(n.tone, n.text)))
+export { unblocked } from './unread-terminal.js'

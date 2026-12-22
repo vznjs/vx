@@ -1,8 +1,6 @@
 name: probe-mac-perf
 on:
-  push:
-    branches: [claude/project-thread-ahbn8j]
-    paths: ['mac-watch/perf.py']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:

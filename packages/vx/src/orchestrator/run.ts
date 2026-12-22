@@ -106,7 +106,7 @@ function printTimings(): void {
   const lines = timingLines()
   if (lines !== undefined) ui.print('err', ui.trace(lines))
 }
-import { detectColors, type ColorSupport } from '../ui/index.js'
+import { detectColors, type ColorSupport, unblocked } from '../ui/index.js'
 import {
   keyedProjects,
   keyHolders,
@@ -411,7 +411,7 @@ export async function runCore(options: CoreRunOptions): Promise<RunSummary> {
   // docs/design/event-stream-2026-06.md.
   const terminal =
     options.log === undefined
-      ? defaultLogger(colors, resolveOutputView(options), process.stdout, {
+      ? defaultLogger(colors, resolveOutputView(options), unblocked(process.stdout), {
           coalesce: true,
           ...(options.tty === true ? { tty: true } : {}),
           ...(options.forwardArgs !== undefined ? { forwardArgs: options.forwardArgs } : {}),
@@ -720,6 +720,7 @@ async function runOnBus(
     undefined,
     undefined,
     terminal === null ? undefined : () => terminal.holdStatus(),
+    options.handoff?.secrets,
   )
   const remotesClosed = await openRemotes(prepared.remotes, ciContext.ci, secrets)
   // Each plugin measure's last (`ctx.measure`), kept with the run's history.

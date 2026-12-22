@@ -142,8 +142,12 @@ export interface InitialCycle {
 
 interface WatchLoopArgs {
   opts: CoreRunOptions
+  /** Under `--affected`, a cycle's selection: the diff as it is now, and what earlier cycles chose. */
+  rescope?: (() => Promise<Partial<CoreRunOptions>>) | undefined
   /** The persistent tasks the initial run left running; the next cycle stops them before it starts. */
   held: HeldPersistent | undefined
+  /** Told of each hold, for a Ctrl-Z between cycles. */
+  holds?: { now: HeldPersistent | undefined } | undefined
   /** The initial run, still in flight: the loop's first cycle. */
   initial: InitialCycle | undefined
   initialRun: InitialRun
@@ -236,6 +240,8 @@ interface Streamed {
 /** The loop's state between events, and the steps that arm, judge and run. */
 class WatchLoop {
   private readonly opts: CoreRunOptions
+  private readonly rescope: WatchLoopArgs['rescope']
+  private readonly holds: WatchLoopArgs['holds']
   private readonly stop: AbortSignal
   private readonly workspaceRoot: string
   // The watched set as of the last cycle: `rearm` replaces these after an
@@ -365,6 +371,7 @@ class WatchLoop {
   constructor(private readonly args: WatchLoopArgs) {
     this.kept = args.kept
     this.opts = args.opts
+    this.rescope = args.rescope
     this.stop = args.stop
     const workspaceRoot = args.workspaceRoot
     this.workspaceRoot = workspaceRoot
@@ -381,6 +388,8 @@ class WatchLoop {
     this.configImportFiles = args.configImports
     this.wsConfigImportFiles = args.workspaceConfigImports
     this.held = args.held
+    this.holds = args.holds
+    if (args.holds !== undefined && args.held !== undefined) args.holds.now = args.held
     this.watched = args.projects
     this.running = args.initial !== undefined
     this.lockSeen = args.initialRun.lock
@@ -698,6 +707,7 @@ class WatchLoop {
         let drifted: string | undefined
         if (initial !== undefined) {
           this.held = await initial.held
+          if (this.holds !== undefined) this.holds.now = this.held
           // The run the loop armed behind is its first cycle: what it wrote
           // after the arm is its own, as a later cycle's is. Unset, a server
           // booting behind the arm that wrote a git-ignored file beside a task
@@ -811,9 +821,12 @@ class WatchLoop {
     // and the dev tool reloads. The run stops the others before its graph.
     const before = this.held
     const kept = this.kept.forCycle(changes.changed, this.allDirs, workspaceRoot)
+    const scoped = await this.rescope?.()
+    if (this.stop.aborted) return 'stopped'
     const current = watchCycle(
       {
         ...opts,
+        ...scoped,
         handoff: {
           ...opts.handoff,
           ...(kept ? { kept } : {}),
@@ -836,6 +849,7 @@ class WatchLoop {
     this.lastTasks = current.tasks ?? this.lastTasks
     this.current = undefined
     this.held = cycle.persistent
+    if (this.holds !== undefined) this.holds.now = cycle.persistent
     // What this cycle did not take (a server whose task did not run).
     await before?.stop()
     if (cycle.refused !== undefined) sayNotice('error', 'vx watch', cycle.refused)

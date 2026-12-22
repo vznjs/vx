@@ -21,6 +21,7 @@ import {
   commandWindows,
   fingerprintClaims,
   forwardedSignal,
+  forwardSuspends,
   nestedRunRefusal,
   runCore as runOrchestrator,
   type HeldPersistent,
@@ -122,7 +123,7 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
     handleSignals: false,
     signal: stop.signal,
     // Its own: the deletes below and each cycle's additions stay off the resolved run's.
-    handoff: { ...resolved.handoff, holdPersistent: true, watch: true },
+    handoff: { ...resolved.handoff, holdPersistent: true, watch: true, secrets: new Map() },
   }
   // Every cycle's `invocations` row names the verb, as `vx run`'s does;
   // run()'s process.argv fallback put the bin's absolute path there, so
@@ -147,6 +148,8 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
     return 0
   }
   process.on('SIGTERM', () => stop.abort('SIGTERM'))
+  const holds: { now: HeldPersistent | undefined } = { now: undefined }
+  forwardSuspends(() => [...(holds.now?.servers.values() ?? [])].map((s) => s.child))
   // A task runs in its own session (exec/kill-tree.ts): the terminal
   // closing reaches the loop alone, and the loop passes it on — unless vx
   // was started with it ignored (nohup).
@@ -324,6 +327,26 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
     // cache keys decide what in the scope it re-runs.
     delete opts.affected
     delete opts.handoff?.selectedOutright
+    // Judged afresh per cycle: with the diff dropped, every project was the
+    // scope and the first save ran the task in all of them. What a cycle
+    // chose stays chosen, or an edit put back left the edited build.
+    const rescope =
+      parsed.affected === undefined
+        ? undefined
+        : async (): Promise<Partial<CoreRunOptions>> => {
+            const now = await resolveRunOptions(parsed, cwd, parsed.tasks, 'watch')
+            if ('error' in now) return {}
+            const before = [...kept.requested(parsed.tasks)]
+            if ('nothingSelected' in now)
+              return before.length === 0
+                ? { projects: [] }
+                : { tasks: [...before, ...parsed.tasks.filter((t) => t.includes('#'))] }
+            return {
+              tasks: [...new Set([...parsed.tasks, ...before])],
+              ...(now.projects !== undefined ? { projects: now.projects } : {}),
+              ...(now.affected !== undefined ? { affected: now.affected } : {}),
+            }
+          }
 
     const load = stageLoad
     const swept = await sweepConfigs(allProjects, workspaceRoot, load, opts.tasks)
@@ -335,6 +358,8 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
       new Set([...fingerprintClaims(plugins).keys(), LOCKFILE_NAME, DEPENDENCIES_LOCK_NAME])
     await runWatchLoop({
       opts,
+      rescope,
+      holds,
       held,
       initial,
       initialRun,

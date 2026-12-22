@@ -173,10 +173,19 @@ export function resolveRegistry(
           if (token !== undefined) return `Bearer ${token}`
           const basic = fromRc(`${at}:_auth`)
           if (basic !== undefined) return `Basic ${basic}`
+          const user = fromRc(`${at}:username`)
+          const pass = fromRc(`${at}:_password`)
+          if (user !== undefined && pass !== undefined)
+            return `Basic ${Buffer.from(`${user}:${Buffer.from(pass, 'base64').toString()}`).toString('base64')}`
         }
         return undefined
       },
     }
+  }
+
+  for (const dir of [...ancestors(cwd), ...(home === undefined ? [] : [home])]) {
+    const found = pnpmRegistry(scope, dir, env) ?? yarnRegistry(scope, dir, env)
+    if (found !== undefined) return found
   }
 
   const bunfigs = [
@@ -206,6 +215,61 @@ export function resolveRegistry(
     }
   }
   return { url: NPMJS, auth: () => undefined }
+}
+
+type Table = Record<string, unknown>
+const isTable = (v: unknown): v is Table => typeof v === 'object' && v !== null
+
+/** A YAML settings file as a table; one that does not parse is its manager's to refuse. */
+function readYaml(file: string): Table | undefined {
+  const text = readText(file)
+  if (text === undefined) return undefined
+  try {
+    const v = Bun.YAML.parse(text)
+    return isTable(v) ? v : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** pnpm 10+: `registries: { default, '@scope' }` or `registry` in pnpm-workspace.yaml. */
+function pnpmRegistry(scope: string, dir: string, env: Env): Registry | undefined {
+  const file = path.join(dir, 'pnpm-workspace.yaml')
+  const ws = readYaml(file)
+  const named = isTable(ws?.['registries']) ? ws['registries'] : {}
+  const url = named[scope] ?? named['default'] ?? ws?.['registry']
+  if (typeof url !== 'string') return undefined
+  return { url: withSlash(httpUrl(expandNpm(url, env), file)), auth: () => undefined }
+}
+
+/** Yarn 2+'s `.yarnrc.yml`, a scope's own server first; Yarn 1's `.yarnrc`. */
+function yarnRegistry(scope: string, dir: string, env: Env): Registry | undefined {
+  const file = path.join(dir, '.yarnrc.yml')
+  const rc = readYaml(file)
+  const scopes = isTable(rc?.['npmScopes']) ? rc['npmScopes'] : {}
+  const own = scopes[scope.slice(1)]
+  const at = [isTable(own) ? own : undefined, rc].find(
+    (t) => typeof t?.['npmRegistryServer'] === 'string',
+  )
+  if (at !== undefined) {
+    const text = (v: unknown): string | undefined =>
+      typeof v === 'string' ? expandNpm(v, env) : undefined
+    const url = withSlash(httpUrl(text(at['npmRegistryServer'])!, file))
+    const token = text(at['npmAuthToken'])
+    const ident = text(at['npmAuthIdent'])
+    const auth =
+      token !== undefined
+        ? `Bearer ${token}`
+        : ident !== undefined
+          ? `Basic ${ident.includes(':') ? Buffer.from(ident).toString('base64') : ident}`
+          : undefined
+    return { url, auth: (target) => (withSlash(target).startsWith(url) ? auth : undefined) }
+  }
+  const old = path.join(dir, '.yarnrc')
+  const line = /^\s*registry\s+"?([^"\s]+)"?\s*$/m.exec(readText(old) ?? '')?.[1]
+  return line === undefined
+    ? undefined
+    : { url: withSlash(httpUrl(expandNpm(line, env), old)), auth: () => undefined }
 }
 
 function ancestors(cwd: string): string[] {

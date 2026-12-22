@@ -45,8 +45,8 @@ export const PIPELINE_FLAGS: Readonly<Record<FlagKey, { flag: string; setting?: 
 /** The flag words one key's value stands for: none for `false`. */
 function words(key: FlagKey, flag: string, v: unknown): string[] {
   if (v === undefined) return []
-  // On by default: only its `false` says anything.
-  if (key === 'allowFailures') return v === false ? [`${flag}=false`] : []
+  // Each has a workspace setting to beat, so `false` and `true` both say something.
+  if (key === 'allowFailures' || key === 'failFast') return [`${flag}=${v as boolean}`]
   if (v === false) return []
   if (v === true) return [flag]
   if (key === 'filter') return (v as readonly string[]).map((f) => `${flag}=${f}`)

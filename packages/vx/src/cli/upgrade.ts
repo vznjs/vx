@@ -920,6 +920,9 @@ export function upgradeArgv(install: ManagedInstall, version: string): string[] 
   if (specs.length === 0) return [manager, 'install']
   const argv = manager === 'npm' ? ['npm', 'install', ...specs] : [manager, 'add', ...specs]
   if (flag !== '') argv.push(flag)
+  // Listed is not installed: NODE_ENV=production and `omit` leave it out.
+  if (manager === 'npm' && field !== 'dependencies')
+    argv.push(`--include=${field === 'devDependencies' ? 'dev' : 'optional'}`)
   // npm writes `^<version>` over an exact pin; pnpm, bun and yarn 1 keep it.
   const listed = (
     readJson(path.join(install.cwd, 'package.json'))?.[field] as Record<string, unknown> | undefined

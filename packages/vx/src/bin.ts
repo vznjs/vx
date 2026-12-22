@@ -10,9 +10,29 @@ let settled = false
 /** A rejection nothing awaited, or a throw nothing caught, was reported: the run fails whatever code its verb returns. */
 let rejected = false
 
+/**
+ * A config's or plugin's `fork(file)` and `execFile(process.execPath, [file])`
+ * start this binary with a script: it then runs it as Bun, as it does from
+ * source. No verb is the name of a JS file that is there.
+ */
+async function actAsBun(argv: readonly string[]): Promise<boolean> {
+  const script = argv.find((a) => !a.startsWith('-'))
+  if (script === undefined || !/\.[cm]?[jt]sx?$/.test(script)) return false
+  if (argv[0] !== script && process.env['NODE_CHANNEL_FD'] === undefined) return false
+  if (!(await Bun.file(script).exists())) return false
+  // In this process: a restart under BUN_BE_BUN would lose a fork's channel, and
+  // the variable would turn a vx the script starts into Bun too.
+  const file = require('node:path').resolve(script) as string
+  process.argv = [process.execPath, file, ...argv.slice(argv.indexOf(script) + 1)]
+  settled = true
+  await import(file)
+  return true
+}
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2)
   const compiled = Bun.main.startsWith('/$bunfs') || (process.argv[1] ?? '').startsWith('/$bunfs')
+  if (compiled && (await actAsBun(argv))) return
   // First: the restart takes the environment as the launcher gave it.
   await retierJit(argv, compiled)
   // Out of the env before anything spawns: no task, and no vx this one hands off to, inherits it.

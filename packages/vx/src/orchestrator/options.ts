@@ -193,6 +193,8 @@ export interface RunOptions {
  * learned, and `vx watch`'s plumbing. Not on the façade's RunOptions.
  */
 export interface RunHandoff {
+  /** The answers `ctx.secret` gave, for every cycle of one watch: each asked again otherwise. */
+  secrets?: Map<string, Promise<string>>
   /**
    * `projects` came from a git diff (`--affected`, a `[ref]` filter): a task
    * name the changed projects lack is not a typo when the workspace declares

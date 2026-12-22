@@ -4,6 +4,7 @@
 // erases the region first, writes its content, then redraws, so the region
 // never interleaves with what scrolls above it.
 
+import { format } from 'node:util'
 import { noteWrite, rawBytes } from '../util/index.js'
 import { dumbTerminal } from './theme.js'
 
@@ -21,6 +22,8 @@ export interface StatusStream {
   columns?: number
   /** Terminal height in rows, read per draw as `columns` is. */
   rows?: number
+  /** Still holds a write the terminal refused: a redraw waits for a later tick. */
+  readonly full?: boolean
 }
 
 /** A region's lines, or what builds them when it is drawn. */
@@ -114,6 +117,8 @@ export function createOutputWriter(
   opts: OutputWriterOptions = {},
 ): OutputWriter {
   const enabled = (opts.enabled ?? true) && stream.isTTY === true && !dumbTerminal()
+  // The stream past `borrowTerminal`: vx's own frames.
+  const raw: StatusStream = { write: stream.write.bind(stream) } as StatusStream
   const minRedrawMs = opts.minRedrawMs ?? 100
   const forceFloorMs = opts.forceFloorMs ?? 30
   const now = opts.now ?? Date.now
@@ -274,7 +279,7 @@ export function createOutputWriter(
       shown = false
       shownRows = 0
     }
-    if (text !== '') noteWrite(stream, stream.write(rawBytes(text)))
+    if (text !== '') noteWrite(stream, raw.write(rawBytes(text)))
   }
   /** Whether a frame may show the region now. */
   const showable = (): boolean => !dead && current !== null && atLineStart && holds === 0
@@ -284,6 +289,7 @@ export function createOutputWriter(
     cancelTrailing()
     let text = ''
     const content = pending.length > 0
+    if (!content && stream.full === true) return
     if (content) {
       text = (shown ? eraseSeq() : '') + pending.join('')
       pending.length = 0
@@ -300,7 +306,7 @@ export function createOutputWriter(
       const lines = fitted(current!)
       const region = lines.join('\n')
       if (shown && region === shownText) {
-        if (text !== '') noteWrite(stream, stream.write(rawBytes(text)))
+        if (text !== '') noteWrite(stream, raw.write(rawBytes(text)))
         lastDraw = now()
         return
       }
@@ -311,7 +317,7 @@ export function createOutputWriter(
       shownLineRows = lines.map(lineRows)
       shownText = region
     }
-    if (text !== '') noteWrite(stream, stream.write(rawBytes(text)))
+    if (text !== '') noteWrite(stream, raw.write(rawBytes(text)))
     lastDraw = now()
   }
   /**
@@ -347,7 +353,7 @@ export function createOutputWriter(
     if (since >= minRedrawMs) draw()
   }
 
-  return {
+  const writer: OutputWriter = {
     enabled,
     write(chunk) {
       if (!enabled) {
@@ -397,13 +403,13 @@ export function createOutputWriter(
       // Held stdout is older than this chunk.
       flushHeld()
       if (!enabled) {
-        noteWrite(target, target.write(rawBytes(chunk)))
+        noteWrite(target, (borrowed.get(target) ?? target.write.bind(target))(rawBytes(chunk)))
         return
       }
       // What this stream holds is older than the chunk: it lands first,
       // with the region erased, and the region returns after the chunk.
       takeDown()
-      noteWrite(target, target.write(rawBytes(chunk)))
+      noteWrite(target, (borrowed.get(target) ?? target.write.bind(target))(rawBytes(chunk)))
       if (showable()) draw()
     },
     setStatus(line, o = {}) {
@@ -419,6 +425,7 @@ export function createOutputWriter(
     clearStatus() {
       if (!enabled || dead) return
       dead = true
+      giveBack()
       current = null
       cancelTrailing()
       // Content still waiting for a frame lands now, over the erased region.
@@ -437,5 +444,61 @@ export function createOutputWriter(
         if (showable()) draw()
       }
     },
+  }
+  const giveBack =
+    enabled && (stream as unknown) === process.stdout
+      ? borrowTerminal(writer, () => shown || pending.length > 0)
+      : () => undefined
+  return writer
+}
+
+type Write = (chunk: string | Uint8Array) => boolean
+
+/** The write each borrowed stream had, for vx's own frames. */
+const borrowed = new Map<unknown, Write>()
+
+/**
+ * While the region is up, a line written past it (a plugin's `console.log`, a
+ * notice of `vx watch`) goes above it: written straight, it landed on the
+ * region's last row and the next frame erased it. Returns the way back.
+ */
+function borrowTerminal(writer: OutputWriter, up: () => boolean): () => void {
+  const undo: (() => void)[] = []
+  for (const s of [process.stdout, process.stderr]) {
+    if (!s.isTTY || borrowed.has(s)) continue
+    const was = s.write
+    const own: Write = was.bind(s) as Write
+    borrowed.set(s, own)
+    const put = ((chunk: string | Uint8Array, ...rest: unknown[]): boolean => {
+      const text = typeof chunk === 'string' ? chunk : new TextDecoder().decode(chunk)
+      // A sequence alone (a title, the tab's progress) takes no row.
+      if (!up() || Bun.stringWidth(text) === 0) return (was as (...a: unknown[]) => boolean).call(s, chunk, ...rest)
+      writer.writeTo(s, text)
+      const done = rest.findLast((r) => typeof r === 'function') as (() => void) | undefined
+      if (done !== undefined) queueMicrotask(done)
+      return true
+    }) as typeof s.write
+    s.write = put
+    undo.push(() => {
+      if (s.write === put) s.write = was
+      borrowed.delete(s)
+    })
+  }
+  // Bun's console writes to the descriptor, not through `process.stdout`.
+  const { log, info, debug, warn, error } = console
+  const line = (s: NodeJS.WriteStream) => (...a: unknown[]): void => void s.write(`${format(...a)}\n`)
+  const over = {
+    log: line(process.stdout),
+    info: line(process.stdout),
+    debug: line(process.stdout),
+    warn: line(process.stderr),
+    error: line(process.stderr),
+  }
+  if (undo.length > 0) Object.assign(console, over)
+  undo.push(() => {
+    if (console.log === over.log) Object.assign(console, { log, info, debug, warn, error })
+  })
+  return () => {
+    for (const u of undo) u()
   }
 }

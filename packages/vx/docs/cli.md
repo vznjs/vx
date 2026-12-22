@@ -1850,7 +1850,7 @@ Progress and notifications:
 Links:
 
 - Terminals known to open OSC 8 links: Ghostty, iTerm2 3.1+, WezTerm,
-  VS Code, kitty, Konsole, VTE terminals, and the one `WT_SESSION` names.
+  kitty, Konsole, VTE terminals, and the one `WT_SESSION` names.
 - Never inside tmux or screen.
 - There, a failed task's frame links each path that names a file in the
   task's project, `src/a.ts:12:5` or `src/a.ts(12,5)`, coloured or not.

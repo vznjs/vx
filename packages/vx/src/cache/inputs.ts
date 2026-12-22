@@ -587,13 +587,12 @@ function resolveWorkspaceFiles(args: {
     if (reach.length === 0) return kept
     // Outside the memo: an ignored file written mid-run leaves the snapshot as
     // it was.
-    isPositive ??= throughLinks(positive, anyTaskGlob(asTrees(positive)))
-    const accept = isPositive
+    const named = namingIgnored(positive, reach)
     const extra = ignoredInputs(
       args.workspaceRoot,
       reach,
       (rel) =>
-        accept(rel) &&
+        named.takes(rel) &&
         !excludedByDeclaration(rel) &&
         !own(rel) &&
         !linkTakenBack(negative, excludedByDeclaration, rel, path.join(args.workspaceRoot, rel)),
@@ -3410,6 +3409,23 @@ async function resolveFiles(
   }
 }
 
+/**
+ * What of `positive` reaches the ignored files under `reach`: each entry on
+ * its own, as `braceAlternatives` splits them. By the whole declaration,
+ * `['**', 'gen/*.ts']` took every ignored file in `gen`.
+ */
+function namingIgnored(
+  positive: readonly string[],
+  reach: readonly string[],
+): { takes: (rel: string) => boolean; mayHold: (rel: string) => boolean } {
+  const heads = new Set(reach)
+  const named = positive.flatMap(braceAlternatives).filter((g) => {
+    const own = reachOf([g])
+    return [...own.literals, ...own.prefixes].some((h) => heads.has(h))
+  })
+  return { takes: throughLinks(named, anyTaskGlob(asTrees(named))), mayHold: mayHoldMatch(named) }
+}
+
 /** The resolved files, plus the gitignored ones the declaration names outright. */
 function withIgnored(
   projectDir: string,
@@ -3421,11 +3437,14 @@ function withIgnored(
   cache: GitFilesCache | undefined,
 ): string[] {
   if (reach.length === 0) return [...resolved]
+  const named = namingIgnored(plan.positive, reach)
   const extra = ignoredInputs(
     projectDir,
     reach,
-    (rel) => inPlan(plan, rel, path.join(projectDir, rel)) && !nested(rel) && !ownWsOutput(rel),
     (rel) =>
+      named.takes(rel) && inPlan(plan, rel, path.join(projectDir, rel)) && !nested(rel) && !ownWsOutput(rel),
+    (rel) =>
+      named.mayHold(rel) &&
       plan.mayHold(rel) &&
       !excludedBeneath(plan.isExcluded, rel) &&
       !plan.ownOutput(rel) &&

@@ -5,6 +5,7 @@
 
 import { inline, render, tagged, wrap, type Block, type Inline } from './components.js'
 import { detectColors, INDENT, type Tone } from './theme.js'
+import { unblocked } from './unread-terminal.js'
 import { rawBytes, REAL_STDOUT_WRITE } from '../util/index.js'
 
 export type StreamName = 'out' | 'err'
@@ -12,16 +13,22 @@ export type StreamName = 'out' | 'err'
 const streamOf = (s: StreamName): NodeJS.WriteStream =>
   s === 'out' ? process.stdout : process.stderr
 
+/** `text` on a stream, never waiting for a terminal's reader; through a redirect of its write. */
+const put = (s: NodeJS.WriteStream, text: string): void => {
+  const redirected = (s.write as { [REAL_STDOUT_WRITE]?: unknown })[REAL_STDOUT_WRITE] !== undefined
+  void (redirected ? s : unblocked(s)).write(text)
+}
+
 /** Write the blocks to stdout (`out`) or stderr (`err`), coloured for that stream. */
 export function print(stream: StreamName, ...blocks: Block[]): void {
   const s = streamOf(stream)
-  s.write(render(blocks, detectColors(s)))
+  put(s, render(blocks, detectColors(s)))
 }
 
 /** `tagged` on a stream (stderr unless told), coloured for it. */
 export function say(t: Tone, line: string, stream: StreamName = 'err'): void {
   const s = streamOf(stream)
-  s.write(`${tagged(t, line, detectColors(s))}\n`)
+  put(s, `${tagged(t, line, detectColors(s))}\n`)
 }
 
 /**

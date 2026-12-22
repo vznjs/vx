@@ -263,8 +263,10 @@ function parse(
       noCacheFlag = true
     } else if (a === '--force') {
       forceFlag = true
-    } else if (a === '--fail-fast') {
+    } else if (a === '--fail-fast' || a === '--fail-fast=true') {
       out.failFast = true
+    } else if (a === '--fail-fast=false') {
+      out.failFast = false
     } else if (a === '--verbosity' || a.startsWith('--verbosity=')) {
       const v = a === '--verbosity' ? before[++i] : a.slice('--verbosity='.length)
       if (v === undefined || v === '')
@@ -600,7 +602,7 @@ export async function resolveRunOptions(
       ? { cacheFlags: parsed.cacheFlags }
       : { cache: parsed.cache }),
     flow: detectFlow(parsed),
-    ...(parsed.failFast === true ? { failFast: true } : {}),
+    ...(parsed.failFast !== undefined ? { failFast: parsed.failFast } : {}),
     forwardArgs: parsed.forwardArgs,
     // isatty, not process.stdin: touching the stream opens it, and a config
     // that throws then reports an extra native stack frame.

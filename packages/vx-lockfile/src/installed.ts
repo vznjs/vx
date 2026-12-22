@@ -353,6 +353,53 @@ const INSTALL_CHECKS: Readonly<Record<string, InstallCheck>> = {
   },
 }
 
+/**
+ * Whether the manager's install started this vx through a package's install
+ * script. npm names the command (`run-script` by hand); Bun sets none in an
+ * install; Yarn 1 passes its own arguments.
+ */
+function inInstallScript(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (!/^(pre|post)?install$|^prepare$/.test(env['npm_lifecycle_event'] ?? '')) return false
+  const command = env['npm_command']
+  if (command) return command !== 'run-script' && command !== 'run'
+  try {
+    return obj(JSON.parse(env['npm_config_argv'] ?? '{}'))['cooked'] === undefined
+      ? /^bun\//.test(env['npm_config_user_agent'] ?? '')
+      : (obj(JSON.parse(env['npm_config_argv']!))['cooked'] as string[])[0] !== 'run'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * The copies on disk at another version than the lockfile names, as
+ * `dir@version`. Asked only while an install may be under way: npm and Bun
+ * write their lockfile and record last, after the packages and the install
+ * scripts, so until then both still name the old ones.
+ */
+function movedOnDisk(manager: string, parsed: unknown, lockText: string, root: string): string[] {
+  const want = new Map<string, string>()
+  if (manager === 'npm') {
+    for (const [p, e] of Object.entries(obj(obj(JSON.parse(lockText))['packages']))) {
+      const version = obj(e)['version']
+      if (p.includes('node_modules/') && typeof version === 'string') want.set(p, version)
+    }
+  } else if (manager === 'bun') {
+    const lock = parsed as import('./bun.js').Lockfile
+    for (const [dir, version] of bunLock().hoistedVersions(lock)) want.set(dir, version)
+    for (const [dir, deps] of bunLock().directVersions(lock))
+      for (const [name, version] of deps)
+        if (SEMVER.test(version))
+          want.set(`${dir === '' || dir === '.' ? '' : `${dir}/`}node_modules/${name}`, version)
+  }
+  const out: string[] = []
+  for (const [dir, version] of want) {
+    const has = versionAt(root, dir)
+    if (has !== undefined && has !== version) out.push(`${dir}@${has}`)
+  }
+  return out.sort()
+}
+
 /** A file's stat identity; `-` when absent. */
 function identity(file: string): string {
   const st = statSync(file, { bigint: true, throwIfNoEntry: false })
@@ -373,16 +420,26 @@ export function checkInstalled(
   lockFile: string,
   version: number,
   parse: (text: string) => unknown,
-): void {
+): string | undefined {
   const check = INSTALL_CHECKS[manager]!
   const lockStat = statSync(path.join(root, lockFile), { throwIfNoEntry: false })
   if (lockStat === undefined) return
+  // npm and Bun write their lockfile and record last. In their install script
+  // the packages are judged themselves: a build against others than the
+  // lockfile names is keyed on them, not refused (that failed the install).
+  if ((manager === 'npm' || manager === 'bun') && inInstallScript()) {
+    const text = readUtf8(path.join(root, lockFile))
+    const moved = movedOnDisk(manager, manager === 'bun' ? parse(text) : undefined, text, root)
+    return moved.length === 0 ? undefined : moved.join('\0')
+  }
   let record: string | undefined
   for (const r of check.records) {
     const st = statSync(path.join(root, r), { throwIfNoEntry: false })
     if (st === undefined) continue
     // Written after the lockfile: the install that wrote it read this one.
-    if (lockStat.mtimeMs <= st.mtimeMs) return
+    // npm's record says what an install laid even where that is not the
+    // lockfile's (`npm install --no-save`): compared once per record.
+    if (lockStat.mtimeMs <= st.mtimeMs && manager !== 'npm') return
     record = r
     break
   }
@@ -397,6 +454,8 @@ export function checkInstalled(
   )
   const read = (files: readonly string[]): string[] => [
     lockFile,
+    // An install moves these before its lockfile and record.
+    ...(manager === 'npm' || manager === 'bun' ? ['node_modules', 'node_modules/.bun'] : []),
     ...(record === undefined ? [] : [record]),
     ...files,
   ]
@@ -418,6 +477,12 @@ export function checkInstalled(
     throw new UserError(
       `${record ?? lockFile}: cannot be read (${err instanceof Error ? err.message : String(err)}) — run \`${manager} install\``,
     )
+  }
+  if (verdict.mismatch === undefined && (manager === 'npm' || manager === 'bun')) {
+    const text = readUtf8(path.join(root, lockFile))
+    const moved = movedOnDisk(manager, manager === 'bun' ? parse(text) : undefined, text, root)
+    if (moved.length > 0)
+      verdict = { mismatch: `${moved[0]} is on disk, and the lockfile names another` }
   }
   if (verdict.mismatch !== undefined)
     throw new UserError(

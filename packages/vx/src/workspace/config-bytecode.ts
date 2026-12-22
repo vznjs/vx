@@ -36,7 +36,7 @@ import path from 'node:path'
 import { beforeExit, memoParts, refuseForeignCacheDir, xxh3hex } from '../util/index.js'
 
 /** Bumped when what a bundle holds, or how it is checked, changes. */
-const COMPILED_VERSION = 3
+const COMPILED_VERSION = 5
 
 /** What `import.meta` becomes in a bundled file: an identifier no source spells. */
 const META = '__vxImportMeta'
@@ -258,6 +258,8 @@ async function build(
   configPath: string,
   bytes: Uint8Array,
   loaded: ReadonlySet<string>,
+  /** Packages left out of the bundle, by folder: a lazy load runs them from node_modules too. */
+  keptOut: ReadonlySet<string> = new Set(),
 ): Promise<void> {
   const dir = compiledDir(root)
   const name = nameOf(configPath, bytes)
@@ -266,6 +268,7 @@ async function build(
   const transpilers = new Map<string, Bun.Transpiler>()
   const lazy: [string, string, string][] = []
   const bundled = new Set<string>()
+  const required = new Set<string>()
   // Two builds of one process may now overlap (a `vx watch` cycle's edit).
   const tmp = path.join(dir, `.tmp-${process.pid}-${Date.now()}-${++builds}`)
   try {
@@ -312,11 +315,11 @@ async function build(
               }
               if (!path.isAbsolute(to)) return undefined
               const real = realpathSync(to)
-              if (!dynamic) {
+              if (!dynamic && !keptOut.has(packageDir(real))) {
                 bundled.add(real)
                 return { path: to }
               }
-              lazy.push([from, args.path, real])
+              lazy.push([dynamic ? from : realpathSync(from), args.path, real])
               return { path: real, external: true }
             })
             build.onLoad({ filter: /\.[cm]?[jt]sx?$/ }, async (args) => {
@@ -352,6 +355,15 @@ async function build(
                 if (m[1] !== undefined && !META_FIELDS.has(m[1].slice(1))) faithful = false
               }
               if (COMPUTED_LOAD.test(js)) faithful = false
+              // A `createRequire` load runs the package from node_modules, as a lazy import does.
+              if (js.includes('createRequire')) {
+                for (const [, , spec] of js.matchAll(/\(\s*(['"])([^./'"][^'"\s]*)\1\s*\)/g)) {
+                  try {
+                    const to = Bun.resolveSync(spec!, fileDir)
+                    if (path.isAbsolute(to)) required.add(realpathSync(to))
+                  } catch {}
+                }
+              }
               const meta = {
                 dir: fileDir,
                 dirname: fileDir,
@@ -367,6 +379,11 @@ async function build(
         },
       ],
     })
+    if (keptOut.size === 0) {
+      const lazily = new Set([...lazy.map(([, , real]) => real), ...required])
+      const shared = await sharedPackages(lazily, bundled, Object.keys(inputs))
+      if (shared.size > 0) return await build(root, configPath, bytes, loaded, shared)
+    }
     const out = path.join(tmp, `${name}.js`)
     const bytecode = built.success && Bun.file(`${out}.jsc`).size > 0
     const manifest: Manifest = {
@@ -406,6 +423,41 @@ async function build(
       rmSync(tmp, { recursive: true, force: true })
     } catch {}
   }
+}
+
+/** The folder of the nearest package.json above `file`: its package. */
+function packageDir(file: string): string {
+  for (let d = path.dirname(file); ; d = path.dirname(d)) {
+    if (existsSync(path.join(d, 'package.json')) || path.dirname(d) === d) return d
+  }
+}
+
+/**
+ * The bundled packages that `lazy` files load from node_modules, themselves or
+ * through their own imports: each would run as two copies, where the source
+ * runs one. One more build, in the background with this one.
+ */
+async function sharedPackages(
+  lazy: ReadonlySet<string>,
+  bundled: ReadonlySet<string>,
+  inputs: readonly string[],
+): Promise<Set<string>> {
+  const shared = new Set<string>()
+  if (lazy.size === 0 || bundled.size === 0) return shared
+  const mine = new Set(inputs.filter((f) => f.includes('/node_modules/')).map(packageDir))
+  for (const f of bundled) mine.add(packageDir(f))
+  const reached = await Bun.build({
+    entrypoints: [...lazy],
+    target: 'bun',
+    external: ['@vzn/vx'],
+    metafile: true,
+    throw: false,
+  })
+  for (const f of Object.keys(reached.metafile?.inputs ?? {})) {
+    const dir = packageDir(realpathSync(path.resolve(f)))
+    if (mine.has(dir)) shared.add(dir)
+  }
+  return shared
 }
 
 function importsOf(metafile: Bun.BuildMetafile | undefined): [string, string, string][] {

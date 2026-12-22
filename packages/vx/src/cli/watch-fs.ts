@@ -87,7 +87,9 @@ export function pollWatcher(
 ): WatchHandle {
   let previous = new Map<string, string>()
   let first = true
+  const SECOND = 1000
   const scan = (): void => {
+    const now = Date.now()
     const current = new Map<string, string>()
     const walk = (abs: string, rel: string): void => {
       let entries: fs.Dirent[]
@@ -142,7 +144,11 @@ export function pollWatcher(
           if (link) current.set(childRel, `link:${fs.readlinkSync(p)}`)
           else {
             const st = fs.statSync(p)
-            current.set(childRel, String(Math.max(st.mtimeMs, st.ctimeMs)))
+            const at = Math.max(st.mtimeMs, st.ctimeMs)
+            // Whole seconds are a coarse disk's: a second write in the same
+            // one carries the same time, so it is told once more when past.
+            const unsettled = at % 1000 === 0 && now - at < 2 * SECOND ? ':?' : ''
+            current.set(childRel, `${at}:${st.size}:${st.ino}${unsettled}`)
           }
         } catch {
           // raced with a delete; the next scan settles it

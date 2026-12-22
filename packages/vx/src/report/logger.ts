@@ -406,6 +406,26 @@ export function defaultLogger(
   let spreadMin = Infinity
   let spreadSum = 0
   let spreadCount = 0
+  // CI prints a task once it ends: a long one left the log empty for as long as
+  // it ran, and a CI that stops a silent step (CircleCI: 10 minutes) killed a
+  // healthy run, or a job at its time limit named no task.
+  const alive = new Map<string, number>()
+  let completed = 0
+  let quiet: ReturnType<typeof setInterval> | null = null
+  const QUIET_MS = Number(process.env['VX_TRIAL_QUIET_MS'] ?? 60_000)
+  const sayAlive = (): void => {
+    if (alive.size === 0) return
+    const longest = [...alive].slice(0, 5)
+    const names = longest.map(([id, at]) => `${id} (${formatElapsed(runTime() - at, true)})`)
+    const more = alive.size - longest.length
+    emitLine(
+      ui.tagged(
+        'info',
+        `${completed} of ${total} done · running ${names.join(', ')}${more > 0 ? ` and ${more} more` : ''}`,
+        colors,
+      ),
+    )
+  }
   // The pinned zone above the worker rows: persistent tasks pin at ready and
   // stay until runEnd. A failure is not pinned: it is a permanent failed row at
   // once, its frame deferred to runEnd. 'full'/CI keeps frames inline.
@@ -956,6 +976,7 @@ export function defaultLogger(
       runContext = info.context
       startedAtMs = Date.now()
       started = true
+      if (view.ci === true) (quiet = setInterval(sayAlive, QUIET_MS)).unref()
       // No more slots than tasks: `--concurrency=100000000` over six tasks took
       // 80 s per frame, and 2^32 threw.
       slots = Array.from(
@@ -1001,6 +1022,7 @@ export function defaultLogger(
     },
     taskStart(node) {
       if (isGroupTask(node)) return
+      if (view.ci === true) alive.set(node.id, runTime())
       if (holdsTerminal(node)) {
         killStatus()
         // What is coalesced lands before the task writes past it.
@@ -1054,6 +1076,7 @@ export function defaultLogger(
       forecastTimer.unref?.()
     },
     runEnd() {
+      if (quiet !== null) clearInterval(quiet)
       // A long run says it ended where the user is not looking. Once:
       // the status is dead after the first runEnd.
       if (signals.notify && !statusDead && !tail && Date.now() - startedAtMs >= NOTIFY_AFTER_MS) {
@@ -1143,6 +1166,8 @@ export function defaultLogger(
     taskStdout: (node, chunk) => taskChunk(node, chunk, false),
     taskStderr: (node, chunk) => taskChunk(node, chunk, true),
     taskComplete(node, outcome) {
+      alive.delete(node.id)
+      if (!isGroupTask(node)) completed++
       if (!statusDead) finished.add(node.id)
       // A persistent task's frame drains from its bounded tail, with how much
       // the cap dropped: a truncated log must say so.

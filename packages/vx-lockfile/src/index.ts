@@ -544,7 +544,7 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
   }
   const settingsPerRun = new WeakMap<object, Promise<Record<string, string>>>()
   const refusedPerRun = new WeakMap<object, Promise<void>>()
-  const installedPerRun = new WeakMap<object, Promise<void>>()
+  const installedPerRun = new WeakMap<object, Promise<string | undefined>>()
   return definePlugin(import.meta, {
     fingerprint: {
       files: [...manager.files, ...manager.settings],
@@ -617,7 +617,9 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
           )
           installedPerRun.set(ctx, installed)
         }
-        await installed
+        const moved = await installed
+        // Inside the manager's own install script: its packages, not its old lockfile's.
+        if (moved !== undefined) deps = { ...deps, installing: moved }
         break
       }
       if (deps === undefined) {
@@ -650,6 +652,17 @@ function plugin(manager: Manager, options: LockfileOptions): VxPlugin {
           )
           return []
         }
+        // The repository moved to another manager: with this plugin nothing
+        // keys its dependencies, and a bump replayed the old output.
+        const others = Object.values(MANAGERS as Readonly<Record<string, Manager>>).filter(
+          (m) =>
+            m.name !== manager.name &&
+            m.files.some((f) => existsSync(path.join(ctx.workspaceRoot, f))),
+        )
+        if (others.length === 1)
+          throw new UserError(
+            `${manager.name}() is declared, and the workspace has ${others[0]!.files.find((f) => existsSync(path.join(ctx.workspaceRoot, f)))} and no ${manager.files.join(' or ')} — replace ${manager.name}() with ${others[0]!.name}() in .vx/workspace.ts`,
+          )
         // Core's word for the edges this leaves out names the plugin, not the file.
         ctx.warn(
           `[vx] ${manager.name}(): no ${manager.files.join(' or ')} in ${ctx.workspaceRoot} — run \`${manager.name} install\`; until then it orders and keys no package's dependencies`,
