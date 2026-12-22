@@ -142,15 +142,24 @@ export default defineProject({
       exec: {
         command: 'bun scripts/import-docs.ts',
         sandbox: {
+          // What it reads is named, so a script it starts to use fails
+          // here until `inputs` has it.
           allow: {
-            read: ['**/*'],
+            read: [
+              'package.json',
+              'scripts/import-docs.ts',
+              'scripts/descriptions.ts',
+              'tsconfig.json',
+              'node_modules/',
+              'src/content/docs/',
+            ],
             write: ['src/content/docs/**'],
             systemInfo: ['vfs.disk-space'],
           },
         },
       },
       inputs: {
-        files: ['package.json', 'scripts/import-docs.ts'],
+        files: ['package.json', 'scripts/import-docs.ts', 'scripts/descriptions.ts'],
       },
       outputs: { files: IMPORTED },
       cache: true,

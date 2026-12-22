@@ -128,7 +128,12 @@
         "sandbox": {
           "allow": {
             "read": [
-              "**/*"
+              "package.json",
+              "scripts/import-docs.ts",
+              "scripts/descriptions.ts",
+              "tsconfig.json",
+              "node_modules/",
+              "src/content/docs/"
             ],
             "write": [
               "src/content/docs/**"
@@ -142,7 +147,8 @@
       "inputs": {
         "files": [
           "package.json",
-          "scripts/import-docs.ts"
+          "scripts/import-docs.ts",
+          "scripts/descriptions.ts"
         ]
       },
       "outputs": {
