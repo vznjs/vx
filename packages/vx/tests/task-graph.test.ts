@@ -2033,3 +2033,48 @@ describe('task-graph.ts rows the C-30 sweep found unheld', () => {
     })
   })
 })
+
+describe('many missing `pkg#task` targets collected at once', () => {
+  /** Counts the walks over every project. */
+  class CountedProjects extends Map<string, ProjectEntry> {
+    walks = 0
+    override values(): MapIterator<ProjectEntry> {
+      this.walks++
+      return super.values()
+    }
+  }
+
+  const refused = (target: (i: number) => string, n = 200) => {
+    const all = new CountedProjects()
+    for (let i = 0; i < n; i++)
+      all.set(`p${i}`, project(`p${i}`, { build: { ...cmd('x'), dependsOn: [target(i)] } }))
+    all.walks = 0
+    const refusals: UserError[] = []
+    buildTaskGraph({
+      projects: all,
+      packageGraph: packageGraph({}),
+      requested: [...all.keys()].map((p) => ({ project: p, task: 'build' })),
+      refusals,
+    })
+    return { walks: all.walks, messages: refusals.map((e) => e.message) }
+  }
+
+  it('one name every project asks for is looked up once', () => {
+    const { walks, messages } = refused(() => 'zzz-config#build')
+    expect(messages).toHaveLength(200)
+    expect(messages.every((m) => m.includes('no project is named zzz-config (projects: '))).toBe(
+      true,
+    )
+    expect(walks).toBeLessThan(10)
+  })
+
+  it('a different name in each: every one refused, the first ones with a hint', () => {
+    const { walks, messages } = refused((i) => `zzz-${i}#build`)
+    expect(messages).toHaveLength(200)
+    expect(messages[0]).toContain('no project is named zzz-0 (projects: ')
+    expect(messages[199]).toBe(
+      'p199#build: dependsOn zzz-199#build, but no project is named zzz-199',
+    )
+    expect(walks).toBeLessThan(400)
+  })
+})
