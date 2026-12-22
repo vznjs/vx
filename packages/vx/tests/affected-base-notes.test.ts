@@ -524,6 +524,20 @@ describe('--affected with no value, in the clone shapes CI produces', () => {
     expect(r.text).not.toContain('did not resolve')
   })
 
+  // A checkout another user owns (a container's bind mount): `git init` is no fix.
+  it("a repository git refuses to open is git's own failure, not a missing one", () => {
+    process.env['GIT_TEST_ASSUME_DIFFERENT_OWNER'] = '1'
+    try {
+      const r = vx(root, 'run', 'build', '--affected=HEAD')
+      expect(r.code).toBe(1)
+      expect(r.text).toContain('detected dubious ownership')
+      expect(r.text).toContain('safe.directory')
+      expect(r.text).not.toContain('git init')
+    } finally {
+      delete process.env['GIT_TEST_ASSUME_DIFFERENT_OWNER']
+    }
+  })
+
   it('outside a git work tree every base form says so, as a plain run does (X-52)', async () => {
     const root = await withoutGit()
     // vx names the canonical root: macOS's /tmp is a link to /private/tmp.
