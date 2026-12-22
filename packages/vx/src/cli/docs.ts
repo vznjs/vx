@@ -99,24 +99,28 @@ export function docsRef(version: string = VERSION): string {
  * Every page of packages/vx/docs at `ref` (its own `.md` files, the
  * maintainers' STATUS.md aside), page name → markdown. One listing, then
  * the pages at once. Throws with what failed; a token in GITHUB_TOKEN or
- * GH_TOKEN lifts GitHub's anonymous listing limit.
+ * GH_TOKEN lifts GitHub's anonymous listing limit, and one GitHub refuses
+ * (expired, another server's) is left out: the docs are public.
  */
 export async function loadPages(
   ref: string,
   get: (url: string, init?: RequestInit) => Promise<Response> = fetch,
   env: Record<string, string | undefined> = process.env,
 ): Promise<Record<string, string>> {
-  const token = env['GITHUB_TOKEN'] ?? env['GH_TOKEN']
-  const listing = await get(
-    `https://api.github.com/repos/${REPO}/contents/${DIR}?ref=${encodeURIComponent(ref)}`,
-    {
-      headers: {
-        accept: 'application/vnd.github+json',
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
-      },
-    },
-  )
-  if (!listing.ok) throw new Error(`GitHub answered ${listing.status} listing ${DIR} at ${ref}`)
+  const name = env['GITHUB_TOKEN'] ? 'GITHUB_TOKEN' : 'GH_TOKEN'
+  const token = env[name]
+  const list = (auth: Record<string, string>): Promise<Response> =>
+    get(`https://api.github.com/repos/${REPO}/contents/${DIR}?ref=${encodeURIComponent(ref)}`, {
+      headers: { accept: 'application/vnd.github+json', ...auth },
+    })
+  let listing = await list(token ? { authorization: `Bearer ${token}` } : {})
+  let refused = ''
+  if (token && (listing.status === 401 || listing.status === 403)) {
+    refused = `, and ${listing.status} with the token in ${name}`
+    listing = await list({})
+  }
+  if (!listing.ok)
+    throw new Error(`GitHub answered ${listing.status} listing ${DIR} at ${ref}${refused}`)
   const names = ((await listing.json()) as Array<{ name: string; type: string }>)
     .filter((e) => e.type === 'file' && e.name.endsWith('.md') && e.name !== 'STATUS.md')
     .map((e) => e.name)
@@ -144,6 +148,13 @@ interface Section {
   text: string
 }
 
+/**
+ * A page without its maintainers' notes, which the site leaves out: spans
+ * between these marks, an unclosed one to the end, as import-docs.ts cuts them.
+ */
+const siteText = (md: string): string =>
+  md.replace(/<!-- site: skip -->[^]*?(?:<!-- site: end skip -->\n?|$)/g, '')
+
 /** Cut a page at its headings (outside code fences); the text before the first is the page's own. */
 function sections(page: string, md: string): Section[] {
   const out: Section[] = []
@@ -163,7 +174,7 @@ function sections(page: string, md: string): Section[] {
     if (text !== '')
       out.push({ page, heading, ...(id !== undefined ? { id } : {}), path: at, text })
   }
-  for (const line of md.split('\n')) {
+  for (const line of siteText(md).split('\n')) {
     if (/^\s*(```|~~~)/.test(line)) fence = !fence
     const h = fence ? null : /^(#{1,6}) (.+)$/.exec(line)
     let slug: string | undefined
@@ -213,7 +224,8 @@ function headScore(head: string, term: string): number {
 /**
  * The sections holding every term, best first: a term in the heading
  * outweighs any count in the text. A section titled by the one word asked
- * (an error code) is the answer alone.
+ * (an error code, a field) is the answer alone, the schema's before another
+ * page's of that name.
  */
 export function searchDocs(
   pages: Readonly<Record<string, string>>,
@@ -239,9 +251,13 @@ export function searchDocs(
       if (all) scored.push({ s, score, order })
     }
   }
-  scored.sort((a, b) => b.score - a.score || a.order - b.order)
-  const exact =
-    terms.length === 1 ? scored.filter(({ s }) => words(s.heading).join(' ') === terms[0]) : []
+  const late = (s: Section): number => (s.page === 'schema' ? 0 : 1)
+  scored.sort((a, b) => b.score - a.score || late(a.s) - late(b.s) || a.order - b.order)
+  // A field's heading says whether it must be set: `cache (optional)`.
+  const title = (s: Section): string =>
+    words(s.heading.replace(/ \((?:optional|required).*$/, '')).join(' ')
+  const exact = terms.length === 1 ? scored.filter(({ s }) => title(s) === terms[0]) : []
+  exact.sort((a, b) => late(a.s) - late(b.s))
   return (exact.length > 0 ? exact : scored).slice(0, limit).map(({ s }) => ({
     page: s.page,
     heading: s.heading,

@@ -2180,7 +2180,7 @@ Default: off. A run without `--dry` executes.
 **Time prediction**
 
 - `usual` is a would-run task's typical time: `~p50` over its recent runs that were not hits, from the local `cache.db`.
-- `predicted` forecasts the run. `wall` is the longest dependency chain of would-run time.
+- `predicted` forecasts the run. `wall` is the longest dependency chain of would-run time, or the work spread over `--concurrency` workers when that takes longer. A task a remote or distributed executor takes counts in its chain only.
 - A cache hit restores near-instantly and counts as 0 in `wall`.
 - `total execution` is the sum over the tasks that would run.
 - A task with no timing yet (no run that executed and passed) counts as 0, and the line says `N tasks never timed (+?)`. The totals are lower bounds.
@@ -6837,16 +6837,19 @@ indexes them.
 
 - It reads every page of `packages/vx/docs` at this vx's release tag on
   GitHub (`v<version>`), online, each time. Nothing ships inside vx.
+- A token in `GITHUB_TOKEN` or `GH_TOKEN` goes with the page listing. One
+  GitHub refuses is left out: the docs are public.
 - A source checkout reads `main`.
 - Each page is cut at every heading, whatever its level. A section that
   holds every word of the query matches.
 - A dotted field also matches the section its place names:
   `vx docs exec.env` finds `env` under `exec`.
 - A word in a section's heading ranks it above any count in its text, and
-  the word itself (`outputs (optional)`) above one inside a longer word
+  the word itself (`run outputs`) above one inside a longer word
   (`outputsMissingFacts`).
-- `vx docs VX_E_CYCLE`: a one-word query that titles a section, such as
-  an error code, prints that section alone.
+- A one-word query that titles a section, such as an error code
+  (`vx docs VX_E_CYCLE`) or a config field (`vx docs cache`), prints
+  only the sections of that title, the [schema's](schema.md) first.
 - The best sections print whole, each under its page, heading and URL on
   the site.
 

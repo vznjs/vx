@@ -32,6 +32,25 @@ describe('where the pages come from', () => {
     ])
   })
 
+  // An expired token, or one of the company's own server, failed a verb that
+  // needs none.
+  it('a token GitHub refuses is left out, and named when the listing fails without it', async () => {
+    const server =
+      (open: boolean) =>
+      async (url: string, init?: RequestInit): Promise<Response> => {
+        if (!url.startsWith('https://api.github.com/')) return new Response('# cli')
+        const auth = (init?.headers as Record<string, string>)['authorization']
+        if (auth !== undefined) return new Response('', { status: 401 })
+        return open
+          ? Response.json([{ name: 'cli.md', type: 'file' }])
+          : new Response('', { status: 403 })
+      }
+    expect(await loadPages('v1', server(true), { GITHUB_TOKEN: 'old' })).toEqual({ cli: '# cli' })
+    expect(loadPages('v1', server(false), { GITHUB_TOKEN: 'old' })).rejects.toThrow(
+      'GitHub answered 403 listing packages/vx/docs at v1, and 401 with the token in GITHUB_TOKEN',
+    )
+  })
+
   it('a refused listing names what GitHub said', async () => {
     const get = async (): Promise<Response> => new Response('', { status: 403 })
     const err = await loadPages('v1.2.3', get, {}).then(
@@ -95,6 +114,30 @@ describe('searchDocs', () => {
     ])
   })
 
+  // `vx docs cache` printed api.md's internal class alone, `platforms` a constant.
+  it('a field named by one word is its own reference first, whatever its heading adds', () => {
+    const found = searchDocs(
+      {
+        api: '## Cache\ncache cache cache cache cache',
+        caching: '## The cache\ncache cache cache',
+        schema: '#### `cache` (optional, default off)\ncache a task',
+      },
+      ['cache'],
+      5,
+    )
+    expect(found.map((h) => h.page)).toEqual(['schema', 'api'])
+  })
+
+  it("leaves out the maintainers' notes the site leaves out", () => {
+    const page = {
+      a: '## One\nrejected\n<!-- site: skip -->\n## Two\nrejected\n<!-- site: end skip -->\n## One\nrejected\n<!-- site: skip -->\n## Three\nrejected',
+    }
+    expect(searchDocs(page, ['rejected'], 9).map((h) => h.url)).toEqual([
+      'https://vznjs.github.io/vx/a/#one',
+      'https://vznjs.github.io/vx/a/#one-1',
+    ])
+  })
+
   it('a field finds its own section, at any heading level, and by its place', () => {
     // `##### inputs.env` stayed inside InputsConfig, so `vx docs inputs.env`
     // led with exec's `#### env`, and `vx docs exec.env` with InputsConfig.
@@ -122,10 +165,10 @@ describe('searchDocs', () => {
     const text = 'outputs outputs outputs outputs outputs'
     const ranked = {
       api: `## outputsMissingFacts\n${text}`,
-      schema: `## outputs (optional)\n${text}`,
+      schema: `## The outputs of a task\n${text}`,
     }
     expect(searchDocs(ranked, ['outputs'], 5).map((h) => h.heading)).toEqual([
-      'outputs (optional)',
+      'The outputs of a task',
       'outputsMissingFacts',
     ])
   })

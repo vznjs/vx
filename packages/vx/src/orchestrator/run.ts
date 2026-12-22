@@ -2571,6 +2571,7 @@ export async function planCore(options: CoreRunOptions): Promise<RunPlan> {
       nestedDirsByProject: prepared.nestedDirsByProject,
       gitFilesCache: prepared.gitFilesCache,
       hashCache: prepared.hashCache,
+      concurrency: options.concurrency ?? machineParallelism(),
       // The same history p50s the predictive scheduler reads, folded into the
       // plan with a predicted wall clock. `--dry` is an explicit inspection, so
       // the read is fine here.

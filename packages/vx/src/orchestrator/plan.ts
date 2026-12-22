@@ -83,14 +83,17 @@ export interface PlannedTask {
  * (a restore is a tar extract, near-instant next to execution).
  */
 export interface PlanPrediction {
-  /** Predicted wall-clock: the longest dependency chain of would-run cost. */
+  /**
+   * Predicted wall-clock: the longest dependency chain of would-run cost, or
+   * this machine's share of the work spread over its workers when longer.
+   */
   wallMs: number
   /** Total predicted execution across would-run tasks (the CPU-time story). */
   workMs: number
   /** Would-run tasks with NO history — their cost is unknown and counted as
    *  0, so wallMs/workMs are lower bounds when this is > 0. */
   unknownCount: number
-  /** The would-run tasks with history along the chain `wallMs` measures,
+  /** The would-run tasks with history along the longest chain,
    *  dependencies first; empty when nothing with history would run. */
   criticalPath: string[]
 }
@@ -134,6 +137,8 @@ export interface PlanArgs {
   /** When provided, per-task p50s are attached and `RunPlan.predicted` is
    *  computed. Failing open: a history error yields a plan without them. */
   history?: HistoryProvider
+  /** Tasks this machine runs at once: what `predicted.wallMs` spreads its work over. */
+  concurrency?: number
   /** Placement lookup (`placement.ts`): >1 executor declared, or a `noop` task. */
   executorOf?: (id: string) => string | undefined
   /**
@@ -303,7 +308,11 @@ export async function plan(args: PlanArgs): Promise<RunPlan> {
         const p50 = p50s.get(t.node.id)
         if (p50 !== undefined) t.p50Ms = p50
       }
-      return mark({ tasks, predicted: predictPlan(tasks), ...downgradeField(args) })
+      return mark({
+        tasks,
+        predicted: predictPlan(tasks, args.concurrency ?? Infinity),
+        ...downgradeField(args),
+      })
     } catch {
       // Failing open: prediction is a nicety — a broken history read must
       // never break `--dry`.
@@ -374,9 +383,11 @@ function wouldRun(t: PlannedTask): boolean {
  * topological order — no recursion, so a pathologically deep chain can't
  * overflow the stack. Hits + groups cost 0; a would-run task with no
  * history also costs 0 (counted in `unknownCount`, making the totals
- * honest lower bounds).
+ * honest lower bounds). The wall is no shorter than this machine's tasks
+ * spread over its workers, as the live forecast says; another executor's
+ * tasks wait for none of them.
  */
-function predictPlan(tasks: PlannedTask[]): PlanPrediction {
+function predictPlan(tasks: PlannedTask[], workers: number): PlanPrediction {
   const cost = (t: PlannedTask): number => (wouldRun(t) ? (t.p50Ms ?? 0) : 0)
   const byId = new Map(tasks.map((t) => [t.node.id, t]))
   const dependents = new Map<string, string[]>()
@@ -422,14 +433,23 @@ function predictPlan(tasks: PlannedTask[]): PlanPrediction {
     }
   }
   let workMs = 0
+  let hereMs = 0
   let unknownCount = 0
   for (const t of tasks) {
     if (!wouldRun(t)) continue
     if (t.p50Ms === undefined) unknownCount++
-    else workMs += t.p50Ms
+    else {
+      workMs += t.p50Ms
+      if (t.executor === undefined || t.executor === 'local') hereMs += t.p50Ms
+    }
   }
   const criticalPath: string[] = []
   for (let id = end; id !== undefined; id = via.get(id))
     if (cost(byId.get(id)!) > 0) criticalPath.push(id)
-  return { wallMs, workMs, unknownCount, criticalPath: criticalPath.reverse() }
+  return {
+    wallMs: Math.max(wallMs, Math.round(hereMs / workers)),
+    workMs,
+    unknownCount,
+    criticalPath: criticalPath.reverse(),
+  }
 }
