@@ -1,5 +1,6 @@
 import { lstatSync, type Stats, statfsSync } from 'node:fs'
 import path from 'node:path'
+import { notedCommitted } from './committed-notes.js'
 import type { InputStability, TaskConfig } from '../config.js'
 import {
   type FoldMemo,
@@ -996,7 +997,7 @@ async function heldOutputs(
  * became a link to itself (ELOOP) too. A tracked `src/d/e` there failed the
  * key "internal error ... ELOOP" (2026-11-29); it is no proof of anything.
  */
-function heldStat(abs: string): Stats | undefined {
+export function heldStat(abs: string): Stats | undefined {
   try {
     return lstatOrAbsent(abs)
   } catch (err) {
@@ -1025,9 +1026,28 @@ function foldedIdentities(
     if (st?.isFile() === true)
       probes.push({ ino: st.ino, ctimeMs: st.ctimeMs, rel: relPosix(workspaceRoot, abs), oid })
   }
-  proven = memo.foldedStamps?.(probes) ?? new Set<string>()
+  proven = new Set([
+    ...(memo.foldedStamps?.(probes) ?? []),
+    ...notedCommitted(workspaceRoot, probes),
+  ])
   foldedOf.set(run, proven)
   return proven
+}
+
+/**
+ * Whether `abs` held bytes a user left there as the run started: changed
+ * from what git holds, and by no task of ours (`foldedIdentities`).
+ */
+export function editedByHand(
+  run: GitFilesCache,
+  memo: CacheLayer['memo'],
+  workspaceRoot: string,
+  abs: string,
+): boolean {
+  if (!run.stagedOids.has(abs)) return false
+  const rel = `${relPosix(workspaceRoot, abs)}\0`
+  for (const p of foldedIdentities(run, memo, workspaceRoot)) if (p.startsWith(rel)) return false
+  return true
 }
 
 /**
