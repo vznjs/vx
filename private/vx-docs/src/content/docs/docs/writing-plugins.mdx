@@ -424,20 +424,36 @@ export default defineWorkspace({ plugins: [vxHistory()] })
 
 On CI it shares timings through a [history server](../servers/history/). Without one, `vxHistory({ file: '.vx-timings.json' })` keeps them in a file.
 
-### Key on a tool's major version
+### Key on a tool's version
+
+This needs no plugin: the config runs the command and keys on what it prints.
+
+```ts title="vx.config.ts"
+build: {
+  exec: { command: 'node build.js' },
+  inputs: { files: ['src/**', 'build.js'], runtime: ['node -v'] },
+  outputs: { files: ['dist/**'] },
+  cache: true,
+},
+```
+
+Another Node builds again. Do not read `process.version` in a config or a plugin: vx runs on Bun, so that is Bun's answer, not your Node's.
+
+### Key on what your plugin knows
+
+`key` returns names and values that join the task's key:
 
 ```ts
 import { definePlugin, type VxPlugin } from '@vzn/vx'
 
-export function nodeMajor(): VxPlugin {
-  const major = process.versions.node.split('.')[0]!
-  return definePlugin(import.meta, { key: () => ({ 'node-major': major }) })
+export function release(name: string): VxPlugin {
+  return definePlugin(import.meta, { key: () => ({ release: name }) })
 }
 ```
 
 [`@vzn/vx-lockfile`](../../docs/lockfiles/) keys each project on its own dependencies with `key` and `fingerprint`.
 
-<Takeaway>keep two tasks apart, start the long ones first and key on a tool's version.</Takeaway>
+<Takeaway>keep two tasks apart, start the long ones first and add to a task's key.</Takeaway>
 
 </Deeper>
 

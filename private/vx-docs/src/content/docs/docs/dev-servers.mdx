@@ -153,9 +153,11 @@ vx rebuilt `@demo/ui` with no frame: a dependency that passes prints nothing. `d
 ### End-to-end tests, cached
 
 Playwright tests can be cached: their key holds the server's key, so an app edit runs them again.
+`dependsOn: ['^build']` on the server puts its libraries in that key too.
 
-```ts mark={8}
+```ts mark={2,9}
 dev: {
+  dependsOn: ['^build'],
   exec: { command: 'vite --port 5173 --strictPort', persistent: { readyWhen: 'Local:' }, timeout: '30s' },
   inputs: { files: ['src/**', 'index.html', 'vite.config.ts', 'package.json'] },
 },
@@ -180,7 +182,7 @@ api: {
   inputs: { files: ['src/**', 'package.json'] },
 },
 dev: {
-  dependsOn: ['api'],
+  dependsOn: ['^build', 'api'],
   exec: { command: 'vite --port 5173 --strictPort', persistent: { readyWhen: 'Local:' } },
   inputs: { files: ['src/**', 'index.html', 'vite.config.ts', 'package.json'] },
 },
@@ -196,6 +198,7 @@ A persistent task never exits, so vx could never judge its sandbox. `vx lock` re
 
 ```ts
 dev: {
+  dependsOn: ['^build'],
   exec: { command: 'vite --port 5173 --strictPort', persistent: { readyWhen: 'Local:' } },
   inputs: { files: ['src/**', 'index.html', 'vite.config.ts', 'package.json'] },
 },

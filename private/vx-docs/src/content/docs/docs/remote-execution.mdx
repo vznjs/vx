@@ -233,7 +233,7 @@ A worker gets no environment from your machine. Give it a value one of two ways:
 
 ```ts mark={2,4-5}
 build: {
-  exec: { command: 'vite build', env: { define: { NODE_ENV: 'production' }, passThrough: ['API_URL'] } },
+  exec: { command: 'vite build', env: { define: { NODE_ENV: 'production' } } },
   inputs: {
     files: ['src/**', 'vite.config.*', 'package.json'],
     env: ['API_URL'],
@@ -241,7 +241,7 @@ build: {
 },
 ```
 
-`define` sends a fixed value. A name in both `passThrough` and `inputs.env` sends this machine's value.
+`define` sends a fixed value. A name in `inputs.env` sends this machine's value. A `passThrough` name is not sent.
 
 <Aside type="caution" title="Secrets stay home">
   A value sent to a worker is stored in the pool, readable by anyone who can name it. A task that
@@ -306,7 +306,7 @@ The connection options (`endpoint`, `headers`, TLS, timeouts, `chunkBytes`) are 
 ### What a worker gets
 
 - The files `inputs` lists, plus the outputs of the tasks it depends on.
-- `exec.env.define` values, and `inputs.env` names that are also in `exec.env.passThrough`.
+- `exec.env.define` values, and the value of each `inputs.env` name.
 - `FORCE_COLOR` and `NO_COLOR`, so its output matches a local run.
 - Nothing else: not `PATH`, not `HOME`, no other variable.
 

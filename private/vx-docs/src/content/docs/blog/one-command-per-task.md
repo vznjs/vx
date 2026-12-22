@@ -70,9 +70,8 @@ Each task gets an isolated environment: a small essential allowlist
 (`PATH`, `HOME`, `CI`, `NODE_OPTIONS` and a few more), then what
 `exec.env` says. Values you `define` are in the key.
 
-Variables you `passThrough` are not. `inputs.env` puts a variable in the
-key without passing it, so a variable that changes the output goes in
-both.
+Variables you `passThrough` are not. A variable that changes the output
+goes under `inputs.env`: vx passes it and puts it in the key.
 
 The most common mistake is a variable that changes the output but is
 missing from `inputs.env`. The key doesn't change, so vx restores the

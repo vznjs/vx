@@ -21,7 +21,7 @@ export default defineProject({
       dependsOn: ['^build'],
       exec: { command: 'vite build' },
       // inputs make the cache key
-      inputs: { files: ['src/**', 'vite.config.*', 'package.json'] },
+      inputs: { files: ['src/**', 'public/**', 'index.html', 'vite.config.*', 'package.json'] },
       // outputs go in the cache
       outputs: { files: ['dist/**'] },
       cache: true,

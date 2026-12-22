@@ -188,8 +188,8 @@ export default {
       cache: true,
     },
     lint: {
-      exec: { command: 'oxlint' },
-      inputs: { files: ['src/**'] },
+      exec: { command: 'oxlint src' },
+      inputs: { files: ['src/**', '.oxlintrc.json'] },
       outputs: { files: [] },
       cache: true,
     },

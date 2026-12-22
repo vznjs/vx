@@ -864,6 +864,8 @@ agent: {
   server up first.
   ```ts
   'dev:run': {
+    // Its libraries: built first, and in the key of `e2e` below.
+    dependsOn: ['^build'],
     exec: {
       command: 'vite --port 5173 --strictPort',
       persistent: { readyWhen: 'Local:' },
@@ -3777,12 +3779,18 @@ export default defineProject({
     // Real cached task with file inputs, env tracking, and outputs.
     build: {
       description: 'bundle the app into dist/',
-      // NODE_ENV is a cache input below, so it must reach the child
-      // too — the exec env is isolated, not inherited.
-      exec: { command: 'vite build', env: { passThrough: ['NODE_ENV'] } },
+      // NODE_ENV, in inputs.env below, reaches the command too.
+      exec: { command: 'vite build' },
       dependsOn: ['^build'],
       inputs: {
-        files: ['src/**', '!**/*.test.ts', 'vite.config.ts', 'package.json'],
+        files: [
+          'src/**',
+          'public/**',
+          'index.html',
+          '!**/*.test.ts',
+          'vite.config.ts',
+          'package.json',
+        ],
         env: ['NODE_ENV'],
       },
       outputs: { files: ['dist/**'] },
@@ -3818,6 +3826,7 @@ export default defineProject({
     // "Local:" line, not on exit (which never comes).
     dev: {
       description: 'vite dev server',
+      dependsOn: ['^build'],
       exec: {
         command: 'vite',
         timeout: '30s',

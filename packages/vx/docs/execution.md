@@ -216,7 +216,7 @@ terminal and a task succeeding or failing. Read it alongside
  │       outcomes. No spawn, no I/O. Wallclock = 0.
  │
  │    B. PERSISTENT — `exec.persistent` set.
- │       1. Build isolated env (essentials + passThrough + define +
+ │       1. Build isolated env (essentials + passThrough + inputs.env + define +
  │          <projectDir>/node_modules/.bin, then
  │          <workspaceRoot>/node_modules/.bin, prepended to PATH).
  │       2. runPersistent — Bun.spawn the command; subscribe to
@@ -392,7 +392,8 @@ The child process gets, in priority order (lowest first):
    `GOMODCACHE`, `GOCACHE`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
    `XDG_CACHE_HOME`, `XDG_STATE_HOME`, `XDG_RUNTIME_DIR` — the list is
    `ESSENTIAL_ENV` in `src/util/essential-env.ts`).
-2. **`exec.env.passThrough`** names → values from host `process.env`.
+2. **`exec.env.passThrough`** and **`inputs.env`** names → values from
+   host `process.env`.
 3. **`exec.env.define`** literal name/value pairs.
 4. **PATH augmentation** — `<projectDir>/node_modules/.bin`, then
    `<workspaceRoot>/node_modules/.bin`, are prepended so installed

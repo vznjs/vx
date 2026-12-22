@@ -139,7 +139,7 @@ describe('docs/cli.md — `vx lock` names the lock version it writes', () => {
     const dependenciesLockVersion = Number(
       /expects (\d+)/.exec(dependenciesLockRefusal('{"version":0}'))![1],
     )
-    const named = [...doc.matchAll(/`\.vx\/(\w+)\.lock [^`]*this vx (?:expects|reads) (\d+)\)/g)]
+    const named = [...doc.matchAll(/` ?\.vx\/(\w+)\.lock [^`]*this vx (?:expects|reads) (\d+)\)/g)]
     expect(named.map((m) => [m[1], Number(m[2])])).toEqual([
       ['projects', LOCKFILE_VERSION],
       ['dependencies', dependenciesLockVersion],

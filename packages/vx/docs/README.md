@@ -123,10 +123,8 @@ import { defineProject } from '@vzn/vx/config'
 export default defineProject({
   tasks: {
     build: {
-      // Cache-input env vars must ALSO be passed through — the child
-      // env is isolated, and a key that varies on a var the task
-      // can't see is incoherent.
-      exec: { command: 'vite build', env: { passThrough: ['NODE_ENV'] } },
+      exec: { command: 'vite build' },
+      // `inputs.env` passes a variable to the command and puts it in the key.
       inputs: { files: ['src/**', 'vite.config.*', 'package.json'], env: ['NODE_ENV'] },
       outputs: { files: ['dist/**'] },
       cache: true,

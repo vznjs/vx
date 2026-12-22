@@ -167,7 +167,7 @@ describe('no page says a task sees only what it declares, past the allowlist', (
     expect(guide).toContain('Past a small essential allowlist (below), a task sees only')
     const post = readFileSync(path.join(DOCS, 'blog', 'explicit-over-magical.md'), 'utf8')
     expect(post.split(/\s+/).join(' ')).toContain(
-      'Past the essential allowlist every task gets (`PATH`, `HOME`, `CI`, `NODE_OPTIONS` and a few more), env reaches a task only through `exec.env`.',
+      'Past the essential allowlist every task gets (`PATH`, `HOME`, `CI`, `NODE_OPTIONS` and a few more), a variable reaches a task only when its config names it.',
     )
     const one = readFileSync(path.join(DOCS, 'blog', 'one-command-per-task.md'), 'utf8')
     expect(one.split(/\s+/).join(' ')).toContain(

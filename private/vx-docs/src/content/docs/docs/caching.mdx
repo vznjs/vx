@@ -186,7 +186,7 @@ A task that writes no files still caches its pass. Give it an empty `outputs.fil
 ```ts title="packages/ui/vx.config.ts" mark={4}
 lint: {
   exec: { command: 'oxlint src' },
-  inputs: { files: ['src/**'] },
+  inputs: { files: ['src/**'], workspaceFiles: ['.oxlintrc.json'] },
   outputs: { files: [] },
   cache: true,
 },
@@ -198,7 +198,7 @@ lint: {
   ]}
 />
 
-The second run is **up-to-date**: oxlint does not start until a file in `src/` changes.
+The second run is **up-to-date**: oxlint does not start until a file in `src/` or a rule in the root's `.oxlintrc.json` changes.
 
 ### Tests next to the code
 

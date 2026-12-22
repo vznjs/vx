@@ -28,6 +28,8 @@ Here is the same `build` target, before and after:
   "dependsOn": ["^build"],
   "inputs": [
     "{projectRoot}/src/**/*",
+    "{projectRoot}/public/**/*",
+    "{projectRoot}/index.html",
     "{projectRoot}/vite.config.ts"
   ],
   "outputs": [
@@ -45,7 +47,13 @@ build: {
   exec: { command: 'vite build' },
   dependsOn: ['^build'],
   inputs: {
-    files: ['src/**/*', 'vite.config.ts', 'package.json'],
+    files: [
+      'src/**/*',
+      'public/**/*',
+      'index.html',
+      'vite.config.ts',
+      'package.json',
+    ],
   },
   outputs: { files: ['dist'] },
   cache: true,
@@ -186,7 +194,9 @@ export default {
     build: {
       exec: { command: 'vite build' },
       dependsOn: ['^build'],
-      inputs: { files: ['src/**/*', 'vite.config.ts', 'package.json'] },
+      inputs: {
+        files: ['src/**/*', 'public/**/*', 'index.html', 'vite.config.ts', 'package.json'],
+      },
       outputs: { files: ['dist'] },
       cache: true,
     },
@@ -198,8 +208,8 @@ export default {
       cache: true,
     },
     lint: {
-      exec: { command: 'oxlint' },
-      inputs: { files: ['src/**/*'] },
+      exec: { command: 'oxlint src' },
+      inputs: { files: ['src/**/*'], workspaceFiles: ['.oxlintrc.json'] },
       outputs: { files: [] },
       cache: true,
     },

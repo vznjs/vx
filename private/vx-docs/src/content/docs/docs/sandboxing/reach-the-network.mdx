@@ -70,8 +70,9 @@ ping: {
 
 A server is never sandboxed: it never exits, so vx could never judge it. Its sandboxed tests reach it with `localhost:<port>`:
 
-```ts mark={10}
+```ts mark={11}
 dev: {
+  dependsOn: ['^build'],
   exec: { command: 'vite --port 5173 --strictPort', persistent: { readyWhen: 'Local:' } },
 },
 e2e: {
