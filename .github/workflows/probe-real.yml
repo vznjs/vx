@@ -16,6 +16,7 @@ jobs:
       contents: read
     strategy:
       fail-fast: false
+      max-parallel: 12
       matrix:
         r:
           - { name: strapi, url: 'https://github.com/strapi/strapi', pm: pnpm, plug: turbo }
