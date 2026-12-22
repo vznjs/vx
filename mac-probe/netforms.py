@@ -11,7 +11,7 @@ def m(e,h,p):
   return h.endswith(eh[1:]) and h!=eh[2:] if eh.startswith('*.') else h==eh
 b=tempfile.mkdtemp(prefix='nf',dir='/var/tmp'); ENV['HOME']=b+'/h'; w=b+'/w'; os.makedirs(w+'/.vx'); os.makedirs(b+'/h')
 sh=lambda c:subprocess.run(c,shell=True,cwd=w,env=ENV,capture_output=True,text=True)
-sh('git init -q .; mkdir -p node_modules/@vzn; for p in vx vx-sandbox; do ln -s /Users/runner/vxsrc/packages/$p node_modules/@vzn/$p; done; echo node_modules >.gitignore')
+sh('git init -q .; mkdir -p node_modules/@vzn; for p in vx vx-sandbox; do ln -s /home/user/vx/packages/$p node_modules/@vzn/$p; done; echo node_modules >.gitignore')
 open(w+'/package.json','w').write('{"name":"r","private":true,"workspaces":["p/*"]}'); open(w+'/.vx/workspace.ts','w').write("import { sandbox } from '@vzn/vx-sandbox'\nexport default { plugins: [sandbox()] }")
 C=[]
 for mode in('allow','deny','ignore'):

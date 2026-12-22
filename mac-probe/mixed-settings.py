@@ -42,7 +42,7 @@ C=int(os.environ.get('C','3')); L=[(k,j) for j in range(C) for k in S]
 import random
 b=tempfile.mkdtemp(prefix='mx',dir='/var/tmp'); ENV['HOME']=b+'/h'; ENV['TMPDIR']=b+'/t'; os.makedirs(b+'/t'); w=b+'/w'; os.makedirs(w+'/.vx'); os.makedirs(b+'/h/.tool'); open(b+'/h/.tool/s','w').write('homesecret\n')
 sh=lambda c:subprocess.run(c,shell=True,cwd=w,env=ENV,capture_output=True,text=True)
-sh('git init -q .; git config user.email a@b; git config user.name a; mkdir -p node_modules/@vzn node_modules/.cache; for p in vx vx-sandbox; do ln -s /Users/runner/vxsrc/packages/$p node_modules/@vzn/$p; done; echo node_modules >.gitignore; echo 1 >nogrant')
+sh('git init -q .; git config user.email a@b; git config user.name a; mkdir -p node_modules/@vzn node_modules/.cache; for p in vx vx-sandbox; do ln -s /home/user/vx/packages/$p node_modules/@vzn/$p; done; echo node_modules >.gitignore; echo 1 >nogrant')
 open(w+'/package.json','w').write('{"name":"r","private":true,"workspaces":["p/*"]}')
 open(w+'/.vx/workspace.ts','w').write("import { sandbox } from '@vzn/vx-sandbox'\nexport default { plugins: [sandbox()] }")
 idx={}

@@ -5,7 +5,7 @@ ENV=dict(os.environ,GIT_CONFIG_NOSYSTEM='1',GIT_CONFIG_GLOBAL='/dev/null',NO_COL
 BASE=tempfile.mkdtemp(prefix='wk',dir='/var/tmp'); HOME=BASE+'/home'; ENV['HOME']=HOME
 WS=BASE+'/ws'; os.makedirs(WS+'/.vx'); os.makedirs(HOME)
 def sh(c,**k): return subprocess.run(c,shell=True,cwd=WS,env=ENV,capture_output=True,text=True)
-sh('git init -q .; mkdir -p node_modules/@vzn; for p in vx vx-sandbox; do ln -s /Users/runner/vxsrc/packages/$p node_modules/@vzn/$p; done; echo node_modules >.gitignore')
+sh('git init -q .; mkdir -p node_modules/@vzn; for p in vx vx-sandbox; do ln -s /home/user/vx/packages/$p node_modules/@vzn/$p; done; echo node_modules >.gitignore')
 open(WS+'/package.json','w').write('{"name":"r","private":true,"workspaces":["p/*"]}')
 open(WS+'/.vx/workspace.ts','w').write("import { sandbox } from '@vzn/vx-sandbox'\nexport default { plugins: [sandbox()] }")
 PL={'own':('D','{w}/p/{i}/D'),'root':('../../D{i}','{w}/D{i}'),'rootdeep':('../../x/{i}/D','{w}/x/{i}/D'),'sib':('../s{i}/D','{w}/p/s{i}/D'),'home':('~/t{i}/D','{h}/t{i}/D'),'abs':('{b}/o{i}/D','{b}/o{i}/D')}

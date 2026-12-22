@@ -66,7 +66,7 @@ T=[
 b=tempfile.mkdtemp(prefix='pr',dir='/var/tmp'); ENV['HOME']=b+'/h'; ENV['TMPDIR']=b+'/t'; w=b+'/w'
 for d in('/h','/t','/w/.vx'): os.makedirs(b+d)
 sh=lambda c:subprocess.run(c,shell=True,cwd=w,env=ENV,capture_output=True,text=True)
-sh('git init -q .; git config user.email a@b; git config user.name a; mkdir -p node_modules/@vzn; for p in vx vx-sandbox; do ln -s /Users/runner/vxsrc/packages/$p node_modules/@vzn/$p; done; echo node_modules >.gitignore; echo {} >root.json')
+sh('git init -q .; git config user.email a@b; git config user.name a; mkdir -p node_modules/@vzn; for p in vx vx-sandbox; do ln -s /home/user/vx/packages/$p node_modules/@vzn/$p; done; echo node_modules >.gitignore; echo {} >root.json')
 open(w+'/package.json','w').write('{"name":"r","private":true,"workspaces":["p/*"]}')
 open(w+'/.vx/workspace.ts','w').write("import { sandbox } from '@vzn/vx-sandbox'\nexport default { plugins: [sandbox()] }")
 ok=0

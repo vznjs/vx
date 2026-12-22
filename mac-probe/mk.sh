@@ -1,6 +1,6 @@
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 W=$(mktemp -d); export HOME=$(mktemp -d) NO_COLOR=1; cd "$W"
-git init -q .; git config user.email a@b; git config user.name a; mkdir -p .vx node_modules/@vzn a/src; for p in vx vx-sandbox; do ln -s /Users/runner/vxsrc/packages/$p node_modules/@vzn/$p; done
+git init -q .; git config user.email a@b; git config user.name a; mkdir -p .vx node_modules/@vzn a/src; for p in vx vx-sandbox; do ln -s ${VXSRC:-/home/user/vx}/packages/$p node_modules/@vzn/$p; done
 echo "import { sandbox } from '@vzn/vx-sandbox'
 export default { plugins: [sandbox()] }" >.vx/workspace.ts
 echo node_modules>.gitignore; echo 1 >a/src/x; echo '{"name":"a","type":"module"}'>a/package.json
