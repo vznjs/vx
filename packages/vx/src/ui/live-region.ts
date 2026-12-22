@@ -4,7 +4,7 @@
 // erases the region first, writes its content, then redraws, so the region
 // never interleaves with what scrolls above it.
 
-import { noteWrite, rawBytes } from '../util/index.js'
+import { neverBlock, noteWrite, rawBytes, terminalFull } from '../util/index.js'
 import { ownTerminal, rawWrite } from './shared-terminal.js'
 import { dumbTerminal } from './theme.js'
 
@@ -289,6 +289,8 @@ export function createOutputWriter(
     cancelTrailing()
     let text = ''
     const content = pending.length > 0
+    // Its last frame still waits for the reader.
+    if (!content && terminalFull(stream)) return
     if (content) {
       text = (shown ? eraseSeq() : '') + pending.join('')
       pending.length = 0
@@ -354,6 +356,10 @@ export function createOutputWriter(
 
   // Another writer's chunk lands at once, above the region; the region comes
   // back with the next frame.
+  if ((stream as unknown) === process.stdout) {
+    neverBlock(process.stdout)
+    neverBlock(process.stderr)
+  }
   const release =
     enabled && (stream as unknown) === process.stdout
       ? ownTerminal((put, endsLine) => {

@@ -2119,6 +2119,12 @@ A reader that leaves does not change the code:
 - The output after that point goes nowhere: `EPIPE`, on stdout or
   stderr, is not an error vx reports.
 
+A terminal nobody reads for a while (a closed browser tab, a stalled SSH
+link) does not hold a run or a watch back:
+
+- After 5 s vx builds on, and keeps up to 8 MiB of output for a reader that comes back.
+- A finished run waits there until its output is read. Ctrl-C or `SIGTERM` ends it.
+
 Any other refusal of stdout (`ENOSPC`, `EIO`) is one:
 
 - vx prints `vx: write error on stdout: <error>` on stderr once.

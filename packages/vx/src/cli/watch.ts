@@ -38,7 +38,7 @@ import { type CliLoadOptions, discoverCliProjects, loadCliWorkspace } from './wo
 import { resolveSetting } from '../settings.js'
 import { lockedExtras } from './watch-filter.js'
 import { watchCycle } from './watch-cycle.js'
-import { startedIgnoring, UserError } from '../util/index.js'
+import { startedIgnoring, stopForNoReader, UserError } from '../util/index.js'
 import * as ui from '../ui/index.js'
 import { sayNotice } from '../ui/index.js'
 import { sweepConfigs, watchedProjects } from './watch-set.js'
@@ -135,6 +135,7 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
   // `on`, not `once`: a second signal during the teardown is absorbed (an
   // abort is once), where `once` left it to Bun's default, exit 130 with
   // the cycle's children mid-grace.
+  stop.signal.addEventListener('abort', stopForNoReader)
   // Started deaf to it (`vx watch … &` in a script): it stays so.
   if (!startedIgnoring('SIGINT')) process.on('SIGINT', () => stop.abort('SIGINT'))
   // Said once the loop is down, the last line: written as the signal

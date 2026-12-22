@@ -267,6 +267,7 @@ src/util/task-id.ts
 src/util/timing.ts
 src/util/ulid.ts
 src/util/umask.ts
+src/util/unread-terminal.ts
 src/util/verbs.ts
 src/util/which.ts
 src/util/write-file.ts
@@ -462,6 +463,7 @@ types/util/task-id.d.ts
 types/util/timing.d.ts
 types/util/ulid.d.ts
 types/util/umask.d.ts
+types/util/unread-terminal.d.ts
 types/util/verbs.d.ts
 types/util/which.d.ts
 types/util/write-file.d.ts

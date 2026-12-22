@@ -187,10 +187,12 @@ async function main(): Promise<void> {
  * signal's handler exits by itself, with the signal's code.
  */
 async function exitOnceFlushed(): Promise<void> {
-  if ((await import('./util/index.js')).exitClaimedBySignal()) return
+  const { exitClaimedBySignal, terminalsWritten } = await import('./util/index.js')
+  if (exitClaimedBySignal()) return
   // One macrotask: a floating rejection is reported after the microtasks
   // drain, and its handler above sets the code and writes its line.
   await new Promise((resolve) => setImmediate(resolve))
+  await terminalsWritten()
   let open = 2
   const ended = (): void => {
     if (--open === 0) process.exit()
