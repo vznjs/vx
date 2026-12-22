@@ -4099,8 +4099,8 @@ workflow `npm.yml`, environment left blank. Do this for:
 Each platform package carries `LICENSE` and `THIRD_PARTY_NOTICES.txt`:
 the binary embeds Bun and npm code whose licenses must travel with it.
 
-The plugins ship as the TypeScript source Bun runs, at the release's
-version, with `@vzn/vx` as a peer on the same minor (`^<version>`).
+The plugins ship as the TypeScript source Bun runs, beside the type files
+the release makes from it (`types/`), at the release's version, with `@vzn/vx` as a peer on the same minor (`^<version>`).
 
 <details class="vx-deeper" data-level="3">
 <summary><span class="vx-deeper-badge vx-deeper-details">Details</span> <span class="vx-deeper-title">Every rule</span></summary>
@@ -4446,10 +4446,9 @@ pnpm add @vzn/vx@0.0.2 @vzn/vx-otel@0.0.2 --save-dev
 - Another project that pins `@vzn/vx` or a plugin itself gets the new
   version in its own `package.json`, its `^` or `~` kept.
 - That happens before the install: `pins set in apps/web/package.json`.
-- The versions are pinned, so a manager's minimum release age refuses a
-  release too young rather than mixing releases. Yarn 4's default is a day.
-- That error names the setting that lets `@vzn/*` in. Under Yarn:
-  `npmPreapprovedPackages: ['@vzn/*']` in `.yarnrc.yml`.
+- The versions are pinned, so pnpm's `minimumReleaseAge` refuses a
+  release too young rather than mixing releases.
+- That error names `minimumReleaseAgeExclude`.
 - Under pnpm, a plain `pnpm install` follows. pnpm's `add` can leave a
   peer set linked that the lockfile it wrote no longer names.
 - The lockfile plugin refuses such a tree.

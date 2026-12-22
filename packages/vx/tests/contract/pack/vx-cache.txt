@@ -3,3 +3,4 @@ README.md
 index.ts
 package.json
 src/index.ts
+types/index.d.ts

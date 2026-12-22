@@ -17,3 +17,4 @@ src/syml.ts
 src/yarn-builtin.ts
 src/yarn-settings.ts
 src/yarn.ts
+types/index.d.ts

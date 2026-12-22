@@ -35,3 +35,14 @@ src/wire-host.ts
 src/wire-thread.ts
 src/wire.ts
 src/worker.ts
+types/docker.d.ts
+types/github.d.ts
+types/gitlab.d.ts
+types/index.d.ts
+types/init.d.ts
+types/plan/advise.d.ts
+types/plan/index.d.ts
+types/plan/model.d.ts
+types/plan/planner.d.ts
+types/plan/replay.d.ts
+types/plugin.d.ts

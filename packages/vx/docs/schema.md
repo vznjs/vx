@@ -119,8 +119,9 @@ refused. `vx lock` evaluates it once, from the workspace root.
 - Either form is fine: vx reads the object.
 - `@vzn/vx/config` is the schema alone (`src/config.ts`, which imports
   nothing). Your type checker checks that one file.
-- `@vzn/vx` instead would walk core's Bun-only sources and fail without
-  `@types/bun`.
+- `@vzn/vx` and every plugin package ship type files (`types/`), so your
+  type checker never walks their Bun source. With `skipLibCheck: true` no
+  `@types/bun` is needed.
 - `moduleResolution: "node"` (node10): `@vzn/vx/config` resolves under
   it, as under every other mode.
 - `tsconfig.json` with no `include` takes every `.ts` beside it,
