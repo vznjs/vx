@@ -1092,17 +1092,24 @@ describe('planRun() — unresolved requests', () => {
 
 // A server shared by many tasks: the dependents map copied each list it
 // grew, k²/2 element copies for k dependents of one task.
+// The growth, not a time: a busy CI runner took past a fixed 5 s.
 it('plans a server behind 60,000 restorable tasks in linear time', async () => {
-  const specs: NodeSpec[] = [{ id: 'p#serve' }]
-  for (let i = 0; i < 60_000; i++) specs.push({ id: `p#t${i}`, deps: ['p#serve'] })
-  const nodes = makeNodes(specs)
-  const serve = nodes.get('p#serve')! as { requested: boolean; config: { exec?: object } }
-  serve.requested = false
-  serve.config.exec = { command: 'serve', persistent: true }
-  const restorable = new Set(specs.slice(1).map((s) => s.id))
-  const cpu = cpuClock()
-  const p = await planUnit({ nodes, cache: stubCache(() => 'local').layer, restorable })
-  const ms = cpu()
-  expect(statusById(p)['p#serve']).toBe('not-started')
-  expect(ms).toBeLessThan(5_000)
+  const plan = async (tasks: number): Promise<number> => {
+    const specs: NodeSpec[] = [{ id: 'p#serve' }]
+    for (let i = 0; i < tasks; i++) specs.push({ id: `p#t${i}`, deps: ['p#serve'] })
+    const nodes = makeNodes(specs)
+    const serve = nodes.get('p#serve')! as { requested: boolean; config: { exec?: object } }
+    serve.requested = false
+    serve.config.exec = { command: 'serve', persistent: true }
+    const restorable = new Set(specs.slice(1).map((s) => s.id))
+    const cpu = cpuClock()
+    const p = await planUnit({ nodes, cache: stubCache(() => 'local').layer, restorable })
+    const ms = cpu()
+    expect(statusById(p)['p#serve']).toBe('not-started')
+    return ms
+  }
+  await plan(15_000) // warm-up: the first plan is a third slower
+  const small = await plan(15_000)
+  // Four times the tasks: 3.2 times the work, 7.6 when each step copies the list.
+  expect((await plan(60_000)) / small).toBeLessThan(5.5)
 }, 60_000)

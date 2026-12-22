@@ -92,7 +92,7 @@ Nothing is guessed. If a file is not in `inputs`, it is not part of
 the key. See [Tasks](../../docs/tasks/) and
 [Explicit over magical](../explicit-over-magical/).
 
-## The sandbox proves the inputs
+## The sandbox shows what a task reads
 
 Leave `README.md` out of the sandbox and the task cannot see it. The
 run fails and prints the fix:
@@ -124,7 +124,7 @@ A failed task is never cached, so the mistake never reaches the cache.
 The sandbox runs on Linux and macOS.
 
 [Sandboxing](../../docs/sandboxing/) covers every grant.
-[The sandbox catches the input you forgot to declare](../the-sandbox/)
+[The sandbox names every file you did not grant](../the-sandbox/)
 shows more cases.
 
 ## A cache that says why
@@ -228,7 +228,7 @@ On real repositories, each tool on its own native config:
 | vueuse/vueuse, cold build | %bench.real.vueuse.cold.vx% | %bench.real.vueuse.cold.rival% |
 | create-t3-turbo, nothing changed | %bench.real.create-t3-turbo.noop.vx% | %bench.real.create-t3-turbo.noop.rival% |
 
-<small>[Real repos](../../compare/real-repos/) · each row's commit, machine and date on that page</small>
+<small>[Real repos](../../compare/real-repos/) · each row's commit, machine and date on that page · most of solid's difference is one script vx's config runs as a single command</small>
 
 ## Thousands of projects, still quick
 

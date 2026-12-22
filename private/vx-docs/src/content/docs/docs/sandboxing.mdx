@@ -1,6 +1,6 @@
 ---
 title: Sandboxing
-description: Run a task where only the workspace files you declared exist, so an undeclared input cannot hide in the cache.
+description: Run a task where only the workspace files you grant exist, so a read you did not expect fails the task and is named.
 ---
 
 import Diagram from '../../../components/guide/diagram/Diagram.astro'
@@ -120,16 +120,16 @@ build: {
 
 <RunTable
   rows={[
-    { task: '@demo/ui#build', status: 'failed', ms: 928, violations: ['access(/repo/packages/ui/public) = -1 ENOENT'], fix: "exec.sandbox.allow: { read: ['public'] }" },
+    { task: '@demo/ui#build', status: 'failed', ms: 928, violations: ['mkdir(/repo/packages/ui/node_modules/.vite) = a write no grant covers', 'access(/repo/packages/ui/public) = -1 ENOENT'], fix: "exec.sandbox.allow: { read: ['public'], write: ['node_modules/.vite/'] }" },
   ]}
 />
 
-Vite built, then looked for `public/`: it copies those files into `dist/`. Grant it.
+Vite looked for `public/`, which it copies into `dist/`, and for a lock folder of its own. Grant both.
 
 </Frame>
 <Frame title="4. Every file accounted for">
 
-```ts title="packages/ui/vx.config.ts" ins={9}
+```ts title="packages/ui/vx.config.ts" ins={9,14}
 build: {
   exec: {
     command: 'vite build',
@@ -143,6 +143,7 @@ build: {
         ],
         write: [
           'dist/',
+          'node_modules/.vite/',
           'node_modules/.vite-temp/',
         ],
       },

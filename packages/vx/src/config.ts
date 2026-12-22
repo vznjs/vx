@@ -191,7 +191,7 @@ export interface CacheSettings {
    * first, then each remote in declared order.
    */
   policy?: string
-  /** Which remote hits land on disk: `all` (the default), only the requested tasks' (`toplevel`), or `none`. */
+  /** Which outputs of a remotely run task land here: `all` (the default), only the requested tasks' (`toplevel`), or `none`. */
   download?: 'all' | 'toplevel' | 'none'
   /**
    * Which runs keep a failed task's log and leftover outputs in the

@@ -54,6 +54,8 @@ Nothing is deleted. Every task is a hit with its outputs already in place, so th
 | Restore from cache | %bench.real.solid.restore.vx% | %bench.real.solid.restore.rival% |
 | Nothing changed | %bench.real.solid.noop.vx% | %bench.real.solid.noop.rival% |
 
+vx's config runs solid's `types` steps as one command; Turborepo runs the script as shipped, which starts a package manager per step. Most of the cold build's difference is that.
+
 Run %bench.real.solid.date% on %bench.real.solid.machine%, against %bench.real.solid.tool%.
 
 <Takeaway>read solid's result: a cold build of %bench.real.solid.cold.vx% on vx against %bench.real.solid.cold.rival% on %bench.real.solid.rival%.</Takeaway>

@@ -239,7 +239,7 @@ Pick a file. The tasks light up as `vx pipeline pr` ran them:
 
 <AffectedPicker />
 
-Two steps decide. **Affected** picks the tasks; then the **cache** skips each one whose inputs did not change.
+Two steps decide. **Affected** picks the tasks the edit reaches; the **cache** answers those they wait on.
 
 <Quiz q="A pull request edits packages/ui/src/index.ts. Does @demo/web#test run?">
   Yes. `@demo/web#test` depends on `@demo/ui#build` (`^build`), and that build is affected. Only
@@ -297,6 +297,65 @@ Never edit the lock by hand:
 </Steps>
 
 `vx lock` also rewrites `.vx/dependencies.lock` and each `vx.lock.json`, so their conflicts go away too.
+
+### Let a bot's pull request pass
+
+Dependabot and hosted Renovate change the lockfile but cannot run `vx lock`, so the check fails. This workflow runs it on their branches and pushes the result:
+
+```yaml title=".github/workflows/relock.yml" mark={15-16,28-34}
+name: Relock
+on:
+  push:
+    branches: ['dependabot/**', 'renovate/**']
+permissions:
+  contents: read
+jobs:
+  lock: # runs the new dependencies' code, so it holds no token
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+      - run: npm ci --ignore-scripts
+      - run: ./node_modules/.bin/vx lock
+      - run: git diff --binary > relock.patch
+      - uses: actions/upload-artifact@v4
+        with: { name: relock, path: relock.patch }
+  push: # runs nothing from the branch
+    needs: lock
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: relock, path: ../relock }
+      - env:
+          TOKEN: ${{ secrets.RELOCK_TOKEN }}
+        run: |
+          test -s ../relock/relock.patch || exit 0
+          git apply --include='.vx/*.lock' --include='*vx.lock.json' ../relock/relock.patch
+          git config user.name relock && git config user.email relock@users.noreply.github.com
+          git commit -am 'build(deps): vx lock [dependabot skip]'
+          git push "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" "HEAD:$GITHUB_REF"
+```
+
+- **`RELOCK_TOKEN`** is a fine-grained token that may write this repository's contents. A push with the job's own token starts no CI.
+- Save it under both **Dependabot** secrets and **Actions** secrets: a run Dependabot starts reads only the first.
+- `[dependabot skip]` lets Dependabot [rebase over the commit](https://docs.github.com/en/code-security/dependabot/working-with-dependabot/managing-pull-requests-for-dependency-updates).
+- For Renovate, add `relock@users.noreply.github.com` to its [`gitIgnoredAuthors`](https://docs.renovatebot.com/configuration-options/).
+
+<Aside type="caution">
+  `vx lock` runs your configs with the new dependencies, before anyone reviewed them. Keep the token
+  out of that job, as here. A fork's branch never starts this workflow.
+</Aside>
+
+### Keep a release pull request green
+
+A release tool that bumps versions can change the lockfile too. End its version script with the lock:
+
+```json title="package.json"
+"version": "changeset version && npm install --package-lock-only && vx lock"
+```
 
 ### Stop a pull request at the first failure
 

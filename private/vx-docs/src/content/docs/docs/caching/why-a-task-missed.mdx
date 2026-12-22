@@ -113,8 +113,8 @@ A cached task whose verdict starts `never cached` depends on a task with no `inp
 `vx why` says the key did not move, so the file you changed is not an input. Add it to `inputs.files` and run `vx lock`.
 
 <Aside type="tip" title="Find the missing input for good">
-  Add [`exec.sandbox`](../../sandboxing/) to the task. A read outside its inputs fails the task and
-  names the file.
+  Add [`exec.sandbox`](../../sandboxing/) to the task. Grant only the files its `inputs`
+  list: a read of any other fails the task and names the file. Add that file to both.
 </Aside>
 
 ### Ask about an older run
@@ -190,5 +190,5 @@ Every verdict line vx prints: [Caching](../../caching/#the-key-changed). The com
 </Deeper>
 
 <NextStep href="../../sandboxing/" title="Sandboxing">
-  Make vx prove a task reads only what its inputs list, so a missed input fails loudly.
+  Run a task where only the files you grant exist, so a read you forgot fails loudly.
 </NextStep>

@@ -80,11 +80,11 @@ names the path.
 - `cache` is opt-in. No block, no cache, no default globs.
 - `dependsOn` is explicit. `^task` skips a package without that task.
 - Past the essential allowlist every task gets (`PATH`, `HOME`, `CI`,
-  `NODE_OPTIONS` and a few more), env reaches a task only through
-  `exec.env`.
+  `NODE_OPTIONS` and a few more), a variable reaches a task only when
+  its config names it.
 - A variable that only has to be present goes under `passThrough`. One
-  that changes the output also goes under `inputs.env`, which puts it in
-  the key.
+  that changes the output goes under `inputs.env`, which passes it and
+  puts it in the key.
 - The sandbox reads nothing from `cache`. What a task may *touch* and
   what *changes its key* are separate lists.
 

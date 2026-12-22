@@ -152,6 +152,10 @@
 .sl-markdown-content :is(strong, b) {
   color: var(--vx-fg);
 }
+/* A marked file's name takes its box's own text colour. */
+.sl-markdown-content .tree-entry .highlight strong {
+  color: inherit;
+}
 
 /* Inline code is quiet: text colour in mono on a faint chip, no frame. A
    green framed chip on every path made most lines carry two or three bright

@@ -95,7 +95,7 @@ vx show @demo/admin#test
   ]}
 />
 
-No `vx.config.ts` names `test`. Your plugin wrote it, and `npm()` added `package.json`, as it does for every task.
+No `vx.config.ts` names `test`. Your plugin wrote it.
 
 </Frame>
 <Frame title="4. Run it">
@@ -426,20 +426,36 @@ export default defineWorkspace({ plugins: [vxHistory()] })
 
 On CI it shares timings through a [history server](../servers/history/). Without one, `vxHistory({ file: '.vx-timings.json' })` keeps them in a file.
 
-### Key on a tool's major version
+### Key on a tool's version
+
+This needs no plugin: the config runs the command and keys on what it prints.
+
+```ts title="vx.config.ts"
+build: {
+  exec: { command: 'node build.js' },
+  inputs: { files: ['src/**', 'build.js'], runtime: ['node -v'] },
+  outputs: { files: ['dist/**'] },
+  cache: true,
+},
+```
+
+Another Node builds again. Do not read `process.version` in a config or a plugin: vx runs on Bun, so that is Bun's answer, not your Node's.
+
+### Key on what your plugin knows
+
+`key` returns names and values that join the task's key:
 
 ```ts
 import { definePlugin, type VxPlugin } from '@vzn/vx'
 
-export function nodeMajor(): VxPlugin {
-  const major = process.versions.node.split('.')[0]!
-  return definePlugin(import.meta, { key: () => ({ 'node-major': major }) })
+export function release(name: string): VxPlugin {
+  return definePlugin(import.meta, { key: () => ({ release: name }) })
 }
 ```
 
 [`@vzn/vx-lockfile`](../../docs/lockfiles/) keys each project on its own dependencies with `key` and `fingerprint`.
 
-<Takeaway>keep two tasks apart, start the long ones first and key on a tool's version.</Takeaway>
+<Takeaway>keep two tasks apart, start the long ones first and add to a task's key.</Takeaway>
 
 </Deeper>
 
@@ -509,11 +525,13 @@ export function taskLog(): VxPlugin {
       })
     },
     teardown() {
-      if (lines.length > 0) console.log(lines.join('\n'))
+      if (lines.length > 0) console.log(lines.splice(0).join('\n'))
     },
   })
 }
 ```
+
+Under `vx watch` a plugin lives across runs, so `splice(0)` empties the list for the next one.
 
 Don't write a task's inputs in `setup`: vx read them before it ran, so this run may restore outputs of the old file. Generate a source in a task its readers depend on.
 
@@ -706,8 +724,12 @@ export function durations(): VxPlugin {
   return definePlugin(import.meta, {
     commands: {
       durations: {
-        description: 'print how often each task ran and its median time',
+        description: 'print how often each named task ran and its median time',
         async run(argv, ctx) {
+          if (argv.length === 0) {
+            console.error('name a task: vx durations @demo/web#test')
+            return 2
+          }
           const cache = Cache.inspect(ctx.cacheDir) // read-only
           try {
             const table = await localHistory(cache).loadFor(argv)
@@ -726,7 +748,7 @@ export function durations(): VxPlugin {
 }
 ```
 
-<TimeBars title={'vx durations'}
+<TimeBars title={'vx durations @demo/ui#test @demo/web#test'}
   bars={[
     { name: '@demo/ui#test', ms: 724, note: '10 runs · p50 724 ms' },
     { name: '@demo/web#test', ms: 751, note: '10 runs · p50 751 ms' },
@@ -806,10 +828,15 @@ The first plugin returning a `Logger` draws; the rest are not asked. Its `ctx` h
 
 <Diagram {...executorChoice} />
 
-This one runs every `e2e` task under `nice`. Look at three lines: `accepts` picks the tasks, `detached` gives the shell its own process group, and `req.signal` stops it:
+This one runs every `e2e` task under `nice`. Look at four lines:
+
+- `accepts` picks the tasks
+- `withForwardArgs` adds what you typed after `--`
+- `detached` gives the shell its own process group
+- `req.signal` stops it
 
 ```ts
-import { definePlugin, type ExecuteResult, type VxPlugin } from '@vzn/vx'
+import { definePlugin, withForwardArgs, type ExecuteResult, type VxPlugin } from '@vzn/vx'
 
 export function nice(): VxPlugin {
   return definePlugin(import.meta, {
@@ -818,14 +845,29 @@ export function nice(): VxPlugin {
       accepts: (task) => task.taskId.endsWith('#e2e'),
       async execute(req): Promise<ExecuteResult> {
         const started = performance.now()
-        const child = Bun.spawn(['nice', 'sh', '-c', req.command, 'sh', ...req.forwardArgs], {
+        const violations: ExecuteResult['violations'] = []
+        if (req.signal?.aborted) {
+          return { exitCode: 143, durationMs: 0, stdout: '', stderr: '', violations }
+        }
+        // the words after `--`, quoted as vx quotes them
+        const command = withForwardArgs(req.command, req.forwardArgs)
+        const child = Bun.spawn(['nice', 'sh', '-c', command], {
           cwd: req.cwd,
           env: { ...req.env, ...req.envDefine },
           stdout: 'pipe',
           stderr: 'pipe',
           detached: true, // its own process group, so a stop reaches what the shell starts
         })
-        const stop = () => process.kill(-child.pid, 'SIGTERM')
+        const kill = (signal: NodeJS.Signals) => {
+          try {
+            process.kill(-child.pid, signal)
+          } catch {} // already gone
+        }
+        let late: Timer | undefined
+        const stop = () => {
+          kill('SIGTERM')
+          late = setTimeout(kill, 1000, 'SIGKILL') // vx waits 2 s
+        }
         req.signal?.addEventListener('abort', stop, { once: true })
         const drain = async (from: ReadableStream<Uint8Array>, to: (s: string) => void) => {
           const text = new TextDecoder()
@@ -842,7 +884,9 @@ export function nice(): VxPlugin {
           drain(child.stderr, req.onStderr),
         ])
         const exitCode = await child.exited
-        return { exitCode, durationMs: performance.now() - started, stdout, stderr, violations: [] }
+        req.signal?.removeEventListener('abort', stop)
+        clearTimeout(late)
+        return { exitCode, durationMs: performance.now() - started, stdout, stderr, violations }
       },
     }),
   })
@@ -850,6 +894,8 @@ export function nice(): VxPlugin {
 ```
 
 Stop on `req.signal` (Ctrl-C or `exec.timeout`), and stop the shell's children too: vx cannot reach them.
+
+`vx init --plugin executor` writes a plugin like this one, with its tests.
 
 <Takeaway>run chosen tasks anywhere you can start a command.</Takeaway>
 

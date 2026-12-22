@@ -242,6 +242,10 @@ export default defineConfig({
       // Release notes rank below the docs they announce:
       // src/plugins/release-search.ts.
       pagefind: {
+        // A flag stands once in a long verb page's table: by default the
+        // short posts that mention it came first (2026-12-22: 14 of 42
+        // flags had their page in the first three results, 23 with this).
+        ranking: { pageLength: 0.1, termFrequency: 0.1, termSimilarity: 9 },
         mergeIndex: [{ bundlePath: `${root}${RELEASES_BUNDLE}/`, indexWeight: 0.1 }],
       },
     }),

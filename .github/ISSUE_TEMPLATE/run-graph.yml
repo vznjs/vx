@@ -10,7 +10,7 @@ body:
     id: graph
     attributes:
       label: profile.jsonl
-      description: Drag the file here, or paste its lines.
+      description: Paste its lines, or zip the file and drag the zip here. GitHub takes no `.jsonl` file.
     validations:
       required: true
   - type: textarea

@@ -155,8 +155,8 @@ export interface DefaultLogger extends Logger {
 /**
  * The default logger's per-task output policy, from `--output-logs`, else a
  * CI (`ciProvider`: any CI variable on), else the CLI's flow: full: frames for executed work, one-liners
- * for quiet hits; CI's and the programmatic default. errors-only: only failed
- * tasks print. none: no per-task output. hash-only: one line per task (outcome,
+ * for quiet hits; the programmatic default. errors-only: only failed
+ * tasks print; CI's default. none: no per-task output. hash-only: one line per task (outcome,
  * id, key), Turbo's parity; the summary still renders. focused: requested nodes
  * stream raw, live; dependencies are silent unless they fail. broad: a
  * `success` line per executed task, frames for failures, silent hits.

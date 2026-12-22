@@ -239,7 +239,7 @@ A collector that never answers holds nothing either. At the end of the run, ever
 
 The env var alone exports nothing: declare `otel()` in `.vx/workspace.ts`. Setting `OTEL_EXPORTER_OTLP_ENDPOINT` without the plugin sends nothing.
 
-Telemetry only observes. It can never change, slow, or fail a run: every export is buffered, time-bounded, and swallows errors.
+Telemetry only observes. It can never change or fail a run: every export is buffered, time-bounded, and swallows errors. A slow collector holds the end of the run for 3 s at most.
 
 A collector shedding load (`429`, `502`, `503`, `504`, or a dropped connection) is retried twice, inside the end-of-run deadline.
 

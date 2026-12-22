@@ -94,10 +94,10 @@ curl http://localhost:8080/v1/capabilities   # Workers: your workers.dev URL
 ```
 
 ```json
-{"maxUploadTimings":10000,"maxQueryHashes":10000,"maxQueryRefs":8}
+{"code":"unauthorized","message":"no bearer token"}
 ```
 
-Those are its limits: the server is up. Put HTTPS in front of it.
+That refusal says the server is up: only a CI job's token gets past it. With `READ_ACCESS=public` it answers its limits instead. Put HTTPS in front of it.
 
 <Takeaway>run a history server on Cloudflare, Bun or Docker.</Takeaway>
 

@@ -21,7 +21,6 @@ export default {
       'core.js.map',
       'core.d.ts',
       'core.d.ts.map',
-      '.tsbuildinfo',
     ]),
   },
 }

@@ -25,6 +25,8 @@ Here is the same `build` task, before and after:
   "dependsOn": ["^build"],
   "inputs": [
     "src/**",
+    "public/**",
+    "index.html",
     "vite.config.ts"
   ],
   "outputs": ["dist/**"]
@@ -41,6 +43,8 @@ build: {
   inputs: {
     files: [
       'src/**',
+      'public/**',
+      'index.html',
       'vite.config.ts',
       'package.json',
     ],
@@ -93,10 +97,10 @@ Those flags make Turborepo slower here, by about 0.1 to 0.2 s of a nothing-chang
 
 | You want | Turborepo | vx |
 | --- | --- | --- |
-| A task to re-run on change | Hashes every tracked file in the package | Hashes the files you list in `inputs.files` |
+| A task to re-run on change | Hashes every file in the package that git does not ignore | Hashes the files you list in `inputs.files` |
 | Clean outputs after a hit | Adds the cached files; old files stay | Puts back exactly the cached files |
 | Config changes to count | Static JSON | Your TypeScript is evaluated, then hashed |
-| Proof a task reads only its inputs | No file sandbox | Opt-in [sandbox](../../docs/sandboxing/), free and local |
+| A task kept to the files you allow | No file sandbox | Opt-in [sandbox](../../docs/sandboxing/), free and local |
 
 Watch the second row when you switch: a file left in `dist/` by an older build is gone after a vx hit.
 
@@ -122,14 +126,14 @@ So a pull request reads main's entries and never writes them. The [security mode
 | Feature | vx | Turborepo |
 | --- | --- | --- |
 | Config | TypeScript, evaluated into the cache key | JSON (`turbo.json`), static |
-| Default inputs | None: you declare `inputs.files` | Every tracked file in the package |
+| Default inputs | None: you declare `inputs.files` | Every file in the package that git does not ignore |
 | Outputs on run and restore | Exactly the cached files: no stale file survives a hit | Additive: stale files survive |
 | Task sandbox | Free and local, opt-in per task (Linux, macOS) | Its docs describe no file sandbox |
 | Clean-tree hashing | No source reads: git index OIDs | git OIDs |
 | Daemon | None | None for `turbo run` (2.8.11 and later) |
 | Remote cache | Your own server (`vxCache()`), Turbo's wire (`turboCache()`), Nx's, or Bazel REAPI | Vercel's `/v8/artifacts`, hosted or your own |
 | Tasks on other machines | [Distributed task execution](../../docs/distributed-task-execution/) over workers your CI starts | None built in |
-| Plugins | Every stage of a run, 16 hooks; core applies none | Its docs describe no plugin surface |
+| Plugins | Every stage of a run, 17 hooks; core applies none | Its docs describe no plugin surface |
 | Why a task missed | `vx why` names the file, env var or upstream that moved | `--summarize` shows hashes, not the diff |
 | Watch mode | `vx watch <task>` | `turbo watch` |
 | Prune for Docker | No equivalent | `turbo prune` |
@@ -145,7 +149,7 @@ Every row is held in [vx vs Turborepo vs Nx](../../comparison/), which links eac
 
 Pick Turborepo if one of these decides it for you:
 
-- **Caching before anyone writes an input list.** Turborepo hashes every tracked file by default ([`inputs`](https://turborepo.com/docs/reference/configuration#inputs)). With vx, keeping inputs right is your job.
+- **Caching before anyone writes an input list.** Turborepo hashes every file git does not ignore by default ([`inputs`](https://turborepo.com/docs/reference/configuration#inputs)). With vx, keeping inputs right is your job.
 - **A stable release with a [support policy](https://turborepo.com/docs/support-policy).** vx is alpha: 0.0.x on npm.
 - **A terminal UI and import checks.** Both ship in Turborepo. vx streams plain blocks and leaves source imports to your linter.
 - **`turbo prune` for Docker images.** vx has no equivalent.
@@ -183,7 +187,7 @@ export default {
     build: {
       exec: { command: 'vite build' },
       dependsOn: ['^build'],
-      inputs: { files: ['src/**', 'vite.config.ts', 'package.json'] },
+      inputs: { files: ['src/**', 'public/**', 'index.html', 'vite.config.ts', 'package.json'] },
       outputs: { files: ['dist/**'] },
       cache: true,
     },
@@ -195,8 +199,8 @@ export default {
       cache: true,
     },
     lint: {
-      exec: { command: 'oxlint' },
-      inputs: { files: ['src/**', 'package.json'] },
+      exec: { command: 'oxlint src' },
+      inputs: { files: ['src/**', 'package.json'], workspaceFiles: ['.oxlintrc.json'] },
       outputs: { files: [] },
       cache: true,
     },
@@ -230,7 +234,7 @@ vx stores its own entries there. Turborepo cannot read them, and vx does not rea
 
 ### Your Turbo flags
 
-`vx run` takes each Turbo flag as it is (`--filter`, `--affected`, `--concurrency`), rewrites it to vx's spelling, or refuses it and names the vx way. None is dropped in silence.
+`--filter`, `--affected` and `--concurrency` are the same. vx has its own [flags](../../cli/run/) for the rest, and refuses an unknown one: none is dropped in silence.
 
 </Deeper>
 

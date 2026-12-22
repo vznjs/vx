@@ -42,7 +42,6 @@ export const turbo: Adapter = {
     'dependency-inputs-off':
       'A dependency’s hash always keys its dependants: no task orders a dependency without it.',
     sandbox: 'Turborepo keeps no task from files, network or home it never declared.',
-    'select-tag': 'A filter picks by name, directory or change; packages carry no tags.',
     'report-cpu':
       'The run summary (`--summarize`) gives a task’s start and end, never its CPU time.',
     'report-memory': 'The run summary gives no task’s peak memory.',
@@ -110,12 +109,25 @@ export const turbo: Adapter = {
         }
       }
     }
+    // A package's tags sit in its own turbo.json, the root's in the root's.
+    for (const [name, p] of Object.entries(ws.projects)) {
+      if (!p.tags || name === rootName) continue
+      await writeFile(
+        path.join(dir, projectDir(name, p), 'turbo.json'),
+        JSON.stringify({ extends: ['//'], tags: p.tags, tasks: {} }),
+      )
+    }
+    const rootTags = rootName === undefined ? undefined : ws.projects[rootName]!.tags
     // A bare task name in a run or a `^` dependency needs a root entry too.
     for (const p of Object.values(ws.projects))
       for (const t of Object.keys(p.tasks ?? {})) tasks[t] ??= { dependsOn: [], outputs: [] }
     await writeFile(
       path.join(dir, 'turbo.json'),
-      JSON.stringify({ futureFlags: TURBO_FUTURE_FLAGS, tasks }, null, 2),
+      JSON.stringify(
+        { futureFlags: TURBO_FUTURE_FLAGS, ...(rootTags ? { tags: rootTags } : {}), tasks },
+        null,
+        2,
+      ),
     )
     return []
   },

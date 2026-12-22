@@ -16,12 +16,13 @@ describe('dependsOn picker', () => {
     expect(waitsOn(entry)).toEqual({ ok: true, tasks })
   })
 
-  it.each(['*', '^*', '!lint', 'build', 'api#lint', 'nope#build', 'deploy', '^ui#build', ''])(
-    '%p is refused',
-    (entry) => {
-      expect(waitsOn(entry).ok).toBe(false)
-    },
-  )
+  it.each([
+    ...['*', '^*', '**', '!lint', 'build', 'api#lint', 'nope#build', 'deploy', '^ui#build', ''],
+    // Said to wait for the matching tasks, or to start at once (2026-12-22).
+    ...['ui#*', 'ui#t*', 'web#gen-*', '^nope'],
+  ])('%p is refused', (entry) => {
+    expect(waitsOn(entry).ok).toBe(false)
+  })
 })
 
 describe('output rule', () => {

@@ -101,14 +101,15 @@ The first run of a tool often reaches further than you guessed. vx stops it and 
   ]}
 />
 
-Copy the `fix:` line into the task, `vx lock`, run again:
+Copy the `fix:` line into the task, `vx lock`, run again. Vite writes to two folders of its own:
 
-```ts mark={5}
+```ts mark={6-7}
 sandbox: {
   allow: {
     read: ['.'],
     write: [
       'dist/',
+      'node_modules/.vite/',
       'node_modules/.vite-temp/',
     ],
   },
@@ -143,7 +144,7 @@ A config is TypeScript: build the block once and reuse it.
 ```ts
 const box = (write: string[]) => ({ allow: { read: ['.'], write } })
 
-build: { exec: { command: 'vite build', sandbox: box(['dist/', 'node_modules/.vite-temp/']) } },
+build: { exec: { command: 'vite build', sandbox: box(['dist/', 'node_modules/.vite/', 'node_modules/.vite-temp/']) } },
 test: { exec: { command: 'vitest run', sandbox: box([]) } },
 ```
 

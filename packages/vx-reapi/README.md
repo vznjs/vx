@@ -252,7 +252,7 @@ it.
   copy, and the fix never comes back. Give it `exec.remote: false`.
 - The input root holds the files the key hashed, and the outputs below it.
 - Core keys no package file. So a project's `package.json` is in the root
-  only as a listed input (`@vzn/vx-lockfile` lists it on every cached task).
+  only as a listed input.
 - A file over 1 MiB is hashed as it streams past, and held by path, not its
   bytes.
 - So an action's inputs cost a buffer, not their size, while it waits on
@@ -792,14 +792,11 @@ alike.
 - They read the same on every machine, so they are safe in the action
   identity. They are already in the vx cache key.
 - **`inputs.env`**: the values this machine resolved for those names.
-- They are sent for each name the task's local child would get too (it is
-  also in `exec.env.passThrough`).
+- They are sent for each name the task's local child gets.
 - They are in the vx cache key by definition, so a change to one already
   produces a different action.
-- A name unset here, or one the config only tracks, is left out of the
-  `Command`. So the worker sees what a local run would.
-- Shipping a tracked-only value would run the worker on something a local
-  run never saw, under the same key.
+- A name unset here is left out of the `Command`. So the worker sees what
+  a local run would.
 - A `define` wins over an `inputs.env` entry of the same name: it is the
   more explicit statement of intent.
 

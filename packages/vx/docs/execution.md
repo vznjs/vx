@@ -57,7 +57,7 @@ terminal and a task succeeding or failing. Read it alongside
  │       expansion never escapes the closure); one staged load,
  │       loadProjects, shared with every reading verb. A run's configs
  │       load from .vx/projects.lock — no evaluation (a config file
- │       edited since this machine's vx lock refuses; vx lock --check
+ │       edited since vx lock runs as locked; vx lock --check
  │       is the audit), frozen-env
  │       semantics; a missing lock or entry is a hard UserError. The
  │       verbs that evaluate (vx lock, the readers) use
@@ -216,7 +216,7 @@ terminal and a task succeeding or failing. Read it alongside
  │       outcomes. No spawn, no I/O. Wallclock = 0.
  │
  │    B. PERSISTENT — `exec.persistent` set.
- │       1. Build isolated env (essentials + passThrough + define +
+ │       1. Build isolated env (essentials + passThrough + inputs.env + define +
  │          <projectDir>/node_modules/.bin, then
  │          <workspaceRoot>/node_modules/.bin, prepended to PATH).
  │       2. runPersistent — Bun.spawn the command; subscribe to
@@ -392,7 +392,8 @@ The child process gets, in priority order (lowest first):
    `GOMODCACHE`, `GOCACHE`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
    `XDG_CACHE_HOME`, `XDG_STATE_HOME`, `XDG_RUNTIME_DIR` — the list is
    `ESSENTIAL_ENV` in `src/util/essential-env.ts`).
-2. **`exec.env.passThrough`** names → values from host `process.env`.
+2. **`exec.env.passThrough`** and **`inputs.env`** names → values from
+   host `process.env`.
 3. **`exec.env.define`** literal name/value pairs.
 4. **PATH augmentation** — `<projectDir>/node_modules/.bin`, then
    `<workspaceRoot>/node_modules/.bin`, are prepended so installed
@@ -502,10 +503,11 @@ wire forwarders attach beside it). What renders:
   chunks per-task and dumps the full body as a framed block on task
   completion. No per-line prefix, no interleaving between concurrent
   tasks.
-- **Cache write.** The captured stdout — its first and last 8 Mi
+- **Cache write.** The captured output, stdout and stderr in the order
+  they came — its first and last 8 Mi
   characters (8 MiB of ASCII),
-  the cut middle named — is stored in the entry; replay is stdout-only.
-- **Cache hit replay.** The stored stdout is fed through the same
+  the cut middle named — is stored in the entry.
+- **Cache hit replay.** The stored output is fed through the same
   logger path, so it renders per the active flow (streamed raw for a
   focused requested task, framed in full mode, silent in broad).
 - **Live stream for failures.** Even though cached output is not
@@ -680,8 +682,7 @@ is read or written. Outputs are still cleaned first: clearing belongs to
 running, not to the cache. `outputs.clean: false` keeps them.
 
 `--force` turns only the READ axes off: every task re-executes, but
-fresh artifacts are still written (outputs ARE cleaned so the saved
-snapshot is clean). `--cache-policy=<spec>` gives per-layer control. Full
+fresh artifacts are still written. `--cache-policy=<spec>` gives per-layer control. Full
 semantics: [`cli.md` § Cache control](./cli.md#cache-control---cache-policy---no-cache---force)
 and [`caching.md` § Cache policy](./caching.md#cache-policy-readwrite-axes).
 
@@ -712,7 +713,8 @@ them — keep runtime inputs side-effect-free.
 
 - **`--profile[=<path>]`** — Chrome-trace JSON of every task's
   wallclock span. Default path: `profile.json` (cwd-relative). One
-  `tid` per project so concurrent tasks render on distinct lanes.
+  `tid` per project, and one more for each task it runs beside another
+  of its own, so concurrent tasks render on distinct lanes.
   Open with `chrome://tracing` or https://ui.perfetto.dev.
 
 The writer is `orchestrator/run-artifacts.ts:writeRunProfile`. A write error is surfaced via `log.status` and does

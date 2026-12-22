@@ -4,6 +4,7 @@
 import { getCollection, type CollectionEntry } from 'astro:content'
 import { fillBench } from '../bench/data.ts'
 import { SIDEBAR } from '../nav/sections.ts'
+import { imported, sayComponents } from './components.ts'
 
 export type Page = CollectionEntry<'docs'>
 
@@ -24,30 +25,23 @@ export async function agentPages(): Promise<Page[]> {
 export function pageMarkdown(p: Page, base: string, ids: ReadonlySet<string>): string {
   const description = p.data.description ? `\n\n> ${p.data.description}` : ''
   const page = new URL(p.id === 'index' ? '' : `${p.id}/`, base)
-  const body = fillBench(p.body ?? '')
+  const source = fillBench(p.body ?? '')
+  const names = imported(source)
+  const body = source
     .split(/(^```[\s\S]*?^```)/m)
-    .map((part, i) => (i % 2 === 1 ? part : prose(part, page, base, ids)))
+    .map((part, i) => (i % 2 === 1 ? part : prose(sayComponents(part, names), page, base, ids)))
     .join('')
     .trim()
   return `# ${p.data.title}${description}\n\n${body}\n`
 }
 
-/** Markdown outside code fences, with MDX's components spelled as markdown. */
+/** Markdown outside code fences, its links absolute. */
 function prose(md: string, page: URL, base: string, ids: ReadonlySet<string>): string {
   const link = (to: string): string => absolute(to, page, base, ids)
   return (
     md
       // An MDX page's imports mean nothing to a reader.
       .replace(/^import .+ from '[^']+'\n/gm, '')
-      .replace(
-        /<LinkCard\s+title="([^"]*)"(?:\s+description="([^"]*)")?\s+href="([^"]*)"\s*\/>/g,
-        (_, title: string, note: string | undefined, to: string) =>
-          `- [${title}](${link(to)})${note ? `: ${note}` : ''}`,
-      )
-      .replace(/<(?:Aside|TabItem)\b[^>]*?\b(?:title|label)="([^"]*)"[^>]*>/g, '**$1**')
-      .replace(/<Aside\b[^>]*>/g, '**Note**')
-      .replace(/^[ \t]*<\/?(?:CardGrid|Steps|Tabs|TabItem|Aside)\b[^>]*>[ \t]*\n/gm, '')
-      .replace(/^[ \t]*<(?:Diagram|GraphExplorer)\b[^>]*\/>[ \t]*\n/gm, '')
       .replace(/\]\(([^)\s]+)\)/g, (_, to: string) => `](${link(to)})`)
       .replace(/\bhref="([^"]+)"/g, (_, to: string) => `href="${link(to)}"`)
   )

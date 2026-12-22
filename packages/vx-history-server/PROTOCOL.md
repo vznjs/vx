@@ -100,6 +100,8 @@ flaky, by any ref:
 ## Limits and errors
 
 `GET /v1/capabilities`: `{ "maxUploadTimings": 10000, "maxQueryHashes": 10000, "maxQueryRefs": 8 }`.
+It takes a token as a query does; with `READ_ACCESS=public`, none.
+
 Every `/v1/timings` answer, a refusal too, names them as
 `vx-max-upload-timings`, `vx-max-query-hashes` and `vx-max-query-refs`,
 so a client need not ask them apart: vx sends a run's query and upload

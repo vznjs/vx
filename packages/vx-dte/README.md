@@ -211,6 +211,9 @@ its relay. For example, in three terminals on one checkout's commit:
 
 ```ts
 // .vx/workspace.ts
+import { defineWorkspace } from '@vzn/vx/config'
+import { dte } from '@vzn/vx-dte'
+
 export default defineWorkspace({ plugins: [dte({ relay: 'http://127.0.0.1:8080' })] })
 ```
 
@@ -284,6 +287,9 @@ The run is your own job's `vx run`. When it needs workers, it dispatches
 
 ```ts
 // .vx/workspace.ts
+import { defineWorkspace } from '@vzn/vx/config'
+import { dte, github } from '@vzn/vx-dte'
+
 export default defineWorkspace({
   plugins: [
     dte({
@@ -466,6 +472,9 @@ You need one pipeline file. Your `vx` job is the orchestrator.
 
 ```ts
 // .vx/workspace.ts
+import { defineWorkspace } from '@vzn/vx/config'
+import { dte, gitlab } from '@vzn/vx-dte'
+
 export default defineWorkspace({
   plugins: [
     dte({
@@ -759,8 +768,8 @@ a plugin changes where a command runs, never what it is.
   `bun --version`) runs on a worker, which answers the probe first.
 - A worker that answers otherwise than this machine did is refused, as
   one on another tree is.
-- Its line: `[vx] dte: refused worker <id>: \`bun --version\`
-  answers "1.4.3" on this worker, "1.4.4" on the run's machine, …`.
+- Its line: ``[vx] dte: refused worker <id>: `bun --version`
+answers "1.4.3" on this worker, "1.4.4" on the run's machine, …``.
 - It runs nothing more, and its tasks go to workers that answer alike.
 - One the run started counts as a failed start: with none left, the run
   says no worker could start.

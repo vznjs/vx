@@ -11,4 +11,5 @@ export const TURBO_FUTURE_FLAGS = {
   githubActionsRemoteBaseRefFallback: true,
   experimentalObservability: true,
   watchUsingTaskInputs: true,
+  hashFilePermissions: true,
 }

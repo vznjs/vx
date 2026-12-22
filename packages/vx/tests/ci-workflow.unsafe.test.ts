@@ -456,12 +456,26 @@ describe('real-repos.yml', () => {
     expect(job['runs-on']).toBe("${{ vars.BENCH_RUNNER || 'ubuntu-latest' }}")
     expect(job.permissions).toEqual({ contents: 'read' })
     expect(job.steps?.find((s) => s.name === 'vx run bench.real')?.run).toBe(
-      'bun packages/vx/src/bin.ts run @vzn/vx-bench#bench.real --concurrency 1',
+      'bun packages/vx/src/bin.ts run @vzn/vx-bench#bench.real --concurrency 1 -- --only ${{ matrix.repo }}',
     )
     expect(job.steps?.at(-1)?.if).toBe('always()')
     expect(job.steps?.at(-1)?.with).toEqual({
+      name: 'real-repos-${{ matrix.repo }}',
+      path: 'private/vx-bench/real-repos.json',
+    })
+    expect(doc.jobs['merge']!.steps?.at(-1)?.with).toEqual({
       name: 'real-repos',
       path: 'private/vx-bench/real-repos.json',
+    })
+  })
+
+  // One job for all of them hit its limit every week for a month: medusa
+  // alone takes an hour, and four repos were never reached (2026-12-22).
+  it('gives every repo of the bench a job of its own', () => {
+    const repos = readFileSync(path.join(dir, '../../private/vx-bench/real/repos.ts'), 'utf8')
+    expect(job.strategy).toEqual({
+      'fail-fast': false,
+      matrix: { repo: [...repos.matchAll(/^ {4}name: '([\w-]+)'/gm)].map((m) => m[1]!) },
     })
   })
 })

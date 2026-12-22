@@ -142,7 +142,8 @@
       "inputs": {
         "files": [
           "package.json",
-          "scripts/import-docs.ts"
+          "scripts/import-docs.ts",
+          "scripts/descriptions.ts"
         ]
       },
       "outputs": {

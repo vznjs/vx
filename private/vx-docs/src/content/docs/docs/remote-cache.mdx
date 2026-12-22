@@ -190,7 +190,8 @@ You need vx running on [CI](../ci/) and a Cloudflare account. To host it on Bun 
 | push to `main` | `main` | `main` |
 | pull request #12 from `feat-x` | `PR #12`, then `feat-x`, then `main` | `PR #12` only |
 | merge queue into `main` | `main` | `main` |
-| `pull_request_target`, `issue_comment`, `workflow_run` | as its pull request | nothing |
+| `pull_request_target`, `workflow_run` from `feat-x` | `feat-x`, then `main`; never `PR #12`, since they run with your secrets | nothing |
+| `issue_comment` | `main` | nothing |
 | a laptop | nothing, unless the server sets `READ_ACCESS=public` | nothing |
 | another repository | refused | refused |
 
@@ -226,6 +227,21 @@ vxCache({
 ```
 
 <Takeaway>give laptops read access, publicly or behind your own login.</Takeaway>
+
+### Outputs that differ by machine
+
+A Mac that reads CI's results gets the files CI's Linux built. For most outputs that is the same bytes. For a compiled binary or a native addon it is not, and it will not run.
+
+Name the platforms on that task. Each then keeps its own result:
+
+```ts title="packages/native/vx.config.ts" mark={2}
+exec: {
+  platforms: ['linux-x64', 'darwin-arm64'],
+  command: 'cargo build --release',
+},
+```
+
+<Takeaway>share a cache between Linux and Mac without mixing their binaries.</Takeaway>
 
 ### GitLab CI
 
