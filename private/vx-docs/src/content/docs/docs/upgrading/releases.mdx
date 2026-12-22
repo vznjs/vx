@@ -18,40 +18,47 @@ Pick the vx you run, from `vx --version`. The list keeps only the releases after
 
 <Deeper level="details" title="In the next release">
 
-### Keep the store, restores and shared cache right
+### Run a task in the sandbox as it runs outside it
 
-`Blobs.size(name)` → `Blobs.head(name)`, which returns `{ size, durationMs }` (`@vzn/vx-cache-server`)
-
-### Write package.json only, run no install
-
-In a project, vx upgrade writes the new version into package.json only. After it, install with your package manager, then run vx lock. A catalog is left as it is.
-
-### End a distributed run as a run here ends
-
-A CI job whose `dte()` names a relay fails when it gets no OIDC token (a pull request from a fork, a job with no `id-token: write`). Leave `relay` out of `dte()` and set `VX_DTE_RELAY` only in the jobs that distribute; set but empty, it does not turn distribution off. A remote cache layer's `put` may answer `{ refused }`: why it can never take the entry.
-
-### Make a pool task see and save what a run here does
-
-Every cached task misses once. An executor plugin's request lists every task below in `inputs.upstream`, in order, and the sources the key covers in `inputs.folded`. `CacheKeyInput.upstreamGraft` → removed.
-
-### Tell a sink a task with no cache is no miss
-
-Telemetry `cacheSource` of a task with no cache: `miss` → `no-cache` (`TELEMETRY_SCHEMA_VERSION` 5); only a custom sink needs a change.
+For plugins only: a sandbox violation's `ignorable` can name `machLookup`, and core does not hand out `stagePutBack`.
 
 ### Key each file a cached task reads or shares, and no other
 
 Every task runs once more after the upgrade: the cache format is v57. A committed file under `outputs.workspaceFiles` is part of the key.
-### Run a task in the sandbox as it runs outside it
 
-A sandbox violation's `ignorable` can name `machLookup`, and core does not hand out `stagePutBack`.
+### End a distributed run as a run here ends
+
+A CI job whose `dte()` names a relay fails when it gets no OIDC token (a pull request from a fork, a job with no `id-token: write`).
+
+Leave `relay` out of `dte()` and set `VX_DTE_RELAY` only in the jobs that distribute. Set but empty, it does not turn distribution off.
+
+A remote cache layer's `put` may answer `{ refused }`: why it can never take the entry.
+
+### Make commands, installs and terminal output do what they say
+
+In a project, vx upgrade writes the new version into package.json only. After it, install with your package manager, then run vx lock. A catalog is left as it is.
+
+### Make a pool task see and save what a run here does
+
+Every cached task misses once. `CacheKeyInput.upstreamGraft` → removed.
+
+An executor plugin's request lists every task below in `inputs.upstream`, in order, and the sources the key covers in `inputs.folded`.
+
+### Give back the build you had, whole, on any disk
+
+`Blobs.size(name)` → `Blobs.head(name)`, which returns `{ size, durationMs }` (`@vzn/vx-cache-server`)
+
+### Rebuild on generated files and miss nothing affected
+
+`.vx/projects.lock` is version 11: run `vx lock` once.
+
+### Correct run history, CI base and telemetry reports
+
+Telemetry `cacheSource` of a task with no cache: `miss` → `no-cache` (`TELEMETRY_SCHEMA_VERSION` 5); only a custom sink needs a change.
 
 ### Drop the migration from Vite Task
 
 `vx-migrate --from vite-task` → removed; a repo with `vite-plus` migrates from its package.json scripts.
-
-### Keep a merged task in its own project
-
-`.vx/projects.lock` is version 11: run `vx lock` once.
 
 </Deeper>
 
