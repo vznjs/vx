@@ -1,68 +1,89 @@
-diff --git a/bun.lock b/bun.lock
-index 383277f63..7ca0e0f29 100644
---- a/bun.lock
-+++ b/bun.lock
-@@ -210,6 +210,9 @@
-     "packages/vx-sandbox": {
-       "name": "@vzn/vx-sandbox",
-       "version": "0.0.0",
-+      "bin": {
-+        "vx-sandbox": "./src/bin.mjs",
-+      },
-       "dependencies": {
-         "@anthropic-ai/sandbox-runtime": "^0.0.83",
-       },
 diff --git a/packages/vx-sandbox/src/runtime.ts b/packages/vx-sandbox/src/runtime.ts
-index 07cc41ffd..0218d2866 100644
+index 07cc41ffd..c97e16464 100644
 --- a/packages/vx-sandbox/src/runtime.ts
 +++ b/packages/vx-sandbox/src/runtime.ts
-@@ -32,7 +32,7 @@
- // failure (hints.ts).
- 
- import path from 'node:path'
--import { closeSync, mkdirSync, openSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-+import { closeSync, mkdirSync, openSync, readdirSync, readlinkSync, rmSync, writeFileSync } from 'node:fs'
- import { rm, unlink } from 'node:fs/promises'
- import { applySeccompPath, observePath } from './seccomp-helper.js'
- import { type ArgsProfile, collapseArgsProfile, expandArgsProfile } from './args-profile.js'
-@@ -356,6 +356,18 @@ async function wrapIn(
+@@ -93,6 +93,8 @@ import {
+   releaseBridges,
+   type SrtModule,
+   hermeticReads,
++  hermeticLinks,
++  leavesTop,
+   runtimeOwn,
+   hostHelpers,
+   bothSpellings,
+@@ -356,6 +358,11 @@ async function wrapIn(
      const reads = await hermeticReads()
      filesystem.denyRead.push(...reads.deny)
      allowRead.push(...reads.allow, ...runtimeOwn)
-+    // SRT restores no link that leaves its hidden top folder (`/usr/bin/setsid ->
-+    // /bin/busybox`, a Nix profile's `bash`): those are laid as links.
-+    if (process.platform === 'linux') {
-+      const top = (p: string): string => p.split('/', 2)[1]!
-+      for (const at of reads.allow) {
-+        try {
-+          if (top(toRealPath(at)) !== top(at)) links.push([readlinkSync(at), at])
-+        } catch {
-+          // Not a link.
-+        }
-+      }
-+    }
++    // A program is run by the path PATH gave it, and SRT restores no link
++    // that leaves its hidden top folder (`/usr/bin/setsid -> /bin/busybox`)
++    // nor a linked folder on the way (`/run/current-system/sw/bin/bash`):
++    // those are laid as links.
++    if (process.platform === 'linux') links.push(...hermeticLinks(reads.allow, reads.spelled))
    }
    const helpers = hostHelpers()
    filesystem.denyRead.push(...helpers.dirs)
-@@ -536,7 +548,12 @@ async function wrapIn(
+@@ -536,7 +543,8 @@ async function wrapIn(
    // A link vx binds as a file for its own programs (`bothSpellings`: a
    // hermetic task's `/usr/bin/sh`) is there already: bwrap refuses a link
    // over it, and a grant spelled through it failed the task.
 -  const bound = new Set(allowRead)
-+  const crossing = new Set(
-+    args.config.hermetic === true
-+      ? links.map(([, at]) => at).filter((at) => toRealPath(at).split('/', 2)[1] !== at.split('/', 2)[1])
-+      : [],
-+  )
++  const crossing = new Set(links.filter(([, at]) => leavesTop(at)).map(([, at]) => at))
 +  const bound = new Set(allowRead.filter((r) => !crossing.has(r)))
    const laid = links.filter(
      ([, at], i) => !bound.has(at) && links.findIndex(([, a]) => a === at) === i,
    )
 diff --git a/packages/vx-sandbox/src/session.ts b/packages/vx-sandbox/src/session.ts
-index e8794dbe8..a26e82d42 100644
+index e8794dbe8..5d79df3ea 100644
 --- a/packages/vx-sandbox/src/session.ts
 +++ b/packages/vx-sandbox/src/session.ts
-@@ -407,8 +407,11 @@ async function hermeticAllows(): Promise<string[]> {
+@@ -344,6 +344,8 @@ interface HermeticReads {
+   /** What is denied: `/`, spelled as the runtime can mount it. */
+   deny: string[]
+   allow: string[]
++  /** Those programs as PATH gave them. */
++  spelled: string[]
+ }
+ 
+ let hermeticMemo: { path: string; reads: Promise<HermeticReads> } | undefined
+@@ -355,7 +357,8 @@ export function hermeticReads(): Promise<HermeticReads> {
+ }
+ 
+ async function learnHermeticReads(): Promise<HermeticReads> {
+-  return { deny: rootDenies(), allow: await hermeticAllows() }
++  const spelled: string[] = []
++  return { deny: rootDenies(), allow: await hermeticAllows(spelled), spelled }
+ }
+ 
+ /**
+@@ -376,7 +379,7 @@ function rootDenies(): string[] {
+ 
+ const LOADER_CACHE = '/etc/ld.so.cache'
+ 
+-async function hermeticAllows(): Promise<string[]> {
++async function hermeticAllows(spelled: string[]): Promise<string[]> {
+   const programs: string[] = []
+   for (const name of ['bash', 'setsid', 'strace', 'env', 'socat', 'grep', 'sleep']) {
+     try {
+@@ -385,7 +388,8 @@ async function hermeticAllows(): Promise<string[]> {
+       // The runtime's dependency check names a missing one.
+     }
+   }
+-  programs.push(taskShell())
++  // `envCutSocat`'s script names `/bin/sh`, whichever `sh` PATH gives first.
++  programs.push(taskShell(), '/bin/sh')
+   if (process.platform === 'darwin') {
+     // dyld and the shared cache every macOS binary maps.
+     return unique([...programs.flatMap(bothSpellings), '/usr/lib', '/System'])
+@@ -397,6 +401,7 @@ async function hermeticAllows(): Promise<string[]> {
+   const observer = await observePath()
+   if (observer !== undefined) programs.push(observer)
+   const files = [...programs]
++  spelled.push(...programs)
+   // The loader and the libraries each program links, by `ldd`'s answer.
+   let ldd: string
+   try {
+@@ -407,8 +412,13 @@ async function hermeticAllows(): Promise<string[]> {
          "task's shell needs — install it (glibc's libc-bin), or drop hermetic",
      )
    }
@@ -72,7 +93,60 @@ index e8794dbe8..a26e82d42 100644
 +  for (const program of programs) {
 +    const r = Bun.spawnSync({ cmd: [ldd, program], stdout: 'pipe', stderr: 'ignore' })
 +    for (const m of r.stdout.toString().matchAll(/(\/\S+)\s+\(0x/g)) files.push(m[1]!)
++    // `<the program's own loader> => <the one ldd used>`: the kernel opens the first.
++    for (const m of r.stdout.toString().matchAll(/^\s*(\/\S+) => /gm)) files.push(m[1]!)
 +  }
    // The loader's index of those libraries, which each of the programs
    // opens first: hidden, every hermetic task that failed was told of it
    // first, and its example grant was this file, not the one the task read.
+@@ -439,6 +449,50 @@ export function bothSpellings(p: string): string[] {
+   return hops
+ }
+ 
++/** Whether `at` resolves under another top folder than the one it lies in. */
++export function leavesTop(at: string): boolean {
++  return toRealPath(at).split('/', 2)[1] !== at.split('/', 2)[1]
++}
++
++/** The links `withPunchedLinks` lays for a hermetic task's own programs. */
++export function hermeticLinks(
++  allow: readonly string[],
++  spelled: readonly string[],
++): Array<readonly [string, string]> {
++  const out = new Map<string, string>()
++  const add = (at: string): void => {
++    try {
++      if (lstatSync(at).isSymbolicLink()) out.set(at, readlinkSync(at))
++    } catch {
++      // Not there.
++    }
++  }
++  for (const at of allow) if (leavesTop(at)) add(at)
++  for (const p of spelled) {
++    // Each linked folder on the way, named under its real parent; one at the
++    // root is never hidden (`rootDenies`).
++    let left = path.dirname(p).split('/').filter(Boolean)
++    let at = ''
++    for (let hops = 0; left.length > 0 && hops < 200; hops++) {
++      const next = `${at}/${left.shift()!}`
++      let text: string | undefined
++      try {
++        text = lstatSync(next).isSymbolicLink() ? readlinkSync(next) : undefined
++      } catch {
++        break
++      }
++      if (text === undefined) {
++        at = next
++        continue
++      }
++      if (at !== '') add(next)
++      left = [...path.resolve(at || '/', text).split('/').filter(Boolean), ...left]
++      at = ''
++    }
++  }
++  return [...out].map(([at, text]) => [text, at] as const)
++}
++
+ /**
+  * The runtime's own sockets a hermetic task's command reaches: the write
+  * observer's and the network proxy's, under the host's temp directory.
