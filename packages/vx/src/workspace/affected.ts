@@ -4,6 +4,7 @@
 // Turbo's `[<since>]` semantics.
 
 import { lstat, readFile, readlink, realpath, stat } from 'node:fs/promises'
+import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import {
   CHECK_ATTR,
@@ -2038,10 +2039,8 @@ async function mergeBase(workspaceRoot: string, ref: string): Promise<string> {
   // which the default base's search already resolved (`HEAD~1`).
   const known = HEAD_ANCESTOR.test(ref) ? resolvedRefs.get(`${workspaceRoot}\0${ref}`) : undefined
   if (known !== undefined) return known
-  const sha = await gitMergeBase(workspaceRoot, ref)
+  const sha = await mergeBaseWith(workspaceRoot, ref)
   if (sha !== undefined) return sha
-  const reached = await reachMergeBase(workspaceRoot, ref)
-  if (reached !== undefined) return reached
   await verifyTreeRef(workspaceRoot, ref)
   // The ref is the base only for unrelated histories: a shallow clone may just
   // lack the commits between (fetch failed, past MAX_DEEPEN), and its tip
@@ -2088,7 +2087,46 @@ export async function mergeBaseWith(
   workspaceRoot: string,
   ref: string,
 ): Promise<string | undefined> {
-  return (await gitMergeBase(workspaceRoot, ref)) ?? (await reachMergeBase(workspaceRoot, ref))
+  const sha = await gitMergeBase(workspaceRoot, ref)
+  if (sha !== undefined && !(await newerMayHide(workspaceRoot, ref, sha))) return sha
+  return (await reachMergeBase(workspaceRoot, ref)) ?? sha
+}
+
+/**
+ * Whether a merge base newer than `base` may lie behind a shallow clone's cut:
+ * a commit of either side, past `base`, whose parents were not fetched. Git
+ * then names the newest common ancestor it can see, and a branch cut from one
+ * since merged was compared with a commit before both.
+ */
+async function newerMayHide(workspaceRoot: string, ref: string, base: string): Promise<boolean> {
+  if (!mayBeShallow(workspaceRoot)) return false
+  const cut = shallowCommits(workspaceRoot)
+  if (cut.size === 0) return false
+  // CI's merge of the branch into the base: the base is its own parent.
+  const head = revParse(workspaceRoot, 'HEAD')
+  if (head !== undefined && parentsOf(workspaceRoot, head).includes(base)) return false
+  const proc = spawnGit(['rev-list', '--end-of-options', 'HEAD', ref, `^${base}`], workspaceRoot)
+  const [out, exit] = await Promise.all([new Response(proc.stdout).text(), proc.exited])
+  return exit === 0 && out.split('\n').some((c) => cut.has(c))
+}
+
+/** False for a plain clone with no `shallow` file, read with no git. */
+function mayBeShallow(workspaceRoot: string): boolean {
+  const git = path.join(workspaceRoot, '.git')
+  return !existsSync(path.join(git, 'HEAD')) || existsSync(path.join(git, 'shallow'))
+}
+
+/** The commits a shallow clone has without their parents. */
+function shallowCommits(workspaceRoot: string): ReadonlySet<string> {
+  const proc = spawnGitSync(['rev-parse', '--git-path', 'shallow'], workspaceRoot, 'ignore')
+  const file = new TextDecoder().decode(proc.stdout).trim()
+  if (proc.exitCode !== 0 || file === '') return new Set()
+  try {
+    const text = readFileSync(path.resolve(workspaceRoot, file), 'utf8')
+    return new Set(text.split('\n').filter(Boolean))
+  } catch {
+    return new Set()
+  }
 }
 
 /** Whether `commit` is `ref` or one of its ancestors. */
@@ -2130,20 +2168,23 @@ async function reachMergeBase(workspaceRoot: string, ref: string): Promise<strin
     if (tip === undefined) return undefined
   }
   if (tip !== undefined && parentsOf(workspaceRoot, head).includes(tip)) return tip
+  // The best yet: taken when origin gives no more.
+  let older: string | undefined
   for (let depth = 1; depth <= MAX_DEEPEN; depth *= 2) {
     const tips = tip === undefined ? [head] : [head, tip]
-    if (!(await fetchOrigin(workspaceRoot, [`--deepen=${depth}`, ...tips]))) return undefined
+    if (!(await fetchOrigin(workspaceRoot, [`--deepen=${depth}`, ...tips]))) return older
     // `HEAD~2` is its own merge base with HEAD, once the history has it.
     if (ancestor) {
       const at = revParse(workspaceRoot, ref)
       if (at !== undefined) return at
     } else {
       const found = await gitMergeBase(workspaceRoot, tip!)
-      if (found !== undefined) return found
+      if (found !== undefined && !(await newerMayHide(workspaceRoot, tip!, found))) return found
+      older = found ?? older
     }
-    if (!isShallow(workspaceRoot)) return undefined
+    if (!isShallow(workspaceRoot)) return older
   }
-  return undefined
+  return older
 }
 
 /**
@@ -2299,6 +2340,21 @@ async function originDefaultBranch(workspaceRoot: string): Promise<string | unde
  * lockfile at the base is fetched on demand. Never prompts; false on failure.
  */
 async function fetchOrigin(workspaceRoot: string, args: string[]): Promise<boolean> {
+  // Another vx (or the user's git) fetching into this clone at once: git
+  // refuses the second at its lock, and the first may bring what is needed.
+  const until = performance.now() + FETCH_LOCK_WAIT_MS
+  for (;;) {
+    if (await fetchOnce(workspaceRoot, args)) return true
+    const why = fetchFailures.get(workspaceRoot) ?? ''
+    if (!FETCH_LOCKED.test(why) || performance.now() > until) return false
+    await Bun.sleep(50 + Math.random() * 150)
+  }
+}
+
+const FETCH_LOCK_WAIT_MS = 30_000
+const FETCH_LOCKED = /\.lock'?: File exists|cannot lock ref|shallow file has changed/
+
+async function fetchOnce(workspaceRoot: string, args: string[]): Promise<boolean> {
   // With no origin the fetch fails, yet first writes a promisor
   // `[remote "origin"]` into the user's config.
   if (!hasOrigin(workspaceRoot)) return false
@@ -2311,7 +2367,9 @@ async function fetchOrigin(workspaceRoot: string, args: string[]): Promise<boole
         '--quiet',
         '--no-tags',
         '--no-recurse-submodules',
-        '--filter=blob:none',
+        // Git saves a filter in the clone's config, so a whole clone was left
+        // a partial one, every later `git pull` without its files' contents.
+        ...(isShallow(workspaceRoot) ? ['--filter=blob:none'] : []),
         'origin',
         ...args,
       ],
