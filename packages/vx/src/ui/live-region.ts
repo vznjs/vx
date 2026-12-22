@@ -252,7 +252,11 @@ export function createOutputWriter(
     if (shownRows > 0)
       for (let i = 0; i < shownLines.length; i++)
         rows += Math.min(shownLineRows[i]!, lineRows(shownLines[i]!))
-    return rows > 1 ? `\r\x1b[${rows - 1}A\x1b[J` : CLEAR
+    if (rows < 2) return CLEAR
+    // The rows below the first go first, then the first alone: `ESC[J` from
+    // the screen's top left is a screen clear to tmux, which moves the screen
+    // into its scrollback, one copy of the region per redraw.
+    return `\r${rows > 2 ? `\x1b[${rows - 2}A` : ''}\x1b[J\x1b[A${CLEAR}`
   }
 
   // Content written since the last frame, drawn with it: one write per
