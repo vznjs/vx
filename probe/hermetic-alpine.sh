@@ -11,7 +11,7 @@ export default defineWorkspace({ plugins: [sandbox()] })
 X
 t(){ cat > packages/a/vx.config.ts <<X
 import { defineProject } from '@vzn/vx'
-export default defineProject({ tasks: { t: { inputs: { files: ['src/**'] }, exec: { command: 'cat src/i', sandbox: $1 } } } })
+export default defineProject({ tasks: { t: { inputs: { files: ['src/**'] }, exec: { command: 'read x < src/i; echo got \$x', sandbox: $1 } } } })
 X
 }
 git init -q; vx(){ bun "$R/packages/vx/src/bin.ts" "$@"; }
