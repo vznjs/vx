@@ -1,15 +1,15 @@
-{"version":10}
+{"version":11}
 app	{"path":"packages/app"}
 #gdt7mk8
 {"cache":true,"dependsOn":["^build"],"exec":{"command":"bun build src/main.js --outfile dist/app.js"},"inputs":{"files":["src/**"]},"outputs":{"files":["dist/**"]}}
-	build
+	build	2epx
 #w1kodr5
 {"dependsOn":["build","test"]}
-	ci
+	ci	2epx
 #3tf8fk0
 {"cache":true,"dependsOn":["build"],"exec":{"command":"sh tests/main.sh"},"inputs":{"files":["tests/**"]},"outputs":{"files":[]}}
-	test
+	test	2epx
 lib	{"path":"packages/lib"}
 #1k8ks7f
 {"cache":true,"exec":{"command":"mkdir -p dist && cp src/*.js dist/"},"inputs":{"files":["src/**","package.json"]},"outputs":{"files":["dist/**"]}}
-	build
+	build	liiw
