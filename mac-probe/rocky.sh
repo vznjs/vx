@@ -8,4 +8,4 @@ bwrap --version; strace --version | head -1; cat /etc/os-release | head -2; user
 timeout 60 bun /vx/packages/vx-sandbox/src/bin.mjs install; s install $?
 timeout 150 python3 /h/parity.py /vx > /tmp/o.txt 2>&1; s parity $?; wc -l /tmp/o.txt; ps -eo pid,ppid,etimes,stat,args | tail -n +5 | cut -c1-160 | head -40; tail -5 /tmp/parity.raw | cut -c1-200
 X
-docker run --name r --rm --privileged -v "$B:/hb:ro" -v "$N:/hn:ro" -v "$PWD:/vx:ro" -v "$PWD/mac-probe:/h:ro" -v /tmp/r.sh:/i.sh:ro "$1" bash /i.sh & sleep 420; docker rm -f r 2>/dev/null; wait
+docker run --name rk9 --rm --privileged -v "$B:/hb:ro" -v "$N:/hn:ro" -v "$PWD:/vx:ro" -v "$PWD/mac-probe:/h:ro" -v /tmp/r.sh:/i.sh:ro "$1" bash /i.sh & sleep 400; docker rm -f rk9 2>/dev/null; wait
