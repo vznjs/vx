@@ -11,13 +11,13 @@ So `pnpm update foo` (or `bun add`, `npm install`, `yarn up`) re-keys only the p
 Each plugin also:
 
 - gives vx the **projects, names and edges the lockfile records** (`discover`);
-- hashes the manager's install settings into every task.
+- keeps the manager's own settings, such as `.npmrc`, out of every key.
 
 It has no dependencies. It uses Bun's own YAML and JSONC parsers, and yarn's own readers (classic, and berry's).
 
 Berry's reader reads every value as its text: an unquoted range `0.10` is not the number `0.1`.
 
-Core keys no package file. Without a plugin, no lockfile, install setting or `package.json` reaches any cache key.
+Core keys no package file. Without a plugin, no lockfile or `package.json` reaches any cache key.
 
 So without one, an install re-keys nothing, and a build made against the old `node_modules` replays. A JS workspace declares one of these plugins.
 
@@ -37,9 +37,9 @@ export default defineWorkspace({
 })
 ```
 
-That is the whole setup. The plugin **owns** its lockfile and its manager's install settings (`VxPlugin.fingerprint`).
+That is the whole setup. The plugin **owns** its lockfile (`VxPlugin.fingerprint`).
 
-Its `key` hook hashes one digest per project, plus each settings file present, into the key.
+Its `key` hook hashes one digest per project into the key.
 
 `vx lock` records the digests in `.vx/dependencies.lock`, and a run keys from that record. After an install, run `vx lock` and commit the file.
 
@@ -48,8 +48,6 @@ A run whose lockfile changed since the record refuses until you do.
 An edit in a `link:` or `file:` directory the lockfile names, or in a patch, needs no `vx lock`. The run sees it moved since the record and digests it anew.
 
 `vx why <task>` names the material as `plugin @vzn/vx-lockfile/pnpm` (or `/bun`, `/npm`, `/yarn`).
-
-A settings file that moved shows as `plugin @vzn/vx-lockfile/.npmrc`, or with that file's name.
 
 With no lockfile at the workspace root (before the first install), it warns and keys no package's dependencies. A `^build` then has no edges to follow, and the run refuses it.
 
@@ -82,7 +80,7 @@ So moving a root dependency to `devDependencies` re-keys every project, and `--a
 
 A build that would now fail with "Cannot find module" does not replay its old success.
 
-yarn.lock records no field, so `yarn()` reads the root `package.json`'s instead (see Install settings). Each manager's own rules follow.
+yarn.lock records no field, so `yarn()` reads the root `package.json`'s instead (see Package manager settings). Each manager's own rules follow.
 
 <details><summary>pnpm details</summary>
 
@@ -210,7 +208,7 @@ The file is `yarn.lock`. Berry is yarn 2+; classic is yarn 1.
 - The builtin list holds `@babel/parser` → `@babel/types`, `winston-transport` → `logform`, `terser` → `acorn` and some eighty more.
 - So a lockfile-only bump of the added package re-keys the packages that reach the extended one.
 - An entry no workspace reaches (an extension it cannot read) re-keys every project.
-- `yarn()` owns `.yarnrc.yml` and hashes it into every task, its catalogs aside (see Install settings).
+- `yarn()` reads the catalogs and `packageExtensions` of `.yarnrc.yml` (see Package manager settings).
 - Classic records no workspaces. So it yields one digest for the root that every project hashes: coarse, and honest about what the file records.
 - Classic gives no project edges (see Project edges).
 - A classic `file:` directory, which classic copies with no hash, hashes its content into that digest. So does a `link:` one, which it symlinks.
@@ -302,57 +300,26 @@ A run that parsed a changed lockfile for its key compares from that parse, not a
 
 </details>
 
-## Install settings
+## Package manager settings
 
-Some files change the install without changing the lockfile. Each plugin hashes them into every task.
+vx sits above the package manager, so its settings are in no cache key: `.npmrc`, `bunfig.toml`, `.yarnrc.yml`, `.yarnrc`, `pnpm-workspace.yaml` and the root manifest's `pnpm` field.
 
-For example, pnpm's `node-linker`, bun's `linker = "isolated"`, a registry in `.npmrc` or Yarn's `nodeLinker` lays `node_modules` out anew under a byte-identical lockfile.
+An edit to one, such as a registry token CI writes, re-keys nothing, selects nothing under `--affected`, moves nothing in `.vx/dependencies.lock` and starts no `vx watch` cycle.
 
-Each plugin owns its manager's files and hashes each present file into every task. A change to one selects every project under `--affected`.
+A task that reads one lists it in its own inputs, like any file.
 
-What only signs in does not count. A CI job can write its own registry token into `.npmrc`, `bunfig.toml` or `.yarnrc.yml` and still hit the cache:
+The plugins read a few settings, to read the lockfile as the manager does:
 
-| Plugin   | Settings                                                                                                                                                                                     |
-| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm()` | `pnpm-workspace.yaml`, `.npmrc`, the root manifest's `pnpm` field (`package.json`, `package.json5` or `package.yaml`)                                                                        |
-| `bun()`  | `bunfig.toml`, `.npmrc`                                                                                                                                                                      |
-| `npm()`  | `.npmrc`                                                                                                                                                                                     |
-| `yarn()` | `.yarnrc.yml`, `.yarnrc` and `.npmrc` (yarn 1), the root `package.json`'s `workspaces.nohoist`, `installConfig`, `resolutions`, `dependencies`, `devDependencies` and `optionalDependencies` |
+| Plugin   | Reads                                                                           | For                                                       |
+| -------- | ------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `pnpm()` | `nodeLinker`, in `pnpm-workspace.yaml`, a file its `include` names, or `.npmrc` | which copies of a package a project sees                  |
+| `yarn()` | `catalog`, `catalogs` and `packageExtensions` in `.yarnrc.yml`                  | dependencies that `yarn.lock` does not tie to a workspace |
 
-Left out of the key:
+When one of these changes what a project reaches, its digest changes: a run asks for `vx lock`, as after an install, and `--affected` selects those projects.
 
-- `.npmrc`: `_authToken`, `_auth`, `_password`, `username`, `email`, `certfile`, `keyfile`, `tokenHelper` and `always-auth`, for a registry or on their own, with comments and blank lines;
-- `bunfig.toml`: the `token`, `username` and `password` of `install.registry` and of each scope;
-- `.yarnrc.yml`: `npmAuthToken` and `npmAuthIdent`, at the top, per registry and per scope;
-- in `.npmrc` and `bunfig.toml`: the user and password inside an address (`https://user:token@host/`).
-
-A file that holds nothing else counts as no file.
-
-A file has one owner. So two of these plugins that share a settings file cannot be declared together: `pnpm()` and `bun()` both own `.npmrc`.
+A setting that changes `node_modules` and not the lockfile (a linker, a build allowlist) re-keys nothing. Run once with `--force` after such a change.
 
 <details><summary>Details</summary>
-
-`pnpm()` hashes `pnpm-workspace.yaml` without the fields the lockfile records per project.
-
-It merges in the local files its `include` names (pnpm 12.15+). An edit to one selects every project under `--affected`.
-
-`nodeLinker` and `sharedWorkspaceLockfile` are read from them too. `packages` is not: pnpm 12.25 installs none an included file lists.
-
-pnpm 10+ keeps those fields there: `patchedDependencies`, `overrides`, `packageExtensions`, `ignoredOptionalDependencies`, `catalog` and `catalogs`.
-
-So a patch, an override, an extension or a catalog bump re-keys only the projects that reach the package it changes. `--affected` selects them through the lockfile.
-
-Any other setting in the file re-keys every project. A file that does not parse is hashed whole.
-
-From the root manifest (`package.json`, `package.json5` or `package.yaml`) it adds only the `pnpm` field: `onlyBuiltDependencies` and the rest pnpm reads there and the lockfile does not record.
-
-The field's `overrides`, `packageExtensions` and `patchedDependencies` are left aside. A root dependency edit is the lockfile's.
-
-`yarn()` hashes `.yarnrc.yml` without its sign-in, `catalog` and `catalogs`. The digest resolves each workspace's `catalog:` range through them to the yarn.lock entry it names.
-
-So a catalog bump re-keys only the projects that reach the package.
-
-Under `--affected` a catalog edit still selects every project: the base side's digest reads the working tree's `.yarnrc.yml`.
 
 `yarn()` reads the root `package.json`'s `resolutions`, because yarn.lock does not record where one applies.
 
@@ -597,7 +564,7 @@ Such a file is a `file:`, `link:` or `portal:` directory, or a patch.
 - each parser's digests: transitive bumps, nested versions, workspace links, peer suffixes, patches, install-wide knobs, cycles, key order, aliases, refusals;
 - `discover`'s edges per manager (`discover.test.ts`);
 - the edges core's manifest graph read over the same real installs, recorded when core stopped reading them (`discover-parity.test.ts`);
-- the settings files each plugin owns;
+- the settings files that key nothing;
 - `vx run`, `vx why` and `--affected` end to end.
 
 vx's own repository declares `bun()`.

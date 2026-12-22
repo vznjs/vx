@@ -778,7 +778,7 @@ plugin, a root `bun.lock` is a root file like any other.
 <summary><span class="vx-deeper-badge vx-deeper-details">Details</span> <span class="vx-deeper-title">Every rule</span></summary>
 <div class="vx-deeper-body">
 
-- Core keys no lockfile and no install setting.
+- Core keys no lockfile.
 - Without a lockfile plugin, a change to the root `bun.lock` or
   `pnpm-lock.yaml` selects the root project (when the workspace has
   one), not every project.
@@ -790,9 +790,7 @@ plugin, a root `bun.lock` is a root file like any other.
 - The same goes for a file the lockfile names but does not pin: a patch
   `bun.lock` names, a `file:` directory dependency, or a linked directory.
 - Only a plugin that cannot tell selects everything.
-- `@vzn/vx-lockfile` selects everything for the install settings it
-  claims: `.npmrc`, `bunfig.toml`, `pnpm-workspace.yaml`, `.yarnrc.yml`, `.yarnrc`.
-  An edit to a registry's token or password alone selects nothing.
+- An edit to a package manager's settings file (`.npmrc`, `bunfig.toml`, `.yarnrc.yml`, `pnpm-workspace.yaml`) selects nothing by itself.
 - A changed lockfile is digested on both sides.
 - Each side is memoized by its bytes' hash, so a side this machine has
   seen is not parsed again.
@@ -2893,7 +2891,7 @@ VX_WATCH_POLL=1 vx watch build   # poll from the start
 
 ### Claimed root file changes
 
-A root file a plugin claims starts a cycle: a lockfile under `@vzn/vx-lockfile` (`pnpm-lock.yaml`, `bun.lock`, `.npmrc`, …), or `turbo.json` under `@vzn/vx-migrate`'s `turbo()`. So does `.vx/projects.lock`.
+A root file a plugin claims starts a cycle: a lockfile under `@vzn/vx-lockfile` (`pnpm-lock.yaml`, `bun.lock`, …), or `turbo.json` under `@vzn/vx-migrate`'s `turbo()`. So does `.vx/projects.lock`. A package manager's settings file (`.npmrc`, `bunfig.toml`, `.yarnrc.yml`, `pnpm-workspace.yaml`) does not.
 
 A config edit alone changes no command, since every cycle reads its configs from `.vx/projects.lock`. The watch says so, and each cycle runs the locked config, as a run does, until `vx lock`:
 

@@ -548,7 +548,7 @@ too: they format one run's result.
      project whose real directory is outside the root keeps its own arm;
      `--poll` keeps per-project walks.
    - For the workspace root, `fs.watch(root, { recursive: false })`
-     — only a file a plugin claims (a lockfile, an install setting),
+     — only a file a plugin claims (a lockfile),
      `.vx/projects.lock`, `.gitignore` and the workspace config (`.vx/workspace.*`, `WORKSPACE_CONFIG_FILENAMES`)
      trigger: the config is no task's input, and it shapes every cycle
      (plugins, `config` stage, concurrency); a cycle re-evaluates it
