@@ -674,6 +674,7 @@ setting.
 | Flag | Does |
 | ---- | ---- |
 | `--fail-fast` | stop everything at the first failure. Off: a failure skips only what waits on it |
+| `--allow-failures=false` | every failure fails the run, each task's `exec.allowFailures` ignored. Default: on |
 | `--retries <n>` | re-run a failed task up to `n` more times. Default: `0` |
 | `--timeout <time>` | a time limit for tasks without their own. Default: none |
 

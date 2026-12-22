@@ -27,3 +27,24 @@ it('sets in its .env every setting a server will not start without', async () =>
   const names = [...env![1]!.matchAll(/^([A-Z_0-9]+)=/gm)].map((m) => m[1])
   expect(REQUIRED.filter((n) => !names.includes(n))).toEqual([])
 })
+
+// Inside `[ ]` YAML read the `{` of `${DTE_ALLOW:-}` as a map, so every
+// `docker compose` command stopped (2026-12-22).
+it('every YAML sample of the docs parses', async () => {
+  const dir = path.join(import.meta.dir, '../src/content/docs')
+  const bad: string[] = []
+  let samples = 0
+  for await (const file of new Bun.Glob('{docs,plugins}/**/*.{md,mdx}').scan(dir)) {
+    const text = await Bun.file(path.join(dir, file)).text()
+    for (const [, indent, body] of text.matchAll(/^( *)```ya?ml\b[^\n]*\n([\s\S]*?)^\1```/gm)) {
+      samples++
+      try {
+        Bun.YAML.parse(body!.replaceAll(new RegExp(`^${indent}`, 'gm'), ''))
+      } catch (e) {
+        bad.push(`${file}: ${(e as Error).message}\n${body}`)
+      }
+    }
+  }
+  expect(samples).toBeGreaterThan(20)
+  expect(bad).toEqual([])
+})

@@ -394,7 +394,7 @@ Default: none; with no filter, `vx run` uses the current project.
 More examples:
 
 ```sh
-vx run build --filter @scope/*                # all packages under @scope
+vx run build --filter '@scope/*'              # all packages under @scope
 vx run build --filter @demo/web...                  # @demo/web and its transitive deps
 vx run build --filter ...util                 # util and everything depending on it
 vx run build --filter @demo/web^...                 # only @demo/web's deps (not itself)

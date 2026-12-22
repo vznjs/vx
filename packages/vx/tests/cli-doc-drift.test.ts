@@ -10,6 +10,7 @@
 // the more valuable catch, since a flag nobody documents is a flag nobody
 // finds.
 
+import path from 'node:path'
 import { describe, expect, it } from 'bun:test'
 import { PLUGIN_HOOKS } from '../src/config.js'
 import { SETTINGS } from '../src/settings.js'
@@ -530,4 +531,20 @@ describe('docs/cli.md — the status and cache legends are the renderer', () => 
       expect([o.status, statuses.has(status!), caches.has(cache!)]).toEqual([o.status, true, true])
     }
   })
+})
+
+// zsh, a Mac's shell, reads an unquoted `*` or `[` as a file pattern and
+// stops when none matches: `--filter @scope/*` never started vx.
+it('no vx command of the docs holds an unquoted * or [', async () => {
+  const dir = path.resolve(import.meta.dir, '../docs')
+  const bad: string[] = []
+  for await (const file of new Bun.Glob('*.md').scan(dir)) {
+    const text = await Bun.file(path.join(dir, file)).text()
+    for (const [, block] of text.matchAll(/^```sh\n([\s\S]*?)^```/gm))
+      for (const line of block!.split('\n')) {
+        const command = line.replace(/'[^']*'|"[^"]*"/g, '').replace(/(^|\s)#.*$/, '')
+        if (/^(\$ )?vx .*[*[]/.test(command)) bad.push(`${file}: ${line}`)
+      }
+  }
+  expect(bad).toEqual([])
 })

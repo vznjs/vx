@@ -410,6 +410,7 @@ Each one sets one [workspace setting](../../schema/workspace/). An empty one is 
 | `VX_RUN_TIMEOUT`                 | a task's time limit when it has no `exec.timeout`; `--timeout` beats it              | none                        |
 | `VX_RUN_RETRIES`                 | re-runs of a failed task, for tasks without `exec.retries`         | `0`                         |
 | `VX_RUN_FAIL_FAST`               | stop everything at the first failure                               | `false`                     |
+| `VX_RUN_ALLOW_FAILURES`          | `false` ignores every `exec.allowFailures`                         | `true`                      |
 | `VX_RUN_OUTPUT_LOGS`             | which task output prints: `full`, `errors-only`, `hash-only`, `none` | `errors-only` on CI       |
 | `VX_RUN_BRANCH`                  | the branch a run records in its history                            | git's branch                |
 | `VX_RUN_KILL_GRACE`              | time between SIGTERM and SIGKILL                                   | `2s`                        |
