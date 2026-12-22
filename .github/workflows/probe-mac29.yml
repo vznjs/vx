@@ -1,0 +1,29 @@
+name: probe-mac29
+on:
+  push:
+    branches: [claude/project-thread-8rojhb]
+    paths: [mac-probe/run29.txt]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: ${{ matrix.os }}
+    strategy: { fail-fast: false, matrix: { os: [macos-latest, macos-15-intel], job: [causes, suite] } }
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.4.5 }
+      - run: |
+          ln -s "$PWD" /Users/runner/vxsrc
+          bun install --frozen-lockfile >/dev/null 2>&1 || bun install | tail -5
+          mkdir -p "$HOME/b"; printf '#!/bin/sh\nexec bun /Users/runner/vxsrc/packages/vx/src/bin.ts "$@"\n' > "$HOME/b/vx"; chmod +x "$HOME/b/vx"; echo "$HOME/b" >> "$GITHUB_PATH"
+          sw_vers; python3 --version; df -h /var/tmp | tail -1
+      - run: |
+          cd mac-probe
+          T() { l=$1; shift; echo "::group::$*"; perl -e 'alarm shift; exec @ARGV' "$l" "$@" 2>&1 | tail -c 90000; echo "::endgroup::"; }
+          git -C .. apply mac-probe/all-mac-trials.patch && echo PATCHED
+          if [ "${{ matrix.job }}" = suite ]; then T 2700 bash mac-suite.sh; else
+          T 700 python3 mac-causes.py "$GITHUB_WORKSPACE" 6; T 300 python3 mac-list.py "$GITHUB_WORKSPACE"; T 300 bash mac-shells.sh; T 600 bash mac-java.sh; T 300 bash mac-ncpu2.sh "$GITHUB_WORKSPACE"; T 500 bash mac-sign.sh "$GITHUB_WORKSPACE"; fi
+        env: { GITHUB_ACTIONS: '', CI: '' }

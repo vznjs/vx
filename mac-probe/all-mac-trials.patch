@@ -1,0 +1,227 @@
+diff --git a/packages/vx-sandbox/src/fix.ts b/packages/vx-sandbox/src/fix.ts
+index 55010ff..bb3e24f 100644
+--- a/packages/vx-sandbox/src/fix.ts
++++ b/packages/vx-sandbox/src/fix.ts
+@@ -521,6 +521,7 @@ export function sandboxFix(
+     write: new Set(),
+     network: new Set(),
+     systemInfo: new Set(),
++    machLookup: new Set(),
+     withheld: new Set(),
+   }
+   // Canonical, as a violation's path is: macOS holds `/var` for `/private/var`.
+@@ -607,6 +608,7 @@ export function sandboxFix(
+       fix.network.add(`localhost:${/:(\d+)$/.exec(v.target)?.[1]}`)
+     else if (kind === 'network') fix.network.add(v.target.replace(/:\d+$/, ''))
+     else if (kind === 'systemInfo') fix.systemInfo.add(v.target)
++    else if (kind === 'machLookup') fix.machLookup.add(v.target.replace(/ \(.*\)$/, ''))
+     else if (v.path === undefined) continue
+     else if (isCredential(v.path, (stores ??= credentialStoresOf(os.homedir()))))
+       fix.withheld.add(grantPath(v.path, dirs))
+diff --git a/packages/vx-sandbox/src/runtime.ts b/packages/vx-sandbox/src/runtime.ts
+index 07cc41f..c29d245 100644
+--- a/packages/vx-sandbox/src/runtime.ts
++++ b/packages/vx-sandbox/src/runtime.ts
+@@ -291,6 +291,15 @@ export async function wrapSandboxedCommand(
+   }
+ }
+ 
++let darwinTemp: string | undefined
++/** The folder `confstr(_CS_DARWIN_USER_TEMP_DIR)` answers under this task's suffix, made here. */
++function darwinUserTemp(tag: string): string {
++  darwinTemp ??= Bun.spawnSync(['getconf', 'DARWIN_USER_TEMP_DIR']).stdout.toString().trim()
++  const dir = `${darwinTemp}vx-${tag}`
++  require('node:fs').mkdirSync(dir, { recursive: true, mode: 0o700 })
++  return toRealPath(dir)
++}
++
+ async function wrapIn(
+   args: Parameters<typeof wrapSandboxedCommand>[0],
+   SandboxManager: SrtModule['SandboxManager'],
+@@ -302,7 +311,8 @@ async function wrapIn(
+   // TMP and TEMP pass through from the host, whose temp directory the
+   // sandbox mounts read-only: a tool reading them failed to write there.
+   const alsoTmp = ['TMP', 'TEMP'].filter((name) => args.env[name] !== undefined)
+-  const inTmp = `export TMPDIR=${shellQuote(tmp)}; ${alsoTmp
++  const userTmp = process.platform === 'darwin' ? darwinUserTemp(tag) : undefined
++  const inTmp = `export TMPDIR=${shellQuote(tmp)}; ${userTmp === undefined ? '' : `export DIRHELPER_USER_DIR_SUFFIX=vx-${tag}; `}export TMPPREFIX="$TMPDIR/zsh"; ${alsoTmp
+     .map((name) => `export ${name}="$TMPDIR"; `)
+     .join('')}${javaToolOptionsFix(
+     process.env['JAVA_TOOL_OPTIONS'],
+@@ -505,6 +515,22 @@ async function wrapIn(
+   }
+   if (process.platform === 'darwin') {
+     const rules = [
++      `(allow file-read* file-write* (subpath "${userTmp!}"))`,
++      '(allow system-fsctl (fsctl-command (_IO "h" 47)) (fsctl-command (_IO "A" 20)))',
++      // macOS's own bash (3.2) writes a here-document to the system temp
++      // folders and never to $TMPDIR; refused there, it falls to the cwd.
++      '(allow file-write* (literal "/private/tmp") (literal "/private/var/tmp"))',
++      '(allow file-read* file-write* (regex #"^/private/(var/)?tmp/sh-thd-[0-9]+$"))',
++      // What the CPU can do, read by Bun on an Intel Mac at every start.
++      '(allow sysctl-read (sysctl-name "hw.l3cachesize") (sysctl-name-prefix "hw.optional."))',
++      // `sysctl -n hw.ncpu`: the command asks how a fact is printed and named first.
++      '(allow sysctl-read (sysctl-name-prefix "sysctl.oidfmt.") (sysctl-name-prefix "sysctl.name.") (sysctl-name "sysctl.name2oid"))',
++      // /usr/libexec/java_home asks how well this CPU runs a kind of program; the question counts as a write.
++      '(allow sysctl-read sysctl-write (sysctl-name "kern.grade_cputype"))',
++      // The machine's own DNS and proxy settings: Node's dns, curl, Java, Go. No egress.
++      '(allow mach-lookup (global-name "com.apple.SystemConfiguration.configd") (global-name "com.apple.SystemConfiguration.DNSConfiguration"))',
++      // Whether a disk is there and what a file is: asked by every program on Apple's own library.
++      '(allow mach-lookup (global-name "com.apple.CoreServices.coreservicesd") (global-name "com.apple.DiskArbitration.diskarbitrationd"))',
+       ...macProfileRules(args.config),
+       ...darwinGrantRules(args.config, baselines.allowRead, baselines.denyRead),
+     ]
+@@ -1153,7 +1179,7 @@ async function attemptDenials(
+   const macViolations =
+     process.platform === 'darwin'
+       ? records.filter((v) => {
+-          const touched = /deny\(\d+\)\s+file-write-times\s+(\/.*?)\s*$/.exec(v.line)?.[1]
++          const touched = /deny\(\d+\)\s+file-write(?:-times|\*)\s+(\/.*?)\s*$/.exec(v.line)?.[1]
+           return touched === undefined || !readableUnder(touched, grantedRead)
+         })
+       : []
+@@ -1385,6 +1411,7 @@ async function runSandboxedOnce(args: SandboxedRunArgs): Promise<AttemptResult>
+       SandboxManager.getSandboxViolationStore(),
+       srtCommand,
+       observerSocket(wrapped),
++      wrapped,
+     )
+     started = spawnAttempt(args, prepared.wrap, takeRecords, SandboxManager, start)
+     if (!('result' in started)) ended = await awaitAttempt(args, started.spawned, tag)
+diff --git a/packages/vx-sandbox/src/seatbelt.ts b/packages/vx-sandbox/src/seatbelt.ts
+index d9445f8..77324e6 100644
+--- a/packages/vx-sandbox/src/seatbelt.ts
++++ b/packages/vx-sandbox/src/seatbelt.ts
+@@ -374,6 +374,8 @@ export function darwinAncestorRules(
+     const cut = head.lastIndexOf('/')
+     const top = named !== undefined ? path.dirname(named) : head.slice(0, cut) || '/'
+     for (let d = top; inside(d); d = path.dirname(d)) literals.add(d)
++    // A grant of a file in the root itself: the root's listing goes with it.
++    if (anchors.includes(top)) literals.add(top)
+     // A negated class is no grant on macOS (`seatbeltSpells`): no listing below it.
+     if (named !== undefined || g.includes('\\') || NEGATED_CLASS.test(g)) continue
+     let re = top === '/' ? '' : regexLiteral(top)
+diff --git a/packages/vx-sandbox/src/trace.ts b/packages/vx-sandbox/src/trace.ts
+index c0004e6..9479153 100644
+--- a/packages/vx-sandbox/src/trace.ts
++++ b/packages/vx-sandbox/src/trace.ts
+@@ -204,6 +204,7 @@ export function collectRecords(
+   store: ReturnType<SrtModule['SandboxManager']['getSandboxViolationStore']>,
+   command: string,
+   observer: string | undefined,
++  wrapped = '',
+ ): (settle: boolean) => Promise<SandboxViolation[]> {
+   if (!collectorOn) {
+     collectorOn = true
+@@ -224,11 +225,56 @@ export function collectRecords(
+   collecting.set(key, list)
+   return async (settle) => {
+     if (settle && observer !== undefined) await observerCaughtUp(observer)
++    if (settle && process.platform === 'darwin') await logCaughtUp(wrapped)
+     collecting.delete(key)
+     return list
+   }
+ }
+ 
++let fences = 0
++let fence: Promise<void> | undefined
++let nextFence: Promise<void> | undefined
++
++/**
++ * macOS: every record of the tasks that have ended is read. The log keeps
++ * its order, so vx makes one refusal of its own, tagged as this session's
++ * are, and waits for that one: ~20 ms, 101 ms the most seen (busy Intel
++ * Mac), 500 ms at most. Tasks that end while one is under way share the next.
++ */
++function logCaughtUp(wrapped: string): Promise<void> {
++  if (fence === undefined) {
++    fence = oneFence(wrapped).finally(() => (fence = undefined))
++    return fence
++  }
++  nextFence ??= fence.then(() => {
++    nextFence = undefined
++    fence = oneFence(wrapped).finally(() => (fence = undefined))
++    return fence
++  })
++  return nextFence
++}
++
++async function oneFence(wrapped: string): Promise<void> {
++  const suffix = /CMD64_[A-Za-z0-9+/=]+_END_(_\w+_SBX)/.exec(wrapped)?.[1]
++  if (suffix === undefined) return
++  const key = Buffer.from(`vx-fence-${++fences}`).toString('base64')
++  await new Promise<void>((resolve) => {
++    const timer = setTimeout(resolve, 500)
++    const list: SandboxViolation[] = []
++    list.push = () => {
++      clearTimeout(timer)
++      resolve()
++      return 0
++    }
++    collecting.set(key, list)
++    const profile = `(version 1)(allow default)(deny file-read-data (literal "/private/etc/hosts") (with message "CMD64_${key}_END_${suffix}"))`
++    Bun.spawn(['/usr/bin/sandbox-exec', '-p', profile, '/bin/cat', '/etc/hosts'], {
++      stdio: ['ignore', 'ignore', 'ignore'],
++    })
++  })
++  collecting.delete(key)
++}
++
+ /**
+  * The Unix socket SRT's Linux write observer listens on, from the command
+  * it wrapped (`--setenv SRT_OBSERVE_SOCK <path>`); none when the listener
+diff --git a/packages/vx-sandbox/src/violations.ts b/packages/vx-sandbox/src/violations.ts
+index a6471bf..7a773c9 100644
+--- a/packages/vx-sandbox/src/violations.ts
++++ b/packages/vx-sandbox/src/violations.ts
+@@ -892,7 +892,8 @@ function matchesIgnore(
+   if (v.target === undefined || v.ignorable === undefined) return false
+   const proxy = PROXY_DENY_RE.test(v.line)
+   for (const which of v.ignorable) {
+-    const listed = ignore[which]
++    // The config has no `ignore.machLookup`.
++    const listed = which === 'machLookup' ? undefined : ignore[which]
+     if (listed === undefined) continue
+     const patterns = proxy ? listed.map(hostKey) : listed
+     const subject = which === 'read' || which === 'write' ? (v.path ?? v.target) : v.target
+@@ -918,9 +919,11 @@ function describeMacViolation(line: string): Partial<SandboxViolation> {
+       ? 'write'
+       : op === 'system-info' || op === 'sysctl-read'
+         ? 'systemInfo'
+-        : op.startsWith('network')
+-          ? 'network'
+-          : undefined
++        : op === 'mach-lookup'
++          ? 'machLookup'
++          : op.startsWith('network')
++            ? 'network'
++            : undefined
+   return {
+     target,
+     ...(target.startsWith('/') ? { path: toRealPath(target) } : {}),
+diff --git a/packages/vx/src/exec/executor.ts b/packages/vx/src/exec/executor.ts
+index 57c7387..4ae5730 100644
+--- a/packages/vx/src/exec/executor.ts
++++ b/packages/vx/src/exec/executor.ts
+@@ -139,7 +139,7 @@ export interface SandboxViolation {
+    * it is, never at the wall.
+    */
+   landed?: true
+-  ignorable?: readonly ('read' | 'write' | 'network' | 'systemInfo')[]
++  ignorable?: readonly ('read' | 'write' | 'network' | 'systemInfo' | 'machLookup')[]
+ }
+ 
+ /** Sandbox baselines + the user's resolved sandbox block, when the task is sandboxed. */
+diff --git a/packages/vx/src/graph/outcome.ts b/packages/vx/src/graph/outcome.ts
+index 57bbf92..f622a10 100644
+--- a/packages/vx/src/graph/outcome.ts
++++ b/packages/vx/src/graph/outcome.ts
+@@ -207,6 +207,8 @@ export interface SandboxFix {
+   write?: string[]
+   network?: string[]
+   systemInfo?: string[]
++  /** macOS: services the task looked up. */
++  machLookup?: string[]
+   /** Credential paths denied and left out of the grants: an agent applies the fix as given. */
+   withheld?: string[]
+ }
