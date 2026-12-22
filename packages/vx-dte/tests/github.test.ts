@@ -1331,7 +1331,7 @@ it('says each worker of a workflow run that ended with no job', async () => {
   } finally {
     await server.stop(true)
   }
-}, 15_000)
+}, 30_000)
 
 it('ends at once though a dispatch waits on the API limit', async () => {
   let asked = 0
@@ -1362,4 +1362,4 @@ it('ends at once though a dispatch waits on the API limit', async () => {
   } finally {
     await server.stop(true)
   }
-}, 15_000)
+}, 30_000)

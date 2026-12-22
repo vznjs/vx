@@ -73,7 +73,7 @@
         "^testing"
       ],
       "exec": {
-        "command": "for f in tests/encoding.test.ts tests/executor-hostile-cas.test.ts tests/executor-no-stale-replay.test.ts tests/factory-capabilities.test.ts tests/merkle.test.ts tests/no-stale-hit.test.ts tests/option-kinds.test.ts tests/plugin-sweep.test.ts tests/queue-timeout.test.ts tests/read-bounds.test.ts tests/record-policy.test.ts tests/record-streams.test.ts tests/request-metadata-action.test.ts tests/timeout-options.test.ts tests/tls.test.ts tests/unknown-options.test.ts tests/wire-exec-sweep.test.ts; do echo \"== $f\"; bun test --only-failures \"$f\" --timeout 90000 || exit 1; done",
+        "command": "for f in tests/encoding.test.ts tests/executor-hostile-cas.test.ts tests/executor-no-stale-replay.test.ts tests/factory-capabilities.test.ts tests/merkle.test.ts tests/no-stale-hit.test.ts tests/option-kinds.test.ts tests/plugin-sweep.test.ts tests/queue-timeout.test.ts tests/read-bounds.test.ts tests/record-policy.test.ts tests/record-streams.test.ts tests/request-metadata-action.test.ts tests/returned-outputs.test.ts tests/timeout-options.test.ts tests/tls.test.ts tests/unknown-options.test.ts tests/wire-exec-sweep.test.ts; do echo \"== $f\"; bun test --only-failures \"$f\" --timeout 90000 || exit 1; done",
         "env": {
           "passThrough": [
             "VX_REAPI_TEST_ENDPOINT",
@@ -116,7 +116,7 @@
         "^testing"
       ],
       "exec": {
-        "command": "for f in tests/big-inputs.test.ts tests/boolean-options.test.ts tests/cache-sweep.test.ts tests/capabilities-retry.test.ts tests/decode-sweep.test.ts tests/execute-retry.test.ts tests/executor-helpers-sweep.test.ts tests/executor-missing-outputs.test.ts tests/integrity.test.ts tests/materialise-concurrency.test.ts tests/no-env.test.ts tests/no-spread-push.test.ts tests/plugin.test.ts tests/record-digest-sizes.test.ts tests/stream-cache.test.ts tests/vx-run-e2e.test.ts tests/wire-only-options.test.ts tests/wire-sweep.test.ts tests/wire.test.ts; do echo \"== $f\"; bun test --only-failures \"$f\" --timeout 90000 || exit 1; done",
+        "command": "for f in tests/big-inputs.test.ts tests/boolean-options.test.ts tests/cache-sweep.test.ts tests/capabilities-retry.test.ts tests/decode-sweep.test.ts tests/exec-connections.test.ts tests/execute-retry.test.ts tests/executor-helpers-sweep.test.ts tests/executor-missing-outputs.test.ts tests/integrity.test.ts tests/materialise-concurrency.test.ts tests/no-env.test.ts tests/no-spread-push.test.ts tests/plugin.test.ts tests/record-digest-sizes.test.ts tests/stream-cache.test.ts tests/vx-run-e2e.test.ts tests/wire-only-options.test.ts tests/wire-sweep.test.ts tests/wire.test.ts tests/worker-outcome.test.ts; do echo \"== $f\"; bun test --only-failures \"$f\" --timeout 90000 || exit 1; done",
         "env": {
           "passThrough": [
             "VX_REAPI_TEST_ENDPOINT",

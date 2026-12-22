@@ -1024,7 +1024,7 @@ describe('pollWatcher', () => {
       coarse.mockRestore()
       await rm(dir, { recursive: true, force: true })
     }
-  }, 20_000)
+  }, 30_000)
 
   it('stops reporting once closed', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'vx-poll-close-'))

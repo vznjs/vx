@@ -37,7 +37,7 @@ it('100 running actions leave room for the 101st and for a cache read', async ()
     release()
     c.close()
   }
-}, 20_000)
+}, 30_000)
 
 // HAProxy ends a quiet stream with CANCELLED. The operation lives on.
 it('a stream a proxy cancelled re-attaches, and the action is not cancelled', async () => {

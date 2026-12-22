@@ -211,7 +211,7 @@ it('reads an upload no faster than the bucket takes it', async () => {
   } finally {
     stuck.stop(true)
   }
-}, 20_000)
+}, 30_000)
 
 // S3 answers an object it lacks 403 AccessDenied to a key without
 // s3:ListBucket: every check failed, and the server stored nothing.

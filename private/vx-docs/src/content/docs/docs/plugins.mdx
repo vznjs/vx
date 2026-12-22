@@ -257,7 +257,7 @@ one changes ([Write a plugin](../writing-plugins/)).
 | [`@vzn/vx-dte`](../distributed-task-execution/) | `config`, `measures`, `schedule`, `executor`, `setup`, `teardown`, `commands` | `dte()`: [Distributed task execution](../distributed-task-execution/) |
 | [`@vzn/vx-history`](../../plugins/vx-history/) | `schedule`, `admit`, `setup`, `teardown`, `commands` | `vxHistory()`: slow tasks first, memory-aware packing |
 | [`@vzn/vx-sandbox`](../../plugins/vx-sandbox/) | `sandbox` | `sandbox()`: [Sandboxing](../sandboxing/), `@vzn/vx-sandbox install` |
-| [`@vzn/vx-reapi`](../../plugins/vx-reapi/) | `executor`, `cache`, `teardown` | `reapi()`: [Remote cache](../remote-cache/) and [Remote execution](../remote-execution/) on a Bazel server |
+| [`@vzn/vx-reapi`](../../plugins/vx-reapi/) | `executor`, `cache`, `key`, `teardown` | `reapi()`: [Remote cache](../remote-cache/) and [Remote execution](../remote-execution/) on a Bazel server |
 | [`@vzn/vx-migrate`](../../plugins/vx-migrate/) | `config`, `discover`, `project`, `fingerprint` (`turbo()`, `nx()`), `cache` (`turboCache()`, `nxCache()`), `teardown` (`turboCache()`) | [Migrate](../migrate/) from Turbo or Nx |
 | [`@vzn/vx-cache-server`](../../plugins/vx-cache-server/) | none | the [cache server](../servers/cache/) you host |
 | [`@vzn/vx-history-server`](../../plugins/vx-history-server/) | none | the [history server](../servers/history/) `vxHistory()` reads |

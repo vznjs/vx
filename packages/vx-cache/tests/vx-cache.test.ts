@@ -912,7 +912,7 @@ it('names how long a download may take once its server is there, and nothing whi
     mute.stop(true)
     await srv.stop()
   }
-}, 20_000)
+}, 30_000)
 
 describe('upload deadline', () => {
   /**

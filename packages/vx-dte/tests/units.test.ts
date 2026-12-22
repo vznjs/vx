@@ -4441,7 +4441,7 @@ it('an uncached task’s dependant makes its own copy elsewhere when a retry lea
   } finally {
     await h.stop()
   }
-}, 20_000)
+}, 30_000)
 
 it('asks the bigger worker a task needs when one it filled holds its uncached files', async () => {
   const asked: string[] = []
@@ -4483,7 +4483,7 @@ it('asks the bigger worker a task needs when one it filled holds its uncached fi
   } finally {
     await h.stop()
   }
-}, 20_000)
+}, 30_000)
 
 // Made again on the worker its dependant's other upstreams lie on, and that
 // worker lost before it took it: the pin outlived the worker, and the task

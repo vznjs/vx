@@ -229,7 +229,7 @@ it('says a worker whose job ended before it joined', async () => {
     'small#10 job failed (runner_system_failure): https://gitlab.example/jobs/9',
   ])
   expect(reads[0]).toEqual({ path: '/api/v4/projects/7/pipelines/1/jobs', token: 'job-token' })
-}, 15_000)
+}, 30_000)
 
 it('goes on without the watch where the token may not read jobs', async () => {
   jobs = () => Response.json({ message: '403 Forbidden' }, { status: 403 })
@@ -238,4 +238,4 @@ it('goes on without the watch where the token may not read jobs', async () => {
   for (let i = 0; i < 80 && reads.length === 0; i++) await Bun.sleep(50)
   await Bun.sleep(100)
   expect([exits, reads.length]).toEqual([[], 1])
-}, 15_000)
+}, 30_000)

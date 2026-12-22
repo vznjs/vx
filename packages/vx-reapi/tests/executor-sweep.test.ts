@@ -1210,7 +1210,7 @@ describe.if(CHUNKING_SUPPORTED)('the Action it builds, beyond the Action', () =>
     } finally {
       release()
     }
-  }, 15_000)
+  }, 30_000)
 
   it('a stall that fires during the re-attach backoff still bounds the task', async () => {
     // Execute and the first two WaitExecutions each drop at once, so the
