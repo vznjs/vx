@@ -71,10 +71,9 @@ require('node:fs').rmSync(root, { recursive: true, force: true })
 console.log('SEEN ' + JSON.stringify({ key: Object.keys(key ?? {}), seen: [...seen].sort() }))
 `
 
-// A warm run keys every task on the install settings and parses no
-// lockfile (its digests are memoized): pnpm-workspace.yaml's fold loaded
-// the whole pnpm parser for them, ~1.5 ms a run.
-it("pnpm()'s settings fold loads no lockfile parser", async () => {
+// A warm run parses no lockfile (its digests are memoized), but asks pnpm-workspace.yaml how
+// the lockfile reads: that loaded the whole pnpm parser, ~1.5 ms a run.
+it("reading pnpm()'s settings loads no lockfile parser", async () => {
   const proc = Bun.spawn(
     [process.execPath, '-e', SETTINGS_PROBE, path.join(import.meta.dir, '..', 'src', 'index.ts')],
     { env: { ...process.env }, stdout: 'pipe', stderr: 'pipe' },
@@ -87,6 +86,7 @@ it("pnpm()'s settings fold loads no lockfile parser", async () => {
   expect({ code, err: code === 0 ? '' : err }).toEqual({ code: 0, err: '' })
   const line = out.split('\n').find((l) => l.startsWith('SEEN ')) ?? 'SEEN {}'
   const { key, seen } = JSON.parse(line.slice(5)) as { key: string[]; seen: string[] }
-  expect(key).toContain('pnpm-workspace.yaml')
+  expect(key).toEqual([])
+  expect(seen).toContain('pnpm-settings.ts')
   expect(seen).not.toContain('pnpm.ts')
 })

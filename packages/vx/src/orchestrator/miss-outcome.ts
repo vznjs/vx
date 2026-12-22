@@ -1,6 +1,7 @@
 // A miss's outcome: what its attempts, its re-check and its save add up to,
 // and the lines that say why a pass was not saved.
 
+import { KEYLESS_ADVICE } from '../history/index.js'
 import path from 'node:path'
 import type {
   OutcomeAttempts,
@@ -50,7 +51,7 @@ export function missOutcome(
   if (keylessBy !== undefined && policy.write && exitCode === 0 && firstSaid(args.run, keylessBy)) {
     warnOf(log)(
       `[vx] ${node.id}: not saved — its key folds ${keylessBy}, which declares no \`inputs\`, ` +
-        `so no later run derives it, nor any other task's that folds it; declare inputs on ${keylessBy}`,
+        `so no later run derives it, nor any other task's that folds it; declare inputs on ${keylessBy} ${KEYLESS_ADVICE}`,
     )
   }
 

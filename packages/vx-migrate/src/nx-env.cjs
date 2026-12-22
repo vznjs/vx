@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// `nx-env [--dotenv <file>]... [--envFile <file>] [--ready-when <string>]... -- <command> [args…]`
+// `nx-env [--dotenv <file>]... [--envFile <file>] [--empty <name>]... [--ready-when <string>]... -- <command> [args…]`
 //
 // A shell line with the `.env` files Nx gives the task it came from: what
 // `nx()` and the migrator wrap an `nx:run-commands` or `nx:run-script` line
@@ -34,7 +34,7 @@ const { loadTaskEnv } = require(path.join(path.dirname(realpathSync(__filename))
 // `--env-file` from anywhere on its command line, the script's arguments
 // included, and exits 9 when the file is missing.
 const USAGE =
-  'usage: nx-env [--dotenv <file>]... [--envFile <file>] [--ready-when <string>]... -- <command> [args…]'
+  'usage: nx-env [--dotenv <file>]... [--envFile <file>] [--empty <name>]... [--ready-when <string>]... -- <command> [args…]'
 
 /** The line printed once every `--ready-when` string has been seen. */
 const READY = 'nx-env: ready'
@@ -47,7 +47,14 @@ function shellQuote(arg) {
 }
 
 function parseArgs(argv) {
-  const out = { dotenv: [], envFile: undefined, readyWhen: [], command: undefined, args: [] }
+  const out = {
+    dotenv: [],
+    envFile: undefined,
+    empty: [],
+    readyWhen: [],
+    command: undefined,
+    args: [],
+  }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--') {
@@ -57,8 +64,9 @@ function parseArgs(argv) {
     }
     if (a === '--help' || a === '-h') return { help: true }
     const value = argv[i + 1]
-    if ((a === '--dotenv' || a === '--envFile' || a === '--ready-when') && value !== undefined) {
+    if (['--dotenv', '--envFile', '--empty', '--ready-when'].includes(a) && value !== undefined) {
       if (a === '--dotenv') out.dotenv.push(value)
+      else if (a === '--empty') out.empty.push(value)
       else if (a === '--ready-when') out.readyWhen.push(value)
       else out.envFile = value
       i++
@@ -125,7 +133,7 @@ async function main(argv) {
   }
   const env = { ...process.env }
   try {
-    loadTaskEnv((spec) => req(spec), env, args.dotenv, args.envFile)
+    loadTaskEnv((spec) => req(spec), env, args.dotenv, args.envFile, args.empty)
   } catch (err) {
     process.stderr.write(`nx-env: ${err && err.message ? err.message : String(err)}\n`)
     return 1

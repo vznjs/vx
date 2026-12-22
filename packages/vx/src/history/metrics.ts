@@ -634,11 +634,15 @@ function noKeyCause(
   return 'this task is persistent: it records no cache key'
 }
 
+/** What `inputs` must hold for a reader's saved output to stay true. */
+export const KEYLESS_ADVICE =
+  '(all that decides what it writes; for something outside the workspace, `inputs.runtime`)'
+
 /** Why a key that folds a task with no `inputs` never hits, and the fix. */
 function keylessNote(taskId: string, keylessBy: string): string {
   return keylessBy === taskId
-    ? 'never cached: this task declares no `inputs`, so each run derives a new key; declare its `inputs`'
-    : `never cached: its key includes ${keylessBy}, which declares no \`inputs\`, so each run derives a new key; declare inputs on ${keylessBy}`
+    ? `never cached: this task declares no \`inputs\`, so each run derives a new key; declare its \`inputs\` ${KEYLESS_ADVICE}`
+    : `never cached: its key includes ${keylessBy}, which declares no \`inputs\`, so each run derives a new key; declare inputs on ${keylessBy} ${KEYLESS_ADVICE}`
 }
 
 export function whyDidThisRerun(db: Database, runId: string, taskId: string): WhyDidThisRerun {
@@ -731,7 +735,7 @@ export function whyDidThisRerun(db: Database, runId: string, taskId: string): Wh
           ? 'this task declares no `cache: true` — it runs on every invocation; a change to its inputs still re-runs the tasks that depend on it'
           : this_.keylessBy === taskId
             ? 'this task declares no `cache: true` — it runs on every invocation; it declares no `inputs` either, so each run derives a new key and every task that depends on it misses; declare its `inputs` (and `outputs` with `cache: true` to cache it too)'
-            : `this task declares no \`cache: true\` — it runs on every invocation; its key includes ${this_.keylessBy}, which declares no \`inputs\`, so each run derives a new key and every task that depends on it misses; declare inputs on ${this_.keylessBy}`
+            : `this task declares no \`cache: true\` — it runs on every invocation; its key includes ${this_.keylessBy}, which declares no \`inputs\`, so each run derives a new key and every task that depends on it misses; declare inputs on ${this_.keylessBy} ${KEYLESS_ADVICE}`
         : this_.keylessBy !== null
           ? keylessNote(taskId, this_.keylessBy)
           : prev && prev.hash !== this_.hash

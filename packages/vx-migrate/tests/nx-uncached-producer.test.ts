@@ -3,7 +3,7 @@
 // fetched from outside. A `fetch` writing a gitignored schema from a remote
 // and a cached `codegen` reading it replayed v1 after fetch wrote v2, where
 // Nx hashes the file and re-runs (hunt, 2026-11-06).
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
@@ -142,13 +142,12 @@ it(
 )
 
 it(
-  'a reader whose own outputs hold an uncached producer’s is a hit on its second run',
+  'a reader whose own outputs hold an uncached producer’s keeps what it wrote',
   async () => {
     // Both write `out` (Nx's default `{projectRoot}/dist` for two targets
-    // is the common case): the probe of fetch's outputs read codegen's own
-    // `types.json`, left by the run before, so each run keyed it anew and
-    // the second missed (hunt, nxstruct fuzz 2026-11-30). codegen cleans
-    // `out` before it runs, so nothing fetch wrote there reaches it.
+    // is the common case). Cached, codegen cleared `out` before it ran, and
+    // with it what fetch had just written: green, and half the files. It runs
+    // uncached and clears nothing.
     const graph = await Bun.file(path.join(root, 'graph.json')).json()
     const targets = graph.graph.nodes.lib.data.targets
     targets.fetch.outputs = ['{projectRoot}/out']
@@ -161,7 +160,9 @@ it(
       r.outcomes.find((o) => o.node.id === 'lib#codegen')!.status
     await writeFile(path.join(root, 'remote.txt'), 'v1\n')
     expect(statusOf(await run(opts))).toBe('success')
-    expect(statusOf(await run(opts))).toBe('cache-hit')
+    expect(statusOf(await run(opts))).toBe('success')
+    const out = path.join(root, 'packages', 'lib', 'out')
+    expect((await readdir(out)).sort()).toEqual(['schema.json', 'types.json'])
   },
   TIMEOUT,
 )

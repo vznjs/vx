@@ -14,7 +14,7 @@ import * as plugins from '../src/index.js'
 import * as bun from '../src/bun.js'
 import * as npm from '../src/npm.js'
 import * as pnpm from '../src/pnpm.js'
-import { packageSettings } from '../src/yarn-settings.js'
+import { rootManifest } from '../src/yarn-settings.js'
 import { lockedKey } from './helpers/key.js'
 
 type Section = 'dependencies' | 'devDependencies' | 'optionalDependencies'
@@ -165,22 +165,20 @@ describe.each(Object.entries(managers))('%s', (_name, m) => {
 // yarn.lock records no section (berry merges a workspace's devDependencies
 // into `dependencies`), so yarn() keys every task on the root manifest's
 // dependency fields instead; a workspace's own manifest is its tasks' input.
-it('yarn: a root dependency moved to devDependencies moves the settings every task keys on', () => {
+it('yarn: a root dependency moved to devDependencies moves the part of the manifest every task keys on', () => {
   const pkg = (field: Section) => JSON.stringify({ name: 'ws', [field]: { 'is-odd': '3.0.1' } })
-  expect(packageSettings(pkg('devDependencies'))).not.toBe(packageSettings(pkg('dependencies')))
-  expect(packageSettings(pkg('optionalDependencies'))).not.toBe(
-    packageSettings(pkg('dependencies')),
-  )
+  expect(rootManifest(pkg('devDependencies'))).not.toBe(rootManifest(pkg('dependencies')))
+  expect(rootManifest(pkg('optionalDependencies'))).not.toBe(rootManifest(pkg('dependencies')))
 })
 
 it('yarn: Berry folds which root field holds a name, not its range', () => {
   const pkg = (field: Section, range: string) =>
     JSON.stringify({ name: 'ws', [field]: { 'is-odd': range } })
-  expect(packageSettings(pkg('devDependencies', '^3.0.0'), true)).toBe(
-    packageSettings(pkg('devDependencies', '3.0.1'), true),
+  expect(rootManifest(pkg('devDependencies', '^3.0.0'), true)).toBe(
+    rootManifest(pkg('devDependencies', '3.0.1'), true),
   )
-  expect(packageSettings(pkg('devDependencies', '3.0.1'), true)).not.toBe(
-    packageSettings(pkg('dependencies', '3.0.1'), true),
+  expect(rootManifest(pkg('devDependencies', '3.0.1'), true)).not.toBe(
+    rootManifest(pkg('dependencies', '3.0.1'), true),
   )
 })
 
@@ -191,7 +189,7 @@ it('yarn: Berry folds which root field holds a name, not its range', () => {
 it.each([
   ['berry', false],
   ['classic', true],
-] as const)("yarn %s: a root range edit moves every task's settings: %p", async (gen, moves) => {
+] as const)("yarn %s: a root range edit moves every task's key: %p", async (gen, moves) => {
   const lock =
     gen === 'berry'
       ? `__metadata:

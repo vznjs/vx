@@ -31,6 +31,10 @@ it("the PR's title is a Conventional Commits header", () => {
 // subject cannot change without rewriting the branch every landed PR
 // shares (2026-10-28).
 const KNOWN = new Set([
+  // #6595's lost-entry fix, pushed before its subject was cut: 76 chars.
+  '8d7cfc1d7d37f857a031a64cd9430ec2d0abd59a',
+  // #6595's sign-in fix, pushed before its subject was cut: 75 chars.
+  'e84c1f7be6da08ee5f79296baa8a3dd2ea6f2232',
   // #6445's module page commit, pushed before its subject was cut: 72 chars.
   '1d91d23eedee0e3576586f140b24bebf6fa8cc42',
   // The shared-store rows fix, pushed before its subject was cut: 72 chars.

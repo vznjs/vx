@@ -9,6 +9,8 @@ import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
 import type { RunSummary } from '../src/orchestrator/index.js'
 import type { Logger } from '../src/report/index.js'
+import { FingerprintWatch } from '../src/orchestrator/fingerprint-watch.js'
+import { hashExtra } from '../src/orchestrator/lockfile-claim.js'
 import { lock, run } from './helpers/orchestrator.js'
 import { CORE_INDEX, localWorkspaceSource } from './helpers/local-workspace.js'
 import { pluginSource } from './helpers/plugin.js'
@@ -111,3 +113,14 @@ it(
   },
   TIMEOUT,
 )
+
+// An install that ends as the run starts: written within the stamp's grain of
+// the read, it dropped every entry of a loaded machine's run.
+it('a patch written just before the run read it did not move', async () => {
+  const rel = 'patches/p.patch'
+  const { ctimeMs } = await stat(path.join(root, rel))
+  const extras = new Map([[rel, await hashExtra(root, rel)]])
+  const readAt = (at: number) => new FingerprintWatch(root, ['deps.lock'], new Map(), at, extras)
+  expect(await readAt(ctimeMs + 20).movedExtras()).toBeUndefined()
+  expect(await readAt(ctimeMs - 1).movedExtras()).toEqual([rel])
+})

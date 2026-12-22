@@ -226,7 +226,7 @@ Rules:
 - Example: vercel/ai's `turbo run type-check` builds each example through its script-less `type-check: [build]`.
 - Example: kitchen-sink's `turbo run test` builds `@repo/ui` for `admin`, which has no `test` script.
 - Elsewhere it is no group when its dependants' run reaches each edge.
-- That is an edge to a task of its own package some `^` edge names (`test: [build]` beside `^build`), or a `^` edge in a package that depends on none.
+- That is an edge to a task of its own package a `^` edge of the same run names (`test: [build, ^build]`), or a `^` edge in a package that depends on none.
 - Otherwise it is a group, since Turbo runs a no-op node's edges in every package.
 - Example: `turbo run deploy` over `deploy: [build, test, lint]` ran each package's `test` and `lint` where one package has `deploy`.
 - That was checked on turbo 2.11.10.
@@ -308,7 +308,8 @@ Rules:
 - An input with no safe form widens to `**/*` with a todo.
 - A wildcard `X/**` input, `!` or not, also lists `X`, as outputs do.
 - Turbo's `**` matches zero segments, so `*/**` keys on the package-root files too.
-- A `.env`-shaped input is gitignored as a rule, so git never reports it as a file. It is keyed by a probe instead.
+- A `.env`-shaped input is gitignored as a rule, so git never reports it as a file. It is keyed by a probe.
+- It is named as a file too, so an edit to a committed one reaches `--affected`.
 - Such inputs: `.env*`, `.env.local`, a task's Turbo 1 `dotEnv`, create-turbo's `globalDependencies: ["**/.env.*local"]`.
 - For a package, the probe hashes the `.env` files it can name (`inputs.runtime`).
 - For a root entry, it hashes the files its root-relative globs name, hidden ones too, as Turbo's `*` matches them (`workspaceRuntime`).
@@ -424,7 +425,8 @@ Rules:
 So the loader refuses two cached tasks whose outputs provably overlap. Example: strapi's `build`, `build:code` and `build:types`, all on `dist/**`.
 
 - The mapping resolves it before the file is written.
-- `build` keeps its cache. Else the task with a `^` edge keeps it, else the first declared.
+- When one runs after the other, the earlier one keeps its cache.
+- Else `build` keeps it. Else the task with a `^` edge keeps it, else the first declared.
 - The rest run uncached, with a todo naming the keeper and the fix: their own output path.
 - The same rule applies to Nx targets.
 
@@ -444,9 +446,9 @@ So the loader refuses two cached tasks whose outputs provably overlap. Example: 
 - Example: tldraw's build `dist-*` (beside `dist-*/**`) and its build-types `*.tsbuildinfo` meet only at a `dist-x.tsbuildinfo`. Build takes `!*.tsbuildinfo` back.
 - A task whose own `!` already gives back the other's file gets that file as a literal `!`, which is the only take-back core reads.
 - Example: Turbo's with-tailwind, where components outputs `dist/**` and `!dist/**/*.css` beside styles' `dist/index.css`. Components gains `!dist/index.css`.
-- The cached task may depend on the one it outruns. Then its todo says its clean deletes what that task wrote.
-- Example: mastra's `build` (api-extractor over `dist`) runs after `build:lib` (tsdown into `dist`).
-- vx is right to clean, and the source config is yours to fix.
+- A task that runs after another and writes into its folder never cleans that work: it runs uncached, declares no outputs, and its todo says why.
+- This holds whether the earlier task is cached or not, in one package.
+- Example: mastra's `build` (api-extractor over `dist`) runs after `build:lib` (tsdown into `dist`). `build:lib` keeps its cache.
 
 </details>
 
@@ -537,7 +539,8 @@ So the loader refuses two cached tasks whose outputs provably overlap. Example: 
 - `TURBO_SCM_BASE`, the base `turbo run --affected` compares with, is the run's base commit (`setBranch({ base })`).
 - So a bare `vx run build --affected` compares with the same ref.
 - With it unset on GitHub Actions (`GITHUB_ACTIONS`), Turbo's own base applies.
-- That base is a pull request's base commit (`pull_request.base.sha`, else `origin/` and `GITHUB_BASE_REF`), else the push event's `before` from `GITHUB_EVENT_PATH`.
+- For a pull request that base is the commit its merge checkout is built on, so what others merged since is not affected.
+- Else it is `pull_request.base.sha`, else `origin/` and `GITHUB_BASE_REF`. For a push it is the push event's `before` from `GITHUB_EVENT_PATH`.
 - Never the bare branch name: an Actions checkout has no local branch of that name.
 - turbo.json's `futureFlags.githubActionsRemoteBaseRefFallback` is not read: a run reads no turbo.json.
 - `TURBO_SCM_HEAD` is the commit Turbo compares up to. vx's is its checkout: `--affected` compares the base with HEAD and its working tree.
@@ -612,7 +615,7 @@ With this file, `vx run build --all` maps every project's `build` target the way
 
 - A target Nx does not cache is keyed on its own inputs alone, with no `^` named inputs. Nx hashes no dependency's hash into it.
 - A target Nx caches (`cache: true`, or the legacy `cacheableOperations` list in `nx.json`) gets its `outputs` and `cache: true`.
-- No `inputs` means Nx's `default` and `^default`.
+- No `inputs` means every file of the project, whatever its `default` leaves out, and `^default`, as Nx hashes it.
 - Named inputs resolve per project: nx.json's, under the project's own.
 - `{workspaceRoot}`, `{projectRoot}` and `{projectName}` are interpolated anywhere in a path, as Nx does (`{workspaceRoot}/coverage/{projectRoot}`).
 - Nx caches whichever outputs exist; vx fails a task that writes none. A `coverage` output is written only with coverage on, so the migration names it as a todo: drop it, or run the task with coverage.
@@ -758,7 +761,9 @@ The `depConstraints` of `@nx/enforce-module-boundaries` in the root ESLint confi
 - `notDependOnLibsWithTags` is `deny`. An empty one says nothing and is left out.
 - The config is read, never run, so a flat config's constraints must be a literal array.
 - vx leaves out what it cannot express: `allSourceTags`, a `/regex/` tag, and banned external imports.
+- A rule set to `off` or `warn` maps nothing: it fails no Nx lint, and `vx lock` can only refuse.
 - vx checks package dependencies, not source imports, and lets an untagged project depend on anything.
+- Nx's rule never sees an order-only edge (`implicitDependencies`, a target's `dependsOn`), so a dependency reached only that way is let through.
 
 ### `nx:run-commands`
 
@@ -787,7 +792,8 @@ Nx's own option handling is rendered as one POSIX `sh` line. `vx show` prints it
 - With several strings, Nx waits for all of them. vx runs the line under `nx-env --ready-when`, one flag per string.
 - `nx-env` passes the output through, and prints `nx-env: ready` once every string has appeared on stdout or stderr.
 - That line is the task's `readyWhen`.
-- **A leading Nx call** in a serial line, or as its one command, is a `dependsOn` edge to that target, and leaves the line.
+- **A leading Nx call** in a serial line, or as its one command, is a `dependsOn` edge to that target, and leaves the line. The next ones stay in it, in order.
+- It stays too when that target would not run first: this one has other dependencies it does not share, or sets variables.
 - The forms are `nx <target> <project>` and `nx run <project>:<target>`, through `bunx`, `pnpm`, `pnpm exec`, `yarn` or npm's runner, or not.
 - The edge is to the default configuration, as Nx runs it. Example: ngrx's `build` opens with `nx build-package <project>`.
 - A call Nx would hand options or arguments to stays a command. So does one after another command, and one in a parallel line.
@@ -903,6 +909,7 @@ vx keys the whole file, where Nx leaves other projects' `paths` entries out. So 
 - A target may read them with no `dependsOn` edge left to a migrated task. Its producer is then a project vx did not migrate, such as a .NET project.
 - That target is written uncached, with a todo naming the producer: its key would see nothing it reads.
 - A `^build` edge on a project Nx links to no dependency (a leaf library's inferred `build`) reads nothing, and stays cached.
+- So does a `build` edge in a project with no `build` target.
 
 `{ workingDirectory }` hashes the directory Nx was started from. A vx task runs in its project dir from wherever vx is started.
 
@@ -1050,9 +1057,7 @@ A different key, or no snapshot, runs `node_modules/.bin/nx graph --file=<snapsh
 - That is because vx cleans an output before the run.
 - Nx keeps whichever of these exist, so each maps as the tree under it (`dist/**`): it may match nothing, as long as the build writes one of them.
 - Nx adds an `nx-release-publish` target (`@nx/js:release-publish`) to every project with a `package.json`.
-- It comes along as one `nx-exec` task per package, run only when asked (`vx run nx-release-publish --filter <pkg>`).
-- It counts in `vx info`'s task total.
-- A migration does not write it. Nx release's publish step skips a private package and a published version, and rewrites `workspace:` ranges.
+- It is no vx task, neither under `nx()` nor in a migration. Nx release's publish step skips a private package and a published version, and rewrites `workspace:` ranges.
 - No one line does that, so the report has one note naming the package manager's own `publish`.
 - `nx-exec` and `nx-env` must be on every task's PATH.
 - They are when `@vzn/vx-migrate` is a devDependency of the workspace: its bins land in `node_modules/.bin`.
@@ -1076,7 +1081,7 @@ A different key, or no snapshot, runs `node_modules/.bin/nx graph --file=<snapsh
 
 ```sh
 nx-exec <executor> --project <name> --target <name> [--configuration <name>] [--options '<json>'] [--dotenv <file>]... [--outputs-option <name>]... [overrides…]
-nx-env [--dotenv <file>]... [--envFile <file>] [--ready-when <string>]... -- <command> [args…]
+nx-env [--dotenv <file>]... [--envFile <file>] [--empty <name>]... [--ready-when <string>]... -- <command> [args…]
 ```
 
 - It runs under the workspace's Node, since executors are Node programs.
@@ -1093,6 +1098,7 @@ nx-env [--dotenv <file>]... [--envFile <file>] [--ready-when <string>]... -- <co
 - Anything else on the line is an override: what `vx run <target> -- --otp=123` appends.
 - Nx's own `createOverrides` parses it, and the executor gets it as `nx run <p>:<t> --otp=123` would hand it.
 - `--dotenv` files are loaded into its environment first (see `.env` files above).
+- `--empty <name>` (`nx-env`) keeps a variable the target's `env` sets to nothing, which Nx's loader would fill.
 - An override of an `--outputs-option` exits 2 with a message naming it, before the executor runs (see Arguments above).
 - The exit code is the outcome `nx run` reports: the executor's returned result when it returns one, else its last yielded result.
 - A server executor keeps the process alive for as long as it yields.
@@ -1150,6 +1156,7 @@ It is the one command a repo needs. `pnpm dlx @vzn/vx-migrate` in a pnpm repo wo
 - `--native` / `--keep` answer the question. With no terminal (CI, a pipe) it is native.
 - Elsewhere both flags are refused.
 - A repo already set up (a workspace file declaring neither, and project configs) is reported as set up, exit 0, unless `--force`.
+- A migration stopped halfway is finished first: missing packages are installed and a missing lock is written.
 
 **Remote cache.** Native or keep, a remote cache the repo shows is declared. The report names the file that showed it.
 
@@ -1396,11 +1403,9 @@ For example, `"build": "tsc -b"` becomes a `build` task that runs `tsc -b` after
 
 - The single-project message starts `package.json declares no workspaces …`.
 - A workspace whose globs match no `package.json` gets a note naming them.
-- A nameless member, or two sharing a name, is matched and named on its own line instead.
+- Two members sharing a name are matched, and named on their own line instead.
 - So is a member directory whose name is not valid UTF-8, its bytes escaped, since no path names it.
 - That line reads `packages/x\xff: the directory's name is not valid UTF-8, so its package.json cannot be read — rename it`.
-- When such skipped scripts are all there is, the report's `tasks` row reads `none: no package.json script became a task`.
-- It does not say there are none.
 - `pnpm-workspace.yaml` may list the members while the root `package.json`'s `workspaces` lists other globs.
 - Then the note names the unread list: pnpm reads only the yaml, while bun, npm and yarn read `package.json`.
 
@@ -1457,9 +1462,9 @@ import type { ProjectConfig } from '@vzn/vx/config'
   - `build/**` for Remix, React Router, Create React App and Docusaurus
   - `public/**` for Gatsby
   - `storybook-static/**` for Storybook
-- For any other command, it names the directory the command gives with `--outDir` / `--out-dir` / `-d`.
+- For any other command, it names each directory the command gives with `--outDir` / `--out-dir` / `-d`, and those its `tsc` emits into.
 - Else it names the ones the command cleans first (`del-cli distribution`, `rimraf lib types`), unless it makes one again with `mkdir`.
-- Else it names the outDir its `tsc` emits into, read from the tsconfig.
+- What `tsc` emits into is the `outDir` and `declarationDir` of the command or the tsconfig.
 - Example: docusaurus's `lib/`, where `dist/**` restored only the buildinfo.
 - A package in a cycle of builds gets, instead of `^build`, an edge to each build outside its cycle that `^build` would reach.
 - It also gets a TODO to order the cycle, since `^build` there refuses the run.
@@ -1505,8 +1510,9 @@ import type { ProjectConfig } from '@vzn/vx/config'
 - `pre<x>` / `post<x>` hooks, which npm runs around `x` without being named, are joined into `x`'s command, in that order.
 - Each runs in its own subshell. So the chain stops at the first that fails, whatever a part holds (a `;`, an `exit`).
 - Forwarded `--` args reach `x` alone, as npm hands them to the script and not its hooks.
-- They are appended as text, so no part sees them as `$1`.
-- The command is a small shell function, `vx_script`, around the three parts. It carries a TODO saying so.
+- No part sees them as `$1`.
+- The command is one line, a small shell function: `vx_script() { (<pre>) && (<x> "$@") && (<post>); }; vx_script`. It carries a TODO saying so.
+- A part that ends in a comment, reads `$1` or takes no argument at its end gets a longer form that quotes the arguments itself.
 - A `pre<x>` with no `x` stays a task of its own.
 - The lifecycle scripts an install or a publish runs unasked are never tasks: `prepare` and its `pre` / `post` hooks, `dependencies`, `prepack`, `prepublishOnly`, pnpm's `pnpm:devPreinstall`, ….
 - A script named for a verb joins its hooks too. Running the `version` script runs `preversion` in npm, pnpm, Yarn 1 and Bun.
@@ -1536,13 +1542,14 @@ import type { ProjectConfig } from '@vzn/vx/config'
 
 **npm variables.** A script reading `$npm_package_version`, `$npm_package_name` or `$npm_lifecycle_event` gets them under `exec.env.define`.
 
+- So does one that names them without the `$` (`node -p "process.env.npm_package_version"`).
 - Every manager sets them, and vx does not.
 - The first two are read from an imported `package.json`, so a version bump reaches them at the next `vx lock`.
 - A run reads the lock, so until then it builds with the old version, as `vx lock --check` reports. A release that bumps versions (`changeset version`, `npm version`) runs `vx lock` before it builds.
 - A field the manifest lacks stays unset, as npm leaves it.
 - `$npm_package_config_<key>` reads that field of the manifest's `config` (`--port $npm_package_config_port`), a nested one joined by `_` (`db_port`), as npm, pnpm and yarn set them.
 - A boolean config field is its text, as pnpm and yarn give it.
-- Any other `$npm_*` the script reads gets a TODO.
+- Any other `$npm_*` the script reads gets a TODO. So do `$INIT_CWD`, and `$PROJECT_CWD` under Yarn 2+.
 - A package whose own committed files read one (a Vite config's `process.env.npm_package_version`) gets it on every script. Its `package.json`, docs and `.github` do not count.
 - A shared config in another package does not count either: name the variable in the script, or define it by hand.
 - A script that runs `wireit` gets `$npm_lifecycle_event` too: wireit reads the script's name from it (react-router's `"build": "wireit"`).
@@ -1553,7 +1560,7 @@ import type { ProjectConfig } from '@vzn/vx/config'
 - Examples: `pnpm -r build`, `--filter`, `-C` (pnpm's `pn` alias included), Yarn's `--cwd` and `yarn workspace <name>`, npm's `--prefix`.
 - Also npm's and Yarn's workspace flags, a `cd` into or above a member, turbo, nx, lerna, `vp run`, and vx itself.
 - The rest check the whole workspace (`lint: oxlint .`, `test: vitest`). They become the root's own tasks, in a root vx.config.
-- That needs a root `"name"` (vx skips a nameless root's config) and no root config of its own.
+- That needs no root config of its own. A root without a `"name"` is the project `//`.
 - A single-package repo's root is its project, and maps.
 
 <details><summary>Details</summary>
@@ -1570,7 +1577,6 @@ import type { ProjectConfig } from '@vzn/vx/config'
 - With nothing mapped, it names the root whenever it has a script that is no lifecycle hook (`postinstall`, `prepare`).
 - That holds whether the root is a member or not; pnpm's root is not.
 - It says why: its scripts run the workspace, or share a member's task name (listed), or both.
-- It tells a root with no `"name"` to add one first (vuejs/core), naming the scripts that would then map (react).
 - It tells a root whose `"name"` a member also carries to rename it (insomnia).
 - A root config would make the workspace refuse every run for the duplicate.
 - A lone root beside a `lerna.json` (Lerna-classic: packages listed there, not in `workspaces`) gets a note naming the `workspaces` globs to add.
@@ -1578,9 +1584,9 @@ import type { ProjectConfig } from '@vzn/vx/config'
 
 </details>
 
-**Members' scripts.** A member whose package.json has no `name` is no project.
+**Members' scripts.** A member whose package.json has no `name` is a project named by its path, such as `packages/demo`.
 
-- One with a script is named in the report, to be given a name (remix's `packages/component/bench`).
+- In a Turborepo repo it is left out and named in the report, as Turborepo runs no package without a name. `turbo()` leaves it out too.
 - A member's script that runs another member's work keeps its command, and gets a TODO naming that part.
 - Examples: `pnpm -C ../pinia run build`, `yarn workspace <name>`, `-r` / `--filter`, npm's `-w`.
 - Also a `cd`, `-C`, `--cwd` or `--prefix` into another member.
@@ -1717,8 +1723,8 @@ Below the environment, in Turbo's order, the plugin reads:
 | `teamId`          | `TURBO_TEAMID`                                                                                                    | `teamId` query parameter (Vercel's `team_` form only, as Turbo sends it); part of the signature                                                                                                                                                                                                                                                                                          |
 | `teamSlug`        | `TURBO_TEAM`                                                                                                      | `slug` query parameter                                                                                                                                                                                                                                                                                                                                                                   |
 | `signatureKey`    | `TURBO_REMOTE_CACHE_SIGNATURE_KEY`, read only under turbo.json's `remoteCache.signature: true`, as Turbo reads it | HMAC-SHA256 key, used raw, over the team id (`''` without one, as in Turbo); the option needs ≥ 32 bytes, the env key warns below that unless `futureFlags.longerSignatureKey` refuses it; signing on with no key turns the remote off with a warning; a download whose tag does not verify is a miss                                                                                    |
-| `timeoutMs`       | `TURBO_REMOTE_CACHE_TIMEOUT`, then `remoteCache.timeout` (seconds)                                                | HEAD/GET/POST deadline (default 30 s; 0 none); the option is ms up to 2³¹−1 (the longest a timer holds), the variable and file are held to it                                                                                                                                                                                                                                            |
-| `uploadTimeoutMs` | `TURBO_REMOTE_CACHE_UPLOAD_TIMEOUT`, then `remoteCache.uploadTimeout` (seconds)                                   | PUT deadline (default 60 s; 0 none), bounded as `timeoutMs`                                                                                                                                                                                                                                                                                                                              |
+| `timeoutMs`       | `TURBO_REMOTE_CACHE_TIMEOUT`, then `remoteCache.timeout` (seconds)                                                | longest silence on HEAD/GET/POST (default 30 s; 0 none); the option is ms up to 2³¹−1 (the longest a timer holds), the variable and file are held to it                                                                                                                                                                                                                                  |
+| `uploadTimeoutMs` | `TURBO_REMOTE_CACHE_UPLOAD_TIMEOUT`, then `remoteCache.uploadTimeout` (seconds)                                   | PUT deadline (default 60 s, more for a big artifact; 0 none), bounded as `timeoutMs`                                                                                                                                                                                                                                                                                                     |
 | `retries`         | —                                                                                                                 | resends of a request answered 5xx (not 501) or never connected (default 1, Turbo's); a 429 waits out the limit; 0 turns both off                                                                                                                                                                                                                                                         |
 | `preflight`       | `TURBO_PREFLIGHT` (1 or 0), then `remoteCache.preflight`                                                          | send Turbo's `OPTIONS` preflight before each artifact request and go where its `Location` points (relative to the URL); the token goes along only when the API's `Access-Control-Allow-Headers` admits `Authorization`; a redirected preflight is not followed; a `Location` that is not http(s), or plain http the token would go to from an https URL, fails the request (default off) |
 | `scope`           | —                                                                                                                 | `RemoteScope`: `'header'` (default): every read names the run's refs, own branch first, in `x-artifact-read-scopes`; `'key'`: each entry is keyed on its ref, a read asks every ref's key in one batch (a server that ignores the header)                                                                                                                                                |
@@ -1770,7 +1776,7 @@ With no server, the plugin **declines** and the run stays local.
 | ----------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `url`       | `NX_SELF_HOSTED_REMOTE_CACHE_SERVER`       | base URL of the cache server; http(s) only (http to any host, as Turbo and Nx take it), with no blanks around it; a `user:pass@` in it is refused, the option's when the config loads |
 | `token`     | `NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN` | Bearer token, else the OS keychain; `''` (option or variable): an open server                                                                                                         |
-| `timeoutMs` | —                                          | per-request deadline (default 30 s; ms above 0, up to 2³¹−1)                                                                                                                          |
+| `timeoutMs` | —                                          | longest silence of a request (default 30 s; ms above 0, up to 2³¹−1)                                                                                                                  |
 | `retries`   | —                                          | resends, as `turboCache()`'s (default 1)                                                                                                                                              |
 
 The Nx spec has no existence probe. So `has` (the `--dry` prediction; the prefetch pass calls `get`) is a `GET` whose body is cancelled before it answers.
@@ -1864,6 +1870,8 @@ A remote error never fails a run: it degrades to a miss and a warning.
 - A request answered `5xx` (not `501`), or one that never connected (a refused port, an unresolved host), is sent again after 2 s, `retries` times.
 - A `429` pauses every request to that remote for its `Retry-After`, capped at 10 s a wait (2 s without one).
 - The request is sent again when the pause ends, for up to 20 s from its first `429`, as Turbo's client does.
+- `timeoutMs` is how long the server may stay silent: the first bytes of an answer, and each wait between bytes. A long download on a slow line goes on.
+- An upload gets `uploadTimeoutMs`, or as long as it needs at 128 KiB/s when that is more.
 - A spent deadline is not resent: it has already cost its wait.
 - Three outages in a row open Turbo's outage breaker: no connection, no answer within the deadline, or a `5xx` once the resends are spent.
 - While it is open, no request is sent for 30 s, and each lookup is a miss at once. Then one request probes, and its answer closes or reopens it.

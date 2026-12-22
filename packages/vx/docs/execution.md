@@ -677,8 +677,9 @@ an optional hook (`accepts`, `demand`, …) that is not a function.
 
 ## Cache control flags
 
-`--no-cache` turns all four cache axes off: every task runs and nothing
-is read or written. Outputs are still cleaned first, as before every run.
+`--no-cache` turns all four cache axes off: every task runs, nothing
+is read or written. Outputs are still cleaned first: clearing belongs to
+running, not to the cache. `outputs.clean: false` keeps them.
 
 `--force` turns only the READ axes off: every task re-executes, but
 fresh artifacts are still written. `--cache-policy=<spec>` gives per-layer control. Full

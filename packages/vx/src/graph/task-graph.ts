@@ -1837,10 +1837,52 @@ function collide(
  */
 export function outputTakenBack(output: string, negatives: readonly string[]): boolean {
   if (negatives.length === 0) return false
-  const neg = asTrees(negatives)
-  return asTrees([output]).every((t) =>
-    neg.some((n) => n === t || covers(n, t) || (isLiteralPattern(t) && taskGlob(n).match(t))),
+  const neg = takers(negatives)
+  return asTrees([output]).every(
+    (t) =>
+      neg.forms.has(t) ||
+      (neg.root && covers('**', t)) ||
+      underOne(neg.dirs, staticPrefix(t)) ||
+      (isLiteralPattern(t) && neg.trees.some((n) => taskGlob(n).match(t))),
   )
+}
+
+interface Takers {
+  size: number
+  trees: readonly string[]
+  forms: ReadonlySet<string>
+  /** One takes back the whole root. */
+  root: boolean
+  /** The directories the others take back whole. */
+  dirs: ReadonlySet<string>
+}
+
+/** A list is asked about every output of its project: its patterns are read once. */
+const takersOf = new WeakMap<readonly string[], Takers>()
+
+function takers(negatives: readonly string[]): Takers {
+  const had = takersOf.get(negatives)
+  if (had !== undefined && had.size === negatives.length) return had
+  const trees = asTrees(negatives)
+  const whole = trees.filter((n) => !WHOLE_ROOT.has(normalizeGlob(n)))
+  const made: Takers = {
+    size: negatives.length,
+    trees,
+    forms: new Set(trees),
+    root: whole.length < trees.length,
+    dirs: new Set(whole.flatMap((n) => wholeSubtreePrefixes([n])?.[0] ?? [])),
+  }
+  takersOf.set(negatives, made)
+  return made
+}
+
+/** Is `p`, or a directory above it, in `dirs`? */
+function underOne(dirs: ReadonlySet<string>, p: string): boolean {
+  if (dirs.size === 0) return false
+  for (let at = p; ; at = at.slice(0, at.lastIndexOf('/'))) {
+    if (dirs.has(at)) return true
+    if (!at.includes('/')) return false
+  }
 }
 
 /**
