@@ -136,7 +136,9 @@ const t = (probe) => ({
   outputs: { files: [] },
   cache: true,
 })
-export default { name: 'r', tasks: { same: t('echo 1.4.2'), root: t('pwd'), here: t('git rev-parse --git-dir') } }
+export default { name: 'r', tasks: { same: t('echo 1.4.2'), root: t('pwd'), here: t('git rev-parse --git-dir'),
+  // A tool the repository builds.
+  built: { ...t('cat ../a/out/a.txt'), dependsOn: ['a#gen'] } } }
 `,
     // Tasks core pins to the machine that runs \`vx run\`, each saying where it ran.
     'p/vx.config.mjs': `const log = ${JSON.stringify(path.join(root, 'pinned.log'))}

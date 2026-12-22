@@ -47,6 +47,7 @@ import {
   removeLeft,
   trackedPastLinks,
 } from './outputs.js'
+import { containerOf, type Container } from './container.js'
 import { serverFit } from './server-fit.js'
 import { changedFiles, snapshot, unfilter } from './tree.js'
 import { sealWorker, type Proof } from './seal.js'
@@ -171,7 +172,7 @@ async function serve(
   let root = opts.root
   let realRoot = opts.root
   const myReal = realpathSync(opts.root)
-  const load = loadMeter()
+  const load = loadMeter(undefined, undefined, undefined, { container: containerOf(), cores })
   const started = {
     at: performance.now(),
     self: process.cpuUsage(),
@@ -185,6 +186,7 @@ async function serve(
     onServer: (id, pid) => {
       if (pid === undefined) {
         serverTrees.drop(id)
+        fit.gone(id)
         usersOf.delete(id)
         spawnedAt.delete(id)
       } else {
@@ -203,7 +205,8 @@ async function serve(
     const servers = fit.bases()
     return {
       ...load.now(),
-      tasks: trees.now(),
+      // Its servers' too: the run's, not its system's.
+      tasks: Math.round((trees.now() + serverTrees.now()) * 100) / 100,
       ...(Object.keys(servers).length === 0 ? {} : { servers }),
       ...(Object.keys(starts).length === 0 ? {} : { starts }),
     }
@@ -545,13 +548,6 @@ async function serve(
     // A fact the run's keys hold answers otherwise here: this worker runs
     // nothing of the run, and the orchestrator refuses it, as another tree.
     if (differing !== undefined) return
-    const differs = await runtimeDiffers(m)
-    if (differing !== undefined) return
-    if (differs !== undefined) {
-      differing = differs
-      await say({ type: 'differs', task: m.task, reason: differs }).catch(unsent('differs'))
-      return
-    }
     for (const d of m.deps) {
       let got = present.get(d.key)
       if (got === undefined) {
@@ -591,6 +587,14 @@ async function serve(
         )
         return
       }
+    }
+    // With its dependencies' files here: a probe may ask a tool one of them builds.
+    const differs = await runtimeDiffers(m)
+    if (differing !== undefined) return
+    if (differs !== undefined) {
+      differing = differs
+      await say({ type: 'differs', task: m.task, reason: differs }).catch(unsent('differs'))
+      return
     }
     // An earlier task's files under these outputs would ship as this one's. A
     // tracked file or a nested project's is none of them: cleared, a
@@ -709,10 +713,16 @@ async function serve(
       stderr: _e,
       output,
       ...res
-    } = await prepared.run().finally(() => {
-      trees.drop(m.task)
-      for (const sv of serves) usersOf.get(sv)?.delete(m.task)
-    })
+    } = await prepared
+      .run()
+      .catch((err: unknown) => {
+        trees.drop(m.task)
+        throw err
+      })
+      .finally(() => {
+        for (const sv of serves) usersOf.get(sv)?.delete(m.task)
+      })
+    trees.drop(m.task, res.cpuMs)
     tasksCpuMs += res.cpuMs ?? 0
     // What its servers did for it: its CPU as history books it.
     const served = fit.take(m.task)
@@ -1073,27 +1083,35 @@ export function loadMeter(
   average: () => number = () => os.loadavg()[0] ?? 0,
   /** The CPUs' busy and total time so far (`os.cpus()`). */
   times: () => [number, number] = cpuTimes,
+  /** The container this worker is held to, and the cores it may use: its load is read there. */
+  held?: { container: Container; cores: number },
 ): {
   now: () => Load
   mark: () => Mark
   shareSince: (from: Mark, used?: number) => number | undefined
   stop: () => void
 } {
-  let last = times()
+  /** Busy and total time of what this worker has: its container's under a limit, else the machine's. */
+  const own = (): [number, number] => {
+    const busy = held?.container.cpuMs?.()
+    return busy === undefined ? times() : [busy, performance.now() * held!.cores]
+  }
+  const ownCores = held?.container.cpuMs?.() === undefined ? os.cpus().length : held.cores
+  let last = own()
   const first = last
   const self = process.cpuUsage()
   const since = performance.now()
   let cpu = 0
   const timer = setInterval(() => {
-    const next = times()
+    const next = own()
     const total = next[1] - last[1]
-    if (total > 0) cpu = ((next[0] - last[0]) / total) * os.cpus().length
+    if (total > 0) cpu = ((next[0] - last[0]) / total) * ownCores
     last = next
   }, 1_000)
   timer.unref?.()
   const cores = os.cpus().length
   const crowd = { sum: 0, n: 0 }
-  let looked = last
+  let looked = times()
   const look = (): void => {
     const stat = read()
     const avg = stat === undefined ? average() : 0
@@ -1121,12 +1139,14 @@ export function loadMeter(
   crowded.unref?.()
   return {
     now: () => {
-      const t = times()
+      const t = own()
       const total = t[1] - first[1]
       return {
         cpu: Math.round(cpu * 100) / 100,
-        memory: os.totalmem() - available(),
-        ...(total > 0 ? { avg: Math.round(((t[0] - first[0]) / total) * cores * 100) / 100 } : {}),
+        memory: held?.container.memory?.() ?? os.totalmem() - available(),
+        ...(total > 0
+          ? { avg: Math.round(((t[0] - first[0]) / total) * ownCores * 100) / 100 }
+          : {}),
         ...selfAvg(self, since),
       }
     },
@@ -1158,8 +1178,9 @@ export function loadMeter(
 const TREE_EVERY_MS = 1_000
 
 /**
- * The cores each running task's whole process tree uses, read every second,
- * summed: beside the machine's busy cores, the rest is no task's (the worker's
+ * The cores the tasks' whole process trees used over the last look, summed,
+ * those that ended in it included: a task under a second was never seen, and
+ * its CPU, taken for the system's, halved its worker. Beside the machine's busy cores, the rest is no task's (the worker's
  * own restores and saves, the OS). A Mac whose tasks' exits said 1.8 cores ran
  * them at half their share, and nothing said where the rest went.
  */
@@ -1168,7 +1189,8 @@ export function treeMeter(
   every = TREE_EVERY_MS,
 ): {
   watch: (task: string, pid: number) => void
-  drop: (task: string) => void
+  /** `cpuMs`: all it used, as its exit says. */
+  drop: (task: string, cpuMs?: number) => void
   now: () => number
   /** One watched tree's cores over the last look. */
   coresOf: (task: string) => number
@@ -1177,21 +1199,31 @@ export function treeMeter(
   const watched = new Map<string, { pid: number; at: number; cpuMs: number; cores: number }>()
   let timer: ReturnType<typeof setInterval> | undefined
   let looking = false
+  /** CPU of the tasks that ended since the last look, past what a look had read. */
+  let ended = 0
+  let lookedAt = 0
+  let cores = 0
   const look = async (): Promise<void> => {
     if (looking) return
     looking = true
     try {
       const entries = [...watched]
-      const usage = await sample(entries.map(([, w]) => w.pid))
+      const usage = entries.length === 0 ? new Map() : await sample(entries.map(([, w]) => w.pid))
       const at = performance.now()
+      let used = ended
+      ended = 0
       for (const [task, w] of entries) {
         const u = usage.get(w.pid)
         if (u === undefined || watched.get(task) !== w) continue
         // A child that exited takes its CPU out of the live sum.
+        used += Math.max(0, u.cpuMs - w.cpuMs)
         if (at > w.at) w.cores = Math.max(0, (u.cpuMs - w.cpuMs) / (at - w.at))
         w.at = at
         w.cpuMs = u.cpuMs
       }
+      if (at > lookedAt) cores = used / (at - lookedAt)
+      lookedAt = at
+      if (watched.size === 0 && cores === 0) stop()
     } catch {
       // quiet: a failed look is a missing point; the last one stands
     } finally {
@@ -1206,19 +1238,17 @@ export function treeMeter(
     watch: (task, pid) => {
       watched.set(task, { pid, at: performance.now(), cpuMs: 0, cores: 0 })
       if (timer === undefined) {
+        lookedAt = performance.now()
         timer = setInterval(() => void look(), every)
         timer.unref?.()
       }
     },
-    drop: (task) => {
+    drop: (task, cpuMs) => {
+      const w = watched.get(task)
+      if (w !== undefined && cpuMs !== undefined) ended += Math.max(0, cpuMs - w.cpuMs)
       watched.delete(task)
-      if (watched.size === 0) stop()
     },
-    now: () => {
-      let cores = 0
-      for (const w of watched.values()) cores += w.cores
-      return Math.round(cores * 100) / 100
-    },
+    now: () => Math.round(cores * 100) / 100,
     coresOf: (task) => watched.get(task)?.cores ?? 0,
     stop,
   }

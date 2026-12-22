@@ -6889,7 +6889,29 @@ it('reads each running task’s process tree every look: the cores its tree used
     for (let i = 0; i < 500 && trees.now() === 0; i++) await Bun.sleep(20)
     expect(trees.now()).toBeGreaterThan(1)
     trees.drop('t1')
+    for (let i = 0; i < 500 && trees.now() > 0; i++) await Bun.sleep(20)
     expect(trees.now()).toBe(0)
+  } finally {
+    trees.stop()
+  }
+})
+
+// Tasks of 400 ms read 0 cores: their CPU was taken for the system's, and
+// halved the worker's cores.
+it('counts the CPU of tasks that started and ended between two looks', async () => {
+  const trees = treeMeter(async () => new Map(), 200)
+  const from = performance.now()
+  try {
+    trees.watch('t1', 7)
+    trees.drop('t1', 80)
+    trees.watch('t2', 8)
+    trees.drop('t2', 80)
+    expect(trees.now()).toBe(0)
+    while (trees.now() === 0 && performance.now() - from < 10_000) await Bun.sleep(5)
+    const cores = trees.now()
+    // 160 ms over the look, however late a loaded machine's timer made it.
+    expect(cores).toBeLessThanOrEqual(0.8)
+    expect(cores).toBeGreaterThanOrEqual(Math.floor((160 / (performance.now() - from)) * 90) / 100)
   } finally {
     trees.stop()
   }
