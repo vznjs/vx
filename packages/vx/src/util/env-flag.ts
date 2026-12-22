@@ -40,3 +40,16 @@ export function ciProvider(env: Record<string, string | undefined> = process.env
   }
   return null
 }
+
+/** `work` with `CI` turned: set where it is not, unset where it is. */
+export async function asOtherSideOfCi<T>(work: () => Promise<T>): Promise<T> {
+  const ci = process.env['CI']
+  if (ci === undefined) process.env['CI'] = 'true'
+  else delete process.env['CI']
+  try {
+    return await work()
+  } finally {
+    if (ci === undefined) delete process.env['CI']
+    else process.env['CI'] = ci
+  }
+}

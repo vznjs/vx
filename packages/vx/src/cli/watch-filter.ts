@@ -7,15 +7,19 @@ import path from 'node:path'
 import {
   asTrees,
   braceAlternatives,
+  dropTracked,
   executablePath,
   gitCaseArgs,
   gitEnv,
   isLiteralPattern,
+  nestedRepos,
   normalizeGlob,
   outputMatcher,
   realPath,
+  relPosix,
   staticPrefix,
   taskGlob,
+  trackedSync,
 } from '../util/index.js'
 import {
   DEPENDENCIES_LOCK_NAME,
@@ -350,47 +354,58 @@ function outputContainers(raw: string): string[] {
  * stays an edit. Outside a repository (exit 128) nothing is ignored, as before.
  */
 export function gitIgnored(workspaceRoot: string, paths: readonly string[]): Set<string> {
-  const ignored = new Set<string>()
-  // `-v -n` answers every path with a record, so on a refusal the count of
-  // records says which path git refused: a path inside a submodule ends
-  // the batch (exit 128, "is in submodule"), and reading that as nothing
-  // ignored let a pid file in the same window start cycles again. The
-  // refused path is skipped and the rest asked again; a refusal before
-  // any record outside a work tree is git refusing them all.
   // Git refuses a path beyond a symbolic link: its ignored pid file read
   // as an edit and an uncached task re-ran forever. Asked at its real
   // place, answered as given.
-  const real = paths.map(gitSpeller(workspaceRoot))
-  // A path git refuses as inside a submodule is asked of the submodule's own
-  // git: its `.gitignore` is the one a key reads (git-inputs lists a nested
-  // repository by its own rules), and skipping it left an uncached task's
-  // pid file there re-running the task forever.
-  const nested = new Map<string, number[]>()
-  const refused = (i: number): void => {
-    const repo = nestedRepoOf(workspaceRoot, real[i]!)
-    if (repo === undefined) return
+  const spell = gitSpeller(workspaceRoot)
+  const spelled = new Map(paths.map((p) => [p, spell(p)]))
+  // A path in a nested repository is asked of that repository's own git: its
+  // `.gitignore` is the one a key reads (git-inputs lists it by its own rules),
+  // unless the outer one ignores the repository whole.
+  const repoOf = nestedRepos(workspaceRoot)
+  const nested = new Map<string, string[]>()
+  const own = new Set<string>()
+  for (const real of spelled.values()) {
+    const repo = repoOf(real)
+    if (repo === undefined) {
+      own.add(real)
+      continue
+    }
+    own.add(repo)
     const list = nested.get(repo) ?? []
-    list.push(i)
+    list.push(real)
     nested.set(repo, list)
   }
-  const answerNested = (): Set<string> => {
-    for (const [repo, list] of nested) {
-      const answer = gitIgnored(
-        repo,
-        list.map((i) => real[i]!),
-      )
-      for (const i of list) if (answer.has(real[i]!)) ignored.add(paths[i]!)
-    }
-    return ignored
+  const ignored = matchedByRules(workspaceRoot, [...own])
+  if (ignored.size > 0) {
+    // The rules match a tracked file too, and git lists it all the same.
+    const rels = new Map([...ignored].map((p) => [relPosix(workspaceRoot, p), p]))
+    const left = new Set(rels.keys())
+    dropTracked(left, trackedSync(workspaceRoot) ?? [])
+    for (const [rel, p] of rels) if (!left.has(rel)) ignored.delete(p)
   }
+  for (const [repo, list] of nested) {
+    const inside = ignored.has(repo) ? list : gitIgnored(repo, list)
+    for (const p of inside) ignored.add(p)
+  }
+  return new Set(paths.filter((p) => ignored.has(spelled.get(p)!)))
+}
+
+/**
+ * The subset of `paths` git's ignore rules match, tracked or not. Never asked
+ * with the index: git then compares every path with every tracked file, and a
+ * branch switch over 25,000 files stood still for 9.6 s (0.08 s without).
+ */
+function matchedByRules(workspaceRoot: string, paths: readonly string[]): Set<string> {
+  const matched = new Set<string>()
   let from = 0
   let inWorkTree: boolean | undefined
   while (from < paths.length) {
-    const rest = real.slice(from)
+    const rest = paths.slice(from)
     let proc: ReturnType<typeof Bun.spawnSync>
     try {
       proc = Bun.spawnSync({
-        cmd: [executablePath('git'), 'check-ignore', '-v', '-n', '-z', '--stdin'],
+        cmd: [executablePath('git'), 'check-ignore', '--no-index', '-v', '-n', '-z', '--stdin'],
         env: gitEnv(),
         cwd: workspaceRoot,
         stdin: Buffer.from(rest.map((p) => `${p}\0`).join('')),
@@ -400,7 +415,7 @@ export function gitIgnored(workspaceRoot: string, paths: readonly string[]): Set
     } catch {
       // No git on PATH: nothing is ignored, and the loop keeps judging —
       // the initial run already said what vx requires.
-      return ignored
+      return matched
     }
     // Each record: source, line, pattern, path. No source: no pattern
     // matched; a `!` pattern: re-included. Either way not ignored.
@@ -408,10 +423,13 @@ export function gitIgnored(workspaceRoot: string, paths: readonly string[]): Set
     const records = Math.floor(fields.length / 4)
     for (let i = 0; i < records; i++) {
       const [source, , pattern] = fields.slice(i * 4, i * 4 + 4)
-      if (source !== '' && !pattern!.startsWith('!')) ignored.add(paths[from + i]!)
+      if (source !== '' && !pattern!.startsWith('!')) matched.add(rest[i]!)
     }
-    // 0: some ignored; 1: none. Anything else is git refusing.
-    if (proc.exitCode === 0 || proc.exitCode === 1) return answerNested()
+    // 0: some matched; 1: none. Anything else is git refusing one path: `-v -n`
+    // answers every path with a record, so their count says which. It is
+    // skipped and the rest asked again; a refusal before any record outside
+    // a work tree is git refusing them all.
+    if (proc.exitCode === 0 || proc.exitCode === 1) return matched
     if (records === 0) {
       inWorkTree ??=
         Bun.spawnSync({
@@ -421,19 +439,11 @@ export function gitIgnored(workspaceRoot: string, paths: readonly string[]): Set
           stdout: 'ignore',
           stderr: 'ignore',
         }).exitCode === 0
-      if (!inWorkTree) return ignored
+      if (!inWorkTree) return matched
     }
-    refused(from + records)
     from += records + 1
   }
-  return answerNested()
-}
-
-/** The checked-out nested repository holding `abs` below `root` (a `.git` file or dir), if any. */
-function nestedRepoOf(root: string, abs: string): string | undefined {
-  for (let d = path.dirname(abs); d.startsWith(root + path.sep); d = path.dirname(d))
-    if (fs.existsSync(path.join(d, '.git'))) return d
-  return undefined
+  return matched
 }
 
 /**

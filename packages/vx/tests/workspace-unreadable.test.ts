@@ -63,6 +63,17 @@ describe.skipIf(skipAsRoot('a workspace file this user may not read'))(
       }
     }
 
+    // It read as "no config there": the lock dropped b under a tick.
+    it('vx lock refuses a package folder it may not enter, and keeps the lock', async () => {
+      Bun.spawnSync(['git', 'add', '-A'], { cwd: root })
+      const lock = path.join(root, '.vx/projects.lock')
+      const before = await Bun.file(lock).text()
+      const r = await run('packages/b', 0o000, ['lock'])
+      expect(r.code).toBe(1)
+      expect(r.err).toContain('packages/b/vx.config.mjs: this user cannot reach it (EACCES)')
+      expect(await Bun.file(lock).text()).toBe(before)
+    })
+
     it('a manifest it may not read is a key input it cannot hash, not a lost project', async () => {
       const r = await run('packages/b/package.json')
       // b's key cannot be derived: the plan lists both and exits 1, as the run fails b.

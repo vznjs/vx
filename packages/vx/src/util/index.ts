@@ -29,7 +29,7 @@ export {
   REAL_STDOUT_WRITE,
 } from './errors.js'
 export { configErrorFrame, configRefusal } from './config-frame.js'
-export { ciProvider, envFlagOn } from './env-flag.js'
+export { asOtherSideOfCi, ciProvider, envFlagOn } from './env-flag.js'
 export { type EmbeddedBinary, embeddedBinaryPath, helperDirs } from './embedded-binary.js'
 export { noteWrite, outputPaced } from './out-pace.js'
 export { jsonErrorAt } from './json-position.js'
@@ -58,6 +58,7 @@ export {
 } from './timing.js'
 export { clampInt, formatElapsed, isMeasure, MAX_TIMEOUT_MS, parseDecimalInt } from './num.js'
 export {
+  jsString,
   asTrees,
   BUN_GLOB_WILDCARDS,
   EXTGLOB,
@@ -150,6 +151,7 @@ export { gitEnv, helperEnv, hideEnvFromTasks } from './hide-env.js'
 export {
   checkIgnore,
   checkIgnoreSync,
+  dropTracked,
   gitCaseArgs,
   ignoreCaseLies,
   ignoredByGlobs,
@@ -157,10 +159,12 @@ export {
   ignoreProbes,
   ignoredUnder,
   listedSync,
+  nestedRepos,
   newFilesIgnoredSync,
   skipWorktreeSync,
   sparseCheckoutSet,
   sparseLeftDirsSync,
+  trackedSync,
   uncheckedSubmoduleSync,
   wholeIgnored,
 } from './git-ignored.js'
@@ -186,7 +190,6 @@ export {
 } from './real-path.js'
 export {
   exitOnStop,
-  holdsText,
   IGNORE_ALL,
   ignoreDir,
   type PendingWrite,

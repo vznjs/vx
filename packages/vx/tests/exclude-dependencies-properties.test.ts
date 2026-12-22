@@ -67,3 +67,36 @@ it('keeps every order between the tasks it still schedules', () => {
   }
   expect(broken).toEqual([])
 })
+
+// Each task that lost its edge walked every excluded task below it, though
+// nothing scheduled was there: 5 s at 8,000 packages, more than with them.
+it('looks for order below the excluded tasks once, not once per task', () => {
+  let gets = 0
+  class Counted extends Map<string, TaskNode> {
+    override get(id: string): TaskNode | undefined {
+      gets++
+      return super.get(id)
+    }
+  }
+  const work = (n: number): number => {
+    const nodes = new Counted()
+    const add = (id: string, deps: string[], requested: boolean) =>
+      nodes.set(id, {
+        id,
+        projectName: id.split('#')[0]!,
+        taskName: id.split('#')[1]!,
+        projectDir: '/',
+        config: { exec: { command: 'x' } },
+        deps,
+        requested,
+      } as TaskNode)
+    for (let i = 0; i < n; i++) {
+      add(`p${i}#t`, i === 0 ? [] : [`p${i - 1}#t`], false)
+      add(`p${i}#u`, [`p${i}#t`], true)
+    }
+    gets = 0
+    excludeDependencies(nodes, 'all')
+    return gets
+  }
+  expect(work(400)).toBeLessThan(work(200) * 3)
+})

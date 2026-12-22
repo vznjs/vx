@@ -94,6 +94,10 @@ function lock(over: Partial<Lockfile> = {}): Lockfile {
   }
 }
 
+/** The mark a task line ends with: whose task it is. */
+const tag = (project: string): string =>
+  Bun.hash.xxHash32(project).toString(36).slice(-4).padStart(4, '0')
+
 describe('lockfilePath', () => {
   it('is .vx/projects.lock at the workspace root', () => {
     // The name is part of the user contract — it is committed, it appears in
@@ -193,7 +197,7 @@ describe('readLockfile — the boundary rejects malformed input loudly', () => {
   })
 
   it('quotes a version that is not a number, so the current one as a string reads apart', async () => {
-    // `"version":"10"` read "unsupported version 10 (this vx expects 10)".
+    // `"version":"10"` read "unsupported version 10 (this vx expects 11)".
     await writeRaw(JSON.stringify({ version: String(LOCKFILE_VERSION), projects: {} }))
     expect((await rejection(readLockfile(root))).message).toContain(
       `unsupported version "${LOCKFILE_VERSION}" (this vx expects ${LOCKFILE_VERSION})`,
@@ -253,7 +257,9 @@ describe('readLockfile — the boundary rejects malformed input loudly', () => {
   })
 
   it('a string dependsOn is refused, not walked per character ("dependsOn b#a")', async () => {
-    await writeRaw(jsonl('pkg\t{"path":"pkg"}', '#ttttttt', '{"dependsOn":"a#build"}', '\tb'))
+    await writeRaw(
+      jsonl('pkg\t{"path":"pkg"}', '#ttttttt', '{"dependsOn":"a#build"}', `\tb\t${tag('pkg')}`),
+    )
     await expect(readLockfile(root)).rejects.toThrow('entry for "pkg" is malformed')
   })
 
@@ -265,7 +271,7 @@ describe('readLockfile — the boundary rejects malformed input loudly', () => {
         'pkg\t{"path":"pkg"}',
         '#ttttttt',
         '{"exec":{"command":"vite","persistent":{},"sandbox":{}}}',
-        '\tdev',
+        `\tdev\t${tag('pkg')}`,
       ),
     )
     await expect(readLockfile(root)).rejects.toThrow(
@@ -274,7 +280,7 @@ describe('readLockfile — the boundary rejects malformed input loudly', () => {
   })
 
   it('a task line no entry has refuses, naming it', async () => {
-    await writeRaw(jsonl('pkg\t{"path":"pkg"}', '#goneaaa', '\tb'))
+    await writeRaw(jsonl('pkg\t{"path":"pkg"}', '#goneaaa', `\tb\t${tag('pkg')}`))
     await expect(readLockfile(root)).rejects.toThrow('no task #goneaaa')
     // What a crash path reads to tell "re-run `vx lock`" from a vx bug.
     expect(lockEntryBroken(root)).toBe(true)
@@ -330,9 +336,9 @@ describe('writeLockfile — the file is committed, so its shape is a contract', 
     })
     const id = `#${Bun.hash.xxHash3(JSON.stringify(build)).toString(36).padStart(7, '0').slice(0, 7)}`
     const lines: Record<string, string> = {
-      api: `api\t{"path":"api","config":{"name":"api"}}\n${id}\n\tbuild\n`,
+      api: `api\t{"path":"api","config":{"name":"api"}}\n${id}\n\tbuild\t${tag('api')}\n`,
       docs: 'docs\t{"path":"docs","by":"@vzn/vx-migrate"}\n',
-      web: `web\t{"path":"web"}\n${id}\n\tbuild\n`,
+      web: `web\t{"path":"web"}\n${id}\n\tbuild\t${tag('web')}\n`,
     }
     const order = Object.keys(lines).sort((a, b) =>
       Bun.hash.xxHash3(a) < Bun.hash.xxHash3(b) ? -1 : 1,

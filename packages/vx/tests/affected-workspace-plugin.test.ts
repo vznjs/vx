@@ -86,4 +86,7 @@ it('an edit to a file above the root the workspace config imports selects everyt
   expect(await owners(root)).toEqual([])
   await writeFile(path.join(top, 'repo/shared/p.mjs'), 'export const plug = () => ({ x: 1 })\n')
   expect(await owners(root)).toEqual(['a', 'b'])
+  // Git lists only what is below the folder under this setting.
+  git('config', 'diff.relative', 'true')
+  expect(await owners(root)).toEqual(['a', 'b'])
 })

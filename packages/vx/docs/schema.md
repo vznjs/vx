@@ -1140,8 +1140,6 @@ interface ExecEnv {
   against your environment; the lock keeps the pattern as written.
 - Refused: `*` alone, a pattern with a character no name has (`A-*`),
   one that starts with a digit, and `?`, `[]` or `{}` anywhere.
-- So one an earlier task installed is the one a later task gets.
-- It names a binary on this machine, so it is not in the key.
 - Nothing else reaches the task. A host credential (`SSH_AUTH_SOCK`,
   `GITHUB_TOKEN`) arrives only when `inputs.env` or `passThrough` names
   it, or a pattern there matches it.
@@ -1419,6 +1417,7 @@ Paths start at the project folder. vx always leaves out what git ignores, its ow
 - `src/.` reads as `src/`: a trailing `/.` is a trailing `/`.
 - `.` or `./` alone is refused: write `**`.
 - `!src` takes the whole `src` tree back out.
+- `!src/*.gen.ts` takes a generated `a.gen.ts` back out as a file. An output that is a folder with a dot in its name needs `!build/A.app/**`.
 - `['src/**', '!src/gen/**', 'src/gen/keep.ts']` is refused: a `!` entry subtracts wherever it sits, so `keep.ts` would never be an input.
 - So is `src/gen/*.ts` there, or after `!src/gen/*`: every file it matches is taken back.
 - So are `src/gen/` there, whose whole tree is, and `{src/gen,lib}/*.ts`, whose `src/gen` alternative is.
@@ -1491,6 +1490,7 @@ Paths start at the project folder. vx always leaves out what git ignores, its ow
 - An ignored input is hashed from disk and never stored or restored. A missing one is no input until it exists.
 - An ignored input's bytes differ per machine, so machines with different files miss each other's shared entries.
 - `**` or `src/**` (over a `src` holding a file git lists) still skips ignored files, so it never walks `node_modules`.
+- One exception: an ignored file in the `outputs` of a dependency that `inputs.tasks` leaves out is hashed. So `src/**` reads a generated `src/app.css` under a `*.css` rule.
 - An ignored file never selects a task under `--affected` on its own: only what git sees does. `vx watch` re-runs on an edit there.
 
 **Always left out**
@@ -1678,6 +1678,7 @@ Default: `[]`, no commands.
 - It runs at the workspace root, for a value that is the same for every project.
 - Its `PATH` leads with the root's `node_modules/.bin` only, not a project's: every project shares the value.
 - A task whose `exec.env.define` sets `PATH` runs it on that `PATH`, once per distinct value.
+- `--affected` never asks the command: a new answer selects no task. Name the file that decides it too, `workspaceFiles: ['.nvmrc']`.
 - A version manager's shim (nvm, Volta, mise, asdf) picks its version by the directory it runs in.
 - So a project with its own `.nvmrc`, `.tool-versions` or Volta pin needs `runtime: ['node -v']`. At the root, the probe answers the root's version, and a change to the project's pin replays the old output.
 - The rest is as in `runtime`: `sh -c`, run every time the key is needed, `vx lock` keeps the text, a non-zero exit or no answer within the task's timeout fails the task.
@@ -3735,7 +3736,10 @@ workspace's own setting (or vx's default) applies.
 </div>
 </details>
 
-There is no workspace-wide `inputs` and no task defaults. A task reads root files through `inputs.workspaceFiles` and root probes through `inputs.workspaceRuntime`.
+There are no workspace-wide input files. A task takes only `inputs.stability`
+and `outputs.clean` from the workspace.
+
+A task reads root files through `inputs.workspaceFiles` and root probes through `inputs.workspaceRuntime`.
 
 To share a task's shape, write it once in TypeScript and import it: see [Presets](#presets).
 
@@ -3954,6 +3958,8 @@ export default defineProject({
 
 A preset is a TypeScript function that returns a `TaskConfig`. `defineProject` checks `dependsOn` names written inline; a preset's are plain strings, so they are not checked.
 
+Spread several tasks from a helper with no `Record<string, TaskConfig>` annotation (`satisfies` keeps the check). That type hides the task names: `dependsOn: ['build']` beside it is a type error.
+
 ```ts
 // presets/vite-build.ts
 import type { TaskConfig } from '@vzn/vx/config'
@@ -4167,9 +4173,9 @@ Project-discovery errors:
 | `.vx/projects.lock locks <dir>, but its <file> is gone — run \`vx lock\``                                                            | A locked project's config was deleted or renamed.                                                                                       |
 | `<dir> is in submodule <sub>, which is not checked out, but this run needs its <file> — run \`git submodule update --init <sub>\``   | A clone skipped the submodule; `vx lock` would drop the project.                                                                        |
 | `.vx/projects.lock locks <dir>, but its <file> is not readable by this user (<code>) — give this user read access…`                  | This user may not open the project's directory.                                                                                         |
-| `.vx/projects.lock has unsupported version <n> (this vx expects 10) — re-run \`vx lock\``                                            | A lock an older vx wrote; a version that is not a number shows quoted (`"10"`), a missing one as `none`.                                |
+| `.vx/projects.lock has unsupported version <n> (this vx expects 11) — re-run \`vx lock\``                                            | A lock an older vx wrote; a version that is not a number shows quoted (`"10"`), a missing one as `none`.                                |
 | `.vx/dependencies.lock has unsupported version <n> (this vx expects 7) — re-run \`vx lock\``                                         | A dependencies lock an older vx wrote.                                                                                                  |
-| `.vx/projects.lock was written by a newer vx (version <n>; this vx reads 10) — upgrade vx`                                           | A lock a newer vx wrote: locking again would write the older version.                                                                   |
+| `.vx/projects.lock was written by a newer vx (version <n>; this vx reads 11) — upgrade vx`                                           | A lock a newer vx wrote: locking again would write the older version.                                                                   |
 | `<dir> is outside this sparse checkout, so vx lock cannot read its <file> — run \`git sparse-checkout add <dir>\``                   | `vx lock` or `--check` where a sparse checkout left a config out.                                                                       |
 | `<sub> is a submodule not checked out, so vx lock cannot read what the lock holds there — run \`git submodule update --init <sub>\`` | `vx lock` or `--check` where the lock holds a project or nested workspace in a skipped submodule.                                       |
 | `.vx/projects.lock: no task #<id> — re-run \`vx lock\``                                                                              | A hand-edited lock names a task line it does not hold.                                                                                  |

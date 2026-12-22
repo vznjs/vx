@@ -71,3 +71,39 @@ it('a gitignored, untracked member is no project; a force-added one is', async (
   Bun.spawnSync({ cmd: ['git', 'add', '-f', 'packages/kept/package.json'], cwd: root })
   expect(await locked(root)).toContain('packages/kept')
 }, 30_000)
+
+// One path per member: git held each index entry against every one of them.
+it('asks git for the manifests by name, however many members there are', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'vx-lockfile-asks-'))
+  made.push(root)
+  await writeFile(
+    path.join(root, 'package.json'),
+    JSON.stringify({ name: 'ws', private: true, workspaces: ['packages/*'] }),
+  )
+  await writeFile(path.join(root, '.gitignore'), 'node_modules\n')
+  for (let i = 0; i < 12; i++) await member(root, `m${i}`)
+  await Bun.write(
+    path.join(root, '.vx/workspace.mjs'),
+    localWorkspaceSource(['bun()'], `import { bun } from ${JSON.stringify(PLUGIN_INDEX)}\n`),
+  )
+  Bun.spawnSync({ cmd: ['git', 'init', '-q'], cwd: root })
+  commitAll(root)
+  const bin = path.join(`${root}-cache`, 'git-shim')
+  const log = path.join(bin, 'log')
+  await mkdir(bin, { recursive: true })
+  await writeFile(
+    path.join(bin, 'git'),
+    `#!/bin/sh\necho "$*" >> ${log}\nPATH=\${PATH#*:} exec git "$@"\n`,
+    { mode: 0o755 },
+  )
+  const before = process.env['PATH']
+  process.env['PATH'] = `${bin}:${before}`
+  try {
+    await locked(root)
+  } finally {
+    process.env['PATH'] = before
+  }
+  const asked = await readFile(log, 'utf8')
+  expect(asked).toContain(':(glob)**/package.json')
+  expect(asked).not.toContain('packages/m7/package.json')
+}, 60_000)

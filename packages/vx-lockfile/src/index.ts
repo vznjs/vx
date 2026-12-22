@@ -757,7 +757,7 @@ async function machineLocal(
       const p = Bun.spawn(['git', ...args], {
         cwd,
         // ls-files reads pathspecs; check-ignore refuses the magic.
-        env: args[0] === 'ls-files' ? { ...process.env, GIT_LITERAL_PATHSPECS: '1' } : process.env,
+        env: args[0] === 'ls-files' ? { ...process.env, GIT_LITERAL_PATHSPECS: '0' } : process.env,
         stdin: stdin === undefined ? 'ignore' : new TextEncoder().encode(stdin),
         stdout: 'pipe',
         stderr: 'ignore',
@@ -772,7 +772,10 @@ async function machineLocal(
     }
   }
   const files = dirs.flatMap((d) => manifests.map((m) => `${d}/${m}`))
-  const tracked = await git(['ls-files', '-z', '--', ...files], root)
+  // By name, not a path per member: git holds each index entry against every
+  // path, 2 s of a 3,000-package lock.
+  const names = manifests.map((m) => `:(glob)**/${m}`)
+  const tracked = await git(['ls-files', '-z', '--', ...names], root)
   if (tracked === null) return new Set()
   const kept = new Set(tracked.map((f) => path.posix.dirname(f)))
   const untracked = files.filter(

@@ -37,7 +37,7 @@ import { unlessStopped } from './signals.js'
 import type { CiContext } from './run-context.js'
 import type { CacheFacts, TaskArtifacts } from './task-artifacts.js'
 import type { TelemetryContext, TelemetrySink } from './telemetry.js'
-import { VERSION } from '../version.js'
+import { askedCore } from '../workspace/index.js'
 
 /**
  * A vx plugin: any subset of where work runs (executor), which cache is used
@@ -728,30 +728,6 @@ export interface PluginOrigin {
 }
 
 const packageNameByDir = new Map<string, string>()
-
-/** Each plugin package's version and the `@vzn/vx` range it asks for, by name (`skewNote`). */
-const askedCore = new Map<string, { version: string; range: string }>()
-
-/**
- * Why a plugin's bug may be no bug of its own: a plugin release asks for
- * the core it was built with, and Bun and pnpm install past a peer range
- * npm refuses. `@vzn/vx-lockfile` 0.0.650 under core 0.0.665 failed
- * "claim.importers is not a function" (2026-12-14). Empty when it fits, from
- * source (0.0.0) and with no range.
- */
-export function skewNote(name: string, core = VERSION): string {
-  const asked = askedCore.get(name)
-  if (asked === undefined || core === '0.0.0') return ''
-  try {
-    if (Bun.semver.satisfies(core, asked.range)) return ''
-  } catch {
-    return ''
-  }
-  return (
-    ` — ${name} ${asked.version} asks for @vzn/vx ${asked.range}, and this vx is ${core}: ` +
-    'install versions that match (`vx upgrade` moves them together)'
-  )
-}
 
 /** The name of the nearest named `package.json` above `dir` — the one that owns it. */
 function pluginPackageName(dir: string): string {

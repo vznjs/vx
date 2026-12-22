@@ -480,6 +480,7 @@ describe('affectedProjects', () => {
     // config evaluated under another env, a preset imported by package
     // name) moved its project's keys while no other path did: with the
     // review files off, the lock was the only change, and it was dropped.
+    const mark = (n: string) => Bun.hash.xxHash32(n).toString(36).slice(-4).padStart(4, '0')
     const lockOf = (command: string, spaced = false) =>
       [
         `{"version":${LOCKFILE_VERSION}}`,
@@ -489,7 +490,7 @@ describe('affectedProjects', () => {
         ].map(([n, c]) => {
           const e = JSON.stringify({ path: `packages/${n}`, file: 'vx.config.mjs' })
           const t = JSON.stringify({ exec: { command: c } })
-          return `${n}\t${spaced ? e.replaceAll(',', ', ') : e}\n#${n!.repeat(7)}\n${t}\n\tt`
+          return `${n}\t${spaced ? e.replaceAll(',', ', ') : e}\n#${n!.repeat(7)}\n${t}\n\tt\t${mark(n!)}`
         }),
       ].join('\n')
     const all = () =>
@@ -535,6 +536,23 @@ describe('affectedProjects', () => {
     git(root, 'rm', '-q', '--cached', 'packages/a/sub/vx.config.mjs')
     git(root, 'commit', '-q', '-m', 'drop sub config')
     expect(await select()).toEqual(['a', 'sub'])
+  })
+
+  it('a new project in a folder the base had no file in spares the project above it', async () => {
+    await mkdir(path.join(root, 'packages/a/fresh'), { recursive: true })
+    await writeFile(path.join(root, 'packages/a/fresh/data.txt'), 'data')
+    await writeFile(path.join(root, 'packages/a/fresh/vx.config.mjs'), 'export default {}\n')
+    const fresh: ProjectMeta = {
+      name: 'fresh',
+      dir: path.join(root, 'packages/a/fresh'),
+      configPath: path.join(root, 'packages/a/fresh/vx.config.mjs'),
+    }
+    const affected = await affectedProjects({
+      workspaceRoot: root,
+      since: 'HEAD',
+      projects: [...projects, fresh],
+    })
+    expect([...affected]).toEqual(['fresh'])
   })
 
   it('a manifest a discover plugin makes a project of selects the project above it', async () => {

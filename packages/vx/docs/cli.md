@@ -535,6 +535,18 @@ Default: off. With no value, vx uses the first of these that applies:
 <summary><span class="vx-deeper-badge vx-deeper-details">Details</span> <span class="vx-deeper-title">Every rule</span></summary>
 <div class="vx-deeper-body">
 
+What selects a task:
+
+- Files git sees changed.
+- Not a new answer of an `inputs.runtime` command, nor a new value of an
+  `inputs.env` variable. Name the file that decides it as an input too
+  (`workspaceFiles: ['.nvmrc']`).
+
+Asking origin:
+
+- A base this clone lacks is fetched from origin. vx says so after a
+  second, and gives up when origin says nothing for 30 s.
+
 Picking the base:
 
 - A `VX_AFFECTED_BASE` ref that does not resolve is named as its:
@@ -830,6 +842,8 @@ inputs stop at every project below it.
   turns a directory into a project changes the key of the project that held it.
 - So that project is selected too.
 - "New" means none of the changed ones in that directory was there at the base.
+- A directory the base had no file in selects the new project alone: it took
+  no file from the project above it.
 
 </div>
 </details>
@@ -3583,7 +3597,7 @@ For review, it also writes each project's resolved config, pretty, to
 
 - Configs are programs. `vx lock` runs them in the current environment
   and stores the post-evaluation objects, each project keyed by its
-  name (version 10; an older vx's lock is refused: re-run `vx lock`).
+  name (version 11; an older vx's lock is refused: re-run `vx lock`).
 - A project's name: its config's `name`, else a plugin's `discover`
   stage, else its root-relative path (`//` for the root).
 - `@vzn/vx-lockfile`'s `discover` stage gives `package.json`'s `name`.
@@ -3616,6 +3630,7 @@ For review, it also writes each project's resolved config, pretty, to
   linked out of it).
 - A lock or review copy that already holds the bytes it would get is
   not written, so a lock that changed nothing wakes no `vx watch`.
+- A review copy your formatter laid out its own way stays as it is.
 
 **Notes after writing**
 
@@ -3629,14 +3644,16 @@ For review, it also writes each project's resolved config, pretty, to
 **The file's layout**
 
 - It is laid out for the parse first, then for size, then for merges.
-- First, a header line: `{"version":10}`.
+- First, a header line: `{"version":11}`.
 - Then each project, in name-hash order:
   `<name>⇥{"path","file"|"by","config"}`.
 - `file` is left out for `vx.config.ts`, and the tasks are left out of
   `config`, whose keys are sorted, as each task's are: reordering a
   config's keys leaves the lock as it was.
 - Then, per task in name order, its pointer line (`#k2x0a1b`), its JSON
-  line if no task above holds that pointer, and its `⇥<task>` line.
+  line if no task above holds that pointer, and its `⇥<task>⇥<mark>` line.
+- The mark is a short hash of the project's name, so git never takes one
+  project's task for a neighbour's alike one in a merge.
 - A pointer is a hash of its task's JSON, so the same configs always lock
   to the same text.
 - Each edit sits between two name lines, so two branches that edit
@@ -3656,6 +3673,8 @@ For review, it also writes each project's resolved config, pretty, to
   `--check`.
 - When the config was renamed to a name vx does not read
   (`vx.config.json`, `.tsx`), the notice names that file.
+- With `lock.reviewFiles` off, `vx lock` names the copies it no longer
+  writes. Copies git ignores are named too: a clone lacks them.
 - The review copies are written before the lock. One that cannot be
   written (a directory in its place, a read-only file) is named, and the
   lock is left as it was.
@@ -3728,7 +3747,8 @@ For review, it also writes each project's resolved config, pretty, to
   shell expand it: `$API_TOKEN` in the command, the name in
   `exec.env.passThrough`.
 - A value the config's own text spells (the config or a local module it
-  imports) is committed already, so it locks.
+  imports), or any file git tracks holds, is committed already, so it
+  locks.
 - Say `docker compose up -d postgres` beside
   `DATABASE_URL=postgres://postgres:postgres@…`.
 - `vx lock --check` fails a lock that holds such a secret here, as
@@ -3884,6 +3904,11 @@ config edited after `vx lock` adds a `dependsOn` loop:
   each broken `dependsOn`.
 - It checks that each `vx.lock.json` is what its project resolves to
   here, unless `lock.reviewFiles` is off.
+- A config that reads `CI` is named as such: `vx lock` anywhere writes
+  the same lock again.
+- The order of a list vx reads as a set (`dependsOn`, `inputs.files`,
+  `outputs.files`, env names) is no drift. `vx lock` keeps the order it
+  holds: a folder is listed in another order on another disk.
 - It fails a `vx.lock.json` left where a `vx.config` was deleted, whether
   the directory is still a project or not.
 - Delete that copy yourself: vx never deletes a committed file. `vx lock`

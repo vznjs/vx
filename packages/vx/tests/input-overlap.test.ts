@@ -16,6 +16,8 @@ import { planRun as corePlanRun } from '../src/orchestrator/index.js'
 import { type Logger } from '../src/report/index.js'
 import { planRun } from './helpers/orchestrator.js'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
+import { noticed } from './helpers/notice.js'
+import { BIN, vxSync } from './helpers/vx.js'
 import { cpuClock } from './helpers/cpu-clock.js'
 
 const silent = new Proxy({}, { get: () => () => undefined }) as Logger
@@ -44,6 +46,7 @@ function refusal(
   projects: Record<string, Record<string, TaskConfig>>,
   rules?: WorkspaceRules,
   dirs: Record<string, string> = {},
+  root = '/w',
 ): string | null {
   const entries = new Map<string, ProjectEntry>()
   for (const [name, tasks] of Object.entries(projects)) {
@@ -65,7 +68,7 @@ function refusal(
       requested: [...entries.values()].flatMap((e) =>
         Object.keys(e.config.tasks ?? {}).map((t) => ({ project: e.name, task: t })),
       ),
-      workspaceRoot: '/w',
+      workspaceRoot: root,
       rules,
     })
     return null
@@ -101,7 +104,9 @@ describe('vx lock refuses inputs that read another task’s outputs', () => {
     it(`refuses ${what}: ${inputs.join()} against ${outputs.join()}`, () => {
       // No outputs: any, a literal too, meets `**/dist/**` at `<it>/dist/x`, a refusal of its own.
       const graph = app({ build: task(['src/**'], outputs), test: task(inputs, []) })
-      expect(refusal(graph)).toMatch(/^app#test reads .* inputs\.tasks, so its key hashes/)
+      expect(refusal(graph)).toMatch(
+        /^app#test reads .* inputs\.tasks( and name every file it reads there in its inputs\.files)?, so its key hashes/,
+      )
     })
   }
 
@@ -154,7 +159,50 @@ describe('vx lock refuses inputs that read another task’s outputs', () => {
     ).toBe(
       'app#test reads "dist/types/**" in inputs.files, which matches app#build\'s output "dist/**" — ' +
         'it depends on app#build, whose key its own already includes. ' +
-        `Exclude it: leave app#build out of ${tail}`,
+        "Exclude it: leave app#build out of app#test's inputs.tasks and name every file it reads " +
+        'there in its inputs.files, so its key hashes those bytes instead.',
+    )
+  })
+
+  // Followed, each of these led to a stale hit, to a cycle or back to itself.
+  it('advises only what the next lock accepts and the key sees whole', () => {
+    const gen = task(['a'], ['src/gen/**'])
+    const half = task(['src/**/*.ts'], [], { dependsOn: ['gen'] })
+    expect(refusal(app({ gen, test: half }))).toContain(
+      "or leave app#gen out of app#test's inputs.tasks and name every file it reads there",
+    )
+    const first = refusal(
+      app({ gen: { ...gen, dependsOn: ['format'] }, format: task(['src/**'], []) }),
+    )
+    expect(first).toEndWith(
+      'app#gen waits for it, so it reads what the run before wrote. Exclude it: add "!src/gen/**" to app#format\'s inputs.files.',
+    )
+  })
+
+  it('offers no unfolded read of an output git may ignore', async () => {
+    const root = await makeWorkspace({ prefix: 'vx-advice-ignored-' })
+    try {
+      await writeFile(path.join(root, '.gitignore'), 'node_modules\nout/dist\n')
+      const said = (outputs: string[], inputs: string[]) =>
+        refusal(
+          { app: { gen: task(['a'], outputs), use: task(inputs, []) } },
+          undefined,
+          { app: path.join(root, 'app') },
+          root,
+        )
+      expect(said(['gen/icons-*/**'], ['gen/**'])).toEndWith(
+        'Exclude it: add "!gen/icons-*/**" to app#use\'s inputs.files.',
+      )
+      expect(said(['gen/icons-*/**'], ['gen/icons-*/**'])).toEndWith('Exclude it: drop that entry.')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('refuses over a producer that declares outputs and no inputs', () => {
+    const gen: TaskConfig = { exec: { command: 'x' }, outputs: { files: ['src/gen/**'] } }
+    expect(refusal({ a: { gen, build: task(['src/**'], ['out.txt']) } })).toContain(
+      'matches a#gen\'s output "src/gen/**"',
     )
   })
 
@@ -494,6 +542,40 @@ describe('input overlaps end to end', () => {
     }
   }, 30_000)
 
+  it('an ignored output named in workspaceFiles is refused beside a files glob that reads none of it', async () => {
+    const root = await makeWorkspace({ prefix: 'vx-overlap-fields-' })
+    try {
+      const config = (files: string) => `export default { tasks: {
+        build: {
+          exec: { command: 'mkdir -p dist && cp src/a.txt dist/a.txt' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+        },
+        report: {
+          exec: { command: 'cat dist/a.txt > out.txt' },
+          inputs: { files: ${files}, workspaceFiles: ['packages/app/dist/**'] },
+          outputs: { files: ['out.txt'] }, cache: true,
+        },
+      } }`
+      await addProject(root, 'app', {
+        files: { 'src/a.txt': 'A1', '.gitignore': 'dist/\nout.txt\n' },
+        config: config("['src/**']"),
+      })
+      for (const files of ["['src/**']", "['**/*']"]) {
+        await Bun.write(path.join(root, 'packages/app/vx.config.mjs'), config(files))
+        const lock = Bun.spawnSync({
+          cmd: [process.execPath, path.join(import.meta.dir, '..', 'src', 'bin.ts'), 'lock'],
+          cwd: root,
+          stderr: 'pipe',
+          env: { ...process.env, VX_LOCK_REVIEW_FILES: 'false' },
+        })
+        expect([files, lock.exitCode]).toEqual([files, 1])
+        expect(lock.stderr.toString()).toContain('in inputs.workspaceFiles, which matches')
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it("the default build a config's project gets reads `**` beside its tasks' outputs and loads", async () => {
     const root = await makeWorkspace({ prefix: 'vx-upfront-default-', edges: { app: ['lib'] } })
     try {
@@ -730,3 +812,96 @@ describe('a task whose own outputs take back an input entry whole is always refu
     ).toBeNull()
   })
 })
+
+// A right config could not be locked: only the output's exact text took it back.
+describe('a wildcard exclusion that covers the whole output', () => {
+  const reads = (inputs: string[], output: string) =>
+    refusal({ app: { gen: task(['a'], [output]), build: task(inputs, ['out/**']) } })
+  it.each([
+    [['src/**', '!src/*.gen.ts'], 'src/routes.gen.ts'],
+    [['src/**', '!**/*.gen.ts'], 'src/routes.gen.ts'],
+    [['src/**', '!src/**/*.gen.ts'], 'src/*.gen.ts'],
+    [['src/**', '!src/**/gen/**'], 'src/gen/*.ts'],
+    [['**', '!**/lib/**'], 'lib/**'],
+    [['src/**', '!**/gen/**'], 'src/gen'],
+    // Nothing takes it back: a file named `schema.json` is no folder of `.ts` files.
+    [['**/*.ts'], 'schema.json'],
+  ])('%j over %s passes', (inputs, output) => {
+    expect(reads(inputs, output)).toBeNull()
+  })
+  it.each([
+    [['src/**', '!src/*.txt'], 'src/routes.gen.ts'],
+    [['src/**', '!src/*.gen.ts'], 'src/**/*.gen.ts'],
+    // `lib` may be a folder: its files are still read.
+    [['**', '!li*'], 'lib'],
+    [['**', '!.ne*'], '.next'],
+    // A name with a dot may be a folder too, once an input names files in it.
+    [['app/A.app/**'], 'app/A.app'],
+    [['app/A.app/Info.txt'], 'app/A.app'],
+    [['app/*/**'], 'app/A.app'],
+  ])('CONTROL: %j over %s is refused', (inputs, output) => {
+    expect(reads(inputs, output)).toContain(`matches app#gen's output "${output}"`)
+  })
+})
+
+// The writer never cleans, saves or restores what its own `!` leaves out.
+describe('an output its own task leaves out', () => {
+  const reads = (input: string, outputs: string[]) =>
+    refusal({ app: { gen: task(['a'], outputs), docs: task([input], ['out/**']) } })
+  const wsReads = (input: string, outputs: string[]) =>
+    refusal({ app: { gen: wsTask([], outputs) }, web: { docs: wsTask([input], ['out/**']) } })
+  it('may be read by another task', () => {
+    expect(reads('src/api/custom.ts', ['src/api/**', '!src/api/custom.ts'])).toBeNull()
+    expect(reads('docs/hand/**', ['docs/**', '!docs/hand/**'])).toBeNull()
+    expect(wsReads('docs/hand/a.md', ['docs/**', '!docs/hand/**'])).toBeNull()
+    expect(
+      refusal({
+        app: { gen: task(['a'], ['docs/**', '!docs/hand/**']) },
+        web: { docs: wsTask(['app/docs/hand/**'], ['out/**']) },
+      }),
+    ).toBeNull()
+  })
+  it('CONTROL: an input only partly left out is refused', () => {
+    expect(reads('src/api/*.ts', ['src/api/**', '!src/api/custom.ts'])).toContain('which matches')
+    expect(wsReads('docs/**', ['docs/**', '!docs/hand/**'])).toContain('which matches')
+  })
+})
+
+// Nothing keyed the ignored bytes, so the first build replayed for good.
+it('refuses a wildcard read that spells an ignored output folder', async () => {
+  const root = await makeWorkspace({ prefix: 'vx-overlap-spelled-' })
+  try {
+    await Bun.write(path.join(root, '.gitignore'), 'node_modules\ndist\n')
+    await addProject(root, 'lib', {
+      config: `export default { tasks: { build: { exec: { command: 'mkdir -p dist && echo 1 > dist/o' },
+        inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true } } }\n`,
+    })
+    const reader = (glob: string) =>
+      addProject(root, 'app', {
+        config: `export default { tasks: { pack: { exec: { command: 'true' },
+          inputs: { files: [], workspaceFiles: ['${glob}'] }, outputs: { files: [] }, cache: true } } }\n`,
+      })
+    const lock = () => vxSync(root, ['lock'], { bin: BIN })
+    await reader('packages/*/dist/**')
+    const spelled = lock()
+    expect(spelled.code).toBe(1)
+    expect(noticed(spelled.err)).toContain(`matches lib#build's output "dist/**"`)
+    // CONTROL: `**` only happens on it, and keys the files git lists.
+    await reader('packages/**/*.md')
+    expect(lock().code).toBe(0)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}, 30_000)
+
+it('answers a root glob shared by 1,400 tasks once', () => {
+  const projects: Record<string, Record<string, TaskConfig>> = {}
+  for (let i = 0; i < 700; i++)
+    projects[`p${i}`] = {
+      build: { ...task(['src/**'], []), outputs: { files: [], workspaceFiles: [`r/p${i}.json`] } },
+      lint: { ...wsTask(['*.config.js', 'r*.md'], []) },
+    }
+  const cpu = cpuClock()
+  expect(refusal(projects)).toBeNull()
+  expect(cpu()).toBeLessThan(12_000)
+}, 60_000)

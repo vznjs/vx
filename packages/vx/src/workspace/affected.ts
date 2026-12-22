@@ -4,12 +4,14 @@
 // Turbo's `[<since>]` semantics.
 
 import { lstat, readFile, readlink, realpath, stat } from 'node:fs/promises'
+import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import {
   CHECK_ATTR,
   executablePath,
   gitCaseArgs,
   gitEnv,
+  gitFailure,
   gitSpawnRefusal,
   ignoreCaseLies,
   isSpawnRefused,
@@ -17,7 +19,6 @@ import {
   isUserError,
   keysSorted,
   lstatOrAbsent,
-  notAWorkTree,
   parseCheckAttrOutput,
   relPosix,
   sameDir,
@@ -33,6 +34,7 @@ import {
 } from './dependencies-lock.js'
 import { realpathOr, workspaceImport } from './config-imports.js'
 import { WORKSPACE_CONFIG_FILENAMES } from './project-loader.js'
+import { askOrigin, whileLocked } from './origin-wait.js'
 import { bunPatchFiles } from './fingerprint.js'
 import { inVxDir, PROJECT_CONFIG_FILENAMES, REVIEW_FILE, type ProjectMeta } from './workspace.js'
 
@@ -298,6 +300,13 @@ export interface AffectedChanges {
    * 2026-11-25): only the lock it generates is.
    */
   configTasks?: ReadonlyMap<string, ReadonlySet<string>>
+  /** Per project in `whole` by its lock entry, the tasks whose locked config moved: its groups seed by it. */
+  movedGroups?: ReadonlyMap<string, ReadonlySet<string>>
+  /**
+   * Per project, the tasks the base's lock held and this one does not: a
+   * dependant behind `^name` lost an upstream no node stands for.
+   */
+  removedTasks?: ReadonlyMap<string, readonly string[]>
   /**
    * Per project in `whole` only through a lockfile claim, the external
    * dependency names that moved it (`''`: what they all share). A task
@@ -374,8 +383,18 @@ export async function affectedChanges(
   }
   const owners = await pathOwners(args, diff, claimedOwned, perTask)
   if (typeof owners === 'string') return everything(owners)
-  const { owned, whole, otherWhole, paths, dirLinksIn, untrackedIn, untrackedSet, configTasks } =
-    owners
+  const {
+    owned,
+    whole,
+    otherWhole,
+    paths,
+    dirLinksIn,
+    untrackedIn,
+    untrackedSet,
+    configTasks,
+    movedGroups,
+    removedTasks,
+  } = owners
   // The projects only a claim moved, by the names it said moved them.
   const externalOnly = new Map<string, ReadonlySet<string>>()
   for (const [name, moved] of externalMoved)
@@ -443,6 +462,8 @@ export async function affectedChanges(
     ...(untrackedIn.size > 0 ? { untrackedIn } : {}),
     ...(untrackedSet.size > 0 ? { untracked: untrackedSet } : {}),
     ...(configTasks.size > 0 ? { configTasks } : {}),
+    ...(movedGroups.size > 0 ? { movedGroups } : {}),
+    ...(removedTasks.size > 0 ? { removedTasks } : {}),
     ...(externalOnly.size > 0 ? { externalMoved: externalOnly } : {}),
     ...(workspaceKeyed !== undefined ? { workspaceKeyed } : {}),
     ...(workspaceSandboxed !== undefined ? { workspaceSandboxed } : {}),
@@ -929,6 +950,10 @@ async function pathOwners(
   // entry did: those tasks moved, not the whole project (one task's command
   // edited re-ran every sibling).
   const configTasks = new Map<string, Set<string>>()
+  // Of a project moved whole, the tasks that differ: a group has no key of its
+  // own to move with the project, only its definition.
+  const movedGroups = new Map<string, Set<string>>()
+  const removedTasks = new Map<string, string[]>()
   const lockChanged = diffed.paths.includes(LOCKFILE_NAME) || untracked.includes(LOCKFILE_NAME)
   // The lock is what a run reads: an edit it did not move re-keys nothing.
   if (lockChanged) {
@@ -948,6 +973,12 @@ async function pathOwners(
       if (same(key)) continue
       const moved = perTask && before !== null ? movedTasks(before[key], after![key]) : undefined
       owned.add(p.name)
+      if (perTask && moved === undefined) {
+        const [was, now] = [before?.[key], after![key]]
+        movedGroups.set(p.name, movedOf(was, now))
+        const gone = Object.keys(tasksOf(was)).filter((n) => !Object.hasOwn(tasksOf(now), n))
+        if (gone.length > 0) removedTasks.set(p.name, gone)
+      }
       if (moved !== undefined) {
         configTasks.set(p.name, moved)
         continue
@@ -1035,7 +1066,7 @@ async function pathOwners(
         if (!claimedOwned.has(name)) claimedOwned.set(name, gone)
       }
     }
-    for (const name of parentsOfNewNested(args.workspaceRoot, atBase, projects)) {
+    for (const name of await parentsOfNewNested(args.workspaceRoot, base, atBase, projects)) {
       owned.add(name)
       addWhole(name)
     }
@@ -1054,7 +1085,18 @@ async function pathOwners(
   for (const name of lockMoved) if (!claimedOwned.has(name)) claimedOwned.set(name, LOCKFILE_NAME)
   for (const name of edgesMoved)
     if (!claimedOwned.has(name)) claimedOwned.set(name, DEPENDENCIES_LOCK_NAME)
-  return { owned, whole, otherWhole, paths, dirLinksIn, untrackedIn, untrackedSet, configTasks }
+  return {
+    owned,
+    whole,
+    otherWhole,
+    paths,
+    dirLinksIn,
+    untrackedIn,
+    untrackedSet,
+    configTasks,
+    movedGroups,
+    removedTasks,
+  }
 }
 
 /**
@@ -1077,6 +1119,21 @@ function movedTasks(before: unknown, after: unknown): Set<string> | undefined {
   if (!Object.keys(b.tasks).every((n) => Object.hasOwn(a.tasks, n))) return undefined
   return new Set(
     Object.keys(a.tasks).filter((n) => JSON.stringify(a.tasks[n]) !== JSON.stringify(b.tasks[n])),
+  )
+}
+
+/** The tasks of `after` that `before` lacks or holds otherwise. */
+function movedOf(before: unknown, after: unknown): Set<string> {
+  const b = tasksOf(before)
+  const a = tasksOf(after)
+  return new Set(Object.keys(a).filter((n) => JSON.stringify(a[n]) !== JSON.stringify(b[n])))
+}
+
+/** A lock entry's tasks; none for an entry that is not there. */
+function tasksOf(entry: unknown): Record<string, unknown> {
+  return (
+    (entry as { config?: { tasks?: Record<string, unknown> } } | null | undefined)?.config?.tasks ??
+    {}
   )
 }
 
@@ -1182,27 +1239,47 @@ function dirIndex(projects: readonly ProjectMeta[]): DirIndex {
  * The projects a new nested project took files from: inputs stop at nested
  * projects, so a new marker re-keys the parent, while containment maps the
  * change to the new project alone. New is judged at the base (`atBase` holds
- * the markers there).
+ * the markers there), and a folder with no file there took none.
  */
-function parentsOfNewNested(
+async function parentsOfNewNested(
   workspaceRoot: string,
+  base: string,
   atBase: ReadonlyMap<string, Uint8Array | null>,
   projects: readonly ProjectMeta[],
-): Set<string> {
-  const out = new Set<string>()
+): Promise<Set<string>> {
+  /** Each new project's folder, and the project above it. */
+  const found = new Map<string, string>()
   const dirToName = dirIndex(projects)
   const existed = new Set<string>()
   for (const [rel, bytes] of atBase) if (bytes !== null) existed.add(path.posix.dirname(rel))
   for (const rel of atBase.keys()) {
-    if (existed.has(path.posix.dirname(rel))) continue
-    const dir = path.resolve(workspaceRoot, path.posix.dirname(rel))
+    const key = path.posix.dirname(rel)
+    if (existed.has(key)) continue
+    const dir = path.resolve(workspaceRoot, key)
     if (dirToName.get(dir) === undefined) continue
     let parent: string | undefined
     for (let d = path.dirname(dir); parent === undefined; d = path.dirname(d)) {
       parent = dirToName.get(d)?.name
       if (path.dirname(d) === d) break
     }
-    if (parent !== undefined) out.add(parent)
+    if (parent !== undefined) found.set(key, parent)
+  }
+  const out = new Set<string>()
+  const keys = [...found.keys()]
+  // Below the length git takes on one command line.
+  for (let i = 0; i < keys.length; i += 500) {
+    const had = await gitPaths(workspaceRoot, [
+      'ls-tree',
+      '-z',
+      '--name-only',
+      base,
+      '--',
+      ...keys.slice(i, i + 500).map((key) => `:(literal)${key}/`),
+    ])
+    for (const file of had) {
+      const parent = found.get(path.posix.dirname(file))
+      if (parent !== undefined) out.add(parent)
+    }
   }
   return out
 }
@@ -1228,6 +1305,13 @@ async function parentsOfRemovedNested(
     if (dirToName.get(dir) !== undefined) continue
     const lock = await baseLock()
     if (lock === null || !Object.hasOwn(lock, key)) continue
+    let parent: string | undefined
+    for (let d = path.dirname(dir); parent === undefined; d = path.dirname(d)) {
+      parent = dirToName.get(d)?.name
+      if (path.dirname(d) === d) break
+    }
+    // No project above it took its files, or one already found did: git is not asked.
+    if (parent === undefined || out.has(parent)) continue
     // Git, not the disk, says whether its files stayed: ignored leftovers
     // (node_modules/, dist/) keep a removed or moved directory on a dev
     // machine and not on a clean checkout.
@@ -1240,13 +1324,7 @@ async function parentsOfRemovedNested(
       '--',
       `:(literal)${key}/`,
     ])
-    if (kept.length === 0) continue
-    let parent: string | undefined
-    for (let d = path.dirname(dir); parent === undefined; d = path.dirname(d)) {
-      parent = dirToName.get(d)?.name
-      if (path.dirname(d) === d) break
-    }
-    if (parent !== undefined) out.add(parent)
+    if (kept.length > 0) out.add(parent)
   }
   return out
 }
@@ -1437,7 +1515,10 @@ async function flaggedChanges(
   const proc = spawnGit(
     ['hash-object', '--stdin-paths'],
     workspaceRoot,
-    new TextEncoder().encode(hash.map((e) => `${e.path}\n`).join('')),
+    hashPaths(
+      workspaceRoot,
+      hash.map((e) => e.path),
+    ),
   )
   const [stdout, stderr, exit] = await Promise.all([
     new Response(proc.stdout).text(),
@@ -1455,6 +1536,47 @@ async function flaggedChanges(
     if (oids[i] !== e.oid) out.push(e.path)
   })
   return out
+}
+
+/** The workspace's links `link` passes through, itself left out, as paths under `root`. */
+async function linksOnTheWay(
+  root: string,
+  link: string,
+  targets: Map<string, Promise<string | null>>,
+): Promise<string[]> {
+  const out: string[] = []
+  const under = (abs: string): string[] | null => {
+    const rel = path.relative(root, abs).split(path.sep)
+    return rel[0] === '..' || path.isAbsolute(rel[0]!) ? null : rel.filter((s) => s !== '')
+  }
+  let left = link.split('/')
+  let at = root
+  // Linux gives a path up after 40 links; so does this walk.
+  for (let hops = 0; left.length > 0 && hops < 40;) {
+    const next = path.join(at, left[0]!)
+    left = left.slice(1)
+    let asked = targets.get(next)
+    if (asked === undefined) targets.set(next, (asked = readlink(next).catch(() => null)))
+    const to = await asked
+    if (to === null) {
+      at = next
+      continue
+    }
+    hops++
+    const own = path.relative(root, next).split(path.sep).join('/')
+    if (own !== link) out.push(own)
+    const segs = under(path.resolve(path.dirname(next), to))
+    if (segs === null) return out
+    at = root
+    left = [...segs, ...left]
+  }
+  return out
+}
+
+/** Every folder above `p`, the root as `''`. */
+function* foldersAbove(p: string): Generator<string> {
+  for (let i = p.lastIndexOf('/'); i > 0; i = p.lastIndexOf('/', i - 1)) yield p.slice(0, i)
+  yield ''
 }
 
 /**
@@ -1475,16 +1597,27 @@ async function linkedChanges(
   const realRoot = await realpath(workspaceRoot).catch(() => workspaceRoot)
   const out: string[] = []
   const inside: Array<{ link: string; target: string; dir: boolean }> = []
+  const moved = new Set(changed)
+  const targets = new Map<string, Promise<string | null>>()
   for (const link of links) {
     let real: string
     let dir: boolean
     try {
       real = await realpath(path.join(workspaceRoot, link))
       dir = (await stat(real)).isDirectory()
-    } catch {
+    } catch (err) {
+      // Led nowhere: its own change is in the diff. A look the disk failed
+      // says nothing, so the link counts as changed, never as untouched.
+      const code = (err as NodeJS.ErrnoException).code
+      if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'ELOOP') out.push(link)
       continue
     }
     if (dir) dirs.add(link)
+    // A link on the way there moved: the same path is another file now.
+    if ((await linksOnTheWay(realRoot, link, targets)).some((l) => moved.has(l))) {
+      out.push(link)
+      continue
+    }
     const rel = path.relative(realRoot, real)
     if (rel.startsWith('..') || path.isAbsolute(rel)) out.push(link)
     else inside.push({ link, target: rel.split(path.sep).join('/'), dir })
@@ -1503,15 +1636,31 @@ async function linkedChanges(
     // A name is a path, never pathspec magic (`:x`, `*`).
     ...(named.length === inside.length ? named.map((n) => `:(literal)${n}`) : ['.']),
   ])
-  const changedSet = new Set(changed)
-  const under = (p: string, dir: string): boolean => dir === '' || p.startsWith(`${dir}/`)
-  for (const { link, target, dir } of inside) {
-    const unseen = ignored.some((i) => {
-      const at = i.replace(/\/$/, '')
-      return at === target || under(target, at) || (dir && under(at, target))
+  // Ignored entries, a directory without its `/`, and the folders that hold one.
+  const unseen = new Set(ignored.map((i) => i.replace(/\/$/, '')))
+  const unseenIn = new Set([...unseen].flatMap((i) => [...foldersAbove(i)]))
+  const changedAt = new Set<string>()
+  const changedIn = new Set<string>()
+  const mark = (p: string): void => {
+    changedAt.add(p)
+    for (const f of foldersAbove(p)) changedIn.add(f)
+  }
+  for (const p of [...changed, ...out]) mark(p)
+  const hit = ({ target, dir }: { target: string; dir: boolean }): boolean =>
+    changedAt.has(target) ||
+    unseen.has(target) ||
+    [...foldersAbove(target)].some((f) => unseen.has(f)) ||
+    (dir && (changedIn.has(target) || unseenIn.has(target)))
+  // A link found changed is a changed path itself: one to its folder is asked again.
+  let left = inside
+  for (let before = -1; before !== left.length;) {
+    before = left.length
+    left = left.filter((l) => {
+      if (!hit(l)) return true
+      out.push(l.link)
+      mark(l.link)
+      return false
     })
-    const hit = dir ? changed.some((c) => under(c, target)) : changedSet.has(target)
-    if (unseen || hit) out.push(link)
   }
   return out
 }
@@ -1645,6 +1794,15 @@ async function gitDiffPaths(
 }
 
 /**
+ * `hash-object --stdin-paths` input. Absolute: it reads a relative path from the
+ * repository root, not the cwd, so a workspace in a subfolder named no file, or
+ * the root's file of that name.
+ */
+function hashPaths(workspaceRoot: string, rels: readonly string[]): Uint8Array {
+  return new TextEncoder().encode(rels.map((r) => `${path.join(workspaceRoot, r)}\n`).join(''))
+}
+
+/**
  * Of the paths listed modified in the working tree, those still holding the
  * base's blob (hashed as `git add` would): only a stat changed.
  */
@@ -1683,7 +1841,10 @@ async function statOnly(
   const proc = spawnGit(
     ['hash-object', '--stdin-paths'],
     workspaceRoot,
-    new TextEncoder().encode(files.map((f) => `${f.rel}\n`).join('')),
+    hashPaths(
+      workspaceRoot,
+      files.map((f) => f.rel),
+    ),
   )
   const [out, exit] = await Promise.all([new Response(proc.stdout).text(), proc.exited])
   if (exit !== 0) return same
@@ -1716,6 +1877,8 @@ async function outsideChanged(
       'diff.autoRefreshIndex=false',
       'diff',
       '--no-renames',
+      // Under the user's `diff.relative` git leaves out what is above this folder.
+      '--no-relative',
       '--name-only',
       '-z',
       '--end-of-options',
@@ -1804,13 +1967,13 @@ export async function defaultAffectedBase(
     if (failed !== undefined) {
       throw new UserError(
         `--affected has no base here: fetching it from origin failed (${failed}): ` +
-          'make origin reachable, or name the base: --affected=origin/main',
+          `make origin reachable, or name the base: --affected=${baseHere(workspaceRoot, baseBranch)}`,
         'VX_E_AFFECTED_BASE',
       )
     }
     throw new UserError(
       `--affected has no base here: ${baseBranch === undefined ? 'no origin/HEAD, main or master' : `no ${baseBranch} or origin/${baseBranch}`} ` +
-        'to compare with: set `baseBranch`, or name the base: --affected=origin/main',
+        `to compare with: set \`baseBranch\`, or name the base: --affected=${baseHere(workspaceRoot, baseBranch)}`,
       'VX_E_AFFECTED_BASE',
     )
   }
@@ -1833,9 +1996,11 @@ export async function defaultAffectedBase(
  * commit. Asked only after a failure.
  */
 function noHistoryRefusal(workspaceRoot: string): UserError | undefined {
-  const tree = spawnGitSync(['rev-parse', '--is-inside-work-tree'], workspaceRoot, 'pipe')
+  const args = ['rev-parse', '--is-inside-work-tree']
+  const tree = spawnGitSync(args, workspaceRoot, 'pipe')
   if (tree.exitCode !== 0) {
-    return notAWorkTree(workspaceRoot, new TextDecoder().decode(tree.stderr).trim())
+    const stderr = new TextDecoder().decode(tree.stderr).trim()
+    return gitFailure(workspaceRoot, args.join(' '), tree.exitCode, stderr)
   }
   if (revParse(workspaceRoot, 'HEAD') === undefined) {
     return new UserError(
@@ -1867,12 +2032,12 @@ async function baseBranchRef(
       : Promise.resolve(''),
     text([
       'for-each-ref',
-      '--format=%(refname:short)',
+      '--format=%(refname:short)%0a%(symref:short)',
       '--end-of-options',
-      ...(configured === undefined
-        ? ['refs/remotes/origin']
-        : [`refs/remotes/origin/${configured}`]),
-      ...names.map((n) => `refs/heads/${n}`),
+      // By name: git checks every branch of `refs/remotes/origin` for a clash.
+      // `HEAD` is listed only where the branch it names is there.
+      ...(configured === undefined ? ['refs/remotes/origin/HEAD'] : []),
+      ...names.flatMap((n) => [`refs/remotes/origin/${n}`, `refs/heads/${n}`]),
     ]),
     text(['symbolic-ref', '--short', '-q', 'HEAD']).then(
       async (h) => h || (await rebasing(workspaceRoot, text)),
@@ -1965,10 +2130,8 @@ async function mergeBase(workspaceRoot: string, ref: string): Promise<string> {
   // which the default base's search already resolved (`HEAD~1`).
   const known = HEAD_ANCESTOR.test(ref) ? resolvedRefs.get(`${workspaceRoot}\0${ref}`) : undefined
   if (known !== undefined) return known
-  const sha = await gitMergeBase(workspaceRoot, ref)
+  const sha = await mergeBaseWith(workspaceRoot, ref)
   if (sha !== undefined) return sha
-  const reached = await reachMergeBase(workspaceRoot, ref)
-  if (reached !== undefined) return reached
   await verifyTreeRef(workspaceRoot, ref)
   // The ref is the base only for unrelated histories: a shallow clone may just
   // lack the commits between (fetch failed, past MAX_DEEPEN), and its tip
@@ -2015,7 +2178,46 @@ export async function mergeBaseWith(
   workspaceRoot: string,
   ref: string,
 ): Promise<string | undefined> {
-  return (await gitMergeBase(workspaceRoot, ref)) ?? (await reachMergeBase(workspaceRoot, ref))
+  const sha = await gitMergeBase(workspaceRoot, ref)
+  if (sha !== undefined && !(await newerMayHide(workspaceRoot, ref, sha))) return sha
+  return (await reachMergeBase(workspaceRoot, ref)) ?? sha
+}
+
+/**
+ * Whether a merge base newer than `base` may lie behind a shallow clone's cut:
+ * a commit of either side, past `base`, whose parents were not fetched. Git
+ * then names the newest common ancestor it can see, and a branch cut from one
+ * since merged was compared with a commit before both.
+ */
+async function newerMayHide(workspaceRoot: string, ref: string, base: string): Promise<boolean> {
+  if (!mayBeShallow(workspaceRoot)) return false
+  const cut = shallowCommits(workspaceRoot)
+  if (cut.size === 0) return false
+  // CI's merge of the branch into the base: the base is its own parent.
+  const head = revParse(workspaceRoot, 'HEAD')
+  if (head !== undefined && parentsOf(workspaceRoot, head).includes(base)) return false
+  const proc = spawnGit(['rev-list', '--end-of-options', 'HEAD', ref, `^${base}`], workspaceRoot)
+  const [out, exit] = await Promise.all([new Response(proc.stdout).text(), proc.exited])
+  return exit === 0 && out.split('\n').some((c) => cut.has(c))
+}
+
+/** False for a plain clone with no `shallow` file, read with no git. */
+function mayBeShallow(workspaceRoot: string): boolean {
+  const git = path.join(workspaceRoot, '.git')
+  return !existsSync(path.join(git, 'HEAD')) || existsSync(path.join(git, 'shallow'))
+}
+
+/** The commits a shallow clone has without their parents. */
+function shallowCommits(workspaceRoot: string): ReadonlySet<string> {
+  const proc = spawnGitSync(['rev-parse', '--git-path', 'shallow'], workspaceRoot, 'ignore')
+  const file = new TextDecoder().decode(proc.stdout).trim()
+  if (proc.exitCode !== 0 || file === '') return new Set()
+  try {
+    const text = readFileSync(path.resolve(workspaceRoot, file), 'utf8')
+    return new Set(text.split('\n').filter(Boolean))
+  } catch {
+    return new Set()
+  }
 }
 
 /** Whether `commit` is `ref` or one of its ancestors. */
@@ -2057,20 +2259,23 @@ async function reachMergeBase(workspaceRoot: string, ref: string): Promise<strin
     if (tip === undefined) return undefined
   }
   if (tip !== undefined && parentsOf(workspaceRoot, head).includes(tip)) return tip
+  // The best yet: taken when origin gives no more.
+  let older: string | undefined
   for (let depth = 1; depth <= MAX_DEEPEN; depth *= 2) {
     const tips = tip === undefined ? [head] : [head, tip]
-    if (!(await fetchOrigin(workspaceRoot, [`--deepen=${depth}`, ...tips]))) return undefined
+    if (!(await fetchOrigin(workspaceRoot, [`--deepen=${depth}`, ...tips]))) return older
     // `HEAD~2` is its own merge base with HEAD, once the history has it.
     if (ancestor) {
       const at = revParse(workspaceRoot, ref)
       if (at !== undefined) return at
     } else {
       const found = await gitMergeBase(workspaceRoot, tip!)
-      if (found !== undefined) return found
+      if (found !== undefined && !(await newerMayHide(workspaceRoot, tip!, found))) return found
+      older = found ?? older
     }
-    if (!isShallow(workspaceRoot)) return undefined
+    if (!isShallow(workspaceRoot)) return older
   }
-  return undefined
+  return older
 }
 
 /**
@@ -2141,6 +2346,15 @@ function trackingRef(workspaceRoot: string, name: string): string | undefined {
   return refs.find((r) => r === `origin/${name}`) ?? refs[0]
 }
 
+/** A base this clone has, for a refusal to name: its remote may not be called origin. */
+function baseHere(workspaceRoot: string, configured: string | undefined): string {
+  for (const name of configured === undefined ? ['main', 'master'] : [configured]) {
+    const ref = trackingRef(workspaceRoot, name)
+    if (ref !== undefined) return ref
+  }
+  return 'origin/main'
+}
+
 function isShallow(workspaceRoot: string): boolean {
   const proc = spawnGitSync(['rev-parse', '--is-shallow-repository'], workspaceRoot, 'ignore')
   return new TextDecoder().decode(proc.stdout).trim() === 'true'
@@ -2209,16 +2423,13 @@ async function fetchBaseBranch(
 /** The branch origin's HEAD names, asked of origin (a one-commit checkout has no `origin/HEAD`). */
 async function originDefaultBranch(workspaceRoot: string): Promise<string | undefined> {
   const proc = spawnGit(['ls-remote', '--symref', 'origin', 'HEAD'], workspaceRoot)
-  const [out, err, exit] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ])
+  const out = new Response(proc.stdout).text()
+  const { err, exit } = await askOrigin(proc, 'asking origin for its default branch')
   if (exit !== 0) {
     noteFetchFailure(workspaceRoot, err)
     return undefined
   }
-  return /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(out)?.[1]
+  return /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(await out)?.[1]
 }
 
 /**
@@ -2226,6 +2437,15 @@ async function originDefaultBranch(workspaceRoot: string): Promise<string | unde
  * lockfile at the base is fetched on demand. Never prompts; false on failure.
  */
 async function fetchOrigin(workspaceRoot: string, args: string[]): Promise<boolean> {
+  // Another vx (or the user's git) fetching into this clone at once: git
+  // refuses the second at its lock, and the first may bring what is needed.
+  return whileLocked(
+    () => fetchOnce(workspaceRoot, args),
+    () => fetchFailures.get(workspaceRoot) ?? '',
+  )
+}
+
+async function fetchOnce(workspaceRoot: string, args: string[]): Promise<boolean> {
   // With no origin the fetch fails, yet first writes a promisor
   // `[remote "origin"]` into the user's config.
   if (!hasOrigin(workspaceRoot)) return false
@@ -2235,10 +2455,13 @@ async function fetchOrigin(workspaceRoot: string, args: string[]): Promise<boole
       cmd: [
         executablePath('git'),
         'fetch',
-        '--quiet',
+        // Its lines show that origin still answers (`askOrigin`).
+        '--progress',
         '--no-tags',
         '--no-recurse-submodules',
-        '--filter=blob:none',
+        // Git saves a filter in the clone's config, so a whole clone was left
+        // a partial one, every later `git pull` without its files' contents.
+        ...(isShallow(workspaceRoot) ? ['--filter=blob:none'] : []),
         'origin',
         ...args,
       ],
@@ -2253,7 +2476,10 @@ async function fetchOrigin(workspaceRoot: string, args: string[]): Promise<boole
     throw err
   }
   fetchedInto.add(workspaceRoot)
-  const [err, exit] = await Promise.all([new Response(proc.stderr).text(), proc.exited])
+  const { err, exit } = await askOrigin(
+    proc,
+    `fetching ${args.at(-1)!.replace(/^\+?(?:refs\/heads\/)?|:.*$/g, '')} from origin`,
+  )
   if (exit === 0) fetchFailures.delete(workspaceRoot)
   else noteFetchFailure(workspaceRoot, err)
   return exit === 0
@@ -2261,9 +2487,10 @@ async function fetchOrigin(workspaceRoot: string, args: string[]): Promise<boole
 
 function noteFetchFailure(workspaceRoot: string, stderr: string): void {
   const lines = stderr
-    .split('\n')
+    .split(/[\r\n]/)
     .map((l) => l.trim())
-    .filter((l) => l.length > 0)
+    // What the server says of its progress is no reason.
+    .filter((l) => l.length > 0 && !/^remote: .*(?:\d%|done\.$)/.test(l))
   // git's refusal, not a warning before it: an origin that takes no filter
   // warns `filtering not recognized by server, ignoring`, then refuses.
   const line = (

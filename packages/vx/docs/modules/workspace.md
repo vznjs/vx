@@ -119,6 +119,10 @@ From `src/workspace/repo-id.ts`:
 // (the remote's, the root commit's): the stores `vx cache clean` may delete
 // when its index names them.
 export function repoIdsOf(root: string): Promise<string[]>
+/** The repository `dir` is in, by walking up to a `.git`; null for none, or one another user owns. */
+export function locateGitDir(
+  dir: string,
+): { gitRoot: string; commonDir: string; gitDir: string } | null
 ```
 
 From `src/workspace/load-reads.ts`, what one load has read of the root:
@@ -347,6 +351,15 @@ export const WORKSPACE_CONFIG_FILENAMES = [
 // malformed JSON import, as a one-line UserError naming the config (and the
 // file, for a syntax error in an import); null for anything else.
 export function configLoadError(err: unknown, configPath: string, kind: string): UserError | null
+```
+
+From `src/workspace/plugin-skew.ts`:
+
+```ts
+// Each plugin package's version and the `@vzn/vx` range it asks for, by name.
+export const askedCore: Map<string, { version: string; range: string }>
+// Why a plugin's bug may come from versions that do not fit; '' when they do.
+export function skewNote(name: string, core?: string): string
 ```
 
 What the evaluated object may contain is `config-schema.ts`'s
@@ -1299,6 +1312,8 @@ export interface AffectedChanges {
   untrackedIn?: ReadonlyMap<string, ReadonlySet<string>> // project → its untracked changed paths, project-relative
   untracked?: ReadonlySet<string> // the changed paths git tracks neither now nor at the base, workspace-relative
   configTasks?: ReadonlyMap<string, ReadonlySet<string>> // project → the tasks its config edit moved in .vx/projects.lock (not whole)
+  movedGroups?: ReadonlyMap<string, ReadonlySet<string>> // a project whole by its lock entry → the tasks whose locked config moved
+  removedTasks?: ReadonlyMap<string, readonly string[]> // project → the tasks the base's lock held and this one does not
   externalMoved?: ReadonlyMap<string, ReadonlySet<string>> // project whole only through a claim → the dependency names that moved it ('' shared)
   workspaceKeyed?: string // the workspace config (or import) that moved while a key plugin claims no file: every keyed task
   workspaceSandboxed?: string // the workspace config (or import) that moved while a sandbox plugin is declared: every sandboxed task
@@ -1598,15 +1613,18 @@ export interface WorkspaceImport {
 }
 export function workspaceImport(a: WorkspaceImportArgs): Promise<WorkspaceImport>
 
-/** Every file a config imports by local specifier, transitively, outside
- *  `node_modules`, the config excluded; an unresolved one by the names it would have.
+/** Every file a config imports by local specifier or from a linked workspace
+ *  package, transitively, outside `node_modules`, the config excluded; an
+ *  unresolved one by the names it would have.
  *  `configSource` spares the config's read; `read` reads the rest; `statics` gets
- *  the files reached through static imports alone (the loader's `ModuleWatch`). */
+ *  the files reached through static imports alone (the loader's `ModuleWatch`);
+ *  `round` is shared by the configs of one load, so each file is scanned once. */
 export async function configImports(
   configPath: string,
   configSource?: string,
   read?: (file: string) => Promise<string>,
   statics?: Set<string>,
+  round?: ImportRound,
 ): Promise<string[]>
 ```
 
@@ -1654,8 +1672,11 @@ files: a relative path (`./x`, `../x`, `.`, `..`), a package.json
 else the `*` pattern with the longest head; Bun picks the condition, and
 a deleted target names every local one), or a bare specifier the nearest
 tsconfig maps through `paths` or `baseUrl` (D-27). Bun loads each from
-disk, so each is an edge, a deleted target included. Any other bare
-specifier is a package; it moves when the lockfile moves, and the
+disk, so each is an edge, a deleted target included. A bare specifier
+whose nearest `node_modules/<package>` links outside any `node_modules`
+is a workspace package (`workspace:*`), which no lockfile pins: an edge
+too, for both walks. Any other bare
+specifier is an installed package; it moves when the lockfile moves, and the
 lockfile's claimant (`@vzn/vx-lockfile`) already selects the projects a
 lockfile change reaches; so does a `#imports` entry naming a package.
 The watch walk once kept `./` and `../` alone, and both walks dropped
@@ -1666,9 +1687,7 @@ package and sit under a tsconfig, the lookup costs a one-file change
 
 **Further than `configImports`.** The workspace config is loaded live,
 so whatever its import closure holds moves every key. Its walk also
-follows a bare specifier whose nearest
-`node_modules/<package>` links outside any `node_modules`: a workspace
-package (`workspace:*`), which no lockfile pins. And it keeps a target
+keeps a target
 above the workspace root (`../../shared/p.ts` from a workspace in a
 repository's subdirectory) as `outside`: `git diff --relative` never
 lists such a file, so `affected.ts` asks git about those paths alone
@@ -1997,7 +2016,7 @@ export function lockKey(root: string, dir: string): string
 ```
 
 On disk the lock is text, laid out for the parse first, then the size,
-then merges (2026-11-23): a header line, `{"version":10}` (with
+then merges (2026-11-23): a header line, `{"version":11}` (with
 `nestedWorkspaces` when there is one), then each project in xxh3-of-name
 order, `<name>⇥{"path", "file" | "by", "config"}` (`file` left out for
 `vx.config.ts`, `null` for a project with neither file nor plugin;
@@ -2006,7 +2025,9 @@ tasks; `--affected` compares it with its keys sorted, so a lock written
 before they were moves nothing), and per
 task, in name order, its pointer line (`#` and 7 base-36 characters), its
 JSON (keys sorted) when no task above holds that pointer, then a
-`⇥<task>` line. A pointer is
+`⇥<task>⇥<mark>` line, the mark 4 base-36 characters of the xxh32 of the
+project's name (version 11: git matched the alike task lines of two
+projects, and a clean merge moved one's new task to the other). A pointer is
 7 base-36 characters of the xxh3 of its JSON (salted in JSON order on a
 clash), so tasks with the same JSON share one entry and the same projects
 lock to the same text whatever lock was there (M, 2026-11-23: a pointer

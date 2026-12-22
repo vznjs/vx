@@ -714,6 +714,8 @@ paths, output file paths, etc.).
 ```ts
 export function toPosix(p: string): string
 export function relPosix(from: string, to: string): string
+// A path as a JS string literal a config can take
+export const jsString: (p: string) => string
 // `HOME`, else the user database's home, else undefined (a uid with no passwd entry and no HOME)
 export function homeDir(): string | undefined
 // An absolute `$XDG_CACHE_HOME`, else `~/Library/Caches` (macOS) or `~/.cache`; undefined with no home
@@ -1794,6 +1796,8 @@ vx's own env. So the key, the run token and the spawn agree on the names.
 export function envFlagOn(v: string | undefined): boolean
 // The provider the first CI variable on names (`CI_PROVIDERS`, most specific first), or null off CI.
 export function ciProvider(env?: Record<string, string | undefined>): string | null
+// `work` with `CI` turned: set where it is not, unset where it is.
+export function asOtherSideOfCi<T>(work: () => Promise<T>): Promise<T>
 ```
 
 Every reader of `CI` asks `envFlagOn`, and every reader of "is this CI"
@@ -2208,12 +2212,16 @@ export function ignoreProbes(
 export async function checkIgnore(
   cwd: string,
   paths: readonly string[],
+  tracked?: () => Promise<Iterable<string> | null>,
 ): Promise<Set<string> | null>
 export function checkIgnoreSync(
   cwd: string,
   paths: readonly string[],
   byRules?: boolean,
 ): Set<string> | null
+export function trackedSync(cwd: string): string[] | null
+export function dropTracked(hit: Set<string>, tracked: Iterable<string>): void
+export function nestedRepos(root: string): (abs: string) => string | undefined
 export function newFilesIgnoredSync(cwd: string, dir: string): boolean
 export async function ignoredUnder(dir: string): Promise<string[]>
 export function listedSync(cwd: string, dirs: readonly string[]): string[] | null
@@ -2249,14 +2257,21 @@ export function ignoredInputLine(task: string, rel: string, glob: string): strin
   git must name for each probe (the name pattern itself, `**/` or, at the
   root only, `/` before it), since `pkg-*.tgz` ignores the probe and not
   `a.tgz`. Null when no few paths stand for some alternative (`[ab]/dist`).
-- `checkIgnore` / `checkIgnoreSync`: one `git check-ignore --stdin -z -v`;
+- `checkIgnore` / `checkIgnoreSync`: one `git check-ignore --stdin -z -v
+--no-index`: with the index git compares every path asked with every tracked
+  file (4.7 s in elastic/kibana, 0.04 s without). What the rules match that
+  git tracks, or that holds a tracked file, is then taken out
+  (`dropTracked`), by the caller's `tracked` list (a run's enumeration) or
+  one `git ls-files` (`trackedSync`), as is a path in a nested repository
+  (`nestedRepos`), whose own rules decide;
   a path a `!` rule matched last is dropped, and the rule beside each
   ignored path is kept for `wholeIgnored`; null when git cannot answer
   (no work tree). Each path is sent as
   `./<path>`: git reads a line as a pathspec, so `:top/dist/` was asked as
   `top/dist/` (the command refuses `:(literal)`). `migration.ts` asks
-  through `checkIgnoreSync` too, with `byRules` (`--no-index`) for a
-  directory: git skips one holding a file added with `-f`.
+  through `checkIgnoreSync` too, with `byRules` (what the rules match, tracked
+  or not) for a directory: one holding a file added with `-f` is left out
+  otherwise.
 - `newFilesIgnoredSync`: whether git ignores a fresh `__vx_probe__` in a
   directory, so its own `.gitignore` (`*`) counts, which the directory asked
   whole skips. For a failed sandboxed task's fix line (`miss-outcome.ts`).

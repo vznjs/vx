@@ -2,7 +2,7 @@
 // `vx watch` (`configImports`) walk a config's imports by one rule: every specifier Bun loads from a local file.
 // The watch walk kept `./` and `../` alone, deaf to a tsconfig alias the
 // other followed; both dropped `'..'` and package.json `#imports`.
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, test } from 'bun:test'
@@ -93,4 +93,25 @@ test('a `#imports` entry naming a package is no local edge', async () => {
     'apps/web/vx.config.mjs': config('#dep'),
   })
   expect(await configImports(path.join(root, 'apps/web/vx.config.mjs'))).toEqual([])
+})
+
+// A preset in a workspace package was no import of the config's at all:
+// `vx watch` was deaf to it, and the lock took its committed literals for leaks.
+test('a workspace package a config imports by name is an edge, an installed one is not', async () => {
+  const root = await workspace({
+    'packages/preset/package.json': JSON.stringify({ name: '@acme/preset', main: 'index.mjs' }),
+    'packages/preset/index.mjs': `export { cmd } from './cmd.mjs'\n`,
+    'packages/preset/cmd.mjs': `export const cmd = 'echo hi'\n`,
+    'node_modules/dep/package.json': JSON.stringify({ name: 'dep', main: 'index.mjs' }),
+    'node_modules/dep/index.mjs': `export const cmd = 'echo hi'\n`,
+    'packages/app/vx.config.mjs': config('@acme/preset'),
+    'packages/web/vx.config.mjs': config('dep'),
+  })
+  await mkdir(path.join(root, 'node_modules/@acme'))
+  await symlink('../../packages/preset', path.join(root, 'node_modules/@acme/preset'))
+  expect(await configImports(path.join(root, 'packages/app/vx.config.mjs'))).toEqual([
+    path.join(root, 'packages/preset/index.mjs'),
+    path.join(root, 'packages/preset/cmd.mjs'),
+  ])
+  expect(await configImports(path.join(root, 'packages/web/vx.config.mjs'))).toEqual([])
 })

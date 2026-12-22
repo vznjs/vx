@@ -82,6 +82,16 @@ describe('--affected with no value, in the clone shapes CI produces', () => {
     )
   })
 
+  // `clone -o company`: every base the refusal named failed too.
+  it('names a base of this clone where its remote is not called origin', () => {
+    git(root, 'update-ref', 'refs/remotes/company/main', 'HEAD')
+    const r = vx(root, 'run', 'build', '--affected')
+    expect(r.code).toBe(1)
+    expect(noticed(r.err)).toContain('or name the base: --affected=company/main')
+    const named = vx(root, 'run', 'build', '--affected', '--affected=company/main')
+    expect(named.text).toContain('nothing affected since company/main')
+  })
+
   it('an explicit base that is HEAD itself is named as such, with the two bases you probably meant', () => {
     git(root, 'update-ref', 'refs/remotes/origin/feat', 'HEAD')
     const r = vx(root, 'run', 'build', '--affected=origin/feat')
@@ -522,6 +532,20 @@ describe('--affected with no value, in the clone shapes CI produces', () => {
     expect(r.text).toContain('--affected has no base here')
     expect(r.text).toContain('set `baseBranch`, or name the base: --affected=origin/main')
     expect(r.text).not.toContain('did not resolve')
+  })
+
+  // A checkout another user owns (a container's bind mount): `git init` is no fix.
+  it("a repository git refuses to open is git's own failure, not a missing one", () => {
+    process.env['GIT_TEST_ASSUME_DIFFERENT_OWNER'] = '1'
+    try {
+      const r = vx(root, 'run', 'build', '--affected=HEAD')
+      expect(r.code).toBe(1)
+      expect(r.text).toContain('detected dubious ownership')
+      expect(r.text).toContain('safe.directory')
+      expect(r.text).not.toContain('git init')
+    } finally {
+      delete process.env['GIT_TEST_ASSUME_DIFFERENT_OWNER']
+    }
   })
 
   it('outside a git work tree every base form says so, as a plain run does (X-52)', async () => {

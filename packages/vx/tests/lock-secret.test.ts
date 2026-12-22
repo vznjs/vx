@@ -11,6 +11,7 @@ import { afterAll, describe, expect, it } from 'bun:test'
 import { localWorkspaceSource } from './helpers/local-workspace.js'
 import { pluginSource } from './helpers/plugin.js'
 import { BIN } from './helpers/vx.js'
+import { gitIn } from './helpers/workspace.js'
 
 const SECRET = 'supersecretvalue123'
 const roots: string[] = []
@@ -98,6 +99,32 @@ describe('vx lock and a secret in an evaluated config', () => {
   it('locks the same config when the environment holds no secret (control)', async () => {
     const r = await lock(INTERPOLATED, { API_TOKEN: '', GH_PAT: '' })
     expect(bare(r)).toEqual({ code: 0, err: '', written: true })
+  })
+
+  // The refusal asked to stop reading process.env of configs that never did:
+  // the value came from a preset package or a committed file.
+  it('locks a value a committed file spells; one only a review copy or the working copy holds is refused', async () => {
+    const reading = (file: string) =>
+      `import { readFileSync } from 'node:fs'
+const v = readFileSync(new URL('../../${file}', import.meta.url), 'utf8').trim()
+export default { tasks: { up: { exec: { command: 'up', env: { define: { AUTH_SECRET: v } } } } } }
+`
+    const r = await lock(reading('dev.txt'), { AUTH_SECRET: '' }, { 'dev.txt': `${SECRET}\n` })
+    const git = gitIn(r.root)
+    git('init', '-q')
+    git('add', 'dev.txt')
+    // Staged is not published: a token pasted into a tracked file to debug.
+    const staged = await lock(reading('dev.txt'), { AUTH_SECRET: SECRET }, {}, [], r.root)
+    expect(staged.err).toContain('a: tasks.up.exec.env.define.AUTH_SECRET holds $AUTH_SECRET')
+    git('commit', '-q', '-m', 'dev')
+    expect((await lock(reading('dev.txt'), { AUTH_SECRET: SECRET }, {}, [], r.root)).err).toBe('')
+    // The lock and the review copy now hold it, and vouch for nothing.
+    git('add', '-A')
+    git('mv', 'dev.txt', '.env')
+    git('rm', '-q', '--cached', '.env')
+    git('commit', '-q', '-m', 'locked')
+    const only = await lock(reading('.env'), { AUTH_SECRET: SECRET }, {}, [], r.root)
+    expect(only.err).toContain('a: tasks.up.exec.env.define.AUTH_SECRET holds $AUTH_SECRET')
   })
 
   // The output masks a URL's password and each line of a PEM key: the lock

@@ -592,8 +592,7 @@ async function entryAt(p: string): Promise<boolean> {
     await lstat(p)
     return true
   } catch (err) {
-    if (isOutOfFds(err)) throw err
-    return false
+    return absentOr(p, err)
   }
 }
 
@@ -601,9 +600,24 @@ async function isFile(p: string): Promise<boolean> {
   try {
     return (await stat(p)).isFile()
   } catch (err) {
-    if (isOutOfFds(err)) throw err
-    return false
+    return absentOr(p, err)
   }
+}
+
+/**
+ * False for a path that leads nowhere; any other failed look throws. A folder
+ * this user cannot enter read as "no config there", and `vx lock` wrote a
+ * lock without its project.
+ */
+function absentOr(p: string, err: unknown): false {
+  const code = (err as NodeJS.ErrnoException).code ?? ''
+  if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'ELOOP') return false
+  if (code !== 'EACCES' && code !== 'EPERM') throw err
+  throw new UserError(
+    `${p}: this user cannot reach it (${code}) — give this user access to its directory ` +
+      `and the directories above it, then re-run`,
+    'VX_E_CONFIG',
+  )
 }
 
 /**

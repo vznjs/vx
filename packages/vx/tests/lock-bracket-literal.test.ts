@@ -55,7 +55,7 @@ describe('vx lock refuses a bracket class that names an existing path', () => {
       const r = vx(root, ['lock'])
       expect({
         code: r.code,
-        said: r.err.includes('lock not written') && r.err.includes('app/\\[id\\]/**'),
+        said: r.err.includes('lock not written') && r.err.includes("write 'app/\\\\[id\\\\]/**'"),
         written: existsSync(path.join(root, '.vx/projects.lock')),
       }).toEqual({ code: 1, said: true, written: false })
     },
@@ -67,10 +67,34 @@ describe('vx lock refuses a bracket class that names an existing path', () => {
     async () => {
       for (const t of [task(['**', '!app/[id]/**']), task(['src/**'], ['app/[id]/page.ts'])]) {
         const r = vx(await workspace(t), ['lock'])
-        expect({ code: r.code, said: r.err.includes('app/\\[id\\]') }).toEqual({
+        expect({ code: r.code, said: r.err.includes('app/\\\\[id\\\\]') }).toEqual({
           code: 1,
           said: true,
         })
+      }
+    },
+    TIMEOUT,
+  )
+
+  // `[[...slug]]` was told `\[[...slug\]]`, which matches nothing: a stale
+  // hit. And pasted, a single backslash is no character of a JS string.
+  it(
+    'the text it says to write locks as pasted, and reads the folder',
+    async () => {
+      for (const name of ['[id]', '[[...slug]]', '[...all]', '[a]-[b]']) {
+        const root = await workspace(task(['src/**', `app/${name}/**`]))
+        const dir = path.join(root, 'packages/a')
+        await mkdir(path.join(dir, 'app', name), { recursive: true })
+        await writeFile(path.join(dir, 'app', name, 'page.ts'), 'one')
+        const pasted = / write ('.*')/.exec(vx(root, ['lock']).err)?.[1]
+        await writeFile(
+          path.join(dir, 'vx.config.mjs'),
+          `export default { tasks: { build: ${task(['src/**']).replace('"src/**"', `"src/**", ${pasted}`)} } }\n`,
+        )
+        expect({ name, code: vx(root, ['lock']).code }).toEqual({ name, code: 0 })
+        expect(vx(root, ['run', 'build', '--all']).code).toBe(0)
+        await writeFile(path.join(dir, 'app', name, 'page.ts'), 'two')
+        expect(vx(root, ['run', 'build', '--all']).out).toContain('miss')
       }
     },
     TIMEOUT,

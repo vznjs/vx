@@ -105,12 +105,24 @@ export function affectedRoots(
     return { kind: 'project', file: dir === '' ? rel : path.posix.join(dir, rel) }
   }
   // The builder's `^name` walk (task-graph.ts), keeping only the packages
-  // it passes through: a holder's own node is already in `deps`.
+  // it passes through: a holder's own node is already in `deps`. A package
+  // that lost a matching task is an upstream the key folded at the base, and
+  // no node stands for it now.
   const passesChanged = (n: TaskNode): boolean => {
+    const lost = (name: string, matches: (task: string) => boolean): boolean => {
+      if (changes.removedTasks?.get(name)?.some(matches) !== true) return false
+      seeds?.set(n.id, { kind: 'package', project: name })
+      return true
+    }
     for (const raw of n.config.dependsOn ?? []) {
       const spec = parseDependencySpec(raw, 'dependsOn')
-      if (spec.kind !== 'deps' || spec.negated) continue
+      if (!('task' in spec) || spec.negated) continue
       const re = isTaskPattern(spec.task) ? compileTaskPattern(spec.task) : null
+      const matches = (task: string): boolean => re?.test(task) ?? task === spec.task
+      if (spec.kind !== 'deps') {
+        if (lost(spec.kind === 'cross' ? spec.project : n.projectName, matches)) return true
+        continue
+      }
       const holds = (name: string): boolean => {
         const tasks = Object.keys(projects.get(name)?.config.tasks ?? {})
         return re === null ? tasks.includes(spec.task) : tasks.some((t) => re.test(t))
@@ -121,6 +133,7 @@ export function affectedRoots(
         const target = frontier.pop()!
         if (visited.has(target)) continue
         visited.add(target)
+        if (lost(target, matches)) return true
         if (holds(target)) continue
         // A loaded project without the task folds nothing into the key; the
         // holders past it seed as nodes of their own.
@@ -167,6 +180,21 @@ export function affectedRoots(
       return defaults.file
     return undefined
   }
+  // The changed paths each `workspaceFiles` list matches, asked once per list:
+  // per task it was every task by every changed file (3.6 s for 4,000 by 10,000).
+  const plain = changes.changed.filter((rel) => !isConfig(rel))
+  const byGlobs = new Map<string, string[]>()
+  const globbed = (task: TaskNode['config']): readonly string[] => {
+    const globs = task.inputs?.workspaceFiles
+    if (globs === undefined || globs.length === 0) return []
+    const key = JSON.stringify(globs)
+    let hit = byGlobs.get(key)
+    if (hit === undefined) {
+      hit = plain.filter((rel) => declaresInput(task, null, rel, changes.dirLinks?.has(rel)))
+      byGlobs.set(key, hit)
+    }
+    return hit
+  }
   const seeded = (n: TaskNode): boolean => {
     const task = n.config
     const keyed = task.inputs !== undefined
@@ -180,7 +208,10 @@ export function affectedRoots(
     }
     // Its own definition moved in the lock: a new task, for a group too.
     const rels = (changes.paths.get(n.projectName) ?? []).filter((r) => !isConfig(r))
-    if (changes.configTasks?.get(n.projectName)?.has(n.taskName) === true) {
+    if (
+      changes.configTasks?.get(n.projectName)?.has(n.taskName) === true ||
+      (group && changes.movedGroups?.get(n.projectName)?.has(n.taskName) === true)
+    ) {
       seeds?.set(n.id, { kind: 'input', file: LOCKFILE_NAME })
       return true
     }
@@ -189,11 +220,10 @@ export function affectedRoots(
     // Asked of every node, not only the changed projects' (the
     // `workspaceFiles` owners): a `graph` hook may have given the glob.
     let projectDir: string | undefined
-    const file = changes.changed.find((rel) => {
-      if (isConfig(rel)) return false
-      const untracked = changes.untracked?.has(rel) === true
-      if (untracked) projectDir ??= relPosix(workspaceRoot, n.projectDir)
-      return declaresInput(task, null, rel, changes.dirLinks?.has(rel), untracked, projectDir)
+    const file = globbed(task).find((rel) => {
+      if (changes.untracked?.has(rel) !== true) return true
+      projectDir ??= relPosix(workspaceRoot, n.projectDir)
+      return declaresInput(task, null, rel, changes.dirLinks?.has(rel), true, projectDir)
     })
     const dir =
       file === undefined
@@ -239,7 +269,8 @@ export function affectedRoots(
   // `workspaceFiles` a `graph` hook may have given is asked: its key moves.
   const touched = new Set<string>([...changes.projects, ...affectedSet])
   // A `^name` walk passes a changed package only when one has no config.
-  const unloaded = [...changes.projects].some((p) => !projects.has(p))
+  const passes =
+    changes.removedTasks !== undefined || [...changes.projects].some((p) => !projects.has(p))
   const wide = changes.changed.length > 0 || changes.nested !== undefined
   const asked = (n: TaskNode): boolean =>
     touched.has(n.projectName) || wsReason !== undefined || movedByWorkspace(n) !== undefined
@@ -268,21 +299,26 @@ export function affectedRoots(
   // reading the input-is-output refusal advises (`inputs.tasks: []`, files
   // over the dep's outputs).
   for (const [up, id] of outputReaders(nodes, folded, workspaceRoot)) edge(up, id)
-  for (const n of nodes.values()) {
-    if (asked(n) || (unloaded && passesChanged(n))) {
+  let next = 0
+  const seed = (is: (n: TaskNode) => boolean): void => {
+    for (const n of nodes.values()) {
+      if (reached.has(n.id) || !is(n)) continue
       reached.add(n.id)
       queue.push(n.id)
     }
-  }
-  for (let i = 0; i < queue.length; i++) {
-    const up = queue[i]!
-    for (const id of dependants.get(up) ?? []) {
-      if (reached.has(id)) continue
-      reached.add(id)
-      through?.set(id, up)
-      queue.push(id)
+    while (next < queue.length) {
+      const up = queue[next++]!
+      for (const id of dependants.get(up) ?? []) {
+        if (reached.has(id)) continue
+        reached.add(id)
+        through?.set(id, up)
+        queue.push(id)
+      }
     }
   }
+  seed(asked)
+  // Last: a task another change reaches too names that one.
+  if (passes) seed(passesChanged)
   const reaches = (id: string): boolean => reached.has(id)
   const kept = ids.filter(reaches)
   if (explain !== undefined) {
@@ -326,6 +362,25 @@ function outputReaders(
     }
     return false
   }
+  // Two patterns whose literal folders part ways share no path: told by
+  // strings, before the full glob question is asked of every pair.
+  const folders = new Map<string, string>()
+  const folderOf = (glob: string): string => {
+    let f = folders.get(glob)
+    if (f === undefined) {
+      const parts = glob.split('/')
+      const wild = parts.findIndex((s) => /[*?{}[\]\\()!]/.test(s))
+      f = `${(wild === -1 ? parts : parts.slice(0, wild)).join('/')}/`
+      if (f === '/') f = ''
+      folders.set(glob, f)
+    }
+    return f
+  }
+  const mayMeet = (a: string, b: string): boolean => {
+    const x = folderOf(a)
+    const y = folderOf(b)
+    return x.startsWith(y) || y.startsWith(x)
+  }
   const at = (globs: readonly string[] | undefined, base: string) =>
     (globs ?? []).filter((g) => !g.startsWith('!')).map((g) => path.posix.join(base, g))
   // Writers by project folder: a `files` read meets only its own project's
@@ -358,7 +413,11 @@ function outputReaders(
     if (reads.length === 0) continue
     const candidates = wide ? all : [...(byRel.get(rel) ?? []), ...anywhere, ...rootWriters]
     for (const w of candidates) {
-      if (w.id === n.id || !reads.some((r) => w.writes.some((o) => outputsOverlap(r, o)))) continue
+      if (
+        w.id === n.id ||
+        !reads.some((r) => w.writes.some((o) => mayMeet(r, o) && outputsOverlap(r, o)))
+      )
+        continue
       const direct = n.deps.includes(w.id)
       if (!direct && !reaches(n.id, w.id, (id) => nodes.get(id)?.deps ?? [])) continue
       if (!reaches(n.id, w.id, (id) => folded.get(id) ?? [])) pairs.push([w.id, n.id])

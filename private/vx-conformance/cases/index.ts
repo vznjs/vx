@@ -1,3 +1,4 @@
+import foundAffectedLock from './found-affected-lock.ts'
 import type { Case, Severity } from '../src/spec.ts'
 import affectedGit from './affected-git.ts'
 import affectedMore from './affected-more.ts'
@@ -160,6 +161,7 @@ export const CASES: Case[] = [
   ...minedNixFunc2,
   ...minedIssues2,
   ...minedMoonVt,
+  ...foundAffectedLock,
   ...runCore,
 ]
 

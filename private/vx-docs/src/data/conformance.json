@@ -1265,19 +1265,19 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 2016,
-        "can": 2016,
-        "of": 2085
+        "pass": 2030,
+        "can": 2030,
+        "of": 2099
       },
       "correctness": {
-        "pass": 1677,
-        "can": 1677,
-        "of": 1738
+        "pass": 1689,
+        "can": 1689,
+        "of": 1750
       },
       "efficiency": {
-        "pass": 339,
-        "can": 339,
-        "of": 347
+        "pass": 341,
+        "can": 341,
+        "of": 349
       },
       "graph": {
         "pass": 289,
@@ -1290,19 +1290,19 @@
         "of": 154
       },
       "affected": {
-        "pass": 196,
-        "can": 196,
-        "of": 196
+        "pass": 205,
+        "can": 205,
+        "of": 205
       },
       "cache": {
-        "pass": 131,
-        "can": 131,
-        "of": 154
+        "pass": 133,
+        "can": 133,
+        "of": 156
       },
       "inputs": {
-        "pass": 487,
-        "can": 487,
-        "of": 500
+        "pass": 490,
+        "can": 490,
+        "of": 503
       },
       "outputs": {
         "pass": 321,
@@ -1332,19 +1332,19 @@
     },
     "turbo": {
       "all": {
-        "pass": 1345,
-        "can": 1754,
-        "of": 2085
+        "pass": 1355,
+        "can": 1768,
+        "of": 2099
       },
       "correctness": {
-        "pass": 1100,
-        "can": 1426,
-        "of": 1738
+        "pass": 1109,
+        "can": 1438,
+        "of": 1750
       },
       "efficiency": {
-        "pass": 245,
-        "can": 328,
-        "of": 347
+        "pass": 246,
+        "can": 330,
+        "of": 349
       },
       "graph": {
         "pass": 190,
@@ -1357,19 +1357,19 @@
         "of": 154
       },
       "affected": {
-        "pass": 151,
-        "can": 193,
-        "of": 196
+        "pass": 157,
+        "can": 202,
+        "of": 205
       },
       "cache": {
-        "pass": 93,
-        "can": 126,
-        "of": 154
+        "pass": 94,
+        "can": 128,
+        "of": 156
       },
       "inputs": {
-        "pass": 348,
-        "can": 480,
-        "of": 500
+        "pass": 351,
+        "can": 483,
+        "of": 503
       },
       "outputs": {
         "pass": 242,
@@ -1399,19 +1399,19 @@
     },
     "nx": {
       "all": {
-        "pass": 1386,
-        "can": 1800,
-        "of": 2085
+        "pass": 1395,
+        "can": 1814,
+        "of": 2099
       },
       "correctness": {
-        "pass": 1106,
-        "can": 1460,
-        "of": 1738
+        "pass": 1114,
+        "can": 1472,
+        "of": 1750
       },
       "efficiency": {
-        "pass": 280,
-        "can": 340,
-        "of": 347
+        "pass": 281,
+        "can": 342,
+        "of": 349
       },
       "graph": {
         "pass": 229,
@@ -1424,19 +1424,19 @@
         "of": 154
       },
       "affected": {
-        "pass": 143,
-        "can": 196,
-        "of": 196
+        "pass": 149,
+        "can": 205,
+        "of": 205
       },
       "cache": {
         "pass": 88,
-        "can": 122,
-        "of": 154
+        "can": 124,
+        "of": 156
       },
       "inputs": {
-        "pass": 363,
-        "can": 500,
-        "of": 500
+        "pass": 366,
+        "can": 503,
+        "of": 503
       },
       "outputs": {
         "pass": 230,
@@ -1466,19 +1466,19 @@
     },
     "vite-task": {
       "all": {
-        "pass": 983,
-        "can": 1353,
-        "of": 2085
+        "pass": 987,
+        "can": 1357,
+        "of": 2099
       },
       "correctness": {
-        "pass": 825,
-        "can": 1136,
-        "of": 1738
+        "pass": 829,
+        "can": 1140,
+        "of": 1750
       },
       "efficiency": {
         "pass": 158,
         "can": 217,
-        "of": 347
+        "of": 349
       },
       "graph": {
         "pass": 173,
@@ -1493,17 +1493,17 @@
       "affected": {
         "pass": 0,
         "can": 0,
-        "of": 196
+        "of": 205
       },
       "cache": {
-        "pass": 75,
-        "can": 102,
-        "of": 154
+        "pass": 76,
+        "can": 103,
+        "of": 156
       },
       "inputs": {
-        "pass": 315,
-        "can": 481,
-        "of": 500
+        "pass": 318,
+        "can": 484,
+        "of": 503
       },
       "outputs": {
         "pass": 214,
@@ -1533,19 +1533,19 @@
     },
     "nix": {
       "all": {
-        "pass": 1074,
-        "can": 1374,
-        "of": 2085
+        "pass": 1077,
+        "can": 1379,
+        "of": 2099
       },
       "correctness": {
-        "pass": 924,
-        "can": 1182,
-        "of": 1738
+        "pass": 927,
+        "can": 1187,
+        "of": 1750
       },
       "efficiency": {
         "pass": 150,
         "can": 192,
-        "of": 347
+        "of": 349
       },
       "graph": {
         "pass": 102,
@@ -1560,17 +1560,17 @@
       "affected": {
         "pass": 0,
         "can": 0,
-        "of": 196
+        "of": 205
       },
       "cache": {
         "pass": 86,
-        "can": 119,
-        "of": 154
+        "can": 121,
+        "of": 156
       },
       "inputs": {
-        "pass": 348,
-        "can": 437,
-        "of": 500
+        "pass": 351,
+        "can": 440,
+        "of": 503
       },
       "outputs": {
         "pass": 240,
@@ -1600,19 +1600,19 @@
     },
     "moon": {
       "all": {
-        "pass": 1222,
-        "can": 1674,
-        "of": 2085
+        "pass": 1231,
+        "can": 1688,
+        "of": 2099
       },
       "correctness": {
-        "pass": 976,
-        "can": 1379,
-        "of": 1738
+        "pass": 983,
+        "can": 1391,
+        "of": 1750
       },
       "efficiency": {
-        "pass": 246,
-        "can": 295,
-        "of": 347
+        "pass": 248,
+        "can": 297,
+        "of": 349
       },
       "graph": {
         "pass": 180,
@@ -1625,19 +1625,19 @@
         "of": 154
       },
       "affected": {
-        "pass": 153,
-        "can": 194,
-        "of": 196
+        "pass": 159,
+        "can": 203,
+        "of": 205
       },
       "cache": {
         "pass": 94,
-        "can": 128,
-        "of": 154
+        "can": 130,
+        "of": 156
       },
       "inputs": {
-        "pass": 352,
-        "can": 497,
-        "of": 500
+        "pass": 355,
+        "can": 500,
+        "of": 503
       },
       "outputs": {
         "pass": 198,
@@ -74931,6 +74931,506 @@
           "detail": "packages/a/status.txt is missing, expected \"4\\n\""
         },
         "moon": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "affected/group-gains-an-edge-as-its-project-loses-a-task",
+      "ref": "zsues5",
+      "category": "affected",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "A group that gains a dependency still selects its dependants when its project lost a task",
+      "why": "A task built on a group is built on everything the group waits for. When the group gains a dependency, that task’s result can change, so an affected run must select it. Removing an unrelated task from the same project in the same commit changes nothing about that.",
+      "from": [
+        "affected-config-tasks"
+      ],
+      "outcomes": {
+        "moon": {
+          "status": "pass"
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build builds the attributes it is named: no git change selects them."
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task does not select tasks by what git says changed."
+        },
+        "vx": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "affected/linked-group-gains-an-edge-as-its-project-loses-a-task",
+      "ref": "bsq5jg",
+      "category": "affected",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "The same with the packages linked: a changed group selects its dependants",
+      "why": "Here the packages also depend on each other in their manifests, as most workspaces do. The group’s new dependency reaches every task built on it. An affected run that skips them passes a change nobody built.",
+      "from": [
+        "affected-config-tasks"
+      ],
+      "outcomes": {
+        "moon": {
+          "status": "pass"
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build builds the attributes it is named: no git change selects them."
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task does not select tasks by what git says changed."
+        },
+        "vx": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "affected/upstream-task-deleted-selects-dependant",
+      "ref": "vawaw5",
+      "category": "affected",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "Deleting a dependency’s task selects the task that waited for it",
+      "why": "A check that waited for code generation in its dependencies no longer gets it once that task is deleted. Its result can change or break, so an affected run must select it. Otherwise the pull request that removes the generator is green.",
+      "from": [
+        "affected-pass-through"
+      ],
+      "outcomes": {
+        "moon": {
+          "status": "fail",
+          "step": 3,
+          "detail": "did not run app#check"
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build builds the attributes it is named: no git change selects them."
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task does not select tasks by what git says changed."
+        },
+        "vx": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "cache/unordered-read-of-ignored-output-saves-nothing-stale",
+      "ref": "4npgxc",
+      "category": "cache",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "A task keyed on another task’s ignored output, with no order between them, is refused or right",
+      "why": "The report names the build’s output as an input but never says it runs after the build. Run together, it can read a missing file and save that. A tool should refuse the setup or order the two, because a saved wrong report comes back on every later run.",
+      "from": [
+        "input-overlap"
+      ],
+      "outcomes": {
+        "moon": {
+          "status": "fail",
+          "step": 1,
+          "detail": "packages/a/rep/r.txt is \"none\\n\", expected \"one\\n\""
+        },
+        "nix": {
+          "status": "fail",
+          "step": 1,
+          "detail": "packages/a/rep/r.txt is \"none\\n\", expected \"one\\n\""
+        },
+        "nx": {
+          "status": "fail",
+          "step": 1,
+          "detail": "packages/a/rep/r.txt is \"none\\n\", expected \"one\\n\""
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 1,
+          "detail": "packages/a/rep/r.txt is \"none\\n\", expected \"one\\n\""
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "`vp run` runs one task name per run."
+        },
+        "vx": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "affected/edit-in-a-workspace-below-the-repository-root",
+      "ref": "4dcdjj",
+      "category": "affected",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "An uncommitted edit counts though the repository root holds a file of the same path",
+      "why": "Many repositories keep the workspace in a subfolder, next to a backend. An edited file there must be judged by its own bytes, never by those of a file with the same relative path at the repository root. Mixing them up skips the task the edit changed.",
+      "from": [
+        "affected-subfolder"
+      ],
+      "outcomes": {
+        "moon": {
+          "status": "pass"
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build builds the attributes it is named: no git change selects them."
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task does not select tasks by what git says changed."
+        },
+        "vx": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "affected/same-bytes-in-a-workspace-below-the-repository-root",
+      "ref": "2gryiz",
+      "category": "affected",
+      "kind": "efficiency",
+      "severity": "major",
+      "title": "A file rewritten with the same bytes selects nothing in a subfolder workspace",
+      "why": "A formatter or generator often writes a file back unchanged. Only its time moved, so no task’s result can differ. Selecting it runs work nobody asked for.",
+      "from": [
+        "affected-subfolder"
+      ],
+      "outcomes": {
+        "moon": {
+          "status": "pass"
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build builds the attributes it is named: no git change selects them."
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task does not select tasks by what git says changed."
+        },
+        "vx": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "affected/assume-unchanged-file-in-a-workspace-below-the-repository-root",
+      "ref": "8tihxb",
+      "category": "affected",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "A file marked assume-unchanged does not stop an affected run in a subfolder workspace",
+      "why": "Developers mark a local settings file this way so git leaves it alone. The affected run must still pick what the other edits reach. An error about a file nobody touched blocks all work.",
+      "from": [
+        "affected-subfolder"
+      ],
+      "outcomes": {
+        "moon": {
+          "status": "pass"
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build builds the attributes it is named: no git change selects them."
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task does not select tasks by what git says changed."
+        },
+        "vx": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "affected/link-inside-a-linked-folder-selects-the-reader",
+      "ref": "sm7l3i",
+      "category": "affected",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "An edit of a file that a link in a linked folder leads to selects the reader",
+      "why": "Packages share settings through a link to one folder, and a file in that folder is often a link itself. The task reads the file at the end of both links. Skipping it ships a change nothing was built with.",
+      "from": [
+        "affected-linked-inputs"
+      ],
+      "outcomes": {
+        "moon": {
+          "status": "fail",
+          "step": 5,
+          "detail": "did not run a#build"
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build builds the attributes it is named: no git change selects them."
+        },
+        "nx": {
+          "status": "fail",
+          "step": 5,
+          "detail": "did not run a#build"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 5,
+          "detail": "did not run a#build"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task does not select tasks by what git says changed."
+        },
+        "vx": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "affected/moved-shared-link-selects-its-readers",
+      "ref": "blmu83",
+      "category": "affected",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "Moving a shared `current` link to a new version selects its readers",
+      "why": "Packages link to one shared `current`, so an upgrade is one link moved. Every file a reader opens through it is another file from then on.",
+      "from": [
+        "affected-linked-inputs"
+      ],
+      "outcomes": {
+        "moon": {
+          "status": "fail",
+          "step": 5,
+          "detail": "did not run a#build"
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build builds the attributes it is named: no git change selects them."
+        },
+        "nx": {
+          "status": "fail",
+          "step": 5,
+          "detail": "did not run a#build"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 5,
+          "detail": "did not run a#build"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task does not select tasks by what git says changed."
+        },
+        "vx": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "inputs/generated-file-excluded-by-a-wildcard-runs",
+      "ref": "rfoa97",
+      "category": "inputs",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "A build that leaves generated files out of its inputs with a wildcard runs and replays",
+      "why": "A code generator writes src/routes.gen.txt, and the build after it keys on the sources without the generated ones, `!src/**/*.gen.txt`, the usual spelling. A tool that reads the pair as a conflict refuses a correct config, and nothing runs.",
+      "from": [
+        "input-overlap"
+      ],
+      "outcomes": {
+        "moon": {
+          "status": "pass"
+        },
+        "nix": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "pass"
+        },
+        "vx": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "inputs/file-left-out-of-another-tasks-outputs-is-read",
+      "ref": "4rs2hw",
+      "category": "inputs",
+      "kind": "correctness",
+      "severity": "minor",
+      "title": "A file one task leaves out of its outputs can be the input of another",
+      "why": "A generator owns a folder but for one file written by hand, `!src/api/custom.txt`. A task that reads only that file needs no generator. A tool that takes it for generated refuses a correct config, or runs the task on every change of the schema.",
+      "from": [
+        "input-overlap"
+      ],
+      "outcomes": {
+        "moon": {
+          "status": "pass"
+        },
+        "nix": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "pass"
+        },
+        "vx": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "cache/file-ignored-by-its-name-rebuilds-its-reader",
+      "ref": "oyskz5",
+      "category": "cache",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "A generated file git ignores by its name rebuilds the task that reads it",
+      "why": "A repository ignores `*.css` and one task writes src/app.css beside the sources. The bundle keys on the files it reads, not on what made them. A key that skips the ignored file replays the old bundle after every style edit, on every machine.",
+      "from": [
+        "ignored-by-pattern",
+        "unkeyed-output-ignored"
+      ],
+      "outcomes": {
+        "moon": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/app/dist/o.txt is \"m\\nred\\n\", expected \"m\\nblue\\n\""
+        },
+        "nix": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/app/dist/o.txt is \"m\\nred\\n\", expected \"m\\nblue\\n\""
+        },
+        "nx": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/app/dist/o.txt is \"m\\nred\\n\", expected \"m\\nblue\\n\""
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "pass"
+        },
+        "vx": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "inputs/exclusion-of-the-git-folder-runs",
+      "ref": "c8vr70",
+      "category": "inputs",
+      "kind": "correctness",
+      "severity": "minor",
+      "title": "An input list that leaves out the .git folder runs and replays",
+      "why": "People write `!.git/**` out of habit from other tools. It leaves out what no tool reads anyway, so it is harmless. Refusing it stops the whole workspace for nothing.",
+      "from": [
+        "one-alternative-brace"
+      ],
+      "outcomes": {
+        "moon": {
+          "status": "pass"
+        },
+        "nix": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "pass"
+        },
+        "vx": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "affected/new-package-spares-packages-behind-a-root-task",
+      "ref": "ldrbfm",
+      "category": "affected",
+      "kind": "efficiency",
+      "severity": "minor",
+      "title": "Adding a package does not select the packages that wait for a task of the root",
+      "why": "Every test here waits for a small check at the root of the repository. Adding a package changes nothing that check reads, nor anything the other packages read. A tool that counts the root as changed runs the tests of the whole repository for one new package.",
+      "from": [
+        "affected"
+      ],
+      "outcomes": {
+        "moon": {
+          "status": "pass"
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build builds the attributes it is named: no git change selects them. Nix reads no package.json or lockfile and installs nothing into node_modules: what a build depends on is written in Nix."
+        },
+        "nx": {
+          "status": "fail",
+          "step": 8,
+          "detail": "ran a#test, b#test, expected it replayed or left out"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 8,
+          "detail": "ran a#test, b#test, expected it replayed or left out"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task does not select tasks by what git says changed."
+        },
+        "vx": {
           "status": "pass"
         }
       }

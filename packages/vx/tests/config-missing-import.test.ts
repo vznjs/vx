@@ -473,6 +473,32 @@ describe('a config importing what no node_modules provides', () => {
     expect(await refusal()).toContain(want)
   })
 
+  it('says what an installed package lacks: a file not built, a subpath not exported', async () => {
+    const at = path.join(dir, 'node_modules', '@acme', 'tok')
+    await mkdir(at, { recursive: true })
+    const refusal = async (name: string, spec: string): Promise<string> => {
+      const file = path.join(dir, name, 'vx.config.mjs')
+      await mkdir(path.dirname(file), { recursive: true })
+      await writeFile(file, `import '${spec}'\nexport default { tasks: {} }\n`)
+      return loadProjectConfig(file).then(
+        () => 'loaded',
+        (e: Error) => e.message.split(': ').slice(1).join(': '),
+      )
+    }
+    const manifest = (m: object) => writeFile(path.join(at, 'package.json'), JSON.stringify(m))
+    const unbuilt = (file: string) =>
+      `cannot find '@acme/tok' — @acme/tok is installed, but its ${file} is not there: build it first, or export its source`
+    await manifest({ name: '@acme/tok', exports: './dist/index.js' })
+    expect(await refusal('a', '@acme/tok')).toBe(unbuilt('./dist/index.js'))
+    await manifest({ name: '@acme/tok', main: './lib/main.js' })
+    expect(await refusal('b', '@acme/tok')).toBe(unbuilt('./lib/main.js'))
+    await manifest({ name: '@acme/tok', exports: { '.': { import: './dist/i.mjs' } } })
+    expect(await refusal('c', '@acme/tok')).toBe(unbuilt('./dist/i.mjs'))
+    expect(await refusal('d', '@acme/tok/x')).toBe(
+      `cannot find '@acme/tok/x' — @acme/tok is installed, but its package.json exports no "./x"`,
+    )
+  })
+
   describe("in a file the config imports, the file's own path named", () => {
     const want = (file: string): string =>
       `${file} imports 'nope-pkg', which no node_modules above it provides`

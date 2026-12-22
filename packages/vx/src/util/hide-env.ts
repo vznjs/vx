@@ -89,7 +89,9 @@ export function helperEnv(): Record<string, string> {
 
 /**
  * The env for a `git` vx runs: what git reads (`GIT_*`,
- * `XDG_CONFIG_HOME`, the essentials: `HOME`, `PATH`) and nothing else.
+ * `XDG_CONFIG_HOME`, the essentials: `HOME`, `PATH`, and `SUDO_UID`, whose
+ * repository `sudo git` accepts) and nothing else. Not `GIT_*_PATHSPECS`: vx
+ * writes magic pathspecs, and a hook Emacs starts sets the literal one.
  * A git child is readable after its `exec` like any helper, and `vx
  * watch` runs git while its tasks run. Its locale is `C`: vx reads git's
  * messages (`does not exist in`, `could not open directory`), and a
@@ -101,9 +103,10 @@ export function gitEnv(): Record<string, string> {
   for (const [name, value] of Object.entries(process.env)) {
     if (value === undefined) continue
     if (
-      (name.startsWith('GIT_') || ESSENTIAL_ENV.includes(name)) &&
+      (name.startsWith('GIT_') || name === 'SUDO_UID' || ESSENTIAL_ENV.includes(name)) &&
       !name.startsWith('LC_') &&
-      name !== 'LANGUAGE'
+      name !== 'LANGUAGE' &&
+      !name.endsWith('_PATHSPECS')
     )
       env[name] = value
   }

@@ -14,6 +14,7 @@ import {
   readFileSync,
   realpathSync,
   statSync,
+  writeFileSync,
 } from 'node:fs'
 import path from 'node:path'
 import { gitEnv } from '../util/index.js'
@@ -28,8 +29,7 @@ import { gitEnv } from '../util/index.js'
 export async function repoIdOf(root: string): Promise<string | null> {
   const repo = locateRepo(root)
   if (repo === null) return null
-  const identity =
-    (await remoteIdentity(root, repo.commonDir)) ?? (await firstCommit(repo.commonDir, root))
+  const identity = (await remoteIdentity(root, repo.commonDir)) ?? (await firstCommit(repo, root))
   return identity === null ? null : idOf(identity, repo.rel)
 }
 
@@ -44,7 +44,7 @@ export async function repoIdsOf(root: string): Promise<string[]> {
   if (repo === null) return []
   const identities = await Promise.all([
     remoteIdentity(root, repo.commonDir),
-    firstCommit(repo.commonDir, root),
+    firstCommit(repo, root),
   ])
   return identities.flatMap((identity) => (identity === null ? [] : [idOf(identity, repo.rel)]))
 }
@@ -72,6 +72,8 @@ const sha256 = (s: string): string => new Bun.CryptoHasher('sha256').update(s).d
 interface GitDir {
   gitRoot: string
   commonDir: string
+  /** The worktree's own: where its HEAD is. */
+  gitDir: string
 }
 
 /** The repository `dir` is in: walk up to a `.git`; null past one not ours. */
@@ -101,7 +103,7 @@ function gitDirAt(dir: string): GitDir | null | undefined {
     if (!existsSync(path.join(dotGit, 'HEAD')) || !existsSync(path.join(dotGit, 'objects'))) {
       return null
     }
-    return ownedRealDir(dotGit) ? { gitRoot: dir, commonDir: dotGit } : null
+    return ownedRealDir(dotGit) ? { gitRoot: dir, commonDir: dotGit, gitDir: dotGit } : null
   }
   if (entry.isFile()) {
     const pointer = /^gitdir:\s*(.+)$/m.exec(readOwnedFile(dotGit) ?? '')
@@ -109,7 +111,7 @@ function gitDirAt(dir: string): GitDir | null | undefined {
     const gitDir = path.resolve(dir, pointer[1]!.trim())
     const shared = readOwnedFile(path.join(gitDir, 'commondir'))?.trim()
     const commonDir = shared ? path.resolve(gitDir, shared) : gitDir
-    return ownedRealDir(commonDir) ? { gitRoot: dir, commonDir } : null
+    return ownedRealDir(commonDir) ? { gitRoot: dir, commonDir, gitDir } : null
   }
   return undefined
 }
@@ -250,10 +252,53 @@ export function parseRemoteUrl(url: string): string | null {
  * Shallow is git's own test, a `shallow` file in the common dir: asking
  * `rev-parse` cost a spawn on every run of a repo with no remote.
  */
-async function firstCommit(commonDir: string, root: string): Promise<string | null> {
+async function firstCommit(repo: GitDir, root: string): Promise<string | null> {
+  const { commonDir } = repo
   if (existsSync(path.join(commonDir, 'shallow'))) return null
-  const roots = await git(root, ['rev-list', '--max-parents=0', 'HEAD'])
-  return roots?.split(/\r?\n/).filter(Boolean).sort()[0] ?? null
+  // Kept in the workspace: git reads every commit to answer, 0.6 s a run at
+  // 400,000 of them. Good for the HEAD it was read at and all that grew from
+  // it; a rewritten history or a new repository is asked again. Only where a
+  // run made `.vx/cache`: a reading verb writes nothing into a fresh workspace.
+  const kept = path.join(root, '.vx', 'cache', 'first-commit')
+  const head = headOf(repo)
+  let first: string | null = null
+  try {
+    const [dir, oid, at] = readFileSync(kept, 'utf8').split('\n')
+    if (dir === commonDir && OID.test(oid ?? '') && OID.test(at ?? '')) {
+      if (at === head) return oid!
+      const grew = await git(root, ['merge-base', '--is-ancestor', at!, 'HEAD'])
+      if (grew !== null) first = oid!
+    }
+  } catch {
+    // Not asked yet.
+  }
+  if (first === null) {
+    const roots = await git(root, ['rev-list', '--max-parents=0', 'HEAD'])
+    first = roots?.split(/\r?\n/).filter(Boolean).sort()[0] ?? null
+  }
+  // A HEAD in git's files alone: another is asked for with a spawn each run anyway.
+  if (first !== null && head !== null) {
+    try {
+      writeFileSync(kept, `${commonDir}\n${first}\n${head}`)
+    } catch {
+      // No cache folder yet, or one vx cannot write: asked again next run.
+    }
+  }
+  return first
+}
+
+const OID = /^[0-9a-f]{40,64}$/
+
+/** HEAD's commit from git's files, no spawn; null for one they do not spell (reftable). */
+function headOf(repo: GitDir): string | null {
+  const head = readOwnedFile(path.join(repo.gitDir, 'HEAD'))?.trim() ?? ''
+  const ref = /^ref: (refs\/heads\/.+)$/.exec(head)?.[1]
+  if (ref === undefined) return OID.test(head) ? head : null
+  const oid = readOwnedFile(path.join(repo.commonDir, ref))?.trim()
+  if (oid !== undefined) return OID.test(oid) ? oid : null
+  const packed = readOwnedFile(path.join(repo.commonDir, 'packed-refs')) ?? ''
+  const line = packed.split('\n').find((l) => l.endsWith(` ${ref}`))
+  return line === undefined ? null : line.slice(0, line.indexOf(' '))
 }
 
 async function git(cwd: string, args: string[]): Promise<string | null> {

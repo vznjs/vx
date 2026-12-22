@@ -64,6 +64,19 @@ describe('an input under a nested project', () => {
     expect(msg).toContain('Depend on a task of packages/a/dist, or name')
   })
 
+  it('is refused in a no-op task, whose key its dependants fold', async () => {
+    const root = await workspace(['src/**'])
+    await writeFile(
+      path.join(root, 'packages/a/vx.config.mjs'),
+      `export default { tasks: {
+  docs: { inputs: { files: ['dist/**'] } },
+  build: { exec: { command: 'true' }, dependsOn: ['docs'], inputs: { files: [] } },
+} }
+`,
+    )
+    expect(await lockError(root)).toContain('packages/a#docs reads "dist/**" in inputs.files')
+  })
+
   it('is refused as a literal file and as the directory itself', async () => {
     expect(await lockError(await workspace(['dist/d.txt']))).toContain(
       '"dist/d.txt" in inputs.files',

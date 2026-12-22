@@ -9,7 +9,11 @@
 
 import type { TaskNode } from './task-graph.js'
 
-/** Each edge's id, to the ids of the edges it went past. */
+/**
+ * Each edge's id, to the edges it was taken right after. It stands in for
+ * those and for what they stand in for (`standingFor`): the whole way
+ * written out per edge was the cube of a cycle's packages, 4.6 GB at 800.
+ */
 export type StandIns = Readonly<Record<string, readonly string[]>>
 
 const STAND_INS = Symbol('vx.standIns')
@@ -27,10 +31,30 @@ export function setStandIns(node: TaskNode, standIns: StandIns): void {
   ;(node as Carrier)[STAND_INS] = own
 }
 
-/** Record that `node`'s edge to `id` stands in for the edges in `past`. */
-export function addStandIn(node: TaskNode, id: string, past: readonly string[]): void {
+/** Record that `node`'s edge to `id` was taken past its edge to `past`. */
+export function addStandIn(node: TaskNode, id: string, past: string): void {
   const map = ((node as Carrier)[STAND_INS] ??= {})
   const known = map[id]
-  if (known === undefined) map[id] = [...past]
-  else for (const p of past) if (!known.includes(p)) known.push(p)
+  if (known === undefined) map[id] = [past]
+  else if (!known.includes(past)) known.push(past)
+}
+
+/** The edges that stand in, directly or through another, for one in `ids`. */
+export function standingFor(standIns: StandIns, ids: Iterable<string>): Set<string> {
+  const after = new Map<string, string[]>()
+  for (const [edge, past] of Object.entries(standIns))
+    for (const p of past) {
+      const edges = after.get(p)
+      if (edges === undefined) after.set(p, [edge])
+      else edges.push(edge)
+    }
+  const found = new Set<string>()
+  const open = [...ids]
+  while (open.length > 0)
+    for (const edge of after.get(open.pop()!) ?? [])
+      if (!found.has(edge)) {
+        found.add(edge)
+        open.push(edge)
+      }
+  return found
 }

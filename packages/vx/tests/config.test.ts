@@ -321,6 +321,38 @@ describe('defineWorkspace', () => {
     defineWorkspace({ inputs: { stability: { strategy: 'immutable', severty: 'warn' } } })
     // @ts-expect-error `exclusiveOutput` is a typo of `exclusiveOutputs` (D-155).
     defineWorkspace({ run: { rules: { exclusiveOutput: false } } })
+    // One good key beside the bad one: a lone unknown key already failed.
+    // @ts-expect-error `captureTale` is a typo of `captureTail`.
+    defineWorkspace({ run: { logs: { captureHead: '8MiB', captureTale: '1MiB' } } })
+    // @ts-expect-error `min` is no key of `run.secrets`.
+    defineWorkspace({ run: { secrets: { minLength: 8, min: 1 } } })
+    // @ts-expect-error `alow` is a typo of `allow`.
+    defineWorkspace({ run: { rules: { dependencies: [{ from: 'a', deny: ['b'], alow: ['c'] }] } } })
+    // @ts-expect-error `failure` is a typo of `failures`.
+    defineWorkspace({ cache: { upload: { failures: 'ci', failure: 'ci' } } })
+    // @ts-expect-error `decompres` is a typo of `decompress`.
+    defineWorkspace({ cache: { store: { decompress: true, decompres: true } } })
+    // @ts-expect-error `uplod` is a typo of `upload`.
+    defineWorkspace({ cache: { concurrency: { download: 8, uplod: 4 } } })
+    // @ts-expect-error `retain` is no key of `history`.
+    defineWorkspace({ history: { retention: '30d', retain: 1 } })
+    // @ts-expect-error `affectd` is a typo of `affected`.
+    defineWorkspace({ pipelines: { pr: { tasks: ['build'], affectd: true } } })
+    // CONTROL: the same levels, spelled right.
+    defineWorkspace({
+      run: {
+        logs: { captureHead: '8MiB' },
+        secrets: { minLength: 8 },
+        rules: { dependencies: [{ from: 'a', deny: ['b'] }] },
+      },
+      cache: {
+        upload: { failures: 'ci' },
+        store: { decompress: true },
+        concurrency: { upload: 4 },
+      },
+      history: { retention: '30d' },
+      pipelines: { pr: { tasks: ['build'], affected: true } },
+    })
     // @ts-expect-error a duration carries its unit.
     defineWorkspace({ run: { timeout: 1000 } })
     // CONTROL: every declared key type-checks.
