@@ -2099,5 +2099,6 @@
   "cache/finder-server-for-cached-tests-not-started-behind-a-root-output": "major",
   "inputs/finder-non-utf8-root-input-behind-an-uncached-task": "major",
   "outputs/finder-replay-keeps-an-edit-to-a-committed-page-a-root-task-updates": "major",
-  "outputs/finder-node-modules-inside-a-root-output-come-back": "critical"
+  "outputs/finder-node-modules-inside-a-root-output-come-back": "critical",
+  "affected/finder-new-package-spares-packages-behind-a-root-task": "major"
 }
