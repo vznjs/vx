@@ -106,6 +106,32 @@ describe('vx cache clean with no bound clears the cache', () => {
     TIMEOUT,
   )
 
+  // Killed while it deleted, a clean left the store beside its name, and
+  // every later one said "nothing to free".
+  it(
+    'what a killed clean left goes with the next one, and is counted',
+    async () => {
+      expect((await vx(['run', 'build', '--all'])).code).toBe(0)
+      const st = store()
+      const left = `${st}.removing`
+      const cut = async (): Promise<void> => {
+        await rm(st, { recursive: true, force: true })
+        await rm(path.join(root, '.vx', 'cache'), { recursive: true, force: true })
+        await Bun.write(path.join(left, 'a.tree', 'out'), 'x'.repeat(50_000))
+      }
+      for (const flags of [[], ['--global']]) {
+        await cut()
+        const r = await vx(['cache', 'clean', '--format', 'json', ...flags])
+        expect({ code: r.code, err: r.err }).toEqual({ code: 0, err: '' })
+        const said = JSON.parse(r.out) as { cleared: string[]; bytesFreed: number }
+        expect(said.cleared).toEqual([left])
+        expect(said.bytesFreed).toBeGreaterThan(49_999)
+        expect(existsSync(left)).toBe(false)
+      }
+    },
+    TIMEOUT,
+  )
+
   it(
     '--global clears every store and nothing else there; a bound with it is refused',
     async () => {

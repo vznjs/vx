@@ -347,6 +347,7 @@ export interface CacheLayer {
   markRemoteAbsent?(hashes: Iterable<string>): void
   probeBeforeUpload?(hashes: Promise<readonly string[]>): void
   drainUploads?(): Promise<void>
+  stopReads?(): void
   stopUploads?(): void
   key(input: CacheKeyInput): Promise<string>
   get(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
@@ -2241,7 +2242,8 @@ export const PLUGIN_HOOKS = [
 
 type · `src/cache/plugin-cache.ts`
 
-What a plugin's `ctx.cache` offers. Keys are the plugin's own names.
+What a plugin's `ctx.cache` offers. Keys are the plugin's own names; two
+plugins of one package have one name, so they share their entries.
 
 ```ts
 export interface PluginCache {

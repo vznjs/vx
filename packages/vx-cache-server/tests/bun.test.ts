@@ -154,7 +154,7 @@ it('refuses a body of another length than its Content-Length, and stores nothing
 
 // Past 5 MB Bun's S3 client uploads in parts: a body that ends short
 // must abort the upload, never complete it with the parts sent.
-it('stores nothing of a multipart upload that ends short', async () => {
+it('stores nothing of an upload that ends short', async () => {
   const before = s3.objects.size
   const blobs = s3Blobs(
     new Bun.S3Client({ endpoint: s3.url, bucket: 'b', accessKeyId: 'a', secretAccessKey: 's' }),
@@ -171,14 +171,114 @@ it('stores nothing of a multipart upload that ends short', async () => {
   await expect(blobs.put('short', body, sent + 1)).rejects.toThrow(
     `the body is ${sent} bytes, not ${sent + 1}`,
   )
-  // The abort goes out after the write rejects.
-  const aborted = () => s3.log.some((l) => l.startsWith('DELETE /b/short?uploadId='))
-  for (let i = 0; i < 100 && !aborted(); i++) await Bun.sleep(50)
-  expect(s3.log.filter((l) => l.startsWith('POST /b/short?')).map((l) => l.split('=')[0])).toEqual([
-    'POST /b/short?uploads',
-  ])
-  expect(aborted()).toBe(true)
   expect(s3.objects.size).toBe(before)
+})
+
+// Bun's S3 client read a body to its end without waiting for the bucket: a
+// server held every upload in memory, and eight CI jobs ended its container.
+it('reads an upload no faster than the bucket takes it', async () => {
+  const held: Bun.Socket<undefined>[] = []
+  const stuck = Bun.listen({
+    hostname: '127.0.0.1',
+    port: 0,
+    // Takes the head, then not another byte.
+    socket: { open: (s) => void held.push(s), data: (s) => void s.pause() },
+  })
+  try {
+    const endpoint = `http://127.0.0.1:${stuck.port}`
+    const blobs = s3Blobs(
+      new Bun.S3Client({ endpoint, bucket: 'b', accessKeyId: 'a', secretAccessKey: 's' }),
+    )
+    const MIB = 1024 * 1024
+    let pulled = 0
+    const body = new ReadableStream<Uint8Array>({
+      pull(c) {
+        pulled += MIB
+        c.enqueue(new Uint8Array(MIB))
+      },
+    })
+    // quiet: the bucket's end, below, fails it
+    const put = blobs.put('slow', body, 512 * MIB).catch(() => 'failed')
+    let last = -1
+    while (last !== pulled) {
+      last = pulled
+      await Bun.sleep(300)
+    }
+    expect(pulled).toBeGreaterThan(0)
+    expect(pulled).toBeLessThan(64 * MIB)
+    for (const s of held) s.terminate()
+    expect(await put).toBe('failed')
+  } finally {
+    stuck.stop(true)
+  }
+}, 20_000)
+
+// S3 answers an object it lacks 403 AccessDenied to a key without
+// s3:ListBucket: every check failed, and the server stored nothing.
+it('reads an object the bucket will not say it lacks as a miss, and a wrong key as a failure', async () => {
+  const refuse = (code: string) =>
+    fakeS3(0, (req) =>
+      req.method === 'PUT'
+        ? undefined
+        : new Response(
+            req.method === 'HEAD'
+              ? null
+              : `<Error><Code>${code}</Code><Message>no</Message></Error>`,
+            { status: 403 },
+          ),
+    )
+  const lacking = refuse('AccessDenied')
+  const wrong = refuse('SignatureDoesNotMatch')
+  const blobs = (url: string) =>
+    s3Blobs(
+      new Bun.S3Client({ endpoint: url, bucket: 'b', accessKeyId: 'a', secretAccessKey: 's' }),
+    )
+  try {
+    expect(await blobs(lacking.url).head('x')).toBeNull()
+    expect(await blobs(lacking.url).get('x')).toBeNull()
+    await expect(blobs(wrong.url).head('x')).rejects.toThrow('403 SignatureDoesNotMatch')
+    await expect(blobs(wrong.url).get('x')).rejects.toThrow('403 SignatureDoesNotMatch')
+  } finally {
+    await lacking.stop()
+    await wrong.stop()
+  }
+})
+
+// A push starts a matrix whose jobs all ask about the same keys at once: a HEAD
+// each for ten jobs of 3,000 tasks took 7 s, and downloads were given up.
+it('asks the bucket once for lookups of one object made at once, and an upload for itself', async () => {
+  const gate = Promise.withResolvers<void>()
+  const bucket = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    async fetch(req) {
+      heads += req.method === 'HEAD' ? 1 : 0
+      await gate.promise
+      if (req.method === 'PUT') await req.arrayBuffer()
+      return new Response(null, { status: req.method === 'PUT' ? 200 : 404 })
+    },
+  })
+  let heads = 0
+  try {
+    const blobs = s3Blobs(
+      new Bun.S3Client({
+        endpoint: bucket.url.href,
+        bucket: 'b',
+        accessKeyId: 'a',
+        secretAccessKey: 's',
+      }),
+    )
+    const checks = Array.from({ length: 10 }, () => blobs.head('k'))
+    const own = blobs.head('k', true)
+    gate.resolve()
+    expect((await Promise.all([...checks, own])).every((held) => held === null)).toBe(true)
+    expect(heads).toBe(2)
+    // Nothing is kept of an answer.
+    expect(await blobs.head('k')).toBeNull()
+    expect(heads).toBe(3)
+  } finally {
+    await bucket.stop(true)
+  }
 })
 
 it('answers a flag it does not know with its usage', () => {
@@ -309,6 +409,18 @@ it('reads AUDIENCE as its origin, without the blanks around it', async () => {
   }
 })
 
+it('refuses to start with an upload limit past what S3 takes at once', () => {
+  const cli = Bun.spawnSync(['bun', `${import.meta.dir}/../src/bun.ts`, '--port', '0'], {
+    env: { ...process.env, S3_BUCKET: 'b', ALLOW: ALLOW_VAR, MAX_UPLOAD_BYTES: '5368709121' },
+    stderr: 'pipe',
+    timeout: 10_000,
+  })
+  expect([cli.exitCode, Bun.stripANSI(cli.stderr.toString()).split('\n')[0]]).toEqual([
+    2,
+    '✗ vx-cache-server  MAX_UPLOAD_BYTES: S3 takes at most 5368709120 bytes in one upload, not 5368709121',
+  ])
+})
+
 it('refuses to start with an AUDIENCE that is no URL', () => {
   const cli = Bun.spawnSync(['bun', `${import.meta.dir}/../src/bun.ts`, '--port', '0'], {
     env: {
@@ -419,9 +531,11 @@ it('reads sizes off the bytes as stored, never a compressed answer', async () =>
       }),
     )
     const got = (await blobs.get('x'))!
-    expect([got.size, (await new Response(got.body).text()).length, await blobs.size('x')]).toEqual(
-      [bytes.length, bytes.length, bytes.length],
-    )
+    expect([
+      got.size,
+      (await new Response(got.body).text()).length,
+      (await blobs.head('x'))?.size,
+    ]).toEqual([bytes.length, bytes.length, bytes.length])
   } finally {
     await gzipping.stop(true)
   }
@@ -446,7 +560,7 @@ it('takes no size the bucket did not state', async () => {
         secretAccessKey: 's',
       }),
     )
-    await expect(blobs.size('x')).rejects.toThrow('the bucket answered HEAD with no Content-Length')
+    await expect(blobs.head('x')).rejects.toThrow('the bucket answered HEAD with no Content-Length')
     await expect(blobs.get('x')).rejects.toThrow('the bucket answered HEAD with no Content-Length')
   } finally {
     unsized.close()
@@ -498,7 +612,7 @@ it("answers a bucket that cannot be read 502, naming the bucket's answer", async
     throw new Error('the bucket answered HEAD 503')
   }
   const handle = createCacheServer({
-    blobs: { get: down, size: down, put: down },
+    blobs: { get: down, head: down, put: down },
     authorize: oidcAuth({ allow: ALLOW, fetchJson: iss.fetchJson }),
   })
   const headers = {
@@ -558,7 +672,7 @@ it("answers an upload its client left as the client's, never the bucket's 502", 
           throw new DOMException('The connection was closed.', 'AbortError')
         },
         get: async () => null,
-        size: async () => null,
+        head: async () => null,
       },
       authorize: async () => ({ issuer: GITHUB, repository: REPO, write: 'refs/heads/main' }),
     })(
@@ -587,7 +701,7 @@ it('logs a request it failed with its name, method and path', async () => {
   console.error = (...args: unknown[]) => void errors.push(args.join(' '))
   try {
     const res = await createCacheServer({
-      blobs: { put: async () => {}, get: async () => null, size: async () => null },
+      blobs: { put: async () => {}, get: async () => null, head: async () => null },
       // A fault of the server's own (not the bucket's 502): its 500.
       authorize: async () => {
         throw new Error('the check broke')
@@ -774,7 +888,7 @@ it('asks a read again while S3 says to, as Workers does R2', async () => {
       }),
     )
     await blobs.put('k', new Blob(['abc']).stream(), 3)
-    expect(await blobs.size('k')).toBe(3)
+    expect(await blobs.head('k')).toEqual({ size: 3 })
     const got = await blobs.get('k')
     expect(got === null ? null : await new Response(got.body).text()).toBe('abc')
     expect([...refused]).toEqual(['HEAD', 'GET'])
@@ -785,9 +899,9 @@ it('asks a read again while S3 says to, as Workers does R2', async () => {
 
 // A throttled part (S3's 503 SlowDown) is retried, then the upload is
 // aborted: no object, no part left behind, and the client told 502.
-it('stores nothing of a multipart upload whose part the bucket keeps throttling', async () => {
-  const slow = fakeS3(0, (req, url) =>
-    req.method === 'PUT' && url.searchParams.get('partNumber') === '2'
+it('stores nothing of an upload the bucket throttles, and says why', async () => {
+  const slow = fakeS3(0, (req) =>
+    req.method === 'PUT'
       ? new Response(
           '<Error><Code>SlowDown</Code><Message>Please reduce your request rate.</Message></Error>',
           { status: 503 },
@@ -802,13 +916,7 @@ it('stores nothing of a multipart upload whose part the bucket keeps throttling'
     await expect(blobs.put('m', new Blob([new Uint8Array(size)]).stream(), size)).rejects.toThrow(
       'Please reduce your request rate.',
     )
-    const aborted = () => slow.log.some((l) => l.startsWith('DELETE /b/m?uploadId='))
-    for (let i = 0; i < 100 && !aborted(); i++) await Bun.sleep(50)
-    expect([
-      aborted(),
-      slow.log.some((l) => l.startsWith('POST /b/m?uploadId=')),
-      slow.objects.size,
-    ]).toEqual([true, false, 0])
+    expect(slow.objects.size).toBe(0)
   } finally {
     await slow.stop()
   }

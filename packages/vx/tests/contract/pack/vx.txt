@@ -22,6 +22,7 @@ src/cache/git-inputs.ts
 src/cache/index.ts
 src/cache/inputs.ts
 src/cache/key-fold.ts
+src/cache/last-boot.ts
 src/cache/layer.ts
 src/cache/layered-cache.ts
 src/cache/linked-inputs.ts
@@ -92,6 +93,7 @@ src/graph/folds.ts
 src/graph/glob-meet.ts
 src/graph/index.ts
 src/graph/lanes.ts
+src/graph/nearest-holders.ts
 src/graph/outcome.ts
 src/graph/priorities.ts
 src/graph/ready-heap.ts
@@ -108,7 +110,9 @@ src/history/metrics.ts
 src/history/run-history.ts
 src/history/run-id.ts
 src/history/run-notes.ts
+src/index-db/index-file.ts
 src/index-db/index.ts
+src/index-db/key-rows.ts
 src/index-db/schema.ts
 src/index.ts
 src/memo/file-hashes.ts
@@ -227,6 +231,7 @@ src/ui/kit.ts
 src/ui/links.ts
 src/ui/live-region.ts
 src/ui/refusal.ts
+src/ui/shared-terminal.ts
 src/ui/terminal-signals.ts
 src/ui/terminal.ts
 src/ui/theme.ts
@@ -251,6 +256,7 @@ src/util/hide-env.ts
 src/util/index.ts
 src/util/json-position.ts
 src/util/memo-parts.ts
+src/util/network-fs.ts
 src/util/notice.ts
 src/util/num.ts
 src/util/out-pace.ts

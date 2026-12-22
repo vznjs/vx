@@ -55,7 +55,7 @@ it('the pretty report names it on the cache entries row, with the fix', () => {
   const r = vx('info')
   expect(r.code).toBe(0)
   expect(r.out).toMatch(
-    /^ {2}cache entries +unreadable: the cache index .* is not a database SQLite can read .*vx cache clean/m,
+    /^ {2}cache entries +unreadable: the cache index .* is not a database SQLite can read .*the next `vx run` starts a new one/m,
   )
 })
 

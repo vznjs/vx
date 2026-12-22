@@ -5,7 +5,7 @@
         "hash xxh3": 1408,
         "spawn git": 5,
         "spawn sh": 1,
-        "sqlite statement": 756
+        "sqlite statement": 763
       },
       "up-to-date run @25": {
         "hash xxh3": 672,
@@ -20,7 +20,7 @@
       "plan @25": {
         "hash xxh3": 616,
         "spawn git": 3,
-        "sqlite statement": 69
+        "sqlite statement": 68
       },
       "one-edit run @25": {
         "hash blob update": 2,
@@ -30,8 +30,8 @@
       },
       "cold run @100": {
         "hash xxh3": 5682,
-        "spawn git": 7,
-        "sqlite statement": 2861
+        "spawn git": 6,
+        "sqlite statement": 2868
       },
       "up-to-date run @100": {
         "hash xxh3": 2697,
@@ -46,7 +46,7 @@
       "plan @100": {
         "hash xxh3": 2491,
         "spawn git": 3,
-        "sqlite statement": 219
+        "sqlite statement": 218
       },
       "one-edit run @100": {
         "hash blob update": 2,
@@ -56,9 +56,9 @@
       }
     },
     "time": {
-      "plan @100": 5.487,
-      "restore run @100": 7.675,
-      "up-to-date run @100": 5.691
+      "plan @100": 4.167,
+      "restore run @100": 6.706,
+      "up-to-date run @100": 4.737
     }
   }
 }

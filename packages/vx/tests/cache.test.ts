@@ -1004,12 +1004,12 @@ describe('Cache storage (v10)', () => {
     // The other run takes each staged file the moment before its commit: a
     // loop on this thread struck only where the restore yielded, and under a
     // 16-way load the renames landed first and the restore read whole.
-    const fsp = await import('node:fs/promises')
     const { unlinkSync } = await import('node:fs')
-    const real = fsp.rename.bind(fsp)
+    const writeFiles = await import('../src/util/write-file.js')
+    const real = writeFiles.renameOver
     let removed = 0
-    const struck = spyOn(fsp, 'rename').mockImplementation(async (from, to) => {
-      if (String(from).includes('.vx-tmp-')) {
+    const struck = spyOn(writeFiles, 'renameOver').mockImplementation(async (from, to) => {
+      if (from.includes('.vx-tmp-')) {
         unlinkSync(from)
         removed++
       }
@@ -1149,11 +1149,11 @@ describe('Cache storage (v10)', () => {
     })
     await writeFile(out, 'old')
     const fs = await import('node:fs')
-    const fsp = await import('node:fs/promises')
-    const real = fsp.rename.bind(fsp)
+    const writeFiles = await import('../src/util/write-file.js')
+    const real = writeFiles.renameOver
     let removed = 0
-    const struck = spyOn(fsp, 'rename').mockImplementation(async (from, to) => {
-      if (String(to) === out && removed++ === 0) fs.rmSync(dist, { recursive: true, force: true })
+    const struck = spyOn(writeFiles, 'renameOver').mockImplementation(async (from, to) => {
+      if (to === out && removed++ === 0) fs.rmSync(dist, { recursive: true, force: true })
       return real(from, to)
     })
     let caught: unknown
@@ -1170,21 +1170,23 @@ describe('Cache storage (v10)', () => {
   })
 
   it('a workspace output folder another process removes mid-restore keeps the entry', async () => {
-    // Workspace outputs restore through the extractor: an ENOENT on a folder
+    // A workspace link restores through the extractor: an ENOENT on a folder
     // it was laying out was called a corrupt artifact and the entry dropped.
     // A second restore lays the whole tree.
-    const { mkdir, writeFile, rm } = await import('node:fs/promises')
+    const { mkdir, writeFile, rm, symlink } = await import('node:fs/promises')
     const gen = path.join(workspaceRoot, 'gen')
     const files = ['a/x.txt', 'b/y.txt'].map((f) => path.join(gen, f))
     for (const f of files) {
       await mkdir(path.dirname(f), { recursive: true })
       await writeFile(f, f)
     }
+    const link = path.join(workspaceRoot, 'gen-link')
+    await symlink('gen/a/x.txt', link)
     await cache.save({
       hash: 'h-ws-gone',
       projectDir,
       outputFiles: [],
-      workspaceOutputFiles: files,
+      workspaceOutputFiles: [...files, link],
       workspaceRoot: workspaceRoot,
       entry: { taskId: 'pkg#build', command: 'build', durationMs: 1, stdout: '' },
     })
@@ -1217,7 +1219,7 @@ describe('Cache storage (v10)', () => {
   it('workspace output folders removed on both restores keep the entry for the save to replace', async () => {
     // A clean that keeps striking (a `vx watch` beside the run) loses the
     // retry too: a miss that keeps the entry. The task's save replaces it.
-    const { mkdir, writeFile, rm } = await import('node:fs/promises')
+    const { mkdir, writeFile, rm, symlink } = await import('node:fs/promises')
     const gen = path.join(workspaceRoot, 'gen')
     const files = ['a/x.txt', 'b/y.txt'].map((f) => path.join(gen, f))
     const file = files[0]!
@@ -1225,12 +1227,14 @@ describe('Cache storage (v10)', () => {
       await mkdir(path.dirname(f), { recursive: true })
       await writeFile(f, 'old')
     }
+    const link = path.join(workspaceRoot, 'gen-link')
+    await symlink('gen/a/x.txt', link)
     const save = () =>
       cache.save({
         hash: 'h-ws-again',
         projectDir,
         outputFiles: [],
-        workspaceOutputFiles: files,
+        workspaceOutputFiles: [...files, link],
         workspaceRoot,
         entry: { taskId: 'pkg#build', command: 'build', durationMs: 1, stdout: '' },
       })
@@ -3129,7 +3133,13 @@ describe('Cache schema/version recovery', () => {
     )
     // `schema_meta` holds the schema version and the cache format (item
     // 671). `artifacts_meta` holds the layout row beside the planted one.
-    const seeded: Record<string, number> = { schema_meta: 2, artifacts_meta: 2 }
+    // Linux adds the boot that last opened it to both metas.
+    const boot = process.platform === 'linux' ? 1 : 0
+    const seeded: Record<string, number> = {
+      schema_meta: 2 + boot,
+      store_meta: 1 + boot,
+      artifacts_meta: 2,
+    }
     expect(before).toEqual(Object.fromEntries(tables.map((t) => [t, seeded[t] ?? 1])))
     raw.query("UPDATE schema_meta SET value = 'v0-ancient' WHERE key = 'version'").run()
     raw.close()
@@ -3143,7 +3153,12 @@ describe('Cache schema/version recovery', () => {
       .filter((t) => (after.query(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n > 0)
       .sort()
     after.close()
-    expect(survivors).toEqual(['artifacts', 'artifacts_meta', 'schema_meta'])
+    expect(survivors).toEqual([
+      'artifacts',
+      'artifacts_meta',
+      'schema_meta',
+      ...(boot === 1 ? ['store_meta'] : []),
+    ])
   })
 
   it("a SCHEMA_VERSION reset renews every table's columns, not only its rows", async () => {

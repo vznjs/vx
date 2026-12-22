@@ -85,7 +85,7 @@ export function conformance(name: string, target: Target): void {
   const held = async (hashes: string[], scopes = [MAIN]) =>
     (await (await json('/v1/artifacts', { hashes, scopes })).json()) as Record<
       string,
-      { size: number; scope: string } | null
+      { size: number; scope: string; durationMs?: number } | null
     >
 
   describe(`${name} speaks vx-cache v1`, () => {
@@ -136,6 +136,42 @@ export function conformance(name: string, target: Target): void {
         got.headers.get('content-length'),
         await got.text(),
       ]).toEqual([200, 'application/octet-stream', '5', 'first'])
+    })
+
+    // Two CI jobs may build one key, each its own bytes: told `204` alone, the
+    // second took its own for the ones held.
+    it('says of an upload it did not take that the scope holds the key', async () => {
+      const k = key()
+      expect((await put(k, 'first')).headers.has('vx-held')).toBe(false)
+      expect((await put(k, 'second')).headers.has('vx-held')).toBe(true)
+    })
+
+    // Unnamed, a client could not tell a download slower than its task.
+    it('answers how long the task took, as its upload named it', async () => {
+      const k = key()
+      const timed = await call(`/v1/artifacts/${k}`, {
+        method: 'PUT',
+        body: 'x',
+        headers: { 'vx-duration-ms': '812' },
+        token: write,
+      })
+      expect(timed.status).toBe(204)
+      expect(await held([k])).toEqual({ [k]: { size: 1, scope: MAIN, durationMs: 812 } })
+      const got = await get(k)
+      expect([got.headers.get('vx-duration-ms'), got.headers.get('content-type')]).toEqual([
+        '812',
+        'application/octet-stream',
+      ])
+      await got.text()
+      const bad = key()
+      const untimed = await call(`/v1/artifacts/${bad}`, {
+        method: 'PUT',
+        body: 'x',
+        headers: { 'vx-duration-ms': '1e3; x=1' },
+        token: write,
+      })
+      expect(untimed.status).toBe(204)
+      expect(await held([bad])).toEqual({ [bad]: { size: 1, scope: MAIN } })
     })
 
     // Bun.serve sends a streamed answer chunked, with no Content-Length

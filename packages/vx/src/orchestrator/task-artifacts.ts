@@ -97,9 +97,10 @@ export interface TaskArtifacts {
   /**
    * Whether a remote the workspace writes took entry `key` when `save`
    * uploaded it; undefined when it writes none. Another machine of the
-   * run reads the remotes alone, so false there means only this one has it.
+   * run reads the remotes alone, so false there means only this one has it, and
+   * `'held'` that it reads the copy the remote had, maybe another build's.
    */
-  uploaded?(key: string): Promise<boolean | undefined>
+  uploaded?(key: string): Promise<boolean | 'held' | undefined>
 }
 
 export function taskArtifacts(cache: CacheLayer, workspaceRoot: string): TaskArtifacts {

@@ -217,6 +217,12 @@ export interface DeclaredOutputs {
    * through.
    */
   absent?: ReadonlySet<string>
+  /**
+   * The mtime (ms) of each file the restore writes; absent, now. One moment
+   * for every hit of a run: restored side by side, a dependency's files came
+   * out newer than its dependant's, and `tsc -b` or make rebuilt it.
+   */
+  datedAt?: number
 }
 
 /** Metadata supplied at ingest time — values the artifact does not carry. */
@@ -350,6 +356,9 @@ export interface TaskMemo {
   dropWarm?(): void
 }
 
+/** What an upload came to: taken, not taken, or `'held'`: the remote keeps the copy it had. */
+export type Uploaded = boolean | 'held'
+
 /**
  * The shape every cache implementation honours, so `executeTask` takes `Cache`
  * or `LayeredCache` alike.
@@ -407,7 +416,9 @@ export interface CacheLayer {
   probeBeforeUpload?(hashes: Promise<readonly string[]>): void
   /** Resolves once every background upload settles; awaited before `close()`. */
   drainUploads?(): Promise<void>
-  /** The run was stopped: start no more uploads, and let `drainUploads` resolve now. */
+  /** The run was stopped: give up every remote read. */
+  stopReads?(): void
+  /** Start no more uploads, and let `drainUploads` resolve now. */
   stopUploads?(): void
   key(input: CacheKeyInput): Promise<string>
   get(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
@@ -428,9 +439,10 @@ export interface CacheLayer {
   resend?(hash: string): Promise<boolean>
   /**
    * Whether a remote this run writes took entry `hash` when `save` uploaded
-   * it, or already held it; undefined when this run sent it to none.
+   * it; `'held'` where one kept the copy it had, undefined when this run sent it
+   * to none.
    */
-  uploaded?(hash: string): Promise<boolean | undefined>
+  uploaded?(hash: string): Promise<Uploaded | undefined>
   /** Optional batched `get`; without it the short-circuit probes hash by hash. */
   getMany?(
     hashes: readonly string[],

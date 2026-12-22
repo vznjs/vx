@@ -8,6 +8,7 @@
 // names exact scopes: the run's branch, then the branches it reads after it.
 // Imports core only through `@vzn/vx`.
 
+import { readFileSync } from 'node:fs'
 import {
   type ArtifactInfo,
   definePlugin,
@@ -78,6 +79,14 @@ const RESET = new Set(['ECONNRESET', 'EPIPE', 'ECONNREFUSED'])
  */
 const NO_SERVER = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH'])
 
+/** With no answer yet, how long until the layer looks whether the server's host takes a connection. */
+const REACH_AFTER_MS = 1500
+/** What a server that takes connections is given to answer its first request, as one that sleeps when idle. */
+const START_MS = 10_000
+
+/** How long a server that answered this run may be away before it counts as gone. */
+const RESTART_MS = 30_000
+
 const codeOf = (err: unknown): string | undefined => {
   const code = (err as { code?: unknown } | null)?.code
   return typeof code === 'string' ? code : undefined
@@ -94,6 +103,7 @@ const WIRE_HEADERS = new Set([
   'vx-issuer',
   'vx-repository',
   'vx-scope',
+  'vx-duration-ms',
 ])
 
 /** `headers` with unset values left out; a name or value no header can carry, or one the wire sets, refused. */
@@ -257,8 +267,17 @@ function deadline(ms: number): AbortSignal {
 /** A transfer's least pace: at 1 MiB a second, a 60 MB artifact is in within a minute. */
 const FLOOR_BYTES_PER_S = 1024 * 1024
 
+/** The longest an upload waits for its answer behind the others' bytes, in its own deadlines. */
+const QUEUED_WAITS = 5
+
 /** An upload's body is handed to the fetch in slices this long, so its pace can be read. */
 const SLICE_BYTES = 64 * 1024
+
+/** What a layer's transfers of one direction moved between them, and how many are open. */
+interface Line {
+  moved: number
+  open: number
+}
 
 /**
  * At least `FLOOR_BYTES_PER_S` over each `ms`, or `controller` aborts
@@ -269,11 +288,21 @@ const SLICE_BYTES = 64 * 1024
 function pace(
   controller: AbortController,
   ms: number,
+  line: Line,
 ): { moved(bytes: number): void; stop(): void } {
   const floor = (FLOOR_BYTES_PER_S * ms) / 1000
   let got = 0
+  let before = line.moved
+  let beside = ++line.open
   const window = setInterval(() => {
-    if (got < floor)
+    // The layer's transfers share the line, so they are held to it together:
+    // 64 on a 6 MB/s one were each cut for their share of it. Each alone owes
+    // a quarter of an even share, or a trickle beside busy ones was never cut.
+    const all = line.moved - before
+    before = line.moved
+    const own = floor / (4 * Math.max(beside, line.open))
+    beside = line.open
+    if (got < own || all < floor)
       controller.abort(
         new Error(
           got === 0 ? `no bytes in ${ms} ms` : `${got} bytes in ${ms} ms, under 1 MiB a second`,
@@ -282,11 +311,17 @@ function pace(
     got = 0
   }, ms)
   window.unref()
-  const stop = () => clearInterval(window)
+  let open = true
+  const stop = () => {
+    clearInterval(window)
+    if (open) line.open--
+    open = false
+  }
   controller.signal.addEventListener('abort', stop, { once: true })
   return {
     moved: (bytes) => {
       got += bytes
+      line.moved += bytes
     },
     stop,
   }
@@ -296,9 +331,9 @@ function pace(
  * A download's deadline: `ms` for the answer, then `pace` over its body.
  * Core judges whether running the task beats the rest of the wait.
  */
-function streamed(res: Response, controller: AbortController, ms: number): Response {
+function streamed(res: Response, controller: AbortController, ms: number, line: Line): Response {
   if (res.body === null) return res
-  const window = pace(controller, ms)
+  const window = pace(controller, ms, line)
   return piped(res.body, res, {
     transform(chunk, out) {
       window.moved(chunk.byteLength)
@@ -369,9 +404,10 @@ function paced(
   blob: Blob,
   controller: AbortController,
   ms: number,
+  line: Line,
   sent: () => void,
 ): { body: ReadableStream<Uint8Array>; stop(): void } {
-  const window = pace(controller, ms)
+  const window = pace(controller, ms, line)
   let at = 0
   const body = new ReadableStream<Uint8Array>(
     {
@@ -393,6 +429,9 @@ function paced(
   )
   return { body, stop: window.stop }
 }
+
+/** What a check says of a hash held, and the scope that holds it. */
+type Found = ArtifactInfo & { readonly scope: string }
 
 /** The limits a server names on each `/v1/artifacts` answer (`vx-max-*`). */
 interface Limits {
@@ -436,9 +475,24 @@ export class VxCacheLayer implements RemoteCacheLayer {
   private disabled = false
   /** When the server last answered a request, by `performance.now()`. */
   private answeredAt = -1
+  /** When it was first found gone since that answer. */
+  private awaySince = -1
   /** Core's `off`: the failure that turned the layer off is the run's, on no task. */
   get off(): boolean {
     return this.disabled
+  }
+  /** The server's host took or refused a connection: it is there, though nothing answered yet. */
+  private reached = false
+  private reaching = false
+  /**
+   * Core's `answerMs`: a server that answered may take `timeoutMs`, one only
+   * reached long enough to start (`START_MS`). One no connection reaches (a
+   * laptop off the VPN) keeps no task waiting on it.
+   */
+  get answerMs(): number | undefined {
+    if (this.disabled) return undefined
+    if (this.answeredAt >= 0) return this.config.timeoutMs
+    return this.reached ? Math.min(START_MS, this.config.timeoutMs) : undefined
   }
   private writesRefused = false
   /** The refs a read names, in order: the first holding a hash answers it. */
@@ -608,6 +662,26 @@ export class VxCacheLayer implements RemoteCacheLayer {
     return { token: jwt, ...(exp === 0 ? {} : { expiresAt: exp }) }
   }
 
+  /** Asks the server's host for a connection, once a run: whether it is there, not what it answers. */
+  private reach(): void {
+    if (this.reaching) return
+    this.reaching = true
+    const { hostname, port, protocol } = new URL(this.config.url)
+    Bun.connect({
+      hostname: hostname.replace(/^\[|\]$/g, ''),
+      port: port === '' ? (protocol === 'https:' ? 443 : 80) : Number(port),
+      socket: {
+        data() {},
+        open: (socket) => {
+          this.reached = true
+          socket.end()
+        },
+      },
+    }).catch(() => {
+      // quiet: not there; the request itself says so when it ends
+    })
+  }
+
   /**
    * A read the server did not answer is asked once more before the remote
    * goes off: one download of a busy server unanswered turned it off for a
@@ -634,6 +708,12 @@ export class VxCacheLayer implements RemoteCacheLayer {
     }
   }
 
+  // Apart: a busy upload does not stand in for a download that trickles.
+  private readonly down: Line = { moved: 0, open: 0 }
+  private readonly up: Line = { moved: 0, open: 0 }
+  /** The bytes of the uploads not answered yet. */
+  private sending = 0
+
   private async ask(
     path: string,
     init: RequestInit,
@@ -652,16 +732,25 @@ export class VxCacheLayer implements RemoteCacheLayer {
     if (bearer !== '') this.sent.add(bearer)
     const ms = init.timeoutMs ?? this.config.timeoutMs
     const controller = new AbortController()
+    // An upload's bytes; any other request has none waiting behind it.
+    const size = init.paced === true && init.body instanceof Blob ? init.body.size : 0
     let answer: ReturnType<typeof setTimeout> | undefined
     const arm = () => {
       if (answer !== undefined) return
-      answer = setTimeout(() => controller.abort(new Error(`no answer within ${ms} ms`)), ms)
+      // Its last bytes wait in the socket behind the others' on the same line.
+      const queued = size === 0 ? 0 : ((this.sending - size) / FLOOR_BYTES_PER_S) * 1000
+      const wait = Math.max(ms, Math.min(queued, QUEUED_WAITS * ms))
+      answer = setTimeout(
+        () => controller.abort(new Error(`no answer within ${Math.round(wait)} ms`)),
+        wait,
+      )
       answer.unref()
     }
     const sending =
       init.paced === true && init.body instanceof Blob
-        ? paced(init.body, controller, ms, arm)
+        ? paced(init.body, controller, ms, this.up, arm)
         : undefined
+    this.sending += size
     if (sending === undefined) arm()
     const url = `${this.config.url}${path}`
     const noAnswer = (err: unknown) => {
@@ -682,6 +771,11 @@ export class VxCacheLayer implements RemoteCacheLayer {
       if (!first) return undefined
       throw new Error(`${(err as Error).message}; remote cache off for this run`, { cause: err })
     }
+    const unheard =
+      this.reached || this.answeredAt >= 0
+        ? undefined
+        : setTimeout(() => this.reach(), REACH_AFTER_MS)
+    unheard?.unref()
     let res = await this.fetchImpl(url, {
       method: init.method ?? 'POST',
       headers: {
@@ -695,7 +789,12 @@ export class VxCacheLayer implements RemoteCacheLayer {
       ...(init.body === undefined ? {} : { body: sending?.body ?? init.body }),
       signal: controller.signal,
       redirect: 'manual',
-    }).catch(noAnswer)
+    })
+      .finally(() => {
+        clearTimeout(unheard)
+        this.sending -= size
+      })
+      .catch(noAnswer)
     if (res === undefined) return undefined
     this.answeredAt = performance.now()
     // An answer before the last byte (one the scope holds): its body is bounded as any answer's.
@@ -710,7 +809,7 @@ export class VxCacheLayer implements RemoteCacheLayer {
     this.limits = limitsNamed(res) ?? this.limits
     if (init.streamed === true) {
       clearTimeout(answer)
-      res = streamed(res, controller, ms)
+      res = streamed(res, controller, ms, this.down)
     }
     if (init.write === true && res.status === 403) {
       const first = !this.writesRefused
@@ -806,18 +905,15 @@ export class VxCacheLayer implements RemoteCacheLayer {
     if (failed !== undefined) throw failed
     const parts =
       refused.length === 0
-        ? first.map(
-            (r) =>
-              (r as PromiseFulfilledResult<Map<string, { size: number; scope: string }>>).value,
-          )
+        ? first.map((r) => (r as PromiseFulfilledResult<Map<string, Found>>).value)
         : await settledAll(checks(Math.min(...refused.map((err) => (err as TooMany).max)), false))
     // A token refused to `open`'s ask, which a check here shared.
     this.sayUnsaid()
     if (this.disabled) return null
     for (const part of parts)
-      for (const [hash, { size, scope }] of part) {
+      for (const [hash, { scope, ...info }] of part) {
         if (held.has(hash)) continue
-        held.set(hash, { size })
+        held.set(hash, info)
         this.found.set(hash, scope)
       }
     return held
@@ -833,7 +929,7 @@ export class VxCacheLayer implements RemoteCacheLayer {
     scopes: readonly string[],
     hashes: readonly string[],
     again: boolean,
-  ): Promise<Map<string, { size: number; scope: string }>> {
+  ): Promise<Map<string, Found>> {
     // Retried as a download is: one 503 or 429 here failed the run's whole
     // probe, and a run that plans on it asked each key apart.
     const res = await this.retried('/v1/artifacts', {
@@ -857,11 +953,15 @@ export class VxCacheLayer implements RemoteCacheLayer {
     if (typeof body !== 'object' || body === null || Array.isArray(body)) {
       throw new Error('the check answered no object of hashes')
     }
-    const out = new Map<string, { size: number; scope: string }>()
+    const out = new Map<string, Found>()
     for (const hash of hashes) {
       const info = body[hash]
       if (info === null) continue
-      const { size, scope } = (info ?? {}) as { size?: unknown; scope?: unknown }
+      const { size, scope, durationMs } = (info ?? {}) as {
+        size?: unknown
+        scope?: unknown
+        durationMs?: unknown
+      }
       if (
         typeof size !== 'number' ||
         !(size >= 0) ||
@@ -870,7 +970,8 @@ export class VxCacheLayer implements RemoteCacheLayer {
       ) {
         throw new Error(`the check answered no size and scope asked, or null, for ${hash}`)
       }
-      out.set(hash, { size, scope })
+      const took = count(durationMs)
+      out.set(hash, { size, scope, ...(took === undefined ? {} : { durationMs: took }) })
     }
     return out
   }
@@ -881,13 +982,15 @@ export class VxCacheLayer implements RemoteCacheLayer {
    * round-trip and a 404 for its own scope before each download of main's. More
    * refs than the server's `maxCheckHashes` go in several, in order.
    */
-  get(hash: string): Promise<{ body: Response; durationMs: undefined } | null | undefined> {
+  get(
+    hash: string,
+  ): Promise<{ body: Response; durationMs: number | undefined } | null | undefined> {
     return this.guard(this.download(hash))
   }
 
   private async download(
     hash: string,
-  ): Promise<{ body: Response; durationMs: undefined } | null | undefined> {
+  ): Promise<{ body: Response; durationMs: number | undefined } | null | undefined> {
     this.sayUnsaid()
     const at = this.found.get(hash)
     const scopes = at === undefined ? this.scopes : [at]
@@ -918,7 +1021,7 @@ export class VxCacheLayer implements RemoteCacheLayer {
         }
         throw await refusal(res, this.hidden)
       }
-      return { body: sized(res), durationMs: undefined }
+      return { body: sized(res), durationMs: count(Number(res.headers.get('vx-duration-ms'))) }
     }
     return null
   }
@@ -937,11 +1040,20 @@ export class VxCacheLayer implements RemoteCacheLayer {
         res = await this.request(path, { ...init, retried: true })
       } catch (err) {
         const code = codeOf(err) ?? ''
+        // Refused or reset: its host is there.
+        if (RESET.has(code)) this.reached = true
         if (RESET.has(code) && attempt <= this.config.retries) {
           await this.wait(1000 * attempt)
           continue
         }
         if (!NO_SERVER.has(code)) throw err
+        // It answered before, so it restarts: an upload tries on, as its
+        // artifact is held nowhere else, and a read is lost alone.
+        if (this.restarting()) {
+          if (init.write !== true) throw err
+          await this.wait(2000)
+          continue
+        }
         return this.unreachable(err as Error & { code: string }, since)
       }
       if (
@@ -953,6 +1065,13 @@ export class VxCacheLayer implements RemoteCacheLayer {
       await res.body?.cancel()
       await this.wait(1000 * attempt)
     }
+  }
+
+  /** Whether a server that answered this run has been away for less than `RESTART_MS`. */
+  private restarting(): boolean {
+    if (this.answeredAt < 0) return false
+    if (this.awaySince <= this.answeredAt) this.awaySince = performance.now()
+    return performance.now() - this.awaySince < RESTART_MS
   }
 
   /**
@@ -975,16 +1094,16 @@ export class VxCacheLayer implements RemoteCacheLayer {
   put(
     hash: string,
     body: Blob,
-    meta: { durationMs: number; replace?: true },
-  ): Promise<void | false> {
+    meta: { durationMs: number; taskId?: string; replace?: true },
+  ): Promise<void | false | 'held'> {
     return this.guard(this.store(hash, body, meta))
   }
 
   private async store(
     hash: string,
     body: Blob,
-    meta: { durationMs: number; replace?: true },
-  ): Promise<void | false> {
+    meta: { durationMs: number; taskId?: string; replace?: true },
+  ): Promise<void | false | 'held'> {
     if (this.disabled || this.writesRefused) return false
     // With no token a job reads only: nothing is uploaded, and none counted.
     // Core asks a write only where its policy writes the remote (on CI, or a
@@ -1000,7 +1119,8 @@ export class VxCacheLayer implements RemoteCacheLayer {
     // The server keeps the bytes a scope holds and answers 204 unread
     // (PROTOCOL.md): a PUT reported the corrupt copy fixed, so no run (nor
     // DTE peer) learned it was not, and each one downloaded it again.
-    if (meta.replace === true) {
+    // Gone, not corrupt (an expiry rule took it): nothing is replaced.
+    if (meta.replace === true && (await this.hasMany([hash]))?.get(hash) !== undefined) {
       if (!this.saidNoReplace)
         this.warn(
           `[vx] vx-cache: ${hash} did not read back, and a vx-cache server never replaces an artifact it holds: this machine's copy is not sent over it: a run that needs it runs the task again, a distributed run fails`,
@@ -1008,16 +1128,16 @@ export class VxCacheLayer implements RemoteCacheLayer {
       this.saidNoReplace = true
       return false
     }
-    if (this.overLimit(hash, body)) return false
-    return this.upload({ hash, body })
+    if (this.overLimit(body, meta.taskId)) return false
+    return this.upload({ hash, body, durationMs: meta.durationMs, taskId: meta.taskId })
   }
 
   /** Says an artifact over the upload limit the server last named, which is not sent. */
-  private overLimit(hash: string, body: Blob): boolean {
+  private overLimit(body: Blob, taskId = 'an entry'): boolean {
     const max = this.limits?.maxUploadBytes
     if (max === undefined || body.size <= max) return false
     this.warn(
-      `[vx] vx-cache: ${hash} is ${body.size} bytes, over the server's upload limit of ${max}: not uploaded`,
+      `[vx] vx-cache: ${taskId} packs to ${megabytes(body.size)}, over the server's upload limit of ${megabytes(max)} (MAX_UPLOAD_BYTES): not uploaded`,
     )
     return true
   }
@@ -1030,7 +1150,12 @@ export class VxCacheLayer implements RemoteCacheLayer {
    * (`cache.concurrency.upload`): a cap of four here held a 1,500-task cold run
    * 11 s past its last task on a remote 40 ms away, the setting unheard.
    */
-  private async upload(item: { hash: string; body: Blob }): Promise<void | false> {
+  private async upload(item: {
+    hash: string
+    body: Blob
+    durationMs: number
+    taskId: string | undefined
+  }): Promise<void | false | 'held'> {
     // Queued before the remote or its writes were turned off.
     if (this.disabled || this.writesRefused) return false
     // Sent again after a 5xx, a 429 or a reset connection, up to `retries` + 1 tries (3),
@@ -1041,16 +1166,20 @@ export class VxCacheLayer implements RemoteCacheLayer {
     const res = await this.retried(`/v1/artifacts/${item.hash}`, {
       method: 'PUT',
       body: item.body,
-      headers: { 'content-type': 'application/octet-stream' },
+      headers: {
+        'content-type': 'application/octet-stream',
+        // A download slower than the task is dropped for a run of it.
+        ...(item.durationMs >= 1 ? { 'vx-duration-ms': String(Math.round(item.durationMs)) } : {}),
+      },
       timeoutMs: this.config.uploadTimeoutMs,
       write: true,
       paced: true,
     })
     if (res === undefined) return false
-    if (res.ok) return
+    if (res.ok) return res.headers.has('vx-held') ? 'held' : undefined
     // Sent before any answer named the limits: the 413 names them
     // (PROTOCOL.md), so it is said as a later one is, never a failure.
-    if (res.status === 413 && this.overLimit(item.hash, item.body)) {
+    if (res.status === 413 && this.overLimit(item.body, item.taskId)) {
       await res.body?.cancel()
       return false
     }
@@ -1069,6 +1198,10 @@ async function settledAll<T>(ps: readonly Promise<T>[]): Promise<T[]> {
   if (failed !== undefined) throw failed.reason
   return done.map((r) => (r as PromiseFulfilledResult<T>).value)
 }
+
+/** `114 MB`, as `MAX_UPLOAD_BYTES` counts them; under one, the bytes. */
+const megabytes = (n: number): string =>
+  n < 1e6 ? `${n} bytes` : `${Number((n / 1e6).toFixed(1))} MB`
 
 /** A read's first ask the server did not answer within the deadline. */
 class Unanswered extends Error {}
@@ -1187,6 +1320,24 @@ export function hasCiToken(env: Record<string, string | undefined>, lent: boolea
 }
 
 /**
+ * Whether this GitHub job builds a pull request from a fork: GitHub gives it no
+ * OIDC token, whatever `permissions` say.
+ */
+function forksPull(env: Record<string, string | undefined>): boolean {
+  if (env['GITHUB_EVENT_NAME'] !== 'pull_request' || !env['GITHUB_EVENT_PATH']) return false
+  try {
+    const event = JSON.parse(readFileSync(env['GITHUB_EVENT_PATH'], 'utf8')) as {
+      pull_request?: { head?: { repo?: { full_name?: unknown } | null } }
+    }
+    const head = event.pull_request?.head
+    // A deleted fork's repository is null.
+    return head !== undefined && head.repo?.full_name !== env['GITHUB_REPOSITORY']
+  } catch {
+    return false
+  }
+}
+
+/**
  * Declare in `.vx/workspace.ts`; the local store stays the floor beneath it:
  *
  * ```ts
@@ -1231,7 +1382,8 @@ export function vxCache(options: VxCacheOptions): VxPlugin {
       const tokenless =
         !hasCiToken(Bun.env, lent) &&
         (Bun.env['GITHUB_ACTIONS'] === 'true' || Bun.env['GITLAB_CI'] === 'true')
-      if (tokenless)
+      // A fork's pull request reads only by design, and can add no permission.
+      if (tokenless && !forksPull(Bun.env))
         ctx.warn(
           Bun.env['GITHUB_ACTIONS'] === 'true'
             ? '[vx] vx-cache: this job gets no OIDC token (give it `permissions: id-token: write`): it reads only'

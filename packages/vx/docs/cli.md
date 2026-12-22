@@ -1386,8 +1386,9 @@ The cache has four independent axes: **localRead**, **localWrite**,
 - Whatever the axes, a lookup asks the local cache first, then each
   remote in the order the plugins declare them.
 - The axes govern task artifacts. A plugin's own entries (`ctx.cache`)
-  are read from every remote the run may read or write.
-- So a `remote:w` run still reads a plugin's own entries.
+  are read from each cache, this machine's and every remote, that the run
+  may read or write.
+- So `--force` and a `remote:w` run still read a plugin's own entries.
 
 `--no-cache`:
 
@@ -2079,9 +2080,11 @@ Ctrl-C and Ctrl-Z:
   nor does its live row's clock.
 - A Linux sandboxed task's command is not stopped, only held once its
   output pipe fills.
-- A stop starts no more remote cache uploads and does not wait on one
-  in flight, nor on a remote lookup or download.
-- What was half-read is dropped and fetched again next run.
+- A stop waits on no remote lookup or download. What was half-read is
+  dropped and fetched again next run.
+- The tasks that finished before it are still uploaded, for
+  `run.pluginTimeout` (3 s) at most, so a cancelled CI run's work is
+  there for the next one.
 
 The npm launcher:
 
@@ -5492,7 +5495,7 @@ vx info
   [2mmemory          [0m  [38;2;203;213;225m13 GB usable — cgroup limit; the machine has 16 GB[0m
   [2mcache dir       [0m  [38;2;203;213;225m/work/demo/.vx/cache (440 KB, this workspace's run history)[0m
   [2mcache store     [0m  [38;2;203;213;225m~/.cache/vx/stores/97cf846b43fdfb12 (156 KB, shared by this workspace's checkouts)[0m
-  [2mcache versions  [0m  [38;2;203;213;225mkeys vx-cache-v56 · index schema v61[0m
+  [2mcache versions  [0m  [38;2;203;213;225mkeys vx-cache-v56 · index schema v62[0m
   [2mcache entries   [0m  [38;2;203;213;225m4 (1.9 KB)[0m
   [2mtask runs (24h) [0m  [38;2;203;213;225m58 (19 cache hits: 18 up-to-date, 1 restored)[0m
   [2mflaky tasks     [0m  [38;2;203;213;225m1 — @demo/web#test (5 of 13 runs failed on unchanged inputs)[0m
@@ -6649,7 +6652,7 @@ vx last --sql "SELECT started_at, duration_ms, cpu_ms, peak_rss_bytes FROM runs
 # failures per day
 vx last --sql "SELECT date(started_at / 1000, 'unixepoch') AS day, SUM(exit_ok = 0) AS failed
   FROM invocations GROUP BY day"
-# the input files a key folded
+# what a key folded (64 or more input files are in a compressed list: `vx why` reads it)
 vx last --sql "SELECT components FROM entry_inputs WHERE entry_hash = 'd6e223ce81dfdb2c'"
 # what the runs warned of, and the steps they did not wait on
 vx last --sql "SELECT run_id, text FROM warnings ORDER BY run_id DESC"
@@ -7725,11 +7728,10 @@ never fails the build.
 ## Run analytics
 
 `vx info` shows the cache totals: entry count, size, runs and hits in
-the last 24 h. For more, query the history: `cache.db` is a SQLite file
-and is the API.
+the last 24 h. For more, query the history with `vx last --sql`.
 
 ```sh
-sqlite3 .vx/cache/cache.db "
+vx last --sql "
   SELECT project, task, status, duration_ms
   FROM runs
   WHERE run_id = (SELECT run_id FROM runs ORDER BY id DESC LIMIT 1)
@@ -7737,7 +7739,7 @@ sqlite3 .vx/cache/cache.db "
 "
 ```
 
-`vx last --sql` runs the same queries without `sqlite3`. The schema is in
+The schema is in
 [`caching.md` § SQLite tables](./caching.md#sqlite-tables).
 
 <details class="vx-deeper" data-level="3">

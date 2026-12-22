@@ -4,18 +4,11 @@
 // its statements over the store's handle; `Cache` delegates.
 
 import type { Database, SQLQueryBindings } from 'bun:sqlite'
-import { lazyStatement, recordEntryPasses } from '../index-db/index.js'
+import { KeyRowWriter, lazyStatement, recordEntryPasses } from '../index-db/index.js'
 import { decodeHits, hitRecords, type PackedHits } from './hit-rows.js'
 
 import { isMeasure, splitTaskId } from '../util/index.js'
-import {
-  type Cache,
-  encodeEntryInputs,
-  indexDb,
-  indexError,
-  indexWritable,
-  valueDigest,
-} from '../cache/index.js'
+import { type Cache, indexDb, indexError, indexWritable, valueDigest } from '../cache/index.js'
 
 /** The `main.runs` columns `bindRun` fills, in its order. */
 const RUN_COLUMNS = [
@@ -551,10 +544,14 @@ export function keepKeyRows(db: Database, keys: KeyRows, at: number): void {
 function insertKeyRows(db: Database, keys: KeyRows, at: number): void {
   if (keys.size === 0) return
   const insert = db.query(
-    `INSERT INTO main.key_inputs(hash, components, recorded_at) VALUES (?, ?, ?)
+    `INSERT INTO main.key_inputs(hash, components, recorded_at, files) VALUES (?, ?, ?, ?)
      ON CONFLICT(hash) DO UPDATE SET recorded_at = excluded.recorded_at`,
   )
-  for (const [hash, rows] of keys) insert.run(hash, encodeEntryInputs(rows), at)
+  const writer = new KeyRowWriter(db, 'main.key_file_lists')
+  for (const [hash, rows] of keys) {
+    const kept = writer.keep(rows)
+    insert.run(hash, kept.components, at, kept.files)
+  }
 }
 
 /** A RunRecord as one value per `RUN_COLUMNS` entry, in its order. */

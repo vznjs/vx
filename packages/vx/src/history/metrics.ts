@@ -10,7 +10,7 @@ import { statSync } from 'node:fs'
 import path from 'node:path'
 // The keyed-run predicate lives beside the schema in cache/cache.ts, so a
 // rule written once cannot drift.
-import { KEYED_RUNS_SQL } from '../index-db/index.js'
+import { joinKeyRows, KEYED_RUNS_SQL } from '../index-db/index.js'
 import { expandHits } from './run-history.js'
 import { keptWarnings } from './run-notes.js'
 import { type TaskInputComponent } from '../cache/index.js'
@@ -783,13 +783,20 @@ export interface CacheKeyDiff {
  */
 function loadEntryInputs(db: Database, entryHash: string): TaskInputComponent[] {
   const row = (db
-    .query('SELECT components FROM entry_inputs WHERE entry_hash = ?')
+    .query(
+      'SELECT components, l.files AS list FROM entry_inputs i LEFT JOIN file_lists l ON l.hash = i.files WHERE entry_hash = ?',
+    )
     .get(entryHash) ??
-    db.query('SELECT components FROM main.key_inputs WHERE hash = ?').get(entryHash)) as {
+    db
+      .query(
+        'SELECT components, l.files AS list FROM main.key_inputs i LEFT JOIN main.key_file_lists l ON l.hash = i.files WHERE i.hash = ?',
+      )
+      .get(entryHash)) as {
     components: string
+    list: Uint8Array | null
   } | null
   if (row === null) return []
-  return (JSON.parse(row.components) as [string, string, string][]).map(([kind, name, hash]) => ({
+  return joinKeyRows(row.components, row.list).map(([kind, name, hash]) => ({
     kind,
     name,
     hash,
