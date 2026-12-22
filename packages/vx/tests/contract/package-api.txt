@@ -100,6 +100,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   committedIn(dir: string): (abs: string) => boolean
   enumeratedAtMs: number | undefined
   ignoredOutputs: ReadonlySet<string>
+  underIgnoredOutput(rel: string): boolean
   setIgnored(root: string, paths: readonly string[]): void
   newFilesIgnored(dir: string): boolean
   answerNewFilesIgnored(dirs: readonly string[], ignored: (dir: string) => boolean): void
@@ -719,6 +720,8 @@ export interface AffectedChanges {
   untrackedIn?: ReadonlyMap<string, ReadonlySet<string>>
   untracked?: ReadonlySet<string>
   configTasks?: ReadonlyMap<string, ReadonlySet<string>>
+  movedGroups?: ReadonlyMap<string, ReadonlySet<string>>
+  removedTasks?: ReadonlyMap<string, readonly string[]>
   externalMoved?: ReadonlyMap<string, ReadonlySet<string>>
   workspaceKeyed?: string
   workspaceSandboxed?: string
