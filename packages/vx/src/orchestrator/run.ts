@@ -73,6 +73,7 @@ import {
   type SucceededOutcome,
   type TaskNode,
   type TaskOutcome,
+  RestoreDemoted,
   isDefaultBuild,
   isPassStatus,
 } from '../graph/index.js'
@@ -566,8 +567,7 @@ async function runOnBus(
       await release()
     }
     // A nested run is refused below with its own reason, holding nothing.
-    const outer = process.env[VX_RUN_WORKSPACE_ENV] || undefined
-    if (outer !== undefined && canonical(outer) === canonical(root)) return
+    if (ownRunTask(root) !== undefined) return
     // Heard from here, not only from the stop below: a signal between the
     // lock and that stop killed vx with the lock held (`holdSignals`).
     if (options.handleSignals ?? true) signals.held = holdSignals()
@@ -1867,7 +1867,14 @@ async function runOnBus(
               const probed = shortCircuit.preProbed.get(node.id)
               if (!unheld.has(node.id) || probed?.hit == null || stop.signal.aborted)
                 return undefined
-              return restoreAgain(argsOf(node, [], true, false), { ...probed, hit: probed.hit })
+              return restoreAgain(argsOf(node, [], true, false), {
+                ...probed,
+                hit: probed.hit,
+              }).catch((err: unknown) => {
+                // It runs instead: not from the entry that is gone.
+                if (err instanceof RestoreDemoted) shortCircuit.preProbed.delete(node.id)
+                throw err
+              })
             },
           }
         : {}),

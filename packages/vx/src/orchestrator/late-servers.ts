@@ -99,7 +99,8 @@ export async function lateServers(
   const open = new Set<Open>()
   for (const ask of asks) {
     if (probesAfterWrites(ask.under, args.workspaceRoot).size > 0) continue
-    if (!(await hitsAsItStands(args, cache, ask))) continue
+    // What fails here is said by the task whose key asks it again.
+    if (!(await hitsAsItStands(args, cache, ask).catch(() => false))) continue
     const answer = new Promise<readonly string[]>((resolve) => {
       open.add({ ...ask, left: new Set(ask.waitsOn), resolve })
     })

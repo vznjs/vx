@@ -113,3 +113,35 @@ it('every task a hit, one of them only on the remote', async () => {
     await rm(fixture.root, { recursive: true, force: true })
   }
 }, 30_000)
+
+it("a server's failing probe is its own failure, not the run's", async () => {
+  const fixture = await makeWorkspace('vx-held-probe-')
+  const app = await addProject(
+    fixture.root,
+    'app',
+    `export default { tasks: {
+      gen: { exec: { command: 'true' }, cache: false },
+      dev: { exec: { command: 'echo READY; exec sleep 30', persistent: { readyWhen: 'READY' } },
+        inputs: { files: [], runtime: ['cat probe'] } },
+      e2e: { dependsOn: ['dev', 'gen'], exec: { command: 'true' },
+        inputs: { files: [] }, outputs: { files: [] }, cache: true },
+      unit: { exec: { command: 'true' }, inputs: { files: [] }, outputs: { files: [] }, cache: true },
+    } }`,
+  )
+  const vx = async () => {
+    const { outcomes } = await run({
+      cwd: fixture.root,
+      tasks: ['e2e', 'unit'],
+      log: silentLogger(fixture),
+    })
+    return Object.fromEntries([...outcomes.values()].map((o) => [o.node.taskName, o.status]))
+  }
+  try {
+    await writeFile(path.join(app, 'probe'), 'v')
+    await vx()
+    await rm(path.join(app, 'probe'))
+    expect(await vx()).toMatchObject({ dev: 'failed', e2e: 'skipped', unit: 'cache-hit' })
+  } finally {
+    await rm(fixture.root, { recursive: true, force: true })
+  }
+}, 30_000)
