@@ -16,7 +16,7 @@ jobs:
         with: { bun-version: 1.4.5 }
       - run: |
           bun install --frozen-lockfile >/dev/null 2>&1; node packages/vx-sandbox/src/bin.mjs install 2>&1 | tail -1
-          git apply mac-probe/azure-kernel-trial.patch
+          for f in $(find -L node_modules/.bun/@anthropic-ai+sandbox-runtime*/ -path '*dist/utils/platform.js' | sort -u); do sed -i "s/includes('microsoft')/match(\/microsoft(?!-standard)\/)/" $f; grep -n 'microsoft(' $f; done
           mkdir -p ~/b; printf '#!/bin/sh\nexec bun %s/packages/vx/src/bin.ts "$@"\n' "$PWD" > ~/b/vx; chmod +x ~/b/vx; export PATH=~/b:$PATH
           bash mac-probe/emulated.sh "$PWD" 2>&1 | tail -90
           cd packages/vx; for f in grants observe hidden-reads lifecycle; do echo "## $f"; VX_REQUIRE_SANDBOX=1 timeout 150 bun test ./tests/sandbox-$f.unsafe.test.ts 2>&1 | grep -E "^\(fail\)|^ *[0-9]+ (pass|fail)"; done
