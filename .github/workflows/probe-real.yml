@@ -1,4 +1,4 @@
-# Temporary: real commits of public repositories built in turn with one cache.
+# Temporary: files a build leaves under vx and under the repository's own tool.
 name: probe-real
 
 on:
@@ -8,12 +8,36 @@ on:
 permissions: {}
 
 jobs:
-  clerk:
-    name: clerk
+  versus:
+    name: ${{ matrix.r.name }}
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 110
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        r:
+          - { name: shadcn-ui, url: 'https://github.com/shadcn-ui/ui', pm: pnpm, plug: turbo }
+          - { name: nuqs, url: 'https://github.com/47ng/nuqs', pm: pnpm, plug: turbo }
+          - { name: openapi-ts, url: 'https://github.com/hey-api/openapi-ts', pm: pnpm, plug: turbo }
+          - { name: scalar, url: 'https://github.com/scalar/scalar', pm: pnpm, plug: turbo }
+          - { name: trigger, url: 'https://github.com/triggerdotdev/trigger.dev', pm: pnpm, plug: turbo }
+          - { name: tldraw, url: 'https://github.com/tldraw/tldraw', pm: yarn, plug: turbo }
+          - { name: hono-middleware, url: 'https://github.com/honojs/middleware', pm: yarn, plug: turbo }
+          - { name: sanity, url: 'https://github.com/sanity-io/sanity', pm: pnpm, plug: turbo }
+          - { name: refine, url: 'https://github.com/refinedev/refine', pm: pnpm, plug: turbo }
+          - { name: remotion, url: 'https://github.com/remotion-dev/remotion', pm: bun, plug: turbo }
+          - { name: xyflow, url: 'https://github.com/xyflow/xyflow', pm: pnpm, plug: turbo }
+          - { name: heroui, url: 'https://github.com/heroui-inc/heroui', pm: pnpm, plug: turbo }
+          - { name: tanstack-query, url: 'https://github.com/TanStack/query', pm: pnpm, plug: nx }
+          - { name: typescript-eslint, url: 'https://github.com/typescript-eslint/typescript-eslint', pm: pnpm, plug: nx }
+          - { name: sentry-js, url: 'https://github.com/getsentry/sentry-javascript', pm: yarn, plug: nx }
+          - { name: ngxtension, url: 'https://github.com/ngxtension/ngxtension-platform', pm: pnpm, plug: nx }
+          - { name: analog, url: 'https://github.com/analogjs/analog', pm: pnpm, plug: nx }
+          - { name: spartan, url: 'https://github.com/spartan-ng/spartan', pm: pnpm, plug: nx }
+          - { name: storybook-addon, url: 'https://github.com/ng-primitives/ng-primitives', pm: pnpm, plug: nx }
+          - { name: rspack-examples, url: 'https://github.com/swc-project/pkgs', pm: pnpm, plug: turbo }
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -28,4 +52,10 @@ jobs:
       - name: Install
         run: bun install --frozen-lockfile
       - name: Probe
-        run: bash probe/clerk.sh
+        env:
+          TASKS: build
+          NAME: ${{ matrix.r.name }}
+          URL: ${{ matrix.r.url }}
+          PM: ${{ matrix.r.pm }}
+          PLUG: ${{ matrix.r.plug }}
+        run: bash probe/versus.sh "$NAME" "$URL" "$PM" "$PLUG"
