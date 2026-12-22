@@ -14,12 +14,12 @@ check() { $VX lock --check > "$OUT/c.log" 2>&1; r=$?; echo "$1: --check exit $r"
 one() { # $1: name
  link; $VX lock > "$OUT/lock-$1.log" 2>&1 || { echo "$1: lock refused"; tail -5 "$OUT/lock-$1.log" | cut -c1-300; return; }
  $G add -A; $G add -f .vx/*.lock .vx/workspace.ts; $G commit -q --no-verify -m "$1"; echo "$1: $(wc -c < .vx/projects.lock) bytes, $(git status --short | wc -l) files left"
- timeout "${BT:-900}" $VX run build --all > "$OUT/build-$1.log" 2>&1; echo "$1: build exit $?"; git checkout -q -f .; check "$1 after a build"
+ timeout "${BT:-900}" $VX run build --all > "$OUT/build-$1.log" 2>&1; echo "$1: build exit $?"; git checkout -q -f .; check "$1 after a build"; [ -n "${EXPLAIN:-}" ] && [ "$1" = native ] && { cat .vx/workspace.ts; cat packages/utils/vx.config.*; git status --short | head; git show --stat HEAD | tail -30; }
  F=$RUNNER_TEMP/fresh-$name-$1; rm -rf "${F:?}"; git -c advice.detachedHead=false clone -q "file://$W" "$F"; (cd "$F" || exit; [ "$plug" = nx ] || { link; check "$1 fresh clone, no install"; rm -rf node_modules; }; inst > "$OUT/i2.log" 2>&1; echo "  install $?"; git checkout -q -f .; link; check "$1 fresh clone, installed")
  rm -rf "${F:?}"
 }
 B=$(git rev-parse HEAD); printf 'node_modules\n' >> .git/info/exclude
 if [ -n "$plug" ]; then mkdir -p .vx; printf "import { %s } from '@vzn/vx-lockfile'\nimport { %s } from '@vzn/vx-migrate'\nexport default { plugins: [%s(), %s()] }\n" "$pm" "$plug" "$plug" "$pm" > .vx/workspace.ts; one keep; fi
 git reset -q --hard "$B"; git clean -fdxq -e node_modules -e .yarn; inst >> "$OUT/install.log" 2>&1; git checkout -q -f .; link
-bun "$V/vx-migrate/src/bin.ts" --native > "$OUT/init.log" 2>&1; echo "init exit $?"; one native
+bun "$V/vx-migrate/src/bin.ts" --native > "$OUT/init.log" 2>&1; echo "init exit $?"; [ -n "${EXPLAIN:-}" ] && { sed -E 's/\x1b\[[0-9;]*m//g' "$OUT/init.log" | cut -c1-500 | tail -60; }; one native
 true

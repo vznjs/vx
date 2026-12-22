@@ -16,39 +16,10 @@ jobs:
       contents: read
     strategy:
       fail-fast: false
-      max-parallel: 14
+      max-parallel: 12
       matrix:
         r:
-          - { name: trpc, url: 'https://github.com/trpc/trpc', pm: pnpm, plug: turbo }
-          - { name: ai, url: 'https://github.com/vercel/ai', pm: pnpm, plug: turbo }
-          - { name: payload, url: 'https://github.com/payloadcms/payload', pm: pnpm, plug: turbo }
-          - { name: medusa, url: 'https://github.com/medusajs/medusa', pm: pnpm, plug: turbo }
-          - { name: calcom, url: 'https://github.com/calcom/cal.com', pm: pnpm, plug: turbo }
-          - { name: supabase, url: 'https://github.com/supabase/supabase', pm: pnpm, plug: turbo }
-          - { name: clerk, url: 'https://github.com/clerk/javascript', pm: pnpm, plug: turbo }
-          - { name: strapi, url: 'https://github.com/strapi/strapi', pm: pnpm, plug: turbo }
-          - { name: query, url: 'https://github.com/TanStack/query', pm: pnpm, plug: turbo }
-          - { name: novu, url: 'https://github.com/novuhq/novu', pm: pnpm, plug: turbo }
-          - { name: langfuse, url: 'https://github.com/langfuse/langfuse', pm: pnpm, plug: turbo }
-          - { name: trigger, url: 'https://github.com/triggerdotdev/trigger.dev', pm: pnpm, plug: turbo }
-          - { name: astro, url: 'https://github.com/withastro/astro', pm: pnpm, plug: turbo }
-          - { name: vite, url: 'https://github.com/vitejs/vite', pm: pnpm, plug: turbo }
-          - { name: vue, url: 'https://github.com/vuejs/core', pm: pnpm, plug: turbo }
-          - { name: react-router, url: 'https://github.com/remix-run/react-router', pm: pnpm, plug: turbo }
-          - { name: storybook, url: 'https://github.com/storybookjs/storybook', pm: pnpm, plug: turbo }
-          - { name: babel, url: 'https://github.com/babel/babel', pm: pnpm, plug: turbo }
-          - { name: backstage, url: 'https://github.com/backstage/backstage', pm: pnpm, plug: turbo }
-          - { name: twenty, url: 'https://github.com/twentyhq/twenty', pm: pnpm, plug: turbo }
-          - { name: hono-mw, url: 'https://github.com/honojs/middleware', pm: pnpm, plug: turbo }
-          - { name: documenso, url: 'https://github.com/documenso/documenso', pm: pnpm, plug: turbo }
-          - { name: npm-cli, url: 'https://github.com/npm/cli', pm: pnpm, plug: turbo }
-          - { name: lerna, url: 'https://github.com/lerna/lerna', pm: pnpm, plug: turbo }
-          - { name: angular-eslint, url: 'https://github.com/angular-eslint/angular-eslint', pm: pnpm, plug: turbo }
-          - { name: opencode, url: 'https://github.com/sst/opencode', pm: pnpm, plug: turbo }
-          - { name: elysia, url: 'https://github.com/elysiajs/elysia', pm: pnpm, plug: turbo }
-          - { name: autumn, url: 'https://github.com/useautumn/autumn', pm: pnpm, plug: turbo }
-          - { name: better-auth, url: 'https://github.com/better-auth/better-auth', pm: pnpm, plug: turbo }
-          - { name: tldraw, url: 'https://github.com/tldraw/tldraw', pm: pnpm, plug: turbo }
+          - { name: angular-eslint, url: 'https://github.com/angular-eslint/angular-eslint', pm: pnpm, plug: nx }
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -64,8 +35,8 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Probe
         env:
-          N: 100
+          BT: 600
           EXPLAIN: 1
           NAME: ${{ matrix.r.name }}
           URL: ${{ matrix.r.url }}
-        run: bash probe/lockhist.sh "$NAME" "$URL"
+        run: bash probe/lockstate.sh "$NAME" "$URL"
