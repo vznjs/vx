@@ -238,7 +238,7 @@ that link re-granted the whole project past its `allow.read`.
 
 #### What SRT's config cannot carry
 
-`localBinding`, `unixSockets`, `machLookup`, `weakerNetworkIsolation` (its
+`localBinding`, `unixSockets`, `machLookup`, `machRegister`, `weakerNetworkIsolation` (its
 `trustd.agent` lookup) and `systemInfo` do not reach
 SRT as config, and neither does a `network` domain list. The first four exist as fields, but `sandbox-manager.js`
 (0.0.75, still 0.0.83) reads them off the config given to `initialize()` and never off

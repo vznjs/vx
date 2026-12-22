@@ -3978,6 +3978,8 @@ export default defineProject({
             // The browser's processes find each other through a service it offers.
             machRegister: ['org.chromium.*'],
           },
+          // It asks for the graphics card and goes on without it.
+          ignore: { machLookup: ['com.apple.windowmanager.*'], operations: ['iokit-open*'] },
           weakerNetworkIsolation: false,
           weakerWhenNested: false,
         },

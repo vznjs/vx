@@ -379,6 +379,7 @@ describe('computeTaskHash — what the config contributes', () => {
           write: ['/x'],
           systemInfo: ['hw.ncpu'],
           machLookup: ['com.x'],
+          machRegister: ['org.x.*'],
           pty: true,
           gitConfig: true,
           localBinding: true,
@@ -390,7 +391,14 @@ describe('computeTaskHash — what the config contributes', () => {
       DENY_FIELDS: ['exec.sandbox.deny', { network: ['example.com'] }],
       IGNORE_FIELDS: [
         'exec.sandbox.ignore',
-        { read: ['/x'], write: ['/x'], systemInfo: ['hw.ncpu'], network: ['example.com'] },
+        {
+          read: ['/x'],
+          write: ['/x'],
+          systemInfo: ['hw.ncpu'],
+          network: ['example.com'],
+          machLookup: ['com.x'],
+          operations: ['iokit-open*'],
+        },
       ],
     }
     for (const [set, [, values]] of Object.entries(nested)) {

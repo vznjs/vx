@@ -2878,7 +2878,7 @@ describe('reportableViolations', () => {
           config: resolveSandboxConfig({ ignore: { read: ['*'] } }, PROJ),
         }),
       ),
-    ).toEqual(['bun(1) deny(1) mach-lookup com.apple.x'])
+    ).toEqual(['bun(1) deny(1) iokit-open com.apple.x'])
   })
 
   it('drops a sibling whose name merely begins with the project', () => {

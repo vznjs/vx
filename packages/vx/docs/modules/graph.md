@@ -534,6 +534,12 @@ export interface SandboxFix { // the grants that would have allowed the denials
   network?: string[]
   systemInfo?: string[]
   machLookup?: string[]
+  /** macOS: services the task offered to its own processes. */
+  machRegister?: string[]
+  /** Unix sockets it opened. */
+  unixSockets?: string[]
+  /** It listened on a port of this machine. */
+  localBinding?: true
   withheld?: string[] // credential paths left out
 }
 
