@@ -114,7 +114,7 @@ export function cacheScopeEnvError(got: string): UserError {
 
 /** Why a run refuses this `VX_BASE_BRANCH`, or null. */
 export function baseBranchEnvRefusal(value: string): string | null {
-  return isBaseBranch(value) ? null : `VX_BASE_BRANCH ${BASE_BRANCH_RULE} (got ${value})`
+  return isBaseBranch(value) ? null : `VX_BASE_BRANCH ${BASE_BRANCH_RULE} (got ${String(value)})`
 }
 
 /** `baseBranch`: `VX_BASE_BRANCH`, else the workspace's; undefined lets git name it. */
