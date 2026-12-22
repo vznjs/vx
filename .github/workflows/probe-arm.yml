@@ -1,0 +1,22 @@
+name: probe-arm
+on:
+  push:
+    branches: [claude/project-thread-26gtby]
+    paths: ['.github/workflows/probe-arm.yml']
+permissions:
+  contents: read
+jobs:
+  arm:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; sudo apt-get update >/dev/null; sudo apt-get install -y bubblewrap socat strace ripgrep >/dev/null; npm install -g bun@1.4.5 >/dev/null; bun install --ignore-scripts | tail -1; uname -m
+      - run: |
+          git config --global user.name a; git config --global user.email a@a
+          echo "=== truncate"; bash probe/truncate-refused.sh "$PWD"
+          cd packages/vx; export VX_REQUIRE_SANDBOX=1; mkdir -p /tmp/o
+          ls tests/*sandbox*.unsafe.test.ts tests/observe-helper.unsafe.test.ts tests/kill-tree*.test.ts tests/*measure*.test.ts tests/runner.test.ts tests/warm-shell.test.ts | xargs -P 4 -I{} sh -c 'timeout 600 bun test --timeout 60000 ./{} > /tmp/o/$(basename {}) 2>&1'
+          grep -ahE "^ *[0-9]+ (pass|skip|fail)$" /tmp/o/* | awk '{a[$2]+=$1}END{for(k in a)print k,a[k]}'
+          grep -a "^(fail)" /tmp/o/* | sort -u | cut -c1-230
+          echo "=== errors"; grep -ahE -A14 "^(error|SyntaxError)" /tmp/o/* | cut -c1-220 | head -300

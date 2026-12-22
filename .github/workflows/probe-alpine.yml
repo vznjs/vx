@@ -2,6 +2,7 @@ name: probe-alpine
 on:
   push:
     branches: [claude/project-thread-26gtby]
+    paths: ['.github/workflows/probe-alpine.yml']
 permissions:
   contents: read
 jobs:
