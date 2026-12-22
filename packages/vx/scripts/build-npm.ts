@@ -270,14 +270,14 @@ function binPaths(bin: unknown): unknown {
 }
 
 /** The registry keeps this many characters of a README and drops the rest. */
-export const NPM_README_MAX = 65_536
+const NPM_README_MAX = 65_536
 
 /**
  * A README as npm can show it: whole when it fits, else its first sections
  * and a link to each other one on the package's page of the site (npm cut
  * vx-migrate's in the middle of a sentence, 2026-12-22).
  */
-export function npmReadme(text: string, page: string): string {
+function npmReadme(text: string, page: string): string {
   if (text.length <= NPM_README_MAX) return text
   const [head = '', ...sections] = text.split(/^(?=## )/m)
   const link = (section: string): string => {

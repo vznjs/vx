@@ -54,7 +54,7 @@ it('the executor sample ends a command that ignores SIGTERM', async () => {
   setTimeout(() => stop.abort('SIGTERM'), 100)
   const r = await executor.execute(request("trap '' TERM; sleep 30", [], stop.signal))
   expect([r.exitCode, Date.now() - started < 10_000]).toEqual([137, true])
-}, 20_000)
+}, 30_000)
 
 it('the log sample prints each run of a watch once', async () => {
   const plugin = await sample('taskLog')

@@ -25,8 +25,11 @@ function entries(): string[] {
     const pkg = JSON.parse(readFileSync(path.join(ROOT, 'packages', dir, 'package.json'), 'utf8'))
     if (pkg.private === true) continue
     // `./testing` serves the workspace's own tests and never ships.
-    for (const [sub, target] of Object.entries(pkg.exports as Record<string, { types: string }>))
-      if (sub !== './testing') out.push(path.join(ROOT, 'packages', dir, target.types))
+    // A data file (`./schemas/*`, `./package.json`) is exported as its own path.
+    for (const [sub, target] of Object.entries(
+      pkg.exports as Record<string, string | { types: string }>,
+    ))
+      if (sub !== './testing' && typeof target !== 'string') out.push(path.join(ROOT, 'packages', dir, target.types))
   }
   return out
 }
