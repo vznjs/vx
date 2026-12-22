@@ -1,8 +1,6 @@
 name: probe-mac
 on:
-  push:
-    branches: [claude/project-thread-26gtby]
-    paths: ['.github/workflows/probe-mac.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
