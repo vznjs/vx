@@ -1749,6 +1749,7 @@ export interface ComputeHashArgs {
   hashCache?: HashCache
   captureInto?: TaskInputComponent[] // filled at each fold site inside `cache.key()`; no effect on the hash
   probesAfterWrites?: ReadonlySet<string> // orchestrator.md: these tasks' probes are answered per task (`runtimeScope`)
+  closure?: DependencyClosure // the run's: every task below, for an executor that ships them
 }
 
 export async function computeTaskHash(args: ComputeHashArgs): Promise<string>
@@ -1956,8 +1957,8 @@ INPUT CLOSURE, where asking the local index what the group produced
 returns an empty list.
 
 Locally that is invisible: the members' outputs are already on disk,
-put there by their own tasks. Remotely it is fatal — that list IS the
-input root, so `dependsOn: ['install']` shipped a worker an action
+put there by their own tasks. Remotely it is fatal, as that list is what
+the worker gets, so `dependsOn: ['install']` shipped a worker an action
 containing none of what `install` chains.
 
 `expandGroupUpstream` walks a group's `TaskOutcome.groupUpstream`
@@ -1968,9 +1969,9 @@ recursion per level threw `RangeError` into the consumer), expanding a
 group reached along two paths once (a group `build` whose `^build`
 meets a package diamond read its members once per path, doubling per
 layer), and de-duplicating by task id.
-The expansion is never folded: it reaches the executor as
-`CacheKeyInput.upstreamGraft` → `TaskInputs.upstream`, while the key
-still folds only the group's roll-up hash, so no existing entry moves.
+The expansion is never folded: the executor gets it as
+`TaskInputs.upstream` (`closureOf`, [dependency-closure.ts](#srcorchestratordependency-closurets--what-a-worker-needs-of-the-tasks-below)),
+while the key folds only the group's roll-up hash.
 
 ### The key filter does not filter the input closure
 
@@ -2459,7 +2460,8 @@ export function terminalHolders(nodes: Map<string, TaskNode>, tty: boolean): Set
 export interface Placements {
   executors: Map<string, TaskExecutor> // every placed task → the executor that took it
   remoteOnlyNoop: Set<string> // `remote: 'only'` tasks no remote executor took
-  belowNoop: Set<string> // tasks that depend on one of those, directly or through others: none saves
+  belowNoop: Set<string> // tasks placed here that depend on one whose outputs never land here: none saves
+  belowRemoteOnly: Set<string> // tasks a remote executor took that depend on a `remoteOnly` one: given back, none saves
   remoteOnly: Set<string> // `remote: 'only'` tasks a remote executor took
   servers: Map<string, TaskNode[]> // task on a `servers` executor → the persistent tasks it starts there
   carried: Set<string> // persistent tasks every dependant carries: never started here
@@ -3056,6 +3058,7 @@ export interface PreparedRun {
   keepRunEntry: ((name: string, bytes: Uint8Array) => Promise<boolean>) | undefined // keep run bytes in the writing remotes (run-store.ts); undefined when none writes
   nodes: Map<string, TaskNode> // empty if `empty !== null`
   keyOnly: ReadonlyMap<string, TaskNode> // what --exclude-dependencies keyed but did not schedule
+  excluded: ReadonlyMap<string, TaskOutcome> // those tasks as a dependant reads them: skipped, with the key they would have
   /**
    * Requested specs that matched NO project — a typo, or a stray
    * positional from an `=`-only flag written with a space. Non-empty
@@ -4591,23 +4594,30 @@ See [`design/download-policy-cas-cache-2026-08.md`](../design/download-policy-ca
 ```ts
 export type DownloadMode = 'eager' | 'deferred' | 'never'
 
-export function deferralEligibility(nodes: Map<string, TaskNode>): Map<string, string> // ineligible id → why
+export function deferralEligibility(
+  nodes: Map<string, TaskNode>,
+  cleanOutputs?: boolean, // the workspace's `outputs.clean` default
+): Map<string, string> // ineligible id → why
 export function resolveDownloadModes(args: {
   nodes: Map<string, TaskNode>
   policy: 'all' | 'toplevel' | 'none'
   localPlaced: (id: string) => boolean // placed on a local executor — it writes in place
   remoteOnly: ReadonlySet<string> // `exec.remote: 'only'`
+  executors?: ReadonlyMap<string, object> // what each task is placed on
+  cleanOutputs?: boolean | undefined
 }): { modeOf: Map<string, DownloadMode>; downgrades: Map<string, string> }
 ```
 
 - `resolveDownloadModes` — per task, in this order: `never` for
   `exec.remote: 'only'`; `eager` for policy `all` or a locally-placed
-  task; `eager` for a requested or surfaced task under `toplevel`;
-  `eager` for an ineligible producer, with the reason in `downgrades`
-  (what `--dry` prints); else `deferred`. Groups get no mode. Under
+  task; `eager` under `toplevel` for a requested task, and for the ones a
+  requested group stands for (its own project's, and one its `dependsOn`
+  names in another); `eager` for an ineligible producer, or one a task on
+  another remote executor builds on, with the reason in `downgrades` (what
+  `--dry` prints); else `deferred`. Groups get no mode. Under
   `all` neither a run nor `--dry` asks it: every task is eager, and no
   per-task map says so.
-- `deferralEligibility(nodes)` → ineligible ids mapped to the reason.
+- `deferralEligibility(nodes, cleanOutputs)` → ineligible ids mapped to the reason.
 
 ### The gate
 
@@ -4618,7 +4628,7 @@ producer's outputs on disk — then its key differs by whether the bytes
 arrived. Ineligible producers run `eager`; a refusal would break a
 working build, so the gate is a DOWNGRADE, never an error.
 
-Four ways to be ineligible, each conservative in the direction that
+Six ways to be ineligible, each conservative in the direction that
 matters:
 
 - a same-project reader whose input-glob static prefix can overlap one of
@@ -4629,7 +4639,11 @@ matters:
   shell command's reads cannot be bounded, and deferral SKIPS the output
   clean, so a stale prior build is exactly what it would sample;
 - any task declaring `inputs.workspaceFiles` (boundary-free);
-- the producer declaring `outputs.workspaceFiles` (root-anchored).
+- the producer declaring `outputs.workspaceFiles` (root-anchored);
+- the producer declaring `outputs.clean: false`: a later fetch replaces the
+  folder its files are added to;
+- one of two tasks that write the same outputs: later fetches land in no
+  order.
 
 A leading wildcard yields prefix `.` and reaches everything; a task with
 empty `inputs.files` counts as reading its whole project. A task with
@@ -4669,7 +4683,7 @@ fetches them when a locally-placed task turns out to need them.
 ```ts
 export interface DeferredEntry {
   materialize: () => Promise<void> // fetches the producer's outputs into its project dir
-  hash: string
+  hash?: string // absent: fetched for the task that needs it, saved under no key
   entry: { taskId: string; command: string; durationMs: number; stdout: string }
 }
 
@@ -4733,6 +4747,53 @@ memoisation (two consumers, one fetch), convergence to a local hit,
 never-clean, fail-loud, `--fail-fast`, and a producer
 50,000 tasks below its consumer. `tests/deferred-output-empty.test.ts` — the
 empty-fetch warning.
+
+## `src/orchestrator/dependency-closure.ts` — what a worker needs of the tasks below
+
+### Purpose
+
+A command run here finds the outputs of every task below it on disk, and
+the sources its key folds through them. A worker has only what the request
+names, so an executor that ships its inputs is given both.
+
+### Public surface
+
+```ts
+export interface FoldedInputs {
+  readonly taskId: string
+  readonly files: readonly InputFile[]
+}
+export class DependencyClosure {
+  settle(outcome: TaskOutcome): void
+  isExcluded(id: string): boolean
+  of(upstream: readonly TaskOutcome[]): TaskOutcome[]
+  foldedInputs(args: ComputeHashArgs): Promise<FoldedInputs[]>
+  moved(
+    args: ExecuteArgs,
+    folded: readonly FoldedInputs[],
+    ran: boolean,
+  ): Promise<MovedInput | undefined>
+}
+```
+
+- `of(upstream)`: every task below, each after its own dependencies, so where
+  two write one file the later one's lands last. Read from the run's settled
+  tasks: a hit is taken before its own dependencies end. A task
+  `--exclude-dependencies` left out is there with what this disk holds.
+- `foldedInputs(args)`: the input files of each task the key folds, listed
+  once a run. The same list goes to every dependant, so an executor can send
+  it once.
+- `moved(args, folded, ran)`: one of those files written since its task's key
+  was taken. Asked once of each list before its first use, and once after the
+  first task given it ran. Either way nothing built on it is saved.
+
+An executor with `capabilities.dependencyOutputs` gets its direct
+dependencies alone, with no outputs and no `folded`: its workers bring them.
+
+### Tests
+
+`tests/far-executor.test.ts`: an executor whose machine is a folder built
+from the request alone.
 
 ## `src/orchestrator/trailing-outputs.ts` — outputs that come after their task
 

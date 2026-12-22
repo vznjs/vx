@@ -812,6 +812,7 @@ export interface ExecuteRequest {
   readonly outputs: {
     readonly files: readonly string[]
     readonly workspaceFiles: readonly string[]
+    readonly nestedDirs?: readonly string[]
   }
   readonly command: string
   readonly forwardArgs: readonly string[]
@@ -845,6 +846,7 @@ export interface ExecuteResult extends RunResult {
   readonly changed?: readonly string[]
   readonly outputsMissing?: readonly string[]
   readonly outputsMissingFacts?: OutputsMissingFacts
+  readonly replayed?: { readonly ranMs?: number }
   readonly where?: string
   readonly queuedMs?: number
   readonly deadServers?: readonly {
@@ -2395,6 +2397,7 @@ export interface PreparedRun {
   keepRunEntry: ((name: string, body: Blob) => Promise<boolean>) | undefined
   nodes: Map<string, TaskNode>
   keyOnly: ReadonlyMap<string, TaskNode>
+  excluded: ReadonlyMap<string, TaskOutcome>
   unresolvedTasks: readonly string[]
   declaredElsewhere: readonly string[]
   projects: ReadonlyMap<string, ProjectEntry>
@@ -3846,6 +3849,11 @@ export interface TaskInputs {
     readonly taskId: string
     readonly hash: string
     readonly outputs: readonly string[]
+    readonly indirect?: true
+  }>
+  readonly folded?: ReadonlyArray<{
+    readonly taskId: string
+    readonly files: readonly InputFile[]
   }>
   readonly configDigest: string
 }

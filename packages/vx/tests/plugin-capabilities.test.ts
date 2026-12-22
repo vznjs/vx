@@ -1047,12 +1047,16 @@ describe('executor capability — end-to-end via run()', () => {
       expect(inputs.upstream).toEqual([
         { taskId: 'pkg-a#codegen', hash: codegen!.hash!, outputs: ['pkg-a/gen.txt'] },
       ])
+      expect(inputs.folded!.map((l) => [l.taskId, l.files.map((f) => f.path)])).toEqual([
+        ['pkg-a#codegen', ['src.txt'].map((f) => `pkg-a/${f}`)],
+      ])
       expect(inputs.configDigest).toMatch(/^[0-9a-f]+$/)
       // Core keys no package file: nothing beside the listed inputs.
       expect(Object.keys(inputs).sort()).toEqual([
         'configDigest',
         'env',
         'files',
+        'folded',
         'runtime',
         'upstream',
         'workspaceRuntime',

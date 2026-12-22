@@ -58,9 +58,16 @@ export async function saveVerdict(
     const materialize =
       ran.result.outputs?.kind === 'deferred' ? ran.result.outputs.materialize : undefined
     if (materialize === undefined) return { kind: 'defer', keyed: false }
-    const keyed = (await keyStillTrue(m, ran.result, check)) && (await noServerDied(m))
+    const keyed =
+      (await keyStillTrue(m, ran.result, check)) &&
+      (await upstreamOutputsHeld(m, check)) &&
+      (await upstreamInputsHeld(m, check)) &&
+      (await noServerDied(m))
     return { kind: 'defer', materialize, keyed }
   }
+  // Saved or not, a dependant that runs here needs the files.
+  if (passed && ran.result.outputs?.kind === 'deferred')
+    return { kind: 'defer', materialize: ran.result.outputs.materialize, keyed: false }
   if (
     passed &&
     policy.save &&

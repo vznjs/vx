@@ -291,13 +291,6 @@ export interface CacheKeyInput {
   workspaceRoot: string
   upstreamHashes: string[]
   upstreamIds?: ReadonlyMap<string, string> // (Tier 3) hash → upstream task id, capture-NAMING only (not folded)
-  // The dependency closure with group tasks expanded, for an executor that
-  // ships inputs; never folded.
-  upstreamGraft?: ReadonlyArray<{
-    readonly taskId: string
-    readonly hash: string
-    readonly projectDir: string
-  }>
   forwardArgs?: readonly string[] // CLI args after `--`
   fileHashes?: ReadonlyMap<string, string> // (v20) abs path → git blob OID; mapped paths skip hashFile
   pluginParts?: ReadonlyArray<readonly [name: string, value: string]> // `key` stage parts; folded as `plugin:<n>`
@@ -358,7 +351,7 @@ export interface CacheStats {
 // an unchanged key, or when the container changes); SCHEMA_VERSION
 // gates the SQLite schema, and a bump drops every table — which is why
 // the first run after one says so and names `vx cache clean`.
-export const CACHE_VERSION = 'vx-cache-v56' // key-fold.ts
+export const CACHE_VERSION = 'vx-cache-v57' // key-fold.ts
 // An input gone between its listing and its hash folds as this, never an
 // identity a file has (A-55); absentOr maps ENOENT/ENOTDIR to it.
 export const ABSENT_INPUT = 'absent' // key-fold.ts
@@ -827,7 +820,7 @@ Outputs` additionally refuses when the archive cannot produce an output
 
 ### `CACHE_VERSION` / `SCHEMA_VERSION`
 
-`CACHE_VERSION` is currently `'vx-cache-v56'`; `SCHEMA_VERSION` is
+`CACHE_VERSION` is currently `'vx-cache-v57'`; `SCHEMA_VERSION` is
 `'v61'`. Bump `CACHE_VERSION` when:
 
 - A new field is added to the cache KEY derivation (folded inside

@@ -10,11 +10,12 @@ import type {
 import os from 'node:os'
 import path from 'node:path'
 import { atOrUnder, dependencyReads, sandboxRequestFor, toRealPath } from '../sandbox/index.js'
-import { grantPrefix, normalizeBunGlob } from '../util/index.js'
+import { grantPrefix, normalizeBunGlob, relPosix } from '../util/index.js'
 import type { MissRun } from './miss-run.js'
 import { serverSpec } from './task-process.js'
 import { describeTaskInputs } from './task-hash.js'
 import { hashArgsOf } from './execute-args.js'
+import { movedUpstreamOutput } from './input-recheck.js'
 
 export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteRequest> {
   const { args, policy, stream, secrets } = m
@@ -37,6 +38,18 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
   // restored; one that set its define ran the next task with it.
   const own = <T extends object>(v: T): T =>
     local ? v : Object.freeze(Array.isArray(v) ? ([...v] as T) : { ...v })
+  const nestedDirs = (args.outputNestedDirs ?? args.nestedProjectDirs).map((d) =>
+    relPosix(node.projectDir, d),
+  )
+  // An input or a dependency's output written since a key was taken: what the
+  // command builds is not what the key names, so an executor's own record
+  // keeps nothing of it either.
+  const unsaved =
+    policy.unsaved ||
+    (!local && policy.cacheable && movedUpstreamOutput(args) !== undefined) ||
+    (m.inputs.described !== undefined && m.inputs.described.hash !== m.hash) ||
+    (m.inputs.inputs?.folded !== undefined &&
+      (await args.run.closure?.moved(args, m.inputs.inputs.folded, false)) !== undefined)
   const base: ExecuteRequest = {
     taskId: node.id,
     ...(m.attempt > 1 ? { attempt: m.attempt } : {}),
@@ -63,7 +76,7 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
     ...(policy.timeout !== undefined ? { timeoutMs: policy.timeout } : {}),
     ...(m.inputs.inputs !== undefined ? { inputs: m.inputs.inputs } : {}),
     ...(policy.cacheable ? { cacheKey: m.hash } : {}),
-    ...(policy.unsaved ? { unsaved: true } : {}),
+    ...(unsaved ? { unsaved: true } : {}),
     ...(policy.remoteOnly ? { remoteOnly: true } : {}),
     ...(node.platform !== undefined ? { platform: node.platform } : {}),
     ...(node.worker !== undefined ? { worker: node.worker } : {}),
@@ -72,7 +85,11 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
     // `--force`/`--no-cache` reach a remote executor's private record
     // through this flag: the policy gates only cover vx's OWN cache.
     ...(policy.refresh ? { refresh: true } : {}),
-    outputs: { files: own(policy.outputs), workspaceFiles: own(policy.wsOutputs) },
+    outputs: {
+      files: own(policy.outputs),
+      workspaceFiles: own(policy.wsOutputs),
+      ...(nestedDirs.length > 0 ? { nestedDirs: own(nestedDirs) } : {}),
+    },
     ...(args.terminal === true ? { terminal: true as const } : {}),
     ...(args.servers === undefined
       ? {}

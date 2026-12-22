@@ -660,7 +660,7 @@ describe('computeTaskHash — the host values a key sees', () => {
         },
       ),
     })
-    expect(k).toBe('981c406b1fdb59fa')
+    expect(k).toBe('70347338844a1421')
   })
 })
 

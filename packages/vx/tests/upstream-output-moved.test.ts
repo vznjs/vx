@@ -633,3 +633,35 @@ it('a task that rewrites an output after its reader was saved costs that entry n
   expect((await go()).ok).toBe(true)
   expect(await readFile(path.join(marks, 'ran'), 'utf8')).toBe('x\n')
 }, 30_000)
+
+// The first writer's stamp of a file is from before the second one wrote it.
+it('a task after two writers of one file is saved, and not when that file moves', async () => {
+  const shared = path.join(root, '.vx/workspace.ts')
+  await writeFile(shared, 'export default { run: { rules: { exclusiveOutputs: false } } }')
+  await addProject(root, 'app', {
+    config: `const slow = 'if [ -f ${marks}/move ]; then echo edited > dist/o; fi'
+      export default { tasks: {
+        build: { exec: { command: 'mkdir -p dist && cat src/a > dist/o' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true },
+        stamp: { dependsOn: ['build'], exec: { command: 'echo stamped >> dist/o' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true },
+        use: { dependsOn: ['build', 'stamp'], exec: { command: 'cat dist/o; ' + slow },
+          inputs: { files: ['src/**', 'package.json'] }, outputs: { files: [] }, cache: true },
+    } }`,
+    files: { 'src/a': 'A\n' },
+  })
+  await writeFile(path.join(root, '.gitignore'), '.vx/cache/\ndist\n')
+  const use = async () => {
+    const r = await run({ cwd: root, tasks: ['use'], log: logger })
+    expect(r.ok).toBe(true)
+    return r.outcomes.find((o) => o.node.id.endsWith('app#use'))!
+  }
+  expect((await use()).cache?.saved).toBe(true)
+  expect((await use()).status).toBe('cache-hit')
+  expect(status.filter((l) => l.includes('changed while it ran'))).toEqual([])
+
+  await writeFile(path.join(root, 'packages/app/package.json'), '{"name":"app","v":1}')
+  await writeFile(path.join(marks, 'move'), '')
+  expect((await use()).cache?.saved).not.toBe(true)
+  expect(status.join('\n')).toContain('app#stamp changed while it ran')
+})

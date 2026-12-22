@@ -143,27 +143,20 @@ export class OutputGuard {
   async prepare(attempt: number, held?: ReadonlyMap<string, string>): Promise<void> {
     const { args, policy, cleanArgs, wsCleanArgs } = this
     const { node } = args
-    const { outputs, wsOutputs, additive, write, cleans, deferred, keepOutputs, retryCanFollow } =
-      policy
-    // A deferred task's outputs are deliberately NOT coming, so wiping the
-    // tree would replace a stale build with nothing at all. The eligibility
-    // gate guarantees no key in this run can see what stays behind, and the
-    // summary names every deferred task so `dist/` is not silently stale.
+    const { outputs, wsOutputs, additive, write, cleans, keepOutputs, retryCanFollow } = policy
+    // A deferred task (`--cache-download`) cleans too: its files stay remote,
+    // and what stayed here would be the last build's beside a green run.
     // The first attempt under `clean: false` finds its last outputs (tsc's
     // `.tsbuildinfo`), unless part of them is gone (`halfGone`).
     // An uncached task cleans too: its outputs are its own, not the cache's.
     // An additive one never cleans by glob (its upstream's files are there):
     // its retry removes what the failed attempt added, whatever the cache
     // policy, as an exclusive task's clean does.
-    const stamps = additive && (write || cleans) && !deferred
-    const clean =
-      cleans &&
-      !additive &&
-      !deferred &&
-      !(keepOutputs && attempt === 1 && !(await this.halfGone()))
+    const stamps = additive && (write || cleans)
+    const clean = cleans && !additive && !(keepOutputs && attempt === 1 && !(await this.halfGone()))
     this.committedKept = []
     if (attempt > 1) this.putBackFound()
-    if (cleans && !deferred && held !== undefined) {
+    if (cleans && held !== undefined) {
       // The key folded what git holds for these, not the bytes an earlier
       // build left: the command starts from it, as on a clean checkout, so
       // one that reads or appends to them saves what that checkout builds.
@@ -173,7 +166,7 @@ export class OutputGuard {
         [...held.keys()].map((f) => relPosix(node.projectDir, f)),
       )
     }
-    if (attempt === 1 && cleans && !deferred) await this.clearLaterWriters()
+    if (attempt === 1 && cleans) await this.clearLaterWriters()
     if (stamps && attempt === 1) await this.clearEarlierRun()
     if (stamps && outputs.length > 0) {
       const endStamp = span('miss: stamp outputs')
@@ -216,7 +209,7 @@ export class OutputGuard {
         cleanArgs.committed,
         this.committedBefore,
       )
-    } else if (keepOutputs && write && !deferred && outputs.length > 0) {
+    } else if (keepOutputs && write && outputs.length > 0) {
       this.committedBefore = this.checkCommitted(
         node.projectDir,
         retryCanFollow
@@ -263,7 +256,7 @@ export class OutputGuard {
         wsCleanArgs.committed,
         this.wsCommittedBefore,
       )
-    } else if (keepOutputs && write && !deferred && wsOutputs.length > 0) {
+    } else if (keepOutputs && write && wsOutputs.length > 0) {
       this.wsCommittedBefore = this.checkCommitted(
         args.run.workspaceRoot,
         retryCanFollow

@@ -152,7 +152,10 @@ A worker starts empty: no `node_modules`. Make the install a task that runs **on
 ```ts title="vx.config.ts" mark={3}
 install: {
   exec: { command: 'npm ci', remote: 'only' },
-  inputs: { files: ['package.json', 'bun.lock', 'packages/*/package.json'] },
+  inputs: {
+    files: ['package.json', 'package-lock.json'],
+    workspaceFiles: ['packages/*/package.json'],
+  },
   outputs: { files: ['node_modules/**'] },
   cache: true,
 },
@@ -295,19 +298,22 @@ The connection options (`endpoint`, `headers`, TLS, timeouts, `chunkBytes`) are 
 | `'only'` | runs only on the pool; here it does nothing. Needs `cache: true` |
 
 `exec.remote` is never in the cache key: the same task hits the same entry wherever it ran.
+`platform` is in the key of every task that may go to the pool: a new image runs each of them once.
 
 ### What always stays here
 
 - A task with no `cache: true`: it has no described inputs to send.
 - A dev server (`exec.persistent`) and everything that depends on it: a worker cannot reach its port.
 - A sandboxed task (`exec.sandbox`) and its dependants: workers do not enforce the sandbox.
+- A task that fixes its own sources (`eslint --fix`) should stay too: give it `exec.remote: false`, or the fix stays on the worker.
 - A task whose key reads a tool's version (`inputs.runtime`, `inputs.workspaceRuntime`): the answer is this machine's.
 
 ### What a worker gets
 
-- The files `inputs` lists, plus the outputs of the tasks it depends on.
+- The files `inputs` lists, and the outputs of every task below it, however deep.
+- The sources its key covers through those tasks, so a library used from `src` is there.
 - `exec.env.define` values, and `inputs.env` names that are also in `exec.env.passThrough`.
-- `FORCE_COLOR` and `NO_COLOR`, so its output matches a local run.
+- `CI`, `FORCE_COLOR` and `NO_COLOR`, so it behaves and prints like a local run.
 - Nothing else: not `PATH`, not `HOME`, no other variable.
 
 ### What happens when
@@ -316,7 +322,7 @@ The connection options (`endpoint`, `headers`, TLS, timeouts, `chunkBytes`) are 
 - No worker starts a task within `queueTimeoutMs`: it runs here. An `'only'` task fails instead.
 - A dropped connection: vx re-attaches to the running task instead of starting it again.
 - A task already run on the pool with the same key: vx skips the worker and replays the result.
-- Uploads go in chunks of 65535 bytes (about 64 KB); `chunkBytes` changes it. A larger size that stalls retries once at 64 KB.
+- Uploads go in chunks of 65535 bytes (about 64 KB); `chunkBytes` changes it. An upload that stops moving is sent again on its own connection.
 
 Every wire detail: [`@vzn/vx-reapi`](../../plugins/vx-reapi/).
 

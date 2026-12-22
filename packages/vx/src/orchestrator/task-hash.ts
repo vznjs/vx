@@ -46,6 +46,7 @@ import {
   keysSorted,
   lstatOrAbsent,
   memoParts,
+  outputMatcher,
   relPosix,
   secretMask,
   span,
@@ -57,7 +58,8 @@ import {
 import { VERSION } from '../version.js'
 import { outputsLeft } from './run-report.js'
 import { taskTimeoutMs, timeoutOwner } from './task-process.js'
-import { expandGroupUpstream, filterUpstreamHashes } from './upstream.js'
+import type { DependencyClosure } from './dependency-closure.js'
+import { closureOf, expandGroupUpstream, filterUpstreamHashes } from './upstream.js'
 
 /**
  * Per-run memos for what does not change across tasks:
@@ -155,7 +157,13 @@ export interface ComputeHashArgs {
    * after its upstream ran, never from the run's shared memo.
    */
   probesAfterWrites?: ReadonlySet<string> | undefined
+  /** The run's tasks below this one, for what an executor is handed; never folded. */
+  closure?: DependencyClosure | undefined
 }
+
+/** The tasks whose outputs a command here finds on disk. */
+const upstreamOf = (args: ComputeHashArgs): TaskOutcome[] =>
+  args.closure?.of(args.upstream) ?? closureOf(args.upstream, () => undefined)
 
 /** A key derivation whose throw is the task's `KeyFailed`: its command never ran. */
 export async function keyOf<T>(derived: Promise<T>): Promise<T> {
@@ -471,6 +479,8 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
   describedAt: number
   /** Lists `inputs.upstream` with a non-cacheable upstream's outputs on disk; before any read of it. */
   readUpstream: () => Promise<void>
+  /** `inputs.upstream` of the dependencies alone, for an executor that lists outputs where it runs a task. */
+  upstreamKeys: () => TaskInputs['upstream']
   /** An input file the key did not fold that exists now (see `addedInput`). */
   added: (vxOwn?: (abs: string) => boolean, quick?: boolean) => string | undefined
   /** The fold up to the files (`foldHead`), for a fold memo's probe. */
@@ -538,22 +548,29 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
     }
     return fact
   })
-  // Groups expanded: this describes the input root, not the key, and a group
-  // produces nothing (`CacheKeyInput.upstreamGraft`). Sorted by hash, so it is
-  // independent of declaration order.
-  const graft = [...(input.upstreamGraft ?? [])].sort((a, b) =>
-    a.hash < b.hash ? -1 : a.hash > b.hash ? 1 : 0,
-  )
   // Output lists from the local index, one SELECT for every upstream entry. A
   // non-cacheable upstream has no entry: its list is its declared outputs on
   // disk now (`readUpstream`); left empty, a remote executor shipped the
   // dependant without them and saved the result. Read on first access: the
   // local floor never reads it.
-  const listUpstream = (onDisk?: ReadonlyMap<string, string[]>): TaskInputs['upstream'] => {
+  // Every task below, not what `inputs.tasks` selects: that says which keys
+  // fold, `dependsOn` what a task may read.
+  const listUpstream = (
+    below: readonly TaskOutcome[] = upstreamOf(args),
+    onDisk?: ReadonlyMap<string, string[]>,
+  ): TaskInputs['upstream'] => {
+    const graft = below.flatMap((u) =>
+      u.hash === undefined
+        ? []
+        : [{ taskId: u.node.id, hash: u.hash, projectDir: u.node.projectDir }],
+    )
+    const direct = new Set(expandGroupUpstream(args.upstream).map((u) => u.node.id))
     const rows = args.cache.memo.loadOutputFilesBatch(graft.map((g) => g.hash))
     return graft.map((g) => {
+      const found = onDisk?.get(g.taskId)
       const outputs =
-        onDisk?.get(g.taskId) ??
+        // None found of a task left out of the run: its entry may name some.
+        (found !== undefined && (found.length > 0 || !rows.has(g.hash)) ? found : undefined) ??
         // Resolved, as an empty folder's row ends in a slash.
         (rows.get(g.hash) ?? []).map((r) =>
           relPosix(
@@ -563,14 +580,23 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
               : path.join(g.projectDir, r.path),
           ),
         )
-      return { taskId: g.taskId, hash: g.hash, outputs }
+      return {
+        taskId: g.taskId,
+        hash: g.hash,
+        outputs,
+        ...(direct.has(g.taskId) ? {} : { indirect: true as const }),
+      }
     })
   }
   let upstream: TaskInputs['upstream'] | undefined
   const readUpstream = async (): Promise<void> => {
     if (upstream !== undefined) return
-    const uncached = expandGroupUpstream(args.upstream).filter(
-      (u) => u.hash !== undefined && u.node.config.cache !== true,
+    const below = upstreamOf(args)
+    // One left out of the run has its last build here, under whatever key.
+    const uncached = below.filter(
+      (u) =>
+        u.hash !== undefined &&
+        (u.node.config.cache !== true || args.closure?.isExcluded(u.node.id) === true),
     )
     // No nested project is cut out: each file found is on this disk, where
     // a local run of the dependant reads it too.
@@ -582,7 +608,7 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
         ),
       ),
     )
-    upstream ??= listUpstream(onDisk)
+    upstream ??= listUpstream(below, onDisk)
   }
   // A listing from the run's enumeration is as old as it; one listed with
   // no run cache was listed during this describe.
@@ -594,6 +620,10 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
     describedAt: hashedAt,
     ...(held !== undefined ? { held } : {}),
     readUpstream,
+    upstreamKeys: () =>
+      expandGroupUpstream(args.upstream).flatMap((u) =>
+        u.hash === undefined ? [] : [{ taskId: u.node.id, hash: u.hash, outputs: [] }],
+      ),
     head: () => {
       const { captureInto: _rows, ...bare } = input
       return foldHead(bare)
@@ -818,6 +848,30 @@ export async function inputFilesOf(args: ComputeHashArgs): Promise<readonly stri
   return (await inputListingOf(args)).files
 }
 
+/** `inputFilesOf` with each file's digest, less the task's own outputs. */
+export async function describedFiles(args: ComputeHashArgs): Promise<InputFile[]> {
+  const files = await inputFilesOf(args)
+  const { projectDir, config } = args.node
+  const ownOut = outputMatcher(config.outputs?.files ?? [])
+  const wsOut = outputMatcher(config.outputs?.workspaceFiles ?? [])
+  const oids = args.gitFilesCache?.oidsFor(projectDir)
+  const wsOids =
+    (config.inputs?.workspaceFiles?.length ?? 0) > 0
+      ? args.gitFilesCache?.oidsFor(args.workspaceRoot)
+      : undefined
+  const kept = files.filter(
+    (f) => !ownOut(relPosix(projectDir, f)) && !wsOut(relPosix(args.workspaceRoot, f)),
+  )
+  const digests = await Promise.all(
+    kept.map((f) => oids?.get(f) ?? wsOids?.get(f) ?? args.cache.memo.hashFile(f).catch(absentOr)),
+  )
+  return kept.flatMap((f, i) =>
+    digests[i] === ABSENT_INPUT
+      ? []
+      : [{ path: relPosix(args.workspaceRoot, f), digest: digests[i]! }],
+  )
+}
+
 /**
  * `inputFilesOf`, and the first input file its listing did not hold that is
  * on disk now: one a dependant's command may have read that no key folded.
@@ -967,13 +1021,6 @@ async function resolveKeyInput(
       }
     }
   }
-  // The dependency closure, groups expanded, for the executor's input root. Not
-  // the filtered set: `inputs.tasks` says which keys fold, `dependsOn` what a
-  // task may read, and locally every dependency's outputs are on disk, so a
-  // remote must ship the same. Not folded (`upstreamGraft`).
-  const upstreamGraft = expandGroupUpstream(args.upstream)
-    .filter((u) => u.hash !== undefined)
-    .map((u) => ({ taskId: u.node.id, hash: u.hash!, projectDir: u.node.projectDir }))
   // This project's trusted index-OID map (the run's bulk `git ls-files -s` +
   // `git status`): mapped files skip hashFile, the rest compute the same blob
   // OID in process. A workspaceFiles task merges the workspace partition's OIDs
@@ -1003,7 +1050,6 @@ async function resolveKeyInput(
     workspaceRoot: args.workspaceRoot,
     upstreamHashes,
     upstreamIds,
-    upstreamGraft,
     forwardArgs: effectiveForwardArgs,
     ...(fileHashes !== undefined ? { fileHashes } : {}),
     ...(args.node.keyParts !== undefined ? { pluginParts: args.node.keyParts } : {}),

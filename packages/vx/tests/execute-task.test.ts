@@ -145,7 +145,7 @@ const hashArgsOf = (a: ReturnType<typeof baseArgs>) => ({
 /** A completed upstream, as the scheduler hands it to a group task. */
 const upstreamOutcome = (id: string, hash: string): TaskOutcome =>
   ({
-    node: { id, config: { inputs: {} } },
+    node: { id, deps: [], config: { exec: { command: 'true' }, inputs: {} } },
     status: 'success',
     exitCode: 0,
     durationMs: 1,
@@ -1793,8 +1793,8 @@ describe('execute-task — preProbed reuse (the two-tier scheduler contract)', (
     // command, got a non-zero exit, and still holds output blobs in CAS.
     const registered: string[] = []
     const deferred = {
-      register: (id: string) => {
-        registered.push(id)
+      register: (id: string, entry: { hash?: string }) => {
+        registered.push(entry.hash === undefined ? `${id} unkeyed` : id)
       },
       // execute-task also asks the registry to materialise a task's
       // upstream deferrals; a stub without it fails the run for that
@@ -1827,7 +1827,8 @@ describe('execute-task — preProbed reuse (the two-tier scheduler contract)', (
       download: 'deferred' as const,
     } as never)
     expect([failed.status, registered]).toEqual(['failed', []])
-    // 2. A TAINTED success down the same path registers nothing either.
+    // 2. A TAINTED success keeps its closure, for a dependant that runs here
+    // and needs the files, but with no key to save them under.
     const cap = { root: '', out: [] as string[], err: [] as string[] }
     const tainted = await executeTask({
       ...baseArgs(b, node(b, CACHEABLE), capturingLogger(cap), {
@@ -1837,7 +1838,8 @@ describe('execute-task — preProbed reuse (the two-tier scheduler contract)', (
       download: 'deferred' as const,
       taintedUpstream: true,
     } as never)
-    expect([tainted.status, registered]).toEqual(['success', []])
+    expect([tainted.status, registered]).toEqual(['success', ['proj#build unkeyed']])
+    registered.length = 0
     // 3. CONTROL, on its own run: a clean success DOES register, so the two
     // refusals above are the gates' doing and not a path that never fires.
     const ok = await executeTask({
@@ -2558,7 +2560,7 @@ describe('execute-task — the executor input set is ADDRESSED and ORDERED', () 
   )
 
   it(
-    'the upstream list is ordered by hash, not by declaration order',
+    'the upstream list has one order, whatever the declaration order',
     async () => {
       // The docblock says the list — "and any action digest derived from
       // it" — is independent of dependency declaration order. A remote
@@ -2567,7 +2569,7 @@ describe('execute-task — the executor input set is ADDRESSED and ORDERED', () 
       // every reordering of a `dependsOn` array is a remote cache miss.
       // Asserting sortedness alone would pass half the time on two
       // members; asserting that BOTH declaration orders produce the same
-      // list cannot, whichever way the hashes happen to sort.
+      // list cannot, whichever way the ids happen to sort.
       const b = await bench()
       try {
         const log = capturingLogger({ root: '', out: [], err: [] })
@@ -2604,7 +2606,7 @@ describe('execute-task — the executor input set is ADDRESSED and ORDERED', () 
 
         const declared = await listFor([first, second])
         const reversed = await listFor([second, first])
-        expect(declared).toEqual(['proj#beta', 'proj#alpha'])
+        expect(declared).toEqual(['proj#alpha', 'proj#beta'])
         expect(reversed).toEqual(declared)
       } finally {
         await closeBench(b)

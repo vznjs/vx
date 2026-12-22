@@ -535,37 +535,11 @@ function readRows(
  */
 export async function upstreamOutputsHeld(m: MissRun, check: KeyCheck): Promise<boolean> {
   const { args } = m
-  if (args.executor.capabilities?.remote === true) return true
-  const deps = expandGroupUpstream(args.upstream).filter(
-    (o) => isPassStatus(o.status) && o.hash !== undefined,
-  )
-  if (deps.length === 0) return true
-  const { memo } = args.run.cache
+  const found = movedUpstreamOutput(args)
+  if (found === undefined) return true
   const { node } = args
-  const root = args.run.workspaceRoot
-  let unread: TaskOutcome[] | undefined
-  let moved: MovedOutput | undefined
-  let by: TaskOutcome | undefined
-  for (const d of deps) {
-    const rows = memo.stampedRowsOf?.(d.hash!)
-    // One that ran here and saved nothing (`--no-cache`) left no stamp: the
-    // index's are an earlier run's, and its new files read as changed.
-    if (rows === undefined) {
-      if (d.status !== 'success' || d.cache?.saved === true) (unread ??= []).push(d)
-    } else if ((moved = outputMoved(rows, d.node.projectDir, root, node)) !== undefined) {
-      by = d
-      break
-    }
-  }
-  if (moved === undefined && unread !== undefined) {
-    const read = readRows(args.run, memo, unread)
-    by = unread.find(
-      (d) =>
-        (moved = outputMoved(read.get(d.hash!) ?? [], d.node.projectDir, root, node)) !== undefined,
-    )
-  }
-  if (moved === undefined || by === undefined) return true
-  const rel = printable(relPosix(root, moved.file))
+  const { by, moved } = found
+  const rel = printable(relPosix(args.run.workspaceRoot, moved.file))
   const { stability } = m.policy
   const fails = stability.severity === 'error' && stability.strategy !== 'unchecked'
   if (fails) check.movedFails = rel
@@ -590,6 +564,86 @@ export async function upstreamOutputsHeld(m: MissRun, check: KeyCheck): Promise<
   return false
 }
 
+/** The first dependency's output here that is not as its task left it. */
+export function movedUpstreamOutput(
+  args: ExecuteArgs,
+): { by: TaskOutcome; moved: MovedOutput } | undefined {
+  // Its workers read each other's outputs, never this disk's.
+  if (args.executor.capabilities?.dependencyOutputs === true) return undefined
+  const deps = expandGroupUpstream(args.upstream).filter(
+    (o) => isPassStatus(o.status) && o.hash !== undefined,
+  )
+  if (deps.length === 0) return undefined
+  const { memo } = args.run.cache
+  const { node } = args
+  const root = args.run.workspaceRoot
+  const { judged, later } = lastWriters(deps, args)
+  const movedOf = (
+    by: TaskOutcome,
+    rows: readonly OutputFileRow[],
+    rewritten: ReadonlySet<string> | undefined,
+  ): { by: TaskOutcome; moved: MovedOutput } | undefined => {
+    const moved = outputMoved(rows, by.node.projectDir, root, node, rewritten)
+    return moved === undefined ? undefined : { by, moved }
+  }
+  const unread: TaskOutcome[] = []
+  for (const by of judged) {
+    const rows = memo.stampedRowsOf?.(by.hash!)
+    // One that ran here and saved nothing (`--no-cache`) left no stamp: the
+    // index's are an earlier run's, and its new files read as changed.
+    if (rows === undefined) {
+      if (by.status !== 'success' || by.cache?.saved === true) unread.push(by)
+      continue
+    }
+    const found = movedOf(by, rows, later.get(by.node.id))
+    if (found !== undefined) return found
+  }
+  if (unread.length === 0) return undefined
+  const read = readRows(args.run, memo, unread)
+  for (const by of unread) {
+    const found = movedOf(by, read.get(by.hash!) ?? [], later.get(by.node.id))
+    if (found !== undefined) return found
+  }
+  return undefined
+}
+
+/**
+ * `deps`, and each task below that wrote into the outputs of one of them
+ * (`exclusiveOutputs: false`); by id, the files a later one wrote over, which
+ * its own stamp judges. Read by an earlier writer's, they looked changed and
+ * a task after both was never saved.
+ */
+function lastWriters(
+  deps: readonly TaskOutcome[],
+  args: ExecuteArgs,
+): { judged: readonly TaskOutcome[]; later: ReadonlyMap<string, ReadonlySet<string>> } {
+  const later = new Map<string, Set<string>>()
+  if (!deps.some((d) => (d.node.outputsAddedToBy?.length ?? 0) > 0)) return { judged: deps, later }
+  const { run } = args
+  const judged = new Map(deps.map((d) => [d.node.id, d]))
+  const below = (run.closure?.of(args.upstream) ?? deps).filter(
+    (o) => isPassStatus(o.status) && o.hash !== undefined && o.node.addsToOutputsOf !== undefined,
+  )
+  // Each after the ones it depends on: a writer over one that is judged is
+  // judged too, and so is a writer over that one.
+  for (const writer of below) {
+    const over = writer.node.addsToOutputsOf!
+    const rows =
+      run.cache.memo.stampedRowsOf?.(writer.hash!) ??
+      readRows(run, run.cache.memo, [writer]).get(writer.hash!) ??
+      []
+    const files = rows.map((r) => outputPath(r, writer.node.projectDir, run.workspaceRoot))
+    if (files.length === 0) continue
+    for (const id of over) {
+      const set = later.get(id) ?? new Set<string>()
+      for (const f of files) set.add(f)
+      later.set(id, set)
+      if (judged.has(id)) judged.set(writer.node.id, writer)
+    }
+  }
+  return { judged: [...judged.values()], later }
+}
+
 /** A dependency's output that is not as its task left it. */
 interface MovedOutput {
   readonly file: string
@@ -608,6 +662,8 @@ function outputMoved(
   projectDir: string,
   root: string,
   node: TaskNode,
+  /** The files a later task wrote over: that one's stamp judges them. */
+  rewritten?: ReadonlySet<string>,
 ): MovedOutput | undefined {
   if (rows.length === 0) return undefined
   const claims = claimsOf(node, root)
@@ -616,6 +672,7 @@ function outputMoved(
     if (r.path.endsWith('/')) continue
     const abs = outputPath(r, projectDir, root)
     if ((near || r.path.startsWith(WORKSPACE_OUTPUT_PREFIX)) && claims?.(abs) === true) continue
+    if (rewritten?.has(abs) === true) continue
     if (r.mode !== LINK_MODE && r.ino === undefined) return { file: abs, ctimeOnly: false }
     const s = r.mode === LINK_MODE ? undefined : lstatOrAbsent(abs)
     if (outputHeld(r, abs, s)) continue
@@ -698,9 +755,13 @@ export async function upstreamInputsHeld(m: MissRun, check: KeyCheck): Promise<b
   const { args } = m
   const keyed = args.run.keyedTasks
   if (keyed === undefined || m.endedAt === undefined) return true
-  if (args.executor.capabilities?.remote === true) return true
   const endCheck = span('miss: recheck upstream inputs')
-  const moved = await keyed.moved(args)
+  const folded = m.inputs.inputs?.folded ?? []
+  // A worker has the bytes the request named, whatever was written here since.
+  const moved =
+    args.executor.capabilities?.remote === true
+      ? await args.run.closure?.moved(args, folded, true)
+      : await keyed.moved(args)
   endCheck()
   if (moved === undefined) return true
   const rel = printable(relPosix(args.run.workspaceRoot, moved.file))
