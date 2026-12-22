@@ -3727,7 +3727,10 @@ workspace's own setting (or vx's default) applies.
 </div>
 </details>
 
-There are no workspace-wide input files, and a task takes only `inputs.stability` and `outputs.clean` from the workspace. A task reads root files through `inputs.workspaceFiles` and root probes through `inputs.workspaceRuntime`.
+There are no workspace-wide input files. A task takes only `inputs.stability`
+and `outputs.clean` from the workspace.
+
+A task reads root files through `inputs.workspaceFiles` and root probes through `inputs.workspaceRuntime`.
 
 To share a task's shape, write it once in TypeScript and import it: see [Presets](#presets).
 
@@ -3944,7 +3947,9 @@ export default defineProject({
 
 ### Presets
 
-A preset is a TypeScript function that returns a `TaskConfig`. `defineProject` checks `dependsOn` names written inline; a preset's are plain strings, so they are not checked. Spread several tasks from a helper with no `Record<string, TaskConfig>` annotation (`satisfies` keeps the check): that type hides the task names, so `dependsOn: ['build']` beside it is a type error.
+A preset is a TypeScript function that returns a `TaskConfig`. `defineProject` checks `dependsOn` names written inline; a preset's are plain strings, so they are not checked.
+
+Spread several tasks from a helper with no `Record<string, TaskConfig>` annotation (`satisfies` keeps the check). That type hides the task names: `dependsOn: ['build']` beside it is a type error.
 
 ```ts
 // presets/vite-build.ts

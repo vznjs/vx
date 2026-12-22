@@ -537,9 +537,10 @@ Default: off. With no value, vx uses the first of these that applies:
 
 What selects a task:
 
-- Files git sees changed. A new answer of an `inputs.runtime` command or a
-  new value of an `inputs.env` variable selects nothing: name the file that
-  decides it as an input too (`workspaceFiles: ['.nvmrc']`).
+- Files git sees changed.
+- Not a new answer of an `inputs.runtime` command, nor a new value of an
+  `inputs.env` variable. Name the file that decides it as an input too
+  (`workspaceFiles: ['.nvmrc']`).
 
 Asking origin:
 
@@ -3906,8 +3907,8 @@ config edited after `vx lock` adds a `dependsOn` loop:
 - A config that reads `CI` is named as such: `vx lock` anywhere writes
   the same lock again.
 - The order of a list vx reads as a set (`dependsOn`, `inputs.files`,
-  `outputs.files`, env names) is no drift: a config that lists a folder
-  gets another order on another disk. `vx lock` keeps the order it holds.
+  `outputs.files`, env names) is no drift. `vx lock` keeps the order it
+  holds: a folder is listed in another order on another disk.
 - It fails a `vx.lock.json` left where a `vx.config` was deleted, whether
   the directory is still a project or not.
 - Delete that copy yourself: vx never deletes a committed file. `vx lock`

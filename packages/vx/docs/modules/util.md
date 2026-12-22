@@ -1793,6 +1793,8 @@ vx's own env. So the key, the run token and the spawn agree on the names.
 export function envFlagOn(v: string | undefined): boolean
 // The provider the first CI variable on names (`CI_PROVIDERS`, most specific first), or null off CI.
 export function ciProvider(env?: Record<string, string | undefined>): string | null
+// `work` with `CI` turned: set where it is not, unset where it is.
+export function asOtherSideOfCi<T>(work: () => Promise<T>): Promise<T>
 ```
 
 Every reader of `CI` asks `envFlagOn`, and every reader of "is this CI"

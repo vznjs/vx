@@ -31,6 +31,7 @@ import {
 } from '../orchestrator/index.js'
 import { resolveSetting, runRules } from '../settings.js'
 import {
+  asOtherSideOfCi,
   checkIgnoreSync,
   configErrorFrame,
   configRefusal,
@@ -1560,13 +1561,7 @@ async function unsteadyConfigs(
   const steady = one.map((c, i) => Bun.deepEquals(c, two[i], true))
   // And once as the other side reads `CI`: told to run `vx lock`, a user wrote
   // the same lock again, and CI failed again.
-  const ci = process.env['CI']
-  if (ci === undefined) process.env['CI'] = 'true'
-  else delete process.env['CI']
-  const turned = await evaluate().finally(() => {
-    if (ci === undefined) delete process.env['CI']
-    else process.env['CI'] = ci
-  })
+  const turned = await asOtherSideOfCi(evaluate)
   const dirs = drift.map(([dir]) => dir)
   return {
     unsteady: new Set(dirs.filter((_, i) => !steady[i])),

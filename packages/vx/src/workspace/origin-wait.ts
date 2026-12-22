@@ -1,6 +1,8 @@
 // A git command that asks origin, waited for: origin may be behind a VPN that
 // is off, and its packets dropped. git then waits two minutes, or for ever.
 
+import { notify } from '../util/index.js'
+
 /** How long a wait goes unsaid, and how long origin may say nothing. */
 const LIMITS = { sayAfterMs: 1_000, silentMs: 30_000 }
 
@@ -19,7 +21,10 @@ export async function askOrigin(
     silent = true
     proc.kill()
   }
-  const say = setTimeout(() => process.stderr.write(`vx: ${what}…\n`), limits.sayAfterMs)
+  const say = setTimeout(
+    () => notify({ kind: 'notice', tone: 'info', text: `${what}…` }),
+    limits.sayAfterMs,
+  )
   let watch = setTimeout(stop, limits.silentMs)
   const decoder = new TextDecoder()
   let err = ''
@@ -64,7 +69,11 @@ export async function whileLocked(
     if (!LOCKED.test(why()) || waited > limits.stopAfterMs) return false
     if (!said && waited > limits.sayAfterMs) {
       said = true
-      process.stderr.write('vx: waiting for another git that fetches into this clone…\n')
+      notify({
+        kind: 'notice',
+        tone: 'info',
+        text: 'waiting for another git that fetches into this clone…',
+      })
     }
     await Bun.sleep(pause * (1 + Math.random()))
   }
