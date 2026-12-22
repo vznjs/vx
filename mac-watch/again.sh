@@ -1,14 +1,30 @@
 #!/bin/bash
-# again.sh: what each file call answers under a folder without rights.
-cat > /tmp/p.mjs <<'X'
-import * as fs from 'node:fs'; import {rm} from 'node:fs/promises'
-const t=(n,f)=>{let r;try{r=f();r=r===undefined?'ok':String(r).slice(0,80)}catch(e){r=e.code+' path='+e.path+' '+e.syscall}console.log(n.padEnd(34),r)}
-for(const m of [0o000,0o111,0o300,0o500]){fs.mkdirSync('/tmp/q'+m+'/s',{recursive:true});const s='/tmp/q'+m+'/s',f=s+'/f';fs.writeFileSync(f,'x');fs.chmodSync(s,m);console.log('## mode',m.toString(8))
-t('realpathSync(dir)',()=>fs.realpathSync(s));t('realpathSync.native(dir)',()=>fs.realpathSync.native(s));t('lstat file',()=>fs.lstatSync(f).size);t('readdir',()=>fs.readdirSync(s));t('glob dir/**',()=>[...new Bun.Glob('**').scanSync({cwd:s,onlyFiles:false,dot:true})]);t('glob parent',()=>[...new Bun.Glob('s/**').scanSync({cwd:'/tmp/q'+m,onlyFiles:false,dot:true})])
-t('rmSync force',()=>fs.rmSync(f,{force:true}));t('unlinkSync',()=>fs.unlinkSync(f));t('rmdirSync',()=>fs.rmdirSync(s));fs.chmodSync('/tmp/q'+m,0o755);try{fs.chmodSync(s,0o700);console.log('still there',fs.readdirSync(s))}catch{console.log('gone')}}
-X
-bun /tmp/p.mjs
+# again.sh: (1) what the disk and Bun say on exFAT, (2) small builds that go back and forth, vx / Turborepo / Nx.
+unset CI GITHUB_ACTIONS; export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null NX_DAEMON=false TURBO_TELEMETRY_DISABLED=1 NO_COLOR=1
 VX="$PWD/packages/vx/src/bin.ts"
-go() { echo "#### $1"; for s in 1 2 3 4 5 6; do python3 mac-watch/macout.py "$VX" "$2" $s 30 2>&1 | cut -c1-1500 & [ $((s%3)) = 0 ] && wait; done; wait; }
-mkdir -p /tmp/plain; go "the Mac's own disk" /tmp/plain
-for f in ExFAT "Case-sensitive APFS" "HFS+J" ; do n=$(echo "$f" | tr -dc A-Za-z | cut -c1-8); hdiutil create -size 600m -fs "$f" -volname "$n" "/tmp/$n.dmg" >/dev/null 2>&1; hdiutil attach "/tmp/$n.dmg" >/dev/null 2>&1; go "$f" "/Volumes/$n"; done
+hdiutil create -size 900m -fs ExFAT -volname EX /tmp/EX.dmg >/dev/null; hdiutil attach /tmp/EX.dmg >/dev/null; mount | grep EX
+cat > /tmp/p.mjs <<'X'
+import * as fs from 'node:fs'
+const d=process.argv[2]; const mk=(p,c)=>{fs.mkdirSync(d+'/'+p.split('/').slice(0,-1).join('/'),{recursive:true});fs.writeFileSync(d+'/'+p,c)}
+for(const p of ['dist/a/x.js','dist/b.js','dist/with space/y.js','dist/한글/z.js','dist/café/q.js','dist/e/f/g/h.js']) mk(p,'1')
+fs.mkdirSync(d+'/dist/empty');try{fs.symlinkSync('b.js',d+'/dist/l')}catch(e){console.log('link',e.code)}
+const show=t=>console.log(t,JSON.stringify(fs.readdirSync(d+'/dist',{withFileTypes:true}).map(e=>e.name+(e.isDirectory()?'/':e.isFile()?'':e.isSymbolicLink()?'@':'?'))))
+show('readdir');for(const [g,c] of [['**',d+'/dist'],['dist/**',d]])console.log('glob',g,JSON.stringify([...new Bun.Glob(g).scanSync({cwd:c,onlyFiles:false,dot:true})]))
+for(const p of ['dist','dist/a','dist/한글','dist/café','dist/with space'])try{console.log('real',p,fs.realpathSync(d+'/'+p),fs.realpathSync.native(d+'/'+p))}catch(e){console.log('real',p,e.code)}
+const s=fs.statSync(d+'/dist/b.js',{bigint:true}),s2=fs.lstatSync(d+'/dist/b.js',{bigint:true});console.log('ino',s.ino,s2.ino,'mode',s.mode.toString(8),'mtime',s.mtimeNs,'ctime',s.ctimeNs)
+X
+for d in /tmp/apfs /Volumes/EX/p; do mkdir -p $d; echo "## $d"; bun /tmp/p.mjs $d; done
+build() { # <tool> <dir>
+  T=$1; W=$2; mkdir -p $W/packages/a/src $W/.vx; cd $W || exit; git init -q; printf 'dist\n.vx/cache\nnode_modules\n.turbo\n.nx\n' > .gitignore
+  echo '{"name":"r","private":true,"packageManager":"npm@10.9.0","workspaces":["packages/*"]}' > package.json
+  echo '{"name":"a","version":"1.0.0","scripts":{"build":"sh gen.sh"}}' > packages/a/package.json
+  echo 'mkdir -p "dist/$(cat src/n)"; cat src/n > "dist/$(cat src/n)/x.js"' > packages/a/gen.sh
+  echo "export default { plugins: [] }" > .vx/workspace.ts
+  echo "export default { tasks: { build: { exec: { command: 'sh gen.sh' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true } } }" > packages/a/vx.config.mjs
+  echo '{"tasks":{"build":{"outputs":["dist/**"]}}}' > turbo.json; echo '{"analytics":false,"neverConnectToCloud":true,"targetDefaults":{"build":{"cache":true,"outputs":["{projectRoot}/dist"]}}}' > nx.json
+  [ $T = vx ] || npm i -D turbo@2.11.17 nx@24.1.1 >/dev/null 2>&1; echo Button > packages/a/src/n; git add -A >/dev/null 2>&1; git commit -qm i 2>/dev/null
+  [ $T = vx ] && bun $VX lock | tail -1
+  for n in Button button Button Other Button "with space" Button; do printf "$n" > packages/a/src/n
+    case $T in vx) o=$(bun $VX run build --all 2>&1);; turbo) o=$(npx turbo run build 2>&1);; nx) o=$(npx nx run-many -t build 2>&1);; esac
+    echo "$T $n rc $? $(echo "$o" | grep -o -i 'local 1[^ ]*\|1 cached\|existing outputs match\|local cache\|1 miss' | head -1) => $(cd packages/a && find dist -type f | sort | tr '\n' ' ')"; done; }
+for r in /tmp/apfs2 /Volumes/EX/w; do for t in vx turbo nx; do echo "#### $t $r"; (build $t $r-$t); done; done
