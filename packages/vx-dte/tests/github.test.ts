@@ -28,7 +28,8 @@ afterEach(async () => {
 })
 
 function spawn(id: string, size: string, exited: (why: string) => void = () => {}): WorkerSpawn {
-  return { id, size, run: 'r1', relay: 'https://relay.test', exited } as WorkerSpawn
+  const commit = 'abc123'
+  return { id, size, run: 'r1', relay: 'https://relay.test', commit, exited } as WorkerSpawn
 }
 
 it('dispatches one workflow run per size for the workers one demand starts', async () => {
@@ -50,7 +51,8 @@ it('dispatches one workflow run per size for the workers one demand starts', asy
     GITHUB_REPOSITORY: 'o/r',
     GITHUB_TOKEN: 'ght',
     GITHUB_REF_NAME: 'main',
-    GITHUB_SHA: 'abc123',
+    // Another than the checkout's: the job checked out a pull request's head.
+    GITHUB_SHA: 'def456',
   })
   delete process.env['GITHUB_HEAD_REF']
   try {
@@ -1299,3 +1301,65 @@ it('asks the relay token for the relay URL without a trailing slash', async () =
     await issuer.stop(true)
   }
 })
+
+// A worker workflow GitHub could not start (a refused action, a bad file) has
+// no job to read: the run waited for its workers until the job's timeout.
+it('says each worker of a workflow run that ended with no job', async () => {
+  const server = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    fetch(req) {
+      const path = new URL(req.url).pathname
+      if (path.endsWith('/dispatches')) return Response.json({ workflow_run_id: 7 })
+      if (path === '/repos/o/r/actions/runs/7/jobs')
+        return Response.json({ total_count: 0, jobs: [] })
+      if (path === '/repos/o/r/actions/runs/7')
+        return Response.json({ id: 7, status: 'completed', conclusion: 'startup_failure' })
+      return new Response(null, { status: 202 })
+    },
+  })
+  Object.assign(process.env, {
+    GITHUB_API_URL: `http://127.0.0.1:${server.port}`,
+    GITHUB_REPOSITORY: 'o/r',
+    GITHUB_TOKEN: 'ght',
+  })
+  try {
+    const why: string[] = []
+    void github().spawn(spawn('small#1', 'small', (w) => void why.push(w)))
+    for (let i = 0; i < 100 && why.length === 0; i++) await Bun.sleep(100)
+    expect(why).toEqual(['its workflow run ended with startup_failure and no job'])
+  } finally {
+    await server.stop(true)
+  }
+}, 15_000)
+
+it('ends at once though a dispatch waits on the API limit', async () => {
+  let asked = 0
+  const server = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    fetch(req) {
+      if (!new URL(req.url).pathname.endsWith('/dispatches'))
+        return new Response(null, { status: 202 })
+      if (++asked > 1) return Response.json({ workflow_run_id: 7 })
+      return new Response('rate limit', { status: 403, headers: { 'retry-after': '8' } })
+    },
+  })
+  Object.assign(process.env, {
+    GITHUB_API_URL: `http://127.0.0.1:${server.port}`,
+    GITHUB_REPOSITORY: 'o/r',
+    GITHUB_TOKEN: 'ght',
+  })
+  const adapter = github()
+  try {
+    void adapter.spawn(spawn('small#1', 'small'))
+    while (asked === 0) await Bun.sleep(20)
+    await Bun.sleep(100)
+    const at = performance.now()
+    await adapter.close?.()
+    expect(performance.now() - at).toBeLessThan(4_000)
+    expect(asked).toBe(1)
+  } finally {
+    await server.stop(true)
+  }
+}, 15_000)

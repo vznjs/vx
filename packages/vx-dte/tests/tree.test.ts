@@ -67,7 +67,7 @@ it('takes HEAD when nothing changed, and no commit as none', async () => {
         { cwd: repo, stdout: 'pipe', stderr: 'ignore' },
       )
     git('init', '-q')
-    expect(await snapshot(repo)).toEqual({ commit: '', tree: '' })
+    expect(await snapshot(repo)).toEqual({ commit: '', tree: '', head: '' })
     await writeFile(path.join(repo, 'f'), 'a\n')
     git('add', 'f')
     git('commit', '-qm', 'a')

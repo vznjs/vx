@@ -792,6 +792,12 @@ export class Orchestrator extends RunReport<Worker> {
   /** `jobs` wait to be placed: new, or back to run again. */
   private enqueue(jobs: readonly Job[]): void {
     for (const j of jobs) {
+      const why = this.unserved(j.need.platform)
+      if (why !== undefined) {
+        j.reject(new Error(why))
+        this.bound?.drop(j.req.taskId, this.clock())
+        continue
+      }
       this.waiting.set(j.req.taskId, j)
       this.bound?.again(j.req.taskId, j.need.platform)
     }
@@ -1015,6 +1021,7 @@ export class Orchestrator extends RunReport<Worker> {
       stay: (worker) => {
         const a = byLabel.get(worker)
         if (a === undefined) return false
+        if (a.busy.size > 0) return true
         for (const [id, k] of this.kept) {
           if (k.worker !== a.id) continue
           let r = read.get(id)
@@ -1148,7 +1155,10 @@ export class Orchestrator extends RunReport<Worker> {
       })
       memo.set(id, ups)
     }
-    for (const d of ups) if (this.kept.has(d)) return true
+    for (const d of ups) {
+      const k = this.kept.get(d)
+      if (k !== undefined && this.workers.get(k.worker)?.faulty === false) return true
+    }
     return false
   }
 
@@ -2140,7 +2150,7 @@ export class Orchestrator extends RunReport<Worker> {
     if (tree === undefined) return
     const nodes = this.o.nodes()
     const held = [...(job.up ?? upstream(nodes, job.req.taskId))].flatMap((id) => {
-      const d = this.dep(nodes, id)
+      const d = this.made(nodes, id)
       return d === undefined ? [] : [names(d.project, d.outputs)]
     })
     const project = path.relative(this.o.root, node?.projectDir ?? job.req.cwd)
@@ -2246,6 +2256,10 @@ export class Orchestrator extends RunReport<Worker> {
         void this.o.me
           .send(id, { type: 'refused', reason } satisfies ToWorker)
           .catch(this.unsent('refused', id))
+        // One this run started is a failed start, as one that `differs` is:
+        // an adapter that watches no job left the run waiting for it.
+        if (typeof info?.id === 'string' && this.spawnedAt.has(info.id))
+          this.failed(info.id, `refused: ${reason}`)
       }
       if (
         info?.v !== 1 ||
@@ -2675,6 +2689,7 @@ export class Orchestrator extends RunReport<Worker> {
     this.gone.push(a)
     this.retired.add(a)
     this.post(a, { type: 'exit' })
+    this.dropUnserved()
   }
 
   /**
@@ -2702,8 +2717,26 @@ export class Orchestrator extends RunReport<Worker> {
       this.bound?.lost(id, this.clock())
       this.o.lost?.(id)
       this.pump()
+    } else {
+      const declared = this.spawnedAt.get(id)?.declared
+      if (declared !== undefined)
+        this.spent.set(placeOf(declared), `no worker could start: ${id} ${reason}`)
     }
     this.stranded(`no worker could start: ${id} ${reason}`)
+  }
+
+  /** Places (a platform or worker type) no further worker is asked for, and why. */
+  private readonly spent = new Map<string, string>()
+
+  /** Why no worker can take a task of `place` any more; undefined while one can or may. */
+  private unserved(place: string | undefined): string | undefined {
+    const why = place === undefined ? undefined : this.spent.get(place)
+    if (why === undefined) return undefined
+    if ([...this.workers.values()].some((a) => !a.faulty && a.platform === place)) return undefined
+    const joined = this.joinedLabels()
+    for (const [id, { declared }] of this.spawnedAt)
+      if (placeOf(declared) === place && this.starting(id, joined)) return undefined
+    return why
   }
 
   /** Nothing online that takes work, none still starting: no task can run. */
@@ -2712,6 +2745,19 @@ export class Orchestrator extends RunReport<Worker> {
     const starting = [...this.spawnedAt.keys()].some((s) => this.starting(s, joined))
     const working = [...this.workers.values()].some((a) => !a.faulty)
     if (!working && !starting) this.fail(reason)
+    else this.dropUnserved()
+  }
+
+  /** Each waiting task whose place lost its last worker, and gets no other, fails with the reason. */
+  private dropUnserved(): void {
+    if (this.spent.size === 0) return
+    for (const [id, j] of [...this.waiting]) {
+      const why = this.unserved(j.need.platform)
+      if (why === undefined) continue
+      this.waiting.delete(id)
+      j.reject(new Error(why))
+      this.bound?.drop(id, this.clock())
+    }
   }
 
   /** Every task sent here and not done fails with `reason`; later ones too. */

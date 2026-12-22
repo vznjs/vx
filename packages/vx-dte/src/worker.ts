@@ -597,7 +597,11 @@ async function serve(
     // committed file under `gen/**` was gone for the task's dependants. Nor
     // is a dependency's: an additive task (outputs over its upstream's tree)
     // found the files it builds on gone.
-    const upstream = m.deps.map((d) => names(d.project, d.outputs))
+    // An uncached one's untracked files are judged by who wrote them last (`made`).
+    const cachedDeps = m.deps
+      .filter((d) => m.made?.some((u) => u.task === d.task) !== true)
+      .map((d) => names(d.project, d.outputs))
+    const upstream = [...cachedDeps, ...(m.made ?? []).map((d) => names(d.project, d.outputs))]
     const empty: string[] = []
     const under = await outputFiles(opts.root, m.project, m.outputs, empty)
     const {
@@ -690,7 +694,7 @@ async function serve(
     // built into the output saved under the clean key, and every later run
     // restored it. Listed before the command, so a file the task writes is
     // not taken for one it read.
-    const strays = await untrackedUnder(opts.root, m, [names(m.project, m.outputs), ...upstream])
+    const strays = await untrackedUnder(opts.root, m, [names(m.project, m.outputs), ...cachedDeps])
     // What its upstreams left here, taken before its command: a write of its
     // own is never taken for theirs.
     const made = new Map<string, Stamp[]>()

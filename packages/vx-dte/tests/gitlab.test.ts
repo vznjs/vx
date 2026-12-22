@@ -3,20 +3,36 @@
 // worker arrives before it and no token is stored.
 
 import { afterEach, beforeEach, expect, it } from 'bun:test'
-import { gitlab } from '../src/index.js'
+import { gitlab as make } from '../src/index.js'
 import type { WorkerSpawn } from '../src/plugin.js'
 
 const saved = { ...process.env }
+/** Each test's adapters: one left open watches its pipelines past the test. */
+const adapters: ReturnType<typeof make>[] = []
+const gitlab = (...args: Parameters<typeof make>): ReturnType<typeof make> => {
+  const a = make(...args)
+  adapters.push(a)
+  return a
+}
 let server: ReturnType<typeof Bun.serve> | undefined
 let calls: { path: string; form: Record<string, string>; headers: string[] }[]
 let reply: () => Response
+/** What GitLab answers for a pipeline's jobs. */
+let jobs: () => Response
+let reads: { path: string; token: string | null }[]
 beforeEach(() => {
   calls = []
+  reads = []
   reply = () => Response.json({ id: 1 }, { status: 201 })
+  jobs = () => Response.json([])
   server = Bun.serve({
     port: 0,
     hostname: '127.0.0.1',
     async fetch(req) {
+      if (req.method === 'GET') {
+        reads.push({ path: new URL(req.url).pathname, token: req.headers.get('job-token') })
+        return jobs()
+      }
       const form = await req.formData()
       calls.push({
         path: `${req.method} ${new URL(req.url).pathname}`,
@@ -33,19 +49,31 @@ beforeEach(() => {
     CI_API_V4_URL: `http://127.0.0.1:${server.port}/api/v4`,
     CI_PROJECT_ID: '7',
     CI_JOB_TOKEN: 'job-token',
-    CI_COMMIT_SHA: 'abc123',
     CI_COMMIT_REF_NAME: 'refs/merge-requests/4/head',
     CI_MERGE_REQUEST_SOURCE_BRANCH_NAME: 'fix-it',
   })
 })
 afterEach(async () => {
+  await Promise.all(adapters.splice(0).map((a) => a.close?.()))
   process.env = { ...saved }
   await server?.stop(true)
 })
 
 const env = { VX_DTE_RUN: 'r', VX_DTE_RELAY: 'https://relay', VX_DTE_SECRET: 's' }
-const spawn = (id: string, size = 'small', max = 8): WorkerSpawn =>
-  ({ id, size, max, env: { ...env, VX_DTE_WORKER: id } }) as unknown as WorkerSpawn
+const spawn = (
+  id: string,
+  size = 'small',
+  max = 8,
+  exited: (why: string) => void = () => {},
+): WorkerSpawn =>
+  ({
+    id,
+    size,
+    max,
+    commit: 'abc123',
+    env: { ...env, VX_DTE_WORKER: id },
+    exited,
+  }) as unknown as WorkerSpawn
 const worker = spawn('small#2')
 
 it("triggers one pipeline per size for a wave: its slots, the run's commit and env", async () => {
@@ -153,9 +181,9 @@ it('names a run only in a GitLab job, and starts no worker outside one', async (
 
 it('names exactly the job variables it lacks', async () => {
   delete process.env['CI_JOB_TOKEN']
-  delete process.env['CI_COMMIT_SHA']
+  delete process.env['CI_PROJECT_ID']
   await expect(gitlab().spawn(worker)).rejects.toThrow(
-    /^gitlab\(\): not in a GitLab job \(CI_JOB_TOKEN, CI_COMMIT_SHA\)$/,
+    /^gitlab\(\): not in a GitLab job \(CI_JOB_TOKEN, CI_PROJECT_ID\)$/,
   )
 })
 
@@ -177,3 +205,37 @@ it('says a missing ref with no target branch to fall back to', async () => {
   expect(gitlab().spawn(worker)).rejects.toThrow('gitlab(): triggering small#2: 400')
   await Bun.sleep(0)
 })
+
+// A worker job that failed before `vx dte worker` joined (no runner, an
+// install) told the run nothing, and it waited until its own job's timeout.
+it('says a worker whose job ended before it joined', async () => {
+  jobs = () =>
+    Response.json([
+      { name: 'vx-worker small: [1]', status: 'running' },
+      {
+        name: 'vx-worker small: [2]',
+        status: 'failed',
+        failure_reason: 'runner_system_failure',
+        web_url: 'https://gitlab.example/jobs/9',
+      },
+      { name: 'other', status: 'failed' },
+    ])
+  const exits: string[] = []
+  const on = (id: string) => spawn(id, 'small', 8, (why) => void exits.push(`${id} ${why}`))
+  const adapter = gitlab()
+  await Promise.all([adapter.spawn(on('small#9')), adapter.spawn(on('small#10'))])
+  for (let i = 0; i < 80 && exits.length === 0; i++) await Bun.sleep(50)
+  expect(exits).toEqual([
+    'small#10 job failed (runner_system_failure): https://gitlab.example/jobs/9',
+  ])
+  expect(reads[0]).toEqual({ path: '/api/v4/projects/7/pipelines/1/jobs', token: 'job-token' })
+}, 15_000)
+
+it('goes on without the watch where the token may not read jobs', async () => {
+  jobs = () => Response.json({ message: '403 Forbidden' }, { status: 403 })
+  const exits: string[] = []
+  await gitlab().spawn(spawn('small#1', 'small', 8, (why) => void exits.push(why)))
+  for (let i = 0; i < 80 && reads.length === 0; i++) await Bun.sleep(50)
+  await Bun.sleep(100)
+  expect([exits, reads.length]).toEqual([[], 1])
+}, 15_000)

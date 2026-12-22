@@ -62,6 +62,8 @@ export interface WorkerSpawn {
   readonly workspaceRoot: string
   /** The commit of the tracked files as the run saw them at its start, whose tree a worker must check out. */
   readonly commit: string
+  /** The commit this checkout is on, for a CI's workers to fetch, when tracked files changed since (absent: `commit`). */
+  readonly head?: string
   /**
    * The run's cache directory, absolute, when the workspace names one
    * (`cache.dir`, `VX_CACHE_DIR`, `--cache-dir`): an adapter starting workers on this
@@ -774,7 +776,7 @@ export function dte(options: DteOptions = {}) {
         else secret = seal.runSecret()
       }
       proof ??= seal.secretProof(secret!)
-      const { commit, tree } = await snapshot(ctx.workspaceRoot)
+      const { commit, tree, head } = await snapshot(ctx.workspaceRoot)
       if (tree === '') throw new UserError('dte(): a DTE run needs a git commit')
       const untracked = await untrackedWorkspace(ctx.workspaceRoot, tree)
       if (untracked !== undefined)
@@ -887,6 +889,7 @@ export function dte(options: DteOptions = {}) {
           id,
           workspaceRoot: ctx.workspaceRoot,
           commit,
+          ...(head === commit ? {} : { head }),
           ...(namesCache ||
           process.env['VX_CACHE_DIR'] ||
           ctx.cacheDir !== path.join(ctx.workspaceRoot, '.vx', 'cache')

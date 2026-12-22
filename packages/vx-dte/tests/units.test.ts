@@ -8236,3 +8236,346 @@ it('replays a run on the cores its tasks used, not a core each at least', () => 
   const r = replay(tasks, [{ name: 'two', max: 1, cpu: 2, memory: 16e9 }], () => 0)
   expect(r.endMs).toBe(100)
 })
+
+const PLAT = { small: 'linux-x64', mac: 'darwin-arm64' } as Record<string, string>
+/** The orchestrator and its planner over `tasks` (id, size), its workers asked of `sizes` (name, max, cores). */
+async function rig(
+  tasks: [string, string][],
+  sizes: [string, number, number][],
+  deps: Record<string, string[]> = {},
+  cached: string[] = [],
+  measured = true,
+) {
+  const asked: string[] = []
+  let o: Orchestrator | undefined
+  const of = new Map(tasks.map(([id, s]) => [id, PLAT[s]!]))
+  const h = await harness(
+    new Map(
+      tasks.map(([id, s]) => {
+        const n = node(id, deps[id] ?? [], PLAT[s]!)[1]
+        return [
+          id,
+          cached.includes(id) ? ({ ...n, config: { ...n.config, cache: true } } as TaskNode) : n,
+        ]
+      }),
+    ),
+    (id) => ({ cores: 1, memory: 10, platform: of.get(id) }),
+    400,
+    undefined,
+    measured ? () => 60_000 : undefined,
+    {
+      home: 'linux-x64',
+      stallMs: 500,
+      ...({ adapter: true } as object),
+      sizes: sizes.map(([name, max, cores]) => ({
+        name,
+        max,
+        cores,
+        memory: 100,
+        platform: PLAT[name]!,
+        warmUpMs: 10,
+      })),
+      spawn: (size) => {
+        const id = `${size}#${asked.length + 1}`
+        o!.spawned(id, { size, cpu: 2, memory: 100, platform: PLAT[size]! })
+        asked.push(id)
+        return id
+      },
+    },
+  )
+  o = h.o
+  const ends = new Map<string, string>()
+  const run = (id: string) =>
+    void h.o.execute({ ...h.req(id), platform: of.get(id) } as ExecuteRequest).then(
+      () => ends.set(id, 'passed'),
+      (e: Error) => ends.set(id, `failed: ${e.message}`),
+    )
+  return { h, asked, ends, run }
+}
+
+const until = async (f: () => boolean, ms = 3000): Promise<boolean> => {
+  for (const end = performance.now() + ms; performance.now() < end; await Bun.sleep(20))
+    if (f()) return true
+  return f()
+}
+
+/** Runs each task sent in 20 ms, until told to exit or its run ends. */
+async function working(
+  w: Awaited<ReturnType<Awaited<ReturnType<typeof harness>>['worker']>>,
+  begun: (task: string) => void = () => {},
+): Promise<void> {
+  for (;;) {
+    // quiet: the run is over
+    const got = await w.poll().catch(() => undefined)
+    if (got === undefined) return
+    for (const { body } of got) {
+      const m = body as { type: string; tasks?: SentOrder[] }
+      if (m.type === 'exit') return void (await w.leave())
+      for (const t of m.type === 'batch' ? m.tasks! : []) {
+        begun(t.task)
+        setTimeout(() => void w.finish(t.task).catch(() => {}), 20)
+      }
+    }
+  }
+}
+
+// It was one worker's alone: each reader's platform took it from the other for good.
+it('an uncached task read by a Linux and a Mac task runs once on each, not for good', async () => {
+  const { h, asked, ends, run } = await rig(
+    [
+      ['gen', 'small'],
+      ['lin', 'small'],
+      ['mac', 'mac'],
+    ],
+    [
+      ['small', 2, 2],
+      ['mac', 2, 2],
+    ],
+    { lin: ['gen'], mac: ['gen'] },
+    ['lin', 'mac'],
+  )
+  let gens = 0
+  const joined = new Set<string>()
+  const joining = setInterval(() => {
+    for (const id of asked)
+      if (!joined.has(id)) {
+        joined.add(id)
+        void h
+          .worker(2, id, PLAT[id.split('#')[0]!]!)
+          .then((w) => working(w, (task) => void (task === 'gen' && gens++)))
+      }
+  }, 20)
+  try {
+    run('gen')
+    expect(await until(() => ends.has('gen'))).toBe(true)
+    run('lin')
+    run('mac')
+    await until(() => ends.size === 3, 3000)
+    expect([[...ends].sort(), gens]).toEqual([
+      [
+        ['gen', 'passed'],
+        ['lin', 'passed'],
+        ['mac', 'passed'],
+      ],
+      2,
+    ])
+  } finally {
+    clearInterval(joining)
+    await h.stop()
+  }
+}, 30_000)
+
+// The run waited for good: only one with nothing online or starting failed its tasks.
+it('a Mac task fails once no Mac worker can start, a Linux worker online or not', async () => {
+  const { h, asked, ends, run } = await rig(
+    [
+      ['lin', 'small'],
+      ['mac', 'mac'],
+    ],
+    [
+      ['small', 1, 2],
+      ['mac', 9, 2],
+    ],
+  )
+  try {
+    run('lin')
+    run('mac')
+    await until(() => asked.length >= 2)
+    const a = await h.worker(
+      2,
+      asked.find((x) => x.startsWith('small'))!,
+      PLAT['small'],
+    )
+    expect(await a.batches()).toEqual([['lin']])
+    const done = new Set<string>()
+    await until(() => {
+      for (const x of asked)
+        if (x.startsWith('mac') && !done.has(x)) {
+          done.add(x)
+          h.o.failed(x, 'install exited 1')
+        }
+      return done.size === 4
+    })
+    expect(done.size).toBe(4)
+    await a.finish('lin')
+    await until(() => ends.has('mac'), 3000)
+    expect(ends.get('mac')).toMatch(/^failed: no worker could start/)
+  } finally {
+    await h.stop()
+  }
+}, 30_000)
+
+// Off work, it still held its size's `max`. No task measured yet, as on a repo's first runs.
+it('a faulted Mac worker of a size with max 1 is replaced, a Linux worker online', async () => {
+  const { h, asked, ends, run } = await rig(
+    [
+      ['lin', 'small'],
+      ['mac', 'mac'],
+    ],
+    [
+      ['small', 1, 2],
+      ['mac', 1, 2],
+    ],
+    {},
+    ['lin', 'mac'],
+    false,
+  )
+  try {
+    run('lin')
+    run('mac')
+    await until(() => asked.length >= 2)
+    const l = await h.worker(
+      2,
+      asked.find((x) => x.startsWith('small'))!,
+      PLAT['small'],
+    )
+    const m = await h.worker(
+      2,
+      asked.find((x) => x.startsWith('mac'))!,
+      PLAT['mac'],
+    )
+    expect(await l.batches()).toEqual([['lin']])
+    expect(await m.batches()).toEqual([['mac']])
+    await m.say({ type: 'fault', task: 'mac', reason: 'ENOSPC' })
+    // Another is asked, or the task fails: not a wait for good.
+    const moved = () => asked.filter((x) => x.startsWith('mac')).length > 1 || ends.has('mac')
+    await until(moved, 4000)
+    expect(moved()).toBe(true)
+  } finally {
+    await h.stop()
+  }
+}, 30_000)
+
+// An adapter that watches no job says nothing more of it.
+it('a started worker refused for its tree counts as a failed start', async () => {
+  const { h, asked, ends, run } = await rig([['lin', 'small']], [['small', 9, 2]])
+  try {
+    run('lin')
+    const refusedAll = new Set<string>()
+    const end = performance.now() + 6000
+    while (performance.now() < end && !ends.has('lin')) {
+      for (const id of asked)
+        if (!refusedAll.has(id)) {
+          refusedAll.add(id)
+          const w = await join(
+            h.served.url,
+            R,
+            'worker',
+            { v: 1, cores: 2, memory: 100, tree: 'other', id, platform: PLAT['small'] },
+            undefined,
+          )
+          // It exits on the refusal, as `vx dte worker` does.
+          for (let i = 0; i < 20; i++) {
+            const got = await w.poll()
+            if (got.some((m) => (m.body as { type: string }).type === 'refused')) break
+          }
+          await w.leave()
+        }
+      await Bun.sleep(20)
+    }
+    expect(refusedAll.size).toBeGreaterThan(0)
+    // Three more tries, as for any failed start, then the run says why.
+    expect(ends.get('lin')).toMatch(/^failed: no worker could start/)
+  } finally {
+    await h.stop()
+  }
+}, 30_000)
+
+/** `a` and `b` on a worker each, `x` after both; `a`'s command ends, and its worker says so (`ran`) while it saves. */
+async function saving(cached: string[], ran: boolean) {
+  const r = await rig(
+    [
+      ['a', 'small'],
+      ['b', 'small'],
+      ['x', 'small'],
+    ],
+    [['small', 2, 1]],
+    { x: ['a', 'b'] },
+    cached,
+  )
+  const { h, asked, run } = r
+  run('a')
+  run('b')
+  await until(() => asked.length >= 2)
+  const one = await h.worker(1, asked[0], PLAT['small'])
+  const two = await h.worker(1, asked[1], PLAT['small'])
+  const [t1] = (await one.batches()).flat()
+  const [t2] = (await two.batches()).flat()
+  expect([t1, t2].sort()).toEqual(['a', 'b'])
+  if (ran) await one.say({ type: 'ran', task: t1, startedAt: Date.now() - 50, ranAt: Date.now() })
+  await Bun.sleep(300)
+  await one.finish(t1!)
+  await until(() => r.ends.has(t1!))
+  return { ...r, one, two, t2: t2! }
+}
+
+// A worker saving reads as idle to the planner, which let it go with the files `x` needs.
+for (const ran of [false, true])
+  it(`a task after two uncached ones runs, the first's worker ${ran ? 'said its command ended, then saved' : 'only said it ended'}`, async () => {
+    const { h, asked, ends, run, one, two, t2 } = await saving(['x'], ran)
+    try {
+      await two.finish(t2)
+      await until(() => ends.has(t2))
+      run('x')
+      void working(one)
+      void working(two)
+      const joined = new Set(asked)
+      // 15 s: past the 10 s a task waits for the worker holding its files
+      await until(() => {
+        for (const id of asked)
+          if (!joined.has(id))
+            void (joined.add(id), h.worker(1, id, PLAT['small']).then((w) => working(w)))
+        return ends.has('x')
+      }, 15_000)
+      expect(ends.get('x')).toBe('passed')
+    } finally {
+      await h.stop()
+    }
+  }, 40_000)
+
+for (const ran of [false, true])
+  it(`an idle worker no task needs is let go, ${ran ? 'having said its command ended, then saved' : 'having only said it ended'}`, async () => {
+    const { h, one } = await saving(['a', 'b', 'x'], ran)
+    try {
+      let exited = false
+      void one.types().then((t) => (exited = t.includes('exit')))
+      await until(() => exited, 3000)
+      expect(exited).toBe(true)
+    } finally {
+      await h.stop()
+    }
+  }, 40_000)
+
+for (const cached of [true, false])
+  it(`a run whose only worker is lost between two tasks goes on, the first ${cached ? 'cached' : 'uncached'}`, async () => {
+    const { h, asked, ends, run } = await rig(
+      [
+        ['a', 'small'],
+        ['x', 'small'],
+      ],
+      [['small', 3, 2]],
+      { x: ['a'] },
+      cached ? ['a', 'x'] : ['x'],
+    )
+    try {
+      run('a')
+      await until(() => asked.length > 0)
+      const one = await h.worker(2, asked[0], PLAT['small'])
+      expect(await one.batches()).toEqual([['a']])
+      await one.finish('a')
+      await until(() => ends.has('a'))
+      // Its job died (a runner shut down, a spot machine taken back).
+      h.o.failed(asked[0]!, 'job cancelled')
+      const joined = new Set(asked.slice(0, 1))
+      run('x')
+      await until(() => {
+        for (const id of asked)
+          if (!joined.has(id))
+            void (joined.add(id), h.worker(2, id, PLAT['small']).then((w) => working(w)))
+        return ends.has('x')
+      }, 5000)
+      expect(ends.get('x')).toBe('passed')
+    } finally {
+      await h.stop()
+    }
+  }, 30_000)
