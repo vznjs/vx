@@ -6742,8 +6742,8 @@ milliseconds.
 
 ### JSON
 
-`--format json` emits `{ invocation, tasks, steps, warnings }` for
-scripts. `--list --format json` prints an array of the same
+`--format json` emits `{ invocation, tasks, steps, warnings, killedAfter }`
+for scripts. `--list --format json` prints an array of the same
 `invocation` objects, newest first.
 
 A failed task's row adds its output and the files it names, so an agent

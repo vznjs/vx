@@ -4030,6 +4030,8 @@ elsewhere (the run history keeps it a success).
 - Version bumps are additive-or-bump: a record whose shape changes bumps
   `TELEMETRY_SCHEMA_VERSION`, an integer, which a receiver may check to
   refuse what it cannot read; no first-party sink checks it.
+- Version 5: a task that opts out of the cache has `cacheSource`
+  `no-cache`, where 4 said `miss`. A sink that counts misses counts fewer.
 
 ## `src/orchestrator/telemetry-host.ts` — telemetry capability consultation
 
