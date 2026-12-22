@@ -2177,3 +2177,18 @@ it('learns no slowness from the stretch of a worker the plan filled past its cor
   })
   expect(r.endMs).toBeLessThanOrEqual(621_001)
 })
+
+// `filler` fits beside `a` but not beside `long`, ready a second later: started there it held the longest chain 9 s
+// back, and a worker asked for `long` then joined for nothing.
+it('starts no short task with slack where the longest chain needs the cores next', () => {
+  const t = (id: string, ms: number, cores: number, deps: string[] = []) =>
+    ({ id, deps, exec: true, cache: true, ran: { ms, cores, memory: 1e8 } }) as SimTask
+  const graph = [t('a', 1_000, 0.5), t('long', 100_000, 1, ['a']), t('filler', 10_000, 1.5)]
+  const r = simulate(graph, {
+    sizes: [{ name: 'small', cpu: 2, max: 9, memory: 64e9 }],
+    warmUpMs: () => 20_000,
+    likely: new Set(graph.map((x) => x.id)),
+  })
+  expect(r.endMs).toBeLessThanOrEqual(121_001)
+  expect(r.workers.every((w) => w.ran.length > 0)).toBe(true)
+})

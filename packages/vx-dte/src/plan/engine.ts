@@ -1545,7 +1545,8 @@ export class Engine {
     }
     // the run's lateness c more cores on [S, F) add by stretching the tasks already on s: past its cores, every
     // task there runs slower (the sim's and a machine's sharing), and one on the critical path ends the run later.
-    // Only one running or started now: one the plan starts later is planned again then, beside what runs. On a
+    // Only one running or started now, or any while c starts now, as it cannot be moved again then: one the plan
+    // starts later is planned again then, beside what runs. On a
     // worker asked now, a task starting as it joins counts those starting with it: the ask is made now, and
     // two that fit on one by history's cores but stretch each other's run past its end need two (blog's vx PR:
     // 93.0 s on two smalls, 90.1 s asking the third at once)
@@ -1559,7 +1560,7 @@ export class Engine {
       if (!over) return 0
       let p = 0
       for (const j of s.mem) {
-        if (st[j]! > from + 1e-6) continue
+        if (st[j]! > from + 1e-6 && S > t + 1e-6) continue
         const a = Math.max(S, st[j]!)
         const b = Math.min(F, fin[j]!)
         if (b <= a + 1e-6) continue
@@ -1735,6 +1736,9 @@ export class Engine {
         } else
           for (; k < T.length && (T[k]! < end || T[k]! <= r); k++)
             if (!fits1(s, L[k]!, c)) return false
+        // unstretched to its end, not only as it starts
+        for (let j = at(T, r); j < T.length - 1 && T[j]! < end; j++)
+          if (L[j]! + c > s.cores + 1e-9) return false
         if (!allowed(s) || refusedNow(s, r)) return false
         if (ext0 && addedHold(s, r, end, c) > 1e-6) return false
         if (risk(s, r, end, c, sdi, i) > 1e-6) return false
