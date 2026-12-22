@@ -36,6 +36,8 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'affected-head-range',
     'affected-key-deps',
     'affected-linked-inputs',
+    'ignored-by-pattern',
+    'unkeyed-output-ignored',
     'affected-moves',
     'affected-pass-through',
     'affected-shallow',
@@ -1076,6 +1078,9 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'vx-servers/worker-url',
   ],
   internal: [
+    'config-imports-shared',
+    'origin-wait',
+    'workspace-config-holes',
     'added-input-known-folder',
     'added-input-own-outputs',
     'added-input-subdirs',

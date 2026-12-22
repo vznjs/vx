@@ -5,6 +5,12 @@ const leaf = (files: Record<string, string> = { 'src/a.txt': 'a\n' }): ProjectSp
   files,
 })
 
+/** A package whose build reads through the links in its `src`. */
+const shares = (command: string): ProjectSpec => ({
+  tasks: { build: { command, inputs: ['src/**'], outputs: [] } },
+  files: { 'src/a.txt': 'a\n' },
+})
+
 /** app builds on lib's group, which waits for `edges` of core. */
 function group(edges: string[], extra: boolean, linked: boolean): WorkspaceSpec {
   const task = { command: 'true', inputs: ['src/**'], outputs: [] }
@@ -191,6 +197,191 @@ export default [
       { sh: `${REPO_ABOVE} && git update-index --assume-unchanged repo/packages/docs/src/a.txt` },
       { write: { 'packages/app/src/a.txt': 'edited\n' } },
       { affected: 'build', base: 'HEAD', expect: { exit: 0, ran: ['app#build'] } },
+    ],
+  }),
+  defineCase({
+    id: 'affected/link-inside-a-linked-folder-selects-the-reader',
+    category: 'affected',
+    kind: 'correctness',
+    title: 'An edit of a file that a link in a linked folder leads to selects the reader',
+    why: 'Packages share settings through a link to one folder, and a file in that folder is often a link itself. The task reads the file at the end of both links. Skipping it ships a change nothing was built with.',
+    from: ['affected-linked-inputs'],
+    needs: ['affected'],
+    workspace: {
+      projects: { a: shares('cat src/cfg/base.txt'), b: leaf() },
+      files: { 'shared/cfg/own.txt': 'o\n', 'shared/base.txt': '1\n' },
+    },
+    steps: [
+      {
+        link: {
+          'packages/a/src/cfg': '../../../shared/cfg',
+          'shared/cfg/base.txt': '../base.txt',
+        },
+      },
+      { commit: 'links' },
+      { write: { 'shared/base.txt': '2\n' } },
+      { commit: 'edit' },
+      {
+        affected: 'build',
+        base: 'HEAD~1',
+        expect: { exit: 0, ran: ['a#build'], notRan: ['b#build'] },
+      },
+    ],
+  }),
+  defineCase({
+    id: 'affected/moved-shared-link-selects-its-readers',
+    category: 'affected',
+    kind: 'correctness',
+    title: 'Moving a shared `current` link to a new version selects its readers',
+    why: 'Packages link to one shared `current`, so an upgrade is one link moved. Every file a reader opens through it is another file from then on.',
+    from: ['affected-linked-inputs'],
+    needs: ['affected'],
+    workspace: {
+      projects: { a: shares('cat src/cfg/t.txt'), b: leaf() },
+      files: { 'shared/v1/t.txt': '1\n', 'shared/v2/t.txt': '2\n' },
+    },
+    steps: [
+      { link: { 'packages/a/src/cfg': '../../../shared/current', 'shared/current': 'v1' } },
+      { commit: 'links' },
+      { link: { 'shared/current': 'v2' } },
+      { commit: 'upgrade' },
+      {
+        affected: 'build',
+        base: 'HEAD~1',
+        expect: { exit: 0, ran: ['a#build'], notRan: ['b#build'] },
+      },
+    ],
+  }),
+  defineCase({
+    id: 'inputs/generated-file-excluded-by-a-wildcard-runs',
+    category: 'inputs',
+    kind: 'correctness',
+    title: 'A build that leaves generated files out of its inputs with a wildcard runs and replays',
+    why: 'A code generator writes src/routes.gen.txt, and the build after it keys on the sources without the generated ones, `!src/**/*.gen.txt`, the usual spelling. A tool that reads the pair as a conflict refuses a correct config, and nothing runs.',
+    from: ['input-overlap'],
+    workspace: {
+      projects: {
+        app: {
+          tasks: {
+            gen: {
+              command: 'tr a-z A-Z < schema/s.txt > src/routes.gen.txt',
+              inputs: ['schema/**'],
+              outputs: ['src/routes.gen.txt'],
+            },
+            build: {
+              command: 'mkdir -p dist && cat src/a.txt src/routes.gen.txt > dist/o.txt',
+              dependsOn: ['gen'],
+              inputs: ['src/**', '!src/**/*.gen.txt'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'schema/s.txt': 'one\n', 'src/a.txt': 'a\n', '.gitignore': 'dist/\n' },
+        },
+      },
+    },
+    steps: [
+      { run: 'build', expect: { exit: 0, files: { 'packages/app/dist/o.txt': 'a\nONE\n' } } },
+      { write: { 'packages/app/dist': null } },
+      { run: 'build', expect: { exit: 0, files: { 'packages/app/dist/o.txt': 'a\nONE\n' } } },
+    ],
+  }),
+  defineCase({
+    id: 'inputs/file-left-out-of-another-tasks-outputs-is-read',
+    category: 'inputs',
+    kind: 'correctness',
+    title: 'A file one task leaves out of its outputs can be the input of another',
+    why: 'A generator owns a folder but for one file written by hand, `!src/api/custom.txt`. A task that reads only that file needs no generator. A tool that takes it for generated refuses a correct config, or runs the task on every change of the schema.',
+    from: ['input-overlap'],
+    workspace: {
+      projects: {
+        app: {
+          tasks: {
+            gen: {
+              command: 'mkdir -p src/api && cp schema/s.txt src/api/gen.txt',
+              inputs: ['schema/**'],
+              outputs: ['src/api/**', '!src/api/custom.txt'],
+            },
+            docs: {
+              command: 'mkdir -p dist && cat src/api/custom.txt > dist/o.txt',
+              inputs: ['src/api/custom.txt'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'schema/s.txt': 'one\n', 'src/api/custom.txt': 'h1\n', '.gitignore': 'dist/\n' },
+        },
+      },
+    },
+    steps: [
+      { run: 'docs', expect: { exit: 0, files: { 'packages/app/dist/o.txt': 'h1\n' } } },
+      { write: { 'packages/app/schema/s.txt': 'two\n' } },
+      { run: 'gen', expect: { exit: 0, files: { 'packages/app/src/api/custom.txt': 'h1\n' } } },
+      { run: 'docs', expect: { exit: 0, notRan: ['app#docs'] } },
+      { write: { 'packages/app/src/api/custom.txt': 'h2\n' } },
+      { run: 'docs', expect: { exit: 0, files: { 'packages/app/dist/o.txt': 'h2\n' } } },
+    ],
+  }),
+  defineCase({
+    id: 'cache/file-ignored-by-its-name-rebuilds-its-reader',
+    category: 'cache',
+    kind: 'correctness',
+    title: 'A generated file git ignores by its name rebuilds the task that reads it',
+    why: 'A repository ignores `*.css` and one task writes src/app.css beside the sources. The bundle keys on the files it reads, not on what made them. A key that skips the ignored file replays the old bundle after every style edit, on every machine.',
+    from: ['ignored-by-pattern', 'unkeyed-output-ignored'],
+    workspace: {
+      projects: {
+        app: {
+          tasks: {
+            css: {
+              command: 'cp style/a.scss src/app.css',
+              inputs: ['style/**'],
+              outputs: ['src/*.css'],
+            },
+            bundle: {
+              command: 'mkdir -p dist && cat src/main.txt src/app.css > dist/o.txt',
+              dependsOn: ['css'],
+              dependencyInputs: false,
+              inputs: ['src/**'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: {
+            'style/a.scss': 'red\n',
+            'src/main.txt': 'm\n',
+            '.gitignore': 'dist/\n*.css\n',
+          },
+        },
+      },
+    },
+    steps: [
+      { run: 'bundle', expect: { exit: 0, files: { 'packages/app/dist/o.txt': 'm\nred\n' } } },
+      { write: { 'packages/app/style/a.scss': 'blue\n' } },
+      { run: 'bundle', expect: { exit: 0, files: { 'packages/app/dist/o.txt': 'm\nblue\n' } } },
+    ],
+  }),
+  defineCase({
+    id: 'inputs/exclusion-of-the-git-folder-runs',
+    category: 'inputs',
+    kind: 'correctness',
+    title: 'An input list that leaves out the .git folder runs and replays',
+    why: 'People write `!.git/**` out of habit from other tools. It leaves out what no tool reads anyway, so it is harmless. Refusing it stops the whole workspace for nothing.',
+    from: ['one-alternative-brace'],
+    workspace: {
+      projects: {
+        app: {
+          tasks: {
+            build: {
+              command: 'mkdir -p dist && cat src/a.txt > dist/o.txt',
+              inputs: ['src/**', '!.git/**'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'src/a.txt': 'a\n', '.gitignore': 'dist/\n' },
+        },
+      },
+    },
+    steps: [
+      { run: 'build', expect: { exit: 0, files: { 'packages/app/dist/o.txt': 'a\n' } } },
+      { run: 'build', expect: { exit: 0, notRan: ['app#build'] } },
     ],
   }),
 ]

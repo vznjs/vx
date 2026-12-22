@@ -2067,5 +2067,11 @@
   "cache/unordered-read-of-ignored-output-saves-nothing-stale": "critical",
   "affected/edit-in-a-workspace-below-the-repository-root": "critical",
   "affected/same-bytes-in-a-workspace-below-the-repository-root": "major",
-  "affected/assume-unchanged-file-in-a-workspace-below-the-repository-root": "major"
+  "affected/assume-unchanged-file-in-a-workspace-below-the-repository-root": "major",
+  "affected/link-inside-a-linked-folder-selects-the-reader": "major",
+  "affected/moved-shared-link-selects-its-readers": "major",
+  "inputs/generated-file-excluded-by-a-wildcard-runs": "major",
+  "inputs/file-left-out-of-another-tasks-outputs-is-read": "minor",
+  "cache/file-ignored-by-its-name-rebuilds-its-reader": "critical",
+  "inputs/exclusion-of-the-git-folder-runs": "minor"
 }

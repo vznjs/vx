@@ -666,6 +666,6 @@ it('excludes the siblings of 800 tasks without re-reading every pair', () => {
   const start = process.cpuUsage()
   excludeSiblingOutputs(tasks)
   const { user, system } = process.cpuUsage(start)
-  expect(tasks[0]!.task!.inputs!.files).toHaveLength(800)
+  expect((tasks[0]!.task as { inputs: { files: string[] } }).inputs.files).toHaveLength(800)
   expect((user + system) / 1000).toBeLessThan(6_000)
 }, 60_000)
