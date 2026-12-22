@@ -23,5 +23,5 @@ jobs:
       - run: |
           cd mac-probe
           T() { l=$1; shift; echo "::group::$*"; perl -e 'alarm shift; exec @ARGV' "$l" "$@" 2>&1 | tail -c 90000; echo "::endgroup::"; }
-          T 500 bash mac-ncpu.sh
+          T 500 bash mac-ncpu2.sh "$GITHUB_WORKSPACE"
         env: { GITHUB_ACTIONS: '', CI: '' }
