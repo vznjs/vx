@@ -2091,5 +2091,6 @@
   "cache/finder-source-kept-before-a-dependant-starts": "critical",
   "cache/finder-source-edited-while-a-runtime-input-answers-not-replayed": "critical",
   "cache/finder-source-kept-while-a-runtime-input-answers": "critical",
-  "outputs/finder-clean-task-before-a-cached-build-leaves-the-build": "major"
+  "outputs/finder-clean-task-before-a-cached-build-leaves-the-build": "major",
+  "watch/finder-root-uncached-task-not-rerun-by-a-package-edit": "major"
 }

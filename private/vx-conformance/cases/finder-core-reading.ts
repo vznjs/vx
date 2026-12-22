@@ -873,4 +873,46 @@ export default [
       { run: 'build', expect: { exit: 0, files: { [APP]: 'A\n' } } },
     ],
   }),
+  defineCase({
+    id: 'watch/finder-root-uncached-task-not-rerun-by-a-package-edit',
+    category: 'watch',
+    kind: 'efficiency',
+    title: 'An edit in one package does not run an uncached task of the root again while watching',
+    why: 'A generator at the root of the repository reads the schema and is not cached. Every save in a package that runs it again makes each cycle of the watch as slow as the generator, though nothing it reads changed.',
+    from: FROM,
+    workspace: {
+      projects: {
+        root: {
+          dir: '.',
+          tasks: {
+            gen: { command: 'cat schema.txt > /dev/null', inputs: ['schema.txt'], cache: false },
+          },
+          files: { 'schema.txt': 's\n' },
+        },
+        app: {
+          tasks: {
+            build: {
+              command: 'mkdir -p dist && cat src/a.txt > dist/o.txt',
+              dependsOn: ['root#gen'],
+              inputs: ['src/**'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'src/a.txt': '1\n', '.gitignore': 'dist/\n' },
+        },
+      },
+    },
+    steps: [
+      {
+        watch: 'build',
+        phases: [
+          { expect: { files: { [APP]: '1\n' } } },
+          {
+            write: { 'packages/app/src/a.txt': '2\n' },
+            expect: { ran: ['app#build'], notRan: ['root#gen'], files: { [APP]: '2\n' } },
+          },
+        ],
+      },
+    ],
+  }),
 ]
