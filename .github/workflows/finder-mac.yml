@@ -17,10 +17,12 @@ jobs:
           mkdir -p $HOME/tools && (cd $HOME/tools && echo '{"private":true}' > package.json && npm i --ignore-scripts nx@24.1.1 turbo@2.11.17 2>&1 | tail -2); export RVTOOLS=$HOME/tools
           cd $HOME
           for t in vx turbo nx; do MTDIR=$HOME/mtd-$t python3 $F/moved-then-deleted.py $t > $HOME/mt.$t 2>&1 & done; wait; cat $HOME/mt.*
+          bash $F/case-run.sh $HOME/cr
           echo "== shapewalk"; MWDIR=$HOME/sw JOBS=3 python3 $F/shapewalk.py $(seq 1 14) || true
           echo "== shapewalk run"; RUN=1 MWDIR=$HOME/sw JOBS=3 python3 $F/shapewalk.py $(seq 101 108) || true
           echo "== undo"; for h in 200 500 800; do UNC=1 HOLD=$h OFFS=0,60,120,150,180,240,300 python3 $F/undo-window.py $HOME/uw$h & done; wait
           echo "== with the patch"; (cd $VXREPO && git apply finder-mac/moved-folder-trial.patch)
           MTDIR=$HOME/mtd2 python3 $F/moved-then-deleted.py vx || true
+          bash $F/case-run.sh $HOME/cr2; python3 $F/watch-burst.py $HOME/wb 1000 | grep -v ^right || true
           bash $F/moved-in.sh $HOME/m2 2>&1 | grep -v "up to date" || true
           (cd $VXREPO/packages/vx && for t in tests/watch*judge*.test.ts tests/watch-loop*.test.ts; do bun test $t > /tmp/t.log 2>&1 && echo "$t pass" || { echo "$t FAIL"; grep -E "^.fail|^error" /tmp/t.log | head -5; }; done) || true

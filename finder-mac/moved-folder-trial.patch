@@ -1,8 +1,19 @@
 diff --git a/packages/vx/src/cli/watch-judge.ts b/packages/vx/src/cli/watch-judge.ts
-index b2c7847..2f535d4 100644
+index b2c7847..88611d1 100644
 --- a/packages/vx/src/cli/watch-judge.ts
 +++ b/packages/vx/src/cli/watch-judge.ts
-@@ -390,7 +390,13 @@ export class ChangeJudge {
+@@ -68,7 +68,9 @@ function settledState(abs: string): bigint {
+       return ABSENT
+     }
+   }
+-  const entries: string[] = []
++  // macOS reports a folder renamed over another as one event on the folder, and
++  // the two may hold the same names: only its identity tells them apart.
++  const entries: string[] = process.platform === 'darwin' ? [`${st.ino}:${st.birthtimeMs}`] : []
+   try {
+     for (const e of fs.readdirSync(abs, { withFileTypes: true })) {
+       let size = 0
+@@ -390,7 +392,13 @@ export class ChangeJudge {
      if (state === EMPTY_DIR && isDirectory(abs) && this.ctx.awaited?.(abs) !== true) return true
      if (state === ABSENT) {
        const listed = this.ctx.existedAtArm
@@ -17,7 +28,7 @@ index b2c7847..2f535d4 100644
      }
      return modifiedBefore(abs, this.readSince())
    }
-@@ -407,6 +413,21 @@ export class ChangeJudge {
+@@ -407,6 +415,21 @@ export class ChangeJudge {
      return Math.max(this.ctx.armedAt, ran - racyWindowMs(ran, FILE_HASH_RACY_MS))
    }
  

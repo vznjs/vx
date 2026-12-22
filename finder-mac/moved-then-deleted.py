@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """moved-then-deleted.py [tool,..] : under watch (vx, turbo, nx) a folder with files x and y comes into src/ and the build runs; then file x in it is deleted. The build lists src/ and must end without x.
-How it comes in: `mvin` (mv from elsewhere), `rename` (a tracked folder of src/ renamed), `renamequick` (the same, x deleted 50 ms later), `cp` (cp -r), and `mvin-edit` (x edited instead of deleted). WAIT=seconds to wait for the build (8). For a Mac: only there one event covers the whole moved folder."""
+How it comes in: `mvin` (mv from elsewhere), `rename` (a tracked folder of src/ renamed), `renamequick` (the same, x deleted 50 ms later), `cp` (cp -r), and `mvin-edit` (x edited instead of deleted). `replace`: src/n is renamed away and another folder n (same names inside, a file two levels down differs) renamed into its place, twice. `oldfile`: a file last saved a year ago is moved in, then a second one. `case`: x renamed to X. HOWS=a,b picks. WAIT=seconds to wait for the build (8). For a Mac: only there one event covers the whole moved folder."""
 import os,sys,subprocess,time,shutil,signal
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); import rivals
 B=os.environ.get('MTDIR',os.path.expanduser('~/mtd')); WT=float(os.environ.get('WAIT','8')); bad=0
 for tool in (sys.argv[1] if len(sys.argv)>1 else 'vx,turbo,nx').split(','):
-    for how in ('mvin','rename','renamequick','cp','mvin-edit'):
+    for how in os.environ.get('HOWS','mvin,rename,renamequick,cp,mvin-edit,replace,oldfile,case').split(','):
         D=f'{B}/{tool}-{how}'; shutil.rmtree(D,ignore_errors=True); shutil.rmtree(D+'.new',ignore_errors=True)
         rivals.mk(D,tool,2,2,inputs='src',command='mkdir -p dist; find src -type f | LC_ALL=C sort | xargs grep -H . > dist/o')
         S=D+'/packages/p0/src'
@@ -23,6 +23,15 @@ for tool in (sys.argv[1] if len(sys.argv)>1 else 'vx,turbo,nx').split(','):
                 time.sleep(.1)
             return 'WRONG'
         time.sleep(6)
+        if how in('replace','oldfile','case'):
+            def rep(i): os.makedirs(f'{D}.new/r{i}/k'); open(f'{D}.new/r{i}/k/f','w').write(f'{i}\n'); (os.rename(S+'/r',f'{D}.new/old{i}') if os.path.isdir(S+'/r') else 0); os.rename(f'{D}.new/r{i}',S+'/r')
+            def old(i): F=f'{D}.new/o{i}'; open(F,'w').write(f'{i}\n'); os.utime(F,(time.time()-3e7,)*2); os.rename(F,f'{S}/o{i}')
+            def case(i): os.rename(S+'/0',S+'/zero') if i==0 else os.rename(S+'/zero',S+'/ZERO')
+            r=[]
+            for i in range(3): {'replace':rep,'oldfile':old,'case':case}[how](i) if how!='case' or i<2 else 0; r.append(wait()); time.sleep(1.5)
+            bad+='WRONG' in r; print(f'{tool:6}{how:12} {r}',flush=True); os.killpg(P.pid,signal.SIGTERM); P.wait()
+            if tool=='nx': rivals.sh(D,'node_modules/.bin/nx reset')
+            continue
         if how.startswith('mvin'): os.rename(D+'.new/n',S+'/n')
         elif how=='cp': shutil.copytree(D+'.new/n',S+'/n')
         else: os.rename(S+'/a',S+'/n')
