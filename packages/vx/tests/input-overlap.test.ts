@@ -44,6 +44,7 @@ function refusal(
   projects: Record<string, Record<string, TaskConfig>>,
   rules?: WorkspaceRules,
   dirs: Record<string, string> = {},
+  root = '/w',
 ): string | null {
   const entries = new Map<string, ProjectEntry>()
   for (const [name, tasks] of Object.entries(projects)) {
@@ -65,7 +66,7 @@ function refusal(
       requested: [...entries.values()].flatMap((e) =>
         Object.keys(e.config.tasks ?? {}).map((t) => ({ project: e.name, task: t })),
       ),
-      workspaceRoot: '/w',
+      workspaceRoot: root,
       rules,
     })
     return null
@@ -101,7 +102,9 @@ describe('vx lock refuses inputs that read another task’s outputs', () => {
     it(`refuses ${what}: ${inputs.join()} against ${outputs.join()}`, () => {
       // No outputs: any, a literal too, meets `**/dist/**` at `<it>/dist/x`, a refusal of its own.
       const graph = app({ build: task(['src/**'], outputs), test: task(inputs, []) })
-      expect(refusal(graph)).toMatch(/^app#test reads .* inputs\.tasks, so its key hashes/)
+      expect(refusal(graph)).toMatch(
+        /^app#test reads .* inputs\.tasks( and name every file it reads there in its inputs\.files)?, so its key hashes/,
+      )
     })
   }
 
@@ -154,8 +157,44 @@ describe('vx lock refuses inputs that read another task’s outputs', () => {
     ).toBe(
       'app#test reads "dist/types/**" in inputs.files, which matches app#build\'s output "dist/**" — ' +
         'it depends on app#build, whose key its own already includes. ' +
-        `Exclude it: leave app#build out of ${tail}`,
+        "Exclude it: leave app#build out of app#test's inputs.tasks and name every file it reads " +
+        'there in its inputs.files, so its key hashes those bytes instead.',
     )
+  })
+
+  // Followed, each of these led to a stale hit, to a cycle or back to itself.
+  it('advises only what the next lock accepts and the key sees whole', () => {
+    const gen = task(['a'], ['src/gen/**'])
+    const half = task(['src/**/*.ts'], [], { dependsOn: ['gen'] })
+    expect(refusal(app({ gen, test: half }))).toContain(
+      "or leave app#gen out of app#test's inputs.tasks and name every file it reads there",
+    )
+    const first = refusal(
+      app({ gen: { ...gen, dependsOn: ['format'] }, format: task(['src/**'], []) }),
+    )
+    expect(first).toEndWith(
+      'app#gen waits for it, so it reads what the run before wrote. Exclude it: add "!src/gen/**" to app#format\'s inputs.files.',
+    )
+  })
+
+  it('offers no unfolded read of an output git may ignore', async () => {
+    const root = await makeWorkspace({ prefix: 'vx-advice-ignored-' })
+    try {
+      await writeFile(path.join(root, '.gitignore'), 'node_modules\nout/dist\n')
+      const said = (outputs: string[], inputs: string[]) =>
+        refusal(
+          { app: { gen: task(['a'], outputs), use: task(inputs, []) } },
+          undefined,
+          { app: path.join(root, 'app') },
+          root,
+        )
+      expect(said(['gen/icons-*/**'], ['gen/**'])).toEndWith(
+        'Exclude it: add "!gen/icons-*/**" to app#use\'s inputs.files.',
+      )
+      expect(said(['gen/icons-*/**'], ['gen/icons-*/**'])).toEndWith('Exclude it: drop that entry.')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
   })
 
   it('refuses over a producer that declares outputs and no inputs', () => {

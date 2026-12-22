@@ -947,6 +947,34 @@ describe('the path index finds every pair the rule refuses', () => {
     ).not.toThrow()
   })
 
+  // Told to add `!dist/**` to a task whose other output is `dist/types/**`.
+  it('names no take-back that empties another output of the task', () => {
+    const types = task(['dist/types/**', '**/*.d.ts'])
+    const js = task(['dist/**', '!dist/types/**'])
+    for (const tasks of [
+      { types, js },
+      { js, types },
+    ])
+      expect(() => graph({ app: tasks })).toThrow('add "!**/*.d.ts" to app#js\'s outputs.files.')
+  })
+
+  // The two share no file, and nothing said why vx thinks they may.
+  it('says a file name may be a folder, and names the take-back beside an edge too', () => {
+    const gen = task(['src/gen.ts'])
+    const build = { ...task(['**/dist/**']), dependsOn: ['gen'] }
+    let refused: unknown
+    try {
+      graph({ app: { gen, build } })
+    } catch (err) {
+      refused = err
+    }
+    expect((refused as { parts: unknown }).parts).toEqual({
+      headline: 'app#gen and app#build both write src/gen.ts / **/dist/**',
+      why: "src/gen.ts may be a folder **/dist/** writes in: vx clears a task's outputs before it runs, so one deletes the other's",
+      fix: 'give each task its own output path, or add "!src/gen.ts" to app#build\'s outputs.files, or set run.rules.exclusiveOutputs: false in .vx/workspace.ts',
+    })
+  })
+
   // `dist/a` and `dist/a/**` are one tree: either take-back empties a task.
   it('names no take-back for one tree spelled two ways', () => {
     expect(() => graph({ app: { x: task(['dist/a/**']), y: task(['dist/a']) } })).toThrow(

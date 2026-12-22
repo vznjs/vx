@@ -1872,16 +1872,41 @@ function collide(
       // Marked on both; allowed when `exclusiveOutputs` is off. Without an edge
       // the order is free, and the refusal stands.
       const [up, down] = reaches(b.id, a.id) ? [a, b] : reaches(a.id, b.id) ? [b, a] : []
+      // One task may take the other's back. `dist` beside
+      // `d*/y.js` is the common case since a literal reads as a folder. The
+      // wider takes back the narrower: `!gen/**` on a task writing only
+      // `gen/a/**` took back all it writes; so would one of a list.
+      // One tree spelled twice (`dist/a` and `dist/a/**`) has no take-back.
+      const aInB = outputTakenBack(ga, [gb])
+      const bInA = outputTakenBack(gb, [ga])
+      const takes = (n: TaskNode, glob: string): string | undefined => {
+        const own = field === 'files' ? n.config.outputs?.files : n.config.outputs?.workspaceFiles
+        return splitNegations(own ?? []).positive.some((o) => outputTakenBack(o, [glob]))
+          ? undefined
+          : `, or add ${JSON.stringify(`!${glob}`)} to ${n.id}'s outputs.${field}`
+      }
+      const back =
+        ga === gb || (aInB && bInA)
+          ? ''
+          : ((aInB || isLiteralPattern(ga)
+              ? (takes(b, ga) ?? takes(a, gb))
+              : (takes(a, gb) ?? takes(b, ga))) ?? '')
+      const folder = [
+        [ga, gb],
+        [gb, ga],
+      ].find(([one, wide]) => namesFile(one!) && !outputCovers(wide!, one!))
       const parts = {
         headline: `${a.id} and ${b.id} both write ${ga === gb ? ga : `${ga} / ${gb}`}`,
         ...(field === 'files' ? {} : { what: ['in outputs.workspaceFiles'] }),
-        why: "vx clears a task's outputs before it runs, so one deletes the other's",
+        why:
+          (folder === undefined ? '' : `${folder[0]} may be a folder ${folder[1]} writes in: `) +
+          "vx clears a task's outputs before it runs, so one deletes the other's",
       }
       if (up !== undefined && exclusive)
         throw refusal(
           {
             ...parts,
-            fix: 'give each task its own output path, or set run.rules.exclusiveOutputs: false in .vx/workspace.ts',
+            fix: `give each task its own output path${back}, or set run.rules.exclusiveOutputs: false in .vx/workspace.ts`,
           },
           { code: 'VX_E_OUTPUT_OVERLAP', message: `${head}. ${EXCLUSIVE_OUTPUTS_FIX}` },
         )
@@ -1894,19 +1919,6 @@ function collide(
         ;(up.outputsAddedToBy ??= []).push(...(downGlobs ?? []))
         return
       }
-      // Two spellings: one task may take the other's back. `dist` beside
-      // `d*/y.js` is the common case since a literal reads as a folder. The
-      // wider takes back the narrower: `!gen/**` on a task writing only
-      // `gen/a/**` took back all it writes.
-      // One tree spelled twice (`dist/a` and `dist/a/**`) has no take-back.
-      const aInB = outputTakenBack(ga, [gb])
-      const bInA = outputTakenBack(gb, [ga])
-      const back =
-        ga === gb || (aInB && bInA)
-          ? ''
-          : aInB
-            ? `, or add "!${ga}" to ${b.id}'s outputs.${field}`
-            : `, or add "!${gb}" to ${a.id}'s outputs.${field}`
       throw refusal(
         { ...parts, fix: `give each task its own output path${back}` },
         {
@@ -2211,7 +2223,11 @@ interface Overlap {
   reach: { glob: string; prefix: string; covers: string[] }[]
   /** The output's brace alternatives, each to be covered by a keying glob. */
   parts: string[]
-  refuse: () => UserError
+  /**
+   * `left`: what the reader's key would do with the writer left out of it (hash
+   * the bytes), or only folded. `waits`: the writer runs after the reader.
+   */
+  refuse: (left: 'keyed' | 'folded' | 'neither', waits: boolean) => UserError
   /** The refusal when the reader depends on the writer unfolded, yet `glob` keys none of the output. */
   unkeyed: (glob: string, unknown: boolean) => UserError
 }
@@ -2264,7 +2280,8 @@ function refuseOverlaps(
       )
   }
   if (workspaceRoot === undefined) {
-    for (const list of left.values()) for (const o of list) refuse(o.refuse())
+    for (const list of left.values())
+      for (const o of list) refuse(o.refuse('keyed', dependsOn(o.writer, o.reader)))
     return
   }
   const globs = new Set([...left.keys(), ...decoupled.keys()])
@@ -2289,6 +2306,19 @@ function refuseOverlaps(
   })
   const named = (p: string): boolean =>
     p !== '' && ignored !== null && (ignored.has(p) || ignored.has(`${p}/`))
+  // The glob of a reader that leaves the writer out of its key, yet keys
+  // nothing it writes. Not ignored whole: the key waits and hashes the bytes. A
+  // wildcard folder (`d*/o`) may be an ignored `dist` git was not asked about,
+  // and a glob keys no ignored file: held as ignored. Without git nothing is.
+  const blindOf = (g: string, o: Overlap): string | undefined => {
+    if (!pass.has(g) && (ignored === null || !wildFolder(g))) return undefined
+    // A glob in an ignored path keys what it matches; one that is not keys
+    // none of it, unless a keying glob covers the whole output.
+    const blind = o.reach.find((r) => !named(r.prefix))
+    const keyed = (part: string): boolean =>
+      o.reach.some((r) => named(r.prefix) && r.covers.includes(part))
+    return blind === undefined || o.parts.every(keyed) ? undefined : blind.glob
+  }
   for (const [g, list] of left) {
     // A literal folder after a wildcard (`packages/*/dist/**`) asks for an ignored
     // output by name as `packages/a/dist/**` does; `**/*` only happens on it.
@@ -2301,24 +2331,20 @@ function refuseOverlaps(
       o.reach.some((r) => afterWildcard(r.glob).some((seg) => hidden.includes(seg)))
     for (const o of list) {
       if (!pass.has(g) || o.prefixes.some(named) || (hidden.length > 0 && spelled(o)))
-        refuse(o.refuse())
+        refuse(
+          o.refuse(
+            // What leaving the writer out of the key, or folding it, would do.
+            blindOf(g, o) === undefined ? 'keyed' : pass.has(g) ? 'folded' : 'neither',
+            dependsOn(o.writer, o.reader),
+          ),
+        )
     }
   }
-  for (const [g, list] of decoupled) {
-    // Not ignored whole: the key waits and hashes the bytes. A wildcard folder
-    // (`d*/o`) may be an ignored `dist` git was not asked about, and a glob
-    // keys no ignored file: held as ignored. Without git nothing is ignored.
-    const unknown = !pass.has(g) && ignored !== null && wildFolder(g)
-    if (!pass.has(g) && !unknown) continue
+  for (const [g, list] of decoupled)
     for (const o of list) {
-      // A glob in an ignored path keys what it matches; one that is not keys
-      // none of it, unless a keying glob covers the whole output.
-      const blind = o.reach.find((r) => !named(r.prefix))
-      const keyed = (part: string): boolean =>
-        o.reach.some((r) => named(r.prefix) && r.covers.includes(part))
-      if (blind !== undefined && !o.parts.every(keyed)) refuse(o.unkeyed(blind.glob, unknown))
+      const blind = blindOf(g, o)
+      if (blind !== undefined) refuse(o.unkeyed(blind, !pass.has(g)))
     }
-  }
 }
 
 /** The folders an output's literal start names, outermost first: `a`, `a/dist` of `a/dist/**`. */
@@ -2514,8 +2540,8 @@ function readsOutputs(
       // `!out` that takes back the whole entry is refused in turn: name only
       // the other way out.
       const exclude = outputTakenBack(gi.slice(at.length), [out])
-        ? ''
-        : `add ${JSON.stringify(`!${out}`)} to ${reader.node.id}'s inputs.${field}, or `
+        ? undefined
+        : `add ${JSON.stringify(`!${out}`)} to ${reader.node.id}'s inputs.${field}`
       if (list === undefined) found.set(rooted, (list = []))
       list.push({
         reader: reader.node,
@@ -2532,20 +2558,40 @@ function readsOutputs(
           })),
         ),
         parts: mineParts,
-        refuse: () =>
-          new UserError(
-            `${reader.node.id} reads ${JSON.stringify(gi.slice(at.length))} in inputs.${field}, which matches ` +
-              `${writer.node.id}'s output ${shown} — ` +
+        refuse: (left, waits) => {
+          const [r, w] = [reader.node.id, writer.node.id]
+          const reads = reader.globs.flatMap(alternativesOf)
+          const whole = mineParts.every((m) => outputTakenBack(m, reads))
+          const leave =
+            left !== 'keyed'
+              ? undefined
+              : `leave ${reader.node.deps.includes(w) ? w : 'it'} out of ${r}'s inputs.tasks` +
+                // A key that hashes only some of those bytes replays the others stale.
+                (whole ? '' : ` and name every file it reads there in its inputs.${field}`) +
+                ', so its key hashes those bytes instead'
+          const other = reader.node.deps.includes(w)
+            ? leave
+            : waits
+              ? undefined
+              : leave !== undefined
+                ? `depend on ${w} and ${leave}`
+                : left === 'folded'
+                  ? `depend on ${w}`
+                  : undefined
+          const fixes = [exclude, other].filter((f) => f !== undefined)
+          return new UserError(
+            `${r} reads ${JSON.stringify(gi.slice(at.length))} in inputs.${field}, which matches ` +
+              `${w}'s output ${shown} — ` +
               // "or depend on it" told a task that already did to do it.
-              (reader.node.deps.includes(writer.node.id)
-                ? `it depends on ${writer.node.id}, whose key its own already includes. ` +
-                  `Exclude it: ${exclude}leave ${writer.node.id} out of ` +
-                  `${reader.node.id}'s inputs.tasks, so its key hashes those bytes instead.`
-                : `a task's key must not read the outputs of a task it does not depend on, or whose key it already includes. ` +
-                  `Exclude it: ${exclude}depend on ${writer.node.id} and leave it out of ` +
-                  `${reader.node.id}'s inputs.tasks, so its key hashes those bytes instead.`),
+              (reader.node.deps.includes(w)
+                ? `it depends on ${w}, whose key its own already includes. `
+                : waits
+                  ? `${w} waits for it, so it reads what the run before wrote. `
+                  : `a task's key must not read the outputs of a task it does not depend on, or whose key it already includes. `) +
+              `Exclude it: ${fixes.length > 0 ? fixes.join(', or ') : 'drop that entry'}.`,
             'VX_E_INPUT_IS_OUTPUT',
-          ),
+          )
+        },
         unkeyed: (glob, unknown) => {
           const fixes = [
             // A name with no folder of its own (`**/*.gen.ts`) is walked nowhere: only folding keys it.
