@@ -1,0 +1,41 @@
+diff --git a/packages/vx/src/cli/watch-judge.ts b/packages/vx/src/cli/watch-judge.ts
+index b2c7847..2f535d4 100644
+--- a/packages/vx/src/cli/watch-judge.ts
++++ b/packages/vx/src/cli/watch-judge.ts
+@@ -390,7 +390,13 @@ export class ChangeJudge {
+     if (state === EMPTY_DIR && isDirectory(abs) && this.ctx.awaited?.(abs) !== true) return true
+     if (state === ABSENT) {
+       const listed = this.ctx.existedAtArm
+-      return !ignored && listed !== undefined && !listed.has(spell(abs)) && !this.inNestedRepo(abs)
++      return (
++        !ignored &&
++        listed !== undefined &&
++        !listed.has(spell(abs)) &&
++        !this.inNestedRepo(abs) &&
++        !this.inArrivedDir(abs)
++      )
+     }
+     return modifiedBefore(abs, this.readSince())
+   }
+@@ -407,6 +413,21 @@ export class ChangeJudge {
+     return Math.max(this.ctx.armedAt, ran - racyWindowMs(ran, FILE_HASH_RACY_MS))
+   }
+ 
++  // macOS reports a folder moved in whole as one event on the folder, none on
++  // its files: a cycle has read them all, and the first word of one is its
++  // deletion.
++  private inArrivedDir(abs: string): boolean {
++    for (let dir = path.dirname(abs); dir.startsWith(this.ctx.workspaceRoot + path.sep); dir = path.dirname(dir)) {
++      const state = this.lastState.get(dir)
++      if (state === undefined || state === ABSENT || state === EMPTY_DIR) continue
++      const under = dir + path.sep
++      let old = false
++      for (const p of this.ctx.existedAtArm ?? []) if (p.startsWith(under)) old = true
++      if (!old) return true
++    }
++    return false
++  }
++
+   // Git lists a nested repository (a submodule, a vendored clone) as one
+   // entry, never the files in it, and keys read them: under one, a gone
+   // path the arm did not list may have existed, so it is a deletion.

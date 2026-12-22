@@ -13,13 +13,14 @@ jobs:
         with: { persist-credentials: false }
       - run: |
           npm i -g bun@1.4.5 && bun install --frozen-lockfile
-          export VXREPO=$PWD MWDIR=$HOME/mw PYTHONUNBUFFERED=1; F=$PWD/finder-mac; mkdir -p $MWDIR; cd $HOME; ulimit -n 10000
-          sysctl -n hw.ncpu
-          echo "== probe file"; bash $F/probe-file.sh $HOME/p1 60 || true; tail -5 $HOME/p1/w.log
-          echo "== probe file, poll"; POLL=--poll bash $F/probe-file.sh $HOME/p2 30 || true
-          echo "== moved in"; bash $F/moved-in.sh $HOME/m1 2>&1 | grep -v "up to date" || true
-          for a in "new" "tracked"; do bash $F/lost-second-save.sh $HOME/l-$a $a | tail -1; done
-          bash $F/env-edit-mid-cycle.sh $HOME/e1 .env.local cached || true; bash $F/env-edit-mid-cycle.sh $HOME/e2 src/env.txt cached || true
-          echo "== midwalk ordinary"; KINDS=tracked,new,root,uncached JOBS=3 python3 $F/midwalk.py $(seq 700 715) || true
-          for s in $(seq 700 715); do [ -d $MWDIR/$s ] && { echo "--- $s"; cut -c1-150 $MWDIR/$s/log | tail -60; }; done; true
-          echo "== midwalk run"; RUN=1 JOBS=3 python3 $F/midwalk.py $(seq 720 729) || true
+          export VXREPO=$PWD PYTHONUNBUFFERED=1; F=$PWD/finder-mac; ulimit -n 10000
+          mkdir -p $HOME/tools && (cd $HOME/tools && echo '{"private":true}' > package.json && npm i --ignore-scripts nx@24.1.1 turbo@2.11.17 2>&1 | tail -2); export RVTOOLS=$HOME/tools
+          cd $HOME
+          for t in vx turbo nx; do MTDIR=$HOME/mtd-$t python3 $F/moved-then-deleted.py $t > $HOME/mt.$t 2>&1 & done; wait; cat $HOME/mt.*
+          echo "== shapewalk"; MWDIR=$HOME/sw JOBS=3 python3 $F/shapewalk.py $(seq 1 14) || true
+          echo "== shapewalk run"; RUN=1 MWDIR=$HOME/sw JOBS=3 python3 $F/shapewalk.py $(seq 101 108) || true
+          echo "== undo"; for h in 200 500 800; do UNC=1 HOLD=$h OFFS=0,60,120,150,180,240,300 python3 $F/undo-window.py $HOME/uw$h & done; wait
+          echo "== with the patch"; (cd $VXREPO && git apply finder-mac/moved-folder-trial.patch)
+          MTDIR=$HOME/mtd2 python3 $F/moved-then-deleted.py vx || true
+          bash $F/moved-in.sh $HOME/m2 2>&1 | grep -v "up to date" || true
+          (cd $VXREPO/packages/vx && for t in tests/watch*judge*.test.ts tests/watch-loop*.test.ts; do bun test $t > /tmp/t.log 2>&1 && echo "$t pass" || { echo "$t FAIL"; grep -E "^.fail|^error" /tmp/t.log | head -5; }; done) || true
