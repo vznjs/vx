@@ -1239,14 +1239,14 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 2000,
-        "can": 2000,
-        "of": 2069
+        "pass": 2001,
+        "can": 2001,
+        "of": 2070
       },
       "correctness": {
-        "pass": 1665,
-        "can": 1665,
-        "of": 1726
+        "pass": 1666,
+        "can": 1666,
+        "of": 1727
       },
       "efficiency": {
         "pass": 335,
@@ -1279,9 +1279,9 @@
         "of": 503
       },
       "outputs": {
-        "pass": 320,
-        "can": 320,
-        "of": 331
+        "pass": 321,
+        "can": 321,
+        "of": 332
       },
       "config": {
         "pass": 31,
@@ -1307,13 +1307,13 @@
     "turbo": {
       "all": {
         "pass": 1347,
-        "can": 1741,
-        "of": 2069
+        "can": 1742,
+        "of": 2070
       },
       "correctness": {
         "pass": 1102,
-        "can": 1417,
-        "of": 1726
+        "can": 1418,
+        "of": 1727
       },
       "efficiency": {
         "pass": 245,
@@ -1347,8 +1347,8 @@
       },
       "outputs": {
         "pass": 245,
-        "can": 318,
-        "of": 331
+        "can": 319,
+        "of": 332
       },
       "config": {
         "pass": 26,
@@ -1374,13 +1374,13 @@
     "nx": {
       "all": {
         "pass": 1382,
-        "can": 1786,
-        "of": 2069
+        "can": 1787,
+        "of": 2070
       },
       "correctness": {
         "pass": 1102,
-        "can": 1450,
-        "of": 1726
+        "can": 1451,
+        "of": 1727
       },
       "efficiency": {
         "pass": 280,
@@ -1414,8 +1414,8 @@
       },
       "outputs": {
         "pass": 230,
-        "can": 318,
-        "of": 331
+        "can": 319,
+        "of": 332
       },
       "config": {
         "pass": 18,
@@ -1441,13 +1441,13 @@
     "vite-task": {
       "all": {
         "pass": 985,
-        "can": 1345,
-        "of": 2069
+        "can": 1346,
+        "of": 2070
       },
       "correctness": {
         "pass": 827,
-        "can": 1130,
-        "of": 1726
+        "can": 1131,
+        "of": 1727
       },
       "efficiency": {
         "pass": 158,
@@ -1481,8 +1481,8 @@
       },
       "outputs": {
         "pass": 216,
-        "can": 318,
-        "of": 331
+        "can": 319,
+        "of": 332
       },
       "config": {
         "pass": 20,
@@ -1507,14 +1507,14 @@
     },
     "nix": {
       "all": {
-        "pass": 1076,
-        "can": 1366,
-        "of": 2069
+        "pass": 1077,
+        "can": 1367,
+        "of": 2070
       },
       "correctness": {
-        "pass": 926,
-        "can": 1176,
-        "of": 1726
+        "pass": 927,
+        "can": 1177,
+        "of": 1727
       },
       "efficiency": {
         "pass": 150,
@@ -1547,9 +1547,9 @@
         "of": 503
       },
       "outputs": {
-        "pass": 240,
-        "can": 325,
-        "of": 331
+        "pass": 241,
+        "can": 326,
+        "of": 332
       },
       "config": {
         "pass": 16,
@@ -1575,13 +1575,13 @@
     "moon": {
       "all": {
         "pass": 1216,
-        "can": 1658,
-        "of": 2069
+        "can": 1659,
+        "of": 2070
       },
       "correctness": {
         "pass": 972,
-        "can": 1367,
-        "of": 1726
+        "can": 1368,
+        "of": 1727
       },
       "efficiency": {
         "pass": 244,
@@ -1615,8 +1615,8 @@
       },
       "outputs": {
         "pass": 199,
-        "can": 321,
-        "of": 331
+        "can": 322,
+        "of": 332
       },
       "config": {
         "pass": 24,
@@ -75154,6 +75154,45 @@
           "status": "fail",
           "step": 8,
           "detail": "packages/a/current is not a symlink"
+        }
+      }
+    },
+    {
+      "id": "outputs/folder-copied-into-an-output-lands-in-place-twice",
+      "ref": "r0f2ej",
+      "category": "outputs",
+      "kind": "correctness",
+      "title": "A build that copies a folder to `dist` gives the same tree every time",
+      "why": "`cp -r src dist` makes `dist` when there is none, and copies into it, as `dist/src`, when there is. The task declares the folder `dist`, so it is gone before each build. Left there empty, the second build ships its files one folder too deep and the page is not found.",
+      "from": [
+        "root-outputs"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/a/dist/a.txt is \"a\\n\", expected \"v2\\n\""
+        },
+        "nx": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/a/dist/a.txt is \"a\\n\", expected \"v2\\n\""
+        },
+        "moon": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/a/dist/a.txt is \"a\\n\", expected \"v2\\n\""
+        },
+        "nix": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "fail",
+          "step": 3,
+          "detail": "packages/a/dist/a.txt is \"a\\n\", expected \"v2\\n\""
         }
       }
     }

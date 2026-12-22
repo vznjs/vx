@@ -594,7 +594,7 @@ const WORKSPACE_OUTPUT_NEVER = [...OUTPUT_NEVER, '**/vx.lock.json']
  * Whether `globs` may not reach `rel`: its never-list, and a `node_modules` no
  * glob owns. A glob naming one owns every one (an install task); a project glob
  * owns those under its literal dir (`.output/server/node_modules/**`), and so
- * does a root glob (`dist/apps/web/**`) whose dir holds no project. One
+ * does a root glob of a whole folder (`dist/apps/web/**`) with no project. One
  * reaching them by wildcard alone (`**\/*.js`) never does: its clean deleted
  * every installed `.js`. Save, restore and clean all ask this.
  */
@@ -632,12 +632,11 @@ export function setProjectRels(workspaceRoot: string, rels: readonly string[]): 
 }
 
 /**
- * Whether the root glob `g` over `base` may reach installed packages: a
- * project lies at or below it. With no project known here (a worker's
- * process), only a glob taking the whole folder is read as a build's own.
+ * Whether the root glob `g` over `base` may reach installed packages: it does
+ * not take the whole folder (`tools/**\/*.js`), or a project lies at or below.
  */
 function mayHoldInstalled(g: string, base: string): boolean {
-  if (projectRels.size === 0) return treeRoot(g) === undefined
+  if (treeRoot(g) === undefined) return true
   for (const holds of projectRels.values()) if (holds.has(base)) return true
   return false
 }

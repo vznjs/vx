@@ -231,4 +231,19 @@ export default [
       { check: { links: { 'packages/a/current': 'rel/1' } } },
     ],
   }),
+  defineCase({
+    id: 'outputs/folder-copied-into-an-output-lands-in-place-twice',
+    category: 'outputs',
+    kind: 'correctness',
+    title: 'A build that copies a folder to `dist` gives the same tree every time',
+    why: '`cp -r src dist` makes `dist` when there is none, and copies into it, as `dist/src`, when there is. The task declares the folder `dist`, so it is gone before each build. Left there empty, the second build ships its files one folder too deep and the page is not found.',
+    from: ['root-outputs'],
+    workspace: one({ command: 'cp -r src dist', inputs: ['src/**'], outputs: ['dist'] }),
+    steps: [
+      { run: 'build', expect: { exit: 0, files: { 'packages/a/dist/a.txt': 'a\n' } } },
+      { write: { 'packages/a/src/a.txt': 'v2\n' } },
+      { run: 'build', expect: { exit: 0, files: { 'packages/a/dist/a.txt': 'v2\n' } } },
+      { check: { missing: ['packages/a/dist/src'] } },
+    ],
+  }),
 ]

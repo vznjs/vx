@@ -2309,9 +2309,10 @@ followed). An output directory that is a symlink (`dist -> real-out`) is
 followed by the clean as by the save and restore, named by a glob
 (`dist/**`) or a literal (`dist`) alike, so its target is the
 output and an entry holds only what its run wrote. Where its target is an output
-of the task under its own name (`current -> rel/2` beside `rel/**`), the link
-is stored as the link, however it is named: followed, a hit wrote one
-version's files into another's folder (until v57). One that
+of the task under its own name (`current -> rel/2` beside `rel/**`), a link
+an entry names (`current`) is stored as the link: followed, a hit wrote one
+version's files into another's folder (until v57). Where the other entries
+name only part of the target (`rel/*.txt`), the link is followed. One that
 resolves outside the project refuses the task, naming the link, and
 nothing is deleted through it; so does one, in either scope, that
 resolves into a directory an entry of the task's own `inputs.files` or
@@ -2329,8 +2330,9 @@ resolves into the root's own `.git` (any case) or its `.vx`: for the root
 project and `outputs.workspaceFiles` those are inside, and `dist -> .git`
 under `dist/**` had the clean delete the repository. A recorded row
 reached through such a link is never removed either. The clean prunes the directories it emptied (before a miss it keeps
-the directory a wildcard glob is rooted at, `dist` for `dist/**`, as the
-task writes there; a glob with no fixed directory, Turbo's `**/dist/**`,
+the directory a wildcard glob is rooted at, `dist` for `dist/**`, which may
+be mounted or watched, and removes one named itself, `dist` or `dist/`,
+unless it is a mount; a glob with no fixed directory, Turbo's `**/dist/**`,
 prunes the directories it matches, so `dist/old` goes and `dist` stays:
 until 2026-11-23 it pruned none, a miss saved the emptied `dist/old` as
 an output and a stray tree there made every later hit restore), so a task whose

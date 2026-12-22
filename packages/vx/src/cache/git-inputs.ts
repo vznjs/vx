@@ -803,8 +803,33 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     }
     const { heads } = this.ignoredHeads!
     for (let at = rel; at !== ''; at = at.slice(0, Math.max(0, at.lastIndexOf('/'))))
-      if (heads.has(at)) return true
+      if (heads.has(at)) return this.rulesStand(at)
     return false
+  }
+
+  /** How many partitions were dropped: an unsaid write, of a `.gitignore` maybe. */
+  private drops = 0
+  /** Per ignored head, the `drops` its rule files were last looked at after. */
+  private readonly standing = new Map<string, number>()
+
+  /** Whether every `.gitignore` over the ignored `head` is as the enumeration read it. */
+  private rulesStand(head: string): boolean {
+    if ((this.standing.get(head) ?? 0) === this.drops) return true
+    this.standing.set(head, this.drops)
+    const { root } = this.ignored!
+    const since = this.enumeratedAtMs ?? 0
+    for (let dir = path.dirname(path.join(root, head)); ; dir = path.dirname(dir)) {
+      const file = path.join(dir, '.gitignore')
+      const st = lstatOrAbsent(file)
+      if (
+        st === undefined
+          ? this.isTracked(file)
+          : st.ctimeMs >= since - racyWindowMs(st.ctimeMs, FILE_HASH_RACY_MS)
+      )
+        this.rulesWritten = true
+      if (this.rulesWritten || dir === root || dir === path.dirname(dir)) break
+    }
+    return !this.rulesWritten
   }
 
   /** Per folder asked about (absolute): the rule files it was asked under, and git's answer. */
@@ -1017,6 +1042,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   }
 
   private recordChanged(partitionDir: string, written: readonly string[]): void {
+    this.rulesWritten ||= written.some((rel) => rel.endsWith('.gitignore'))
     const relPaths = realNames(partitionDir, written)
     if (relPaths === undefined) {
       this.delete(partitionDir)
@@ -1024,7 +1050,6 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     }
     this.noteMove(partitionDir)
     this.forgetFacts({ dir: partitionDir, rels: relPaths })
-    this.rulesWritten ||= relPaths.some((rel) => rel.endsWith('.gitignore'))
     // A partition with no snapshot has nothing for a mark to invalidate
     // (`snapshotFor` answers undefined either way), so this guard bounds
     // memory for a project the enumeration left without a partition; it
@@ -1397,6 +1422,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
 
   override delete(key: string): boolean {
     this.noteMove(key)
+    this.drops++
     this.forgetFacts()
     this.stagedChecked = false
     this.changed.delete(key)
@@ -1407,6 +1433,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
 
   override clear(): void {
     this.noteMove('')
+    this.drops++
     this.forgetFacts()
     this.stagedChecked = false
     this.changed.clear()

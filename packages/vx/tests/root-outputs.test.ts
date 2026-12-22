@@ -2,11 +2,24 @@
 // what it writes in its own project is.
 
 import { existsSync } from 'node:fs'
-import { readFile, readlink, rm, writeFile } from 'node:fs/promises'
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  readlink,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it } from 'bun:test'
 import { addProject, git, gitInitCommit, makeWorkspace } from './helpers/workspace.js'
-import { vxSync } from './helpers/vx.js'
+import { cleanOutputs, cleanWorkspaceOutputs, resolveOutputs } from '../src/cache/index.js'
+import { outputExcluded } from '../src/util/index.js'
+import { BIN, vxSync } from './helpers/vx.js'
 
 const TIMEOUT = 60_000
 let root = ''
@@ -90,6 +103,31 @@ it(
   TIMEOUT,
 )
 
+// Its only file declaration: the remembered keys held none of its files.
+it(
+  'a commit to the page is kept where the task names no input file',
+  async () => {
+    root = await makeWorkspace({ prefix: 'vx-root-out-' })
+    await addProject(root, 'app', {
+      config: task(
+        'if [ -e ../../once.log ]; then exit 0; fi; touch ../../once.log; echo made > ../../docs/api.md',
+        `files: [], workspaceFiles: ['docs/api.md']`,
+        `files: []`,
+      ),
+    })
+    await Bun.write(path.join(root, 'docs/api.md'), 'first\n')
+    await put('.gitignore', '.vx/cache\n*.log\n')
+    vx('run', 'build')
+    gitInitCommit(root)
+    for (let i = 0; i < 3; i++) vx('run', 'build', ...(i === 0 ? ['--force'] : []))
+    await put('docs/api.md', 'by hand\n')
+    git(root, 'commit', '-qam', 'fix the page')
+    vx('run', 'build')
+    expect(await text('docs/api.md').catch(() => 'cleared')).not.toBe('made\n')
+  },
+  TIMEOUT,
+)
+
 // A server built into `dist/apps/web` with its packages beside it: every
 // `node_modules` was left out of a root output, unsaid.
 it(
@@ -165,6 +203,116 @@ it.each([
     await rm(path.join(root, `${at}rel`), { recursive: true })
     expect(await build('1')).toEqual(['rel/1', '1\n', false])
     expect(await build('2')).toEqual(['rel/2', '2\n', false])
+  },
+  TIMEOUT,
+)
+
+// Emptied, or removed with its folder, as declared: `cp -r public dist`
+// lands in `dist/public` where an empty `dist` stands.
+it.each([
+  ['dist', ['a.txt']],
+  ['dist/', ['a.txt']],
+  ['dist/**', ['src']],
+  ['dist/*', undefined],
+])(
+  '%s says whether the clear takes the folder itself',
+  async (declared, second) => {
+    root = await makeWorkspace({ prefix: 'vx-root-out-' })
+    await addProject(root, 'app', {
+      config: task(
+        'ls -d dist >> ../../seen.log 2>/dev/null; cp -r src dist',
+        `files: ['${declared}']`,
+      ),
+      files: { 'src/a.txt': 'one' },
+    })
+    await put('.gitignore', '.vx/cache\ndist\n*.log\n')
+    gitInitCommit(root)
+    const dist = path.join(root, 'packages/app/dist')
+    vx('run', 'build')
+    expect(await readdir(dist)).toEqual(['a.txt'])
+    await put('packages/app/src/a.txt', 'two')
+    const again = vxSync(root, ['run', 'build', '--all'])
+    if (second !== undefined) {
+      expect(again.code).toBe(0)
+      expect(await readdir(dist)).toEqual(second)
+    }
+    expect(await text('seen.log').catch(() => '')).toBe(declared.includes('*') ? 'dist\n' : '')
+  },
+  TIMEOUT,
+)
+
+// Followed or kept whole: a link kept beside part of its target lost the rest.
+it('a link whose target the other outputs name only in part is followed', async () => {
+  root = await realpath(await mkdtemp(path.join(tmpdir(), 'vx-root-out-')))
+  await Bun.write(path.join(root, 'rel/a.txt'), '')
+  await Bun.write(path.join(root, 'rel/b.js'), '')
+  await symlink('rel', path.join(root, 'current'))
+  const found = async (...outputs: string[]) =>
+    (await resolveOutputs({ projectDir: root, outputs, nestedProjectDirs: [] }))
+      .map((f) => path.relative(root, f))
+      .sort()
+  expect(await found('current', 'rel/*.txt')).toEqual([
+    'current/a.txt',
+    'current/b.js',
+    'rel/a.txt',
+  ])
+  expect(await found('current', 'rel/**')).toEqual(['current', 'rel/a.txt', 'rel/b.js'])
+})
+
+it('a root glob over part of a folder never owns the packages installed there', () => {
+  const owns = (glob: string, rel: string) => !outputExcluded([glob], 'workspace')(rel)
+  expect(owns('tools/**/*.js', 'tools/node_modules/p/i.js')).toBe(false)
+  expect(owns('dist/api/**', 'dist/api/node_modules/p/i.js')).toBe(true)
+})
+
+it.each([
+  ['dist', false],
+  ['dist/', false],
+  ['{dist,types}', false],
+  ['dist/**', true],
+  ['dist/*', true],
+])('the clear of %s leaves the folder standing: %p', async (declared, stands) => {
+  root = await realpath(await mkdtemp(path.join(tmpdir(), 'vx-root-out-')))
+  const args = { outputs: [declared], beforeRun: true }
+  for (const file of ['a.txt', undefined])
+    for (const clean of [
+      () => cleanOutputs({ projectDir: root, nestedProjectDirs: [], ...args }),
+      () => cleanWorkspaceOutputs({ workspaceRoot: root, ...args }),
+    ]) {
+      await mkdir(path.join(root, 'dist'), { recursive: true })
+      if (file !== undefined) await writeFile(path.join(root, 'dist', file), '')
+      await clean()
+      expect(await readdir(root)).toEqual(stands ? ['dist'] : [])
+    }
+})
+
+// `docker run -v out:/app/dist`: a mount cannot be removed from inside.
+const CAN_MOUNT =
+  process.platform === 'linux' &&
+  Bun.which('unshare') !== null &&
+  Bun.spawnSync(['unshare', '-rm', 'true']).exitCode === 0
+it.skipIf(!CAN_MOUNT)(
+  'an output folder that is a mount is emptied, and the build goes on',
+  async () => {
+    root = await makeWorkspace({ prefix: 'vx-root-out-' })
+    await addProject(root, 'app', {
+      config: task('ls -A dist >> ../../seen.log; cat src/a.txt > dist/a.txt', `files: ['dist']`),
+      files: { 'src/a.txt': 'one', 'dist/old.txt': '', 'back/old.txt': '' },
+    })
+    await put('.gitignore', '.vx/cache\ndist\nback\n*.log\n')
+    vxSync(root, ['lock'])
+    gitInitCommit(root)
+    const script =
+      'mount --bind packages/app/back packages/app/dist && exec "$1" "$2" run build --all'
+    const r = Bun.spawnSync(['unshare', '-rm', 'sh', '-c', script, 'sh', process.execPath, BIN], {
+      cwd: root,
+      env: { ...process.env, VX_CACHE_DIR: path.join(root, '.vx/cache') },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    })
+    expect([r.exitCode, r.stderr.toString()]).toEqual([0, ''])
+    expect(await text('seen.log')).toBe('')
+    expect(await readdir(path.join(root, 'packages/app/back'))).toEqual(['a.txt'])
   },
   TIMEOUT,
 )

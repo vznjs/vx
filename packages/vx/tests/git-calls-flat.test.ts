@@ -58,6 +58,7 @@ const COPY = (to: string): string => `exec: { command: 'mkdir -p ${to} && cp src
 it.each([
   ['dist/**', '**'],
   ['dist', '**'],
+  ['dist/lib/**', '**'],
   ['dist/*.txt', '**'],
   ['src/gen', 'src/**'],
 ])(

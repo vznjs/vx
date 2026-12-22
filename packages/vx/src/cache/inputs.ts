@@ -4318,10 +4318,21 @@ async function scanUnion(
         matches.delete(link)
         continue
       }
+      const through = `${link}/`
+      // `rel/*.txt` names only some of what the link reaches: followed, then.
+      let whole = true
+      for (const m of matches)
+        if (m.startsWith(through) && !matches.has(`${target}/${m.slice(through.length)}`)) {
+          whole = false
+          break
+        }
+      if (!whole) {
+        matches.delete(link)
+        continue
+      }
       // `current -> rel/2` beside `rel/**`: the files are outputs by their own
       // names, so the link is one too. Followed, a hit wrote through it into
       // another version's folder.
-      const through = `${link}/`
       for (const set of [matches, dirs, emptyDirs])
         for (const m of set ?? []) if (m.startsWith(through)) set!.delete(m)
     }

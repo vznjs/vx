@@ -173,6 +173,7 @@ export function runKeysToken(args: RunKeysArgs): RunKeysAt | undefined {
         inputs.files === undefined ||
         inputs.files.some((e) => !e.startsWith('!')) ||
         (cfg.outputs?.files?.some((e) => !e.startsWith('!')) ?? false) ||
+        (cfg.outputs?.workspaceFiles?.some((e) => !e.startsWith('!')) ?? false) ||
         (inputs.workspaceFiles?.some((e) => !e.startsWith('!')) ?? false)
       ) {
         const declared = declarationOf(cfg)
