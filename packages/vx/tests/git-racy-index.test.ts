@@ -179,4 +179,18 @@ describe('a racily clean index', () => {
       rmSync(copy, { recursive: true, force: true })
     }
   })
+
+  // They shared the copy's temporary name: git then wrote an index of no file
+  // over it, and `status` named every tracked file untracked too.
+  it('enumerations at once each list a file once', async () => {
+    checkout(true)
+    for (let i = 0; i < 5; i++) {
+      for (const name of copies()) rmSync(path.join(gitDir(), name))
+      const all = await Promise.all(
+        Array.from({ length: 6 }, () => startGitEnumeration(root, ['.'])),
+      )
+      expect(all.map((e) => [e.all.length, e.untracked])).toEqual(all.map(() => [FILES, []]))
+      expect(copies()).toHaveLength(1)
+    }
+  })
 })

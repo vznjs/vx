@@ -2959,7 +2959,11 @@ async function refreshedIndex(
   const name = `vx-index-${hash}`
   const copy = path.join(dir, name)
   if (existsSync(copy)) return copy
-  const tmp = `${copy}.${process.pid}`
+  // Its own for each call: two runs of one process shared it, the first's
+  // rename took it from the second, and git wrote an index of no file there,
+  // under which `status` names every tracked file untracked: each was listed
+  // twice, and the task had another key.
+  const tmp = `${copy}.${crypto.randomUUID()}`
   try {
     writeFileSync(tmp, bytes)
     utimesSync(tmp, st.atime, st.mtime)
@@ -2981,11 +2985,12 @@ async function refreshedIndex(
     }
     return undefined
   }
+  // By the change time: a copy being made carries the index's own mtime.
   const stale = Date.now() - STALE_INDEX_MS
   for (const other of readdirSync(dir)) {
     if (!other.startsWith('vx-index-') || other === name) continue
     try {
-      if (lstatSync(path.join(dir, other)).mtimeMs < stale) rmSync(path.join(dir, other))
+      if (lstatSync(path.join(dir, other)).ctimeMs < stale) rmSync(path.join(dir, other))
     } catch {
       // another run swept it
     }
