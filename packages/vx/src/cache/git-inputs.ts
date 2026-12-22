@@ -810,20 +810,22 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    */
   markWorkspaceOutputsChanged(workspaceRoot: string, relPaths: readonly string[]): void {
     if (relPaths.length === 0) return
-    for (const key of this.keys()) {
-      if (key === workspaceRoot) {
-        this.recordChanged(key, relPaths)
-        continue
-      }
-      const under: string[] = []
-      for (const rel of relPaths) {
-        const abs = path.resolve(workspaceRoot, rel)
-        if (abs.startsWith(key + path.sep)) {
-          under.push(relPosix(key, abs))
+    if (this.has(workspaceRoot)) this.recordChanged(workspaceRoot, relPaths)
+    // Up from each path, never over every partition: a root output per
+    // package made that packages squared.
+    const under = new Map<string, string[]>()
+    for (const rel of relPaths) {
+      const abs = path.resolve(workspaceRoot, rel)
+      for (let dir = path.dirname(abs); ; dir = path.dirname(dir)) {
+        if (dir !== workspaceRoot && this.has(dir)) {
+          const rels = under.get(dir)
+          if (rels === undefined) under.set(dir, [relPosix(dir, abs)])
+          else rels.push(relPosix(dir, abs))
         }
+        if (dir === path.dirname(dir)) break
       }
-      if (under.length > 0) this.recordChanged(key, under)
     }
+    for (const [dir, rels] of under) this.recordChanged(dir, rels)
   }
 
   /**

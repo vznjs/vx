@@ -108,6 +108,20 @@ describe('maskStreams', () => {
 })
 
 describe('BoundedCapture over both streams', () => {
+  // Half of `ESC[31m` before the dropped line took its first characters with
+  // it, in a terminal and in vx's own colour strip.
+  it('cuts no escape in half, wherever the cut falls', () => {
+    const red = '\x1b[31mred\x1b[0m '
+    for (let i = 0; i < 24; i++) {
+      const c = new BoundedCapture(40 + i, 40 + i)
+      c.push('.'.repeat(i) + red.repeat(40))
+      const plain = Bun.stripANSI(c.text())
+      expect(plain).toContain('\n[vx] ')
+      // oxlint-disable-next-line no-control-regex
+      expect(plain).not.toMatch(/\x1b|\[0m|\[31m|31m/)
+    }
+  })
+
   it('keeps arrival order and the stream of a chunk the head bound split', () => {
     const c = new BoundedCapture()
     c.push('a'.repeat(CAPTURE_HEAD_CHARS - 1))

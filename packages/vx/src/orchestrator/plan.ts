@@ -21,11 +21,19 @@ import {
   markKeyFailed,
   runGraph,
   type TaskNode,
+  type TaskOutcome,
 } from '../graph/index.js'
 import type { AffectedReason } from './affected-tasks.js'
 import type { HistoryProvider } from '../history/index.js'
 import { hostPlatform } from '../exec/index.js'
-import { computeGroupKey, computeTaskHash, keyOf } from './task-hash.js'
+import { secretMask } from '../util/index.js'
+import {
+  askProbes,
+  type ComputeHashArgs,
+  computeGroupKey,
+  computeTaskHash,
+  keyOf,
+} from './task-hash.js'
 import { dependedOn, keyedOutcome, keylessServer, keyUpstream } from './upstream.js'
 
 export type CacheStatus =
@@ -166,6 +174,17 @@ export async function plan(args: PlanArgs): Promise<RunPlan> {
   // asked once for every key, one that cannot is asked per key.
   const probed = new Map<string, string>()
   const depended = dependedOn(args.nodes.values())
+  const hashArgsOf = (node: TaskNode, upstream: TaskOutcome[]): ComputeHashArgs => ({
+    node,
+    upstream,
+    workspaceRoot: args.workspaceRoot,
+    cache: args.cache,
+    forwardArgs: args.forwardArgs,
+    nestedProjectDirs: args.nestedDirsByProject.get(node.projectName) ?? [],
+    ...(args.gitFilesCache !== undefined ? { gitFilesCache: args.gitFilesCache } : {}),
+    ...(args.hashCache !== undefined ? { hashCache: args.hashCache } : {}),
+  })
+  askProbes(args.nodes.values(), (n) => hashArgsOf(n, []))
 
   const outcomes = await runGraph({
     nodes: args.nodes,
@@ -176,16 +195,7 @@ export async function plan(args: PlanArgs): Promise<RunPlan> {
     strategy: 'ready-order',
     execute: async (node, live) => {
       const upstream = keyUpstream(node, live)
-      const hashArgs = {
-        node,
-        upstream,
-        workspaceRoot: args.workspaceRoot,
-        cache: args.cache,
-        forwardArgs: args.forwardArgs,
-        nestedProjectDirs: args.nestedDirsByProject.get(node.projectName) ?? [],
-        ...(args.gitFilesCache !== undefined ? { gitFilesCache: args.gitFilesCache } : {}),
-        ...(args.hashCache !== undefined ? { hashCache: args.hashCache } : {}),
-      }
+      const hashArgs = hashArgsOf(node, upstream)
       if (isGroupTask(node)) {
         cacheStatusById.set(node.id, 'group')
         return keyedOutcome(node, await keyOf(computeGroupKey(hashArgs)))
@@ -265,6 +275,9 @@ export async function plan(args: PlanArgs): Promise<RunPlan> {
   const mark = (p: RunPlan): RunPlan => (failed ? markKeyFailed(p) : p)
   const skips = platformSkips(args.nodes, args.otherPlatform)
   const tasks: PlannedTask[] = []
+  // One look at the environment for the plan, not one per task.
+  const mask = secretMask([process.env])
+  const masked = (command: string): string => mask?.mask(command) ?? command
   for (const id of args.nodes.keys()) {
     const o = outcomes.get(id)
     const node = args.nodes.get(id)
@@ -276,7 +289,7 @@ export async function plan(args: PlanArgs): Promise<RunPlan> {
       cacheStatus: skips.has(id) ? 'skipped' : (cacheStatusById.get(id) ?? 'no-cache'),
       deps: node.deps,
       ...(node.config.exec !== undefined
-        ? { command: shownCommand(node, args.forwardArgs ?? []) }
+        ? { command: shownCommand(node, args.forwardArgs ?? [], masked) }
         : {}),
       ...(node.requested && node.config.exec !== undefined && (args.forwardArgs?.length ?? 0) > 0
         ? { forwarded: true as const }

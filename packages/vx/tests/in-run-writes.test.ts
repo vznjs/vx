@@ -1272,17 +1272,18 @@ describe('a runtime probe that reads an upstream output', () => {
   )
 
   it(
-    "a key that folds the writer's keeps its up-front answer: a spurious miss at worst, never a stale hit",
+    "a key that folds the writer's asks its probe after the write too",
     async () => {
-      // CONTROL: the same probe, with `lib#gen`'s key folded. The early
-      // answer is one run behind, but the key moves with the seed, so the
-      // trees stay right and the probe stays one spawn per run.
+      // The same probe, with `lib#gen`'s key folded. The up-front answer was
+      // one run behind: a CI run on a warm cache keyed on a tool not built yet.
       const { libDir, appDir } = await fixture(
         app("runtime: ['cat ../lib/out.txt 2>/dev/null || true']").replace('tasks: [], ', ''),
       )
       const prepared = await prepareRun({ cwd: root, tasks: ['build'], log: logger }, logger)
       try {
-        expect([...probesAfterWrites(prepared.nodes, prepared.workspaceRoot)]).toEqual([])
+        expect([...probesAfterWrites(prepared.nodes, prepared.workspaceRoot)]).toEqual([
+          'app#build',
+        ])
       } finally {
         prepared.cache.close()
       }

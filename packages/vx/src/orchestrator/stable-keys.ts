@@ -35,6 +35,7 @@ import {
   undeclaredWriteReach,
 } from '../sandbox/index.js'
 import {
+  askProbes,
   computeGroupHash,
   computeTaskHash,
   type HashCache,
@@ -160,6 +161,10 @@ function hashInputs(
 export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<StableKey[]> {
   const order = topoOrder(args.nodes)
   const late = probesAfterWrites(args.nodes, args.workspaceRoot)
+  askProbes(
+    order.flatMap((id) => (late.has(id) ? [] : [args.nodes.get(id)!])),
+    (n) => hashInputs(args, n, []),
+  )
   const keyById = args.keys ?? new Map<string, string>()
   const unstableById = new Set<string>()
   // Transitive-upstream output producers in topo order, the stability gate's
@@ -334,7 +339,23 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
       } else {
         keyById.set(id, await computeTaskHash(hashInputs(args, node, upstream)))
       }
-      if (node.deps.some((d) => unstableById.has(d))) unstableById.add(id)
+      if (
+        node.deps.some((d) => unstableById.has(d)) ||
+        (node.config.inputs !== undefined &&
+          dependsOnSiblingOutputs(
+            node,
+            unfolded === undefined ? outputProjects : unfolded.or(outputProjects),
+            wsOutputUpstream || wsUnfoldedHere,
+            dirByProject,
+            {
+              wide:
+                unfolded === undefined ? wide : wide === undefined ? unfolded : wide.or(unfolded),
+              outputsOf,
+              readableOf,
+            },
+          ))
+      )
+        unstableById.add(id)
       continue
     }
 
@@ -471,7 +492,7 @@ export function gatedOutputs(
   for (const n of nodes.values()) {
     const inputs = n.config.inputs?.files
     const outputs = outputsOf.get(n.projectName)
-    if (inputs === undefined || outputs === undefined || isGroupTask(n)) continue
+    if (inputs === undefined || outputs === undefined) continue
     let back: string[] | undefined
     let rel: string | undefined
     for (const o of outputs.reachedBy(inputs)) {
@@ -488,7 +509,7 @@ export function gatedOutputs(
   const owner = new Map<string, { projectDir: string; glob: string }>()
   for (const n of nodes.values()) {
     const ws = n.config.inputs?.workspaceFiles
-    if (ws === undefined || ws.length === 0 || isGroupTask(n)) continue
+    if (ws === undefined || ws.length === 0) continue
     if (rootedOutputs === undefined) {
       rootedOutputs = new ProjectOutputs()
       for (const m of nodes.values()) {
@@ -658,7 +679,7 @@ export function probesAfterWrites(
       const folded =
         foldsAll || (folds ??= new Set(foldedDeps(node, nodeOf).map((c) => c.node.id))).has(dep)
       // An uncached writer's writes are not a function of its key.
-      const covers = folded && (!writers.has(dep) || nodeOf(dep).config.cache === true)
+      const covers = folded && !writers.has(dep)
       unfolded = covers ? unfoldedBelow.has(dep) : true
     }
     if (writer) writerBelow.add(id)
@@ -751,17 +772,7 @@ export function dependsOnSiblingOutputs(
     const inputs = declared.files
     const outputs = sameProject.outputsOf.get(node.projectName) ?? []
     if (outputs.length === 0) return true
-    // An output the reader's own `!` inputs take back whole is not in its key,
-    // nor one git ignores whole (a key reads only what git lists), unless an
-    // entry starts inside it (`ignoredReach` in cache/inputs.ts).
-    const readable = withNamedIgnored(
-      inputs,
-      outputs,
-      sameProject.readableOf?.get(node.projectName) ?? outputs,
-    )
-    const back = inputs.filter((g) => g.startsWith('!')).map((g) => g.slice(1))
-    const reach = back.length === 0 ? readable : readable.filter((o) => !outputTakenBack(o, back))
-    if (reach.length > 0 && workspaceInputsReach(inputs, reach.map(literalPrefix))) return true
+    if (readsOutputOf(node.projectName, inputs, outputs, sameProject)) return true
     // Nor where it writes inside another task's tree: restored ahead of that
     // producer, it raced the producer's clean and extract (invariant 2,
     // docs/design/overlapping-outputs-2026-09.md). `outputsOf` holds this
@@ -820,6 +831,49 @@ export function dependsOnSiblingOutputs(
 }
 
 /**
+ * Per project's readable outputs and `!` list, the heads of those it leaves: a
+ * project's tasks mostly share one list, and each asked every output against
+ * every `!` of it (2,000 test tasks with 6 exclusions: 25 s of a cached run).
+ */
+const headsLeft = new WeakMap<readonly string[], Map<string, readonly string[]>>()
+
+function readsOutputOf(
+  project: string,
+  inputs: readonly string[],
+  outputs: readonly string[],
+  sameProject: { readableOf?: ReadonlyMap<string, readonly string[]> },
+): boolean {
+  // An output the reader's own `!` inputs take back whole is not in its key,
+  // nor one git ignores whole (a key reads only what git lists), unless an
+  // entry starts inside it (`ignoredReach` in cache/inputs.ts).
+  const readable = withNamedIgnored(
+    inputs,
+    outputs,
+    sameProject.readableOf?.get(project) ?? outputs,
+  )
+  const back = inputs.filter((g) => g.startsWith('!')).map((g) => g.slice(1))
+  let byBack = headsLeft.get(readable)
+  if (byBack === undefined) headsLeft.set(readable, (byBack = new Map()))
+  const key = `${readable.length}\0${back.join('\0')}`
+  let heads = byBack.get(key)
+  if (heads === undefined) {
+    const reach = back.length === 0 ? readable : readable.filter((o) => !outputTakenBack(o, back))
+    byBack.set(key, (heads = reach.map(literalPrefix)))
+  }
+  return heads.length > 0 && workspaceInputsReach(inputs, heads)
+}
+
+/** Per project's outputs, those git ignores whole with the head of each brace alternative. */
+const ignoredHeads = new WeakMap<
+  readonly string[],
+  {
+    of: readonly string[]
+    size: number
+    heads: readonly { o: string; ats: readonly string[] }[]
+  }
+>()
+
+/**
  * `readable`, plus each output git ignores whole that a positive entry of
  * `inputs` starts inside: its literal prefix at or below the output's, per
  * brace alternative of each.
@@ -831,22 +885,28 @@ function withNamedIgnored(
 ): readonly string[] {
   if (readable.length === outputs.length) return readable
   // Each brace alternative on its own, as the key walks them: `{dist,src}/**`
-  // starts inside an ignored `dist` as `dist/**` does.
-  const named = outputs.filter((o) => {
-    if (readable.includes(o)) return false
-    const ats = braceAlternatives(o)
-      .map(literalPrefix)
-      .filter((at) => at !== '')
-    if (ats.length === 0) return false
-    return inputs.some(
-      (g) =>
-        !g.startsWith('!') &&
-        braceAlternatives(g).some((alt) => {
-          const p = literalPrefix(alt)
-          return ats.some((at) => p === at || p.startsWith(`${at}/`))
-        }),
-    )
-  })
+  // starts inside an ignored `dist` as `dist/**` does. The inputs' heads and
+  // the ignored outputs' are each read once, not once a pair.
+  const starts = inputs
+    .filter((g) => !g.startsWith('!'))
+    .flatMap((g) => braceAlternatives(g).map(literalPrefix))
+  let ignored = ignoredHeads.get(outputs)
+  if (ignored === undefined || ignored.of !== readable || ignored.size !== outputs.length) {
+    const seen = new Set(readable)
+    const heads = outputs
+      .filter((o) => !seen.has(o))
+      .map((o) => ({
+        o,
+        ats: braceAlternatives(o)
+          .map(literalPrefix)
+          .filter((at) => at !== ''),
+      }))
+    ignored = { of: readable, size: outputs.length, heads }
+    ignoredHeads.set(outputs, ignored)
+  }
+  const named = ignored.heads
+    .filter(({ ats }) => ats.some((at) => starts.some((p) => p === at || p.startsWith(`${at}/`))))
+    .map(({ o }) => o)
   return named.length === 0 ? readable : [...readable, ...named]
 }
 
@@ -874,7 +934,7 @@ export function workspaceInputsReach(
 }
 
 /** A glob's leading literal segments, `''` when its first holds a wildcard. */
-function literalPrefix(glob: string): string {
+export function literalPrefix(glob: string): string {
   let prefix = literalPrefixes.get(glob)
   if (prefix !== undefined) return prefix
   const literal: string[] = []
@@ -993,7 +1053,7 @@ class Union {
   }
 }
 
-function topoOrder(nodes: ReadonlyMap<string, TaskNode>): string[] {
+export function topoOrder(nodes: ReadonlyMap<string, TaskNode>): string[] {
   const indegree = new Map<string, number>()
   const dependents = new Map<string, string[]>()
   for (const node of nodes.values()) {

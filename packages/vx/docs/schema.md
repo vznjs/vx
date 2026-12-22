@@ -528,8 +528,8 @@ as flaky still gets one more attempt.
   attempt. A failed attempt's partial outputs cannot leak into the next.
 - An [additive](caching.md#additive-outputs-two-tasks-one-tree-an-edge-between-them)
   task removes what the failed attempt added instead.
-- An additive task whose failed attempt changed or removed a file it found
-  saves nothing on its pass.
+- What a failed attempt changed or removed of the files it found is put back
+  first, so each attempt starts from the same files.
 - No clean deletes a committed file. A pass after a failed attempt that
   changed, added or removed a committed output is not saved.
 - A process a failed attempt left running may still write into the next
@@ -1352,7 +1352,10 @@ Default: none. A task without `inputs` has no key, and `cache` needs one.
 - `codegen` (uncached) → `build` (cached): an edit to `codegen`'s inputs re-runs `build`.
 - A command task with no `inputs` has no key. A key that includes it is this run's alone.
 - So every task behind it misses and saves nothing, never a stale hit, even with a keyed task, a server included, between them.
-- Declare `inputs` on an uncached task a cached one depends on.
+- Declare `inputs` on an uncached task a cached one depends on: all that
+  decides what it writes.
+- For something outside the workspace, such as an API it fetches, use
+  `inputs.runtime`: a command that prints its version.
 - `inputs: { files: [] }` is a declaration: it keys the task on its config and its dependencies' keys, so a task behind it can hit.
 - An absent `inputs` and an empty one differ.
 - A task with `inputs` and no `exec` is a no-op task: see No-op tasks, below.
@@ -1628,6 +1631,7 @@ Default: `[]`, no commands.
 - `rustc --version` prints to stdout, some tools to stderr: both are trimmed, kept apart, and added to the key.
 - `node -v | cut -d. -f1` works: each command runs through `sh -c` in the project folder.
 - `build` and `test` of one project sharing `vite --version` spawn it once to take their keys.
+- The commands of all tasks run side by side. One that may read what a task of the run writes waits for it.
 - The command runs every time the key is needed: every run, warm ones too, `vx run --dry` and `vx run --no-cache`. Keep it free of side effects.
 - `vx lock` locks the command text, not its output: a changed output still changes the key.
 - A run that saved asks the probes of the tasks it saved once more at its end. An answer that moved since (a tool upgraded from another terminal) drops those entries with a warning; the results stand.
@@ -1838,6 +1842,7 @@ Default: `'immutable'` and `'warn'`, on CI too.
 
 - A write that counts withholds the entry. `'warn'` keeps the result, says why on the status line, and the run goes on.
 - `'error'` fails the task, so the run fails. Its label names the file: `failed (src/a.ts changed during the run, exit 1)`.
+- A dependency's output that changed while the task ran counts too. `'unchecked'` still withholds the save there, and never fails the task.
 - `inputMoved` in `vx last --format json` marks it.
 - Either way, every task that ran over the task's outputs, down the graph, withholds its save too.
 - A task of any project that declares the moved file as an input withholds its own.
@@ -1913,13 +1918,16 @@ interface TaskOutputs {
 - `outputs` on a task with no `cache`: dependants' sandbox reads work the
   same. Nothing is saved or restored.
 - vx cleans them before each run, as for a cached task. `clean: false`
-  opts out, and `--no-cache` leaves them.
+  opts out.
 - `clean: false` keeps the outputs on a miss (or any run of an uncached task) instead of deleting them first,
   for a tool that reads its own last output (an incremental build's state
   file).
 - `clean: false` gives up the clean tree: the save stores every file the
   outputs match after the run, so a file an older build left behind is
   cached and restored on every machine.
+- `clean: false` with part of the last outputs gone (`dist` deleted, its
+  `.tsbuildinfo` still there): the rest is deleted too, or the tool would write
+  only half a build.
 - `clean: false` still starts a retry clean, and a hit still restores the
   cached files bit-identically.
 - `clean: false` and an input edited mid-run: nothing is saved, and the
@@ -3365,6 +3373,7 @@ interface CacheSettings {
 - `run: { schedule: 'most-work' }` (the default): when more tasks are ready than workers, the one the most tasks wait on, at any depth, starts first.
 - `'critical-path'`: the head of the longest chain of tasks below it starts first.
 - `'direct-dependents'`: the one the most tasks wait on directly starts first.
+- A group runs nothing, so no rule counts it: the tasks behind it count.
 - `'ready-order'`: the one that became ready first starts first.
 - Each strategy loses some graph shape the others win. Only the strategy named is computed; any other value is refused.
 - `plugins: [history()]`: a `schedule` plugin's weights (`@vzn/vx-history`) still sort first, and the strategy breaks their ties.

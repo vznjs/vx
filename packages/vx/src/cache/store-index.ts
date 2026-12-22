@@ -36,6 +36,7 @@ import {
 import { MAX_DECOMPRESSED_ARTIFACT_BYTES } from './zstd.js'
 import { CACHE_VERSION } from './key-fold.js'
 import { WalCheckpointer } from './checkpointer.js'
+import { type RunRow, UNSWEPT_END, UNSWEPT_PREFIX, unsweptElsewhere } from './unswept.js'
 import { repoFacts } from './git-inputs.js'
 import { openCacheDir, storeBlocked } from './cache-dir.js'
 
@@ -205,6 +206,12 @@ function previewIndex(dbFile: string): { db: Database; version: string | undefin
 const LOG_INLINE_BYTES = 4096
 
 /**
+ * Whether entry `e` is of a run that never looked at the inputs under its saves
+ * a last time (`unswept.ts`). Uncorrelated: read once a statement, mostly empty.
+ */
+const UNSWEPT = `e.run_id IN (SELECT substr(key, ${UNSWEPT_PREFIX.length + 1}) FROM store_meta WHERE key >= '${UNSWEPT_PREFIX}' AND key < '${UNSWEPT_END}')`
+
+/**
  * Each asked key's entry row, its stored log while small, and its inline
  * artifact's last use (null for a file). A larger log is only flagged
  * (`stdout_apart`) and read when its hit replays: joined, every log stayed held
@@ -212,7 +219,7 @@ const LOG_INLINE_BYTES = 4096
  * inline artifact with no row answers too, `hash` null, for the miss to adopt.
  */
 const selectEntries = (keys: string): string =>
-  `SELECT q.value AS key, e.*, CASE WHEN length(s.stdout) <= ${LOG_INLINE_BYTES} THEN s.stdout END AS stdout, length(s.stdout) > ${LOG_INLINE_BYTES} AS stdout_apart, a.at AS inline_at FROM ${keys} q LEFT JOIN entries e ON e.hash = q.value LEFT JOIN entry_stdout s ON s.hash = e.hash LEFT JOIN artifacts a ON a.hash = q.value WHERE e.hash IS NOT NULL OR a.at IS NOT NULL`
+  `SELECT q.value AS key, e.*, CASE WHEN length(s.stdout) <= ${LOG_INLINE_BYTES} THEN s.stdout END AS stdout, length(s.stdout) > ${LOG_INLINE_BYTES} AS stdout_apart, a.at AS inline_at, ${UNSWEPT} AS unswept FROM ${keys} q LEFT JOIN entries e ON e.hash = q.value LEFT JOIN entry_stdout s ON s.hash = e.hash LEFT JOIN artifacts a ON a.hash = q.value WHERE e.hash IS NOT NULL OR a.at IS NOT NULL`
 
 const SELECT_ENTRY = selectEntries('(SELECT ? AS value)')
 
@@ -293,6 +300,10 @@ export class StoreIndex {
   readonly savedBytes = new Map<string, number>()
   /** The run this cache saves for: each entry it writes records it (`entries.run_id`). */
   runId: string | undefined
+  /** Set while a run saves that sweeps at its end: its first save marks it (`unswept.ts`). */
+  sweeps: { root: string; sinceMs: number; marked: boolean } | undefined
+  /** Whether any run's entries answer (`Cache.readsUnswept`). */
+  readsUnswept = false
   readonly folds: IndexFoldMemo
   /** What the remotes said they hold, across runs (remote-hits.ts). */
   readonly remoteHits: RemoteHits
@@ -641,7 +652,7 @@ export class StoreIndex {
     // column off the index, so a corrupt table refuses here as on `get`.
     this.entryExists = lazyStatement(
       this.db,
-      'SELECT e.exit_code, a.at AS inline_at FROM entries e LEFT JOIN artifacts a ON a.hash = e.hash WHERE e.hash = ?',
+      `SELECT e.exit_code, e.run_id, a.at AS inline_at, ${UNSWEPT} AS unswept FROM entries e LEFT JOIN artifacts a ON a.hash = e.hash WHERE e.hash = ?`,
     )
     this.selectBlob = lazyStatement(this.db, 'SELECT at, bytes FROM artifacts WHERE hash = ?')
     this.upsertBlob = lazyStatement(
@@ -1054,8 +1065,10 @@ function loadValueSalt(ix: StoreIndex): string {
 
 /** The index row and its artifact are both here, whatever the run may read. */
 export function storedHere(ix: StoreIndex, hash: string): boolean {
-  const row = ix.entryExists.get(hash) as { inline_at: number | null } | null
-  if (row === null) return false
+  const row = ix.entryExists.get(hash) as
+    | (RunRow & { exit_code: number; inline_at: number | null })
+    | null
+  if (row === null || unsweptElsewhere(ix, row)) return false
   return row.inline_at !== null || artifactStat(ix, hash) !== undefined
 }
 

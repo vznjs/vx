@@ -821,6 +821,11 @@ export function printable(s: string): string {
   return s.replace(CONTROL, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`)
 }
 
+/** The first three, then how many more. */
+export function firstThree(items: readonly string[]): string {
+  return `${items.slice(0, 3).join(', ')}${items.length > 3 ? ` and ${items.length - 3} more` : ''}`
+}
+
 /** Whether `s` holds a C0/C1 control or DEL, which `printable` would escape. */
 export function hasControl(s: string): boolean {
   // oxlint-disable-next-line no-control-regex

@@ -13,7 +13,7 @@ import {
   withForwardArgs,
 } from '../exec/index.js'
 import type { OutcomeTiming, TaskOutcome } from '../graph/index.js'
-import { maskedStreams, secretMask, testTimerMs } from '../util/index.js'
+import { isPlaceholder, maskedStreams, secretMask, testTimerMs } from '../util/index.js'
 import { warnOf } from '../report/index.js'
 import { hashArgsOf } from './execute-args.js'
 import type { ExecuteArgs } from './execute-task.js'
@@ -22,7 +22,7 @@ import { encodeOutputLog, failedOutputHead, failedOutputTail } from './output-lo
 import { explainServerExit, timeServer } from './persistent.js'
 import { shellVerdict } from './shell-verdict.js'
 import { forwardedSignal, terminateChildren } from './signals.js'
-import { computeTaskHash, keyOf } from './task-hash.js'
+import { computeTaskHash, describeTaskInputs, keyOf } from './task-hash.js'
 import { keylessOf } from './task-policy.js'
 import {
   forgetUndeclaredWrites,
@@ -86,8 +86,19 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
   // Carried to what folds this server's key, as a task's outcome carries it:
   // without it a dependant behind a keyed server saved under a key that
   // folds a keyless one, an entry no later run reads.
-  const { keylessBy } = keylessOf(node, args.upstream)
-  const keyless = keylessBy === undefined ? {} : { cache: { keylessBy } }
+  const { keylessBy, foldedTasks } = keylessOf(node, args.upstream)
+  // Nor may one be saved under the key of a server started on files its key
+  // does not describe.
+  const unkeyed = foldedTasks.some((u) => u.cache?.unkeyed === true)
+  const keyless =
+    keylessBy === undefined && !unkeyed
+      ? {}
+      : {
+          cache: {
+            ...(keylessBy === undefined ? {} : { keylessBy }),
+            ...(unkeyed ? { unkeyed: true as const } : {}),
+          },
+        }
 
   // Every dependant starts it where it runs (`ServerSpec`): nothing to spawn
   // here, and nothing that ran (nothing runs on a distributed run's
@@ -201,6 +212,26 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
     persistentOpts.timeoutMs = effectiveTimeout
   }
 
+  // Its inputs as it starts, for the saves above it: they judge a write to
+  // one by the server's own `inputs.stability`.
+  const { keyedTasks } = args.run
+  if (
+    hash !== undefined &&
+    node.config.inputs !== undefined &&
+    keyedTasks?.isUnderSave(node.id) === true
+  ) {
+    const facts = await describeTaskInputs({
+      ...hashArgsOf(args),
+      probesAfterWrites: args.run.probesAfterWrites,
+    }).then(
+      (d) =>
+        d.hash === hash
+          ? { facts: d.facts, added: (quick?: boolean) => d.added(isPlaceholder, quick) }
+          : undefined,
+      () => undefined,
+    )
+    keyedTasks.ran(args, facts)
+  }
   // A stop that landed during the awaits above (the key) leaves nothing to
   // kill yet: spawned now, the
   // server came up after the teardown and held the run's exit 7 s.

@@ -252,6 +252,7 @@ async function verbArtifacts(
     'open',
     await ws.storeRoot(),
   )
+  localCache.readsUnswept()
   const remotes: ResolvedRemote[] = []
   const cache = await resolveCache(ws.plugins, {
     workspaceRoot: ws.workspaceRoot,

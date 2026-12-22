@@ -1749,8 +1749,8 @@ save failed` for it, not an exit.
 - On a hit, the files it restored; on a miss, the files it wrote, saved or not.
 - `—` when vx has no size for it: a remote hit not yet downloaded, a
   task with no outputs saved.
-- **blocks**: how many tasks and groups are downstream of it, all of
-  them: the count the scheduler ranks by.
+- **blocks**: how many tasks are downstream of it, at any depth: the
+  count the scheduler ranks by. A group runs nothing and counts for none.
 - **worker**: `local`, or the machine an executor (`@vzn/vx-dte`) names,
   cut to 12 columns with `…`.
 
@@ -3184,7 +3184,7 @@ Default: no bound, which clears the whole cache. No run ever evicts anything: to
 
 **History**
 
-- A clean with a bound also drops run history and hash memos older than 30 days. A run never does.
+- A clean with a bound also drops run history and hash memos older than `history.retention` (30 days by default). A run never does.
 - It gives the pages of the dropped rows and evicted entries back to the disk: a `VACUUM` of the index, once rows went.
 - It reports the rows and the bytes the index shrank by (`historyRows`, `historyBytes`). A dry run, or one that dropped no row, reports neither.
 
@@ -5717,7 +5717,7 @@ no second source.
 | `workspaceRoot`                                                      | the workspace root                                                                                                                                                                                                                                                              |
 | `projects`, `tasks`, `defaultBuilds`                                 | the counts                                                                                                                                                                                                                                                                      |
 | `plugins` (`[{ name, seams }]`)                                      | each plugin and the seams it fills                                                                                                                                                                                                                                              |
-| `workers` (`{ count, source, cores, cpuQuota }`)                     | (the source one of `env` / `workspace` / `cgroup` / `cores`; `cpuQuota` in cores or null)                                                                                                                                                                                       |
+| `workers` (`{ count, source, plugin, cores, cpuQuota }`)             | (the source one of `env` / `workspace` / `plugin` / `cgroup` / `cores`; `plugin` names it under `plugin`, else null; `cpuQuota` in cores or null)                                                                                                                               |
 | `memory` (`{ usableBytes, totalBytes, cgroupLimitBytes }`)           | the limit null when none binds                                                                                                                                                                                                                                                  |
 | `cacheDir`, `cacheDirBytes`                                          | the cache dir, and its size on disk: the index and run history                                                                                                                                                                                                                  |
 | `cacheStore`                                                         | null when the cache dir holds the entries                                                                                                                                                                                                                                       |
@@ -5894,7 +5894,7 @@ cache key changed: env MODE
   never hits. The verdict names that task:
 
 ```ansi
-  [2mverdict [0m  [38;2;203;213;225mnever cached: its key includes @demo/ui#gate, which declares no [0m[1m`inputs`[0m[38;2;203;213;225m, so each run derives a new key; declare inputs on @demo/ui#gate[0m
+  [2mverdict [0m  [38;2;203;213;225mnever cached: its key includes @demo/ui#gate, which declares no [0m[1m`inputs`[0m[38;2;203;213;225m, so each run derives a new key; declare inputs on @demo/ui#gate (all that decides what it writes; for something outside the workspace, [0m[1m`inputs.runtime`[0m[38;2;203;213;225m)[0m
 ```
 
 </div>
@@ -7154,6 +7154,7 @@ VX_RUN_CONCURRENCY=4 vx run build --all
 | `VX_JIT_TIERED`                   | —                                                  | Set to `1` with `BUN_JSC_useFTLJIT=false` by the npm launcher, or to `big` by a compiled vx restarting a run in a workspace whose `.vx/projects.lock` is 128 KiB or more (a smaller run ends before that tier pays back its restart), to turn JSC's top JIT tier off (its compiles never paid back within a run). vx removes both at start; one the user set is theirs.                          |
 | `VX_IGNORED_SIGNALS`              | —                                                  | Set by a global vx that hands off when it was started with SIGINT or SIGHUP ignored (`vx run build &` in a script, nohup): those names, comma-separated, so the local vx keeps them ignored. vx removes it at start.                                                                                                                                                                             |
 | `VX_RUN_WORKSPACE`, `VX_RUN_TASK` | —                                                  | Set by vx on every task (below); a `vx run` a task starts reads them back.                                                                                                                                                                                                                                                                                                                       |
+| `VX_RUN_TREE`                     | —                                                  | Set by vx on every task (below); a later `vx run` reads whether the vx that set it still runs.                                                                                                                                                                                                                                                                                                   |
 
 <!-- /variables table -->
 
@@ -7789,6 +7790,8 @@ const plan = await planRun({
   `CacheLayer`.
 - So are the telemetry types: `TelemetrySink`, `RunSummaryRecord`. See
   `src/index.ts`.
+- Two `run()` calls at once on one workspace need the same
+  `inflight: new Map()`. Without it they clear each other's outputs.
 - `log: Logger`: swap the default framed-block logger for your own, such
   as JSON lines.
 - A custom logger always sees plain text: colours are off when you pass

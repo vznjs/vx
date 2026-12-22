@@ -602,8 +602,22 @@ export function exitSignal(code: number): string | undefined {
   if (code <= 128 || code >= 128 + 65) return undefined
   const signals = osConstants.signals as Partial<Record<string, number>>
   const num = code - 128
-  return Object.keys(signals).find((k) => signals[k] === num && !SIGNAL_ALIASES.has(k))
+  const name = Object.keys(signals).find((k) => signals[k] === num && !SIGNAL_ALIASES.has(k))
+  return name === undefined || HARMLESS.has(name) ? undefined : name
 }
+
+/** Signals whose default ends no process: a command that exits 145 chose the number. */
+const HARMLESS = new Set([
+  'SIGCHLD',
+  'SIGCONT',
+  'SIGSTOP',
+  'SIGTSTP',
+  'SIGTTIN',
+  'SIGTTOU',
+  'SIGURG',
+  'SIGWINCH',
+  ...(process.platform === 'darwin' ? ['SIGIO', 'SIGINFO'] : []),
+])
 
 // Second names for one number (SIGIOT = SIGABRT, SIGPOLL = SIGIO); the
 // canonical one reads.
@@ -1618,7 +1632,8 @@ function usageOf(
  * `ru_maxrss` says nothing. Linux folds the parent's mark into the child's at
  * exec, so a task lighter than vx reads vx's footprint (`true` read 44 MB).
  * Read after the child exits (the mark is monotonic). `VmHWM` on Linux;
- * elsewhere current RSS.
+ * elsewhere getrusage's peak, or the current RSS where that is higher: vx's
+ * memory falls again, and a light child was recorded at the peak it inherited.
  */
 export function ownRssHighWater(): number {
   // `VmHWM`, not getrusage's peak: that one includes the image this process
@@ -1632,7 +1647,7 @@ export function ownRssHighWater(): number {
       // /proc unreadable: fall through to the current RSS.
     }
   }
-  return process.memoryUsage.rss()
+  return Math.max(process.memoryUsage.rss(), peakRssBytes(process.resourceUsage().maxRSS))
 }
 
 /** The last `VmHWM` read, in bytes; 0 until one is. */
@@ -1681,7 +1696,7 @@ export function droppedOutputLine(
  */
 export function maskCaptured(text: string, secrets: SecretMask): string {
   const headChars = captureHead()
-  const at = text.indexOf('\n[vx] ', headChars - 1)
+  const at = text.indexOf('\n[vx] ', Math.max(0, headChars - ESCAPE_REACH))
   const end = at === -1 ? -1 : text.indexOf('\n', at + 1) + 1
   if (at === -1 || at > headChars || !DROPPED_LINE.test(text.slice(at, end))) {
     return secrets.mask(text)
@@ -1707,6 +1722,22 @@ const droppedChunks = new WeakSet<CapturedChunk>()
 /** Whether `chunk` is the line a `BoundedCapture` put where its dropped middle was (the object `chunks()` returned). */
 export function isDroppedOutputChunk(chunk: CapturedChunk): boolean {
   return droppedChunks.has(chunk)
+}
+
+/** The longest half of an escape a cut steps back over. */
+const ESCAPE_REACH = 32
+// oxlint-disable-next-line no-control-regex
+const OPEN_ESCAPE = /\x1b(?:\[[0-?]*[ -/]*)?$/
+const ESCAPE_REST = /^\[?[0-?]*[ -/]*[@-~]/
+
+/** How many characters before `at` are the start of an escape that ends after it. */
+function openEscape(text: string, at: number): number {
+  return OPEN_ESCAPE.exec(text.slice(Math.max(0, at - ESCAPE_REACH), at))?.[0].length ?? 0
+}
+
+/** How many characters from `at` finish the escape begun before it. */
+function escapeRest(text: string, at: number): number {
+  return ESCAPE_REST.exec(text.slice(at, at + ESCAPE_REACH))?.[0].length ?? 0
 }
 
 const isHighSurrogate = (code: number): boolean => code >= 0xd800 && code <= 0xdbff
@@ -1744,9 +1775,9 @@ export class BoundedCapture {
     const at = captureHead() - this.seen
     this.seen += text.length
     if (!err && at >= 0 && at <= text.length) {
-      // At the head's end, or a unit short of it (a surrogate pair's split).
-      for (const i of [at, at - 1]) {
-        if (i < 0) continue
+      // At the head's end, or short of it (a surrogate pair's split, an escape's).
+      for (let i = at; i >= Math.max(0, at - ESCAPE_REACH); i--) {
+        if (text.charCodeAt(i) !== 10) continue
         OWN_DROPPED_LINE.lastIndex = i
         const m = OWN_DROPPED_LINE.exec(text)
         if (m === null) continue
@@ -1772,6 +1803,9 @@ export class BoundedCapture {
       // Never between a surrogate pair's halves: the bounds count UTF-16
       // units, and a halved character read U+FFFD in the replay.
       if (isHighSurrogate(text.charCodeAt(room - 1))) room--
+      // Nor inside an escape: the half of `ESC[31m` took the first characters
+      // of the dropped line with it, for a terminal and for the colour strip.
+      room -= openEscape(text, room)
       this.head.push({ text: text.slice(0, room), err })
       this.headLen += room
       text = text.slice(room)
@@ -1786,7 +1820,8 @@ export class BoundedCapture {
         this.tailLen -= first.text.length
         this.dropped += Buffer.byteLength(first.text)
       } else {
-        const cut = isHighSurrogate(first.text.charCodeAt(excess - 1)) ? excess + 1 : excess
+        let cut = isHighSurrogate(first.text.charCodeAt(excess - 1)) ? excess + 1 : excess
+        if (openEscape(first.text, cut) > 0) cut += escapeRest(first.text, cut)
         this.dropped += Buffer.byteLength(first.text.slice(0, cut))
         this.tail[0] = { text: first.text.slice(cut), err: first.err }
         this.tailLen -= cut

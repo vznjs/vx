@@ -417,6 +417,8 @@ case it is.
 
 ### The two explanations
 
+- `KEYLESS_ADVICE`: what `inputs` must hold for a reader's saved output to
+  stay true, one wording for the run's line and `vx why`.
 - `whyDidThisRerun` compares a task's row in `runId` with its
   immediately previous row: `hashChanged` when the keys differ; when
   they do not, the note says whether the run was served from cache,

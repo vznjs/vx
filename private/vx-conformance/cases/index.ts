@@ -78,6 +78,7 @@ import minedNixFunc2 from './mined-nix-func2.ts'
 import minedIssues2 from './mined-issues2.ts'
 import minedMoonVt from './mined-moon-vt.ts'
 import watch from './watch.ts'
+import runCore from './run-core.ts'
 import severity from './severity.json'
 
 /** Every case, in the results' order. */
@@ -161,6 +162,7 @@ export const CASES: Case[] = [
   ...minedNixFunc2,
   ...minedIssues2,
   ...minedMoonVt,
+  ...runCore,
 ]
 
 /** Each case's {@link Severity}, by id: what a failure of it costs a user. */

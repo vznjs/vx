@@ -701,10 +701,9 @@ export interface TaskOutputs {
   workspaceFiles?: readonly string[]
   /**
    * `false`: a miss leaves the declared outputs in place for the command
-   * (tsc's `.tsbuildinfo`) instead of removing them first. A run that
-   * leaves a file it found untouched saves nothing, so an entry holds only
-   * what a clean run would leave. A retry still starts clean. Omitted →
-   * the workspace's `outputs.clean`, else `true`.
+   * (tsc's `.tsbuildinfo`) instead of removing them first, and an entry
+   * holds what they are when it ends. Part of them gone, or a retry, still
+   * starts clean. Omitted → the workspace's `outputs.clean`, else `true`.
    */
   clean?: boolean
 }

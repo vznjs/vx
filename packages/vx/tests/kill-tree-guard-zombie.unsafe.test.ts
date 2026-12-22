@@ -28,7 +28,7 @@ it.skipIf(process.platform !== 'linux')(
         let guard
         Bun.spawn = (cmd, opts) => {
           const child = spawn(cmd, opts)
-          if (opts?.argv0 === 'vx-group-guard') guard = child
+          if (cmd.includes('vx-group-guard')) guard = child
           return child
         }
         const { guardLine, spawnGuarded } = await import(${JSON.stringify(KILL_TREE)})
@@ -82,7 +82,7 @@ it.skipIf(process.platform !== 'linux')(
         let guard
         Bun.spawn = (cmd, opts) => {
           const child = spawn(cmd, opts)
-          if (opts?.argv0 === 'vx-group-guard') guard = child
+          if (cmd.includes('vx-group-guard')) guard = child
           return child
         }
         const { guardLine, spawnGuarded } = await import(${JSON.stringify(KILL_TREE)})
