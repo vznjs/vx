@@ -8,7 +8,7 @@ A server you host for the task timings a vx scheduler asks for.
   duration, a slow run, CPU cores, peak memory.
 - It merges each CI run's report into that row: a history, not a log.
 - It also keeps the flaky record every CI machine shares: only the cache
-  keys that failed, each with a flaky flag.
+  keys that failed, each marked failed, recovered or flaky.
 - So a run retries a task that flaked on another machine.
 
 It speaks the [vx-history protocol](./PROTOCOL.md) (`/v1`) on three

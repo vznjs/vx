@@ -1,4 +1,4 @@
-== function admits (src/index.ts)
+== function admits (src/packing.ts)
 export function admits(
   id: string,
   running: readonly string[],
@@ -18,12 +18,12 @@ export function withDeclared(
   learned: ReadonlyMap<string, ResourceEstimate>,
   declared: Readonly<Record<string, ResourceEstimate>> | undefined,
 ): ReadonlyMap<string, ResourceEstimate>
-== type Budgets (src/index.ts)
+== type Budgets (src/packing.ts)
 export interface Budgets {
   readonly cpus: number
   readonly memory: number
 }
-== type ResourceEstimate (src/index.ts)
+== type ResourceEstimate (src/packing.ts)
 export interface ResourceEstimate {
   readonly cpus?: number
   readonly memory?: number

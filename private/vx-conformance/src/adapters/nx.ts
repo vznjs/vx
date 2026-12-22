@@ -55,6 +55,8 @@ export const nx: Adapter = {
     'allow-failure': 'No Nx task may fail without failing the run.',
     continue: 'Nx never runs a task whose dependency failed.',
     'read-only-cache': 'Nx has no run that reads the cache and writes nothing to it.',
+    'affected-ci':
+      '`nx affected` compares with `--base`, `NX_BASE` or `defaultBase`; reading the pull request from CI is a separate action’s job (`nrwl/nx-set-shas`).',
     'dry-run': 'Nx has no run that plans and runs nothing.',
     sandbox: 'Nx keeps no task from files, network or home it never declared.',
     'report-cpu': 'Nx’s run record (`run.json`) gives a task’s start and end, never its CPU time.',

@@ -106,6 +106,7 @@ export function missOutcome(
               }
             : {}),
           ...(result.timedOut === true ? { timedOut: true as const } : {}),
+          ...(m.unstarted === true ? { unstarted: true as const } : {}),
           ...(check.movedFails !== undefined ? { inputMoved: check.movedFails } : {}),
           ...(check.movedFails === undefined && m.outputsMissing !== undefined
             ? { outputsMissing: m.outputsMissing }

@@ -89,6 +89,26 @@ export function outputsFailedOf(o: object): OutputsStep | undefined {
   return (o as Record<symbol, OutputsStep | undefined>)[OUTPUTS_FAILED]
 }
 
+/**
+ * Whether the outcome says anything of the task's key: its command ran, and
+ * on the bytes the key names. The flaky record keeps no other.
+ */
+export function observesKey(o: TaskOutcome): boolean {
+  return (
+    o.unstarted !== true &&
+    o.executorFailed !== true &&
+    o.inputMoved === undefined &&
+    o.cache?.driftedInput === undefined
+  )
+}
+
+/** Whether the command exited 0 and the sandbox's refusals alone failed it: the 1 is vx's. */
+export function failedOnRefusals(
+  o: Pick<TaskOutcome, 'sandboxFailed' | 'timedOut' | 'notReady'>,
+): boolean {
+  return o.sandboxFailed === true && o.timedOut !== true && o.notReady === undefined
+}
+
 /** What moved in a missed task's key since the last entry saved for it. */
 export interface InputChanges {
   /** How many components changed, appeared or went. 0: the same key, its entry gone. */
@@ -220,8 +240,8 @@ export interface OutcomeAttempts {
   /** Each failed attempt's output, as `failedOutput` encodes it: what `vx last --log` shows. */
   outputs?: readonly string[]
   /**
-   * This run proved it flaky: its key failed after it had passed (this run's
-   * included) or it passed only on a retry.
+   * This run proved it flaky: its key failed, passed and failed again (this
+   * run's included) or it passed only on a retry.
    */
   flaky?: { passes: number; failures: number }
 }
@@ -297,6 +317,13 @@ interface FailureFacts {
    * which failed it. The exit is vx's 1.
    */
   outputsMissing?: readonly string[]
+  /**
+   * The command never started: vx could not spawn it, or its program is not
+   * there. The machine failed, so it says nothing of the key.
+   */
+  unstarted?: true
+  /** The plugin's executor it was placed on threw: `exitCode` is vx's 1, not the command's. */
+  executorFailed?: true
   /**
    * The command exited 0 and the sandbox's refusals alone failed it. The
    * exit is vx's 1.

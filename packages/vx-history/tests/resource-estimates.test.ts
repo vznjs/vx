@@ -229,7 +229,7 @@ describe('the reservation rules the sweep found unheld', () => {
     try {
       const plugin = vxHistory()
       const declared = totalmem.mock.calls.length
-      const admitCtx = { running: [], concurrency: 4 }
+      const admitCtx = { running: [{ id: 'b#build' }], concurrency: 4 }
       plugin.admit!(node('a#build') as never, admitCtx as never)
       plugin.admit!(node('a#build') as never, admitCtx as never)
       expect([declared, totalmem.mock.calls.length]).toEqual([0, 1])

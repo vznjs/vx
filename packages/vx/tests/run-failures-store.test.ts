@@ -95,6 +95,25 @@ it('keeps the newest 50 failed runs', () => {
   expect([runs[0]!.run_id, runs[49]!.run_id]).toEqual(['r003', 'r052'])
 })
 
+// 20 packages failing with 60 KB each held 70 MB after 50 runs.
+it('keeps at most 8 MB of failed output, and always the newest run whole', () => {
+  const run = (id: string, mb: number) =>
+    failed(id, outcome({ failedOutput: 'x'.repeat(mb * 1024 * 1024) }))
+  const kept = () =>
+    (
+      indexDb(cache).query('SELECT DISTINCT run_id AS id FROM failures ORDER BY id').all() as {
+        id: string
+      }[]
+    ).map((r) => r.id)
+  for (let i = 1; i <= 5; i++) run(`r${i}`, 3)
+  expect(kept()).toEqual(['r4', 'r5'])
+  run('r6', 9)
+  expect(kept()).toEqual(['r6'])
+  // One that printed little drops the 9 MB one, not itself.
+  run('r7', 1)
+  expect(kept()).toEqual(['r7'])
+})
+
 // A task failed by its sandbox alone (a write that landed, a config file
 // it made) printed nothing: `vx last --log` said so and dropped the reason
 // its block showed (2026-12-14).

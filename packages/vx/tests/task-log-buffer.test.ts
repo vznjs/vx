@@ -64,6 +64,13 @@ describe('TaskLogBuffer — per-task tail cap', () => {
     expect(entry(buf.drain('r', 'ws'), 'p#a')!.content).toBe('out1\nerr1\nout2\n')
   })
 
+  it('an uncached task that ran keeps its tail', () => {
+    const buf = new TaskLogBuffer()
+    buf.append('p#a', 'out')
+    buf.finish('p#a', 'failed', 'no-cache')
+    expect(entry(buf.drain('r', 'ws'), 'p#a')!.content).toBe('out')
+  })
+
   it('a task that emitted only EMPTY chunks ships nothing at all', () => {
     // An empty write is a write that happened, not output: creating the
     // in-flight accumulator for one makes a task that printed nothing

@@ -100,7 +100,7 @@ Nx offers these three through Nx Cloud. vx runs them locally, with no account.
 | You want | Nx | vx |
 | --- | --- | --- |
 | A task kept to the files it declared | [Sandboxing](https://nx.dev/docs/features/ci-features/sandboxing) on Nx Cloud | [`exec.sandbox`](../../docs/sandboxing/), local |
-| Flaky tasks flagged | Nx Cloud | Local: the same key failed after it passed |
+| Flaky tasks flagged | Nx Cloud | Local: the same key failed, passed, failed |
 | Past runs to look back on | Nx Cloud | `vx last` replays any run; `vx why` names what moved |
 
 A sandboxed task that reads a file it did not declare fails. A failed task is never cached.
@@ -131,7 +131,7 @@ This blocks cache poisoning such as [CVE-2025-36852](https://nx.dev/blog/cve-202
 | Outputs on run and restore | Exactly the cached files: no stale file survives a hit | Additive |
 | Task sandbox | Local, opt-in per task (Linux, macOS), no account | An Nx Cloud feature |
 | Remote cache | Your own server (`vxCache()`), Nx's self-hosted spec (`nxCache()`), Turbo's, or Bazel REAPI | Nx Cloud or a plugin |
-| Flaky task detection | Local: the same key failed after it passed | Nx Cloud |
+| Flaky task detection | Local: the same key failed, passed, failed | Nx Cloud |
 | Why a task missed | `vx why` names the file, env var or upstream that moved | Shows hashes, not the diff |
 | Tasks on other machines | [Distributed task execution](../../docs/distributed-task-execution/) over workers your CI starts | Nx Agents on Nx Cloud |
 | Plugins | Every stage of a run, 16 hooks; core applies none | Inferred tasks, graph data, generators, executors |

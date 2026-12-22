@@ -6,11 +6,11 @@ authors:
 tags:
   - dx
   - caching
-excerpt: 'vx calls a task flaky only when the same inputs both passed and failed. Your local run history is enough, no service needed.'
+excerpt: 'vx calls a task flaky only when the same inputs fail, pass and fail again. Your local run history is enough, no service needed.'
 ---
 
-vx calls a task flaky only when the same inputs both passed and failed.
-No service needed: your local run history is enough. This task fails,
+vx calls a task flaky only when the same inputs fail, pass and fail
+again. No service needed: your local run history is enough. This task fails,
 passes, then fails, on the same inputs:
 
 ```ts
@@ -34,7 +34,7 @@ $ vx run packages/a#flip --force
 ```
 
 The first failure isn't flaky: that key had never passed. The second
-is, because the same key passed before.
+is: the same key failed, passed and failed again.
 
 <small>Linux x64 · vx 69617eb · 2026-10-23 · local history only</small>
 
@@ -42,8 +42,8 @@ is, because the same key passed before.
 
 ```mermaid
 flowchart LR
-  F[task fails] --> Q{same key passed before?}
-  Q -->|no| B[a break: fix it]
+  F[task fails] --> Q{same key failed,<br/>then passed before?}
+  Q -->|no| B[a break]
   Q -->|yes| FL[flaky]
   R[passed only on a retry] --> FL
 ```
@@ -51,8 +51,9 @@ flowchart LR
 | Record                              | Verdict          |
 | ----------------------------------- | ---------------- |
 | key failed, never passed            | a break          |
+| key failed after only passes        | a break          |
 | key passed after only failures      | a recovery       |
-| key failed after it passed          | flaky            |
+| key failed, passed, failed again    | flaky            |
 | passed on a retry                   | flaky            |
 | task has no `cache: true`           | not judged       |
 
@@ -89,10 +90,10 @@ a `failureMode`:
 ## Why it is free
 
 Every cache entry already records its key and outcome. "Did this key
-ever end the other way?" is one lookup. Nothing is uploaded: it reads
+flip before?" is one lookup. Nothing is uploaded: it reads
 the same local `cache.db` as `vx why` and `vx last`.
 
-It works from the second run of a key on your machine. The record lives
+It works from the third run of a key on your machine. The record lives
 under `~/.cache/vx/stores`, so every worktree of the repo shares it.
 
 ## What it is not
@@ -101,7 +102,7 @@ under `~/.cache/vx/stores`, so every worktree of the repo shares it.
   attempt when it fails; any other failure is final. A pass on retry
   is *reported*, not quietly made green.
 - **Not one machine's memory.** With a history server, every CI job
-  shares which keys failed and then passed, and a DTE retry runs on
+  shares which keys flipped, and a DTE retry runs on
   another worker.
 - **Not a quarantine.** Nothing is skipped, because a skip hides a
   failure.

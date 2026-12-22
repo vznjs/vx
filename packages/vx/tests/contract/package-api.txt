@@ -296,7 +296,7 @@ export const stagePutBack = (stage: string): string => `${stage}.put-back`
 == const strong (src/ui/components.ts)
 export const strong = (text: string): Inline => ({ style: 'strong', text })
 == const TELEMETRY_SCHEMA_VERSION (src/orchestrator/telemetry.ts)
-export const TELEMETRY_SCHEMA_VERSION = 4
+export const TELEMETRY_SCHEMA_VERSION = 5
 == const TMPDIR_HINT (src/util/errors.ts)
 export const TMPDIR_HINT = 'point TMPDIR at a writable directory'
 == const tone (src/ui/components.ts)
@@ -951,7 +951,7 @@ export interface CacheSettings {
   concurrency?: { download?: number; upload?: number; restore?: number }
 }
 == type CacheSource (src/graph/task-status.ts)
-export type CacheSource = 'miss' | 'local' | 'remote' | 'none'
+export type CacheSource = 'miss' | 'local' | 'remote' | 'no-cache' | 'none'
 == type CacheStats (src/cache/layer.ts)
 export interface CacheStats {
   entryCount: number
@@ -1272,6 +1272,8 @@ interface FailureFacts {
   notReady?: 'timeout' | 'exited' | 'spawn'
   inputMoved?: string
   outputsMissing?: readonly string[]
+  unstarted?: true
+  executorFailed?: true
   sandboxFailed?: true
   restoreFailed?: true
   fetchFailed?: true
@@ -1765,6 +1767,7 @@ export interface OutcomeView {
   inputMoved?: string
   outputsMissing?: readonly string[]
   sandboxFailed?: true
+  executorFailed?: true
   allowed?: true
   blockedBy?: string
   otherPlatform?: { readonly needs: readonly string[]; readonly host: string }
@@ -1975,6 +1978,7 @@ export interface PluginSetupContext extends BaseContext, PluginSecrets {
   readonly cache: PluginCache
   readonly ci: boolean
   readonly branch: string | null
+  readonly forwardsArgs: boolean
   on<K extends PluginHookName>(hook: K, handler: PluginHookHandlers[K]): void
   measure(measure: Measure): void
 }
@@ -2344,6 +2348,7 @@ export interface RunRecord {
   timedOut?: true
   sandboxViolations?: number
   notReady?: 'timeout' | 'exited' | 'spawn'
+  observesKey?: false
   allowed?: true
   remoteError?: string
   peakCores?: number
@@ -2995,6 +3000,7 @@ export interface TaskTelemetry {
   otherPlatform?: { readonly needs: readonly string[]; readonly host: string }
   timedOut?: true
   allowed?: true
+  failReason?: string
   outputsMissing?: readonly string[]
   sandboxViolations?: number
   notReady?: 'timeout' | 'exited' | 'spawn'
@@ -3258,5 +3264,5 @@ PLATFORMS = ["linux-x64","linux-arm64","darwin-x64","darwin-arm64"]
 PLUGIN_HOOKS = ["config","discover","project","graph","key","fingerprint","measures","schedule","admit","executor","sandbox","cache","telemetry","output","setup","commands","teardown"]
 PROJECT_CONFIG_FILENAMES = ["vx.config.ts","vx.config.mts","vx.config.js","vx.config.mjs","vx.config.cts","vx.config.cjs"]
 sandboxHost = {"BUN_GLOB_WILDCARDS":{},"ESSENTIAL_ENV":["PATH","HOME","SHELL","USER","LOGNAME","TMPDIR","TEMP","TMP","LANG","LC_ALL","LC_CTYPE","TERM","COLORTERM","FORCE_COLOR","NO_COLOR","CI","NODE_OPTIONS","COREPACK_HOME","PNPM_HOME","RUSTUP_HOME","CARGO_HOME","GOPATH","GOMODCACHE","GOCACHE","XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_CACHE_HOME","XDG_STATE_HOME","XDG_RUNTIME_DIR"],"MOUNT_WILDCARDS":{},"POST_EXIT_CUT_LINE":"[vx] output after the task's shell exited was cut: a process it left running still held its stdout/stderr 250 ms later\n","POST_EXIT_DRAIN_MS":250,"SANDBOXED_TASK":"sandboxed task","TMPDIR_HINT":"point TMPDIR at a writable directory","VX_RUN_TREE_ENV":"VX_RUN_TREE"}
-TELEMETRY_SCHEMA_VERSION = 4
+TELEMETRY_SCHEMA_VERSION = 5
 ui = {}

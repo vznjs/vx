@@ -5,7 +5,7 @@
 // OPPOSITE verdicts on identical rows (five failures on five distinct keys
 // read `stable` on one surface and `flaky-fatal` on the other). So these
 // tests assert the rule itself — flakiness needs a NONDETERMINISM signal, a
-// within-run retry or one cache key that failed after it had passed — and
+// within-run retry or one cache key that failed, passed and failed again — and
 // then assert both consumers still answer it identically.
 //
 // The consumer-level suites (history.test.ts, metrics.test.ts) exercise the
@@ -23,6 +23,7 @@ import {
   classifyFailureMode,
   detectFlaky,
   flakyTasks,
+  knownFlaky,
   mixedOutcomeKeyCount,
 } from '../src/history/failure-mode.js'
 
@@ -154,8 +155,23 @@ describe('mixedOutcomeKeyCount', () => {
     })
   })
 
-  it('counts a key that succeeded and later failed', async () => {
+  it('does not count a key that succeeded and later failed', async () => {
+    // It may be the first failure of a break outside its inputs: only a pass
+    // after it, and another failure, say the result flips (2026-12-22).
     const rows = [
+      mkRun({ hash: 'K', project: 'pkg', task: 'test' }),
+      mkRun({ hash: 'K', project: 'pkg', task: 'test', status: 'failed' }),
+      mkRun({ hash: 'K', project: 'pkg', task: 'test', status: 'failed' }),
+      mkRun({ hash: 'K', project: 'pkg', task: 'test' }),
+    ]
+    await withRuns(rows, (db) => {
+      expect(mixedOutcomeKeyCount(db, 'pkg', 'test')).toBe(0)
+    })
+  })
+
+  it('counts a key that failed, succeeded and failed again', async () => {
+    const rows = [
+      mkRun({ hash: 'K', project: 'pkg', task: 'test', status: 'failed' }),
       mkRun({ hash: 'K', project: 'pkg', task: 'test', status: 'success' }),
       mkRun({ hash: 'K', project: 'pkg', task: 'test', status: 'failed' }),
     ]
@@ -164,40 +180,35 @@ describe('mixedOutcomeKeyCount', () => {
     })
   })
 
-  // A cache HIT is a pass: the key was proven good enough to replay. Missing
-  // this branch would hide every flake whose green run was served from cache —
-  // i.e. exactly the flakes on a warm CI runner.
-  for (const status of ['cache-hit', 'cache-hit-remote'] as const) {
-    it(`counts a '${status}' row as the pass side`, async () => {
+  // A HIT replays a pass that may be older than the failure, so a failure, a
+  // hit and a failure may be one break under `--force`: only a command that
+  // passed shows the result flipped, as the history server is told.
+  for (const [status, cacheHit] of [
+    ['cache-hit', false],
+    ['cache-hit-remote', false],
+    ['success', true],
+  ] as const) {
+    it(`a '${status}' row with cache_hit ${cacheHit} between two failures is not the pass`, async () => {
       const rows = [
-        mkRun({ hash: 'K', project: 'pkg', task: 'test', status, cacheHit: false }),
+        mkRun({ hash: 'K', project: 'pkg', task: 'test', status: 'failed' }),
+        mkRun({ hash: 'K', project: 'pkg', task: 'test', status, cacheHit }),
         mkRun({ hash: 'K', project: 'pkg', task: 'test', status: 'failed' }),
       ]
       await withRuns(rows, (db) => {
-        expect(mixedOutcomeKeyCount(db, 'pkg', 'test')).toBe(1)
+        expect(mixedOutcomeKeyCount(db, 'pkg', 'test')).toBe(0)
       })
     })
   }
-
-  it('counts a row flagged cache_hit as the pass side', async () => {
-    // Third pass predicate: the `cache_hit` column, independent of `status`.
-    // Older rows carry the flag without a `cache-hit*` status.
-    const rows = [
-      mkRun({ hash: 'K', project: 'pkg', task: 'test', status: 'skipped', cacheHit: true }),
-      mkRun({ hash: 'K', project: 'pkg', task: 'test', status: 'failed' }),
-    ]
-    await withRuns(rows, (db) => {
-      expect(mixedOutcomeKeyCount(db, 'pkg', 'test')).toBe(1)
-    })
-  })
 
   it('counts each mixed key once and ignores clean keys beside them', async () => {
     // The return value is a COUNT OF KEYS, not of rows: three failures on one
     // mixed key must not read as three separate flakes.
     const rows = [
+      mkRun({ hash: 'M1', project: 'pkg', task: 'test', status: 'failed' }),
       mkRun({ hash: 'M1', project: 'pkg', task: 'test', status: 'success' }),
       mkRun({ hash: 'M1', project: 'pkg', task: 'test', status: 'failed' }),
       mkRun({ hash: 'M1', project: 'pkg', task: 'test', status: 'failed' }),
+      mkRun({ hash: 'M2', project: 'pkg', task: 'test', status: 'failed' }),
       mkRun({ hash: 'M2', project: 'pkg', task: 'test', status: 'success' }),
       mkRun({ hash: 'M2', project: 'pkg', task: 'test', status: 'failed' }),
       mkRun({ hash: 'clean-a', project: 'pkg', task: 'test', status: 'success' }),
@@ -240,6 +251,7 @@ describe('mixedOutcomeKeyCount', () => {
     // A flake in one package must not paint its neighbours — nor a sibling
     // task in the same package — as flaky.
     const rows = [
+      mkRun({ hash: 'K', project: 'pkg-a', task: 'test', status: 'failed' }),
       mkRun({ hash: 'K', project: 'pkg-a', task: 'test', status: 'success' }),
       mkRun({ hash: 'K', project: 'pkg-a', task: 'test', status: 'failed' }),
       mkRun({ hash: 'K2', project: 'pkg-b', task: 'test', status: 'failed' }),
@@ -269,6 +281,7 @@ describe('mixedOutcomeKeyCount', () => {
   it('treats project and task as bound data, never as SQL', async () => {
     const nasty = "'; DROP TABLE runs; --"
     const rows = [
+      mkRun({ hash: 'K', project: nasty, task: nasty, status: 'failed' }),
       mkRun({ hash: 'K', project: nasty, task: nasty, status: 'success' }),
       mkRun({ hash: 'K', project: nasty, task: nasty, status: 'failed' }),
       mkRun({ hash: 'S', project: 'pkg', task: 'test', status: 'success' }),
@@ -286,6 +299,7 @@ describe('mixedOutcomeKeyCount', () => {
     // expression was reverted (it defeated the index). This pins that the
     // helper takes the two fields SEPARATELY, so re-concatenating would break.
     const rows = [
+      mkRun({ hash: 'K', project: '@scope/pkg-ü', task: 'test#unit', status: 'failed' }),
       mkRun({ hash: 'K', project: '@scope/pkg-ü', task: 'test#unit', status: 'success' }),
       mkRun({ hash: 'K', project: '@scope/pkg-ü', task: 'test#unit', status: 'failed' }),
       mkRun({ hash: 'K', project: '@scope/pkg-ü#test', task: 'unit', status: 'failed' }),
@@ -349,7 +363,7 @@ describe('classifyFailureMode', () => {
     await withRuns(rows, (db) => {
       // Three failures on ONE key that has never succeeded is a deterministic
       // break, not flake: there is no nondeterminism signal — no within-run
-      // retry, and no key that failed after it had passed. Calling this flaky is
+      // retry, and no key that failed again after a pass. Calling this flaky is
       // what the pre-rule `failures < total/5` heuristic did, and it is what
       // sends a developer to bolt `exec.retries` onto a real breakage.
       expect(classifyFailureMode(db, 'pkg', 'lint', { total: 3, failures: 3, retried: 0 })).toBe(
@@ -358,13 +372,14 @@ describe('classifyFailureMode', () => {
     })
   })
 
-  it('is flaky when one key failed after it had succeeded', async () => {
+  it('is flaky when one key failed, passed and failed again', async () => {
     const rows = [
+      mkRun({ hash: 'K', project: 'pkg', task: 'test', status: 'failed' }),
       mkRun({ hash: 'K', project: 'pkg', task: 'test', status: 'success' }),
       mkRun({ hash: 'K', project: 'pkg', task: 'test', status: 'failed' }),
     ]
     await withRuns(rows, (db) => {
-      expect(classifyFailureMode(db, 'pkg', 'test', { total: 2, failures: 1, retried: 0 })).toBe(
+      expect(classifyFailureMode(db, 'pkg', 'test', { total: 3, failures: 2, retried: 0 })).toBe(
         'flaky-fatal',
       )
     })
@@ -406,18 +421,6 @@ describe('classifyFailureMode', () => {
     })
   })
 
-  it('is flaky when the pass side of the mixed key is a cache hit', async () => {
-    const rows = [
-      mkRun({ hash: 'K', project: 'pkg', task: 'test', status: 'cache-hit', cacheHit: true }),
-      mkRun({ hash: 'K', project: 'pkg', task: 'test', status: 'failed' }),
-    ]
-    await withRuns(rows, (db) => {
-      expect(classifyFailureMode(db, 'pkg', 'test', { total: 2, failures: 1, retried: 0 })).toBe(
-        'flaky-fatal',
-      )
-    })
-  })
-
   // Severity split, once a flaky signal exists: `failures < total / 5`.
   // The boundary is exact, so an off-by-one in the comparison silently
   // downgrades a task that fails a fifth of the time to "recoverable".
@@ -436,6 +439,7 @@ describe('classifyFailureMode', () => {
       // A real mixed key supplies the flaky signal for the failing cases; the
       // zero-failure rows lean on `retried` instead (the only other signal).
       const rows = [
+        mkRun({ hash: 'K', project: 'pkg', task: 'test', status: 'failed' }),
         mkRun({ hash: 'K', project: 'pkg', task: 'test', status: 'success' }),
         mkRun({ hash: 'K', project: 'pkg', task: 'test', status: 'failed' }),
       ]
@@ -485,12 +489,13 @@ describe('classifyFailureMode', () => {
     // The control for the two short-circuit tests above: without it, a helper
     // that never queried at all would pass both of them.
     const rows = [
+      mkRun({ hash: 'K', project: 'pkg', task: 'test', status: 'failed' }),
       mkRun({ hash: 'K', project: 'pkg', task: 'test', status: 'success' }),
       mkRun({ hash: 'K', project: 'pkg', task: 'test', status: 'failed' }),
     ]
     await withRuns(rows, (real) => {
       const { db, queries } = countingDb(real)
-      expect(classifyFailureMode(db, 'pkg', 'test', { total: 2, failures: 1, retried: 0 })).toBe(
+      expect(classifyFailureMode(db, 'pkg', 'test', { total: 3, failures: 2, retried: 0 })).toBe(
         'flaky-fatal',
       )
       expect(queries).toHaveLength(1)
@@ -547,15 +552,32 @@ describe('detectFlaky', () => {
     })
   })
 
-  it('names a failure on a key that passed before, counting this run', async () => {
+  // One failure after a pass may be the first of a break (2026-12-22).
+  it('a key that passed, then failed, is no flake, and neither is its next pass', async () => {
+    const rows = [
+      mkRun({ hash: 'K', project: 'pkg', task: 'test' }),
+      mkRun({ hash: 'K', project: 'pkg', task: 'test', status: 'failed' }),
+    ]
+    await withRuns(rows.slice(0, 1), (db) => {
+      expect(detectFlaky(db, [cand('K', 'failed')])).toEqual([])
+      expect(knownFlaky(db, 'pkg', 'test', 'K')).toBe(false)
+    })
+    await withRuns(rows, (db) => {
+      expect(detectFlaky(db, [cand('K')])).toEqual([])
+      expect(flakyTasks(db)).toEqual([])
+    })
+  })
+
+  it('names a failure on a key that failed and passed before, counting this run', async () => {
     // The hit replays the pass already on record: it adds none (v38).
     const rows = [
+      mkRun({ hash: 'K', project: 'pkg', task: 'test', status: 'failed' }),
       mkRun({ hash: 'K', project: 'pkg', task: 'test' }),
       mkRun({ hash: 'K', project: 'pkg', task: 'test', cacheHit: true }),
     ]
     await withRuns(rows, (db) => {
       expect(detectFlaky(db, [cand('K', 'failed')])).toEqual([
-        { ...cand('K', 'failed'), taskId: 'pkg#test', passes: 1, failures: 1 },
+        { ...cand('K', 'failed'), taskId: 'pkg#test', passes: 1, failures: 2 },
       ])
     })
   })
@@ -584,10 +606,10 @@ describe('detectFlaky', () => {
     })
   })
 
-  it('names a pass on a key that passed, then failed', async () => {
+  it('names a pass on a key that failed, passed and failed again', async () => {
     const rows = [
-      mkRun({ hash: 'K', project: 'pkg', task: 'test' }),
       mkRun({ hash: 'K', project: 'pkg', task: 'test', status: 'failed' }),
+      mkRun({ hash: 'K', project: 'pkg', task: 'test' }),
       mkRun({ hash: 'K', project: 'pkg', task: 'test', status: 'failed' }),
     ]
     await withRuns(rows, (db) => {
@@ -621,19 +643,24 @@ describe('detectFlaky', () => {
     })
   })
 
-  it('a retry that never passed is a break; one on a key that passed is a flake', async () => {
+  it('a retry that never passed is a break; one on a key that recovered is a flake', async () => {
     await withRuns([], (db) => {
       expect(detectFlaky(db, [cand('K', 'failed', 3)])).toEqual([])
     })
-    await withRuns([mkRun({ hash: 'K', project: 'pkg', task: 'test' })], (db) => {
+    const recovered = [
+      mkRun({ hash: 'K', project: 'pkg', task: 'test', status: 'failed' }),
+      mkRun({ hash: 'K', project: 'pkg', task: 'test' }),
+    ]
+    await withRuns(recovered, (db) => {
       expect(detectFlaky(db, [cand('K', 'failed', 3)])).toEqual([
-        { ...cand('K', 'failed', 3), taskId: 'pkg#test', passes: 1, failures: 1 },
+        { ...cand('K', 'failed', 3), taskId: 'pkg#test', passes: 1, failures: 2 },
       ])
     })
   })
 
   it('scopes to the (project, task) pair even when another pair shares the key string', async () => {
     const rows = [
+      mkRun({ hash: 'K', project: 'other', task: 'test', status: 'failed' }),
       mkRun({ hash: 'K', project: 'other', task: 'test' }),
       mkRun({ hash: 'K', project: 'other', task: 'test', status: 'failed' }),
     ]
@@ -645,6 +672,7 @@ describe('detectFlaky', () => {
 
   it('judges every candidate past the first chunk of 500, and the last of each chunk', async () => {
     const rows = ['K499', 'K1100'].flatMap((hash) => [
+      mkRun({ hash, project: 'pkg', task: 'test', status: 'failed' }),
       mkRun({ hash, project: 'pkg', task: 'test' }),
       mkRun({ hash, project: 'pkg', task: 'test', status: 'failed' }),
     ])
@@ -656,6 +684,7 @@ describe('detectFlaky', () => {
 
   it('does not mix two tasks of one project that share a key string', async () => {
     const rows = [
+      mkRun({ hash: 'K', project: 'pkg', task: 'lint', status: 'failed' }),
       mkRun({ hash: 'K', project: 'pkg', task: 'lint' }),
       mkRun({ hash: 'K', project: 'pkg', task: 'lint', status: 'failed' }),
     ]
@@ -693,16 +722,19 @@ describe('flakyTasks', () => {
 
   it('lists each task with a mixed key, most failures first, with its keys and counts', async () => {
     const rows = [
-      // web#test: two mixed keys, 3 failures / 3 passes.
+      // web#test: two mixed keys, 5 failures / 3 passes.
+      mkRun({ hash: 'A', project: 'web', task: 'test', status: 'failed' }),
       mkRun({ hash: 'A', project: 'web', task: 'test' }),
       mkRun({ hash: 'A', project: 'web', task: 'test', status: 'failed' }),
-      mkRun({ hash: 'B', project: 'web', task: 'test', cacheHit: true }),
+      mkRun({ hash: 'B', project: 'web', task: 'test', status: 'failed' }),
+      mkRun({ hash: 'B', project: 'web', task: 'test' }),
       mkRun({ hash: 'B', project: 'web', task: 'test', status: 'failed' }),
       mkRun({ hash: 'B', project: 'web', task: 'test', status: 'failed' }),
       mkRun({ hash: 'B', project: 'web', task: 'test' }),
       // A clean key beside them is not counted.
       mkRun({ hash: 'C', project: 'web', task: 'test' }),
       // api#e2e: one mixed key.
+      mkRun({ hash: 'D', project: 'api', task: 'e2e', status: 'failed' }),
       mkRun({ hash: 'D', project: 'api', task: 'e2e' }),
       mkRun({ hash: 'D', project: 'api', task: 'e2e', status: 'failed' }),
       // A deterministic break stays out.
@@ -710,8 +742,8 @@ describe('flakyTasks', () => {
     ]
     await withRuns(rows, (db) => {
       expect(flakyTasks(db)).toEqual([
-        { taskId: 'web#test', project: 'web', task: 'test', keys: 2, passes: 3, failures: 3 },
-        { taskId: 'api#e2e', project: 'api', task: 'e2e', keys: 1, passes: 1, failures: 1 },
+        { taskId: 'web#test', project: 'web', task: 'test', keys: 2, passes: 3, failures: 5 },
+        { taskId: 'api#e2e', project: 'api', task: 'e2e', keys: 1, passes: 1, failures: 2 },
       ])
     })
   })
@@ -731,6 +763,7 @@ describe('flakyTasks', () => {
 
   it('breaks a failure tie by passes, then project, then task', async () => {
     const mixed = (project: string, task: string, passes: number) => [
+      mkRun({ hash: `${project}-${task}`, project, task, status: 'failed' }),
       ...Array.from({ length: passes }, () => mkRun({ hash: `${project}-${task}`, project, task })),
       mkRun({ hash: `${project}-${task}`, project, task, status: 'failed' }),
     ]

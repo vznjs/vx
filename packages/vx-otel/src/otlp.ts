@@ -115,6 +115,7 @@ const VX_ATTR = {
   runDurationMs: 'vx.run.duration_ms',
   runTaskCount: 'vx.run.task_count',
   runFailedCount: 'vx.run.failed_count',
+  runAllowedFailureCount: 'vx.run.allowed_failure_count',
   runAbortedCount: 'vx.run.aborted_count',
   runNotRunCount: 'vx.run.not_run_count',
   runHitCount: 'vx.run.hit_count',
@@ -142,6 +143,7 @@ const VX_ATTR = {
   taskPlatformHost: 'vx.task.platform_host',
   taskTimedOut: 'vx.task.timed_out',
   taskAllowedFailure: 'vx.task.allowed_failure',
+  taskFailReason: 'vx.task.fail_reason',
   taskOutputsMissing: 'vx.task.outputs_missing',
   taskSandboxViolations: 'vx.task.sandbox_violations',
   taskNotReady: 'vx.task.not_ready',
@@ -187,6 +189,7 @@ const STATUS_ERROR = 2
 export const SPAN_KIND_INTERNAL = 1
 // Metric aggregation temporality: 1 = DELTA.
 const AGG_DELTA = 1
+const AGG_CUMULATIVE = 2
 
 export interface OtlpSpan {
   traceId: string
@@ -422,6 +425,7 @@ export function runSpanAttributes(run: RunContextRecord, summary?: RunSummaryRec
       intAttr(VX_ATTR.runDurationMs, summary.totalDurationMs),
       intAttr(VX_ATTR.runTaskCount, summary.taskCount),
       intAttr(VX_ATTR.runFailedCount, summary.failedCount),
+      intAttr(VX_ATTR.runAllowedFailureCount, allowedFailures(summary)),
       intAttr(VX_ATTR.runAbortedCount, summary.abortedCount),
       intAttr(VX_ATTR.runNotRunCount, summary.notRunCount ?? 0),
       intAttr(VX_ATTR.runHitCount, summary.hitCount),
@@ -445,6 +449,10 @@ export function runSpanAttributes(run: RunContextRecord, summary?: RunSummaryRec
   return attrs
 }
 
+/** Of the run's failed tasks, the ones `exec.allowFailures` allowed: they failed no run. */
+const allowedFailures = (s: RunSummaryRecord): number =>
+  s.tasks.filter((t) => t.status === 'failed' && t.allowed === true).length
+
 /**
  * `cicd.pipeline.result`, the task enum's run-level twin. A red run with
  * nothing failed and something aborted or not run is a stopped one.
@@ -452,8 +460,7 @@ export function runSpanAttributes(run: RunContextRecord, summary?: RunSummaryRec
 function pipelineResult(s: RunSummaryRecord): string {
   if (s.exitOk) return 'success'
   // An allowed failure failed no run: a stop is still a cancellation.
-  const allowed = s.tasks.filter((t) => t.status === 'failed' && t.allowed === true).length
-  return s.failedCount - allowed === 0 && s.abortedCount + (s.notRunCount ?? 0) > 0
+  return s.failedCount - allowedFailures(s) === 0 && s.abortedCount + (s.notRunCount ?? 0) > 0
     ? 'cancellation'
     : 'failure'
 }
@@ -528,7 +535,7 @@ export function taskSpanAttributes(t: TaskTelemetry, run: TaskSpanRunContext): K
     intAttr(VX_ATTR.taskDurationMs, t.durationMs),
   ]
   // `none` is core's word for a task that never engaged the cache (skipped,
-  // aborted, a restore that threw): no source, as the README says.
+  // aborted, a restore that threw, a key not derived): no source, as the README says.
   if (t.cacheSource !== 'none') attrs.push(strAttr(VX_ATTR.cacheSource, t.cacheSource))
   // A skipped task never ran: core's 1 (blocked) or 0 (other platform) is
   // no process's exit.
@@ -552,6 +559,8 @@ export function taskSpanAttributes(t: TaskTelemetry, run: TaskSpanRunContext): K
   if (t.timedOut === true) attrs.push(boolAttr(VX_ATTR.taskTimedOut, true))
   // Its `exec.allowFailures` allowed the exit: a failure that failed no run.
   if (t.allowed === true) attrs.push(boolAttr(VX_ATTR.taskAllowedFailure, true))
+  // The exit code is vx's own, and this is why it failed the task.
+  if (t.failReason !== undefined) attrs.push(strAttr(VX_ATTR.taskFailReason, t.failReason))
   // The command exited 0 and these declared outputs matched no file: the
   // exit code 1 is vx's.
   if (t.outputsMissing !== undefined)
@@ -637,6 +646,8 @@ export function buildMetricsRequest(
   startUnixNano: string,
   resource?: Readonly<Record<string, string>>,
   points: readonly TaskMetricPoint[] = [],
+  /** A run is its own `service.instance.id`, one point a series: the same numbers either way. */
+  cumulative = false,
 ): unknown {
   const point = (value: number, attrs: KeyValue[] = []) => ({
     asInt: String(value),
@@ -648,7 +659,11 @@ export function buildMetricsRequest(
   const sum = (name: string, dataPoints: ReturnType<typeof point>[]) => ({
     name,
     unit: '{task}',
-    sum: { dataPoints, aggregationTemporality: AGG_DELTA, isMonotonic: true },
+    sum: {
+      dataPoints,
+      aggregationTemporality: cumulative ? AGG_CUMULATIVE : AGG_DELTA,
+      isMonotonic: true,
+    },
   })
   const gauge = (name: string, value: number) => ({
     name,
@@ -657,6 +672,7 @@ export function buildMetricsRequest(
       dataPoints: [{ asDouble: value, timeUnixNano: nowUnixNano, attributes: [] }],
     },
   })
+  const allowed = allowedFailures(summary)
   return {
     resourceMetrics: [
       {
@@ -666,7 +682,10 @@ export function buildMetricsRequest(
             scope: { name: 'vx', version: summary.run.vxVersion },
             metrics: [
               sum('vx.tasks.total', [point(summary.taskCount)]),
-              sum('vx.tasks.failed', [point(summary.failedCount)]),
+              sum('vx.tasks.failed', [
+                point(summary.failedCount - allowed, [boolAttr('allowed', false)]),
+                point(allowed, [boolAttr('allowed', true)]),
+              ]),
               // One metric, a point per source: two entries of one name
               // are two metrics a backend may keep only one of.
               sum('vx.tasks.cache_hits', [

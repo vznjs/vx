@@ -2113,7 +2113,7 @@ stripped, secrets masked, the first 8 KiB and last 56 KiB; `dir`, its
 project's directory from the root, `.` for the root; `input_moved`, the
 input that changed while it ran; `locations` and `sandbox_fix` JSON),
 written at run end only when a task failed with
-output or a moved input; the newest 50 failed runs are kept. A refused
+output or a moved input; the newest 50 failed runs, up to 8 MB, are kept. A refused
 write (a full disk) costs only that output, never the run's verdict.
 
 `<hash>` is the 16-hex xxh3 key. The `workspace-outputs/` namespace is
@@ -2530,8 +2530,8 @@ CREATE TABLE run_ids (
 -- asks. A `runs` row per hit was 13% of an 8,002-hit no-op, written for a
 -- reader that mostly never came. `expandHits` (src/history) writes each
 -- out as its `runs` rows, ids `first_id` on, which the run reserved, and
--- the flaky record's first hit of a key; every reader of `runs` calls it
--- first, `vx last` and `vx why` on opening. A plan reads `hit_keys` where
+-- the flaky record's first hit of a key; every reader of `runs` has the
+-- runs it needs written out first. A plan reads `hit_keys` where
 -- it lies. A failing run reads none of them: see `task_outcomes`.
 CREATE TABLE run_hits (
   run        INTEGER PRIMARY KEY,  -- the run's run_ids row
@@ -2821,7 +2821,7 @@ CREATE UNIQUE INDEX task_durations_remote
   ON task_durations(sha, project, task) WHERE source = 'remote';
 
 -- v38: the flaky record (failure-mode.ts), in the store so a key that
--- passed in one worktree and failed in another is flaky in both. Every
+-- failed and passed in one worktree and failed in another is flaky in both. Every
 -- executed success or failure that names its key (keyed, cached, not run
 -- behind a failure), and a key's first hit: a later hit replays a pass on
 -- record, so a warm run on passed keys writes no row (one index probe,

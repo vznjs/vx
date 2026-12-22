@@ -60,6 +60,11 @@ export function acquireRunLock(
   workspaceRoot: string,
   opts: { log: (line: string) => void; signal?: AbortSignal; dir?: string; of?: 'lock' },
 ): Promise<(() => Promise<void>) & { path: string; waited?: boolean }> // waited: another process held it; run() then loads again
+// The run a kill ended before it wrote its rows, which `vx last` names; null while the lock's holder lives.
+export function killedRun(
+  workspaceRoot: string,
+  dir?: string,
+): Promise<{ pid: number; startedAt: number } | null>
 // SQLite's lock on `<run lock>-files`: `vx lock` holds it exclusive while it
 // renames projects.lock and dependencies.lock, a run shared while it reads
 // both (`lockReader`), so no run pairs one new file with one old.
@@ -342,7 +347,8 @@ holds the lock while it waits for every process with the store open,
 waited on each other for ever, and a clear deleted the store under a
 run opening it (`SQLiteError: disk I/O error`; `tests/run-lock-e2e.test.ts`
 › "a run waiting for the lock holds neither the index nor the store
-open"). The lock is keyed by the workspace root's real
+open"). A run killed outright leaves its entry, the one trace of it:
+`killedRun(root)` reads it for `vx last`. The lock is keyed by the workspace root's real
 path, so a symlinked spelling and the canonical cwd a CLI gets (macOS's
 `/var` → `/private/var`) name one lock. It lives in this user's own
 directory under the temp directory (`vx-runs-<uid>`, mode 0700; one that
@@ -3461,9 +3467,9 @@ names until 0.0.397; it is the kinds record since.
 
 ```ts
 installPlugins(args: InstallPluginsArgs): Promise<() => void> // runs each setup; resolves to the uninstall
-interface InstallPluginsArgs { plugins; workspaceRoot; cacheDir; bus: EventBus; warn?; cache?(plugin): PluginCache; ci?; branch?; secrets?; step?; signal? }
+interface InstallPluginsArgs { plugins; workspaceRoot; cacheDir; bus: EventBus; warn?; cache?(plugin): PluginCache; ci?; branch?; forwardsArgs?; secrets?; step?; signal? }
 // What setup(ctx) receives: on(hook, handler) subscribes a lifecycle hook.
-interface PluginContext { workspaceRoot; cacheDir; warn(message); bus; cache: PluginCache; ci: boolean; branch: string | null; on<K extends PluginHookName>(hook: K, handler: PluginHookHandlers[K]) }
+interface PluginContext { workspaceRoot; cacheDir; warn(message); bus; cache: PluginCache; ci: boolean; branch: string | null; forwardsArgs: boolean; on<K extends PluginHookName>(hook: K, handler: PluginHookHandlers[K]) }
 type PluginHookName = keyof PluginHookHandlers
 // 'onRunStart' | 'onTaskStart' | 'onTaskStdout' | 'onTaskStderr' | 'onTaskComplete' | 'onRunStatus' | 'onRunEnd'
 ```
@@ -3800,11 +3806,11 @@ holds the list to the file.
 ### Purpose
 
 THE versioned, serializable contract every telemetry consumer speaks
-(`TELEMETRY_SCHEMA_VERSION = 4`). Exporters (otel, a custom sink) receive
+(`TELEMETRY_SCHEMA_VERSION = 5`). Exporters (otel, a custom sink) receive
 these records instead of re-deriving facts from the rendering-oriented
-`WireEvent` stream — `cacheSource` is derived once (`none` for a task
-that never engaged the cache, and for a `failed` hit whose restore threw:
-neither a miss nor a hit), git/CI/host context
+`WireEvent` stream — `cacheSource` is derived once (`no-cache` for a task
+that ran without a cache; `none` for one that never ran, a `failed` hit
+whose restore threw and a key never made: none is a miss or a hit), git/CI/host context
 is pre-folded, bigint wallclock spans are decimal strings.
 
 ### Public surface
@@ -3857,7 +3863,7 @@ is pre-folded, bigint wallclock spans are decimal strings.
 
 ### Records
 
-What a sink receives, field by field (`TELEMETRY_SCHEMA_VERSION` 4;
+What a sink receives, field by field (`TELEMETRY_SCHEMA_VERSION` 5;
 held to the source by `telemetry-doc.test.ts`). An optional field is
 additive: a consumer treats it as absent when a producer predates it.
 
@@ -3909,6 +3915,7 @@ interface TaskTelemetry {
   otherPlatform?: { needs: readonly string[]; host: string } // on a skipped task, its `exec.platforms` leave the machine out
   timedOut?: true // on a failed task, vx's own timeout killed it
   allowed?: true // on a failed task, its exec.allowFailures allowed the exit: it failed no run
+  failReason?: string // on a failed task whose exit code is vx's own: why, in the terminal's words
   outputsMissing?: readonly string[] // on a failed task whose command exited 0: the outputs that matched no file
   sandboxViolations?: number
   notReady?: 'timeout' | 'exited' | 'spawn' // a persistent task never ready
@@ -4021,6 +4028,8 @@ elsewhere (the run history keeps it a success).
 - Version bumps are additive-or-bump: a record whose shape changes bumps
   `TELEMETRY_SCHEMA_VERSION`, an integer, which a receiver may check to
   refuse what it cannot read; no first-party sink checks it.
+- Version 5: a task that opts out of the cache has `cacheSource`
+  `no-cache`, where 4 said `miss`. A sink that counts misses counts fewer.
 
 ## `src/orchestrator/telemetry-host.ts` — telemetry capability consultation
 

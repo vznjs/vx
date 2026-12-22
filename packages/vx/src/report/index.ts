@@ -13,6 +13,7 @@ export {
   projectNode,
   hearsReplay,
   projectOutcome,
+  outcomeLabel,
   ranNoCache,
   replayHeard,
   type Measure,

@@ -211,6 +211,7 @@ metrics.resourceMetrics[].scopeMetrics[].metrics[vx.tasks.cache_up_to_date].sum.
 metrics.resourceMetrics[].scopeMetrics[].metrics[vx.tasks.cache_up_to_date].unit = "{task}"
 metrics.resourceMetrics[].scopeMetrics[].metrics[vx.tasks.failed].sum.aggregationTemporality = 1
 metrics.resourceMetrics[].scopeMetrics[].metrics[vx.tasks.failed].sum.dataPoints[].asInt: string
+metrics.resourceMetrics[].scopeMetrics[].metrics[vx.tasks.failed].sum.dataPoints[].attributes.allowed: boolValue
 metrics.resourceMetrics[].scopeMetrics[].metrics[vx.tasks.failed].sum.dataPoints[].startTimeUnixNano: string
 metrics.resourceMetrics[].scopeMetrics[].metrics[vx.tasks.failed].sum.dataPoints[].timeUnixNano: string
 metrics.resourceMetrics[].scopeMetrics[].metrics[vx.tasks.failed].sum.isMonotonic = true
@@ -282,6 +283,7 @@ traces.resourceSpans[].scopeSpans[].spans[vx.run].attributes.vx.host: stringValu
 traces.resourceSpans[].scopeSpans[].spans[vx.run].attributes.vx.os: stringValue
 traces.resourceSpans[].scopeSpans[].spans[vx.run].attributes.vx.requested_tasks: stringValue
 traces.resourceSpans[].scopeSpans[].spans[vx.run].attributes.vx.run.aborted_count: intValue
+traces.resourceSpans[].scopeSpans[].spans[vx.run].attributes.vx.run.allowed_failure_count: intValue
 traces.resourceSpans[].scopeSpans[].spans[vx.run].attributes.vx.run.duration_ms: intValue
 traces.resourceSpans[].scopeSpans[].spans[vx.run].attributes.vx.run.ended_at: intValue
 traces.resourceSpans[].scopeSpans[].spans[vx.run].attributes.vx.run.exit_ok: boolValue
@@ -329,6 +331,7 @@ traces.resourceSpans[].scopeSpans[].spans[vx.task].attributes.vx.task.carried: b
 traces.resourceSpans[].scopeSpans[].spans[vx.task].attributes.vx.task.command: stringValue
 traces.resourceSpans[].scopeSpans[].spans[vx.task].attributes.vx.task.duration_ms: intValue
 traces.resourceSpans[].scopeSpans[].spans[vx.task].attributes.vx.task.exit_code: intValue
+traces.resourceSpans[].scopeSpans[].spans[vx.task].attributes.vx.task.fail_reason: stringValue
 traces.resourceSpans[].scopeSpans[].spans[vx.task].attributes.vx.task.flaky.failures: intValue
 traces.resourceSpans[].scopeSpans[].spans[vx.task].attributes.vx.task.flaky.passes: intValue
 traces.resourceSpans[].scopeSpans[].spans[vx.task].attributes.vx.task.hash: stringValue

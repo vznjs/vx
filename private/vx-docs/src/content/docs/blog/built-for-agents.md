@@ -85,7 +85,7 @@ $ vx last --failed --format json | jq '.tasks[] | select(.status == "failed") | 
 ```
 
 `locations` lists only files that exist. Secrets are masked. vx keeps
-the newest 50 failed runs.
+the newest 50 failed runs, up to 8 MB.
 
 ## The history is a SQLite file
 

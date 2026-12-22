@@ -117,6 +117,25 @@ ${quick.join('\n')}
     expect(hashes.length).toBe(QUICK + 2)
   }, 30_000)
 
+  // `vx run q0 -- one.test.ts` took a sliver of the task's time: sent, it was
+  // every CI job's forecast of it. A dependency runs without them.
+  it('sends no timing of a task the run gave arguments to', async () => {
+    status = 204
+    uploads.length = 0
+    await run({
+      cwd: root,
+      tasks: ['after'],
+      forwardArgs: ['one.test.ts'],
+      concurrency: 4,
+      handleSignals: false,
+    })
+    const sent = uploads.flatMap((u) => u.timings).length
+    // CONTROL: without them both go.
+    uploads.length = 0
+    await run({ cwd: root, tasks: ['after'], concurrency: 4, handleSignals: false })
+    expect([sent, uploads.flatMap((u) => u.timings).length]).toEqual([1, 2])
+  }, 30_000)
+
   // A server down mid-run is asked again once, at the end, with everything
   // it missed: one warning, nothing lost, nothing twice.
   it('holds a failed batch for the run end', async () => {

@@ -1,6 +1,6 @@
 {
   "coverage": {
-    "ported": 402,
+    "ported": 403,
     "rest": {
       "pending": [
         "affected-config-tasks",
@@ -333,7 +333,6 @@
         "vx-cache/token-echo",
         "vx-cache/url-source",
         "vx-cache/vx-cache",
-        "vx-ci/cache-scope",
         "vx-ci/empty-options",
         "vx-ci/github",
         "vx-ci/gitlab",
@@ -401,6 +400,7 @@
         "vx-history/history-view",
         "vx-history/lazy-load",
         "vx-history/live-upload",
+        "vx-history/packing",
         "vx-history/resource-estimates",
         "vx-history/server-answers",
         "vx-history/timings-file",
@@ -1264,9 +1264,9 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 2018,
-        "can": 2018,
-        "of": 2087
+        "pass": 2019,
+        "can": 2019,
+        "of": 2088
       },
       "correctness": {
         "pass": 1678,
@@ -1274,9 +1274,9 @@
         "of": 1739
       },
       "efficiency": {
-        "pass": 340,
-        "can": 340,
-        "of": 348
+        "pass": 341,
+        "can": 341,
+        "of": 349
       },
       "graph": {
         "pass": 289,
@@ -1289,9 +1289,9 @@
         "of": 154
       },
       "affected": {
-        "pass": 196,
-        "can": 196,
-        "of": 196
+        "pass": 197,
+        "can": 197,
+        "of": 197
       },
       "cache": {
         "pass": 132,
@@ -1331,9 +1331,9 @@
     },
     "turbo": {
       "all": {
-        "pass": 1347,
-        "can": 1756,
-        "of": 2087
+        "pass": 1348,
+        "can": 1757,
+        "of": 2088
       },
       "correctness": {
         "pass": 1101,
@@ -1341,9 +1341,9 @@
         "of": 1739
       },
       "efficiency": {
-        "pass": 246,
-        "can": 329,
-        "of": 348
+        "pass": 247,
+        "can": 330,
+        "of": 349
       },
       "graph": {
         "pass": 190,
@@ -1356,9 +1356,9 @@
         "of": 154
       },
       "affected": {
-        "pass": 151,
-        "can": 193,
-        "of": 196
+        "pass": 152,
+        "can": 194,
+        "of": 197
       },
       "cache": {
         "pass": 94,
@@ -1400,7 +1400,7 @@
       "all": {
         "pass": 1388,
         "can": 1802,
-        "of": 2087
+        "of": 2088
       },
       "correctness": {
         "pass": 1107,
@@ -1410,7 +1410,7 @@
       "efficiency": {
         "pass": 281,
         "can": 341,
-        "of": 348
+        "of": 349
       },
       "graph": {
         "pass": 229,
@@ -1425,7 +1425,7 @@
       "affected": {
         "pass": 143,
         "can": 196,
-        "of": 196
+        "of": 197
       },
       "cache": {
         "pass": 89,
@@ -1467,7 +1467,7 @@
       "all": {
         "pass": 985,
         "can": 1355,
-        "of": 2087
+        "of": 2088
       },
       "correctness": {
         "pass": 826,
@@ -1477,7 +1477,7 @@
       "efficiency": {
         "pass": 159,
         "can": 218,
-        "of": 348
+        "of": 349
       },
       "graph": {
         "pass": 173,
@@ -1492,7 +1492,7 @@
       "affected": {
         "pass": 0,
         "can": 0,
-        "of": 196
+        "of": 197
       },
       "cache": {
         "pass": 76,
@@ -1534,7 +1534,7 @@
       "all": {
         "pass": 1074,
         "can": 1374,
-        "of": 2087
+        "of": 2088
       },
       "correctness": {
         "pass": 924,
@@ -1544,7 +1544,7 @@
       "efficiency": {
         "pass": 150,
         "can": 192,
-        "of": 348
+        "of": 349
       },
       "graph": {
         "pass": 102,
@@ -1559,7 +1559,7 @@
       "affected": {
         "pass": 0,
         "can": 0,
-        "of": 196
+        "of": 197
       },
       "cache": {
         "pass": 86,
@@ -1599,9 +1599,9 @@
     },
     "moon": {
       "all": {
-        "pass": 1224,
-        "can": 1676,
-        "of": 2087
+        "pass": 1225,
+        "can": 1677,
+        "of": 2088
       },
       "correctness": {
         "pass": 977,
@@ -1609,9 +1609,9 @@
         "of": 1739
       },
       "efficiency": {
-        "pass": 247,
-        "can": 296,
-        "of": 348
+        "pass": 248,
+        "can": 297,
+        "of": 349
       },
       "graph": {
         "pass": 180,
@@ -1624,9 +1624,9 @@
         "of": 154
       },
       "affected": {
-        "pass": 153,
-        "can": 194,
-        "of": 196
+        "pass": 154,
+        "can": 195,
+        "of": 197
       },
       "cache": {
         "pass": 95,
@@ -30915,6 +30915,41 @@
           "status": "fail",
           "step": 9,
           "detail": "exited 1, expected success"
+        }
+      }
+    },
+    {
+      "id": "affected/pull-request-behind-main",
+      "ref": "kp328v",
+      "category": "affected",
+      "kind": "efficiency",
+      "severity": "major",
+      "title": "A pull request job runs only what the pull request changed, however far main has moved",
+      "why": "GitHub checks out a pull request merged into main as it is now, while the job’s event can still name main as it was when the pull request was opened. Comparing with that old commit also selects everything others merged since. The set grows with the pull request’s age, and uncached work such as a preview deploy runs again for projects nobody here touched.",
+      "from": [
+        "vx-ci/cache-scope"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "n/a",
+          "detail": "`nx affected` compares with `--base`, `NX_BASE` or `defaultBase`; reading the pull request from CI is a separate action’s job (`nrwl/nx-set-shas`)."
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task does not select tasks by what git says changed."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build builds the attributes it is named: no git change selects them."
+        },
+        "moon": {
+          "status": "pass"
         }
       }
     },

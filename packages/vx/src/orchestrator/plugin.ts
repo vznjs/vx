@@ -302,6 +302,8 @@ export interface PluginSetupContext extends BaseContext, PluginSecrets {
   readonly ci: boolean
   /** The run's branch (`currentBranch`): `run.branch`, else git's, else the CI provider's. */
   readonly branch: string | null
+  /** Arguments follow `--`: a requested task (`node.requested`) runs with them, so its time is not the task's. */
+  readonly forwardsArgs: boolean
   /**
    * Subscribe a lifecycle handler for the run. A throw or rejection warns
    * once and switches the plugin's handlers off. What a handler gets is
@@ -582,7 +584,8 @@ export interface AdmitContext {
   /**
    * The tasks holding a worker here now, in dispatch order. A persistent task
    * leaves at ready: counted, it would hold its dependants with no completion
-   * left to ask again.
+   * left to ask again. The same tasks are the same `ctx` from ask to ask, so
+   * a policy may keep what it summed of them by it.
    */
   readonly running: readonly TaskNode[]
   /** The run's worker count — the ceiling the count gate already applies. */
@@ -945,6 +948,8 @@ export interface InstallPluginsArgs {
   ci?: boolean
   /** Default null. */
   branch?: string | null
+  /** Default false. */
+  forwardsArgs?: boolean
   /** The run's secrets; default: the OS keychain and this terminal. */
   secrets?: SecretBroker
   /** Each setup as the step `<plugin>:setup`; default: untimed. */
@@ -1041,6 +1046,7 @@ export async function installPlugins(args: InstallPluginsArgs): Promise<() => vo
       ...secrets.for(plugin.name),
       ci: args.ci ?? false,
       branch: args.branch ?? null,
+      forwardsArgs: args.forwardsArgs ?? false,
       // A subscription made past the hooks leaves with the run like a hook's
       // does: the bus can outlive the run (`RunOptions.bus`), and one left
       // behind hears every later run on it.

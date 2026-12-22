@@ -210,6 +210,9 @@
     "packages/vx-sandbox": {
       "name": "@vzn/vx-sandbox",
       "version": "0.0.0",
+      "bin": {
+        "vx-sandbox": "./src/bin.mjs",
+      },
       "dependencies": {
         "@anthropic-ai/sandbox-runtime": "^0.0.83",
       },
@@ -252,6 +255,7 @@
       "devDependencies": {
         "@types/bun": "^1.4.0",
         "@vzn/vx": "workspace:*",
+        "@vzn/vx-ci": "workspace:*",
         "@vzn/vx-lockfile": "workspace:*",
         "@vzn/vx-sandbox": "workspace:*",
       },

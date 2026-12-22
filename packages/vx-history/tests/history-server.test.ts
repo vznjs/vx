@@ -12,7 +12,7 @@ import { oidcTokenAuth } from '@vzn/vx-devtools'
 import { createHistoryServer, sqliteStore } from '@vzn/vx-history-server'
 import { PLUGIN_IMPORT, pluginSource, run } from '@vzn/vx/testing'
 import { allowOf, type Issuer, issuer, NAMED } from './issuer.js'
-import { HistoryServer, timingOf } from '../src/history-server.js'
+import { HistoryServer, outcomeOf, timingOf } from '../src/history-server.js'
 import { vxHistory } from '../src/index.js'
 
 let iss: Issuer
@@ -655,6 +655,19 @@ describe('HistoryServer', () => {
     expect(auths).toEqual([null])
   })
 
+  it('sends no outcome of a command that never ran or ran on other bytes', () => {
+    const o = { status: 'failed', hash: 'k', node: { config: { cache: true } } }
+    const sent = (more: object) => outcomeOf({ ...o, ...more } as never, 'd')?.outcome
+    expect(sent({})).toBe('fail')
+    for (const more of [
+      { unstarted: true },
+      { executorFailed: true },
+      { inputMoved: 'a' },
+      { cache: { driftedInput: 'a' } },
+    ])
+      expect(sent(more)).toBeUndefined()
+  })
+
   it('sends how long a task on a crowded machine would have taken alone, as local history keeps it', () => {
     const ran = { status: 'success', durationMs: 75_000, usage: { cpuMs: 20_000 } } as const
     // One core's work at a third of a core: two thirds of 20 s was waiting.
@@ -820,7 +833,11 @@ describe('HistoryServer', () => {
     const saved = Bun.env.VX_HISTORY_URL
     const warned: string[] = []
     const setup = (o: Parameters<typeof vxHistory>[0]) =>
-      vxHistory(o).setup!({ ci: false, warn: (m: string) => warned.push(m) } as never)
+      vxHistory(o).setup!({
+        ci: false,
+        warn: (m: string) => warned.push(m),
+        on: () => {},
+      } as never)
     try {
       // Named as the workspace set it: it said `url`, an option never written.
       Bun.env.VX_HISTORY_URL = 'h.example'
@@ -852,6 +869,7 @@ describe('HistoryServer', () => {
       await vxHistory({ ...NAMED }).setup!({
         ci: false,
         warn: (m: string) => warned.push(m),
+        on: () => {},
       } as never)
       expect(warned).toEqual([
         '[vx] vx-history: VX_HISTORY_URL has blanks around it: "https://h.example/ " — the history server is not used',

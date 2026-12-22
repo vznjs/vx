@@ -65,6 +65,7 @@ import {
   declaredTask,
   foldedDeps,
   isGroupTask,
+  observesKey,
   keyedDeps,
   markSurfacedDeps,
   runGraph,
@@ -170,6 +171,7 @@ import {
   buildAdmission,
   executorDemand,
   executorFailedOn,
+  type ExecutorFailure,
   executorLabel,
   resolveExecutors,
   teardownPlugins,
@@ -750,6 +752,7 @@ async function runOnBus(
       cache: prepared.cacheFor,
       ci: ciContext.ci,
       branch: prepared.branch(),
+      forwardsArgs: (options.forwardArgs?.length ?? 0) > 0,
       secrets,
       step,
       signal: signals.held?.signal,
@@ -1692,7 +1695,7 @@ async function runOnBus(
       stopped: () => stop.signal.aborted,
     })
     // Tasks a plugin's executor threw on, and its name: the throw left no `where`.
-    const thrownOn = new Map<string, string>()
+    const thrownOn = new Map<string, ExecutorFailure>()
     // The line vx said for a task whose execute threw: what `vx last --log`
     // keeps when the task printed nothing (its key not derived, a restore
     // that threw), or it read as a log the history dropped.
@@ -1788,8 +1791,14 @@ async function runOnBus(
       },
       onFinish: (o) => {
         if (thrownOn.size > 0 && o.placement?.where === undefined) {
-          const where = thrownOn.get(o.node.id)
-          if (where !== undefined) (o.placement ??= {}).where = where
+          const failure = thrownOn.get(o.node.id)
+          if (failure !== undefined) {
+            ;(o.placement ??= {}).where = failure.where
+            if (o.status === 'failed') o.executorFailed = true
+            if (failure.hash !== undefined) o.hash = failure.hash
+            if (failure.durationMs !== undefined) o.durationMs = failure.durationMs
+            o.timing = { ...failure.timing, ...o.timing }
+          }
         }
         if (o.status === 'failed' && o.failedOutput === undefined) {
           const said = thrownSaid.get(o.node.id)
@@ -3007,7 +3016,8 @@ function flakyCandidates(outcomes: readonly TaskOutcome[]): FlakyCandidate[] {
     if (o.hash === undefined || o.node.config.cache !== true || isGroupTask(o.node)) continue
     // Behind a failed dependency the outcome is not the key's: a later failure
     // relapsing from it would read as a flake.
-    if (o.taintedBy !== undefined) continue
+    // Nor when the command never ran, or on other bytes than its key names.
+    if (o.taintedBy !== undefined || !observesKey(o)) continue
     out.push({
       project: o.node.projectName,
       task: o.node.taskName,
