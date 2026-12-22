@@ -39,7 +39,10 @@
                   "additionalProperties": false,
                   "required": ["kind", "name", "change", "before", "after"],
                   "properties": {
-                    "kind": { "type": "string", "description": "files, env, runtime, upstream, …" },
+                    "kind": {
+                      "type": "string",
+                      "description": "file, linked, env, runtime, ws-runtime, upstream, config, forward, plugin, platform or format"
+                    },
                     "name": {
                       "type": "string",
                       "description": "the part: a file, a variable, a command, a task"
@@ -195,7 +198,10 @@
             "additionalProperties": false,
             "required": ["kind", "name", "change", "before", "after"],
             "properties": {
-              "kind": { "type": "string", "description": "files, env, runtime, upstream, …" },
+              "kind": {
+                "type": "string",
+                "description": "file, linked, env, runtime, ws-runtime, upstream, config, forward, plugin, platform or format"
+              },
               "name": {
                 "type": "string",
                 "description": "the part: a file, a variable, a command, a task"

@@ -2,63 +2,63 @@
   "linux-x64": {
     "counts": {
       "cold run @25": {
-        "hash xxh3": 1485,
+        "hash xxh3": 1408,
         "spawn git": 5,
         "spawn sh": 1,
-        "sqlite statement": 752
+        "sqlite statement": 756
       },
       "up-to-date run @25": {
-        "hash xxh3": 673,
+        "hash xxh3": 672,
         "spawn git": 3,
-        "sqlite statement": 33
+        "sqlite statement": 36
       },
       "restore run @25": {
-        "hash xxh3": 138,
+        "hash xxh3": 137,
         "spawn git": 3,
-        "sqlite statement": 79
+        "sqlite statement": 82
       },
       "plan @25": {
-        "hash xxh3": 617,
+        "hash xxh3": 616,
         "spawn git": 3,
         "sqlite statement": 69
       },
       "one-edit run @25": {
         "hash blob update": 2,
-        "hash xxh3": 897,
-        "spawn git": 3,
-        "sqlite statement": 224
-      },
-      "cold run @100": {
-        "hash xxh3": 5984,
-        "spawn git": 7,
-        "sqlite statement": 2857
-      },
-      "up-to-date run @100": {
-        "hash xxh3": 2698,
-        "spawn git": 3,
-        "sqlite statement": 33
-      },
-      "restore run @100": {
-        "hash xxh3": 513,
+        "hash xxh3": 896,
         "spawn git": 3,
         "sqlite statement": 229
       },
+      "cold run @100": {
+        "hash xxh3": 5682,
+        "spawn git": 7,
+        "sqlite statement": 2861
+      },
+      "up-to-date run @100": {
+        "hash xxh3": 2697,
+        "spawn git": 3,
+        "sqlite statement": 36
+      },
+      "restore run @100": {
+        "hash xxh3": 512,
+        "spawn git": 3,
+        "sqlite statement": 232
+      },
       "plan @100": {
-        "hash xxh3": 2492,
+        "hash xxh3": 2491,
         "spawn git": 3,
         "sqlite statement": 219
       },
       "one-edit run @100": {
         "hash blob update": 2,
-        "hash xxh3": 3422,
+        "hash xxh3": 3421,
         "spawn git": 3,
-        "sqlite statement": 725
+        "sqlite statement": 730
       }
     },
     "time": {
-      "plan @100": 4.974,
-      "restore run @100": 12.407,
-      "up-to-date run @100": 5.468
+      "plan @100": 5.487,
+      "restore run @100": 7.675,
+      "up-to-date run @100": 5.691
     }
   }
 }

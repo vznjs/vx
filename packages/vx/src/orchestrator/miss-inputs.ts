@@ -22,7 +22,8 @@ import {
   secretNamed,
   statOrAbsent,
 } from '../util/index.js'
-import { warnOf } from '../report/index.js'
+import type { TaskNode } from '../graph/index.js'
+import { type Logger, warnOf } from '../report/index.js'
 import { hashArgsOf } from './execute-args.js'
 import type { ExecuteArgs, RunContext } from './execute-task.js'
 import { bracketLiteralHint, unicodeFormHint } from './miss-save.js'
@@ -116,16 +117,16 @@ export async function describeMiss(
 }
 
 /**
- * What a description says of the declaration: inputs that matched nothing,
- * and ones git ignores. Said on a miss, and for an uncached task once per
- * new key: its inputs are its own too (affected, watch, `vx why`).
+ * The input globs that matched nothing, and a look-alike beside ones that
+ * matched. A no-op task's too, as its key is first derived (`KeyRowsSink`):
+ * it never runs, and its typo made every dependant's hit stale in silence.
  */
-export function sayInputDeclarations(
-  args: ExecuteArgs,
-  policy: TaskPolicy,
-  inputs: TaskInputs,
+export function sayUnmatchedInputs(
+  node: TaskNode,
+  files: readonly { readonly path: string }[],
+  workspaceRoot: string,
+  log: Logger,
 ): void {
-  const { node, log } = args
   const cfg = node.config
   // A declared input set that resolves to NOTHING is the quiet stale hit:
   // the key stops moving with this project's source and every later run
@@ -136,17 +137,17 @@ export function sayInputDeclarations(
   const unmatched =
     declaredInputs.length === 0
       ? []
-      : inputs.files.length === 0
+      : files.length === 0
         ? declaredInputs
         : deadSourceGlobs(
             cfg.inputs,
-            inputs.files,
-            args.run.workspaceRoot,
-            relPosix(args.run.workspaceRoot, node.projectDir),
+            files,
+            workspaceRoot,
+            relPosix(workspaceRoot, node.projectDir),
           )
   const declared = [
     ...(cfg.inputs?.files ?? []).map((g) => [node.projectDir, g] as const),
-    ...(cfg.inputs?.workspaceFiles ?? []).map((g) => [args.run.workspaceRoot, g] as const),
+    ...(cfg.inputs?.workspaceFiles ?? []).map((g) => [workspaceRoot, g] as const),
   ]
   if (unmatched.length === 0) {
     // One look-alike beside inputs that matched: `café/x.txt` typed NFC over
@@ -167,7 +168,21 @@ export function sayInputDeclarations(
         unicodeFormHint(declared),
     )
   }
+}
 
+/**
+ * What a description says of the declaration: inputs that matched nothing,
+ * and ones git ignores. Said on a miss, and for an uncached task once per
+ * new key: its inputs are its own too (affected, watch, `vx why`).
+ */
+export function sayInputDeclarations(
+  args: ExecuteArgs,
+  policy: TaskPolicy,
+  inputs: TaskInputs,
+): void {
+  const { node, log } = args
+  const cfg = node.config
+  sayUnmatchedInputs(node, inputs.files, args.run.workspaceRoot, log)
   {
     // Built only for an ignored input to judge: most misses have none.
     let own:

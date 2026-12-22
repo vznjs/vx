@@ -1033,7 +1033,7 @@ describe('vx info — the rendered rows', () => {
     tasks: 1,
     defaultBuilds: 0,
     plugins: [],
-    workers: { count: 4, source: 'cores', cores: 4, cpuQuota: null },
+    workers: { count: 4, source: 'cores', plugin: null, cores: 4, cpuQuota: null },
     memory: { usableBytes: 16 * GB, totalBytes: 16 * GB, cgroupLimitBytes: null },
     cacheDir: '/w/.vx',
     cacheDirBytes: 0,
@@ -1146,7 +1146,7 @@ describe('vx info — the rendered rows', () => {
         { name: 'p', seams: [] },
         { name: 'q', seams: ['executor', 'cache'] },
       ],
-      workers: { count: 8, source: 'workspace', cores: 4, cpuQuota: 2 },
+      workers: { count: 8, source: 'workspace', plugin: null, cores: 4, cpuQuota: 2 },
       memory: { usableBytes: 2 * GB, totalBytes: 8 * GB, cgroupLimitBytes: 2 * GB },
       cacheStore: null,
       cacheEntries: 3,
@@ -1293,31 +1293,34 @@ describe('vx info — the rendered rows', () => {
 describe('vx info — the workers and memory rows', () => {
   const GB = 1024 ** 3
   it('names where the worker count comes from', () => {
-    expect(describeWorkers({ count: 4, source: 'cores', cores: 4, cpuQuota: null })).toBe(
-      '4 — the CPU count',
-    )
-    expect(describeWorkers({ count: 2, source: 'cgroup', cores: 8, cpuQuota: 1.5 })).toBe(
-      '2 — cgroup CPU quota 1.5 of 8 cores',
-    )
-    expect(describeWorkers({ count: 8, source: 'workspace', cores: 4, cpuQuota: null })).toBe(
-      '8 — .vx/workspace.ts (4 cores)',
-    )
+    expect(
+      describeWorkers({ count: 4, source: 'cores', plugin: null, cores: 4, cpuQuota: null }),
+    ).toBe('4 — the CPU count')
+    expect(
+      describeWorkers({ count: 2, source: 'cgroup', plugin: null, cores: 8, cpuQuota: 1.5 }),
+    ).toBe('2 — cgroup CPU quota 1.5 of 8 cores')
+    expect(
+      describeWorkers({ count: 8, source: 'workspace', plugin: null, cores: 4, cpuQuota: null }),
+    ).toBe('8 — .vx/workspace.ts (4 cores)')
     // The workspace's number wins, and a quota beside it is still named.
-    expect(describeWorkers({ count: 8, source: 'workspace', cores: 4, cpuQuota: 2 })).toBe(
-      '8 — .vx/workspace.ts (4 cores, cgroup CPU quota 2)',
-    )
+    expect(
+      describeWorkers({ count: 8, source: 'workspace', plugin: null, cores: 4, cpuQuota: 2 }),
+    ).toBe('8 — .vx/workspace.ts (4 cores, cgroup CPU quota 2)')
     // A one-core machine has a core, not cores.
-    expect(describeWorkers({ count: 2, source: 'workspace', cores: 1, cpuQuota: null })).toBe(
-      '2 — .vx/workspace.ts (1 core)',
-    )
+    expect(
+      describeWorkers({ count: 2, source: 'workspace', plugin: null, cores: 1, cpuQuota: null }),
+    ).toBe('2 — .vx/workspace.ts (1 core)')
     // A quota that does not bind (wider than the cores) is still named.
-    expect(describeWorkers({ count: 4, source: 'cores', cores: 4, cpuQuota: 6 })).toBe(
-      '4 — the CPU count, cgroup CPU quota 6',
-    )
+    expect(
+      describeWorkers({ count: 4, source: 'cores', plugin: null, cores: 4, cpuQuota: 6 }),
+    ).toBe('4 — the CPU count, cgroup CPU quota 6')
+    expect(
+      describeWorkers({ count: 3, source: 'plugin', plugin: '@acme/ci', cores: 8, cpuQuota: null }),
+    ).toBe('3 — @acme/ci (8 cores)')
     // `VX_RUN_CONCURRENCY`'s count was named "the CPU count".
-    expect(describeWorkers({ count: 2, source: 'env', cores: 8, cpuQuota: null })).toBe(
-      '2 — VX_RUN_CONCURRENCY (8 cores)',
-    )
+    expect(
+      describeWorkers({ count: 2, source: 'env', plugin: null, cores: 8, cpuQuota: null }),
+    ).toBe('2 — VX_RUN_CONCURRENCY (8 cores)')
   })
 
   it('says when the cgroup, not the machine, bounds memory', () => {

@@ -435,8 +435,8 @@ An input moved, so the task ran. This is the usual verdict.
 
 The task, or one it depends on, has no `inputs` or no `cache: true`, so it runs every time.
 
-- `` never cached: this task declares no `inputs`, so each run derives a new key; declare its `inputs` ``<br/>the task itself declares no `inputs`, so its key is new every run
-- `` never cached: its key includes //#stamp, which declares no `inputs`, so each run derives a new key; declare inputs on //#stamp ``<br/>a task this key includes declares no `inputs`, so the key is new every run; declare them on that task
+- `` never cached: this task declares no `inputs`, so each run derives a new key; declare its `inputs` (all that decides what it writes; for something outside the workspace, `inputs.runtime`) ``<br/>the task itself declares no `inputs`, so its key is new every run
+- `` never cached: its key includes //#stamp, which declares no `inputs`, so each run derives a new key; declare inputs on //#stamp (all that decides what it writes; for something outside the workspace, `inputs.runtime`) ``<br/>a task this key includes declares no `inputs`, so the key is new every run; declare them on that task
 - `` this task declares no `cache: true` — it runs on every invocation; a change to its inputs still re-runs the tasks that depend on it ``<br/>not cached at all
 - `` this task declares no `cache: true` — it runs on every invocation; it declares no `inputs` either, so each run derives a new key and every task that depends on it misses; declare its `inputs` (and `outputs` with `cache: true` to cache it too) ``<br/>not cached, and no task depending on it can hit
 

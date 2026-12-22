@@ -76,6 +76,7 @@ export {
   restorableOutputDir,
   setProjectRels,
   treeRoot,
+  firstThree,
   printable,
   hasControl,
   relPosix,
@@ -122,6 +123,7 @@ export {
   cgroupCpuQuota,
   cgroupMemoryLimitBytes,
   machineMemoryBytes,
+  allowedCores,
   machineParallelism,
   type CgroupProbe,
 } from './cgroup.js'

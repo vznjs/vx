@@ -939,8 +939,8 @@ remote executor's own store.
 
 The CLI maps three flags to a policy (precedence: start all-on → apply
 `--cache-policy` → `--no-cache` forces all off → `--force` forces both reads
-off): `--no-cache` = everything off (no read, no write, no output
-clean); `--force` = reads off / writes on (re-execute, outputs cleaned;
+off): `--no-cache` = everything off (no read, no write; outputs are
+still cleaned: clearing belongs to running, not to the cache); `--force` = reads off / writes on (re-execute, outputs cleaned;
 a key already stored, locally or in a remote, is kept as it is); `--cache-policy=<spec>` = explicit per-layer control.
 Off CI, unless a spec names the remote, `remoteWrite` starts off: a key
 holds only declared inputs, so a laptop's undeclared tool or file could
@@ -1089,8 +1089,10 @@ back a committed output of a dependency while its dependant runs, or a
 sibling task or another process that rewrites an ignored `dist`, would
 file bytes no key names. The save checks each dependency's outputs against
 the stamps its save or restore left, and withholds the entry when one
-moved: `[vx] app#build: an output of lib#build changed while it ran (the
-task itself, a checkout, a stash, another process) — …`. Every task
+moved: ``[vx] app#build: an output of lib#build changed while it ran (the
+task itself, a checkout, a stash, another process): `packages/lib/dist/a.js`
+— …``. One whose ctime alone moved is named so, with the way out: a command
+that hard-links it copies it instead. Every task
 whose key folds the withheld one's saves nothing either (`ran over
 app#build's outputs, …`), and an uncached task with dependants is held
 the same way. A dependant
@@ -1144,7 +1146,19 @@ under a save this run made, each file once and all at once on the thread
 pool (one at a time held the site's 9,603-task cold run's end ~105 ms,
 now ~75), and drops each entry built
 over one that moved, naming it. Its remote upload waited for this sweep, so
-it is dropped too. A file
+it is dropped too. The same sweep looks at the outputs under each save,
+however deep: a bundler reads its dependency's `dist` and what that imports,
+two and three packages down, where the save checked one. A task ordered
+between, which rewrites those files in contract, moves nothing.
+
+A run killed before that sweep (`kill -9`, a machine gone) leaves entries
+nothing looked at a last time. They are marked in the store as they are
+saved, and no other run takes a marked entry until its run has passed it. The
+next run in the same checkout looks at what lies under them: what still holds
+is passed, so a killed run's work is kept, and what moved is built again.
+Another checkout builds its own.
+
+A file
 whose ctime alone moved during the command, its bytes and mtime as the
 key found them (a hard link such as `cp -al src dist`, a chmod, a chown),
 is withheld too, since an edit undone with its mtime put back looks the
@@ -1268,7 +1282,9 @@ exits 0, each positive literal path of `outputs.files` and
 path that no `!` entry takes back; a directory satisfies itself. A
 wildcard (`dist/**`, `.next/**`, `*.tsbuildinfo`) may match nothing
 beside one that matched: a shared list such as Turbo's
-`["dist/**", ".next/**"]` fits every package. A task whose outputs
+`["dist/**", ".next/**"]` fits every package. One whose brackets, read as
+typed, name a path on disk (`app/[id]/out.js`) is no such list: it fails,
+and the line gives `app/\[id\]/out.js`. A task whose outputs
 matched nothing at all fails, naming every one (an empty `dist/` does not
 satisfy `dist/**`, since the clean keeps that root). Either failure holds
 cached or not, and nothing is saved, said as a warning like the run's
@@ -1433,16 +1449,20 @@ takes back is off the wipe, the artifact and the restore alike.
 Skipped when:
 
 - `outputs.files` is empty (nothing declared as output).
-- The task's `willWrite` is false — no write axis is enabled (e.g.
-  `--no-cache`, or a read-only `--cache-policy=local:r`). The user is debugging
-  and managing the tree, so vx leaves it alone. `--force` keeps writes
-  on, so it DOES clean (the saved snapshot must be clean).
 - `outputs.clean` is `false` (on the task, else the workspace's
   `outputs.clean`): the command sees last run's outputs (tsc's
   `.tsbuildinfo`). You opt out of the clean-tree guarantee: the save
   stores every file the outputs match after the run, so a leftover from
-  an older build is cached and restored everywhere. A retry cleans as
-  usual; a hit's restore still removes what its entry does not hold.
+  an older build is cached and restored everywhere. When part of what
+  the last run left is gone (`dist/` deleted, `.tsbuildinfo` still
+  there), the rest is cleaned too, or the tool would write only half a
+  build. A retry cleans as usual; a hit's restore still removes what its
+  entry does not hold.
+
+A committed output the task rewrites starts from what git holds, as on a
+clean checkout: a command that appends to it (`cat x >> out/log`) writes the
+same file every run, cached, uncached or under `--no-cache`. An edit of your
+own is never written over.
 
 A directory of this user's that withholds its own write (a task's
 `chmod 555 dist/ro`, which a hit restores too) gets owner write for the
@@ -1531,10 +1551,9 @@ With the rule off, an edge fixes the order, and the dependant is
   task that removes a committed file under its outputs saves nothing
   the same way (Strict output ownership). Each says so in a `[vx]`
   warning, and `vx why` repeats it;
-- before a **retry**, what the failed attempt added is removed, so its
-  partial outputs are neither left nor saved; a failed attempt that
-  changed or removed a file it found saves nothing on the retry's pass,
-  since no retry puts that file back;
+- before a **retry**, what the failed attempt added is removed and what
+  it changed or removed is put back, so each attempt starts from the same
+  files and a pass is saved;
 - it **cleans by recorded rows**, never by glob, before a run (nothing:
   stale files of its own are its command's to clean, as under Turbo) and
   before a restore (its rows only, pruning emptied directories only
@@ -1836,11 +1855,9 @@ atomic directory under the temp directory, keyed by the workspace root
 holder's pid, so a lock a killed run left behind is reclaimed once its
 pid is gone. The temp directory is the one each process sees, `TMPDIR`
 included: two shells that set different ones (a `nix develop` shell
-sets its own, as can direnv or `sudo`) hold two locks and do not take
-turns (item 970). Run them under one `TMPDIR`. A lock under the
-workspace would survive a reboot that `/tmp` does not, and where a
-holder's start time is not readable (off Linux) a pid reused since
-would read as a live holder forever. Where the directory cannot be made at all (another user's
+sets its own, as can direnv or `sudo`) hold two such locks. So a run also
+holds SQLite's lock on `.vx/tmp/run.lock`, which the system releases with
+the process: those take turns too. Where the directory cannot be made at all (another user's
 lock, a temp directory this user cannot write) the run says so once and
 proceeds unlocked — a courtesy between cooperating runs, never a
 refusal — and a restore that then loses its staged files to the other

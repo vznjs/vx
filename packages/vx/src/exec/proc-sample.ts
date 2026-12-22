@@ -7,6 +7,7 @@
 // has its parent. A process that left the tree (re-parented to init) is not
 // counted; nor is the CPU of a descendant that already exited.
 
+import { readFile } from 'node:fs/promises'
 import { closeSync, openSync, readdirSync, readSync } from 'node:fs'
 import { helperEnv, procfsIsOwn } from '../util/index.js'
 
@@ -15,6 +16,8 @@ export interface TreeUsage {
   cpuMs: number
   /** Resident memory of the live tree, in bytes. */
   rssBytes: number
+  /** The members counted; Linux only. */
+  pids?: readonly number[]
 }
 
 interface Proc {
@@ -69,12 +72,14 @@ export async function sampleTrees(
     }
     let cpuMs = 0
     let rssKiB = 0
+    const linux = new LinuxRss()
     for (const pid of tree) {
       const p = table.get(pid)!
       cpuMs += p.cpuMs
-      rssKiB += p.rssKiB ?? linuxRssKiB(pid)
+      if (p.rssKiB === undefined) linux.add(pid)
+      else rssKiB += p.rssKiB
     }
-    out.set(root, { cpuMs, rssBytes: rssKiB * 1024 })
+    out.set(root, { cpuMs, rssBytes: (rssKiB + linux.kib) * 1024 })
   }
   return out
 }
@@ -144,8 +149,9 @@ function childrenListed(): boolean {
  */
 function linuxTree(root: number, skip?: ReadonlySet<string>): TreeUsage | undefined {
   let cpuMs = 0
-  let rssKiB = 0
+  const rss = new LinuxRss()
   let found = false
+  const pids: number[] = []
   const stack = [root]
   while (stack.length > 0) {
     const pid = stack.pop()!
@@ -155,7 +161,8 @@ function linuxTree(root: number, skip?: ReadonlySet<string>): TreeUsage | undefi
     found = true
     if (skip === undefined || p.comm === undefined || !skip.has(p.comm)) {
       cpuMs += p.cpuMs
-      rssKiB += linuxRssKiB(pid)
+      rss.add(pid)
+      pids.push(pid)
     }
     let tids: string[]
     try {
@@ -169,7 +176,7 @@ function linuxTree(root: number, skip?: ReadonlySet<string>): TreeUsage | undefi
       for (const c of kids.split(' ')) if (c !== '' && c !== '\n') stack.push(Number(c))
     }
   }
-  return found ? { cpuMs, rssBytes: rssKiB * 1024 } : undefined
+  return found ? { cpuMs, rssBytes: rss.kib * 1024, pids } : undefined
 }
 
 async function linuxTable(): Promise<Map<number, Proc> | undefined> {
@@ -192,11 +199,37 @@ async function linuxTable(): Promise<Map<number, Proc> | undefined> {
   return table
 }
 
-/** `VmRSS` carries its unit (kB); 0 for a process gone or a kernel thread. */
-function linuxRssKiB(pid: number): number {
-  const status = readProc(`/proc/${pid}/status`)
-  const m = status === undefined ? null : /^VmRSS:\s+(\d+) kB$/m.exec(status)
-  return m === null ? 0 : Number(m[1])
+/**
+ * A tree's resident KiB with what its processes share counted once: `VmRSS`
+ * added up counted a browser's program file and a database's buffers in each
+ * of their processes, 4 to 6 times the memory they took, and the admission
+ * held tasks that fit. The kernel's exact share (`smaps_rollup`) walks every
+ * page: 50 to 90 ms a look. Its largest file and shared-memory sets stand for
+ * all of them; pages a fork still shares count in each.
+ */
+class LinuxRss {
+  private own = 0
+  private file = 0
+  private shmem = 0
+  add(pid: number): void {
+    const status = readProc(`/proc/${pid}/status`)
+    if (status === undefined) return // gone since the listing
+    const kib = (name: string): number | undefined => {
+      const at = status.indexOf(`\n${name}:`)
+      return at < 0 ? undefined : Number.parseInt(status.slice(at + name.length + 2), 10)
+    }
+    const anon = kib('RssAnon')
+    // A kernel that splits it not (gVisor), or a kernel thread with none.
+    if (anon === undefined) this.own += kib('VmRSS') ?? 0
+    else {
+      this.own += anon
+      this.file = Math.max(this.file, kib('RssFile') ?? 0)
+      this.shmem = Math.max(this.shmem, kib('RssShmem') ?? 0)
+    }
+  }
+  get kib(): number {
+    return this.own + this.file + this.shmem
+  }
 }
 
 /** macOS (and any non-Linux): one `ps` for the whole table. */
@@ -249,7 +282,22 @@ export function psTimeMs(s: string): number | undefined {
 /** How often a watched tree is looked at; one timer serves every tree. */
 const WATCH_EVERY_MS = 250
 
-const watched = new Map<number, TreeUsage & { looks: number }>()
+/** Under this a wrong share is worth no `smaps_rollup`. */
+const EXACT_FROM_BYTES = 256 * 1024 * 1024
+
+/** A tree's memory with each shared page counted once (`Pss`); undefined when a member's cannot be read. */
+async function exactRss(pids: readonly number[]): Promise<number | undefined> {
+  const kib = await Promise.all(
+    pids.map(async (pid) => {
+      const text = await readFile(`/proc/${pid}/smaps_rollup`, 'latin1')
+      return Number(/^Pss:\s+(\d+) kB$/m.exec(text)?.[1] ?? 0)
+    }),
+    // quiet: gone, or another user's: the estimate stands
+  ).catch(() => undefined)
+  return kib === undefined ? undefined : kib.reduce((a, b) => a + b, 0) * 1024
+}
+
+const watched = new Map<number, TreeUsage & { looks: number; share: number; askedAt: number }>()
 let watchTimer: ReturnType<typeof setInterval> | undefined
 let looking = false
 const SKIP = new Set(['strace'])
@@ -263,8 +311,21 @@ async function look(): Promise<void> {
       const w = watched.get(pid)
       if (w === undefined) continue
       w.cpuMs = Math.max(w.cpuMs, u.cpuMs)
-      w.rssBytes = Math.max(w.rssBytes, u.rssBytes)
       w.looks++
+      // Forked processes share pages `status` counts in each: the kernel's
+      // exact share is asked off this thread, once a peak a quarter over the
+      // last one asked for.
+      if (
+        u.pids !== undefined &&
+        u.pids.length > 1 &&
+        u.rssBytes >= EXACT_FROM_BYTES &&
+        u.rssBytes > w.askedAt * 1.25
+      ) {
+        w.askedAt = u.rssBytes
+        const exact = await exactRss(u.pids)
+        if (exact !== undefined) w.share = Math.min(1, exact / u.rssBytes)
+      }
+      w.rssBytes = Math.max(w.rssBytes, u.rssBytes * w.share)
     }
   } catch {
     // A failed look is a missing point.
@@ -285,7 +346,7 @@ export function watchedTrees(): number {
  * wait never sees what bwrap's pid namespace used.
  */
 export function watchTree(pid: number): { stop(): TreeUsage | undefined } {
-  const w = { cpuMs: 0, rssBytes: 0, looks: 0 }
+  const w = { cpuMs: 0, rssBytes: 0, looks: 0, share: 1, askedAt: 0 }
   watched.set(pid, w)
   watchTimer ??= setInterval(() => void look(), WATCH_EVERY_MS)
   watchTimer.unref?.()

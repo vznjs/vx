@@ -7,7 +7,11 @@ import path from 'node:path'
 import { describe, expect, it } from 'bun:test'
 import { runGraph } from '../src/graph/scheduler.js'
 import { type TaskOutcome } from '../src/graph/outcome.js'
-import type { ScheduleStrategy } from '../src/graph/priorities.js'
+import {
+  computeReverseDepCount,
+  type ScheduleStrategy,
+  strategyPriorities,
+} from '../src/graph/priorities.js'
 import type { TaskNode } from '../src/graph/task-graph.js'
 import { validateWorkspace } from '../src/workspace/config-schema.js'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
@@ -62,6 +66,29 @@ async function firstStarted(
 }
 
 describe('schedule strategy', () => {
+  // A group (`dependsOn` alone) runs nothing. Eight lints each behind two
+  // groups outranked a code generator that a real test waited for.
+  it('a group weighs nothing, and the tasks behind it count in its place', async () => {
+    const group = (id: string, deps: string[]): TaskNode => ({ ...node(id, deps), config: {} })
+    const graph = [
+      node('a#lint.x'),
+      group('a#lint', ['a#lint.x']),
+      group('a#check', ['a#lint']),
+      group('a#all', ['a#check']),
+      node('g#gen'),
+      node('g#e2e', ['g#gen']),
+      node('k#lib'),
+      group('k#gate', ['k#lib']),
+      ...[1, 2].map((i) => node(`k#t${i}`, ['k#gate'])),
+    ]
+    const nodes = new Map(graph.map((n) => [n.id, n]))
+    const roots = ['a#lint.x', 'g#gen', 'k#lib']
+    const weigh = (m: ReadonlyMap<string, number>): number[] => roots.map((r) => m.get(r)!)
+    expect(weigh(computeReverseDepCount(nodes))).toEqual([0, 1, 2])
+    expect(weigh(strategyPriorities(nodes, 'critical-path'))).toEqual([0, 1, 1])
+    expect(weigh(strategyPriorities(nodes, 'direct-dependents'))).toEqual([0, 1, 2])
+  })
+
   it('each strategy starts its own root first', async () => {
     expect({
       default: await firstStarted(undefined),

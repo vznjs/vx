@@ -100,6 +100,7 @@ import {
 import { keptByAffected } from './affected-tasks.js'
 import { applyGraphStage } from './graph-stage.js'
 import { keyExcludedDependencies } from './excluded-keys.js'
+import { orderDefaultBuilds } from './default-build-order.js'
 import { FingerprintWatch } from './fingerprint-watch.js'
 import type { VxPlugin } from './plugin.js'
 import { graphCounts, memoGraph, type GraphMemo } from './graph-memo.js'
@@ -1244,6 +1245,7 @@ async function applyKeyStages(
       })
     }
   }
+  orderDefaultBuilds(nodes, workspaceRoot)
   return keyOnly
 }
 
