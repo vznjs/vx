@@ -33,7 +33,7 @@ for name,cmd,net in C:
   except subprocess.TimeoutExpired:print(f'{name}: PLAIN TIMEOUT');continue
   sh('rm -rf dist cr/Cargo.lock mod/go.sum; git checkout -q .',30,w+'/p')
   if pl.returncode:print(f'{name}: plain fails, skipped: {(pl.stdout+pl.stderr)[-200:]!r}',flush=True);continue
-  a=dict(read=['.'],write=['dist/'],network=list(net));[a.setdefault(k,[]).extend(v) for k,v in X.items()];first=None
+  a=dict(read=['.'],write=['dist/'],network=list(net));[a.__setitem__(k,v) if v is True else a.setdefault(k,[]).extend(v) for k,v in X.items()];first=None
   for rnd in range(5):
     put('p/vx.config.mjs','export default '+json.dumps(dict(tasks=dict(t=dict(exec=dict(command=cmd,timeout='40s',sandbox=dict(allow=a,**BOX)))))))
     l=sh(f'bun "{SRC}/packages/vx/src/bin.ts" lock');
@@ -45,7 +45,7 @@ for name,cmd,net in C:
     if f:
       for k,v in re.findall(r"(\w+): \[(.*?)\](?=,|\s*$)",f[1].strip()):
         for g in re.findall(r"'((?:[^'\\]|\\.)*)'",v):
-          if g not in a.setdefault(k,[]):a[k].append(g);new=True
+          if a.get(k) is not True and g not in a.setdefault(k,[]):a[k].append(g);new=True
     if not new:break
   sh('rm -rf dist cr/Cargo.lock mod/go.sum; git checkout -q .',30,w+'/p')
   k=lambda o:'\n     '.join(x[:220] for x in o.split('\n') if x.strip() and not re.match(r'^(::|\s+(Summary|projects|tasks|cache|info|time)|┌|p \$)',x))
