@@ -709,8 +709,8 @@ function isInputOnDisk(abs: string): boolean {
   try {
     const st = lstatSync(abs)
     return st.isFile() || st.isSymbolicLink()
-  } catch {
-    return false
+  } catch (err) {
+    return notThere(err)
   }
 }
 
@@ -723,8 +723,8 @@ function inputOnDisk(abs: string, run: GitFilesCache | undefined): boolean {
   let st
   try {
     st = run.statOf(abs)
-  } catch {
-    return false
+  } catch (err) {
+    return notThere(err)
   }
   return st !== undefined && (st.isFile() || st.isSymbolicLink())
 }
@@ -2540,6 +2540,12 @@ function keptCommitted(
   if (!committed(abs)) return false
   kept?.push(abs)
   return true
+}
+
+/** False for a path that is not there; a failed look (EIO, ESTALE) left the file out of the key. */
+function notThere(err: unknown): false {
+  if (LEADS_NOWHERE.has((err as NodeJS.ErrnoException).code ?? '')) return false
+  throw err
 }
 
 const LEADS_NOWHERE = new Set(['ENOENT', 'ENOTDIR', 'ELOOP', 'EACCES', 'ENAMETOOLONG'])
