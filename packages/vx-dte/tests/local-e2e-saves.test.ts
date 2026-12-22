@@ -387,3 +387,20 @@ export default { plugins: [
     await rm(away, { recursive: true, force: true })
   }
 }, 90_000)
+
+// Each reads the whole index, whatever the project's size: four a task cost
+// 68 ms in a repository of 100,000 files.
+it('asks git twice for a task without outputs: once before it, once after', async () => {
+  const trace = path.join(root, '../', `${path.basename(root)}.trace`)
+  try {
+    const r = vx(['run', 'c#x1', 'c#x2'], 'git-calls', { GIT_TRACE: trace })
+    expect(r.exitCode).toBe(0)
+    const calls = (await readFile(trace, 'utf8')).split('\n')
+    const of = (what: string) =>
+      calls.filter((l) => l.includes(what) && l.includes(':(literal)c')).length
+    expect(of('built-in: git diff --name-only')).toBe(2)
+    expect(of('built-in: git ls-files --others')).toBe(2)
+  } finally {
+    await rm(trace, { force: true })
+  }
+}, 60_000)

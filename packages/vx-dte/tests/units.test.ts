@@ -43,7 +43,7 @@ import { advise } from '../src/plan/advise.js'
 import { replay } from '../src/plan/replay.js'
 import { playAside } from '../src/replays.js'
 import { Planner, type PlannerSize } from '../src/plan/planner.js'
-import { names, outputFiles } from '../src/outputs.js'
+import { outputFiles } from '../src/outputs.js'
 import { Usage } from '../src/usage.js'
 import { join, RelayError } from '../src/wire.js'
 import { sealOrchestrator, secretProof } from '../src/seal.js'
@@ -7319,7 +7319,7 @@ it('names a tracked file a task changed as the workspace does, in a repository s
   await writeFile(path.join(ws, 'a/gen/g.txt'), '2\n')
   const outputs = { files: ['gen/**'], workspaceFiles: [] }
   const m = { project: 'a', nested: [], outputs } as unknown as RunOrder
-  expect(await changedTracked(ws, 'HEAD', m, names('a', outputs))).toEqual(['a/in.txt'])
+  expect(await changedTracked(ws, 'HEAD', m)).toEqual(['a/gen/g.txt', 'a/in.txt'])
 })
 
 // A worker clears what an earlier task left under a task's outputs, but
@@ -7381,7 +7381,7 @@ it('names only the tracked files under a project whose directory has glob charac
   await writeFile(path.join(ws, 'pa/in.txt'), '2\n')
   const outputs = { files: [], workspaceFiles: [] }
   const m = { project: 'p*', nested: [], outputs } as unknown as RunOrder
-  expect(await changedTracked(ws, 'HEAD', m, names('p*', outputs))).toEqual([])
+  expect(await changedTracked(ws, 'HEAD', m)).toEqual([])
 })
 
 // git quotes a path with a quote, a non-ASCII byte or a newline unless
@@ -7530,8 +7530,8 @@ it('a diff git cannot answer names the project as changed, never nothing', async
   git('commit', '-qm', 'i')
   const outputs = { files: [], workspaceFiles: [] }
   const m = { project: 'a', nested: [], outputs } as unknown as RunOrder
-  expect(await changedTracked(ws, 'HEAD', m, names('a', outputs))).toEqual([])
-  expect(await changedTracked(ws, '0'.repeat(40), m, names('a', outputs))).toEqual(['a'])
+  expect(await changedTracked(ws, 'HEAD', m)).toEqual([])
+  expect(await changedTracked(ws, '0'.repeat(40), m)).toEqual(['a'])
 })
 
 // A worker checkout whose prepare rewrote a tracked file joined on HEAD's

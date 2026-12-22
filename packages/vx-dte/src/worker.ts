@@ -830,10 +830,9 @@ async function serve(
     // upstream left it: the run keyed it after those files landed there. One
     // only restored here is not marked: a restore keeps a file holding its
     // bytes, and says nothing of what it wrote.
-    const raw = [
-      ...(await changedTracked(opts.root, base.commit, m, names(m.project, m.outputs))),
-      ...strays,
-    ]
+    const own = names(m.project, m.outputs)
+    const edited = await changedTracked(opts.root, base.commit, m)
+    const raw = [...edited.filter((f) => f === whole(m) || !own(f)), ...strays]
     // Only the files it would be blamed for are stated.
     const blamed = raw.filter((f) => made.has(f))
     const left = await stamps(blamed.map((f) => path.join(opts.root, f)))
@@ -880,7 +879,7 @@ async function serve(
     ) {
       // Taken beside the save, off its critical path: a dependant awaits it.
       // quiet: a walk that fails marks nothing, and its dependants are withheld
-      const got = stamped(opts.root, base.commit, m).catch(() => [])
+      const got = stamped(opts.root, edited, m).catch(() => [])
       wrote.set(m.task, got)
     }
     await reply(m, key, others, {
@@ -1317,25 +1316,27 @@ const sameStamp = (was: Stamp, is: Stamp | undefined): boolean =>
 
 /**
  * The files under its outputs a dependant could be blamed for, with their
- * stamps: committed ones that differ from `base` and untracked ones git does
- * not ignore, under its project, and its workspace outputs. An ignored tree
+ * stamps: committed ones the run has other bytes of (`edited`) and untracked
+ * ones git does not ignore, under its project, and its workspace outputs. An ignored tree
  * in it (`dist`, `node_modules`) is never walked: no dependant's check reads it.
  */
-async function stamped(root: string, base: string, m: RunOrder): Promise<[string, Stamp][]> {
+async function stamped(
+  root: string,
+  edited: readonly string[],
+  m: RunOrder,
+): Promise<[string, Stamp][]> {
+  // A test or a lint declares none: nothing to ask git for.
+  if (m.outputs.files.length === 0 && (m.outputs.workspaceFiles ?? []).length === 0) return []
   const own = names(m.project, m.outputs)
-  const marker = m.project === '' ? '.' : m.project
-  const [changed, untracked] = await Promise.all([
-    changedTracked(root, base, m, () => false),
-    untrackedUnder(root, m, []),
-  ])
+  const untracked = await untrackedUnder(root, m, [])
   // Outside the project, git's checks above see none: its workspace outputs
   // are listed as they are.
   const outside = await outputFiles(root, m.project, {
     files: [],
     workspaceFiles: m.outputs.workspaceFiles,
   })
-  const files = [...new Set([...changed, ...untracked, ...outside])].filter(
-    (f) => f !== marker && own(f),
+  const files = [...new Set([...edited, ...untracked, ...outside])].filter(
+    (f) => f !== whole(m) && own(f),
   )
   const at = await stamps(files.map((f) => path.join(root, f)))
   return files.flatMap((f): [string, Stamp][] => {
@@ -1356,13 +1357,11 @@ function unchanged(
   return out
 }
 
-/** Tracked files under the task's project it changed, workspace-relative, its outputs and nested projects' aside. */
-export async function changedTracked(
-  root: string,
-  base: string,
-  m: RunOrder,
-  output: (file: string) => boolean,
-): Promise<string[]> {
+/** The project itself, named when git could not say which of its files. */
+const whole = (m: RunOrder): string => (m.project === '' ? '.' : m.project)
+
+/** Tracked files under the task's project it changed, its outputs too, workspace-relative, nested projects' aside. */
+export async function changedTracked(root: string, base: string, m: RunOrder): Promise<string[]> {
   const p = Bun.spawn(
     [
       'git',
@@ -1389,10 +1388,8 @@ export async function changedTracked(
   const [out, exit] = await Promise.all([new Response(p.stdout).text(), p.exited])
   // A git that could not say is no proof the task changed nothing: the
   // project itself is named, and its entry is withheld.
-  if (exit !== 0) return [m.project === '' ? '.' : m.project]
-  return out
-    .split('\0')
-    .filter((f) => f !== '' && !output(f) && !m.nested.some((n) => f.startsWith(`${n}/`)))
+  if (exit !== 0) return [whole(m)]
+  return out.split('\0').filter((f) => f !== '' && !m.nested.some((n) => f.startsWith(`${n}/`)))
 }
 
 /**
@@ -1419,7 +1416,7 @@ async function untrackedUnder(
   )
   const [out, exit] = await Promise.all([new Response(p.stdout).text(), p.exited])
   // A git that could not say is no proof there are none.
-  if (exit !== 0) return [m.project === '' ? '.' : m.project]
+  if (exit !== 0) return [whole(m)]
   return out
     .split('\0')
     .filter(
