@@ -98,9 +98,14 @@ describe('reading verbs spawn no git', () => {
   )
 
   it(
-    'a verb that opens the store still finds it: `vx cache clean --dry` asks for the repo id',
+    'a verb that opens the store still finds it: `vx cache clean --dry` asks for the repo id once',
     async () => {
-      expect(await gitCalls(['cache', 'clean', '--dry'])).toEqual(['rev-list --max-parents=0 HEAD'])
+      const kept = path.join(root, '.vx', 'cache', 'first-commit')
+      await rm(kept, { force: true })
+      const verb = ['cache', 'clean', '--dry']
+      expect(await gitCalls(verb)).toEqual(['rev-list --max-parents=0 HEAD'])
+      // Every commit was read for it: 0.6 s a run at 400,000.
+      expect(await gitCalls(verb)).toEqual([])
     },
     TIMEOUT,
   )
