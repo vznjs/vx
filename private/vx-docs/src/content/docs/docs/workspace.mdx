@@ -223,23 +223,24 @@ vx lock
 
 <Verdict by="vx lock" tone="ok" say={'2 project configs → .vx/projects.lock, .vx/dependencies.lock'} />
 
-Beside each config, `vx.lock.json` shows what vx really read. Plugins can add to a task, and this is where you see it:
+Beside each config, `vx.lock.json` shows what vx really read, with every import and function already worked out:
 
 <Compare leftTitle="packages/web/vx.config.ts" rightTitle="packages/web/vx.lock.json">
 <div slot="left">
 
 ```ts
-inputs: { files: ['src/**'] },
+inputs: { files: [...sources, '!src/**/*.test.ts'] },
 ```
 
 </div>
 <div slot="right">
 
-```json ins={4}
+```json mark={3-4}
 "inputs": {
   "files": [
     "src/**",
-    "package.json"
+    "package.json",
+    "!src/**/*.test.ts"
   ]
 },
 ```
@@ -247,7 +248,7 @@ inputs: { files: ['src/**'] },
 </div>
 </Compare>
 
-`npm()` from `@vzn/vx-lockfile` added `package.json`: a dependency bump now rebuilds `@demo/web`.
+`sources` is a list the config imports. What a plugin adds to a task shows here too.
 
 When a git merge leaves a conflict in the lock, every run refuses it:
 
@@ -486,6 +487,7 @@ Each field, its default, and what it does. "Also" lists its variable and flag.
 | `run.timeout` | none | A task's time limit, for tasks without their own `exec.timeout`. A timed-out task fails and is never cached. Also: `VX_RUN_TIMEOUT`, `--timeout`. |
 | `run.retries` | `0` | Re-runs of a failed task, for tasks without their own `exec.retries`. Also: `VX_RUN_RETRIES`, `--retries`. |
 | `run.failFast` | `false` | `true` stops the run at the first failure and kills running tasks. Off, a failure skips only its dependents. Also: `VX_RUN_FAIL_FAST`, `--fail-fast`. |
+| `run.allowFailures` | `true` | `false` makes every failure fail the run, each task's `exec.allowFailures` ignored. Also: `VX_RUN_ALLOW_FAILURES`, `--allow-failures`. |
 | `run.killGrace` | `'2s'` | Time between SIGTERM and SIGKILL when vx stops a process. Also: `VX_RUN_KILL_GRACE`. |
 | `run.pluginTimeout` | `'3s'` | How long one plugin's end-of-run work may take, and how long a remote cache download may go quiet before it is a miss. A download of a task a [DTE](../distributed-task-execution/) worker ran is asked again for ten of these. `'0ms'` waits for nothing. Also: `VX_RUN_PLUGIN_TIMEOUT`. |
 | `run.logs.captureHead` | `'8MiB'` | The start of a task's output kept with its cache entry. The live stream is never cut. Also: `VX_RUN_LOGS_CAPTURE_HEAD`. |
@@ -502,7 +504,7 @@ Each field, its default, and what it does. "Also" lists its variable and flag.
 | --- | --- | --- |
 | `cache.dir` | index in `.vx/cache`, entries in `~/.cache/vx/stores/<id>` | Keep the whole cache in this folder, shared with no other workspace. Also: `VX_CACHE_DIR`, `--cache-dir`. |
 | `cache.policy` | CI: every layer reads and writes. Off CI: the remote is read only | Which layers read and write (`'local:rw,remote:r'`). `--no-cache` and `--force` still apply on top. Also: `VX_CACHE_POLICY`, `--cache-policy`. |
-| `cache.download` | `'all'` | Which remote hits land on disk: `'all'`, only the tasks you asked for (`'toplevel'`), or `'none'`. Also: `VX_CACHE_DOWNLOAD`, `--cache-download`. |
+| `cache.download` | `'all'` | Which outputs of a remotely run task land here: `'all'`, only those of the tasks you asked for (`'toplevel'`), or `'none'`. Also: `VX_CACHE_DOWNLOAD`, `--cache-download`. |
 | `cache.upload.failures` | `'ci'` | Which runs keep a failed task's log and outputs in the remote: `'ci'`, `'local'` or `'always'`. |
 | `cache.artifactCeiling` | `'1GiB'` | The largest entry a remote stores or a hit unpacks. A bigger one stays on this machine, unless `cache.store.decompress` is false. Machines sharing a remote set the same value. Also: `VX_CACHE_ARTIFACT_CEILING`. |
 | `cache.store.embeddings` | `'32KiB'` | An entry up to this size lives inside the cache index. `false`: none does. Also: `VX_CACHE_STORE_EMBEDDINGS`. |
@@ -627,7 +629,7 @@ Look at the line under it: the old command, then the new one. Run `vx lock` to t
 - **`no .vx/workspace.ts in …`.** Run `vx init` at the workspace root. It writes `.vx/workspace.ts`, which marks the root. A file above your git checkout does not count.
 - **`…, and git ignores …, so no commit could hold one`.**
 
-  A `.vx` line in `.gitignore` keeps the workspace out of git, and `vx lock` warns. Remove the line and commit `.vx/`; vx ignores `.vx/cache` itself. With no workspace yet, run `vx init`.
+  A `.vx` line in `.gitignore` keeps the workspace out of git, and `vx lock` warns. Remove the line and commit `.vx/`. vx ignores `.vx/cache` itself.
 - **`… belongs to another user, so vx does not take its directory as your workspace`.**
 
   Outside git, vx ignores a `.vx/workspace.ts` another user owns. Run vx in a checkout you own.
@@ -640,7 +642,7 @@ Look at the line under it: the old command, then the new one. Run `vx lock` to t
   A package-manager glob such as `../shared/*` names a folder above the root. Move it under the root, or take it out of the glob.
 - **`… locks …, but its directory is gone`.** A project folder was deleted or moved: run `vx lock`.
 - **`… holds a line … never writes`.** A merge left a conflict in the lock: see [Fix a merge conflict in the lock](../ci/#fix-a-merge-conflict-in-the-lock).
-- **`… evaluates differently from the lock here`.** `vx lock --check` found a config changed without `vx lock`, or a plugin or vx upgrade that reads it differently: run `vx lock` and commit the lock.
+- **`… evaluates differently from the lock here`.** A config changed without `vx lock`, or a new plugin or vx reads it differently. Run `vx lock` and commit the lock.
 - **`… evaluates differently each time it is evaluated`.** The config reads the clock or a random number, so no lock holds it. Build it from its files and environment alone.
 - **`vx requires git — … is not inside a git work tree`.** vx needs git: run `git init` at the workspace root.
 - **`vx requires git — failed to spawn 'git'`.** Install git.
@@ -653,9 +655,9 @@ Look at the line under it: the old command, then the new one. Run `vx lock` to t
 
 ### Platforms
 
-vx runs on Linux with glibc (not Alpine's musl) or macOS, in a git
-repository (sha1 or sha256, files or reftable refs). The
-release binary needs neither Node nor Bun.
+vx runs on Linux or macOS, in a git repository (sha1 or sha256, files
+or reftable refs). The release binary needs glibc, and neither Node
+nor Bun. On Alpine, install Bun and vx runs with it.
 
 From source, vx needs Bun 1.4.5 or later.
 

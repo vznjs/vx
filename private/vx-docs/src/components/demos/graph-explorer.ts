@@ -155,11 +155,7 @@ class GraphExplorer extends HTMLElement {
 
 /** The picked task's world as an SVG: rows top to bottom, edges pointing down. */
 function picture(graph: Graph, id: string, chain: readonly string[], fit: number): string {
-  const { rows: layered, edges } = layers(graph, id)
-  const count = layered.reduce((s, r) => s + r.length, 0)
-  if (count > MAX_DRAWN) {
-    return `<p class="legend">${count} tasks in this task's world: too many to draw. The lists below name them.</p>`
-  }
+  const { rows: layered, edges, left } = layers(graph, id, MAX_DRAWN)
   const w = (n: string) => Math.ceil(n.length * CHAR) + 2 * PAD + 6
   // A row wider than the frame wraps onto the next, so a phone keeps the
   // text readable; a wrapped row's tasks wait on nothing in it, so every
@@ -227,6 +223,9 @@ function picture(graph: Graph, id: string, chain: readonly string[], fit: number
     lines +
     boxes +
     `</svg>` +
+    (left > 0
+      ? `<p class="legend">The nearest ${MAX_DRAWN} tasks. ${left} more are further away: pick a box to walk on.</p>`
+      : '') +
     `<p class="legend"><span class="is-accent">▢ picked</span> · <span class="is-ok">▢ cached</span> · <span style="color: var(--vx-link)">▢ runs</span> · arrows point to the task that waits</p>`
   )
 }

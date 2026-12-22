@@ -57,7 +57,10 @@ function closure(start: Project[], step: (p: Project) => Project[]): Set<Project
 }
 
 function nameMatch(pattern: string): Project[] {
-  if (pattern.startsWith('./') || pattern.startsWith('{')) {
+  // The page runs at the root, so `.` is every project under it.
+  if (pattern === '.' || pattern === './') return [...PROJECTS]
+  const folder = pattern.includes('/') && !pattern.startsWith('@')
+  if (/^{.*}$/.test(pattern) || (folder && !pattern.startsWith('{'))) {
     const dir = pattern
       .replace(/^\{|\}$/g, '')
       .replace(/^\.\//, '')

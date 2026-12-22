@@ -166,6 +166,21 @@ export function fetchBase(repo: string, sha: string): void {
 }
 
 /**
+ * What the checked-out commit was merged onto, or `given` when it is no
+ * merge. GitHub checks out a PR merged onto main as it stands, while the
+ * event's base is main as of the PR's last push: held to that one, a PR
+ * answered for every change merged since.
+ */
+export function mergedOnto(repo: string, given: string): string {
+  // The commit's own text: a shallow clone hides its parents from rev-parse.
+  const head = Bun.spawnSync(['git', 'cat-file', 'commit', 'HEAD'], { cwd: repo, stderr: 'pipe' })
+  if (head.exitCode !== 0) throw new Error(`git cat-file HEAD failed:\n${head.stderr.toString()}`)
+  const text = head.stdout.toString()
+  const parents = text.slice(0, text.indexOf('\n\n')).match(/^parent [0-9a-f]+$/gm) ?? []
+  return parents.length > 1 ? parents[0]!.slice('parent '.length) : given
+}
+
+/**
  * The base commit's vx, compiled as this checkout's is, to `outfile`:
  * `packages/vx` at `sha` comes out of git's objects (`git archive`), so no
  * worktree is written into the repository. Throws when the commit is not

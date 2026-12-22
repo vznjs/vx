@@ -19,7 +19,7 @@ const name = /^[\w.-]+$/
 export function waitsOn(entry: string, project = 'web'): Waits {
   const e = entry.trim()
   if (e === '') return { ok: false, why: 'type a task name' }
-  if (e === '*' || e === '^*') return { ok: false, why: 'a bare * is refused: name the tasks' }
+  if (/^\^?\*+$/.test(e)) return { ok: false, why: 'a bare * is refused: name the tasks' }
   if (e.startsWith('!')) return { ok: false, why: 'dependsOn has no ! (that is inputs.tasks)' }
   const upstream = e.startsWith('^')
   const rest = upstream ? e.slice(1) : e
@@ -29,6 +29,8 @@ export function waitsOn(entry: string, project = 'web'): Waits {
     return { ok: false, why: 'a task cannot wait for itself: that is a cycle' }
   const projects = hash >= 0 ? [rest.slice(0, hash)] : upstream ? IMPORTS[project]! : [project]
   const task = hash >= 0 ? rest.slice(hash + 1) : rest
+  if (hash >= 0 && rest.includes('*'))
+    return { ok: false, why: 'pkg#task takes no *: name the project and the task' }
   if (!/^[\w.*-]+$/.test(task)) return { ok: false, why: `${task} is not a task name` }
   const re = new RegExp(`^${task.replace(/[.-]/g, '\\$&').replaceAll('*', '.*')}$`)
   const tasks: string[] = []
@@ -38,6 +40,8 @@ export function waitsOn(entry: string, project = 'web'): Waits {
     for (const t of own)
       if (re.test(t) && !(p === project && t === 'build')) tasks.push(`${p}#${t}`)
   }
+  if (upstream && name.test(task) && !Object.values(WORKSPACE).some((own) => own.includes(task)))
+    return { ok: false, why: `no project has a task ${task}: vx lock refuses it` }
   if (tasks.length === 0 && !upstream && name.test(task))
     return { ok: false, why: `${projects[0]} has no task ${task}: the run is refused` }
   return { ok: true, tasks }

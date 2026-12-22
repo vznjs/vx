@@ -1,18 +1,26 @@
 ---
-title: 'The sandbox catches the input you forgot to declare'
+title: 'The sandbox names every file you did not grant'
 date: 2026-09-10T23:48:00Z
 authors:
   - vzn
 tags:
   - correctness
   - sandbox
-excerpt: "A cache is only correct if the declared inputs are every file the task reads. Instead of guessing that set, vx runs a task with the declared paths as the only workspace files it can touch, and fails the run on an undeclared one of its own."
+excerpt: "A cache is only correct if the declared inputs are every file the task reads. Instead of guessing that set, vx runs a task with the paths you grant as the only workspace files it can touch, and fails the run on any other."
 ---
 
 Forget to declare an input and the cache can serve a stale hit. The
-sandbox fails the task instead, and prints the fix.
+sandbox can find it: grant only what `inputs` lists, and a read of any
+other file fails the task and prints the fix.
 
-```ts
+```ts title=".vx/workspace.ts"
+import { defineWorkspace } from '@vzn/vx/config'
+import { sandbox } from '@vzn/vx-sandbox'
+
+export default defineWorkspace({ plugins: [sandbox()] })
+```
+
+```ts title="packages/a/vx.config.ts"
 check: {
   exec: {
     command: 'cat src/index.ts notes.md',
@@ -39,8 +47,9 @@ fix: exec.sandbox.allow: { read: ['notes.md'] }
 └─ packages/a#check ── (109ms) failed (exit 1, 1 sandbox violation)
 ```
 
-Inside the sandbox an undeclared file does not exist. A failed task is
-never cached, so the mistake cannot reach the cache.
+Inside the sandbox a file you did not grant does not exist. A failed task
+is never cached. Add the file to the grants and to `inputs`: a grant is
+access, never an input.
 
 ## A sandboxed task starts with nothing
 

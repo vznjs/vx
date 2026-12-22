@@ -52,7 +52,7 @@ The options are `vxCache({ url?, issuer, repository, timeoutMs?, uploadTimeoutMs
   'CF-Access-Client-Secret': process.env.CF_ACCESS_CLIENT_SECRET }
   ```
 
-  An unset value is left out. `authorization`, `content-type`, `content-length` and the `vx-*` names stay the request's own: setting one is refused.
+  An unset value is left out. `authorization`, `content-type`, `content-length`, `vx-issuer`, `vx-repository` and `vx-scope` stay the request's own: setting one is refused.
 
   A redirect is not followed, since it would carry the headers on. It fails the request, naming where it pointed.
 

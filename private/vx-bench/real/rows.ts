@@ -108,6 +108,18 @@ export function mergeRows(rows: readonly DataRow[], fresh: readonly DataRow[]): 
   return [...merged, ...fresh.filter((r) => !kept.has(r.repo))]
 }
 
+/** `base` with every row a part changed: one part per CI job, each job one repo. */
+export function joinRows(
+  base: readonly DataRow[],
+  parts: readonly (readonly DataRow[])[],
+): DataRow[] {
+  const held = new Set(base.map((r) => JSON.stringify(r)))
+  return mergeRows(
+    base,
+    parts.flat().filter((r) => !held.has(JSON.stringify(r))),
+  )
+}
+
 /** The file as oxfmt leaves it: each figure pair on one line. */
 export function serializeData(data: { rows: readonly DataRow[] }): string {
   const pair = /\[\n\s+("(?:[^"\\]|\\.)*"),\n\s+("(?:[^"\\]|\\.)*")\n\s+\]/g

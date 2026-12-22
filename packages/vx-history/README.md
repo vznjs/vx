@@ -194,9 +194,11 @@ export default {
 - uses: actions/cache@v4
   with:
     path: .vx-timings.json
-    key: vx-timings-${{ github.run_id }}
-    restore-keys: vx-timings-
+    key: vx-timings-${{ github.job }}-${{ strategy.job-index }}-${{ github.run_id }}-${{ github.run_attempt }}
+    restore-keys: vx-timings-${{ github.job }}-${{ strategy.job-index }}-
 ```
+
+The key names the job: GitHub writes a key once, so jobs that share one keep only the first file.
 
 The file is read before ordering and rewritten after each run with every task's p50. Its directory is made if absent, so a CI cache keeps one file.
 

@@ -2,6 +2,7 @@ import { build } from '../../../vx-preset.ts'
 
 export default {
   tasks: {
-    build: build(undefined, ['build/**', 'dist/**', 'lib/**']),
+    // The public repository holds none of its sources: this build writes nothing.
+    build: build(undefined, []),
   },
 }

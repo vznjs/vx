@@ -55,7 +55,6 @@ export const nx: Adapter = {
     'allow-failure': 'No Nx task may fail without failing the run.',
     continue: 'Nx never runs a task whose dependency failed.',
     'read-only-cache': 'Nx has no run that reads the cache and writes nothing to it.',
-    'dry-run': 'Nx has no run that plans and runs nothing.',
     sandbox: 'Nx keeps no task from files, network or home it never declared.',
     'report-cpu': 'Nx’s run record (`run.json`) gives a task’s start and end, never its CPU time.',
     'report-memory': 'Nx’s run record gives no task’s peak memory.',
@@ -86,7 +85,12 @@ export const nx: Adapter = {
         {
           namedInputs: {
             default: ['{projectRoot}/**/*'],
-            ...Object.fromEntries([...taskNames].map((t) => [`${t}-inputs`, ['default']])),
+            ...Object.fromEntries(
+              [...taskNames].flatMap((t) => [
+                [`${t}-inputs`, ['default']],
+                [`${t}-env`, []],
+              ]),
+            ),
           },
           useDaemonProcess: false,
           analytics: false,
@@ -95,20 +99,33 @@ export const nx: Adapter = {
         2,
       ),
     )
+    const keyedUpstream = new Set(
+      Object.values(ws.projects)
+        .flatMap((p) => Object.values(p.tasks ?? {}))
+        .flatMap((spec) => spec.dependsOn ?? [])
+        .filter((d) => d.startsWith('^'))
+        .map((d) => d.slice(1)),
+    )
     for (const [name, p] of Object.entries(ws.projects)) {
       const rel = projectDir(name, p)
       const tasks = Object.entries(p.tasks ?? {})
       const namedInputs = Object.fromEntries(
         tasks
-          .filter(([, spec]) => spec.inputs || spec.rootInputs || spec.runtime)
-          .map(([t, spec]) => [
-            `${t}-inputs`,
+          .filter(([, spec]) => named(spec))
+          .flatMap(([t, spec]) => [
             [
-              ...(spec.inputs ? spec.inputs.map(rooted) : ['default']),
-              ...(spec.rootInputs ?? []).map(fromRoot),
-              // In the named input, so a dependant's `^<task>-inputs` reaches it too.
-              ...(spec.runtime ?? []).map((r) => ({ runtime: r })),
+              `${t}-inputs`,
+              [
+                ...(spec.inputs ? spec.inputs.map(rooted) : ['default']),
+                ...(spec.rootInputs ?? []).map(fromRoot),
+                // In the named input, so a dependant's `^<task>-inputs` reaches it too.
+                ...(spec.runtime ?? []).map((r) => ({ runtime: r })),
+              ],
             ],
+            // Named only for a dependant to key: Nx hashes a named input's order.
+            ...(keyedUpstream.has(t)
+              ? [[`${t}-env`, (spec.env ?? []).map((e) => ({ env: e }))]]
+              : []),
           ]),
       )
       const targets = Object.fromEntries(
@@ -128,10 +145,14 @@ export const nx: Adapter = {
                 }),
             dependsOn: (spec.dependsOn ?? []).map((d) => dependsOn(d, ready)),
             inputs: [
-              spec.inputs || spec.rootInputs || spec.runtime ? `${t}-inputs` : 'default',
+              named(spec) ? `${t}-inputs` : 'default',
               // A `^` pattern names no one task, so no one named input: the dependencies' files.
               ...dependencyInputs(spec),
               ...(spec.env ?? []).map((e) => ({ env: e })),
+              // What it reads of its dependencies' builds, as Nx's docs declare it.
+              ...((spec.dependsOn ?? []).length > 0 && spec.dependencyInputs !== false
+                ? [{ dependentTasksOutputFiles: '**/*', transitive: true }]
+                : []),
               // Nx's own idiom: the named npm packages, and what they install, key the target.
               ...(spec.external ? [{ externalDependencies: spec.external }] : []),
             ],
@@ -186,6 +207,7 @@ export const nx: Adapter = {
       ...(opts.concurrency !== undefined ? [`--parallel=${opts.concurrency}`] : []),
       ...(opts.failFast ? ['--nxBail'] : []),
       ...(opts.force ? ['--skipNxCache'] : []),
+      ...(opts.dry ? ['--graph=stdout'] : []),
       ...(opts.args ? ['--', ...opts.args] : []),
     ]
   },
@@ -244,6 +266,10 @@ interface NxTask {
   endTime: string
 }
 
+/** Whether a task's own inputs get a named input, so that a dependant's `^<task>-inputs` reaches them. */
+const named = (spec: TaskSpec): boolean =>
+  !!(spec.inputs || spec.rootInputs || spec.runtime || spec.env)
+
 /**
  * What a target keys of its project's dependencies. A `^task` dependsOn keys
  * that task's inputs (Nx's `^production` idiom). With none, `^default`: Nx's
@@ -251,8 +277,8 @@ interface NxTask {
  */
 function dependencyInputs(spec: TaskSpec): string[] {
   if (spec.dependencyInputs === false) return []
-  const named = (spec.dependsOn ?? [])
+  const theirs = (spec.dependsOn ?? [])
     .filter((d) => d.startsWith('^'))
-    .map((d) => (d.includes('*') ? '^default' : `${d}-inputs`))
-  return named.length > 0 ? named : ['^default']
+    .flatMap((d) => (d.includes('*') ? ['^default'] : [`${d}-inputs`, `${d}-env`]))
+  return theirs.length > 0 ? theirs : ['^default']
 }

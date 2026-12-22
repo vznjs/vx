@@ -264,8 +264,6 @@ outputs: { files: ['dist/**'] },
 cache: true,
 ```
 
-`vx lock` warns about a passed `VITE_`, `NEXT_PUBLIC_` or `NODE_ENV` variable that `inputs.env` leaves out.
-
 ### A publish token
 
 A token changes no file the task makes. Pass it, do not key on it:
@@ -410,6 +408,7 @@ Each one sets one [workspace setting](../../schema/workspace/). An empty one is 
 | `VX_RUN_TIMEOUT`                 | a task's time limit when it has no `exec.timeout`; `--timeout` beats it              | none                        |
 | `VX_RUN_RETRIES`                 | re-runs of a failed task, for tasks without `exec.retries`         | `0`                         |
 | `VX_RUN_FAIL_FAST`               | stop everything at the first failure                               | `false`                     |
+| `VX_RUN_ALLOW_FAILURES`          | `false` ignores every `exec.allowFailures`                         | `true`                      |
 | `VX_RUN_OUTPUT_LOGS`             | which task output prints: `full`, `errors-only`, `hash-only`, `none` | `errors-only` on CI       |
 | `VX_RUN_BRANCH`                  | the branch a run records in its history                            | git's branch                |
 | `VX_RUN_KILL_GRACE`              | time between SIGTERM and SIGKILL                                   | `2s`                        |
@@ -428,7 +427,7 @@ Each one sets one [workspace setting](../../schema/workspace/). An empty one is 
 | `VX_CACHE_DIR`                  | where the cache lives                                         | `~/.cache/vx/stores/<id>`           |
 | `VX_CACHE_POLICY`               | which caches a run reads and writes (`local:rw,remote:r`)     | all on; off CI, no remote write |
 | `VX_CACHE_SCOPE`                | the branch a remote cache keeps entries under                 | the branch's                 |
-| `VX_CACHE_DOWNLOAD`             | which remote hits land on disk: `all`, `toplevel`, `none`     | `all`                        |
+| `VX_CACHE_DOWNLOAD`             | which outputs of a remotely run task land here: `all`, `toplevel`, `none`     | `all`                        |
 | `VX_CACHE_CONCURRENCY_DOWNLOAD` | remote downloads at once                                      | 64 to 96, by cores           |
 | `VX_CACHE_CONCURRENCY_UPLOAD`   | uploads at once, per remote                                   | 64 to 96, by cores           |
 | `VX_CACHE_CONCURRENCY_RESTORE`  | local hits restoring at once                                  | twice `run.concurrency`      |

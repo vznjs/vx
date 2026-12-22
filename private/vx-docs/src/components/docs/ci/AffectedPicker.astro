@@ -28,16 +28,16 @@ const CHOICES: Choice[] = [
     says: 'All of @demo/ui runs, and web’s build and test, which depend on ui’s build. Web’s lint depends on nothing, so it stays out.',
   },
   {
-    id: 'web-readme',
-    file: 'packages/web/README.md',
-    states: { ...all('out'), '@demo/web#lint': 'cache', '@demo/web#test': 'cache', '@demo/web#build': 'cache', '@demo/ui#build': 'cache' },
-    says: '@demo/web is picked, since the file is in it. No task reads README.md, so every one is a cache hit.',
+    id: 'web-notes',
+    file: 'packages/web/notes.md',
+    states: all('out'),
+    says: 'No task lists the file as an input. vx prints “Nothing affected: the change reaches no lint, test, build task” and exits 0.',
   },
   {
-    id: 'root-readme',
-    file: 'README.md',
+    id: 'root-notes',
+    file: 'notes.md',
     states: all('out'),
-    says: 'No project holds the file. vx prints “nothing affected since origin/main” and exits 0.',
+    says: 'No project holds the file. vx prints the same line and exits 0.',
   },
 ]
 const LABEL: Record<State, string> = { run: 'runs', cache: 'from cache', out: 'not in the run' }
@@ -121,8 +121,8 @@ const LABEL: Record<State, string> = { run: 'runs', cache: 'from cache', out: 'n
   }
   .vx-affected:has(input[value='web-src']:checked) [data-for='web-src'],
   .vx-affected:has(input[value='ui-src']:checked) [data-for='ui-src'],
-  .vx-affected:has(input[value='web-readme']:checked) [data-for='web-readme'],
-  .vx-affected:has(input[value='root-readme']:checked) [data-for='root-readme'] {
+  .vx-affected:has(input[value='web-notes']:checked) [data-for='web-notes'],
+  .vx-affected:has(input[value='root-notes']:checked) [data-for='root-notes'] {
     display: block;
   }
   ul {

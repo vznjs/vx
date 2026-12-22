@@ -72,17 +72,34 @@ Save this next to a `.env` file holding your settings:
 services:
   dte:
     image: ghcr.io/vznjs/vx-dte-server
-    environment: [ALLOW=${DTE_ALLOW:-}, AUDIENCE=${DTE_AUDIENCE:-}]
+    environment:
+      - ALLOW=${DTE_ALLOW:-}
+      - AUDIENCE=${DTE_AUDIENCE:-}
     ports: ['${DTE_PORT:-8080}:8080']
     restart: unless-stopped
   cache:
     image: ghcr.io/vznjs/vx-cache-server
-    environment: [ALLOW=${CACHE_ALLOW:-}, AUDIENCE=${CACHE_AUDIENCE:-}, READ_ACCESS=${CACHE_READ_ACCESS:-}, S3_BUCKET, S3_ENDPOINT, S3_REGION, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY, S3_SESSION_TOKEN, MAX_CHECK_HASHES, MAX_UPLOAD_BYTES]
+    environment:
+      - ALLOW=${CACHE_ALLOW:-}
+      - AUDIENCE=${CACHE_AUDIENCE:-}
+      - READ_ACCESS=${CACHE_READ_ACCESS:-}
+      - S3_BUCKET
+      - S3_ENDPOINT
+      - S3_REGION
+      - S3_ACCESS_KEY_ID
+      - S3_SECRET_ACCESS_KEY
+      - S3_SESSION_TOKEN
+      - MAX_CHECK_HASHES
+      - MAX_UPLOAD_BYTES
     ports: ['${CACHE_PORT:-8081}:8080']
     restart: unless-stopped
   history:
     image: ghcr.io/vznjs/vx-history-server
-    environment: [ALLOW=${HISTORY_ALLOW:-}, AUDIENCE=${HISTORY_AUDIENCE:-}, READ_ACCESS=${HISTORY_READ_ACCESS:-}, TIMING_DAYS]
+    environment:
+      - ALLOW=${HISTORY_ALLOW:-}
+      - AUDIENCE=${HISTORY_AUDIENCE:-}
+      - READ_ACCESS=${HISTORY_READ_ACCESS:-}
+      - TIMING_DAYS
     volumes: ['history:/data']
     ports: ['${HISTORY_PORT:-8082}:8080']
     restart: unless-stopped

@@ -117,6 +117,15 @@ describe('the picture', () => {
     }
   })
 
+  // Past 40 tasks the page drew nothing, for the tasks people open it for.
+  it('draws the nearest tasks of a large world, and counts the rest', () => {
+    const { rows, edges, left } = layers(graph, 'ui#build', 3)
+    expect(rows.flat().sort()).toEqual(['app#build', 'ui#build', 'utils#build'])
+    expect(left).toBe(2)
+    expect(edges.flat().every((n) => rows.flat().includes(n))).toBe(true)
+    expect(layers(graph, 'ui#build').left).toBe(0)
+  })
+
   it('a task one row below its lowest dependency', () => {
     const { rows } = layers(graph, 'app#build')
     expect(rows[0]).toEqual(['utils#build'])

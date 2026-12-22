@@ -217,7 +217,7 @@ export const SETTINGS: readonly Setting[] = [
     path: 'cache.download',
     kind: { type: 'enum', values: ['all', 'toplevel', 'none'] },
     default: "'all'",
-    doc: 'Which remote hits land on disk: every one, only the requested tasks, or none.',
+    doc: "Which outputs of a remotely run task land here: all, only the requested tasks', or none.",
     flag: { verb: 'run', name: '--cache-download' },
   },
   {

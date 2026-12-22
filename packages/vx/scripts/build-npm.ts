@@ -26,6 +26,7 @@
 import { existsSync } from 'node:fs'
 import { chmod, cp, mkdir, readdir, rm } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { SITE } from './release-notes.ts'
 
 interface Target {
   target: string
@@ -197,7 +198,7 @@ export async function emitMainPackage(args: { version: string; outDir: string })
     type: 'module',
     // The library surface — plugin authors `import { defineProject } from '@vzn/vx'`.
     // The workspace package's exports map, less what it does not ship.
-    exports: shippedExports(corePkg.exports, CORE_ENTRIES),
+    exports: shippedExports(corePkg.exports, [...CORE_ENTRIES, ...PACKAGE_DATA]),
     types: './src/index.ts',
     // `@vzn/vx/config` under `moduleResolution: node` (node10), which reads no
     // `exports`: unpublished, cal.com's builds failed on it (TS2307).
@@ -251,6 +252,8 @@ function shippedExports(
         : []
   const shipped = (t: string): boolean => {
     const rel = t.replace(/^\.\//, '')
+    // npm ships it whatever `files` says.
+    if (rel === 'package.json') return true
     return files.some((f) => rel === f || rel.startsWith(`${f.replace(/\/$/, '')}/`))
   }
   return Object.fromEntries(Object.entries(exports).filter(([, v]) => targets(v).every(shipped)))
@@ -264,6 +267,33 @@ function binPaths(bin: unknown): unknown {
   return Object.fromEntries(
     Object.entries(bin as Record<string, string>).map(([name, p]) => [name, clean(p)]),
   )
+}
+
+/** The registry keeps this many characters of a README and drops the rest. */
+const NPM_README_MAX = 65_536
+
+/**
+ * A README as npm can show it: whole when it fits, else its first sections
+ * and a link to each other one on the package's page of the site (npm cut
+ * vx-migrate's in the middle of a sentence, 2026-12-22).
+ */
+function npmReadme(text: string, page: string): string {
+  if (text.length <= NPM_README_MAX) return text
+  const [head = '', ...sections] = text.split(/^(?=## )/m)
+  const link = (section: string): string => {
+    const title = section.slice(3, section.indexOf('\n'))
+    const slug = title
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s_-]/gu, '')
+      .replaceAll(' ', '-')
+    return `- [${title}](${page}#${slug})\n`
+  }
+  const upTo = (n: number): string =>
+    [head, ...sections.slice(0, n)].join('').replaceAll('](#', `](${page}#`) +
+    `## The rest of this page\n\nnpm shows no longer README. On the site:\n\n${sections.slice(n).map(link).join('')}`
+  let n = sections.length - 1
+  while (n > 0 && upTo(n).length > NPM_README_MAX) n--
+  return upTo(n)
 }
 
 /** `deps` with every `@vzn/*` range set to `range`; absent stays absent. */
@@ -312,6 +342,11 @@ export async function emitPluginPackages(args: {
       }
       // `cp` keeps the mode, so a bin marked executable in the tree stays so.
       await cp(join(src, f), join(dir, f), { recursive: true })
+    }
+    const readme = join(dir, 'README.md')
+    if (existsSync(readme)) {
+      const text = await Bun.file(readme).text()
+      await Bun.write(readme, npmReadme(text, `${SITE}plugins/${entry.name}/`))
     }
     await cp(join(ROOT, 'LICENSE'), join(dir, 'LICENSE'))
     const { devDependencies: _dev, scripts: _scripts, private: _private, ...published } = pkg

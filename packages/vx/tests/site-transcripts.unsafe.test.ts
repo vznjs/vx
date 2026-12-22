@@ -490,8 +490,11 @@ describe("the sandboxing guide's failures", () => {
     pictureHolds(
       picture(page, 'title="3. Grant the temp folder"'),
       frame(
-        [`access(${ui}/public) = -1 ENOENT  [${ui}/public]`],
-        { read: ['public'] },
+        [
+          `mkdir(${ui}/node_modules/.vite) = a write no grant covers  [${ui}/node_modules/.vite]`,
+          `access(${ui}/public) = -1 ENOENT  [${ui}/public]`,
+        ],
+        { read: ['public'], write: ['node_modules/.vite/'] },
         '',
         1,
         // vite built: the violation alone failed it.

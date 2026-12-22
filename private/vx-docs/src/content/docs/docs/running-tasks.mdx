@@ -147,7 +147,7 @@ export default defineProject({
     },
     lint: {
       exec: { command: 'oxlint src' },
-      inputs: { files: ['src/**'] },
+      inputs: { files: ['src/**'], workspaceFiles: ['.oxlintrc.json'] },
       outputs: { files: [] },
       cache: true,
     },
@@ -161,14 +161,14 @@ export default defineProject({
 ```ts title="packages/web/vx.config.ts" ins={2,3,8-16}
     test: {
       dependsOn: ['^build'],
-      exec: { command: 'vitest run src', env: { passThrough: ['API_URL'] } },
+      exec: { command: 'vitest run src' },
       inputs: { files: ['src/**', 'vite.config.ts', 'package.json'], env: ['API_URL'] },
       outputs: { files: [] },
       cache: true,
     },
     lint: {
       exec: { command: 'oxlint src' },
-      inputs: { files: ['src/**'] },
+      inputs: { files: ['src/**'], workspaceFiles: ['.oxlintrc.json'] },
       outputs: { files: [] },
       cache: true,
     },
@@ -176,6 +176,9 @@ export default defineProject({
       exec: { command: 'vitest run e2e' },
     },
 ```
+
+`.oxlintrc.json` at the root is an input of `lint`: a stricter rule there
+checks every project again.
 
 `vitest run src` leaves `e2e/` to the `e2e` task. Lock the configs and
 commit, so a branch can compare with this later:
@@ -652,7 +655,7 @@ setting.
 | ---- | ---- |
 | `--no-cache` | no cache reads or writes; outputs are still cleaned first. Default: off |
 | `--force` | run every task, then save over the cache's entry. Default: off |
-| `--cache-policy <spec>` | reads and writes per cache: `local:rw,remote:r`. Default: every cache reads and writes |
+| `--cache-policy <spec>` | reads and writes per cache: `local:rw,remote:r`. Default: `local:rw`, and `remote:rw` on CI, `remote:r` elsewhere |
 | `--cache-dir <path>` | where the local cache lives. Default: `.vx/cache`, entries in `~/.cache/vx/stores/<id>` |
 | `--cache-download <mode>` | `all`, `toplevel` or `none`: which remotely run outputs come home. Default: `all` |
 | `--cache-concurrency-download <n>` | remote downloads at once. Default: 64 to 96, by cores |
@@ -671,6 +674,7 @@ setting.
 | Flag | Does |
 | ---- | ---- |
 | `--fail-fast` | stop everything at the first failure. Off: a failure skips only what waits on it |
+| `--allow-failures=false` | every failure fails the run, each task's `exec.allowFailures` ignored. Default: on |
 | `--retries <n>` | re-run a failed task up to `n` more times. Default: `0` |
 | `--timeout <time>` | a time limit for tasks without their own. Default: none |
 

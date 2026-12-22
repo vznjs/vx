@@ -167,8 +167,8 @@ jobs:
     env:
       GITHUB_TOKEN: ${{ github.token }}
       VX_REQUIRE_SANDBOX: '1'
-      # The commit pr-bench.ts fetches and times this checkout against: the
-      # PR's base, or main before the push.
+      # The commit pr-bench.ts fetches and times this checkout against: main
+      # before the push. A PR's merge commit names its own (mergedOnto).
       VX_BENCH_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
     steps:
       - name: Check out

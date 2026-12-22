@@ -8,8 +8,7 @@ const FILES = [
   '!performance/**/*',
   '!.astro/**/*',
   '!.cache/**/*',
-  '!mod.js',
-  '!mod.js.map',
+  '!mod.js*',
 ]
 
 // Outside the package: the tsconfig bases every package extends, and
@@ -26,7 +25,8 @@ export function build(command: string, dependsOn: string[] = ['^build']): TaskCo
     exec: { command, env: { passThrough: PASS_THROUGH } },
     // The prebuilt sources reach the key through `prebuild`'s own.
     inputs: { files: [...FILES, '!src/**/*.prebuilt*'], workspaceFiles: SHARED, env: PASS_THROUGH },
-    outputs: { files: ['dist/**/*', 'mod.js', 'mod.js.map'] },
+    // turbo.json names `mod.js` and its map, which only some packages write.
+    outputs: { files: ['dist/**/*', 'mod.js*'] },
     cache: true,
   }
 }

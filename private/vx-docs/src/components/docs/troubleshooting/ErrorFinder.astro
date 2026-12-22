@@ -3,7 +3,7 @@
 // command takes (start → lock → run → tasks → ask), or the `codes` a
 // chapter page names. Every card renders without JavaScript; the script
 // only filters by stage and by typed text.
-import { ERRORS as ALL, STAGES as ALL_STAGES } from './errors'
+import { cardOf, ERRORS as ALL, STAGES as ALL_STAGES } from './errors'
 
 interface Props {
   codes?: string[]
@@ -68,7 +68,7 @@ const count = (id: string): number => ERRORS.filter((e) => e.stage === id).lengt
           class="vx-ef-item"
           data-ef-item
           data-stage={e.stage}
-          data-text={`${e.code} ${e.means} ${e.sees} ${e.fix}`.toLowerCase()}
+          data-card={JSON.stringify(cardOf(e))}
         >
           <details>
             <summary>
@@ -92,40 +92,33 @@ const count = (id: string): number => ERRORS.filter((e) => e.stage === id).lengt
     }
   </ul>
   <p class="vx-ef-none" hidden data-ef-none>
-    No code matches. Try fewer words, or pick <strong>All</strong>.
+    No code matches. Try fewer words{STAGES.length > 1 && <>, or pick <strong>All</strong></>}.
   </p>
 </div>
 
 <script>
+  import { find, type Card } from './finder'
+
   for (const root of document.querySelectorAll<HTMLElement>('[data-error-finder]')) {
     const query = root.querySelector<HTMLInputElement>('[data-ef-query]')!
     const stages = [...root.querySelectorAll<HTMLButtonElement>('[data-ef-stage]')]
     const items = [...root.querySelectorAll<HTMLElement>('[data-ef-item]')]
     const none = root.querySelector<HTMLElement>('[data-ef-none]')!
+    const cards = new Map(
+      items.map((item): [HTMLElement, Card] => [item, JSON.parse(item.dataset.card!)]),
+    )
     let stage = 'all'
-    const words = (s: string): string[] =>
-      s
-        .toLowerCase()
-        .split(/[^a-z0-9_@#./-]+/)
-        .filter((w) => w.length > 1)
     const apply = (): void => {
-      const q = words(query.value)
-      const hits = new Map(
-        items.map((item) => [item, q.filter((w) => (item.dataset.text ?? '').includes(w)).length]),
-      )
-      // A pasted message has words vx filled in (paths, names): the cards
-      // that hold the most typed words win, if they hold most of them.
       const inStage = items.filter((i) => stage === 'all' || i.dataset.stage === stage)
-      const best = Math.max(0, ...inStage.map((i) => hits.get(i)!))
-      const need = Math.max(1, Math.ceil(q.length * 0.6), best)
-      let shown = 0
+      const codes = find(
+        query.value,
+        inStage.map((i) => cards.get(i)!),
+      )
       for (const item of items) {
-        const ok = inStage.includes(item) && (q.length === 0 || hits.get(item)! >= need)
-        item.hidden = !ok
-        if (ok) shown++
+        item.hidden = !inStage.includes(item) || !codes.includes(cards.get(item)!.code)
       }
-      none.hidden = shown > 0
-      if (q.length > 0 && shown === 1) {
+      none.hidden = codes.length > 0
+      if (query.value.trim() !== '' && codes.length === 1) {
         items.find((i) => !i.hidden)?.querySelector('details')?.setAttribute('open', '')
       }
     }

@@ -245,7 +245,7 @@ it.
   file was restored.
 - The input root holds exactly the files the key hashed.
 - Core keys no package file. So a project's `package.json` is in the root
-  only as a listed input (`@vzn/vx-lockfile` lists it on every cached task).
+  only as a listed input.
 - A file over 1 MiB is hashed as it streams past, and held by path, not its
   bytes.
 - So an action's inputs cost a buffer, not their size, while it waits on
@@ -702,7 +702,7 @@ The answer is the design doc's §7.4 recipe, `exec.remote: 'only'`:
 ```ts
 install: {
   exec: { command: 'bun install --frozen-lockfile', remote: 'only' },
-  inputs: { files: ['package.json', 'bun.lock'] },
+  inputs: { files: ['package.json', 'bun.lock'], workspaceFiles: ['packages/*/package.json'] },
   outputs: { files: ['node_modules/**'] },
   cache: true,
 },
@@ -761,14 +761,11 @@ alike.
 - They read the same on every machine, so they are safe in the action
   identity. They are already in the vx cache key.
 - **`inputs.env`**: the values this machine resolved for those names.
-- They are sent for each name the task's local child would get too (it is
-  also in `exec.env.passThrough`).
+- They are sent for each name the task's local child gets.
 - They are in the vx cache key by definition, so a change to one already
   produces a different action.
-- A name unset here, or one the config only tracks, is left out of the
-  `Command`. So the worker sees what a local run would.
-- Shipping a tracked-only value would run the worker on something a local
-  run never saw, under the same key.
+- A name unset here is left out of the `Command`. So the worker sees what
+  a local run would.
 - A `define` wins over an `inputs.env` entry of the same name: it is the
   more explicit statement of intent.
 

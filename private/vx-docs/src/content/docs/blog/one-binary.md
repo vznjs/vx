@@ -48,7 +48,7 @@ flowchart LR
 ```
 
 You get the prebuilt binary for your platform: Linux (glibc, not
-Alpine's musl) and macOS, x64 and arm64 (Windows under WSL).
+Alpine's musl) and macOS, x64 and arm64.
 
 The GitHub release carries the same binary, so CI can skip the package
 manager. No postinstall, no first-run download. The npm package's `vx`

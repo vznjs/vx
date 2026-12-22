@@ -174,14 +174,17 @@ A task keys every dependency its project declares. List the ones it reads in
 
 The root's dependencies **always** count: the project does not control them.
 
-```ts title="packages/web/vx.config.ts" ins={7}
+```ts title="packages/web/vx.config.ts" ins={9}
 import { defineProject } from '@vzn/vx/config'
 
 export default defineProject({
   tasks: {
     build: {
       exec: { command: 'vite build' },
-      inputs: { files: ['src/**', 'package.json'], external: ['vite', 'clsx'] },
+      inputs: {
+        files: ['src/**', 'public/**', 'index.html', 'vite.config.*', 'package.json'],
+        external: ['vite', 'clsx'],
+      },
       outputs: { files: ['dist/**'] },
       cache: true,
     },

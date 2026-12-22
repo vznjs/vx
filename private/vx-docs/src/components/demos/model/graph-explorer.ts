@@ -146,15 +146,23 @@ export function downstream(graph: Graph, id: string): Set<string> {
 
 /**
  * The picture of `id`'s world: it, everything it waits on and everything
- * that waits on it, in rows. A task sits one row below the lowest task it
+ * that waits on it, in rows; past `max` tasks, the nearest ones, and how
+ * many are `left` out. A task sits one row below the lowest task it
  * waits on, so every edge points down. Edges run from the task waited on
  * to the task that waits.
  */
 export function layers(
   graph: Graph,
   id: string,
-): { rows: string[][]; edges: [from: string, to: string][] } {
-  const nodes = new Set([...upstream(graph, id), id, ...downstream(graph, id)])
+  max = Infinity,
+): { rows: string[][]; edges: [from: string, to: string][]; left: number } {
+  const world = new Set([...upstream(graph, id), id, ...downstream(graph, id)])
+  // Breadth first, so a cut keeps the closest: a set grows while it is read.
+  const nodes = new Set([id])
+  for (const n of nodes) {
+    const next = [...(graph.tasks.get(n)?.deps ?? []), ...(graph.dependents.get(n) ?? [])]
+    for (const d of next) if (nodes.size < max && world.has(d)) nodes.add(d)
+  }
   const depth = new Map<string, number>()
   const at = (n: string): number => {
     const known = depth.get(n)
@@ -171,5 +179,5 @@ export function layers(
   for (const n of nodes) {
     for (const d of graph.tasks.get(n)?.deps ?? []) if (nodes.has(d)) edges.push([d, n])
   }
-  return { rows: rows.filter((r) => r !== undefined), edges }
+  return { rows: rows.filter((r) => r !== undefined), edges, left: world.size - nodes.size }
 }

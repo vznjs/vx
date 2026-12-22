@@ -76,10 +76,10 @@ writeFileSync(at('package.json'), '{"name":"root","private":true,"workspaces":["
 mkdirSync(at('.vx'))
 writeFileSync(at('.vx/workspace.ts'), 'export default {}\n')
 // `conf.mjs` is ignored so a stash conflict never writes markers into it,
-// and so is the lock written from it, so a stash never splits the two.
+// and so are the locks written from it, so a stash never splits them.
 writeFileSync(
   at('.gitignore'),
-  '.vx/cache/\ndist/\nconf.mjs\nstamp.txt\n.vx/projects.lock\n.vx/vx.lock.json\n**/vx.lock.json\n',
+  '.vx/cache/\ndist/\nconf.mjs\nstamp.txt\n.vx/projects.lock\n.vx/dependencies.lock\n.vx/vx.lock.json\n**/vx.lock.json\n',
 )
 writeFileSync(at('conf.mjs'), "export const SUFFIX = 'v1'\n")
 writeFileSync(at('shared/s1'), 'x')

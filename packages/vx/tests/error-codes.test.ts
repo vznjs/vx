@@ -19,15 +19,19 @@ const REAL_BIN = path.resolve(import.meta.dir, '..', 'src', 'bin.ts')
 let root: string
 let bare: string
 let badPolicy: string
+/** Its own workspace: `vx lock` refuses a bad setting, and vx-locked.ts then takes the lock away from any run beside it. */
+let badEnv: string
 /** One workspace per refusal `vx lock` makes: it stops at the first. */
 const refusedByLock: Record<string, string> = {}
 beforeAll(async () => {
   root = await makeWorkspace({ prefix: 'vx-error-codes-' })
-  await addProject(
-    root,
-    'a',
-    `export default { tasks: { build: { exec: { command: 'true' } } } }\n`,
-  )
+  badEnv = await makeWorkspace({ prefix: 'vx-error-codes-env-' })
+  for (const ws of [root, badEnv])
+    await addProject(
+      ws,
+      'a',
+      `export default { tasks: { build: { exec: { command: 'true' } } } }\n`,
+    )
   const out = `inputs: { files: ['in/**'] }, outputs: { files: ['dist/**'] }, cache: true`
   for (const [name, config] of Object.entries({
     cycle: `export default { tasks: {
@@ -64,6 +68,7 @@ afterAll(async () => {
   for (const dir of Object.values(refusedByLock)) await rm(dir, { recursive: true, force: true })
   await rm(bare, { recursive: true, force: true })
   await rm(badPolicy, { recursive: true, force: true })
+  await rm(badEnv, { recursive: true, force: true })
 })
 
 const vx = (args: string[], cwd = root, env: Record<string, string> = {}) =>
@@ -99,10 +104,10 @@ describe('a refusal under --format json', () => {
       refusal(['run', 'build', '--affected=a..b', '--dry', '--format', 'json']),
       refusal(['run', 'build', '--all', '--dry', '--format', 'json'], badPolicy),
       refusal(['run', 'build', '--all', '--cache-policy=disk:r', '--dry', '--format', 'json']),
-      refusal(['run', 'build', '--all', '--dry', '--format', 'json'], root, {
+      refusal(['run', 'build', '--all', '--dry', '--format', 'json'], badEnv, {
         VX_CACHE_POLICY: 'disk:r',
       }),
-      refusal(['run', 'build', '--all', '--dry', '--format', 'json'], root, {
+      refusal(['run', 'build', '--all', '--dry', '--format', 'json'], badEnv, {
         VX_INPUTS_STABILITY_STRATEGY: 'bogus',
       }),
     ])

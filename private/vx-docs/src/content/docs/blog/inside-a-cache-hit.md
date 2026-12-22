@@ -33,13 +33,10 @@ import { defineProject } from '@vzn/vx/config'
 export default defineProject({
   tasks: {
     bundle: {
-      exec: {
-        command: 'vite build',
-        env: { passThrough: ['NODE_ENV'] },
-      },
+      exec: { command: 'vite build' },
       inputs: {
         files: ['src/**'], // required: this project's files
-        env: ['NODE_ENV'], // values folded into the key
+        env: ['NODE_ENV'], // passed, and in the key
         runtime: ['bun --version'], // a command's output, folded in
         workspaceFiles: ['tsconfig.base.json'], // root files, by name
       },

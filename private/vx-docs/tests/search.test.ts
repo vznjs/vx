@@ -38,6 +38,14 @@ describe('search', () => {
     expect(search).toMatch(/mergeIndex:\[\{indexWeight:\.1\b/)
   })
 
+  // Pagefind puts short pages first unless told, so a post that mentions
+  // `--concurrency` came before the page that explains it.
+  it('does not rank a verb page down for being long', () => {
+    const scripts = readdirSync(path.join(DIST, '_astro')).filter((f) => f.endsWith('.js'))
+    const search = scripts.map((f) => read(`_astro/${f}`)).find((s) => s.includes('pageLength'))
+    expect(search).toMatch(/pageLength:\.1\b/)
+  })
+
   it('leaves the conformance page’s case rows out of search', () => {
     const html = readdirSync(path.join(DIST, 'conformance'))
       .filter((d) => !d.includes('.'))

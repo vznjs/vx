@@ -77,6 +77,9 @@ upgrade did.
 ## Frames
 
 Frames are JSON text, each at most 1 MiB of UTF-8 (bytes, not characters).
+A join and its token travel in one request's line and headers, which
+Bun's server takes up to about 16 KB: a longer one fails as HTTP `431`.
+Send a larger `info` in a message after joining.
 
 The relay pushes:
 
@@ -179,7 +182,6 @@ said first in a `{ "close", "error" }` frame:
 | `4406` | no version both speak; the reason names the relay's range                  |
 | `4409` | a second host                                                              |
 | `4410` | a closed session                                                           |
-| `4413` | a join over 1 MiB                                                          |
 | `4502` | the relay could not read the token issuer's keys; retry                    |
 | `4503` | the relay's host refused the session (a plan's limit)                      |
 

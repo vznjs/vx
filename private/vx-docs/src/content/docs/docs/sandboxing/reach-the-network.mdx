@@ -70,8 +70,9 @@ ping: {
 
 A server is never sandboxed: it never exits, so vx could never judge it. Its sandboxed tests reach it with `localhost:<port>`:
 
-```ts mark={10}
+```ts mark={11}
 dev: {
+  dependsOn: ['^build'],
   exec: { command: 'vite --port 5173 --strictPort', persistent: { readyWhen: 'Local:' } },
 },
 e2e: {
@@ -111,7 +112,13 @@ A publish needs the token in `~/.npmrc`, a credential store vx denies by default
 publish: {
   exec: {
     command: 'npm publish',
-    sandbox: { allow: { read: ['.', '~/.npmrc'], network: ['registry.npmjs.org'] } },
+    sandbox: {
+      allow: {
+        read: ['.', '~/.npmrc'],
+        write: ['~/.npm/_cacache/'],
+        network: ['registry.npmjs.org'],
+      },
+    },
   },
 },
 ```

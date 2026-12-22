@@ -145,8 +145,8 @@
 #1a2xb16
 {"cache":true,"dependsOn":["install"],"description":"resize src/assets/blog → public/_img/","exec":{"command":"bun scripts/build-images.ts","sandbox":{"allow":{"read":["**/*"],"systemInfo":["vfs.disk-space"],"write":["public/_img/**"]}}},"inputs":{"files":["scripts/build-images.ts","src/assets/blog/**","package.json"]},"outputs":{"files":["public/_img/**"]}}
 	build.bun.images
-#28u34kh
-{"cache":true,"dependsOn":["install","^site"],"description":"generate src/content/docs from packages/vx/docs, the plugin READMEs and the relay protocol","exec":{"command":"bun scripts/import-docs.ts","sandbox":{"allow":{"read":["**/*"],"systemInfo":["vfs.disk-space"],"write":["src/content/docs/**"]}}},"inputs":{"files":["package.json","scripts/import-docs.ts"]},"outputs":{"files":["src/content/docs/all-features.md","src/content/docs/api.md","src/content/docs/architecture.md","src/content/docs/benchmarks.md","src/content/docs/caching.md","src/content/docs/cli.md","src/content/docs/compare/turbo-nx-support.md","src/content/docs/comparison.md","src/content/docs/execution.md","src/content/docs/flows.md","src/content/docs/optimizations.md","src/content/docs/overview.md","src/content/docs/parity.md","src/content/docs/patterns.md","src/content/docs/schema.md","src/content/docs/security.md","src/content/docs/switchboard.md","src/content/docs/upstream-ledger.md","src/content/docs/modules/**","src/content/docs/design/**","src/content/docs/plugins/**","src/content/docs/cli/**","src/content/docs/schema/**"]}}
+#32ehqwi
+{"cache":true,"dependsOn":["install","^site"],"description":"generate src/content/docs from packages/vx/docs, the plugin READMEs and the relay protocol","exec":{"command":"bun scripts/import-docs.ts","sandbox":{"allow":{"read":["**/*"],"systemInfo":["vfs.disk-space"],"write":["src/content/docs/**"]}}},"inputs":{"files":["package.json","scripts/import-docs.ts","scripts/descriptions.ts"]},"outputs":{"files":["src/content/docs/all-features.md","src/content/docs/api.md","src/content/docs/architecture.md","src/content/docs/benchmarks.md","src/content/docs/caching.md","src/content/docs/cli.md","src/content/docs/compare/turbo-nx-support.md","src/content/docs/comparison.md","src/content/docs/execution.md","src/content/docs/flows.md","src/content/docs/optimizations.md","src/content/docs/overview.md","src/content/docs/parity.md","src/content/docs/patterns.md","src/content/docs/schema.md","src/content/docs/security.md","src/content/docs/switchboard.md","src/content/docs/upstream-ledger.md","src/content/docs/modules/**","src/content/docs/design/**","src/content/docs/plugins/**","src/content/docs/cli/**","src/content/docs/schema/**"]}}
 	build.bun.import
 #1vif3j4
 {"dependsOn":["deploy.*"]}
@@ -697,6 +697,9 @@
 #2y88e3s
 {"dependsOn":["install"],"description":"real/nightly.ts: real repos on native config vs their own tool → real-repos.json","exec":{"command":"bun real/nightly.ts --reps 5 --json real-repos.json","env":{"define":{"BUN_RUNTIME_TRANSPILER_CACHE_PATH":"0"},"passThrough":["VX_NIGHTLY_DIR"]},"timeout":"170m"}}
 	bench.real
+#2azc2lq
+{"dependsOn":["install"],"description":"real/merge-rows.ts: the row each repo’s job measured → real-repos.json","exec":{"command":"bun real/merge-rows.ts real-repos.json real-repos-parts/*/real-repos.json","sandbox":{"allow":{"read":["**/*"],"write":["real-repos.json"]}}}}
+	bench.real.merge
 #gv6l4lk
 {"dependsOn":["@vzn/vx-bench#bench.vx","@vzn/vx-bench#bench.turbo","@vzn/vx-bench#bench.nx","@vzn/vx-bench#bench.vite-task"],"description":"every runner of the head-to-head, the rows the site reads"}
 	bench.site

@@ -22,7 +22,7 @@ catches it:
 
 ```sh frame="terminal"
 $ vx lock
-✓ vx lock  4 project configs → .vx/projects.lock
+✓ vx lock  4 project configs → .vx/projects.lock, .vx/dependencies.lock
 
 $ vx lock --check
 ✓ vx lock --check  up to date (4 projects)
@@ -88,7 +88,7 @@ the first command.
 `vx lock --check --format json` gives the same exit code:
 
 ```json
-{"upToDate":false,"audited":4,"notAudited":0,"problems":["packages/d/vx.config.ts evaluates differently from the lock here — its config, a file it imports, the environment it reads, or a plugin or vx version changed; run 'vx lock'\n  tasks.build.exec.command: \"bun build src/index.ts --outdir dist --minify=false\" → \"bun build src/index.ts --outdir dist --minify=true\""]}
+{"upToDate":false,"audited":4,"notAudited":0,"problems":[{"code":"VX_E_LOCK","message":"packages/d/vx.config.ts evaluates differently from the lock here — its config, a file it imports, the environment it reads, or a plugin or vx version changed; run 'vx lock'\n  tasks.build.exec.command: \"bun build src/index.ts --outdir dist --minify=false\" → \"bun build src/index.ts --outdir dist --minify=true\""}]}
 ```
 
 Same idea as `--frozen-lockfile` in package managers. Reference: [`vx lock`](../../cli/lock/). More at
