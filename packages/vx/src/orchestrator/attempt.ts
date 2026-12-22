@@ -27,10 +27,13 @@ import { isLocalExecutor, localExecutor } from './local-executor.js'
 import { inputFilesOf } from './task-hash.js'
 import { hashArgsOf } from './execute-args.js'
 import {
+  asTrees,
   braceAlternatives,
   normalizeGlob,
   printable,
   span,
+  splitNegations,
+  staticPrefix,
   taskEnvSource,
   UserError,
 } from '../util/index.js'
@@ -411,9 +414,8 @@ async function runAttempt(
     : (args.run.commandWindows?.open(
         node.id,
         node.projectDir,
-        (cfg.outputs?.workspaceFiles?.length ?? 0) > 0
-          ? 'workspace'
-          : commandWriteReach(node, args.run.workspaceRoot),
+        commandWriteReach(node, args.run.workspaceRoot),
+        rootOutputDirs(args.run.workspaceRoot, cfg.outputs?.workspaceFiles),
       ) ?? (() => {}))
   if (!refused) args.run.executing?.(node.id)
   try {
@@ -1003,4 +1005,11 @@ function wroteNone(
       (alt) => !existsSync(path.join(base, normalizeGlob(alt).split('/')[0]!)),
     )
   return outputs.every(([base, g]) => g.startsWith('!') || (named.has(g) && top(base, g)))
+}
+
+/** The folders `outputs.workspaceFiles` can write in; the root itself for a glob with no fixed start. */
+function rootOutputDirs(root: string, globs: readonly string[] | undefined): string[] {
+  return splitNegations(globs ?? []).positive.flatMap((g) =>
+    asTrees([g]).map((t) => path.resolve(root, staticPrefix(t))),
+  )
 }

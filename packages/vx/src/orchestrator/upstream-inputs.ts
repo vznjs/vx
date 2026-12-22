@@ -167,6 +167,8 @@ export class KeyedTasks {
   private walks = 0
   /** The entries this run saved here, for the end sweep (`sweep`). */
   private readonly savedHere: { args: ExecuteArgs; hash: string }[] = []
+  /** Whether any task keys on `inputs.workspaceFiles`. */
+  private readonly readsWorkspace: boolean
   /** Windows opened so far: a `reachedSince` answer stands until another opens. */
   private opens = 0
   /** The tasks that keep their outputs (`outputs.clean: false`), by id. */
@@ -196,14 +198,25 @@ export class KeyedTasks {
     this.cleanAt = new Int32Array(i).fill(-1)
     this.projectOf = Int32Array.from(projectOf)
     this.openedAt = new Int32Array(this.projectIndex.size)
-    windows?.onOpen((dir, reach) => {
+    this.readsWorkspace = [...nodes.values()].some(
+      (n) => (n.config.inputs?.workspaceFiles?.length ?? 0) > 0,
+    )
+    windows?.onOpen((dir, reach, roots) => {
       this.opens++
-      if (reach === 'workspace') {
+      // A task keyed on root files may read any root output, and is asked by
+      // its project's folder only.
+      if (reach === 'workspace' || (roots.length > 0 && this.readsWorkspace)) {
         this.workspaceOpenedAt = this.opens
         return
       }
-      for (const projectDir of this.projectsAt(dir))
-        this.openedAt[this.projectIndex.get(projectDir)!] = this.opens
+      for (const at of reach === 'project' ? [dir, ...roots] : roots)
+        for (const projectDir of this.projectsAt(at))
+          this.openedAt[this.projectIndex.get(projectDir)!] = this.opens
+      for (const root of roots)
+        for (let up = path.dirname(root); up !== path.dirname(up); up = path.dirname(up)) {
+          const i = this.projectIndex.get(up)
+          if (i !== undefined) this.openedAt[i] = this.opens
+        }
     })
   }
 
@@ -428,7 +441,8 @@ export class KeyedTasks {
         answersAt = this.opens
       }
       let r = answers.get(dir)
-      if (r === undefined) answers.set(dir, (r = windows.reachedSince(dir, from, Date.now())))
+      if (r === undefined)
+        answers.set(dir, (r = windows.reachedSince(dir, from, Date.now(), this.readsWorkspace)))
       return r
     }
     // A window opened during an await marks tasks dirty after the walk: walk
