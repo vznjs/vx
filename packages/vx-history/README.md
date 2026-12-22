@@ -82,6 +82,7 @@ The run's one query names them, with its refs and every task hash. `VX_HISTORY_U
 A CI job sends its own token:
 
 - GitHub's OIDC token needs `permissions: id-token: write`, which sets `ACTIONS_ID_TOKEN_REQUEST_URL` and `ACTIONS_ID_TOKEN_REQUEST_TOKEN`.
+- GitHub gives a fork's pull request none. The refusal says so where `GITHUB_EVENT_NAME` is `pull_request` and the file at `GITHUB_EVENT_PATH` names another repository than `GITHUB_REPOSITORY`.
 - On GitLab, name an `id_tokens` entry `VX_HISTORY_TOKEN` with the server's origin as `aud`.
 
 A 5xx or 429 from GitHub's endpoint is asked again up to `retries` times (2 by default). So is a 429, 502, 503 or 504 from the server; a 500 is not, since the server may have counted the upload.

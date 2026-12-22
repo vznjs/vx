@@ -6,6 +6,7 @@
 // server with `READ_ACCESS=public`). A refusal is never swallowed: it is said with the
 // server's status and words.
 
+import { readFileSync } from 'node:fs'
 import type { TaskOutcome } from '@vzn/vx'
 
 /** One task's numbers, as the server folds and answers them. */
@@ -55,6 +56,24 @@ const RETRIES = 2
 export interface Named {
   readonly issuer: string
   readonly repository: string
+}
+
+/**
+ * Whether this GitHub job builds a pull request from a fork: GitHub gives it no
+ * OIDC token, whatever `permissions` say.
+ */
+function forksPull(env: Record<string, string | undefined>): boolean {
+  if (env['GITHUB_EVENT_NAME'] !== 'pull_request' || !env['GITHUB_EVENT_PATH']) return false
+  try {
+    const event = JSON.parse(readFileSync(env['GITHUB_EVENT_PATH'], 'utf8')) as {
+      pull_request?: { head?: { repo?: { full_name?: unknown } | null } }
+    }
+    const head = event.pull_request?.head
+    // A deleted fork's repository is null.
+    return head !== undefined && head.repo?.full_name !== env['GITHUB_REPOSITORY']
+  } catch {
+    return false
+  }
 }
 
 /** Whether this job has a token: GitHub's OIDC endpoint, or GitLab's `VX_HISTORY_TOKEN`. */
@@ -441,7 +460,9 @@ export class HistoryServer {
       const err = await refusal(res, this.hidden)
       const fix =
         this.env['GITHUB_ACTIONS'] === 'true'
-          ? 'give the job `permissions: id-token: write`'
+          ? forksPull(this.env)
+            ? "GitHub gives a fork's pull request none"
+            : 'give the job `permissions: id-token: write`'
           : this.env['GITLAB_CI'] === 'true'
             ? 'name an id_tokens entry VX_HISTORY_TOKEN'
             : 'off CI, a server reads only with READ_ACCESS=public'
