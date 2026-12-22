@@ -85,7 +85,12 @@ export const nx: Adapter = {
         {
           namedInputs: {
             default: ['{projectRoot}/**/*'],
-            ...Object.fromEntries([...taskNames].map((t) => [`${t}-inputs`, ['default']])),
+            ...Object.fromEntries(
+              [...taskNames].flatMap((t) => [
+                [`${t}-inputs`, ['default']],
+                [`${t}-env`, []],
+              ]),
+            ),
           },
           useDaemonProcess: false,
           analytics: false,
@@ -94,21 +99,33 @@ export const nx: Adapter = {
         2,
       ),
     )
+    const keyedUpstream = new Set(
+      Object.values(ws.projects)
+        .flatMap((p) => Object.values(p.tasks ?? {}))
+        .flatMap((spec) => spec.dependsOn ?? [])
+        .filter((d) => d.startsWith('^'))
+        .map((d) => d.slice(1)),
+    )
     for (const [name, p] of Object.entries(ws.projects)) {
       const rel = projectDir(name, p)
       const tasks = Object.entries(p.tasks ?? {})
       const namedInputs = Object.fromEntries(
         tasks
           .filter(([, spec]) => named(spec))
-          .map(([t, spec]) => [
-            `${t}-inputs`,
+          .flatMap(([t, spec]) => [
             [
-              ...(spec.inputs ? spec.inputs.map(rooted) : ['default']),
-              ...(spec.rootInputs ?? []).map(fromRoot),
-              // In the named input, so a dependant's `^<task>-inputs` reaches it too.
-              ...(spec.runtime ?? []).map((r) => ({ runtime: r })),
-              ...(spec.env ?? []).map((e) => ({ env: e })),
+              `${t}-inputs`,
+              [
+                ...(spec.inputs ? spec.inputs.map(rooted) : ['default']),
+                ...(spec.rootInputs ?? []).map(fromRoot),
+                // In the named input, so a dependant's `^<task>-inputs` reaches it too.
+                ...(spec.runtime ?? []).map((r) => ({ runtime: r })),
+              ],
             ],
+            // Named only for a dependant to key: Nx hashes a named input's order.
+            ...(keyedUpstream.has(t)
+              ? [[`${t}-env`, (spec.env ?? []).map((e) => ({ env: e }))]]
+              : []),
           ]),
       )
       const targets = Object.fromEntries(
@@ -131,6 +148,7 @@ export const nx: Adapter = {
               named(spec) ? `${t}-inputs` : 'default',
               // A `^` pattern names no one task, so no one named input: the dependencies' files.
               ...dependencyInputs(spec),
+              ...(spec.env ?? []).map((e) => ({ env: e })),
               // What it reads of its dependencies' builds, as Nx's docs declare it.
               ...((spec.dependsOn ?? []).length > 0 && spec.dependencyInputs !== false
                 ? [{ dependentTasksOutputFiles: '**/*', transitive: true }]
@@ -261,6 +279,6 @@ function dependencyInputs(spec: TaskSpec): string[] {
   if (spec.dependencyInputs === false) return []
   const theirs = (spec.dependsOn ?? [])
     .filter((d) => d.startsWith('^'))
-    .map((d) => (d.includes('*') ? '^default' : `${d}-inputs`))
+    .flatMap((d) => (d.includes('*') ? ['^default'] : [`${d}-inputs`, `${d}-env`]))
   return theirs.length > 0 ? theirs : ['^default']
 }

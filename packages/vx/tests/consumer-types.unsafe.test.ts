@@ -29,7 +29,8 @@ function entries(): string[] {
     for (const [sub, target] of Object.entries(
       pkg.exports as Record<string, string | { types: string }>,
     ))
-      if (sub !== './testing' && typeof target !== 'string') out.push(path.join(ROOT, 'packages', dir, target.types))
+      if (sub !== './testing' && typeof target !== 'string')
+        out.push(path.join(ROOT, 'packages', dir, target.types))
   }
   return out
 }

@@ -43,12 +43,16 @@ it('Turborepo gets each project’s tags, and a file’s permissions in its key'
 
 it('Nx keys a dependant on its dependency’s variables and built files', async () => {
   await nx.configure(dir, ws, () => 'true')
-  expect((await json('packages/lib/project.json')).namedInputs['build-inputs']).toContainEqual({
+  expect((await json('packages/lib/project.json')).namedInputs['build-env']).toContainEqual({
+    env: 'MODE',
+  })
+  expect((await json('packages/lib/project.json')).targets.build.inputs).toContainEqual({
     env: 'MODE',
   })
   expect((await json('packages/app/project.json')).targets.build.inputs).toEqual([
     'build-inputs',
     '^build-inputs',
+    '^build-env',
     { dependentTasksOutputFiles: '**/*', transitive: true },
   ])
 })
