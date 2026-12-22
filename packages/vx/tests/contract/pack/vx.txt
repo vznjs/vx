@@ -312,7 +312,6 @@ src/workspace/plugin-skew.ts
 src/workspace/project-loader.ts
 src/workspace/repo-id.ts
 src/workspace/workspace.ts
-types/cache/archive.d.ts
 types/cache/cache-dir.d.ts
 types/cache/cache.d.ts
 types/cache/checkpointer.d.ts
@@ -328,9 +327,7 @@ types/cache/policy.d.ts
 types/cache/prune.d.ts
 types/cache/remote-lane.d.ts
 types/cache/run-store.d.ts
-types/cache/save.d.ts
 types/cache/store-index.d.ts
-types/cache/tar-stream.d.ts
 types/cache/zstd.d.ts
 types/config.d.ts
 types/exec/env.d.ts
@@ -362,6 +359,10 @@ types/history/metrics.d.ts
 types/history/run-history.d.ts
 types/history/run-id.d.ts
 types/history/run-notes.d.ts
+types/index-db/index-file.d.ts
+types/index-db/index.d.ts
+types/index-db/key-rows.d.ts
+types/index-db/schema.d.ts
 types/index.d.ts
 types/memo/file-hashes.d.ts
 types/memo/fold-memo.d.ts
@@ -377,6 +378,7 @@ types/orchestrator/attempt.d.ts
 types/orchestrator/cached-task.d.ts
 types/orchestrator/command-windows.d.ts
 types/orchestrator/deferred-outputs.d.ts
+types/orchestrator/dependency-closure.d.ts
 types/orchestrator/doctor.d.ts
 types/orchestrator/execute-task.d.ts
 types/orchestrator/fingerprint-watch.d.ts
@@ -458,6 +460,7 @@ types/util/hide-env.d.ts
 types/util/index.d.ts
 types/util/json-position.d.ts
 types/util/memo-parts.d.ts
+types/util/network-fs.d.ts
 types/util/notice.d.ts
 types/util/num.d.ts
 types/util/out-pace.d.ts
@@ -501,6 +504,7 @@ types/workspace/migration.d.ts
 types/workspace/nested-dirs.d.ts
 types/workspace/package-graph.d.ts
 types/workspace/pipeline.d.ts
+types/workspace/plugin-skew.d.ts
 types/workspace/project-loader.d.ts
 types/workspace/repo-id.d.ts
 types/workspace/workspace.d.ts

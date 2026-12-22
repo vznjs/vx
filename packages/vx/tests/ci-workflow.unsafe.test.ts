@@ -31,6 +31,7 @@ interface Job {
   'runs-on'?: string
   permissions?: Record<string, string>
   env?: Record<string, string>
+  strategy?: Record<string, unknown>
   steps?: Step[]
 }
 interface Workflow {

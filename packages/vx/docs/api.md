@@ -235,6 +235,7 @@ export class Cache implements CacheLayer {
   get storeDir(): string | undefined
   get schemaReset(): SchemaReset | null
   get storeReset(): SchemaReset | null
+  get replaced(): readonly string[]
   get memo(): StoreMemo
   key(input: CacheKeyInput): Promise<string>
   async prefetch(_hash: string, _ctx?: CacheGetContext): Promise<boolean>
@@ -365,7 +366,7 @@ export interface CacheLayer {
   share?(hash: string): Promise<boolean>
   shareAs?(hash: string, as: string): Promise<boolean>
   resend?(hash: string): Promise<boolean>
-  uploaded?(hash: string): Promise<boolean | undefined>
+  uploaded?(hash: string): Promise<Uploaded | undefined>
   copyOf?(hash: string): Promise<string | undefined>
   refused?(hash: string): string | undefined
   getMany?(
@@ -2282,8 +2283,7 @@ export const PLUGIN_HOOKS = [
 
 type · `src/cache/plugin-cache.ts`
 
-What a plugin's `ctx.cache` offers. Keys are the plugin's own names; two
-plugins of one package have one name, so they share their entries.
+What a plugin's `ctx.cache` offers. Keys are the plugin's own names.
 
 ```ts
 export interface PluginCache {
@@ -2719,6 +2719,7 @@ export interface RemoteCacheLayer {
   readonly off?: boolean
   open?(ctx: RemoteOpenContext): Promise<void>
   lend?(): Promise<LentAccess | undefined>
+  readonly answerMs?: number | undefined
   has(hash: string): Promise<ArtifactInfo | null>
   hasMany?(hashes: readonly string[]): Promise<Map<string, ArtifactInfo> | null>
   get(
@@ -2727,8 +2728,8 @@ export interface RemoteCacheLayer {
   put(
     hash: string,
     body: Blob,
-    meta: { durationMs: number; replace?: true },
-  ): Promise<void | false | { readonly refused: string }>
+    meta: { durationMs: number; taskId?: string; replace?: true },
+  ): Promise<void | false | 'held' | { readonly refused: string }>
   missing?(hash: string): void
 }
 ```
@@ -3833,7 +3834,7 @@ export interface TaskArtifacts {
   shareAs?(key: string, as: string): Promise<boolean>
   copyOf?(key: string): Promise<string | undefined>
   resend(key: string): Promise<boolean>
-  uploaded?(key: string): Promise<boolean | undefined>
+  uploaded?(key: string): Promise<boolean | 'held' | undefined>
   refused?(key: string): Promise<string | undefined>
 }
 ```

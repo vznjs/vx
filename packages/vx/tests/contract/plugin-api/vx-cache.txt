@@ -24,7 +24,7 @@ export class VxCacheLayer implements RemoteCacheLayer {
     hash: string,
     body: Blob,
     meta: { durationMs: number; taskId?: string; replace?: true },
-  ): Promise<void | false | 'held'>
+  ): Promise<void | false | 'held' | { refused: string }>
 }
 == function hasCiToken (src/index.ts)
 export function hasCiToken(env: Record<string, string | undefined>, lent: boolean): boolean
