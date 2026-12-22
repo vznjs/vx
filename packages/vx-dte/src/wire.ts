@@ -673,6 +673,7 @@ export async function join(
       const timer = setTimeout(done, ms)
       signal?.addEventListener('abort', done)
       waiters.add(done)
+      if (signal?.aborted === true) done()
     })
   /** Down the open socket; one that closes under it is redialed and asked again. */
   const over = async (down: (s: Socket) => Promise<void>, signal?: AbortSignal): Promise<void> => {
