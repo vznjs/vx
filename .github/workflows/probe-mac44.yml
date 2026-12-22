@@ -8,8 +8,8 @@ permissions:
 jobs:
   mac:
     runs-on: ${{ matrix.os }}
-    strategy: { fail-fast: false, matrix: { os: [macos-latest, macos-15-intel], job: [main, fixed] } }
-    timeout-minutes: 55
+    strategy: { fail-fast: false, matrix: { os: [macos-latest], job: [both] } }
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v5
         with: { persist-credentials: false }
@@ -23,6 +23,7 @@ jobs:
       - run: |
           cd mac-probe
           T() { l=$1; shift; echo "::group::$*"; perl -e 'alarm shift; exec @ARGV' "$l" "$@" 2>&1 | tail -c 90000; echo "::endgroup::"; }
-          [ ${{ matrix.job }} = main ] || { git -C .. apply mac-probe/all-mac-trials.patch && echo PATCHED; }
-          T 300 bash mac-bg.sh "$GITHUB_WORKSPACE"; T 300 bash mac-links.sh "$GITHUB_WORKSPACE"
+          V=$GITHUB_WORKSPACE; T 90 bash mac-bg.sh "$V"; T 60 bash links-in-grants.sh "$V"
+          git -C .. apply mac-probe/all-mac-trials.patch && git -C .. apply mac-probe/mac-link-grants.patch && echo PATCHED
+          T 90 bash mac-bg.sh "$V"; T 60 bash links-in-grants.sh "$V"; T 100 bash mac-links.sh "$V"; T 90 bash mac-usertmp2.sh "$V"
         env: { GITHUB_ACTIONS: '', CI: '' }
