@@ -5483,7 +5483,7 @@ vx info
   [2mvx              [0m  [38;2;203;213;225m0.0.0 (/usr/local/bin/vx)[0m
   [2mbun             [0m  [38;2;203;213;225m1.4.5[0m
   [2mgit             [0m  [38;2;203;213;225m2.43.0[0m
-  [2mgit status cache[0m  [38;2;203;213;225mcore.fsmonitor, core.untrackedCache off[0m
+  [2mgit status cache[0m  [38;2;203;213;225mcore.fsmonitor off[0m
   [2mworkspace root  [0m  [38;2;203;213;225m/work/demo[0m
   [2mprojects        [0m  [38;2;203;213;225m2 (6 tasks)[0m
   [2mplugins         [0m  [38;2;203;213;225m1 — @vzn/vx-lockfile (discover, key, fingerprint)[0m
@@ -5491,7 +5491,7 @@ vx info
   [2mmemory          [0m  [38;2;203;213;225m13 GB usable — cgroup limit; the machine has 16 GB[0m
   [2mcache dir       [0m  [38;2;203;213;225m/work/demo/.vx/cache (440 KB, this workspace's run history)[0m
   [2mcache store     [0m  [38;2;203;213;225m~/.cache/vx/stores/97cf846b43fdfb12 (156 KB, shared by this workspace's checkouts)[0m
-  [2mcache versions  [0m  [38;2;203;213;225mkeys vx-cache-v56 · index schema v61[0m
+  [2mcache versions  [0m  [38;2;203;213;225mkeys vx-cache-v57 · index schema v61[0m
   [2mcache entries   [0m  [38;2;203;213;225m4 (1.9 KB)[0m
   [2mtask runs (24h) [0m  [38;2;203;213;225m58 (19 cache hits: 18 up-to-date, 1 restored)[0m
   [2mflaky tasks     [0m  [38;2;203;213;225m1 — @demo/web#test (5 of 13 runs failed on unchanged inputs)[0m
@@ -5514,7 +5514,7 @@ the JSON keeps them absolute.
 | Row                | Says                                                     |
 | ------------------ | -------------------------------------------------------- |
 | `git`              | git's version, or `(not found)`                          |
-| `git status cache` | whether git's two speed-ups for `git status` are on      |
+| `git status cache` | whether git's speed-up for `git status` is on            |
 | `workspace config` | why `.vx/workspace` did not load; only then printed      |
 | `plugins`          | each plugin `.vx/workspace.*` loads here, and its seams  |
 | `workers`          | how many tasks a run starts at once, and why             |
@@ -5540,10 +5540,9 @@ vx info` shows the row a runner sees.
 - vx runs one `git status` per run to find dirty and untracked files.
   On a large tree that walk is the warm run's critical path.
 - Setting `core.fsmonitor`: a daemon that watches the worktree, or a hook it
-  names.
-- Setting `core.untrackedCache`: git keeps a cache of untracked files.
-- Both make `git status` near-free after its first run. Both are off by
-  default.
+  names. Git then skips checking the tracked files. Off by default.
+- Setting `core.untrackedCache`: speeds up a plain `git status`, not the
+  one vx runs, which also asks for ignored files.
 - The row reads each setting as git does: the last value set wins.
 - vx trusts the files that walk calls clean. An fsmonitor that misses an
   event gives a stale hit: leave it off where events can be lost.

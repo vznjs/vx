@@ -4,6 +4,7 @@ import type { InputStability, TaskConfig } from '../config.js'
 import {
   type FoldMemo,
   FILE_HASH_RACY_MS,
+  noticeClockStep,
   racyWindowMs,
   type StampProbe,
   stampGrainMs,
@@ -19,6 +20,7 @@ import {
   type Reached,
   workspaceSpelling,
   committedOutputOids,
+  listInputsAhead,
   filesToken,
   foldHead,
   hashFileSeen,
@@ -253,6 +255,8 @@ async function taskHash(args: ComputeHashArgs): Promise<string> {
       if (rows !== undefined && rows.length > 0) sink!(key, rows)
       return key
     }
+    const ahead = listAhead(args)
+    if (ahead !== undefined) await ahead
     const folds = args.captureInto === undefined ? args.hashCache?.folds : undefined
     const token = folds === undefined ? undefined : filesToken(inputsArgs(args))
     if (folds === undefined || token === undefined) return await derive()
@@ -328,6 +332,8 @@ export async function keyOrDescribe(
   args: ComputeHashArgs,
 ): Promise<{ hash: string; described?: Awaited<ReturnType<typeof describeTaskInputs>> }> {
   if (isKeyless(args.node.config)) return { hash: keylessHash(args.node.id) }
+  const ahead = listAhead(args)
+  if (ahead !== undefined) await ahead
   const folds = args.hashCache?.folds
   const { captureInto: _rows, ...unrowed } = args
   const token = folds === undefined ? undefined : filesToken(inputsArgs(unrowed))
@@ -635,6 +641,7 @@ export async function movedInput(
   commandFrom?: number,
   byBytes?: (file: string, ctimeMs: number) => boolean,
 ): Promise<string | undefined> {
+  noticeClockStep()
   const suspects: InputFact[] = []
   for (const f of facts) {
     let ctimeMs: number
@@ -803,6 +810,8 @@ export async function inputListingOf(
 }> {
   const cfg = args.node.config.inputs
   if (cfg === undefined) return { files: [], added: () => undefined, listings: [] }
+  const ahead = listAhead(args)
+  if (ahead !== undefined) await ahead
   const listedAt = args.gitFilesCache?.enumeratedAtMs ?? keyedAtMs ?? Date.now()
   const { files, workspaceFiles } = cfg
   const resolved = await resolveInputs({
@@ -816,6 +825,16 @@ export async function inputListingOf(
     listings: resolved.listings,
   }
 }
+
+/** `listInputsAhead` for a task's key. */
+const listAhead = (args: ComputeHashArgs): Promise<unknown> | undefined =>
+  listInputsAhead({
+    projectDir: args.node.projectDir,
+    workspaceRoot: args.workspaceRoot,
+    inputs: args.node.config.inputs,
+    ownOutputs: args.node.config.outputs?.files ?? [],
+    gitFilesCache: args.gitFilesCache,
+  })
 
 /** What `resolveInputs` is asked for a task's key. */
 function inputsArgs(args: ComputeHashArgs): ResolveInputsArgs {

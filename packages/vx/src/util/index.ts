@@ -74,6 +74,7 @@ export {
   outputExcluded,
   restorableOutput,
   restorableOutputDir,
+  setProjectRels,
   treeRoot,
   printable,
   hasControl,

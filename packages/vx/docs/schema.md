@@ -1999,6 +1999,8 @@ each path.
   `node_modules`: write `node_modules/**` to make it an output.
 - `.output/**` takes `.output/server/node_modules/**`: a `node_modules`
   under a glob's own literal folder is the build's.
+- `workspaceFiles: ['dist/apps/web/**']` takes the ones under
+  `dist/apps/web` too, as long as no project lies there.
 
 **Project boundaries.**
 

@@ -18,6 +18,10 @@ Pick the vx you run, from `vx --version`. The list keeps only the releases after
 
 <Deeper level="details" title="In the next release">
 
+### Key each file a cached task reads or shares, and no other
+
+Every task runs once more after the upgrade: the cache format is now v57. A committed file under `outputs.workspaceFiles` is part of the key.
+
 ### Drop the migration from Vite Task
 
 `vx-migrate --from vite-task` → removed; a repo with `vite-plus` migrates from its package.json scripts.

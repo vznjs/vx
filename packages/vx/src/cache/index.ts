@@ -61,6 +61,8 @@ export {
   committedFiles,
   committedPastOutputLinks,
   committedOutputOids,
+  listInputsAhead,
+  rootOutputHeads,
   cleanWorkspaceOutputs,
   declaresInput,
   namedIgnoredReach,

@@ -144,6 +144,7 @@ export interface TaskMemo {
     holds?: (files: readonly string[]) => boolean,
   ): Promise<void>
   recordOutputStamps?(hash: string, projectDir: string, workspaceRoot: string): void
+  settleResaved?(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined // memo.md
   stampUnstored?(
     hash: string,
     projectDir: string,
@@ -358,7 +359,7 @@ export interface CacheStats {
 // an unchanged key, or when the container changes); SCHEMA_VERSION
 // gates the SQLite schema, and a bump drops every table — which is why
 // the first run after one says so and names `vx cache clean`.
-export const CACHE_VERSION = 'vx-cache-v56' // key-fold.ts
+export const CACHE_VERSION = 'vx-cache-v57' // key-fold.ts
 // An input gone between its listing and its hash folds as this, never an
 // identity a file has (A-55); absentOr maps ENOENT/ENOTDIR to it.
 export const ABSENT_INPUT = 'absent' // key-fold.ts
@@ -827,7 +828,7 @@ Outputs` additionally refuses when the archive cannot produce an output
 
 ### `CACHE_VERSION` / `SCHEMA_VERSION`
 
-`CACHE_VERSION` is currently `'vx-cache-v56'`; `SCHEMA_VERSION` is
+`CACHE_VERSION` is currently `'vx-cache-v57'`; `SCHEMA_VERSION` is
 `'v61'`. Bump `CACHE_VERSION` when:
 
 - A new field is added to the cache KEY derivation (folded inside
@@ -1389,8 +1390,12 @@ export interface InputListing {
   linked: (rel: string) => boolean // a link to a directory here is an input; a negation counts only if it takes back the tree beneath
   nested: (rel: string) => boolean // inside a nested project
   prefixes: readonly string[] // directories a positive entry reaches, '' for the root
+  below: (rel: string) => boolean // an entry can match below this directory
   literals: readonly string[]
   holdsNone?: (rel: string) => boolean // no untracked path under this directory is an input (its own outputs, or a `!`)
+  git?:
+    | Pick<GitFilesCache, 'underIgnoredOutput' | 'knownIgnored' | 'noteIgnored' | 'switchedSince'>
+    | undefined // what the run knows git ignores, and whether it switched branches
 }
 
 // An input file that exists now and that `keyFiles` lacks, or undefined.
@@ -1411,6 +1416,16 @@ export function dirReads(): DirReads
 export function withDirReads<T>(reads: DirReads | undefined, fn: () => T): T
 
 export async function resolveInputs(args: ResolveInputsArgs): Promise<ResolvedInputs>
+// The listings a key is about to ask for, once per partition and off the
+// thread that starts tasks; undefined when the run's own still stand.
+export function listInputsAhead(
+  args: Pick<ResolveInputsArgs, 'projectDir' | 'workspaceRoot' | 'inputs' | 'ownOutputs'> & {
+    gitFilesCache: GitFilesCache | undefined
+  },
+): Promise<unknown> | undefined
+// Where the tasks' `outputs.workspaceFiles` may lie, for the enumeration's
+// pathspecs: a committed file there is in the key. Undefined for anywhere.
+export function rootOutputHeads(tasks: Iterable<TaskConfig>): string[] | undefined
 
 // What a task's files fold to is a function of this token, or undefined (only resolving says).
 export function filesToken(
@@ -2132,6 +2147,7 @@ export function gitPathspecs(
   workspaceRoot: string,
   projectDirs: readonly string[],
   workspaceWide: boolean,
+  beside?: readonly string[], // root-relative paths outside them: where root outputs lie
 ): string[]
 export async function startGitEnumeration(
   workspaceRoot: string,
@@ -2155,7 +2171,11 @@ export async function populateGitFilesCache(
   workspaceWide?: boolean,
 ): Promise<void> // start + apply in one call
 
-export function runGitLsFiles(cwd: string, env?: Record<string, string>): GitLsResult // the synchronous per-project fallback
+export function runGitLsFiles(
+  cwd: string,
+  env?: Record<string, string>,
+  paths?: readonly string[], // only what lies at or under them
+): GitLsResult // the synchronous per-project fallback
 
 // Read off a plain `.git` directory (no location variable or
 // `GIT_INDEX_FILE`, no include, no `.git` file), else one `git rev-parse
