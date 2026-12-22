@@ -13,6 +13,7 @@ def go(name):
   open(w+'/.vx/workspace.ts','w').write("import { sandbox } from '@vzn/vx-sandbox'\nexport default { plugins: [sandbox()] }\n"); open(w+'/p/package.json','w').write('{"name":"p"}')
   open(w+'/package-lock.json','w').write('{"name":"r","lockfileVersion":3,"packages":{}}'); open(w+'/package.json','w').write('{"name":"r","private":true,"workspaces":["p"]}')
   for f,s in FILES.items(): os.makedirs(os.path.dirname(w+'/p/'+f),exist_ok=True); open(w+'/p/'+f,'w').write(s)
+  if name.startswith('next'): sh('rm p/tsconfig.json p/*.ts p/src/*.ts')
   g={'read':['.'],'write':['dist/']}
   for k,v in x.items(): g[k]=g.get(k,[])+v
   def lock(sb):
