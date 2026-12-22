@@ -1414,12 +1414,23 @@ async function flaggedChanges(
   const seen = new Set(changed)
   const out: string[] = []
   let hash: IndexEntry[] = []
+  // A sparse checkout leaves out whole folders: one look a folder, not a file.
+  const goneDirs = new Map<string, boolean>()
+  const goneDir = (dir: string): boolean => {
+    if (dir === '.') return false
+    let gone = goneDirs.get(dir)
+    if (gone === undefined) {
+      gone = goneDir(path.dirname(dir)) || absent(path.join(workspaceRoot, dir))
+      goneDirs.set(dir, gone)
+    }
+    return gone
+  }
   for (const rel of flagged) {
     const entry = byPath.get(rel)
     if (entry === undefined || seen.has(rel)) continue
     // Synchronous: a sparse checkout flags its every absent file, and one
     // awaited stat each was 7 s per 100,000 (a loop of these, 0.15 s).
-    if (absent(path.join(workspaceRoot, rel))) {
+    if (goneDir(path.dirname(rel)) || absent(path.join(workspaceRoot, rel))) {
       if (!entry.skipWorktree) out.push(rel)
     } else if (entry.mode === '120000' || rel.includes('\n')) out.push(rel)
     else hash.push(entry)

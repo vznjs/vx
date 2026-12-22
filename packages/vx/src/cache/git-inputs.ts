@@ -1573,7 +1573,11 @@ function parseLsFilesOutput(
     mtimes: readonly number[]
     indexed: Map<string, { oid: string; size: number; ctime: number; mtime: number }>
   },
+  /** Whether a folder is on disk: a sparse checkout's absent ones hold no input. */
+  onDisk?: (dir: string) => boolean,
 ): GitLsResult {
+  let lastDir = ''
+  let lastGone = false
   const files: string[] = []
   const oids = new Map<string, string>()
   const flagged = new Set<string>()
@@ -1606,6 +1610,18 @@ function parseLsFilesOutput(
     }
     if (end === at) continue
     const head = stageHead(record, at, end)
+    // `S`: skip-worktree. Its files come in a row per folder.
+    if (onDisk !== undefined && head !== undefined && (head.flag === 83 || head.flag === 115)) {
+      const slash = record.lastIndexOf('/', end - 1)
+      if (slash > head.path) {
+        const same = slash - head.path === lastDir.length && record.startsWith(lastDir, head.path)
+        if (!same) {
+          lastDir = record.slice(head.path, slash)
+          lastGone = !onDisk(lastDir)
+        }
+        if (lastGone) continue
+      }
+    }
     const filePath = head === undefined ? record.slice(at, end) : record.slice(head.path, end)
     if (head === undefined && isInstalledPath(filePath)) continue
     // An unmerged path prints once per stage (1, 2, 3), in a row. Listed
@@ -2833,7 +2849,11 @@ export async function startGitEnumeration(
   const gitDir = facts?.commonDir ?? ''
   const ls = await listing
   const parsedLs =
-    ls !== null && ls.exitCode === 0 ? parseLsFilesOutput(ls.stdout, ls.undecodable) : undefined
+    ls !== null && ls.exitCode === 0
+      ? parseLsFilesOutput(ls.stdout, ls.undecodable, undefined, (d) =>
+          existsSync(path.join(workspaceRoot, d)),
+        )
+      : undefined
   const early =
     parsedLs !== undefined &&
     parsedLs.oids.size > 0 &&
