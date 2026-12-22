@@ -335,6 +335,7 @@ export async function buildInputTree(args: {
       throw err
     }
     if (st.isSymbolicLink()) return { kind: 'link' as const, target: await readlink(abs) }
+    if (st.isDirectory()) return { kind: 'dir' as const }
     if (!st.isFile()) return { kind: 'other' as const }
     if (args.readFile === undefined && st.size > HOLD_MAX_BYTES) {
       const streamed = await streamDigest(abs, st.size, args.expected?.get(rel))
@@ -346,6 +347,7 @@ export async function buildInputTree(args: {
   // under them (`shadowed`); an upstream's output read from disk after
   // them, as it is that upstream's own and lands beside theirs.
   const later: (() => void)[] = []
+  const emptyDirs: string[] = []
   for (const [i, rel] of sorted.entries()) {
     const got = reads[i]!
     if (got.kind === 'gone') {
@@ -365,9 +367,11 @@ export async function buildInputTree(args: {
       else place()
       continue
     }
-    if (got.kind === 'other') {
+    if (got.kind === 'dir' || got.kind === 'other') {
       // A keyed file that is now a directory (or a socket) is absent too.
       if (args.expected?.has(rel) === true) moved.push(rel)
+      // An upstream's empty folder: a hit restores it here, so the worker has it.
+      else if (got.kind === 'dir') emptyDirs.push(rel)
       continue
     }
     // The owner-execute bit is what REAPI models; group/other add nothing a
@@ -445,7 +449,7 @@ export async function buildInputTree(args: {
     const { node, leaf } = insertAt(graft.path)
     node.symlinks.set(leaf, { name: leaf, target: graft.target })
   }
-  for (const dir of args.ensureDirs ?? []) {
+  for (const dir of [...(args.ensureDirs ?? []), ...emptyDirs]) {
     if (dir === '') continue
     const parts = dir.split('/')
     let node = root

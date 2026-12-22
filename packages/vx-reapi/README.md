@@ -669,7 +669,7 @@ reapi({
 - Only cacheable tasks are eligible. A task with no `cache: true` has no
   described inputs, so a worker would run it against an empty input root.
 - A cacheable task's root holds its declared input files and its
-  upstreams' declared outputs.
+  upstreams' declared outputs, empty folders included.
 - An upstream with no `cache` runs on this machine and leaves no record, so
   its outputs ship from this disk.
 - A file it writes outside its declared `outputs` never reaches the worker.

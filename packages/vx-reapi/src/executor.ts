@@ -1136,30 +1136,40 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
       try {
         for (let reuploaded = false; ; reuploaded = true) {
           if (req.signal?.aborted === true) throw new Error('aborted before Execute')
-          op = await client.execute(
-            actionDigest,
-            {
-              ...(opts.priority === undefined ? {} : { priority: opts.priority }),
-              onOperation: (name) => {
-                operation = name
+          let refused = false
+          op = await client
+            .execute(
+              actionDigest,
+              {
+                ...(opts.priority === undefined ? {} : { priority: opts.priority }),
+                onOperation: (name) => {
+                  operation = name
+                },
+                // Stage transitions are consumed, not printed: they arrive many
+                // times per action and said nothing a reader could act on.
+                onStage: (stage) => {
+                  if (stage.toUpperCase() === 'EXECUTING') armStall()
+                },
               },
-              // Stage transitions are consumed, not printed: they arrive many
-              // times per action and said nothing a reader could act on.
-              onStage: (stage) => {
-                if (stage.toUpperCase() === 'EXECUTING') armStall()
-              },
-            },
-            stop,
-          )
+              stop,
+            )
+            .catch((err: { code?: unknown }) => {
+              // A server that finds the gap before it makes the operation
+              // refuses the call itself, not the ExecuteResponse.
+              if (reuploaded || err.code !== FAILED_PRECONDITION) throw err
+              refused = true
+              return { name: '', done: true }
+            })
           // FAILED_PRECONDITION: inputs the server lacks, evicted since
           // FindMissingBlobs answered (or it answered wrong). The spec's
           // remedy is to upload them and execute again; once, so a server
           // that keeps refusing still fails the task. Without the named
           // violations every input is sent, past FindMissingBlobs.
-          const status = op.error === undefined ? decodeExecuteResponse(op).status : undefined
-          if (reuploaded || status?.code !== FAILED_PRECONDITION) break
+          const status =
+            refused || op.error !== undefined ? undefined : decodeExecuteResponse(op).status
+          if (reuploaded || (!refused && status?.code !== FAILED_PRECONDITION)) break
           operation = ''
-          const named = new Set(status.missing)
+          const named = new Set(status?.missing)
           const again = upload.filter((b) => named.has(b.digest.hash))
           await untilAborted(
             client.uploadBlobs(again.length > 0 ? again : upload, caps.maxBatchBytes, true),
@@ -1372,7 +1382,7 @@ export function reapiExecutor(client: ReapiClient, opts: ReapiExecutorOptions = 
                 ...req.outputs.files
                   .filter(isOutputGlob)
                   .map((g) => (projectRel === '' ? g : `${projectRel}/${g}`)),
-              ].map((g) => normalizeGlob(g))
+              ].map(outputGlob)
               const recorded: DecomposedOutputs = {
                 directories: [],
                 files: (result.output_files ?? []).map((f) => ({
@@ -1651,6 +1661,12 @@ function unwritten(req: ExecuteRequest): Pick<ExecuteResult, 'outputsMissing'> {
 const isOutputGlob = (glob: string): boolean => !glob.startsWith('!')
 
 /**
+ * `dist/` names the folder `dist`. Core's `normalizeGlob` keeps the slash,
+ * which REAPI forbids in an output path, and no path under it matched.
+ */
+const outputGlob = (glob: string): string => normalizeGlob(glob).replace(/\/$/, '')
+
+/**
  * vx declares output GLOBS; REAPI `output_paths` are LITERAL paths. The
  * mapping the design doc prescribes: each glob contributes the deepest
  * literal prefix above its first wildcard (`dist/**` → `dist`,
@@ -1746,7 +1762,7 @@ export function outputPathSets(
   const globs = [
     ...req.outputs.files.filter(isOutputGlob).map(prefix),
     ...req.outputs.workspaceFiles.filter(isOutputGlob).map(rebase),
-  ].map((g) => normalizeGlob(g))
+  ].map(outputGlob)
   const paths = new Set<string>()
   const files = new Set<string>()
   const dirs = new Set<string>()
@@ -1830,7 +1846,7 @@ export async function materialiseOutputs(
       .filter(isOutputGlob)
       .map((g) => (projectRel === '' ? g : `${projectRel}/${g}`)),
     ...(req.outputs?.workspaceFiles ?? []).filter(isOutputGlob),
-  ].map((g) => normalizeGlob(g))
+  ].map(outputGlob)
   const matchers = declared.map((g) => new Bun.Glob(g))
   // Core's restore gate: a `!` take-back, vx's own files and a
   // `node_modules` no glob names are no output either.

@@ -141,6 +141,20 @@ describe('Execute answering FAILED_PRECONDITION', () => {
     expect([outcome, executes, uploadedAfterExecute(calls)]).toEqual(['exit 0', 2, [hash]])
   })
 
+  it('re-uploads and executes again when the call itself is refused', async () => {
+    let executes = 0
+    fake.onExecute = () =>
+      ++executes === 1
+        ? { error: { code: 9, details: 'missing inputs' } }
+        : { response: { result: { exit_code: 0 } } }
+    const { outcome, calls } = await run()
+    expect([outcome, executes, uploadedAfterExecute(calls).length]).toEqual(['exit 0', 2, 6])
+    fake.onExecute = () => ({ error: { code: 9, details: 'missing inputs' } })
+    const again = await run()
+    expect(again.outcome).toContain('9 FAILED_PRECONDITION: missing inputs')
+    expect(again.calls.filter((c) => c.method === 'Execute')).toHaveLength(2)
+  })
+
   it('fails the task when the second Execute is refused the same way', async () => {
     fake.onExecute = () => ({ response: { status: { code: 9, message: 'missing inputs' } } })
     const { outcome, calls } = await run()

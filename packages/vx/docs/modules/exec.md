@@ -660,7 +660,7 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   a symlink's target string, own outputs excluded), `env` (declared names + resolved values, `undefined` for an unset name), `runtime` /
   `workspaceRuntime` (command + the output that was folded — a toolchain
   expectation a worker must reproduce), `upstream` (dependency task ids +
-  cache keys + each one's declared `outputs`, workspace-relative — already
+  cache keys + each one's declared `outputs` (empty folders too), workspace-relative — already
   restored on disk before this task runs, so an input-shipping executor can
   put them in the input root; a non-cacheable dependency's are its declared
   outputs found on disk, and a cacheable one with no local cache entry has
