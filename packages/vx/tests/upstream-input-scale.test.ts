@@ -13,8 +13,9 @@ import { afterEach, expect, it, spyOn } from 'bun:test'
 import { addedInput, type InputListing } from '../src/cache/index.js'
 import type { TaskNode } from '../src/graph/index.js'
 import { commandWindows } from '../src/orchestrator/command-windows.js'
-import type { ExecuteArgs } from '../src/orchestrator/execute-task.js'
+import type { ExecuteArgs, RunContext } from '../src/orchestrator/execute-task.js'
 import { KeyedTasks } from '../src/orchestrator/upstream-inputs.js'
+import type { Logger } from '../src/report/index.js'
 
 let root: string | undefined
 afterEach(async () => {
@@ -307,4 +308,55 @@ it('a command window costs its projects, not each of their tasks', async () => {
   const last = { node: nodes.get('p#t1')!, run: hashed, executor: {} } as unknown as ExecuteArgs
   windows.open('p#t1', dir, 'project')
   expect(await keyed.moved(last)).toBeDefined()
+})
+
+it('a file moved mid-run costs the end sweep one walk, not one per saved entry', async () => {
+  root = await mkdtemp(path.join(os.tmpdir(), 'vx-scale-'))
+  const N = 400
+  const MOVED = N - 3
+  const nodes = new Map<string, TaskNode>()
+  const file = (i: number) => path.join(root!, `p${i}`, 'src/a')
+  for (let i = 0; i < N; i++) {
+    await mkdir(path.dirname(file(i)), { recursive: true })
+    writeFileSync(file(i), 'A\n')
+    nodes.set(`p${i}#build`, {
+      id: `p${i}#build`,
+      projectName: `p${i}`,
+      projectDir: path.join(root, `p${i}`),
+      taskName: 'build',
+      config: { exec: { command: 'true' }, inputs: { files: ['src/**'] }, outputs: { files: [] } },
+      deps: i === 0 ? [] : [`p${i - 1}#build`],
+      requested: false,
+    } as unknown as TaskNode)
+  }
+  const discarded: string[] = []
+  const run = {
+    workspaceRoot: root,
+    cacheDir: root,
+    cache: {
+      memo: { hashFile: async (f: string) => readFileSync(f, 'utf8').trim() },
+      discard: async (hash: string) => void discarded.push(hash),
+    },
+  }
+  const keyed = new KeyedTasks(nodes, 0, 0)
+  for (let i = 0; i < N; i++) {
+    const args = { node: nodes.get(`p${i}#build`)!, run, executor: {} } as unknown as ExecuteArgs
+    const since = fs.lstatSync(file(i)).ctimeMs
+    keyed.dispatched(args)
+    keyed.ran(args, { facts: [{ path: file(i), digest: 'A', since }] }, since + 1)
+    keyed.saved(args, `h${i}`)
+  }
+  await Bun.sleep(20)
+  writeFileSync(file(MOVED), 'B\n')
+  const log = { warn: () => {}, info: () => {}, status: () => {} } as unknown as Logger
+  // A set per entry, filled with its whole closure: N² / 2 adds on this chain.
+  const adds = spyOn(Set.prototype, 'add')
+  try {
+    const removed = await keyed.sweep(run as unknown as RunContext, log)
+    expect([...removed]).toEqual([`p${N - 2}#build`, `p${N - 1}#build`])
+    expect(adds.mock.calls.length).toBeLessThan(10 * N)
+  } finally {
+    adds.mockRestore()
+  }
+  expect(discarded).toEqual([`h${N - 2}`, `h${N - 1}`])
 })
