@@ -4971,7 +4971,7 @@ bare version because this is a machine surface, and the prose goes in
 the rendered row only), `git`, `gitStatusCache`, `workspaceRoot`,
 `projects`, `tasks`,
 `plugins` (`[{ name, seams }]`, the seams in `PLUGIN_HOOKS` order),
-`workers` (`{ count, source, cores, cpuQuota }`), `memory`
+`workers` (`{ count, source, plugin, cores, cpuQuota }`), `memory`
 (`{ usableBytes, totalBytes, cgroupLimitBytes }`), `cacheDir`,
 `cacheVersion`, `schemaVersion`, `cacheEntries`, `cacheBytes`,
 `settings` (`{ [path]: { value, source, plugin? } }`; source `plugin`, with its

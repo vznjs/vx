@@ -1406,6 +1406,7 @@ export function addedInput(
 export interface DirReads {
   readonly stats: Map<string, Stats | undefined>
   readonly entries: Map<string, Dirent[]>
+  readonly behind: Map<string, Promise<number>> // what a link leads to → the newest write behind it
 }
 export function dirReads(): DirReads
 export function withDirReads<T>(reads: DirReads | undefined, fn: () => T): T
