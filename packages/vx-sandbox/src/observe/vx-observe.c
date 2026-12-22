@@ -65,7 +65,7 @@ enum {
   NR_read = 0, NR_write = 1, NR_close = 3, NR_ioctl = 16, NR_pipe2 = 293, NR_clone = 56,
   NR_execve = 59, NR_ptrace = 101, NR_exit = 60, NR_geteuid = 107, NR_getrandom = 318, NR_tkill = 200, NR_rt_sigaction = 13, NR_chdir = 80, NR_statx = 332, NR_newfstatat = 262, NR_stat = 4, NR_lstat = 6, NR_statfs = 137, NR_exit_group = 231, NR_wait4 = 61, NR_kill = 62, NR_tgkill = 234, NR_getpid = 39, NR_getrusage = 98,
   NR_prctl = 157, NR_seccomp = 317, NR_process_vm_readv = 310, NR_readlinkat = 267,
-  NR_faccessat = 269, NR_faccessat2 = 439, NR_ppoll = 271, NR_rt_sigprocmask = 14,
+  NR_faccessat = 269, NR_faccessat2 = 439, NR_ppoll = 271, NR_rt_sigprocmask = 14, NR_rt_sigpending = 127,
   NR_signalfd4 = 289, NR_fcntl = 72, NR_openat = 257, NR_openat2 = 437,
   NR_unlinkat = 263, NR_mkdirat = 258, NR_mknodat = 259, NR_symlinkat = 266, NR_linkat = 265,
   NR_renameat = 264, NR_renameat2 = 316, NR_fchmodat = 268, NR_fchmodat2 = 452,
@@ -83,7 +83,7 @@ enum {
   NR_read = 63, NR_write = 64, NR_close = 57, NR_ioctl = 29, NR_pipe2 = 59, NR_clone = 220,
   NR_execve = 221, NR_ptrace = 117, NR_exit = 93, NR_geteuid = 175, NR_getrandom = 278, NR_tkill = 130, NR_rt_sigaction = 134, NR_chdir = 49, NR_statx = 291, NR_newfstatat = 79, NR_statfs = 43, NR_exit_group = 94, NR_wait4 = 260, NR_kill = 129, NR_tgkill = 131, NR_getpid = 172, NR_getrusage = 165,
   NR_prctl = 167, NR_seccomp = 277, NR_process_vm_readv = 270, NR_readlinkat = 78,
-  NR_faccessat = 48, NR_faccessat2 = 439, NR_ppoll = 73, NR_rt_sigprocmask = 135,
+  NR_faccessat = 48, NR_faccessat2 = 439, NR_ppoll = 73, NR_rt_sigprocmask = 135, NR_rt_sigpending = 136,
   NR_signalfd4 = 74, NR_fcntl = 25, NR_openat = 56, NR_openat2 = 437,
   NR_unlinkat = 35, NR_mkdirat = 34, NR_mknodat = 33, NR_symlinkat = 36, NR_linkat = 37,
   NR_renameat = 38, NR_renameat2 = 276, NR_fchmodat = 53, NR_fchmodat2 = 452,
@@ -1091,8 +1091,9 @@ static void used_cpu(void) {
 /* Exit as the command did: of its signal, so the shell reads the same status. */
 static void leave(int status) {
   if ((status & 0x7f) != 0) {
-    u64 none = 0;
-    S4(NR_rt_sigprocmask, 2, &none, 0, 8);
+    /* That one alone: another pending here would end us in its place. */
+    u64 others = ~(1ul << ((status & 0x7f) - 1));
+    S4(NR_rt_sigprocmask, 2, &others, 0, 8);
     S2(NR_kill, S0(NR_getpid), status & 0x7f);
     S1(NR_exit_group, 128 + (status & 0x7f));
   }
@@ -1111,6 +1112,9 @@ static void leave(int status) {
  * Every signal is blocked in the first two: vx signals the command's
  * process group, which holds all three, and the status reported must be
  * the command's own. The command gets its mask back before its exec.
+ * One that lands before the command is forked is pending here alone, and
+ * was lost: this process sends it on before the command's exec is let
+ * through.
  */
 static void main_(int argc, char **argv, char **envp) {
   if (argc < 4) fail("usage: vx-observe <fd> <reads: 0|1> <program> [args...]");
@@ -1134,13 +1138,20 @@ static void main_(int argc, char **argv, char **envp) {
 
   u64 all = ~0ul, old = 0;
   S4(NR_rt_sigprocmask, 2, &all, &old, 8);
-  int up[2];
-  if (S2(NR_pipe2, up, O_CLOEXEC) < 0) fail("cannot make a pipe");
+  int up[2], go[2];
+  if (S2(NR_pipe2, up, O_CLOEXEC) < 0 || S2(NR_pipe2, go, O_CLOEXEC) < 0) fail("cannot make a pipe");
   long supervisor = S5(NR_clone, SIGCHLD, 0, 0, 0, 0);
   if (supervisor < 0) fail("cannot fork");
   if (supervisor != 0) {
-    int said[2] = {0, 0};
+    int said[2] = {0, 0}, command = 0;
     S1(NR_close, up[1]);
+    if (S3(NR_read, up[0], &command, sizeof command) == (long)sizeof command) {
+      u64 early = 0;
+      S2(NR_rt_sigpending, &early, 8);
+      for (int sig = 1; sig < 32; sig++)
+        if (early & (1ul << (sig - 1))) S2(NR_kill, command, sig);
+      S3(NR_write, go[1], &command, 1);
+    }
     /* No status: the supervisor died, and the command went unobserved. */
     if (S3(NR_read, up[0], said, sizeof said) < (long)sizeof said[0]) fail("the supervisor ended before the command");
     if (said[1] == ENOSPC) fail("the report could not be written: no space left on device");
@@ -1148,6 +1159,7 @@ static void main_(int argc, char **argv, char **envp) {
     leave(said[0]);
   }
   S1(NR_close, up[0]);
+  S1(NR_close, go[1]);
 
   /* Orphans come to the supervisor, not to the namespace's init, so it stays their ancestor. */
   S5(NR_prctl, PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0);
@@ -1160,6 +1172,8 @@ static void main_(int argc, char **argv, char **envp) {
   long child = S5(NR_clone, CLONE_FILES | SIGCHLD, 0, 0, 0, 0);
   if (child < 0) fail("cannot fork");
   if (child == 0) command(tell[1], argv + 3, envp, &old);
+  int forked = (int)child;
+  S3(NR_write, up[1], &forked, sizeof forked);
   /* The write end is the child's too until its exec: both ends close after the answer. */
   int listener = -1, sent[2] = {-1, 0};
   struct pollfd first[2] = {{tell[0], POLLIN, 0}, {signals, POLLIN, 0}};
@@ -1178,6 +1192,8 @@ static void main_(int argc, char **argv, char **envp) {
     }
   }
   if (listener < 0) fail("the command sent no listener");
+  S3(NR_read, go[0], &forked, 1);
+  S1(NR_close, go[0]);
   S1(NR_close, tell[0]);
   S1(NR_close, tell[1]);
   /* Hand over on the caller's CPU (6.6): a call costs a fifth of a wake-up
