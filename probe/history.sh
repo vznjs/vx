@@ -19,6 +19,7 @@ while read -r c <&3; do i=$((i+1))
  sig=$(git ls-files -s '*package.json' '*lock*' .npmrc .yarnrc.yml pnpm-workspace.yaml | sha1sum)
  if [ "$sig" != "$last" ]; then case $pm in yarn) yarn install --immutable;; pnpm) pnpm install --frozen-lockfile;; npm) npm ci || npm install --no-audit --no-fund;; esac > "$OUT/install$i.log" 2>&1 || { echo "$i install failed"; tail -5 "$OUT/install$i.log"; }; last=$sig; fi
  mkdir -p node_modules/@vzn; for l in vx vx-migrate vx-lockfile; do rm -rf "node_modules/@vzn/$l"; ln -s "$GITHUB_WORKSPACE/packages/$l" "node_modules/@vzn/$l"; done
+ mkdir -p node_modules/.bin; ln -sf "$GITHUB_WORKSPACE/packages/vx-migrate/src/nx-exec.cjs" node_modules/.bin/nx-exec
  $VX lock > "$OUT/lock$i.log" 2>&1 || { echo "$i lock refused"; tail -8 "$OUT/lock$i.log" | cut -c1-300; continue; }
  timeout 1500 $VX run $TASKS "${args[@]}" > "$OUT/warm$i.log" 2>&1; r=$?
  echo "$i $(git log -1 --format='%h %s' | cut -c1-70) | exit $r |$(sum "$OUT/warm$i.log")"
