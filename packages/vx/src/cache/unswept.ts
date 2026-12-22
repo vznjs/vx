@@ -26,14 +26,13 @@ export function unsweptElsewhere(ix: StoreIndex, row: RunRow): boolean {
   return row.unswept === 1 && row.run_id !== ix.runId
 }
 
-/** In each save's transaction, as any one may roll back: the first names the run. */
+/** In a save's transaction, until one commits (`flushIndex` sets `marked`): any may roll back. */
 export function markUnswept(ix: StoreIndex): void {
   const { sweeps } = ix
-  if (sweeps === undefined || ix.runId === undefined) return
+  if (sweeps === undefined || sweeps.marked || ix.runId === undefined) return
   ix.db
     .query('INSERT INTO store_meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING')
     .run(UNSWEPT_PREFIX + ix.runId, JSON.stringify({ root: sweeps.root, sinceMs: sweeps.sinceMs }))
-  sweeps.marked = true
 }
 
 export function swept(ix: StoreIndex): void {
@@ -74,7 +73,7 @@ export function unsweptOf(
 
 /** The run that saved them left no record of its own: its name is worth nothing. */
 export function passSwept(ix: StoreIndex, hashes: readonly string[]): void {
-  if (hashes.length === 0) return
+  if (hashes.length === 0 || !ix.write) return
   ix.db
     .query('UPDATE entries SET run_id = NULL WHERE hash IN (SELECT value FROM json_each(?))')
     .run(JSON.stringify(hashes))

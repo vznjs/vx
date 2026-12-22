@@ -28,7 +28,7 @@ beforeEach(async () => {
   // Reads lib's source while the edit stands.
   await addProject(root, 'app', {
     config: `export default { tasks: { build: { dependsOn: ['^build'], ${O},
-      exec: { command: 'mkdir -p dist; touch ran; while [ -e ../../hold ]; do sleep 0.02; done; cat ../lib/src/a > dist/o' } } } }`,
+      exec: { command: 'mkdir -p dist; touch ran; while [ -e ../../hold ]; do sleep 0.02; done; cat ../lib/src/* > dist/o' } } } }`,
     files: { me: '1\n' },
   })
   await addProject(root, 'slow', {
@@ -59,7 +59,7 @@ const run = async (cwd: string): Promise<string> => {
   return r.text
 }
 /** A run of both that has saved `app` and is still at `slow`. */
-async function savedNotEnded(edit: boolean): Promise<Bun.Subprocess> {
+async function savedNotEnded(edit: boolean, file = 'a'): Promise<Bun.Subprocess> {
   await writeFile(at('stay'), '')
   await writeFile(at('hold'), '')
   const proc = Bun.spawn([process.execPath, BIN, 'run', 'build', '--all'], {
@@ -72,7 +72,7 @@ async function savedNotEnded(edit: boolean): Promise<Bun.Subprocess> {
     await Bun.sleep(5)
   await Bun.sleep(400)
   // Behind the save's own look at it: lib is another task's, looked at when the run ends.
-  if (edit) await writeFile(at('packages/lib/src/a'), 'EDIT\n')
+  if (edit) await writeFile(at(`packages/lib/src/${file}`), 'EDIT\n')
   await rm(at('hold'))
   while (!existsSync(at('packages/app/dist/o'))) await Bun.sleep(5)
   await Bun.sleep(700)
@@ -88,6 +88,13 @@ const kill = async (proc: Bun.Subprocess): Promise<void> => {
 it('a killed run leaves no build of an edit undone since', async () => {
   await kill(await savedNotEnded(true))
   await writeFile(at('packages/lib/src/a'), 'one\n')
+  await run(root)
+  expect(await readFile(at('packages/app/dist/o'), 'utf8')).toBe('one\n')
+}, 30_000)
+
+it('a killed run leaves no build of a file added and gone since', async () => {
+  await kill(await savedNotEnded(true, 'b'))
+  await rm(at('packages/lib/src/b'))
   await run(root)
   expect(await readFile(at('packages/app/dist/o'), 'utf8')).toBe('one\n')
 }, 30_000)

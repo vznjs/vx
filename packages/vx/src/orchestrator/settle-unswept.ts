@@ -1,7 +1,14 @@
-import { lstat } from 'node:fs/promises'
+import { lstat, readdir } from 'node:fs/promises'
+import path from 'node:path'
 import type { Cache } from '../cache/index.js'
 import type { TaskNode } from '../graph/index.js'
-import { outputMatcher, relPosix } from '../util/index.js'
+import {
+  braceAlternatives,
+  isLiteralPattern,
+  outputMatcher,
+  relPosix,
+  staticPrefix,
+} from '../util/index.js'
 import { outputHeld, outputPath } from './input-recheck.js'
 import { type StableKey, topoOrder } from './stable-keys.js'
 import { type ComputeHashArgs, describeTaskInputs } from './task-hash.js'
@@ -86,6 +93,7 @@ async function inputWrittenSince(
     .filter((n) => n.projectName === node.projectName)
     .flatMap((n) => n.config.outputs?.files ?? [])
   const output = outputMatcher(outputs)
+  if (await folderWrittenSince(args, node, since, output)) return true
   for (const { path, behindCtimes } of facts) {
     if (output(relPosix(node.projectDir, path))) continue
     const st = await lstat(path).catch(() => undefined)
@@ -94,6 +102,53 @@ async function inputWrittenSince(
       for (const at of behindCtimes.values()) if (at >= since) return true
   }
   return false
+}
+
+/**
+ * A file its globs would have taken, added while that run went and gone again,
+ * leaves only its folder's time: a folder there was a change in counts as one.
+ */
+async function folderWrittenSince(
+  args: SettleArgs,
+  node: TaskNode,
+  since: number,
+  output: (rel: string) => boolean,
+): Promise<boolean> {
+  const { files = [], workspaceFiles = [] } = node.config.inputs ?? {}
+  const nested = new Set(args.nestedDirsByProject.get(node.projectName))
+  const stack: string[] = []
+  for (const [root, globs] of [
+    [node.projectDir, files],
+    [args.workspaceRoot, workspaceFiles],
+  ] as const)
+    for (const glob of globs.flatMap(braceAlternatives)) {
+      if (glob.startsWith('!')) continue
+      const abs = path.join(root, isLiteralPattern(glob) ? glob : staticPrefix(glob))
+      const st = await lstat(abs).catch(() => undefined)
+      if (st?.isDirectory() === true) stack.push(abs)
+      // Not there now: the folder above it knows whether it was.
+      else if (st === undefined) stack.push(await nearestFolder(abs))
+    }
+  const seen = new Set<string>()
+  while (stack.length > 0) {
+    const dir = stack.pop()!
+    if (seen.has(dir) || nested.has(dir)) continue
+    seen.add(dir)
+    if (output(`${relPosix(node.projectDir, dir)}/x`)) continue
+    const st = await lstat(dir).catch(() => undefined)
+    if (st === undefined || st.ctimeMs >= since) return true
+    for (const e of await readdir(dir, { withFileTypes: true }).catch(() => []))
+      if (e.isDirectory() && e.name !== 'node_modules' && e.name !== '.git' && e.name !== '.vx')
+        stack.push(path.join(dir, e.name))
+  }
+  return false
+}
+
+async function nearestFolder(abs: string): Promise<string> {
+  for (let dir = path.dirname(abs); ; dir = path.dirname(dir)) {
+    const st = await lstat(dir).catch(() => undefined)
+    if (st !== undefined || path.dirname(dir) === dir) return dir
+  }
 }
 
 async function outputMoved(

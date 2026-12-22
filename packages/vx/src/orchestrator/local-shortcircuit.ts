@@ -206,7 +206,11 @@ export async function startLocalShortCircuit(args: ShortCircuitArgs): Promise<Sh
   // graph — the probes parallelize at the run's concurrency.
   // A layer with a batched `get` answers every probe in a couple of
   // queries; the pool below is for layers without one.
-  await args.settle?.(candidates)
+  try {
+    await args.settle?.(candidates)
+  } catch {
+    // Not looked at: they stay a miss, as any other run finds them.
+  }
   if (args.cache.getMany !== undefined) {
     try {
       const endProbe = span('probe')
