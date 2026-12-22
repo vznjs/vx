@@ -309,8 +309,9 @@ on:
     branches: [main]
 
 # A newer push to a pull request cancels its older run, and its workers.
+# Every other run is a group of its own: each commit gets its result.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -330,7 +331,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-      - run: bun install --frozen-lockfile --filter './'
+      # Every project: vx lock --check reads their configs, and a pull request
+      # from a fork or Dependabot, which gets no OIDC token, runs its tasks here.
+      - run: bun install --frozen-lockfile
       - run: bun vx lock --check
       # Name the tasks in both quotes, as 'build test --affected' and
       # 'build test --all': with none named, vx fails, listing them.
@@ -341,7 +344,8 @@ jobs:
 workers' below. Then it prints what is left to do:
 
 - a relay that admits them (its `ALLOW`, and how to deploy one)
-- a shared remote cache
+- a shared remote cache, with `github()` from `@vzn/vx-ci` beside it: it
+  tells the cache which branch a pull request reads
 - the commit
 
 What `vx dte init` writes:
@@ -362,8 +366,17 @@ What `vx dte init` writes:
   one, as `pnpm exec` does.
 - Yarn works too, but Bun reads no Plug'n'Play, so a Yarn workspace sets
   `nodeLinker: node-modules`.
-- `--dry` prints the files. A file you changed is kept unless you pass
-  `--force`.
+- With `sandbox()` declared, each machine that runs tasks gets its install
+  step, `npx @vzn/vx-sandbox install`.
+- `ci.yml` runs on a push to your default branch (`baseBranch`, else
+  `origin/HEAD`'s), each commit in a run of its own.
+- A pull request from a fork or from Dependabot gets no OIDC token from
+  GitHub, so its tasks run in `ci.yml`'s own job.
+- `--dry` prints the files. Run `vx dte init` again after changing the
+  sizes: in a file you changed it writes only the sizes. `--force` replaces
+  your changes too.
+- GitHub starts `vx-worker.yml` only once it is on the default branch: merge
+  it there first.
 
 A worker's job is its setup and one command, `vx dte worker`:
 
@@ -379,7 +392,7 @@ For the sizes above:
 # .github/workflows/vx-worker.yml
 # Written by vx dte init from dte() in .vx/workspace.ts: the workers of a
 # DTE run, which github() dispatches once per size. After changing the
-# sizes, run vx dte init --force.
+# sizes, run vx dte init again: it changes only their runners here.
 name: vx-worker
 
 on:
@@ -437,7 +450,8 @@ You need one pipeline file. Your `vx` job is the orchestrator.
   of workers it asks of a size.
 - It triggers with the job's own `CI_JOB_TOKEN`, so no worker starts before
   the run and no token is stored.
-- Each size's job is a matrix of `max` slots (`VX_DTE_SLOT`).
+- Each size's job is a matrix of `max` slots (`VX_DTE_SLOT`), which its
+  `rules` read. That needs GitLab 19.0 or later.
 - That pipeline runs only the slots the wave names (`VX_DTE_PICK`), at the
   run's commit.
 - Each slot takes its name from `VX_DTE_IDS`.
@@ -497,7 +511,7 @@ vx:
   id_tokens: { VX_DTE_TOKEN: { aud: https://relay.example.com } }
   before_script:
     - command -v git || (apt-get update -qq && apt-get install -qq -y --no-install-recommends git)
-    - bun install --frozen-lockfile --filter './'
+    - bun install --frozen-lockfile
   script:
     - bun vx lock --check
     - bun vx run $VX_TASKS

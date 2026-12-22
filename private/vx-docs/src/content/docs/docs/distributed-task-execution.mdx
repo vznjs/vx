@@ -152,7 +152,7 @@ mac: {
 
 ### GitLab
 
-`gitlab()` triggers a pipeline of your `.gitlab-ci.yml` for each wave of workers, with the job's own `CI_JOB_TOKEN`. `vx dte init` writes the file.
+`gitlab()` triggers a pipeline of your `.gitlab-ci.yml` for each wave of workers, with the job's own `CI_JOB_TOKEN`. `vx dte init` writes the file, which needs GitLab 19.0 or later.
 
 ```ts title=".vx/workspace.ts"
 dte({
@@ -267,7 +267,7 @@ With `github()` or `gitlab()`, every CI job that may ask for a token distributes
 | `exec.worker` | runs only on that worker type. An unknown type stops the run before any task starts |
 | `exec.platforms` | runs only on a machine of one of these platforms |
 | `exec.remote: false` | still runs on a worker: no task runs on your CI job |
-| `exec.sandbox` | the same sandbox, built on the worker |
+| `exec.sandbox` | the same sandbox, built on the worker, which [installs it first](../sandboxing/sandbox-on-ci/) |
 | `exec.timeout` | counts from the task's start on its worker, not from the wait |
 
 </Deeper>

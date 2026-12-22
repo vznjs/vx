@@ -3,7 +3,7 @@
 // Each adapter writes its own (`DteAdapter.init`); one that starts workers
 // on this machine (`docker()`) needs none.
 
-import { existsSync, lstatSync, readlinkSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, readlinkSync } from 'node:fs'
 import { mkdir, open, readFile, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { UserError, type Platform } from '@vzn/vx'
@@ -30,6 +30,12 @@ export interface DteSetup {
   }[]
   /** The workspace's package manager, by its lockfile. */
   readonly manager: PackageManager
+  /** `manager` is pnpm and no `package.json` field names its version. */
+  readonly unversioned?: boolean
+  /** The repository's default branch; absent, `main`. */
+  readonly branch?: string
+  /** The workspace declares `sandbox()`: a machine that runs tasks installs what it needs first. */
+  readonly sandbox?: boolean
   /** The tasks a push to the default branch runs (with `--all`) and a change request runs (with `--affected`), space separated; '' is none named yet, so the run fails until they are. */
   readonly tasks: { readonly main: string; readonly change: string }
   /** `owner/repo` (a GitLab project's full path) of the `origin` remote, if it has one. */
@@ -42,31 +48,74 @@ export interface DteSetup {
 export interface DteInit {
   readonly files: Readonly<Record<string, string>>
   readonly next: readonly string[]
+  /** Brings the sizes in a file its owner changed up to date, and nothing else: the new text, or undefined when they are not found. */
+  readonly sizes?: Readonly<Record<string, (had: string) => string | undefined>>
+}
+
+/** What `ssh` calls `name`: a name of the user's own SSH config is no server's. */
+function sshHost(name: string): string {
+  let host = name
+  if (/^\w[\w.-]*$/.test(name)) {
+    try {
+      const r = Bun.spawnSync(['ssh', '-G', name], {
+        env: process.env,
+        stdin: 'ignore',
+        stderr: 'ignore',
+      })
+      host = /^hostname (\S+)$/m.exec(r.stdout.toString())?.[1] ?? name
+    } catch {
+      // quiet: no ssh here, so the name as written
+    }
+  }
+  // GitLab.com's SSH over port 443.
+  return host === 'altssh.gitlab.com' ? 'gitlab.com' : host
 }
 
 /** `owner/repo` of the `origin` remote and its host: what the relay's ALLOW names. */
 export function originOf(root: string): { repository?: string; host?: string } {
-  const r = Bun.spawnSync(['git', 'config', '--get', 'remote.origin.url'], { cwd: root })
+  // `get-url`, not the config's value: `url.<base>.insteadOf` counts.
+  const r = Bun.spawnSync(['git', 'remote', 'get-url', 'origin'], { cwd: root })
   // No credential reaches the written files: a query (`?private_token=`)
   // is dropped, and a URL's userinfo ends at its last `@` (a password may hold one).
   const url = (r.exitCode === 0 ? r.stdout.toString().trim() : '').replace(/[?#].*$/s, '')
-  const m = /[:/]([^:]+?\/[^/]+?)(?:\.git)?\/?$/.exec(url.replace(/^[a-z+]+:\/\/[^/]+\//, '/'))
   // An https URL's port is its issuer's; an ssh one's is not.
-  const host =
-    /^https?:\/\/(?:[^/]*@)?([^/]+)/.exec(url)?.[1] ??
-    /^[a-z+]+:\/\/(?:[^/]*@)?([^/:]+)/.exec(url)?.[1] ??
-    /^(?:[^@/:]*@)?([^/:]+):/.exec(url)?.[1]
+  const web = /^https?:\/\/(?:[^/]*@)?([^/]+)\/(.+)$/.exec(url)
+  const ssh =
+    /^(?:git\+)?ssh:\/\/(?:[^/]*@)?([^/:]+)(?::\d*)?\/(.+)$/.exec(url) ??
+    /^(?:[^@/:]*@)?([^/:]+):(?!\/\/)(.+)$/.exec(url)
+  const m = web ?? ssh
+  // A path or a file:// URL is a copy on this machine: it names no server.
+  if (m === null) return {}
+  const repository = m[2]!.replace(/^\/+|\/+$/g, '').replace(/\.git$/, '')
   return {
-    ...(m?.[1] === undefined ? {} : { repository: m[1] }),
-    ...(host === undefined ? {} : { host }),
+    ...(repository.includes('/') ? { repository } : {}),
+    host: web === null ? sshHost(m[1]!) : m[1]!,
   }
+}
+
+/** The default branch: `named` (`baseBranch`), else `origin/HEAD`'s, else the first there is of `main` and `master`. */
+export function defaultBranchOf(root: string, named: string | undefined): string {
+  if (named !== undefined) return named
+  const git = (...args: string[]): string =>
+    Bun.spawnSync(['git', ...args], { cwd: root, stderr: 'ignore' }).stdout.toString()
+  const head = git('symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD').trim()
+  if (head.startsWith('origin/')) return head.slice('origin/'.length)
+  const refs = ['origin/main', 'origin/master', 'main', 'master']
+  const full = (ref: string): string => `refs/${ref.includes('/') ? 'remotes' : 'heads'}/${ref}`
+  const have = new Set(git('for-each-ref', '--format=%(refname)', ...refs.map(full)).split('\n'))
+  return refs.find((ref) => have.has(full(ref)))?.replace('origin/', '') ?? 'main'
 }
 
 const SITE = 'https://vznjs.github.io/vx/docs'
 const RELAY_DOCS = 'https://vznjs.github.io/vx/docs/relay/'
 
 /** What is left after the files: a relay that lets them in, a shared cache, a commit. */
-function nextSteps(relay: string | undefined, allow: string, files: readonly string[]): string[] {
+function nextSteps(
+  relay: string | undefined,
+  allow: string,
+  files: readonly string[],
+  ci: 'github' | 'gitlab',
+): string[] {
   return [
     '',
     'Next:',
@@ -78,7 +127,13 @@ function nextSteps(relay: string | undefined, allow: string, files: readonly str
       ? ["     Then name it in .vx/workspace.ts: dte({ relay: 'https://<your relay>' })"]
       : []),
     `  2. A remote cache the run and the workers share: workers hand back outputs only through it. ${SITE}/remote-cache/`,
+    `     Beside it, ${ci}() from @vzn/vx-ci: it tells the cache which branch a pull or merge request reads.`,
     `  3. Commit ${files.join(', ')}, .vx/workspace.ts and the lock (vx lock), and push.`,
+    ...(ci === 'github'
+      ? [
+          `     Merge ${path.basename(files.at(-1)!)} to the default branch first: GitHub starts a workflow only once it is there.`,
+        ]
+      : []),
     `  How a run spreads over workers: ${SITE}/distributed-task-execution/`,
   ]
 }
@@ -129,6 +184,21 @@ export function managerOf(root: string): PackageManager {
   )
 }
 
+/** A pnpm workspace whose root `package.json` names no pnpm, which pnpm/action-setup then refuses. */
+export function unversionedPnpm(root: string): boolean {
+  if (managerOf(root) !== 'pnpm') return false
+  try {
+    const p = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')) as {
+      packageManager?: unknown
+      devEngines?: { packageManager?: unknown }
+    }
+    return p.packageManager === undefined && p.devEngines?.packageManager === undefined
+  } catch {
+    // quiet: no readable package.json names nothing
+    return true
+  }
+}
+
 /** The frozen install a fresh runner does, as shell lines. */
 function installLines(manager: PackageManager): readonly string[] {
   if (manager === 'bun') return ['bun install --frozen-lockfile']
@@ -145,9 +215,13 @@ function installLines(manager: PackageManager): readonly string[] {
  */
 const VX = 'bun vx'
 
+/** How each written file starts. */
+const WRITTEN = '# Written by vx dte init'
+
 /**
  * Writes what `init` returned. A file that exists with other bytes is kept
- * (a step its owner added, such as a cache restore) unless `force`.
+ * (a step its owner added, such as a cache restore) unless `force`, but for
+ * its sizes; one vx did not write is refused, once the rest is written.
  */
 export async function writeInit(
   root: string,
@@ -156,6 +230,7 @@ export async function writeInit(
   out: (line: string) => void,
 ): Promise<number> {
   const kept: string[] = []
+  const refused: string[] = []
   // A repo can carry `ci.yml -> /anywhere`: refused before any write, as
   // core's own writers do (`writeNoFollow`).
   for (const rel of Object.keys(init.files)) {
@@ -175,19 +250,32 @@ export async function writeInit(
       continue
     }
     if (had !== undefined && !force) {
-      kept.push(rel)
+      // Changed since vx wrote it, it is its owner's: only its sizes follow dte().
+      const sized = init.sizes?.[rel]?.(had)
+      if (sized !== undefined && sized !== had) {
+        await replace(at, sized)
+        out(`vx dte init: wrote the sizes in ${rel}`)
+      }
+      if (sized === text) continue
+      if (had.startsWith(WRITTEN) && (init.sizes?.[rel] === undefined || sized !== undefined))
+        kept.push(rel)
+      else refused.push(rel)
       continue
     }
     await mkdir(path.dirname(at), { recursive: true })
     await replace(at, text)
     out(`vx dte init: wrote ${rel}`)
   }
-  if (kept.length > 0) {
+  if (kept.length > 0)
+    out(
+      `vx dte init: kept your changes in ${kept.join(', ')}: compare with vx dte init --dry, or overwrite with --force`,
+    )
+  for (const line of init.next) out(line)
+  if (refused.length > 0) {
     throw new UserError(
-      `vx dte init: ${kept.join(', ')} already exists with other contents: compare it with vx dte init --dry, or overwrite it with --force`,
+      `vx dte init: ${refused.join(', ')} already exists with other contents: compare it with vx dte init --dry, or overwrite it with --force`,
     )
   }
-  for (const line of init.next) out(line)
   return 0
 }
 
@@ -235,9 +323,11 @@ const RUNNERS: Record<Platform, string> = {
 /** The workers' workflow: what `dispatch` sends, as `vx dte worker` reads it. */
 export function githubInit(options: GithubOptions, setup: DteSetup): DteInit {
   const workflow = options.workflow ?? 'vx-worker.yml'
+  const branch = setup.branch ?? 'main'
   const runners = Object.fromEntries(
     setup.sizes.map((s) => [s.name, s.runsOn ?? RUNNERS[s.platform ?? 'linux-x64']]),
   )
+  const runsOn = `runs-on: \${{ fromJSON('${JSON.stringify(runners)}')[inputs.size] }}`
   // A workspace in a subdirectory: CI files live at the repository's root,
   // and their commands run in the workspace.
   const inDir =
@@ -249,14 +339,15 @@ export function githubInit(options: GithubOptions, setup: DteSetup): DteInit {
       ? [pnpmAction(setup.dir)]
       : [
           '      # Every project: only pnpm selects by a git diff, as',
-          '      # `pnpm install --frozen-lockfile --filter "...[origin/main]"`',
-          '      # (fetch origin/main first: the checkout is one commit).',
+          `      # \`pnpm install --frozen-lockfile --filter "...[origin/${branch}]"\``,
+          `      # (fetch origin/${branch} first: the checkout is one commit).`,
         ]),
     ...installLines(setup.manager).map((l) => `      - run: ${l}`),
+    ...(setup.sandbox === true ? [`      - run: ${SANDBOX}`] : []),
   ]
   const text = `# Written by vx dte init from dte() in .vx/workspace.ts: the workers of a
 # DTE run, which github() dispatches once per size. After changing the
-# sizes, run vx dte init --force.
+# sizes, run vx dte init again: it changes only their runners here.
 name: vx-worker
 
 on:
@@ -284,7 +375,7 @@ jobs:
       id-token: write
       # A worker of a run that is over cancels its own run.
       actions: write
-    runs-on: \${{ fromJSON('${JSON.stringify(runners)}')[inputs.size] }}
+    ${runsOn}
     timeout-minutes: 30
 ${inDir}    strategy:
       fail-fast: false
@@ -303,7 +394,7 @@ ${install.join('\n')}
       - run: ${VX} dte worker
 `
   const named = setup.tasks.main !== '' && setup.tasks.change !== ''
-  const run = `# Written by vx dte init: the run. main and a merge queue run every task;
+  const run = `# Written by vx dte init: the run. ${branch} and a merge queue run every task;
 # a pull request runs what it changed and its dependents. This job only
 # orchestrates: every task runs on a worker (${workflow}).
 name: ci
@@ -312,11 +403,12 @@ on:
   pull_request:
   merge_group:
   push:
-    branches: [main]
+    branches: [${/^[\w./-]+$/.test(branch) ? branch : quoted(branch)}]
 
 # A newer push to a pull request cancels its older run, and its workers.
+# Every other run is a group of its own: each commit gets its result.
 concurrency:
-  group: ci-\${{ github.event.pull_request.number || github.ref }}
+  group: ci-\${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: \${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -336,7 +428,20 @@ ${inDir}    permissions:
       - uses: ${CHECKOUT}
         with: { persist-credentials: false }
       - uses: ${SETUP_BUN}
-${rootInstall(setup.manager, setup.dir).join('\n')}
+${[
+  ...(setup.manager === 'pnpm' ? [pnpmAction(setup.dir)] : []),
+  // The root's packages alone would do for vx and its plugins, but a config
+  // may import any package, and a run with no OIDC token runs its tasks here.
+  '      # Every project: vx lock --check reads their configs, and a pull request',
+  '      # from a fork or Dependabot, which gets no OIDC token, runs its tasks here.',
+  ...installLines(setup.manager).map((l) => `      - run: ${l}`),
+  ...(setup.sandbox === true
+    ? [
+        `      - run: ${SANDBOX}`,
+        "        if: github.event.pull_request.head.repo.fork || github.actor == 'dependabot[bot]'",
+      ]
+    : []),
+].join('\n')}
       - run: ${VX} lock --check
 ${
   named
@@ -348,15 +453,32 @@ ${
 `
   const repo = setup.repository ?? '<owner>/<repo>'
   const files = { '.github/workflows/ci.yml': run, [`.github/workflows/${workflow}`]: text }
+  const next = nextSteps(
+    setup.relay,
+    `${GITHUB_ISSUER}:${repo}:ci.yml ${GITHUB_ISSUER}:${repo}:${workflow}`,
+    Object.keys(files),
+    'github',
+  )
+  if (setup.unversioned === true)
+    next.splice(
+      -1,
+      0,
+      '  4. Name your pnpm in package.json, as "packageManager": "pnpm@<version>" (pnpm --version): pnpm/action-setup needs it.',
+    )
   return {
     files,
-    next: nextSteps(
-      setup.relay,
-      `${GITHUB_ISSUER}:${repo}:ci.yml ${GITHUB_ISSUER}:${repo}:${workflow}`,
-      Object.keys(files),
-    ),
+    next,
+    sizes: {
+      [`.github/workflows/${workflow}`]: (had) => {
+        const line = /runs-on: \$\{\{ fromJSON\('[^'\n]*'\)\[inputs\.size\] \}\}/
+        return line.test(had) ? had.replace(line, () => runsOn) : undefined
+      },
+    },
   }
 }
+
+/** What a sandboxed task needs of its machine. */
+const SANDBOX = 'npx @vzn/vx-sandbox install'
 
 /** A YAML single-quoted string, as oxfmt writes one. */
 function quoted(s: string): string {
@@ -369,15 +491,6 @@ function both(tasks: string, flag: string): string {
 }
 
 const GITHUB_ISSUER = 'https://token.actions.githubusercontent.com'
-
-/** The run's job needs vx and the plugins only: no task runs there. */
-function rootInstall(manager: DteSetup['manager'], dir: string): string[] {
-  if (manager === 'bun') return ["      - run: bun install --frozen-lockfile --filter './'"]
-  return [
-    ...(manager === 'pnpm' ? [pnpmAction(dir)] : []),
-    ...installLines(manager).map((l) => `      - run: ${l}`),
-  ]
-}
 
 /** pnpm's setup step, which reads the pnpm version from the workspace's `package.json`. */
 function pnpmAction(dir: string): string {
@@ -412,7 +525,11 @@ export function gitlabInit(options: GitlabOptions, setup: DteSetup): DteInit {
     setup.manager === 'bun'
       ? 'oven/bun:1.4.5@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18'
       : 'node:22.23.4@sha256:18a6d90fd60542269850c80ca03b29b1d9b14d6b221ac7ee8e35b0d33ef904bd'
-  const root = setup.manager === 'bun' ? ["bun install --frozen-lockfile --filter './'"] : install
+  // oven/bun has no npx.
+  const boxed =
+    setup.sandbox === true
+      ? [setup.manager === 'bun' ? SANDBOX.replace('npx', 'bunx') : SANDBOX]
+      : []
   const lines = (l: readonly string[]): string => l.map((x) => `    - ${x}`).join('\n')
   // A workspace in a subdirectory: the job's commands run in it.
   const cd = setup.dir === '' ? [] : [`cd ${quoted(setup.dir)}`]
@@ -469,7 +586,7 @@ vx:
       variables: { VX_TASKS: '${both(setup.tasks.main, '--all')}' }
   id_tokens: { VX_DTE_TOKEN: { aud: ${relay} } }
   before_script:
-${lines([git, ...cd, ...root])}
+${lines([git, ...cd, ...install])}
   script:
     - ${VX} lock --check
     - ${VX} run $VX_TASKS
@@ -482,13 +599,14 @@ ${lines([git, ...cd, ...root])}
 ${lines([git])}
     - git fetch -q --depth 1 origin $VX_DTE_SHA
     - git checkout -q FETCH_HEAD
-${lines([...cd, ...install])}
+${lines([...cd, ...install, ...boxed])}
   script: [${VX} dte worker]
 ${workers.join('')}`.replace(/\n+$/, '\n')
   const next = nextSteps(
     relay,
     `https://${setup.host ?? 'gitlab.com'}:${setup.repository ?? '<group>/<project>'}:.gitlab-ci.yml`,
     ['.gitlab-ci.yml'],
+    'gitlab',
   )
   // A project made since GitLab 17.7 lets no one set them: every trigger is refused.
   next.splice(
@@ -496,5 +614,31 @@ ${workers.join('')}`.replace(/\n+$/, '\n')
     0,
     '  4. In Settings > CI/CD > Variables: set "Minimum role to use pipeline variables" to Developer: each pipeline the run triggers takes its workers\' variables.',
   )
-  return { files: { '.gitlab-ci.yml': ci }, next }
+  return {
+    files: { '.gitlab-ci.yml': ci },
+    next,
+    sizes: { '.gitlab-ci.yml': (had) => gitlabSizes(had, workers) },
+  }
+}
+
+/** `had` with a job for each of `jobs`' sizes: one there keeps its owner's lines but for its slots, one of no size goes. */
+function gitlabSizes(had: string, jobs: readonly string[]): string | undefined {
+  const slots = /^ *- VX_DTE_SLOT: .*$/m
+  // A size's job: its key at the line's start, and the indented or empty lines below.
+  const job = /^('vx-worker .*'):\n(?:(?: .*)?\n)*/gm
+  const text = had.endsWith('\n') ? had : `${had}\n`
+  const there = new Map([...text.matchAll(job)].map((m) => [m[1]!, m[0].trimEnd()]))
+  if (there.size === 0) return undefined
+  const now = jobs.map((j) => {
+    const own = there.get(/^'vx-worker .*'(?=:)/m.exec(j)![0])
+    return own === undefined ? j.trim() : own.replace(slots, () => slots.exec(j)![0])
+  })
+  let first = true
+  return text
+    .replace(job, () => {
+      const put = first ? `${now.join('\n\n')}\n\n` : ''
+      first = false
+      return put
+    })
+    .replace(/\n+$/, '\n')
 }

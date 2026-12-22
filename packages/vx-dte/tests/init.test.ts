@@ -84,8 +84,11 @@ it('github() writes the workers workflow: the inputs it dispatches, a runner per
   // A merge queue's run, as .gitlab-ci.yml runs a merge train's: without
   // the trigger a queue that requires ci waited on a check never started.
   expect(run).toContain('on:\n  pull_request:\n  merge_group:\n  push:\n')
-  // No task runs on the orchestrator: vx and the plugins only.
-  expect(run).toContain("      - run: bun install --frozen-lockfile --filter './'\n")
+  // Every project: the root alone broke `vx lock --check` for a workspace whose configs share a preset package, and
+  // every task of a fork's or Dependabot's pull request, which has no OIDC token and so runs them here.
+  expect(run).toContain(
+    '      - run: bun install --frozen-lockfile\n      - run: bun vx lock --check\n',
+  )
   // The tasks are the user's: none written, so the run fails until named.
   expect(run).toContain(
     "      - run: bun vx run ${{ github.event_name == 'pull_request' && '--affected' || '--all' }}\n",
@@ -278,8 +281,6 @@ it('keeps a workflow its owner changed unless --force, and says when it is up to
   expect(await readFile(path.join(root, WORKFLOW), 'utf8')).toBe('mine\n')
   expect(printed.join('')).toContain('── .github/workflows/vx-worker.yml ──\n')
   expect(await init({ workers: sizes, adapter: github() }, '--force')).toBe(0)
-  // Its header names the rewrite a size change needs: a plain init refuses it.
-  expect(await readFile(path.join(root, WORKFLOW), 'utf8')).toContain('run vx dte init --force')
   printed = []
   expect(await init({ workers: sizes, adapter: github() })).toBe(0)
   expect(printed.join('')).toContain('vx dte init: .github/workflows/vx-worker.yml is up to date')
@@ -313,6 +314,146 @@ for (const [what, existing] of [
   })
 }
 
+// The docs said `--force` after a size change: it wrote ci.yml again too, and the owner's own jobs were gone.
+it('changes only the sizes in a workflow its owner added to', async () => {
+  await writeFile(path.join(root, 'bun.lock'), '')
+  const small = { linux: { machines: { small: sizes.linux.machines.small } } }
+  expect(await init({ workers: small, adapter: github() })).toBe(0)
+  const CI = path.join(root, '.github/workflows/ci.yml')
+  const ci = `${await readFile(CI, 'utf8')}  deploy:\n    needs: vx\n`
+  await writeFile(CI, ci)
+  const mine = '      - run: ./set-up-database.sh\n'
+  await writeFile(
+    path.join(root, WORKFLOW),
+    (await readFile(path.join(root, WORKFLOW), 'utf8')) + mine,
+  )
+  printed = []
+  expect(await init({ workers: sizes, adapter: github() })).toBe(0)
+  expect(await readFile(CI, 'utf8')).toBe(ci)
+  const worker = await readFile(path.join(root, WORKFLOW), 'utf8')
+  expect(worker).toContain('{"linux.small":"ubuntu-latest","linux.mac":"macos-latest"}')
+  expect(worker).toEndWith(mine)
+  expect(printed.join('')).toContain(
+    'vx dte init: wrote the sizes in .github/workflows/vx-worker.yml\n',
+  )
+  expect(printed.join('')).toContain(
+    'kept your changes in .github/workflows/ci.yml, .github/workflows/vx-worker.yml',
+  )
+})
+
+it("changes only the sizes' jobs in a pipeline file its owner added to", async () => {
+  await writeFile(path.join(root, 'bun.lock'), '')
+  const { small, mac } = sizes.linux.machines
+  const relay = 'https://relay.example.com'
+  const machines = { small: { ...small, max: 2 }, old: mac }
+  expect(await init({ relay, workers: { linux: { machines } }, adapter: gitlab() })).toBe(0)
+  const file = path.join(root, '.gitlab-ci.yml')
+  const was = await readFile(file, 'utf8')
+  const before = was.slice(0, was.indexOf("'vx-worker "))
+  const deploy = 'deploy:\n  script: [./deploy.sh]\n'
+  await writeFile(
+    file,
+    `${was.replace(/(\$VX_DTE_SIZE == "linux.small".*\n)/, "$1  tags: ['mine']\n")}\n${deploy}`,
+  )
+  expect(await init({ relay, workers: sizes, adapter: gitlab() })).toBe(0)
+  const ci = await readFile(file, 'utf8')
+  expect(ci).toBe(
+    `${before}'vx-worker linux.small':
+  extends: .vx-worker
+  parallel:
+    matrix:
+      - VX_DTE_SLOT: ['1', '2', '3', '4', '5', '6', '7', '8']
+  rules: [{ if: $VX_DTE_SIZE == "linux.small" && $VX_DTE_SLOT =~ $VX_DTE_PICK }]
+  tags: ['mine']
+
+'vx-worker linux.mac':
+  extends: .vx-worker
+  parallel:
+    matrix:
+      - VX_DTE_SLOT: ['1', '2']
+  rules: [{ if: $VX_DTE_SIZE == "linux.mac" && $VX_DTE_SLOT =~ $VX_DTE_PICK }]
+
+${deploy}`,
+  )
+})
+
+it('prints what is left to do beside a ci.yml of its owner', async () => {
+  await writeFile(path.join(root, 'bun.lock'), '')
+  await mkdir(path.join(root, '.github/workflows'), { recursive: true })
+  await writeFile(path.join(root, '.github/workflows/ci.yml'), 'mine\n')
+  await expect(init({ workers: sizes, adapter: github() })).rejects.toThrow(
+    'vx dte init: .github/workflows/ci.yml already exists with other contents',
+  )
+  expect(printed.join('')).toContain('Its ALLOW (a plain var, no secret): ')
+  // GitHub answered 404 to the first pull request's dispatch.
+  expect(printed.join('')).toContain('Merge vx-worker.yml to the default branch first')
+})
+
+it('runs ci.yml on the default branch, each commit in a run of its own', async () => {
+  await writeFile(path.join(root, 'bun.lock'), '')
+  const git = (...args: string[]) => Bun.spawnSync(['git', ...args], { cwd: root })
+  const commit = ['-c', 'user.name=a', '-c', 'user.email=a@b', 'commit', '-q', '--allow-empty']
+  git('init', '-q', '-b', 'master')
+  git(...commit, '-m', 'x')
+  const push = async (options = {}): Promise<string> => {
+    const plugin = dte({ workers: sizes, adapter: github() })
+    await plugin.config!(options as never, {} as never)
+    printed = []
+    await plugin.commands!['dte']!.run(['init', '--dry'], { workspaceRoot: root } as CommandContext)
+    return /branches: .*/.exec(printed.join(''))![0]
+  }
+  expect(await push()).toBe('branches: [master]')
+  git('update-ref', 'refs/remotes/origin/develop', 'HEAD')
+  git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/develop')
+  expect(await push()).toBe('branches: [develop]')
+  expect(await push({ baseBranch: 'trunk' })).toBe('branches: [trunk]')
+  // `github.ref` was one group for main: a third push cancelled the second's waiting run.
+  expect(printed.join('')).toContain(
+    'group: ci-${{ github.event.pull_request.number || github.run_id }}\n',
+  )
+})
+
+it('installs the sandbox where tasks run, for a workspace that declares it', async () => {
+  const setup = {
+    workspaceRoot: root,
+    dir: '',
+    relay: 'https://relay.example.com',
+    sizes: [{ name: 'small', max: 4 }],
+    manager: 'npm',
+    tasks: { main: '', change: '' },
+  } as const
+  const install = 'npx @vzn/vx-sandbox install\n'
+  for (const adapter of [github(), gitlab()])
+    for (const text of Object.values((await adapter.init!(setup)).files))
+      expect(text).not.toContain('sandbox')
+  const gh = (await github().init!({ ...setup, sandbox: true })).files
+  expect(gh[WORKFLOW]).toContain(`      - run: npm ci\n      - run: ${install}`)
+  // The run's own job runs tasks only with no OIDC token.
+  expect(gh['.github/workflows/ci.yml']).toContain(
+    `      - run: ${install}        if: github.event.pull_request.head.repo.fork || github.actor == 'dependabot[bot]'\n`,
+  )
+  const gl = (await gitlab().init!({ ...setup, sandbox: true })).files['.gitlab-ci.yml']!
+  expect(gl).toContain(`    - npm ci\n    - ${install}  script: [bun vx dte worker]\n`)
+  // `sandbox()` in .vx/workspace.ts is what says so.
+  await writeFile(path.join(root, 'bun.lock'), '')
+  const plugin = dte({ workers: sizes, adapter: github() })
+  await plugin.config!({ plugins: [{ name: '@vzn/vx-sandbox' }] } as never, {} as never)
+  await plugin.commands!['dte']!.run(['init', '--dry'], { workspaceRoot: root } as CommandContext)
+  expect(printed.join('')).toContain(install)
+})
+
+it('asks for a pnpm version when package.json names none', async () => {
+  await writeFile(path.join(root, 'pnpm-lock.yaml'), '')
+  const next = 'Name your pnpm in package.json'
+  await writeFile(path.join(root, 'package.json'), '{"name":"ws"}')
+  expect(await init({ workers: sizes, adapter: github() }, '--dry')).toBe(0)
+  expect(printed.join('')).toContain(next)
+  printed = []
+  await writeFile(path.join(root, 'package.json'), '{"packageManager":"pnpm@10.0.0"}')
+  expect(await init({ workers: sizes, adapter: github() }, '--dry')).toBe(0)
+  expect(printed.join('')).not.toContain(next)
+})
+
 it('gitlab() writes one pipeline file: the run, and a job per size only its trigger runs', async () => {
   await writeFile(path.join(root, 'bun.lock'), '')
   const adapter = gitlab({ tags: { 'linux.mac': ['saas-macos-medium-m1'] } })
@@ -321,8 +462,8 @@ it('gitlab() writes one pipeline file: the run, and a job per size only its trig
   const ci = await readFile(path.join(root, '.gitlab-ci.yml'), 'utf8')
   expect(ci).toContain('  id_tokens: { VX_DTE_TOKEN: { aud: https://relay.example.com } }\n')
   expect(ci).toContain('    - if: $CI_PIPELINE_SOURCE == "pipeline" && $VX_DTE_SIZE\n')
-  // No task runs on the orchestrator: vx and the plugins only.
-  expect(ci).toContain("    - bun install --frozen-lockfile --filter './'\n  script:\n")
+  // Every project: `vx lock --check` reads their configs.
+  expect(ci).toContain('    - bun install --frozen-lockfile\n  script:\n')
   expect(ci).toContain("      variables: { VX_TASKS: '--all' }\n")
   expect(ci).toContain('# Name the tasks in the vx job')
   expect(ci).toContain('    - git fetch -q --depth 1 origin $VX_DTE_SHA\n')
@@ -383,15 +524,24 @@ it('gitlab() jobs add git to an image that lacks it, as oven/bun does', async ()
   expect(ci).toMatch(/\n {2}image: oven\/bun:1\.4\.5@sha256:[0-9a-f]{64}\n/)
   const git =
     '    - command -v git || (apt-get update -qq && apt-get install -qq -y --no-install-recommends git)\n'
-  expect(ci).toContain(
-    `  before_script:\n${git}    - bun install --frozen-lockfile --filter './'\n`,
-  )
+  expect(ci).toContain(`  before_script:\n${git}    - bun install --frozen-lockfile\n`)
   expect(ci).toContain(`  before_script:\n${git}    - git fetch -q --depth 1 origin $VX_DTE_SHA\n`)
 })
 
 it("gitlab()'s ALLOW names the origin's GitLab, a self-managed one too", async () => {
   await writeFile(path.join(root, 'bun.lock'), '')
   Bun.spawnSync(['git', 'init', '-q'], { cwd: root })
+  Bun.spawnSync(['git', 'config', 'url.git@gitlab.com:.insteadOf', 'gl:'], { cwd: root })
+  // What `ssh -G` says of a `Host gitlab-work` with `HostName gitlab.com`.
+  const bin = path.join(root, 'bin')
+  await mkdir(bin)
+  await writeFile(
+    path.join(bin, 'ssh'),
+    '#!/bin/sh\nh=$2; [ "$h" = gitlab-work ] && h=gitlab.com\necho "user git"\necho "hostname $h"\n',
+    { mode: 0o755 },
+  )
+  const had = process.env['PATH']
+  process.env['PATH'] = `${bin}:${had}`
   const adapter = gitlab()
   const relay = 'https://relay.example.com'
   for (const [url, allow] of [
@@ -409,6 +559,13 @@ it("gitlab()'s ALLOW names the origin's GitLab, a self-managed one too", async (
       'https://gitlab.example.com:8443:group/app',
     ],
     ['https://gitlab.com/group/app.git?private_token=X#f', 'https://gitlab.com:group/app'],
+    // A name of the user's own SSH config, GitLab's SSH on port 443, a name of git's own config.
+    ['git@gitlab-work:acme/app.git', 'https://gitlab.com:acme/app'],
+    ['ssh://git@altssh.gitlab.com:443/acme/app.git', 'https://gitlab.com:acme/app'],
+    ['gl:acme/app', 'https://gitlab.com:acme/app'],
+    // A copy on this machine names no project.
+    ['/srv/git/app.git', 'https://gitlab.com:<group>/<project>'],
+    ['file:///srv/git/app.git', 'https://gitlab.com:<group>/<project>'],
   ]) {
     Bun.spawnSync(['git', 'remote', 'remove', 'origin'], { cwd: root })
     Bun.spawnSync(['git', 'remote', 'add', 'origin', url!], { cwd: root })
@@ -416,6 +573,7 @@ it("gitlab()'s ALLOW names the origin's GitLab, a self-managed one too", async (
     expect(await init({ relay, workers: sizes, adapter }, '--dry')).toBe(0)
     expect(printed.join('')).toContain(`ALLOW (a plain var, no secret): ${allow}:.gitlab-ci.yml\n`)
   }
+  process.env['PATH'] = had
 })
 
 it('an adapter that starts workers here writes nothing; no lockfile is refused', async () => {

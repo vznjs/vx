@@ -194,7 +194,7 @@ it("writes the controls in GitHub's words as escapes", async () => {
   }
 })
 
-it('says the workflow is not on the branch when GitHub answers 404', async () => {
+it('says the workflow is not on the default branch when GitHub answers 404', async () => {
   const server = Bun.serve({
     port: 0,
     hostname: '127.0.0.1',
@@ -211,7 +211,7 @@ it('says the workflow is not on the branch when GitHub answers 404', async () =>
     void github().spawn(spawn('small#1', 'small', (w) => why.push(w)))
     await Bun.sleep(100)
     expect(why).toEqual([
-      'github(): dispatching vx-worker.yml: 404 {"message":"Not Found"}: .github/workflows/vx-worker.yml is not on feat (vx dte init writes it; commit and push it)',
+      'github(): dispatching vx-worker.yml: 404 {"message":"Not Found"}: GitHub starts .github/workflows/vx-worker.yml only once it is on the default branch: merge it there first (vx dte init writes it)',
     ])
   } finally {
     await server.stop(true)

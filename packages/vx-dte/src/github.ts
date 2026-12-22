@@ -403,7 +403,7 @@ export function github(options: GithubOptions = {}): DteAdapter {
         // GitHub's own words named no fix for the two a first run meets.
         const fix =
           res.status === 404
-            ? `: .github/workflows/${workflow} is not on ${refs[i]} (vx dte init writes it; commit and push it)`
+            ? `: GitHub starts .github/workflows/${workflow} only once it is on the default branch: merge it there first (vx dte init writes it)`
             : res.status === 403
               ? ': the job needs `permissions: actions: write` to start workers, or VX_DTE_RELAY= (empty) in its env to run its own tasks'
               : ''

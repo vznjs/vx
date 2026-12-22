@@ -383,6 +383,9 @@ export function dte(options: DteOptions = {}) {
   let namesCache = false
   // `pipelines.main`'s tasks: what `vx dte init` offers main to run.
   let mainTasks: string | undefined
+  // What else its files follow: the default branch, and whether tasks may be sandboxed.
+  let baseBranch: string | undefined
+  let sandboxed = false
   let peaks: ReadonlyMap<string, TaskResources> = new Map()
   /** `measures.ts`, loaded with the orchestrator: a run that is not distributed loads none of it. */
   let measures: typeof import('./measures.js') | undefined
@@ -472,7 +475,8 @@ export function dte(options: DteOptions = {}) {
       )
       return 0
     }
-    const { askTasks, managerOf, originOf, writeInit } = await import('./init.js')
+    const { askTasks, defaultBranchOf, managerOf, originOf, unversionedPnpm, writeInit } =
+      await import('./init.js')
     // CI reads its files at the repository's root; a workspace in a
     // subdirectory got them in its own, which no CI reads (2026-10-25).
     const git = (arg: string): string =>
@@ -491,6 +495,9 @@ export function dte(options: DteOptions = {}) {
         ...(s.runsOn === undefined ? {} : { runsOn: s.runsOn }),
       })),
       manager: managerOf(root),
+      unversioned: unversionedPnpm(root),
+      branch: defaultBranchOf(root, baseBranch),
+      sandbox: sandboxed,
       tasks: askTasks(mainTasks),
       ...originOf(root),
     })
@@ -590,6 +597,8 @@ export function dte(options: DteOptions = {}) {
       namesCache = workspace.cache?.dir !== undefined
       const main = workspace.pipelines?.['main']?.tasks
       mainTasks = main === undefined || main.length === 0 ? undefined : main.join(' ')
+      baseBranch = process.env['VX_BASE_BRANCH'] || workspace.baseBranch
+      sandboxed = (workspace.plugins ?? []).some((p) => p && p.name === '@vzn/vx-sandbox')
     },
 
     measures(graph) {
