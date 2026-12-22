@@ -25,7 +25,8 @@ export async function outputFiles(
     const wanted = restorableOutput(globs, scope)
     const intoModules = globs.some((g) => g.includes('node_modules'))
     const add = (rel: string) => found.add(base === '' ? rel : `${base}/${rel}`)
-    const walk = async (rel: string): Promise<void> => {
+    /** `below`: under a glob's literal folder, whose own `node_modules` is the build's (`.output/**`). */
+    const walk = async (rel: string, below: boolean): Promise<void> => {
       const at = path.join(root, base, rel)
       const entries = await readdir(at, { withFileTypes: true }).catch(
         async (err: NodeJS.ErrnoException) => {
@@ -44,8 +45,8 @@ export async function outputFiles(
       for (const e of entries) {
         const child = rel === '' ? e.name : `${rel}/${e.name}`
         if (e.isDirectory()) {
-          if (e.name === '.git' || (e.name === 'node_modules' && !intoModules)) continue
-          await walk(child)
+          if (e.name === '.git' || (e.name === 'node_modules' && !intoModules && !below)) continue
+          await walk(child, below)
         } else if ((e.isFile() || e.isSymbolicLink()) && wanted(child)) {
           add(child)
         }
@@ -79,7 +80,7 @@ export async function outputFiles(
     const dirs = outputDirPrefixes(globs.filter((g) => !g.startsWith('!'))) ?? ['']
     // quiet: a base that will not resolve holds no outputs; `lies` refuses it
     const realBase = await realpath(path.join(root, base)).catch(() => undefined)
-    await Promise.all(dirs.map(async (d) => (await lies(realBase, d)) && walk(d)))
+    await Promise.all(dirs.map(async (d) => (await lies(realBase, d)) && walk(d, d !== '')))
   }
   await scan(project, outputs.files, 'project')
   await scan('', outputs.workspaceFiles, 'workspace')
@@ -122,8 +123,8 @@ async function opened(abs: string, act: () => Promise<void>, keepOpen = false): 
  * Remove the directories a clear emptied (`left`: the files it removed) and
  * the empty ones it met, bottom-up, as core's clean does: an entry keeps an
  * empty directory, so one an earlier run left was saved and replayed by every
- * hit. Only strictly below a glob's static root (`dist` for `dist/**`), where
- * the globs could fill it (not a `!` subtree), never in a nested project, never
+ * hit. Only strictly below a glob's static root (`dist` for `dist/**`, the
+ * project for `build-*\/**`), where the globs could fill it (not a `!` subtree), never in a nested project, never
  * one `keep` names (another entry's).
  */
 export async function pruneDirs(
@@ -137,16 +138,17 @@ export async function pruneDirs(
   keepOpen = false,
 ): Promise<void> {
   const roots = (base: string, globs: readonly string[]): string[] => {
-    const dirs = outputDirPrefixes(globs.filter((g) => !g.startsWith('!')))
-    // A glob with no static root (`**/dist/**`) reaches the whole tree: left alone.
-    if (dirs === null || dirs.includes('')) return []
-    return dirs.map((d) => (base === '' ? d : `${base}/${d}`))
+    const named = globs.filter((g) => !g.startsWith('!'))
+    if (named.length === 0) return []
+    const dirs = outputDirPrefixes(named)
+    return (dirs ?? ['']).map((d) => (d === '' ? base : base === '' ? d : `${base}/${d}`))
   }
   const scope = [...roots(project, outputs.files), ...roots('', outputs.workspaceFiles)]
   if (scope.length === 0) return
   const fills = names(project, outputs)
   const prunable = (dir: string): boolean =>
-    scope.some((r) => dir.startsWith(`${r}/`)) &&
+    dir !== '.' &&
+    scope.some((r) => r === '' || dir.startsWith(`${r}/`)) &&
     fills(`${dir}/x`) &&
     !nested.some((n) => dir === n || dir.startsWith(`${n}/`)) &&
     !keep(dir)

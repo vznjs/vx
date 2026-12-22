@@ -152,3 +152,27 @@ it('leaves a read-only folder open after the clear before a run', async () => {
     await fs.chmod(dir, 0o755)
   }
 })
+
+// `.output/server/node_modules` (Nuxt, Nitro) is the build's: left by a failed
+// attempt or an older build, its files were saved as this one's.
+it('names the files of a node_modules under an output’s own folder, never the project’s', async () => {
+  for (const f of ['n/.output/server/node_modules/x/old.js', 'n/node_modules/dep/i.js', 'n/a.js']) {
+    await fs.mkdir(path.dirname(path.join(root, f)), { recursive: true })
+    await fs.writeFile(path.join(root, f), '')
+  }
+  const of = (glob: string) => outputFiles(root, 'n', { files: [glob], workspaceFiles: [] })
+  expect(await of('.output/**')).toEqual(['n/.output/server/node_modules/x/old.js'])
+  expect(await of('**/*.js')).toEqual(['n/a.js'])
+})
+
+// An entry keeps empty folders: an old build's came back with every hit.
+it('prunes what a clear emptied under an output whose first folder is a wildcard', async () => {
+  const at = path.join(root, 'w')
+  for (const d of ['build-web/old', 'src/empty'])
+    await fs.mkdir(path.join(at, d), { recursive: true })
+  const outputs = { files: ['build-*/**'], workspaceFiles: [] }
+  const empty: string[] = []
+  await outputFiles(root, 'w', outputs, empty)
+  await pruneDirs(root, 'w', outputs, [], [], empty, () => false)
+  expect(await fs.readdir(at, { recursive: true })).toEqual(['src', 'src/empty'])
+})
