@@ -3222,8 +3222,11 @@ export function committedOutputOids(
   const named = ws === undefined || ws.length === 0 ? undefined : workspaceMatcher(ws)
   // The changed set is a handful of files beside a task's thousands: each is
   // asked whether it is an own output first, then found among the inputs.
-  for (const [abs, oid] of staged) {
-    if (!abs.startsWith(base)) continue
+  const names = sortedKeys(staged)
+  for (let i = lowerBoundOf(names, base); i < names.length; i++) {
+    const abs = names[i]!
+    if (!abs.startsWith(base)) break
+    const oid = staged.get(abs)!
     const rel = abs.slice(base.length)
     if (!ownOnly(plan, rel) || (plan.isPositive(rel) && !plan.isExcluded(rel))) continue
     if (named?.(relPosix(workspaceRoot, abs), false) === true) continue
@@ -3231,6 +3234,19 @@ export function committedOutputOids(
     ;(out ??= new Map()).set(abs, oid)
   }
   return out
+}
+
+const keysOf = new WeakMap<ReadonlyMap<string, string>, string[]>()
+
+/**
+ * The keys of `map` in order, taken once: 9,000 tasks each looked through
+ * 15,000 changed files. A map that grew or shrank since is taken again.
+ */
+function sortedKeys(map: ReadonlyMap<string, string>): readonly string[] {
+  let keys = keysOf.get(map)
+  if (keys === undefined || keys.length !== map.size)
+    keysOf.set(map, (keys = [...map.keys()].sort()))
+  return keys
 }
 
 /** `FilesPlan.ownOnly`, memoised: asked only of a path `inPlan` refused. */
