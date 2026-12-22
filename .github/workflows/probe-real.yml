@@ -19,8 +19,12 @@ jobs:
       max-parallel: 12
       matrix:
         r:
+          - { name: hono-mw, url: 'https://github.com/honojs/middleware', pm: pnpm, plug: turbo }
+          - { name: payload, url: 'https://github.com/payloadcms/payload', pm: pnpm, plug: turbo }
+          - { name: fumadocs, url: 'https://github.com/fuma-nama/fumadocs', pm: pnpm, plug: turbo }
+          - { name: drizzle, url: 'https://github.com/drizzle-team/drizzle-orm', pm: pnpm, plug: turbo }
+          - { name: liveblocks, url: 'https://github.com/liveblocks/liveblocks', pm: pnpm, plug: turbo }
           - { name: better-auth, url: 'https://github.com/better-auth/better-auth', pm: pnpm, plug: turbo }
-          - { name: solid, url: 'https://github.com/solidjs/solid', pm: pnpm, plug: turbo }
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -36,7 +40,7 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Probe
         env:
-          N: 14
+          N: 60
           EXPLAIN: 1
           NAME: ${{ matrix.r.name }}
           URL: ${{ matrix.r.url }}

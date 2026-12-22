@@ -11,12 +11,15 @@ try { aff = rd('aff.json') } catch (e) { console.log(`${I} aff unreadable: ${Str
 const err = readFileSync(`${OUT}/aff.err`, 'utf8').trim().split('\n')[0] ?? ''
 if (R !== '0') console.log(`${I} ${C.slice(0, 9)} --affected exit ${R}: ${err.slice(0, 200)}`)
 const changed = [...cur.values()].filter((t) => t.cacheStatus !== 'group' && t.hash !== prev.get(t.id)?.hash)
-const less = changed.filter((t) => !aff.has(t.id))
+const less = changed.filter((t) => !aff.has(t.id) && t.cacheStatus !== 'no-cache')
 const needed = new Set<string>()
 const walk = (id: string): void => { for (const d of cur.get(id)?.deps ?? []) if (!needed.has(d)) { needed.add(d); walk(d) } }
 for (const t of changed) walk(t.id)
+// A group or no-op stands for its dependencies: with one of them changed it is needed whole.
+const moved = new Set(changed.map((t) => t.id))
+for (let grew = true; grew; ) { grew = false; for (const t of cur.values()) if (!moved.has(t.id) && (t.hash !== prev.get(t.id)?.hash || t.deps.some((d) => moved.has(d)))) { moved.add(t.id); walk(t.id); grew = true } }
 const more = [...aff.values()].filter((t) => t.cacheStatus !== 'group' && t.hash === prev.get(t.id)?.hash && t.hash !== undefined && !needed.has(t.id))
-const diffKey = [...aff.values()].filter((t) => cur.has(t.id) && cur.get(t.id)!.hash !== t.hash)
+const diffKey = [...aff.values()].filter((t) => cur.has(t.id) && cur.get(t.id)!.hash !== t.hash && t.cacheStatus !== 'no-cache')
 const f = (l: T[]) => `${l.length} (${l.slice(0, 3).map((t) => t.id).join(', ')})`
 console.log(`${I} ${C.slice(0, 9)} of ${cur.size}: key changed ${changed.length}, affected ${aff.size}${less.length ? ` | NOT AFFECTED ${f(less)}` : ''}${more.length ? ` | same key ${f(more)}` : ''}${diffKey.length ? ` | OTHER KEY ${f(diffKey)}` : ''}`)
 
