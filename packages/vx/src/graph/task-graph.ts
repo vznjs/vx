@@ -1927,9 +1927,48 @@ function collide(
 export function outputTakenBack(output: string, negatives: readonly string[]): boolean {
   if (negatives.length === 0) return false
   const neg = asTrees(negatives)
-  return asTrees([output]).every((t) =>
-    neg.some((n) => n === t || covers(n, t) || (isLiteralPattern(t) && taskGlob(n).match(t))),
-  )
+  const taken = (t: string): boolean =>
+    neg.some(
+      (n) =>
+        n === t ||
+        covers(n, t) ||
+        (isLiteralPattern(t)
+          ? // `!**/gen/**` takes back the folder `src/gen` as `!src/gen/**` does.
+            taskGlob(n).match(t) || (n.endsWith('/**') && within(n, `${t}/**`))
+          : within(n, t)),
+    )
+  return braceAlternatives(output).every((alt) => {
+    const trees = asTrees([alt])
+    // `!src/*.gen.ts` over `src/a.gen.ts` means the file.
+    if (namesFile(trees[0]!)) return taken(trees[0]!)
+    return trees.every(taken)
+  })
+}
+
+/** Whether a literal's name ends as a file's does: `a.gen.ts`, not `dist`, `.next` or `v1.2`. */
+function namesFile(glob: string): boolean {
+  return /[^/]\.[a-z][\w-]*$/i.test(glob) && isLiteralPattern(glob)
+}
+
+/** Whether `wide` selects all `narrow` can, segment by segment: a `**` spans any, `*` one, any other only itself. */
+function within(wide: string, narrow: string): boolean {
+  const a = wide.split('/')
+  const b = narrow.split('/')
+  const at = (i: number, j: number): boolean => {
+    if (i === a.length) return j === b.length
+    if (a[i] === '**') {
+      if (i === a.length - 1) return j < b.length
+      return at(i + 1, j) || (j < b.length && at(i, j + 1))
+    }
+    if (j === b.length || b[j] === '**') return false
+    return (
+      (a[i] === '*' ||
+        a[i] === b[j] ||
+        (isLiteralPattern(b[j]!) && taskGlob(a[i]!).match(b[j]!))) &&
+      at(i + 1, j + 1)
+    )
+  }
+  return at(0, 0)
 }
 
 /**
@@ -2445,8 +2484,11 @@ function readsOutputs(
     // `outputsOverlap` reads a literal as a folder an output may write in:
     // `tsconfig.json` met `**\/dist`. A literal that is a file in the
     // reader's own project meets an output only where the output covers it.
+    const file = namesFile(go)
     const meets = (g: string): boolean =>
       outputsOverlap(g, go) &&
+      // Nor does `**\/*.ts` read a `schema.json/` nobody writes.
+      (!file || outputCovers(g, go)) &&
       (field !== 'files' ||
         at !== '' ||
         (writer.at ?? '') !== '' ||

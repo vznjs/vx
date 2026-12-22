@@ -771,3 +771,30 @@ describe('a task whose own outputs take back an input entry whole is always refu
     ).toBeNull()
   })
 })
+
+// A right config could not be locked: only the output's exact text took it back.
+describe('a wildcard exclusion that covers the whole output', () => {
+  const reads = (inputs: string[], output: string) =>
+    refusal({ app: { gen: task(['a'], [output]), build: task(inputs, ['out/**']) } })
+  it.each([
+    [['src/**', '!src/*.gen.ts'], 'src/routes.gen.ts'],
+    [['src/**', '!**/*.gen.ts'], 'src/routes.gen.ts'],
+    [['src/**', '!src/**/*.gen.ts'], 'src/*.gen.ts'],
+    [['src/**', '!src/**/gen/**'], 'src/gen/*.ts'],
+    [['**', '!**/lib/**'], 'lib/**'],
+    [['src/**', '!**/gen/**'], 'src/gen'],
+    // Nothing takes it back: a file named `schema.json` is no folder of `.ts` files.
+    [['**/*.ts'], 'schema.json'],
+  ])('%j over %s passes', (inputs, output) => {
+    expect(reads(inputs, output)).toBeNull()
+  })
+  it.each([
+    [['src/**', '!src/*.txt'], 'src/routes.gen.ts'],
+    [['src/**', '!src/*.gen.ts'], 'src/**/*.gen.ts'],
+    // `lib` may be a folder: its files are still read.
+    [['**', '!li*'], 'lib'],
+    [['**', '!.ne*'], '.next'],
+  ])('CONTROL: %j over %s is refused', (inputs, output) => {
+    expect(reads(inputs, output)).toContain(`matches app#gen's output "${output}"`)
+  })
+})
