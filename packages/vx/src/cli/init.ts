@@ -20,7 +20,6 @@ import {
   globalManager,
   isCompiledBinary,
   projectManager,
-  releaseAgeHint,
   startedVersion,
   targetVersion,
   settleArgv,
@@ -381,18 +380,9 @@ async function install(
     }
     if (code !== 0) {
       const missing = notServed(said)
-      const tooYoung =
-        s.cwd === null
-          ? ''
-          : releaseAgeHint({
-              manager: projectManager(s.cwd, process.execPath),
-              scope: 'project',
-              cwd: s.cwd,
-              plugins: [...plugins],
-            })
       throw new UserError(
         missing === undefined
-          ? `vx init: ${s.argv.join(' ')} failed (exit ${code}); its output is above — fix what it names, then run vx init again${tooYoung}`
+          ? `vx init: ${s.argv.join(' ')} failed (exit ${code}); its output is above — fix what it names, then run vx init again`
           : `vx init: the npm registry does not serve ${missing} yet (404), as a release can take minutes to reach it; run the same vx init command again`,
       )
     }

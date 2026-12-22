@@ -614,8 +614,6 @@ function listingField(dir: string): ManagedInstall['field'] | undefined {
   })
 }
 
-const PLATFORMS = ['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64']
-
 /** A release's platform binary, which the launcher pulls in itself: no plugin. */
 const PLATFORM = /^@vzn\/vx-(?:darwin|linux)-(?:x64|arm64)$/
 
@@ -1070,11 +1068,7 @@ export function setYamlCatalog(
     }
     return undefined
   }
-  // pnpm 12 may keep the default catalog's packages under `entries`, beside its settings.
-  const paths =
-    catalog === ''
-      ? [['catalog', 'entries'], ['catalog'], ['catalogs', 'default']]
-      : [['catalogs', catalog]]
+  const paths = catalog === '' ? [['catalog'], ['catalogs', 'default']] : [['catalogs', catalog]]
   for (const walk of paths) {
     let span: [number, number] | undefined = [-1, lines.length]
     for (const k of walk) {
@@ -1307,7 +1301,7 @@ function readCatalogs(install: ManagedInstall): Map<string, Record<string, unkno
     const catalog = record(doc['catalog'])
     const named = record(doc['catalogs'])
     const all = new Map(Object.entries(named).map(([k, v]) => [k, record(v)]))
-    all.set('', { ...record(named['default']), ...catalog, ...record(catalog['entries']) })
+    all.set('', { ...record(named['default']), ...catalog })
     return all
   })
 }
@@ -1410,39 +1404,18 @@ export async function upgradeManaged(
     })
     if (proc.exitCode !== 0) {
       throw new UserError(
-        `vx upgrade: ${cmd.join(' ')} failed (exit ${proc.exitCode}) — ${catalog === undefined && pins.length === 0 ? 'vx changed nothing itself' : `vx changed only ${[...(catalog === undefined ? [] : [catalog]), ...pins].join(', ')}`}${releaseAgeHint(
-          install,
-        )}`,
+        `vx upgrade: ${cmd.join(' ')} failed (exit ${proc.exitCode}) — ${catalog === undefined && pins.length === 0 ? 'vx changed nothing itself' : `vx changed only ${[...(catalog === undefined ? [] : [catalog]), ...pins].join(', ')}`}${
+          // The install is pinned, so pnpm refuses a release younger than its
+          // minimumReleaseAge rather than mixing releases; its words print above,
+          // so the way out is named.
+          install.manager === 'pnpm'
+            ? `; if pnpm refused a version published within its minimumReleaseAge, list ${[PACKAGE, ...plugins].join(', ')} under minimumReleaseAgeExclude in pnpm-workspace.yaml`
+            : ''
+        }`,
       )
     }
   }
   return true
-}
-
-/**
- * How to let a vx release past the manager's minimum release age: both
- * commands ask for the exact newest version, and Yarn 4's own default refuses
- * one for a day. No manager's refusal names its setting. npm and Bun have a
- * gate only where the user set one.
- */
-export function releaseAgeHint(install: ManagedInstall): string {
-  const { manager, cwd } = install
-  const gate = (setting: string, line: string, file: string): string =>
-    `; if ${manager} refused a version younger than its ${setting}, add ${line} to ${file}`
-  if (manager === 'pnpm')
-    return gate('minimumReleaseAge', `minimumReleaseAgeExclude: ['@vzn/*']`, 'pnpm-workspace.yaml')
-  if (manager === 'yarn')
-    return install.scope === 'project' && isYarnBerry(cwd)
-      ? gate('npmMinimalAgeGate', `npmPreapprovedPackages: ['@vzn/*']`, '.yarnrc.yml')
-      : ''
-  const file = manager === 'npm' ? '.npmrc' : 'bunfig.toml'
-  const key = manager === 'npm' ? 'min-release-age' : 'minimumReleaseAge'
-  const holds = (f: string): boolean => lockText(f).includes(key)
-  if (findUp(cwd === '' ? process.cwd() : cwd, file, holds) === undefined) return ''
-  if (manager === 'npm') return gate(key, 'min-release-age-exclude[]=@vzn/*', file)
-  // Bun takes no pattern.
-  const names = [PACKAGE, ...PLATFORMS.map((p) => `${PACKAGE}-${p}`), ...(install.plugins ?? [])]
-  return gate(key, `minimumReleaseAgeExcludes = ${JSON.stringify(names)} under [install]`, file)
 }
 
 /**

@@ -29,7 +29,6 @@ import {
   relock,
   parseUpgradeArgs,
   projectManager,
-  releaseAgeHint,
   releaseBinary,
   replaceBinary,
   setCatalogs,
@@ -982,30 +981,6 @@ describe('managedInstall', () => {
     ]).toEqual(['pnpm', 'bun', 'yarn', 'npm'])
   })
 
-  // Yarn 4 refuses a version younger than a day by default, and says no setting.
-  const hint = async (
-    manager: Parameters<typeof releaseAgeHint>[0]['manager'],
-    files: Record<string, string>,
-  ) => {
-    const cwd = await tree(files)
-    return releaseAgeHint({ manager, scope: 'project', cwd, plugins: ['@vzn/vx-otel'] })
-  }
-  it('releaseAgeHint names the setting of a manager that has a gate, by default or by its file', async () => {
-    expect([
-      await hint('yarn', { '.yarnrc.yml': '' }),
-      await hint('yarn', { 'yarn.lock': '' }),
-      await hint('npm', {}),
-      await hint('npm', { '.npmrc': 'min-release-age=7\n' }),
-      await hint('bun', { 'bunfig.toml': '[install]\nminimumReleaseAge = 9\n' }),
-    ]).toEqual([
-      "; if yarn refused a version younger than its npmMinimalAgeGate, add npmPreapprovedPackages: ['@vzn/*'] to .yarnrc.yml",
-      '',
-      '',
-      '; if npm refused a version younger than its min-release-age, add min-release-age-exclude[]=@vzn/* to .npmrc',
-      '; if bun refused a version younger than its minimumReleaseAge, add minimumReleaseAgeExcludes = ["@vzn/vx","@vzn/vx-darwin-arm64","@vzn/vx-darwin-x64","@vzn/vx-linux-arm64","@vzn/vx-linux-x64","@vzn/vx-otel"] under [install] to bunfig.toml',
-    ])
-  })
-
   it('a package.json that is not JSON is one refusal naming it, not "no package.json lists vx"', async () => {
     const root = await tree({ 'package.json': '{ "devDependencies": { "@vzn/vx": "^1" }, }' })
     const file = path.join(root, 'package.json')
@@ -1546,7 +1521,7 @@ describe('upgradeManaged: core and its plugins move together', () => {
       return existsSync(said)
     }
     const catalog = (v: string) => ({
-      'pnpm-workspace.yaml': `catalog:\n  entries:\n    '@vzn/vx': ${v}\n`,
+      'pnpm-workspace.yaml': `catalog:\n  '@vzn/vx': ${v}\n`,
     })
     expect([
       await ran({ '@vzn/vx': '9.9.8' }),
@@ -1557,10 +1532,10 @@ describe('upgradeManaged: core and its plugins move together', () => {
     ]).toEqual([true, true, false, true, false])
   })
 
-  it("pnpm's refusal names the minimumReleaseAgeExclude that lets every package of a release in", async () => {
+  it("pnpm's refusal names minimumReleaseAgeExclude with every package it pinned", async () => {
     const { run } = await project('0.0.1', '0.0.1', 1)
     await expect(run()).rejects.toThrow(
-      "vx upgrade: pnpm add @vzn/vx@9.9.9 @vzn/vx-otel@9.9.9 --save-dev failed (exit 1) — vx changed nothing itself; if pnpm refused a version younger than its minimumReleaseAge, add minimumReleaseAgeExclude: ['@vzn/*'] to pnpm-workspace.yaml",
+      'vx upgrade: pnpm add @vzn/vx@9.9.9 @vzn/vx-otel@9.9.9 --save-dev failed (exit 1) — vx changed nothing itself; if pnpm refused a version published within its minimumReleaseAge, list @vzn/vx, @vzn/vx-otel under minimumReleaseAgeExclude in pnpm-workspace.yaml',
     )
   })
 })
@@ -1591,10 +1566,6 @@ describe('upgradeManaged: a catalogued vx moves in its catalog', () => {
     expect(
       setYamlCatalog('catalogs:\n  default:\n    "@vzn/vx": 0.0.1\n', '', '@vzn/vx', '9.9.9'),
     ).toBe('catalogs:\n  default:\n    "@vzn/vx": 9.9.9\n')
-    // pnpm 12: the default catalog's settings, its packages one level down.
-    const entries = (v: string): string =>
-      `catalog:\n  unused: prune\n  entries:\n    "@vzn/vx": ${v}\n`
-    expect(setYamlCatalog(entries('^0.0.1'), '', '@vzn/vx', '9.9.9')).toBe(entries('^9.9.9'))
     // None there, or a flow mapping it does not read: undefined, never a guess.
     expect(setYamlCatalog(yaml, 'other', '@vzn/vx', '9.9.9')).toBeUndefined()
     expect(setYamlCatalog(yaml, '', '@vzn/vx-otel', '9.9.9')).toBeUndefined()
