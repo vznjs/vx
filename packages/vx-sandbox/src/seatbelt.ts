@@ -210,9 +210,12 @@ export function macProfileRules(c: ResolvedSandboxConfig): string[] {
   // curl asks configd for the proxy settings before it dials anything, a
   // host the list names or not; refused, the record failed a client that
   // had its answer (exit 0, CI 2026-11-12). A read of settings, no egress.
-  if (c.network === true || (c.network !== undefined && c.network.length > 0))
+  const reaches = c.network === true || (c.network !== undefined && c.network.length > 0)
+  if (reaches)
     rules.push('(allow mach-lookup (global-name "com.apple.SystemConfiguration.configd"))')
-  if (c.weakerNetworkIsolation === true) {
+  // Go, pip and Apple's git ask it whether a certificate is good: refused, a
+  // granted host was reached and turned down, which passes on Linux.
+  if (reaches || c.weakerNetworkIsolation === true) {
     rules.push('(allow mach-lookup (global-name "com.apple.trustd.agent"))')
   }
   if (c.unixSockets === true) {

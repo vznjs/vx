@@ -2233,7 +2233,7 @@ exec: {
 | `ignore.network`         | `string[]`            | `[]`    | Refused connections to leave out, as `'<host>:<port>'` (`['telemetry.example.com:443']`).                                                                                                                                                                                                                                                                                                                           |
 | `hermetic`               | `boolean`             | `false` | `true`: outside the workspace it reads only what `allow.read` names, so a tool on the machine cannot be used unseen.                                                                                                                                                                                                                                                                                                |
 | `weakerWhenNested`       | `boolean`             | `false` | Linux: `true` lets the sandbox run where vx itself runs in a container or another sandbox; the task then sees the host's `/proc`.                                                                                                                                                                                                                                                                                   |
-| `weakerNetworkIsolation` | `boolean`             | `false` | macOS: `true` sends the network through a proxy on your machine, with weaker isolation.                                                                                                                                                                                                                                                                                                                             |
+| `weakerNetworkIsolation` | `boolean`             | `false` | macOS: `true` lets the task ask the system to check certificates. A host in `allow.network` brings it.                                                                                                                                                                                                                                                                                                              |
 
 Default: none, the command runs unsandboxed. `sandbox: {}` grants
 nothing at all. The [sandboxing guide](https://vznjs.github.io/vx/docs/sandboxing/)
@@ -2251,7 +2251,7 @@ interface SandboxConfig {
   deny?: { network?: string[] } // domains this task may not reach (below)
   ignore?: SandboxIgnore // violations to leave out of the report
   weakerWhenNested?: boolean // Linux: sandbox where vx itself runs inside a container or sandbox (default false)
-  weakerNetworkIsolation?: boolean // macOS: host-proxy net, lower isolation (default false)
+  weakerNetworkIsolation?: boolean // macOS: may ask the system to check certificates (default false)
   hermetic?: boolean // refuse reads outside the workspace too (default false, below)
 }
 

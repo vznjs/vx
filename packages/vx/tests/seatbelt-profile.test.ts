@@ -127,18 +127,26 @@ describe('macProfileRules, capability by capability', () => {
         '(allow network-outbound (remote ip "localhost:4174"))',
         // curl reads the proxy settings first; refused, the record failed it.
         '(allow mach-lookup (global-name "com.apple.SystemConfiguration.configd"))',
+        // Go and pip have the system check a certificate, as they do on Linux by themselves.
+        '(allow mach-lookup (global-name "com.apple.trustd.agent"))',
       ],
     ],
     [
       // It reads them before a dial the proxy refuses, too.
       'a network list with no loopback port',
       { network: ['localhost', 'example.com'] },
-      ['(allow mach-lookup (global-name "com.apple.SystemConfiguration.configd"))'],
+      [
+        '(allow mach-lookup (global-name "com.apple.SystemConfiguration.configd"))',
+        '(allow mach-lookup (global-name "com.apple.trustd.agent"))',
+      ],
     ],
     [
       'network: true',
       { network: true },
-      ['(allow mach-lookup (global-name "com.apple.SystemConfiguration.configd"))'],
+      [
+        '(allow mach-lookup (global-name "com.apple.SystemConfiguration.configd"))',
+        '(allow mach-lookup (global-name "com.apple.trustd.agent"))',
+      ],
     ],
     ['an empty network list', { network: [] }, []],
     [

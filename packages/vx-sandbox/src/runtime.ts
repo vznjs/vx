@@ -337,11 +337,13 @@ function darwinTempRules(): string[] {
   // What stands there already is another program's, or the workspace itself
   // (`cd "$(mktemp -d)"`), which this rule would open whole.
   const others = readdirSync(darwinUserTemp())
-    .filter((name) => /^[\w.-]+[.][A-Za-z0-9]{10}$/.test(name))
-    .map((name) => ` (require-not (subpath "${darwinUserTemp()}/${name}"))`)
+    .filter((name) => /[.][A-Za-z0-9]{10}$/.test(name))
+    .map(
+      (name) => ` (require-not (subpath "${darwinUserTemp()}/${name.replace(/["\\]/g, '\\$&')}"))`,
+    )
     .join('')
   return [
-    `(allow file-read* file-write* (require-all (regex #"^${t}/[A-Za-z0-9_.-]+[.]${'[A-Za-z0-9]'.repeat(10)}(/.*)?$")${others}) (regex #"^${t}/xcrun_db"))`,
+    `(allow file-read* file-write* (require-all (regex #"^${t}/[^/]+[.]${'[A-Za-z0-9]'.repeat(10)}(/.*)?$")${others}) (regex #"^${t}/xcrun_db"))`,
     `(allow file-read* file-write* (regex #"^${t}/TemporaryItems(/NSIRD_[^/]+(/.*)?)?$"))`,
   ]
 }
