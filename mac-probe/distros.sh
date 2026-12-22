@@ -3,11 +3,11 @@ IMG=$1 CO=$2 H=$(cd "$(dirname "$0")"; pwd); B=$(dirname "$(readlink -f "$(comma
 cat > /tmp/in-distro.sh <<'X'
 export PATH=/hb:/hn/bin:$PATH
 P="bubblewrap socat strace ripgrep git python3 which findutils procps"
-if command -v dnf >/dev/null; then dnf install -y -q epel-release >/dev/null 2>&1; dnf install -y -q --setopt=install_weak_deps=False ${P/procps/procps-ng} perl openssl curl tar shadow-utils >/tmp/i 2>&1 || tail -3 /tmp/i
+if command -v dnf >/dev/null; then dnf install -y -q epel-release >/dev/null 2>&1; dnf install -y -q --skip-broken --setopt=install_weak_deps=False ${P/procps/procps-ng} python39 perl openssl curl tar shadow-utils >/tmp/i 2>&1 || tail -3 /tmp/i
 elif command -v pacman >/dev/null; then pacman -Sy --noconfirm --needed ${P/procps/procps-ng} python perl openssl curl tar >/tmp/i 2>&1 || pacman -Sy --noconfirm --needed bubblewrap socat strace ripgrep git python which perl openssl >/tmp/i 2>&1 || tail -3 /tmp/i
-elif command -v zypper >/dev/null; then zypper -n -q in $P perl openssl curl tar gzip shadow >/tmp/i 2>&1 || tail -3 /tmp/i
+elif command -v zypper >/dev/null; then zypper -n -q in ${P/python3/python311} perl openssl curl tar gzip shadow >/tmp/i 2>&1 || tail -3 /tmp/i
 else apt-get update -qq >/dev/null 2>&1; apt-get install -y -qq ${P/ which/} perl openssl curl >/tmp/i 2>&1 || tail -3 /tmp/i; fi
-. /etc/os-release; echo "$PRETTY_NAME | $(bwrap --version) | $(strace --version | head -1) | socat $(socat -V | sed -n 2p | cut -d' ' -f3) | rg $(rg --version | head -1)"
+for q in python3.9 python3.11; do [ "$(python3 -c "import sys;print(sys.version_info>=(3,7))")" = True ] || { command -v $q >/dev/null && ln -sf $(command -v $q) /usr/local/bin/python3; hash -r; }; done; . /etc/os-release; echo "$PRETTY_NAME | $(bwrap --version) | $(strace --version | head -1) | socat $(socat -V | sed -n 2p | cut -d' ' -f3) | rg $(rg --version | head -1)"
 useradd -m u 2>/dev/null; chmod 777 /var/tmp; git config --system --add safe.directory '*'
 for who in root u; do rm -f /tmp/parity.raw; echo "--- $who"
 run(){ if [ $who = root ]; then "$@"; else setpriv --reuid=u --regid=u --init-groups env HOME=/home/u "$@"; fi; }
