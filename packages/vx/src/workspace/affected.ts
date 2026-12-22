@@ -1541,7 +1541,11 @@ async function linkedChanges(
     try {
       real = await realpath(path.join(workspaceRoot, link))
       dir = (await stat(real)).isDirectory()
-    } catch {
+    } catch (err) {
+      // Led nowhere: its own change is in the diff. A look the disk failed
+      // says nothing, so the link counts as changed, never as untouched.
+      const code = (err as NodeJS.ErrnoException).code
+      if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'ELOOP') out.push(link)
       continue
     }
     if (dir) dirs.add(link)
