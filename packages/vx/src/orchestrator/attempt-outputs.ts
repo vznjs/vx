@@ -8,6 +8,7 @@
 import path from 'node:path'
 import { lstatSync, readdirSync, rmSync } from 'node:fs'
 import {
+  changedNames,
   cleanOutputPaths,
   cleanOutputs,
   cleanWorkspaceOutputs,
@@ -333,10 +334,9 @@ export class OutputGuard {
     const own = anyTaskGlob(asTrees(positive))
     const not = anyTaskGlob(asTrees(negative))
     const base = node.projectDir + path.sep
-    const gone = [...git.stagedOids.keys()].filter((abs) => {
-      if (!abs.startsWith(base) || heldStat(abs) !== undefined) return false
+    const gone = changedNames(git.stagedOids, base).filter((abs) => {
       const rel = relPosix(node.projectDir, abs)
-      return own(rel) && !not(rel)
+      return own(rel) && !not(rel) && heldStat(abs) === undefined
     })
     const kept = this.committedKept.filter(
       (abs) => !editedByHand(git, run.cache.memo, run.workspaceRoot, abs),
@@ -863,11 +863,12 @@ function firstMatchOne(
       if (kept(tree) && (folder ? isDir(abs) : savable(abs))) return tree
       continue
     }
+    const prefix = staticPrefix(tree)
+    const from = prefix === '' ? 'folder' : folderAt(path.join(base, prefix))
     // A link to a directory is listed by its own name, which a glob reaching
     // below it does not match: its target holds the outputs.
-    const prefix = staticPrefix(tree)
-    if (prefix !== '' && kept(prefix) && linksToDir(path.join(base, prefix))) return prefix
-    if (prefix !== '' && !exists(path.join(base, prefix))) continue
+    if (from === 'link' && kept(prefix)) return prefix
+    if (from === undefined) continue
     // `dir/**` left empty matched nothing: the clean keeps the root, so an
     // empty one is no sign the command wrote. A literal `dir` is required
     // as itself, and the clean removes it.
@@ -877,7 +878,7 @@ function firstMatchOne(
     try {
       // From its own folder: `Bun.Glob` lists every folder on the way down, and
       // one holding a folder per package cost each save packages.
-      const at = prefix !== '' && isDir(path.join(base, prefix)) ? `${prefix}/` : ''
+      const at = prefix !== '' && from !== 'other' ? `${prefix}/` : ''
       const scan = taskGlob(tree.slice(at.length)).scanSync({ ...SCAN, cwd: path.join(base, at) })
       for (const below of scan) {
         const rel = at + below
@@ -957,13 +958,15 @@ export function folderWrittenAsFile(base: string, globs: readonly string[]): str
   })
 }
 
-function linksToDir(abs: string): boolean {
+/** What stands at `abs`, in one look: a folder, a link to one, something else, or nothing. */
+function folderAt(abs: string): 'folder' | 'link' | 'other' | undefined {
   try {
-    return (
-      lstatOrAbsent(abs)?.isSymbolicLink() === true && statOrAbsent(abs)?.isDirectory() === true
-    )
+    const st = lstatOrAbsent(abs)
+    if (st === undefined) return undefined
+    if (st.isDirectory()) return 'folder'
+    return st.isSymbolicLink() && isDir(abs) ? 'link' : 'other'
   } catch {
-    return false
+    return undefined
   }
 }
 

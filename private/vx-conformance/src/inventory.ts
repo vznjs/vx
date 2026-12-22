@@ -304,6 +304,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'cache-subcommand-pointers',
     'carried-server-failed',
     'cgroup',
+    'changed-names',
     'ci-journey.unsafe',
     'cli-picker',
     'compiled-sandbox.unsafe',

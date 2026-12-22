@@ -1636,8 +1636,11 @@ export interface SecretMask {
   spanStream(): { push(chunk: string): Array<[number, number]>; end(): Array<[number, number]> }
   maskCut(head: string, tail: string): [string, string] // also the pieces a cut left
 }
+export class ProcessSecrets {
+  readonly found: readonly string[]
+} // what `process.env` holds as it is built: a run finds it once and hands it to `secretMask` in its place
 export function secretMask(
-  sources: readonly (Record<string, string | undefined> | undefined)[],
+  sources: readonly (Record<string, string | undefined> | ProcessSecrets | undefined)[],
   named?: readonly string[], // the task's `exec.env.secret`: masked whatever the name
 ): SecretMask | null
 export interface TaskEnvSecrets {

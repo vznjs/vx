@@ -30,6 +30,7 @@ import {
 import { hashArgsOf } from './execute-args.js'
 import { executePersistentTask } from './persistent-task.js'
 import type { KeyedTasks } from './upstream-inputs.js'
+import type { ProcessSecrets } from '../util/index.js'
 import {
   executeCachedTask,
   type PreparedKey,
@@ -133,6 +134,8 @@ export interface RunContext {
   hashCache?: HashCache
   /** The run's `probesAfterWrites`, handed to every key this task takes. */
   probesAfterWrites?: ReadonlySet<string>
+  /** What of vx's own environment the run masks, found once: absent, each task looks. */
+  processSecrets?: () => ProcessSecrets
   /**
    * Start the sandbox runtime, on the first task that executes inside one
    * (run.ts, `prepareSandbox`). Absent when no task in the run declares a

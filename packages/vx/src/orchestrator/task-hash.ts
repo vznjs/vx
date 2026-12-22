@@ -33,6 +33,7 @@ import {
   type ResolveInputsArgs,
   type GitFilesCache,
   type TaskInputComponent,
+  changedNames,
 } from '../cache/index.js'
 import type { InputFile, TaskInputs } from '../exec/index.js'
 import {
@@ -1138,7 +1139,7 @@ async function heldOutputs(
     run.stagedOids,
   )
   if (found === undefined) return undefined
-  const proven = foldedIdentities(run, args.cache.memo, args.workspaceRoot)
+  const { ids: proven } = foldedIdentities(run, args.cache.memo, args.workspaceRoot)
   const held = new Map<string, string>()
   for (const [abs, oid] of found) {
     // Asked now, not at the run's start: a task's write since is no proof.
@@ -1160,7 +1161,7 @@ export async function heldOutputsUnkeyed(
   const staged = args.gitFilesCache?.stagedOids
   return staged === undefined || staged.size === 0
     ? undefined
-    : heldOutputs(args, [...staged.keys()])
+    : heldOutputs(args, changedNames(staged))
 }
 
 /**
@@ -1195,7 +1196,13 @@ class Layered extends Map<string, string> {
 const layered = (base: ReadonlyMap<string, string>, over: ReadonlyMap<string, string>) =>
   new Layered(base, over)
 
-const foldedOf = new WeakMap<GitFilesCache, ReadonlySet<string>>()
+/** `foldedIdentities`, and the paths they name. */
+interface Folded {
+  readonly ids: ReadonlySet<string>
+  readonly rels: ReadonlySet<string>
+}
+
+const foldedOf = new WeakMap<GitFilesCache, Folded>()
 
 /**
  * The `rel\0ino:ctime` of each of the run's changed tracked files, as it first
@@ -1206,7 +1213,7 @@ function foldedIdentities(
   run: GitFilesCache,
   memo: CacheLayer['memo'],
   workspaceRoot: string,
-): ReadonlySet<string> {
+): Folded {
   let proven = foldedOf.get(run)
   if (proven !== undefined) return proven
   const probes: StampProbe[] = []
@@ -1215,10 +1222,11 @@ function foldedIdentities(
     if (st?.isFile() === true)
       probes.push({ ino: st.ino, ctimeMs: st.ctimeMs, rel: relPosix(workspaceRoot, abs), oid })
   }
-  proven = new Set([
+  const ids = new Set([
     ...(memo.foldedStamps?.(probes) ?? []),
     ...notedCommitted(workspaceRoot, probes),
   ])
+  proven = { ids, rels: new Set([...ids].map((id) => id.slice(0, id.indexOf('\0')))) }
   foldedOf.set(run, proven)
   return proven
 }
@@ -1234,9 +1242,7 @@ export function editedByHand(
   abs: string,
 ): boolean {
   if (!run.stagedOids.has(abs)) return false
-  const rel = `${relPosix(workspaceRoot, abs)}\0`
-  for (const p of foldedIdentities(run, memo, workspaceRoot)) if (p.startsWith(rel)) return false
-  return true
+  return !foldedIdentities(run, memo, workspaceRoot).rels.has(relPosix(workspaceRoot, abs))
 }
 
 /**
