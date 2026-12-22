@@ -18,13 +18,12 @@ jobs:
       - run: |
           sudo mkdir -p /home/user; sudo ln -s "$PWD" /home/user/vx
           bun install --frozen-lockfile >/dev/null 2>&1 || bun install | tail -5
-          uname -rm; head -2 /etc/os-release; nproc; free -m | sed -n 2p; cat /proc/sys/kernel/yama/ptrace_scope
+          printf "#!/bin/sh\nexec bun /home/user/vx/packages/vx/src/bin.ts \"\$@\"\n" | sudo tee /usr/local/bin/vx >/dev/null; sudo chmod +x /usr/local/bin/vx; uname -rm; head -2 /etc/os-release; nproc; free -m | sed -n 2p; cat /proc/sys/kernel/yama/ptrace_scope
       - run: time bun packages/vx-sandbox/src/bin.mjs install
       - run: |
           bwrap --version; strace --version | head -1
           cd mac-probe
           T() { l=$1; shift; echo "::group::$*"; timeout "$l" "$@" 2>&1 | tail -c 60000; echo "::endgroup::"; }
-          T 200 python3 parity.py /home/user/vx
-          T 120 python3 twin.py 1 12
+          T 150 python3 twin.py 1 25
           T 100 python3 mac-escape.py /home/user/vx
         env: { GITHUB_ACTIONS: '', CI: '' }
