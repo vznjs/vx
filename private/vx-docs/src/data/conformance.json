@@ -42,7 +42,7 @@
         "vx-lockfile/sparse-checkout",
         "watch-cache-dir-change",
         "watch-edit-before-keys",
-        "watch-ignored-folder.unsafe",
+        "watch-ignored-folder",
         "watch-server-kept",
         "watch-server-boot-writes",
         "workspace-file-broken"

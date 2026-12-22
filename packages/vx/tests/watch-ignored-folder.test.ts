@@ -1,7 +1,6 @@
 // A folder git ignores whole (`.venv`, `target`) was walked and watched like
 // any other: 40,000 files in one held a polling watch at a whole core, and
 // took the OS's watches from the sources. Entered only where a task may read.
-// Unsafe: a sandbox may not read another process's /proc/<pid>/fdinfo.
 
 import { readdirSync, readFileSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -43,7 +42,8 @@ describe.skipIf(process.platform !== 'linux')('vx watch and a folder git ignores
       path.join(f.dir, 'vx.config.mjs'),
       `export default { tasks: { build: { exec: { command: 'echo run >> ${f.log}' }${inputs} } } }\n`,
     )
-    f.watch = startWatch(f.root)
+    // Dumpable, or only root may read what it watches in /proc.
+    f.watch = startWatch(f.root, ['--all'], { VX_DEBUG_DUMPABLE: '1' })
     const w = f.watch
     await until(() => w.out().includes('watching '), 'the watching marker')
     await initialOnly(w, f.log)

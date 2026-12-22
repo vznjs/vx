@@ -247,7 +247,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'watch-edit-before-keys',
     'watch-empty-dir',
     'watch-initial-edit',
-    'watch-ignored-folder.unsafe',
+    'watch-ignored-folder',
     'watch-initial-edit-done',
     'watch-initial-edit-server',
     'watch-judge-fence',
