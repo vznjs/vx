@@ -820,18 +820,29 @@ function otherHeads(
   folders = false,
 ): string[] {
   const at = real ? toRealPath(root) : root
+  const form = `${real}:${folders}:${at}`
   return owners
     .filter((o) => o.dependency !== true || o.unkeyed !== undefined)
-    .flatMap((o) =>
-      o.files
-        .filter((g) => !g.startsWith('!'))
-        .map((g) => [g, staticPrefix(g)] as const)
-        .filter(([g, h]) => !folders || h !== g)
-        .map(([, h]) => h),
-    )
-    .filter((h) => h !== '.' && h !== '')
-    .map((h) => (real ? toRealPath(path.join(at, h)) : path.join(at, h)))
+    .flatMap((o) => {
+      let forms = headsOf.get(o.files)
+      if (forms === undefined) headsOf.set(o.files, (forms = new Map()))
+      let heads = forms.get(form)
+      if (heads === undefined) {
+        heads = o.files
+          .filter((g) => !g.startsWith('!'))
+          .map((g) => [g, staticPrefix(g)] as const)
+          .filter(([g, h]) => !folders || h !== g)
+          .map(([, h]) => h)
+          .filter((h) => h !== '.' && h !== '')
+          .map((h) => (real ? toRealPath(path.join(at, h)) : path.join(at, h)))
+        forms.set(form, heads)
+      }
+      return heads
+    })
 }
+
+/** Each task's output heads, by its one `files` array of the run: resolved per sandboxed task, they cost tasks x tasks. */
+const headsOf = new WeakMap<readonly string[], Map<string, string[]>>()
 
 /**
  * Whether a grant reaches another task's declared output with no
