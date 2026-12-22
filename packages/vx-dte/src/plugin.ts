@@ -333,14 +333,20 @@ export function dte(options: DteOptions = {}) {
   // An adapter's run in its own CI with a relay names itself: the CI file
   // sets nothing (2026-10-23: "super simple" CI).
   let made: string | undefined
-  const runId = (): string | undefined =>
+  const runOf = (): string | undefined =>
     givenRun() ??
     (relayOf() === undefined
       ? undefined
       : (made ??=
           adapter?.keyless === true && onGitHub() ? crypto.randomUUID() : adapter?.runId?.()))
-  /** `VX_DTE_RELAY` set but empty is off: one CI job's way to run its tasks itself. */
-  const runOf = (): string | undefined => (process.env['VX_DTE_RELAY'] === '' ? undefined : runId())
+  /** A GitHub job told to distribute that cannot prove itself ran every task itself, unsaid. */
+  const refuseTokenless = (): void => {
+    if (process.env['GITHUB_ACTIONS'] !== 'true' || adapter?.keyless !== true) return
+    if (relayOf() === undefined || onGitHub()) return
+    throw new UserError(
+      'dte(): this job has no OIDC token, which a distributed run proves itself with: add `permissions: id-token: write` to the job. GitHub gives none to a pull request from a fork or Dependabot. For a job that should not distribute, leave relay out of dte() and set VX_DTE_RELAY only in the pipeline that does',
+    )
+  }
   if (adapter !== undefined && typeof adapter.spawn !== 'function') {
     throw new UserError('dte(): adapter is an adapter, such as github()')
   }
@@ -545,7 +551,7 @@ export function dte(options: DteOptions = {}) {
             if (handed.relay && !env['VX_DTE_RELAY']) env['VX_DTE_RELAY'] = handed.relay
             if (read) return again([...ctx.vx, 'dte', 'worker'], env)
           }
-          const run = runId()
+          const run = runOf()
           const relay = process.env['VX_DTE_RELAY'] || options.relay
           // Only what is missing: with VX_DTE_RUN set, the old line still asked for it.
           if (run === undefined || relay === undefined) {
@@ -610,7 +616,7 @@ export function dte(options: DteOptions = {}) {
 
     setup(ctx) {
       // A run that is not distributed subscribes nothing.
-      if (runOf() === undefined) return
+      if (runOf() === undefined) return refuseTokenless()
       // What the run learned so far, as each task ends: the last before
       // the run's end is in by then, where a history plugin sends it.
       const report = (): void => {

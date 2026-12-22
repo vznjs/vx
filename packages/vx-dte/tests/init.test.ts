@@ -84,8 +84,7 @@ it('github() writes the workers workflow: the inputs it dispatches, a runner per
   // A merge queue's run, as .gitlab-ci.yml runs a merge train's: without
   // the trigger a queue that requires ci waited on a check never started.
   expect(run).toContain('on:\n  pull_request:\n  merge_group:\n  push:\n')
-  // Every project: the root alone broke `vx lock --check` for a workspace whose configs share a preset package, and
-  // every task of a fork's or Dependabot's pull request, which has no OIDC token and so runs them here.
+  // Every project: the root alone broke `vx lock --check` for a workspace whose configs share a preset package.
   expect(run).toContain(
     '      - run: bun install --frozen-lockfile\n      - run: bun vx lock --check\n',
   )
@@ -428,10 +427,8 @@ it('installs the sandbox where tasks run, for a workspace that declares it', asy
       expect(text).not.toContain('sandbox')
   const gh = (await github().init!({ ...setup, sandbox: true })).files
   expect(gh[WORKFLOW]).toContain(`      - run: npm ci\n      - run: ${install}`)
-  // The run's own job runs tasks only with no OIDC token.
-  expect(gh['.github/workflows/ci.yml']).toContain(
-    `      - run: ${install}        if: github.event.pull_request.head.repo.fork || github.actor == 'dependabot[bot]'\n`,
-  )
+  // The run's own job runs no task.
+  expect(gh['.github/workflows/ci.yml']).not.toContain('sandbox')
   const gl = (await gitlab().init!({ ...setup, sandbox: true })).files['.gitlab-ci.yml']!
   expect(gl).toContain(`    - npm ci\n    - ${install}  script: [bun vx dte worker]\n`)
   // `sandbox()` in .vx/workspace.ts is what says so.

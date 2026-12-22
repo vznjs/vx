@@ -431,16 +431,9 @@ ${inDir}    permissions:
 ${[
   ...(setup.manager === 'pnpm' ? [pnpmAction(setup.dir)] : []),
   // The root's packages alone would do for vx and its plugins, but a config
-  // may import any package, and a run with no OIDC token runs its tasks here.
-  '      # Every project: vx lock --check reads their configs, and a pull request',
-  '      # from a fork or Dependabot, which gets no OIDC token, runs its tasks here.',
+  // may import any package.
+  '      # Every project: vx lock --check reads their configs.',
   ...installLines(setup.manager).map((l) => `      - run: ${l}`),
-  ...(setup.sandbox === true
-    ? [
-        `      - run: ${SANDBOX}`,
-        "        if: github.event.pull_request.head.repo.fork || github.actor == 'dependabot[bot]'",
-      ]
-    : []),
 ].join('\n')}
       - run: ${VX} lock --check
 ${

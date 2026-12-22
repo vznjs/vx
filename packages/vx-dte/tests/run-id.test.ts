@@ -34,6 +34,7 @@ it('distributes a GitHub Actions run with a keyless adapter and a relay, naming 
   // A laptop, or a job with no relay, stays local.
   expect(subscribed({ adapter: keyless })).toEqual([])
   delete process.env['ACTIONS_ID_TOKEN_REQUEST_URL']
+  delete process.env['GITHUB_ACTIONS']
   expect(subscribed({ relay: 'https://r', adapter: keyless })).toEqual([])
 })
 
@@ -55,17 +56,22 @@ it('takes VX_DTE_RELAY set after dte() was made, at the run', () => {
   )
 })
 
-// A release or deploy job with id-token: write distributed too, and failed:
-// no job had a way to say no.
-it('runs here with VX_DTE_RELAY set but empty, whatever else names a run', () => {
-  process.env['ACTIONS_ID_TOKEN_REQUEST_URL'] = 'https://token.example'
-  process.env['ACTIONS_ID_TOKEN_REQUEST_TOKEN'] = 'req-token'
-  process.env['GITHUB_REPOSITORY_ID'] = '1'
-  process.env['VX_DTE_RUN'] = crypto.randomUUID()
-  process.env['VX_DTE_RELAY'] = ''
-  expect(subscribed({ relay: 'https://r', adapter: keyless })).toEqual([])
+// M, 12-22: DTE only works as DTE. A job told to distribute with no token to
+// prove itself ran every task on its own machine, unsaid.
+it('refuses a GitHub job with a relay and no OIDC token, naming what is missing', () => {
   delete process.env['VX_DTE_RUN']
-  expect(subscribed({ relay: 'https://r', adapter: keyless })).toEqual([])
+  delete process.env['ACTIONS_ID_TOKEN_REQUEST_URL']
+  process.env['GITHUB_ACTIONS'] = 'true'
+  process.env['VX_DTE_RELAY'] = 'https://r'
+  expect(() => subscribed({ adapter: keyless })).toThrow(
+    'this job has no OIDC token, which a distributed run proves itself with: add `permissions: id-token: write` to the job',
+  )
+  delete process.env['VX_DTE_RELAY']
+  expect(() => subscribed({ relay: 'https://r', adapter: keyless })).toThrow('no OIDC token')
+  // CONTROLS: a job that names no relay is not told to; one that names its run is refused later, by what it lacks.
+  expect(subscribed({ adapter: keyless })).toEqual([])
+  process.env['VX_DTE_RUN'] = crypto.randomUUID()
+  expect(subscribed({ relay: 'https://r', adapter: keyless })).toEqual(['onTaskComplete'])
 })
 
 // `export VX_DTE_RUN=$(uuidgen)` on a machine without uuidgen set it empty,

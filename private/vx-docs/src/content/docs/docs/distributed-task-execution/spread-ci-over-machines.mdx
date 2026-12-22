@@ -202,7 +202,7 @@ Each machine's fields (`max`, `cpu`, `memory`, `platform`, `runsOn`): [Give heav
 
 - `ci.yml` runs `vx run`; `vx-worker.yml` runs each worker. Run it again after you change `workers`: it writes the new sizes and keeps your own steps.
 - With `sandbox()` declared, workers install [the sandbox](../../sandboxing/sandbox-on-ci/) first.
-- A pull request from a fork or Dependabot gets no token from GitHub, so its tasks run in the `ci.yml` job.
+- A pull request from a fork or Dependabot gets no token from GitHub, so its run can't be distributed: it fails and says so.
 - It prints the `ALLOW` line naming both workflows. The relay accepts only them.
 
 </Deeper>

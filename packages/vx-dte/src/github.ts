@@ -359,7 +359,7 @@ export function github(options: GithubOptions = {}): DteAdapter {
     const { GITHUB_API_URL: api, GITHUB_REPOSITORY: repo, GITHUB_TOKEN: token } = env
     if (!api || !repo || !token)
       throw new Error(
-        'github(): dispatching workers needs GITHUB_TOKEN (actions: write) in a GitHub Actions job; VX_DTE_RELAY= (empty) in the env of a job runs its tasks there instead',
+        'github(): dispatching workers needs GITHUB_TOKEN (actions: write) in a GitHub Actions job',
       )
     const first = workers[0]!
     // The run's own: a job may check out another commit than GITHUB_SHA (a
@@ -405,7 +405,7 @@ export function github(options: GithubOptions = {}): DteAdapter {
           res.status === 404
             ? `: GitHub starts .github/workflows/${workflow} only once it is on the default branch: merge it there first (vx dte init writes it)`
             : res.status === 403
-              ? ': the job needs `permissions: actions: write` to start workers, or VX_DTE_RELAY= (empty) in its env to run its own tasks'
+              ? ': the job needs `permissions: actions: write` to start workers'
               : ''
         throw new Error(`github(): dispatching ${workflow}: ${res.status} ${text}${fix}`)
       }
