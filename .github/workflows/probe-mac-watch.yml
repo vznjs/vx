@@ -14,6 +14,4 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with: { bun-version: 1.4.5 }
       - run: bun install --frozen-lockfile >/dev/null 2>&1 || bun install | tail -5
-      - run: perl -e 'alarm shift; exec @ARGV' 500 python3 mac-watch/bigwatch.py "$PWD" 2>&1
-      - if: always()
-        run: perl -e 'alarm shift; exec @ARGV' 1000 python3 mac-watch/ends.py "$PWD" 2>&1
+      - run: perl -e 'alarm shift; exec @ARGV' 600 python3 mac-watch/closeterm.py "$PWD" 2>&1
