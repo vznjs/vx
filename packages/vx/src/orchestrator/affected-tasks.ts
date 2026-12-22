@@ -180,14 +180,16 @@ export function affectedRoots(
       return defaults.file
     return undefined
   }
-  // The changed paths each `workspaceFiles` list matches, asked once per list:
+  // The changed paths each `workspaceFiles` list matches (a committed file under
+  // the root outputs is in the key too), asked once per list:
   // per task it was every task by every changed file (3.6 s for 4,000 by 10,000).
   const plain = changes.changed.filter((rel) => !isConfig(rel))
   const byGlobs = new Map<string, string[]>()
   const globbed = (task: TaskNode['config']): readonly string[] => {
-    const globs = task.inputs?.workspaceFiles
-    if (globs === undefined || globs.length === 0) return []
-    const key = JSON.stringify(globs)
+    const globs = task.inputs?.workspaceFiles ?? []
+    const outs = task.outputs?.workspaceFiles ?? []
+    if (globs.length === 0 && outs.length === 0) return []
+    const key = JSON.stringify([globs, outs])
     let hit = byGlobs.get(key)
     if (hit === undefined) {
       hit = plain.filter((rel) => declaresInput(task, null, rel, changes.dirLinks?.has(rel)))

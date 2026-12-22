@@ -223,10 +223,11 @@ here, itself or in a brace group.
 
 ## Index database
 
-| File                                                                         | Topic                                                                                     |
-| ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| [`index-db.md`](./index-db.md#srcindex-dbschemats--every-table-once)         | `src/index-db/schema.ts` — every table of cache.db, `SCHEMA_VERSION`, the SQLite helpers. |
-| [`index-db.md`](./index-db.md#srcindex-dbindex-filets--where-an-index-lives) | `src/index-db/index-file.ts` — the index file's name, one per kind of disk.               |
+| File                                                                                              | Topic                                                                                     |
+| ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| [`index-db.md`](./index-db.md#srcindex-dbschemats--every-table-once)                              | `src/index-db/schema.ts` — every table of cache.db, `SCHEMA_VERSION`, the SQLite helpers. |
+| [`index-db.md`](./index-db.md#srcindex-dbindex-filets--where-an-index-lives)                      | `src/index-db/index-file.ts` — the index file's name, one per kind of disk.               |
+| [`index-db.md`](./index-db.md#srcindex-dbkey-rowsts--a-keys-components-its-long-file-list-shared) | `src/index-db/key-rows.ts` — a key's components, a long file list of them kept once.      |
 
 ## Exec (process primitives)
 
