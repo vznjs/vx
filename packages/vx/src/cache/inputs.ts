@@ -2542,11 +2542,16 @@ function keptCommitted(
   return true
 }
 
+const LEADS_NOWHERE = new Set(['ENOENT', 'ENOTDIR', 'ELOOP', 'EACCES', 'ENAMETOOLONG'])
+
 function realOrNull(p: string): string | null {
   try {
     return realpathOf(p)
-  } catch {
-    return null
+  } catch (err) {
+    // Only a path that leads nowhere is null: a failed look (ESTALE on a
+    // network share, ENOMEM) dropped a folder's files from the saved entry.
+    if (LEADS_NOWHERE.has((err as NodeJS.ErrnoException).code ?? '')) return null
+    throw err
   }
 }
 
