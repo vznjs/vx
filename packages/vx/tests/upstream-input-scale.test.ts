@@ -15,6 +15,8 @@ import type { TaskNode } from '../src/graph/index.js'
 import { commandWindows } from '../src/orchestrator/command-windows.js'
 import type { ExecuteArgs, RunContext } from '../src/orchestrator/execute-task.js'
 import { KeyedTasks } from '../src/orchestrator/upstream-inputs.js'
+import { run } from './helpers/orchestrator.js'
+import { addProject, makeWorkspace } from './helpers/workspace.js'
 import type { Logger } from '../src/report/index.js'
 
 let root: string | undefined
@@ -359,4 +361,37 @@ it('a file moved mid-run costs the end sweep one walk, not one per saved entry',
     adds.mockRestore()
   }
   expect(discarded).toEqual([`h${N - 2}`, `h${N - 1}`])
+})
+
+it('a run that saves nothing looks at no upstream inputs; one that may save still does', async () => {
+  const root = await makeWorkspace({ prefix: 'vx-scale-' })
+  const task = (name: string, dep: string | undefined, cached: boolean) =>
+    `${name}: { exec: { command: 'true' }, inputs: { files: ['src/**'] }, outputs: { files: [] },
+      ${dep === undefined ? '' : `dependsOn: ['${dep}'],`} ${cached ? 'cache: true' : ''} }`
+  await addProject(
+    root,
+    'a',
+    `export default { tasks: {
+      ${task('u0', undefined, false)}, ${task('u1', 'u0', false)}, ${task('u2', 'u1', false)},
+      ${task('c0', undefined, true)}, ${task('c1', 'c0', true)}, ${task('c2', 'c1', true)},
+      ${task('top', 'u1', true)},
+    } }`,
+  )
+  const starting = spyOn(KeyedTasks.prototype, 'starting')
+  const looks = async (options: Partial<Parameters<typeof run>[0]>): Promise<string[]> => {
+    starting.mockClear()
+    const { ok } = await run({ cwd: root, ...options } as Parameters<typeof run>[0])
+    expect(ok).toBe(true)
+    return starting.mock.calls.map(([args]) => args.node.id.split('#')[1]!).sort()
+  }
+  try {
+    // Before the fix: every folded task looked at all under it, tasks² a run.
+    expect(await looks({ tasks: ['u2'] })).toEqual([])
+    expect(await looks({ tasks: ['c2'], cacheFlags: { noCache: true } })).toEqual([])
+    // `top` saves over u1's key: u0 and u1 still look before their commands.
+    expect(await looks({ tasks: ['top'] })).toEqual(['top', 'u0', 'u1'])
+  } finally {
+    starting.mockRestore()
+    await rm(root, { recursive: true, force: true })
+  }
 })
