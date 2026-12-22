@@ -1910,7 +1910,7 @@ No package manager setting is claimed (2026-12-22): vx sits above the
 package manager, so `.npmrc`, `bunfig.toml`, `.yarnrc.yml` and
 `pnpm-workspace.yaml` reach no key, no `--affected` diff and no watch. A
 plugin reads one to read its lockfile right: pnpm's `nodeLinker` says which
-peer variants a project sees, and Yarn's catalogs and `packageExtensions`
+peer variants a project sees, and Yarn's catalogs and package extensions
 name entries `yarn.lock` does not point at (turborepo#12635).
 
 Deliberately unclaimed: `.vx/workspace.{ts,mts,js,mjs,cts,cjs}`.
