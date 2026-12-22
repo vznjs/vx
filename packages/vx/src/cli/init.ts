@@ -162,21 +162,21 @@ export async function initCmd(args: readonly string[]): Promise<number> {
 }
 
 /**
- * Inside git, the topmost package.json: a monorepo's root, wherever below it
- * init ran. Outside git `dirs` reach `/`, and the topmost took a stray
+ * Inside git, the topmost directory that declares a workspace, else the topmost
+ * package.json: a monorepo's root, wherever below it init ran. The topmost
+ * alone took a small package.json of git hooks over the workspace the user
+ * stood in, whose packages then had no edges. Outside git `dirs` reach `/`, and the topmost took a stray
  * package.json in the home directory; there it is the nearest one, or the
  * outermost above it that declares a workspace.
  */
 function packageRoot(dirs: readonly string[], inGit: boolean): string | null {
   const has = (d: string, f: string): boolean => existsSync(path.join(d, f))
-  if (inGit) return dirs.findLast((d) => has(d, 'package.json')) ?? null
+  const declares = (d: string): boolean =>
+    has(d, 'package.json') && (has(d, 'pnpm-workspace.yaml') || declaresWorkspaces(d))
+  if (inGit) return dirs.findLast(declares) ?? dirs.findLast((d) => has(d, 'package.json')) ?? null
   const at = dirs.findIndex((d) => has(d, 'package.json'))
   if (at === -1) return null
-  const outer = dirs
-    .slice(at + 1)
-    .findLast(
-      (d) => has(d, 'package.json') && (has(d, 'pnpm-workspace.yaml') || declaresWorkspaces(d)),
-    )
+  const outer = dirs.slice(at + 1).findLast(declares)
   return outer ?? dirs[at]!
 }
 
