@@ -30,7 +30,7 @@ function machine(
   o: Partial<SetupOptions> & { bins?: string[]; probe?: number; dpkg?: number } = {},
 ) {
   const ran: string[] = []
-  const bins = new Set(o.bins ?? ['bwrap', 'socat', 'strace', 'rg'])
+  const bins = new Set(o.bins ?? ['bash', 'bwrap', 'socat', 'strace', 'rg', 'sudo'])
   const debs = o.debs ?? tmp('vx-setup-')
   const go = () =>
     setup({
@@ -39,12 +39,13 @@ function machine(
       root: false,
       restricted: () => false,
       print: () => {},
+      prove: async () => undefined,
       ...o,
       has: (b) => bins.has(b),
       sh: async (argv) => {
         ran.push(argv.join(' '))
         if (argv.includes('/bin/true')) return o.probe ?? 0
-        if (!argv.includes('dpkg')) return 0
+        if (!argv.includes('--no-download')) return 0
         // An installed deb brings its binary.
         if ((o.dpkg ?? 0) === 0)
           for (const a of argv) {
@@ -75,12 +76,12 @@ it('macOS has its sandbox built in: nothing runs', async () => {
 })
 
 it('installs from apt by sudo and keeps the packages', async () => {
-  const m = machine({ bins: ['apt-get'] })
+  const m = machine({ bins: ['bash', 'sudo', 'apt-get'] })
   expect(await m.go()).toBe(0)
   const apt = m.ran.filter((c) => c.includes('apt-get'))
   expect(apt[0]).toStartWith('sudo apt-get update')
   expect(apt.slice(1)).toEqual([
-    `sudo apt-get install -y -o Dir::Cache::Archives=${m.debs} -o APT::Keep-Downloaded-Packages=true bubblewrap socat strace ripgrep`,
+    `sudo apt-get install -y -o Dir::Cache::Archives=${m.debs} -o APT::Keep-Downloaded-Packages=true bash bubblewrap socat strace ripgrep`,
   ])
   expect(m.ran.at(-1)).toBe(PROBE)
 })
@@ -89,7 +90,7 @@ it('installs from apt by sudo and keeps the packages', async () => {
 // third-party apt source (Chrome's, Microsoft's) to dodge a stale index:
 // on a dev machine those are the user's. Now only read past.
 it('changes no apt source and no man-db setting of the machine', async () => {
-  const m = machine({ bins: ['apt-get'] })
+  const m = machine({ bins: ['bash', 'sudo', 'apt-get'] })
   await m.go()
   expect(m.ran.filter((c) => /\bfind\b|man-db/.test(c))).toEqual([])
 })
@@ -97,12 +98,12 @@ it('changes no apt source and no man-db setting of the machine', async () => {
 // A container's root has no name in Bun's userInfo: `chown -R unknown`
 // failed `@vzn/vx-sandbox install` after a whole install (2026-11-23).
 it('gives the fetched packages back to the job by id, and as root leaves them', async () => {
-  const bySudo = machine({ bins: ['apt-get'] })
+  const bySudo = machine({ bins: ['bash', 'sudo', 'apt-get'] })
   await bySudo.go()
   expect(bySudo.ran).toContain(
     `sudo chown -R ${process.getuid!()}:${process.getgid!()} ${bySudo.debs}`,
   )
-  const asRoot = machine({ bins: ['apt-get'], root: true })
+  const asRoot = machine({ bins: ['bash', 'apt-get'], root: true })
   expect(await asRoot.go()).toBe(0)
   expect(asRoot.ran.filter((c) => c.startsWith('chown'))).toEqual([])
 })
@@ -117,19 +118,25 @@ it('a failed step names it as run, sudo included', async () => {
     root: false,
     restricted: () => false,
     print: () => {},
-    has: (b) => b === 'apt-get',
+    has: (b) => b === 'apt-get' || b === 'sudo',
     sh: async (argv) => (argv[0] === 'sudo' ? 1 : 0),
   })
   expect(go).rejects.toThrow(`\`sudo rm -rf ${debs}\` exited 1`)
 })
 
 it('installs the kept packages with no index fetch, as root without sudo', async () => {
-  const m = machine({ bins: ['apt-get', 'dpkg'], root: true })
+  const m = machine({ bins: ['bash', 'sudo', 'apt-get'], root: true })
   for (const p of KEPT) writeFileSync(path.join(m.debs, `${p}.deb`), '')
   expect(await m.go()).toBe(0)
   const [dpkg, ...rest] = m.ran
   expect(dpkg!.split(' ').toSorted()).toEqual(
-    ['dpkg', '-i', ...KEPT.map((p) => path.join(m.debs, `${p}.deb`))].toSorted(),
+    [
+      'apt-get',
+      'install',
+      '-y',
+      '--no-download',
+      ...KEPT.map((p) => path.join(m.debs, `${p}.deb`)),
+    ].toSorted(),
   )
   expect(rest).toEqual([PROBE])
 })
@@ -138,22 +145,22 @@ it('installs the kept packages with no index fetch, as root without sudo', async
 // image left no socat.deb, and on an image without it setup said the
 // sandbox runs while socat stayed missing.
 it('fetches anew when the kept packages leave a binary missing', async () => {
-  const m = machine({ bins: ['apt-get', 'dpkg'], root: true })
+  const m = machine({ bins: ['bash', 'sudo', 'apt-get'], root: true })
   writeFileSync(path.join(m.debs, 'bubblewrap.deb'), '')
   expect(await m.go()).toBe(0)
   expect(m.ran.slice(0, 2)).toEqual([
-    `dpkg -i ${path.join(m.debs, 'bubblewrap.deb')}`,
+    `apt-get install -y --no-download ${path.join(m.debs, 'bubblewrap.deb')}`,
     `rm -rf ${m.debs}`,
   ])
   expect(m.ran.some((c) => c.startsWith('apt-get update'))).toBe(true)
 })
 
 it('fetches anew when the kept packages do not install', async () => {
-  const m = machine({ bins: ['apt-get', 'dpkg'], dpkg: 1 })
+  const m = machine({ bins: ['bash', 'sudo', 'apt-get'], dpkg: 1 })
   writeFileSync(path.join(m.debs, 'bubblewrap.deb'), '')
   await m.go()
   expect(m.ran.slice(0, 2)).toEqual([
-    `sudo dpkg -i ${path.join(m.debs, 'bubblewrap.deb')}`,
+    `sudo apt-get install -y --no-download ${path.join(m.debs, 'bubblewrap.deb')}`,
     `sudo rm -rf ${m.debs}`,
   ])
   expect(m.ran.some((c) => c.startsWith('sudo apt-get update'))).toBe(true)
@@ -162,35 +169,59 @@ it('fetches anew when the kept packages do not install', async () => {
 // GitLab's debs sit in the checkout (its cache keeps only paths there),
 // and a root task's `**` keyed them as inputs.
 it('git ignores the kept packages, so no task keys them', async () => {
-  const m = machine({ bins: ['apt-get'] })
+  const m = machine({ bins: ['bash', 'sudo', 'apt-get'] })
   await m.go()
   expect(readFileSync(path.join(m.debs, '.gitignore'), 'utf8')).toBe('*\n')
 })
 
 it('an Alpine job installs by apk', async () => {
-  const m = machine({ bins: ['apk'], root: true })
+  const m = machine({ bins: ['bash', 'apk'], root: true })
   await m.go()
-  expect(m.ran[0]).toBe('apk add --no-cache bubblewrap socat strace ripgrep')
+  expect(m.ran[0]).toBe('apk add --no-cache bash bubblewrap socat strace ripgrep')
 })
 
 // A cache a Debian job saved restores its debs on an Alpine job, which
 // has no dpkg: spawning it threw, and setup crashed before apk ran.
 it('an Alpine job skips kept debs it has no dpkg to install', async () => {
-  const m = machine({ bins: ['apk'], root: true })
+  const m = machine({ bins: ['bash', 'apk'], root: true })
   writeFileSync(path.join(m.debs, 'bubblewrap.deb'), '')
   expect(await m.go()).toBe(0)
-  expect(m.ran[0]).toBe('apk add --no-cache bubblewrap socat strace ripgrep')
+  expect(m.ran[0]).toBe('apk add --no-cache bash bubblewrap socat strace ripgrep')
 })
 
 it('names what is missing when nothing can install it', async () => {
   const m = machine({ bins: ['bwrap'] })
-  expect(m.go()).rejects.toThrow('socat, strace, rg missing and no apt-get or apk')
+  expect(m.go()).rejects.toThrow('bash, socat, strace, rg missing and no apt-get or apk')
+})
+
+// `spawn sudo ENOENT` with a stack, in an image whose user is not root (2026-12-22).
+it('a user who may not install is told so before anything runs', async () => {
+  const m = machine({ bins: ['bash', 'apt-get'] })
+  expect(m.go()).rejects.toThrow(
+    'bwrap, socat, strace, rg missing, and this user may not install bash bubblewrap socat strace ripgrep: run it as root, or install sudo',
+  )
+  expect(m.ran).toEqual([])
+})
+
+// Bare bwrap started where the runtime does not, and every task then failed
+// after a step that said the sandbox runs (2026-12-22).
+it('proves with the runtime the tasks run under', async () => {
+  const refused = { prove: async () => 'the runtime cannot' }
+  expect(machine({ ...refused, container: () => false }).go()).rejects.toThrow(
+    'installed, but the runtime cannot: vx cannot sandbox a task on this machine',
+  )
+  const said: string[] = []
+  const inside = machine({ ...refused, container: () => true, print: (l) => said.push(l) })
+  expect(await inside.go()).toBe(0)
+  expect(said).toEqual([
+    'installed, but the runtime cannot: where tasks run, the container must allow user namespaces',
+  ])
 })
 
 it('lets bwrap make user namespaces where AppArmor restricts them', async () => {
   const m = machine({
     restricted: () => true,
-    bins: ['bwrap', 'socat', 'strace', 'rg', 'apparmor_parser'],
+    bins: ['bash', 'bwrap', 'socat', 'strace', 'rg', 'apparmor_parser'],
   })
   await m.go()
   expect(m.ran.slice(-3)).toEqual([

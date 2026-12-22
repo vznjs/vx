@@ -6,7 +6,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { srtDefaultWritePaths } from './deny-scan.js'
 import {
-  deniedCalls,
+  tracedCalls,
   hiddenReadsOutside,
   observedWrites,
   refusedWritesOutside,
@@ -18,6 +18,7 @@ import {
   othersOutputsAt,
   othersOutputsHint,
   unkeyedOutputsHint,
+  upstreamAt,
   type OthersOutputs,
 } from './fix.js'
 import { sandboxHost } from '@vzn/vx'
@@ -35,6 +36,7 @@ const {
   isCredential,
   jsString,
   realPathOnce,
+  isUnderAny,
   toRealPath,
   wildcardAt,
 } = sandboxHost
@@ -58,9 +60,9 @@ export async function addHints(
   // it: `tsc -b` under --exclude-dependencies rebuilt its upstream, and the
   // hints named `write: ['../p00/']`. This task's own files there are
   // granted once a `!` entry takes them out (`upstreamWritesHint`).
-  const upstream = (args.upstreamOutputs ?? []).map(toRealPath)
-  const isUpstream = (p: string | undefined): p is string =>
-    p !== undefined && upstream.some((u) => atOrUnder(p, u))
+  const owned = await args.outputOwners?.().catch(() => undefined)
+  const inUpstream = upstreamAt(args.upstreamOutputs ?? [], owned?.owners ?? [], owned?.root ?? '/')
+  const isUpstream = (p: string | undefined): p is string => p !== undefined && inUpstream(p)
   const upstreamWrites = new Set(
     violations
       .filter((v) => v.hint !== true && v.opened !== 'read' && v.ignorable?.includes('write'))
@@ -819,19 +821,33 @@ function otherHeads(
   real = true,
   folders = false,
 ): string[] {
-  const at = real ? toRealPath(root) : root
+  const form = `${real}:${folders}:${root}`
   return owners
     .filter((o) => o.dependency !== true || o.unkeyed !== undefined)
-    .flatMap((o) =>
-      o.files
-        .filter((g) => !g.startsWith('!'))
-        .map((g) => [g, staticPrefix(g)] as const)
-        .filter(([g, h]) => !folders || h !== g)
-        .map(([, h]) => h),
-    )
-    .filter((h) => h !== '.' && h !== '')
-    .map((h) => (real ? toRealPath(path.join(at, h)) : path.join(at, h)))
+    .flatMap((o) => {
+      let forms = headsOf.get(o.files)
+      if (forms === undefined) headsOf.set(o.files, (forms = new Map()))
+      let heads = forms.get(form)
+      if (heads === undefined) {
+        const at = real ? toRealPath(root) : root
+        heads = o.files
+          .filter((g) => !g.startsWith('!'))
+          .map((g) => [g, staticPrefix(g)] as const)
+          .filter(([g, h]) => !folders || h !== g)
+          .map(([, h]) => h)
+          .filter((h) => h !== '.' && h !== '')
+          .map((h) => (real ? toRealPath(path.join(at, h)) : path.join(at, h)))
+        forms.set(form, heads)
+      }
+      return heads
+    })
 }
+
+/**
+ * Each task's output heads, by its `files` array, one a run: resolved for
+ * every sandboxed task, they cost tasks times tasks.
+ */
+const headsOf = new WeakMap<readonly string[], Map<string, string[]>>()
 
 /**
  * Whether a grant reaches another task's declared output with no
@@ -846,9 +862,11 @@ export async function readsOthersOutputs(
   if (process.platform !== 'linux' || args.outputOwners === undefined) return false
   const known = await args.outputOwners().catch(() => undefined)
   if (known === undefined) return false
-  const heads = otherHeads(known.owners, known.root)
-  const granted = grantedRead.map((g) => toRealPath(absolutize(g, args.cwd)))
-  return heads.some((h) => granted.some((g) => atOrUnder(h, g) || atOrUnder(g, h)))
+  const heads = new Set(otherHeads(known.owners, known.root))
+  const granted = new Set(grantedRead.map((g) => toRealPath(absolutize(g, args.cwd))))
+  for (const g of granted) if (isUnderAny(g, heads)) return true
+  for (const h of heads) if (isUnderAny(h, granted)) return true
+  return false
 }
 
 /**
@@ -895,11 +913,11 @@ export async function othersOutputReadsNote(
   if (known === undefined) return []
   // A path under no head, with no segment naming a head's folder, is passed
   // before a realpath: a lint's 15,000 opens cost ~40 ms more resolved one by one.
-  const heads = [
+  const heads = new Set([
     ...otherHeads(known.owners, known.root),
     ...otherHeads(known.owners, known.root, false),
-  ]
-  const names = new Set(heads.map((h) => path.basename(h)))
+  ])
+  const names = new Set([...heads].map((h) => path.basename(h)))
   // The folder a glob's files lie in (`dist` of `dist/**`), looked for
   // before it was there, is a walk, not a miss of an output: a type check
   // ran beside the build on a fresh checkout. The host may lack it, so it
@@ -911,17 +929,29 @@ export async function othersOutputReadsNote(
   // A path looked for to write there (`tsc` stats `dist/sessions`, then
   // makes it) is a write, which has its own note. Read once a miss asks:
   // a pass over a test shard's 150 MB trace took ~90-190 ms (solid).
-  let wrote: string[] | undefined
-  const written = (): string[] =>
-    (wrote ??= observedWrites(trace).map((r) => r.slice(r.indexOf(' ', 'deny '.length) + 1)))
   const real = realPathOnce()
   // By its folder resolved, which a suite's thousands of opens share.
   const resolved = (p: string): string => path.join(real(path.dirname(p)), path.basename(p))
+  // Every path it wrote and each folder above, as spelled and resolved: a
+  // miss asks once, not once per write.
+  let wrote: Set<string> | undefined
+  const written = (): Set<string> => {
+    if (wrote !== undefined) return wrote
+    wrote = new Set()
+    const seen = new Set<string>()
+    for (const r of observedWrites(trace)) {
+      const w = r.slice(r.indexOf(' ', 'deny '.length) + 1)
+      if (seen.has(w)) continue
+      seen.add(w)
+      for (let p of [w, resolved(w)]) for (; !wrote.has(p); p = path.dirname(p)) wrote.add(p)
+    }
+    return wrote
+  }
   const listed = folderOnce()
   const read = new Set<string>()
   const missed = new Set<string>()
   const absent = new Set<string>()
-  for (const c of deniedCalls(trace, args.cwd, true)) {
+  for (const c of tracedCalls(trace, args)) {
     // A refused read has its own note (`hiddenReadsNotes`). A miss is one
     // only where a read would have found the file: no PATH search
     // (`execve`), no `chdir`, no open to write.
@@ -934,10 +964,10 @@ export async function othersOutputReadsNote(
     // resolved, where a segment names a head's folder, as
     // `unkeyedReadsNote` does.
     let at = trimSep(spelled)
-    if (at !== path.normalize(at) || !heads.some((h) => atOrUnder(at, h))) {
+    if (at !== path.normalize(at) || !isUnderAny(at, heads)) {
       if (!at.split(path.sep).some((s) => names.has(s))) continue
       at = resolved(at)
-      if (!heads.some((h) => atOrUnder(at, h))) continue
+      if (!isUnderAny(at, heads)) continue
     }
     if (!miss) {
       const p = real(spelled)
@@ -955,7 +985,7 @@ export async function othersOutputReadsNote(
       continue
     }
     if (st?.isDirectory() === true || folders.has(at)) continue
-    if (written().some((w) => atOrUnder(w, at) || atOrUnder(resolved(w), at))) continue
+    if (written().has(at)) continue
     const p = resolved(spelled)
     if (st === undefined) absent.add(p)
     else if (st.ctimeMs >= startedAt) missed.add(p)
@@ -1060,7 +1090,7 @@ function readsUnder(
     ])
   const claimed = (p: string, u: (typeof unkeyed)[number]): boolean =>
     (claims.get(u.path) ?? []).some((c) => c.holds(p) && !c.except.some((e) => e(p)))
-  for (const c of deniedCalls(trace, args.cwd, true)) {
+  for (const c of tracedCalls(trace, args)) {
     if (c.read !== true || c.errno !== '') continue
     const spelled = absolutize(c.rawPath, c.dir ?? args.cwd)
     if (!spelled.split(path.sep).some((s) => names.has(s))) continue
@@ -1150,10 +1180,13 @@ export function uncoveredReadsNote(
   const sorted = [...read.keys()].sort()
   const shown = sorted.map((p) => relPosix(root, p))
   const more = shown.length > 3 ? ` and ${shown.length - 3} more` : ''
-  const tasks = [...new Set([...read.values()].flat())].sort()
+  // Of the files shown: with a hundred dependencies read, a hundred tasks were named.
+  const tasks = [...new Set(sorted.slice(0, 3).flatMap((p) => read.get(p)!))].sort()
   const where =
     tasks.length === 0 ? 'the inputs of a task there' : `${tasks.join(' or ')}'s \`inputs.files\``
-  const first = relPosix(toRealPath(args.reportWithin), sorted[0]!)
+  const dir = path.dirname(sorted[0]!)
+  const several = sorted.some((p, i) => i > 0 && atOrUnder(p, dir))
+  const first = relPosix(toRealPath(args.reportWithin), several ? path.join(dir, '**') : sorted[0]!)
   return {
     timestamp: new Date(),
     hint: true,

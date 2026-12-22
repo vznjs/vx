@@ -18,6 +18,10 @@ Pick the vx you run, from `vx --version`. The list keeps only the releases after
 
 <Deeper level="details" title="In the next release">
 
+### Run a task in the sandbox as it runs outside it
+
+A sandbox violation's `ignorable` can name `machLookup`, and core does not hand out `stagePutBack`.
+
 ### Drop the migration from Vite Task
 
 `vx-migrate --from vite-task` → removed; a repo with `vite-plus` migrates from its package.json scripts.

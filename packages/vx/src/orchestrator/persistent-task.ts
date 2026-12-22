@@ -133,7 +133,7 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
   args.run.commandWindows?.open(
     node.id,
     node.projectDir,
-    commandWriteReach(node, args.run.workspaceRoot),
+    commandWriteReach(node, args.run.workspaceRoot, args.nestedProjectDirs),
   )
   // What it wrote, bounded as a one-shot task's failure is: a server that
   // never got ready, or died after, kept no output for `vx last --log`.
@@ -358,7 +358,7 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
   forgetUndeclaredWrites(
     args.node,
     args.run.gitFilesCache,
-    undeclaredWriteReach(node, args.run.workspaceRoot),
+    undeclaredWriteReach(node, args.run.workspaceRoot, args.nestedProjectDirs),
   )
   if (mayWriteFingerprint(node, args.run.workspaceRoot, args.run.fingerprintWatch?.names ?? [])) {
     args.run.fingerprintWatch?.wrote()

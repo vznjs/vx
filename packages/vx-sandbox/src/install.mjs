@@ -23,14 +23,15 @@ export class InstallError extends Error {
 /** @param {string} line */
 const say = (line) => void process.stdout.write(`${line}\n`)
 
-const PACKAGES = ['bubblewrap', 'socat', 'strace', 'ripgrep']
-const BINARIES = ['bwrap', 'socat', 'strace', 'rg']
+// bash: the runtime's own shell, which Alpine's images lack.
+const PACKAGES = ['bash', 'bubblewrap', 'socat', 'strace', 'ripgrep']
+const BINARIES = ['bash', 'bwrap', 'socat', 'strace', 'rg']
 
 /** @type {import('./install.d.mts').Shell} */
 const shell = (argv) =>
   new Promise((resolve, reject) => {
     const child = spawn(argv[0], argv.slice(1), { stdio: ['ignore', 'inherit', 'inherit'] })
-    child.on('error', reject)
+    child.on('error', (err) => reject(new InstallError(`cannot run ${argv[0]}: ${err.message}`)))
     child.on('close', (code) => resolve(code ?? 1))
   })
 
@@ -85,15 +86,27 @@ export async function setup(o) {
     if (code !== 0) throw new InstallError(`\`${full.join(' ')}\` exited ${code}`)
   }
   const missing = BINARIES.filter((b) => !has(b))
+  if (missing.length > 0 && sudo.length > 0 && !has('sudo') && (has('apt-get') || has('apk')))
+    throw new InstallError(
+      `${missing.join(', ')} missing, and this user may not install ${PACKAGES.join(' ')}: run it as root, or install sudo`,
+    )
   const debs = readdir(o.debs).filter((f) => f.endsWith('.deb'))
   // What the job's cache restored, else fetched: kept from an older
   // image, they may not install, and a set fetched where the image had a
-  // package already holds no deb of it.
+  // package already holds no deb of it. By apt, which refuses such a set
+  // whole: dpkg unpacked half of it, and apt then installed nothing more.
   const kept =
     missing.length > 0 &&
     debs.length > 0 &&
-    has('dpkg') &&
-    (await sh([...sudo, 'dpkg', '-i', ...debs.map((f) => path.join(o.debs, f))])) === 0 &&
+    has('apt-get') &&
+    (await sh([
+      ...sudo,
+      'apt-get',
+      'install',
+      '-y',
+      '--no-download',
+      ...debs.map((f) => path.join(o.debs, f)),
+    ])) === 0 &&
     BINARIES.every((b) => has(b))
   if (missing.length > 0 && !kept) {
     if (has('apt-get')) {
@@ -112,6 +125,9 @@ export async function setup(o) {
               'Dir::Etc::SourceParts=-',
               '-o',
               `Dir::Etc::SourceList=${distro}`,
+              // The lists of the sources left out are theirs to keep.
+              '-o',
+              'APT::Get::List-Cleanup=0',
             ]
           : ['apt-get', 'update'],
       )
@@ -187,8 +203,9 @@ export async function setup(o) {
     '/dev',
     '/bin/true',
   ])
-  if (code !== 0) {
-    const why = `bwrap cannot start a sandbox here (exit ${code})`
+  const why =
+    code === 0 ? await (o.prove ?? prove)(sh) : `bwrap cannot start a sandbox here (exit ${code})`
+  if (why !== undefined) {
     if (!(o.container ?? inContainer)())
       throw new InstallError(`installed, but ${why}: vx cannot sandbox a task on this machine`)
     print(`installed, but ${why}: where tasks run, the container must allow user namespaces`)
@@ -196,6 +213,36 @@ export async function setup(o) {
   }
   print('the sandbox runs on this machine')
   return 0
+}
+
+/**
+ * Why the runtime tasks run under cannot start one here, though bare bwrap
+ * starts: it needs more (a namespace nested in bwrap's, a kernel it knows).
+ * Undefined where it can, and where it is not installed (the action runs
+ * these files alone).
+ * @type {import('./install.d.mts').Prove}
+ */
+const prove = async (sh) => {
+  let srt
+  try {
+    srt = (await import('@anthropic-ai/sandbox-runtime')).SandboxManager
+  } catch {
+    return undefined
+  }
+  if (!srt.isSupportedPlatform())
+    return `the sandbox runtime takes this kernel for WSL 1 by its name (${os.release()})`
+  try {
+    await srt.initialize({
+      network: { allowedDomains: [], deniedDomains: [] },
+      filesystem: { denyRead: [], allowWrite: [], denyWrite: [] },
+    })
+    const code = await sh(['bash', '-c', await srt.wrapWithSandbox('true')])
+    return code === 0 ? undefined : `a sandboxed true failed (exit ${code})`
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err)
+  } finally {
+    await srt.reset()
+  }
 }
 
 /** @param {string} dir @returns {string[]} */
@@ -230,7 +277,9 @@ export async function runInstall(argv) {
   for (let i = 1; i < argv.length; i++) {
     if (argv[i] !== '--debs') wrong(`unknown argument: ${argv[i]}`)
     if (argv[i + 1] === undefined) wrong('--debs needs a directory')
-    debs = path.resolve(String(argv[++i]))
+    // A folder of vx's own inside the one named: `setup` empties it as root,
+    // installs every .deb it holds, and hides it from git.
+    debs = path.join(path.resolve(String(argv[++i])), 'vx-setup-debs')
   }
   await mkdir(debs, { recursive: true })
   return setup({ debs })

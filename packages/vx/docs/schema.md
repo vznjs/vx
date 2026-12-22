@@ -2241,7 +2241,7 @@ exec: {
 | `ignore.network`         | `string[]`            | `[]`    | Refused connections to leave out, as `'<host>:<port>'` (`['telemetry.example.com:443']`).                                                                                                                                                                                                                                                                                                                           |
 | `hermetic`               | `boolean`             | `false` | `true`: outside the workspace it reads only what `allow.read` names, so a tool on the machine cannot be used unseen.                                                                                                                                                                                                                                                                                                |
 | `weakerWhenNested`       | `boolean`             | `false` | Linux: `true` lets the sandbox run where vx itself runs in a container or another sandbox; the task then sees the host's `/proc`.                                                                                                                                                                                                                                                                                   |
-| `weakerNetworkIsolation` | `boolean`             | `false` | macOS: `true` sends the network through a proxy on your machine, with weaker isolation.                                                                                                                                                                                                                                                                                                                             |
+| `weakerNetworkIsolation` | `boolean`             | `false` | macOS: `true` lets the task ask the system to check certificates. A host in `allow.network` brings it.                                                                                                                                                                                                                                                                                                              |
 
 Default: none, the command runs unsandboxed. `sandbox: {}` grants
 nothing at all. The [sandboxing guide](https://vznjs.github.io/vx/docs/sandboxing/)
@@ -2259,7 +2259,7 @@ interface SandboxConfig {
   deny?: { network?: string[] } // domains this task may not reach (below)
   ignore?: SandboxIgnore // violations to leave out of the report
   weakerWhenNested?: boolean // Linux: sandbox where vx itself runs inside a container or sandbox (default false)
-  weakerNetworkIsolation?: boolean // macOS: host-proxy net, lower isolation (default false)
+  weakerNetworkIsolation?: boolean // macOS: may ask the system to check certificates (default false)
   hermetic?: boolean // refuse reads outside the workspace too (default false, below)
 }
 
@@ -2528,6 +2528,9 @@ export default defineProject({
   cache not yet filled) and is not reported.
 - `read: ['gen/x/*.json']` before `gen/x` exists matches nothing the same
   way.
+- `write: ['/dev/shm/']`, `read: ['/dev/nvidia*']`: opens the machine's
+  own path. On Linux a task has a `/dev` of its own, with the usual devices.
+- A read grant of a device can also write to it.
 
 **Linux glob limits**
 
@@ -2650,7 +2653,10 @@ export default defineProject({
   `fix:` line: no allow lifts it.
 - `ignore: { network: ['example.com:443'] }` silences one refusal,
   matched as the proxy matches: case-blind, a trailing dot dropped
-  (`EXAMPLE.Com.` matches).
+  (`EXAMPLE.Com.` matches). `'example.com'` is every port of it.
+- A granted host the machine itself points at an address of its own
+  (`/etc/hosts`) is refused until that address is granted too. The `fix:`
+  line names it.
 
 **A server on this machine**
 
@@ -2661,6 +2667,12 @@ export default defineProject({
   alone into it. On macOS the profile allows that port alone.
 - On Linux a port below 1024 (`localhost:80`) is refused: the relay's
   listener in the task's network cannot bind it. Serve on 1024 or above.
+- Nothing listens on a granted port until the server does, so a client
+  that waits for its server waits right.
+- Ports 3128 and 1080 are the sandbox's own on Linux: a server in the task
+  cannot listen there.
+- A service that picks its port while the task runs (a container's random
+  port) cannot be granted: give it a fixed port.
 - `network: ['localhost']` reaches no port: a client dials loopback
   directly, never through the proxy that serves the rest of the list.
   Nothing else on loopback is reachable.
@@ -2680,8 +2692,10 @@ list names)`, and the `fix:` line names `localhost:<port>`.
   error (`Operation not permitted`), and vx reads none of it.
 - On Linux any grant opens every unix socket, docker.sock included,
   which is root on the host: a list is no narrower than `true` there.
-- A socket outside the project is hidden as any path is: the next run
-  names its read grant.
+- `unixSockets: ['~/.docker/run/docker.sock']`: a socket named there is
+  there, its folder still hidden. With `true`, a hidden one needs a read grant.
+- On Linux only `unixSockets` lets a 32-bit program run. Without it the
+  first system call ends the program with `Bad system call`.
 
 **Ignoring a report**
 
@@ -2764,15 +2778,14 @@ list names)`, and the `fix:` line names `localhost:<port>`.
 - `out/**`: a directory every file of which is an output is granted
   whole. Elsewhere each output file is granted alone, and a read of a
   file beside them is refused and reported.
-- On Linux a link to an output file of the same task is granted
-  (`libx.so.1 -> libx.so.1.2`).
+- On Linux a link to an output of the same task is there
+  (`libx.so.1 -> libx.so.1.2`, `dist/latest -> v2`). A link to a folder
+  opens only the outputs in it.
 - Any other link is granted only inside a directory granted whole:
   alone it would grant its target.
-- About 300 files under a 100-character path: each file granted alone is
-  a bind on a command line of about 64 KiB. Past it the task fails before
-  it runs, naming the dependency.
-- The fix: declare the files beside the outputs as outputs too, or move
-  them out.
+- On macOS a grant of about 300 files one by one is refused before the task
+  runs, naming the dependency: declare the files beside the outputs as
+  outputs too, or move them out. Linux has no such limit.
 
 **A missing write grant fails the task**
 
@@ -2812,9 +2825,30 @@ list names)`, and the `fix:` line names `localhost:<port>`.
 - After the task, that copy replaces the host's. The host's directory is
   untouched meanwhile, so a concurrent task still reads it and a killed
   run loses nothing.
-- `write: ['.']`, a file grant in the task's directory, or no output
-  claiming the whole directory: mounted in place. Remove the contents
-  instead, `rm -rf dist/*`; a failed task names the grant.
+- `write: ['.']`, a file grant in the task's directory, a folder deeper
+  in it (`src/generated/`), or no output claiming the whole directory:
+  mounted in place.
+- There, remove the contents instead (`rm -rf src/generated/*`), or grant
+  the folder above. A failed task names both.
+
+**Each grant is a mount (Linux)**
+
+- `rename('tmp/a.js', 'dist/a.js')` with `write: ['tmp/', 'dist/']`: the
+  two are separate mounts, so the call fails with `EXDEV`, a hard link
+  too. `mv` copies instead and works.
+- Grant the folder above both, or write the temporary file in `dist/`.
+- `tar --one-file-system`, `find -xdev`, `du -x`: they stop at each mount
+  and skip what lies there. Leave the flag out in a sandboxed task.
+
+**vx as root (Linux)**
+
+- `chown`ed files, a checkout owned by another user: the sandbox gives root
+  no rights over other users' files. `chown` the checkout to the user vx
+  runs as.
+- A granted file private to another user is a violation.
+- `tar x` as root sets each file's owner, which the sandbox refuses: use
+  `tar x --no-same-owner`.
+- The machine's own settings (`/proc/sys`) stay read-only.
 
 **`bun pm pack` and archives**
 
@@ -2895,6 +2929,8 @@ pack: {
 - On Linux a folder above a grant lists only that grant. A failed task
   that listed one is told the folder and what it hid (`go test` with
   `replace … => ../` saw no Go file there).
+- On macOS the workspace root itself lists only for a grant of every file
+  in it, `../../*`.
 - Any open of a folder but an `O_PATH` one counts as listing it,
   `O_DIRECTORY` or not (Go's `os.Open`, so esbuild, asks none).
 - The grant named is the deepest folder's, never the workspace root's:
@@ -2971,8 +3007,10 @@ pack: {
 - Elsewhere the read is still denied, the task fails only if the command
   does, and the run says once that reads go unreported.
 - `.bashrc`, `.zshrc`, `.gitconfig`, `.mcp.json`, `.vscode/`, `.idea/`,
-  `.git/hooks`, `.git/config`: inside a write grant these stay read-only,
-  three levels below the workspace root, ignored by git or not.
+  `.git/hooks`, `.git/config` at the workspace root: inside a write grant
+  these stay read-only, ignored by git or not.
+- The files also up to three levels below it, the folders up to two (not in
+  `packages/app/`).
 - One of these the task makes there fails it (Linux), outside
   `node_modules`, with no retry: the sandbox keeps read-only only what
   exists, so a retry would meet the file it made read-only.

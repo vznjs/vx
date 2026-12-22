@@ -1,7 +1,10 @@
 /*
  * vx-observe: report the file calls of a command and everything it starts.
  *
- *   vx-observe <fd> <reads: 0|1> <program> [args...]
+ *   vx-observe <fd> <reads: 0|1>[s] <program> [args...]
+ *
+ * With `s`, in a sandbox: its process ids start at a random one, and root
+ * is refused the machine's settings in /proc.
  *
  * The command runs under a seccomp filter that hands each file call to
  * this process (SECCOMP_RET_USER_NOTIF). Every call is let through
@@ -25,6 +28,12 @@
  *     T "</abs/path>"
  *   a folder opened to list (O_DIRECTORY) that will open, whole:
  *     L "</abs/path>"
+ *   after a write's or a refused read's line, where the path leads when a
+ *   link on the way takes it elsewhere, both whole:
+ *     R "</abs/path>" "</real/path>"
+ *
+ * A call that says what an earlier one said is not written again: a tool
+ * asks for the same few missing files by the ten thousand.
  *
  * A relative path's directory is the caller's cwd or directory
  * descriptor, read from /proc; every path is escaped as a C string. A
@@ -54,7 +63,7 @@ typedef long i64;
 #define ARCH 0xC000003Eu
 enum {
   NR_read = 0, NR_write = 1, NR_close = 3, NR_ioctl = 16, NR_pipe2 = 293, NR_clone = 56,
-  NR_execve = 59, NR_chdir = 80, NR_statx = 332, NR_newfstatat = 262, NR_stat = 4, NR_lstat = 6, NR_statfs = 137, NR_exit_group = 231, NR_wait4 = 61, NR_kill = 62, NR_getpid = 39,
+  NR_execve = 59, NR_ptrace = 101, NR_exit = 60, NR_geteuid = 107, NR_getrandom = 318, NR_tkill = 200, NR_rt_sigaction = 13, NR_chdir = 80, NR_statx = 332, NR_newfstatat = 262, NR_stat = 4, NR_lstat = 6, NR_statfs = 137, NR_exit_group = 231, NR_wait4 = 61, NR_kill = 62, NR_tgkill = 234, NR_getpid = 39, NR_getrusage = 98,
   NR_prctl = 157, NR_seccomp = 317, NR_process_vm_readv = 310, NR_readlinkat = 267,
   NR_faccessat = 269, NR_faccessat2 = 439, NR_ppoll = 271, NR_rt_sigprocmask = 14,
   NR_signalfd4 = 289, NR_fcntl = 72, NR_openat = 257, NR_openat2 = 437,
@@ -72,13 +81,13 @@ enum {
 #define ARCH 0xC00000B7u
 enum {
   NR_read = 63, NR_write = 64, NR_close = 57, NR_ioctl = 29, NR_pipe2 = 59, NR_clone = 220,
-  NR_execve = 221, NR_chdir = 49, NR_statx = 291, NR_newfstatat = 79, NR_statfs = 43, NR_exit_group = 94, NR_wait4 = 260, NR_kill = 129, NR_getpid = 172,
+  NR_execve = 221, NR_ptrace = 117, NR_exit = 93, NR_geteuid = 175, NR_getrandom = 278, NR_tkill = 130, NR_rt_sigaction = 134, NR_chdir = 49, NR_statx = 291, NR_newfstatat = 79, NR_statfs = 43, NR_exit_group = 94, NR_wait4 = 260, NR_kill = 129, NR_tgkill = 131, NR_getpid = 172, NR_getrusage = 165,
   NR_prctl = 167, NR_seccomp = 277, NR_process_vm_readv = 270, NR_readlinkat = 78,
   NR_faccessat = 48, NR_faccessat2 = 439, NR_ppoll = 73, NR_rt_sigprocmask = 135,
   NR_signalfd4 = 74, NR_fcntl = 25, NR_openat = 56, NR_openat2 = 437,
   NR_unlinkat = 35, NR_mkdirat = 34, NR_mknodat = 33, NR_symlinkat = 36, NR_linkat = 37,
   NR_renameat = 38, NR_renameat2 = 276, NR_fchmodat = 53, NR_fchmodat2 = 452,
-  NR_fchownat = 54, NR_utimensat = 88,
+  NR_fchownat = 54, NR_utimensat = 88, NR_truncate = 45,
 };
 #define O_NOFOLLOW 0100000
 #define O_DIRECTORY 040000
@@ -92,9 +101,15 @@ enum {
   O_CLOEXEC = 02000000, O_PATH = 010000000,
   AT_FDCWD = -100, AT_SYMLINK_NOFOLLOW = 0x100, AT_EACCESS = 0x200, AT_EMPTY_PATH = 0x1000,
   R_OK = 4, X_OK = 1, F_OK = 0,
-  ENOENT = 2, EPERM = 1, EINTR = 4, EIO = 5, ENOSPC = 28, EACCES = 13, EFAULT = 14, EINVAL = 22, ENOSYS = 38,
-  SIGCHLD = 17,
-  CLONE_FILES = 0x400,
+  ENOENT = 2, EPERM = 1, EINTR = 4, EIO = 5, ENOSPC = 28, EACCES = 13, EFAULT = 14, EINVAL = 22, EROFS = 30, ENOSYS = 38,
+  SIGCHLD = 17, SIGCONT = 18, SIGTTOU = 22, SA_RESTART = 0x10000000,
+  ERESTARTSYS = 512,
+  PTRACE_CONT = 7, PTRACE_DETACH = 17, PTRACE_GETSIGINFO = 0x4202, PTRACE_SETSIGINFO = 0x4203,
+  PTRACE_GETREGSET = 0x4204, PTRACE_SEIZE = 0x4206, PTRACE_LISTEN = 0x4208,
+  PTRACE_O_FORKS = 2 | 4 | 8, PTRACE_O_EXEC = 16, PTRACE_EVENT_EXEC = 4, PTRACE_EVENT_STOP = 128,
+  WNOHANG = 1, WALL = 0x40000000,
+  CLONE_VM = 0x100, CLONE_FS = 0x200, CLONE_FILES = 0x400, CLONE_SIGHAND = 0x800,
+  CLONE_THREAD = 0x10000,
   PR_SET_CHILD_SUBREAPER = 36, PR_SET_NO_NEW_PRIVS = 38,
   SECCOMP_SET_MODE_FILTER = 1,
   FLAG_NEW_LISTENER = 1 << 3, FLAG_TSYNC_ESRCH = 1 << 4, FLAG_WAIT_KILLABLE_RECV = 1 << 5,
@@ -222,6 +237,7 @@ static const struct call CALLS[] = {
   {NR_fchmodat2, "fchmodat2", WRITE, 1, -1, -1, 0, -1},
   {NR_fchownat, "fchownat", WRITE, 1, -1, -1, 0, -1},
   {NR_utimensat, "utimensat", WRITE, 1, -1, -1, 0, -1},
+  {NR_truncate, "truncate", WRITE, 0, -1, -1, -1, -1},
 #if defined(__x86_64__)
   /* The calls before the *at forms: glibc and coreutils still make them
    * on x86_64. aarch64 never had them. */
@@ -238,7 +254,6 @@ static const struct call CALLS[] = {
   {NR_symlink, "symlink", WRITE, 1, -1, -1, -1, -1},
   {NR_mkdir, "mkdir", WRITE, 0, -1, -1, -1, -1},
   {NR_mknod, "mknod", WRITE, 0, -1, -1, -1, -1},
-  {NR_truncate, "truncate", WRITE, 0, -1, -1, -1, -1},
   {NR_chmod, "chmod", WRITE, 0, -1, -1, -1, -1},
   {NR_chown, "chown", WRITE, 0, -1, -1, -1, -1},
   {NR_lchown, "lchown", WRITE, 0, -1, -1, -1, -1},
@@ -291,6 +306,14 @@ static int filter(struct insn *f) {
     at[m++] = n;
     f[n++] = (struct insn){0x45, 0, 0, AT_EMPTY_PATH};
   }
+  /* A SIGCHLD handler being set (`handler`); no other signal's, and no question. */
+  f[n++] = (struct insn){0x15, 0, 6, NR_rt_sigaction};
+  f[n++] = (struct insn){0x20, 0, 0, 16};
+  f[n++] = (struct insn){0x15, 0, 3, SIGCHLD};
+  f[n++] = (struct insn){0x20, 0, 0, 24};
+  f[n++] = (struct insn){0x15, 1, 0, 0};
+  f[n++] = (struct insn){0x06, 0, 0, RET_USER_NOTIF};
+  f[n++] = (struct insn){0x06, 0, 0, RET_ALLOW};
   for (int i = 0; i < NCALLS; i++)
     f[n++] = (struct insn){0x15, (u8)(NCALLS - i), 0, (u32)CALLS[i].nr};
   for (int j = 0; j < m; j++) {
@@ -312,7 +335,7 @@ static int filter(struct insn *f) {
  * sandboxed command may be refused one.
  */
 static void command(int tell, char **argv, char **envp, u64 *mask) {
-  struct insn f[8 + 4 * NCALLS];
+  struct insn f[15 + 4 * NCALLS];
   struct prog p = {(u16)filter(f), f};
   /* A kernel before 5.5 refuses CONTINUE without ending the notification,
    * and the call would wait for good. No probe for a reply's flag: a
@@ -324,10 +347,14 @@ static void command(int tell, char **argv, char **envp, u64 *mask) {
    * handed over, which a runtime that signals its own threads (Go) can
    * otherwise repeat without end. */
   long fd = S3(NR_seccomp, SECCOMP_SET_MODE_FILTER, FLAG_NEW_LISTENER | FLAG_WAIT_KILLABLE_RECV, &p);
-  if (fd == -EINVAL) fd = S3(NR_seccomp, SECCOMP_SET_MODE_FILTER, FLAG_NEW_LISTENER, &p);
+  int n[2] = {0, 1};
+  if (fd == -EINVAL) {
+    n[1] = 0;
+    fd = S3(NR_seccomp, SECCOMP_SET_MODE_FILTER, FLAG_NEW_LISTENER, &p);
+  }
   if (fd < 0) fail("the seccomp listener was refused (another one is installed, or seccomp is off)");
-  int n = (int)fd;
-  if (S3(NR_write, tell, &n, sizeof n) != sizeof n) S1(NR_exit_group, 125);
+  n[0] = (int)fd;
+  if (S3(NR_write, tell, n, sizeof n) != sizeof n) S1(NR_exit_group, 125);
   S4(NR_rt_sigprocmask, 2, mask, 0, 8);
   S3(NR_execve, argv[0], argv, envp);
   static const char why[] = "vx-observe: cannot exec the command\n";
@@ -359,7 +386,10 @@ struct pollfd {
   short events, revents;
 };
 
-static char out[1 << 16];
+/* One call's lines at most: a `chdir` line and its call, each path 8 KB,
+ * every byte of it an escape of four. */
+#define CALL_CAP (1 << 18)
+static char out[CALL_CAP + (1 << 16)];
 static u64 used;
 static int report;
 /* The errno of a write the report refused (a full disk): its lines are
@@ -451,11 +481,28 @@ static u64 digits(char *dst, u32 u) {
   return sizeof b - (u64)i;
 }
 
+/* A descriptor of thread `pid`, or before Linux 6.9, which opens one of a
+ * process only, of its process: the two share a cwd and descriptors unless
+ * they asked not to. tgkill with no signal says whether a thread is in a
+ * process; a thread's number is mostly just above its process's. */
+static long threadfd(int pid) {
+  static int old;
+  if (!old) {
+    long fd = S2(NR_pidfd_open, pid, PIDFD_THREAD);
+    if (fd != -EINVAL) return fd;
+    old = 1;
+  }
+  for (int t = pid; t > 0; t--) {
+    if (S3(NR_tgkill, t, pid, 0) == 0) return S2(NR_pidfd_open, t, 0);
+  }
+  return -1;
+}
+
 /* `pid` as /proc names it, or -1. Where /proc is foreign, a descriptor of
  * the thread says so: its fdinfo holds the pid in /proc's own namespace. */
 static long inproc(int pid) {
   if (!foreign) return pid;
-  long fd = S2(NR_pidfd_open, pid, PIDFD_THREAD);
+  long fd = threadfd(pid);
   if (fd < 0) return -1;
   char name[40] = "/proc/self/fdinfo/";
   name[18 + digits(name + 18, (u32)fd)] = 0;
@@ -622,9 +669,248 @@ static u64 path_of(const struct notif *q, int arg, int dirarg, char *dst, u64 *d
   return all;
 }
 
-static void observe(int listener, const struct notif *q, int reads) {
+/* The lines already written, by hash: a slot taken by another line forgets
+ * the first, which is then written twice. */
+static u64 lines[1 << 16];
+/* The names removed or moved so far. A write after one is another file's. */
+static u64 gone;
+
+/* Drops the lines since `from` when an earlier call said the same. The pid
+ * each starts with is not compared: every line stands alone (`head`). */
+static void once(u64 from, int write) {
+  u64 h = write ? gone * 0x9e3779b97f4a7c15ul + 1 : 0;
+  int start = 1;
+  for (u64 i = from; i < used; i++) {
+    u8 c = (u8)out[i];
+    if (start && c >= '0' && c <= '9') continue;
+    start = c == '\n';
+    h = (h ^ c) * 0x100000001b3ul;
+    h ^= h >> 29;
+  }
+  if (used == from) return;
+  h ^= h >> 32;
+  if (h == 0) h = 1;
+  u64 *slot = &lines[h & (sizeof lines / sizeof *lines - 1)];
+  if (*slot == h) used = from;
+  *slot = h;
+}
+
+/* `path` without its `.`, `..` and doubled slashes, read as text. */
+static u64 plain(const char *path, u64 n, char *dst) {
+  u64 o = 0;
+  for (u64 i = 0; i < n;) {
+    while (i < n && path[i] == '/') i++;
+    u64 from = i;
+    while (i < n && path[i] != '/') i++;
+    u64 k = i - from;
+    if (k == 0 || (k == 1 && path[from] == '.')) continue;
+    if (k == 2 && path[from] == '.' && path[from + 1] == '.') {
+      while (o > 0 && dst[--o] != '/') {}
+      continue;
+    }
+    dst[o++] = '/';
+    memcpy(dst + o, path + from, k);
+    o += k;
+  }
+  if (o == 0) dst[o++] = '/';
+  return o;
+}
+
+/* Where `path` leads, said when a link takes it elsewhere: a link the task
+ * made in its temp folder is gone by the time vx looks. What is missing of
+ * the path is named under the folder that is there. `follow`: 1 the call
+ * follows a last link, 0 it met none it could, -1 it acts on the link itself. */
+static void leads(int pid, const char *path, u64 n, int follow) {
+  static char at[2 * PATH_CAP + 32], real[PATH_CAP], as[2 * PATH_CAP + 32];
+  if (theirs(pid, path, n) != path) return;
+  memcpy(at, path, n + 1);
+  u64 d = n;
+  long fd = -1;
+  if (follow > 0) fd = S4(NR_openat, AT_FDCWD, at, O_PATH | O_CLOEXEC, 0);
+  for (int up = 0; fd < 0 && up < 64; up++) {
+    while (d > 0 && at[d - 1] != '/') d--;
+    while (d > 1 && at[d - 1] == '/') d--;
+    if (d <= 1) return;
+    at[d] = 0;
+    fd = S4(NR_openat, AT_FDCWD, at, O_PATH | O_CLOEXEC, 0);
+  }
+  if (fd < 0) return;
+  char name[40] = "/proc/self/fd/";
+  name[14 + digits(name + 14, (u32)fd)] = 0;
+  long m = S4(NR_readlinkat, AT_FDCWD, name, real, sizeof real);
+  S1(NR_close, fd);
+  if (m <= 0 || (u64)m >= sizeof real || real[0] != '/') return;
+  u64 o = (u64)m, a = plain(at, d, as);
+  int same = o == a;
+  for (u64 i = 0; same && i < a; i++) same = real[i] == as[i];
+  /* What is missing first may be a link to what the sandbox hides. */
+  u64 e = d;
+  while (e < n && path[e] == '/') e++;
+  while (e < n && path[e] != '/') e++;
+  if (e > d && (follow >= 0 || e < n)) {
+    memcpy(at, path, e);
+    at[e] = 0;
+    long t = S4(NR_readlinkat, AT_FDCWD, at, as, sizeof as);
+    if (t > 0 && (u64)t < sizeof as) {
+      if (as[0] == '/') o = 0;
+      else if (o < sizeof real) real[o++] = '/';
+      if (o + (u64)t >= sizeof real) return;
+      memcpy(real + o, as, (u64)t);
+      o += (u64)t;
+      d = e;
+      same = 0;
+    }
+  }
+  if (same || o + n - d >= sizeof real) return;
+  memcpy(real + o, path + d, n - d);
+  puts_("R ");
+  putq(path, n);
+  puts_(" ");
+  putq(real, o + n - d);
+  puts_("\n");
+}
+
+/* ---- Signals ----------------------------------------------------------- */
+
+/*
+ * A call waiting for us ends with EINTR when a signal lands before we pick
+ * it up and its handler was set without SA_RESTART. No call that names a
+ * file on a local disk does that by itself: dash, whose SIGCHLD handler is
+ * one, was told `[ -f x ]` is false for a file that is there whenever a
+ * background job ended, and the green task's output was saved.
+ *
+ * The kernel has no flag for that wait, and the handler's own flag may not
+ * be changed: Python counts on EINTR to run its handlers. So a process that
+ * sets such a handler is seized, and with it what it forks, until it execs.
+ * A signal that broke off a call of ours is held back, the kernel then
+ * makes the call again by itself, and the signal is sent once we have the
+ * call. A signal that broke off anything else goes through untouched, one
+ * that lands on the call itself (an open of a FIFO that waits) included.
+ */
+static struct held {
+  int pid, sig, sent;
+  u8 info[128];
+} helds[64];
+#define NHELD ((int)(sizeof helds / sizeof helds[0]))
+
+static struct held *held(int pid, int sig) {
+  for (int i = 0; i < NHELD; i++)
+    if (helds[i].pid == pid && (sig == 0 || helds[i].sig == sig)) return &helds[i];
+  return 0;
+}
+
+static void forget(int pid) {
+  for (struct held *h; (h = held(pid, 0)) != 0;) h->pid = 0;
+}
+
+/* Sends what was held of `pid`, whose call we now have. */
+static void send(int pid) {
+  for (int i = 0; i < NHELD; i++)
+    if (helds[i].pid == pid && !helds[i].sent) {
+      helds[i].sent = 1;
+      S2(NR_tkill, pid, helds[i].sig);
+    }
+}
+
+static void handler(const struct notif *q) {
+  u64 act[2];
+  struct iovec l = {act, sizeof act}, r = {(void *)q->args[1], sizeof act};
+  if (S6(NR_process_vm_readv, (int)q->pid, &l, 1, &r, 1, 0) != (long)sizeof act) return;
+  if (act[0] <= 1 /* SIG_DFL, SIG_IGN */ || (act[1] & SA_RESTART)) return;
+  /* Refused (a debugger has it, or this kernel allows none): as before. */
+  S4(NR_ptrace, PTRACE_SEIZE, q->pid, 0, PTRACE_O_FORKS | PTRACE_O_EXEC);
+}
+
+/* Whether stopped `pid` was in a call of ours no one had picked up. */
+static int broken_off(int pid) {
+  u64 regs[34];
+  struct iovec v = {regs, sizeof regs};
+  if (S4(NR_ptrace, PTRACE_GETREGSET, pid, 1 /* NT_PRSTATUS */, &v) != 0) return 0;
+#if defined(__x86_64__)
+  if (v.len != 27 * 8 || regs[10] != (u64)-ERESTARTSYS) return 0;
+  int nr = (int)regs[15];
+  u64 args[4] = {regs[14], regs[13], regs[12], regs[7]};
+#else
+  /* The kernel has already put the call back: the thread stands at its
+   * `svc`. One that had not yet made it stands there too, and holding the
+   * signal until it has is no harm. */
+  u32 op = 0;
+  struct iovec l = {&op, sizeof op}, r = {(void *)regs[32], sizeof op};
+  if (v.len != 34 * 8 || S6(NR_process_vm_readv, pid, &l, 1, &r, 1, 0) != (long)sizeof op) return 0;
+  if (op != 0xd4000001u) return 0;
+  int nr = (int)regs[8];
+  u64 args[4] = {regs[0], regs[1], regs[2], regs[3]};
+#endif
+  /* Only a call that comes to us again may keep the signal. */
+  if (nr == NR_rt_sigaction) return (int)args[0] == SIGCHLD && (u32)args[1] != 0;
+  const struct call *c = find(nr);
+  if (c == 0) return 0;
+  return !(c->kind == STAT && c->flags >= 0 && (args[c->flags] & AT_EMPTY_PATH));
+}
+
+static void stopped(int pid, int status) {
+  int sig = (status >> 8) & 0xff, event = status >> 16;
+  if (event == PTRACE_EVENT_EXEC) {
+    /* An exec sets every handler back. */
+    forget(pid);
+    S4(NR_ptrace, PTRACE_DETACH, pid, 0, 0);
+    return;
+  }
+  if (event == PTRACE_EVENT_STOP && sig > SIGCONT && sig <= SIGTTOU) {
+    S4(NR_ptrace, PTRACE_LISTEN, pid, 0, 0);
+    return;
+  }
+  if (event != 0) {
+    S4(NR_ptrace, PTRACE_CONT, pid, 0, 0);
+    return;
+  }
+  struct held *h = held(pid, sig);
+  if (h != 0 && h->sent) {
+    S4(NR_ptrace, PTRACE_SETSIGINFO, pid, 0, h->info);
+    h->pid = 0;
+  } else if (h != 0) {
+    /* Pending twice is pending once, for all but real-time signals. */
+    sig = 0;
+  } else if (sig < 32 && !(sig > SIGCONT && sig <= SIGTTOU) && broken_off(pid) && (h = held(0, 0)) != 0 &&
+             S4(NR_ptrace, PTRACE_GETSIGINFO, pid, 0, h->info) == 0) {
+    h->pid = pid;
+    h->sig = sig;
+    h->sent = 0;
+    sig = 0;
+  }
+  S4(NR_ptrace, PTRACE_CONT, pid, 0, sig);
+}
+
+/*
+ * The machine's own settings: the kernel guards them by the file's owner,
+ * and the sandbox's root is the machine's, so `echo x
+ * >/proc/sys/kernel/hostname` renamed it. The one call this refuses: the
+ * runtime mounts the /proc the command sees after every mount of ours.
+ */
+static int boxed;
+static int machines(int pid, const char *path, u64 n) {
+  static char as[2 * PATH_CAP + 32];
+  /* By where it leads, a link the task made included; as text where it leads nowhere. */
+  long m = 0, fd = S4(NR_openat, AT_FDCWD, theirs(pid, path, n), O_PATH | O_CLOEXEC, 0);
+  if (fd >= 0) {
+    char name[40] = "/proc/self/fd/";
+    name[14 + digits(name + 14, (u32)fd)] = 0;
+    m = S4(NR_readlinkat, AT_FDCWD, name, as, sizeof as - 1);
+    S1(NR_close, fd);
+  }
+  as[m > 0 ? (u64)m : plain(path, n, as)] = 0;
+  return starts(as, "/proc/sys/") || starts(as, "/proc/sysrq-trigger") || starts(as, "/proc/irq/") ||
+         starts(as, "/proc/bus/");
+}
+
+/* The errno `q` is answered with, 0 to let it through. */
+static int observe(int listener, const struct notif *q, int reads) {
+  if (q->nr == NR_rt_sigaction) {
+    if (S3(NR_ioctl, listener, NOTIF_ID_VALID, &q->id) == 0) handler(q);
+    return 0;
+  }
   const struct call *c = find(q->nr);
-  if (c == 0) return;
+  if (c == 0) return 0;
   u64 dir1, dir2;
   u64 n1 = path_of(q, c->path, c->dirfd, abs1, &dir1);
   u64 n2 = path_of(q, c->path2, c->dirfd2, abs2, &dir2);
@@ -634,22 +920,20 @@ static void observe(int listener, const struct notif *q, int reads) {
    * its time, which alone reads as a touch. */
   int trunc = c->kind == OPEN && (flags & O_TRUNC);
   /* An openat2's flags lie in its struct open_how, first, where the
-   * filter cannot look and we can. One with no write intent is an openat
-   * (same arguments): judged a write, a read that worked went unreported
-   * and a refused one was named a write. Unreadable, it stays a write. */
+   * filter cannot look and we can. With them read it is an openat (same
+   * arguments): a read is judged a read, a write a write. Unreadable, it
+   * stays an openat2, which may be either. */
   if (c->kind == OPEN2 && q->args[2] != 0) {
     u64 how = 0;
     struct iovec l = {&how, sizeof how}, r = {(void *)q->args[2], sizeof how};
     if (S6(NR_process_vm_readv, (int)q->pid, &l, 1, &r, 1, 0) == (long)sizeof how) {
       trunc = (how & O_TRUNC) != 0;
-      if (!(how & WRITE_MASK)) {
-        c = find(NR_openat);
-        flags = (int)how;
-      }
+      c = find(NR_openat);
+      flags = (int)how;
     }
   }
   /* The caller may be gone and its pid another's: what was read is its only if it still waits. */
-  if (S3(NR_ioctl, listener, NOTIF_ID_VALID, &q->id) != 0) return;
+  if (S3(NR_ioctl, listener, NOTIF_ID_VALID, &q->id) != 0) return 0;
   if (c->kind == WRITE || c->kind == OPEN2 || (c->kind == OPEN && (flags & WRITE_MASK))) {
     for (int k = 0; k < 2; k++) {
       u64 n = k == 0 ? n1 : n2;
@@ -682,20 +966,27 @@ static void observe(int listener, const struct notif *q, int reads) {
           puts_("\n");
         }
       }
+      leads((int)q->pid, a, n, c->kind != WRITE && !(flags & O_NOFOLLOW) ? 1 : -1);
     }
-    return;
+    if (boxed && c->kind == OPEN && n1 && S0(NR_geteuid) == 0 && machines((int)q->pid, abs1, n1)) return EROFS;
+    if (starts(c->name, "unlink") || starts(c->name, "rename") || starts(c->name, "rmdir")) gone++;
+    return 0;
   }
-  if (n1 == 0) return;
+  if (n1 == 0) return 0;
   if (c->kind == READLINK) {
     char one;
     long r = S4(NR_readlinkat, AT_FDCWD, theirs((int)q->pid, abs1, n1), &one, 1);
     const char *e = refusal(r);
-    if (e == 0 && !(reads && r >= 0)) return;
+    if (e == 0 && !(reads && r >= 0)) return 0;
     head(q, c, abs1, n1, dir1);
     puts_(", \"\", 0)");
-    if (e != 0) failed(e);
-    else puts_(" = 1\n");
-    return;
+    if (e != 0) {
+      failed(e);
+      leads((int)q->pid, abs1, n1, 0);
+    } else {
+      puts_(" = 1\n");
+    }
+    return 0;
   }
   long r;
   int pid = (int)q->pid;
@@ -729,12 +1020,72 @@ static void observe(int listener, const struct notif *q, int reads) {
     putq(abs1, n1);
     puts_("\n");
   }
-  if (e == 0 && !(reads && c->kind == OPEN && r == 0)) return;
+  if (e == 0 && !(reads && c->kind == OPEN && r == 0)) return 0;
   /* A read that worked is named whole: there is no spelling to show. */
   head(q, c, abs1, n1, e != 0 ? dir1 : 0);
   puts_(c->kind == OPEN ? ", O_RDONLY)" : c->kind == EXEC ? ", [], 0)" : c->kind == CHDIR ? ")" : ", F_OK)");
-  if (e != 0) failed(e);
-  else puts_(" = 3\n");
+  if (e != 0) {
+    failed(e);
+    leads(pid, abs1, n1, 0);
+  } else {
+    puts_(" = 3\n");
+  }
+  return 0;
+}
+
+/* A thread that ends at once. It has no stack of its own and touches none. */
+static void skip_pid(void) {
+  long flags = CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD;
+#if defined(__x86_64__)
+  register long r10 __asm__("r10") = 0;
+  register long r8 __asm__("r8") = 0;
+  long ret = NR_clone;
+  __asm__ volatile("syscall\n  test %%eax, %%eax\n  jnz 1f\n  mov %[exit], %%eax\n  xor %%edi, %%edi\n  syscall\n1:"
+                   : "+a"(ret)
+                   : "D"(flags), "S"(0L), "d"(0L), "r"(r10), "r"(r8), [exit] "i"(NR_exit)
+                   : "rcx", "r11", "memory", "cc");
+#else
+  register long x8 __asm__("x8") = NR_clone;
+  register long x0 __asm__("x0") = flags;
+  register long x1 __asm__("x1") = 0;
+  register long x2 __asm__("x2") = 0;
+  register long x3 __asm__("x3") = 0;
+  register long x4 __asm__("x4") = 0;
+  __asm__ volatile("svc 0\n  cbnz x0, 1f\n  mov x8, %[exit]\n  svc 0\n1:"
+                   : "+r"(x0), "+r"(x8)
+                   : "r"(x1), "r"(x2), "r"(x3), "r"(x4), [exit] "i"(NR_exit)
+                   : "memory", "cc");
+#endif
+}
+
+/*
+ * The sandbox counts its processes from 1, so each task's tool had the same
+ * id: `write-file-atomic` names its temporary file by it, and two tasks
+ * sharing a cache folder broke each other's files; a lock left by a killed
+ * task read as the next one's own. Root sets where the count goes on; an
+ * ordinary user's sandbox has no right to, so there a few ids are used up,
+ * some 40 us each.
+ */
+static void shift_pids(void) {
+  u32 n = 0;
+  if (S3(NR_getrandom, &n, sizeof n, 1 /* GRND_NONBLOCK */) != sizeof n) return;
+  long fd = S4(NR_openat, AT_FDCWD, "/proc/sys/kernel/ns_last_pid", O_WRONLY | O_CLOEXEC, 0);
+  char at[12];
+  u64 k = digits(at, 300 + n % 30000);
+  long set = fd < 0 ? -1 : S3(NR_write, fd, at, k);
+  if (fd >= 0) S1(NR_close, fd);
+  if (set == (long)k) return;
+  for (n %= 64; n > 0; n--) skip_pid();
+}
+
+/* The CPU of the command and all it waited for: no wait outside the
+ * sandbox's pid namespace has it, and a look at the tree misses its end. */
+static void used_cpu(void) {
+  long u[18] = {0}; /* struct rusage: user and system time, seconds and microseconds */
+  if (S2(NR_getrusage, -1 /* RUSAGE_CHILDREN */, u) < 0) return;
+  puts_("cpu used ");
+  putn((u[0] + u[2]) * 1000 + (u[1] + u[3]) / 1000);
+  puts_("\n");
 }
 
 /* Exit as the command did: of its signal, so the shell reads the same status. */
@@ -773,7 +1124,12 @@ static void main_(int argc, char **argv, char **envp) {
   if (number(self) != S0(NR_getpid)) {
     foreign = 1;
     if (inproc((int)S0(NR_getpid)) != number(self))
-      fail("/proc is another pid namespace's, and this kernel cannot name a thread there (Linux 6.9)");
+      fail("/proc is another pid namespace's, and this kernel cannot name a thread there");
+  }
+
+  if (argv[2][0] && argv[2][1] == 's') {
+    boxed = 1;
+    shift_pids();
   }
 
   u64 all = ~0ul, old = 0;
@@ -805,13 +1161,13 @@ static void main_(int argc, char **argv, char **envp) {
   if (child < 0) fail("cannot fork");
   if (child == 0) command(tell[1], argv + 3, envp, &old);
   /* The write end is the child's too until its exec: both ends close after the answer. */
-  int listener = -1;
+  int listener = -1, sent[2] = {-1, 0};
   struct pollfd first[2] = {{tell[0], POLLIN, 0}, {signals, POLLIN, 0}};
   int status = 0;
   for (;;) {
     if (S5(NR_ppoll, first, 2, 0, 0, 8) < 0) continue;
     if (first[0].revents & POLLIN) {
-      if (S3(NR_read, tell[0], &listener, sizeof listener) != sizeof listener) listener = -1;
+      if (S3(NR_read, tell[0], sent, sizeof sent) == sizeof sent) listener = sent[0];
       break;
     }
     /* The child ended before it had a listener: its own message said why. */
@@ -824,8 +1180,9 @@ static void main_(int argc, char **argv, char **envp) {
   if (listener < 0) fail("the command sent no listener");
   S1(NR_close, tell[0]);
   S1(NR_close, tell[1]);
-  u64 sync = 1;
-  S3(NR_ioctl, listener, NOTIF_SET_FLAGS, &sync);
+  /* Hand over on the caller's CPU (6.6): a call costs a fifth of a wake-up
+   * elsewhere. The flags are the argument itself, not a pointer to them. */
+  S3(NR_ioctl, listener, NOTIF_SET_FLAGS, 1 /* SYNC_WAKE_UP */);
 
   static u8 qbuf[256], rbuf[64];
   struct notif *q = (struct notif *)qbuf;
@@ -845,11 +1202,19 @@ static void main_(int argc, char **argv, char **envp) {
     if (fds[0].revents & POLLIN) {
       memset(qbuf, 0, sizeof qbuf);
       if (S3(NR_ioctl, listener, NOTIF_RECV, q) == 0) {
-        observe(listener, q, reads);
+        if (sizeof out - used < CALL_CAP) flush();
+        u64 from = used;
+        int refused = observe(listener, q, reads);
+        once(from, used > from && out[from] == 'W');
+        /* Pending before the reply, a held signal finds the call made
+         * whole; where the wait can still be broken off, after it. */
+        if (sent[1]) send((int)q->pid);
         memset(rbuf, 0, sizeof rbuf);
         r->id = q->id;
-        r->flags = 1;
+        if (refused) r->error = -refused;
+        else r->flags = 1;
         S3(NR_ioctl, listener, NOTIF_SEND, r);
+        if (!sent[1]) send((int)q->pid);
       }
     } else if (fds[0].revents & (POLLHUP | POLLERR)) {
       /* Every process under the filter is gone. */
@@ -861,12 +1226,18 @@ static void main_(int argc, char **argv, char **envp) {
       if (S3(NR_read, signals, info, sizeof info) != sizeof info) continue;
       for (;;) {
         int st = 0;
-        long pid = S4(NR_wait4, -1, &st, 1, 0);
+        long pid = S4(NR_wait4, -1, &st, WNOHANG | WALL, 0);
         if (pid <= 0) break;
+        if ((st & 0xff) == 0x7f) {
+          stopped((int)pid, st);
+          continue;
+        }
+        forget((int)pid);
         if (pid != child || told) continue;
         /* The command's lines are whole before its status is: vx reads
          * the report once the shell has the status. What it left running
          * keeps no terminal or pipe of the task's open through us. */
+        used_cpu();
         flush();
         told = 1;
         int said[2] = {st, lost};

@@ -6,7 +6,10 @@
 // union and its address guard). A task names itself to a proxy by a
 // username it writes, so only the socket it was given says which task it is.
 
-import { BlockList, type Socket } from 'node:net'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { lookup } from 'node:dns/promises'
+import { BlockList, isIP, isIPv6, type Socket } from 'node:net'
+import { networkInterfaces } from 'node:os'
 
 /** The deep modules of the runtime the front is built from: its own proxy code, not a copy. */
 async function loadProxyParts() {
@@ -20,6 +23,16 @@ async function loadProxyParts() {
     import('@anthropic-ai/sandbox-runtime/dist/sandbox/address.js'),
   ])
   return { http, socks, mux, pattern, parent, address }
+}
+
+/** Whether these are the headers of the runtime's own "Bad Gateway" (`respondUpstreamError`). */
+function ownBadGateway(headers: unknown): boolean {
+  if (typeof headers !== 'object' || headers === null) return false
+  const own = new Map(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), String(v)]))
+  return (
+    own.get('content-type') === 'text/plain' &&
+    [...own.keys()].every((k) => ['content-type', 'content-length', 'date'].includes(k))
+  )
 }
 
 export interface TaskProxy {
@@ -37,6 +50,8 @@ export async function startTaskProxy(opts: {
   /** The run's proxy: its port and the session token both legs carry. */
   runProxyPort: number
   token: string
+  /** The run's proxy hands names on to a proxy of its own, which resolves them. */
+  throughProxy: boolean
   /** The task's attribution key (`srt.<encodedCommand>`'s suffix). */
   encodedCommand: string
   /** A refusal this front made, in the runtime's own record form. */
@@ -48,7 +63,32 @@ export async function startTaskProxy(opts: {
     address.isLoopbackName(h) ||
     address.isLoopbackAddress(h) ||
     /^(?:0\.\d+\.\d+\.\d+|::|::ffff:0:[\da-f]{1,4})$/i.test(h)
-  const filter = (port: number, host: string): boolean => {
+  const allows = (host: string, port: number): boolean =>
+    opts.allowed.some((a) => pattern.matchesDomainPatternWithPort(host, port, a))
+  /** An address of this machine an allowed name leads to and to nothing else. */
+  const leads = new Map<string, Promise<string | undefined>>()
+  const leadsHere = (host: string): Promise<string | undefined> => {
+    let at = leads.get(host)
+    if (at === undefined) {
+      at = lookup(host, { all: true }).then(
+        (found) => {
+          const own = new Set(
+            Object.values(networkInterfaces())
+              .flatMap((i) => i ?? [])
+              .map((i) => i.address),
+          )
+          const here = found.filter(
+            (f) => own.has(f.address) || address.isLoopbackAddress(f.address),
+          )
+          return here.length === found.length ? here[0]?.address : undefined
+        },
+        () => undefined,
+      )
+      leads.set(host, at)
+    }
+    return at
+  }
+  const filter = async (port: number, host: string): Promise<boolean> => {
     const deny = (reason: string) => {
       opts.refused(`deny network-outbound ${host}:${port} (${reason})`)
       return false
@@ -60,7 +100,15 @@ export async function startTaskProxy(opts: {
     // A portless `localhost` reached every port this machine listens on:
     // a loopback host passes only an entry that names its port.
     const named = local(canonical) ? opts.allowed.filter((a) => /:\d+$/.test(a)) : opts.allowed
-    if (named.some((a) => pattern.matchesDomainPatternWithPort(canonical, port, a))) return true
+    if (named.some((a) => pattern.matchesDomainPatternWithPort(canonical, port, a))) {
+      // The run's proxy refuses a name that leads to this machine (`/etc/hosts`,
+      // GitHub's relay for its own API) unless the address is listed too, and
+      // says only that it did: the fix line named the entry the task had.
+      if (local(canonical) || isIP(canonical) !== 0 || opts.throughProxy) return true
+      const at = await leadsHere(canonical)
+      if (at === undefined || allows(at, port)) return true
+      return deny(`resolved to ${isIPv6(at) ? `[${at}]` : at}:${port}, an address of this machine`)
+    }
     if (local(canonical)) return deny('a loopback host is reached only on a port the list names')
     return deny('host is not on the allow list')
   }
@@ -81,6 +129,23 @@ export async function startTaskProxy(opts: {
     filter: (port: number, host: string) => filter(port, host),
     parentProxy,
     proxyAuthToken: opts.token,
+  })
+  // Node's limit ends an upload of over 5 minutes; the server behind has its own.
+  httpServer.requestTimeout = 0
+  // The runtime answers a plain HTTP request it could not deliver with a 502 of
+  // its own, which a client that takes any answer saved as the server's bytes.
+  // Without a sandbox that is a failed connection, so it is one here. Its answer
+  // is known by its headers: a server's 502 says more than these.
+  httpServer.prependListener('request', (_req: IncomingMessage, res: ServerResponse) => {
+    const send = res.writeHead.bind(res) as (...args: unknown[]) => ServerResponse
+    res.writeHead = ((status: number, ...rest: unknown[]) => {
+      const headers = rest.at(-1)
+      if (status === 502 && ownBadGateway(headers)) {
+        res.socket?.destroy()
+        return res
+      }
+      return send(status, ...rest)
+    }) as typeof res.writeHead
   })
   const socksServer = socks.createSocksProxyServer({
     filter: (port: number, host: string) => filter(port, host),

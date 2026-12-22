@@ -333,6 +333,7 @@ beforeAll(async () => {
         write: ['/w'],
         network: ['h'],
         systemInfo: ['s'],
+        machLookup: ['m'],
         withheld: ['/c'],
       }),
       failedRun,
@@ -767,6 +768,7 @@ describe('each schema object is its source type', () => {
         write: true,
         network: true,
         systemInfo: true,
+        machLookup: true,
         withheld: true,
       }),
     )

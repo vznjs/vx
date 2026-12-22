@@ -170,15 +170,21 @@ describe.skipIf(!available || process.platform !== 'linux')(
       await rm(root, { recursive: true, force: true })
     })
 
-    it(
-      'leaves no bridge socat running',
-      async () => {
+    // A run starts it for the probe, then for its tasks: the second start,
+    // after the signal, made the bridge nobody took down.
+    const RUN = 'prepareSandbox([{ config: { exec: { sandbox: {} } } }]).arm().catch(() => {})'
+    it.each([
+      ['one start', 'initSandbox()'],
+      ['a run’s two starts', RUN],
+    ])(
+      'leaves no bridge socat running: %s',
+      async (_, start) => {
         const script = path.join(root, 'cut.ts')
-        const exec = path.join(SANDBOX_SRC, 'session.ts')
         await writeFile(
           script,
           `
-          import { initSandbox } from ${JSON.stringify(exec)}
+          import { initSandbox } from ${JSON.stringify(path.join(SANDBOX_SRC, 'session.ts'))}
+          import { prepareSandbox } from ${JSON.stringify(path.join(SANDBOX_SRC, 'request.ts'))}
           const once = process.once.bind(process)
           let cut = false
           process.once = ((ev, l) => {
@@ -189,7 +195,7 @@ describe.skipIf(!available || process.platform !== 'linux')(
             }
             return r
           }) as typeof process.once
-          await initSandbox()
+          await ${start}
           await Bun.sleep(500)
           console.log(cut ? 'cut' : 'not cut')
           await Bun.sleep(30_000)

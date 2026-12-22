@@ -395,14 +395,15 @@ describe('localBinding port list — the pure halves', () => {
     const dial = path.join(path.dirname(sock), 'vx-port-dial-t1.sh')
     // vx's own socat and sh, by path: the task's PATH may hold neither.
     expect(inner).toContain(
-      `${Bun.which('socat') ?? 'socat'} UNIX-LISTEN:${sock},fork,unlink-early 'SYSTEM:${taskShell()} ${dial} 3000' >/dev/null 2>&1 &`,
+      `${Bun.which('socat') ?? 'socat'} -t86400 UNIX-LISTEN:${sock},fork,backlog=4096,unlink-early 'SYSTEM:${taskShell()} ${dial} 3000' >/dev/null 2>&1 &`,
     )
     expect(inner).toContain(`'SYSTEM:${taskShell()} ${dial} 3001'`)
     // Backgrounded socats are reaped with the shell, as SRT reaps its own.
     expect(inner.endsWith("trap 'kill $(jobs -p) 2>/dev/null' EXIT;")).toBe(true)
     expect(portBridgeHostArgv('t1', 3000)).toEqual([
       'socat',
-      'TCP-LISTEN:3000,bind=127.0.0.1,fork,reuseaddr',
+      '-t86400',
+      'TCP-LISTEN:3000,bind=127.0.0.1,fork,backlog=4096,reuseaddr',
       `UNIX-CONNECT:${sock},retry=40,interval=0.25`,
     ])
   })
@@ -444,6 +445,35 @@ describe.skipIf(!available || process.platform !== 'linux')('the runtime lifecyc
       ]).toEqual([true, false])
     } finally {
       await rm(tmp, { recursive: true, force: true })
+    }
+  }, 30_000)
+
+  // `run()` twice at once in one program: the first to end took the session,
+  // and its bridges, from under the other, whose request then hung.
+  it('two runs share the session: the last one ends it, and each keeps its hosts', async () => {
+    await resetSandbox()
+    const spy = spyOn(SandboxManager, 'updateConfig')
+    const armed = async (host: string) => {
+      const armer = prepareSandbox([
+        { config: { exec: { sandbox: { allow: { network: [host] } } } } },
+      ])!
+      await armer.arm()
+    }
+    try {
+      await armed('a.test')
+      await armed('b.test')
+      expect(spy.mock.calls.at(-1)?.[0]?.network.allowedDomains).toEqual(['a.test', 'b.test'])
+      const socket = SandboxManager.getLinuxHttpSocketPath()
+      expect(socket).toBeDefined()
+      await resetSandbox()
+      expect(SandboxManager.getLinuxHttpSocketPath()).toBe(socket)
+      await resetSandbox()
+      expect(SandboxManager.getLinuxHttpSocketPath()).toBeUndefined()
+      // The next run starts with its own hosts alone.
+      await armed('c.test')
+      expect(spy.mock.calls.at(-1)?.[0]?.network.allowedDomains).toEqual(['c.test'])
+    } finally {
+      spy.mockRestore()
     }
   }, 30_000)
 

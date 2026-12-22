@@ -217,6 +217,34 @@ describe.skipIf(!available || process.platform !== 'linux')('allow.writeRoot', (
     expect(r.outcomes.map((o) => o.status)).toEqual(['failed'])
     expect(fx.log.join('\n')).toContain(`the grant binding ${root} would make`)
   })
+
+  // A wall a project took bwrap 2.4 s at 1,000, by the square, and past
+  // 2,000 it refused the line: the folder of projects is one mount.
+  it('150 projects in one folder: closed, their names and the files beside them seen', async () => {
+    for (let i = 0; i < 150; i++) {
+      const p = path.join(root, `packages/p${i}`)
+      await mkdir(path.join(p, 'src'), { recursive: true })
+      await writeFile(path.join(p, 'src/x'), `${i}\n`)
+      await writeFile(
+        path.join(p, 'vx.config.mjs'),
+        "export default { tasks: { b: { exec: { command: 'true' } } } }\n",
+      )
+    }
+    await mkdir(path.join(root, 'packages/shared'))
+    await writeFile(path.join(root, 'packages/README.md'), 'r\n')
+    const command =
+      'exec > seen; ls packages | wc -l; cat packages/README.md packages/p7/src/x; ls packages/p8;' +
+      ' mkdir packages/p9/new 2>/dev/null || echo closed; echo s > packages/shared/s'
+    const [status, lines] = await outcome(
+      command,
+      "read: ['.', 'packages/p7/src/x'], writeRoot: true",
+    )
+    expect([status, lines]).toEqual(['success', []])
+    // Its entries: the 150, q, shared and README.md.
+    expect(await readFile(path.join(root, 'seen'), 'utf8')).toBe('153\nr\n7\nclosed\n')
+    expect(existsSync(path.join(root, 'packages/shared/s'))).toBe(true)
+    expect(existsSync(path.join(root, 'packages/p9/new'))).toBe(false)
+  }, 30_000)
 })
 
 // Seatbelt has no mounts to lay the walls back with: on a Mac in CI a

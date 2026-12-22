@@ -99,6 +99,22 @@ describe.skipIf(!available)(
       TIMEOUT,
     )
 
+    it(
+      'with it, a command of many quoted words runs, and its status is the task’s',
+      async () => {
+        const words = Array.from({ length: 400 }, (_, i) => `'w${i}'`).join(' ')
+        await addProject(fixture.root, 'app', {
+          config: `export default { tasks: { peek: { exec: {
+            command: ${JSON.stringify(`set -- ${words}; echo "OWN $#"; exit 3`)},
+            sandbox: { hermetic: true, allow: { read: ['.'] } } } } } }`,
+        })
+        const r = await run({ cwd: fixture.root, tasks: ['peek'], log: collectingLogger(fixture) })
+        expect(r.outcomes[0]).toMatchObject({ exitCode: 3 })
+        expect(fixture.log.join('\n')).toContain('OWN 400')
+      },
+      TIMEOUT,
+    )
+
     // A host tool is a link more often than not (`/usr/bin/python3 ->
     // python3.12`, a version manager's `node`). The runtime binds a grant at
     // the path it resolves to, so the link the task runs was not there: the

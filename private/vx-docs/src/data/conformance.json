@@ -1,6 +1,6 @@
 {
   "coverage": {
-    "ported": 402,
+    "ported": 405,
     "rest": {
       "pending": [
         "affected-config-tasks",
@@ -254,9 +254,9 @@
         "sandbox-fd-records",
         "sandbox-hint",
         "sandbox-host-helpers.unsafe",
+        "sandbox-host-ports",
         "sandbox-host-services.unsafe",
         "sandbox-listed-in-cwd.unsafe",
-        "sandbox-loopback-reach.unsafe",
         "sandbox-mount-race.unsafe",
         "sandbox-network-patterns.unsafe",
         "sandbox-no-edge-output-read.unsafe",
@@ -891,7 +891,6 @@
         "notice",
         "npm-launcher",
         "npm-launcher-sh",
-        "observe-helper.unsafe",
         "options-resolve",
         "orchestrator",
         "orchestrator-remote",
@@ -1264,14 +1263,14 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 2018,
-        "can": 2018,
-        "of": 2087
+        "pass": 2023,
+        "can": 2023,
+        "of": 2092
       },
       "correctness": {
-        "pass": 1678,
-        "can": 1678,
-        "of": 1739
+        "pass": 1683,
+        "can": 1683,
+        "of": 1744
       },
       "efficiency": {
         "pass": 340,
@@ -1319,9 +1318,9 @@
         "of": 145
       },
       "sandbox": {
-        "pass": 150,
-        "can": 150,
-        "of": 150
+        "pass": 155,
+        "can": 155,
+        "of": 155
       },
       "watch": {
         "pass": 127,
@@ -1333,12 +1332,12 @@
       "all": {
         "pass": 1347,
         "can": 1756,
-        "of": 2087
+        "of": 2092
       },
       "correctness": {
         "pass": 1101,
         "can": 1427,
-        "of": 1739
+        "of": 1744
       },
       "efficiency": {
         "pass": 246,
@@ -1388,7 +1387,7 @@
       "sandbox": {
         "pass": 1,
         "can": 1,
-        "of": 150
+        "of": 155
       },
       "watch": {
         "pass": 109,
@@ -1400,12 +1399,12 @@
       "all": {
         "pass": 1388,
         "can": 1802,
-        "of": 2087
+        "of": 2092
       },
       "correctness": {
         "pass": 1107,
         "can": 1461,
-        "of": 1739
+        "of": 1744
       },
       "efficiency": {
         "pass": 281,
@@ -1455,7 +1454,7 @@
       "sandbox": {
         "pass": 0,
         "can": 1,
-        "of": 150
+        "of": 155
       },
       "watch": {
         "pass": 99,
@@ -1467,12 +1466,12 @@
       "all": {
         "pass": 985,
         "can": 1355,
-        "of": 2087
+        "of": 2092
       },
       "correctness": {
         "pass": 826,
         "can": 1137,
-        "of": 1739
+        "of": 1744
       },
       "efficiency": {
         "pass": 159,
@@ -1522,7 +1521,7 @@
       "sandbox": {
         "pass": 1,
         "can": 1,
-        "of": 150
+        "of": 155
       },
       "watch": {
         "pass": 0,
@@ -1532,14 +1531,14 @@
     },
     "nix": {
       "all": {
-        "pass": 1074,
-        "can": 1374,
-        "of": 2087
+        "pass": 1078,
+        "can": 1378,
+        "of": 2092
       },
       "correctness": {
-        "pass": 924,
-        "can": 1182,
-        "of": 1739
+        "pass": 928,
+        "can": 1186,
+        "of": 1744
       },
       "efficiency": {
         "pass": 150,
@@ -1587,9 +1586,9 @@
         "of": 145
       },
       "sandbox": {
-        "pass": 110,
-        "can": 150,
-        "of": 150
+        "pass": 114,
+        "can": 154,
+        "of": 155
       },
       "watch": {
         "pass": 0,
@@ -1601,12 +1600,12 @@
       "all": {
         "pass": 1224,
         "can": 1676,
-        "of": 2087
+        "of": 2092
       },
       "correctness": {
         "pass": 977,
         "can": 1380,
-        "of": 1739
+        "of": 1744
       },
       "efficiency": {
         "pass": 247,
@@ -1656,7 +1655,7 @@
       "sandbox": {
         "pass": 0,
         "can": 0,
-        "of": 150
+        "of": 155
       },
       "watch": {
         "pass": 0,
@@ -34941,6 +34940,189 @@
       "why": "A link inside the inputs can point at a file the task was never granted. Following it reads that file as surely as opening it directly, and the key does not cover it. Isolation must check where the link leads, or one symlink turns every grant into a way around it.",
       "from": [
         "sandbox-grant-through-link.unsafe"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "n/a",
+          "detail": "Turborepo keeps no task from files, network or home it never declared."
+        },
+        "nx": {
+          "status": "n/a",
+          "detail": "Nx keeps no task from files, network or home it never declared."
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task keeps no task from files, network or home it never declared."
+        },
+        "nix": {
+          "status": "pass"
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "moon keeps no task from files, network or home it never declared."
+        }
+      }
+    },
+    {
+      "id": "sandbox/root-generator-into-a-package-rebuilds-it",
+      "ref": "44kvz9",
+      "category": "sandbox",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "A build that reads what an isolated root generator writes is not the old one",
+      "why": "A generator at the root of the repository writes a source file of a package, and the build of that package reads it. After the schema changes, the generator writes a new file, and the build must be made from it. A build looked up before the generator ran is the old one, under a green run.",
+      "from": [
+        "undeclared-writes"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "n/a",
+          "detail": "Turborepo keeps no task from files, network or home it never declared. A dependency’s hash always keys its dependants: no task orders a dependency without it."
+        },
+        "nx": {
+          "status": "n/a",
+          "detail": "Nx keeps no task from files, network or home it never declared."
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task keeps no task from files, network or home it never declared."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "A dependency’s output path is its dependant’s input: it always keys it."
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "moon keeps no task from files, network or home it never declared."
+        }
+      }
+    },
+    {
+      "id": "sandbox/file-checks-beside-background-jobs-hold",
+      "ref": "pjnhl4",
+      "category": "sandbox",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "A script that runs jobs in the background still finds its files in isolation",
+      "why": "A build script starts jobs in the background and meanwhile checks which files are there. If isolation breaks off a check when a job ends, the script takes a file for missing, leaves it out and passes. The wrong build is then saved and replayed for everyone.",
+      "from": [
+        "observe-helper.unsafe"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "n/a",
+          "detail": "Turborepo keeps no task from files, network or home it never declared."
+        },
+        "nx": {
+          "status": "n/a",
+          "detail": "Nx keeps no task from files, network or home it never declared."
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task keeps no task from files, network or home it never declared."
+        },
+        "nix": {
+          "status": "pass"
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "moon keeps no task from files, network or home it never declared."
+        }
+      }
+    },
+    {
+      "id": "sandbox/dependency-folder-link-beside-excluded-files-readable",
+      "ref": "xuo3l2",
+      "category": "sandbox",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "An isolated task sees a folder link in the output of a build that leaves files out",
+      "why": "A build keeps its source maps out of its outputs and links one folder of them to another, as a release folder with a link to the latest version does. The task that packs that output must find the link. Without it the package is short of files, passes, and is saved.",
+      "from": [
+        "sandbox-dependency-outputs.unsafe"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "n/a",
+          "detail": "Turborepo keeps no task from files, network or home it never declared."
+        },
+        "nx": {
+          "status": "n/a",
+          "detail": "Nx keeps no task from files, network or home it never declared."
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task keeps no task from files, network or home it never declared."
+        },
+        "nix": {
+          "status": "pass"
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "moon keeps no task from files, network or home it never declared."
+        }
+      }
+    },
+    {
+      "id": "sandbox/dependency-output-of-many-files-beside-excluded-ones-readable",
+      "ref": "872dgg",
+      "category": "sandbox",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "An isolated task reads a dependency’s 1,500 files beside as many it leaves out",
+      "why": "A library builds one file and one source map a module, and declares only the files as outputs. The task that bundles it needs all of them. A tool whose isolation is short of room for so many files refuses a task that is declared right, and the only way out is to open the whole folder.",
+      "from": [
+        "sandbox-request",
+        "sandbox-grants-hold.unsafe"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "n/a",
+          "detail": "Turborepo keeps no task from files, network or home it never declared."
+        },
+        "nx": {
+          "status": "n/a",
+          "detail": "Nx keeps no task from files, network or home it never declared."
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task keeps no task from files, network or home it never declared."
+        },
+        "nix": {
+          "status": "pass"
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "moon keeps no task from files, network or home it never declared."
+        }
+      }
+    },
+    {
+      "id": "sandbox/granted-port-without-a-server-is-closed",
+      "ref": "ughqwz",
+      "category": "sandbox",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "A granted port of this machine is closed for an isolated task while no server listens",
+      "why": "A test waits for its server by dialling the port until it answers, and a download falls back when the server is down. Both need a closed port to be closed. If isolation answers in the server’s place, the test starts too early, or an empty download is saved as a good one.",
+      "from": [
+        "sandbox-grants-hold.unsafe",
+        "sandbox-loopback-reach.unsafe"
       ],
       "outcomes": {
         "vx": {

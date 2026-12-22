@@ -14,7 +14,7 @@ import {
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, describe, expect, it } from 'bun:test'
-import { observedWrites, refusedWrites } from '@vzn/vx-sandbox/testing'
+import { ledTo, observedWrites, refusedWrites } from '@vzn/vx-sandbox/testing'
 
 describe.skipIf(process.platform !== 'linux')('a write record naming a descriptor', () => {
   const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'vx-fd-rec-')))
@@ -73,5 +73,27 @@ describe.skipIf(process.platform !== 'linux')('a write record through a dangling
 
   it('CONTROL: an unlink of the link itself is judged at the link', () => {
     expect(refusedWrites([`deny unlink ${dir}/esc`], []).map((v) => v.path)).toEqual([`${dir}/esc`])
+  })
+})
+
+// A test links the project's files into its temp folder and takes the links
+// away: by the time vx looks, the refused write was one to that folder.
+describe.skipIf(process.platform !== 'linux')('a path through a link that is gone', () => {
+  const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'vx-led-')))
+  mkdirSync(path.join(dir, 'real/sub'), { recursive: true })
+  symlinkSync('real', path.join(dir, 'kept'))
+  afterAll(() => rmSync(dir, { recursive: true, force: true }))
+
+  it('is where the link led', () => {
+    const led = ledTo(
+      `R "${dir}/gone/x" "${dir}/real/x"\nR "${dir}/up/x" "${dir}/real/sub/../y"\n` +
+        `R "${dir}/kept/x" "${dir}/real/x"\n`,
+    )
+    expect([led(`${dir}/gone/x`), led(`${dir}/up/x`)]).toEqual([`${dir}/real/x`, `${dir}/real/y`])
+    // CONTROL: a link still there, or no link at all, is as the task spelled it.
+    expect([led(`${dir}/kept/x`), led(`${dir}/z`)]).toEqual([`${dir}/kept/x`, `${dir}/z`])
+    expect(observedWrites(`W openat "${dir}/gone/x"\nR "${dir}/gone/x" "${dir}/real/x"\n`)).toEqual(
+      [`deny openat ${dir}/real/x`],
+    )
   })
 })

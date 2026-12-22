@@ -4,10 +4,13 @@
 // lists SRT insists on receiving in full.
 
 import {
+  existsSync,
   chmodSync,
+  constants,
   linkSync,
   lstatSync,
   mkdirSync,
+  renameSync,
   readdirSync,
   readFileSync,
   readlinkSync,
@@ -17,6 +20,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
+import { chmod, copyFile, utimes } from 'node:fs/promises'
 import path from 'node:path'
 import { rootConfigPaths } from './deny-scan.js'
 import { sandboxHost } from '@vzn/vx'
@@ -37,9 +41,9 @@ const {
   UserError,
   dropStage,
   holdStage,
+  relPosix,
   removeStage,
   renameDirAcross,
-  stagePutBack,
   shellQuote,
 } = sandboxHost
 
@@ -199,6 +203,12 @@ export function withRootWalls(
   wrapped: string,
   rootWrite: ResolvedSandboxConfig['rootWrite'],
   reads: readonly string[],
+  /** What vx lays after the walls, its links apart: a folder of projects shown as one mount holds the points. */
+  after: { tag: string; mounts: readonly string[]; links: readonly string[] } = {
+    tag: '',
+    mounts: [],
+    links: [],
+  },
 ): { wrapped: string; unmasked: string[] } {
   if (rootWrite === undefined) return { wrapped, unmasked: [] }
   const { root, walls } = rootWrite
@@ -233,15 +243,19 @@ export function withRootWalls(
       const end = words[i + 2]!.index + words[i + 2]![0].length
       out += wrapped.slice(at, end)
       at = end
+      const views = after.tag === '' ? new Map() : wallViews(root, hidden, shown, after)
+      const inView = hidden.filter((d) => views.has(path.dirname(d)))
       out += wallParents(root, walls)
+        .filter(([dir]) => !inView.some((v) => atOrUnder(dir, v)))
         .map(([dir, open]) =>
           [
-            ` --ro-bind ${shellQuote(dir)} ${shellQuote(dir)}`,
+            ` --ro-bind ${shellQuote(views.get(dir) ?? dir)} ${shellQuote(dir)}`,
             ...open.map((c) => ` --bind ${shellQuote(c)} ${shellQuote(c)}`),
           ].join(''),
         )
         .join('')
       out += walls
+        .filter((d) => !inView.some((v) => atOrUnder(d, v)))
         .map((d) =>
           d === path.join(root, '.vx')
             ? ` --ro-bind ${shellQuote(d)} ${shellQuote(d)}`
@@ -271,6 +285,47 @@ export function withRootWalls(
         `.git, .vx and the other projects read-only under, so the task is not run`,
     )
   return { wrapped: out + wrapped.slice(at), unmasked }
+}
+
+/**
+ * `allow.writeRoot`: a folder of many projects as ONE mount, a folder of vx's
+ * own that holds an empty one per project. A wall a project took bwrap 2.4 s
+ * at 1,000, by the square, and past some 2,000 its cap on arguments.
+ */
+function wallViews(
+  root: string,
+  hidden: readonly string[],
+  shown: readonly string[],
+  after: { tag: string; mounts: readonly string[]; links: readonly string[] },
+): Map<string, string> {
+  const count = new Map<string, number>()
+  for (const d of hidden) count.set(path.dirname(d), (count.get(path.dirname(d)) ?? 0) + 1)
+  const views = new Map<string, string>()
+  const vx = nearestVx(root)
+  if (vx === undefined) return views
+  for (const [dir, n] of count) {
+    if (n <= VIEW_FROM || dir === root || hidden.includes(dir)) continue
+    if (after.links.some((l) => atOrUnder(l, dir))) continue
+    const stage = viewStages.get(after.tag) ?? viewStage(vx, after.tag)
+    viewStages.set(after.tag, stage)
+    holdStage(stage)
+    const view = path.join(stage, `w${views.size}`)
+    const point = (at: string, folder: boolean): void => {
+      const to = path.join(view, path.relative(dir, at))
+      mkdirSync(folder ? to : path.dirname(to), { recursive: true })
+      if (!folder && lstatOrAbsent(to) === undefined) writeFileSync(to, '')
+    }
+    mkdirSync(view, { recursive: true })
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const at = path.join(dir, e.name)
+      if (e.isSymbolicLink()) symlinkSync(readlinkSync(at), path.join(view, e.name))
+      else point(at, e.isDirectory())
+    }
+    for (const m of [...shown, ...after.mounts])
+      if (m !== dir && atOrUnder(m, dir)) point(m, statOrAbsent(m)?.isDirectory() === true)
+    views.set(dir, view)
+  }
+  return views
 }
 
 /**
@@ -330,6 +385,82 @@ export function withEntries(wrapped: string, entries: readonly string[] | undefi
   // would have bwrap make it under a read-only bind and fail the spawn.
   const here = (entries ?? []).filter((d) => statOrAbsent(d)?.isDirectory() === true)
   return here.length === 0 ? wrapped : withDirs(wrapped, here)
+}
+
+/**
+ * The grants under `/dev`, bound after the small `/dev` of the sandbox's
+ * own, which covered them: a task granted `/dev/kvm` or a file a service
+ * keeps in `/dev/shm` met "no such file" and nothing said why.
+ */
+export function withDevices(
+  wrapped: string,
+  c: Pick<ResolvedSandboxConfig, 'allowRead' | 'allowWrite' | 'writeGlobs'>,
+): string {
+  // `Bun.Glob` lists no device: the last name of each is matched here.
+  const matched = (c.writeGlobs ?? [])
+    .filter((g) => atOrUnder(g, '/dev') && existsSync(path.dirname(g)))
+    .flatMap((g) => {
+      const glob = new Bun.Glob(g)
+      const dir = path.dirname(g)
+      return readdirSync(dir)
+        .map((n) => path.join(dir, n))
+        .filter((p) => glob.match(p))
+    })
+  const granted = (paths: readonly string[]): string[] =>
+    [...new Set(paths)].filter((p) => atOrUnder(p, '/dev') && existsSync(p)).toSorted()
+  const bind = (how: string, p: string): string => `${how} ${shellQuote(p)} ${shellQuote(p)} `
+  const binds = [
+    // A mount that is read-only for bwrap opens no device at all, so a device
+    // granted for reading is bound as it is. The sandbox's own `/dev` is what
+    // a task that reads all of `/dev` sees.
+    ...granted(c.allowRead)
+      .filter((p) => p !== '/dev')
+      .map((p) => bind(atOrUnder(p, '/dev/shm') ? '--ro-bind' : '--dev-bind', p)),
+    ...granted([...c.allowWrite, ...matched]).map((p) => bind('--dev-bind', p)),
+  ].join('')
+  return binds === '' ? wrapped : wrapped.replace(' --dev /dev ', () => ` --dev /dev ${binds}`)
+}
+
+/**
+ * Linux: each folder above a mount under a mask, laid with its own mode.
+ * bwrap makes a missing parent itself, as 0700: `cp -r public dist/site`
+ * under `read: ['public/*']` left a folder nobody else could open, saved so.
+ */
+export function withFolderModes(wrapped: string): string {
+  const words = [...wrapped.matchAll(SHELL_WORD)]
+  const end = words.findIndex((w) => w[0] === '--')
+  const masks: { root: string; at: number; dirs: Set<string> }[] = []
+  for (let i = 0; i < end; i++) {
+    const op = words[i]![0]
+    const two = op === '--ro-bind' || op === '--bind' || op === '--dev-bind'
+    if (!two && op !== '--tmpfs' && op !== '--dir') continue
+    const w = words[i + (two ? 2 : 1)]
+    if (w === undefined) break
+    const target = unquoted(w[0])
+    for (const m of masks)
+      if (target !== m.root && atOrUnder(target, m.root))
+        for (
+          let d = op === '--dir' ? target : path.dirname(target);
+          d !== m.root && !m.dirs.has(d);
+          d = path.dirname(d)
+        )
+          m.dirs.add(d)
+    if (op === '--tmpfs') masks.push({ root: target, at: w.index + w[0].length, dirs: new Set() })
+    i += two ? 2 : 1
+  }
+  let out = wrapped
+  for (const m of masks.sort((a, b) => b.at - a.at)) {
+    const laid = [...m.dirs]
+      .sort((a, b) => a.length - b.length)
+      .flatMap((d) => {
+        const st = lstatOrAbsent(d)
+        return st?.isDirectory() === true
+          ? [` --perms ${(st.mode & 0o777).toString(8).padStart(4, '0')} --dir ${shellQuote(d)}`]
+          : []
+      })
+    out = out.slice(0, m.at) + laid.join('') + out.slice(m.at)
+  }
+  return out
 }
 
 function withDirs(wrapped: string, dirs: readonly string[]): string {
@@ -540,6 +671,8 @@ export function punchWritePaths(
   writePaths: readonly string[],
   /** Whether a link child's real path may be bound; one it may not is dropped. */
   reachable: (real: string) => boolean = () => true,
+  /** Filled with the folders left whole (`MANY_ENTRIES`), but for `cwd` and above, where outputs are staged. */
+  whole?: { readonly cwd: string; readonly dirs: Set<string> },
 ): string[] {
   // Linux only. The shadowing is a property of bwrap MOUNTS; macOS seatbelt
   // evaluates rules by precedence, so a read grant on a directory and a
@@ -555,6 +688,10 @@ export function punchWritePaths(
     entries = readdirSync(readPath)
   } catch {
     // Unreadable or not a directory: nothing to expand, hand it over as is.
+    return [readPath]
+  }
+  if (whole !== undefined && entries.length > MANY_ENTRIES && !atOrUnder(whole.cwd, readPath)) {
+    whole.dirs.add(readPath)
     return [readPath]
   }
   const out: string[] = []
@@ -581,9 +718,50 @@ export function punchWritePaths(
     } catch {
       // vanished between readdir and lstat: nothing to bind either way
     }
-    out.push(...punchWritePaths(child, under, reachable))
+    out.push(...punchWritePaths(child, under, reachable, whole))
   }
   return out
+}
+
+/**
+ * The entries of a folder beyond which it is mounted whole, under the
+ * writes in it (`wholeFirst`). One mount per entry took bwrap 6.5 s for the
+ * 1,800 packages of a flat `node_modules` beside a granted `.vite-temp`,
+ * and past 4,000 it refused them.
+ */
+const MANY_ENTRIES = 64
+
+/** The folders `buildCustomConfig` left whole over a write path. */
+const leftWhole = new WeakMap<object, ReadonlySet<string>>()
+
+/**
+ * Linux: the line with the read-only mount of each folder left whole moved
+ * in front of the first writable one in it, which it covered.
+ */
+export function wholeFirst(wrapped: string, config: TaskSandboxConfig): string {
+  for (const dir of leftWhole.get(config) ?? []) {
+    const words = [...wrapped.matchAll(SHELL_WORD)]
+    const at = (i: number): string => unquoted(words[i]?.[0] ?? '')
+    let first = -1
+    let own = -1
+    for (let i = 0; i < words.length && words[i]![0] !== '--'; i++) {
+      const op = words[i]![0]
+      // A mask over the folder starts it anew.
+      if (op === '--tmpfs' && atOrUnder(dir, at(i + 1))) first = own = -1
+      else if (op === '--bind' && first === -1 && at(i + 2) !== dir && atOrUnder(at(i + 2), dir))
+        first = i
+      else if (op === '--ro-bind' && at(i + 1) === dir && at(i + 2) === dir) own = i
+    }
+    if (first === -1 || own < first) continue
+    const last = words[own + 2]!
+    const mount = wrapped.slice(words[own]!.index, last.index + last[0].length)
+    wrapped =
+      wrapped.slice(0, words[first]!.index) +
+      `${mount} ` +
+      wrapped.slice(words[first]!.index, words[own]!.index) +
+      wrapped.slice(last.index + last[0].length + 1)
+  }
+  return wrapped
 }
 
 /** Grants already reported — once per process, not per spawn. */
@@ -735,6 +913,8 @@ export function buildCustomConfig(
     denyRead: readonly string[]
     /** The task's directory: a write glob's directory in it is bound even unshown. */
     cwd?: string | undefined
+    /** The task's directory, always: `cwd` is left out where no tracer runs. */
+    dir?: string
   },
 ): TaskSandboxConfig {
   const c = args.config
@@ -757,14 +937,16 @@ export function buildCustomConfig(
       fence.granted.some((g) => atOrUnder(real, g) || atOrUnder(g, real))
     )
   }
-  let allowRead = unique(reads.flatMap((r) => punchWritePaths(r, punched, reachable)))
+  const dir = baselines.dir ?? baselines.cwd
+  const whole = dir === undefined ? undefined : { cwd: dir, dirs: new Set<string>() }
+  let allowRead = unique(reads.flatMap((r) => punchWritePaths(r, punched, reachable, whole)))
   const split = [
     ...punchedWriteGlobs(c.writeGlobs ?? [], c.allowRead, allowWrite, baselines.cwd).keys(),
   ]
   if (split.length > 0) {
     allowWrite.push(...split)
     punched.push(...split)
-    allowRead = unique(reads.flatMap((r) => punchWritePaths(r, punched, reachable)))
+    allowRead = unique(reads.flatMap((r) => punchWritePaths(r, punched, reachable, whole)))
   }
 
   const custom: TaskSandboxConfig = {
@@ -776,6 +958,8 @@ export function buildCustomConfig(
       ...(c.gitConfig !== undefined ? { allowGitConfig: c.gitConfig } : {}),
     },
   }
+
+  if (whole !== undefined) leftWhole.set(custom, whole.dirs)
 
   // SRT requires both lists on any network config, so both are supplied;
   // its proxy filters by the run's lists, not these (see above).
@@ -992,6 +1176,44 @@ function mountPoints(): ReadonlySet<string> {
   )
 }
 
+/** Sets a folder's mode, where it differs: a folder another user owns keeps its own. */
+function settleMode(dir: string, mode: number): void {
+  if ((lstatSync(dir).mode & 0o7777) === mode) return
+  try {
+    chmodSync(dir, mode)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EPERM') throw err
+  }
+}
+
+/** Makes `to` hold what `from` holds, entry by entry, `to` itself and each folder both have kept. */
+function settleInto(from: string, to: string): void {
+  // The task may have left either read-only (`chmod 555`), and its mode is an output's.
+  const mode = lstatSync(from).mode & 0o7777
+  chmodSync(from, mode | 0o700)
+  settleMode(to, mode | 0o700)
+  const kept = new Map(readdirSync(from, { withFileTypes: true }).map((e) => [e.name, e]))
+  for (const e of readdirSync(to, { withFileTypes: true })) {
+    const new_ = kept.get(e.name)
+    if (new_ === undefined || new_.isDirectory() !== e.isDirectory())
+      removeStage(path.join(to, e.name))
+    else if (e.isDirectory()) {
+      settleInto(path.join(from, e.name), path.join(to, e.name))
+      kept.delete(e.name)
+    }
+  }
+  // Over a file: atomic, and nothing at all where both are one file (the stage is hard links).
+  for (const [name, e] of kept) {
+    const at = path.join(from, name)
+    const held = e.isDirectory() ? lstatSync(at).mode & 0o7777 : undefined
+    // A directory changes parent only with write on itself.
+    if (held !== undefined) chmodSync(at, held | 0o700)
+    renameSync(at, path.join(to, name))
+    if (held !== undefined) chmodSync(path.join(to, name), held)
+  }
+  settleMode(to, mode)
+}
+
 /**
  * Linux: the task's output directories, staged so the task may remove
  * them. A write grant is a bind, and a mount point cannot be removed:
@@ -1004,9 +1226,10 @@ function mountPoints(): ReadonlySet<string> {
  * the stage is bound AS the task's directory, under the binds of its
  * other grants; the output directory is then a plain directory inside it.
  * The host's directory stays as it was meanwhile: a concurrent task still
- * reads it, and a killed run loses nothing (its stage is swept). After the
- * task each staged directory replaces the host's (the host's goes when
- * the task removed it and made none); the rest (mount points bwrap made,
+ * reads it, and a run killed while the task runs loses nothing (its stage is
+ * swept). After the
+ * task the host's directory is made to hold what the staged one does (it goes
+ * when the task removed it and made none); the rest (mount points bwrap made,
  * a stray write vx reports) goes with the stage. Returns the line and the
  * restore, which throws when a replace fails, or undefined where nothing
  * is staged.
@@ -1022,63 +1245,44 @@ export function stagedOutputs(
   // Named as a restore's staging is, so a killed run's is swept (`sweepStaging`).
   const stage = path.join(stageRoot, 'tmp', `${process.pid.toString(36)}-${opts.tag}`)
   const restore = (): void => {
+    if (lstatOrAbsent(stage) === undefined) {
+      dropStage(stage)
+      throw new UserError(
+        `the task's outputs were in ${relPosix(path.dirname(stageRoot), stage)}, which was removed while it ran (a \`git clean\`?): run it again`,
+      )
+    }
     const failed: string[] = []
-    // Each host directory set aside below is named first, after the task
-    // and over anything it left at these names: a kill between the two
-    // renames otherwise left it only in the stage, which the next run
-    // sweeps (`sweepStaging` puts it back).
-    for (const d of dirs) removeStage(path.join(stage, `.host-${path.basename(d)}`))
-    writeFileSync(stagePutBack(stage), dirs.join('\n'))
+    const replaced: string[] = []
     for (const d of dirs) {
       const fresh = path.join(stage, path.basename(d))
-      const old = path.join(stage, `.host-${path.basename(d)}`)
       const made = lstatOrAbsent(fresh)
-      // A link or file in its place would land on the host where the grant
-      // let the task write only inside a directory.
-      if (made !== undefined && !made.isDirectory()) {
-        failed.push(d)
-        continue
-      }
       try {
-        renameDirAcross(d, old)
-      } catch (err) {
-        const code = (err as NodeJS.ErrnoException).code
-        // overlayfs (a container, an earlier Docker layer's `dist`) moves no
-        // directory a lower layer holds: every sandboxed run failed. The
-        // task's replaces it outright; a kill before it lands loses the
-        // host's, which the next run makes again.
-        if (code === 'EXDEV') {
-          try {
-            removeStage(d)
-          } catch {
-            failed.push(d)
-            continue
-          }
-        } else if (code !== 'ENOENT') {
-          failed.push(d)
-          continue
-        }
-      }
-      if (made === undefined) continue
-      try {
-        renameDirAcross(fresh, d)
+        if (made === undefined) removeStage(d)
+        // A link or file in its place would land on the host where the grant
+        // let the task write only inside a directory.
+        else if (!made.isDirectory()) replaced.push(path.basename(d))
+        // The host's folder stays the folder it was: a server standing in it,
+        // or a watcher of it, held the old, deleted one after a rename.
+        else if (lstatOrAbsent(d)?.isDirectory() === true) settleInto(fresh, d)
+        else renameDirAcross(fresh, d)
       } catch {
         failed.push(d)
-        try {
-          renameDirAcross(old, d)
-        } catch {
-          // Something made it meanwhile: what the task left is lost, and said so below.
-        }
       }
     }
-    // A directory that went neither way is still in the stage: the next sweep puts it back.
-    if (failed.length === 0) {
+    // Nothing of the host's own is in it.
+    try {
       removeStage(stage)
-      rmSync(stagePutBack(stage), { force: true })
+    } finally {
       dropStage(stage)
     }
     if (failed.length > 0)
       throw new Error(`vx: could not put the task's output back in place: ${failed.join(', ')}`)
+    if (replaced.length > 0) {
+      const names = replaced.map((n) => `\`${n}\``).join(', ')
+      throw new UserError(
+        `the task left a file or a link at ${names}, which its write grant and outputs name as a folder: write inside the folder, or grant and declare the file`,
+      )
+    }
   }
   try {
     mkdirSync(stage, { recursive: true })
@@ -1145,4 +1349,134 @@ function linkTree(from: string, to: string): void {
     else linkSync(src, dst)
   }
   chmodSync(to, statSync(from).mode & 0o7777)
+}
+
+/** Folders shown as a view: `[view, folder]`, and the grants left for the wrap. */
+export type ReadViews = { views: Array<[string, string]>; reads: string[]; stage?: string }
+
+const VIEW_FROM = 100
+
+/** A larger file is mounted in its view, not copied to it. */
+const COPIED_UP_TO = 1024 * 1024
+
+const viewStages = new Map<string, string>()
+
+function viewStage(vx: string, tag: string): string {
+  return path.join(vx, 'tmp', `${process.pid.toString(36)}-${tag}v`)
+}
+
+export function dropReadViews(tag: string): void {
+  const stage = viewStages.get(tag)
+  if (stage === undefined) return
+  viewStages.delete(tag)
+  rmSync(stage, { recursive: true, force: true })
+  dropStage(stage)
+}
+
+/**
+ * Many granted files of one folder as ONE mount. bwrap's time grows by the
+ * square of its mounts (2,000 files took 7 s) and it takes 9,000 words at
+ * most, so a folder with more than `VIEW_FROM` granted files, and nothing
+ * else granted or denied in it, is shown as a folder of vx's own that holds
+ * a copy of each. Not a hard link: one more link is a change of the file to
+ * vx's own checks, and a dependency's output "changed while the task ran".
+ */
+export async function readViews(
+  reads: readonly string[],
+  others: readonly string[],
+  cwd: string,
+  tag: string,
+  /** The links the wrap lays, `[target, at]`: one in a view is laid there. */
+  links: ReadonlyArray<readonly [string, string]>,
+): Promise<ReadViews> {
+  const none = { views: [], reads: [...reads] }
+  if (reads.length <= VIEW_FROM) return none
+  const files: string[] = []
+  const rest: string[] = []
+  const laid = new Set(links.map(([, at]) => at))
+  for (const r of reads) (lstatOrAbsent(r)?.isFile() === true ? files : rest).push(r)
+  const count = new Map<string, number>()
+  for (const f of files)
+    for (let d = path.dirname(f); d !== path.dirname(d); d = path.dirname(d))
+      count.set(d, (count.get(d) ?? 0) + 1)
+  // A folder with a mount in or around it keeps its own.
+  const busy = new Set<string>([cwd])
+  for (const o of [...rest.filter((r) => !laid.has(r)), ...others, cwd])
+    for (let d = o; d !== path.dirname(d); d = path.dirname(d)) busy.add(d)
+  const tops = [...count]
+    .filter(([d, n]) => n > VIEW_FROM && !busy.has(d) && !rest.some((r) => atOrUnder(d, r)))
+    .map(([d]) => d)
+    .sort((a, b) => a.length - b.length)
+  const dirs: string[] = []
+  for (const d of tops) if (!dirs.some((t) => atOrUnder(d, t))) dirs.push(d)
+  const root = nearestVx(cwd)
+  if (dirs.length === 0 || root === undefined) return none
+  const stage = viewStage(root, tag)
+  const made = new Set<string>()
+  viewStages.set(tag, stage)
+  holdStage(stage)
+  try {
+    dirs.forEach((_, i) => mkdirSync(path.join(stage, String(i)), { recursive: true }))
+    const kept: string[] = []
+    const big: string[] = []
+    const copies: Array<() => Promise<void>> = []
+    for (const f of files) {
+      const i = dirs.findIndex((d) => atOrUnder(f, d))
+      if (i === -1) {
+        kept.push(f)
+        continue
+      }
+      const at = path.join(stage, String(i), path.relative(dirs[i]!, f))
+      const dir = path.dirname(at)
+      if (!made.has(dir)) mkdirSync(dir, { recursive: true })
+      made.add(dir)
+      const st = statSync(f)
+      if (st.size > COPIED_UP_TO) {
+        writeFileSync(at, '')
+        big.push(f)
+        continue
+      }
+      copies.push(async () => {
+        await copyFile(f, at, constants.COPYFILE_FICLONE)
+        await chmod(at, st.mode)
+        await utimes(at, st.atime, st.mtime)
+      })
+    }
+    const inView = new Set<string>()
+    for (const [target, link] of links) {
+      const i = dirs.findIndex((d) => atOrUnder(link, d))
+      if (i === -1 || inView.has(link)) continue
+      inView.add(link)
+      const at = path.join(stage, String(i), path.relative(dirs[i]!, link))
+      mkdirSync(path.dirname(at), { recursive: true })
+      symlinkSync(target, at)
+    }
+    for (let i = 0; i < copies.length; i += 64)
+      await Promise.all(copies.slice(i, i + 64).map((copy) => copy()))
+    return {
+      views: [
+        ...dirs.map((d, i): [string, string] => [path.join(stage, String(i)), d]),
+        ...big.map((f): [string, string] => [f, f]),
+      ],
+      reads: [...rest.filter((r) => !inView.has(r)), ...kept],
+      stage,
+    }
+  } catch {
+    rmSync(stage, { recursive: true, force: true })
+    return none
+  }
+}
+
+/** The views' mounts, last of bwrap's: each folder's parent is there by then. */
+export function withReadViews(wrapped: string, views: ReadViews['views']): string {
+  if (views.length === 0) return wrapped
+  // Before the masks close: a folder is made for each mount.
+  for (const w of wrapped.matchAll(SHELL_WORD))
+    if (w[0] === '--remount-ro' || w[0] === '--')
+      return (
+        wrapped.slice(0, w.index) +
+        views.map(([from, at]) => `--ro-bind ${shellQuote(from)} ${shellQuote(at)} `).join('') +
+        wrapped.slice(w.index)
+      )
+  throw new Error("vx: the sandbox's line ends in a way vx does not know, so the task is not run")
 }

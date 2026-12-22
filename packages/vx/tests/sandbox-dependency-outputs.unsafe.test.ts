@@ -646,4 +646,25 @@ describe.skipIf(!available)('a hermetic task runs a program its dependency built
     },
     TIMEOUT,
   )
+
+  // On macOS each file is a rule, and thousands are refused by name.
+  it.skipIf(process.platform !== 'linux')(
+    'thousands of files with a link among them, beside excluded ones, are all there',
+    async () => {
+      await addProject(fixture.root, 'lib', {
+        config: `export default { tasks: { build: {
+          exec: { command: 'mkdir -p dist && cd dist && for i in $(seq 3200); do echo $i > m$i.js; done && ln -s m7.js latest.js && echo m > a.map' },
+          inputs: { files: [] }, outputs: { files: ['dist/**', '!dist/**/*.map'] }, cache: true } } }`,
+      })
+      await addProject(fixture.root, 'app', {
+        config: `export default { tasks: { use: {
+          exec: { command: 'cat ../lib/dist/latest.js && cat ../lib/dist/*.js | wc -l', sandbox: { allow: { read: ['.'] } } },
+          dependsOn: ['lib#build'] } } }`,
+      })
+      const r = await run({ cwd: fixture.root, tasks: ['use'], log: collectingLogger(fixture) })
+      expect({ ok: r.ok, log: fixture.log.join('') }).toMatchObject({ ok: true })
+      expect(fixture.log.join('\n').split(/\s+/)).toEqual(expect.arrayContaining(['7', '3201']))
+    },
+    TIMEOUT,
+  )
 })

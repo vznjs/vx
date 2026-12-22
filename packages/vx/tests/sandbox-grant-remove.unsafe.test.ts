@@ -14,6 +14,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import os from 'node:os'
@@ -25,7 +26,7 @@ import { stagedOutputs } from '@vzn/vx-sandbox/testing'
 import { runSandboxed } from '@vzn/vx-sandbox/testing'
 import { removedMounts } from '@vzn/vx-sandbox/testing'
 import { taskTmpRoot } from '@vzn/vx-sandbox/testing'
-import { stagePutBack, sweepStaging } from '../src/cache/index.js'
+import { sweepStaging } from '../src/cache/index.js'
 import { run as runVx } from './helpers/orchestrator.js'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
@@ -251,20 +252,46 @@ describe.skipIf(process.platform !== 'linux')('staging an output directory', () 
     expect(statSync(dist()).mode & 0o777).toBe(0o750)
   })
 
-  // Killed between the restore's renames, the host's directory was only
-  // in the stage, and the next run's sweep removed it (2026-11-23).
-  it('a restore killed midway loses no host directory once swept', async () => {
-    const child = Bun.spawn(
-      [process.execPath, path.join(import.meta.dir, 'helpers', 'kill-restore.ts'), dir],
-      { stdout: 'ignore', stderr: 'ignore' },
+  const staged = (s: { wrapped: string }) =>
+    path.join(/ --bind (\S+) /.exec(s.wrapped)![1]!, 'dist')
+
+  // A server that stands in `dist`, or watches it, held the old, deleted
+  // folder once a rename put the task's in its place.
+  it("the host's directory stays the one it was, and so do its folders", () => {
+    mkdirSync(path.join(dist(), 'sub'))
+    writeFileSync(path.join(dist(), 'sub', 'gone.js'), 'old')
+    const ids = () => [dist(), path.join(dist(), 'sub')].map((d) => statSync(d).ino)
+    const before = ids()
+    const s = stage('')!
+    const made = path.join(staged(s), 'sub')
+    rmSync(path.join(made, 'gone.js'))
+    writeFileSync(path.join(made, 'new.js'), 'new')
+    s.restore()
+    expect(ids()).toEqual(before)
+    expect(readdirSync(path.join(dist(), 'sub'))).toEqual(['new.js'])
+  })
+
+  it('says what the task left where a file took the place of the folder', () => {
+    for (const leave of [
+      (at: string) => writeFileSync(at, 'x'),
+      (at: string) => symlinkSync('../src', at),
+    ]) {
+      const s = stage('')!
+      rmSync(staged(s), { recursive: true })
+      leave(staged(s))
+      expect(() => s.restore()).toThrow(
+        'the task left a file or a link at `dist`, which its write grant and outputs name as a folder',
+      )
+      expect(readdirSync(dist())).toEqual(['.mcp.json'])
+    }
+  })
+
+  it('says so when the stage was removed under the task', () => {
+    const s = stage('')!
+    rmSync(path.join(dir, '.vx', 'tmp'), { recursive: true })
+    expect(() => s.restore()).toThrow(
+      /^the task's outputs were in \.vx\/tmp\/\S+, which was removed while it ran \(a `git clean`\?\): run it again$/,
     )
-    await child.exited
-    expect([child.signalCode, existsSync(dist())]).toEqual(['SIGKILL', false])
-    sweepStaging(dir)
-    expect([readdirSync(dist()), readdirSync(path.join(dir, '.vx', 'tmp'))]).toEqual([
-      ['.mcp.json'],
-      [],
-    ])
   })
 
   // A directory changes parent only with write on itself (its `..` moves):
@@ -468,38 +495,6 @@ describe.skipIf(!available || process.platform !== 'linux')(
       }
     }, 30_000)
 
-    // A run killed between the restore's two renames left the host's
-    // directory only in the stage, and the next run's sweep removed it.
-    it("a killed restore's host directory is put back by the next sweep", async () => {
-      const dir = await app('true', "'dist/'", owned)
-      const dead = Bun.spawn(['true'])
-      await dead.exited
-      const stage = path.join(root, '.vx', 'tmp', `${dead.pid.toString(36)}-0123456789abcdef`)
-      mkdirSync(path.join(stage, '.host-dist'), { recursive: true })
-      await writeFile(path.join(stage, '.host-dist', 'old.js'), 'old')
-      await writeFile(stagePutBack(stage), path.join(dir, 'dist'))
-      await rm(path.join(dir, 'dist'), { recursive: true })
-      sweepStaging(root)
-      expect([readdirSync(path.join(dir, 'dist')), existsSync(stage)]).toEqual([['old.js'], false])
-      expect(existsSync(stagePutBack(stage))).toBe(false)
-    })
-
-    // The stage is the task's writable directory: a list it planted there
-    // named any absent path, and a sweep after a killed run renamed the
-    // task's `.host-<name>` there, outside every grant.
-    it('a put-back list the task wrote in its stage is not followed', async () => {
-      await app('true', "'dist/'", owned)
-      const dead = Bun.spawn(['true'])
-      await dead.exited
-      const stage = path.join(root, '.vx', 'tmp', `${dead.pid.toString(36)}-0123456789abcdef`)
-      const escaped = path.join(root, 'escaped')
-      mkdirSync(path.join(stage, '.host-escaped'), { recursive: true })
-      await writeFile(path.join(stage, '.host-escaped', 'hook'), 'planted')
-      await writeFile(path.join(stage, '.vx-put-back'), escaped)
-      sweepStaging(root)
-      expect([existsSync(escaped), existsSync(stage)]).toEqual([false, false])
-    })
-
     // The refusal was the tool's `Read-only file system` alone, no word
     // from vx (2026-12-10): it names the grant and what works instead.
     const said = (claim: boolean): string =>
@@ -553,6 +548,20 @@ describe.skipIf(!available || process.platform !== 'linux')(
         () => [`${dir}/dist`],
       ).map((v) => v.line)
       expect(lines).toEqual([said(true)])
+    })
+
+    // The delete may lie in a tool, where no command can change: a grant of
+    // the folder above lets it through.
+    it('names the folder above a nested grant', async () => {
+      const dir = await app('true', "'a/dist/'")
+      const [line] = removedMounts(
+        [`deny rmdir ${dir}/a/dist`],
+        [`${dir}/a/dist`],
+        [],
+        dir,
+        () => [],
+      )
+      expect(line?.line).toEndWith(", or grant the folder above: `allow: { write: ['a/'] }`.")
     })
 
     // A command that survives the refusal ends as it would outside: nothing to say.

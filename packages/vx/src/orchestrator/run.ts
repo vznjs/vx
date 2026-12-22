@@ -1114,7 +1114,11 @@ async function runOnBus(
     // too, so it may write a mutable input while it is described.
     for (const id of heldBefore.kept.keys()) {
       const node = nodes.get(id)!
-      windows.open(id, node.projectDir, commandWriteReach(node, workspaceRoot))
+      windows.open(
+        id,
+        node.projectDir,
+        commandWriteReach(node, workspaceRoot, nestedDirsByProject.get(node.projectName) ?? []),
+      )
     }
 
     // A requested group has no output of its own: surface its same-project

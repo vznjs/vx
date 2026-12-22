@@ -21,7 +21,7 @@ runs:
     - name: Key the sandbox packages
       id: debs
       if: runner.os == 'Linux'
-      shell: bash
+      shell: sh
       # Led by the distro: a self-hosted runner has no ImageOS, and its
       # packages must never install on another release.
       run: |
@@ -39,8 +39,14 @@ runs:
     # The action's own copy of the bin: the same version as the action,
     # with no npm fetch.
     - name: Install the sandbox
-      shell: bash
-      run: node "$GITHUB_ACTION_PATH/src/bin.mjs" install --debs ~/.cache/vx/setup-debs
+      shell: sh
+      # A job in a container has what its image holds: one of the two runs it.
+      run: |
+        for js in node bun; do
+          command -v "$js" >/dev/null && exec "$js" "$GITHUB_ACTION_PATH/src/bin.mjs" install
+        done
+        echo "vx sandbox: this step needs node or bun on PATH" >&2
+        exit 1
     - name: Save the sandbox packages
       if: >-
         runner.os == 'Linux' && steps.restore.outputs.cache-hit != 'true' &&

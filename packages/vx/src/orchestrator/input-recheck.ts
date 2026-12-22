@@ -180,7 +180,9 @@ export async function keyStillTrue(
       forgetUndeclaredWrites(
         args.node,
         args.run.gitFilesCache,
-        wsOutputs.length > 0 ? 'workspace' : commandWriteReach(node, args.run.workspaceRoot),
+        wsOutputs.length > 0
+          ? 'workspace'
+          : commandWriteReach(node, args.run.workspaceRoot, args.nestedProjectDirs),
       )
     return true
   }

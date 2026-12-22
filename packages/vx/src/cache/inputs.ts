@@ -13,7 +13,6 @@ import {
   lstatSync,
   mkdirSync,
   readdirSync,
-  readFileSync,
   realpathSync,
   renameSync,
   rmdirSync,
@@ -1815,16 +1814,6 @@ export function sweepRestoreTemps(
 }
 
 /**
- * Beside a sandbox's stage (`stagedOutputs`), the host directories its
- * restore is moving, one absolute path a line, each set aside in the stage
- * as `.host-<name>` until the task's own takes its place. Beside it, not in
- * it: the stage is the task's writable directory, and a list the task
- * planted there named any absent path, which a sweep after a killed run
- * filled with the task's directory.
- */
-export const stagePutBack = (stage: string): string => `${stage}.put-back`
-
-/**
  * The `.vx/tmp/` names this process made and uses: a sweep leaves them. Its
  * pid alone does not say so: in a container vx is pid 1 on every run, so a
  * killed run's stage read as live, was never swept, and its leftovers met
@@ -1844,9 +1833,7 @@ export function dropStage(stage: string): void {
 
 /**
  * Empty `.vx/tmp/` of the staging directories a killed run left, once per run;
- * a live writer's is left. A host directory a restore had set aside when the
- * run was killed goes back first, where nothing took its place: swept, the
- * task's previous output was gone from the host (2026-11-23).
+ * a live writer's is left. Nothing of the host's own is in one.
  */
 export function sweepStaging(workspaceRoot: string): void {
   const top = path.join(workspaceRoot, '.vx', 'tmp')
@@ -1866,9 +1853,7 @@ export function sweepStaging(workspaceRoot: string): void {
     // Best effort: another user's leftover (a killed `sudo vx run`) refused
     // removal, and every run here failed before it began.
     try {
-      putBack(path.join(top, name))
       removeStage(path.join(top, name))
-      rmSync(stagePutBack(path.join(top, name)), { force: true })
     } catch (err) {
       // Left for a run that can remove it (a read-only checkout's next run
       // on a writable one); any other failure stops the run.
@@ -1929,26 +1914,6 @@ function openForRemove(dir: string): void {
   if (st?.isDirectory() !== true || st.uid !== process.getuid?.()) return
   if ((st.mode & 0o700) !== 0o700) chmodSync(dir, (st.mode & 0o7777) | 0o700)
   for (const name of readdirSync(dir)) openForRemove(path.join(dir, name))
-}
-
-function putBack(stage: string): void {
-  let list: string
-  try {
-    list = readFileSync(stagePutBack(stage), 'utf8')
-  } catch {
-    return
-  }
-  for (const to of list.split('\n')) {
-    if (!path.isAbsolute(to)) continue
-    const from = path.join(stage, `.host-${path.basename(to)}`)
-    if (lstatOrAbsent(from)?.isDirectory() !== true) continue
-    if (lstatOrAbsent(to) !== undefined) continue
-    try {
-      renameDirAcross(from, to)
-    } catch {
-      // Its directory is gone too: nothing to put it back in.
-    }
-  }
 }
 
 function writerAlive(pid: number): boolean {
