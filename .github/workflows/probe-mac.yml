@@ -24,4 +24,5 @@ jobs:
           cd mac-probe
           T() { l=$1; shift; echo "::group::$*"; perl -e 'alarm shift; exec @ARGV' "$l" "$@" 2>&1 | tail -c 60000; echo "::endgroup::"; }
           T 600 python3 macdup.py /Users/runner/vxsrc
+          T 500 python3 mac-escape.py /Users/runner/vxsrc
         env: { GITHUB_ACTIONS: '', CI: '' }
