@@ -1,0 +1,27 @@
+name: probe-mac9
+on:
+  push:
+    branches: [claude/project-thread-8rojhb]
+    paths: [mac-probe/run9.txt]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: ${{ matrix.os }}
+    strategy: { fail-fast: false, matrix: { os: [macos-15-intel], job: [1, 2, 3, 4] } }
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.4.5 }
+      - run: |
+          ln -s "$PWD" /Users/runner/vxsrc
+          bun install --frozen-lockfile >/dev/null 2>&1 || bun install | tail -5
+          mkdir -p "$HOME/b"; printf '#!/bin/sh\nexec bun /Users/runner/vxsrc/packages/vx/src/bin.ts "$@"\n' > "$HOME/b/vx"; chmod +x "$HOME/b/vx"; echo "$HOME/b" >> "$GITHUB_PATH"
+          sw_vers; python3 --version; df -h /var/tmp | tail -1
+      - run: |
+          cd mac-probe
+          T() { l=$1; shift; echo "::group::$*"; perl -e 'alarm shift; exec @ARGV' "$l" "$@" 2>&1 | tail -c 90000; echo "::endgroup::"; }
+          T 2100 bash mac-suite.sh /Users/runner/vxsrc ${{ matrix.job }} 4
+        env: { GITHUB_ACTIONS: '', CI: '' }
