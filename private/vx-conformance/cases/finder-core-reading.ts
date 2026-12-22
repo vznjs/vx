@@ -915,4 +915,46 @@ export default [
       },
     ],
   }),
+  defineCase({
+    id: 'sandbox/finder-root-generator-into-a-package',
+    category: 'sandbox',
+    needs: ['sandbox'],
+    kind: 'correctness',
+    title: 'A build that reads what a sandboxed root generator writes is not the old one',
+    why: 'A generator at the root of the repository writes a source file of a package, and the build of that package reads the file. After the schema changes, the generator writes a new file, and the build must be made from it. A build looked up before the generator ran is the old one, under a green run.',
+    from: FROM,
+    workspace: {
+      projects: {
+        root: {
+          dir: '.',
+          tasks: {
+            gen: {
+              command: 'cat schema.txt > packages/app/src/gen/o.txt',
+              inputs: ['schema.txt'],
+              cache: false,
+              sandbox: { write: ['packages/app/src/gen/'] },
+            },
+          },
+          files: { 'schema.txt': 's1\n' },
+        },
+        app: {
+          tasks: {
+            build: {
+              command: 'mkdir -p dist && cat src/a.txt src/gen/o.txt > dist/o.txt',
+              dependsOn: ['root#gen'],
+              inputs: ['src/**'],
+              outputs: ['dist/**'],
+              dependencyInputs: false,
+            },
+          },
+          files: { 'src/a.txt': 'a\n', 'src/gen/o.txt': 's1\n', '.gitignore': 'dist/\n' },
+        },
+      },
+    },
+    steps: [
+      { run: 'build', expect: { exit: 0, files: { [APP]: 'a\ns1\n' } } },
+      { write: { 'schema.txt': 's2\n' } },
+      { run: 'build', expect: { exit: 0, files: { [APP]: 'a\ns2\n' } } },
+    ],
+  }),
 ]
