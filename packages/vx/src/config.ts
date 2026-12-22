@@ -469,7 +469,7 @@ export interface SandboxConfig {
    * than pretending to confine.
    */
   weakerWhenNested?: boolean
-  /** Accept weaker network isolation (host proxy) for lower overhead. */
+  /** macOS: let a task ask the system to check certificates with no `allow.network`, which brings it. */
   weakerNetworkIsolation?: boolean
   /**
    * Refuse every read outside the workspace too (`/usr`, `~/.cache`, the

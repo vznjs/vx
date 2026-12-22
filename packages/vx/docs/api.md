@@ -3313,6 +3313,7 @@ export interface SandboxFix {
   write?: string[]
   network?: string[]
   systemInfo?: string[]
+  machLookup?: string[]
   withheld?: string[]
 }
 ```
@@ -3498,7 +3499,6 @@ export function removeStage(dir: string): void
 export function renameDirAcross(from: string, to: string): void
 export function repoFacts(dir: string): RepoFacts | null
 export function repoRootOf(workspaceRoot: string, gitPrefix: string): string
-export const stagePutBack = (stage: string): string => `${stage}.put-back`
 export const MOUNT_WILDCARDS = /[*?[\]]/
 export function absolutize(p: string, cwd?: string): string
 export function atOrUnder(p: string, dir: string): boolean
@@ -3515,7 +3515,7 @@ export function nameDir(dir: string): void
 export function namedHead(p: string): string
 export function namedPath(grant: string): string | undefined
 export function namesDirectory(grant: string): boolean
-export function realPathOnce(): (p: string) => string
+export function realPathOnce(throughDangling = true): (p: string) => string
 export function replacedBySandbox(dir: string): boolean
 export function sandboxReads(sandbox: SandboxView, file: string): boolean
 export function toRealPath(p: string): string
@@ -3682,7 +3682,7 @@ export interface SandboxViolation {
   opened?: 'read' | 'write'
   entry?: 'file' | 'dir' | 'missing'
   landed?: true
-  ignorable?: readonly ('read' | 'write' | 'network' | 'systemInfo')[]
+  ignorable?: readonly ('read' | 'write' | 'network' | 'systemInfo' | 'machLookup')[]
 }
 ```
 

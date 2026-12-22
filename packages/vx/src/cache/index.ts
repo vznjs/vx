@@ -82,7 +82,6 @@ export {
   dropStage,
   removeStage,
   renameDirAcross,
-  stagePutBack,
   type ProjectFilesCache,
   type WorkspaceFilesCache,
   cleanOutputPaths,

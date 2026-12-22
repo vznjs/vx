@@ -533,6 +533,7 @@ export interface SandboxFix { // the grants that would have allowed the denials
   write?: string[]
   network?: string[]
   systemInfo?: string[]
+  machLookup?: string[]
   withheld?: string[] // credential paths left out
 }
 

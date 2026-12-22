@@ -1655,11 +1655,8 @@ export function sweepRestoreTemps(
 // stays. One under this run's own pid (vx is pid 1 in every container)
 // goes unless this process holds it (holdStage; dropStage once removed).
 // Names are random per process too, so a leftover is unlikely to meet this run's.
-// Once per run. A host directory a sandbox's restore set aside (listed
-// beside the staging, stagePutBack) goes back first where nothing took
-// its place. One it cannot remove (another user's, a read-only checkout's)
-// is left for a later run.
-export const stagePutBack: (stage: string) => string
+// Once per run. One it cannot remove (another user's, a read-only
+// checkout's) is left for a later run.
 export function sweepStaging(workspaceRoot: string): void
 export function holdStage(stage: string): void
 export function dropStage(stage: string): void

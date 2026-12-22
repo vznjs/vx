@@ -110,8 +110,60 @@ describe.skipIf(!runs)('vx-observe', () => {
     expect(r.lines).toEqual([
       'openat(AT_FDCWD, "<tmp>/here.txt", O_RDONLY) = 3',
       'openat(AT_FDCWD<<tmp>>, "gone.txt", O_RDONLY) = -1 ENOENT (x)',
-      'W openat2 "<tmp>/new.txt"',
+      'W openat "<tmp>/new.txt"',
     ])
+  })
+
+  // arm64 has a `truncate` of its own, which the first table left out.
+  it('prints a truncate by path', async () => {
+    const r = await observe(false, `python3 -I -c 'import os;os.truncate("here.txt",0)'`)
+    expect(r.lines).toEqual(['W truncate "<tmp>/here.txt"'])
+  })
+
+  // A suite's repeated misses were a trace of 259 MB, which vx read whole.
+  it('prints a call that says the same again once, and a file made again twice', async () => {
+    const r = await observe(
+      false,
+      'for i in 1 2 3; do [ -e gone.txt ]; done; for i in 1 2; do : >a; : >a; rm a; done',
+    )
+    expect(r.lines.filter((l) => l.includes('gone.txt'))).toHaveLength(1)
+    expect(r.lines.filter((l) => l.startsWith('W open'))).toHaveLength(2)
+  })
+
+  // The link is gone by the time vx looks (2026-12-22).
+  it('says where a link led, for a write and a refused read', async () => {
+    const r = await observe(
+      false,
+      'mkdir -p d/e; ln -s d/e l; echo x >l/new; { read x <l/gone; } 2>/dev/null; rm l',
+    )
+    expect(r.lines.filter((l) => l.startsWith('R'))).toEqual([
+      'R "<tmp>/l/new" "<tmp>/d/e/new"',
+      'R "<tmp>/l/gone" "<tmp>/d/e/gone"',
+    ])
+  })
+
+  // The caller waits for the observer where no file call waits, and a
+  // SIGCHLD there ended the call with EINTR: dash's `[ -f x ]` said no for
+  // a file that is there, and the green task was saved (2026-12-22).
+  it('a background job that ends breaks off no file call', async () => {
+    const r = await observe(
+      false,
+      'n=0; for r in $(seq 40); do for j in 1 2 3 4 5 6; do /bin/true & done; ' +
+        'for i in $(seq 60); do [ -f here.txt ] || n=$((n+1)); done; wait; done; echo $n',
+    )
+    expect(r.stdout).toBe('0\n')
+  })
+
+  // Its handler has no SA_RESTART on purpose, and adding it hung Python.
+  it('a signal still ends the call a program waits in', async () => {
+    const r = await observe(
+      false,
+      "timeout 5 python3 -I -c '\nimport os, signal, subprocess\nclass Done(Exception): pass\n" +
+        'def h(*_): raise Done\nsignal.signal(signal.SIGCHLD, h)\nr, w = os.pipe()\n' +
+        'os.mkfifo("ff")\nfor wait in (lambda: os.read(r, 1), lambda: open("ff")):\n' +
+        '  subprocess.Popen(["sleep", "0.1"])\n  try: wait()\n  except Done: print("told")\n\'',
+    )
+    expect(r.stdout).toBe('told\ntold\n')
   })
 
   it('prints each write-intent call, a move as its source then its destination', async () => {

@@ -275,7 +275,7 @@ sandbox: {
 | `ignore` | Violations left out of the report, by `read`, `write`, `systemInfo`, `network`. Grants nothing. Default: none. |
 | `hermetic` | Refuse reads outside the workspace too, except `allow.read` and the shell. Default: `false`. |
 | `weakerWhenNested` | Linux: a weaker sandbox when vx itself runs in a container or sandbox. Without it, nesting fails the task. Default: `false`. |
-| `weakerNetworkIsolation` | macOS: the network goes through a host proxy, for lower overhead and weaker isolation. Default: `false`. |
+| `weakerNetworkIsolation` | macOS: the task may ask the system to check certificates. A host in `allow.network` brings it. Default: `false`. |
 
 An unknown key is refused when the config loads: a typo never confines a task more than you meant.
 

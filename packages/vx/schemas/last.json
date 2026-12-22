@@ -812,6 +812,11 @@
               "description": "sysctl names to add to exec.sandbox.allow.systemInfo (macOS)",
               "items": { "type": "string" }
             },
+            "machLookup": {
+              "type": "array",
+              "description": "macOS service names to add to exec.sandbox.allow.machLookup",
+              "items": { "type": "string" }
+            },
             "withheld": {
               "type": "array",
               "description": "credential paths it denied and left out of the grants",

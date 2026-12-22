@@ -41,6 +41,9 @@ Telemetry `cacheSource` of a task with no cache: `miss` → `no-cache` (`TELEMET
 ### Key each file a cached task reads or shares, and no other
 
 Every task runs once more after the upgrade: the cache format is v57. A committed file under `outputs.workspaceFiles` is part of the key.
+### Run a task in the sandbox as it runs outside it
+
+A sandbox violation's `ignorable` can name `machLookup`, and core does not hand out `stagePutBack`.
 
 ### Drop the migration from Vite Task
 

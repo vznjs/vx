@@ -18,6 +18,8 @@ import { prepareSandbox } from '@vzn/vx-sandbox/testing'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
 
 const available = await sandboxAvailable('sandbox git-config test')
+/** The shape vx adds its own macOS rules to. */
+const PROFILE = `sandbox-exec -p '(version 1)\n(deny default)\n'`
 
 describe.skipIf(!available)('allow.gitConfig', () => {
   let root = ''
@@ -103,7 +105,7 @@ describe.skipIf(!available)('allow.gitConfig', () => {
     const spy = spyOn(SandboxManager, 'wrapWithSandbox').mockImplementation(async () => {
       await Bun.sleep(5)
       seen.push(SandboxManager.getConfig()?.filesystem?.allowGitConfig)
-      return 'true'
+      return `${PROFILE} true`
     })
     try {
       await Promise.all([wrap(true), wrap(false), wrap(true)])
@@ -125,12 +127,12 @@ describe.skipIf(!available)('allow.gitConfig', () => {
     } as unknown as TaskNode
     await prepareSandbox([node])!.arm()
     const spy = spyOn(SandboxManager, 'wrapWithSandbox').mockImplementation(async () => {
-      return String(SandboxManager.getConfig()?.filesystem?.allowGitConfig)
+      return `${PROFILE} ${SandboxManager.getConfig()?.filesystem?.allowGitConfig}`
     })
     try {
       expect((await wrap(true)).wrapped.includes('true')).toBe(true)
       expect(spy.mock.results.length).toBe(1)
-      expect(await spy.mock.results[0]!.value).toBe('true')
+      expect(await spy.mock.results[0]!.value).toBe(`${PROFILE} true`)
     } finally {
       spy.mockRestore()
     }

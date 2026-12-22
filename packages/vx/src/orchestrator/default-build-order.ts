@@ -7,7 +7,8 @@ function writesProject(node: TaskNode, workspaceRoot: string): boolean {
   const { exec, outputs } = node.config
   if (exec === undefined || exec.persistent !== undefined) return false
   if (node.config.cache === true) return (outputs?.files?.length ?? 0) > 0
-  return undeclaredWriteReach(node, workspaceRoot) !== 'none'
+  // Any reach at all: which nested project it is does not matter here.
+  return undeclaredWriteReach(node, workspaceRoot, []) !== 'none'
 }
 
 /**

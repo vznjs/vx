@@ -128,6 +128,22 @@ describe('a program a hermetic sandbox hides', () => {
   })
   const hidden = (f: string) => !sandboxReads(hermetic(), f)
 
+  // Its own shell and `env` are always there: a script that ran, and ended
+  // 127 itself, was told its `#!` interpreter is not.
+  it('says nothing of an interpreter every hermetic task has', async () => {
+    for (const [name, line] of [
+      ['e.sh', '/usr/bin/env sh'],
+      ['s.sh', '/bin/sh'],
+    ] as const) {
+      const file = path.join(dir, name)
+      await writeFile(file, `#!${line}\nno-such-tool\n`)
+      await chmod(file, 0o755)
+      expect(
+        shellVerdict({ code: 127, command: `./${name}`, cwd: dir, bins: [], hidden }),
+      ).not.toContain('no sandbox grant')
+    }
+  })
+
   it('is named by its host path, with the grant that reads it', () => {
     const mkdirPath = Bun.which('mkdir')!
     expect(shellVerdict({ code: 127, command: 'mkdir -p dist', cwd: dir, bins: [], hidden })).toBe(

@@ -61,4 +61,20 @@ describe.skipIf(!available || process.platform !== 'linux')('a sandboxed task’
     expect(r.peakRssBytes!).toBeGreaterThan(5 * 2 ** 20)
     expect(r.peakRssBytes!).toBeLessThan(1024 * 2 ** 20)
   }, 60_000)
+
+  // A look every 250 ms missed a task's end: 350 ms of one core read 218,
+  // and a task over before the first look nothing at all.
+  it('a short task’s CPU is all there', async () => {
+    const r = await runSandboxed({
+      command: `node -e "while (process.cpuUsage().user < 250000);"`,
+      cwd: dir,
+      env: process.env,
+      baseAllowRead: [dir],
+      baseDenyRead: [],
+      reportWithin: dir,
+      reportLinked: [],
+      config: resolveSandboxConfig({}, dir),
+    })
+    expect(r.cpuMs!).toBeGreaterThanOrEqual(250)
+  }, 60_000)
 })

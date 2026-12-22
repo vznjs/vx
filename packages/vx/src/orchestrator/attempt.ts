@@ -156,7 +156,7 @@ export async function runAttempts(
   const writeReach =
     args.executor.capabilities?.remote === true
       ? 'none'
-      : undeclaredWriteReach(node, args.run.workspaceRoot)
+      : undeclaredWriteReach(node, args.run.workspaceRoot, args.nestedProjectDirs)
   const writesFingerprint =
     args.executor.capabilities?.remote !== true &&
     mayWriteFingerprint(node, args.run.workspaceRoot, args.run.fingerprintWatch?.names ?? [])
@@ -479,7 +479,7 @@ async function runAttempt(
     : (args.run.commandWindows?.open(
         node.id,
         node.projectDir,
-        commandWriteReach(node, args.run.workspaceRoot),
+        commandWriteReach(node, args.run.workspaceRoot, args.nestedProjectDirs),
         rootOutputDirs(args.run.workspaceRoot, cfg.outputs?.workspaceFiles),
       ) ?? (() => {}))
   if (!refused) args.run.executing?.(node.id)

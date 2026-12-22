@@ -136,7 +136,7 @@ A task that starts its own server for a moment binds localhost freely on Linux. 
 - A scheme, a path, a host with no dot, `*` or `*.com` in `allow.network` is refused by `vx lock`.
 - `network: true` reaches every host another task of the run lists, and none in a run that lists none.
 - `deny.network` takes the same patterns, plus a bare `*` (every host).
-- On macOS, `weakerNetworkIsolation: true` sends traffic through a host proxy: lower overhead, weaker isolation.
+- On macOS, a granted host also lets the task ask the system to check certificates, which Go programs and pip do.
 
 </Deeper>
 

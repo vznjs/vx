@@ -323,8 +323,6 @@ export const PROJECT_CONFIG_FILENAMES = [
 ]
 == const SANDBOXED_TASK (src/exec/runner.ts)
 export const SANDBOXED_TASK = 'sandboxed task'
-== const stagePutBack (src/cache/inputs.ts)
-export const stagePutBack = (stage: string): string => `${stage}.put-back`
 == const strong (src/ui/components.ts)
 export const strong = (text: string): Inline => ({ style: 'strong', text })
 == const TELEMETRY_SCHEMA_VERSION (src/orchestrator/telemetry.ts)
@@ -629,7 +627,7 @@ export function reachedFolders(
   saved: Pick<ReadonlySet<string>, 'has'> | null,
 ): ReachedFolder[]
 == function realPathOnce (src/sandbox/paths.ts)
-export function realPathOnce(): (p: string) => string
+export function realPathOnce(throughDangling = true): (p: string) => string
 == function refuseUnknownOptions (src/orchestrator/plugin.ts)
 export function refuseUnknownOptions<T>(
   factory: string,
@@ -2623,6 +2621,7 @@ export interface SandboxFix {
   write?: string[]
   network?: string[]
   systemInfo?: string[]
+  machLookup?: string[]
   withheld?: string[]
 }
 == type SandboxGrants (src/config.ts)
@@ -2772,7 +2771,7 @@ export interface SandboxViolation {
   opened?: 'read' | 'write'
   entry?: 'file' | 'dir' | 'missing'
   landed?: true
-  ignorable?: readonly ('read' | 'write' | 'network' | 'systemInfo')[]
+  ignorable?: readonly ('read' | 'write' | 'network' | 'systemInfo' | 'machLookup')[]
 }
 == type SaveArgs (src/cache/layer.ts)
 export type SaveArgs = Parameters<CacheLayer['save']>[0]

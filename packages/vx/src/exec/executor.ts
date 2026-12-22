@@ -139,7 +139,7 @@ export interface SandboxViolation {
    * it is, never at the wall.
    */
   landed?: true
-  ignorable?: readonly ('read' | 'write' | 'network' | 'systemInfo')[]
+  ignorable?: readonly ('read' | 'write' | 'network' | 'systemInfo' | 'machLookup')[]
 }
 
 /** Sandbox baselines + the user's resolved sandbox block, when the task is sandboxed. */

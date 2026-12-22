@@ -57,6 +57,9 @@ export function seatbeltBrackets(
     const at = name.replaceAll('[', '[[]')
     return [at, `${at}/**/*`]
   }
+  const writes = fs.allowWrite
+    .filter((p) => seatbeltSpells(p, 'write', false))
+    .map((p) => patternOnly(literal(p)))
   return {
     ...config,
     filesystem: {
@@ -66,7 +69,7 @@ export function seatbeltBrackets(
         .filter((p) => seatbeltSpells(p, 'write', false))
         .map((p) => patternOnly(literal(p))),
       ...(fs.allowRead !== undefined
-        ? { allowRead: [...new Set(fs.allowRead.flatMap(read))] }
+        ? { allowRead: [...new Set([...fs.allowRead.flatMap(read), ...writes])] }
         : {}),
     },
   }
@@ -207,9 +210,12 @@ export function macProfileRules(c: ResolvedSandboxConfig): string[] {
   // curl asks configd for the proxy settings before it dials anything, a
   // host the list names or not; refused, the record failed a client that
   // had its answer (exit 0, CI 2026-11-12). A read of settings, no egress.
-  if (c.network === true || (c.network !== undefined && c.network.length > 0))
+  const reaches = c.network === true || (c.network !== undefined && c.network.length > 0)
+  if (reaches)
     rules.push('(allow mach-lookup (global-name "com.apple.SystemConfiguration.configd"))')
-  if (c.weakerNetworkIsolation === true) {
+  // Go, pip and Apple's git ask it whether a certificate is good: refused, a
+  // granted host was reached and turned down, which passes on Linux.
+  if (reaches || c.weakerNetworkIsolation === true) {
     rules.push('(allow mach-lookup (global-name "com.apple.trustd.agent"))')
   }
   if (c.unixSockets === true) {
@@ -355,8 +361,8 @@ export function darwinGrantRules(
  * a file, and come before the wall denies, which still win.
  *
  * A listing shows every name in the directory, where Linux's scaffold
- * shows only what it mounted: names, never a file's data. Not the anchor
- * itself: Bun, shown the workspace root's `package.json` it
+ * shows only what it mounted: names, never a file's data. The anchor
+ * itself only for a grant of every file in it (`../../*`): Bun, shown the workspace root's `package.json` it
  * may not read, failed with "Cannot read file" (EPERM).
  */
 export function darwinAncestorRules(
@@ -374,6 +380,7 @@ export function darwinAncestorRules(
     const cut = head.lastIndexOf('/')
     const top = named !== undefined ? path.dirname(named) : head.slice(0, cut) || '/'
     for (let d = top; inside(d); d = path.dirname(d)) literals.add(d)
+    if (anchors.includes(top) && g === path.join(top, '*')) literals.add(top)
     // A negated class is no grant on macOS (`seatbeltSpells`): no listing below it.
     if (named !== undefined || g.includes('\\') || NEGATED_CLASS.test(g)) continue
     let re = top === '/' ? '' : regexLiteral(top)
@@ -442,7 +449,11 @@ export function darwinWallRules(
   // A baseline is a name the filesystem handed back, never a pattern: a
   // bracket in it does not make it a glob.
   const named = (grants: readonly string[]): string[] => grants.flatMap((g) => namedPath(g) ?? [])
-  deny('file-read-data', c.wallsReached?.read ?? [], [...named(c.allowRead), ...baseAllowRead])
+  deny(
+    'file-read-data',
+    [...new Set([...(c.wallsReached?.read ?? []), ...(c.wallsReached?.write ?? [])])],
+    [...new Set([...named(c.allowRead), ...named(c.allowWrite), ...baseAllowRead])],
+  )
   deny('file-write*', c.wallsReached?.write ?? [], named(c.allowWrite))
   return rules
 }

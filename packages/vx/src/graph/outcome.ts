@@ -227,6 +227,8 @@ export interface SandboxFix {
   write?: string[]
   network?: string[]
   systemInfo?: string[]
+  /** macOS: services the task looked up. */
+  machLookup?: string[]
   /** Credential paths denied and left out of the grants: an agent applies the fix as given. */
   withheld?: string[]
 }

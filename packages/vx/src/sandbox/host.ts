@@ -74,7 +74,6 @@ export {
   renameDirAcross,
   repoFacts,
   repoRootOf,
-  stagePutBack,
 } from '../cache/index.js'
 export {
   MOUNT_WILDCARDS,
