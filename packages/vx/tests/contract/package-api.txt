@@ -1963,6 +1963,7 @@ export interface PluginSetupContext extends BaseContext, PluginSecrets {
   readonly cache: PluginCache
   readonly ci: boolean
   readonly branch: string | null
+  readonly forwardsArgs: boolean
   on<K extends PluginHookName>(hook: K, handler: PluginHookHandlers[K]): void
   measure(measure: Measure): void
 }
