@@ -300,6 +300,7 @@ function lazyArtifacts(open: () => Promise<TaskArtifacts>): Required<TaskArtifac
     output: async (key) => (await artifacts()).output(key),
     share: async (key) => (await artifacts()).share(key),
     shareAs: async (key, as) => (await artifacts()).shareAs?.(key, as) ?? false,
+    copyOf: async (key) => (await artifacts()).copyOf?.(key),
     refused: async (key) => (await artifacts()).refused?.(key),
     resend: async (key) => (await artifacts()).resend(key),
     uploaded: async (key) => (await artifacts()).uploaded?.(key),

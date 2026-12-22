@@ -4,7 +4,17 @@
 // again is not uploaded twice.
 
 import { randomBytes } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, readlink, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readlink,
+  rm,
+  stat,
+  symlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
@@ -577,6 +587,44 @@ it.each([
   expect(out.equals(await readFile(path.join(at, 'out.js')))).toBe(true)
   expect((await stat(path.join(at, 'out.js'))).mode & 0o111).toBe(0o111)
   expect(await readlink(path.join(at, 'link.js'))).toBe('out.js')
+  expect(await worker.artifacts.copyOf!('aaaabbbbccccdddd')).toBe((await here.copyOf!(KEY))!)
+})
+
+// A self-hosted worker keeps its cache folder: it held the library's build of
+// last week, the run took this week's of the same key off the remote, and the
+// app was built on the old one beside the new.
+it('a restore told which copy the run took lays no other build of the key', async () => {
+  const task = (root: string) => ({
+    id: 'app#build',
+    projectDir: path.join(root, 'app'),
+    command: 'build',
+    outputs: { files: ['dist/**'], workspaceFiles: [] },
+  })
+  const build = async (m: Awaited<ReturnType<typeof machine>>, bytes: string, at: number) => {
+    const out = path.join(m.root, 'app', 'dist', 'out.js')
+    await mkdir(path.dirname(out), { recursive: true })
+    await writeFile(out, bytes)
+    await utimes(out, at, at)
+    await m.artifacts.save(KEY, task(m.root), { output: [], durationMs: 1 })
+    return (await m.artifacts.copyOf!(KEY))!
+  }
+  const remote = memoryRemote()
+  const kept = await machine('kept', memoryRemote().layer)
+  const old = await build(kept, 'one', 1_790_000_000.1234)
+  const theirs = await build(await machine('other', remote.layer), 'two', 1_790_000_009.5678)
+  expect(theirs).not.toBe(old)
+
+  const worker = {
+    root: kept.root,
+    artifacts: taskArtifacts(layeredOver(kept.local, remote.layer), kept.root),
+  }
+  const lies = () => readFile(path.join(kept.root, 'app', 'dist', 'out.js'), 'utf8')
+  expect(await worker.artifacts.restore(KEY, { ...task(kept.root), copy: old })).toEqual([])
+  expect(await lies()).toBe('one')
+  expect(await worker.artifacts.restore(KEY, { ...task(kept.root), copy: theirs })).toEqual([])
+  expect(await lies()).toBe('two')
+  expect(await worker.artifacts.copyOf!(KEY)).toBe(theirs)
+  expect(await worker.artifacts.restore(KEY, { ...task(kept.root), copy: 'neither' })).toBeNull()
 })
 
 it('share sends to a remote the run writes but does not read', async () => {

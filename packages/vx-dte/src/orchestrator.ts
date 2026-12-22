@@ -334,6 +334,8 @@ export class Orchestrator extends RunReport<Worker> {
   private readonly shared = new Map<string, Promise<boolean>>()
   /** The run's own key a hit went up under where the policy writes no remote (`TaskArtifacts.shareAs`). */
   private readonly sharedAs = new Map<string, string>()
+  /** The copy of each key the run took, this machine's or its worker's (`DepOrder.copy`). */
+  private readonly copies = new Map<string, string>()
   /** Keys a worker could not read, sent again over the remotes' copy: once each, whether one reached a remote. */
   private readonly resent = new Map<string, Promise<boolean>>()
   /** Tasks whose files are still coming to this machine after they ended (`trail`); settled, never rejected. */
@@ -1554,6 +1556,8 @@ export class Orchestrator extends RunReport<Worker> {
           got = this.o.artifacts
             .share(k)
             .then(async (held) => {
+              const copy = await this.o.artifacts.copyOf?.(k)
+              if (copy !== undefined) this.copies.set(k, copy)
               if (held || (await this.o.artifacts.shareAs?.(k, as)) !== true) return held
               this.sharedAs.set(k, as)
               return true
@@ -1587,7 +1591,16 @@ export class Orchestrator extends RunReport<Worker> {
         let sent = this.resent.get(k)
         if (sent === undefined) {
           // quiet: a key it cannot read again fails the task, by name
-          sent = this.o.artifacts.resend(k).catch(() => false)
+          sent = this.o.artifacts
+            .resend(k)
+            .then(async (took) => {
+              // A remote that keeps what it holds: another build of the key, say.
+              const as = runKey(this.keys, k)
+              if (took || (await this.o.artifacts.shareAs?.(k, as)) !== true) return took
+              this.sharedAs.set(k, as)
+              return true
+            })
+            .catch(() => false)
           this.resent.set(k, sent)
         }
         return sent
@@ -1672,7 +1685,15 @@ export class Orchestrator extends RunReport<Worker> {
         if (d === undefined || key === undefined) continue
         a.has.add(id)
         const as = this.sharedAs.get(key) ?? key
-        deps.push({ task: id, key: as, project: d.project, outputs: d.outputs, nested: d.nested })
+        const copy = this.copies.get(key)
+        deps.push({
+          task: id,
+          key: as,
+          ...(copy === undefined ? {} : { copy }),
+          project: d.project,
+          outputs: d.outputs,
+          nested: d.nested,
+        })
       }
       // A task sent here leaves its outputs here for its dependants.
       a.has.add(req.taskId)
@@ -2068,6 +2089,7 @@ export class Orchestrator extends RunReport<Worker> {
     const room = job.held?.cores ?? 1
     this.unhold(a, job)
     if (job.copy === true) return this.copied(a, job, key, head, endAt)
+    if (typeof head.copy === 'string') this.copies.set(key, head.copy)
     // its command's own time, what its `ran` could not say (`Engine.finished`); a failure's says nothing of the run's speed
     this.bound?.finished(
       task,
@@ -3023,7 +3045,7 @@ function said(text: string): string {
 }
 
 function result(r: WiredResult, log: readonly CapturedChunk[]): ExecuteResult {
-  const { cpuShare: _, removed: __, unread: ___, unsent: ____, ...rest } = r
+  const { cpuShare: _, removed: __, unread: ___, unsent: ____, copy: _____, ...rest } = r
   const violations = (r.violations ?? []).map((v) => ({ ...v, timestamp: new Date(v.timestamp) }))
   const of = (err: boolean) =>
     log

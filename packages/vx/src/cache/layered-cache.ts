@@ -390,9 +390,13 @@ export class LayeredCache implements CacheLayer {
     return this.asRemote(hash, materialized)
   }
 
+  copyOf(hash: string): Promise<string | undefined> {
+    return this.local.copyOf(hash)
+  }
+
   async getSaved(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null> {
     const here = await this.local.getIngested(hash)
-    if (here) {
+    if (here && (ctx?.copy === undefined || (await this.local.copyOf(hash)) === ctx.copy)) {
       for (const lane of this.lanes) if (lane.write) lane.savedByRun(hash)
       return here
     }

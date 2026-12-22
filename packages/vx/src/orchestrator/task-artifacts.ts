@@ -44,6 +44,8 @@ export interface ArtifactTask {
   readonly others?: ReadonlySet<string>
   /** `outputs.clean: false`: a restore leaves its earlier entries' files. */
   readonly keep?: boolean
+  /** The copy a restore lays (`TaskArtifacts.copyOf`), and no other build of the key: null when no cache holds it. */
+  readonly copy?: string
 }
 
 /** What a task's run left besides its files: its output, and its time and usage. */
@@ -97,6 +99,12 @@ export interface TaskArtifacts {
    * run's other machines restore it under `as`, a key only this run knows.
    */
   shareAs?(key: string, as: string): Promise<boolean>
+  /**
+   * Names the copy of entry `key` this machine holds, the same on every
+   * machine that took it: two builds of one key differ. Undefined when it
+   * holds none.
+   */
+  copyOf?(key: string): Promise<string | undefined>
   /**
    * This machine's entry `key` uploaded over each written remote's copy,
    * which another machine of the run found corrupt. True when one took it.
@@ -168,9 +176,12 @@ export function taskArtifacts(cache: CacheLayer, workspaceRoot: string): TaskArt
           )
         },
         outputs: task.outputs,
+        ...(task.copy === undefined ? {} : { copy: task.copy }),
       }
       const entry = await (cache.getSaved ? cache.getSaved(key, ctx) : cache.get(key, ctx))
       if (entry === null) return null
+      // The remote held another build too.
+      if (task.copy !== undefined && (await cache.copyOf?.(key)) !== task.copy) return null
       await cache.restoreOutputs(key, task.projectDir, workspaceRoot, task.outputs)
       // Stamped as a hit's restore stamps them: the run's save of an
       // additive task saves a found file only when an entry's stamped row
@@ -226,6 +237,7 @@ export function taskArtifacts(cache: CacheLayer, workspaceRoot: string): TaskArt
 
     share: (key) => cache.share?.(key) ?? Promise.resolve(false),
     shareAs: (key, as) => cache.shareAs?.(key, as) ?? Promise.resolve(false),
+    copyOf: (key) => cache.copyOf?.(key) ?? Promise.resolve(undefined),
     refused: async (key) => cache.refused?.(key),
     resend: (key) => cache.resend?.(key) ?? Promise.resolve(false),
     uploaded: (key) => cache.uploaded?.(key) ?? Promise.resolve(undefined),

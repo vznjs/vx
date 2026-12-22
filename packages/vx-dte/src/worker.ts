@@ -420,13 +420,14 @@ async function serve(
         present.set(k, Promise.resolve())
         holds.set(k, names(m.project, m.outputs))
       }
+    const copy = bare ? undefined : await artifacts.copyOf?.(saved)
     const endedAt = Date.now()
     const t = times.get(m.task)
     const end: ToOrchestrator = {
       type: 'end',
       task: m.task,
       key: saved,
-      result,
+      result: copy === undefined ? result : { ...result, copy },
       startedAt: t?.startedAt ?? endedAt,
       ranAt: t?.ranAt ?? endedAt,
       endedAt,
@@ -614,11 +615,14 @@ async function serve(
               projectDir: path.join(opts.root, d.project),
               command: '',
               outputs: d.outputs,
+              ...(d.copy === undefined ? {} : { copy: d.copy }),
             }),
           )
           .then((log) => {
             if (log === null)
-              throw new UserError(`${d.task}'s entry ${d.key} is in no cache this worker reads`)
+              throw new UserError(
+                `${d.task}'s entry ${d.key}, as the run has it, is in no cache this worker reads`,
+              )
             lay(d.task, d.project, d.outputs)
           })
         present.set(d.key, got)

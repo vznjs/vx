@@ -3986,6 +3986,36 @@ it('runs a task again once over a dependency it could not read that no remote to
   }
 })
 
+// This machine kept last week's build of the library, the remote holds this
+// week's of the same key: the worker built the app on that one.
+it('names the copy it took to each worker, and hands on its own where the remote keeps another', async () => {
+  const d = node('d')
+  d[1].config = { ...d[1].config, outputs: { files: ['dist/**'] }, cache: true }
+  const h = await harness(new Map([d, node('t', ['d'])]), undefined, undefined, (id) =>
+    id === 'd' ? 'k-d' : undefined,
+  )
+  Object.assign(h.store.artifacts, {
+    copyOf: async (k: string) => `copy of ${k}`,
+    resend: async () => false,
+    shareAs: async () => true,
+  })
+  try {
+    const a = await h.worker(1)
+    await Bun.sleep(50)
+    const ran = h.o.execute(h.req('t'))
+    expect(await a.batches()).toEqual([['t']])
+    const of = (i: number) => a.orders[i]!.deps.map((d) => [d.key, d.copy])
+    expect(of(0)).toEqual([['k-d', 'copy of k-d']])
+    await a.finish('t', a.orders[0]!.runKey, { exitCode: 1, durationMs: 0, unread: ['k-d'] })
+    expect(await a.batches()).toEqual([['t']])
+    expect(of(1)).toEqual([[runKey(R, 'k-d'), 'copy of k-d']])
+    await a.finish('t')
+    expect((await ran).exitCode).toBe(0)
+  } finally {
+    await h.stop()
+  }
+})
+
 // A worker ended its task and held it no more while this machine sent a
 // dependency it could not read again, longer than a lease: the lease
 // ending meanwhile called the worker faulty and gave the task to another.

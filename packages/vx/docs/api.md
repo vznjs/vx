@@ -151,6 +151,7 @@ export interface ArtifactTask {
   readonly secret?: readonly string[]
   readonly others?: ReadonlySet<string>
   readonly keep?: boolean
+  readonly copy?: string
 }
 ```
 
@@ -232,6 +233,7 @@ export class Cache implements CacheLayer {
   async prefetch(_hash: string, _ctx?: CacheGetContext): Promise<boolean>
   async get(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
   getIngested(hash: string): Promise<CacheEntry | null>
+  async copyOf(hash: string): Promise<string | undefined>
   getSaved(hash: string): Promise<CacheEntry | null>
   holdsNothing(): boolean
   async getMany(
@@ -356,6 +358,7 @@ export interface CacheLayer {
   shareAs?(hash: string, as: string): Promise<boolean>
   resend?(hash: string): Promise<boolean>
   uploaded?(hash: string): Promise<boolean | undefined>
+  copyOf?(hash: string): Promise<string | undefined>
   refused?(hash: string): string | undefined
   getMany?(
     hashes: readonly string[],
@@ -3790,6 +3793,7 @@ export interface TaskArtifacts {
   output(key: string): Promise<CapturedChunk[] | null>
   share(key: string): Promise<boolean>
   shareAs?(key: string, as: string): Promise<boolean>
+  copyOf?(key: string): Promise<string | undefined>
   resend(key: string): Promise<boolean>
   uploaded?(key: string): Promise<boolean | undefined>
   refused?(key: string): Promise<string | undefined>

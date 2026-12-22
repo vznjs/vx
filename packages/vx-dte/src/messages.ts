@@ -30,6 +30,8 @@ export interface DepOrder {
   task: string
   /** Where its entry is: its cache key, or the run key it was saved under. */
   key: string
+  /** The copy of `key` the run took (`TaskArtifacts.copyOf`): a worker that kept its cache may hold an older build of it. */
+  copy?: string
   /** Workspace-relative. */
   project: string
   outputs: { files: string[]; workspaceFiles: string[] }
@@ -275,6 +277,8 @@ export type PartList = (typeof PART_LISTS)[number]
 /** A result as JSON carries it: its output stays in the cache entry, and a violation's time is a string. */
 export type WiredResult = Omit<ExecuteResult, 'violations' | 'outputs' | 'stdout' | 'stderr'> & {
   violations?: (Omit<ExecuteResult['violations'][number], 'timestamp'> & { timestamp: string })[]
+  /** The copy of its entry it saved (`DepOrder.copy`). */
+  copy?: string
   /** Why its files reached no other machine, of a `spare` order: the result stands. */
   unsent?: string
   /** The share of a core each runnable thread got on the worker while it ran (`ExecuteResult.machine.cpuShare`). */

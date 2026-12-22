@@ -86,6 +86,9 @@ export interface TaskArtifacts {
   // This machine's entry `key` uploaded as `as`, a key of this run alone, whatever
   // the policy says: how files travel under a read-only policy or `--force`.
   shareAs?(key: string, as: string): Promise<boolean>
+  // Names the copy of `key` held here: two builds of one key differ, and a
+  // restore given `ArtifactTask.copy` lays that one or none.
+  copyOf?(key: string): Promise<string | undefined>
   // This machine's entry sent over the remotes' copy another machine found corrupt.
   resend(key: string): Promise<boolean>
   // Whether a remote it writes took what `save` uploaded; undefined when it writes none.

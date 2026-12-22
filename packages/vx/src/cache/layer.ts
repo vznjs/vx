@@ -203,6 +203,8 @@ export interface CacheGetContext {
    * input or a git hook. Absent, names are not checked.
    */
   outputs?: DeclaredOutputs
+  /** `getSaved` alone: the one copy asked for (`CacheLayer.copyOf`), read off a remote where the local store holds another. */
+  copy?: string
 }
 
 /** A task's declared outputs, as its config spells them. */
@@ -439,6 +441,8 @@ export interface CacheLayer {
    * it, or already held it; undefined when this run sent it to none.
    */
   uploaded?(hash: string): Promise<boolean | undefined>
+  /** Names the copy of entry `hash` the local store holds: two builds under one key differ. */
+  copyOf?(hash: string): Promise<string | undefined>
   /** Why no remote can ever take entry `hash`, once its upload found out: its size, not a fault. */
   refused?(hash: string): string | undefined
   /** Optional batched `get`; without it the short-circuit probes hash by hash. */
