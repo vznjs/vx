@@ -3135,11 +3135,13 @@ breaking footer).
 
 ### History
 
-- **`CACHE_VERSION` v56 → v57** (2026-12-22): a task run on a pool saw only its
-  direct dependencies' outputs and none of the sources its key folds, and
-  some of its entries were built over an edit no key named. Their keys did
-  not move, so each could still hit.
-
+- **`CACHE_VERSION` v56 → v57** (2026-12-22): stored bytes wrong under a key
+  the change does not move. An output that is a link into the task's other
+  outputs (`current -> rel/2`) was stored as a copy of its files, and an
+  `outputs.workspaceFiles` folder without the `node_modules` its build wrote.
+  A task run on a pool saw only its direct dependencies' outputs and none of
+  the sources its key folds, and some of its entries were built over an edit
+  no key named. A v56 entry may be any of these.
 - **`SCHEMA_VERSION` v61 → v62** (2026-12-22), `CACHE_VERSION` unmoved:
   a long list of input files is kept once (`file_lists`), not in every
   entry's key row: 100 tasks over 2,000 files grew the index by 19.5 MB
@@ -3156,11 +3158,6 @@ breaking footer).
   `invocations` gained `aborted_count`, the tasks `--fail-fast` killed,
   which have no `runs` row: `vx last` read such a run as fewer tasks than
   its footer, and said nothing of them. The index resets once.
-- **`CACHE_VERSION` v56 → v57** (2026-12-22), `SCHEMA_VERSION` unmoved:
-  stored bytes wrong under a key the change does not move. An output that
-  is a link into the task's other outputs (`current -> rel/2`) was stored as a copy of
-  its files, and an `outputs.workspaceFiles` folder without the
-  `node_modules` its build wrote; a v56 entry may be either.
 - **`SCHEMA_VERSION` v57 → v58** (2026-11-23), `CACHE_VERSION` unmoved:
   `failures` gained `dir`, the failed task's project directory, so
   `vx last --format json` says where its output's relative paths start.
