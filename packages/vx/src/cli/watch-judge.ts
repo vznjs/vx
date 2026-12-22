@@ -266,6 +266,8 @@ export class ChangeJudge {
   private readonly noticed = new Set<string>()
   /** The inputs the last cycle's run moved under its keys (`drifted`). */
   private driftedLast = new Set<string>()
+  /** Inputs seen in a state other than the judged one while the cycle ran, a command of it under way. */
+  private readonly movedMidCycle = new Set<string>()
   /** Files git came to track after the arm (`tracked`). */
   private readonly trackedSince = new Set<string>()
 
@@ -308,8 +310,18 @@ export class ChangeJudge {
       return
     }
     if (t < c.from || t > c.to) return
-    if (c.windows.writerDuring('', abs, t, t + racyWindowMs(t, FILE_HASH_RACY_MS)) !== undefined)
+    if (c.windows.writerDuring('', abs, t, t + racyWindowMs(t, FILE_HASH_RACY_MS)) !== undefined) {
+      const was = this.lastState.get(abs)
+      if (
+        c.to === Infinity &&
+        typeof was === 'bigint' &&
+        this.ctx.input?.(abs) === true &&
+        settledState(abs) !== was &&
+        !this.serverMayHaveWritten(abs)
+      )
+        this.movedMidCycle.add(abs)
       return
+    }
     if (this.serverMayHaveWritten(abs)) return
     this.lastState.set(abs, UNSEEN)
   }
@@ -336,11 +348,17 @@ export class ChangeJudge {
    * first move still starts one: an editor's save over a formatter's write
    * settles to the state judged before the run, and only that cycle formats
    * it. A user's edit put back inside the second run's command is the gap,
-   * as any write inside a command's window is (`sawEvent`).
+   * as any write inside a command's window is (`sawEvent`). An input seen in
+   * another state while the run was under way counts too: a task that failed
+   * or saves nothing never re-checks what it read.
    */
-  drifted(moved: readonly (string | null)[]): void {
+  drifted(reported: readonly (string | null)[]): void {
     const before = this.driftedLast
     this.driftedLast = new Set()
+    const moved = new Set(reported)
+    for (const abs of this.movedMidCycle)
+      if (this.lastState.get(abs) === settledState(abs)) moved.add(abs)
+    this.movedMidCycle.clear()
     const unseen: (string | null)[] = []
     for (const abs of moved) {
       if (abs !== null) {

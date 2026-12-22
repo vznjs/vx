@@ -139,6 +139,8 @@ export interface InitialRun {
   readonly lock: string
   /** Git's index as it started (`indexStamp`): a commit, checkout or stash rewrites it. */
   readonly index: string
+  /** The files git found untracked or modified as it started. */
+  readonly dirty: Promise<ReadonlySet<string> | undefined>
 }
 
 /** The initial run, when the loop arms while it is still in flight. */
@@ -516,7 +518,7 @@ class WatchLoop {
     // An edit made during the initial run predates the arm, so no event finds
     // it, and watch idled over stale output. One to a task the run was running
     // its re-check found; any other is heard here.
-    const { heard, inWindow } = this.heardSinceRun()
+    const { heard, inWindow } = this.heardSinceRun(await args.initialRun.dirty)
     // Armed while the run waits on a server: its keys come when it returns.
     if (args.initial !== undefined) {
       if (!heard) {
@@ -1527,9 +1529,13 @@ class WatchLoop {
    * `atArm`'s, and git's answer again now the watchers are armed, since an
    * edit between the two reached neither. An
    * edit before its task keyed it re-runs to a hit. `inWindow` is what the
-   * keys must judge: a write inside a command's window, and a file gone.
+   * keys must judge: a write inside a command's window, a file gone, and one
+   * in `dirtyAtStart` that was put back.
    */
-  private heardSinceRun(): { heard: boolean; inWindow: string[] } {
+  private heardSinceRun(dirtyAtStart: ReadonlySet<string> | undefined): {
+    heard: boolean
+    inWindow: string[]
+  } {
     const { initialRun } = this.args
     let heard = false
     const inWindow: string[] = []
@@ -1557,6 +1563,10 @@ class WatchLoop {
       }
       if (this.hear(abs)) heard = true
     }
+    // Modified as the run started and as committed now, it was put back
+    // during it: git names it no more, and the keys say what the run read.
+    if (this.atArm !== undefined)
+      for (const abs of dirtyAtStart ?? []) if (!dirty.has(abs)) inWindow.push(abs)
     return { heard, inWindow }
   }
 

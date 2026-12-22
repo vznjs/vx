@@ -676,29 +676,44 @@ export function gitFiles(
  * an arm heard nothing reached neither. No `--cached`: only the dirty.
  */
 export function gitDirty(workspaceRoot: string): Set<string> | undefined {
-  let proc: ReturnType<typeof Bun.spawnSync>
   try {
-    proc = Bun.spawnSync({
-      cmd: [
-        executablePath('git'),
-        ...gitCaseArgs(workspaceRoot),
-        'ls-files',
-        '-z',
-        '--modified',
-        '--others',
-        '--exclude-standard',
-      ],
-      env: gitEnv(),
-      cwd: workspaceRoot,
-      stdout: 'pipe',
-      stderr: 'ignore',
-    })
+    const proc = Bun.spawnSync(dirtyCommand(workspaceRoot))
+    return proc.exitCode === 0 ? dirtyPaths(workspaceRoot, proc.stdout) : undefined
   } catch {
     return undefined
   }
-  if (proc.exitCode !== 0) return undefined
+}
+
+/** `gitDirty` beside the first run, which waits for none of it. */
+export async function gitDirtyMeanwhile(workspaceRoot: string): Promise<Set<string> | undefined> {
+  try {
+    const proc = Bun.spawn(dirtyCommand(workspaceRoot))
+    const listed = await new Response(proc.stdout).arrayBuffer()
+    return (await proc.exited) === 0 ? dirtyPaths(workspaceRoot, listed) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+const dirtyCommand = (workspaceRoot: string) => ({
+  cmd: [
+    executablePath('git'),
+    ...gitCaseArgs(workspaceRoot),
+    'ls-files',
+    '-z',
+    '--modified',
+    '--others',
+    '--exclude-standard',
+  ],
+  env: gitEnv(),
+  cwd: workspaceRoot,
+  stdout: 'pipe' as const,
+  stderr: 'ignore' as const,
+})
+
+function dirtyPaths(workspaceRoot: string, listed: ArrayBuffer | Uint8Array): Set<string> {
   const out = new Set<string>()
-  for (const p of new TextDecoder('utf-8', { ignoreBOM: true }).decode(proc.stdout).split('\0'))
+  for (const p of new TextDecoder('utf-8', { ignoreBOM: true }).decode(listed).split('\0'))
     if (p.length > 0 && !p.endsWith('/')) out.add(path.join(workspaceRoot, p))
   return out
 }

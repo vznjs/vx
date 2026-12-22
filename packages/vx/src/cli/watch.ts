@@ -36,7 +36,7 @@ import {
 } from '../workspace/index.js'
 import { type CliLoadOptions, discoverCliProjects, loadCliWorkspace } from './workspace-config.js'
 import { resolveSetting } from '../settings.js'
-import { lockedExtras } from './watch-filter.js'
+import { gitDirtyMeanwhile, lockedExtras } from './watch-filter.js'
 import { watchCycle } from './watch-cycle.js'
 import { startedIgnoring, UserError } from '../util/index.js'
 import * as ui from '../ui/index.js'
@@ -230,6 +230,7 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
     windows: commandWindows(),
     lock: lockStamp(workspaceRoot),
     index: indexStamp(workspaceRoot),
+    dirty: gitDirtyMeanwhile(workspaceRoot),
   }
   const initial: InitialCycle = {
     cycle: watchCycle(
