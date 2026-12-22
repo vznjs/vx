@@ -26,6 +26,7 @@ import {
 import type { AffectedReason } from './affected-tasks.js'
 import type { HistoryProvider } from '../history/index.js'
 import { hostPlatform } from '../exec/index.js'
+import { secretMask } from '../util/index.js'
 import {
   askProbes,
   type ComputeHashArgs,
@@ -274,6 +275,9 @@ export async function plan(args: PlanArgs): Promise<RunPlan> {
   const mark = (p: RunPlan): RunPlan => (failed ? markKeyFailed(p) : p)
   const skips = platformSkips(args.nodes, args.otherPlatform)
   const tasks: PlannedTask[] = []
+  // One look at the environment for the plan, not one per task.
+  const mask = secretMask([process.env])
+  const masked = (command: string): string => mask?.mask(command) ?? command
   for (const id of args.nodes.keys()) {
     const o = outcomes.get(id)
     const node = args.nodes.get(id)
@@ -285,7 +289,7 @@ export async function plan(args: PlanArgs): Promise<RunPlan> {
       cacheStatus: skips.has(id) ? 'skipped' : (cacheStatusById.get(id) ?? 'no-cache'),
       deps: node.deps,
       ...(node.config.exec !== undefined
-        ? { command: shownCommand(node, args.forwardArgs ?? []) }
+        ? { command: shownCommand(node, args.forwardArgs ?? [], masked) }
         : {}),
       ...(node.requested && node.config.exec !== undefined && (args.forwardArgs?.length ?? 0) > 0
         ? { forwarded: true as const }
