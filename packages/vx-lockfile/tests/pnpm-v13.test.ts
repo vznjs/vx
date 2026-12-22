@@ -57,6 +57,16 @@ const PAIRS = (): [string, string, string][] => [
   ['a peer auto-installed for the project, picked by the variants', AUTO_PEER_V13, AUTO_PEER_V9],
   ['`with` binding a peer that binds its own', NESTED_WITH_V13, NESTED_WITH_V9],
   ['without autoInstallPeers, a peer a sibling pins', SIBLING_PIN_V13, SIBLING_PIN_V9],
+  // The three below: pnpm 12.30, most dependencies overridden away and the
+  // overrides and the settings v9 does not record cut out of the files.
+  // webpack's variants link schema-utils apart, so v13 lists it under each
+  // variant alone: read from the entry, a schema-utils bump moved no key.
+  ['a dependency listed on the variants alone', VARIANT_DEPS_V13, VARIANT_DEPS_V9],
+  // pnpm installs the highest version the range admits: with two in the
+  // workspace, eslint was in no key of the project that names none.
+  ['an auto-installed peer of two versions', AUTO_PEER_OF_TWO_V13, AUTO_PEER_OF_TWO_V9],
+  // Every NestJS app: vx lock refused "no entry for @nestjs/core@10.4.22".
+  ["packages that are each other's peers", MUTUAL_PEERS_V13, MUTUAL_PEERS_V9],
 ]
 
 describe('pnpm v13 lockfile', () => {
@@ -3974,4 +3984,824 @@ snapshots:
   use-sync-external-store@1.5.0(react@19.1.0):
     dependencies:
       react: 19.1.0
+`
+
+const VARIANT_DEPS_V13 = `{
+	"lockfileVersion": "13.0",
+
+	"settings": {
+		"autoInstallPeers": true,
+		"excludeLinksFromLockfile": false,
+	},
+
+	"projects": {
+		".": {},
+
+		"packages/a": {
+			"dependencies": {
+				"esbuild": "0.27.7",
+				"webpack": "5.114.1",
+			},
+		},
+
+		"packages/b": {
+			"dependencies": {
+				"esbuild": "0.28.2",
+				"webpack": "5.114.1",
+			},
+		},
+	},
+
+	"packages": {
+		"esbuild@0.27.7": {
+			"integrity": "sha512-IxpibTjyVnmrIQo5aqNpCgoACA/dTKLTlhMHihVHhdkxKyPO1uBBthumT0rdHmcsk9uMonIWS0m4FljWzILh3w==",
+			"engines": {"node": ">=18"},
+			"hasBin": true,
+		},
+
+		"esbuild@0.28.2": {
+			"integrity": "sha512-HKVLS8dvII+xoKW9kmqxbRKrnWEXfJJr/FZhhJmiqIB0e053QNYFqOBouTMO/k5sID4MvCiUCvv8b9M4h32wIA==",
+			"engines": {"node": ">=18"},
+			"hasBin": true,
+		},
+
+		"minimizer-webpack-plugin@5.16.2": {
+			"integrity": "sha512-qmfj7mgZ5d70MBx5pzX9kFuOo2CKJl5Vsg+deZsVWtnAhNcxCEjhfVIDJlyNotDOcxFVdgaHjhAvjDG1/TuHSQ==",
+			"engines": {"node": ">= 10.13.0"},
+			"peerDependencies": {
+				"@minify-html/node": {
+					"specifier": "*",
+					"optional": true,
+				},
+				"@napi-rs/image": {
+					"specifier": "*",
+					"optional": true,
+				},
+				"@swc/core": {
+					"specifier": "*",
+					"optional": true,
+				},
+				"@swc/css": {
+					"specifier": "*",
+					"optional": true,
+				},
+				"@swc/html": {
+					"specifier": "*",
+					"optional": true,
+				},
+				"clean-css": {
+					"specifier": "*",
+					"optional": true,
+				},
+				"cssnano": {
+					"specifier": "*",
+					"optional": true,
+				},
+				"csso": {
+					"specifier": "*",
+					"optional": true,
+				},
+				"esbuild": {
+					"specifier": "*",
+					"optional": true,
+				},
+				"html-minifier-terser": {
+					"specifier": "*",
+					"optional": true,
+				},
+				"imagemin": {
+					"specifier": "*",
+					"optional": true,
+				},
+				"lightningcss": {
+					"specifier": "*",
+					"optional": true,
+				},
+				"postcss": {
+					"specifier": "*",
+					"optional": true,
+				},
+				"sharp": {
+					"specifier": "*",
+					"optional": true,
+				},
+				"svgo": {
+					"specifier": "*",
+					"optional": true,
+				},
+				"uglify-js": {
+					"specifier": "*",
+					"optional": true,
+				},
+				"webpack": "^5.1.0",
+			},
+			"snapshots": [
+				{
+					"peerDependencies": {
+						"esbuild": {
+							"version": "0.27.7",
+						},
+						"webpack": {
+							"version": "5.114.1",
+							"with": {
+								"esbuild": "0.27.7",
+							},
+						},
+					},
+					"dependencies": {
+						"schema-utils": "4.8.7",
+					},
+				},
+				{
+					"peerDependencies": {
+						"esbuild": {
+							"version": "0.28.2",
+						},
+						"webpack": {
+							"version": "5.114.1",
+							"with": {
+								"esbuild": "0.28.2",
+							},
+						},
+					},
+					"dependencies": {
+						"schema-utils": {
+							"version": "4.8.7",
+							"with": {
+								"webpack": {
+									"version": "5.114.1",
+									"with": {
+										"esbuild": "0.28.2",
+									},
+								},
+							},
+						},
+					},
+				},
+			],
+		},
+
+		"schema-utils@4.8.7": {
+			"integrity": "sha512-TL0+BLZQMYoG5cSl7jn7SnQKYXMZPrffVBvvQHI47awo/mYo708xdEepGvK6LZ+Y1in9lo7EfcrO7R//OQifZQ==",
+			"engines": {"node": ">= 10.13.0"},
+			"hasBin": true,
+			"peerDependencies": {
+				"webpack": {
+					"specifier": "^5.0.0",
+					"optional": true,
+				},
+			},
+			"snapshots": [
+				{
+					"peerDependencies": {
+						"webpack": {
+							"version": "5.114.1",
+							"with": {
+								"esbuild": "0.27.7",
+							},
+						},
+					},
+				},
+				{
+					"peerDependencies": {
+						"webpack": {
+							"version": "5.114.1",
+							"with": {
+								"esbuild": "0.28.2",
+							},
+						},
+					},
+				},
+			],
+		},
+
+		"webpack@5.114.1": {
+			"integrity": "sha512-4Qn2TjFK4qojchebykPuxbCMuivN1Ohzr7TtjfsnAsILgHoLBEhEXySI5TaHItJwJMpeyzXcMr889+tRVl5TSg==",
+			"engines": {"node": ">=10.13.0"},
+			"hasBin": true,
+			"peerDependencies": {
+				"webpack-cli": {
+					"specifier": "*",
+					"optional": true,
+				},
+			},
+			"dependencies": {
+				"minimizer-webpack-plugin": "5.16.2",
+			},
+			"snapshots": [
+				{
+					"peerDependencies": {
+						"esbuild": {
+							"version": "0.27.7",
+							"below": true,
+						},
+					},
+					"dependencies": {
+						"schema-utils": "4.8.7",
+					},
+				},
+				{
+					"peerDependencies": {
+						"esbuild": {
+							"version": "0.28.2",
+							"below": true,
+						},
+					},
+					"dependencies": {
+						"schema-utils": {
+							"version": "4.8.7",
+							"with": {
+								"webpack": {
+									"version": "5.114.1",
+									"with": {
+										"esbuild": "0.28.2",
+									},
+								},
+							},
+						},
+					},
+				},
+			],
+		},
+	},
+}
+`
+
+const VARIANT_DEPS_V9 = `lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .: {}
+
+  packages/a:
+    dependencies:
+      esbuild:
+        specifier: 0.27.7
+        version: 0.27.7
+      webpack:
+        specifier: 5.114.1
+        version: 5.114.1(esbuild@0.27.7)
+
+  packages/b:
+    dependencies:
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
+      webpack:
+        specifier: 5.114.1
+        version: 5.114.1(esbuild@0.28.2)
+
+packages:
+
+  esbuild@0.27.7:
+    resolution: {integrity: sha512-IxpibTjyVnmrIQo5aqNpCgoACA/dTKLTlhMHihVHhdkxKyPO1uBBthumT0rdHmcsk9uMonIWS0m4FljWzILh3w==}
+    engines: {node: '>=18'}
+    hasBin: true
+
+  esbuild@0.28.2:
+    resolution: {integrity: sha512-HKVLS8dvII+xoKW9kmqxbRKrnWEXfJJr/FZhhJmiqIB0e053QNYFqOBouTMO/k5sID4MvCiUCvv8b9M4h32wIA==}
+    engines: {node: '>=18'}
+    hasBin: true
+
+  minimizer-webpack-plugin@5.16.2:
+    resolution: {integrity: sha512-qmfj7mgZ5d70MBx5pzX9kFuOo2CKJl5Vsg+deZsVWtnAhNcxCEjhfVIDJlyNotDOcxFVdgaHjhAvjDG1/TuHSQ==}
+    engines: {node: '>= 10.13.0'}
+    peerDependencies:
+      '@minify-html/node': '*'
+      '@napi-rs/image': '*'
+      '@swc/core': '*'
+      '@swc/css': '*'
+      '@swc/html': '*'
+      clean-css: '*'
+      cssnano: '*'
+      csso: '*'
+      esbuild: '*'
+      html-minifier-terser: '*'
+      imagemin: '*'
+      lightningcss: '*'
+      postcss: '*'
+      sharp: '*'
+      svgo: '*'
+      uglify-js: '*'
+      webpack: ^5.1.0
+    peerDependenciesMeta:
+      '@minify-html/node':
+        optional: true
+      '@napi-rs/image':
+        optional: true
+      '@swc/core':
+        optional: true
+      '@swc/css':
+        optional: true
+      '@swc/html':
+        optional: true
+      clean-css:
+        optional: true
+      cssnano:
+        optional: true
+      csso:
+        optional: true
+      esbuild:
+        optional: true
+      html-minifier-terser:
+        optional: true
+      imagemin:
+        optional: true
+      lightningcss:
+        optional: true
+      postcss:
+        optional: true
+      sharp:
+        optional: true
+      svgo:
+        optional: true
+      uglify-js:
+        optional: true
+
+  schema-utils@4.8.7:
+    resolution: {integrity: sha512-TL0+BLZQMYoG5cSl7jn7SnQKYXMZPrffVBvvQHI47awo/mYo708xdEepGvK6LZ+Y1in9lo7EfcrO7R//OQifZQ==}
+    engines: {node: '>= 10.13.0'}
+    hasBin: true
+    peerDependencies:
+      webpack: ^5.0.0
+    peerDependenciesMeta:
+      webpack:
+        optional: true
+
+  webpack@5.114.1:
+    resolution: {integrity: sha512-4Qn2TjFK4qojchebykPuxbCMuivN1Ohzr7TtjfsnAsILgHoLBEhEXySI5TaHItJwJMpeyzXcMr889+tRVl5TSg==}
+    engines: {node: '>=10.13.0'}
+    hasBin: true
+    peerDependencies:
+      webpack-cli: '*'
+    peerDependenciesMeta:
+      webpack-cli:
+        optional: true
+
+snapshots:
+
+  esbuild@0.27.7: {}
+
+  esbuild@0.28.2: {}
+
+  minimizer-webpack-plugin@5.16.2(esbuild@0.27.7)(webpack@5.114.1(esbuild@0.27.7)):
+    dependencies:
+      schema-utils: 4.8.7(webpack@5.114.1(esbuild@0.27.7))
+      webpack: 5.114.1(esbuild@0.27.7)
+    optionalDependencies:
+      esbuild: 0.27.7
+
+  minimizer-webpack-plugin@5.16.2(esbuild@0.28.2)(webpack@5.114.1(esbuild@0.28.2)):
+    dependencies:
+      schema-utils: 4.8.7(webpack@5.114.1(esbuild@0.28.2))
+      webpack: 5.114.1(esbuild@0.28.2)
+    optionalDependencies:
+      esbuild: 0.28.2
+
+  schema-utils@4.8.7(webpack@5.114.1(esbuild@0.27.7)):
+    optionalDependencies:
+      webpack: 5.114.1(esbuild@0.27.7)
+
+  schema-utils@4.8.7(webpack@5.114.1(esbuild@0.28.2)):
+    optionalDependencies:
+      webpack: 5.114.1(esbuild@0.28.2)
+
+  webpack@5.114.1(esbuild@0.27.7):
+    dependencies:
+      minimizer-webpack-plugin: 5.16.2(esbuild@0.27.7)(webpack@5.114.1(esbuild@0.27.7))
+      schema-utils: 4.8.7(webpack@5.114.1(esbuild@0.27.7))
+    transitivePeerDependencies:
+      - '@minify-html/node'
+      - '@napi-rs/image'
+      - '@swc/core'
+      - '@swc/css'
+      - '@swc/html'
+      - clean-css
+      - cssnano
+      - csso
+      - esbuild
+      - html-minifier-terser
+      - imagemin
+      - lightningcss
+      - postcss
+      - sharp
+      - svgo
+      - uglify-js
+
+  webpack@5.114.1(esbuild@0.28.2):
+    dependencies:
+      minimizer-webpack-plugin: 5.16.2(esbuild@0.28.2)(webpack@5.114.1(esbuild@0.28.2))
+      schema-utils: 4.8.7(webpack@5.114.1(esbuild@0.28.2))
+    transitivePeerDependencies:
+      - '@minify-html/node'
+      - '@napi-rs/image'
+      - '@swc/core'
+      - '@swc/css'
+      - '@swc/html'
+      - clean-css
+      - cssnano
+      - csso
+      - esbuild
+      - html-minifier-terser
+      - imagemin
+      - lightningcss
+      - postcss
+      - sharp
+      - svgo
+      - uglify-js
+`
+
+const AUTO_PEER_OF_TWO_V13 = `{
+	"lockfileVersion": "13.0",
+
+	"settings": {
+		"autoInstallPeers": true,
+		"excludeLinksFromLockfile": false,
+	},
+
+	"projects": {
+		".": {},
+
+		"packages/a": {
+			"dependencies": {
+				"eslint-config-prettier": "9.1.2",
+			},
+		},
+
+		"packages/b": {
+			"dependencies": {
+				"eslint-config-prettier": {
+					"specifier": "9.1.2",
+					"with": {
+						"eslint": "9.39.5",
+					},
+				},
+				"eslint-plugin-react-hooks": "5.2.0",
+			},
+		},
+	},
+
+	"packages": {
+		"eslint-config-prettier@9.1.2": {
+			"integrity": "sha512-iI1f+D2ViGn+uvv5HuHVUamg8ll4tN+JRHGc6IJi4TP9Kl976C57fzPXgseXNs8v0iA8aSJpHsTWjDb9QJamGQ==",
+			"hasBin": true,
+			"peerDependencies": {
+				"eslint": ">=7.0.0",
+			},
+			"snapshots": [
+				{
+					"peerDependencies": {
+						"eslint": {
+							"version": "10.17.0",
+						},
+					},
+				},
+				{
+					"peerDependencies": {
+						"eslint": {
+							"version": "9.39.5",
+						},
+					},
+				},
+			],
+		},
+
+		"eslint-plugin-react-hooks@5.2.0": {
+			"integrity": "sha512-+f15FfK64YQwZdJNELETdn5ibXEUQmW1DZL6KXhNnc2heoy/sg9VJJeT7n8TlMWouzWqSWavFkIhHyIbIAEapg==",
+			"engines": {"node": ">=10"},
+			"peerDependencies": {
+				"eslint": {
+					"specifier": "^3.0.0 || ^4.0.0 || ^5.0.0 || ^6.0.0 || ^7.0.0 || ^8.0.0-0 || ^9.0.0",
+					"version": "9.39.5",
+				},
+			},
+		},
+
+		"eslint@10.17.0": {
+			"integrity": "sha512-R1P81bAAOJ6qFbOHejCVcrTNSYJkXGLeCbl5Uv6nCUmJwZ5VhCMp/69aFerVxFLe2hfD14vudMFsI9JeLmoMgQ==",
+			"engines": {"node": "^20.19.0 || ^22.13.0 || >=24"},
+			"hasBin": true,
+			"peerDependencies": {
+				"jiti": {
+					"specifier": "*",
+					"optional": true,
+				},
+			},
+			"dependencies": {
+				"esquery": "1.7.0",
+			},
+		},
+
+		"eslint@9.39.5": {
+			"integrity": "sha512-DgZS62aPLXKlnxILS/AYCoRvHaZeXceIzlXPkkGGzJWSow1aEk0lbTlxUSlyjC8jcaKxAdOnTDz+o1JFSBsyjw==",
+			"engines": {"node": "^18.18.0 || ^20.9.0 || >=21.1.0"},
+			"hasBin": true,
+			"peerDependencies": {
+				"jiti": {
+					"specifier": "*",
+					"optional": true,
+				},
+			},
+			"dependencies": {
+				"esquery": "1.7.0",
+			},
+		},
+
+		"esquery@1.7.0": {
+			"integrity": "sha512-Ap6G0WQwcU/LHsvLwON1fAQX9Zp0A2Y6Y/cJBl9r/JbW90Zyg4/zbG6zzKa2OTALELarYHmKu0GhpM5EO+7T0g==",
+			"engines": {"node": ">=0.10"},
+			"dependencies": {
+				"estraverse": "5.3.0",
+			},
+		},
+
+		"estraverse@5.3.0": {
+			"integrity": "sha512-MMdARuVEQziNTeJD8DgMqmhwR11BRQ/cBP+pLtYdSTnf3MIO8fFeiINEbX36ZdNlfU/7A9f3gUw49B3oQsvwBA==",
+			"engines": {"node": ">=4.0"},
+		},
+	},
+}
+`
+
+const AUTO_PEER_OF_TWO_V9 = `lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .: {}
+
+  packages/a:
+    dependencies:
+      eslint-config-prettier:
+        specifier: 9.1.2
+        version: 9.1.2(eslint@10.17.0)
+
+  packages/b:
+    dependencies:
+      eslint-config-prettier:
+        specifier: 9.1.2
+        version: 9.1.2(eslint@9.39.5)
+      eslint-plugin-react-hooks:
+        specifier: 5.2.0
+        version: 5.2.0(eslint@9.39.5)
+
+packages:
+
+  eslint-config-prettier@9.1.2:
+    resolution: {integrity: sha512-iI1f+D2ViGn+uvv5HuHVUamg8ll4tN+JRHGc6IJi4TP9Kl976C57fzPXgseXNs8v0iA8aSJpHsTWjDb9QJamGQ==}
+    hasBin: true
+    peerDependencies:
+      eslint: '>=7.0.0'
+
+  eslint-plugin-react-hooks@5.2.0:
+    resolution: {integrity: sha512-+f15FfK64YQwZdJNELETdn5ibXEUQmW1DZL6KXhNnc2heoy/sg9VJJeT7n8TlMWouzWqSWavFkIhHyIbIAEapg==}
+    engines: {node: '>=10'}
+    peerDependencies:
+      eslint: ^3.0.0 || ^4.0.0 || ^5.0.0 || ^6.0.0 || ^7.0.0 || ^8.0.0-0 || ^9.0.0
+
+  eslint@10.17.0:
+    resolution: {integrity: sha512-R1P81bAAOJ6qFbOHejCVcrTNSYJkXGLeCbl5Uv6nCUmJwZ5VhCMp/69aFerVxFLe2hfD14vudMFsI9JeLmoMgQ==}
+    engines: {node: ^20.19.0 || ^22.13.0 || >=24}
+    hasBin: true
+    peerDependencies:
+      jiti: '*'
+    peerDependenciesMeta:
+      jiti:
+        optional: true
+
+  eslint@9.39.5:
+    resolution: {integrity: sha512-DgZS62aPLXKlnxILS/AYCoRvHaZeXceIzlXPkkGGzJWSow1aEk0lbTlxUSlyjC8jcaKxAdOnTDz+o1JFSBsyjw==}
+    engines: {node: ^18.18.0 || ^20.9.0 || >=21.1.0}
+    deprecated: This version is no longer supported. Please see https://eslint.org/version-support for other options.
+    hasBin: true
+    peerDependencies:
+      jiti: '*'
+    peerDependenciesMeta:
+      jiti:
+        optional: true
+
+  esquery@1.7.0:
+    resolution: {integrity: sha512-Ap6G0WQwcU/LHsvLwON1fAQX9Zp0A2Y6Y/cJBl9r/JbW90Zyg4/zbG6zzKa2OTALELarYHmKu0GhpM5EO+7T0g==}
+    engines: {node: '>=0.10'}
+
+  estraverse@5.3.0:
+    resolution: {integrity: sha512-MMdARuVEQziNTeJD8DgMqmhwR11BRQ/cBP+pLtYdSTnf3MIO8fFeiINEbX36ZdNlfU/7A9f3gUw49B3oQsvwBA==}
+    engines: {node: '>=4.0'}
+
+snapshots:
+
+  eslint-config-prettier@9.1.2(eslint@10.17.0):
+    dependencies:
+      eslint: 10.17.0
+
+  eslint-config-prettier@9.1.2(eslint@9.39.5):
+    dependencies:
+      eslint: 9.39.5
+
+  eslint-plugin-react-hooks@5.2.0(eslint@9.39.5):
+    dependencies:
+      eslint: 9.39.5
+
+  eslint@10.17.0:
+    dependencies:
+      esquery: 1.7.0
+
+  eslint@9.39.5:
+    dependencies:
+      esquery: 1.7.0
+
+  esquery@1.7.0:
+    dependencies:
+      estraverse: 5.3.0
+
+  estraverse@5.3.0: {}
+`
+
+const MUTUAL_PEERS_V13 = `{
+	"lockfileVersion": "13.0",
+
+	"settings": {
+		"autoInstallPeers": true,
+		"excludeLinksFromLockfile": false,
+	},
+
+	"projects": {
+		".": {},
+
+		"packages/a": {
+			"dependencies": {
+				"@nestjs/platform-express": "10.4.15",
+			},
+		},
+	},
+
+	"packages": {
+		"@nestjs/common@10.4.22": {
+			"integrity": "sha512-fxJ4v85nDHaqT1PmfNCQ37b/jcv2OojtXTaK1P2uAXhzLf9qq6WNUOFvxBrV4fhQek1EQoT1o9oj5xAZmv3NRw==",
+			"peerDependencies": {
+				"class-transformer": {
+					"specifier": "*",
+					"optional": true,
+				},
+				"class-validator": {
+					"specifier": "*",
+					"optional": true,
+				},
+				"reflect-metadata": {
+					"specifier": "^0.1.12 || ^0.2.0",
+					"version": "0.2.2",
+				},
+				"rxjs": {
+					"specifier": "^7.1.0",
+					"version": "7.8.2",
+				},
+			},
+		},
+
+		"@nestjs/core@10.4.22": {
+			"integrity": "sha512-6IX9+VwjiKtCjx+mXVPncpkQ5ZjKfmssOZPFexmT+6T9H9wZ3svpYACAo7+9e7Nr9DZSoRZw3pffkJP7Z0UjaA==",
+			"peerDependencies": {
+				"@nestjs/common": {
+					"specifier": "^10.0.0",
+					"version": "10.4.22",
+				},
+				"@nestjs/microservices": {
+					"specifier": "^10.0.0",
+					"optional": true,
+				},
+				"@nestjs/platform-express": {
+					"specifier": "^10.0.0",
+					"version": "10.4.15",
+					"optional": true,
+				},
+				"@nestjs/websockets": {
+					"specifier": "^10.0.0",
+					"optional": true,
+				},
+				"reflect-metadata": {
+					"specifier": "^0.1.12 || ^0.2.0",
+					"version": "0.2.2",
+				},
+				"rxjs": {
+					"specifier": "^7.1.0",
+					"version": "7.8.2",
+				},
+			},
+		},
+
+		"@nestjs/platform-express@10.4.15": {
+			"integrity": "sha512-63ZZPkXHjoDyO7ahGOVcybZCRa7/Scp6mObQKjcX/fTEq1YJeU75ELvMsuQgc8U2opMGOBD7GVuc4DV0oeDHoA==",
+			"peerDependencies": {
+				"@nestjs/common": {
+					"specifier": "^10.0.0",
+					"version": "10.4.22",
+				},
+				"@nestjs/core": {
+					"specifier": "^10.0.0",
+					"version": "10.4.22",
+				},
+			},
+		},
+
+		"reflect-metadata@0.2.2": {
+			"integrity": "sha512-urBwgfrvVP/eAyXx4hluJivBKzuEbSQs9rKWCrCkbSxNv8mxPcUZKeuoF3Uy4mJl3Lwprp6yy5/39VWigZ4K6Q==",
+		},
+
+		"rxjs@7.8.2": {
+			"integrity": "sha512-dhKf903U/PQZY6boNNtAGdWbG85WAbjT/1xYoZIC7FAY0yWapOBQVsVrDl58W86//e1VpMNBtRV4MaXfdMySFA==",
+		},
+	},
+}
+`
+
+const MUTUAL_PEERS_V9 = `lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .: {}
+
+  packages/a:
+    dependencies:
+      '@nestjs/platform-express':
+        specifier: 10.4.15
+        version: 10.4.15(@nestjs/common@10.4.22(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@10.4.22)
+
+packages:
+
+  '@nestjs/common@10.4.22':
+    resolution: {integrity: sha512-fxJ4v85nDHaqT1PmfNCQ37b/jcv2OojtXTaK1P2uAXhzLf9qq6WNUOFvxBrV4fhQek1EQoT1o9oj5xAZmv3NRw==}
+    peerDependencies:
+      class-transformer: '*'
+      class-validator: '*'
+      reflect-metadata: ^0.1.12 || ^0.2.0
+      rxjs: ^7.1.0
+    peerDependenciesMeta:
+      class-transformer:
+        optional: true
+      class-validator:
+        optional: true
+
+  '@nestjs/core@10.4.22':
+    resolution: {integrity: sha512-6IX9+VwjiKtCjx+mXVPncpkQ5ZjKfmssOZPFexmT+6T9H9wZ3svpYACAo7+9e7Nr9DZSoRZw3pffkJP7Z0UjaA==}
+    peerDependencies:
+      '@nestjs/common': ^10.0.0
+      '@nestjs/microservices': ^10.0.0
+      '@nestjs/platform-express': ^10.0.0
+      '@nestjs/websockets': ^10.0.0
+      reflect-metadata: ^0.1.12 || ^0.2.0
+      rxjs: ^7.1.0
+    peerDependenciesMeta:
+      '@nestjs/microservices':
+        optional: true
+      '@nestjs/platform-express':
+        optional: true
+      '@nestjs/websockets':
+        optional: true
+
+  '@nestjs/platform-express@10.4.15':
+    resolution: {integrity: sha512-63ZZPkXHjoDyO7ahGOVcybZCRa7/Scp6mObQKjcX/fTEq1YJeU75ELvMsuQgc8U2opMGOBD7GVuc4DV0oeDHoA==}
+    peerDependencies:
+      '@nestjs/common': ^10.0.0
+      '@nestjs/core': ^10.0.0
+
+  reflect-metadata@0.2.2:
+    resolution: {integrity: sha512-urBwgfrvVP/eAyXx4hluJivBKzuEbSQs9rKWCrCkbSxNv8mxPcUZKeuoF3Uy4mJl3Lwprp6yy5/39VWigZ4K6Q==}
+
+  rxjs@7.8.2:
+    resolution: {integrity: sha512-dhKf903U/PQZY6boNNtAGdWbG85WAbjT/1xYoZIC7FAY0yWapOBQVsVrDl58W86//e1VpMNBtRV4MaXfdMySFA==}
+
+snapshots:
+
+  '@nestjs/common@10.4.22(reflect-metadata@0.2.2)(rxjs@7.8.2)':
+    dependencies:
+      reflect-metadata: 0.2.2
+      rxjs: 7.8.2
+
+  '@nestjs/core@10.4.22(@nestjs/common@10.4.22(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/platform-express@10.4.15)(reflect-metadata@0.2.2)(rxjs@7.8.2)':
+    dependencies:
+      '@nestjs/common': 10.4.22(reflect-metadata@0.2.2)(rxjs@7.8.2)
+      reflect-metadata: 0.2.2
+      rxjs: 7.8.2
+    optionalDependencies:
+      '@nestjs/platform-express': 10.4.15(@nestjs/common@10.4.22(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@10.4.22)
+
+  '@nestjs/platform-express@10.4.15(@nestjs/common@10.4.22(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@10.4.22)':
+    dependencies:
+      '@nestjs/common': 10.4.22(reflect-metadata@0.2.2)(rxjs@7.8.2)
+      '@nestjs/core': 10.4.22(@nestjs/common@10.4.22(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/platform-express@10.4.15)(reflect-metadata@0.2.2)(rxjs@7.8.2)
+
+  reflect-metadata@0.2.2: {}
+
+  rxjs@7.8.2: {}
 `
