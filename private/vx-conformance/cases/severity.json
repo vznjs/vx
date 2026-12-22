@@ -2078,5 +2078,7 @@
   "cache/task-copying-beside-the-workspace-replays": "major",
   "env/command-exit-trap-sees-the-status": "critical",
   "inputs/finder-file-added-and-gone-mid-run-not-replayed": "critical",
-  "inputs/finder-file-edited-and-back-mid-run-not-replayed": "critical"
+  "inputs/finder-file-edited-and-back-mid-run-not-replayed": "critical",
+  "watch/finder-edit-undone-mid-cycle-reruns": "major",
+  "watch/finder-file-added-and-gone-mid-cycle-reruns": "major"
 }

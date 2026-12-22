@@ -338,6 +338,43 @@ const cameAndWent = (id: string, change: string, undo: string, title: string) =>
     ],
   })
 
+/** Under watch, src changes and is put back while a cycle reads it: the last run must match the files. */
+const watchedBack = (id: string, change: string, undo: string, title: string) =>
+  defineCase({
+    id,
+    category: 'watch',
+    kind: 'correctness',
+    title,
+    why: 'Saving an edit and undoing it while a test runs is everyday work. The run read the undone version. Without another run, the watch shows a pass or a failure that belongs to files that are gone.',
+    from: FROM,
+    workspace: {
+      projects: {
+        a: {
+          tasks: {
+            check: {
+              command: `if [ -e ../../.home/arm ]; then rm ../../.home/arm; touch ../../.home/started; ${waitFor('../../.home/there')}; cat src/*.txt > seen.txt; touch ../../.home/read; ${waitFor('../../.home/back')}; else cat src/*.txt > seen.txt; fi`,
+              inputs: ['src/**'],
+              cache: false,
+            },
+          },
+          files: { 'src/a.txt': 'one\n', '.gitignore': 'seen.txt\n' },
+        },
+      },
+    },
+    steps: [
+      {
+        watch: 'check',
+        phases: [
+          { expect: { files: { 'packages/a/seen.txt': 'one\n' } } },
+          {
+            sh: `sleep 1; touch .home/arm; printf 'two\\n' > packages/a/src/a.txt; ${waitFor('.home/started')}; sleep 0.3; ${change}; touch .home/there; ${waitFor('.home/read')}; ${undo}; touch .home/back`,
+            expect: { files: { 'packages/a/seen.txt': 'two\n' } },
+          },
+        ],
+      },
+    ],
+  })
+
 export default [
   reaches(
     'cache/finder-uncached-generator-behind-a-commandless-build',
@@ -439,5 +476,17 @@ export default [
     "printf 'branch\\n' > src/a.txt",
     "printf 'main\\n' > src/a.txt",
     'A source file edited and put back while a task reads it is not replayed',
+  ),
+  watchedBack(
+    'watch/finder-edit-undone-mid-cycle-reruns',
+    "printf 'three\\n' > packages/a/src/a.txt",
+    "printf 'two\\n' > packages/a/src/a.txt",
+    'A watch runs again after an edit made and undone while it was running',
+  ),
+  watchedBack(
+    'watch/finder-file-added-and-gone-mid-cycle-reruns',
+    "printf 'three\\n' > packages/a/src/b.txt",
+    'rm packages/a/src/b.txt',
+    'A watch runs again after a file came and went while it was running',
   ),
 ]
