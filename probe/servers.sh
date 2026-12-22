@@ -14,7 +14,7 @@ W=$GITHUB_REPOSITORY:probe-real.yml
 sed -i -e "s#acme/app:ci.yml#$W#g; s#acme/app:vx-worker.yml#$W#g" -e 's#https://dte.example.com#http://localhost:8080#; s#https://cache.example.com#http://localhost:8081#; s#https://history.example.com#http://localhost:8082#' \
  -e "s#^S3_ENDPOINT=.*#S3_ENDPOINT=http://172.17.0.1:9000#; s#^S3_ACCESS_KEY_ID=.*#S3_ACCESS_KEY_ID=minioadmin#; s#^S3_SECRET_ACCESS_KEY=.*#S3_SECRET_ACCESS_KEY=minioadmin#" .env
 cat .env
-docker run -d --name minio -p 9000:9000 --entrypoint sh quay.io/minio/minio -c 'mkdir -p /data/vx-cache && minio server /data'
+docker run -d --name minio -p 9000:9000 --entrypoint sh minio/minio -c 'mkdir -p /data/vx-cache && minio server /data'
 echo "### up"; docker compose up -d --quiet-pull 2>&1 | tail -8; sleep 12
 docker compose ps; docker compose logs 2>&1 | tail -20
 for p in 8080 8081 8082; do echo "-- $p"; curl -s -m5 http://localhost:$p/v1/capabilities; echo; done
@@ -44,7 +44,7 @@ npx vx --version; npx vx lock
 wipe() { rm -rf .vx/cache packages/*/dist ~/.cache/vx; }
 echo "### run 1"; npx vx run build --all; echo "exit $?"; wipe
 echo "### run 2: a fresh machine"; npx vx run build --all; echo "exit $?"; cat packages/web/dist/out
-echo "### history"; docker compose -f "$D/compose.yaml" --env-file "$D/.env" cp history:/data/vx-history.sqlite /tmp/h.sqlite 2>&1; sqlite3 /tmp/h.sqlite .dump 2>/dev/null | cut -c1-250 | head -20
+echo "### history"; docker compose -f "$D/compose.yaml" --env-file "$D/.env" cp history:/data /tmp/h 2>&1; sqlite3 /tmp/h/vx-history.sqlite .dump 2>/dev/null | cut -c1-250 | head -20
 echo "### all three replaced"; (cd "$D"; docker compose down 2>&1 | tail -3; docker compose up -d 2>&1 | tail -3; sleep 5); wipe; echo c >> packages/web/src/b; npx vx run build --all --dry; npx vx run build --all; echo "exit $?"
 echo "### server away"; (cd "$D"; docker compose stop cache history 2>&1 | tail -2); wipe; npx vx run build --all; echo "exit $?"
 (cd "$D"; docker compose start cache history; sleep 40; docker compose ps; docker compose logs --tail 30)
