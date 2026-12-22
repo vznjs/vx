@@ -1,0 +1,5 @@
+# vx's Mac test files (the ones CI runs on macOS 15/26) on this Mac; failing ones run again alone. bash mac14.sh <vx checkout> <job> <n>
+unset CI GITHUB_ACTIONS FORCE_COLOR; export TMPDIR=$(python3 -c "import os,tempfile;print(os.path.realpath(tempfile.gettempdir()))")
+cd "$1/packages/vx" || exit 1; export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null; export O=$(mktemp -d); sw_vers -productVersion; uname -m
+bun -e 'import {testFiles} from "./scripts/test-shard.ts"; const [i,n]=process.argv.slice(-2).map(Number); console.log([...testFiles("safe",true),...testFiles("unsafe",true)].filter((_,k)=>k%n===i-1).join("\n"))' "$2" "$3" > $O/list; echo "$(wc -l < $O/list) files"
+while read -r f; do perl -e 'alarm 200; exec @ARGV' bun test "./tests/$f" --timeout 40000 > "$O/l" 2>&1 < /dev/null || { perl -e 'alarm 200; exec @ARGV' bun test "./tests/$f" --timeout 40000 > "$O/l" 2>&1 < /dev/null; r=$?; echo "### $f again $r"; [ $r = 0 ] || { grep -aE '^\(fail\)|^ *[0-9]+ (pass|fail)' "$O/l" | head -12; grep -aE -A14 '^error|Expected|Received' "$O/l" | head -45 | cut -c1-260; }; }; done < $O/list; echo done
