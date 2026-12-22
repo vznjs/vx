@@ -44,8 +44,10 @@ import {
   stripTrailingSlash,
   taskGlob,
 } from '../util/index.js'
+import { noteCommitted } from './committed-notes.js'
 import type { ExecuteArgs } from './execute-task.js'
 import { notePreRun, sweptAway, upstreamHeld, upstreamUnsure } from './hit-restore.js'
+import { editedByHand, heldStat } from './task-hash.js'
 import type { TaskPolicy } from './task-policy.js'
 
 /** The files a save stores as the task's own; absent fields mean all it declares. */
@@ -95,6 +97,8 @@ export class OutputGuard {
   // One its run removed cannot be replayed by a hit, whose restore leaves
   // it too: that run saves nothing.
   private committedKept: string[] = []
+  /** The committed outputs no user had edited as the first attempt started, a missing one too. */
+  private unedited: string[] | undefined
 
   constructor(
     private readonly args: ExecuteArgs,
@@ -204,6 +208,7 @@ export class OutputGuard {
         this.committedBefore,
       )
     }
+    if (clean && outputs.length > 0) this.unedited ??= this.uneditedCommitted()
     if (stamps && wsOutputs.length > 0) {
       // A root-anchored addition is stamped as the project one above: a
       // glob clean deleted the upstream's files before this task, which
@@ -263,6 +268,30 @@ export class OutputGuard {
           : (this.wsStampedBefore ?? (await stampWorkspaceOutputs(wsCleanArgs)))
       notePreRun(args, new Map([...(proj ?? []), ...(ws ?? [])]))
     }
+  }
+
+  private uneditedCommitted(): string[] {
+    const { node, run } = this.args
+    const git = run.gitFilesCache
+    if (git === undefined) return []
+    const { positive, negative } = splitNegations(this.policy.outputs)
+    const own = anyTaskGlob(asTrees(positive))
+    const not = anyTaskGlob(asTrees(negative))
+    const base = node.projectDir + path.sep
+    const gone = [...git.stagedOids.keys()].filter((abs) => {
+      if (!abs.startsWith(base) || heldStat(abs) !== undefined) return false
+      const rel = relPosix(node.projectDir, abs)
+      return own(rel) && !not(rel)
+    })
+    const kept = this.committedKept.filter(
+      (abs) => !editedByHand(git, run.cache.memo, run.workspaceRoot, abs),
+    )
+    return [...kept, ...gone]
+  }
+
+  /** After the attempts, whatever they came to: the committed outputs they left are the task's. */
+  noteLeft(): void {
+    noteCommitted(this.args.run.workspaceRoot, this.unedited ?? [])
   }
 
   /**
