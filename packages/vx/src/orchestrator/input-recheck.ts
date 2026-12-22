@@ -441,8 +441,7 @@ export async function backdateOutputs(
   // Just before the run, never further: a make-style dependant keeping its
   // own outputs would take a date before its last build as older and skip
   // (a watch cycle starts soon after the last).
-  const startedMs =
-    Date.now() - Number(process.hrtime.bigint() - args.run.runStartHrTimeNs) / 1e6 - 1
+  const startedMs = args.run.runStartedAtMs - 1
   const at = new Date(startedMs)
   // Back, never forward: a file the command left alone (it failed first) is
   // older than an edit made before the run, and dated later it read as

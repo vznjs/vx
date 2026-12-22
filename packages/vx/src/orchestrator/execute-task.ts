@@ -56,6 +56,8 @@ export interface RunContext {
   cacheDir?: string
   /** Anchor for hrtime spans across all tasks in this run. */
   runStartHrTimeNs: bigint
+  /** The same instant on the wall clock, which goes on while the machine sleeps. */
+  runStartedAtMs: number
   /**
    * The run's stop (a process signal or the embedder's abort). An attempt
    * that ends while it is aborted is `aborted`, whatever its exit: a task

@@ -1356,6 +1356,7 @@ async function runOnBus(
       trailing,
       cacheDir,
       runStartHrTimeNs,
+      runStartedAtMs: endedAtMsAtStart,
       staleTrees: new Map(),
       persistentRegistry,
       liveChildren,
