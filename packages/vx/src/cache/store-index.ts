@@ -839,20 +839,31 @@ export class StoreIndex {
 
     // A CACHE_VERSION bump keeps the index but moves every key, so the next run
     // misses everything, silently. The version is recorded for a reader of the
-    // index; a reading verb writes nothing.
-    const format = this.db
-      .prepare("SELECT value FROM schema_meta WHERE key = 'cache_version'")
-      .get() as { value: string } | null
-    if (format?.value !== CACHE_VERSION && this.writeBlocked === null && !this.inspecting) {
-      this.db
-        .prepare(
-          "INSERT INTO schema_meta(key, value) VALUES ('cache_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        )
-        .run(CACHE_VERSION)
-    }
+    // index; a reading verb writes nothing. Read with the boot each index was
+    // last opened on, in one statement: every run asks.
     if (this.writeBlocked === null && !this.inspecting) {
       try {
-        distrustLastBoot(this.db, (hash) => treePathOf(this, hash), BUSY_TIMEOUT_MS)
+        const noted = new Map(
+          this.db
+            .prepare(
+              `SELECT key, value FROM main.schema_meta WHERE key IN ('cache_version', 'boot')
+               UNION ALL SELECT 'store boot', value FROM store_meta WHERE key = 'boot'`,
+            )
+            .values() as [string, string][],
+        )
+        if (noted.get('cache_version') !== CACHE_VERSION) {
+          this.db
+            .prepare(
+              "INSERT INTO schema_meta(key, value) VALUES ('cache_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            )
+            .run(CACHE_VERSION)
+        }
+        distrustLastBoot(
+          this.db,
+          { index: noted.get('boot'), store: noted.get('store boot') },
+          (hash) => treePathOf(this, hash),
+          BUSY_TIMEOUT_MS,
+        )
       } catch (err) {
         // A full disk takes no mark: the next open looks again.
         if (isIndexFull(err)) return

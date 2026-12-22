@@ -29,18 +29,17 @@ function bootId(): string | undefined {
  */
 export function distrustLastBoot(
   db: Database,
+  /** The boot each was last opened on, as its `boot` row holds it. */
+  last: { readonly index: string | undefined; readonly store: string | undefined },
   treeOf: (hash: string) => string,
   busyTimeoutMs: number,
 ): void {
   const boot = bootId()
   if (boot === undefined) return
-  const known = (table: string): boolean =>
-    (
-      db.prepare(`SELECT value FROM ${table} WHERE key = 'boot'`).get() as {
-        value: string
-      } | null
-    )?.value === boot
-  const metas = ['main.schema_meta', 'store_meta'].filter((t) => !known(t))
+  const metas = [
+    ...(last.index === boot ? [] : ['main.schema_meta']),
+    ...(last.store === boot ? [] : ['store_meta']),
+  ]
   if (metas.length === 0) return
   const damaged = metas.includes('store_meta') ? damagedTrees(db, treeOf) : []
   // A writer holding the index is another vx, which did this at its own open.
