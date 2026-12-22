@@ -4348,8 +4348,11 @@ it('an uncached task read by many runs once on each worker, at the same time', a
     // The idle one makes its own copy while the first runs.
     const [onA, onB] = await Promise.all([a.batches(), b.batches()])
     expect([onA, onB]).toEqual([[['g']], [['g']]])
-    await a.finish('g')
-    await b.finish('g')
+    // The copy ends first: its worker, idle again, makes no second.
+    const [first, last] = a.orders[0]!.runKey === runKey(R, 'g') ? [b, a] : [a, b]
+    await first.finish('g')
+    await Bun.sleep(50)
+    await last.finish('g')
     await g
     const sent: [string[], string[]] = [[], []]
     void serving(a, sent[0])

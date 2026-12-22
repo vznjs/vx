@@ -1236,7 +1236,7 @@ export class Orchestrator extends RunReport<Worker> {
     k: Pick<Kept, 'req' | 'need' | 'reread'>,
     batches: Map<Worker, Job[]>,
   ): boolean {
-    if (a.busy.has(id)) return false
+    if (a.busy.has(id) || this.kept.get(id)?.workers.has(a.id) === true) return false
     const up = upstream(this.o.nodes(), id)
     for (const d of up) if (this.kept.get(d)?.workers.has(a.id) === false) return false
     this.place(
@@ -1292,7 +1292,9 @@ export class Orchestrator extends RunReport<Worker> {
         }, 0)
         // What the workers making it already will take.
         let had = 0
-        for (const w of this.workers.values()) if (w === on || w.busy.has(id)) had += w.cores
+        for (const w of this.workers.values())
+          if (w === on || w.busy.has(id) || this.kept.get(id)?.workers.has(w.id) === true)
+            had += w.cores
         if (cores > had && a.usedCores + Math.min(job.need.cores, a.cores) <= a.cores)
           this.copy(a, id, job, batches)
       }
@@ -2668,8 +2670,10 @@ export class Orchestrator extends RunReport<Worker> {
 
   /** The worker running a task; `null` while it waits, here or in a worker's queue, for one to begin it. */
   where(taskId: string): string | null | undefined {
-    for (const a of this.workers.values())
-      if (a.busy.has(taskId)) return a.started.has(taskId) ? a.label : null
+    for (const a of this.workers.values()) {
+      const job = a.busy.get(taskId)
+      if (job !== undefined && job.copy !== true) return a.started.has(taskId) ? a.label : null
+    }
     return this.waiting.has(taskId) || this.handed.has(taskId) ? null : undefined
   }
 
