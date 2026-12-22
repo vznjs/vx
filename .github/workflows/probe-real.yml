@@ -19,28 +19,12 @@ jobs:
       max-parallel: 12
       matrix:
         r:
-          - { name: clerk, url: 'https://github.com/clerk/javascript', pm: pnpm, plug: turbo }
-          - { name: trpc, url: 'https://github.com/trpc/trpc', pm: pnpm, plug: turbo }
-          - { name: ai, url: 'https://github.com/vercel/ai', pm: pnpm, plug: turbo }
+          - { name: calcom, url: 'https://github.com/calcom/cal.com', pm: pnpm, plug: turbo }
           - { name: medusa, url: 'https://github.com/medusajs/medusa', pm: pnpm, plug: turbo }
-          - { name: react-email, url: 'https://github.com/resend/react-email', pm: pnpm, plug: turbo }
-          - { name: langfuse, url: 'https://github.com/langfuse/langfuse', pm: pnpm, plug: turbo }
-          - { name: graphiql, url: 'https://github.com/graphql/graphiql', pm: pnpm, plug: turbo }
-          - { name: trigger, url: 'https://github.com/triggerdotdev/trigger.dev', pm: pnpm, plug: turbo }
-          - { name: strapi, url: 'https://github.com/strapi/strapi', pm: pnpm, plug: turbo }
-          - { name: query, url: 'https://github.com/TanStack/query', pm: pnpm, plug: turbo }
-          - { name: router, url: 'https://github.com/TanStack/router', pm: pnpm, plug: turbo }
-          - { name: ngrx, url: 'https://github.com/ngrx/platform', pm: pnpm, plug: turbo }
-          - { name: angular-eslint, url: 'https://github.com/angular-eslint/angular-eslint', pm: pnpm, plug: turbo }
-          - { name: novu, url: 'https://github.com/novuhq/novu', pm: pnpm, plug: turbo }
-          - { name: lerna, url: 'https://github.com/lerna/lerna', pm: pnpm, plug: turbo }
-          - { name: typescript-eslint, url: 'https://github.com/typescript-eslint/typescript-eslint', pm: pnpm, plug: turbo }
-          - { name: react-router, url: 'https://github.com/remix-run/react-router', pm: pnpm, plug: turbo }
-          - { name: prosekit, url: 'https://github.com/prosekit/prosekit', pm: pnpm, plug: turbo }
-          - { name: floating-ui, url: 'https://github.com/floating-ui/floating-ui', pm: pnpm, plug: turbo }
-          - { name: shiki, url: 'https://github.com/shikijs/shiki', pm: pnpm, plug: turbo }
-          - { name: conform, url: 'https://github.com/edmundhung/conform', pm: pnpm, plug: turbo }
-          - { name: tiptap, url: 'https://github.com/ueberdosis/tiptap', pm: pnpm, plug: turbo }
+          - { name: shadcn, url: 'https://github.com/shadcn-ui/ui', pm: pnpm, plug: turbo }
+          - { name: supabase, url: 'https://github.com/supabase/supabase', pm: pnpm, plug: turbo }
+          - { name: mastra, url: 'https://github.com/mastra-ai/mastra', pm: pnpm, plug: turbo }
+          - { name: ai, url: 'https://github.com/vercel/ai', pm: pnpm, plug: turbo }
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -56,8 +40,8 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Probe
         env:
-          BT: 600
+          N: 60
           EXPLAIN: 1
           NAME: ${{ matrix.r.name }}
           URL: ${{ matrix.r.url }}
-        run: bash probe/lockstate.sh "$NAME" "$URL"
+        run: bash probe/affected.sh "$NAME" "$URL" pnpm turbo
