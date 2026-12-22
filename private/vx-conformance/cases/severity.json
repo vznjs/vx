@@ -2093,5 +2093,7 @@
   "cache/finder-source-kept-while-a-runtime-input-answers": "critical",
   "outputs/finder-clean-task-before-a-cached-build-leaves-the-build": "major",
   "watch/finder-root-uncached-task-not-rerun-by-a-package-edit": "major",
-  "sandbox/finder-root-generator-into-a-package": "critical"
+  "sandbox/finder-root-generator-into-a-package": "critical",
+  "cache/finder-server-for-cached-tests-not-started-behind-a-root-task": "major",
+  "cache/finder-server-for-cached-tests-not-started-behind-an-uncached-task": "major"
 }

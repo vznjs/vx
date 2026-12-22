@@ -957,4 +957,103 @@ export default [
       { run: 'build', expect: { exit: 0, files: { [APP]: 'a\ns2\n' } } },
     ],
   }),
+  defineCase({
+    id: 'cache/finder-server-for-cached-tests-not-started-behind-a-root-task',
+    category: 'cache',
+    kind: 'efficiency',
+    title: 'A server only a cached test needs is not started when an uncached root task runs first',
+    why: 'A server is started only to serve the tasks that need it. Here the only one replays from the cache, and a small task that is never cached runs before it. That task changes nothing the test reads, so the server still serves nobody, and booting it costs its whole start-up time on every run.',
+    from: FROM,
+    needs: ['persistent'],
+    workspace: {
+      projects: {
+        root: {
+          dir: '.',
+          tasks: { prep: { command: 'cat version.txt', inputs: ['version.txt'], cache: false } },
+          files: { 'version.txt': '1\n' },
+        },
+        api: {
+          tasks: {
+            dev: {
+              command: 'touch up; echo boot >> ../../boots.log; sleep 60',
+              persistent: true,
+              inputs: [],
+            },
+          },
+        },
+        web: {
+          tasks: {
+            e2e: {
+              command:
+                'until [ -e ../api/up ]; do sleep 0.05; done; mkdir -p dist && cat src/a.txt > dist/out.txt',
+              dependsOn: ['api#dev', 'root#prep'],
+              inputs: ['src/**'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'src/a.txt': 'web\n' },
+        },
+      },
+    },
+    steps: [
+      {
+        run: 'e2e',
+        projects: ['web'],
+        expect: { exit: 0, ran: ['api#dev', 'web#e2e'], within: 30 },
+      },
+      {
+        run: 'e2e',
+        projects: ['web'],
+        expect: { exit: 0, notRan: ['api#dev', 'web#e2e'], within: 30 },
+      },
+    ],
+  }),
+  defineCase({
+    id: 'cache/finder-server-for-cached-tests-not-started-behind-an-uncached-task',
+    category: 'cache',
+    kind: 'efficiency',
+    title:
+      'A server only a cached test needs is not started when an uncached task of its package runs first',
+    why: 'A server is started only to serve the tasks that need it. Here the only one replays from the cache, and a small task that is never cached runs before it. That task changes nothing the test reads, so the server still serves nobody, and booting it costs its whole start-up time on every run.',
+    from: FROM,
+    needs: ['persistent'],
+    workspace: {
+      projects: {
+        api: {
+          tasks: {
+            dev: {
+              command: 'touch up; echo boot >> ../../boots.log; sleep 60',
+              persistent: true,
+              inputs: [],
+            },
+          },
+        },
+        web: {
+          tasks: {
+            prep: { command: 'cat src/a.txt', inputs: ['src/**'], cache: false },
+            e2e: {
+              command:
+                'until [ -e ../api/up ]; do sleep 0.05; done; mkdir -p dist && cat src/a.txt > dist/out.txt',
+              dependsOn: ['api#dev', 'prep'],
+              inputs: ['src/**'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'src/a.txt': 'web\n' },
+        },
+      },
+    },
+    steps: [
+      {
+        run: 'e2e',
+        projects: ['web'],
+        expect: { exit: 0, ran: ['api#dev', 'web#e2e'], within: 30 },
+      },
+      {
+        run: 'e2e',
+        projects: ['web'],
+        expect: { exit: 0, notRan: ['api#dev', 'web#e2e'], within: 30 },
+      },
+    ],
+  }),
 ]
