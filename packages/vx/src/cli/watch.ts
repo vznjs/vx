@@ -28,6 +28,7 @@ import {
   shellQuote,
 } from '../orchestrator/index.js'
 import {
+  type AffectedChanges,
   DEPENDENCIES_LOCK_NAME,
   findWorkspaceRoot,
   LOCKFILE_NAME,
@@ -44,11 +45,13 @@ import { sayNotice } from '../ui/index.js'
 import { sweepConfigs, watchedProjects } from './watch-set.js'
 import { KeptResults } from './watch-kept.js'
 import {
+  type AffectedScope,
   fenceDirs,
   type InitialCycle,
   type InitialRun,
   indexStamp,
   lockStamp,
+  noteAffected,
   runWatchLoop,
   sayAllCached,
 } from './watch-loop.js'
@@ -72,6 +75,13 @@ export function watchRefusal(parsed: RunArgs): string | null {
     return 'vx watch: --verbosity is not supported in watch mode (it reports a single run)'
   }
   return null
+}
+
+const NO_CHANGES: AffectedChanges = {
+  projects: new Set(),
+  changed: [],
+  paths: new Map(),
+  whole: new Set(),
 }
 
 export async function watchCmd(args: readonly string[]): Promise<number> {
@@ -124,6 +134,25 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
     // Its own: the deletes below and each cycle's additions stay off the resolved run's.
     handoff: { ...resolved.handoff, holdPersistent: true, watch: true, kept: new Map() },
   }
+  const affected: AffectedScope | undefined =
+    resolved.affected === undefined
+      ? undefined
+      : {
+          ran: new Set(),
+          now: async () => {
+            const again = await resolveRunOptions(parsed, cwd, parsed.tasks, 'watch')
+            // The branch's own changes are gone (undone, or the base moved to
+            // them): what ran before stays.
+            if ('nothingSelected' in again) return { affected: NO_CHANGES }
+            // A broken config or lock: the cycle's run refuses with it.
+            if ('error' in again) return {}
+            const outright = again.handoff?.selectedOutright
+            return {
+              affected: again.affected ?? NO_CHANGES,
+              ...(outright !== undefined ? { handoff: { selectedOutright: outright } } : {}),
+            }
+          },
+        }
   // Every cycle's `invocations` row names the verb, as `vx run`'s does;
   // run()'s process.argv fallback put the bin's absolute path there, so
   // `vx last --list` showed `$ /…/bin.ts watch build` beside `$ vx run build`.
@@ -260,6 +289,7 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
   initial.held = runOrchestrator(initial.cycle.opts).then(
     async (run) => {
       kept.record(run.outcomes)
+      noteAffected(affected, run.outcomes)
       drifted = run.outcomes.find((o) => o.cache?.unkeyed === true)?.node.id
       keys = new Map(
         run.outcomes.flatMap((o) => (o.hash === undefined ? [] : [[o.node.id, o.hash]])),
@@ -321,8 +351,7 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
     failed?: string,
   ): Promise<void> {
     // `--affected`'s diff is the tree at start; judged again, it held every
-    // later edit out of the scope it picked. A cycle is an edit, and the
-    // cache keys decide what in the scope it re-runs.
+    // later edit out of the scope it picked. Each cycle takes it anew.
     delete opts.affected
     delete opts.handoff?.selectedOutright
 
@@ -336,6 +365,7 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
       new Set([...fingerprintClaims(plugins).keys(), LOCKFILE_NAME, DEPENDENCIES_LOCK_NAME])
     await runWatchLoop({
       opts,
+      affected,
       held,
       initial,
       initialRun,

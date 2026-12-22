@@ -15,6 +15,7 @@ import {
   type CoreRunOptions,
 } from '../orchestrator/index.js'
 import {
+  type AffectedChanges,
   LOCKFILE_NAME,
   NO_LOCK,
   type ProjectMeta,
@@ -97,6 +98,8 @@ function isDirectory(abs: string): boolean {
   }
 }
 
+const isIn = (dir: string, p: string): boolean => p.startsWith(dir + path.sep)
+
 /** What a link points to in the end, or undefined for a dangling one. */
 function targetOf(link: string): { real: string; dir: boolean } | undefined {
   try {
@@ -157,8 +160,26 @@ export interface InitialCycle {
   failed?: string
 }
 
+/** `vx watch --affected`: what the branch and the edits so far reach. */
+export interface AffectedScope {
+  /** The requested tasks the runs so far kept. */
+  readonly ran: Set<string>
+  /** `--affected`'s diff of the tree as it is now. */
+  readonly now: () => Promise<Pick<CoreRunOptions, 'affected' | 'handoff'>>
+}
+
+/** Note the requested tasks a run kept, for the cycles after it. */
+export function noteAffected(
+  scope: AffectedScope | undefined,
+  outcomes: readonly { node: { id: string; requested?: boolean } }[],
+): void {
+  if (scope === undefined) return
+  for (const o of outcomes) if (o.node.requested === true) scope.ran.add(o.node.id)
+}
+
 interface WatchLoopArgs {
   opts: CoreRunOptions
+  affected?: AffectedScope | undefined
   /** The persistent tasks the initial run left running; the next cycle stops them before it starts. */
   held: HeldPersistent | undefined
   /** The initial run, still in flight: the loop's first cycle. */
@@ -363,6 +384,8 @@ class WatchLoop {
     { link: string; label: string; target: string; handle: WatchHandle }
   >()
   private links: Set<string>
+  /** Under `--affected`, every path a judgement found changed (`withEdits`). */
+  private readonly edits = new Set<string>()
   private readonly extraArms = new Map<string, { at: string; handle: WatchHandle }>()
   /** Recorded files and folders the one stream hears (`oneStream`): no arm opened or closed for them. */
   private streamedExtras = new Map<string, boolean>()
@@ -825,11 +848,18 @@ class WatchLoop {
     // and the dev tool reloads. The run stops the others before its graph.
     const before = this.held
     const kept = this.kept.forCycle(changes.changed, this.allDirs, workspaceRoot)
+    const scope = this.args.affected
+    for (const p of scope === undefined ? [] : changes.changed) this.edits.add(p)
+    const diff = scope === undefined ? undefined : await untimed(scope.now)
+    const affected = diff?.affected === undefined ? undefined : this.withEdits(diff.affected)
     const current = watchCycle(
       {
         ...opts,
+        ...(affected !== undefined ? { affected } : {}),
         handoff: {
           ...opts.handoff,
+          ...diff?.handoff,
+          ...(scope !== undefined ? { affectedBefore: scope.ran } : {}),
           kept,
           ...(before ? { keep: before } : {}),
           ...(judged ? { commandWindows: judged.windows } : {}),
@@ -841,6 +871,7 @@ class WatchLoop {
     this.current = current
     const cycle = await runOrchestrator(current.opts)
     this.kept.record(cycle.outcomes)
+    noteAffected(scope, cycle.outcomes)
     changes.drifted(
       cycle.outcomes.flatMap((o) =>
         o.cache?.driftedInput === undefined ? [] : [o.cache.driftedInput],
@@ -855,6 +886,36 @@ class WatchLoop {
     if (cycle.refused !== undefined) sayNotice('error', 'vx watch', cycle.refused)
     changes.lastCycle = { start, end: Date.now() }
     return undefined
+  }
+
+  /**
+   * `--affected`'s diff and every edit the watch has heard: git names neither
+   * an ignored file a task's inputs do nor one put back since.
+   */
+  private withEdits(diff: AffectedChanges): AffectedChanges | undefined {
+    // What an install wrote lies in no project: any task may key it.
+    const installed = [...this.extraFiles, ...this.extraTargets]
+    if (this.changes.changed.some((p) => installed.some((e) => p === e || isIn(e, p))))
+      return undefined
+    const projects = new Set(diff.projects)
+    const changed = new Set(diff.changed)
+    const paths = new Map([...diff.paths].map(([name, list]) => [name, new Set(list)]))
+    for (const p of this.edits) {
+      changed.add(relPosix(this.workspaceRoot, p))
+      let owner: ProjectMeta | undefined
+      for (const proj of this.watched)
+        if (isIn(proj.dir, p) && (owner === undefined || proj.dir.length > owner.dir.length))
+          owner = proj
+      if (owner === undefined) continue
+      projects.add(owner.name)
+      paths.set(owner.name, (paths.get(owner.name) ?? new Set()).add(relPosix(owner.dir, p)))
+    }
+    return {
+      ...diff,
+      projects,
+      changed: [...changed],
+      paths: new Map([...paths].map(([name, list]) => [name, [...list]])),
+    }
   }
 
   /** After a cycle: re-read the watched set if an event asked, and hear a re-lock made meanwhile. */
