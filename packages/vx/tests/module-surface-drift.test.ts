@@ -40,7 +40,7 @@ describe('every name a module page declares as public surface exists in its modu
       const declared = new Set<string>()
       const members = new Set<string>()
       for (const m of section.matchAll(
-        /^export (?:async )?(?:function|interface|type|const|class|enum|let)\s+([A-Za-z_$][\w$]*)/gm,
+        /^export (?:async )?(?:function\*?|interface|type|const|class|enum|let)\s+([A-Za-z_$][\w$]*)/gm,
       )) {
         declared.add(m[1]!)
       }
@@ -49,7 +49,7 @@ describe('every name a module page declares as public surface exists in its modu
       for (const name of new Set([...declared, ...members])) {
         names++
         const exported = new RegExp(
-          `export (?:async )?(?:function|interface|type|const|class|enum|let)\\s+${name}\\b|export (?:type )?\\{[^}]*\\b${name}\\b`,
+          `export (?:async )?(?:function\\*?|interface|type|const|class|enum|let)\\s+${name}\\b|export (?:type )?\\{[^}]*\\b${name}\\b`,
         ).test(src)
         const member = members.has(name) && new RegExp(`\\b${name}\\s*[(:]`).test(src)
         if (!exported && !member) missing.push(`${file}: ${name}`)
@@ -123,7 +123,7 @@ describe('every export another module imports is on its page', () => {
       for (const src of owned) {
         const body = readFileSync(path.join(pkg, src), 'utf8')
         for (const m of body.matchAll(
-          /^export (?:async )?(?:function|interface|type|const|class|enum|let)\s+([A-Za-z_$][\w$]*)/gm,
+          /^export (?:async )?(?:function\*?|interface|type|const|class|enum|let)\s+([A-Za-z_$][\w$]*)/gm,
         )) {
           const name = m[1]!
           const crossing = (importers.get(name) ?? [])

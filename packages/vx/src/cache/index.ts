@@ -46,6 +46,7 @@ export { ABSENT_INPUT, absentOr, CACHE_VERSION, foldHead } from './key-fold.js'
 export {
   behindLink,
   filesBehind,
+  linkHops,
   type Reached,
   setLinkBounds,
   workspaceSpelling,

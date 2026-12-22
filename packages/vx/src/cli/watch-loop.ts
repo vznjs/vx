@@ -11,7 +11,7 @@ import {
   racyWindowMs,
   sourceClockDir,
 } from '../memo/index.js'
-import { filesBehind, namedIgnoredReach, repoFacts } from '../cache/index.js'
+import { filesBehind, linkHops, namedIgnoredReach, repoFacts } from '../cache/index.js'
 import {
   type CommandWindows,
   forwardedSignal,
@@ -1367,10 +1367,12 @@ class WatchLoop {
     real: string,
     found: Map<string, boolean>,
     away: (target: string) => void,
+    passes: (link: string) => void,
   ): void {
     for (const rel of filesBehind(real, true)) {
       const inner = path.join(real, rel)
       if (this.isDeclaredOutput(inner)) continue
+      passes(inner)
       const t = targetOf(inner)
       if (t === undefined) {
         const target = awayTarget(inner)
@@ -1379,7 +1381,7 @@ class WatchLoop {
       }
       if (found.has(t.real)) continue
       found.set(t.real, t.dir)
-      if (t.dir) this.targetsBehind(t.real, found, away)
+      if (t.dir) this.targetsBehind(t.real, found, away, passes)
     }
   }
 
@@ -1392,6 +1394,7 @@ class WatchLoop {
    */
   private armLinks(): void {
     const away: { link: string; label: string; target: string }[] = []
+    const hops: { link: string; label: string; at: string; id: string }[] = []
     const want = new Map<
       string,
       { link: string; label: string; target: string; dir: boolean; at: string }
@@ -1407,12 +1410,19 @@ class WatchLoop {
       // Outside every watched project only a declared workspace input keys it:
       // a repository may hold thousands of links no task reads.
       if (proj === undefined && !this.workspaceWide) continue
-      const t = targetOf(link)
-      if (proj === undefined && !this.rootInputReaches(link, t?.dir ?? true)) continue
+      if (proj === undefined && !this.rootInputReaches(link, targetOf(link)?.dir ?? true)) continue
       const label =
         proj === undefined
           ? `root ${path.relative(this.workspaceRoot, link)}`
           : `${proj.name} ${path.relative(proj.dir, link)}`
+      // Repointed, a link on the way (`cfg -> ../shared/current -> v1`) changes no
+      // folder watched for where it led.
+      const passes = (through: string): void => {
+        for (const { at, target } of linkHops(through))
+          if (!this.isDeclaredOutput(at)) hops.push({ link, label, at, id: `link:${target}` })
+      }
+      passes(link)
+      const t = targetOf(link)
       if (t === undefined) {
         // The key reads its target string, until what it leads to is there.
         const target = awayTarget(link)
@@ -1422,7 +1432,7 @@ class WatchLoop {
       }
       const targets = new Map([[t.real, t.dir]])
       if (t.dir && !this.isOwnOutput(link))
-        this.targetsBehind(t.real, targets, (target) => away.push({ link, label, target }))
+        this.targetsBehind(t.real, targets, (target) => away.push({ link, label, target }), passes)
       for (const [target, dir] of targets)
         want.set(`${link}\0${target}`, { link, label, target, dir, at: path.basename(target) })
     }
@@ -1458,13 +1468,14 @@ class WatchLoop {
         sayCannot(`cannot watch ${target}`, err)
       }
     }
-    this.armAboveLinks(want.values(), away)
+    this.armAboveLinks(want.values(), away, hops)
   }
 
-  /** Hears a folder a link leads to, or one above it, go and come back. */
+  /** Hears a folder a link leads to, one above it, or a link on the way go, come back or move. */
   private armAboveLinks(
     here: Iterable<{ link: string; label: string; target: string; dir: boolean }>,
     away: Iterable<{ link: string; label: string; target: string }>,
+    hops: Iterable<{ link: string; label: string; at: string; id: string }>,
   ): void {
     const above = new Map<string, Map<string, { id: string; links: Map<string, string> }>>()
     // `was`: the folder at `from` as the links were read. Asked again here, one
@@ -1477,7 +1488,7 @@ class WatchLoop {
         const names = above.get(dir) ?? new Map()
         above.set(dir, names)
         const name = path.basename(at)
-        const child = names.get(name) ?? { id: inodeOf(at) ?? '', links: new Map<string, string>() }
+        const child = names.get(name) ?? { id: standsAs(at), links: new Map<string, string>() }
         if (at === from) child.id = was
         names.set(name, child)
         child.links.set(link, label)
@@ -1489,6 +1500,7 @@ class WatchLoop {
       climb(link, label, held, this.armedAs.get(held) ?? '')
     }
     for (const { link, label, target } of away) climb(link, label, target, '')
+    for (const { link, label, at, id } of hops) climb(link, label, at, id)
     this.aboveLinks = above
     const streamed = (dir: string): boolean =>
       this.inStream(path.join(this.workspaceRoot, path.relative(this.realRoot, dir)))
@@ -1519,7 +1531,7 @@ class WatchLoop {
 
   private aboveLinkEvent(dir: string, name: string): void {
     const child = this.aboveLinks.get(dir)?.get(name)
-    const id = inodeOf(path.join(dir, name)) ?? ''
+    const id = standsAs(path.join(dir, name))
     if (child === undefined || child.id === id || this.stop.aborted) return
     // Made again just after it went sends no second event (`LOOK_AGAIN_MS`).
     if (id === '') setTimeout(() => this.aboveLinkEvent(dir, name), LOOK_AGAIN_MS).unref()
@@ -1940,6 +1952,16 @@ function inodeOf(dir: string): string | undefined {
   } catch {
     return undefined
   }
+}
+
+/** What stands at a path links lead through: a link by where it points, `''` for nothing. */
+function standsAs(p: string): string {
+  try {
+    if (fs.lstatSync(p).isSymbolicLink()) return `link:${fs.readlinkSync(p)}`
+  } catch {
+    return ''
+  }
+  return inodeOf(p) ?? ''
 }
 
 const plural = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? '' : 's'}`

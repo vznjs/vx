@@ -2123,6 +2123,7 @@
   "watch/linked-folder-replaced-still-watched": "major",
   "watch/folder-made-again-beside-its-link": "major",
   "watch/link-target-made-later-reruns": "major",
+  "watch/moved-shared-link-reruns-its-readers": "major",
   "watch/link-inside-a-linked-folder-reruns": "major",
   "watch/ignored-link-an-input-names-reruns": "major",
   "watch/deleted-output-of-an-uncached-task-comes-back": "major",

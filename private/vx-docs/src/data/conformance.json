@@ -1295,14 +1295,14 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 2063,
-        "can": 2063,
-        "of": 2132
+        "pass": 2064,
+        "can": 2064,
+        "of": 2133
       },
       "correctness": {
-        "pass": 1718,
-        "can": 1718,
-        "of": 1779
+        "pass": 1719,
+        "can": 1719,
+        "of": 1780
       },
       "efficiency": {
         "pass": 345,
@@ -1355,21 +1355,21 @@
         "of": 155
       },
       "watch": {
-        "pass": 138,
-        "can": 138,
-        "of": 138
+        "pass": 139,
+        "can": 139,
+        "of": 139
       }
     },
     "turbo": {
       "all": {
         "pass": 1371,
-        "can": 1794,
-        "of": 2132
+        "can": 1795,
+        "of": 2133
       },
       "correctness": {
         "pass": 1121,
-        "can": 1460,
-        "of": 1779
+        "can": 1461,
+        "of": 1780
       },
       "efficiency": {
         "pass": 250,
@@ -1423,20 +1423,20 @@
       },
       "watch": {
         "pass": 112,
-        "can": 133,
-        "of": 138
+        "can": 134,
+        "of": 139
       }
     },
     "nx": {
       "all": {
         "pass": 1405,
-        "can": 1841,
-        "of": 2132
+        "can": 1842,
+        "of": 2133
       },
       "correctness": {
         "pass": 1122,
-        "can": 1496,
-        "of": 1779
+        "can": 1497,
+        "of": 1780
       },
       "efficiency": {
         "pass": 283,
@@ -1490,20 +1490,20 @@
       },
       "watch": {
         "pass": 101,
-        "can": 138,
-        "of": 138
+        "can": 139,
+        "of": 139
       }
     },
     "vite-task": {
       "all": {
         "pass": 998,
         "can": 1373,
-        "of": 2132
+        "of": 2133
       },
       "correctness": {
         "pass": 838,
         "can": 1154,
-        "of": 1779
+        "of": 1780
       },
       "efficiency": {
         "pass": 160,
@@ -1558,19 +1558,19 @@
       "watch": {
         "pass": 0,
         "can": 0,
-        "of": 138
+        "of": 139
       }
     },
     "nix": {
       "all": {
         "pass": 1092,
         "can": 1397,
-        "of": 2132
+        "of": 2133
       },
       "correctness": {
         "pass": 941,
         "can": 1204,
-        "of": 1779
+        "of": 1780
       },
       "efficiency": {
         "pass": 151,
@@ -1625,19 +1625,19 @@
       "watch": {
         "pass": 0,
         "can": 0,
-        "of": 138
+        "of": 139
       }
     },
     "moon": {
       "all": {
         "pass": 1242,
         "can": 1705,
-        "of": 2132
+        "of": 2133
       },
       "correctness": {
         "pass": 991,
         "can": 1405,
-        "of": 1779
+        "of": 1780
       },
       "efficiency": {
         "pass": 251,
@@ -1692,7 +1692,7 @@
       "watch": {
         "pass": 0,
         "can": 0,
-        "of": 138
+        "of": 139
       }
     }
   },
@@ -56044,6 +56044,45 @@
       "severity": "major",
       "title": "The file a source link leads to is heard when it is made after the watch started",
       "why": "A package commits a link to a file each developer makes, such as a local config. The watch is already running when they make it. From then on the build reads the file, so making it and editing it are both edits. Unheard, the build keeps the output of the missing file.",
+      "from": [
+        "watch-linked-replaced"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 3,
+          "detail": "phase 2: after 30 s: did not run app#build"
+        },
+        "nx": {
+          "status": "fail",
+          "step": 3,
+          "detail": "phase 2: after 30 s: did not run app#build"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "`vp run` has no watch mode."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build has no watch mode."
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "`moon run` runs once: moon has no watch mode."
+        }
+      }
+    },
+    {
+      "id": "watch/moved-shared-link-reruns-its-readers",
+      "ref": "tfut56",
+      "category": "watch",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "A shared `current` link moved to another version reruns the packages that link to it",
+      "why": "Packages link to one shared `current`, so an upgrade moves one link. The build then reads other files, though no file in the package changed. A watch that listens only where the link led when it started stays green on the old version.",
       "from": [
         "watch-linked-replaced"
       ],

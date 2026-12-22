@@ -120,6 +120,39 @@ describe('vx watch and a linked folder that is replaced', () => {
       }
     }, 30_000)
 
+  // `current -> v1`, an upgrade that moves one link: no package holds it, and
+  // the watch held only the folder it led to.
+  for (const [kind, to] of [
+    ['that leads to it', 'current'],
+    ['that leads through it', 'current/sub'],
+  ] as const)
+    it(`a shared link moved to another version runs a link ${kind}`, async () => {
+      const shared = path.join(f.root, 'shared')
+      for (const v of ['v1', 'v2', 'v3']) {
+        await mkdir(path.join(shared, v, 'sub'), { recursive: true })
+        for (const at of ['', 'sub']) await writeFile(path.join(shared, v, at, 'x.txt'), `${v}\n`)
+      }
+      const current = path.join(shared, 'current')
+      const move = async (v: string): Promise<void> => {
+        await symlink(v, `${current}.new`)
+        await rename(`${current}.new`, current)
+      }
+      await symlink('v1', current)
+      await symlink(path.join(shared, to), path.join(f.dir, 'src', 'l'))
+      await start('src/l/x.txt')
+      const sub = to === 'current' ? '' : 'sub'
+      await move('v2')
+      await built('v2')
+      await writeFile(path.join(shared, 'v2', sub, 'x.txt'), 'edit\n')
+      await built('edit')
+      await move('v3')
+      await built('v3')
+      await rm(current)
+      await built('none')
+      await symlink('v1', current)
+      await built('v1')
+    }, 30_000)
+
   it('a project folder made again is heard with a link to it beside it', async () => {
     const at = path.join(f.dir, 'src', 'v1')
     await mkdir(at)
