@@ -1,0 +1,35 @@
+name: probe-mac
+on:
+  push:
+    branches: [claude/project-thread-8rojhb]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.4.5 }
+      - run: |
+          ln -s "$PWD" /Users/runner/vxsrc
+          bun install --frozen-lockfile >/dev/null 2>&1 || bun install | tail -5
+          mkdir -p "$HOME/b"; printf '#!/bin/sh\nexec bun /Users/runner/vxsrc/packages/vx/src/bin.ts "$@"\n' > "$HOME/b/vx"; chmod +x "$HOME/b/vx"; echo "$HOME/b" >> "$GITHUB_PATH"
+          sw_vers; python3 --version; df -h /var/tmp | tail -1
+      - run: |
+          cd mac-probe
+          T() { l=$1; shift; echo "::group::$*"; perl -e 'alarm shift; exec @ARGV' "$l" "$@" 2>&1 | tail -c 60000; echo "::endgroup::"; }
+          T 400 python3 idioms.py
+          T 300 python3 promises.py
+          T 200 python3 netforms.py
+          T 200 python3 mixed-settings.py
+          T 200 python3 write-kept.py
+          T 200 python3 read-kept.py
+          T 200 python3 many-each-setting.py
+          T 100 bash hidden-pass-notes.sh
+          T 200 bash background-jobs.sh
+          T 200 python3 watch-grants.py
+          T 300 python3 twin.py
+        env: { GITHUB_ACTIONS: '', CI: '' }
