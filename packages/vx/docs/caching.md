@@ -1277,7 +1277,9 @@ exits 0, each positive literal path of `outputs.files` and
 path that no `!` entry takes back; a directory satisfies itself. A
 wildcard (`dist/**`, `.next/**`, `*.tsbuildinfo`) may match nothing
 beside one that matched: a shared list such as Turbo's
-`["dist/**", ".next/**"]` fits every package. A task whose outputs
+`["dist/**", ".next/**"]` fits every package. One whose brackets, read as
+typed, name a path on disk (`app/[id]/out.js`) is no such list: it fails,
+and the line gives `app/\[id\]/out.js`. A task whose outputs
 matched nothing at all fails, naming every one (an empty `dist/` does not
 satisfy `dist/**`, since the clean keeps that root). Either failure holds
 cached or not, and nothing is saved, said as a warning like the run's
