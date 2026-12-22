@@ -1398,6 +1398,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'telemetry-print-region.unsafe',
     'terminal-output',
     'terminal.unsafe',
+    'unread-terminal.unsafe',
     'timeout-exit-race.unsafe',
     'tmpdir-in-inputs',
     'tmpdir-refusal',

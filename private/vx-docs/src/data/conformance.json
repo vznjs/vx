@@ -1,6 +1,6 @@
 {
   "coverage": {
-    "ported": 396,
+    "ported": 397,
     "rest": {
       "pending": [
         "affected-config-tasks",
@@ -1262,14 +1262,14 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 1994,
-        "can": 1994,
-        "of": 2063
+        "pass": 1995,
+        "can": 1995,
+        "of": 2064
       },
       "correctness": {
-        "pass": 1659,
-        "can": 1659,
-        "of": 1720
+        "pass": 1660,
+        "can": 1660,
+        "of": 1721
       },
       "efficiency": {
         "pass": 335,
@@ -1282,9 +1282,9 @@
         "of": 295
       },
       "failure": {
-        "pass": 143,
-        "can": 143,
-        "of": 155
+        "pass": 144,
+        "can": 144,
+        "of": 156
       },
       "affected": {
         "pass": 196,
@@ -1330,13 +1330,13 @@
     "turbo": {
       "all": {
         "pass": 1341,
-        "can": 1735,
-        "of": 2063
+        "can": 1736,
+        "of": 2064
       },
       "correctness": {
         "pass": 1096,
-        "can": 1411,
-        "of": 1720
+        "can": 1412,
+        "of": 1721
       },
       "efficiency": {
         "pass": 245,
@@ -1350,8 +1350,8 @@
       },
       "failure": {
         "pass": 54,
-        "can": 100,
-        "of": 155
+        "can": 101,
+        "of": 156
       },
       "affected": {
         "pass": 151,
@@ -1396,14 +1396,14 @@
     },
     "nx": {
       "all": {
-        "pass": 1380,
-        "can": 1780,
-        "of": 2063
+        "pass": 1381,
+        "can": 1781,
+        "of": 2064
       },
       "correctness": {
-        "pass": 1100,
-        "can": 1444,
-        "of": 1720
+        "pass": 1101,
+        "can": 1445,
+        "of": 1721
       },
       "efficiency": {
         "pass": 280,
@@ -1416,9 +1416,9 @@
         "of": 295
       },
       "failure": {
-        "pass": 81,
-        "can": 110,
-        "of": 155
+        "pass": 82,
+        "can": 111,
+        "of": 156
       },
       "affected": {
         "pass": 143,
@@ -1464,13 +1464,13 @@
     "vite-task": {
       "all": {
         "pass": 981,
-        "can": 1339,
-        "of": 2063
+        "can": 1340,
+        "of": 2064
       },
       "correctness": {
         "pass": 823,
-        "can": 1124,
-        "of": 1720
+        "can": 1125,
+        "of": 1721
       },
       "efficiency": {
         "pass": 158,
@@ -1484,8 +1484,8 @@
       },
       "failure": {
         "pass": 57,
-        "can": 80,
-        "of": 155
+        "can": 81,
+        "of": 156
       },
       "affected": {
         "pass": 0,
@@ -1531,13 +1531,13 @@
     "nix": {
       "all": {
         "pass": 1070,
-        "can": 1360,
-        "of": 2063
+        "can": 1361,
+        "of": 2064
       },
       "correctness": {
         "pass": 920,
-        "can": 1170,
-        "of": 1720
+        "can": 1171,
+        "of": 1721
       },
       "efficiency": {
         "pass": 150,
@@ -1551,8 +1551,8 @@
       },
       "failure": {
         "pass": 54,
-        "can": 88,
-        "of": 155
+        "can": 89,
+        "of": 156
       },
       "affected": {
         "pass": 0,
@@ -1598,13 +1598,13 @@
     "moon": {
       "all": {
         "pass": 1213,
-        "can": 1652,
-        "of": 2063
+        "can": 1653,
+        "of": 2064
       },
       "correctness": {
         "pass": 969,
-        "can": 1361,
-        "of": 1720
+        "can": 1362,
+        "of": 1721
       },
       "efficiency": {
         "pass": 244,
@@ -1618,8 +1618,8 @@
       },
       "failure": {
         "pass": 88,
-        "can": 138,
-        "of": 155
+        "can": 139,
+        "of": 156
       },
       "affected": {
         "pass": 153,
@@ -27175,6 +27175,46 @@
         },
         "moon": {
           "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "failure/unread-terminal-does-not-stop-the-run",
+      "ref": "pi1ppt",
+      "category": "failure",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "A run goes on in a terminal nobody reads",
+      "why": "A terminal keeps only a little text for a reader that stopped: a closed browser tab, a laptop asleep on an SSH link. A tool that then waits for its last line to be read starts no more tasks. The user comes back to a build that stood still all along. The tasks do not need the reader, so they finish.",
+      "from": [
+        "unread-terminal.unsafe"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 1,
+          "detail": "exited 1, expected success"
+        },
+        "vite-task": {
+          "status": "fail",
+          "step": 1,
+          "detail": "exited 1, expected success"
+        },
+        "moon": {
+          "status": "fail",
+          "step": 1,
+          "detail": "exited 1, expected success"
+        },
+        "nix": {
+          "status": "fail",
+          "step": 1,
+          "detail": "exited 1, expected success"
         }
       }
     },

@@ -61,6 +61,7 @@ export const nx: Adapter = {
     'report-memory': 'Nx’s run record gives no task’s peak memory.',
     'report-output-bytes': 'Nx’s run record gives no size of a task’s outputs.',
   },
+  plain: ['NX_TUI', 'NX_INTERACTIVE', '--outputStyle=stream'],
   env: {
     NX_DAEMON: 'false',
     NX_NO_CLOUD: 'true',
