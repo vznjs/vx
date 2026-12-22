@@ -1,6 +1,6 @@
 #!/bin/bash
 # truncate-refused.sh CHECKOUT: a sandboxed task cuts one of its own source files with truncate(2) and hides the refusal: vx must fail it
-VX=${1:?}; W=$(mktemp -d /var/tmp/trXXXX); cd $W; git init -q; mkdir -p .vx packages/a/src packages/b node_modules/@vzn; ln -s $VX/packages/vx node_modules/@vzn/vx; ln -s $VX/packages/vx-sandbox node_modules/@vzn/vx-sandbox
+VX=${1:?}; W=$(mktemp -d /var/tmp/trXXXXXX); cd $W; git init -q; mkdir -p .vx packages/a/src packages/b node_modules/@vzn; ln -s $VX/packages/vx node_modules/@vzn/vx; ln -s $VX/packages/vx-sandbox node_modules/@vzn/vx-sandbox
 echo "import { sandbox } from '@vzn/vx-sandbox'; export default { plugins: [sandbox()] }" > .vx/workspace.ts; echo node_modules > .gitignore
 echo '{"name":"r","private":true}' > package.json; echo '{"name":"a"}' > packages/a/package.json; echo '{"name":"b"}' > packages/b/package.json; echo hello > packages/b/data.txt; echo x > packages/a/src/i
 printf 'import os,sys\ntry: os.truncate("src/i", 0)\nexcept OSError as e: print(e)\n' > packages/a/src/cut.py
