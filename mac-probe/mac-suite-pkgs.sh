@@ -1,4 +1,5 @@
 # The other packages' test files, on a Mac: failing ones run a second time alone. bash mac-suite-pkgs.sh <vx checkout> <job 1..n> <n>
+unset CI GITHUB_ACTIONS FORCE_COLOR; export TMPDIR=$(python3 -c "import os,tempfile;print(os.path.realpath(tempfile.gettempdir()))")
 cd "$1" || exit 1; export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null ROOT=$PWD O=$(mktemp -d)
 find packages private -name '*.test.ts' -not -path '*/node_modules/*' -not -path 'packages/vx/*' -not -path 'private/vx-docs/*' -not -path 'private/vx-conformance/*' -not -path 'private/vx-bench/*' | grep -vE 'live|docker' | sort | awk -v i="$2" -v n="$3" 'NR%n==i-1' > $O/list
 echo "$(wc -l < $O/list) files"
