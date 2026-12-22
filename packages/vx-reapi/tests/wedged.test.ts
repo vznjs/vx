@@ -102,13 +102,13 @@ describe.if(CHUNKING_SUPPORTED)('a wedged remote (accepts TCP, never answers)', 
 })
 
 describe.if(CHUNKING_SUPPORTED)('adaptive chunk downgrade', () => {
-  it('a deadline on a multi-chunk write retries once at SAFE_CHUNK_BYTES, warned', async () => {
-    // The Bun flow-control defect is a RACE, not a boundary — 128 KB chunks
-    // pass hundreds of times and then wedge once (observed on CI, same Bun).
-    // The downgrade turns that lost coin-flip into a warned retry at the size
-    // never observed hanging. Against a fully wedged server BOTH attempts
+  it('a deadline on a multi-chunk write retries once on its own connection, warned', async () => {
+    // The Bun flow-control defect is a RACE, not a boundary: 128 KB chunks
+    // pass hundreds of times and then wedge once (observed on CI, same Bun),
+    // and 65535-byte ones do where several writes share a connection. The
+    // retry goes over a connection of its own. Against a fully wedged server BOTH attempts
     // deadline — what this pins is that the second attempt HAPPENS (elapsed
-    // covers two deadlines, the warn names the downgrade) and that the final
+    // covers two deadlines, the warn names the retry) and that the final
     // error is still the honest DEADLINE_EXCEEDED.
     const warns: string[] = []
     const client = new (await import('../src/wire.js')).ReapiClient({
@@ -131,7 +131,7 @@ describe.if(CHUNKING_SUPPORTED)('adaptive chunk downgrade', () => {
       const elapsed = Date.now() - t0
       expect(code).toBe(4)
       expect(elapsed).toBeGreaterThanOrEqual(1700) // two deadlines ran
-      expect(warns.some((w) => w.includes('retrying at 65535'))).toBe(true)
+      expect(warns.some((w) => w.includes('sending it again on its own connection'))).toBe(true)
     } finally {
       client.close()
     }
@@ -241,7 +241,7 @@ describe.if(CHUNKING_SUPPORTED)("the chunk stall's deadline spelled by the serve
     expect([r.code, r.details]).toEqual([grpc.status.CANCELLED, 'Call cancelled'])
     expect(r.warns).toEqual([
       expect.stringContaining(
-        'hit the 131072-byte chunk stall (Bun http2 flow control); retrying at 65535',
+        'stopped moving (Bun http2 flow control); sending it again on its own connection',
       ),
     ])
     expect(r.elapsed).toBeGreaterThanOrEqual(2 * T)

@@ -36,9 +36,10 @@ export function actionDigestFor(vxKey: string): Digest {
  * without ever landing on the submitter's disk.
  */
 export function execDigestFor(vxKey: string): Digest {
-  // v2 records keep stderr. A v1 record cannot tell "printed nothing" from
-  // "not kept", so it is never read: its key executes once more.
-  const payload = Buffer.from(`vx-reapi-exec-v2\0${vxKey}`, 'utf8')
+  // v3 records name only what the output globs match, links included. A v2 one
+  // may hold a producer's sources, so it is never read: its key executes once
+  // more.
+  const payload = Buffer.from(`vx-reapi-exec-v3\0${vxKey}`, 'utf8')
   return { hash: createHash('sha256').update(payload).digest('hex'), size_bytes: payload.length }
 }
 

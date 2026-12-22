@@ -762,7 +762,9 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
 - `executorFallback(reason)` (on the façade) is how a `remote` executor
   gives a task back: its `execute` rejects with it, core says
   `[vx] <task>: plugin '<p>' (executor '<e>') gave it back: <reason> — running it here` once and runs a fresh request
-  (its own timeout) on the local executor. A task placed
+  (its own timeout) on the local executor, as a task placed here from the
+  start: dependencies' outputs left remote are fetched, its outputs cleared,
+  its key checked before a save. Tries it failed there still count. A task placed
   `remote: 'only'` fails naming `reason` instead, as does one an
   `exclusive` executor took. A non-remote executor's
   fallback fails the task, saying only a `remote` executor can give one

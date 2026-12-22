@@ -14,6 +14,7 @@
 import { createHash, type Hash } from 'node:crypto'
 import { lstat, open, readlink } from 'node:fs/promises'
 import path from 'node:path'
+import { behindLinks } from './input-links.js'
 import type { Digest, Directory, DirectoryNode, FileBlob, FileNode, SymlinkNode } from './wire.js'
 
 // A default decoder strips a leading U+FEFF, which is part of a name.
@@ -26,6 +27,12 @@ export interface Blob {
 
 /** Inputs past this are hashed in `STREAM_CHUNK_BYTES` reads and held by path, not bytes. */
 const HOLD_MAX_BYTES = 1024 * 1024
+/**
+ * Another task's output of this size is held by path once hashed: each reader
+ * held a copy, 32 builds over one 100 MB `dist` 3.6 GB. A smaller one
+ * rides a batched upload, where a second read costs more than it saves.
+ */
+const HOLD_OUTPUT_BYTES = 32 * 1024
 const STREAM_CHUNK_BYTES = 1024 * 1024
 
 interface InputTree {
@@ -36,11 +43,9 @@ interface InputTree {
   /** File count, for logging/metrics. */
   fileCount: number
   /**
-   * Paths where a grafted subtree SHADOWED declared input files read from
-   * disk under the same name. The graft wins (it is the upstream's
-   * authoritative output; the disk copy at best a stale materialisation) —
-   * but those files are absent from the tree, so the caller should surface
-   * these. Another upstream's output under a graft is merged in instead.
+   * Declared input files a grafted Tree holds with other bytes. The graft
+   * wins (it is the upstream's own output, the disk copy at best an older
+   * one), so the action read bytes this key does not name.
    */
   shadowed: string[]
   /**
@@ -48,7 +53,14 @@ interface InputTree {
    * them: the key describes one state of the tree and this is another.
    */
   moved: string[]
+  /** Its directories by digest, for a tree it is laid into (`BaseTree`). */
+  known: ReadonlyMap<string, Directory>
+  /** Where each file blob's bytes were read, by digest. */
+  readFrom: ReadonlyMap<string, string>
 }
+
+/** A tree built before and laid under this one by its digests, its blobs already sent. */
+export type BaseTree = Pick<InputTree, 'root' | 'known'>
 
 /** `git hash-object` of `bytes` in the object format `oid` is written in. */
 function carriesOid(bytes: Uint8Array, oid: string): boolean {
@@ -108,7 +120,13 @@ interface DirNode {
   dirs: Map<string, DirNode>
   symlinks: Map<string, SymlinkNode>
   /** Pre-digested subtrees grafted by reference — no bytes on this machine. */
-  rawDirs: Map<string, Digest>
+  rawDirs: Map<string, RawDir>
+}
+
+/** A directory by its digest, and the tree that lists what is in it. */
+interface RawDir {
+  readonly digest: Digest
+  readonly of: ReadonlyMap<string, Directory>
 }
 
 const emptyDir = (): DirNode => ({
@@ -140,6 +158,15 @@ export interface TreeGraft {
   childDigests?: readonly string[]
 }
 
+interface CanonicalTree {
+  readonly root: Digest
+  readonly blobs: readonly Blob[]
+  /** Its directories, by the digests of `blobs`. */
+  readonly known: ReadonlyMap<string, Directory>
+}
+/** By decoded root: every dependant of one install re-encoded the whole of it. */
+const canonical = new WeakMap<Directory, CanonicalTree>()
+
 /**
  * Re-canonicalise a Tree's directory graph bottom-up under OUR encoder.
  * The Tree's internal `DirectoryNode.digest` values were computed by the
@@ -149,10 +176,10 @@ export interface TreeGraft {
  * the graph self-consistent regardless of who produced it — file digests are
  * untouched (content-addressed, already in the CAS).
  */
-function canonicaliseTree(
-  graft: TreeGraft,
-  known: Map<string, Directory>,
-): { root: Digest; blobs: Blob[] } {
+function canonicaliseTree(graft: TreeGraft): CanonicalTree {
+  const had = canonical.get(graft.root)
+  if (had !== undefined) return had
+  const known = new Map<string, Directory>()
   // Keyed by the worker's own bytes first: a child re-encoded by US matches its
   // parent's reference only when both encoders agree byte for byte, and one
   // that does not (a field order, a `node_properties` our decoder drops) stayed
@@ -182,14 +209,16 @@ function canonicaliseTree(
       }
       return { name: d.name, digest }
     })
-    const canonical: Directory = { files: dir.files, directories, symlinks: dir.symlinks }
-    const data = encodeDirectory(canonical)
+    const ours: Directory = { files: dir.files, directories, symlinks: dir.symlinks }
+    const data = encodeDirectory(ours)
     const digest = sha256(data)
     blobs.push({ digest, data })
-    known.set(digest.hash, canonical)
+    known.set(digest.hash, ours)
     return digest
   }
-  return { root: rebuild(graft.root), blobs }
+  const tree = { root: rebuild(graft.root), blobs, known }
+  canonical.set(graft.root, tree)
+  return tree
 }
 
 /** File-system reads `buildInputTree` keeps in flight. */
@@ -234,6 +263,8 @@ export async function buildInputTree(args: {
    * ENOENT that reads exactly like a missing shell.
    */
   ensureDirs?: readonly string[]
+  /** Laid first: anything else named here lands over them. */
+  bases?: readonly BaseTree[]
   /** Files referenced by digest — upstream outputs already in the CAS. */
   fileGrafts?: readonly FileGraft[]
   /** An upstream record's symlinks, by workspace-relative path. */
@@ -252,22 +283,23 @@ export async function buildInputTree(args: {
   const blobs: (Blob | FileBlob)[] = []
   const seen = new Set<string>()
   const moved: string[] = []
+  const shadowed: string[] = []
+  const readFrom = new Map<string, string>()
+  /** The nodes of declared inputs, which a graft may lay another file over. */
+  const fromDisk = new WeakSet<FileNode>()
   let fileCount = 0
-  // A graft's directories by canonical digest, and the nodes opened from
-  // them: another upstream's output under a Tree graft is inserted into it,
-  // never dropped by it (prisma's client under install's node_modules).
-  const known = new Map<string, Directory>()
-  const fromGraft = new WeakSet<DirNode>()
-  const opened = (raw: Digest, at: string): Directory => {
-    const dir = known.get(raw.hash)
+  // Another upstream's output under a Tree graft is inserted into it, never
+  // dropped by it (prisma's client under install's node_modules).
+  const opened = (raw: RawDir, at: () => string): Directory => {
+    const dir = raw.of.get(raw.digest.hash)
     if (dir === undefined) {
       throw new Error(
-        `vx-reapi: cannot add an upstream output under ${at}: the upstream Tree that holds it does not list it`,
+        `vx-reapi: cannot add an upstream output under ${at()}: the upstream Tree that holds it does not list it`,
       )
     }
     return dir
   }
-  const descend = (node: DirNode, seg: string, at: string): DirNode => {
+  const descend = (node: DirNode, seg: string, at: () => string): DirNode => {
     let next = node.dirs.get(seg)
     if (next !== undefined) return next
     const raw = node.rawDirs.get(seg)
@@ -279,9 +311,8 @@ export async function buildInputTree(args: {
         files: new Map(dir.files.map((f) => [f.name, f])),
         dirs: new Map(),
         symlinks: new Map(dir.symlinks.map((s) => [s.name, s])),
-        rawDirs: new Map(dir.directories.map((d) => [d.name, d.digest])),
+        rawDirs: new Map(dir.directories.map((d) => [d.name, { digest: d.digest, of: raw.of }])),
       }
-      fromGraft.add(next)
       node.rawDirs.delete(seg)
     }
     node.dirs.set(seg, next)
@@ -291,22 +322,47 @@ export async function buildInputTree(args: {
     const parts = rel.split('/')
     let node = root
     for (let i = 0; i < parts.length - 1; i++) {
-      node = descend(node, parts[i]!, parts.slice(0, i + 1).join('/'))
+      node = descend(node, parts[i]!, () => parts.slice(0, i + 1).join('/'))
     }
     return { node, leaf: parts[parts.length - 1]! }
   }
   /** A graft's directory laid over `target`, merging where both hold a directory. */
-  const overlay = (target: DirNode, raw: Digest, at: string): void => {
-    const dir = opened(raw, at)
-    for (const f of dir.files) target.files.set(f.name, f)
-    for (const s of dir.symlinks) target.symlinks.set(s.name, s)
+  const overlay = (target: DirNode, raw: RawDir, at: string): void => {
+    const dir = opened(raw, () => at)
+    // The graft wins over a declared input read from disk: it is the
+    // upstream's own output, the disk copy at best an older one of it.
+    for (const f of dir.files) {
+      const had = target.files.get(f.name)
+      if (had !== undefined && fromDisk.has(had) && had.digest.hash !== f.digest.hash) {
+        shadowed.push(`${at}/${f.name}`)
+      }
+      target.symlinks.delete(f.name)
+      target.files.set(f.name, f)
+    }
+    for (const s of dir.symlinks) {
+      target.files.delete(s.name)
+      target.symlinks.set(s.name, s)
+    }
     for (const d of dir.directories) {
+      target.files.delete(d.name)
+      target.symlinks.delete(d.name)
+      if (target.rawDirs.get(d.name)?.digest.hash === d.digest.hash) continue
+      const sub = { digest: d.digest, of: raw.of }
       if (target.dirs.has(d.name) || target.rawDirs.has(d.name)) {
-        overlay(descend(target, d.name, `${at}/${d.name}`), d.digest, `${at}/${d.name}`)
+        const under = `${at}/${d.name}`
+        overlay(
+          descend(target, d.name, () => under),
+          sub,
+          under,
+        )
       } else {
-        target.rawDirs.set(d.name, d.digest)
+        target.rawDirs.set(d.name, sub)
       }
     }
+  }
+
+  for (const base of args.bases ?? []) {
+    overlay(root, { digest: base.root, of: base.known }, '')
   }
 
   // Insertion order is NOT what makes the tree deterministic —
@@ -317,8 +373,10 @@ export async function buildInputTree(args: {
   // one at a time, 2 000 small inputs cost 304 ms of file-system round trips.
   // Deduped: an upstream's output on disk that is also a declared input is
   // named twice, and was read and counted twice.
-  const sorted = [...new Set(args.paths)].sort()
-  const reads = await mapBounded(sorted, READ_CONCURRENCY, async (rel) => {
+  let sorted = [...new Set(args.paths)].sort()
+  /** Files behind linked inputs, as the key sees them: inputs, though it names only the link. */
+  const behind = new Set<string>()
+  const readAt = async (rel: string) => {
     const abs = path.join(args.workspaceRoot, rel)
     // lstat, not stat: a symlinked input must be REPRESENTED as a symlink.
     // Following it would upload the target's bytes under the link's path —
@@ -329,7 +387,10 @@ export async function buildInputTree(args: {
       st = await lstat(abs)
     } catch (err) {
       // Gone since the key saw it: the key describes a file this tree lacks.
-      if (args.expected?.has(rel) === true && (err as NodeJS.ErrnoException).code === 'ENOENT') {
+      if (
+        (args.expected?.has(rel) === true || behind.has(rel)) &&
+        (err as NodeJS.ErrnoException).code === 'ENOENT'
+      ) {
         return { kind: 'gone' as const }
       }
       throw err
@@ -341,11 +402,37 @@ export async function buildInputTree(args: {
       const streamed = await streamDigest(abs, st.size, args.expected?.get(rel))
       if (streamed !== null) return { kind: 'big' as const, abs, ...streamed, mode: st.mode }
     }
-    return { kind: 'file' as const, data: await read(abs), mode: st.mode }
+    const data = await read(abs)
+    // Another task's output: the server most often has it (it was built
+    // there), and every task that reads it would hold it whole.
+    if (
+      data.length >= HOLD_OUTPUT_BYTES &&
+      args.readFile === undefined &&
+      args.expected?.has(rel) === false
+    ) {
+      return { kind: 'big' as const, abs, digest: sha256(data), carries: true, mode: st.mode }
+    }
+    return { kind: 'file' as const, data, mode: st.mode }
+  }
+  const reads = await mapBounded(sorted, READ_CONCURRENCY, readAt)
+  const links = sorted.flatMap((rel, i) => {
+    const got = reads[i]!
+    return got.kind === 'link' && args.expected?.has(rel) === true
+      ? [{ rel, target: got.target }]
+      : []
   })
-  // A declared input is placed before the Tree grafts, which replace one
-  // under them (`shadowed`); an upstream's output read from disk after
-  // them, as it is that upstream's own and lands beside theirs.
+  if (links.length > 0) {
+    const named = new Set(sorted)
+    for (const rel of await behindLinks(args.workspaceRoot, links)) {
+      if (!named.has(rel)) behind.add(rel)
+    }
+    const more = [...behind].sort()
+    append(reads, await mapBounded(more, READ_CONCURRENCY, readAt))
+    sorted = [...sorted, ...more]
+  }
+  // A declared input is placed before the Tree grafts, whose files win over
+  // it; an upstream's output read from disk after them, as it is that
+  // upstream's own and lands beside theirs.
   const later: (() => void)[] = []
   const emptyDirs: string[] = []
   for (const [i, rel] of sorted.entries()) {
@@ -354,7 +441,7 @@ export async function buildInputTree(args: {
       moved.push(rel)
       continue
     }
-    const deferred = args.expected !== undefined && !args.expected.has(rel)
+    const deferred = args.expected !== undefined && !args.expected.has(rel) && !behind.has(rel)
     if (got.kind === 'link') {
       const target = got.target
       const want = args.expected?.get(rel)
@@ -400,11 +487,14 @@ export async function buildInputTree(args: {
       if (!seen.has(digest.hash)) {
         seen.add(digest.hash)
         blobs.push({ digest, data })
+        readFrom.set(digest.hash, path.join(args.workspaceRoot, rel))
       }
     }
     const place = (): void => {
       const { node, leaf } = insertAt(rel)
-      node.files.set(leaf, { name: leaf, digest, is_executable: isExecutable })
+      const file = { name: leaf, digest, is_executable: isExecutable }
+      if (!deferred) fromDisk.add(file)
+      node.files.set(leaf, file)
     }
     if (deferred) later.push(place)
     else place()
@@ -412,32 +502,31 @@ export async function buildInputTree(args: {
   }
 
   // Ancestors first, so a nested graft finds the one above it to merge into.
-  const shadowed: string[] = []
   const treeGrafts = [...(args.treeGrafts ?? [])].sort((a, b) =>
     a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
   )
   for (const graft of treeGrafts) {
     const { node, leaf } = insertAt(graft.path)
-    const canonical = canonicaliseTree(graft, known)
-    for (const b of canonical.blobs) {
+    const ours = canonicaliseTree(graft)
+    const raw = { digest: ours.root, of: ours.known }
+    for (const b of ours.blobs) {
       if (!seen.has(b.digest.hash)) {
         seen.add(b.digest.hash)
         blobs.push(b)
       }
     }
-    const there = node.dirs.get(leaf)
-    if (node.rawDirs.has(leaf) || (there !== undefined && fromGraft.has(there))) {
-      overlay(descend(node, leaf, graft.path), canonical.root, graft.path)
+    // Merged into what is there, file by file, as an upstream's outputs land
+    // in a folder here: taken whole, an install's `packages/a/node_modules`
+    // left none of the sources beside it.
+    if (node.rawDirs.has(leaf) || node.dirs.has(leaf)) {
+      overlay(
+        descend(node, leaf, () => graft.path),
+        raw,
+        graft.path,
+      )
       continue
     }
-    // The graft wins over declared inputs read from disk: it is the
-    // upstream's authoritative output, the disk copy at best a stale
-    // materialisation of it.
-    if (there !== undefined) {
-      shadowed.push(graft.path)
-      node.dirs.delete(leaf)
-    }
-    node.rawDirs.set(leaf, canonical.root)
+    node.rawDirs.set(leaf, raw)
   }
   for (const place of later) place()
   for (const graft of args.fileGrafts ?? []) {
@@ -454,12 +543,13 @@ export async function buildInputTree(args: {
     const parts = dir.split('/')
     let node = root
     for (let i = 0; i < parts.length; i++) {
-      node = descend(node, parts[i]!, parts.slice(0, i + 1).join('/'))
+      node = descend(node, parts[i]!, () => parts.slice(0, i + 1).join('/'))
     }
   }
 
-  const rootDigest = serialise(root, blobs, seen)
-  return { root: rootDigest, blobs, fileCount, shadowed, moved }
+  const made = new Map<string, Directory>()
+  const rootDigest = serialise(root, blobs, seen, made)
+  return { root: rootDigest, blobs, fileCount, shadowed, moved, known: made, readFrom }
 }
 
 /**
@@ -496,7 +586,12 @@ function utf8Sorted(xs: string[]): string[] {
  * Directory, and two orderings of the same tree would otherwise produce two
  * different action digests for identical inputs.
  */
-function serialise(node: DirNode, blobs: (Blob | FileBlob)[], seen: Set<string>): Digest {
+function serialise(
+  node: DirNode,
+  blobs: (Blob | FileBlob)[],
+  seen: Set<string>,
+  made: Map<string, Directory>,
+): Digest {
   const directories: DirectoryNode[] = []
   const dirNames = utf8Sorted([...new Set([...node.dirs.keys(), ...node.rawDirs.keys()])])
   for (const name of dirNames) {
@@ -504,7 +599,8 @@ function serialise(node: DirNode, blobs: (Blob | FileBlob)[], seen: Set<string>)
     const sub = node.dirs.get(name)
     directories.push({
       name,
-      digest: sub === undefined ? node.rawDirs.get(name)! : serialise(sub, blobs, seen),
+      digest:
+        sub === undefined ? node.rawDirs.get(name)!.digest : serialise(sub, blobs, seen, made),
     })
   }
   const files = utf8Sorted([...node.files.keys()]).map((n) => node.files.get(n)!)
@@ -512,6 +608,7 @@ function serialise(node: DirNode, blobs: (Blob | FileBlob)[], seen: Set<string>)
   const dir: Directory = { files, directories, symlinks }
   const data = encodeDirectory(dir)
   const digest = sha256(data)
+  made.set(digest.hash, dir)
   if (!seen.has(digest.hash)) {
     seen.add(digest.hash)
     blobs.push({ digest, data })
@@ -600,18 +697,6 @@ export function encodeDigest(d: Digest): Uint8Array {
   return concat([strField(1, d.hash), intField(2, d.size_bytes)])
 }
 
-/** `FileNode { name = 1, digest = 2, is_executable = 4, node_properties = 6 }`; 3 and 5 are reserved. */
-function encodeFileNode(f: FileNode): Uint8Array {
-  return concat([
-    strField(1, f.name),
-    lenField(2, encodeDigest(f.digest)),
-    boolField(4, f.is_executable),
-    ...(f.node_properties === undefined
-      ? []
-      : [lenField(6, encodeNodeProperties(f.node_properties))]),
-  ])
-}
-
 /**
  * `NodeProperties { properties = 1, mtime = 2, unix_mode = 3 }`.
  *
@@ -631,19 +716,101 @@ function encodeNodeProperties(np: NodeProperties): Uint8Array {
   return concat(parts)
 }
 
-/** `DirectoryNode { name = 1, digest = 2 }` */
-function encodeDirectoryNode(d: DirectoryNode): Uint8Array {
-  return concat([strField(1, d.name), lenField(2, encodeDigest(d.digest))])
+const varintLen = (n: number): number => {
+  let len = 1
+  for (let v = n; v >= 0x80; v = Math.floor(v / 0x80)) len++
+  return len
+}
+/** A field's length with its one-byte tag: a string's or a message's, by its payload's. */
+const fieldLen = (payload: number): number => 1 + varintLen(payload) + payload
+const strLen = (s: string): number => (s === '' ? 0 : fieldLen(Buffer.byteLength(s)))
+const digestLen = (d: Digest): number =>
+  strLen(d.hash) + (d.size_bytes === 0 ? 0 : 1 + varintLen(d.size_bytes))
+
+/** Fields written into a buffer of the length worked out before. */
+class FieldWriter {
+  private at = 0
+  readonly bytes: Buffer
+  constructor(length: number) {
+    this.bytes = Buffer.allocUnsafeSlow(length)
+  }
+  varint(n: number): void {
+    let v = n
+    while (v >= 0x80) {
+      this.bytes[this.at++] = (v % 0x80) | 0x80
+      v = Math.floor(v / 0x80)
+    }
+    this.bytes[this.at++] = v
+  }
+  /** The tag and length a string or message field starts with. */
+  open(field: number, length: number): void {
+    this.bytes[this.at++] = (field << 3) | 2
+    this.varint(length)
+  }
+  str(field: number, value: string): void {
+    if (value === '') return
+    this.open(field, Buffer.byteLength(value))
+    this.at += this.bytes.write(value, this.at)
+  }
+  digest(field: number, d: Digest): void {
+    this.open(field, digestLen(d))
+    this.str(1, d.hash)
+    if (d.size_bytes === 0) return
+    this.bytes[this.at++] = 2 << 3
+    this.varint(d.size_bytes)
+  }
+  raw(data: Uint8Array): void {
+    this.bytes.set(data, this.at)
+    this.at += data.length
+  }
 }
 
-/** `Directory { files = 1, directories = 2, symlinks = 3 }` */
+/**
+ * `Directory { files = 1, directories = 2, symlinks = 3 }`, over
+ * `FileNode { name = 1, digest = 2, is_executable = 4, node_properties = 6 }`,
+ * `DirectoryNode { name = 1, digest = 2 }`, `SymlinkNode { name = 1, target = 2 }`.
+ * In one buffer: every task encodes the folder of all the projects under it,
+ * and one array per field was a third of what a pool run costs here.
+ */
 export function encodeDirectory(dir: Directory): Uint8Array {
-  return concat([
-    ...dir.files.map((f) => lenField(1, encodeFileNode(f))),
-    ...dir.directories.map((d) => lenField(2, encodeDirectoryNode(d))),
-    ...dir.symlinks.map((s) => lenField(3, concat([strField(1, s.name), strField(2, s.target)]))),
-  ])
+  const { files, directories, symlinks } = dir
+  const properties = files.map((f) =>
+    f.node_properties === undefined ? EMPTY : lenField(6, encodeNodeProperties(f.node_properties)),
+  )
+  const fileLen = files.map(
+    (f, i) =>
+      strLen(f.name) +
+      fieldLen(digestLen(f.digest)) +
+      (f.is_executable ? 2 : 0) +
+      properties[i]!.length,
+  )
+  const dirLen = directories.map((d) => strLen(d.name) + fieldLen(digestLen(d.digest)))
+  const linkLen = symlinks.map((s) => strLen(s.name) + strLen(s.target))
+  let total = 0
+  for (const lengths of [fileLen, dirLen, linkLen]) for (const n of lengths) total += fieldLen(n)
+  const out = new FieldWriter(total)
+  for (const [i, f] of files.entries()) {
+    out.open(1, fileLen[i]!)
+    out.str(1, f.name)
+    out.digest(2, f.digest)
+    if (f.is_executable) out.raw(EXECUTABLE)
+    out.raw(properties[i]!)
+  }
+  for (const [i, d] of directories.entries()) {
+    out.open(2, dirLen[i]!)
+    out.str(1, d.name)
+    out.digest(2, d.digest)
+  }
+  for (const [i, s] of symlinks.entries()) {
+    out.open(3, linkLen[i]!)
+    out.str(1, s.name)
+    out.str(2, s.target)
+  }
+  return new Uint8Array(out.bytes.buffer)
 }
+
+/** `is_executable: true`, field 4. */
+const EXECUTABLE = new Uint8Array([4 << 3, 1])
 
 /** REAPI `DigestFunction.Value`. SHA256 is the universal baseline. */
 const DIGEST_FUNCTION = {

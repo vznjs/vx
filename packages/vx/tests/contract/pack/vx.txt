@@ -128,6 +128,7 @@ src/orchestrator/attempt.ts
 src/orchestrator/cached-task.ts
 src/orchestrator/command-windows.ts
 src/orchestrator/deferred-outputs.ts
+src/orchestrator/dependency-closure.ts
 src/orchestrator/doctor.ts
 src/orchestrator/download-policy.ts
 src/orchestrator/excluded-keys.ts

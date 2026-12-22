@@ -35,6 +35,8 @@ afterEach(async () => {
 const bytes = (s: string) => new TextEncoder().encode(s)
 const put = (s: string) => fake.put(bytes(s))
 const D = (d: { hash: string; size_bytes: number }) => ({ hash: d.hash, sizeBytes: d.size_bytes })
+/** The declared `out.txt`, as a worker that wrote it answers: without it nothing is recorded. */
+const wrote = () => ({ output_files: [{ path: 'out.txt', digest: D(put('made')) }] })
 
 /** The git blob id of `in.txt`'s bytes, as the key folded it: a digest the
  *  tree's read cannot match withholds the record. */
@@ -182,7 +184,11 @@ describe.if(CHUNKING_SUPPORTED)('the execution record', () => {
     // Armed once the inputs are up: the next call of `method` fails.
     const failingNext = (method: string, out: string) => () => {
       fake.fail(method, grpc.status.DATA_LOSS)
-      return { response: { result: { exit_code: 0, stdout_raw: bytes(out.repeat(100_000)) } } }
+      return {
+        response: {
+          result: { exit_code: 0, stdout_raw: bytes(out.repeat(100_000)), ...wrote() },
+        },
+      }
     }
     await withExecutor(async (run, warns) => {
       fake.onExecute = failingNext('FindMissingBlobs', 'y')
@@ -234,6 +240,7 @@ describe.if(CHUNKING_SUPPORTED)('the execution record', () => {
   // worker's binaries, "once per lockfile change, ever".
   it('a record is kept per platform: another platform executes, the same one replays', async () => {
     fake.actions.set(execDigestFor('k-plat').hash, { exit_code: 0, stdout_raw: bytes('amd64') })
+    fake.onExecute = () => ({ response: { result: { exit_code: 0, ...wrote() } } })
     const arm = { platform: { arch: 'arm64', OSFamily: 'Linux' } }
     const before = executes()
     const first = await withExecutor((run) => run(request({ cacheKey: 'k-plat' })), arm)
@@ -610,7 +617,7 @@ describe.if(CHUNKING_SUPPORTED)('what the response means', () => {
     ]).toEqual(['said', undefined])
     const big = 'x'.repeat(64 * 1024 + 1)
     fake.onExecute = () => ({
-      response: { result: { exit_code: 0, stdout_raw: bytes(big), output_files: [] } },
+      response: { result: { exit_code: 0, stdout_raw: bytes(big), ...wrote() } },
     })
     await withExecutor((run) => run(request({ cacheKey: 'k-rec-big' })))
     const bigRecord = fake.actions.get(execDigestFor('k-rec-big').hash) as {
@@ -691,7 +698,7 @@ describe.if(CHUNKING_SUPPORTED)('what the response means', () => {
   // that digest like any other (item 1037), and not otherwise.
   it("the project's package.json is in the input root only as a listed input", async () => {
     await writeFile(path.join(root, 'pkg', 'package.json'), '{"type":"module"}\n')
-    fake.onExecute = () => ({ response: { result: { exit_code: 0 } } })
+    fake.onExecute = () => ({ response: { result: { exit_code: 0, ...wrote() } } })
     const base = request()
     await withExecutor((run) => run(request({ cacheKey: 'k-nopkg' })))
     expect(inputRoot().has('pkg/package.json')).toBe(false)
@@ -885,12 +892,14 @@ describe.if(CHUNKING_SUPPORTED)('upstream outputs', () => {
     expect(fake.actions.has(execDigestFor('k-up-saved').hash)).toBe(true)
   })
 
-  it('an upstream run here with no record to graft and no files refuses', async () => {
+  // A read-only key cannot write the action cache. The dependant was refused
+  // on such a pool, or, where the producer had nothing on this disk, was
+  // built without its files and saved.
+  it('an upstream whose record could not be written is still grafted', async () => {
     fake.fail('UpdateActionResult', grpc.status.PERMISSION_DENIED, 1)
     await withExecutor(async (run) => {
-      expect(await refusal(deferredUnsaved(run, 'k-up-unrecorded'))).toContain(
-        'upstream pkg#gen outputs are neither on this machine nor in the remote store',
-      )
+      expect(await refusal(deferredUnsaved(run, 'k-up-unrecorded'))).toBe('resolved')
+      expect(inputRoot().has('pkg/out.txt')).toBe(true)
     })
   })
 
@@ -964,6 +973,78 @@ const exists = (rel: string) =>
     () => true,
     () => false,
   )
+
+describe.if(CHUNKING_SUPPORTED)('the sources of the tasks its key folds', () => {
+  // `git hash-object` of 'icon\n'.
+  const ICON_OID = '1dfdf561597d008a7c222a770d87760bb5ea68bb'
+  const library = [{ path: 'icons/src/i.svg', digest: ICON_OID }]
+  const using = (over: Record<string, unknown> = {}, files: readonly unknown[] = library) => {
+    const base = request()
+    return request({
+      inputs: { ...base.inputs!, folded: [{ taskId: 'icons#build', files }] },
+      ...over,
+    })
+  }
+  beforeEach(async () => {
+    await mkdir(path.join(root, 'icons', 'src'), { recursive: true })
+    await writeFile(path.join(root, 'icons', 'src', 'i.svg'), 'icon\n')
+    fake.onExecute = () => ({ response: { result: { exit_code: 0, ...wrote() } } })
+  })
+
+  it("lie beside the task's own, and an upstream's output wins over one", async () => {
+    await writeFile(path.join(root, 'icons', 'src', 'gen.ts'), 'built')
+    await withExecutor(async (run) => {
+      await run(using({ cacheKey: 'k-lib' }))
+      expect([...inputRoot().keys()].filter((k) => k.includes('.')).sort()).toEqual([
+        'icons/src/i.svg',
+        'pkg/src/in.txt',
+      ])
+      expect(fake.actions.has(execDigestFor('k-lib').hash)).toBe(true)
+      const base = using()
+      await run({
+        ...base,
+        inputs: {
+          ...base.inputs!,
+          upstream: [{ taskId: 'icons#build', hash: 'u', outputs: ['icons/src/gen.ts'] }],
+        },
+      } as ExecuteRequest)
+      expect(inputRoot().has('icons/src/gen.ts')).toBe(true)
+      expect(inputRoot().has('icons/src/i.svg')).toBe(true)
+    })
+  })
+
+  it('are read once for every task given the same list', async () => {
+    await withExecutor(async (run) => {
+      await run(using())
+      // Gone from this disk: a second read would leave it out.
+      await rm(path.join(root, 'icons'), { recursive: true })
+      await run(using({ taskId: 'pkg#other', command: 'other' }))
+      expect(inputRoot().has('icons/src/i.svg')).toBe(true)
+    })
+  })
+
+  it('one edited since its key was taken keeps the result out of the records', async () => {
+    await writeFile(path.join(root, 'icons', 'src', 'i.svg'), 'edited\n')
+    await withExecutor(async (run, warns) => {
+      await run(using({ cacheKey: 'k-lib-moved' }))
+      expect(warns.join()).toContain('`icons/src/i.svg` changed after its key was taken')
+    })
+    expect(fake.actions.has(execDigestFor('k-lib-moved').hash)).toBe(false)
+  })
+
+  it('go up again when the server says it lost them', async () => {
+    const lost = sha256(bytes('icon\n'))
+    let asked = 0
+    fake.onExecute = () => {
+      asked++
+      if (asked > 1) return { response: { result: { exit_code: 0, ...wrote() } } }
+      fake.blobs.delete(lost.hash)
+      return { response: { status: { code: 9, message: 'missing inputs' } } }
+    }
+    await withExecutor((run) => run(using()))
+    expect([asked, fake.blobs.has(lost.hash)]).toEqual([2, true])
+  })
+})
 
 describe.if(CHUNKING_SUPPORTED)('the execution record, what a replay hands back', () => {
   it('a probe that cannot run is a miss; a replay delivers stdout but keeps no copy when capture says so', async () => {
@@ -1109,7 +1190,7 @@ describe.if(CHUNKING_SUPPORTED)('the Action it builds, beyond the Action', () =>
     expect(Buffer.from(header as Buffer).includes(actionHash)).toBe(true)
   })
 
-  it('a task’s own timeout bounds the stall before the plugin’s', async () => {
+  it('a task’s own timeout ends it before the plugin’s stall bound, as timed out', async () => {
     let release!: () => void
     fake.onExecute = () => ({
       stages: ['EXECUTING'],
@@ -1117,24 +1198,19 @@ describe.if(CHUNKING_SUPPORTED)('the Action it builds, beyond the Action', () =>
         release = r
       }),
     })
+    const cancels = () => fake.calls.filter((c) => c.method === 'CancelOperation').length
+    const before = cancels()
     try {
-      const refused = await withExecutor(
-        (run) =>
-          refusal(
-            Promise.race([
-              run(request({ timeoutMs: 200 })),
-              Bun.sleep(5000).then(() => {
-                throw new Error('the task’s timeout was not the bound')
-              }),
-            ]),
-          ),
-        { executeTimeoutMs: 60_000 },
-      )
-      expect(refused).toContain('was still executing 200ms after the worker started it')
+      // The worker keeps the task's clock; one that never answers is waited
+      // for 5 s more.
+      const res = await withExecutor((run) => run(request({ timeoutMs: 200 })), {
+        executeTimeoutMs: 60_000,
+      })
+      expect([res.timedOut, res.exitCode, cancels() - before]).toEqual([true, 143, 1])
     } finally {
       release()
     }
-  })
+  }, 15_000)
 
   it('a stall that fires during the re-attach backoff still bounds the task', async () => {
     // Execute and the first two WaitExecutions each drop at once, so the
@@ -1279,9 +1355,10 @@ describe.if(CHUNKING_SUPPORTED)('the record a success writes', () => {
       },
     })
     await withExecutor(async (run, warns) => {
-      await run(request({ cacheKey: 'k-bits' }))
+      const outputs = { files: ['bin/*'], workspaceFiles: [] }
+      await run(request({ cacheKey: 'k-bits', outputs }))
       fake.fail('UpdateActionResult', grpc.status.PERMISSION_DENIED)
-      await run(request({ cacheKey: 'k-unwritten' }))
+      await run(request({ cacheKey: 'k-unwritten', outputs }))
       expect(
         warns.filter((w) => w.startsWith('[vx] vx-reapi: could not record execution')),
       ).toEqual([
@@ -1303,7 +1380,7 @@ describe.if(CHUNKING_SUPPORTED)('the record a success writes', () => {
       symlinks: [],
     })
     const via = (dir: Directory): Directory => ({
-      files: [],
+      files: [{ name: 'src.ts', digest: put('src'), is_executable: false }],
       directories: [{ name: 'gen', digest: sha256(encodeDirectory(dir)) }],
       symlinks: [],
     })
@@ -1324,7 +1401,9 @@ describe.if(CHUNKING_SUPPORTED)('the record a success writes', () => {
       },
     })
     await withExecutor((run) =>
-      run(request({ cacheKey: 'k-mods', outputs: { files: ['mods/*/gen'], workspaceFiles: [] } })),
+      run(
+        request({ cacheKey: 'k-mods', outputs: { files: ['mods/*/gen/**'], workspaceFiles: [] } }),
+      ),
     )
     const record = fake.actions.get(execDigestFor('k-mods').hash) as {
       output_directories: { path: string }[]
@@ -1345,7 +1424,7 @@ describe.if(CHUNKING_SUPPORTED)('the record a success writes', () => {
       symlinks: [],
     })
     const via = (dir: Directory): Directory => ({
-      files: [{ name: 'f', digest: put('f'), is_executable: false }],
+      files: ['f', 'src.ts'].map((name) => ({ name, digest: put(name), is_executable: false })),
       directories: [{ name: 'gen', digest: sha256(encodeDirectory(dir)) }],
       symlinks: [],
     })
@@ -1370,7 +1449,7 @@ describe.if(CHUNKING_SUPPORTED)('the record a success writes', () => {
         request({
           cacheKey: 'k-root-split',
           cwd: root,
-          outputs: { files: ['*/gen', '*/f'], workspaceFiles: [] },
+          outputs: { files: ['*/gen/**', '*/f'], workspaceFiles: [] },
         }),
       ),
     )
@@ -1477,17 +1556,22 @@ describe.if(CHUNKING_SUPPORTED)('upstream outputs, the edges', () => {
     )
   })
 
-  it('a Tree grafted over the task’s own input directory says so', async () => {
+  it('a grafted Tree holding an input with other bytes says so', async () => {
+    const other: Directory = {
+      files: [{ name: 'in.txt', digest: put('other'), is_executable: false }],
+      directories: [],
+      symlinks: [],
+    }
     fake.actions.set(execDigestFor('up-over').hash, {
       exit_code: 0,
-      output_directories: [{ path: 'pkg/src', tree_digest: oneLinkTree() }],
+      output_directories: [{ path: 'pkg/src', tree_digest: fake.put(encodeTree(other, [])) }],
     })
     const warns = await withExecutor(async (run, w) => {
       await run(withUpstream(upstream('up-over')))
       return w
     })
     expect(warns).toEqual([
-      '[vx] vx-reapi: pkg#gen declares input files under pkg/src, which an upstream graft replaces — those files are NOT in the input tree',
+      '[vx] vx-reapi: pkg#gen: `pkg/src/in.txt`, an input, has other bytes in the outputs of a task it depends on — the worker reads those',
     ])
   })
 })

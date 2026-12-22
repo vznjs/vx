@@ -272,3 +272,29 @@ describe('reapi(): the endpoint is checked where it is set', () => {
     },
   )
 })
+
+// The vx cache answers before the executor is asked: with the image out of
+// the key, a new one rebuilt nothing until a source file changed.
+describe('the key', () => {
+  const keyed = (options: Parameters<typeof reapi>[0], exec: Record<string, unknown> = {}) =>
+    reapi(options).key?.({ config: { exec: { command: 'x', ...exec } } } as never, {} as never)
+  const platform = { OSFamily: 'linux', 'container-image': 'docker://node:22' }
+  const folded = { 'platform.OSFamily': 'linux', 'platform.container-image': 'docker://node:22' }
+
+  it('names the platform, in one order, on a machine with and without the pool', () => {
+    const swapped = { 'container-image': 'docker://node:22', OSFamily: 'linux' }
+    for (const options of [
+      { endpoint: 'grpc://pool:1', execute: true, platform },
+      { platform: swapped },
+    ]) {
+      expect(JSON.stringify(keyed(options))).toBe(JSON.stringify(folded))
+    }
+  })
+
+  it('leaves out a task that never runs on a worker', () => {
+    expect([keyed({ platform }, { remote: false }), keyed({ platform }, { sandbox: {} })]).toEqual([
+      undefined,
+      undefined,
+    ])
+  })
+})

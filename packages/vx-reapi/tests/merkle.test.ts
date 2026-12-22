@@ -3,7 +3,7 @@
 // something subtly different.
 
 import { describe, expect, it, beforeAll, afterAll } from 'bun:test'
-import { mkdtemp, mkdir, rm, writeFile, chmod } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, writeFile, chmod } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import {
@@ -153,38 +153,42 @@ describe('symlinked inputs', () => {
   })
 })
 
-describe('graft shadowing', () => {
-  it('reports a disk-built directory replaced by a same-named graft', async () => {
-    // The graft wins by design (it is the upstream's authoritative output) —
-    // but a task that DECLARED input files under that path has just lost
-    // them silently, so the tree must say so and the caller must warn.
-    const { sha256: h } = await import('../src/merkle.js')
-    const tree = await buildInputTree({
+describe('a graft over declared inputs', () => {
+  const file = (name: string, text: string) => ({
+    name,
+    digest: sha256(new TextEncoder().encode(text)),
+    is_executable: false,
+  })
+  const grafted = (files: Directory['files']) =>
+    buildInputTree({
       workspaceRoot: root,
-      paths: ['pkg/src/a.ts'],
+      paths: ['pkg/src/a.ts', 'pkg/src/b.ts'],
       treeGrafts: [
-        {
-          path: 'pkg/src', // collides with the disk-built pkg/src
-          root: { files: [], directories: [], symlinks: [] },
-          children: [],
-        },
+        { path: 'pkg/src', root: { files, directories: [], symlinks: [] }, children: [] },
       ],
     })
-    expect(tree.shadowed).toEqual(['pkg/src'])
-    // and a non-colliding graft reports nothing (the control)
-    const clean = await buildInputTree({
-      workspaceRoot: root,
-      paths: ['pkg/src/a.ts'],
-      treeGrafts: [
-        {
-          path: 'pkg/node_modules',
-          root: { files: [], directories: [], symlinks: [] },
-          children: [],
-        },
-      ],
-    })
-    expect(clean.shadowed).toEqual([])
-    void h
+  const names = (tree: Awaited<ReturnType<typeof buildInputTree>>, at: string): string[] => {
+    const byHash = new Map(tree.blobs.map((b) => [b.digest.hash, b.data]))
+    let dir = decodeDirectory(byHash.get(tree.root.hash)!)
+    for (const seg of at.split('/'))
+      dir = decodeDirectory(byHash.get(dir.directories.find((d) => d.name === seg)!.digest.hash)!)
+    return dir.files.map((f) => f.name)
+  }
+
+  // Taken whole, an install that brought back `packages/` left the worker no
+  // sources, and tools that skip a missing file passed.
+  it('lands beside them', async () => {
+    const tree = await grafted([file('gen.ts', 'generated')])
+    expect(names(tree, 'pkg/src')).toEqual(['a.ts', 'b.ts', 'gen.ts'])
+    expect(tree.shadowed).toEqual([])
+  })
+
+  it('wins over one of the same name, and says so only when its bytes differ', async () => {
+    const same = await readFile(path.join(root, 'pkg/src/a.ts'), 'utf8')
+    expect((await grafted([file('a.ts', same)])).shadowed).toEqual([])
+    const tree = await grafted([file('a.ts', 'another a')])
+    expect(names(tree, 'pkg/src')).toEqual(['a.ts', 'b.ts'])
+    expect(tree.shadowed).toEqual(['pkg/src/a.ts'])
   })
 })
 
@@ -294,7 +298,7 @@ describe('an upstream output nested under another upstream Tree graft', () => {
     expect(listing(tree)).toEqual(['app/node_modules/liba/index.js', 'lib/dist/tmp/'])
   })
 
-  it('a declared input under it is still replaced and reported (control)', async () => {
+  it('a declared input under it stays beside it', async () => {
     const tree = await buildInputTree({
       workspaceRoot: ws,
       paths: ['app/node_modules/.prisma/client.js'],
@@ -303,8 +307,11 @@ describe('an upstream output nested under another upstream Tree graft', () => {
       ]),
       treeGrafts: [install],
     })
-    expect(listing(tree)).toEqual(['app/node_modules/liba/index.js'])
-    expect(tree.shadowed).toEqual(['app/node_modules'])
+    expect(listing(tree)).toEqual([
+      'app/node_modules/.prisma/client.js',
+      'app/node_modules/liba/index.js',
+    ])
+    expect(tree.shadowed).toEqual([])
   })
 })
 

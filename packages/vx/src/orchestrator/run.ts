@@ -135,6 +135,7 @@ import {
   type ExecuteArgs,
   type RunContext,
 } from './execute-task.js'
+import { DependencyClosure } from './dependency-closure.js'
 import { executeArgsOf } from './execute-args.js'
 import { excludedTaint } from './excluded-keys.js'
 import { dependedOn, keyUpstream } from './upstream.js'
@@ -852,6 +853,8 @@ async function runOnBus(
           policy: downloadPolicy,
           localPlaced,
           remoteOnly: placements.remoteOnly,
+          executors: placements.executors,
+          cleanOutputs: workspaceCleanOf(hashCache),
         })
 
   // `run.timeout` (ms), for any task WITHOUT its own `exec.timeout`.
@@ -1347,6 +1350,8 @@ async function runOnBus(
     let serverCrashed: (() => void) | undefined
     // Tasks a plugin's shared record names flaky (`ctx.flaky`).
     const sharedFlaky = new Set<string>()
+    const nestedOf = nestedDirsOf(nodes, prepared.keyOnly, nestedDirsByProject)
+    const closure = new DependencyClosure(nodes, prepared.keyOnly, prepared.excluded, nestedOf)
     const scope: RunContext = {
       workspaceRoot,
       cache,
@@ -1365,10 +1370,11 @@ async function runOnBus(
       ...overlappingOf(nodes),
       fingerprintWatch,
       keyedProjects: keyed,
+      closure,
       keyHolders: keyHolders(nodes, prepared.keyOnly),
       readableDeps: readable,
       outputOwners: outputOwners(locked, workspaceRoot, nodes, prepared.keyOnly),
-      nestedDirsOf: nestedDirsOf(nodes, prepared.keyOnly, nestedDirsByProject),
+      nestedDirsOf: nestedOf,
       unkeyedIgnoredOf: unkeyedIgnoredOf(
         ignoredUnder,
         // Every locked project: one outside a scoped run's closure may
@@ -1745,6 +1751,7 @@ async function runOnBus(
         const root = taintedRan.get(o.node.id)
         if (root !== undefined && o.blockedBy === undefined) o.taintedBy = root
         taint.settled(o)
+        closure.settle(o)
         judgeFlaky(o)
         log.taskComplete(o.node, o)
         serverOut.release(o.node.id)

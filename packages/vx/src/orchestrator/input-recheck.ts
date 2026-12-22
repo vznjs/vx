@@ -492,31 +492,7 @@ async function onlyCtimeMoved(fact: InputFact, from: number, cache: CacheLayer):
  */
 export async function upstreamOutputsHeld(m: MissRun, check: KeyCheck): Promise<boolean> {
   const { args } = m
-  if (args.executor.capabilities?.remote === true) return true
-  const deps: TaskOutcome[] = []
-  const add = (o: TaskOutcome): void => {
-    if (o.groupUpstream !== undefined) o.groupUpstream.forEach(add)
-    else if (isPassStatus(o.status) && o.hash !== undefined) deps.push(o)
-  }
-  args.upstream.forEach(add)
-  if (deps.length === 0) return true
-  const { memo } = args.run.cache
-  const { node } = args
-  const root = args.run.workspaceRoot
-  let unread: TaskOutcome[] | undefined
-  let moved: TaskOutcome | undefined
-  for (const d of deps) {
-    const rows = memo.stampedRowsOf?.(d.hash!)
-    if (rows === undefined) (unread ??= []).push(d)
-    else if (outputMoved(rows, d.node.projectDir, root, node)) {
-      moved = d
-      break
-    }
-  }
-  if (moved === undefined && unread !== undefined) {
-    const read = memo.loadOutputFilesBatch(unread.map((d) => d.hash!))
-    moved = unread.find((d) => outputMoved(read.get(d.hash!) ?? [], d.node.projectDir, root, node))
-  }
+  const moved = movedUpstreamOutput(args)
   if (moved === undefined) return true
   warnOf(args.log)(
     `[vx] ${args.node.id}: an output of ${moved.node.id} changed while it ran (the task itself, a checkout, a stash, another process) — ` +
@@ -530,6 +506,31 @@ export async function upstreamOutputsHeld(m: MissRun, check: KeyCheck): Promise<
   check.unkeyed = true
   await backdateKeptOutputs(m)
   return false
+}
+
+/** A dependency with an output here that is not as its task left it. */
+export function movedUpstreamOutput(args: ExecuteArgs): TaskOutcome | undefined {
+  // Its workers read each other's outputs, never this disk's.
+  if (args.executor.capabilities?.dependencyOutputs === true) return undefined
+  const deps: TaskOutcome[] = []
+  const add = (o: TaskOutcome): void => {
+    if (o.groupUpstream !== undefined) o.groupUpstream.forEach(add)
+    else if (isPassStatus(o.status) && o.hash !== undefined) deps.push(o)
+  }
+  args.upstream.forEach(add)
+  if (deps.length === 0) return undefined
+  const { memo } = args.run.cache
+  const { node } = args
+  const root = args.run.workspaceRoot
+  let unread: TaskOutcome[] | undefined
+  for (const d of deps) {
+    const rows = memo.stampedRowsOf?.(d.hash!)
+    if (rows === undefined) (unread ??= []).push(d)
+    else if (outputMoved(rows, d.node.projectDir, root, node)) return d
+  }
+  if (unread === undefined) return undefined
+  const read = memo.loadOutputFilesBatch(unread.map((d) => d.hash!))
+  return unread.find((d) => outputMoved(read.get(d.hash!) ?? [], d.node.projectDir, root, node))
 }
 
 /**
@@ -618,9 +619,13 @@ export async function upstreamInputsHeld(m: MissRun, check: KeyCheck): Promise<b
   const { args } = m
   const keyed = args.run.keyedTasks
   if (keyed === undefined || m.endedAt === undefined) return true
-  if (args.executor.capabilities?.remote === true) return true
   const endCheck = span('miss: recheck upstream inputs')
-  const moved = await keyed.moved(args)
+  const folded = m.inputs.inputs?.folded ?? []
+  // A worker has the bytes the request named, whatever was written here since.
+  const moved =
+    args.executor.capabilities?.remote === true
+      ? await args.run.closure?.moved(args, folded, true)
+      : await keyed.moved(args)
   endCheck()
   if (moved === undefined) return true
   const rel = printable(relPosix(args.run.workspaceRoot, moved.file))

@@ -289,31 +289,62 @@ describe('resolveDownloadModes', () => {
     expect(r.modeOf.get('a#gen')).toBe('deferred')
   })
 
-  it("`toplevel` treats a requested GROUP's surfaced tasks as asked-for", () => {
-    // A group has no outputs of its own; `markSurfacedDeps` marks the real
-    // tasks it chains. Keying on `requested` alone meant `vx run ci
-    // --cache-download=toplevel` deferred everything and brought home nothing —
-    // the one outcome the mode exists to avoid.
-    const nodes3 = graph(
-      {
-        ...node('a#build', { inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] } }),
-        requested: false,
-        surfaced: true,
-      } as TaskNode,
-      {
-        ...node('b#dep', { inputs: { files: ['src/**'] }, outputs: { files: ['out/**'] } }),
-        requested: false,
-      } as TaskNode,
-    )
+  it('`toplevel` brings home the tasks a requested group stands for', () => {
+    const cached = (id: string, deps: string[] = []) =>
+      node(id, { inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] } }, deps)
+    const group = (id: string, dependsOn: string[], deps: string[], requested = false) =>
+      ({ ...node(id, undefined, deps), config: { dependsOn }, requested }) as unknown as TaskNode
     const r = resolveDownloadModes({
-      nodes: nodes3,
+      nodes: graph(
+        group('a#ci', ['build', 'c#pack'], ['a#build', 'c#pack'], true),
+        group('a#build', ['compile', '^build'], ['a#compile', 'b#build']),
+        cached('a#compile', ['b#build']),
+        cached('b#build'),
+        cached('c#pack'),
+      ),
       policy: 'toplevel',
       localPlaced: () => false,
       remoteOnly: new Set(),
     })
-    expect(r.modeOf.get('a#build')).toBe('eager')
-    // …and a plain intermediate still defers, so this is not "everything eager".
-    expect(r.modeOf.get('b#dep')).toBe('deferred')
+    expect(Object.fromEntries(r.modeOf)).toEqual({
+      'a#compile': 'eager',
+      'b#build': 'deferred',
+      'c#pack': 'eager',
+    })
+  })
+
+  it('a task one on another remote executor builds on comes home, at any depth', () => {
+    const cached = (id: string, deps: string[] = []) =>
+      node(id, { inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] } }, deps)
+    const nodes = graph(
+      cached('a#x'),
+      cached('b#x', ['a#x']),
+      cached('c#x', ['b#x']),
+      cached('d#x'),
+    )
+    const [pool, other] = [{}, {}]
+    const modes = (c: object) =>
+      Object.fromEntries(
+        resolveDownloadModes({
+          nodes,
+          policy: 'none',
+          localPlaced: () => false,
+          remoteOnly: new Set(),
+          executors: new Map([
+            ['a#x', pool],
+            ['b#x', pool],
+            ['c#x', c],
+            ['d#x', pool],
+          ]),
+        }).modeOf,
+      )
+    expect(modes(other)).toEqual({
+      'a#x': 'eager',
+      'b#x': 'eager',
+      'c#x': 'deferred',
+      'd#x': 'deferred',
+    })
+    expect(new Set(Object.values(modes(pool)))).toEqual(new Set(['deferred']))
   })
 
   it('`toplevel` still honours the eligibility gate for the rest', () => {

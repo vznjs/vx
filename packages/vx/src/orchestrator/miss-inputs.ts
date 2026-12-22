@@ -57,6 +57,13 @@ export interface PreDescribed {
   readonly captured: TaskInputComponent[]
 }
 
+/** `MissInputs.commandFrom`, taken now. */
+export function commandStart(args: ExecuteArgs, policy: TaskPolicy): number {
+  return policy.cacheable
+    ? fsClockNow(args.run.cacheDir ?? path.join(args.run.workspaceRoot, '.vx'))
+    : 0
+}
+
 /** Describe the inputs and build the secret mask its rows' names need. */
 export async function describeMiss(
   args: ExecuteArgs,
@@ -80,9 +87,7 @@ export async function describeMiss(
           probesAfterWrites: args.run.probesAfterWrites,
           captureInto: captured,
         })
-  const commandFrom = policy.cacheable
-    ? fsClockNow(args.run.cacheDir ?? path.join(args.run.workspaceRoot, '.vx'))
-    : 0
+  const commandFrom = commandStart(args, policy)
 
   // A committed file under the task's own outputs is keyed (`committedFiles`)
   // and the task may rewrite it (TanStack Router's `routeTree.gen.ts`): the
@@ -101,13 +106,22 @@ export async function describeMiss(
 
   const secrets = ready ?? new TaskSecrets(env, policy.exec)
   markSecretRows(captured, cfg.exec?.env?.secret, secrets)
-  const inputs = described?.inputs
+  let inputs = described?.inputs
   const inputChanges =
     described !== undefined ? args.run.explainMiss?.(node.id, captured) : undefined
   // A plugin may keep the request past the run (the cache closed): it gets
   // the upstream outputs read now. Only the local floor leaves them unread.
-  if (inputs !== undefined && !isLocalExecutor(args.executor)) await described!.readUpstream()
   if (inputs !== undefined) sayInputDeclarations(args, policy, inputs)
+  if (inputs !== undefined && !isLocalExecutor(args.executor)) {
+    const { capabilities } = args.executor
+    if (capabilities?.dependencyOutputs === true) {
+      inputs = { ...inputs, upstream: described!.upstreamKeys() }
+    } else {
+      await described!.readUpstream()
+      const folded = await args.run.closure?.foldedInputs(hashArgsOf(args))
+      if (folded !== undefined && folded.length > 0) inputs = { ...inputs, folded }
+    }
+  }
 
   return {
     inputs: { captured, described, inputs, inputChanges, commandFrom, keyed },

@@ -58,6 +58,14 @@ interface OwnInputs {
   output?: (abs: string) => boolean
 }
 
+/** An input of `task` written since its key was taken. */
+export interface MovedInput {
+  readonly task: string
+  readonly file: string
+  readonly sinceMs: number
+  readonly ownWrite: boolean
+}
+
 /** What a dependant's save asks of one task under it. */
 interface Keyed {
   args: ExecuteArgs
@@ -397,9 +405,7 @@ export class KeyedTasks {
    * it was last found unmoved (`dirty`); the end sweep answers for writes out
    * of contract.
    */
-  async moved(
-    args: ExecuteArgs,
-  ): Promise<{ task: string; file: string; sinceMs: number; ownWrite: boolean } | undefined> {
+  async moved(args: ExecuteArgs): Promise<MovedInput | undefined> {
     // Each file stat'd once per save, not once per task reading it: on a
     // one-project chain every task is dirty again after each command, and
     // their shared inputs were lstat'd N times a save, N² a run. A ctime
@@ -462,7 +468,7 @@ export class KeyedTasks {
     ctimeOf: CtimeOf,
     reads: DirReads,
     reached: (windows: CommandWindows, dir: string) => boolean,
-  ): Promise<{ task: string; file: string; sinceMs: number; ownWrite: boolean } | undefined> {
+  ): Promise<MovedInput | undefined> {
     const k = this.keyed.get(id)!
     const node = k.args.node
     // A server's inputs are its live state, and a task with no inputs keys none.
@@ -470,24 +476,20 @@ export class KeyedTasks {
       this.drop(id)
       return undefined
     }
-    const sweep = movedSince(k, args, ctimeOf, reads)
-    const file = typeof sweep === 'object' ? await sweep : sweep
-    // `ownWrite`: an unchecked task's command may have rewritten a fact's
-    // file, which its strategy (`bytesJudge`) would let pass. Not a file new
-    // to its globs (`added`), or one judged with no facts: no strategy does.
-    if (file !== undefined)
-      return {
-        task: id,
-        file,
-        sinceMs: k.atMs,
-        ownWrite:
-          k.unchecked === true && k.facts !== undefined && !bytesJudge(k) && k.addedFile !== file,
-      }
+    const found = await movedInputOf(k, args, ctimeOf, reads)
+    if (found !== undefined) return found
     // Unmoved as of `from`, and nothing that may write there opened since,
     // the awaits included (a window opening then marked it before this
     // drop): the next write in contract opens a window, which marks it again.
     if (this.windows !== undefined && !reached(this.windows, node.projectDir)) this.drop(id)
     return undefined
+  }
+
+  /** Task `id`'s input written since its key was taken, whoever wrote it. */
+  async movedFor(id: string, args: ExecuteArgs): Promise<MovedInput | undefined> {
+    const k = this.keyed.get(id)
+    if (k === undefined || k.args.node.config.exec?.persistent !== undefined) return undefined
+    return movedInputOf(k, args, ctimeNow)
   }
 
   /**
@@ -787,6 +789,27 @@ async function ctimesOf(swept: readonly Keyed[]): Promise<Map<string, number | u
 
 function clockOf(run: RunContext): number {
   return fsClockNow(run.cacheDir ?? path.join(run.workspaceRoot, '.vx'))
+}
+
+async function movedInputOf(
+  k: Keyed,
+  dependant: ExecuteArgs,
+  ctimeOf: CtimeOf,
+  reads?: DirReads,
+): Promise<MovedInput | undefined> {
+  const sweep = movedSince(k, dependant, ctimeOf, reads)
+  const file = typeof sweep === 'object' ? await sweep : sweep
+  if (file === undefined) return undefined
+  // `ownWrite`: an unchecked task's command may have rewritten a fact's
+  // file, which its strategy (`bytesJudge`) would let pass. Not a file new
+  // to its globs (`added`), or one judged with no facts: no strategy does.
+  return {
+    task: k.args.node.id,
+    file,
+    sinceMs: k.atMs,
+    ownWrite:
+      k.unchecked === true && k.facts !== undefined && !bytesJudge(k) && k.addedFile !== file,
+  }
 }
 
 /** Undefined, or a promise of it, when nothing moved: most sweeps settle with no await. */

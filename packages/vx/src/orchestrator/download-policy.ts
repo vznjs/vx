@@ -34,8 +34,19 @@ export type DownloadMode = 'eager' | 'deferred' | 'never'
  * is treated as reading its whole project, and `workspaceFiles` on either
  * side ignores project boundaries — all three force ineligible.
  */
-export function deferralEligibility(nodes: Map<string, TaskNode>): Map<string, string> {
+export function deferralEligibility(
+  nodes: Map<string, TaskNode>,
+  /** The workspace's `outputs.clean` default. */
+  cleanOutputs?: boolean,
+): Map<string, string> {
   const ineligible = new Map<string, string>()
+  // A later fetch lays each one's files whole, in no order: the one written
+  // first could land last.
+  for (const n of nodes.values())
+    for (const id of n.addsToOutputsOf ?? []) {
+      ineligible.set(id, `${n.id} writes into the same outputs`)
+      ineligible.set(n.id, `it writes into the outputs of ${id}`)
+    }
 
   type Reader = { taskId: string; prefixes: string[]; via: string }
   const readersByProject = new Map<string, Reader[]>()
@@ -94,6 +105,15 @@ export function deferralEligibility(nodes: Map<string, TaskNode>): Map<string, s
     }
     const files = outputs?.files ?? []
     if (files.length === 0) continue
+    // The later fetch replaces the folder, as a hit does; this task's files
+    // are added to it.
+    if ((outputs?.clean ?? cleanOutputs ?? true) === false) {
+      ineligible.set(
+        n.id,
+        'declares outputs.clean: false — its outputs are added to what is on disk',
+      )
+      continue
+    }
     if (runtimeReader !== undefined) {
       ineligible.set(
         n.id,
@@ -135,6 +155,65 @@ function prefixesOverlap(a: string, b: string): boolean {
 }
 
 /**
+ * The requested tasks, and behind a requested group the real ones it stands
+ * for: its own project's, and one its `dependsOn` names in another. What
+ * `^build` reaches is an intermediate.
+ */
+function askedFor(nodes: ReadonlyMap<string, TaskNode>): ReadonlySet<string> {
+  const asked = new Set<string>()
+  const stack = [...nodes.values()].filter((n) => n.requested)
+  for (let n = stack.pop(); n !== undefined; n = stack.pop()) {
+    if (asked.has(n.id)) continue
+    asked.add(n.id)
+    if (!isGroupTask(n)) continue
+    for (const id of n.deps) {
+      const dep = nodes.get(id)
+      if (dep === undefined) continue
+      if (dep.projectName === n.projectName || n.config.dependsOn?.includes(id) === true)
+        stack.push(dep)
+    }
+  }
+  return asked
+}
+
+/**
+ * Tasks something on another remote executor builds on, and why: one
+ * executor's workers read no other's records, so a file kept there reached
+ * neither, and the dependant built without it and was saved.
+ */
+function readElsewhere(args: {
+  nodes: Map<string, TaskNode>
+  localPlaced: (id: string) => boolean
+  executors?: ReadonlyMap<string, object>
+}): Map<string, string> {
+  const out = new Map<string, string>()
+  const executors = args.executors ?? new Map<string, object>()
+  const remotes = new Map<object, string[]>()
+  for (const n of args.nodes.values()) {
+    const on = executors.get(n.id)
+    if (on === undefined || isGroupTask(n) || args.localPlaced(n.id)) continue
+    const list = remotes.get(on)
+    if (list === undefined) remotes.set(on, [n.id])
+    else list.push(n.id)
+  }
+  if (remotes.size < 2) return out
+  for (const [on, ids] of remotes) {
+    const seen = new Set<string>()
+    for (const reader of ids) {
+      const stack = [...(args.nodes.get(reader)?.deps ?? [])]
+      for (let id = stack.pop(); id !== undefined; id = stack.pop()) {
+        if (seen.has(id)) continue
+        seen.add(id)
+        if (executors.get(id) !== on && !out.has(id))
+          out.set(id, `${reader} builds on it and runs on another remote executor`)
+        stack.push(...(args.nodes.get(id)?.deps ?? []))
+      }
+    }
+  }
+  return out
+}
+
+/**
  * The effective per-task download mode. `all` (the default) reproduces
  * today's behaviour exactly: every task eager.
  */
@@ -145,10 +224,17 @@ export function resolveDownloadModes(args: {
   localPlaced: (id: string) => boolean
   /** Task ids with `exec.remote: 'only'`. */
   remoteOnly: ReadonlySet<string>
+  /** What each task is placed on. */
+  executors?: ReadonlyMap<string, object>
+  /** The workspace's `outputs.clean` default. */
+  cleanOutputs?: boolean | undefined
 }): { modeOf: Map<string, DownloadMode>; downgrades: Map<string, string> } {
   const modeOf = new Map<string, DownloadMode>()
   const downgrades = new Map<string, string>()
-  const ineligible = args.policy === 'all' ? new Map() : deferralEligibility(args.nodes)
+  const ineligible =
+    args.policy === 'all' ? new Map() : deferralEligibility(args.nodes, args.cleanOutputs)
+  const asked = args.policy === 'toplevel' ? askedFor(args.nodes) : new Set<string>()
+  const elsewhere = args.policy === 'all' ? new Map<string, string>() : readElsewhere(args)
 
   for (const n of args.nodes.values()) {
     if (isGroupTask(n)) continue
@@ -166,17 +252,14 @@ export function resolveDownloadModes(args: {
     // rest of the run, where a run-end batch would serialise every download
     // after the last task finishes.
     //
-    // SURFACED counts as asked-for. A requested GROUP has no outputs of its
-    // own — `markSurfacedDeps` marks the real tasks it chains — so keying on
-    // `requested` alone made `vx run ci --cache-download=toplevel` (ci being a
-    // group) bring home NOTHING, which is the one thing the mode exists to
-    // avoid. run.ts already pairs the two flags for the same reason when it
-    // decides which persistent children to keep alive.
-    if (args.policy === 'toplevel' && (n.requested === true || n.surfaced === true)) {
+    // A requested GROUP has no outputs of its own: the tasks behind it count
+    // (`askedFor`), or `vx run ci --cache-download=toplevel` (ci being a
+    // group) brings home NOTHING.
+    if (asked.has(n.id)) {
       modeOf.set(n.id, 'eager')
       continue
     }
-    const reason = ineligible.get(n.id)
+    const reason = ineligible.get(n.id) ?? elsewhere.get(n.id)
     if (reason !== undefined) {
       modeOf.set(n.id, 'eager')
       downgrades.set(n.id, reason)

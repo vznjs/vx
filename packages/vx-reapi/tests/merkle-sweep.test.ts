@@ -401,7 +401,7 @@ describe('buildInputTree', () => {
     expect(dangling(tree.root.hash, tree.blobs)).toEqual([])
   })
 
-  it('a graft wins over a disk directory of the same name', async () => {
+  it('a graft lands in a disk directory of the same name', async () => {
     await mkdir(path.join(root, 'out'), { recursive: true })
     await writeFile(path.join(root, 'out', 'stale.txt'), 'stale')
     const graftRoot: Directory = {
@@ -415,7 +415,17 @@ describe('buildInputTree', () => {
       treeGrafts: [{ path: 'out', root: graftRoot, children: [] }],
     })
     const top = decodeDirectory(tree.blobs.find((b) => b.digest.hash === tree.root.hash)!.data)
-    expect(top.directories).toEqual([{ name: 'out', digest: sha256(encodeDirectory(graftRoot)) }])
+    const both = {
+      ...graftRoot,
+      files: [
+        {
+          name: 'stale.txt',
+          digest: sha256(new TextEncoder().encode('stale')),
+          is_executable: false,
+        },
+      ],
+    }
+    expect(top.directories).toEqual([{ name: 'out', digest: sha256(encodeDirectory(both)) }])
   })
 
   it('ensured directories sort, and an empty one is the root itself', async () => {

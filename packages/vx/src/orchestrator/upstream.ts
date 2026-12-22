@@ -1,4 +1,5 @@
 import {
+  isGroupTask,
   selectFoldedDeps,
   type StandIns,
   type FoldCandidate,
@@ -122,3 +123,43 @@ export function expandGroupUpstream(upstream: readonly TaskOutcome[]): TaskOutco
   }
   return out
 }
+
+/**
+ * Every task `upstream` stands on, groups looked through, each after the ones
+ * below it: of two tasks that write one file in turn, the later one's is the
+ * file its dependants read. `outcomeOf` answers for a task's own `deps`.
+ */
+export function closureOf(
+  upstream: readonly TaskOutcome[],
+  outcomeOf: (id: string) => TaskOutcome | undefined,
+): TaskOutcome[] {
+  const below = (o: TaskOutcome): TaskOutcome[] => {
+    const { deps, orderOnly, excludedUpstream } = o.node
+    const found = o.groupUpstream ?? [
+      ...deps.flatMap((d) => (orderOnly?.includes(d) === true ? [] : (outcomeOf(d) ?? []))),
+      ...(excludedUpstream ?? []),
+    ]
+    return ordered(found)
+  }
+  const out: TaskOutcome[] = []
+  const seen = new Set<string>()
+  const stack: Array<[o: TaskOutcome, opened: boolean]> = ordered(upstream).map((o) => [o, false])
+  while (stack.length > 0) {
+    const [o, opened] = stack.pop()!
+    if (opened) {
+      if (!isGroupTask(o.node)) out.push(o)
+      continue
+    }
+    if (seen.has(o.node.id)) continue
+    seen.add(o.node.id)
+    stack.push([o, true])
+    for (const d of below(o)) if (!seen.has(d.node.id)) stack.push([d, false])
+  }
+  return out
+}
+
+/** By id, last first (a stack's order), so the walk is the same run to run. */
+const ordered = (outcomes: readonly (TaskOutcome | undefined)[]): TaskOutcome[] =>
+  outcomes
+    .filter((o) => o !== undefined)
+    .sort((a, b) => (a.node.id < b.node.id ? 1 : a.node.id > b.node.id ? -1 : 0))

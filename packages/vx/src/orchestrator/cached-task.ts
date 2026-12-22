@@ -29,10 +29,11 @@ import { hashArgsOf } from './execute-args.js'
 import type { ExecuteArgs } from './execute-task.js'
 import { OutputGuard } from './attempt-outputs.js'
 import { upstreamOutputsHere } from './attempt-request.js'
-import { runAttempts } from './attempt.js'
+import { GivenBack, runAttempts } from './attempt.js'
 import { forgetLaid, restoreHit, sweepLanded } from './hit-restore.js'
 import { fingerprintMoved, type KeyCheck, uncachedInputHeld } from './input-recheck.js'
 import {
+  commandStart,
   describeMiss,
   markSecretRows,
   type PreDescribed,
@@ -51,7 +52,7 @@ import {
   offerKeyRows,
 } from './task-hash.js'
 import { type TaskPolicy, taskPolicy } from './task-policy.js'
-import { isLocalExecutor } from './local-executor.js'
+import { isLocalExecutor, localExecutor } from './local-executor.js'
 import { isAborted, taskEnv } from './task-process.js'
 import { applySave, saveVerdict } from './task-save.js'
 import { keptOutcome } from './watch-kept.js'
@@ -203,16 +204,48 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
   // Any remote copy is in by now: the rows its ingest would keep go.
   args.run.dropKeyRows?.(hash)
   if (hit !== null) return hit
+  const from = { hash, taskStartNs, pre, ready: miss?.() }
+  try {
+    return await runMiss(args, policy, from)
+  } catch (err) {
+    if (!(err instanceof GivenBack)) throw err
+    const { download: _elsewhere, ...rest } = args
+    const here: ExecuteArgs = { ...rest, executor: localExecutor() }
+    if (args.belowRemoteOnly === true) here.belowNoop = true
+    return runMiss(here, taskPolicy(here), { hash, taskStartNs, back: err })
+  }
+}
+
+/** Runs the command of a task no cache answered, and saves what it left. */
+async function runMiss(
+  args: ExecuteArgs,
+  policy: TaskPolicy,
+  from: {
+    readonly hash: string
+    readonly taskStartNs: bigint
+    readonly pre?: PreDescribed | undefined
+    readonly ready?: PreparedMiss | undefined
+    /** A remote gave it back: its inputs are described, and what they say is said. */
+    readonly back?: GivenBack
+  },
+): Promise<TaskOutcome> {
+  const { node } = args
+  const { hash, taskStartNs, pre, ready, back } = from
   // It will spawn: the first such task starts the spare shells.
   if (isLocalExecutor(args.executor) && node.config.exec?.sandbox === undefined) warmSpares()
 
   // Built while it waited for its slot, once the lookup it awaited missed;
   // a secret held since then (a sandbox's proxy token) joins its mask.
-  const ready = miss?.()
   ready?.secrets.refresh()
   const env = ready?.env ?? taskEnv(node, policy.exec, args.run.workspaceRoot)
   const wallclockStartNs = process.hrtime.bigint() - args.run.runStartHrTimeNs
-  const { inputs, secrets } = await describeMiss(args, policy, env, pre, ready?.secrets)
+  const { inputs, secrets } =
+    back === undefined
+      ? await describeMiss(args, policy, env, pre, ready?.secrets)
+      : {
+          inputs: { ...back.from.inputs, commandFrom: commandStart(args, policy) },
+          secrets: back.from.secrets,
+        }
 
   const fetched = await fetchDeferredUpstream(args, hash, taskStartNs)
   if (fetched !== undefined) return fetched
@@ -330,7 +363,7 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
       m.addedBefore = node.projectDir
     }
   }
-  const ran = await runAttempts(m, wallclockStartNs)
+  const ran = await runAttempts(m, wallclockStartNs, back?.soFar)
   if ('outcome' in ran) return ran.outcome
   // A failure saves no entry: its key's rows are kept as an uncached task's,
   // so `vx why` names what moved its key, on it and on the run after it.
@@ -372,7 +405,9 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
   if (landed !== undefined)
     args.run.trailing?.add(node.id, sweepsTrailing ? landed.then(() => sweepLanded(args)) : landed)
   const wallclockEndNs = process.hrtime.bigint() - args.run.runStartHrTimeNs
-  const check: KeyCheck = { unkeyed: false }
+  const check: KeyCheck = {
+    unkeyed: back !== undefined && args.belowRemoteOnly === true,
+  }
   if (unsavedFrom !== undefined && ran.exitCode === 0)
     await uncachedInputHeld(m, ran.result, unsavedFacts?.described, unsavedFrom, check)
   // Swept once its files are here; a landing that never came lays nothing.

@@ -1,7 +1,7 @@
 // An output tree or a dependency's graft can hold ~800k files; `push(...list)`
 // throws RangeError past the engine's argument limit (~500k).
 import { describe, expect, it } from 'bun:test'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { append } from '../src/merkle.js'
 
@@ -16,8 +16,9 @@ describe('append', () => {
   })
 
   it('no source spreads a list into push', () => {
-    for (const file of ['executor.ts', 'wire.ts', 'cache.ts', 'merkle.ts', 'index.ts']) {
-      const src = readFileSync(path.join(import.meta.dir, '../src', file), 'utf8')
+    const dir = path.join(import.meta.dir, '../src')
+    for (const file of readdirSync(dir)) {
+      const src = readFileSync(path.join(dir, file), 'utf8')
       expect({ file, spreads: src.match(/\.push\(\.\.\./g) ?? [] }).toEqual({ file, spreads: [] })
     }
   })

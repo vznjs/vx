@@ -299,15 +299,30 @@ export interface TaskInputs {
   /** `inputs.workspaceRuntime`, same shape. */
   readonly workspaceRuntime: ReadonlyArray<{ readonly command: string; readonly output: string }>
   /**
-   * Dependencies whose keys are folded. `outputs` lists each one's declared
+   * Every task this one depends on, directly or through others, each after the
+   * ones it depends on: where two write one file, the later one's is read.
+   * `outputs` lists each one's declared
    * output files and empty folders (workspace-relative POSIX), restored before
-   * this task runs, for an executor shipping an input root. A non-cacheable dependency's are
-   * its outputs on disk; a cacheable one without a local entry lists none.
+   * this task runs, for an executor shipping an input root. A non-cacheable
+   * dependency's are its outputs on disk; a cacheable one without a local
+   * entry lists none. An executor with `dependencyOutputs` is handed the
+   * direct dependencies, with no outputs.
    */
   readonly upstream: ReadonlyArray<{
     readonly taskId: string
     readonly hash: string
     readonly outputs: readonly string[]
+  }>
+  /**
+   * The input files of every task this key folds, directly or through others:
+   * a command here reads a library's sources from this disk, so an executor
+   * shipping an input root ships them too. A task's list is one array for the
+   * whole run. Absent when there are none, and for an executor with
+   * `dependencyOutputs`.
+   */
+  readonly folded?: ReadonlyArray<{
+    readonly taskId: string
+    readonly files: readonly InputFile[]
   }>
   /** Digest of the resolved task config. */
   readonly configDigest: string
@@ -390,6 +405,8 @@ export interface ExecuteRequest {
   readonly outputs: {
     readonly files: readonly string[]
     readonly workspaceFiles: readonly string[]
+    /** Projects inside this one (relative to it, POSIX), which `files` never reaches. */
+    readonly nestedDirs?: readonly string[]
   }
   readonly command: string
   /** Appended to `command`, shell-quoted, by the executor (forwarded CLI args). */

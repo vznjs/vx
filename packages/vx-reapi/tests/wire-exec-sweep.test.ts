@@ -314,7 +314,7 @@ describe.if(CHUNKING_SUPPORTED)('the operation stream', () => {
     })
     const stages: string[] = []
     await using((c) => c.execute(c.digestOf(bytes('stages')), { onStage: (s) => stages.push(s) }))
-    expect(stages).toEqual(['STAGE_9', 'QUEUED', 'COMPLETED'])
+    expect(stages).toEqual(['stage 9', 'QUEUED', 'COMPLETED'])
   })
 
   it('the public waitExecution re-attaches by name', async () => {
