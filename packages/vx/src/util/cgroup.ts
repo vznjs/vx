@@ -71,12 +71,34 @@ export function machineMemoryBytes(probe: CgroupProbe = {}): number {
 }
 
 /**
+ * The cores this process may be scheduled on, no quota counted. Bun's
+ * `hardwareConcurrency` applies the quota itself, rounded DOWN, so a 1.5-core
+ * container read as one core; `os.cpus()` misses a pinning.
+ */
+export function allowedCores(status = '/proc/self/status'): number {
+  const known = Math.max(1, navigator.hardwareConcurrency)
+  if (process.platform !== 'linux') return known
+  let n = 0
+  try {
+    const list = /^Cpus_allowed_list:\s*(\S+)/m.exec(readFileSync(status, 'utf8'))?.[1] ?? ''
+    for (const range of list.split(',')) {
+      const [from, to = from] = range.split('-').map(Number)
+      n += to! - from! + 1
+    }
+  } catch {
+    return known
+  }
+  // The mask names cores the machine could hold, not only those it has.
+  return Number.isInteger(n) && n > 0 ? Math.max(known, Math.min(n, os.cpus().length)) : known
+}
+
+/**
  * The cores this process may run on, capped by its cgroup CPU quota,
  * rounded up (a 1.5-core quota is two workers, not one) and never below
  * one. The default worker count.
  */
 export function machineParallelism(probe: CgroupProbe = {}): number {
-  const cores = Math.max(1, navigator.hardwareConcurrency)
+  const cores = allowedCores()
   if (process.platform !== 'linux') return cores
   const quota = cgroupCpuQuota(probe)
   return quota === undefined ? cores : Math.max(1, Math.min(cores, Math.ceil(quota)))

@@ -11,13 +11,21 @@ interface Window {
   id: string
   projectDir: string
   reach: WriteReach
+  /** Folders outside `projectDir` its declared root outputs are in. */
+  roots: readonly string[]
   from: number
   to: number
 }
 
 export interface CommandWindows {
   /** A command, a hit's restore or a deferred fetch starts; the returned function marks its end. A server never calls it. */
-  open(id: string, projectDir: string, reach: WriteReach): () => void
+  open(
+    id: string,
+    projectDir: string,
+    reach: WriteReach,
+    /** Folders its declared root outputs are in, absolute: written too, whatever `reach`. */
+    roots?: readonly string[],
+  ): () => void
   /** Another command that may write `file` and ran at some point in [from, to]. */
   writerDuring(
     self: string,
@@ -27,6 +35,8 @@ export interface CommandWindows {
     /** A second task whose own window is no writer of interest (the asking dependant). */
     asker?: string,
   ): string | undefined
+  /** Every task whose command, restore or fetch may write `file` and ran at some point in [from, to]. */
+  writersDuring(file: string, from: number, to: number): string[]
   /**
    * Whether any command, restore or fetch whose reach covers `dir` (one in
    * `dir` or a directory above it, or one reaching the workspace) was
@@ -34,9 +44,15 @@ export interface CommandWindows {
    * contract to a file under `dir` in that span needs one. One opened after
    * `to` counts too: callers pass now, and a yes only re-checks more.
    */
-  reachedSince(dir: string, from: number, to: number): boolean
+  reachedSince(
+    dir: string,
+    from: number,
+    to: number,
+    /** Count every window with root outputs, wherever they are. */
+    anyRoots?: boolean,
+  ): boolean
   /** Told of each window as it opens, before its command may write. */
-  onOpen(listener: (projectDir: string, reach: WriteReach) => void): void
+  onOpen(listener: (projectDir: string, reach: WriteReach, roots: readonly string[]) => void): void
 }
 
 /**
@@ -49,12 +65,28 @@ interface Reach {
   closedTo: number
 }
 
+const mayHaveWritten = (w: Window, file: string, from: number, to: number): boolean =>
+  w.from <= to &&
+  w.to >= from &&
+  (w.reach === 'workspace' ||
+    (w.reach === 'project' && file.startsWith(w.projectDir + path.sep)) ||
+    w.roots.some((d) => file === d || file.startsWith(d + path.sep)))
+
 export function commandWindows(): CommandWindows {
   const windows: Window[] = []
   // By directory, so `reachedSince` asks a project's own, not the run's.
   const byDir = new Map<string, Reach>()
+  // Each folder above a root output's: a project there holds the output.
+  const above = new Map<string, Reach>()
   const wide: Reach = { open: 0, closedTo: -Infinity }
-  const listeners: ((projectDir: string, reach: WriteReach) => void)[] = []
+  const rooted: Reach = { open: 0, closedTo: -Infinity }
+  const listeners: ((projectDir: string, reach: WriteReach, roots: readonly string[]) => void)[] =
+    []
+  const at = (map: Map<string, Reach>, dir: string): Reach => {
+    let r = map.get(dir)
+    if (r === undefined) map.set(dir, (r = { open: 0, closedTo: -Infinity }))
+    return r
+  }
   const ancestors = new Map<string, readonly string[]>()
   const chainOf = (dir: string): readonly string[] => {
     let chain = ancestors.get(dir)
@@ -76,32 +108,45 @@ export function commandWindows(): CommandWindows {
   const overlaps = (r: Reach | undefined, from: number): boolean =>
     r !== undefined && (r.open > 0 || r.closedTo > from)
   return {
-    open(id, projectDir, reach) {
-      if (reach === 'none') return () => {}
-      for (const l of listeners) l(projectDir, reach)
-      const w: Window = { id, projectDir, reach, from: Date.now(), to: Infinity }
+    open(id, projectDir, reach, roots = []) {
+      if (reach === 'none' && roots.length === 0) return () => {}
+      for (const l of listeners) l(projectDir, reach, roots)
+      const w: Window = { id, projectDir, reach, roots, from: Date.now(), to: Infinity }
       windows.push(w)
-      let r = reach === 'workspace' ? wide : byDir.get(projectDir)
-      if (r === undefined) byDir.set(projectDir, (r = { open: 0, closedTo: -Infinity }))
-      r.open++
+      const reached = new Set<Reach>()
+      if (reach === 'workspace') reached.add(wide)
+      else if (reach === 'project') reached.add(at(byDir, projectDir))
+      for (const root of roots) {
+        reached.add(at(byDir, root)).add(rooted)
+        for (const dir of chainOf(root)) reached.add(at(above, dir))
+      }
+      for (const r of reached) r.open++
       return () => {
         if (w.to !== Infinity) return
         // `Date.now()` floors to the ms and a ctime does not: the command's
         // last write can be stamped up to a millisecond past it.
         w.to = Date.now() + 1
-        r.open--
-        r.closedTo = Math.max(r.closedTo, w.to)
+        for (const r of reached) {
+          r.open--
+          r.closedTo = Math.max(r.closedTo, w.to)
+        }
       }
     },
     writerDuring(self, file, from, to, asker) {
       for (const w of windows) {
-        if (w.id === self || w.id === asker || w.from > to || w.to < from) continue
-        if (w.reach === 'workspace' || file.startsWith(w.projectDir + path.sep)) return w.id
+        if (w.id === self || w.id === asker) continue
+        if (mayHaveWritten(w, file, from, to)) return w.id
       }
       return undefined
     },
-    reachedSince(dir, from) {
-      if (overlaps(wide, from)) return true
+    writersDuring(file, from, to) {
+      const ids = new Set<string>()
+      for (const w of windows) if (mayHaveWritten(w, file, from, to)) ids.add(w.id)
+      return [...ids]
+    },
+    reachedSince(dir, from, _to, anyRoots = false) {
+      if (overlaps(wide, from) || (anyRoots && overlaps(rooted, from))) return true
+      if (overlaps(above.get(dir), from)) return true
       for (const d of chainOf(dir)) if (overlaps(byDir.get(d), from)) return true
       return false
     },

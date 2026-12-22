@@ -68,6 +68,7 @@ describe("an attempt's listener on the run's stop signal", () => {
         workspaceRoot: root,
         cache,
         runStartHrTimeNs: process.hrtime.bigint(),
+        runStartedAtMs: Date.now(),
         keyedProjects: () => new Set<string>(),
         stopSignal,
       },
