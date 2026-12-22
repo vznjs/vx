@@ -15,13 +15,9 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with: { bun-version: 1.4.5 }
       - run: |
-          id; nproc; free -m; uname -a; cat /etc/os-release | head -2; cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max; cat /proc/self/uid_map; cat /proc/sys/kernel/unprivileged_userns_clone /proc/sys/user/max_user_namespaces; sudo -n true && echo sudo; unshare -Ur true && echo userns; grep -E "Seccomp|CapEff" /proc/self/status; df -h / /tmp | tail -2; which node npm git python3 strace bwrap socat; ulimit -n
-      - run: bash mac-probe/pub.sh 2>&1 | tail -150
-        if: always()
-        env: { GITHUB_ACTIONS: '', CI: '' }
-      - run: |
-          mkdir -p ~/w && cd ~/w && npm init -y >/dev/null && npm i @vzn/vx @vzn/vx-sandbox --no-audit --no-fund | tail -1; npx vx-sandbox install 2>&1 | tail -40; echo rc $?; which strace bwrap socat
-        if: always()
-      - run: bash mac-probe/pub.sh 2>&1 | tail -150
-        if: always()
+          bun install --frozen-lockfile >/dev/null 2>&1; node packages/vx-sandbox/src/bin.mjs install 2>&1 | tail -1
+          git apply mac-probe/azure-kernel-trial.patch
+          mkdir -p ~/b; printf '#!/bin/sh\nexec bun %s/packages/vx/src/bin.ts "$@"\n' "$PWD" > ~/b/vx; chmod +x ~/b/vx; export PATH=~/b:$PATH
+          bash mac-probe/emulated.sh "$PWD" 2>&1 | tail -90
+          cd packages/vx; for f in grants observe hidden-reads lifecycle; do echo "## $f"; VX_REQUIRE_SANDBOX=1 timeout 150 bun test ./tests/sandbox-$f.unsafe.test.ts 2>&1 | grep -E "^\(fail\)|^ *[0-9]+ (pass|fail)"; done
         env: { GITHUB_ACTIONS: '', CI: '' }
