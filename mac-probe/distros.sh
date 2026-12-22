@@ -9,10 +9,11 @@ elif command -v zypper >/dev/null; then zypper -n -q in $P perl openssl curl tar
 else apt-get update -qq >/dev/null 2>&1; apt-get install -y -qq ${P/ which/} perl openssl curl >/tmp/i 2>&1 || tail -3 /tmp/i; fi
 . /etc/os-release; echo "$PRETTY_NAME | $(bwrap --version) | $(strace --version | head -1) | socat $(socat -V | sed -n 2p | cut -d' ' -f3) | rg $(rg --version | head -1)"
 useradd -m u 2>/dev/null; chmod 777 /var/tmp; git config --system --add safe.directory '*'
-for who in root u; do echo "--- $who"
+for who in root u; do rm -f /tmp/parity.raw; echo "--- $who"
 run(){ if [ $who = root ]; then "$@"; else setpriv --reuid=u --regid=u --init-groups env HOME=/home/u "$@"; fi; }
 run timeout 60 bun /vx/packages/vx-sandbox/src/bin.mjs install 2>&1 | tail -3
 run timeout 200 python3 /h/parity.py /vx > /out/$ID-$VERSION_ID-$who.txt 2>&1; wc -l < /out/$ID-$VERSION_ID-$who.txt; done
 X
+[ -n "$KEEP" ] || sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0 # KEEP=1 leaves Ubuntu 24.04's own limit on
 mkdir -p /tmp/dout; chmod 777 /tmp/dout
 docker run --rm --privileged -v "$B:/hb:ro" -v "$N:/hn:ro" -v "$CO:/vx:ro" -v "$H:/h:ro" -v /tmp/dout:/out -v /tmp/in-distro.sh:/i.sh:ro "$IMG" bash /i.sh

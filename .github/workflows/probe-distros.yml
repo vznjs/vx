@@ -8,7 +8,7 @@ permissions:
 jobs:
   d:
     runs-on: ubuntu-24.04
-    strategy: { fail-fast: false, matrix: { img: ['fedora:latest', 'rockylinux:9', 'rockylinux:8', 'debian:12', 'debian:11', 'archlinux:latest', 'opensuse/leap:15.6'] } }
+    strategy: { fail-fast: false, matrix: { img: ['fedora:latest', 'rockylinux:9', 'rockylinux:8', 'debian:12', 'archlinux:latest', 'debian:13', 'amazonlinux:2023', 'opensuse/leap:15.6'] } }
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
