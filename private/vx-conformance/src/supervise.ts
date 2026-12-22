@@ -23,6 +23,7 @@ interface Options {
     signal: NodeJS.Signals
     when: string
     ignored?: boolean
+    relayed?: boolean
     again?: string
     waitMs?: number
     /** Absolute globs of directories mirroring the workspace, where `when` and `again` may appear first. */
@@ -56,10 +57,21 @@ const [json, ...argv] = process.argv.slice(2)
 const opts: Options = JSON.parse(json!)
 const stop = opts.stop
 
+// A script runner in front of the tool: the stop reaches both, and it passes
+// its own on, late enough for the kernel not to merge the two. As with `npm
+// run build`, its command line does not hold the tool's.
+const relay = (signal: string): string => `const { RELAYED, ...env } = process.env
+const tool = Bun.spawn(JSON.parse(RELAYED), { env, stdio: ['inherit', 'inherit', 'inherit'] })
+process.on('${signal}', () => setTimeout(() => tool.kill('${signal}'), 5))
+await tool.exited
+process.exit(tool.exitCode ?? 1)`
+
 // `nohup` hands the tool the signal ignored, which an exec keeps.
 const cmd = stop?.ignored
   ? ['sh', '-c', `trap '' ${stop.signal.slice(3)}; exec "$@"`, 'sh', ...argv]
-  : argv
+  : stop?.relayed
+    ? [process.execPath, '-e', relay(stop.signal)]
+    : argv
 const proc = Bun.spawn(cmd, {
   stdio: [
     opts.openStdin ? 'pipe' : 'ignore',
@@ -67,6 +79,7 @@ const proc = Bun.spawn(cmd, {
     'inherit',
   ],
   detached: true,
+  ...(stop?.relayed ? { env: { ...process.env, RELAYED: JSON.stringify(argv) } } : {}),
 })
 
 /** Whether a workspace file a task makes exists, in the tree or in a mirror of it. */

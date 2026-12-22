@@ -210,6 +210,27 @@ export default [
   }),
 
   defineCase({
+    id: 'failure/relayed-ctrl-c-is-one-stop',
+    category: 'failure',
+    kind: 'correctness',
+    title: 'One Ctrl-C under a script runner lets a task finish its cleanup',
+    why: 'A runner is often started by a package.json script. The terminal sends Ctrl-C to the script runner and to the tool, and many script runners pass their own copy on. That is one press, not two. A tool that reads the copy as a second, urgent stop kills its tasks at once: their cleanup never finishes, and locks and temp files stay behind.',
+    from: ['relayed-signal'],
+    workspace: a({
+      t: {
+        command: `trap 'sleep 0.5; echo done > clean.txt; exit 0' INT; touch started; ${LOOP}`,
+      },
+    }),
+    steps: [
+      {
+        run: 't',
+        stop: { ...stop('SIGINT'), relayed: true },
+        expect: { exit: 'fail', files: { 'packages/a/clean.txt': 'done\n' }, within: 20 },
+      },
+    ],
+  }),
+
+  defineCase({
     id: 'failure/stop-grandchild-cleanup-gets-its-grace',
     category: 'failure',
     kind: 'correctness',
