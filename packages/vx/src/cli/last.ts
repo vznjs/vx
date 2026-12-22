@@ -10,7 +10,6 @@ import {
   expandHits,
   failuresTrimmed,
   type FailureMode,
-  type FlakyTask,
   flakyTasks,
   getInvocation,
   getRun,

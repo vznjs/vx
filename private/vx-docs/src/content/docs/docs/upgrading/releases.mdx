@@ -38,6 +38,10 @@ Every cached task misses once. An executor plugin's request lists every task bel
 
 Telemetry `cacheSource` of a task with no cache: `miss` → `no-cache` (`TELEMETRY_SCHEMA_VERSION` 5); only a custom sink needs a change.
 
+### Key each file a cached task reads or shares, and no other
+
+Every task runs once more after the upgrade: the cache format is v57. A committed file under `outputs.workspaceFiles` is part of the key.
+
 ### Drop the migration from Vite Task
 
 `vx-migrate --from vite-task` → removed; a repo with `vite-plus` migrates from its package.json scripts.

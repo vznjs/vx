@@ -909,7 +909,7 @@ async function runOnBus(
       stopRuntimeProbes(hashCache.runtime, hashCache.workspaceRuntime)
       // What finished goes out once the sweep has judged it (`vx:uploads`); an
       // interrupted watch cycle starts its next one at once.
-      if (reason === CYCLE_INTERRUPT) cache.stopUploads?.()
+      if (endsCycle(reason)) cache.stopUploads?.()
       else cache.stopReads?.()
       keeper?.stop()
     },
@@ -2039,7 +2039,7 @@ async function runOnBus(
     // to return.
     const foreground = options.log === undefined && (options.handleSignals ?? true)
     // An aborted run's children are already being torn down: nothing to
-    // hold, but the servers a `CYCLE_INTERRUPT` spared. Fail-fast's kill
+    // hold, but the servers the next cycle keeps. Fail-fast's kill
     // took its servers too: nothing to keep.
     const tornDown = failFast.signal.aborted
     const hold =
