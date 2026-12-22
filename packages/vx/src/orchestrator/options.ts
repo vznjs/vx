@@ -193,6 +193,8 @@ export interface RunOptions {
  * learned, and `vx watch`'s plumbing. Not on the façade's RunOptions.
  */
 export interface RunHandoff {
+  /** What `ctx.secret` prompts were answered, for every cycle of one watch (`SecretBroker`). */
+  secretAnswers?: Map<string, Promise<string>>
   /**
    * `projects` came from a git diff (`--affected`, a `[ref]` filter): a task
    * name the changed projects lack is not a typo when the workspace declares
@@ -323,6 +325,8 @@ export interface HeldServer {
   config: string
   /** A dependency-only server's key: a later run keeps it only while its own key for it is the same. */
   key?: string
+  /** The next run keeps it with no key to compare: the edit that ended the last cannot reach it. */
+  spared?: true
   /** Where what the server writes goes; a run that keeps it points this at its own bus. */
   out: { bus: EventBus }
   /** A later run took the server (kept or stopped it): the hand-back's `stop()` and exit notice leave it alone. */

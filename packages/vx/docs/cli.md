@@ -1667,9 +1667,9 @@ Pinned persistent tasks:
 - So the pin is the visible evidence the dev server is still alive.
 - After the summary, a requested persistent task keeps vx in the
   foreground, with the persistent tasks it depends on.
-- That lasts until it, or with several the first of them, exits.
-- One kept only as a dependency that exits 0, a daemon that forked and
-  returned, does not end it.
+- That lasts until the last of them exits, or the first with a non-zero
+  code.
+- One that exits 0, a daemon that forked and returned, leaves the rest up.
 - The rest still up are then torn down: SIGTERM, a 2 s grace, SIGKILL.
 - One status line names the task and its code (`vx: @demo/web#dev exited
 with code 1; stopping 1
@@ -2948,23 +2948,25 @@ Each edit rebuilds only the libraries it reaches on the way to the app. The serv
 
 **When it restarts**
 
-- A requested server, and one it depends on, restarts only when its own task config or forwarded args changed, or when it died.
+- A requested server, and one it depends on, restarts only when its own task config or forwarded args changed, when its project's folder was moved or made again, or when it died.
 - A server only another task depends on restarts when its key changed: a file in its `inputs.files`, its config, or what it depends on.
 - So `vx watch e2e` boots its api once, and again only after an edit the api's key sees. `e2e` never tests the old one.
 - With no `inputs.files`, that server restarts every cycle: no key sees its edits.
+- `vx watch e2e dev` names the server, so it stays up past an edit to its source and `e2e` may meet the old code. vx does not save that pass: the next `vx run e2e` runs it.
 - The old one is always stopped first (the kill grace, then SIGKILL), so the two never hold one port.
 
 **When it stops**
 
 - One that dies while watch idles is said: `vx: @demo/web#dev exited with code 3`. The next change starts it again.
 - What it left running in its process group is SIGKILLed then, so no orphan holds its port until the next change.
-- A cycle in which a task the server depends on fails stops it.
+- A requested server stays up when a library it uses fails to build. One only a test depends on is stopped.
 - So does a cycle that no longer starts it: its dependants all hit, or the selection changed.
 - Stopping watch stops the server too.
 
 **A server not ready yet**
 
 - An edit while a cycle waits only on a server that has not printed its `readyWhen` line stops that cycle and starts the next.
+- The server starts again only when the edit is in its own project, in one it depends on, or in no project. Any other edit is built while the server goes on starting.
 - So a fix reaches a server stuck before ready, in the initial run too. The servers already up stay up through it.
 - A file the server writes as it boots (a timestamped config bundle, a pid file) stops no further cycle, so the server is not restarted for good.
 - That is a file git does not track in a running server's project, no task's inputs name, that stopped one of the cycles in a row before and is written again as the next starts.

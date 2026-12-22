@@ -80,6 +80,11 @@ export class SecretBroker {
     private readonly terminal: SecretTerminal = processTerminal,
     /** Quiets the terminal's live region until the release it returns. */
     private readonly quiet: () => () => void = () => () => undefined,
+    /**
+     * What the terminal answered, "no" included, by plugin and key: `vx watch`
+     * hands every cycle the same, or each save asked again and waited.
+     */
+    private readonly answers: Map<string, Promise<string>> = new Map(),
   ) {}
 
   /** `plugin`'s keychain: its entries live under its package name. */
@@ -89,13 +94,14 @@ export class SecretBroker {
         const memoKey = `${plugin}\0${req.key}`
         let pending = this.memo.get(memoKey)
         if (pending === undefined) {
-          pending = this.resolve(plugin, req)
+          pending = this.resolve(plugin, req, memoKey)
           this.memo.set(memoKey, pending)
         }
         return pending
       },
       forgetSecret: async ({ key }) => {
         this.memo.delete(`${plugin}\0${key}`)
+        this.answers.delete(`${plugin}\0${key}`)
         try {
           await this.store.delete({ service: plugin, name: key })
         } catch {
@@ -110,7 +116,7 @@ export class SecretBroker {
     this.closed = true
   }
 
-  private async resolve(service: string, req: SecretRequest): Promise<string> {
+  private async resolve(service: string, req: SecretRequest, memoKey: string): Promise<string> {
     const entry = { service, name: req.key }
     let storeDown = false
     try {
@@ -125,9 +131,16 @@ export class SecretBroker {
     }
     if (req.prompt === undefined)
       throw unavailable(req.key, storeDown ? 'store-unavailable' : 'not-found')
+    const answered = this.answers.get(memoKey)
+    if (answered !== undefined) return answered
     const asked = this.prompting.then(() => this.ask(req.key, req.prompt!))
     this.prompting = asked.catch(() => undefined)
-    const answer = await asked
+    this.answers.set(memoKey, asked)
+    const answer = await asked.catch((err: unknown) => {
+      // Nobody was there to say no: a later cycle may ask.
+      if (!isSecretUnavailable(err) || err.reason !== 'declined') this.answers.delete(memoKey)
+      throw err
+    })
     holdSecret(answer)
     try {
       await this.store.set({ ...entry, value: answer })

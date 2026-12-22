@@ -43,6 +43,27 @@ describe('vx watch and a linked folder that is replaced', () => {
     await rm(`${dir}.old`, { recursive: true })
   }
 
+  // The two renames of a swap met the loop between them: it noted the folder
+  // that came as known, watched nothing, and the next edit was not heard.
+  it('a folder swapped over and over, each edit after a swap runs', async () => {
+    const outside = await mkdtemp(path.join(os.tmpdir(), 'vx-watch-swap-'))
+    try {
+      const at = path.join(outside, 'cfg')
+      await mkdir(at)
+      await writeFile(path.join(at, 'x.txt'), 'v0\n')
+      await symlink(at, path.join(f.dir, 'src', 'l'))
+      await start('src/l/x.txt')
+      for (let i = 1; i <= 12; i++) {
+        await swap(at, 'x.txt', `swap${i}`)
+        await built(`swap${i}`)
+        await writeFile(path.join(at, 'x.txt'), `edit${i}\n`)
+        await built(`edit${i}`)
+      }
+    } finally {
+      await rm(outside, { recursive: true, force: true })
+    }
+  }, 60_000)
+
   for (const kind of ['folder', 'file'])
     it(`each edit behind a ${kind} link runs, the folder swapped, cleared and gone for a while`, async () => {
       const outside = await mkdtemp(path.join(os.tmpdir(), 'vx-watch-swap-'))

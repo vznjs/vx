@@ -12,14 +12,15 @@ import {
   signalExitCode,
   withForwardArgs,
 } from '../exec/index.js'
-import type { OutcomeTiming, TaskOutcome } from '../graph/index.js'
+import type { OutcomeTiming, SucceededOutcome, TaskOutcome } from '../graph/index.js'
 import { isPlaceholder, maskedStreams, secretMask, testTimerMs } from '../util/index.js'
-import { warnOf } from '../report/index.js'
+import { type Logger, warnOf } from '../report/index.js'
 import { hashArgsOf } from './execute-args.js'
 import type { ExecuteArgs } from './execute-task.js'
 import { commandWriteReach, mayWriteFingerprint, undeclaredWriteReach } from '../sandbox/index.js'
 import { encodeOutputLog, failedOutputHead, failedOutputTail } from './output-log.js'
-import { explainServerExit, timeServer } from './persistent.js'
+import { explainServerExit, livedOf, starting, timeServer } from './persistent.js'
+import { CYCLE_KEEP_STARTING } from './run-stop.js'
 import { shellVerdict } from './shell-verdict.js'
 import { forwardedSignal, terminateChildren } from './signals.js'
 import { computeTaskHash, describeTaskInputs, keyOf } from './task-hash.js'
@@ -282,8 +283,19 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
     const quiet = (): void => clearTimeout(notice)
     void spawn.ready.then(quiet, quiet)
   }
+  // A cycle that ends on an edit that cannot reach the server hands it to the
+  // next one still starting.
+  const stopSignal = args.run.stopSignal
+  const booting = spawn.child
+  let handed = false
   try {
-    await spawn.ready
+    if (booting !== undefined && stopSignal !== undefined && readyWhen !== undefined) {
+      starting.set(booting, spawn.ready)
+      const settled = (): void => void starting.delete(booting)
+      void spawn.ready.then(settled, settled)
+      const stopped = await readyOrStopped(spawn.ready, stopSignal, CYCLE_KEEP_STARTING)
+      handed = stopped && starting.has(booting)
+    } else await spawn.ready
   } catch (err) {
     // A shell that exited before ready can leave its group running
     // (`server & …; exit`): never registered, so no teardown reached it,
@@ -343,6 +355,12 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
     }
   }
 
+  if (handed) {
+    explainServerExit(booting!, (code) => exitNotes(code, booting!.signalCode ?? undefined))
+    timeServer(booting!, spawn.liveMs, keptNow)
+    args.run.persistentRegistry?.set(node.id, booting!)
+    return aborted(0, spawn.readyMs())
+  }
   // Ready only once the stop had landed: a trap that prints the marker on the
   // way down, or a race with the signal. The stop is killing it (it is in
   // `liveChildren`), and it served nobody, as a one-shot that exits 0 on the
@@ -374,5 +392,62 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
     ...keyless,
     ...(hash !== undefined ? { hash } : {}),
     timing: timing(),
+  }
+}
+
+/** Wait for `ready`, or for a stop (with `reason`, when given): true for the stop. */
+async function readyOrStopped(
+  ready: Promise<void>,
+  stop: AbortSignal,
+  reason?: string,
+): Promise<boolean> {
+  let onStop = (): void => {}
+  const stopped = new Promise<boolean>((resolve) => {
+    onStop = (): void => {
+      if (reason === undefined || stop.reason === reason) resolve(true)
+    }
+    stop.addEventListener('abort', onStop, { once: true })
+  })
+  try {
+    return await Promise.race([ready.then(() => false), stopped])
+  } finally {
+    stop.removeEventListener('abort', onStop)
+  }
+}
+
+/**
+ * The outcome of a server an earlier `vx watch` cycle left starting
+ * (`CYCLE_KEEP_STARTING`): `up`, once it is ready, else why it never was.
+ */
+export async function awaitStarted(
+  up: SucceededOutcome,
+  child: ReturnType<typeof Bun.spawn>,
+  ready: Promise<void>,
+  stop: AbortSignal,
+  run: { startNs: bigint; log: Logger },
+): Promise<TaskOutcome> {
+  let failure: unknown
+  const stopped = await readyOrStopped(ready, stop).catch((err: unknown) => {
+    failure = err
+    return false
+  })
+  const timing = { ...up.timing, endNs: process.hrtime.bigint() - run.startNs }
+  const durationMs = Number(timing.endNs - (timing.startNs ?? timing.endNs)) / 1e6
+  if (stopped || (failure !== undefined && stop.aborted))
+    return { ...up, status: 'aborted', exitCode: 0, durationMs, timing }
+  if (failure === undefined) return { ...up, durationMs, timing }
+  await terminateChildren(() => [child])
+  const err = failure instanceof PersistentReadyError ? failure : undefined
+  run.log.taskStderr(up.node, `[vx] ${up.node.id}: not ready: ${(failure as Error).message}\n`)
+  const output = livedOf(child)?.output()
+  return {
+    node: up.node,
+    ...(up.hash === undefined ? {} : { hash: up.hash }),
+    status: 'failed',
+    exitCode: err?.exitCode ?? child.exitCode ?? 1,
+    durationMs,
+    timing,
+    ...(err === undefined ? {} : { notReady: err.reason }),
+    ...(output === undefined ? {} : { failedOutput: output }),
   }
 }

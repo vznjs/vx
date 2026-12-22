@@ -2083,5 +2083,16 @@
   "outputs/retry-starts-from-the-files-the-first-attempt-found": "critical",
   "outputs/second-writer-of-a-folder-saves-no-earlier-files": "critical",
   "outputs/task-between-two-writers-sees-only-the-first-ones-files": "critical",
-  "outputs/unsaved-run-starts-from-the-committed-output": "minor"
+  "outputs/unsaved-run-starts-from-the-committed-output": "minor",
+  "watch/linked-folder-replaced-still-watched": "major",
+  "watch/folder-made-again-beside-its-link": "major",
+  "watch/link-target-made-later-reruns": "major",
+  "watch/link-inside-a-linked-folder-reruns": "major",
+  "watch/ignored-link-an-input-names-reruns": "major",
+  "watch/deleted-output-of-an-uncached-task-comes-back": "major",
+  "watch/edit-undone-during-the-run-reruns": "major",
+  "watch/root-uncached-task-not-rerun-by-a-package-edit": "major",
+  "watch/library-typo-leaves-server-up": "major",
+  "watch/slow-server-not-restarted-by-edits-elsewhere": "major",
+  "watch/pass-against-an-old-server-is-not-reused": "critical"
 }

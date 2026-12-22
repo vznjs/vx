@@ -3,7 +3,7 @@
 // as the last cycle that ran it left it.
 
 import path from 'node:path'
-import { keepsOutcome } from '../orchestrator/index.js'
+import { keepsOutcome, keptByKey } from '../orchestrator/index.js'
 import type { TaskOutcome } from '../graph/index.js'
 
 export class KeptResults {
@@ -29,7 +29,8 @@ export class KeptResults {
    * likes in its project. The project is the deepest one holding the path, so
    * an edit in a package leaves the root project's results be. Every result
    * goes when a path lies in no project but the root one (a root file a task
-   * may read without declaring it) or none is known.
+   * may read without declaring it) or none is known. One its key alone
+   * decides (`keptByKey`) stays: the task compares it.
    */
   forCycle(
     changed: readonly string[],
@@ -38,14 +39,15 @@ export class KeptResults {
   ): ReadonlyMap<string, TaskOutcome> {
     const dirs = new Set(projectDirs)
     const edited = new Set(changed.map((p) => deepest(p, dirs, workspaceRoot)))
-    if (changed.length === 0 || edited.has(undefined)) this.last.clear()
-    for (const [id, o] of this.last) if (edited.has(o.node.projectDir)) this.last.delete(id)
+    const all = changed.length === 0 || edited.has(undefined)
+    for (const [id, o] of this.last)
+      if (!keptByKey(o) && (all || edited.has(o.node.projectDir))) this.last.delete(id)
     return new Map(this.last)
   }
 }
 
 /** The deepest of `dirs` below `root` that is `p` or holds it. */
-function deepest(p: string, dirs: ReadonlySet<string>, root: string): string | undefined {
+export function deepest(p: string, dirs: ReadonlySet<string>, root: string): string | undefined {
   for (let d = p; d !== root; d = path.dirname(d)) {
     if (dirs.has(d)) return d
     if (d === path.dirname(d)) return undefined

@@ -1,53 +1,269 @@
 {
   "coverage": {
-    "ported": 400,
+    "ported": 8,
     "rest": {
       "pending": [
+        "abort",
+        "aborted-outcome",
+        "absent-input",
+        "affected",
+        "affected-base-notes",
+        "affected-by-inputs",
+        "affected-clean-filters",
+        "affected-config-deleted",
         "affected-config-tasks",
+        "affected-count-placeholder",
+        "affected-default-text",
+        "affected-dependents",
         "affected-diff-early",
+        "affected-discover-stage",
+        "affected-dry-reasons",
+        "affected-gitattributes",
+        "affected-flagged",
+        "affected-head-range",
+        "affected-key-deps",
+        "affected-linked-inputs",
+        "affected-moves",
+        "affected-pass-through",
+        "affected-shallow",
+        "affected-sparse-tasks",
+        "affected-submodule",
+        "affected-tasks",
+        "affected-unicode",
+        "affected-weak-stat",
+        "affected-workspace-files",
         "affected-workspace-plugin",
+        "allow-failures",
+        "archive-restore-fuzz",
+        "artifact-roundtrip",
+        "bare-name-default-build",
+        "brace-inputs",
+        "brace-outputs",
+        "cache",
+        "cache-declaration-warnings",
         "cache-dir-in-inputs",
+        "cache-dir-in-outputs",
+        "cache-hygiene",
         "changed-while-it-ran",
         "clean-readonly-dir",
+        "cleaned-tracked-reader",
+        "cli-task-names",
+        "committed-case",
         "committed-notes",
+        "committed-through-link",
         "compiled-bunfig",
         "compiled-tsconfig-paths",
+        "configless-default-build",
         "crash-recovery",
+        "default-build-cycle-key",
         "default-build-not-declared",
         "deferred-output-empty",
+        "deferred-output-link",
+        "dot-slash-globs",
+        "dotenv-isolation",
+        "env",
+        "env-path-delimiter",
+        "env-reads-complete",
         "everyday-ops-differential",
+        "fail-fast",
         "force-replaces",
+        "inputs-external",
         "kept-notes",
+        "keyless-through-server",
+        "exclude-dependencies-key",
+        "failed-output-whole",
+        "failure-mode",
+        "filter",
+        "forward-args-verbatim",
+        "fs-clock-lag",
+        "git-enum-unicode",
         "git-layouts",
+        "git-pending-reads",
+        "git-racy-index",
+        "graph-order",
+        "nested-group-diamonds",
+        "noop-behind-generator",
+        "outputs-start-state",
+        "signal-ignored",
+        "hash-chain",
+        "hash-scenarios",
+        "hash-scenarios-names",
+        "hit-snapshot-stray",
         "ignored-glob-warning",
+        "ignored-inputs",
+        "ignored-outputs",
+        "in-run-writes",
+        "ingest-output-link",
+        "input-overlap",
+        "inputs",
+        "inputs-moved",
+        "inputs-property",
+        "inputs-resolution",
         "inputs-scan-reach",
         "key-not-derived",
         "key-portable",
+        "keyed-group-config",
+        "keyed-projects",
+        "linked-inputs",
         "lock-edges",
         "may-hold-match",
+        "member-cwd",
+        "missing-outputs",
+        "negated-outputs",
+        "nested-boundary",
+        "nested-dirs",
+        "nested-input",
+        "nested-repo-inputs",
+        "no-output-hit",
+        "one-alternative-brace",
+        "output-clean-link-git",
+        "output-collision",
+        "output-dirs",
+        "output-empty-dir",
+        "output-flow",
+        "output-glob-links",
+        "output-links",
+        "output-nested-node-modules",
+        "output-reach",
+        "output-scan-root",
+        "output-shape",
         "output-unreadable",
+        "output-wipe-guard",
+        "outputs-clean",
+        "overlapping-outputs",
+        "parity-nx",
+        "parity-nx-hashing",
+        "parity-turbo",
+        "parity-turbo-hashing",
+        "parity-turbo-hashing-env",
+        "path-links",
         "peak-memory-exact",
+        "persistent",
+        "persistent-ready-timeout",
+        "persistent-shutdown",
+        "persistent-stop-before-spawn",
         "prepared-key",
         "project-stage-lock",
+        "raw-output-bytes",
+        "relayed-signal",
+        "repeated-runs.unsafe",
+        "restore-declared-only",
+        "restore-dir-mode",
+        "restore-dir-target",
+        "restore-in-place",
+        "restore-keep-rewrite",
         "restore-keeps-empty",
+        "restore-link-git",
+        "restore-link-out",
+        "restore-mtime",
         "restore-odd-names",
+        "restore-umask",
+        "retries",
+        "root-project",
+        "run-concurrency",
+        "run-exit-codes",
+        "run-failures-store",
+        "run-output",
+        "runtime-inputs",
+        "select",
+        "server-chain",
+        "server-chain-stop-order",
+        "server-crash-fail-fast",
+        "server-crash-through-group",
         "server-died-under-task",
+        "server-stops-unneeded",
+        "signal-death",
+        "signal-handling",
         "signal-tstp",
+        "sparse-checkout-config",
+        "stale-hit",
+        "stale-hit-committed-output",
+        "stale-hit-digest",
+        "stale-hit-git",
         "stale-hit-git-entries",
+        "stale-hit-git-enumeration",
+        "stop-signal-before-spawn",
         "submodule-unchecked-config",
+        "task-edge-selection",
+        "task-glob-brackets",
+        "task-level-inputs",
+        "task-selection",
+        "task-shell",
+        "task-timeout",
+        "task-tree-kill",
         "task-typo-verb",
+        "timeout-bounds",
+        "uncached-no-lookup",
+        "uncached-upstream-key",
         "uncached-workspace-output-key",
+        "undeclared-writes",
+        "unkeyed-upstream",
+        "unlistable-input-dir",
+        "unreadable-input",
         "unswept-saves",
+        "vx-lockfile/bun-patch-installed",
+        "vx-lockfile/closure-per-project",
+        "vx-lockfile/external-per-name",
+        "vx-lockfile/deleted-project",
+        "vx-lockfile/dependency-names",
+        "vx-lockfile/extra-in-project",
+        "vx-lockfile/file-dir-dep",
         "vx-lockfile/ignored-member",
         "vx-lockfile/installed-layout",
+        "vx-lockfile/installed-tree",
+        "vx-lockfile/link-to-workspace",
+        "vx-lockfile/linked-dirs",
+        "vx-lockfile/npm-nested-workspace",
+        "vx-lockfile/outside-dir-dep",
+        "vx-lockfile/overrides-precise",
+        "vx-lockfile/root-workspace-dep",
         "vx-lockfile/sparse-checkout",
+        "warnings-stderr",
+        "watch-anchored-scope",
         "watch-cache-dir-change",
+        "watch-dependency-gone",
         "watch-edit-before-keys",
-        "watch-reach",
+        "watch-empty-dir",
+        "watch-initial-edit",
+        "watch-ignored-folder",
+        "watch-initial-edit-done",
+        "watch-initial-edit-server",
+        "watch-judge-fence",
+        "watch-label-live-path",
+        "watch-label-workspace-wide",
+        "watch-late-batch",
+        "watch-loop",
+        "watch-loop-edits",
+        "watch-loop-members",
+        "watch-loop-selfwrite",
+        "watch-loop-uncached",
+        "watch-lossy-name",
+        "watch-mode-change",
+        "watch-nested-boundary",
+        "watch-new-member-edit",
+        "watch-own-rewrite-loop",
+        "watch-node-modules-input",
+        "watch-project-dir-write",
+        "watch-recreated-dirs",
+        "watch-restored-output",
+        "watch-root-scope",
+        "watch-rules",
         "watch-server-boot-writes",
-        "workspace-file-broken"
+        "watch-signals",
+        "watch-symlink-retarget",
+        "watch-transient-file",
+        "watch-tree-linux",
+        "watch-unignored-deletion",
+        "watch-workspace-file-gone",
+        "whole-second-stamps",
+        "wildcard-depends",
+        "workspace-file-broken",
+        "workspace-files",
+        "workspace-files-nested-repo",
+        "workspace-path-chars"
       ],
       "vx-only": [
+        "branch-scope",
         "builtins-restore",
         "cache-adopt-listing",
         "cache-adopt-sweep",
@@ -55,6 +271,7 @@
         "cache-clean-verb",
         "cache-dir-home",
         "cache-dir-selection",
+        "cache-gitignore",
         "cache-prune-policy",
         "cache-scope",
         "cache-subcommand-pointers",
@@ -62,6 +279,7 @@
         "cgroup",
         "ci-journey.unsafe",
         "cli-picker",
+        "compiled-sandbox.unsafe",
         "completions",
         "completions-shells",
         "config",
@@ -83,10 +301,13 @@
         "config-import-specifiers",
         "config-missing-import",
         "config-module-leak",
+        "config-refusals-pinned",
         "config-schema-cache-keys",
         "config-schema-exec-keys",
         "config-schema-fuzz",
         "config-schema-project-keys",
+        "config-schema-refusals",
+        "config-schema-task-string",
         "config-schema-workspace-keys",
         "config-stage-verbs",
         "config-staleness",
@@ -110,11 +331,17 @@
         "contract-plugin-env.unsafe",
         "contract-profile-wire",
         "contract-stored-format",
+        "contract-task-globs",
         "core-alias",
         "critical-path",
+        "discover-stage",
         "discover-stage-lock",
         "discovery-links",
         "discovery-node-modules",
+        "discovery-refusals",
+        "download-policy",
+        "dry-json-stdout",
+        "dry-no-writes",
         "dry-remote-failfast",
         "dte-sandbox.unsafe",
         "executor",
@@ -124,14 +351,18 @@
         "executor-queued",
         "executor-sync-result",
         "flaky",
+        "flaky-retry",
         "forecast",
         "foreign-store",
         "forward-args-group",
+        "forward-args-one-task",
         "frozen-deleted-config",
+        "frozen-selection",
         "graph-memo",
         "graph-memo-run",
         "handoff",
         "held-server-under-idle",
+        "held-servers",
         "help-bad-setting-env",
         "help-colors",
         "help-lazy-plugins",
@@ -197,11 +428,14 @@
         "lock-unchanged-files",
         "lock-unkeyed-inputs",
         "locked-digests",
+        "lockfile-boundary",
         "lockfile-claim",
         "metrics",
         "migration",
         "mixed-outcomes",
         "near-miss",
+        "output-never-dotvx",
+        "output-prune-rooted",
         "own-rss-high-water",
         "pipeline",
         "placement",
@@ -223,6 +457,7 @@
         "plugin-name",
         "plugin-output",
         "plugin-pipeline",
+        "plugin-read-only",
         "plugin-run-facts",
         "plugin-run-record",
         "plugin-setup-warn",
@@ -234,6 +469,7 @@
         "probes-together",
         "proc-sample-env",
         "proc-sample.unsafe",
+        "project-tags",
         "projects-lock-format",
         "registry",
         "remote-artifact-names",
@@ -247,26 +483,61 @@
         "remote-sandbox-arm.unsafe",
         "run-lock-own-tmpdir",
         "runtime-path-delimiter",
+        "runtime-probe-exit",
         "sandbox-abort-before-spawn.unsafe",
         "sandbox-arg-too-long.unsafe",
         "sandbox-args-profile",
+        "sandbox-bridge-socket.unsafe",
         "sandbox-canary-home.unsafe",
+        "sandbox-chdir-denied.unsafe",
+        "sandbox-credential-stores.unsafe",
         "sandbox-deny-scan",
+        "sandbox-deny-scan.unsafe",
+        "sandbox-dependency-outputs.unsafe",
+        "sandbox-dirfd-open.unsafe",
+        "sandbox-dirfd-quote.unsafe",
+        "sandbox-empty-grant-spelling.unsafe",
+        "sandbox-empty-outputs.unsafe",
         "sandbox-fd-records",
+        "sandbox-fix",
+        "sandbox-git-config.unsafe",
+        "sandbox-git-discovery.unsafe",
+        "sandbox-glob-chars.unsafe",
+        "sandbox-grant-ancestors.unsafe",
+        "sandbox-grant-remove.unsafe",
+        "sandbox-grant-through-link.unsafe",
+        "sandbox-grants.unsafe",
+        "sandbox-helper-env.unsafe",
+        "sandbox-hermetic.unsafe",
+        "sandbox-hidden-reads.unsafe",
         "sandbox-hint",
+        "sandbox-hint-spelling.unsafe",
         "sandbox-host-helpers.unsafe",
         "sandbox-host-services.unsafe",
+        "sandbox-lifecycle.unsafe",
+        "sandbox-link-out-of-project.unsafe",
         "sandbox-listed-in-cwd.unsafe",
         "sandbox-loopback-reach.unsafe",
+        "sandbox-mkdir-ancestor.unsafe",
         "sandbox-mount-race.unsafe",
         "sandbox-network-patterns.unsafe",
+        "sandbox-network-per-task.unsafe",
         "sandbox-no-edge-output-read.unsafe",
+        "sandbox-node-modules-link.unsafe",
         "sandbox-noscan-dir.unsafe",
         "sandbox-noscan-gone.unsafe",
+        "sandbox-observe.unsafe",
         "sandbox-observer-drain.unsafe",
         "sandbox-odd-names.unsafe",
+        "sandbox-open-flags",
         "sandbox-openat2.unsafe",
         "sandbox-others-outputs-outside.unsafe",
+        "sandbox-output-link.unsafe",
+        "sandbox-outside-git.unsafe",
+        "sandbox-outside-writes-hint",
+        "sandbox-parent-env.unsafe",
+        "sandbox-paths",
+        "sandbox-placeholder-nested.unsafe",
         "sandbox-plugin-keys.unsafe",
         "sandbox-plugin-seam.unsafe",
         "sandbox-port-bridge-ready.unsafe",
@@ -274,26 +545,44 @@
         "sandbox-prewarm.unsafe",
         "sandbox-proxy-denials.unsafe",
         "sandbox-proxy-ready.unsafe",
+        "sandbox-readonly-masks.unsafe",
+        "sandbox-records-key.unsafe",
+        "sandbox-request",
+        "sandbox-run-direct.unsafe",
+        "sandbox-runtime.unsafe",
+        "sandbox-scratch-probe.unsafe",
         "sandbox-session-guard.unsafe",
         "sandbox-signal-notice.unsafe",
         "sandbox-strace-argv",
         "sandbox-swallowed-writes.unsafe",
+        "sandbox-temp-hint.unsafe",
+        "sandbox-temp-vars.unsafe",
         "sandbox-timeout-clock.unsafe",
+        "sandbox-trace-exit.unsafe",
         "sandbox-tracer-retry.unsafe",
         "sandbox-uncached-link.unsafe",
         "sandbox-unchecked-rewriter.unsafe",
+        "sandbox-usage.unsafe",
         "sandbox-violation-secret-mask.unsafe",
         "sandbox-weaker-nested.unsafe",
+        "sandbox-widened-reads.unsafe",
+        "sandbox-write-glob-new-file.unsafe",
         "sandbox-write-root.unsafe",
+        "sandbox-write-through-link.unsafe",
         "schedule-refine",
         "schedule-strategy",
+        "scheduler",
+        "scheduler-properties",
         "scoped-config-loading",
+        "seatbelt-profile",
         "secret-mask",
         "secret-mask-encodings",
         "secret-mask-multiline",
         "secret-mask-reuse",
         "secret-prompt-quiet",
         "secrets",
+        "selection-graph-reuse",
+        "self-config-keyed",
         "settings",
         "show-affected",
         "show-default-build",
@@ -304,6 +593,7 @@
         "show-info",
         "show-multiline",
         "show-root-slash",
+        "show-select",
         "slow-download",
         "steps",
         "stop-during-download",
@@ -314,6 +604,7 @@
         "telemetry-command-secret-mask",
         "telemetry-lifecycle",
         "telemetry-trace-facts",
+        "timing-dry",
         "unlocked-config",
         "unscoped-vx.unsafe",
         "upgrade",
@@ -407,8 +698,12 @@
         "vx-history/timings-file",
         "vx-history/unknown-options",
         "vx-history/url-masked",
+        "vx-lockfile/bun",
         "vx-lockfile/bun-catalog-precise",
+        "vx-lockfile/bun-patch-precise",
         "vx-lockfile/dependencies-lock-merge",
+        "vx-lockfile/dependency-section",
+        "vx-lockfile/discover",
         "vx-lockfile/discover-parity",
         "vx-lockfile/entry-shapes",
         "vx-lockfile/io-refusals",
@@ -417,6 +712,7 @@
         "vx-lockfile/lockfile-shapes",
         "vx-lockfile/manifest-taken-back",
         "vx-lockfile/memo-identity",
+        "vx-lockfile/npm",
         "vx-lockfile/pnpm",
         "vx-lockfile/pnpm-exclude-links",
         "vx-lockfile/pnpm-ignored-optional",
@@ -427,6 +723,7 @@
         "vx-lockfile/refusal-message",
         "vx-lockfile/rehoist-identity",
         "vx-lockfile/settings",
+        "vx-lockfile/transitive-workspace",
         "vx-lockfile/unknown-options",
         "vx-lockfile/yarn",
         "vx-lockfile/yarn-bound-descriptor",
@@ -511,6 +808,7 @@
         "vx-migrate/nx-forward-todo",
         "vx-migrate/nx-forwarded-output-option",
         "vx-migrate/nx-graph-edges",
+        "vx-migrate/nx-helpers-sweep",
         "vx-migrate/nx-ignored-outputs-machine",
         "vx-migrate/nx-init-e2e-live",
         "vx-migrate/nx-input-keyed-group",
@@ -729,6 +1027,7 @@
         "workspace-config-purity",
         "workspace-guard-bun",
         "workspace-load-messages",
+        "workspace-root-file",
         "workspace-unreadable",
         "write-file-signal",
         "write-through-link",
@@ -762,10 +1061,16 @@
         "admit-warning-prefix",
         "alive-helper.unsafe",
         "archive-extract-meta",
+        "archive-security",
+        "artifact-ceiling",
+        "artifact-ceiling-tree",
+        "artifact-checksum",
         "artifact-pack-properties",
         "attempt-steps",
         "bin-reader-gone",
         "bin-stdout",
+        "binary-launch",
+        "bins-executable.unsafe",
         "blob-verdict",
         "bun-file-exists-sites",
         "bun-floor",
@@ -778,6 +1083,7 @@
         "cache-dir-dangling",
         "cache-disk-full",
         "cache-get-many",
+        "cache-hash-files",
         "cache-holds-nothing",
         "cache-inline",
         "cache-open-busy",
@@ -786,10 +1092,15 @@
         "cache-save-batch",
         "cache-save-lock",
         "cache-stdout-bytes",
+        "cache-store",
+        "cache-store-moved",
         "cache-unreadable",
+        "capture-cap",
         "ci-env-readers",
         "ci-output",
         "clean-deletes-upstream-writes",
+        "cli",
+        "cli-arg-hygiene",
         "cli-bare",
         "cli-cache-dir-stages",
         "cli-colors-e2e",
@@ -803,19 +1114,25 @@
         "cli-streams",
         "cli-verb-sections",
         "closure-search",
+        "colors",
         "command-windows-scale",
         "config-literal-path-hint",
         "consumer-types.unsafe",
         "core-source-key.unsafe",
         "core-without-sandbox",
+        "dead-shell-group",
         "default-build-order",
         "dependencies-lock",
+        "dependency-outputs-there",
         "dev",
+        "disk-full.unsafe",
         "dispatched-verbs",
         "enumeration-equivalence",
+        "env-properties",
         "error-codes",
         "errors",
         "events",
+        "exclude-dependencies-properties",
         "exec-word-quotes",
         "execute-task",
         "exit-signal",
@@ -825,47 +1142,70 @@
         "footer-time-lock-wait",
         "exit-codes-complete",
         "exit-held-loop",
+        "failed-default-build",
         "link-named-hint",
         "restored-folder-spelling",
+        "root-workspace-link",
+        "failure-cache-properties",
         "file-url-paths",
+        "filter-properties",
         "fixture-helpers",
         "fold-memo",
         "footer-run-id",
         "footer-time-telemetry",
         "footer-time-uploads",
         "forward-args-frame",
+        "frame-big-output",
         "frame-secret-mask",
         "framed-output",
         "free-port",
         "fs-clock-now",
         "gates",
         "git-env",
+        "git-ignorecase",
+        "git-ignored-scale",
         "git-listing-temp",
+        "git-oid",
+        "git-optional-locks",
         "git-reftable.unsafe",
+        "git-spawns-once",
         "git-subdir-workspace",
+        "git-trust",
+        "gitlink-without-git",
         "graph-counts",
+        "graph-pipeline-properties",
         "group-key-once",
         "hash-extra-dir",
+        "hash-list",
         "held-blob-sizes",
         "held-server-exit",
+        "held-server-output",
         "helper-binaries",
         "hide-env.unsafe",
         "hit-rows",
+        "home-guard",
         "index-blobs",
         "index-schema-race",
         "index-write-wait",
         "inflight",
+        "inputs-glob-fuzz",
+        "inputs-moved-sandbox.unsafe",
         "internal-error-report",
         "invocation-secret-mask",
         "json-position",
+        "keep-alive",
+        "keep-alive-sigkill",
         "kept-hits",
+        "key-fold",
         "key-vx-version",
+        "kill-tree",
         "kill-tree-escaped.unsafe",
         "kill-tree-guard-backlog",
         "kill-tree-guard-lines.unsafe",
         "kill-tree-guard-zombie.unsafe",
         "kill-tree-hold",
         "kill-tree-proc.unsafe",
+        "left-running-save",
         "load-reads",
         "local-executor-jit-policy",
         "local-shortcircuit",
@@ -887,8 +1227,10 @@
         "narrow-terminal",
         "no-auto-install.unsafe",
         "no-cache-word",
+        "no-git-on-path",
         "no-home",
         "no-nested-run.unsafe",
+        "no-shell-on-path",
         "notice",
         "npm-launcher",
         "npm-launcher-sh",
@@ -906,21 +1248,27 @@
         "output-memory.unsafe",
         "output-stamps-link",
         "output-stamps-shared-save",
+        "output-stamps-scale",
         "package-entry-shims.unsafe",
+        "package-graph",
+        "package-json-bom",
         "painted-output",
         "persistent-lifecycle-properties.unsafe",
         "piped-run-reader",
         "plain-output",
+        "png-intact.unsafe",
         "port-bridge-dial",
         "posix-rel-paths",
         "prepare-perf",
         "prepare-run",
+        "project-dirs",
         "project-loader",
         "prune-inline-frees",
         "read-off",
         "read-once.unsafe",
         "read-only-checkout.unsafe",
         "reading-verbs-git",
+        "ready-wait-notice",
         "real-path",
         "recursive-run",
         "refusal-next-step",
@@ -928,18 +1276,23 @@
         "refused-run-region.unsafe",
         "rel-posix",
         "remote-write-held-row",
+        "replay-fidelity",
         "repo-facts-disk",
         "resave-aside",
         "reserved-names",
         "resolve-cache",
+        "restore-artifact-replaced",
         "restore-case-twin",
         "restore-exdev",
         "restore-git-spawns",
+        "restore-link-swap",
         "restore-link-swap-rename",
+        "restore-occupied-parent",
         "restore-partial-commit",
         "restore-ported",
         "restore-rows-held",
         "restore-sibling-dir",
+        "restore-staging",
         "restore-unreadable-stale",
         "rng",
         "run-artifacts",
@@ -950,6 +1303,7 @@
         "run-history-columns",
         "run-history-row-cells",
         "run-id",
+        "run-keys",
         "run-keys-token",
         "run-keys-workspace-files",
         "run-lock",
@@ -957,18 +1311,27 @@
         "run-lock-fs",
         "run-lock-owner",
         "run-lock-recycled.unsafe",
+        "run-option-shapes",
         "run-out-of-fds",
+        "run-outcome-retry-timeout-properties",
         "run-output-coalesce",
+        "run-output-paths",
         "run-own-output-input",
         "run-record-completeness",
         "run-records",
         "run-refusal-stderr",
+        "run-shapes",
+        "run-spaced-value",
+        "run-store",
         "run-tail",
+        "runner",
         "runtime-probe-secret-mask",
         "sandbox-contain",
         "save-index-from-plan",
         "save-lane",
         "save-output-moved-size",
+        "save-output-swapped-link",
+        "scale-graph",
         "scan-tar-bytes",
         "schema-reset-notice",
         "schema-unknown-keys",
@@ -977,11 +1340,14 @@
         "settle-now",
         "shared-store",
         "shared-store-memos",
+        "shell-verdict",
         "shell-verdict-sandbox",
         "shell-verdict-secret-mask",
         "skipped-footer",
         "snapshots-while-running",
+        "spawn-off",
         "sqlite-query-only.unsafe",
+        "stable-keys",
         "staged-once",
         "stale-hit-memo",
         "star-pattern",
@@ -1000,20 +1366,33 @@
         "symlinks-in-repo.unsafe",
         "syscall-repeats.unsafe",
         "taint-properties",
+        "taint-tracker",
+        "tar-numeric-fields",
+        "tar-roundtrip-fuzz",
+        "tar-stream",
+        "task-artifacts",
         "task-glob-bun-1-4-4",
+        "task-graph-properties",
+        "task-hash",
+        "task-hash-derive",
         "task-hash-properties",
         "task-log-buffer",
         "task-outputs-shape",
         "task-platforms",
         "task-policy",
+        "task-save",
+        "task-verb",
         "term-dumb",
         "telemetry-print-region.unsafe",
         "terminal-output",
         "terminal.unsafe",
+        "timeout-exit-race.unsafe",
         "tmpdir-in-inputs",
+        "tmpdir-refusal",
         "tool-not-on-path",
         "trailing-outputs",
         "tracked-strays.unsafe",
+        "tree-states-key",
         "tree-store-layout",
         "tree-store-torn",
         "ui",
@@ -1021,13 +1400,17 @@
         "ulid",
         "umask-read-race",
         "uncached-key-once",
+        "unpassed-env",
         "upstream-input-chain",
+        "upstream-input-moved",
         "upstream-input-scale",
         "upstream-input-window-race",
         "upstream-output-gone-before-save",
+        "upstream-output-moved",
         "user-error-classify",
         "util-hash",
         "util-num",
+        "util-paths",
         "util-procfs",
         "util-settle",
         "util-size",
@@ -1043,21 +1426,30 @@
         "vx-reapi/no-spread-push",
         "wal-checkpointer",
         "wall-clock-step",
+        "warm-outputs",
+        "warm-shell",
         "warn-in-live-frame",
         "watch-affected",
         "watch-all-cached-groups",
+        "watch-claimed-extras",
+        "watch-claimed-files",
         "watch-cycle-clock",
         "watch-edit-before-arm",
         "watch-ignore-submodule",
+        "watch-initial-readiness",
         "watch-judge-extras-link",
         "watch-judge-fifo",
+        "watch-judge-unheard",
         "watch-judge-large-file",
         "watch-judge-label",
+        "watch-judge-properties",
         "watch-judge-retry",
         "watch-loop-dump",
         "watch-loop-retry",
         "watch-one-stream",
         "watch-own-output",
+        "watch-poll-moved-dir",
+        "watch-poll-output-beside-input",
         "watch-pool-close",
         "watch-relock-dependencies",
         "watch-server-blame",
@@ -1120,6 +1512,7 @@
         "conventional-commits.unsafe",
         "core-test-helpers-keyed.unsafe",
         "dependency-licenses.unsafe",
+        "dependency-rules",
         "dependency-spec",
         "doc-class-pins.unsafe",
         "doc-comments-attached.unsafe",
@@ -1133,6 +1526,7 @@
         "examples.live",
         "examples.unsafe",
         "execution-doc-drift",
+        "exit-trap-cleanup.unsafe",
         "exports-referenced.unsafe",
         "features-inventory.unsafe",
         "markdown-anchors",
@@ -1146,6 +1540,7 @@
         "oxlint-skips-node-modules.unsafe",
         "package-boundaries.unsafe",
         "package-readme-keyed.unsafe",
+        "patterns-doc-drift",
         "plugin-env-documented.unsafe",
         "plugin-exports-documented.unsafe",
         "plugin-hooks-doc-drift",
@@ -1186,6 +1581,7 @@
         "turbo-nx-support-flags.unsafe",
         "turbo-nx-wording.unsafe",
         "upgrading-page",
+        "upstream",
         "upstream-ledger.unsafe",
         "vx-lines-coloured",
         "workflow-runner.unsafe",
@@ -1265,19 +1661,19 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 2016,
-        "can": 2016,
-        "of": 2085
+        "pass": 2027,
+        "can": 2027,
+        "of": 2096
       },
       "correctness": {
-        "pass": 1677,
-        "can": 1677,
-        "of": 1738
+        "pass": 1687,
+        "can": 1687,
+        "of": 1748
       },
       "efficiency": {
-        "pass": 339,
-        "can": 339,
-        "of": 347
+        "pass": 340,
+        "can": 340,
+        "of": 348
       },
       "graph": {
         "pass": 289,
@@ -1325,26 +1721,26 @@
         "of": 150
       },
       "watch": {
-        "pass": 127,
-        "can": 127,
-        "of": 127
+        "pass": 138,
+        "can": 138,
+        "of": 138
       }
     },
     "turbo": {
       "all": {
-        "pass": 1345,
-        "can": 1754,
-        "of": 2085
+        "pass": 1348,
+        "can": 1763,
+        "of": 2096
       },
       "correctness": {
-        "pass": 1100,
-        "can": 1426,
-        "of": 1738
+        "pass": 1102,
+        "can": 1434,
+        "of": 1748
       },
       "efficiency": {
-        "pass": 245,
-        "can": 328,
-        "of": 347
+        "pass": 246,
+        "can": 329,
+        "of": 348
       },
       "graph": {
         "pass": 190,
@@ -1392,26 +1788,26 @@
         "of": 150
       },
       "watch": {
-        "pass": 109,
-        "can": 124,
-        "of": 127
+        "pass": 112,
+        "can": 133,
+        "of": 138
       }
     },
     "nx": {
       "all": {
-        "pass": 1386,
-        "can": 1800,
-        "of": 2085
+        "pass": 1388,
+        "can": 1811,
+        "of": 2096
       },
       "correctness": {
-        "pass": 1106,
-        "can": 1460,
-        "of": 1738
+        "pass": 1108,
+        "can": 1470,
+        "of": 1748
       },
       "efficiency": {
         "pass": 280,
-        "can": 340,
-        "of": 347
+        "can": 341,
+        "of": 348
       },
       "graph": {
         "pass": 229,
@@ -1459,26 +1855,26 @@
         "of": 150
       },
       "watch": {
-        "pass": 99,
-        "can": 127,
-        "of": 127
+        "pass": 101,
+        "can": 138,
+        "of": 138
       }
     },
     "vite-task": {
       "all": {
         "pass": 983,
         "can": 1353,
-        "of": 2085
+        "of": 2096
       },
       "correctness": {
         "pass": 825,
         "can": 1136,
-        "of": 1738
+        "of": 1748
       },
       "efficiency": {
         "pass": 158,
         "can": 217,
-        "of": 347
+        "of": 348
       },
       "graph": {
         "pass": 173,
@@ -1528,24 +1924,24 @@
       "watch": {
         "pass": 0,
         "can": 0,
-        "of": 127
+        "of": 138
       }
     },
     "nix": {
       "all": {
         "pass": 1074,
         "can": 1374,
-        "of": 2085
+        "of": 2096
       },
       "correctness": {
         "pass": 924,
         "can": 1182,
-        "of": 1738
+        "of": 1748
       },
       "efficiency": {
         "pass": 150,
         "can": 192,
-        "of": 347
+        "of": 348
       },
       "graph": {
         "pass": 102,
@@ -1595,24 +1991,24 @@
       "watch": {
         "pass": 0,
         "can": 0,
-        "of": 127
+        "of": 138
       }
     },
     "moon": {
       "all": {
         "pass": 1222,
         "can": 1674,
-        "of": 2085
+        "of": 2096
       },
       "correctness": {
         "pass": 976,
         "can": 1379,
-        "of": 1738
+        "of": 1748
       },
       "efficiency": {
         "pass": 246,
         "can": 295,
-        "of": 347
+        "of": 348
       },
       "graph": {
         "pass": 180,
@@ -1662,7 +2058,7 @@
       "watch": {
         "pass": 0,
         "can": 0,
-        "of": 127
+        "of": 138
       }
     }
   },
@@ -55433,6 +55829,423 @@
         "moon": {
           "status": "n/a",
           "detail": "`moon run` runs once: moon has no watch mode."
+        }
+      }
+    },
+    {
+      "id": "watch/linked-folder-replaced-still-watched",
+      "ref": "bi77ra",
+      "category": "watch",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "Edits behind a source link are still heard after the linked folder was replaced",
+      "why": "A generator that clears its folder, or a branch switch, takes the shared folder away and puts another in its place. The link still leads there, so the next save in it changes the build. A watch that listens to the folder that went stays green on the old output until someone restarts it.",
+      "from": [
+        "watch-linked-replaced"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 3,
+          "detail": "phase 2: after 30 s: did not run app#build"
+        },
+        "nx": {
+          "status": "fail",
+          "step": 3,
+          "detail": "phase 2: after 30 s: did not run app#build"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "`vp run` has no watch mode."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build has no watch mode."
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "`moon run` runs once: moon has no watch mode."
+        }
+      }
+    },
+    {
+      "id": "watch/folder-made-again-beside-its-link",
+      "ref": "ywmlji",
+      "category": "watch",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "Edits in a source folder made again are heard when a link beside it leads there",
+      "why": "A project often keeps a `latest` link beside the versions it names. The version folder is generated again, and the next save in it must build as it does without the link. A watch that goes deaf there gives no sign: it says it is watching and serves the old build.",
+      "from": [
+        "watch-linked-replaced"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "`vp run` has no watch mode."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build has no watch mode."
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "`moon run` runs once: moon has no watch mode."
+        }
+      }
+    },
+    {
+      "id": "watch/link-target-made-later-reruns",
+      "ref": "uudsyn",
+      "category": "watch",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "The file a source link leads to is heard when it is made after the watch started",
+      "why": "A package commits a link to a file each developer makes, such as a local config. The watch is already running when they make it. From then on the build reads the file, so making it and editing it are both edits. Unheard, the build keeps the output of the missing file.",
+      "from": [
+        "watch-linked-replaced"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 3,
+          "detail": "phase 2: after 30 s: did not run app#build"
+        },
+        "nx": {
+          "status": "fail",
+          "step": 3,
+          "detail": "phase 2: after 30 s: did not run app#build"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "`vp run` has no watch mode."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build has no watch mode."
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "`moon run` runs once: moon has no watch mode."
+        }
+      }
+    },
+    {
+      "id": "watch/link-inside-a-linked-folder-reruns",
+      "ref": "y3z7wq",
+      "category": "watch",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "An edit is heard behind a link that lies in a linked source folder",
+      "why": "Shared folders are often made of links themselves. The task opens the file through its own folder, so the file is its input however many links lead there. A watch that follows only the first link misses the save, and the output stays on the old text.",
+      "from": [
+        "watch-linked-input"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 3,
+          "detail": "phase 2: after 30 s: did not run app#build"
+        },
+        "nx": {
+          "status": "fail",
+          "step": 3,
+          "detail": "phase 2: after 30 s: did not run app#build"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "`vp run` has no watch mode."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build has no watch mode."
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "`moon run` runs once: moon has no watch mode."
+        }
+      }
+    },
+    {
+      "id": "watch/ignored-link-an-input-names-reruns",
+      "ref": "up91li",
+      "category": "watch",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "Editing the root .env a package links to reruns the task that names it as input",
+      "why": "The package lists `.env` in its inputs, and `.env` is a git-ignored link to the one at the root. An edit of that file changes the build. Whether git tracks the link says nothing about whether the task reads it, and the user saves the file expecting the build to follow.",
+      "from": [
+        "watch-linked-input"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 2,
+          "detail": "phase 2: after 30 s: did not run app#build"
+        },
+        "nx": {
+          "status": "fail",
+          "step": 2,
+          "detail": "phase 2: after 30 s: did not run app#build"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "`vp run` has no watch mode."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build has no watch mode."
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "`moon run` runs once: moon has no watch mode."
+        }
+      }
+    },
+    {
+      "id": "watch/deleted-output-of-an-uncached-task-comes-back",
+      "ref": "gfrz36",
+      "category": "watch",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "A build that reads generated files does not run without one that was deleted",
+      "why": "An uncached generator writes two files and the build reads both. One is deleted while the watch runs, then the build’s own source is saved. Skipping the generator because its sources stand still builds the app without the file, under a green run.",
+      "from": [
+        "watch-reach"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 1,
+          "detail": "phase 3: after 30 s: packages/app/dist/out.txt is \"a2\\ns1\\n\", expected \"a2\\ns1\\ns1\\n\""
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "`vp run` has no watch mode."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build has no watch mode."
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "`moon run` runs once: moon has no watch mode."
+        }
+      }
+    },
+    {
+      "id": "watch/edit-undone-during-the-run-reruns",
+      "ref": "b3pnsk",
+      "category": "watch",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "A task that read an edit undone while it ran runs again",
+      "why": "Saving an edit and undoing it while a test runs is everyday work. The test read the version that is gone, so its result belongs to no file on disk. Without another run the watch shows a pass or a failure for code nobody has.",
+      "from": [
+        "watch-loop-edit-undone"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "fail",
+          "step": 1,
+          "detail": "phase 3: after 30 s: packages/a/seen.txt is \"three\\n\", expected \"two\\n\""
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "`vp run` has no watch mode."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build has no watch mode."
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "`moon run` runs once: moon has no watch mode."
+        }
+      }
+    },
+    {
+      "id": "watch/root-uncached-task-not-rerun-by-a-package-edit",
+      "ref": "ojk0lm",
+      "category": "watch",
+      "kind": "efficiency",
+      "severity": "major",
+      "title": "Saving a file in a package does not run an uncached task of the root again",
+      "why": "A generator at the root reads one schema and is not cached. A save in a package changes nothing it reads. Run again on every save, it makes each cycle of the watch as slow as the generator.",
+      "from": [
+        "watch-reach"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "fail",
+          "step": 1,
+          "detail": "phase 2: ran root#gen, expected it replayed or left out"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "`vp run` has no watch mode."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build has no watch mode."
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "`moon run` runs once: moon has no watch mode."
+        }
+      }
+    },
+    {
+      "id": "watch/library-typo-leaves-server-up",
+      "ref": "0fpey9",
+      "category": "watch",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "A typo in a library does not stop the dev server that uses it",
+      "why": "The library’s build fails for as long as the typo is there. The server still serves the last good build, and picks up the next one itself. A watch that stops it on the failure drops every open page and its state for a mistake that is fixed a second later.",
+      "from": [
+        "held-persistent"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 1,
+          "detail": "phase 3: after 30 s: packages/lib/dist/out.txt is \"lib1\\n\", expected \"lib2\\n\""
+        },
+        "nx": {
+          "status": "fail",
+          "step": 1,
+          "detail": "phase 3: after 30 s: packages/lib/dist/out.txt is \"lib1\\n\", expected \"lib2\\n\""
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "`vp run` has no watch mode. Vite Task has no long-running task it stops when the run ends."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build has no watch mode. A derivation is a build that ends: Nix has no long-running task."
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "`moon run` runs once: moon has no watch mode."
+        }
+      }
+    },
+    {
+      "id": "watch/slow-server-not-restarted-by-edits-elsewhere",
+      "ref": "frdwgi",
+      "category": "watch",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "A dev server still starting is not started again by a save in another package",
+      "why": "A backend can take ten seconds or more to come up. Started from nothing at each save elsewhere, it stays down for as long as the developer keeps working, and nothing says why.",
+      "from": [
+        "watch-ready-interrupt"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "n/a",
+          "detail": "Turborepo does not hold a task until a persistent one prints a ready line."
+        },
+        "nx": {
+          "status": "fail",
+          "step": 1,
+          "detail": "phase 2: after 30 s: packages/lib/dist/out.txt is \"lib1\\n\", expected \"lib2\\n\""
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "`vp run` has no watch mode. Vite Task has no long-running task it stops when the run ends. Vite Task does not hold a task until another prints a ready line."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build has no watch mode. A derivation is a build that ends: Nix has no long-running task. A derivation is a build that ends: nothing waits for a ready line."
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "`moon run` runs once: moon has no watch mode. A `wait` dependency waits for the persistent task to start, never for a line it prints."
+        }
+      }
+    },
+    {
+      "id": "watch/pass-against-an-old-server-is-not-reused",
+      "ref": "fkvept",
+      "category": "watch",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "A test that met the server before it had the new code is run again later",
+      "why": "A watch over a dev server and the tests that ask it runs the tests again after a save. A server that does not reload itself still answers with the old code. Saved as the result for the new code, that answer comes back green on every later run.",
+      "from": [
+        "held-persistent"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "n/a",
+          "detail": "Turborepo does not hold a task until a persistent one prints a ready line."
+        },
+        "nx": {
+          "status": "fail",
+          "step": 1,
+          "detail": "phase 2: after 30 s: did not run app#dev"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "`vp run` has no watch mode. Vite Task has no long-running task it stops when the run ends. Vite Task does not hold a task until another prints a ready line."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build has no watch mode. A derivation is a build that ends: Nix has no long-running task. A derivation is a build that ends: nothing waits for a ready line. nix-build builds the attributes it is named: no filter picks them."
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "`moon run` runs once: moon has no watch mode. A `wait` dependency waits for the persistent task to start, never for a line it prints."
         }
       }
     },

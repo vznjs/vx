@@ -133,7 +133,13 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
     handleSignals: false,
     signal: stop.signal,
     // Its own: the deletes below and each cycle's additions stay off the resolved run's.
-    handoff: { ...resolved.handoff, holdPersistent: true, watch: true, kept: new Map() },
+    handoff: {
+      ...resolved.handoff,
+      holdPersistent: true,
+      watch: true,
+      kept: new Map(),
+      secretAnswers: new Map(),
+    },
   }
   const affected: AffectedScope | undefined =
     resolved.affected === undefined

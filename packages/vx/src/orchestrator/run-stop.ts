@@ -14,7 +14,7 @@
 
 import { killGraceMs, teardownTimeoutMs } from '../util/index.js'
 import { type Logger, warnOf } from '../report/index.js'
-import { hasEnded, onServerExit, takeExitNotes } from './persistent.js'
+import { hasEnded, onServerExit, starting, takeExitNotes } from './persistent.js'
 import {
   forwardedSignal,
   forwardSignals,
@@ -33,6 +33,14 @@ type Child = ReturnType<typeof Bun.spawn>
  * other stop took the unchanged servers down with it, and they restarted.
  */
 export const CYCLE_INTERRUPT = 'vx:cycle-interrupt'
+
+/** As `CYCLE_INTERRUPT`, and a server still starting goes on starting: the edit cannot reach it. */
+export const CYCLE_KEEP_STARTING = 'vx:cycle-keep-starting'
+
+/** Whether an abort is `vx watch` ending one cycle for the next. */
+export function endsCycle(reason: unknown): boolean {
+  return reason === CYCLE_INTERRUPT || reason === CYCLE_KEEP_STARTING
+}
 
 export interface RunStop {
   readonly signal: AbortSignal
@@ -162,7 +170,9 @@ export function runStop(args: {
     // initial watch run is handed none, and its ready servers restarted.
     const ready = new Set(persistentRegistry.values())
     const spare = (c: Child): boolean =>
-      controller.signal.reason === CYCLE_INTERRUPT && ready.has(c)
+      starting.has(c)
+        ? controller.signal.reason === CYCLE_KEEP_STARTING
+        : endsCycle(controller.signal.reason) && ready.has(c)
     aborting = terminateChildren(
       () => [...liveChildren, ...persistentRegistry.values()].filter((c) => !spare(c)),
       forwardedSignal(controller.signal.reason),

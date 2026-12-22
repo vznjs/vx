@@ -26,9 +26,16 @@ describe.skipIf(!available || process.platform !== 'linux')('the scan command go
   })
   afterEach(() => rmSync(tmp, { recursive: true, force: true }))
 
-  it('leaves the sandbox available to the next probe', async () => {
-    const code = `
-      const { existsSync, rmSync } = await import('node:fs')
+  // A cleaned temp folder takes the socat wrapper too: every sandboxed task of
+  // a `vx watch` failed from then on, "socat not executable".
+  it.each([
+    ['the scan command', 'vx-noscan-'],
+    ['all vx keeps in the temp folder', 'vx-'],
+  ])(
+    '%s gone leaves the sandbox available to the next probe',
+    async (_, prefix) => {
+      const code = `
+      const { existsSync, readdirSync, rmSync } = await import('node:fs')
       const path = await import('node:path')
       const { SandboxManager } = await import('@vzn/vx-sandbox/testing')
       const { initSandbox, probeSandbox, resetSandbox } = await import(${JSON.stringify(EXEC)})
@@ -39,27 +46,31 @@ describe.skipIf(!available || process.platform !== 'linux')('the scan command go
       SandboxManager.initialize = real
       // The positive first: the file is there while the run holds it.
       const there = existsSync(command)
-      rmSync(path.dirname(command), { recursive: true, force: true })
+      const tmp = path.dirname(path.dirname(command))
+      for (const name of readdirSync(tmp))
+        if (name.startsWith(${JSON.stringify(prefix)})) rmSync(path.join(tmp, name), { recursive: true })
       await resetSandbox()
       const probe = await probeSandbox()
       await resetSandbox()
       console.log(JSON.stringify({ under: command.startsWith(${JSON.stringify(tmp)}), there, probe }))
     `
-    const proc = Bun.spawn([process.execPath, '-e', code], {
-      cwd: import.meta.dir,
-      env: { ...process.env, TMPDIR: tmp },
-      stdout: 'pipe',
-      stderr: 'pipe',
-    })
-    const [out, err] = await Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
-    ])
-    expect({ exit: await proc.exited, err: err.trim() }).toEqual({ exit: 0, err: '' })
-    expect(JSON.parse(out)).toEqual({
-      under: true,
-      there: true,
-      probe: { available: true, reason: '' },
-    })
-  }, 30_000)
+      const proc = Bun.spawn([process.execPath, '-e', code], {
+        cwd: import.meta.dir,
+        env: { ...process.env, TMPDIR: tmp },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      })
+      const [out, err] = await Promise.all([
+        new Response(proc.stdout).text(),
+        new Response(proc.stderr).text(),
+      ])
+      expect({ exit: await proc.exited, err: err.trim() }).toEqual({ exit: 0, err: '' })
+      expect(JSON.parse(out)).toEqual({
+        under: true,
+        there: true,
+        probe: { available: true, reason: '' },
+      })
+    },
+    30_000,
+  )
 })

@@ -1384,6 +1384,7 @@ export interface HeldServer {
   child: ReturnType<typeof Bun.spawn>
   config: string
   key?: string
+  spared?: true
   out: { bus: EventBus }
   handOver(): void
 }
@@ -1693,6 +1694,7 @@ interface OutcomeBase {
   placement?: OutcomePlacement
   groupUpstream?: readonly TaskOutcome[]
   taintedBy?: string
+  serverOutrun?: true
   runLog?: string
 }
 == type OutcomeCache (src/graph/outcome.ts)

@@ -36,9 +36,9 @@ import {
   makeWatchIgnore,
   shapesWatchedSet,
 } from './watch-filter.js'
-import { CLOSED, realDir, type WatchHandle, WatcherPool } from './watch-fs.js'
+import { CLOSED, LOOK_AGAIN_MS, realDir, type WatchHandle, WatcherPool } from './watch-fs.js'
 import { ChangeJudge } from './watch-judge.js'
-import type { KeptResults } from './watch-kept.js'
+import { deepest, type KeptResults } from './watch-kept.js'
 import { type WatchCycle, watchCycle } from './watch-cycle.js'
 import {
   asTrees,
@@ -652,8 +652,24 @@ class WatchLoop {
       for (const p of own) this.stoppedLast.add(p)
       if (again) return
       this.interruptedBy = label
-      c.interrupt()
+      // A server still starting goes on when the edit cannot reach it: the
+      // next cycle builds the rest and waits on it. A slow one never came up
+      // while its developer kept saving elsewhere.
+      c.interrupt(!this.reachesWaiting(c, changes.changed))
     }, debounceMs())
+  }
+
+  /** Whether an edit is in a project a server still starting is built from, or in none. */
+  private reachesWaiting(c: WatchCycle, changed: readonly string[]): boolean {
+    const names = c.waitingProjects()
+    const byName = new Map(this.watched.map((p) => [p.name, p]))
+    for (const n of names) for (const d of byName.get(n)?.deps ?? []) names.add(d)
+    const byDir = new Map(this.watched.map((p) => [p.dir, p.name]))
+    const dirs = new Set(byDir.keys())
+    return changed.some((f) => {
+      const dir = deepest(f, dirs, this.workspaceRoot)
+      return dir === undefined || names.has(byDir.get(dir)!)
+    })
   }
 
   /** The project directories of the servers the last cycle left running and of those the cycle under way started. */
@@ -1409,6 +1425,8 @@ class WatchLoop {
       if (this.linkArms.has(key)) continue
       try {
         const held = dir ? target : path.dirname(target)
+        // Before the arm: one replaced between the two is found replaced later.
+        const id = inodeOf(held) ?? ''
         const handle = this.arm(held, dir, (filename) => {
           if (!dir && filename !== name) return
           // A declared output behind it is no input (cache/linked-inputs.ts):
@@ -1420,7 +1438,7 @@ class WatchLoop {
           this.trigger(label, link)
         })
         this.linkArms.set(key, { link, label, target, held, handle })
-        this.armedAs.set(held, inodeOf(held) ?? '')
+        this.armedAs.set(held, id)
         // One heard and not judged yet is an edit: recorded here it read as seen.
         if (!this.changes.pending.has(link)) this.changes.seed(link)
       } catch (err) {
@@ -1436,7 +1454,9 @@ class WatchLoop {
     away: Iterable<{ link: string; label: string; target: string }>,
   ): void {
     const above = new Map<string, Map<string, { id: string; links: Map<string, string> }>>()
-    const climb = (link: string, label: string, from: string): void => {
+    // `was`: the folder at `from` as the links were read. Asked again here, one
+    // that came meanwhile read as known, and nothing armed it.
+    const climb = (link: string, label: string, from: string, was: string): void => {
       // Up to the first folder that holds the workspace too: one that moves takes both.
       for (let at = from; !(this.realRoot + path.sep).startsWith(at + path.sep);) {
         const dir = path.dirname(at)
@@ -1445,14 +1465,17 @@ class WatchLoop {
         above.set(dir, names)
         const name = path.basename(at)
         const child = names.get(name) ?? { id: inodeOf(at) ?? '', links: new Map<string, string>() }
+        if (at === from) child.id = was
         names.set(name, child)
         child.links.set(link, label)
         at = dir
       }
     }
-    for (const { link, label, target, dir } of here)
-      climb(link, label, dir ? target : path.dirname(target))
-    for (const { link, label, target } of away) climb(link, label, target)
+    for (const { link, label, target, dir } of here) {
+      const held = dir ? target : path.dirname(target)
+      climb(link, label, held, this.armedAs.get(held) ?? '')
+    }
+    for (const { link, label, target } of away) climb(link, label, target, '')
     this.aboveLinks = above
     const streamed = (dir: string): boolean =>
       this.inStream(path.join(this.workspaceRoot, path.relative(this.realRoot, dir)))
@@ -1483,7 +1506,10 @@ class WatchLoop {
 
   private aboveLinkEvent(dir: string, name: string): void {
     const child = this.aboveLinks.get(dir)?.get(name)
-    if (child === undefined || child.id === (inodeOf(path.join(dir, name)) ?? '')) return
+    const id = inodeOf(path.join(dir, name)) ?? ''
+    if (child === undefined || child.id === id || this.stop.aborted) return
+    // Made again just after it went sends no second event (`LOOK_AGAIN_MS`).
+    if (id === '') setTimeout(() => this.aboveLinkEvent(dir, name), LOOK_AGAIN_MS).unref()
     for (const [link, label] of child.links) this.trigger(label, link)
     // Now, not at the next re-read: an edit in the new folder comes any moment.
     this.armLinks()

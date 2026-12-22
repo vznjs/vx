@@ -356,8 +356,8 @@ export function armWatcher(
   return { watcher, ready }
 }
 
-/** How long after a name went a tree watcher looks at it again (`lookAgain`). */
-const LOOK_AGAIN_MS = 50
+/** How long after a name went it is looked at again (`lookAgain`). */
+export const LOOK_AGAIN_MS = 50
 
 /**
  * A recursive watch on Linux, built from one non-recursive watch per

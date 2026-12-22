@@ -32,12 +32,17 @@ import { expandGroupUpstream } from './upstream.js'
 export function keepsOutcome(o: TaskOutcome): boolean {
   const { node } = o
   if (isGroupTask(node) || node.config.exec?.persistent !== undefined) return false
-  if (o.hash === undefined || o.taintedBy !== undefined || o.attempts?.flaky !== undefined)
+  const outrun = o.serverOutrun === true
+  if (
+    o.hash === undefined ||
+    (o.taintedBy !== undefined && !outrun) ||
+    o.attempts?.flaky !== undefined
+  )
     return false
   const c = o.cache
   if (c?.unkeyed === true || c?.keylessBy !== undefined || c?.driftedInput !== undefined)
     return false
-  if (o.status === 'success') return node.config.cache !== true || c?.off === true
+  if (o.status === 'success') return node.config.cache !== true || c?.off === true || outrun
   return (
     o.status === 'failed' &&
     o.timedOut !== true &&
@@ -47,6 +52,11 @@ export function keepsOutcome(o: TaskOutcome): boolean {
     !isKeyFailed(o) &&
     outputsFailedOf(o) === undefined
   )
+}
+
+/** A cached pass not saved only because the server it met is older than its key: its key alone says when it runs. */
+export function keptByKey(o: TaskOutcome): boolean {
+  return o.serverOutrun === true && o.status === 'success' && o.node.config.cache === true
 }
 
 /**
@@ -102,8 +112,17 @@ export async function keptOutcome(
   startNs: bigint,
 ): Promise<TaskOutcome | undefined> {
   const last = args.run.kept?.get(args.node.id)
-  if (last === undefined || last.hash !== hash || expandGroupUpstream(args.upstream).some(ranHere))
-    return undefined
+  if (last === undefined || last.hash !== hash) return undefined
+  let upstream = expandGroupUpstream(args.upstream)
+  if (keptByKey(last)) {
+    // Saved, it would be a hit whatever uncached task ran again below it. Not
+    // once the server it met is replaced, nor when a cached one below it ran.
+    if (args.taintedUpstream !== true) return undefined
+    upstream = upstream.filter(
+      ({ node: { config } }) => config.cache === true || config.exec?.persistent !== undefined,
+    )
+  }
+  if (upstream.some(ranHere)) return undefined
   // A pass whose outputs were deleted since is not the same files on disk:
   // kept, it left them gone and its dependant read nothing.
   if (last.status === 'success' && policy.outputs.length + policy.wsOutputs.length > 0) {
