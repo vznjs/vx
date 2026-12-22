@@ -17,7 +17,7 @@ that owns its rows.
 ```ts
 // The index's schema. A mismatch drops and recreates the index: no
 // migrations, so any change to what it stores bumps this.
-export const SCHEMA_VERSION = 'v61'
+export const SCHEMA_VERSION = 'v62'
 // Every table; `store` names the schema holding the entry tables ('main'
 // when one cache.db holds everything, 'store' for the attached shared store).
 export function createTables(db: Database, store?: 'main' | 'store'): void
@@ -47,7 +47,25 @@ export function isIndexLocked(err: unknown): boolean
 export const SQLITE_FCNTL_PERSIST_WAL = 10
 ```
 
+## `src/index-db/key-rows.ts` — a key's components, its long file list shared
+
+```ts
+export type KeyRow = readonly [kind: string, name: string, hash: string]
+// Splits sorted components into the row's own text and, from 64 files on, the
+// file list every key over the same files shares.
+export function splitKeyRows(
+  components: readonly { kind: string; name: string; hash: string }[],
+): KeptKeyRows & { list: string | null }
+// Keeps a list where its table lacks it; the caller writes the row.
+export class KeyRowWriter {
+  keep(components: readonly { kind: string; name: string; hash: string }[]): KeptKeyRows
+}
+// Both parts read back as one sorted list.
+export function joinKeyRows(components: string, list: Uint8Array | null): KeyRow[]
+```
+
 ### Tests
 
+`tests/key-rows.test.ts`;
 `tests/caching-doc-drift.test.ts` holds caching.md's table list to the DDL;
 and `tests/info-corrupt-index.test.ts`.

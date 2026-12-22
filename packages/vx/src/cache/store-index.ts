@@ -8,6 +8,7 @@ import {
   createArtifactTables,
   createTables,
   inHashes,
+  KeyRowWriter,
   lazyStatement,
   SQLITE_FCNTL_PERSIST_WAL,
   unreadableIndex,
@@ -149,6 +150,7 @@ function cantOpenIndex(dbFile: string, err: unknown): UserError | undefined {
 /** The tables a store holds: dropped from a workspace index that held them itself. */
 const STORE_TABLES = [
   'entry_inputs',
+  'file_lists',
   'output_files',
   'entry_stdout',
   'task_durations',
@@ -281,6 +283,7 @@ export class StoreIndex {
   /** The checkpoint thread: `armed` until a save commits (`checkpointOffThread`). */
   checkpoints: 'armed' | WalCheckpointer | undefined
   readonly insertEntryInput: ReturnType<Database['prepare']>
+  readonly entryKeyRows: KeyRowWriter
   /** The per-file (mtime, size) → blob-OID memo behind `hashFile`. */
   readonly files: FileHashStore
   /** The memos a task's key and hit read, over `files`, `folds` and `outputs`. */
@@ -481,7 +484,7 @@ export class StoreIndex {
             // resolve to an attached store's.
             if (found !== undefined) {
               this.db.exec(
-                'DROP TABLE IF EXISTS main.entries; DROP TABLE IF EXISTS main.runs; DROP TABLE IF EXISTS main.run_hits; DROP TABLE IF EXISTS main.hit_keys; DROP TABLE IF EXISTS main.file_hashes; DROP TABLE IF EXISTS main.blob_sizes; DROP TABLE IF EXISTS main.blob_verdicts; DROP TABLE IF EXISTS main.output_files; DROP TABLE IF EXISTS main.output_stamps; DROP TABLE IF EXISTS main.invocations; DROP TABLE IF EXISTS main.run_task_inputs; DROP TABLE IF EXISTS main.entry_inputs; DROP TABLE IF EXISTS main.config_evals; DROP TABLE IF EXISTS main.config_closures; DROP TABLE IF EXISTS main.output_dirs; DROP TABLE IF EXISTS main.entry_stdout; DROP TABLE IF EXISTS main.task_durations; DROP TABLE IF EXISTS main.plugin_blobs; DROP TABLE IF EXISTS main.task_outcomes; DROP TABLE IF EXISTS main.store_meta; DROP TABLE IF EXISTS main.fold_memo; DROP TABLE IF EXISTS main.remote_hits; DROP TABLE IF EXISTS main.steps; DROP TABLE IF EXISTS main.warnings; DROP TABLE IF EXISTS main.failures; DROP TABLE IF EXISTS main.lockfile_memos; DROP TABLE IF EXISTS main.run_ids; DROP TABLE IF EXISTS main.key_inputs;',
+                'DROP TABLE IF EXISTS main.entries; DROP TABLE IF EXISTS main.runs; DROP TABLE IF EXISTS main.run_hits; DROP TABLE IF EXISTS main.hit_keys; DROP TABLE IF EXISTS main.file_hashes; DROP TABLE IF EXISTS main.blob_sizes; DROP TABLE IF EXISTS main.blob_verdicts; DROP TABLE IF EXISTS main.output_files; DROP TABLE IF EXISTS main.output_stamps; DROP TABLE IF EXISTS main.invocations; DROP TABLE IF EXISTS main.run_task_inputs; DROP TABLE IF EXISTS main.entry_inputs; DROP TABLE IF EXISTS main.config_evals; DROP TABLE IF EXISTS main.config_closures; DROP TABLE IF EXISTS main.output_dirs; DROP TABLE IF EXISTS main.entry_stdout; DROP TABLE IF EXISTS main.task_durations; DROP TABLE IF EXISTS main.plugin_blobs; DROP TABLE IF EXISTS main.task_outcomes; DROP TABLE IF EXISTS main.store_meta; DROP TABLE IF EXISTS main.fold_memo; DROP TABLE IF EXISTS main.remote_hits; DROP TABLE IF EXISTS main.steps; DROP TABLE IF EXISTS main.warnings; DROP TABLE IF EXISTS main.failures; DROP TABLE IF EXISTS main.lockfile_memos; DROP TABLE IF EXISTS main.run_ids; DROP TABLE IF EXISTS main.key_inputs; DROP TABLE IF EXISTS main.key_file_lists; DROP TABLE IF EXISTS main.file_lists;',
               )
             }
             // The tables land under the stamp's write lock: made after it,
@@ -654,10 +657,11 @@ export class StoreIndex {
     this.insertEntryInput = lazyStatement(
       this.db,
       `
-      INSERT OR IGNORE INTO entry_inputs(entry_hash, components)
-      VALUES (?, ?)
+      INSERT OR IGNORE INTO entry_inputs(entry_hash, components, files)
+      VALUES (?, ?, ?)
     `,
     )
+    this.entryKeyRows = new KeyRowWriter(this.db, 'file_lists')
     // The slices: each owns its statements over this handle and its tables; the
     // schema above declares every table.
     this.files = new FileHashStore(

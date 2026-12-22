@@ -206,15 +206,18 @@ async function pruneIndex(
   // them and evict real entries for them. Past the grace window they are
   // dropped.
   const { phantoms, stale, rows, inline } = await phantomRows(ix)
-  const sizes = new Map(rows.map((r) => [r.hash, r.size_bytes]))
+  const held = maxBytes === undefined ? undefined : indexBytes(ix)
   const picked = pickVictims(
-    rows.filter((r) => !phantoms.has(r.hash)),
+    rows
+      .filter((r) => !phantoms.has(r.hash))
+      .map((r) => ({ ...r, size_bytes: r.size_bytes + (held?.get(r.hash) ?? 0) })),
     await scanOrphans(ix),
     {
       ...(olderThanMs !== undefined ? { olderThanMs } : {}),
       ...(maxBytes !== undefined ? { maxBytes } : {}),
     },
   )
+  const sizes = new Map(rows.map((r) => [r.hash, r.size_bytes + (held?.get(r.hash) ?? 0)]))
   const victims = picked.hashes
   let { bytesFreed } = picked
   let orphanBytes = 0
@@ -250,6 +253,9 @@ async function pruneIndex(
       ix.db.prepare(`DELETE FROM artifacts WHERE hash ${test}`).run(...params)
       recordEntryPasses(ix.db, rows)
       ix.db.prepare(`DELETE FROM entries WHERE hash ${test}`).run(...params)
+      ix.db.exec(
+        'DELETE FROM file_lists WHERE hash NOT IN (SELECT files FROM entry_inputs WHERE files IS NOT NULL)',
+      )
       ix.outputs.forget(rows)
     })
     try {
@@ -297,6 +303,29 @@ async function pruneIndex(
   releaseFreePages(ix, 'main')
   if (ix.storeDir !== undefined) releaseFreePages(ix, 'store')
   return { ...result, historyRows, historyBytes: Math.max(0, before - sizeOf(files)) }
+}
+
+/**
+ * What each entry's shared file list takes in the index, for `--max-size`. A
+ * list goes with its last entry, so its bytes are the newest-used one's.
+ */
+function indexBytes(ix: StoreIndex): Map<string, number> {
+  const held = new Map<string, number>()
+  const rows = ix.db
+    .prepare(
+      `SELECT i.entry_hash AS hash, i.files AS list, l.bytes
+       FROM entry_inputs i JOIN entries e ON e.hash = i.entry_hash
+         JOIN (SELECT hash, length(files) AS bytes FROM file_lists) l ON l.hash = i.files
+       ORDER BY e.accessed_at DESC, e.rowid DESC`,
+    )
+    .all() as Array<{ hash: string; list: string; bytes: number }>
+  const seen = new Set<string>()
+  for (const r of rows) {
+    if (seen.has(r.list)) continue
+    seen.add(r.list)
+    held.set(r.hash, r.bytes)
+  }
+  return held
 }
 
 /** Each hash whose artifact this user could not remove, with its path. */

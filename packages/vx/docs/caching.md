@@ -2415,7 +2415,7 @@ keep). The artifacts stay: each is indexed again from its own bytes
 when its task next asks for its key (below).
 
 ```sql
--- src/index-db/schema.ts (SCHEMA_VERSION = 'v61')
+-- src/index-db/schema.ts (SCHEMA_VERSION = 'v62')
 -- With a shared store, entries, entry_stdout, output_files, entry_inputs,
 -- store_meta, task_durations, task_outcomes, blob_sizes, plugin_blobs and remote_hits live in its store.db, attached as `store`; the rest is
 -- the workspace's cache.db. A named cache dir holds all of them.
@@ -2749,11 +2749,24 @@ CREATE TABLE lockfile_memos (
 CREATE TABLE entry_inputs (
   entry_hash TEXT PRIMARY KEY,       -- == entries.hash / runs.hash
   components TEXT NOT NULL,          -- JSON [[kind, name, hash], …] in (kind, name) code-unit order
+  files      TEXT,                   -- v62: file_lists.hash of its files; NULL: in components
   FOREIGN KEY (entry_hash) REFERENCES entries(hash) ON DELETE CASCADE
 );
 -- kind: file|env|runtime|ws-runtime|upstream|package|config|forward|workspace|plugin|format
 -- name: file: workspace-rel path; env: var name; upstream: task id; …
 -- hash: env|runtime|ws-runtime|forward|plugin: xxh3hex(salt + value); an unset env var: 'unset'
+
+-- v62: a list of 64 or more input files, kept once for every entry keyed on
+-- it: a zstd frame of JSON [[name, hash], …]. A clean drops a list with its
+-- last entry, and `--max-size` counts it. The same for key_inputs: key_file_lists.
+CREATE TABLE file_lists (
+  hash  TEXT PRIMARY KEY,
+  files BLOB NOT NULL
+);
+CREATE TABLE key_file_lists (
+  hash  TEXT PRIMARY KEY,
+  files BLOB NOT NULL
+);
 
 -- v60: an uncached run's key components, encoded as entry_inputs'. No
 -- entry holds them, so they live beside the run history and go with it
@@ -2761,7 +2774,8 @@ CREATE TABLE entry_inputs (
 CREATE TABLE key_inputs (
   hash        TEXT PRIMARY KEY,      -- == runs.hash of an uncached run
   components  TEXT NOT NULL,         -- as entry_inputs.components
-  recorded_at INTEGER NOT NULL
+  recorded_at INTEGER NOT NULL,
+  files       TEXT                   -- v62: key_file_lists.hash, or NULL
 );
 
 -- v32: what belongs to the entries, not to one workspace: 'value_salt',
@@ -3056,6 +3070,10 @@ breaking footer).
 
 ### History
 
+- **`SCHEMA_VERSION` v61 → v62** (2026-12-22), `CACHE_VERSION` unmoved:
+  a long list of input files is kept once (`file_lists`), not in every
+  entry's key row: 100 tasks over 2,000 files grew the index by 19.5 MB
+  an edit. The index resets once.
 - **`SCHEMA_VERSION` v60 → v61** (2026-12-21), `CACHE_VERSION` unmoved:
   `runs` gained `allowed`, a failure `exec.allowFailures` allowed, so
   `vx last` shows it amber and names no rerun for it. The index resets

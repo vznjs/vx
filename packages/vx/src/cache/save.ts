@@ -58,23 +58,14 @@ import {
 /** SQLite's own default, back on a connection whose checkpoint thread failed. */
 const WAL_AUTOCHECKPOINT = 1000
 
-/**
- * An entry's key components as its one `entry_inputs` row: JSON `[kind, name,
- * hash]` triples in (kind, name) order, the first of a repeat kept.
- */
-export function encodeEntryInputs(components: readonly TaskInputComponent[]): string {
-  const byId = new Map<string, TaskInputComponent>()
-  for (const c of components) {
-    const id = `${c.kind}\0${c.name}`
-    if (!byId.has(id)) byId.set(id, c)
-  }
-  const ids = [...byId.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
-  return JSON.stringify(
-    ids.map((id) => {
-      const c = byId.get(id)!
-      return [c.kind, c.name, c.hash]
-    }),
-  )
+/** An entry's key components as its one `entry_inputs` row (`key-rows.ts`). */
+function insertInputs(
+  ix: StoreIndex,
+  hash: string,
+  components: readonly TaskInputComponent[],
+): void {
+  const kept = ix.entryKeyRows.keep(components)
+  ix.insertEntryInput.run(hash, kept.components, kept.files)
 }
 
 /** The lstats `treeBytes` has in flight at once. */
@@ -278,7 +269,7 @@ export function recordInputs(
   components: readonly TaskInputComponent[],
 ): void {
   if (!ix.write || components.length === 0) return
-  ix.insertEntryInput.run(hash, encodeEntryInputs(components))
+  ix.db.transaction(() => insertInputs(ix, hash, components)).immediate()
 }
 
 export function localWritesEnabled(ix: StoreIndex): boolean {
@@ -813,7 +804,6 @@ export async function writeArtifactAndIndex(
   const deleteStdout = ix.deleteStdout
   const outputs = ix.outputs
   let outputBytes = 0
-  const insertEntryInput = ix.insertEntryInput
   const inputComponents = meta.inputComponents
   // The artifact goes live INSIDE the IMMEDIATE write transaction: renamed
   // first and indexed after, a failed commit left bytes beside the previous
@@ -890,7 +880,7 @@ export async function writeArtifactAndIndex(
     // INSERT OR IGNORE: identical inputs derive this same hash, so a
     // re-save's row is identical — keep the first, skip the rest.
     if (inputComponents !== undefined && inputComponents.length > 0) {
-      insertEntryInput.run(hash, encodeEntryInputs(inputComponents))
+      insertInputs(ix, hash, inputComponents)
     }
   }
   const endTx = span('save: index tx')

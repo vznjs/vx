@@ -1,6 +1,7 @@
 // Module contract. cache.db: one schema, shared by the store (cache), the
 // memos (memo) and the run history (history). Below all three, so none of
 // them reaches another for the tables they share.
+export { joinKeyRows, KeyRowWriter } from './key-rows.js'
 export {
   closeDb,
   createArtifactTables,
