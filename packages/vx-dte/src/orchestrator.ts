@@ -336,6 +336,8 @@ export class Orchestrator extends RunReport<Worker> {
   private readonly sharedAs = new Map<string, string>()
   /** The copy of each key the run took, this machine's or its worker's (`DepOrder.copy`). */
   private readonly copies = new Map<string, string>()
+  /** No remote: the machines share one store, whose copy each one's save replaces, so no copy is asked by name. */
+  private oneStore = false
   /** Keys a worker could not read, sent again over the remotes' copy: once each, whether one reached a remote. */
   private readonly resent = new Map<string, Promise<boolean>>()
   /** Tasks whose files are still coming to this machine after they ended (`trail`); settled, never rejected. */
@@ -674,7 +676,8 @@ export class Orchestrator extends RunReport<Worker> {
       (f) => {
         // Said before a worker is waited for: the run found out at its end,
         // once per task, with every task run.
-        if (held === undefined && f.remote === false) this.warn(NO_REMOTE)
+        this.oneStore = f.remote === false
+        if (held === undefined && this.oneStore) this.warn(NO_REMOTE)
         if ((f.expiresAt === undefined && !short) || this.ended) return
         const left = (f.expiresAt ?? Infinity) - Date.now()
         this.relend = setTimeout(
@@ -1706,7 +1709,7 @@ export class Orchestrator extends RunReport<Worker> {
         if (d === undefined || key === undefined) continue
         a.has.add(id)
         const as = this.sharedAs.get(key) ?? key
-        const copy = this.copies.get(key)
+        const copy = this.oneStore ? undefined : this.copies.get(key)
         deps.push({
           task: id,
           key: as,

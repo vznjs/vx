@@ -4054,6 +4054,26 @@ it('names the copy it took to each worker, and hands on its own where the remote
   }
 })
 
+// The run's own save of a worker's build replaced it in the folder both use:
+// the next worker found another copy there than named, and the run failed.
+it('names no copy where the run has no remote', async () => {
+  const d = node('d')
+  d[1].config = { ...d[1].config, outputs: { files: ['dist/**'] }, cache: true }
+  const h = await harness(new Map([d, node('t', ['d'])]), undefined, undefined, (id) =>
+    id === 'd' ? 'k-d' : undefined,
+  )
+  h.cache.facts = { refs: [], lent: {}, remote: false }
+  h.store.artifacts.copyOf = async (k) => `copy of ${k}`
+  try {
+    const a = await h.worker(1)
+    void h.o.execute(h.req('t'))
+    expect(await a.batches()).toEqual([['t']])
+    expect(a.orders[0]!.deps.map((d) => [d.key, d.copy])).toEqual([['k-d', undefined]])
+  } finally {
+    await h.stop()
+  }
+})
+
 // A worker ended its task and held it no more while this machine sent a
 // dependency it could not read again, longer than a lease: the lease
 // ending meanwhile called the worker faulty and gave the task to another.
