@@ -28,4 +28,7 @@ jobs:
           T 200 python3 mac-escape.py /Users/runner/vxsrc
           T 150 python3 macdup.py /Users/runner/vxsrc
           T 60 bun mac-fence.mjs
+          python3 mac-write-reads.py /Users/runner/vxsrc
+          T 300 python3 mac-own.py /Users/runner/vxsrc
+          T 100 python3 mac-list.py /Users/runner/vxsrc
         env: { GITHUB_ACTIONS: '', CI: '' }
