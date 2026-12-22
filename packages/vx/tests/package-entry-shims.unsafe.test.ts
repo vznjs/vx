@@ -41,7 +41,8 @@ describe('root entry shims for compiled binaries', () => {
       // subpath, never a name: the one subpath dir core ever had (`plugins`)
       // was still being published by name two days after it was deleted.
       for (const sub of Object.keys(manifest.exports)) {
-        if (sub === '.') continue
+        // Data is served by the exports map alone; a shim stands for a module.
+        if (sub === '.' || sub === './package.json' || sub === './schemas/*') continue
         const twin = path.join(PACKAGES, pkg, sub, 'index.ts')
         expect({ sub, present: await Bun.file(twin).exists() }).toEqual({ sub, present: true })
         expect({ sub, files: manifest.files }).toEqual({

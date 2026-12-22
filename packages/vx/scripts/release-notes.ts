@@ -99,14 +99,19 @@ export const postPath = (version: string): string =>
 
 /**
  * A release post as a GitHub release body: its title as the heading,
- * the frontmatter dropped, site-relative links made absolute, and a
+ * the frontmatter dropped, site-relative and section links made absolute, and a
  * link back to the post.
  */
 export function postNotes(post: string, version: string): string {
   const m = /^---\n([\s\S]*?)\n---\n/.exec(post)
   const title = m ? /^title: '?(.*?)'?$/m.exec(m[1]!)?.[1]?.replaceAll("''", "'") : undefined
-  const body = (m ? post.slice(m[0].length) : post).trim().replaceAll('](../../', `](${SITE}`)
   const url = `${SITE}releases/vx-${version.replaceAll('.', '-')}/`
+  // GitHub gives a release's headings no id, so a `#section` link did
+  // nothing there: it opens the section on the site.
+  const body = (m ? post.slice(m[0].length) : post)
+    .trim()
+    .replaceAll('](../../', `](${SITE}`)
+    .replaceAll('](#', `](${url}#`)
   return `${title ? `# ${title}\n\n` : ''}${body}\n\n[Read it on the site](${url})\n`
 }
 

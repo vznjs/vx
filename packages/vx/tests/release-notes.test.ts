@@ -113,7 +113,7 @@ describe('postNotes', () => {
       [
         '# A core that knows no language',
         '',
-        'Intro. See [CI](https://vznjs.github.io/vx/guides/ci/#lock) and [below](#breaking-changes).',
+        'Intro. See [CI](https://vznjs.github.io/vx/guides/ci/#lock) and [below](https://vznjs.github.io/vx/releases/vx-0-0-637/#breaking-changes).',
         '',
         '[Read it on the site](https://vznjs.github.io/vx/releases/vx-0-0-637/)',
         '',
