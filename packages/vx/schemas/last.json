@@ -282,7 +282,7 @@
                         "properties": {
                           "kind": {
                             "type": "string",
-                            "description": "files, env, runtime, upstream, …"
+                            "description": "file, linked, env, runtime, ws-runtime, upstream, config, forward, plugin, platform or format"
                           },
                           "name": {
                             "type": "string",
@@ -569,7 +569,10 @@
         "startedAt": { "type": "integer", "description": "epoch ms" },
         "endedAt": { "type": "integer", "description": "epoch ms" },
         "totalDurationMs": { "type": "number", "description": "wall time of the run" },
-        "taskCount": { "type": "integer", "description": "tasks it reached" },
+        "taskCount": {
+          "type": "integer",
+          "description": "tasks that ended by themselves; add abortedCount for the footer's total"
+        },
         "failedCount": { "type": "integer", "description": "tasks that failed" },
         "hitCount": { "type": "integer", "description": "cache hits, local and remote" },
         "hitLocalCount": { "type": "integer", "description": "hits from the local cache" },
@@ -588,7 +591,7 @@
         },
         "abortedCount": {
           "type": "integer",
-          "description": "tasks a stop or --fail-fast killed once started: counted by the footer, with no row in tasks"
+          "description": "tasks a stop or --fail-fast killed once started; each has its row in tasks"
         },
         "exitOk": { "type": "boolean", "description": "the run exited 0" },
         "commitSha": {
@@ -756,7 +759,7 @@
         "forwarded": { "type": "boolean", "description": "it ran with the args after --" },
         "inputMoved": {
           "type": "string",
-          "description": "on a row failed by inputStability.severity 'error': the input that changed during the run"
+          "description": "on a row failed by inputs.stability.severity 'error': the input that changed during the run"
         },
         "attempts": {
           "type": ["integer", "null"],

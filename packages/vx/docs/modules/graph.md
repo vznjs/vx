@@ -652,6 +652,8 @@ export interface ScheduleOptions {
   restoreTier?: ReadonlySet<string>
   /** Servers held until the caller adds their remote-hit dependants to `restoreTier` (the ids it added). */
   heldServers?: ReadonlyMap<string, Promise<readonly string[]>>
+  /** Asked of a hit restored before its deps ended, once they all have: a dep may have written over it. */
+  beforeRelease?: (node: TaskNode) => Promise<void> | undefined
   /** Pool for tasks placed on an executor with its own capacity; undefined = the local pool. */
   poolOf?: (id: string) => { name: string; capacity: number } | undefined
   /** Admission over the worker count for local exec-tier tasks; `false` parks the task. */
@@ -769,7 +771,7 @@ idle were each remote key a hit, and asks the remote for the keys above
 it).
 
 A run counts dependents once: the `most-work` baseline is also every
-row's `blocks`, groups counted as the scheduler counts them, and the
+row's `blocks` (groups count for nothing in either), and the
 orchestrator remembers it with the graph (`graphCounts`, keyed by the graph
 token and the node ids). A second count for the rows alone was a pass of
 its own (2026-10-29). `prepareRun` takes it while git's blob-size check
@@ -783,10 +785,7 @@ browser (through `private/vx-bench/schedule-policy.ts`), and
 when they load:
 
 ```ts
-export function computeReverseDepCount(
-  nodes: ReadonlyMap<string, TaskNode>,
-  counted?: ReadonlyMap<string, unknown>,
-): Map<string, number> // also the live region's waiting order; `counted` limits the dependents counted (the exec tier)
+export function computeReverseDepCount(nodes: ReadonlyMap<string, TaskNode>): Map<string, number> // also the live region's waiting order; groups count for nothing
 export function tieredReverseDepCount(
   nodes: Map<string, TaskNode>,
   restoreTier: ReadonlySet<string>,

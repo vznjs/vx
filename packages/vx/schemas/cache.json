@@ -31,7 +31,7 @@
         },
         "historyRows": {
           "type": "integer",
-          "description": "run history and hash-memo rows older than 30 days, dropped; absent on a dry run or when none was"
+          "description": "run history and hash-memo rows older than history.retention (30 days by default), dropped; absent on a dry run or when none was"
         },
         "historyBytes": {
           "type": "integer",

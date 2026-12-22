@@ -25,22 +25,25 @@
 // Linux the entry carries the start time, so a reused pid or a zombie holder
 // is stale too. When the lock cannot be made or read for any reason but held,
 // the run says so once and proceeds unlocked: a courtesy between runs, and
-// refusing would be worse than the race. Machines sharing a workspace over a
-// network file system, or shells with different `TMPDIR`, do not share it.
-// Under the workspace it would outlive a reboot, and off Linux a reused pid
-// would read as live for good.
+// refusing would be worse than the race. Under the workspace it would outlive
+// a reboot, and off Linux a reused pid would read as live for good.
+//
+// A shell with another `TMPDIR` (`nix develop`, a dev container on the same
+// checkout) does not see it, and its clean emptied an output folder this run
+// was filling: the half was saved under the right key. So a run also holds
+// SQLite's lock on `.vx/tmp/run.lock` (`holdWorkspace`).
 //
 // Runs inside ONE process share the lock: an embedder running two at once
 // coordinates them itself (`RunOptions.inflight`). The first takes it, the
 // last to release leaves it.
 
-import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { rmdirSync, rmSync, unlinkSync } from 'node:fs'
 import { mkdir, readdir, readFile, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { Database } from 'bun:sqlite'
-import { VX_RUN_TASK_ENV, VX_RUN_WORKSPACE_ENV } from '../exec/index.js'
+import { outerRunEnded, VX_RUN_TASK_ENV, VX_RUN_WORKSPACE_ENV } from '../exec/index.js'
 import {
   ignoreDir,
   isTmpdirRefusal,
@@ -377,6 +380,58 @@ async function leave(lockDir: string, entry: string): Promise<void> {
   await rmdir(lockDir).catch(() => {})
 }
 
+/** This process's hold in each workspace, by file, with the lock directory it was taken under. */
+const workspaceHolds = new Map<string, { db: Database; lockDir: string }>()
+
+/**
+ * The second hold, in the workspace itself: SQLite's lock on an empty file.
+ * It is the kernel's, so it dies with its holder and names no pid. One that
+ * cannot be taken (a read-only checkout, a file system with no locks) is no
+ * hold. Resolves to whether it waited.
+ */
+async function holdWorkspace(
+  workspaceRoot: string,
+  lockDir: string,
+  started: number,
+  opts: RunLockOptions,
+): Promise<boolean> {
+  const dir = path.join(workspaceRoot, '.vx', 'tmp')
+  const file = path.join(dir, 'run.lock')
+  let said = false
+  for (let waited = false; ; waited = true) {
+    if (opts.signal?.aborted === true || workspaceHolds.has(file)) return waited
+    let db: Database | undefined
+    try {
+      if (!existsSync(file)) {
+        mkdirSync(dir, { recursive: true })
+        ignoreDir(dir)
+      }
+      db = new Database(file)
+      db.exec('PRAGMA busy_timeout = 0')
+      db.exec('BEGIN EXCLUSIVE')
+      workspaceHolds.set(file, { db, lockDir })
+      return waited
+    } catch (err) {
+      db?.close()
+      if ((err as { code?: string }).code !== 'SQLITE_BUSY') return waited
+    }
+    if (!said && Date.now() - started >= SAY_AFTER_MS) {
+      said = true
+      ;(opts.wait ?? opts.log)('[vx] waiting for another vx run on this workspace to finish…')
+    }
+    await Bun.sleep(POLL_MS)
+  }
+}
+
+/** Closes what `holdWorkspace` took under `lockDir`. */
+function leaveWorkspace(lockDir: string): void {
+  for (const [file, hold] of workspaceHolds)
+    if (hold.lockDir === lockDir) {
+      hold.db.close()
+      workspaceHolds.delete(file)
+    }
+}
+
 /**
  * Take the workspace's run lock, waiting for a live holder in another
  * process to release it. Resolves to the release function; the caller
@@ -392,7 +447,7 @@ export async function acquireRunLock(
   // A task's own process (`vx cache clean` in a task) would wait for the
   // run that started it, which holds the lock until that task ends.
   // Empty is unset: resolved, '' named the cwd.
-  const outer = process.env[VX_RUN_WORKSPACE_ENV] || undefined
+  const outer = outerRunEnded() ? undefined : process.env[VX_RUN_WORKSPACE_ENV] || undefined
   if (opts.of === undefined && outer !== undefined && runLockPath(outer, opts.dir) === lockDir) {
     throw new UserError(
       `this vx runs inside task ${process.env[VX_RUN_TASK_ENV] ?? '<unknown>'} of a vx run on this workspace, which holds its run lock until it ends — run it before or after that run, not from one of its tasks`,
@@ -407,6 +462,7 @@ export async function acquireRunLock(
       return
     }
     heldHere.delete(lockDir)
+    leaveWorkspace(lockDir)
     const taker = takers.get(lockDir)
     // Leaving: a taking here from now on may reclaim it, as before its unlink.
     if (taker !== undefined) placed.delete(taker)
@@ -439,6 +495,8 @@ export async function acquireRunLock(
       if (entry !== null) {
         heldHere.set(lockDir, 1)
         takers.set(lockDir, entry)
+        if (opts.of === undefined && (await holdWorkspace(workspaceRoot, lockDir, started, opts)))
+          waited = true
         return held()
       }
       h = await holder(lockDir)

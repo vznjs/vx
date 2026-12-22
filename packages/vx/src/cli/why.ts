@@ -27,6 +27,7 @@ import {
   whyDidThisRerun,
 } from '../history/index.js'
 import {
+  firstThree,
   MASKED,
   nearMatches,
   printable,
@@ -505,11 +506,6 @@ function printLatestEntry(
 /** A key component as a reader names it; the config component is kind and name `config`, not "config config". */
 function componentName(e: { kind: string; name: string }): string {
   return e.name === e.kind ? e.kind : `${e.kind} ${printable(e.name)}`
-}
-
-/** The first three, then how many more. */
-function firstThree(items: readonly string[]): string {
-  return `${items.slice(0, 3).join(', ')}${items.length > 3 ? ` and ${items.length - 3} more` : ''}`
 }
 
 /** A moved key's verdict, naming what moved; undefined when the key held or the diff names nothing. */

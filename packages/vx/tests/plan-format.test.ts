@@ -19,7 +19,10 @@ function task(
       id,
       projectName: id.split('#')[0] ?? '',
       taskName: id.split('#')[1] ?? '',
-      config: description !== undefined ? { description } : {},
+      config: {
+        ...(status !== 'group' ? { exec: { command: 'true' } } : {}),
+        ...(description !== undefined ? { description } : {}),
+      },
     } as TaskNode,
     hash,
     cacheStatus: status,

@@ -31,6 +31,7 @@ import {
 import * as ui from '../ui/index.js'
 import type { ProjectMeta } from '../workspace/index.js'
 import type { EventBus, Logger, Measure, RunEvent, RunStartInfo } from '../report/index.js'
+import { hearsReplay } from '../report/index.js'
 import { readOnlyViews } from './read-only.js'
 import { unlessStopped } from './signals.js'
 import type { CiContext } from './run-context.js'
@@ -1085,7 +1086,7 @@ export async function installPlugins(args: InstallPluginsArgs): Promise<() => vo
         }
         const onFail = (err: unknown): void => fail(hook, err)
         const kind = HOOK_EVENTS[hook]
-        const dispose = bus.subscribe((live) => {
+        const hear = (live: RunEvent): void => {
           if (live.kind !== kind || disabled.has(plugin)) return
           // Not awaited: the bus is synchronous and plugin work stays off the
           // critical path. A rejection is caught like a throw. Each part's
@@ -1126,8 +1127,9 @@ export async function installPlugins(args: InstallPluginsArgs): Promise<() => vo
             return
           }
           if (ret instanceof Promise) ret.catch(onFail)
-        })
-        disposers.push(dispose)
+        }
+        const output = kind === 'task:stdout' || kind === 'task:stderr'
+        disposers.push(bus.subscribe(hearsReplay(hear, () => output)))
       },
     }
 

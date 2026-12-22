@@ -129,6 +129,13 @@ describe.skipIf(!linux)('a task runs in a shell started before it', () => {
   )
 
   // A run's env holds `undefined` for a name it unsets; a spawn drops it.
+  it("names a missing program as a fresh shell does, not by the spare's own reading", async () => {
+    const res = await runCommand({ command: 'true\nno-such-tool-vx', cwd, env })
+    expect(res.exitCode).toBe(127)
+    expect(res.stderr).toContain('no-such-tool-vx')
+    expect(res.stderr).not.toContain('/dev/fd')
+  })
+
   it('leaves a name the env holds as undefined unset, as a spawn does', async () => {
     const res = await runCommand({
       command: 'echo "${VX_GONE-unset}"',

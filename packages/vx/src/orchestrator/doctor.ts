@@ -24,6 +24,7 @@ import {
   isUnsupportedBun,
   isUserError,
   machineMemoryBytes,
+  allowedCores,
   machineParallelism,
   treeBytes,
 } from '../util/index.js'
@@ -98,7 +99,9 @@ export interface InfoFacts {
    */
   workers: {
     count: number
-    source: 'env' | 'workspace' | 'cgroup' | 'cores'
+    source: 'env' | 'workspace' | 'plugin' | 'cgroup' | 'cores'
+    /** The plugin whose `config` hook set it, under source `plugin`; else null. */
+    plugin: string | null
     cores: number
     cpuQuota: number | null
   }
@@ -419,7 +422,10 @@ async function collectWorkspaceInfo(
     // all" before reading any config. A declined seam still costs nothing;
     // this names the declarations, not what a run consulted.
     plugins: plugins.map((p) => ({ name: p.name, seams: filledSeams(p) })),
-    workers: workersFact(resolveSetting('run.concurrency', workspaceConfig)),
+    workers: workersFact(
+      resolveSetting('run.concurrency', workspaceConfig),
+      settingPlugins.get('run.concurrency'),
+    ),
     memory: memoryFact(),
     cacheDir,
     // On disk, not the index's sum: the size `vx cache clean` would free.
@@ -502,14 +508,31 @@ function filledSeams(p: VxPlugin): string[] {
  * numbers would be the OOM killer's. The doctor says which one a run
  * reads, because nothing else would.
  */
-function workersFact(set: { value: unknown; source: SettingSource }): InfoFacts['workers'] {
-  const cores = Math.max(1, navigator.hardwareConcurrency)
+function workersFact(
+  set: { value: unknown; source: SettingSource },
+  plugin: string | undefined,
+): InfoFacts['workers'] {
+  const cores = allowedCores()
   const quota = process.platform === 'linux' ? (cgroupCpuQuota() ?? null) : null
   if (set.source === 'env' || set.source === 'workspace') {
-    return { count: set.value as number, source: set.source, cores, cpuQuota: quota }
+    const count = set.value as number
+    const byPlugin = set.source === 'workspace' && plugin !== undefined
+    return {
+      count,
+      source: byPlugin ? 'plugin' : set.source,
+      plugin: byPlugin ? plugin : null,
+      cores,
+      cpuQuota: quota,
+    }
   }
   const machine = machineParallelism()
-  return { count: machine, source: machine < cores ? 'cgroup' : 'cores', cores, cpuQuota: quota }
+  return {
+    count: machine,
+    source: machine < cores ? 'cgroup' : 'cores',
+    plugin: null,
+    cores,
+    cpuQuota: quota,
+  }
 }
 
 function memoryFact(): InfoFacts['memory'] {

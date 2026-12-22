@@ -250,8 +250,8 @@ describe('stale cache hits', () => {
     )
 
   // No clean deletes a committed file, so attempt 1's `HALF` stayed for
-  // attempt 2 to pass beside, the pass was saved under the tree's key, and
-  // a hit after `git checkout` wrote `HALF` over the committed file.
+  // attempt 2 to pass beside, and the tasks after it built on it. It is put
+  // back before the retry, whose pass is then saved.
   for (const [scope, file, half, clean] of [
     ['project', 'p/gen/route.ts', 'gen/route.ts', true],
     ['workspace', 'wsgen/route.ts', '../wsgen/route.ts', true],
@@ -259,7 +259,7 @@ describe('stale cache hits', () => {
     ['workspace (outputs.clean: false)', 'wsgen/route.ts', '../wsgen/route.ts', false],
   ] as const)
     it(
-      `a retry that passes is not saved when a failed attempt changed a committed ${scope} output`,
+      `a retry starts from the committed ${scope} output a failed attempt changed`,
       async () => {
         await Bun.write(path.join(root, 'package.json'), '{"name":"r","private":true}')
         await writeLocalWorkspace(root)
@@ -285,10 +285,8 @@ describe('stale cache hits', () => {
         git(root, 'commit', '-q', '-m', 'initial')
 
         expect(vx(root, 'run', 'p#build')).toMatch(/2 attempts/)
-        git(root, 'checkout', '--', file)
-        expect(vx(root, 'run', 'p#build')).not.toMatch(/restored|up-to-date/)
         expect(await readFile(path.join(root, file), 'utf8')).toBe('original\n')
-        // The clean run that followed is the entry.
+        // Its pass is the entry.
         await rm(path.join(root, 'p/gen/out.js'))
         expect(vx(root, 'run', 'p#build')).toMatch(/p#build[^\n]*restored-local/)
         expect(await readFile(path.join(root, file), 'utf8')).toBe('original\n')

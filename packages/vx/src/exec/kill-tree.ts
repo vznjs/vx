@@ -25,6 +25,23 @@ const treeNonce = Math.random().toString(36).slice(2, 10)
 let treeSeq = 0
 const trees = new WeakMap<Child, string>()
 
+/**
+ * Whether the vx that started the task this process runs under is gone: a
+ * terminal or an editor a task opened outlives the run, and every `vx run` in
+ * it was refused. False inside a sandbox's own process space, which ends with
+ * its task.
+ */
+export function outerRunEnded(): boolean {
+  const pid = Number(process.env[VX_RUN_TREE_ENV]?.split('.')[0])
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return false
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ESRCH'
+  }
+}
+
 /** A fresh tree token, shared by no two spawns of any vx. */
 export function treeToken(): string {
   return `${process.pid}.${treeNonce}.${++treeSeq}`
@@ -259,8 +276,10 @@ function startGuard(): void {
   if (guardFd !== undefined) return
   guardFd = null
   try {
-    const guard = Bun.spawn([taskShell(), '-c', GUARD_SCRIPT], {
-      argv0: 'vx-group-guard',
+    // Named by `$0`: busybox picks its tool by argv[0], and as `vx-group-guard`
+    // it found none, so on Alpine nothing took the tasks of a killed vx down.
+    const guard = Bun.spawn([taskShell(), '-c', GUARD_SCRIPT, 'vx-group-guard'], {
+      argv0: 'sh',
       env: helperEnv(),
       stdio: ['ignore', 'ignore', 'ignore', 'pipe'],
       // Out of vx's group, so a Ctrl-C at the terminal leaves it to the

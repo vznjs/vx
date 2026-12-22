@@ -807,12 +807,10 @@ a committed file its clean left (`cleanOutputs`'s `kept`) saves nothing
 for the same reason: no restore deletes a committed file, so no hit
 replays the removal (2026-11-11). Before a retry, what the
 failed attempt added against the stamp is removed by path
-(`dropFailedAdditions`, `cleanOutputPaths`); a found file it changed or
-removed cannot be put back, so that task saves nothing. No clean
-deletes a committed file under the outputs either: when a retry can
-follow, the first attempt's clean stamps them (`stampCommitted`), and a
-retry's clean that finds one added, removed or touched
-(`committedMoved`) withholds the pass's save the same way.
+(`dropFailedAdditions`, `cleanOutputPaths`), and a found or committed file
+it changed or removed is put back from the copy `found-outputs.ts` took
+when a retry can follow (`stampCommitted` stamps the committed ones), so
+each attempt starts from the same files and its pass is saved.
 
 A process any attempt's shell left running (`ExecuteResult.leftRunning`)
 withholds the save, a failed attempt's too: it may write into the
@@ -4811,6 +4809,7 @@ export interface ShortCircuitArgs {
   concurrency: number // the probe pump's width
   localOnly?: boolean | undefined // `cache` is the local store before a remote: only hits are recorded
   remoteOnly?: ReadonlySet<string> | undefined // `exec.remote: 'only'` tasks a remote took: never probed
+  settle?: ((keys: readonly StableKey[]) => Promise<void>) | undefined // told the keys before any is looked up (`settleUnswept`)
 }
 export interface ProbedEntry {
   hash: string
@@ -4981,7 +4980,7 @@ bare version because this is a machine surface, and the prose goes in
 the rendered row only), `git`, `gitStatusCache`, `workspaceRoot`,
 `projects`, `tasks`,
 `plugins` (`[{ name, seams }]`, the seams in `PLUGIN_HOOKS` order),
-`workers` (`{ count, source, cores, cpuQuota }`), `memory`
+`workers` (`{ count, source, plugin, cores, cpuQuota }`), `memory`
 (`{ usableBytes, totalBytes, cgroupLimitBytes }`), `cacheDir`,
 `cacheVersion`, `schemaVersion`, `cacheEntries`, `cacheBytes`,
 `settings` (`{ [path]: { value, source, plugin? } }`; source `plugin`, with its
