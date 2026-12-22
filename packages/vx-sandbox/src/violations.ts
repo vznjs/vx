@@ -931,7 +931,8 @@ function describeMacViolation(line: string): Partial<SandboxViolation> {
 /**
  * The violations a task's report should carry: inside the project or
  * under a withheld dependency (`linked`), or a write that landed through
- * a widened file grant (`landed`) wherever it is, minus the loopback
+ * a widened file grant (`landed`) or was lost in the sandbox's scratch
+ * (`scratch`) wherever it is, minus the loopback
  * denial no config can avoid, minus what the task chose to ignore.
  * Exported so a test can drive it with either platform's line shape
  * without needing that platform.
@@ -964,7 +965,7 @@ export function reportableViolations(
   const reported = reportedWithin(opts.within, opts.linked ?? [])
   let own: string[] | undefined
   const landedOutside = (v: SandboxViolation): boolean => {
-    if (v.landed !== true || v.path === undefined) return false
+    if ((v.landed !== true && v.scratch !== true) || v.path === undefined) return false
     own ??= (opts.own ?? []).map(toRealPath)
     return !own.some((d) => atOrUnder(v.path!, d))
   }
@@ -1015,7 +1016,7 @@ export function refusedWritesOutside(
     // canonicalizes to `anon_inode:[eventfd]`, which names no place.
     // One that landed is a violation already (`reportableViolations`).
     if (v.path === undefined || !path.isAbsolute(v.path) || !write || reported(v)) continue
-    if (v.landed === true) continue
+    if (v.landed === true || v.scratch === true) continue
     if (!skip.some((s) => atOrUnder(v.path!, s))) paths.add(v.path)
   }
   // `mkdir -p ~/.cache/tool` is refused at each directory on its way;
@@ -1632,6 +1633,7 @@ export function refusedWrites(
       timestamp: new Date(),
       target: abs,
       path: abs,
+      scratch: true,
       ignorable: ['write'],
     })
   }

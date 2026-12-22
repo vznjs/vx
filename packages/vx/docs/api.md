@@ -3606,6 +3606,11 @@ export interface SandboxViolation {
   opened?: 'read' | 'write'
   entry?: 'file' | 'dir' | 'missing'
   landed?: true
+  /**
+   * Linux: a granted write that landed in the sandbox's own scratch, no folder
+   * of the grant being mounted, and went with it: reported wherever it is.
+   */
+  scratch?: true
   ignorable?: readonly ('read' | 'write' | 'network' | 'systemInfo')[]
 }
 ```
