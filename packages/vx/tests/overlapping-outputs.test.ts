@@ -1748,3 +1748,42 @@ describe('overlapping outputs: a landing from another machine', () => {
     TIMEOUT,
   )
 })
+
+it(
+  'a hit restored before its dependency ended, in a run with an additive pair',
+  async () => {
+    // The dependency's outcome is not there yet: read as one, the task ended
+    // in an internal error on this run and every one after it.
+    const task = (command: string, dependsOn: string) =>
+      `{ dependsOn: [${dependsOn}], exec: { command: '${command}' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true }`
+    const root = await additive({ prefix: 'vx-ovl-early-' })
+    const lib = await addProject(root, 'lib', {
+      files: { 'src/a': 'L' },
+      config: `export default { tasks: { build: ${task('mkdir -p dist && cp src/a dist/lib.js', '')} } }`,
+    })
+    const app = await addProject(root, 'app', {
+      files: { 'src/a': 'A' },
+      config: `export default { tasks: {
+        build: ${task('mkdir -p dist && cat src/a ../lib/dist/lib.js > dist/app.js', "'lib#build'")},
+        types: ${task('cp src/a dist/app.d.ts', "'build'")},
+      } }`,
+    })
+    try {
+      expect((await run({ cwd: root, tasks: ['types'], log: silent })).ok).toBe(true)
+      const built = [tree(lib), tree(app)]
+      for (let i = 0; i < 2; i++) {
+        await rm(path.join(lib, 'dist'), { recursive: true })
+        await rm(path.join(app, 'dist'), { recursive: true })
+        const again = await run({ cwd: root, tasks: ['types'], log: silent })
+        expect([again.ok, again.outcomes.map((o) => o.status.startsWith('cache-hit'))]).toEqual([
+          true,
+          [true, true, true],
+        ])
+        expect([tree(lib), tree(app)]).toEqual(built)
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+  TIMEOUT,
+)
