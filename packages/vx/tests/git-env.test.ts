@@ -26,7 +26,7 @@ it('every git vx runs sees the git variables and the C locale, not the rest', as
   await writeFile(
     path.join(shim, 'git'),
     // One file per git run: runs overlap.
-    `#!/bin/sh\nf="$(mktemp ${JSON.stringify(seen)}/XXXXXX)"\nenv | grep -E '^(VX_TEST_CANARY|GIT_CONFIG_NOSYSTEM|HOME|LANGUAGE)=' | sed 's/=.*//' > "$f"\necho "LC_ALL=$LC_ALL" >> "$f"\nexec ${JSON.stringify(real)} "$@"\n`,
+    `#!/bin/sh\nf="$(mktemp ${JSON.stringify(seen)}/XXXXXX)"\nenv | grep -E '^(VX_TEST_CANARY|SUDO_UID|GIT_LITERAL_PATHSPECS|GIT_CONFIG_NOSYSTEM|HOME|LANGUAGE)=' | sed 's/=.*//' > "$f"\necho "LC_ALL=$LC_ALL" >> "$f"\nexec ${JSON.stringify(real)} "$@"\n`,
   )
   await chmod(path.join(shim, 'git'), 0o755)
   const ws = path.join(root, 'ws')
@@ -50,6 +50,10 @@ it('every git vx runs sees the git variables and the C locale, not the rest', as
       PATH: `${shim}${path.delimiter}${process.env['PATH']}`,
       VX_TEST_CANARY: 'secret',
       GIT_CONFIG_NOSYSTEM: '1',
+      // Emacs starts a commit's hooks with it: `vx lock` there wrote an empty lock.
+      GIT_LITERAL_PATHSPECS: '1',
+      // `sudo git` accepts this user's repository; `sudo vx` refused it.
+      SUDO_UID: '1000',
       LC_ALL: 'de_DE.UTF-8',
       LANGUAGE: 'de',
     },
@@ -63,7 +67,7 @@ it('every git vx runs sees the git variables and the C locale, not the rest', as
     ),
   )
   expect(runs.length).toBeGreaterThan(0)
-  expect([...new Set(runs)]).toEqual(['GIT_CONFIG_NOSYSTEM HOME LC_ALL=C'])
+  expect([...new Set(runs)]).toEqual(['GIT_CONFIG_NOSYSTEM HOME LC_ALL=C SUDO_UID'])
 })
 
 // A linked worktree's pre-commit hook exports GIT_DIR (its gitdir) and no
