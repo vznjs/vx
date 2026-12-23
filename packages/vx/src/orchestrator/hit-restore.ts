@@ -512,7 +512,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
       if (dated.datedAt === undefined && taskPolicy(args).keepOutputs)
         args.run.keyedTasks?.restoredLate(args)
       const unsure = keepUnsure(
-        args.run.workspaceRoot,
+        args.run,
         committedAt.map((c) => c.abs),
       )
       await args.run.cache.restoreOutputs(hash, node.projectDir, args.run.workspaceRoot, {

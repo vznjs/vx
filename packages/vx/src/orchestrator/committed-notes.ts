@@ -380,7 +380,10 @@ export interface Unsure {
  * Before `files` are written over: a copy of each whose bytes may be a user's
  * (`Note.unsure`), or were written by a killed command or after it.
  */
-export function keepUnsure(root: string, files: Iterable<string>): Unsure[] {
+export function keepUnsure(
+  { workspaceRoot: root, gitFilesCache: git, runStartedAtMs }: ExecuteArgs['run'],
+  files: Iterable<string>,
+): Unsure[] {
   const out: Unsure[] = []
   const killed = killedRuns(root)
   for (const abs of files) {
@@ -391,8 +394,15 @@ export function keepUnsure(root: string, files: Iterable<string>): Unsure[] {
     const known = note !== undefined && (note.at === identityOf(st) || note.bytes === bytesOf(abs))
     const why = !known && killed.has(rel) ? 'killed' : note?.unsure
     if (why !== undefined) out.push({ abs, kept: keepReplaced(root, abs), why })
-    // A save beside the command's own write is in no other place.
-    if (why !== 'killed' && note !== undefined && note.left !== true) keepOverwritten(root, abs)
+    // A save beside the command's own write is in no other place, but where
+    // git holds these bytes: a copy of each of 6,000 doubled a run's time.
+    if (
+      why !== 'killed' &&
+      note !== undefined &&
+      note.left !== true &&
+      !(st.ctimeMs < runStartedAtMs && git?.cleanAtListing(abs) !== undefined)
+    )
+      keepOverwritten(root, abs)
   }
   return out
 }

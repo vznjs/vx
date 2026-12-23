@@ -476,7 +476,7 @@ export class OutputGuard {
       return false
     }
     if (attempt === 1) {
-      this.asked = keepUnsure(root, held.keys())
+      this.asked = keepUnsure(run, held.keys())
       for (const abs of held.keys()) if (heldStat(abs) === undefined) this.gone.add(abs)
     }
     const git = run.gitFilesCache

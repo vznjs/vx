@@ -2,6 +2,7 @@
 // the user's edit it first ran over. What a user saves in one, and what a task
 // before it laid there, is never written over.
 
+import { existsSync } from 'node:fs'
 import { chmod, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -496,6 +497,22 @@ it(
     git(root, 'checkout', '-q', '--', 'out')
     expect(build()).not.toContain('replaced')
     expect(await list()).toBe('a')
+  },
+  TIMEOUT,
+)
+
+it(
+  'what git holds of a committed output is not copied before a run goes over it',
+  async () => {
+    await adder('', 'cat src/a.txt > out/list')
+    build()
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'built')
+    build()
+    await rm(at('out/list'))
+    git(root, 'checkout', '-q', '--', 'out')
+    expect(build()).toMatch(HIT)
+    expect(existsSync(at('.vx/cache/committed/overwritten'))).toBe(false)
   },
   TIMEOUT,
 )
