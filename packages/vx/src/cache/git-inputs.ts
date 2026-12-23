@@ -4127,10 +4127,7 @@ export async function writtenByGit(
   workspaceRoot: string,
   files: ReadonlyMap<string, readonly string[] | undefined>,
 ): Promise<string | undefined> {
-  const byDir = new Map<string, string[]>()
-  for (const f of files.keys())
-    byDir.set(path.dirname(f), [...(byDir.get(path.dirname(f)) ?? []), f])
-  for (const [dir, group] of byDir) {
+  for (const [dir, group] of byRepo(workspaceRoot, files.keys())) {
     let out: string
     try {
       const proc = Bun.spawn({
@@ -4151,10 +4148,9 @@ export async function writtenByGit(
     const entry =
       /(\d{6}) ([0-9a-f]+) 0\t([^\0]+)\0 +ctime: (\d+):(\d+)\n[^\n]*\n +dev: \d+\tino: (\d+)\n/g
     for (const [, mode, oid, rel, s, ns, ino] of out.matchAll(entry))
-      if (!rel!.includes('/'))
-        held.set(rel!, { oid: fileIdentity(mode!, oid!), written: `${s}:${ns}:${ino}` })
+      held.set(rel!, { oid: fileIdentity(mode!, oid!), written: `${s}:${ns}:${ino}` })
     for (const f of group) {
-      const at = held.get(path.basename(f))
+      const at = held.get(relPosix(dir, f))
       if (at === undefined || files.get(f)?.includes(at.oid) === false) continue
       let st: BigIntStats
       try {
@@ -4209,12 +4205,40 @@ export function broughtByGit(
   })
 }
 
+/**
+ * `files` (absolute) by the repository that holds them, each with the nearest
+ * folder that holds them all: one git answers for a repository, where one per
+ * folder held a task with 1,000 committed folders for seconds.
+ */
+function byRepo(workspaceRoot: string, files: Iterable<string>): Map<string, string[]> {
+  const repos = new Map<string, string[]>()
+  const repoOf = new Map<string, string>()
+  for (const f of files) {
+    const dir = path.dirname(f)
+    let repo = repoOf.get(dir)
+    if (repo === undefined)
+      repoOf.set(dir, (repo = nestedRepoOf(dir, workspaceRoot) ?? workspaceRoot))
+    const group = repos.get(repo)
+    if (group === undefined) repos.set(repo, [f])
+    else group.push(f)
+  }
+  const out = new Map<string, string[]>()
+  for (const group of repos.values()) {
+    let dir = path.dirname(group[0]!)
+    for (const f of group)
+      while (dir !== path.dirname(dir) && !f.startsWith(`${dir}/`)) dir = path.dirname(dir)
+    // Its folders may be gone; git needs one to start in.
+    while (lstatOrAbsent(dir)?.isDirectory() !== true && dir !== path.dirname(dir))
+      dir = path.dirname(dir)
+    out.set(dir, [...(out.get(dir) ?? []), ...group])
+  }
+  return out
+}
+
 /** What git's index holds for each of `files` (absolute), in the form of `stagedOid`; one it cannot say is left out. */
 export function indexOids(workspaceRoot: string, files: readonly string[]): Map<string, string> {
   const out = new Map<string, string>()
-  const byDir = new Map<string, string[]>()
-  for (const f of files) byDir.set(path.dirname(f), [...(byDir.get(path.dirname(f)) ?? []), f])
-  for (const [dir, group] of byDir) {
+  for (const [dir, group] of byRepo(workspaceRoot, files)) {
     const proc = Bun.spawnSync({
       cmd: [executablePath('git'), 'ls-files', '-s', '-z', '--', '.'],
       env: listingEnv(dir, workspaceRoot),
@@ -4225,7 +4249,7 @@ export function indexOids(workspaceRoot: string, files: readonly string[]): Map<
     if (proc.exitCode !== 0) continue
     const oids = parseLsFilesOutput(decodeGitZ(proc.stdout).text, new Set()).oids
     for (const f of group) {
-      const oid = oids.get(path.basename(f))
+      const oid = oids.get(relPosix(dir, f))
       if (oid !== undefined) out.set(f, oid)
     }
   }

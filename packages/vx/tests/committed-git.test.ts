@@ -349,3 +349,31 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a commit during a run asks git once, not once for each folder of the output',
+  async () => {
+    await adder(
+      '',
+      'cat src/a.txt > other; git add other; for d in out/d*; do rm $d/f; cp src/a.txt $d/f; done',
+    )
+    for (let i = 0; i < 30; i++) await Bun.write(at(`out/d${i}/f`), 'old\n')
+    git(root, 'add', 'out')
+    git(root, 'commit', '-q', '-m', 'folders')
+    const calls = at('.tgit/calls')
+    await Bun.write(
+      at('.tgit/git'),
+      `#!/bin/sh\necho "$@" >> ${calls}\nexec ${Bun.which('git')} "$@"\n`,
+    )
+    await chmod(at('.tgit/git'), 0o755)
+    const r = vxSync(root, ['run', 'build'], {
+      env: { PATH: `${at('.tgit')}:${process.env.PATH}` },
+    })
+    expect(r.code, r.text).toBe(0)
+    const listings = (await readFile(calls, 'utf8')).split('\n').filter((l) => /ls-files/.test(l))
+    expect(listings.length, listings.join('\n')).toBeLessThan(6)
+    // Asked at all: the index moved.
+    expect(listings.length).toBeGreaterThan(1)
+  },
+  TIMEOUT,
+)
