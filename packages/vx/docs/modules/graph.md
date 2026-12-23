@@ -151,6 +151,14 @@ export function standInsOf(node: TaskNode): StandIns | undefined
 export function setStandIns(node: TaskNode, standIns: StandIns): void
 export function addStandIn(node: TaskNode, id: string, past: readonly string[]): void // the walk's
 
+// A default build waits for its project's writers where one command waits for
+// both (`orderDefaultBuilds`). Another command that does not wait for them
+// keeps the build as it is, so the first gets a twin: a second node, `ui#build
+// (2)`, that a key, a row, a plan and a run's result name by its task.
+export function setTwinOf(node: TaskNode, id: string): void
+export function isTwin(node: TaskNode): boolean
+export function idOfTask(node: TaskNode): string // a twin's task, else its id
+
 // True only when two output globs PROVABLY select an overlapping set —
 // the test behind the refusal below, on the façade because
 // `@vzn/vx-migrate` asks the same question at migration time and used to

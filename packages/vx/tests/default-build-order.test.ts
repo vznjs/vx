@@ -1,9 +1,14 @@
 // vx's own `build` of a package that declares none is keyed on the package's
 // files, and stands behind the package's writers wherever one command waits
 // for both: keyed first, that command's result was saved under old files.
+import { readFile, rm, writeFile } from 'node:fs/promises'
+import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { DEFAULT_BUILD, type TaskNode } from '../src/graph/index.js'
 import { orderDefaultBuilds } from '../src/orchestrator/default-build-order.js'
+import { topoOrder } from '../src/orchestrator/stable-keys.js'
+import { vx } from './helpers/vx.js'
+import { addProject, makeWorkspace } from './helpers/workspace.js'
 
 const EXEC = { exec: { command: 'x' }, inputs: { files: ['a'] } }
 
@@ -63,5 +68,86 @@ it('two packages whose writers wait for each other’s build close no loop', () 
     ['b#gen', EXEC, ['a#build']],
     ['app#build', EXEC, ['a#build', 'a#gen', 'b#build', 'b#gen']],
   )
-  expect(Object.keys(ordered(nodes))).toEqual(['a#build'])
+  expect(ordered(nodes)).toEqual({ 'a#build (2)': ['a#gen'], 'b#build (2)': ['b#gen'] })
+  expect(nodes.get('app#build')!.deps).toEqual(['a#build (2)', 'a#gen', 'b#build (2)', 'b#gen'])
+  expect(topoOrder(nodes)).toHaveLength(nodes.size)
 })
+
+it('a command that does not wait for the writer keeps the build as it was', () => {
+  const nodes = graph(
+    ['ui#build', DEFAULT_BUILD],
+    ['ui#typecheck', EXEC],
+    ['mid#build', DEFAULT_BUILD, ['ui#build']],
+    ['web#build', EXEC, ['mid#build', 'ui#build']],
+    ['web#typecheck', EXEC, ['mid#build', 'ui#build', 'ui#typecheck']],
+  )
+  expect(ordered(nodes)).toEqual({ 'ui#build (2)': ['ui#typecheck'] })
+  expect(nodes.get('web#build')!.deps).toEqual(['mid#build', 'ui#build'])
+  expect(nodes.get('mid#build')!.deps).toEqual(['ui#build'])
+  expect(nodes.get('ui#build')!.deps).toEqual([])
+  // Through the package between too, whose own build has nothing to wait for.
+  expect(nodes.get('web#typecheck')!.deps).toEqual([
+    'mid#build (2)',
+    'ui#build (2)',
+    'ui#typecheck',
+  ])
+  expect(nodes.get('mid#build (2)')!.deps).toEqual(['ui#build (2)'])
+})
+
+it('a chain of 20,000 default builds is walked, one more node for each at most', () => {
+  const ids = Array.from({ length: 20_000 }, (_, i) => `p${i}#build`)
+  const nodes = graph(
+    ['p0#gen', EXEC],
+    ...ids.map((id, i): [string, object, string[]] => [
+      id,
+      DEFAULT_BUILD,
+      i > 0 ? [ids[i - 1]!] : [],
+    ]),
+    ['app#build', EXEC, [ids.at(-1)!]],
+    ['app#test', EXEC, [ids.at(-1)!, 'p0#gen']],
+  )
+  expect(ordered(nodes)).toEqual({ 'p0#build (2)': ['p0#gen'] })
+  expect(nodes.size).toBe(40_003)
+})
+
+it('a failed type check skips no build, is named once, and moves no key', async () => {
+  const root = await makeWorkspace({ prefix: 'vx-default-build-order-', edges: { web: ['ui'] } })
+  try {
+    const task = (deps: string[], command: string, more = ''): string =>
+      `{ dependsOn: ${JSON.stringify(deps)}, exec: { command: '${command}' }, inputs: { files: ['src/**'] }${more} }`
+    await addProject(root, 'ui', {
+      config: `export default { tasks: { typecheck: ${task([], 'test ! -e ../../fail')} } }\n`,
+      files: { 'src/a.txt': 'ui\n' },
+    })
+    await addProject(root, 'web', {
+      config: `export default { tasks: {
+  build: ${task(['^build'], 'cp src/a.txt out.txt', `, outputs: { files: ['out.txt'] }, cache: true`)},
+  typecheck: ${task(['^build', '^typecheck'], 'true', ', outputs: { files: [] }, cache: true')},
+} }\n`,
+      files: { 'src/a.txt': 'web\n', '.gitignore': 'out.txt\n' },
+    })
+    // Alone, the default build is ordered in place.
+    const alone = await vx(root, ['run', 'web#typecheck'])
+    expect(alone.code, alone.text).toBe(0)
+    const beside = await vx(root, ['run', 'build', 'typecheck', '--all'])
+    expect(beside.code, beside.text).toBe(0)
+    expect(beside.text).toContain('local 1✓ 1∅ 1↑')
+    expect(beside.text).not.toContain('(2)')
+    const plan = await vx(root, ['run', 'build', 'typecheck', '--all', '--dry', '--format', 'json'])
+    const { tasks } = JSON.parse(plan.out) as { tasks: { id: string; deps: string[] }[] }
+    expect(Object.fromEntries(tasks.map((t) => [t.id, t.deps]))).toEqual({
+      'ui#build': [],
+      'ui#typecheck': [],
+      'web#build': ['ui#build'],
+      'web#typecheck': ['ui#build', 'ui#typecheck'],
+    })
+    await writeFile(path.join(root, 'fail'), '')
+    await writeFile(path.join(root, 'packages/web/src/a.txt'), 'web 2\n')
+    const failed = await vx(root, ['run', 'build', 'typecheck', '--all'])
+    expect(failed.code, failed.text).toBe(1)
+    expect(await readFile(path.join(root, 'packages/web/out.txt'), 'utf8')).toBe('web 2\n')
+    expect(failed.text).toContain('web#typecheck • blocked by ui#typecheck')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}, 30_000)

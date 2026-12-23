@@ -1,4 +1,5 @@
 import {
+  idOfTask,
   isGroupTask,
   selectFoldedDeps,
   type StandIns,
@@ -79,7 +80,7 @@ export function filterUpstreamHashes(
   const candidates: FoldCandidate[] = []
   for (const u of upstream) if (u.hash) candidates.push({ node: u.node, unit: u.hash })
   return selectFoldedDeps(candidates, filter, selfProjectName, selfTaskId, standIns).map((c) => [
-    c.node.id,
+    idOfTask(c.node),
     c.unit,
   ])
 }

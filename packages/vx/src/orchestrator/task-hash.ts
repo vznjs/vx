@@ -37,6 +37,7 @@ import {
 } from '../cache/index.js'
 import type { InputFile, TaskInputs } from '../exec/index.js'
 import {
+  idOfTask,
   isGroupTask,
   KeyFailed,
   standInsOf,
@@ -1063,12 +1064,12 @@ async function resolveKeyInput(
   if (args.captureInto !== undefined) {
     const folded = new Set(upstreamPairs.map(([id]) => id))
     for (const g of args.upstream) {
-      if (g.groupUpstream === undefined || !folded.has(g.node.id)) continue
+      if (g.groupUpstream === undefined || !folded.has(idOfTask(g.node))) continue
       for (const m of rowedMembers(g.groupUpstream)) {
         if (m.hash === undefined) continue
         args.captureInto.push({
           kind: 'upstream',
-          name: `${g.node.id}${GROUP_VIA}${m.node.id}`,
+          name: `${idOfTask(g.node)}${GROUP_VIA}${idOfTask(m.node)}`,
           hash: m.hash,
         })
       }
@@ -1093,7 +1094,7 @@ async function resolveKeyInput(
     args.node.requested && !isGroupTask(args.node) ? (args.forwardArgs ?? []) : []
 
   const input: CacheKeyInput = {
-    taskId: args.node.id,
+    taskId: idOfTask(args.node),
     vxVersion: VERSION,
     taskConfigHash,
     envValues: resolved.envValues,
@@ -1378,7 +1379,7 @@ export interface UpfrontGroupKey {
  */
 export function computeGroupHash(node: TaskNode, upstream: TaskOutcome[]): string {
   const ids = upstream
-    .map((u) => `${u.node.id}:${u.hash ?? ''}`)
+    .map((u) => `${idOfTask(u.node)}:${u.hash ?? ''}`)
     .sort()
     .join('|')
   return xxh3hex(`group|${hashTaskConfig(node.config)}|${ids}`)
