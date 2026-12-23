@@ -457,7 +457,7 @@ async function runMiss(
     )
   }
   if (ran.exitCode === 0 && (ran.result.changed?.length ?? 0) > 0)
-    keyedTasks?.changedElsewhere(node, ran.result.changed!)
+    keyedTasks?.changedElsewhere(node, ran.result.changed!, args.run.gitFilesCache?.readerLinks)
   // Run on another machine, its entry laid here (now, or `landed`): what
   // that machine's tree never held goes before the save reads this disk.
   const sweeps =

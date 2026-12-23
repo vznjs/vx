@@ -69,6 +69,7 @@ import {
   keySnapshotOf,
   movedInput,
 } from './task-hash.js'
+import { namesThroughLinks } from './stable-keys.js'
 import { inputStabilityOf } from './task-policy.js'
 
 /** A dependency's input files listed again (`ownInputs`), less its own outputs. */
@@ -686,8 +687,12 @@ export class KeyedTasks {
    * Task `node`, run on another machine, changed `files` there. They are no
    * outputs of it, so they did not come back: this disk holds the old ones.
    */
-  changedElsewhere(node: TaskNode, files: readonly string[]): void {
-    this.elsewhere.set(node.id, new Set(files))
+  changedElsewhere(
+    node: TaskNode,
+    files: readonly string[],
+    links?: ReadonlyMap<string, string>,
+  ): void {
+    this.elsewhere.set(node.id, new Set(namesThroughLinks(files, links)))
   }
 
   /**

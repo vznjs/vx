@@ -213,3 +213,24 @@ it('saves no result that read ignored files through a link, which an uncached ta
   await dte('app#build')
   expect(await read('app/dist/o')).toBe('two\n')
 }, 60_000)
+
+it('builds again behind a generator that rewrote a committed file read through a link', async () => {
+  await workspace({
+    'lib/schema': 'one\n',
+    'lib/types/t': 'one\n',
+    'lib/vx.config.mjs': `export default { name: 'lib', tasks: { gen: ${task('cat schema > types/t')} } }`,
+    'app/src/a': 'a',
+    'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
+      'mkdir -p dist && cat ../types/t > dist/o',
+      `dependsOn: ['lib#gen'], ${CACHED.replace("'src/**'] }", "'src/**'], workspaceFiles: ['types/**'], tasks: [] }")}`,
+    )} } }`,
+  })
+  await symlink('lib/types', path.join(root, 'types'))
+  await commit()
+  await dte('app#build')
+  expect(await read('app/dist/o')).toBe('one\n')
+  await writeFile(path.join(root, 'lib/schema'), 'two\n')
+  await commit()
+  await dte('app#build')
+  expect(await read('app/dist/o')).toBe('two\n')
+}, 60_000)

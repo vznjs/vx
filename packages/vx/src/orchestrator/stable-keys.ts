@@ -318,6 +318,22 @@ export function throughReaderLinks(
   return reached.size === 0 ? globs : [...globs, ...reached]
 }
 
+/** `files`, and each name one has through a link of `links`. */
+export function namesThroughLinks(
+  files: readonly string[],
+  links: ReadonlyMap<string, string> | undefined,
+): readonly string[] {
+  if (links === undefined || links.size === 0) return files
+  const out = new Set(files)
+  for (const f of out)
+    for (const [at, to] of links) {
+      // Links in a circle name ever longer paths.
+      if (out.size >= files.length + 1000) return [...out]
+      if (f === to || f.startsWith(`${to}/`)) out.add(at + f.slice(to.length))
+    }
+  return [...out]
+}
+
 /**
  * Whether a task's root outputs may lie where any task of the graph reads or
  * writes: at, above or below a project's folder, a root input, a file a plugin
