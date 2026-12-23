@@ -371,9 +371,56 @@ it(
     })
     expect(r.code, r.text).toBe(0)
     const listings = (await readFile(calls, 'utf8')).split('\n').filter((l) => /ls-files/.test(l))
-    expect(listings.length, listings.join('\n')).toBeLessThan(6)
+    expect(listings.length, listings.join('\n')).toBeLessThan(9)
     // Asked at all: the index moved.
     expect(listings.length).toBeGreaterThan(1)
+  },
+  TIMEOUT,
+)
+
+for (const typed of [false, true])
+  it(
+    `a branch switched to while a half-generated file is built keeps its text${typed ? ', the text typed before committed' : ''}`,
+    async () => {
+      // The command stands in for the user first, then rewrites its own line in place.
+      await adder(
+        '',
+        'if [ -f .tgit ]; then sh .tgit; rm .tgit; fi; t=$(grep -v ^LIST out/list); echo "$t LIST" | sed "s/ LIST//" > out/list; echo "LIST $(cat src/a.txt)" >> out/list',
+      )
+      git(root, 'checkout', '-q', '-b', 'mate')
+      await Bun.write(at('out/list'), 'theirs\n')
+      git(root, 'commit', '-q', '-a', '-m', 'mate')
+      git(root, 'checkout', '-q', '-')
+      if (typed) await Bun.write(at('out/list'), 'typed\n')
+      const mine = typed ? 'typed' : 'base'
+      await Bun.write(
+        at('.tgit'),
+        `git commit -qm typed out/list; git branch mine; git checkout -q mate\n`,
+      )
+      expect(build()).toContain('git changed out/list while it ran')
+      expect(await list()).toBe('theirs LIST a')
+      // Another source, then the first again: a colleague's text stays.
+      await Bun.write(at('src/a.txt'), 'b\n')
+      build()
+      expect(await list()).toBe('theirs LIST b')
+      // And no entry of the other branch's holds it.
+      git(root, 'checkout', '-q', '-f', 'mine')
+      await Bun.write(at('src/a.txt'), 'a\n')
+      build()
+      expect(await list()).toBe(`${mine} LIST a`)
+    },
+    TIMEOUT,
+  )
+
+it(
+  'a command that stages its output and writes on is saved',
+  async () => {
+    await adder('', 'cat src/a.txt >> out/list; git add out/list; echo end >> out/list')
+    expect(build()).not.toContain('not saved')
+    expect(build()).toMatch(HIT)
+    await Bun.write(at('src/a.txt'), 'b\n')
+    expect(build()).not.toContain('not saved')
+    expect(await list()).toBe('base b end')
   },
   TIMEOUT,
 )

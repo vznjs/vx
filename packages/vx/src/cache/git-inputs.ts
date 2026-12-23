@@ -4117,17 +4117,16 @@ function eachBlob(
 }
 
 /**
- * The first of `files` (absolute path → the index OIDs it had, undefined for any) git itself put
- * on disk: its index records the inode and ctime of each file it writes, and
- * a file another program wrote since has others. One it only looked at
- * (`git status`, `git add`) is recorded the same, so an OID that moved is an
- * `add` of new bytes, not a checkout.
+ * What git's index says of `files` (absolute): the version, and the ctime and
+ * inode of the file on disk as git last wrote it, or found it to hold that
+ * version (`git status`, `git add`).
  */
-export async function writtenByGit(
+export async function recordedByGit(
   workspaceRoot: string,
-  files: ReadonlyMap<string, readonly string[] | undefined>,
-): Promise<string | undefined> {
-  for (const [dir, group] of byRepo(workspaceRoot, files.keys())) {
+  files: Iterable<string>,
+): Promise<Map<string, { oid: string; written: string; ctimeMs: number }>> {
+  const held = new Map<string, { oid: string; written: string; ctimeMs: number }>()
+  for (const [dir, group] of byRepo(workspaceRoot, files)) {
     let out: string
     try {
       const proc = Bun.spawn({
@@ -4143,26 +4142,54 @@ export async function writtenByGit(
       // The folder went, or git did: nothing says git wrote them.
       continue
     }
+    const asked = new Map(group.map((f) => [relPosix(dir, f), f]))
     // `<mode> <oid> 0\t<path>\0  ctime: <s>:<ns>\n  mtime: …\n  dev: <n>\tino: <n>\n …`
-    const held = new Map<string, { oid: string; written: string }>()
     const entry =
       /(\d{6}) ([0-9a-f]+) 0\t([^\0]+)\0 +ctime: (\d+):(\d+)\n[^\n]*\n +dev: \d+\tino: (\d+)\n/g
-    for (const [, mode, oid, rel, s, ns, ino] of out.matchAll(entry))
-      held.set(rel!, { oid: fileIdentity(mode!, oid!), written: `${s}:${ns}:${ino}` })
-    for (const f of group) {
-      const at = held.get(relPosix(dir, f))
-      if (at === undefined || files.get(f)?.includes(at.oid) === false) continue
-      let st: BigIntStats
-      try {
-        st = lstatSync(f, { bigint: true })
-      } catch {
-        // Gone, or its folder is a file now: git's write is not what lies there.
-        continue
-      }
-      // The index keeps 32 bits of an inode.
-      const now = `${st.ctimeNs / 1_000_000_000n}:${st.ctimeNs % 1_000_000_000n}:${st.ino & 0xffffffffn}`
-      if (at.written === now) return f
+    for (const [, mode, oid, rel, s, ns, ino] of out.matchAll(entry)) {
+      const abs = asked.get(rel!)
+      if (abs === undefined) continue
+      held.set(abs, {
+        oid: fileIdentity(mode!, oid!),
+        written: `${s}:${ns}:${ino}`,
+        ctimeMs: Number(s) * 1000 + Number(ns) / 1e6,
+      })
     }
+  }
+  return held
+}
+
+/** Whether `abs` lies as git's index records it (`recordedByGit`'s `written`). */
+export function liesAsRecorded(abs: string, written: string): boolean {
+  try {
+    const st = lstatSync(abs, { bigint: true })
+    // The index keeps 32 bits of an inode.
+    return (
+      written ===
+      `${st.ctimeNs / 1_000_000_000n}:${st.ctimeNs % 1_000_000_000n}:${st.ino & 0xffffffffn}`
+    )
+  } catch {
+    // Gone, or its folder is a file now: git's write is not what lies there.
+    return false
+  }
+}
+
+/**
+ * The first of `files` (absolute path → the index OIDs it had, undefined for any) git itself put
+ * on disk: its index records the inode and ctime of each file it writes, and
+ * a file another program wrote since has others. One it only looked at
+ * (`git status`, `git add`) is recorded the same, so an OID that moved is an
+ * `add` of new bytes, not a checkout.
+ */
+export async function writtenByGit(
+  workspaceRoot: string,
+  files: ReadonlyMap<string, readonly string[] | undefined>,
+): Promise<string | undefined> {
+  const held = await recordedByGit(workspaceRoot, files.keys())
+  for (const [abs, was] of files) {
+    const at = held.get(abs)
+    if (at === undefined || was?.includes(at.oid) === false) continue
+    if (liesAsRecorded(abs, at.written)) return abs
   }
   return undefined
 }
@@ -4203,6 +4230,34 @@ export function broughtByGit(
     if (oids.get(rel) === was.get(abs)) return false
     return ![...gitlinks].some((g) => rel.startsWith(`${g}/`))
   })
+}
+
+/** The ones of `files` (absolute) whose version in git's index is in no commit checked out: a `git add` put it there. */
+export function stagedOnly(workspaceRoot: string, files: Iterable<string>): Set<string> {
+  const out = new Set<string>()
+  for (const [dir, group] of byRepo(workspaceRoot, files)) {
+    const proc = Bun.spawnSync({
+      cmd: [
+        executablePath('git'),
+        'diff-index',
+        '--cached',
+        '--name-only',
+        '--relative',
+        '-z',
+        'HEAD',
+        '--',
+        '.',
+      ],
+      env: listingEnv(dir, workspaceRoot),
+      cwd: dir,
+      stdout: 'pipe',
+      stderr: 'ignore',
+    })
+    if (proc.exitCode !== 0) continue
+    const names = new Set(decodeGitZ(proc.stdout).text.split('\0'))
+    for (const f of group) if (names.has(relPosix(dir, f))) out.add(f)
+  }
+  return out
 }
 
 /**

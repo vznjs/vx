@@ -124,6 +124,9 @@ export {
   indexOids,
   storedOids,
   writeBlobsTo,
+  liesAsRecorded,
+  recordedByGit,
+  stagedOnly,
   writtenByGit,
   writeIndexBlobs,
 } from './git-inputs.js'

@@ -1526,6 +1526,10 @@ not saved: git's version is not what these sources make. Git's index tells
 which files git wrote. A command that runs `git add` itself looks much the
 same: it is told by git coming after the file, twice in a row for one key.
 
+Git may also bring another version while the command runs (a branch switch, a
+pull) and the command writes on top of it. That result is not saved, and the
+next build starts from the file as it lies.
+
 A directory of this user's that withholds its own write (a task's
 `chmod 555 dist/ro`, which a hit restores too) gets owner write for the
 clean's remove, as a restore's write into it does; the subdirectories the

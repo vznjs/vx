@@ -26,6 +26,9 @@ import {
   indexOids,
   writeIndexBlobs,
   broughtByGit,
+  liesAsRecorded,
+  recordedByGit,
+  stagedOnly,
   writtenByGit,
 } from '../cache/index.js'
 import { LINK_MODE, type OutputFileRow, WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
@@ -157,6 +160,8 @@ export class OutputGuard {
   private edited: string | undefined
   /** New files staged while an attempt that failed ran, as the next one found them. */
   private readonly stagedSince = new Map<string, string>()
+  /** One git laid another version of while the command ran: what it read is unknown. */
+  private moved: string | undefined
   /** A committed file changed after the key was taken and before the command. */
   private late: string | undefined
   /** The committed files `noteLeft` judged, as it found them (`ino:ctime`). */
@@ -671,7 +676,14 @@ export class OutputGuard {
           unsure: before === undefined ? 'new' : before.has(relPosix(root, abs)) || undefined,
         })
     }
-    noteCommitted(root, wrote, this.args.run.gitFilesCache)
+    const moved = await this.movedUnder(wrote.filter((w) => w.left !== true).map((w) => w.abs))
+    this.moved = [...moved][0]
+    noteCommitted(
+      root,
+      // With no note its bytes are the next command's start: no text goes.
+      wrote.map((w) => (moved.has(w.abs) ? { ...w, seen: '' } : w)),
+      this.args.run.gitFilesCache,
+    )
     dropRunning(root, this.args.node.id, starts.keys())
     if (passed) noteLeftAlone(root, this.args.node.id, left, this.args.run.gitFilesCache)
     settleUnsure(this.args, this.asked, (k) => left.includes(relPosix(root, k.abs)))
@@ -707,7 +719,12 @@ export class OutputGuard {
 
   /** Whether the pass is not what its key names, or the files on disk make: an edit was made or put back beside it. */
   get editedMeanwhile(): boolean {
-    return this.edited !== undefined || this.late !== undefined || this.deleted !== undefined
+    return (
+      this.edited !== undefined ||
+      this.late !== undefined ||
+      this.deleted !== undefined ||
+      this.moved !== undefined
+    )
   }
 
   private keepFound(stamps: ReadonlyMap<string, OutputStamp>): void {
@@ -897,6 +914,10 @@ export class OutputGuard {
       return this.unsaved(
         `${relPosix(this.args.run.workspaceRoot, this.edited)} was changed while an attempt that failed ran, and no later attempt wrote it: that change is kept`,
       )
+    if (this.moved !== undefined)
+      return this.unsaved(
+        `git changed ${relPosix(this.args.run.workspaceRoot, this.moved)} while it ran (a pull, a checkout or a stash)`,
+      )
     const back = await this.putBackByGit()
     if (back === undefined && (this.starts?.size ?? 0) > 0)
       gitLeftAlone(this.args.run.workspaceRoot, this.args.node.id)
@@ -982,6 +1003,31 @@ export class OutputGuard {
       since.length === 0 ? undefined : broughtByGit(run.workspaceRoot, new Map(), since)
     if (brought !== undefined) asked.set(brought, undefined)
     return asked.size === 0 ? undefined : writtenByGit(run.workspaceRoot, asked)
+  }
+
+  /**
+   * The ones of `wrote` git laid another version of since the command began
+   * (its index records the file it wrote, or found to hold that version) than
+   * the one the command was to start from. One it records as it lies now is
+   * `putBackByGit`'s, or what the command staged.
+   */
+  private async movedUnder(wrote: readonly string[]): Promise<ReadonlySet<string>> {
+    const out = new Set<string>()
+    const { run } = this.args
+    if (wrote.length === 0 || run.gitFilesCache?.indexMoved() !== true) return out
+    const added: string[] = []
+    for (const [abs, is] of await recordedByGit(run.workspaceRoot, wrote)) {
+      const { was, own, git, now } = this.starts!.get(abs)!
+      const had = now ?? git
+      const from = own?.id ?? had
+      if (was === undefined || from === undefined || is.oid === from) continue
+      if (is.ctimeMs <= was.ctimeMs || liesAsRecorded(abs, is.written)) continue
+      out.add(abs)
+      if (is.oid !== had) added.push(abs)
+    }
+    // Staged by the command, which wrote on after it.
+    if (added.length > 0) for (const abs of stagedOnly(run.workspaceRoot, added)) out.delete(abs)
+    return out
   }
 
   /** Whether the command itself runs `git add`: git came after the file, the second time in a row for one key. */
