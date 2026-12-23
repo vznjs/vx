@@ -266,6 +266,13 @@ export class LayeredCache implements CacheLayer {
   private readonly inflight = new Map<string, Promise<boolean>>()
   /** The run's: a task gives its slot away while it waits for a download. */
   lend?: (taskId: string, download: Promise<unknown>) => Promise<void>
+  /** Downloads tasks wait for, by task: one begun before its task had a slot lent none. */
+  private readonly downloading = new Map<string, Promise<unknown>>()
+  /** `taskId` has its slot now, and waits for the lookup begun before: it lends the slot too. */
+  async waitsWithSlot(taskId: string): Promise<void> {
+    const download = this.downloading.get(taskId)
+    if (download !== undefined) await this.lend?.(taskId, download)
+  }
 
   /**
    * Hashes whose local artifact came FROM a remote this run, mapped to how long
@@ -399,8 +406,16 @@ export class LayeredCache implements CacheLayer {
     // waits on the run's batch probe: a hit would pay two round trips before
     // its first byte.
     const pulled = this.awaitOrRun(hash, this.pullFromRemote(hash, ctx))
-    if (ctx !== undefined && this.lend !== undefined) await this.lend(ctx.taskId, pulled)
-    const ingested = await pulled
+    let ingested: boolean
+    if (ctx !== undefined && this.lend !== undefined) {
+      this.downloading.set(ctx.taskId, pulled)
+      try {
+        await this.lend(ctx.taskId, pulled)
+        ingested = await pulled
+      } finally {
+        this.downloading.delete(ctx.taskId)
+      }
+    } else ingested = await pulled
     if (!ingested) return null
 
     // Read past the local READ gate: the gate keeps PRE-EXISTING local entries

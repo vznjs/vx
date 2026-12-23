@@ -1571,6 +1571,7 @@ async function runOnBus(
       deferSave: saveLane.defer,
       deferredSaves,
       preparedKeys,
+      ...(cache instanceof LayeredCache ? { waitsWithSlot: (id) => cache.waitsWithSlot(id) } : {}),
       trailingSaves,
       replayHeard: (node) => replayHeard(bus, node),
       commandWindows: windows,

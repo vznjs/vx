@@ -644,6 +644,9 @@ async function keyFor(
   const prepared = args.run.preparedKeys?.get(args.node.id)
   if (prepared !== undefined) {
     args.run.preparedKeys!.delete(args.node.id)
+    // Its key waits for a download only here (`earlyKey`).
+    if (args.run.probesAfterWrites?.has(args.node.id) === true)
+      await args.run.waitsWithSlot?.(args.node.id)
     const { key, at, atMs, listedMs, early, got, miss } = await prepared
     if (early !== true) args.run.keyedTasks?.keyedAt(args, at, atMs, listedMs)
     return got === undefined ? key : { ...key, got, ...(miss !== undefined ? { miss } : {}) }
@@ -698,6 +701,7 @@ async function probe(
   if (fingerprintMoved(args)) return null
   const cacheOpStart = performance.now()
   const endProbe = span('cache.get')
+  if (got !== undefined) await args.run.waitsWithSlot?.(args.node.id)
   const hit = await (got ?? args.run.cache.get(hash, getContext(args.node, policy.exec.command)))
   endProbe()
   return hit ? restoreOrMiss(args, hash, hit, cacheOpStart, taskStartNs) : null
