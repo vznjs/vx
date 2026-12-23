@@ -63,6 +63,8 @@ export function acquireRunLock(
   workspaceRoot: string,
   opts: { log: (line: string) => void; signal?: AbortSignal; dir?: string; of?: 'lock' },
 ): Promise<(() => Promise<void>) & { path: string; waited?: boolean }> // waited: another process held it; run() then loads again
+// Throws inside a task of a run on this workspace: a wait for that run never ends.
+export function refuseInsideRun(workspaceRoot: string, dir?: string): void
 // The run a kill ended before it wrote its rows, which `vx last` names; null while the lock's holder lives.
 export function killedRun(
   workspaceRoot: string,

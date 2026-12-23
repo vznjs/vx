@@ -28,7 +28,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import path from 'node:path'
-import { indexOids } from '../cache/index.js'
+import { type GitFilesCache, indexOids } from '../cache/index.js'
 import { warnOf } from '../report/index.js'
 import { firstThree, LAID_DATE_S, lstatOrAbsent, relPosix, xxh3hex } from '../util/index.js'
 import type { ExecuteArgs } from './execute-task.js'
@@ -50,11 +50,15 @@ interface Note {
   readonly at: string
   readonly bytes: string
   readonly start?: OwnStart
+  /** Git's version the command started from, where no edit was; absent where git trusts the file in no run. */
+  readonly git?: string
   /**
    * First changed while a command ran that had left it alone before: maybe a
    * user's save. `new`: no pass here says what the command leaves alone.
    */
   readonly unsure?: true | 'new'
+  /** No command was seen to write it here: this task leaves it alone, or a hit laid it. */
+  readonly left?: true
 }
 
 /** What a command found of a committed output, noted before it starts. */
@@ -180,27 +184,44 @@ export function noteAt(root: string, abs: string, st: Stats): Note | undefined {
 /** Notes that `files` (absolute), as they are now, were left by a task that started from `start` (absent: git's). */
 export function noteCommitted(
   root: string,
-  files: readonly { abs: string; start?: OwnStart | undefined; unsure?: Note['unsure'] }[],
+  files: readonly {
+    abs: string
+    start?: OwnStart | undefined
+    unsure?: Note['unsure']
+    /** Not written by a command now: `true` where one ran and left it alone, `'laid'` by a hit. */
+    left?: true | 'laid'
+  }[],
+  git: GitFilesCache | undefined,
 ): void {
   if (files.length === 0) return
   try {
     mkdirSync(dirOf(root), { recursive: true })
-    const unknown = files.filter((f) => f.start !== undefined && f.start.git === undefined)
+    const known = (f: (typeof files)[number]): string | undefined =>
+      f.start?.git ?? git?.stagedOids.get(f.abs) ?? git?.cleanAtListing(f.abs)
     const oids = indexOids(
       root,
-      unknown.map((f) => f.abs),
+      files.filter((f) => known(f) === undefined).map((f) => f.abs),
     )
-    for (const { abs, start: from, unsure } of files) {
-      const git = from?.git ?? oids.get(abs)
-      const start = from === undefined ? from : { id: from.id, ...(git ? { git } : {}) }
+    for (const f of files) {
+      const { abs, start: from, unsure, left } = f
+      const at = known(f) ?? oids.get(abs)
+      const start = from === undefined ? from : { id: from.id, ...(at ? { git: at } : {}) }
       const st = lstatOrAbsent(abs)
       if (st === undefined || !isFileOrLink(st)) continue
       const rel = relPosix(root, abs)
+      const was = read(root, rel)
+      const unwritten = was === undefined || was.left === true || left === true
+      // Changed twice in a row, it may be saves still: one more pass tells.
+      const doubt = unwritten ? unsure : was.unsure === undefined ? undefined : 'new'
       const note: Note = {
         at: identityOf(st),
         bytes: bytesOf(abs),
-        ...(start === undefined ? {} : { start }),
-        ...(unsure !== undefined && read(root, rel) === undefined ? { unsure } : {}),
+        ...(start !== undefined ? { start } : at ? { git: at } : {}),
+        ...(left !== undefined && unwritten
+          ? { left: true }
+          : doubt !== undefined
+            ? { unsure: doubt }
+            : {}),
       }
       writeFileSync(noteOf(root, rel), JSON.stringify(note))
       if (start === undefined) rmSync(copyOf(root, rel), { force: true })
@@ -215,7 +236,7 @@ function heldNote(
   root: string,
   f: NoteProbe,
   killed: ReadonlyMap<string, Found>,
-): Pick<Note, 'start'> | undefined {
+): Pick<Note, 'start' | 'git'> | undefined {
   const note = read(root, f.rel)
   try {
     if (note?.at === identityOf(f)) return note
@@ -234,6 +255,8 @@ function heldNote(
 export function notedCommitted(
   root: string,
   files: readonly NoteProbe[],
+  /** Filled with the ones git holds another version of since their note. */
+  moved?: Set<string>,
 ): Map<string, string | undefined> {
   const out = new Map<string, string | undefined>()
   if (files.length === 0 || lstatOrAbsent(dirOf(root)) === undefined) return out
@@ -241,12 +264,19 @@ export function notedCommitted(
   for (const f of files) {
     const note = heldNote(root, f, killed)
     if (note === undefined) continue
-    // Git's version moved since a user's edit was the start: forward (staged,
-    // committed) it may hold that edit, back (unstaged, stashed, reset) it does
-    // not. Its bytes are keyed then, and nothing is written over them.
-    if (note.start !== undefined && (note.start.git ?? f.oid) !== f.oid) continue
-    const own = note.start !== undefined && lstatOrAbsent(copyOf(root, f.rel)) !== undefined
-    out.set(f.rel, own ? note.start?.id : undefined)
+    // Git's version moved since the command started: forward (staged,
+    // committed) it may hold what a user typed there, back (unstaged, stashed,
+    // reset) it does not. Its bytes are keyed then, and nothing is written over them.
+    if (((note.start ?? note).git ?? f.oid) !== f.oid) {
+      moved?.add(f.rel)
+      continue
+    }
+    // Its edit not kept, its bytes are all that is left of it.
+    if (note.start !== undefined && lstatOrAbsent(copyOf(root, f.rel)) === undefined) {
+      moved?.add(f.rel)
+      continue
+    }
+    out.set(f.rel, note.start?.id)
   }
   return out
 }
@@ -267,9 +297,9 @@ export async function ownStart(
       : { id: held, ...(oid === undefined ? {} : { git: oid }) }
   // Laid in this run by a hit, or by a task this one adds to.
   const note = noteAt(run.workspaceRoot, abs, st)
-  if (note !== undefined && (note.start?.git ?? oid) === oid) return note.start
+  if (note !== undefined && ((note.start ?? note).git ?? oid) === oid) return note.start
   // Committed since, or never changed: git's version is what it starts from.
-  if (oid === undefined && st.ctimeMs < run.runStartedAtMs && git.cleanAtListing(abs))
+  if (oid === undefined && st.ctimeMs < run.runStartedAtMs && git.cleanAtListing(abs) !== undefined)
     return undefined
   if (note !== undefined && oid === undefined) return note.start
   // Changed by a user, before the run or while the task waited, or a file
@@ -356,8 +386,7 @@ export function settleUnsure(
 ): void {
   const typed = kept.filter((k) => k.why === 'killed' || alone(k))
   for (const k of kept)
-    if (k.why === 'new' && !typed.includes(k))
-      rmSync(path.join(args.run.workspaceRoot, k.kept), { force: true })
+    if (!typed.includes(k)) rmSync(path.join(args.run.workspaceRoot, k.kept), { force: true })
   sayReplaced(args, typed)
 }
 
@@ -401,8 +430,14 @@ export function leftAlone(root: string, taskId: string): ReadonlySet<string> | u
 
 export function noteLeftAlone(root: string, taskId: string, rels: readonly string[]): void {
   // It started from git's version and was left so: that save was a user's.
-  for (const rel of rels)
-    if (read(root, rel)?.unsure !== undefined) rmSync(noteOf(root, rel), { force: true })
+  // Nor does a note on other bytes say more; one on these is a task's before it.
+  for (const rel of rels) {
+    const note = read(root, rel)
+    if (note === undefined || note.left === true) continue
+    const st = lstatOrAbsent(path.join(root, rel))
+    if (note.unsure !== undefined || st === undefined || note.at !== identityOf(st))
+      rmSync(noteOf(root, rel), { force: true })
+  }
   const file = leftOf(root, taskId)
   const text = JSON.stringify(rels.toSorted())
   try {

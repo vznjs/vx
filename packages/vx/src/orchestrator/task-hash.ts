@@ -1253,11 +1253,12 @@ function foldedIdentities(
     if (st !== undefined && isFileOrLink(st))
       probes.push({ ino: st.ino, ctimeMs: st.ctimeMs, rel: relPosix(workspaceRoot, abs), oid })
   }
-  const noted = notedCommitted(workspaceRoot, probes)
+  const moved = new Set<string>()
+  const noted = notedCommitted(workspaceRoot, probes, moved)
   const ids = new Map<string, string | undefined>()
   for (const p of probes)
     if (noted.has(p.rel)) ids.set(`${p.rel}\0${identityOf(p)}`, noted.get(p.rel))
-  const unnoted = probes.filter((p) => !noted.has(p.rel))
+  const unnoted = probes.filter((p) => !noted.has(p.rel) && !moved.has(p.rel))
   for (const id of memo.foldedStamps?.(unnoted) ?? []) ids.set(id, undefined)
   proven = ids
   foldedOf.set(run, proven)

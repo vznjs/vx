@@ -437,6 +437,19 @@ function leaveWorkspace(lockDir: string): void {
 }
 
 /**
+ * A task's own process (`vx cache clean` in a task) would wait for the run
+ * that started it, which holds the lock, and its store, until that task ends.
+ */
+export function refuseInsideRun(workspaceRoot: string, dir?: string): void {
+  // Empty is unset: resolved, '' named the cwd.
+  const outer = outerRunEnded() ? undefined : process.env[VX_RUN_WORKSPACE_ENV] || undefined
+  if (outer === undefined || runLockPath(outer, dir) !== runLockPath(workspaceRoot, dir)) return
+  throw new UserError(
+    `this vx runs inside task ${process.env[VX_RUN_TASK_ENV] ?? '<unknown>'} of a vx run on this workspace, which holds its run lock until it ends — run it before or after that run, not from one of its tasks`,
+  )
+}
+
+/**
  * Take the workspace's run lock, waiting for a live holder in another
  * process to release it. Resolves to the release function; the caller
  * runs it on every exit path. It carries the lock's `path`, so a run's
@@ -448,15 +461,7 @@ export async function acquireRunLock(
 ): Promise<RunLockRelease> {
   const lockDir = `${runLockPath(workspaceRoot, opts.dir)}${opts.of === 'lock' ? '-lock' : ''}`
   const what = opts.of === 'lock' ? 'vx lock' : 'vx run'
-  // A task's own process (`vx cache clean` in a task) would wait for the
-  // run that started it, which holds the lock until that task ends.
-  // Empty is unset: resolved, '' named the cwd.
-  const outer = outerRunEnded() ? undefined : process.env[VX_RUN_WORKSPACE_ENV] || undefined
-  if (opts.of === undefined && outer !== undefined && runLockPath(outer, opts.dir) === lockDir) {
-    throw new UserError(
-      `this vx runs inside task ${process.env[VX_RUN_TASK_ENV] ?? '<unknown>'} of a vx run on this workspace, which holds its run lock until it ends — run it before or after that run, not from one of its tasks`,
-    )
-  }
+  if (opts.of === undefined) refuseInsideRun(workspaceRoot, opts.dir)
   const started = Date.now()
   let said = false
   const release = async (): Promise<void> => {

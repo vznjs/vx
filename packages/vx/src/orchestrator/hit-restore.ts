@@ -523,10 +523,13 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
       })
       noteCommitted(
         args.run.workspaceRoot,
-        committedAt.filter(({ abs, at }) => {
+        committedAt.flatMap(({ abs, at, start }) => {
           const st = lstatOrAbsent(abs)
           return st !== undefined && identityOf(st) !== at
+            ? [{ abs, start, left: 'laid' as const }]
+            : []
         }),
+        args.run.gitFilesCache,
       )
       if (committedAt.length > 0)
         dropRunning(

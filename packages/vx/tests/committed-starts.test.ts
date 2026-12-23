@@ -347,6 +347,59 @@ it(
 )
 
 it(
+  'text built, committed and built again is still there once the commit is undone',
+  async () => {
+    await adder(
+      '',
+      '{ grep -v GEN out/page; echo GEN; cat src/a.txt; } > .t; grep -v "^[ab]$" .t > out/page; cat src/a.txt >> out/page',
+    )
+    build()
+    git(root, 'add', '.vx')
+    git(root, 'commit', '-q', '-m', 'locks')
+    await Bun.write(at('out/page'), 'typed\n')
+    await Bun.write(at('src/a.txt'), 'b\n')
+    build()
+    git(root, 'commit', '-q', '-a', '-m', 'typed')
+    build()
+    git(root, 'reset', '-q', 'HEAD~1')
+    build()
+    expect(await readFile(at('out/page'), 'utf8')).toBe('typed\nGEN\nb\n')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page saved while a dependency builds is kept by the next builds and in no entry',
+  async () => {
+    await adder()
+    await Bun.write(
+      at('vx.config.mjs'),
+      `export default { tasks: {
+         lib: { exec: { command: 'if [ -f .type ]; then echo typed > out/page; fi; cat src/a.txt > .tlib' },
+           inputs: { files: ['src/**'] }, outputs: { files: ['.tlib'] }, cache: true },
+         build: { dependsOn: ['lib'], exec: { command: 'cat src/a.txt > out/list' },
+           inputs: { files: ['src/**'] }, outputs: { files: ['out/**'] }, cache: true } } }`,
+    )
+    build()
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'lib')
+    await Bun.write(at('src/a.txt'), 'b\n')
+    await Bun.write(at('.type'), '')
+    build()
+    await rm(at('.type'))
+    // Another checkout of these sources gets the committed page, not the typed one.
+    await Bun.write(at('src/a.txt'), 'c\n')
+    build()
+    expect(await readFile(at('out/page'), 'utf8')).toBe('typed\n')
+    git(root, 'checkout', '-q', 'out')
+    await Bun.write(at('src/a.txt'), 'b\n')
+    build()
+    expect([await list(), await readFile(at('out/page'), 'utf8')]).toEqual(['b', 'page\n'])
+  },
+  TIMEOUT,
+)
+
+it(
   'a first run copies no committed output git holds as it is',
   async () => {
     await adder('', 'cat src/a.txt > out/list; cat src/a.txt > out/page')

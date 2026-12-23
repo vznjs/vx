@@ -8,7 +8,7 @@ import { rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { storedKeys } from './helpers/stored-artifact.js'
-import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'
+import { addProject, gitIn, gitInitCommit, makeWorkspace } from './helpers/workspace.js'
 import { run } from './helpers/orchestrator.js'
 import { acquireRunLock, runLockPath } from '../src/orchestrator/run-lock.js'
 import { resolveStoreRoot } from '../src/workspace/workspace.js'
@@ -65,12 +65,13 @@ async function vx(
   cwd: string,
   args: string[],
   onOutput?: (chunk: string) => void,
+  env: Record<string, string | undefined> = {},
 ): Promise<{ code: number; out: string; err: string }> {
   const proc = Bun.spawn([process.execPath, BIN, ...args], {
     cwd,
     stdout: 'pipe',
     stderr: 'pipe',
-    env: { ...process.env, NO_COLOR: '1' },
+    env: { ...process.env, NO_COLOR: '1', ...env },
   })
   const read = async (stream: ReadableStream<Uint8Array>): Promise<string> => {
     const decoder = new TextDecoder()
@@ -315,7 +316,13 @@ describe('two runs on one workspace', () => {
       await addProject(root, 'app', {
         config: `export default { tasks: { prune: { exec: { command: '${process.execPath} ${BIN} cache clean --older-than 30d' } } } }`,
       })
-      const r = await vx(root, ['run', 'prune', '--all'])
+      // A commit gives the repository a shared store, which the run holds too.
+      gitInitCommit(root)
+      const home = path.join(root, 'home')
+      const r = await vx(root, ['run', 'prune', '--all'], undefined, {
+        HOME: home,
+        VX_CACHE_DIR: undefined,
+      })
       expect(r.code).toBe(1)
       expect(r.out + r.err).toContain(
         'runs inside task app#prune of a vx run on this workspace, which holds its run lock until it ends',

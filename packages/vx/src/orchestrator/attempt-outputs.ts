@@ -131,6 +131,8 @@ export class OutputGuard {
   private starts: Map<string, { at: string | undefined; own: OwnStart | undefined }> | undefined
   /** A committed file a failed attempt's time changed and no later one wrote: a user's edit, put back. */
   private edited: string | undefined
+  /** A committed file changed after the key was taken and before the command. */
+  private late: string | undefined
   /** Copies made before the first attempt, unsaid (`Note.unsure`). */
   private asked: Unsure[] = []
   /** Copies of the files found, while `retries` can follow. */
@@ -483,6 +485,15 @@ export class OutputGuard {
       // Laid by a task before this one: its start stays what that task's was.
       if (laid?.(abs) === true && noteAt(run.workspaceRoot, abs, st) === undefined) continue
       const own = await ownStart(this.args, abs, st, laid?.(abs) ? undefined : held?.get(abs))
+      // Saved after the key named git's version of it: no entry may hold it.
+      if (
+        own !== undefined &&
+        held?.has(abs) !== true &&
+        laid?.(abs) !== true &&
+        git.cleanAtListing(abs) !== undefined &&
+        noteAt(run.workspaceRoot, abs, st) === undefined
+      )
+        this.late = abs
       starts.set(abs, { at: identityOf(st), own })
     }
     for (const [base, globs] of [
@@ -527,16 +538,19 @@ export class OutputGuard {
       if (
         at === identityOf(st) ||
         (back !== undefined && identityOf(back.get(abs)!) === identityOf(st))
-      )
+      ) {
         left.push(relPosix(root, abs))
-      else if (abs !== this.edited)
+        // An entry's stamp says only that a run saved it, not whose it is.
+        if (own !== undefined && noteAt(root, abs, st) === undefined)
+          wrote.push({ abs, start: own, left: true })
+      } else if (abs !== this.edited)
         wrote.push({
           abs,
           start: own,
           unsure: before === undefined ? 'new' : before.has(relPosix(root, abs)) || undefined,
         })
     }
-    noteCommitted(root, wrote)
+    noteCommitted(root, wrote, this.args.run.gitFilesCache)
     dropRunning(root, this.args.node.id, starts.keys())
     if (passed) noteLeftAlone(root, this.args.node.id, left)
     settleUnsure(this.args, this.asked, (k) => left.includes(relPosix(root, k.abs)))
@@ -568,9 +582,9 @@ export class OutputGuard {
     this.found.drop()
   }
 
-  /** Whether the pass is not what the files on disk make: an edit was put back beside it. */
+  /** Whether the pass is not what its key names, or the files on disk make: an edit was made or put back beside it. */
   get editedMeanwhile(): boolean {
-    return this.edited !== undefined
+    return this.edited !== undefined || this.late !== undefined
   }
 
   private keepFound(stamps: ReadonlyMap<string, OutputStamp>): void {
@@ -714,6 +728,10 @@ export class OutputGuard {
    * removed a committed file its clean left (`committedKept`).
    */
   async own(): Promise<OwnOutputs | undefined> {
+    if (this.late !== undefined)
+      return this.unsaved(
+        `${relPosix(this.args.run.workspaceRoot, this.late)} was changed after the task's key was taken: that change is kept`,
+      )
     if (this.edited !== undefined)
       return this.unsaved(
         `${relPosix(this.args.run.workspaceRoot, this.edited)} was changed while an attempt that failed ran, and no later attempt wrote it: that change is kept`,

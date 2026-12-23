@@ -32,7 +32,7 @@ import {
   treeBytes,
 } from '../util/index.js'
 import * as ui from '../ui/index.js'
-import { acquireRunLock } from '../orchestrator/index.js'
+import { acquireRunLock, refuseInsideRun } from '../orchestrator/index.js'
 import { findWorkspaceRoot, repoIdsOf } from '../workspace/index.js'
 import {
   loadCliWorkspace,
@@ -322,6 +322,8 @@ async function cleanCmd(args: readonly string[]): Promise<number> {
  * open: held while it waited for them, a clean stopped every run here too.
  */
 async function lockForClean(root: string, storeRoot: string | null): Promise<() => Promise<void>> {
+  // Before the store: that run holds it too.
+  refuseInsideRun(root)
   let said = false
   const once = (line: string): void => {
     if (!said) waiting(line)
