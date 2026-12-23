@@ -13,6 +13,7 @@ import {
 } from '../cache/index.js'
 import {
   digestOrAbsent,
+  fileDigest,
   LINK_MODE,
   linkTargetBytes,
   nameMoved,
@@ -801,9 +802,11 @@ export function outputHeld(
   if (
     s === undefined ||
     s.ino !== r.ino ||
-    (Math.floor(s.ctimeMs) !== r.ctimeMs && (!nameMoved(s) || writtenMs(abs, s) > leftAt(rows))) ||
     s.size !== r.size ||
-    Math.abs(s.mtimeMs - (r.stampMtimeMs ?? r.mtimeMs)) >= 1
+    (((Math.floor(s.ctimeMs) !== r.ctimeMs &&
+      (!nameMoved(s) || writtenMs(abs, s) > leftAt(rows))) ||
+      Math.abs(s.mtimeMs - (r.stampMtimeMs ?? r.mtimeMs)) >= 1) &&
+      !timesAlone(r, abs, s))
   )
     return false
   if (r.racyDigest !== undefined) {
@@ -815,6 +818,15 @@ export function outputHeld(
   return true
 }
 
+/** Whether only the times of `r`'s file moved, where they move by themselves (`timesMayMove`). */
+function timesAlone(r: StampedOutputRow, abs: string, s: Stats): boolean {
+  if (r.bytes === undefined || fileDigest(abs) !== r.bytes) return false
+  // Read once: these times answer for the next dependant.
+  r.ctimeMs = Math.floor(s.ctimeMs)
+  r.stampMtimeMs = s.mtimeMs
+  return true
+}
+
 /** Whether `abs` is still the link `r` names: its target's length and CRC-32. */
 function linkHeld(abs: string, r: OutputFileRow): boolean {
   if (lstatOrAbsent(abs)?.isSymbolicLink() !== true) return false
@@ -823,7 +835,11 @@ function linkHeld(abs: string, r: OutputFileRow): boolean {
 }
 
 /** A row as `recordOutputStamps` leaves it: the mtime it stamped, beside the entry's. */
-type StampedOutputRow = OutputFileRow & { stampMtimeMs?: number; racyDigest?: number | bigint }
+type StampedOutputRow = OutputFileRow & {
+  stampMtimeMs?: number
+  racyDigest?: number | bigint
+  bytes?: string
+}
 
 const claimsByNode = new WeakMap<TaskNode, ((abs: string) => boolean) | undefined>()
 

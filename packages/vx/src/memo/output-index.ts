@@ -16,6 +16,7 @@ import type { Database } from 'bun:sqlite'
 import { inHashes, joinKeyRows, lazyStatement, isIndexFull } from '../index-db/index.js'
 import { lstatOrAbsent, modeMatches, statOrAbsent } from '../util/index.js'
 import { stampGrainMs, racyWindowMs } from './fs-clock.js'
+import { fileDigest, takePacked, timesMayMove } from './share-bytes.js'
 import { STAT_FIELDS } from './stat-thread.js'
 import {
   lstatSync,
@@ -131,6 +132,8 @@ interface StampedRow extends OutputFileRow {
   stampMtimeMs?: number
   /** The bytes' hash, for a stamp taken in its own whole second (`stampUnstored`'s `racyKept`). */
   racyDigest?: number | bigint
+  /** Where times move by themselves (`timesMayMove`): the digest of the file's bytes as stamped. */
+  bytes?: string
 }
 
 /** The file a row names in this checkout. */
@@ -747,6 +750,7 @@ export class OutputIndex {
     }
     const rows = current ?? this.rowsOf(hash)
     const stamps = new Map<string, [number, number, number]>()
+    const held = timesMayMove(workspaceRoot) ? new Map<string, string>() : undefined
     const now = Date.now()
     for (const e of rows) {
       if (e.path.endsWith('/') || e.mode === LINK_MODE) continue
@@ -756,10 +760,15 @@ export class OutputIndex {
         // a stamp vouched for it on every later hit.
         const s = lstatSync(abs)
         const at = dated?.get(e.path) ?? e.mtimeMs
+        const packed = held === undefined ? undefined : takePacked(abs, hash)
+        const bytes = held === undefined ? undefined : fileDigest(abs)
+        if (bytes !== undefined) held!.set(e.path, bytes)
         if (
           s.size === e.size &&
           modeMatches(s.mode, e.mode) &&
-          (Math.abs(s.mtimeMs - at) < 1 || secondOf(s.mtimeMs, at)) &&
+          (Math.abs(s.mtimeMs - at) < 1 ||
+            secondOf(s.mtimeMs, at) ||
+            (packed !== undefined && packed === bytes)) &&
           // Git's racy-clean rule: on whole-second file systems a same-size
           // rewrite in the same second keeps every stamped field. Left
           // unstamped; a sub-second ctime is trusted.
@@ -776,7 +785,15 @@ export class OutputIndex {
       hash,
       rows.map((r): StampedRow => {
         const t = stamps.get(r.path)
-        return t === undefined ? r : { ...r, ino: t[0], ctimeMs: t[1], stampMtimeMs: t[2] }
+        if (t === undefined) return r
+        const bytes = held?.get(r.path)
+        return {
+          ...r,
+          ino: t[0],
+          ctimeMs: t[1],
+          stampMtimeMs: t[2],
+          ...(bytes !== undefined ? { bytes } : {}),
+        }
       }),
     )
     if (saved === undefined || current !== undefined || saved.rows.length !== rows.length)
@@ -821,11 +838,15 @@ export class OutputIndex {
           !(stampGrainMs(s.ctimeMs) === 0 || s.ctimeMs < now - racyWindowMs(s.ctimeMs, 0))
         )
           return r
+        const bytes = timesMayMove(workspaceRoot)
+          ? fileDigest(rowPath(r.path, projectDir, workspaceRoot))
+          : undefined
         return {
           ...r,
           ino: s.ino,
           ctimeMs: Math.floor(s.ctimeMs),
           stampMtimeMs: Math.floor(s.mtimeMs),
+          ...(bytes !== undefined ? { bytes } : {}),
         }
       }),
     )
@@ -895,6 +916,8 @@ export class OutputIndex {
         row.ino = s.ino
         row.ctimeMs = Math.floor(s.ctimeMs)
         row.stampMtimeMs = s.mtimeMs
+        const bytes = timesMayMove(workspaceRoot) ? fileDigest(abs) : undefined
+        if (bytes !== undefined) row.bytes = bytes
       }
       rows.push(row)
     }

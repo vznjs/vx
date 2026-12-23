@@ -35,4 +35,5 @@ export {
   WORKSPACE_OUTPUT_PREFIX,
 } from './output-index.js'
 export { IndexRemoteHits, type RemoteHits } from './remote-hits.js'
+export { bytesDigest, fileDigest, notePacked, timesMayMove } from './share-bytes.js'
 export { nameMoved, removalStarted, writtenMs } from './written.js'
