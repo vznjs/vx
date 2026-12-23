@@ -333,6 +333,7 @@ export interface CacheKeyInput {
   upstreamIds?: ReadonlyMap<string, string> // (Tier 3) hash → upstream task id, capture-NAMING only (not folded)
   forwardArgs?: readonly string[] // CLI args after `--`
   fileHashes?: ReadonlyMap<string, string> // (v20) abs path → git blob OID; mapped paths skip hashFile
+  linked?: ReadonlyMap<string, string> // a linked input → what lies behind it, when the caller has read it
   pluginParts?: ReadonlyArray<readonly [name: string, value: string]> // `key` stage parts; folded as `plugin:<n>`
   platform?: string // the platform a task naming `exec.platforms` runs on; folded only when set
   // (Tier 3) Pure side-channel: when set, key() pushes each component
@@ -1455,6 +1456,7 @@ export interface InputListing {
   literals: readonly string[]
   holdsNone?: (rel: string) => boolean // no untracked path under this directory is an input (its own outputs, or a `!`)
   declared?: string // the `workspaceFiles` list, shared by each task with it and no root output
+  resolved?: readonly string[] // the files it resolved to, one array for those tasks
   git?:
     | Pick<
         GitFilesCache,
