@@ -986,7 +986,7 @@ export default [
         schema: {
           tasks: {
             gen: {
-              command: 'cp schema.txt ../client/src/gen.txt',
+              command: 'mkdir -p ../client/src && cat schema.txt > ../client/src/gen.txt',
               inputs: ['schema.txt'],
               outputs: [],
               rootOutputs: ['packages/client/src/gen.txt'],
