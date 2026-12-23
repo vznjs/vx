@@ -205,6 +205,9 @@ const unsafeShardTask = (i: number, n: number, flags = '') => ({
   dependsOn: ['install'],
   exec: {
     command: `bun test --only-failures ${TEST_TIMEOUT} $(bun scripts/test-shard.ts ${i} ${n} --unsafe${flags})`,
+    // As the safe shards': the run's 2 minutes is a hang guard, and a big one
+    // took 104 to 122 s on a CI worker (main, 2026-12-23).
+    timeout: '3m',
     ...(flags === '' ? {} : { platforms: MAC }),
     env: {
       passThrough: [
