@@ -1781,6 +1781,31 @@ describe('config', () => {
     expect(asked).toBe(2)
   })
 
+  // Its tries cost every edit on a laptop 3 s for as long as the server was
+  // down. A CI job's first read may meet a restart, and its cache is the job's.
+  it('gives up a first read that is refused at once, but not with a CI token', async () => {
+    for (const [token, lent, tries] of [
+      ['', undefined, 1],
+      ['token', undefined, 3],
+      ['', 'lent', 3],
+    ] as const) {
+      let asked = 0
+      const down: typeof fetch = Object.assign(
+        () => {
+          asked++
+          return Promise.reject(
+            Object.assign(new Error('Unable to connect'), { code: 'ECONNREFUSED' }),
+          )
+        },
+        { preconnect: fetch.preconnect },
+      )
+      const c = layer('http://127.0.0.1:1', token, [MAIN], down)
+      Object.assign(c, { wait: async () => {}, ...(lent && { lent: () => lent }) })
+      await expect(c.hasMany(['ab'])).rejects.toThrow('Unable to connect')
+      expect([token, lent, asked]).toEqual([token, lent, tries])
+    }
+  })
+
   // A server gone for seconds, a deploy of it, failed a distributed run: its
   // workers' finished tasks were held nowhere, and the remote stayed off.
   it('tries an upload on while a server that answered this run restarts, up to 30 s', async () => {

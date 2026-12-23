@@ -19,6 +19,8 @@ import {
   RawUtf8Decoder,
   statOrAbsent,
   type SecretMask,
+  afterRunTime,
+  runTime,
 } from '../util/index.js'
 import {
   type Child,
@@ -31,7 +33,6 @@ import {
   sweepDeadShell,
   guardLine,
   spawnGuarded,
-  runTime,
   treeToken,
   untilGroupsGone,
   VX_RUN_TREE_ENV,
@@ -628,28 +629,6 @@ const SIGNAL_ALIASES = new Set(['SIGIOT', 'SIGPOLL', 'SIGCLD'])
  * ignores SIGTERM must still be bounded. Matches the persistent-shutdown grace.
  */
 const TIMEOUT_SIGKILL_GRACE_MS = 2000
-
-/**
- * Run `fn` after `ms` of run time. Time vx spent stopped (Ctrl-Z) is not run
- * time: its tasks were stopped too.
- */
-function afterRunTime(ms: number, fn: () => void): { clear: () => void } {
-  // Re-arm for the run time left, or a long Ctrl-Z lifted the timeout.
-  const due = runTime() + ms
-  let timer: ReturnType<typeof setTimeout>
-  const arm = (delay: number): void => {
-    timer = setTimeout(() => {
-      const left = due - runTime()
-      if (left > 1) arm(left)
-      // One turn later, after pending child exits are read: due in the same
-      // turn as an exit, it fired before Bun reaped it, and a task that
-      // exited 0 in time was failed as timed out.
-      else timer = setTimeout(fn, 0)
-    }, delay)
-  }
-  arm(ms)
-  return { clear: () => clearTimeout(timer) }
-}
 
 /**
  * Arm a SIGTERM timeout on a child. `timedOut()` says whether it fired (a real

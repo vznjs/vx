@@ -39,7 +39,7 @@ describe('uploads still running at the end of a run', () => {
     const out = tty()
     const log = defaultLogger({ enabled: false }, { mode: 'broad' }, out, {})
     const key = { uploading: 1, failures: [] as string[] }
-    const traffic = { inFlight: 1, keys: new Map([['h-a', key]]) }
+    const traffic = { inFlight: 1, keys: new Map([['h-a', key]]), saves: new Map() }
     log.runStart?.({
       total: 1,
       concurrency: 1,

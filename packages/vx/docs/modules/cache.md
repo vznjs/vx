@@ -104,6 +104,7 @@ export interface CacheLayer {
   key(input: CacheKeyInput): Promise<string>
   get(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
   getSaved?(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null> // past the read policy: an entry this run's agent saved; a failed download asked again (savedDownloadBudgetMs)
+  gaveUp?(hash: string): boolean // a pull given up for running the task: getSaved still brings it
   getMany?(
     hashes: readonly string[],
     ctx?: (hash: string) => CacheGetContext, // each hash's get context: an unindexed artifact is adopted
@@ -188,6 +189,7 @@ export class CorruptArtifactError extends Error {
 export interface RemoteTraffic {
   inFlight: number
   readonly keys: Map<string, RemoteKeyTraffic>
+  readonly saves: Map<string, boolean> // whether a remote has each save sent: false where one was off
 }
 
 // `memo.hashFile(file)`, and `seen` told the ctime of the stat the digest
@@ -1194,7 +1196,9 @@ local concerns.
   bytes for as long (`endsOnStop`), is a miss, warned by plugin, and the
   task runs here; a body that keeps streaming is never cut. `'0ms'`
   bounds no download. A layer whose server is there names a longer bound
-  for the answer (`answerMs`), read once those 3 s pass. Every other call is awaited: a `put` holds `drainUploads()`, which the
+  for the answer (`answerMs`), read once those 3 s pass. One that says no
+  connection reached its server is not asked for the rest: each task waited
+  the 3 s in turn. Every other call is awaited: a `put` holds `drainUploads()`, which the
   run awaits before it closes, unless the run was stopped; a plugin's
   call that never settles is marked as its hook (`cache <method>`), so a
   run it strands names the plugin. The layer bounds its own requests: the

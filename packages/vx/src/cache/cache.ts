@@ -78,6 +78,8 @@ export interface RemoteTraffic {
   /** Uploads queued or running across every remote. */
   inFlight: number
   readonly keys: Map<string, RemoteKeyTraffic>
+  /** Of the saves sent, whether a remote has each: false where one was turned off first. */
+  readonly saves: Map<string, boolean>
 }
 
 /**
@@ -229,7 +231,7 @@ export class Cache implements CacheLayer {
   /** The run's hits pulled from those remotes, and their bytes on the wire. */
   readonly downloads: { count: number; bytes: number } = { count: 0, bytes: 0 }
   /** The same remotes' traffic per key, filled by the same `LayeredCache`. */
-  readonly traffic: RemoteTraffic = { inFlight: 0, keys: new Map() }
+  readonly traffic: RemoteTraffic = { inFlight: 0, keys: new Map(), saves: new Map() }
   private readonly ix: StoreIndex
 
   /** A reading verb's open: it never resets the index (the constructor's `mode`). */

@@ -23,11 +23,11 @@ import {
   settleWithin,
   stopActedOn,
   awaitedStageHooks,
+  markStopped,
 } from '../util/index.js'
 import {
   holdGroups,
   killTree,
-  markStopped,
   pauseTree,
   restoreTerminalModes,
   untilGroupsGone,

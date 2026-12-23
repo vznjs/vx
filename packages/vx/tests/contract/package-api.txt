@@ -672,7 +672,7 @@ export function restorableOutput(
 ): (rel: string) => boolean
 == function run (src/orchestrator/run.ts)
 export async function run(options: RunOptions): Promise<RunSummary>
-== function runTime (src/exec/kill-tree.ts)
+== function runTime (src/util/run-clock.ts)
 export function runTime(): number
 == function sandboxArgTooLongText (src/exec/runner.ts)
 export function sandboxArgTooLongText(bytes: number): string
@@ -962,6 +962,7 @@ export interface CacheLayer {
   key(input: CacheKeyInput): Promise<string>
   get(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
   getSaved?(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
+  gaveUp?(hash: string): boolean
   share?(hash: string): Promise<boolean>
   shareAs?(hash: string, as: string): Promise<boolean>
   resend?(hash: string): Promise<boolean>
@@ -2248,6 +2249,7 @@ export interface RemoteOpenContext extends PluginSecrets {
 export interface RemoteTraffic {
   inFlight: number
   readonly keys: Map<string, RemoteKeyTraffic>
+  readonly saves: Map<string, boolean>
 }
 == type RepoFacts (src/cache/git-inputs.ts)
 export interface RepoFacts {
@@ -2324,6 +2326,7 @@ export interface RunContext {
     traffic: {
       readonly inFlight: number
       readonly keys: ReadonlyMap<string, { uploading: number; failures: readonly string[] }>
+      readonly saves: ReadonlyMap<string, boolean>
     }
     downloads?: { readonly bytes: number }
     uploads?: { readonly bytes: number }

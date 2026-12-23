@@ -2579,6 +2579,25 @@ and one decimal of precision below 10 of any unit but PB. Powers of 1024.
 table above is the function's output row for row
 (`tests/module-shape-drift.test.ts`).
 
+## `src/util/run-clock.ts` — a clock that stops with vx
+
+### Purpose
+
+The time vx spends stopped (Ctrl-Z) is no time a task ran, nor a remote's
+silence: a pull going on after `fg` was given up and its task built again.
+
+### Public surface
+
+```ts
+export function markStopped(stopped: boolean): void // Ctrl-Z, fg
+export function runTime(): number // performance.now() less the time stopped
+export function afterRunTime(ms: number, fn: () => void): { clear: () => void }
+```
+
+### Tests
+
+`tests/runner.test.ts`, `tests/layered-cache.test.ts`.
+
 ## `src/util/umask.ts` — the mode a restore gives
 
 ### Purpose

@@ -13,7 +13,6 @@ import {
   isExecutorFallback,
   type OutputsMissingFacts,
   maskCaptured,
-  runTime,
   type SandboxViolation,
   signalExitCode,
 } from '../exec/index.js'
@@ -37,6 +36,7 @@ import {
   staticPrefix,
   taskEnvSource,
   UserError,
+  runTime,
 } from '../util/index.js'
 import { warnOf } from '../report/index.js'
 import { tagged } from '../ui/index.js'

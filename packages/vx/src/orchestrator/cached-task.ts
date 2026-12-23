@@ -209,7 +209,7 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
   try {
     const out = await runMiss(args, policy, from)
     keepNote(args, hash, out)
-    return out
+    return (await fetchedAfterAll(args, policy, hash, taskStartNs, out)) ?? out
   } catch (err) {
     if (!(err instanceof GivenBack)) throw err
     const { download: _elsewhere, ...rest } = args
@@ -217,6 +217,31 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
     if (args.belowRemoteOnly === true) here.belowNoop = true
     return runMiss(here, taskPolicy(here), { hash, taskStartNs, back: err })
   }
+}
+
+/**
+ * A task run only because its download was slower failed here (a secret or a
+ * tool this machine lacks): its cached result is fetched after all, or a slow
+ * line turned a hit into a red run.
+ */
+async function fetchedAfterAll(
+  args: ExecuteArgs,
+  policy: TaskPolicy,
+  hash: string,
+  taskStartNs: bigint,
+  ran: TaskOutcome,
+): Promise<TaskOutcome | null> {
+  const { cache } = args.run
+  if (ran.status !== 'failed' || cache.gaveUp?.(hash) !== true) return null
+  const opStart = performance.now()
+  const entry = await cache.getSaved?.(hash, getContext(args.node, policy.exec.command))
+  if (!entry) return null
+  const restored = await restoreOrMiss(args, hash, entry, opStart, taskStartNs)
+  if (restored !== null)
+    warnOf(args.log)(
+      `[vx] ${args.node.id}: failed here, run instead of a slow download; its cached result was fetched after all`,
+    )
+  return restored
 }
 
 /** Runs the command of a task no cache answered, and saves what it left. */

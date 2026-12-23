@@ -1042,7 +1042,14 @@ export class VxCacheLayer implements RemoteCacheLayer {
         const code = codeOf(err) ?? ''
         // Refused or reset: its host is there.
         if (RESET.has(code)) this.reached = true
-        if (RESET.has(code) && attempt <= this.config.retries) {
+        // A laptop's read refused by a server that answered nothing this run
+        // waits for none to start. A CI job's does: given up, all of the job
+        // had no cache.
+        const absent =
+          code === 'ECONNREFUSED' &&
+          this.answeredAt < 0 &&
+          !hasCiToken(this.env, this.lent?.() !== undefined)
+        if (RESET.has(code) && !absent && attempt <= this.config.retries) {
           await this.wait(1000 * attempt)
           continue
         }

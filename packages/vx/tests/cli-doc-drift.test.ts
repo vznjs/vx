@@ -328,7 +328,7 @@ describe('docs/cli.md — the broad-run sample is what the renderer prints', () 
           local: true,
           localWrite: true,
           remote: false,
-          traffic: { inFlight: 0, keys: new Map() },
+          traffic: { inFlight: 0, keys: new Map(), saves: new Map() },
           notDownloaded: () => 0,
         },
       }),

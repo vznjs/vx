@@ -270,6 +270,7 @@ src/util/plain-text.ts
 src/util/procfs.ts
 src/util/raw-utf8.ts
 src/util/real-path.ts
+src/util/run-clock.ts
 src/util/secret-mask.ts
 src/util/secrets.ts
 src/util/settle.ts
@@ -373,6 +374,7 @@ types/memo/local-memo.d.ts
 types/memo/lockfile-memo.d.ts
 types/memo/output-index.d.ts
 types/memo/remote-hits.d.ts
+types/memo/written.d.ts
 types/orchestrator/affected-tasks.d.ts
 types/orchestrator/attempt-outputs.d.ts
 types/orchestrator/attempt.d.ts
@@ -471,6 +473,7 @@ types/util/plain-text.d.ts
 types/util/procfs.d.ts
 types/util/raw-utf8.d.ts
 types/util/real-path.d.ts
+types/util/run-clock.d.ts
 types/util/secret-mask.d.ts
 types/util/secrets.d.ts
 types/util/settle.d.ts
