@@ -107,6 +107,8 @@ export interface TaskArtifacts {
   uploaded?(key: string): Promise<boolean | undefined>
   // After a false: why no remote can ever take it (its size, over a limit).
   refused?(key: string): Promise<string | undefined>
+  // Whether the entry `restore` laid for `task` holds `file`; undefined when none was laid.
+  laid?(task: { id: string; projectDir: string }, file: string): boolean | undefined
 }
 // What a machine that runs the run's tasks reads its cache under
 // (`ExecutorContext.cacheFacts`, `CommandContext.artifactsFor`).

@@ -240,7 +240,7 @@ export class KeyedTasks {
   /** The tasks whose command ran here, while some task keeps its outputs. */
   private readonly ranHere: TaskNode[] = []
   /** What each task changed on the machine that ran it, workspace-relative (`changedElsewhere`). */
-  private readonly elsewhere = new Map<string, readonly string[]>()
+  private readonly elsewhere = new Map<string, ReadonlySet<string>>()
   /** The tasks `keyedElsewhere` said yes of. */
   private readonly misnamed = new Set<string>()
 
@@ -647,6 +647,14 @@ export class KeyedTasks {
     root: string,
   ): { task: string; file: string; output: boolean } | undefined {
     let found: { task: string; file: string; output: boolean } | undefined
+    // What a task under it met where it ran counts too: `node` was built from that one's files.
+    const every = new Set(files)
+    if (this.elsewhere.size > 0)
+      this.walkFolded([node], (i) => {
+        const { id } = this.nodeAt[i]!
+        if (id !== node.id) for (const f of this.notLaidOver(node, id, root)) every.add(f)
+      })
+    if (every.size === 0) return undefined
     this.walkFolded([node], (i) => {
       const { id, config, projectDir } = this.nodeAt[i]!
       // A server's inputs too: the key folds them, and its reader read what it served.
@@ -654,7 +662,7 @@ export class KeyedTasks {
       const own = outputMatcher(config.outputs?.files ?? [])
       const ws = outputMatcher(config.outputs?.workspaceFiles ?? [])
       const dir = relPosix(root, projectDir)
-      for (const file of files) {
+      for (const file of every) {
         const rel = relPosix(projectDir, path.join(root, file))
         const inside = rel.startsWith('../') ? null : rel
         const output = (inside !== null && own(inside)) || ws(file)
@@ -672,7 +680,7 @@ export class KeyedTasks {
    * outputs of it, so they did not come back: this disk holds the old ones.
    */
   changedElsewhere(node: TaskNode, files: readonly string[]): void {
-    this.elsewhere.set(node.id, files)
+    this.elsewhere.set(node.id, new Set(files))
   }
 
   /**
@@ -693,28 +701,57 @@ export class KeyedTasks {
   }
 
   private readsElsewhere(node: TaskNode, dir: string, root: string): boolean {
-    const by = [...this.elsewhere].filter(
-      ([id, files]) =>
-        id !== node.id &&
-        files.some((file) => {
-          const rel = relPosix(node.projectDir, path.join(root, file))
-          return declaresInput(
-            node.config,
-            rel.startsWith('../') ? null : rel,
-            file,
-            false,
-            true,
-            dir,
-          )
-        }),
-    )
-    if (by.length === 0) return false
-    const seen = new Set(node.deps)
-    for (const id of seen) {
-      if (by.some(([b]) => b === id)) return true
-      for (const d of this.nodes.get(id)?.deps ?? []) seen.add(d)
+    const declares = (file: string): boolean => {
+      const rel = relPosix(node.projectDir, path.join(root, file))
+      return declaresInput(node.config, rel.startsWith('../') ? null : rel, file, false, true, dir)
     }
+    const under = this.allUnder(node.id)
+    for (const [id, files] of this.elsewhere)
+      if (
+        under.has(id) &&
+        [...files].some(declares) &&
+        this.notLaidOver(node, id, root).some(declares)
+      )
+        return true
     return false
+  }
+
+  /**
+   * Of the files `by` changed on another machine, those `node` reads as `by`
+   * left them. The rest are outputs of a cached task between the two: that one
+   * wrote or laid them after, and its bytes came back here. A formatter over an
+   * uncached generator's committed files had all above it run again on every
+   * run. Below that task, any one said to have changed the file will do: two
+   * that ran there side by side are each said to have changed the other's.
+   */
+  private notLaidOver(node: TaskNode, by: string, root: string): string[] {
+    const files = [...(this.elsewhere.get(by) ?? [])]
+    if (files.length === 0) return files
+    const under = this.allUnder(node.id)
+    // A change made after the task that writes the file is no older than its bytes.
+    const before = this.allUnder(by)
+    const laid = new Set<string>()
+    for (const id of under) {
+      const n = this.nodes.get(id)
+      if (n === undefined || id === by || before.has(id) || n.config.cache !== true) continue
+      const own = outputMatcher(n.config.outputs?.files ?? [])
+      const ws = outputMatcher(n.config.outputs?.workspaceFiles ?? [])
+      const its = files.filter((f) => {
+        const rel = relPosix(n.projectDir, path.join(root, f))
+        return !laid.has(f) && ((!rel.startsWith('../') && own(rel)) || ws(f))
+      })
+      if (its.length === 0) continue
+      const changers = [...this.allUnder(id)].flatMap((d) => this.elsewhere.get(d) ?? [])
+      for (const f of its) if (changers.some((c) => c.has(f))) laid.add(f)
+    }
+    return files.filter((f) => !laid.has(f))
+  }
+
+  /** Every task `id` waits for, directly or not. */
+  private allUnder(id: string): ReadonlySet<string> {
+    const seen = new Set(this.nodes.get(id)?.deps)
+    for (const d of seen) for (const u of this.nodes.get(d)?.deps ?? []) seen.add(u)
+    return seen
   }
 
   /** A task that keeps its outputs was restored, its files dated after its key was taken. */

@@ -64,6 +64,7 @@ import {
   settleUnsure,
 } from './committed-notes.js'
 import { noteKept, tookFiles } from './kept-notes.js'
+import { laidRows } from './laid-rows.js'
 import { entryHolds } from './miss-save.js'
 import { decodeOutputLog } from './output-log.js'
 import { heldStarts, heldStat } from './task-hash.js'
@@ -876,39 +877,6 @@ export function keptAbove(args: ExecuteArgs, above: ReadonlySet<string>): (abs: 
         : globsHold(o.node.projectDir, run.workspaceRoot, o.node.config.outputs),
     )
   return (abs) => holds.some((h) => h(abs))
-}
-
-/**
- * The rows of the entry a landing laid here this run, by cache, then task
- * id (`noteLaid`): the entry's key is the machine's that ran it, not the
- * run's, and the store holds its rows only at the run's end.
- */
-const laidOf = new WeakMap<object, Map<string, readonly { path: string; mode?: number }[]>>()
-
-/** Notes the rows of the entry a landing laid here for `taskId` (`TaskArtifacts.restore`). */
-export function noteLaid(
-  cache: CacheLayer,
-  taskId: string,
-  rows: readonly { path: string; mode?: number }[],
-): void {
-  let laid = laidOf.get(cache)
-  if (laid === undefined) laidOf.set(cache, (laid = new Map()))
-  laid.set(taskId, rows)
-}
-
-/**
- * Forgets what an earlier landing laid for `args`'s task, before it runs:
- * an earlier run's (a watch cycle) is not this one's.
- */
-export function forgetLaid(args: ExecuteArgs): void {
-  laidOf.get(args.run.cache)?.delete(args.node.id)
-}
-
-function laidRows(
-  cache: CacheLayer,
-  taskId: string,
-): readonly { path: string; mode?: number }[] | undefined {
-  return laidOf.get(cache)?.get(taskId)
 }
 
 /**

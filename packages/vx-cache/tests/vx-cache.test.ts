@@ -1152,12 +1152,49 @@ describe('GitHub OIDC', () => {
       await github.stop(true)
     }
   })
+
+  // A job of 20 minutes uploads as it ends, its first token long spent: an
+  // outage of 5 s then threw every upload away.
+  it('goes on asking GitHub for the token after one that is spent', async () => {
+    const srv = server()
+    const answers = [200, 503, 503, 503, 503, 503, 200]
+    const github = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch: async (req) => {
+        const status = answers.shift() ?? 403
+        if (status !== 200) return new Response('busy', { status })
+        const audience = new URL(req.url).searchParams.get('audience')!
+        return Response.json({ value: await iss.sign(BRANCH_JOB, audience) })
+      },
+    })
+    try {
+      const env = {
+        ACTIONS_ID_TOKEN_REQUEST_URL: github.url.href,
+        ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'gh',
+      }
+      const c = new VxCacheLayer(
+        resolveVxCacheConfig({ ...NAMED, url: srv.url }, env)!,
+        fetch,
+        env,
+        async () => {},
+      )
+      await c.put('b0', new Blob(['x']), { durationMs: 1 })
+      Object.assign(c, { idToken: { jwt: 'spent', exp: Date.now() - 1 } })
+      expect(await c.put('b1', new Blob(['x']), { durationMs: 1 })).toBeUndefined()
+      expect(answers).toEqual([])
+    } finally {
+      await srv.stop()
+      await github.stop(true)
+    }
+  })
 })
 
 describe('lend', () => {
   it("lends the run's token to another job, whose writes land where the run reads", async () => {
     const srv = server()
     let lifetime = '10m'
+    let down = false
     const asked: string[] = []
     // The run's job is a push to main; the other job's a dispatch on main.
     const claims: Record<string, JWTPayload> = { run: MAIN_JOB, other: READ_JOB }
@@ -1165,6 +1202,7 @@ describe('lend', () => {
       port: 0,
       hostname: '127.0.0.1',
       fetch: async (req) => {
+        if (down) return new Response(null, { status: 503 })
         const job = req.headers.get('authorization')!.slice('bearer '.length)
         asked.push(job)
         const aud = new URL(req.url).searchParams.get('audience')!
@@ -1209,8 +1247,21 @@ describe('lend', () => {
       lifetime = '4m'
       const short = on('run')
       await short.lend()
-      await short.lend()
+      const held = await short.lend()
       expect(asked.filter((j) => j === 'run')).toHaveLength(4)
+
+      // GitHub gives no new one: the token held is lent while it lasts.
+      down = true
+      const again = new VxCacheLayer(
+        resolveVxCacheConfig({ ...NAMED, url: srv.url }, envOf('run'))!,
+        fetch,
+        envOf('run'),
+        async () => {},
+      )
+      await expect(again.lend()).rejects.toThrow('HTTP 503')
+      Object.assign(short, { wait: async () => {} })
+      expect(await short.lend()).toEqual(held)
+      await short.put('a3', new Blob(['z']), { durationMs: 1 })
     } finally {
       await srv.stop()
       await github.stop(true)

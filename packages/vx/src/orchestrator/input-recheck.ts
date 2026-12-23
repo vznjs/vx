@@ -56,7 +56,7 @@ export interface KeyCheck {
   movedFails?: string
   /** The other command that may have put a moved input back. */
   rewroteBy?: string | undefined
-  /** The moved input is a file only where an executor ran the task: untracked there, absent here. */
+  /** The moved input is a file only where an executor ran the task, absent here. */
   onlyThere?: boolean
 }
 
@@ -96,7 +96,7 @@ export async function movedSinceKey(
         (f.behindCtimes !== undefined && [...f.behindCtimes.keys()].some((b) => changed.has(b))),
     )
     if (there !== undefined) return there.path
-    // One the key never folded, as this disk lacks it (untracked there),
+    // One the key never folded, as this disk lacks it,
     // that the declaration matches: the command read it, and its entry
     // here was every later run's hit.
     const dir = relPosix(args.run.workspaceRoot, node.projectDir)
@@ -254,7 +254,7 @@ export async function keyStillTrue(
   // A worker's untracked file was never in the key: "changed after its key
   // was taken" sent the user looking for a file this checkout never had.
   const what = check.onlyThere
-    ? `${name} is in the checkout where it ran, untracked there, but not in this one`
+    ? `${name} is in the checkout where it ran, but not in this one`
     : ctimeOnly
       ? `${name}'s ctime moved while the task ran, but not its bytes or mtime (a chmod or chown)`
       : `${name} changed after its key was taken` +
@@ -376,7 +376,7 @@ export async function uncachedInputHeld(
     if (changed === undefined) return
     const there = existsSync(path.join(args.run.workspaceRoot, changed))
       ? 'changed while the task ran'
-      : 'is in the checkout where it ran, untracked there, but not in this one'
+      : 'is in the checkout where it ran, but not in this one'
     warnOf(args.log)(
       `[vx] ${node.id}: \`${printable(changed)}\` ${there}, ` +
         "and inputs.stability.severity is 'error', so the task fails",
@@ -425,16 +425,12 @@ async function backdateKeptOutputs(m: MissRun): Promise<void> {
 /**
  * A run that saves nothing (no save planned, a failure, a kill, an earlier
  * check, an uncached task) may never have re-checked its key, so its kept
- * outputs are dated back whether or not an input moved: a local run, or one
- * built over an unkeyed upstream.
+ * outputs are dated back whether or not an input moved: laid here from another
+ * machine, they are dated as they landed.
  */
 export async function backdateUnsaved(m: MissRun): Promise<void> {
-  const { policy, args } = m
-  if (
-    (policy.unkeyedUpstream !== undefined || !policy.remoteOnly) &&
-    args.executor.capabilities?.remote !== true
-  )
-    await backdateKeptOutputs(m)
+  const { policy } = m
+  if (policy.unkeyedUpstream !== undefined || !policy.remoteOnly) await backdateKeptOutputs(m)
 }
 
 /**
@@ -588,10 +584,7 @@ export async function upstreamOutputsHeld(
   // (`ExecuteResult.changed`).
   if (args.executor.capabilities?.remote === true) {
     const root = args.run.workspaceRoot
-    const under =
-      result.changed === undefined || result.changed.length === 0
-        ? undefined
-        : args.run.keyedTasks?.declaredUnder(args.node, result.changed, root)
+    const under = args.run.keyedTasks?.declaredUnder(args.node, result.changed ?? [], root)
     if (under !== undefined) {
       const file = printable(under.file)
       const failed = fails && under.output

@@ -30,9 +30,11 @@ import type { ExecuteArgs } from './execute-task.js'
 import { OutputGuard } from './attempt-outputs.js'
 import { upstreamOutputsHere } from './attempt-request.js'
 import { GivenBack, runAttempts } from './attempt.js'
-import { forgetLaid, restoreHit, sweepLanded } from './hit-restore.js'
+import { forgetLaid } from './laid-rows.js'
+import { restoreHit, sweepLanded } from './hit-restore.js'
 import {
   addedInputOf,
+  backdateUnsaved,
   fingerprintMoved,
   type KeyCheck,
   uncachedInputHeld,
@@ -336,18 +338,18 @@ async function runMiss(
   const keyRows: TaskInputComponent[] = []
   const failsOnMove =
     policy.stability.severity === 'error' && policy.stability.strategy !== 'unchecked'
-  const wantsFacts = keyedTasks?.isFolded(node.id) === true || failsOnMove
+  // Run elsewhere, its executor says what moved there: only its rows are wanted.
+  const elsewhere = args.executor.capabilities?.remote === true
+  const wantsFacts = !elsewhere && (keyedTasks?.isFolded(node.id) === true || failsOnMove)
   const newKey =
     inputs.described === undefined &&
     node.config.inputs !== undefined &&
     node.config.exec?.persistent === undefined &&
-    args.executor.capabilities?.remote !== true &&
     args.run.keyRowsKept?.(hash) === false
   const unsavedFacts =
     inputs.described === undefined &&
     node.config.inputs !== undefined &&
     node.config.exec?.persistent === undefined &&
-    args.executor.capabilities?.remote !== true &&
     (wantsFacts || newKey)
       ? await describeTaskInputs({
           ...hashArgsOf(args),
@@ -378,7 +380,7 @@ async function runMiss(
     inputs.described === undefined
       ? fsClockNow(args.run.cacheDir ?? path.join(args.run.workspaceRoot, '.vx'))
       : undefined
-  forgetLaid(args)
+  forgetLaid(args.run.cache, args.node.id)
   // An uncached task's dependants judge the hits it folds by what it finds:
   // only for one that may save. Each start looks at every task under it that
   // no save found unmoved, so a run that saves nothing was tasks².
@@ -410,13 +412,17 @@ async function runMiss(
     if (!(err instanceof GivenBack && (err.soFar?.attempt ?? 0) > 0)) m.guard.dropFound()
     throw err
   }
-  m.guard.dropFound()
+  m.guard.dropFound(!isLocalExecutor(args.executor))
   const passed = 'exitCode' in ran && ran.exitCode === 0
   const outs = 'outcome' in ran ? undefined : ran.result.outputs
   // Files still on their way are judged once here: before, the last build's
   // were taken for this one's, and its own then for an edit.
   const landed =
-    outs?.kind === 'trailing' ? outs.landed.finally(() => m.guard.noteLeft(passed)) : undefined
+    outs?.kind === 'trailing'
+      ? outs.landed
+          .finally(() => m.guard.noteLeft(passed))
+          .then(() => (policy.save ? undefined : backdateUnsaved(m)))
+      : undefined
   if (landed === undefined) await m.guard.noteLeft(passed)
   // A throw before anything waits for it is said by its waiter, not by the process.
   landed?.catch(() => {})

@@ -1016,3 +1016,23 @@ it('answers a name anywhere in the repository, shared by 1,500 tasks, once per o
     await rm(root, { recursive: true, force: true })
   }
 }, 60_000)
+
+// An `exec.remote: 'only'` task's files never come to this machine: a reader
+// keyed on their bytes alone kept one key for ever, and its first result.
+it('refuses a reader that keys files another machine keeps by their bytes', () => {
+  const app = (tasks?: string[], remote?: 'only') => ({
+    app: {
+      gen: task(['src/**'], ['gen/**'], {
+        exec: { command: 'x', ...(remote === undefined ? {} : { remote }) },
+      }),
+      check: task([], ['dist/**'], {
+        dependsOn: ['gen'],
+        inputs: { files: ['gen/**'], ...(tasks === undefined ? {} : { tasks }) },
+      }),
+    },
+  })
+  expect(refusal(app([]))).toBeNull()
+  expect(refusal(app([], 'only'))).toContain(
+    "app#gen is exec.remote: 'only', so its files never come to this machine",
+  )
+})

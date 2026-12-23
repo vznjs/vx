@@ -661,7 +661,8 @@ Default: `true`.
   on this machine.
 - `@vzn/vx-dte` lifts that pin: each worker starts the server once, beside
   its dependants, and this machine never does.
-- A server with `exec.remote: false` still stays here.
+- With an executor that is not `exclusive`, a server with `exec.remote: false`
+  stays here.
 - `sandbox: { … }` pins a task here, and its dependants: the sandbox runs
   on this machine, and a boundary a worker does not enforce would pass
   without checking anything.

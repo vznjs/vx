@@ -31,6 +31,22 @@ export default { plugins: [sandbox(), dte({ workers: { linux: { machines: { smal
 `,
       'secret/s.txt': 'secret\n',
       'secret/vx.config.mjs': `export default { name: 'secret', tasks: {} }\n`,
+      // Passes with a note: it looks into a folder it was not granted.
+      'n/src/spec': 'new\n',
+      'n/gen/client': 'old\n',
+      'n/vx.config.mjs': `export default { name: 'n', tasks: {
+  gen: {
+    exec: { command: 'ls ../secret >/dev/null 2>&1; cat src/spec > gen/client', sandbox: { allow: { read: ['src/', 'gen/'], write: ['gen/'] } } },
+    inputs: { files: ['src/**'] },
+    outputs: { files: ['gen/**'] },
+    cache: true,
+  },
+  use: {
+    exec: { command: 'read w < gen/client && echo "client:$w"', sandbox: { allow: { read: ['.'] } } },
+    dependsOn: ['gen'],
+  },
+} }
+`,
       // Reads the home's ssh key, which every sandbox denies.
       'k/vx.config.mjs': `export default { name: 'k', tasks: {
   key: { exec: { command: 'cat "$HOME/.ssh/id"', sandbox: {} } },
@@ -117,6 +133,14 @@ export default { plugins: [sandbox(), dte({ workers: { linux: { machines: { smal
     const where = (await readFile(path.join(root, 'a/out/where.txt'), 'utf8')).trim()
     expect(where).not.toBe(path.join(root, 'a'))
     expect(where.endsWith(`${path.sep}a`)).toBe(true)
+  }, 60_000)
+
+  // Taken for a refusal, the note put back what the task had written.
+  it('gives a dependant what a task that passed with a note wrote over a committed file', () => {
+    const r = vx(['run', 'n#use'], crypto.randomUUID())
+    const said = r.stdout.toString() + r.stderr.toString()
+    expect([r.exitCode, said]).toEqual([0, expect.stringContaining('client:new')])
+    expect(said).toContain('hid paths')
   }, 60_000)
 
   // The worker took back every empty bind after the task, an empty stamp

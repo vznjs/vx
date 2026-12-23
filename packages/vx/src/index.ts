@@ -355,4 +355,5 @@ export type { StreamTally } from './exec/index.js'
 export type { EmbeddedBinary } from './util/index.js'
 
 // Puts back the committed outputs a request names (`ExecuteRequest.committedOutputs`).
-export { writeIndexBlobs } from './cache/index.js'
+export { clearsDir, writeIndexBlobs } from './cache/index.js'
+export { writtenMs } from './memo/index.js'
