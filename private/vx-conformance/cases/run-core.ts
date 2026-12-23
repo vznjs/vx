@@ -974,4 +974,55 @@ export default [
       },
     ],
   }),
+  defineCase({
+    id: 'cache/build-after-a-generator-in-another-package-saved',
+    category: 'cache',
+    kind: 'efficiency',
+    title: 'An app built after a generator that writes into another package is saved',
+    why: 'API clients and types are often made by the schema’s package and written into the sources of the client’s package. The app that uses the client waits for the generator, so its build reads the new files. That build is good, and the next run with nothing changed must reuse it. A runner that took note of the client’s files before the generator wrote them builds the app again.',
+    from: ['default-build-order'],
+    workspace: {
+      projects: {
+        schema: {
+          tasks: {
+            gen: {
+              command: 'cp schema.txt ../client/src/gen.txt',
+              inputs: ['schema.txt'],
+              outputs: [],
+              rootOutputs: ['packages/client/src/gen.txt'],
+            },
+          },
+          files: { 'schema.txt': '1\n' },
+        },
+        client: { files: { 'src/gen.txt': '1\n' } },
+        app: {
+          deps: ['client'],
+          tasks: {
+            build: {
+              command: 'mkdir -p dist && cat ../client/src/gen.txt > dist/o.txt',
+              dependsOn: ['^build', 'schema#gen'],
+              inputs: ['src/**'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'src/a.txt': 'a\n', '.gitignore': 'dist/\n' },
+        },
+      },
+    },
+    steps: [
+      { run: 'build', projects: ['app'], expect: { exit: 0, files: { [APP]: '1\n' } } },
+      { run: 'build', projects: ['app'], expect: { exit: 0, notRan: ['app#build'] } },
+      { write: { 'packages/schema/schema.txt': '2\n' } },
+      {
+        run: 'build',
+        projects: ['app'],
+        expect: { exit: 0, ran: ['app#build'], files: { [APP]: '2\n' } },
+      },
+      {
+        run: 'build',
+        projects: ['app'],
+        expect: { exit: 0, notRan: ['app#build'], files: { [APP]: '2\n' } },
+      },
+    ],
+  }),
 ]

@@ -1,5 +1,6 @@
 import { isDefaultBuild, isGroupTask, setTwinOf, type TaskNode } from '../graph/index.js'
 import { undeclaredWriteReach } from '../sandbox/index.js'
+import { braceAlternatives, relPosix, staticPrefix, taskGlob } from '../util/index.js'
 import { topoOrder } from './stable-keys.js'
 
 /** Whether `node` may leave a file in its project before a dependant starts. */
@@ -9,6 +10,58 @@ function writesProject(node: TaskNode, workspaceRoot: string): boolean {
   if (node.config.cache === true) return (outputs?.files?.length ?? 0) > 0
   // Any reach at all: which nested project it is does not matter here.
   return undeclaredWriteReach(node, workspaceRoot, []) !== 'none'
+}
+
+/** Whether output `glob` may leave a file in folder `rel`, both from the root. */
+function mayWriteIn(glob: string, rel: string): boolean {
+  const dirs = rel === '' ? [] : rel.split('/')
+  return braceAlternatives(glob).some((g) => {
+    const parts = g.replace(/^\.\//, '').split('/')
+    for (const [i, dir] of dirs.entries()) {
+      const part = parts[i]
+      // A pattern that ends above the folder names a folder and all in it.
+      if (part === undefined || part === '**') return true
+      if (part !== dir && !taskGlob(part).match(dir)) return false
+    }
+    return true
+  })
+}
+
+/**
+ * The default builds whose projects a task's root outputs may lie in: a schema
+ * package's generator writes a client package's sources. Found up from each
+ * path: every output against every project was tasks times packages.
+ */
+function rootWrites(
+  nodes: ReadonlyMap<string, TaskNode>,
+  builds: ReadonlyMap<string, TaskNode>,
+  workspaceRoot: string,
+): (node: TaskNode) => readonly TaskNode[] {
+  const byDir = new Map<string, TaskNode | undefined>()
+  const dirs = new Map<string, TaskNode | undefined>()
+  for (const n of nodes.values()) dirs.set(n.projectDir, builds.get(n.projectName))
+  for (const [dir, build] of dirs) byDir.set(relPosix(workspaceRoot, dir), build)
+  const known = new Map<string, readonly TaskNode[]>()
+  const of = (glob: string): readonly TaskNode[] => {
+    const at = staticPrefix(glob)
+    const prefix = at === '.' ? '' : at
+    // The nearest project alone: no other reads into it.
+    const found = new Set<TaskNode | undefined>()
+    for (let dir = prefix; ; dir = dir.slice(0, Math.max(0, dir.lastIndexOf('/')))) {
+      if (byDir.has(dir)) found.add(byDir.get(dir))
+      if (byDir.has(dir) || dir === '') break
+    }
+    for (const [dir, build] of byDir)
+      if (dir.startsWith(prefix) && dir !== prefix && mayWriteIn(glob, dir)) found.add(build)
+    return [...found].filter((b) => b !== undefined)
+  }
+  return (node) =>
+    (node.config.outputs?.workspaceFiles ?? []).flatMap((glob) => {
+      if (glob.startsWith('!')) return []
+      let at = known.get(glob)
+      if (at === undefined) known.set(glob, (at = of(glob)))
+      return at
+    })
 }
 
 /** Bits over the writers at hand. */
@@ -54,8 +107,8 @@ function unionBelow(
 }
 
 /**
- * Order each default `build` behind the tasks of its project that may write
- * the files it is keyed on, for each command that waits for both: keyed first,
+ * Order each default `build` behind the tasks that may write the files it is
+ * keyed on, for each command that waits for both: keyed first,
  * the build named the files of before, and that command's result was saved
  * under them. Its config cannot say so, as vx wrote it.
  *
@@ -72,11 +125,19 @@ export function orderDefaultBuilds(nodes: Map<string, TaskNode>, workspaceRoot: 
   for (const n of nodes.values()) for (const d of n.deps) depended.add(d)
   // Numbered past the builds: a bit each, whatever project they are of.
   const writers: TaskNode[] = []
-  for (const n of nodes.values())
-    if (builds.has(n.projectName) && depended.has(n.id) && writesProject(n, workspaceRoot))
-      writers.push(n)
+  const writes = new Map<TaskNode, ReadonlySet<TaskNode>>()
+  const rooted = rootWrites(nodes, builds, workspaceRoot)
+  for (const n of nodes.values()) {
+    if (!depended.has(n.id)) continue
+    const at = new Set(n.config.exec === undefined ? [] : rooted(n))
+    const own = builds.get(n.projectName)
+    if (own !== undefined && writesProject(n, workspaceRoot)) at.add(own)
+    if (at.size === 0) continue
+    writers.push(n)
+    writes.set(n, at)
+  }
   if (writers.length === 0) return
-  const written = [...new Set(writers.map((w) => builds.get(w.projectName)!))]
+  const written = [...new Set([...writes.values()].flatMap((at) => [...at]))]
   const bitOf = new Map([...writers, ...written].map((n, i) => [n.id, i]))
   const words = (bitOf.size + 31) >>> 5
 
@@ -89,13 +150,14 @@ export function orderDefaultBuilds(nodes: Map<string, TaskNode>, workspaceRoot: 
   )
   const writersOf = new Map<string, Bits>()
   for (const [i, w] of writers.entries()) {
-    const build = builds.get(w.projectName)!
-    // One that waits for the build has its own look at the files.
     const under = below.get(w.id)
-    if (under !== undefined && has(under, bitOf.get(build.id)!)) continue
-    const own = writersOf.get(build.id) ?? new Uint32Array(words)
-    add(own, i)
-    writersOf.set(build.id, own)
+    for (const build of writes.get(w)!) {
+      // One that waits for the build has its own look at the files.
+      if (under !== undefined && has(under, bitOf.get(build.id)!)) continue
+      const own = writersOf.get(build.id) ?? new Uint32Array(words)
+      add(own, i)
+      writersOf.set(build.id, own)
+    }
   }
   if (writersOf.size === 0) return
   // The writers of the default builds a dependant reaches through groups alone.

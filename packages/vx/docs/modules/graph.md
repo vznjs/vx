@@ -151,7 +151,7 @@ export function standInsOf(node: TaskNode): StandIns | undefined
 export function setStandIns(node: TaskNode, standIns: StandIns): void
 export function addStandIn(node: TaskNode, id: string, past: readonly string[]): void // the walk's
 
-// A default build waits for its project's writers where one command waits for
+// A default build waits for its writers where one command waits for
 // both (`orderDefaultBuilds`). Another command that does not wait for them
 // keeps the build as it is, so the first gets a twin: a second node, `ui#build
 // (2)`, that a key, a row, a plan and a run's result name by its task.

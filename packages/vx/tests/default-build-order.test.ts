@@ -151,3 +151,67 @@ it('a failed type check skips no build, is named once, and moves no key', async 
     await rm(root, { recursive: true, force: true })
   }
 }, 30_000)
+
+const ROOTED = (...workspaceFiles: string[]): object => ({
+  ...EXEC,
+  cache: true,
+  outputs: { files: [], workspaceFiles },
+})
+
+it.each([
+  ['a file', ['packages/ui/src/gen.ts'], ['ui#build']],
+  ['its folder', ['packages/ui'], ['ui#build']],
+  ['every package', ['packages/*/src/gen.ts'], ['ui#build', 'web#build']],
+  ['one that is not left out', ['!packages/ui/a', 'packages/web/a'], ['web#build']],
+  ['none', ['schema.json', 'packages/uix/a'], []],
+])('orders a build behind a root output in another package: %s', (_, outputs, builds) => {
+  const nodes = graph(
+    ['ui#build', DEFAULT_BUILD],
+    ['web#build', DEFAULT_BUILD],
+    ['api#gen', ROOTED(...outputs)],
+    ['app#build', EXEC, ['ui#build', 'web#build', 'api#gen']],
+  )
+  expect(ordered(nodes)).toEqual(Object.fromEntries(builds.map((b) => [b, ['api#gen']])))
+})
+
+it.each([
+  ['cached', ', cache: true', ''],
+  ['uncached', '', ''],
+  // Waits as vx advises: its key was still taken for one from before the write.
+  [
+    'uncached behind a no-op',
+    '',
+    "build: { dependsOn: ['api#gen'], inputs: { files: ['src/**'] } }",
+  ],
+])(
+  'saves what is built after a generator in another package: %s',
+  async (_, cached, build) => {
+    const root = await makeWorkspace({ prefix: 'vx-gen-into-', edges: { app: ['ui'] } })
+    try {
+      await addProject(root, 'api', {
+        config: `export default { tasks: { gen: { exec: { command: 'sleep 0.1; cp schema ../ui/src/gen.txt' }, inputs: { files: ['schema'] }, outputs: { files: [], workspaceFiles: ['packages/ui/src/gen.txt'] }${cached} } } }\n`,
+        files: { schema: '1\n' },
+      })
+      await addProject(root, 'ui', {
+        config: `export default { tasks: { ${build} } }\n`,
+        files: { 'src/gen.txt': '1\n' },
+      })
+      await addProject(root, 'app', {
+        config: `export default { tasks: { build: { dependsOn: ['^build', 'api#gen'], exec: { command: 'cat ../ui/src/gen.txt > out.txt; echo >> ../../ran' }, inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] }, cache: true } } }\n`,
+        files: { 'src/a': '', '.gitignore': 'out.txt\n' },
+      })
+      const ran: number[] = []
+      for (const schema of ['1\n', undefined, '2\n', undefined]) {
+        if (schema !== undefined) await writeFile(path.join(root, 'packages/api/schema'), schema)
+        const r = await vx(root, ['run', 'app#build'])
+        expect(r.code, r.text).toBe(0)
+        ran.push((await readFile(path.join(root, 'ran'), 'utf8')).length)
+      }
+      expect(await readFile(path.join(root, 'packages/app/out.txt'), 'utf8')).toBe('2\n')
+      expect(ran).toEqual([1, 1, 2, 2])
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+  30_000,
+)

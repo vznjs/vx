@@ -1088,6 +1088,9 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    */
   markWorkspaceOutputsChanged(workspaceRoot: string, relPaths: readonly string[]): void {
     if (relPaths.length === 0) return
+    // An uncached task's end dropped every partition: no `recordChanged` below
+    // notes these writes, and a key taken since reads them all the same.
+    this.forgetFacts({ dir: workspaceRoot, rels: relPaths })
     if (this.has(workspaceRoot)) this.recordChanged(workspaceRoot, relPaths)
     // Up from each path, never over every partition: a root output per
     // package made that packages squared.
