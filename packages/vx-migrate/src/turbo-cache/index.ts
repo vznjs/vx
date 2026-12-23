@@ -38,6 +38,7 @@ import {
   keychainToken,
   MAX_TIMER_MS,
   OutageBreaker,
+  Reach,
   refusal,
   remoteLabel,
   uploadDeadlineMs,
@@ -458,6 +459,11 @@ const BATCH_MAX = 100
 export class TurboRemoteCache implements RemoteCacheLayer {
   private disabled = false
   private readonly breaker = new OutageBreaker()
+  private readonly reach: Reach
+  /** Core's `answerMs`: how long a download may take to start (`Reach`). */
+  get answerMs(): number | undefined {
+    return this.disabled ? undefined : this.reach.answerMs
+  }
   /**
    * A `403` on an upload is a read-only token or server
    * (turborepo-remote-cache's `READ_ONLY` and its JWTs without the write
@@ -506,6 +512,7 @@ export class TurboRemoteCache implements RemoteCacheLayer {
     private readonly maxSignedBody: number = MAX_SIGNED_BODY,
   ) {
     this.key = config.signatureKey === undefined ? undefined : Buffer.from(config.signatureKey)
+    this.reach = new Reach(config.url, config.timeoutMs)
     this.endpoint = `${config.url}/v8/artifacts`
     this.token = config.token
     const team = config.teamId ?? config.teamSlug
@@ -674,12 +681,14 @@ export class TurboRemoteCache implements RemoteCacheLayer {
                 : { url: this.url(pathname), auth: true }
               sent = to
               const s = signal()
-              return this.fetchImpl(to.url, {
-                method,
-                headers: this.headers(extra, to.auth),
-                ...(init.body === undefined ? {} : { body: init.body }),
-                ...(s === undefined ? {} : { signal: s }),
-              })
+              return this.reach.hear(() =>
+                this.fetchImpl(to.url, {
+                  method,
+                  headers: this.headers(extra, to.auth),
+                  ...(init.body === undefined ? {} : { body: init.body }),
+                  ...(s === undefined ? {} : { signal: s }),
+                }),
+              )
             },
             this.config.retries,
             this.wait,

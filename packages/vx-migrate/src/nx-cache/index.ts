@@ -31,6 +31,7 @@ import {
   keychainToken,
   MAX_TIMER_MS,
   OutageBreaker,
+  Reach,
   refusal,
   remoteLabel,
   uploadDeadlineMs,
@@ -103,6 +104,11 @@ export function resolveNxCacheConfig(
 export class NxRemoteCache implements RemoteCacheLayer {
   private disabled = false
   private readonly breaker = new OutageBreaker()
+  private readonly reach: Reach
+  /** Core's `answerMs`: how long a download may take to start (`Reach`). */
+  get answerMs(): number | undefined {
+    return this.disabled ? undefined : this.reach.answerMs
+  }
   /**
    * A `403` on a write is the spec's read-only token (a CI's pull-request
    * token): uploads stop, reads go on. Read as a refused token, it turned
@@ -125,6 +131,7 @@ export class NxRemoteCache implements RemoteCacheLayer {
     private readonly fetchImpl: typeof fetch = fetch,
     private readonly wait: (ms: number) => Promise<void> = Bun.sleep,
   ) {
+    this.reach = new Reach(config.url, config.timeoutMs)
     this.endpoint = `${config.url}/v1/cache`
     this.token = config.token
     this.keychainRemote = {
@@ -174,12 +181,14 @@ export class NxRemoteCache implements RemoteCacheLayer {
         () =>
           withRetry(
             () =>
-              this.fetchImpl(url, {
-                method,
-                headers,
-                ...(body === undefined ? {} : { body }),
-                signal: (limit = new Deadline(ms)).signal,
-              }),
+              this.reach.hear(() =>
+                this.fetchImpl(url, {
+                  method,
+                  headers,
+                  ...(body === undefined ? {} : { body }),
+                  signal: (limit = new Deadline(ms)).signal,
+                }),
+              ),
             this.config.retries,
             this.wait,
             this.cooldown,
