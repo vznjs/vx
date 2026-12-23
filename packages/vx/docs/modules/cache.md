@@ -153,7 +153,12 @@ export interface TaskMemo {
     holds?: (files: readonly string[]) => boolean,
     workspaceRoot?: string,
   ): Promise<void>
-  recordOutputStamps?(hash: string, projectDir: string, workspaceRoot: string): void
+  // A promise where it must read the files (`timesMayMove`).
+  recordOutputStamps?(
+    hash: string,
+    projectDir: string,
+    workspaceRoot: string,
+  ): Promise<void> | undefined
   settleResaved?(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined // memo.md
   stampUnstored?(
     hash: string,
@@ -162,7 +167,7 @@ export interface TaskMemo {
     taken: ReadonlyMap<string, Stats>,
     wsTaken: ReadonlyMap<string, Stats>,
     racyKept?: boolean,
-  ): void // local writes off, or an uncached task: stamp in memory only
+  ): Promise<void> | undefined // local writes off, or an uncached task: stamp in memory only
   loadOutputDirsBatch?(hashes: readonly string[]): Map<string, OutputDirRow[]>
   outputDirsCurrent?(
     projectDir: string,

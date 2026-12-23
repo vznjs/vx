@@ -98,9 +98,53 @@ it.each<[string, () => unknown]>([
   ['changed what git ignores', () => writeFile(at('src/deep/.gitignore'), '')],
   ['changed what git ignores everywhere', () => writeFile(path.join(root, '.gitignore'), 'gen/\n')],
   ['added an ignored file to git', () => git(root, 'add', '-f', 'packages/app/logs/x.log')],
+  [
+    'changed what git ignores in this clone',
+    () => writeFile(path.join(root, '.git/info/exclude'), 'src/a.ts\n'),
+  ],
   ['made a repository of a folder', () => git(at('src/deep'), 'init', '-q')],
 ])("git's own list is read after a command that %s", async (_, write) => {
   const { files, asked } = await after(write)
   expect(asked).toBe(true)
   expect(files).toEqual(runGitLsFiles(app).files)
+})
+
+it("git's own list is read once a folder that hid itself shows", async () => {
+  await mkdir(at('own'))
+  await writeFile(at('own/.gitignore'), '*\n')
+  await writeFile(at('own/x.ts'), '')
+  await Bun.sleep(150)
+  cache = new GitFilesCache()
+  await populateGitFilesCache(root, [app], cache)
+  await Bun.sleep(30)
+  const { files, asked } = await after(() => rm(at('own/.gitignore')))
+  expect(asked).toBe(true)
+  expect(files).toContain('own/x.ts')
+})
+
+it.each<[string, (top: string) => unknown]>([
+  ['changed', (top) => writeFile(path.join(top, '.gitignore'), '')],
+  ['removed', (top) => rm(path.join(top, '.gitignore'))],
+])("git's own list is read once a rule above the workspace is %s", async (_, write) => {
+  const top = await makeWorkspace({ prefix: 'vx-standing-top-' })
+  try {
+    const inner = path.join(top, 'web')
+    const project = path.join(inner, 'app')
+    await mkdir(path.join(project, 'src'), { recursive: true })
+    await writeFile(path.join(project, 'src/a.ts'), '')
+    gitInitCommit(top)
+    await writeFile(path.join(top, '.gitignore'), '*.gen.ts\n')
+    await writeFile(path.join(project, 'src/a.gen.ts'), '')
+    await Bun.sleep(150)
+    ;[root, app] = [inner, project]
+    cache = new GitFilesCache()
+    await populateGitFilesCache(root, [app], cache)
+    await Bun.sleep(30)
+    expect((await after(() => {})).asked).toBe(false)
+    const { files, asked } = await after(() => write(top))
+    expect(asked).toBe(true)
+    expect(files).toEqual(['src/a.gen.ts', 'src/a.ts'])
+  } finally {
+    await rm(top, { recursive: true, force: true })
+  }
 })

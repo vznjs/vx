@@ -91,6 +91,12 @@ describe.skipIf(!reftable)('a reftable repository', () => {
   // branch's files was saved as this one's.
   it.each<[string, string, string, 'success' | 'cache-hit']>([
     ['a switch and back', 'git checkout -q other', 'git checkout -q main', 'success'],
+    [
+      'a switch and back, both dated long ago',
+      'GIT_COMMITTER_DATE=2020-01-01T00:00:00Z git checkout -q other',
+      'GIT_COMMITTER_DATE=2020-01-01T00:00:00Z git checkout -q main',
+      'success',
+    ],
     ['a stash and its pop', 'git stash -q', 'git stash pop -q', 'success'],
     ['a rebase and its abort', 'git rebase -q other', 'git rebase --abort', 'success'],
     [
@@ -128,8 +134,6 @@ describe.skipIf(!reftable)('a reftable repository', () => {
         git('commit', '-qam', 'ours')
       }
       await rm(stashed, { force: true })
-      // Git's log names whole seconds: the checkout above stays out of the run's.
-      await Bun.sleep(1100)
       await writeFile(path.join(root, 'go'), '')
       const status = async () => {
         const r = await run({ cwd: root, tasks: ['build'], projects: ['a'], log: logger })

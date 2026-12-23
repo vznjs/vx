@@ -5,6 +5,7 @@ import type { InputStability, TaskConfig } from '../config.js'
 import {
   type FoldMemo,
   FILE_HASH_RACY_MS,
+  maySettle,
   noticeClockStep,
   racyWindowMs,
   type StampProbe,
@@ -716,7 +717,8 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
  * upstream's if the describe already saw it (`InputFact.ctimeMs`), else the
  * command's. `byBytes` (`strategy: 'mutable'`) judges a mid-command write by
  * content when it answers true: the task's own identical rewrite (tsdown's
- * package.json), unless another writer ran until then (command-windows.ts). A
+ * package.json), unless another writer ran until then (command-windows.ts), and
+ * so is one an SMB share may have dated by itself (`maySettle`). A
  * link's target (`InputFact.behind`) is followed again.
  */
 export async function movedInput(
@@ -742,7 +744,8 @@ export async function movedInput(
     // Back since the key folded it gone.
     if (f.digest === ABSENT_INPUT) return f.path
     if (commandFrom !== undefined && writtenDuring(ctimeMs, commandFrom, f.ctimeMs)) {
-      if (byBytes?.(f.path, ctimeMs) !== true) return f.path
+      if (!maySettle(f.path, f.ctimeMs, ctimeMs) && byBytes?.(f.path, ctimeMs) !== true)
+        return f.path
       suspects.push(f)
       continue
     }
@@ -816,7 +819,8 @@ export async function movedWith(
     const ctimeMs = heldStat(f.path)?.ctimeMs
     if (ctimeMs !== undefined) {
       if (!writtenDuring(ctimeMs, commandFrom, f.ctimeMs)) continue
-      if (byBytes && (await cache.memo.hashFile(f.path).catch(() => undefined)) === f.digest)
+      const byDigest = byBytes || maySettle(f.path, f.ctimeMs, ctimeMs)
+      if (byDigest && (await cache.memo.hashFile(f.path).catch(() => undefined)) === f.digest)
         continue
     }
     out.push(f.path)

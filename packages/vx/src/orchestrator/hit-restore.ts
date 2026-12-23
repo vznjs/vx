@@ -605,7 +605,12 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
       closeWindow()
     }
     // The tree now holds this entry's bytes: stamp them for the next hit.
-    args.run.cache.memo.recordOutputStamps?.(hash, node.projectDir, args.run.workspaceRoot)
+    const stamped = args.run.cache.memo.recordOutputStamps?.(
+      hash,
+      node.projectDir,
+      args.run.workspaceRoot,
+    )
+    if (stamped !== undefined) await stamped
     // The directory snapshot behind the NEXT hit's skip-restore, taken at run
     // end from the run's list (as the miss path does, see miss-save.ts): the
     // restore renamed into these directories microseconds ago, inside the

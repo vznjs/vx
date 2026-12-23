@@ -591,6 +591,8 @@ function standingListing(
       const rules = lstatOrAbsent(`${abs}/.gitignore`)
       if (rules !== undefined && !before(rules.ctimeMs, last.atMs)) return undefined
       const moved = !before(st.ctimeMs, last.atMs)
+      // Its own rules hid it, and are gone.
+      if (moved && rules === undefined && cache!.namedIgnored(`${abs}/.gitignore`)) return undefined
       const entries = moved ? readdirSync(abs, { withFileTypes: true }) : subdirsOf(abs, st.ctimeMs)
       const own = moved && listed ? (names ??= namesByDir(last.files)).get(rel) : undefined
       let held = 0
