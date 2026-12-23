@@ -616,7 +616,13 @@ export class Orchestrator extends RunReport<Worker> {
       const stray =
         tree === undefined
           ? undefined
-          : inputs.files.find((f) => oidOf(f.path) === undefined && !comes(f.path))
+          : inputs.files.find(
+              (f) =>
+                oidOf(f.path) === undefined &&
+                !comes(f.path) &&
+                // Gone from this disk: each worker lays it from git's blob.
+                req.committedOutputs?.has(path.join(this.o.root, f.path)) !== true,
+            )
       if (stray !== undefined) {
         // A committed submodule's files are not the tree's: its gitlink is.
         const link = tree?.links.find((l) => stray.path.startsWith(`${l}/`))
