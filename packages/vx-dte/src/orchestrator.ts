@@ -125,6 +125,11 @@ interface Kept {
   readonly ms: number
   /** The workers whose copy failed, and why: none is made there again. */
   readonly failed: Map<string, string>
+  /** The workers a copy it had begun was lost with or faulted on, as a task's `faults`. */
+  faults?: string[]
+  losses?: number
+  /** Why no further copy is made: as many workers let one down as fail a task. */
+  dead?: string
   /** Dependency keys a copy ran again for (`Job.reread`). */
   reread?: Set<string>
 }
@@ -1227,7 +1232,7 @@ export class Orchestrator extends RunReport<Worker> {
     let ms = 0
     for (const d of this.lacks(job, a)) {
       const k = this.kept.get(d)!
-      ms += k.failed.has(a.id) ? Infinity : k.ms
+      ms += k.dead !== undefined || k.failed.has(a.id) ? Infinity : k.ms
     }
     return ms
   }
@@ -1295,6 +1300,10 @@ export class Orchestrator extends RunReport<Worker> {
   /** Why `job` can run nowhere: a copy of what it reads failed on each worker that could make it. */
   private uncopied(job: Job): string | undefined {
     let why: string | undefined
+    for (const d of job.reads ?? []) {
+      const k = this.kept.get(d)!
+      if (k.dead !== undefined && this.holder(k, (a) => takes(a, job)) === undefined) return k.dead
+    }
     for (const w of this.workers.values()) {
       if (!takes(w, job)) continue
       if (this.copyMs(job, w) < Infinity) return undefined
@@ -1979,7 +1988,17 @@ export class Orchestrator extends RunReport<Worker> {
     const begun = a.started.delete(job.req.taskId)
     // Nobody's result: made again there or elsewhere if a dependant still needs one.
     if (job.copy === true) {
-      if (begun) a.faulty = true
+      const k = this.kept.get(job.req.taskId)
+      if (begun) {
+        a.faulty = true
+        if (k !== undefined) {
+          k.faults = [...(k.faults ?? []), `${a.label} ${why}`]
+          if (why === 'lost') k.losses = (k.losses ?? 0) + 1
+          const losses = k.losses ?? 0
+          if (k.faults.length - losses >= 2 || losses >= LOST_LIMIT)
+            k.dead = `${job.req.taskId} ran again for it and failed on ${k.faults.length} workers: ${k.faults.join(', ')}`
+        }
+      }
       return undefined
     }
     // Stopped, it runs nowhere again; the cancel sent its worker has no one to answer it.

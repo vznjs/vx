@@ -9252,3 +9252,69 @@ it('HUNT5 no worker is asked for a task whose uncached upstream is being made on
     await h.stop()
   }
 })
+
+for (const how of ['fault', 'lost'] as const)
+  it(`HUNT6 a copy of an uncached task that ends ${how} on every worker ends the run`, async () => {
+    const asked: string[] = []
+    let o: Orchestrator | undefined
+    const mac = 'darwin-arm64'
+    const h = await harness(
+      new Map([node('gen', [], mac), node('test', ['gen'], 'linux-x64')]),
+      undefined,
+      400,
+      undefined,
+      undefined,
+      {
+        sizes: [
+          { name: 'mac', max: 1, cores: 2, memory: 100, platform: mac, warmUpMs: 10 },
+          { name: 'linux', max: 1, cores: 2, memory: 100, platform: 'linux-x64', warmUpMs: 10 },
+        ],
+        spawn: (size) => {
+          const id = `${size}#${asked.length + 1}`
+          o!.spawned(id, {
+            size,
+            cpu: 2,
+            memory: 100,
+            platform: size === 'mac' ? mac : 'linux-x64',
+          })
+          asked.push(id)
+          return id
+        },
+      },
+    )
+    o = h.o
+    try {
+      const gen = h.o.execute({ ...h.req('gen'), platform: mac })
+      const m = await h.worker(2, 'mac#1', mac)
+      expect(await m.batches()).toEqual([['gen']])
+      await m.finish('gen', runKey(R, 'gen'))
+      await gen
+      let ended: unknown
+      void h.o.execute({ ...h.req('test'), platform: 'linux-x64' }).then(
+        (r) => (ended = r),
+        (e: Error) => (ended = e.message),
+      )
+      const linux = () => asked.filter((x) => x.startsWith('linux'))
+      let tried = 0
+      for (let i = 0; i < 400 && ended === undefined && tried < 12; i++) {
+        const id = linux()[tried]
+        if (id === undefined) {
+          await Bun.sleep(25)
+          continue
+        }
+        tried++
+        const w = await h.worker(2, id, 'linux-x64')
+        expect((await w.batches()).flat()).toContain('gen')
+        await w.say({ type: 'start', task: 'gen' })
+        if (how === 'fault') await w.say({ type: 'fault', task: 'gen', reason: 'ENOSPC' })
+        else {
+          await w.leave()
+          h.o.failed(id, 'job ended')
+        }
+      }
+      expect(tried).toBeLessThan(12)
+      expect(ended).toBeDefined()
+    } finally {
+      await h.stop()
+    }
+  }, 30_000)
