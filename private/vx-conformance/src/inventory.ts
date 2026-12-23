@@ -263,6 +263,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'watch-loop-selfwrite',
     'watch-loop-uncached',
     'watch-lossy-name',
+    'watch-missed-edits',
     'watch-mode-change',
     'watch-nested-boundary',
     'watch-new-member-edit',

@@ -1407,8 +1407,8 @@ The cache has four independent axes: **localRead**, **localWrite**,
 
 `--no-cache`:
 
-- Nothing reads, nothing writes, and declared output globs are left
-  untouched: you're debugging, and vx won't manage your tree.
+- Nothing reads, nothing writes. Declared outputs are still cleared
+  before each task runs.
 
 `--force`:
 
@@ -2774,6 +2774,7 @@ Every other flag is `vx run`'s ([Flags](#flags)).
 - In a submodule, the submodule's own `.gitignore` decides, as its keys read it.
 - Your edit to an ignored file still starts one in a project with a task that has a command and no `inputs`: that task reads what it likes.
 - That holds outside any project nested in it, and for an ignored file a task names outright.
+- A server with no `inputs` is not such a task: name `.env.local` in its `inputs.files`, and an edit to it starts the server again.
 - A write the last cycle made is not an edit, read off the later of its mtime and ctime. So an output a cache hit restores is the run's.
 - Unless no command of the cycle may have made it: an edit to `node_modules/.gen/**` after its task ran, while another task held the run, is a cycle.
 - The initial run counts as a cycle: a server booting after the watchers went live writes as the run.
@@ -3008,6 +3009,7 @@ Each edit rebuilds only the libraries it reaches on the way to the app. The serv
 
 - An edit while a cycle waits only on a server that has not printed its `readyWhen` line stops that cycle and starts the next.
 - The server starts again only when the edit is in its own project, in one it depends on, or in no project. Any other edit is built while the server goes on starting.
+- Such a server is listed as `starting`. If it then fails, vx prints everything it wrote since its start.
 - So a fix reaches a server stuck before ready, in the initial run too. The servers already up stay up through it.
 - A file the server writes as it boots (a timestamped config bundle, a pid file) stops no further cycle, so the server is not restarted for good.
 - That is a file git does not track in a running server's project, no task's inputs name, that stopped one of the cycles in a row before and is written again as the next starts.
@@ -7165,8 +7167,8 @@ core's verbs and the plugins' verbs.
 
 ## Environment variables vx reads
 
-Every setting has a variable named from its path: `run.timeout` is
-`VX_RUN_TIMEOUT`. The variable beats `.vx/workspace`; a flag beats the
+Every setting but `outputs.clean` and `cache.upload.failures` has a
+variable named from its path: `run.timeout` is `VX_RUN_TIMEOUT`. The variable beats `.vx/workspace`; a flag beats the
 variable.
 
 ```sh
@@ -7806,7 +7808,9 @@ never fails the build.
 
 - A remote hit fills the local cache too.
 - A background prefetch overlaps remote GETs with running tasks.
-- Uploads drain at the end of the run.
+- Uploads drain at the end of the run. Under `vx watch` a save does not
+  wait for them: the next cycle builds while they land. It does wait with a
+  telemetry plugin, whose summary counts them, or a cache plugin with a `teardown`.
 - `@vzn/vx-reapi` is a client for any remote-execution API (REAPI)
   server: ActionCache + CAS.
 - Any other server (S3-direct, …): implement `RemoteCacheLayer` in a

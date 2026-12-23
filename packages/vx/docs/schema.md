@@ -879,9 +879,7 @@ agent: {
   e2e: {
     dependsOn: ['dev:run'],
     exec: {
-      // Playwright removes its output directory first, and a write
-      // grant cannot be removed on Linux: it writes one inside it.
-      command: 'playwright test --output test-results/run',
+      command: 'playwright test',
       // The server's port, and no other host.
       sandbox: { allow: { read: ['.'], write: ['test-results/'], network: ['localhost:5173'] } },
     },
@@ -893,8 +891,8 @@ agent: {
 - Not started when nothing needs it: a persistent task you did not
   request, whose every dependant is a confirmed cache hit, local or
   remote, is never spawned.
-- So a fully cached `vx run e2e` above does not boot `dev:run`, and the
-  server is in no outcome or count.
+- So a fully cached `e2e` in another project than its server does not
+  boot it, and the server is in no outcome or count.
 - `env: { dependsOn: ['dev'] }`, a group nobody requested between them, is
   passed through.
 - Where a dependant's key can be taken only after a task before it (an
@@ -3960,8 +3958,7 @@ export default defineProject({
     'docker:build': { exec: { command: 'docker build -t app .', remote: false } },
     e2e: {
       exec: {
-        // Playwright removes its output directory: one inside the grant.
-        command: 'playwright test --output test-results/run',
+        command: 'playwright test',
         env: {
           define: { BASE_URL: 'http://localhost:3000' },
           passThrough: ['E2E_TOKEN'],

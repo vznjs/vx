@@ -114,14 +114,15 @@ export async function lateServers(
 
 /**
  * The dependants a run holds servers for (`lateServers`) as the disk stands: a
- * plan's `not run`. `restorable` names the tasks whose key nothing can move.
+ * plan's `not run`.
  */
 export async function lateHits(
   args: KeyArgs,
   cache: CacheLayer,
-  restorable: ReadonlySet<string>,
+  restoreTier: ReadonlySet<string>,
+  answered: (id: string) => boolean,
 ): Promise<string[]> {
-  const asks = await asksThatHit(args, cache, restorable, () => false)
+  const asks = await asksThatHit(args, cache, restoreTier, answered)
   return asks.flatMap((ask) => ask.dependants.map((d) => d.id))
 }
 

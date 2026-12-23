@@ -115,13 +115,14 @@ export async function settleUnswept(args: SettleArgs): Promise<void> {
     under.add(id)
     stack.push(...(nodes.get(id)?.deps ?? []))
   }
-  const outputsOf = new Map<string, string[]>()
+  // One matcher a task: a `!` takes back from its own list alone.
+  const outputsOf = new Map<string, ((rel: string) => boolean)[]>()
   for (const n of nodes.values()) {
     const files = n.config.outputs?.files
     if (files === undefined || files.length === 0) continue
     const list = outputsOf.get(n.projectName)
-    if (list === undefined) outputsOf.set(n.projectName, [...files])
-    else list.push(...files)
+    if (list === undefined) outputsOf.set(n.projectName, [outputMatcher(files)])
+    else list.push(outputMatcher(files))
   }
   const written = new Set<string>()
   await Promise.all(
@@ -157,7 +158,7 @@ async function inputWrittenSince(
   node: TaskNode,
   since: number,
   /** Its project's: a task of the run wrote those, and `outputMoved` answers for them. */
-  outputs: readonly string[],
+  outputs: readonly ((rel: string) => boolean)[],
 ): Promise<boolean> {
   if (node.config.inputs === undefined) return false
   const { facts } = await describeTaskInputs({
@@ -169,7 +170,7 @@ async function inputWrittenSince(
     gitFilesCache: args.gitFilesCache,
     hashCache: args.hashCache,
   })
-  const output = outputMatcher(outputs)
+  const output = (rel: string): boolean => outputs.some((m) => m(rel))
   if (await folderWrittenSince(args, node, since, output)) return true
   for (const { path, behindCtimes } of facts) {
     if (output(relPosix(node.projectDir, path))) continue

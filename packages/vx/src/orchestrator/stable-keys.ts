@@ -998,7 +998,7 @@ export function literalPrefix(glob: string): string {
   let prefix = literalPrefixes.get(glob)
   if (prefix !== undefined) return prefix
   const literal: string[] = []
-  for (const seg of normalizeGlob(glob).split('/')) {
+  for (const seg of normalizeGlob(glob).replace(/\/+$/, '').split('/')) {
     if (!isLiteralPattern(seg)) break
     literal.push(seg)
   }

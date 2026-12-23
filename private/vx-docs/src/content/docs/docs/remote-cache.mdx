@@ -372,7 +372,7 @@ Each plugin's options are on its page: [`@vzn/vx-migrate`](../../plugins/vx-migr
 | `timeoutMs` | How long a read or check waits for an answer, in ms; one unanswered is asked once more before the remote turns off. The run's downloads together must then bring at least 1 MiB a second. Such as `10000`. | `30000` |
 | `uploadTimeoutMs` | The same for uploads: together at least 1 MiB a second, then an answer within this time. Such as `120000`. | `60000` |
 | `retries` | How many times a request answered `5xx` or `429`, or cut off, is sent again (0 to 10), 1 s, 2 s, … apart. | `2` |
-| `headers` | Headers sent on every request, for a proxy in front of the server. An unset value is left out. `authorization`, `content-type`, `content-length` and `vx-*` are refused. | none |
+| `headers` | Headers sent on every request, for a proxy in front of the server. An unset value is left out. `authorization`, `content-type`, `content-length`, `vx-issuer`, `vx-repository`, `vx-scope` and `vx-duration-ms` are refused. | none |
 
 | Variable | What it does |
 | --- | --- |

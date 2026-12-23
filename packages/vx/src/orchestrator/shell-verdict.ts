@@ -2,6 +2,7 @@ import {
   accessSync,
   constants as fsConstants,
   existsSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   statSync,
@@ -10,7 +11,7 @@ import { constants as osConstants } from 'node:os'
 import path from 'node:path'
 import { execWord, exitSignal } from '../exec/index.js'
 import { SANDBOX_SET_ENV } from '../sandbox/index.js'
-import { statOrAbsent } from '../util/index.js'
+import { realPath, statOrAbsent } from '../util/index.js'
 
 /**
  * The frame line for a shell verdict the task's own output leaves a mystery.
@@ -118,6 +119,12 @@ function wordVerdict(args: Parameters<typeof shellVerdict>[0], word: string | un
     const missing = missingInterpreter(found, taskPath)
     if (missing !== undefined)
       return `[vx] exit 127 is the shell's "not found": ${word} is ${found}, but ${missing} — install it, or put it on PATH`
+  }
+  // No one word to look up (`mkdir -p dist; mycli > dist/o`), and dash answers
+  // 127 for a file on PATH with no execute bit: a built tool npm linked.
+  const barred = word === undefined ? unexecutable(args.bins) : undefined
+  if (barred !== undefined) {
+    return `[vx] exit 127 is the shell's "not found" or "cannot execute": ${barred} is not executable — if the command runs it, chmod +x it in the task that builds it`
   }
   const unnamed = args.bins.find((dir) => dir.includes(path.delimiter))
   if (unnamed !== undefined) {
@@ -365,3 +372,21 @@ export function unpassedEnv(
 
 /** Names the shell sets for itself: a task's empty one is not vx's doing. */
 const SHELL_SET = new Set(['OLDPWD', 'HOSTNAME', 'LINENO', 'RANDOM', 'SECONDS', 'OPTIND', 'SHLVL'])
+
+/** The first file in `bins` that no one may execute, by its link and the file it leads to. */
+function unexecutable(bins: readonly string[]): string | undefined {
+  for (const dir of bins) {
+    let names: string[]
+    try {
+      names = readdirSync(dir)
+    } catch {
+      continue
+    }
+    for (const name of names) {
+      const file = path.join(dir, name)
+      const st = statOrAbsent(file)
+      if (st?.isFile() === true && (st.mode & 0o111) === 0) return `${name} (${realPath(file)})`
+    }
+  }
+  return undefined
+}

@@ -954,8 +954,8 @@ export interface PersistentSpawn {
   readyMs: () => number
   /** ms from spawn to the child's exit, or to now: a crashed server's time. */
   liveMs: () => number
-  /** Whether the readiness timeout fired: `ready` rejects only after the kill grace. */
-  gaveUp: () => boolean
+  /** Why, once the readiness timeout fired: `ready` rejects with it only after the kill grace. */
+  gaveUp: () => PersistentReadyError | undefined
 }
 
 // `capture` is `runCommand`'s: a persistent task returns at ready with no
@@ -1001,6 +1001,7 @@ export function runPersistent(opts: PersistentOptions): PersistentSpawn {
   // When the readiness wait gave up: the wait's length, not the kill grace
   // a TERM-trapping server runs out after it.
   let gaveUpAt: number | undefined
+  let gaveUp: PersistentReadyError | undefined
   // The shell exited non-zero before a match: a marker read after it, from
   // a child it left running, cannot make an exited server ready.
   let failedExit = false
@@ -1053,7 +1054,7 @@ export function runPersistent(opts: PersistentOptions): PersistentSpawn {
       ),
       readyMs: () => Math.round(performance.now() - start),
       liveMs: () => Math.round(performance.now() - start),
-      gaveUp: () => false,
+      gaveUp: () => undefined,
     }
   } finally {
     pipes.spawned()
@@ -1202,6 +1203,11 @@ export function runPersistent(opts: PersistentOptions): PersistentSpawn {
     const giveUp = async (): Promise<void> => {
       if (readyAt !== undefined) return
       gaveUpAt = performance.now()
+      const why = new PersistentReadyError(
+        `no line matched readyWhen /${readyRe.source}/ within ${asWritten(limit)}; killed`,
+        'timeout',
+      )
+      gaveUp = why
       // On the group guard until the SIGKILL: the shell may die and let the
       // group go while the server runs out the grace.
       const letGo = holdGroups([child])
@@ -1215,12 +1221,7 @@ export function runPersistent(opts: PersistentOptions): PersistentSpawn {
       } finally {
         letGo()
       }
-      rejectReady(
-        new PersistentReadyError(
-          `no line matched readyWhen /${readyRe.source}/ within ${asWritten(limit)}; killed`,
-          'timeout',
-        ),
-      )
+      rejectReady(why)
     }
     readyTimer = afterRunTime(opts.timeoutMs, () => void giveUp())
   }
@@ -1267,7 +1268,7 @@ export function runPersistent(opts: PersistentOptions): PersistentSpawn {
     ready,
     readyMs: () => Math.round((readyAt ?? gaveUpAt ?? performance.now()) - start),
     liveMs: () => Math.round((exitedAt ?? performance.now()) - start),
-    gaveUp: () => gaveUpAt !== undefined,
+    gaveUp: () => gaveUp,
   }
 }
 

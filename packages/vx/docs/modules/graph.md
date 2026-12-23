@@ -727,6 +727,10 @@ export class KeyFailed extends Error {
 // any task's key failed, and `--dry` exits 1 on it.
 export function markKeyFailed<T extends object>(o: T): T
 export function isKeyFailed(o: object): boolean
+// Mark the outcome of a server a stopped run left starting, for the next
+// cycle of `vx watch` to wait on: `aborted` to the graph, `starting` in the output.
+export function markStarting<T extends object>(o: T): T
+export function isStarting(o: object): boolean
 
 // Thrown by `execute` when vx's own clean before an attempt, or its save
 // after an exit 0, threw: the outcome keeps `exitCode` and `durationMs`

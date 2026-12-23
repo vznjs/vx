@@ -1,10 +1,11 @@
+import { closeSync, openSync, writeFileSync } from 'node:fs'
 import { mkdtemp, rm, symlink } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import { runCommand } from '../src/exec/runner.js'
 import * as spawnOffModule from '../src/exec/spawn-off.js'
-import { primeSpares, spareScript } from '../src/exec/warm-shell.js'
+import { primeSpares, spareScript, WAIT } from '../src/exec/warm-shell.js'
 
 const linux = process.platform === 'linux'
 
@@ -128,19 +129,28 @@ describe.skipIf(!linux)('a task runs in a shell started before it', () => {
     },
   )
 
-  // The spare evals what it read: where sh is bash, each line break in the
-  // script moved the line an error named (`line 3` for the first of three).
+  // bash counts an `eval`'s lines on from its own: line 1 was named line 3.
   it.each(['dash', 'bash'].filter((s) => Bun.which(s) !== null))(
-    "a script %s evals numbers a command's lines as a fresh sh -c",
+    'numbers the lines of a command of several as sh -c does (%s)',
     (shell) => {
-      const command = "nosuchcmd\necho 'it'\\''s'; echo \"$V\"\n\necho $LINENO\nnosuch2"
-      const taskEnv = { PATH: env.PATH, V: 'a\nb\n' }
-      const run = (args: string[], e: Record<string, string>): string => {
-        const r = Bun.spawnSync([Bun.which(shell)!, '-c', ...args], { argv0: 'sh', env: e })
-        return `${r.stdout.toString()}${r.stderr.toString()}`.replaceAll('eval: ', '')
+      const probe = 'vx_no_such_cmd\nvx_nor_this\necho $LINENO'
+      const taskEnv = { PATH: env.PATH, TWO: 'a\nb' }
+      const file = path.join(cwd, 'script')
+      writeFileSync(file, spareScript('/', taskEnv, probe)!)
+      const run = (cmd: string, e: Record<string, string>): string => {
+        const fd = openSync(file, 'r')
+        const r = Bun.spawnSync([Bun.which(shell)!, '-c', cmd], {
+          argv0: 'sh',
+          cwd: '/',
+          env: e,
+          stdio: ['ignore', 'pipe', 'pipe', fd],
+        })
+        closeSync(fd)
+        return (r.stdout!.toString() + r.stderr!.toString()).replaceAll('eval: ', '')
       }
-      const script = spareScript('/', taskEnv, command)!
-      expect(run(['eval "$1"', 'sh', script], {})).toBe(run([command], taskEnv))
+      const fresh = run(probe, taskEnv)
+      expect(fresh).toContain('1: vx_no_such_cmd')
+      expect(run(WAIT, {})).toBe(fresh)
     },
   )
 

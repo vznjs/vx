@@ -116,7 +116,8 @@ export async function localVx(
     if (statSync(real).uid !== uid) return null
     // An npm install's `.bin/vx` is its launcher; the binary it starts lies
     // beside that package or under it.
-    const pkg = real.slice(0, real.lastIndexOf('/'))
+    // pnpm's `.bin/vx` is a script, no link: the package is read, not guessed from it.
+    const pkg = realpathSync(`${root}/node_modules/@vzn/vx`)
     const platform = `vx-${process.platform}-${process.arch}/vx`
     const self = realpathSync(execPath)
     const own = [real, `${pkg}/../${platform}`, `${pkg}/node_modules/@vzn/${platform}`].some(

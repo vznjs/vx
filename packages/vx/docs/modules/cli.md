@@ -377,10 +377,17 @@ export interface WatchCycle {
   readonly opts: RunOptions // the cycle's own bus and stop, footer: false
   waitsOnReadiness(): boolean // every task in flight is a persistent one not yet ready
   interrupt(): void // stop the run as a SIGTERM would; watch keeps going
+  edited(): void // an edit waits for this cycle to end: its uploads go on without it
   readonly interrupted: boolean
   readonly tasks: number | undefined // the run's task count, once it has started
 }
-export function watchCycle(opts: RunOptions, stop: AbortSignal, onWaiting: () => void): WatchCycle
+// `landing` collects the ends of runs whose uploads outlived them, for the watch's own end to await.
+export function watchCycle(
+  opts: RunOptions,
+  stop: AbortSignal,
+  onWaiting: () => void,
+  landing: Set<Promise<void>>,
+): WatchCycle
 
 // watch-filter.ts — which events matter, decided over paths alone:
 export function isIgnoredWatchPath(rel: string): boolean // node_modules / .git / .vx/cache / .vx/tmp segments, ~ suffix

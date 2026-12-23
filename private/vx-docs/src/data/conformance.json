@@ -1295,19 +1295,19 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 2072,
-        "can": 2072,
-        "of": 2141
+        "pass": 2075,
+        "can": 2075,
+        "of": 2144
       },
       "correctness": {
-        "pass": 1721,
-        "can": 1721,
-        "of": 1782
+        "pass": 1723,
+        "can": 1723,
+        "of": 1784
       },
       "efficiency": {
-        "pass": 351,
-        "can": 351,
-        "of": 359
+        "pass": 352,
+        "can": 352,
+        "of": 360
       },
       "graph": {
         "pass": 289,
@@ -1355,26 +1355,26 @@
         "of": 155
       },
       "watch": {
-        "pass": 139,
-        "can": 139,
-        "of": 139
+        "pass": 142,
+        "can": 142,
+        "of": 142
       }
     },
     "turbo": {
       "all": {
-        "pass": 1372,
-        "can": 1800,
-        "of": 2141
+        "pass": 1373,
+        "can": 1803,
+        "of": 2144
       },
       "correctness": {
         "pass": 1121,
-        "can": 1462,
-        "of": 1782
+        "can": 1464,
+        "of": 1784
       },
       "efficiency": {
-        "pass": 251,
-        "can": 338,
-        "of": 359
+        "pass": 252,
+        "can": 339,
+        "of": 360
       },
       "graph": {
         "pass": 190,
@@ -1422,26 +1422,26 @@
         "of": 155
       },
       "watch": {
-        "pass": 112,
-        "can": 134,
-        "of": 139
+        "pass": 113,
+        "can": 137,
+        "of": 142
       }
     },
     "nx": {
       "all": {
         "pass": 1408,
-        "can": 1850,
-        "of": 2141
+        "can": 1853,
+        "of": 2144
       },
       "correctness": {
         "pass": 1124,
-        "can": 1499,
-        "of": 1782
+        "can": 1501,
+        "of": 1784
       },
       "efficiency": {
         "pass": 284,
-        "can": 351,
-        "of": 359
+        "can": 352,
+        "of": 360
       },
       "graph": {
         "pass": 229,
@@ -1490,25 +1490,25 @@
       },
       "watch": {
         "pass": 101,
-        "can": 139,
-        "of": 139
+        "can": 142,
+        "of": 142
       }
     },
     "vite-task": {
       "all": {
         "pass": 999,
         "can": 1375,
-        "of": 2141
+        "of": 2144
       },
       "correctness": {
         "pass": 838,
         "can": 1154,
-        "of": 1782
+        "of": 1784
       },
       "efficiency": {
         "pass": 161,
         "can": 221,
-        "of": 359
+        "of": 360
       },
       "graph": {
         "pass": 173,
@@ -1558,24 +1558,24 @@
       "watch": {
         "pass": 0,
         "can": 0,
-        "of": 139
+        "of": 142
       }
     },
     "nix": {
       "all": {
         "pass": 1094,
         "can": 1400,
-        "of": 2141
+        "of": 2144
       },
       "correctness": {
         "pass": 941,
         "can": 1205,
-        "of": 1782
+        "of": 1784
       },
       "efficiency": {
         "pass": 153,
         "can": 195,
-        "of": 359
+        "of": 360
       },
       "graph": {
         "pass": 102,
@@ -1625,24 +1625,24 @@
       "watch": {
         "pass": 0,
         "can": 0,
-        "of": 139
+        "of": 142
       }
     },
     "moon": {
       "all": {
         "pass": 1246,
         "can": 1713,
-        "of": 2141
+        "of": 2144
       },
       "correctness": {
         "pass": 993,
         "can": 1407,
-        "of": 1782
+        "of": 1784
       },
       "efficiency": {
         "pass": 253,
         "can": 306,
-        "of": 359
+        "of": 360
       },
       "graph": {
         "pass": 180,
@@ -1692,7 +1692,7 @@
       "watch": {
         "pass": 0,
         "can": 0,
-        "of": 139
+        "of": 142
       }
     }
   },
@@ -56392,6 +56392,121 @@
           "status": "fail",
           "step": 1,
           "detail": "phase 3: after 30 s: packages/a/seen.txt is \"three\\n\", expected \"two\\n\""
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "`vp run` has no watch mode."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build has no watch mode."
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "`moon run` runs once: moon has no watch mode."
+        }
+      }
+    },
+    {
+      "id": "watch/edit-undone-during-the-first-run-reruns",
+      "ref": "322hoi",
+      "category": "watch",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "A task that failed on an edit undone while the first run went on runs again",
+      "why": "The first run of a watch is often the longest, and people keep typing under it. The check failed on a version that was undone before it ended. No file differs from the commit any more, so the watch must remember the edit itself, or it shows a failure for code nobody has until the next save.",
+      "from": [
+        "watch-missed-edits"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 1,
+          "detail": "phase 2: after 30 s: packages/a/seen.txt is missing, expected \"good\\n\""
+        },
+        "nx": {
+          "status": "fail",
+          "step": 1,
+          "detail": "phase 2: after 30 s: packages/a/seen.txt is missing, expected \"good\\n\""
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "`vp run` has no watch mode."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build has no watch mode."
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "`moon run` runs once: moon has no watch mode."
+        }
+      }
+    },
+    {
+      "id": "watch/link-through-node-modules-back-reruns",
+      "ref": "uj9ztb",
+      "category": "watch",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "Edits behind a link into node_modules are heard once its folder is back",
+      "why": "A source folder can link to files of a package, and the package in node_modules is itself a link. A branch switch or an install takes the folder away for a moment. When it is back the build reads it again, so its return and each later save in it are edits.",
+      "from": [
+        "watch-missed-edits"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 3,
+          "detail": "phase 2: after 30 s: did not run app#build"
+        },
+        "nx": {
+          "status": "fail",
+          "step": 3,
+          "detail": "phase 2: after 30 s: did not run app#build"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "`vp run` has no watch mode."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build has no watch mode."
+        },
+        "moon": {
+          "status": "n/a",
+          "detail": "`moon run` runs once: moon has no watch mode."
+        }
+      }
+    },
+    {
+      "id": "watch/output-carved-from-a-shared-folder-does-not-loop",
+      "ref": "qkwj21",
+      "category": "watch",
+      "kind": "efficiency",
+      "severity": "major",
+      "title": "Two tasks that share a build folder rerun nothing on their own output",
+      "why": "One task writes the types into `build/types`, another writes the rest of `build` and leaves the types out. Git does not ignore the folder. What either task writes is its declared output, never an edit. A watch that takes it for one builds twice after each save, or without end.",
+      "from": [
+        "watch-rules"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "fail",
+          "step": 1,
+          "detail": "phase 2: ran app#test more than once"
         },
         "vite-task": {
           "status": "n/a",
