@@ -741,6 +741,8 @@ So before execution starts, `run()` kicks off **background prefetches**:
    into the _local_ cache; misses/errors degrade to `false`.
 3. Execution starts immediately — the prefetches race alongside it, so
    remote latency overlaps real work instead of blocking it.
+   A task that waits for its download lends its place to the next ready
+   one (64 at once at most) and takes a free place again after it.
 4. When `execute-task` later calls `cache.get(hash)`, the `LayeredCache`
    **awaits the already-in-flight (resolved-or-pending) prefetch** for
    that key rather than starting a fresh round-trip: **at most ONE

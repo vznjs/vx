@@ -1111,6 +1111,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
   ],
   internal: [
     'config-imports-shared',
+    'download-lends-slot',
     'older-vx-beside-run',
     'origin-wait',
     'workspace-config-holes',

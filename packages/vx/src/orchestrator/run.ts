@@ -1931,6 +1931,7 @@ async function runOnBus(
           return
         prepareKey(argsOf(node, keyUpstream(node, upstream), true, false))
       },
+      ...(cache instanceof LayeredCache ? { lends: (lend) => void (cache.lend = lend) } : {}),
       trails: (o) => trailingSaves.has(o.node.id),
       ...(hasPooledExecutor(executors) ? { poolOf: poolOfPlacement(placements) } : {}),
       ...(admit !== undefined ? { admit } : {}),

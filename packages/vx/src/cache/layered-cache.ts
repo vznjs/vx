@@ -264,6 +264,8 @@ export class LayeredCache implements CacheLayer {
    * a dead hash.
    */
   private readonly inflight = new Map<string, Promise<boolean>>()
+  /** The run's: a task gives its slot away while it waits for a download. */
+  lend?: (taskId: string, download: Promise<unknown>) => Promise<void>
 
   /**
    * Hashes whose local artifact came FROM a remote this run, mapped to how long
@@ -396,7 +398,9 @@ export class LayeredCache implements CacheLayer {
     // Await the shared pull: at most one remote walk per key. A lookup never
     // waits on the run's batch probe: a hit would pay two round trips before
     // its first byte.
-    const ingested = await this.awaitOrRun(hash, this.pullFromRemote(hash, ctx))
+    const pulled = this.awaitOrRun(hash, this.pullFromRemote(hash, ctx))
+    if (ctx !== undefined && this.lend !== undefined) await this.lend(ctx.taskId, pulled)
+    const ingested = await pulled
     if (!ingested) return null
 
     // Read past the local READ gate: the gate keeps PRE-EXISTING local entries

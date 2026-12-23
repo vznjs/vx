@@ -30,6 +30,8 @@ import {
 
 /** Ready tasks prepared ahead of a free slot (`prepare`). */
 const PREPARE_AHEAD = 4
+/** Tasks that may wait for a download outside their slot. */
+const LENT_AT_ONCE = 64
 
 export interface ScheduleOptions {
   nodes: Map<string, TaskNode>
@@ -85,6 +87,11 @@ export interface ScheduleOptions {
    * while it waits, not in the slot it waits for.
    */
   prepare?: (node: TaskNode, upstream: TaskOutcome[]) => void
+  /**
+   * Handed the run's `lend`: a running task that waits for a download gives
+   * its slot to another meanwhile, and waits for a free one after it.
+   */
+  lends?: (lend: (id: string, download: Promise<unknown>) => Promise<void>) => void
   /**
    * True for an outcome whose dependants need nothing of what it still owes
    * (its files are on their way to this machine, and none of them reads this
@@ -258,6 +265,11 @@ class GraphRun {
   private readonly readyAt = new Map<string, number>()
   private readonly promoted = new Set<string>()
   private readonly lanes: Lanes
+  /** Running local tasks → how each gives its slot back. */
+  private readonly slots = new Map<string, () => void>()
+  private lent = 0
+  /** Tasks whose download is over, first come first served to a free slot. */
+  private readonly returning: (() => void)[] = []
   private resolved = false
   private resolve: (outcomes: Map<string, TaskOutcome>) => void = () => {}
   private stopListening = (): void => {}
@@ -385,6 +397,25 @@ class GraphRun {
         signal.addEventListener('abort', stop, { once: true })
         this.stopListening = () => signal.removeEventListener('abort', stop)
       }
+      this.options.lends?.((id, download) => this.lend(id, download))
+      this.tick()
+    })
+  }
+
+  private async lend(id: string, download: Promise<unknown>): Promise<void> {
+    const leave = this.slots.get(id)
+    if (leave === undefined || this.lent >= LENT_AT_ONCE) return
+    this.slots.delete(id)
+    this.lent++
+    leave()
+    this.tick()
+    await download.catch(() => undefined)
+    this.lent--
+    await new Promise<void>((back) => {
+      this.returning.push(() => {
+        this.slots.set(id, this.lanes.take(id, false, false))
+        back()
+      })
       this.tick()
     })
   }
@@ -635,6 +666,8 @@ class GraphRun {
     // `running` only grows, so a refused task cannot be admitted later in the
     // tick; each id pops at most once per tick.
     const parked: Parked = []
+    while (this.returning.length > 0 && !this.lanes.holding && this.lanes.execRoom())
+      this.returning.shift()!()
     for (;;) {
       const id = this.takeFitting(parked)
       if (id === undefined) break // nothing ready is admissible right now
@@ -819,11 +852,9 @@ class GraphRun {
       this.finishOne(id, now)
       return
     }
-    const leave = this.lanes.take(
-      id,
-      this.options.exclusive?.has(id) === true,
-      this.inRestoreTier(id),
-    )
+    const alone = this.options.exclusive?.has(id) === true
+    const restores = this.inRestoreTier(id)
+    const leave = this.lanes.take(id, alone, restores)
     // Listed as running on dispatch, so the policy's next ask in this
     // tick sees it; the completion callbacks unlist it.
     const untrack = this.track(id)
@@ -842,8 +873,13 @@ class GraphRun {
               ...(queuedMs > 0 ? { queuedMs: queuedMs + (o.timing?.queuedMs ?? 0) } : {}),
             },
           }
+    const lends = !alone && !restores && this.options.poolOf?.(id) === undefined
+    if (lends) this.slots.set(id, leave)
     const free = (): void => {
-      leave()
+      if (lends) {
+        this.slots.get(id)?.()
+        this.slots.delete(id)
+      } else leave()
       untrack()
     }
     // Crash-isolated: a throwing onStart would strand the tick with the slot
