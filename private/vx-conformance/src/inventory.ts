@@ -1420,6 +1420,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'stop-display',
     'stop-listener',
     'stop-stalled-reader',
+    'stop-with-shell',
     'store-deleted-preview',
     'store-schema-race',
     'summary',

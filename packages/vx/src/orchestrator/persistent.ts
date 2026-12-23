@@ -58,6 +58,12 @@ export function selectKeepAlive(
   return out
 }
 
+/** Whether the run asks for a server it would keep up in the foreground. */
+export function asksForServer(nodes: ReadonlyMap<string, TaskNode>): boolean {
+  const isServer = (id: string): boolean => nodes.get(id)?.config.exec?.persistent !== undefined
+  return [...keptServers(nodes, isServer)].some(isServer)
+}
+
 /** The servers and groups `selectKeepAlive` keeps in the foreground: the requested ones and what they stand on. */
 function keptServers(
   nodes: ReadonlyMap<string, TaskNode>,

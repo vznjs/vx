@@ -2787,6 +2787,7 @@ export function forwardSignals(args: {
   done: Promise<void> // settles once run() has left its finally
   boundMs: number // how long a signal waits for `done`
   handsTerminal?: boolean // a task holds the terminal: exit 128 + signo, never die of the signal
+  withShell?: boolean // under CI, the end of the step's shell is a SIGTERM (`onShellGone`)
   held?: HeldSignals // taken over once these listeners are on; a signal it heard is replayed
 }): SignalForwarding // { remove(): void }
 export interface HeldSignals {
@@ -2805,6 +2806,13 @@ SIGHUP handler, here or in `vx watch`: a handler replaces the inherited
 terminal closed (2026-10-08). Nor does one started with SIGINT ignored
 (a script's `vx run build &`) install a SIGINT handler. `startedIgnoring`
 (`util.md`) reads each disposition once, before the first handler.
+
+GitHub signals a cancelled step's shell alone and bash passes nothing on,
+so under `CI` vx looks every 200 ms whether a process above it has ended
+(`onShellGone`) and takes that for a SIGTERM. Not when the run asks for a
+server (`npm run dev &` serves later steps), nor when vx was started in
+the background: SIGINT ignored, or `/dev/null` as stdin where Node reset
+the signals. Proven in `tests/stop-with-shell.test.ts`.
 
 Under a parent that relays stops (the Node launcher,
 Bun's `bun vx` runner), a stop sent to the whole group arrives twice; the

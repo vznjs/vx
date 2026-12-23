@@ -238,6 +238,7 @@ import {
 } from './run-records.js'
 import {
   hasEnded,
+  asksForServer,
   disposeServers,
   failServer,
   forgetServer,
@@ -903,6 +904,7 @@ async function runOnBus(
     handleSignals: options.handleSignals ?? true,
     handsTerminal: holders.size > 0,
     held: signals.held,
+    asksForServer: asksForServer(nodes),
     ...(terminal !== null ? { drained: () => terminal.drained() } : {}),
     teardowns: prepared.plugins.filter((p) => p.teardown).length,
     onStop: (reason) => {
