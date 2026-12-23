@@ -15,7 +15,7 @@ import { afterEach, describe, expect, it } from 'bun:test'
 import type { RunSummary } from '../src/orchestrator/index.js'
 import type { Logger } from '../src/report/index.js'
 import { lock, run } from './helpers/orchestrator.js'
-import { captureGitContext } from '../src/orchestrator/run-context.js'
+import { captureGitContext, localBranchScope } from '../src/orchestrator/run-context.js'
 import { repoIdOf } from '../src/workspace/repo-id.js'
 import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'
 
@@ -87,6 +87,74 @@ async function build(root: string): Promise<Map<string, string>> {
 }
 
 describe.skipIf(!reftable)('a reftable repository', () => {
+  // Git moves neither `HEAD` nor `refs/` there: a build that read another
+  // branch's files was saved as this one's.
+  it.each<[string, string, string, 'success' | 'cache-hit']>([
+    ['a switch and back', 'git checkout -q other', 'git checkout -q main', 'success'],
+    ['a stash and its pop', 'git stash -q', 'git stash pop -q', 'success'],
+    ['a rebase and its abort', 'git rebase -q other', 'git rebase --abort', 'success'],
+    [
+      'a commit of another file',
+      'echo 1 > ../../note && git add ../../note',
+      'git commit -qm note',
+      'cache-hit',
+    ],
+    ['a new branch', 'git branch new', 'true', 'cache-hit'],
+  ])(
+    'after %s while a build runs, the next run is as it should be',
+    async (what, there, back, next) => {
+      const root = await workspace('reftable')
+      const git = gitIn(root)
+      const command = `test ! -e ../../go || { ${there}; }; mkdir -p dist && cat src/* > dist/out.txt; test ! -e ../../go || { ${back}; }; rm -f ../../go`
+      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\ndist/\ngo\n')
+      await writeFile(
+        path.join(root, 'packages/a/vx.config.mjs'),
+        CONFIG.replace(/'mkdir[^']*'/, JSON.stringify(command)),
+      )
+      await writeFile(path.join(root, 'shared'), 'base\n')
+      const stashed = path.join(root, 'packages/a/src/z.txt')
+      if (what.includes('stash')) await writeFile(stashed, 'dropped')
+      await lock(root)
+      git('add', '-A')
+      git('commit', '-qm', 'config')
+      git('checkout', '-q', '-b', 'other')
+      await writeFile(path.join(root, 'packages/a/src/y.txt'), 'theirs')
+      await writeFile(path.join(root, 'shared'), 'theirs\n')
+      git('add', '-A')
+      git('commit', '-qm', 'theirs')
+      git('checkout', '-q', 'main')
+      if (what.includes('rebase')) {
+        await writeFile(path.join(root, 'shared'), 'ours\n')
+        git('commit', '-qam', 'ours')
+      }
+      await rm(stashed, { force: true })
+      // Git's log names whole seconds: the checkout above stays out of the run's.
+      await Bun.sleep(1100)
+      await writeFile(path.join(root, 'go'), '')
+      const status = async () => {
+        const r = await run({ cwd: root, tasks: ['build'], projects: ['a'], log: logger })
+        return r.outcomes.map((o) => o.status)
+      }
+      await status()
+      const out = path.join(root, 'packages/a/dist/out.txt')
+      expect(await readFile(out, 'utf8')).toBe(
+        next === 'cache-hit' ? 'a' : what.includes('stash') ? 'adropped' : 'atheirs',
+      )
+      expect(await status()).toEqual([next])
+      expect(await readFile(out, 'utf8')).toBe('a')
+    },
+    TIMEOUT,
+  )
+
+  it('has the cache scope of its branch, none on the default one', async () => {
+    const root = await workspace('reftable')
+    const git = gitIn(root)
+    git('remote', 'add', 'origin', 'https://github.com/acme/app.git')
+    expect(localBranchScope(root, undefined, {})).toBeUndefined()
+    git('checkout', '-q', '-b', 'feat')
+    expect(localBranchScope(root, undefined, {})).toBe('acme/app:feat')
+  })
+
   it(
     'reports HEAD as git does, attached and detached, and never from the files',
     async () => {
