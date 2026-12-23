@@ -268,11 +268,24 @@ async function serve(
     }
     return of
   }
+  const committedAts = new Map<string, readonly string[]>()
+  /** The commit's files under folder `dir`, listed once. */
+  const committedAt = (dir: string): readonly string[] => {
+    let of = committedAts.get(dir)
+    if (of === undefined)
+      committedAts.set(
+        dir,
+        (of = dir === '' ? [...tracked] : [...tracked].filter((f) => f.startsWith(`${dir}/`))),
+      )
+    return of
+  }
   /** The commands running here: `met` once another that may write its files ran beside it (core's `commandWriteReach`). */
   const commands = new Set<{
     readonly reach: string | undefined
     readonly in: string
     met: boolean
+    /** Where those that ran beside it may write: `reach` of each. */
+    readonly beside: Set<string>
   }>()
   /** Where each task that ran here puts its files: an order after names it alone (`RunOrder.made`). */
   const placed = new Map<string, Pick<RunOrder, 'project' | 'outputs'>>()
@@ -808,8 +821,12 @@ async function serve(
         [...usersOf.keys()].some((sv) =>
           sv.startsWith(m.task.slice(0, m.task.lastIndexOf('#') + 1)),
         ) || [...commands].some((c) => may(c.reach, m.project)),
+      beside: new Set([...commands].flatMap((c) => c.reach ?? [])),
     }
-    for (const c of commands) if (may(reach, c.in)) c.met = true
+    for (const c of commands) {
+      if (may(reach, c.in)) c.met = true
+      if (reach !== undefined) c.beside.add(reach)
+    }
     commands.add(command)
     // A write's ctime is the kernel's last tick, up to 10 ms back.
     const ranFrom = Date.now() - 10
@@ -956,6 +973,17 @@ async function serve(
       ...(m.rewrites === undefined || (m.rewrites === 'mutable' && command.met)
         ? committedUnder(m).filter((f) => !own(f) && writtenSince(path.join(opts.root, f), ranFrom))
         : []),
+      // So may one that ran beside it have, in its own project, an upstream's of this one or not.
+      ...[...command.beside]
+        .filter((p) => p !== m.project)
+        .flatMap((p) => committedAt(p === '*' ? '' : p))
+        .filter(
+          (f) =>
+            !own(f) &&
+            !cachedDeps.some((of) => of(f)) &&
+            (m.keyedUnder === undefined || m.keyedUnder.some((k) => f.startsWith(`${k}/`))) &&
+            writtenSince(path.join(opts.root, f), ranFrom),
+        ),
     ])
     const at = stampsOf(opts.root, raw)
     const changed = [...raw].filter(
