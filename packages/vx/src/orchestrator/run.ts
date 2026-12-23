@@ -29,6 +29,7 @@ import {
   stopRuntimeProbes,
   sweepStaging,
   type TaskInputComponent,
+  workspaceReadsAt,
 } from '../cache/index.js'
 import {
   runHistory,
@@ -1314,6 +1315,14 @@ async function runOnBus(
       fsClockNow(cacheDir ?? path.join(workspaceRoot, '.vx')),
       Date.now(),
       windows,
+      workspaceReadsAt(
+        workspaceRoot,
+        [...nodes.values()].flatMap((n) => {
+          const read = n.config.inputs?.workspaceFiles
+          return read === undefined ? [] : [read]
+        }),
+        gitFilesCache,
+      ),
     )
     // Remote only: background prefetches overlap remote-GET latency with
     // execution. The layer ingests hits locally and dedups, so execute-task's

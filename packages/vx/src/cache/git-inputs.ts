@@ -491,7 +491,10 @@ interface IgnoredListing {
  * tracked ones) is searched through a sorted copy, made once: walked whole,
  * it cost vueuse's no-op 8 ms with its configs untracked.
  */
-function underHeads(snapshot: readonly string[], heads: readonly string[]): readonly string[] {
+export function underHeads(
+  snapshot: readonly string[],
+  heads: readonly string[],
+): readonly string[] {
   let ordered = sortedMemo.get(snapshot)
   if (ordered === undefined) {
     let sorted = true
@@ -1213,14 +1216,80 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   }
 
   /**
-   * Drop the workspace-wide partition (if one exists). Called after a
-   * cache-miss save — an executed task may have written undeclared
-   * files anywhere in its project dir, and the workspace partition
-   * spans that subtree; only a fresh enumeration can see them. No-op
-   * when the feature is unused.
+   * Drop what the workspace-wide partition (if one exists) says of `dir`, a
+   * project whose command may have written undeclared files there: only a
+   * fresh enumeration can see them. The names it lists elsewhere still stand
+   * for a declaration that reaches no such folder (`rootStands`); dropped
+   * whole, builds sharing one root file had git list the repository 400 times
+   * in a run of 800 packages. Every file's index OID goes: each is named by its
+   * own stat. No-op when the feature is unused.
    */
-  invalidateWorkspacePartition(): void {
-    if (this.wsRoot !== null) this.delete(this.wsRoot)
+  invalidateWorkspacePartition(dir?: string): void {
+    const root = this.wsRoot
+    if (root === null) return
+    const listed = this.get(root)
+    const rel = dir === undefined ? '' : relPosix(root, dir)
+    if (listed === undefined || rel === '' || rel.startsWith('..')) {
+      this.delete(root)
+      return
+    }
+    const pending = this.changed.get(root)
+    const atMs = this.rootListedAtMs
+    const written = [...this.rootWritten, rel]
+    this.delete(root)
+    // A list of its own: what is remembered by the old one names old bytes.
+    const names = [...listed]
+    if (sortedMemo.get(listed) === listed) sortedMemo.set(names, names)
+    this.set(root, names)
+    if (pending !== undefined) this.changed.set(root, pending)
+    this.rootListedAtMs = atMs
+    for (const w of written) this.rootWritten.add(w)
+  }
+
+  /** Projects (root-relative) a command may have added files to since the workspace partition was listed. */
+  private readonly rootWritten = new Set<string>()
+  /** When that listing began (ms epoch); undefined: not known, so it never outlives such a command. */
+  private rootListedAtMs: number | undefined
+  /** `rootStands`' answer for each head, until the next such command. */
+  private readonly standingHeads = new Map<string, boolean>()
+
+  /** The workspace partition was listed by a git that began at `atMs`. */
+  noteRootListed(atMs: number | undefined): void {
+    this.rootListedAtMs = atMs
+  }
+
+  /** Whether the workspace partition still names every file at or under `heads` (`WsPlan.heads`). */
+  private rootStands(root: string, heads: readonly string[] | undefined): boolean {
+    if (this.rootWritten.size === 0) return true
+    if (heads === undefined) return false
+    return heads.every((head) => {
+      let stands = this.standingHeads.get(head)
+      if (stands === undefined) this.standingHeads.set(head, (stands = this.headStands(root, head)))
+      return stands
+    })
+  }
+
+  private headStands(root: string, head: string): boolean {
+    const within = (a: string, b: string): boolean => a === b || a.startsWith(`${b}/`)
+    for (const w of this.rootWritten) if (within(head, w) || within(w, head)) return false
+    const probe = [`${head}/x`]
+    if (this.rootListedAtMs === undefined || realNames(root, probe) !== probe) return false
+    // A file system's clock may lag this one by a tick.
+    const before = this.rootListedAtMs - 50
+    const queue = [path.join(root, head)]
+    // A listing costs about as much as this many folders.
+    for (let n = 0; n < queue.length; n++) {
+      if (n === 256) return false
+      const st = lstatOrAbsent(queue[n]!)
+      if (st === undefined) continue
+      if (!st.isDirectory())
+        return st.ctimeMs < before || underHeads(this.get(root)!, [head]).includes(head)
+      // A name added or taken away since moves its folder's ctime.
+      if (st.ctimeMs >= before) return false
+      for (const e of readdirSync(queue[n]!, { withFileTypes: true }))
+        if (e.isDirectory()) queue.push(path.join(queue[n]!, e.name))
+    }
+    return true
   }
 
   /**
@@ -1611,9 +1680,12 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     inputGlobs: readonly Bun.Glob[],
     /** What the declaration takes back (`!dist/**`), one function per declaration. */
     excluded: (rel: string) => boolean = takesNothingBack,
+    /** Of a `workspaceFiles` declaration, `WsPlan.heads`. */
+    heads?: readonly string[],
   ): readonly string[] | undefined {
     const snap = this.get(projectDir)
     if (snap === undefined) return undefined
+    if (projectDir === this.wsRoot && !this.rootStands(projectDir, heads)) return undefined
     const pending = this.changed.get(projectDir)
     if (pending !== undefined && this.pendingMatch(projectDir, pending, inputGlobs, excluded))
       return undefined
@@ -1661,10 +1733,17 @@ export class GitFilesCache extends Map<string, readonly string[]> {
 
   override set(key: string, value: readonly string[]): this {
     this.forgetFacts('listed')
+    if (key === this.wsRoot) this.forgetRoot()
     this.changed.delete(key)
     this.oids.delete(key)
     this.digests.delete(key)
     return super.set(key, value)
+  }
+
+  private forgetRoot(): void {
+    this.rootWritten.clear()
+    this.standingHeads.clear()
+    this.rootListedAtMs = undefined
   }
 
   override delete(key: string): boolean {
@@ -4254,6 +4333,7 @@ export async function applyGitEnumeration(
       cache.set(workspaceRoot, all)
       cache.setLazyOids(workspaceRoot, rootOids)
       cache.setWorkspaceRoot(workspaceRoot)
+      cache.noteRootListed(enumeration.startedAtMs)
     }
   }
   const before = trusted.size

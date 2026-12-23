@@ -37,7 +37,7 @@ export function forgetUndeclaredWrites(
     return
   }
   gitFilesCache.delete(node.projectDir)
-  gitFilesCache.invalidateWorkspacePartition()
+  gitFilesCache.invalidateWorkspacePartition(node.projectDir)
 }
 
 /** What `forgetUndeclaredWrites` drops after a command that ran here. */

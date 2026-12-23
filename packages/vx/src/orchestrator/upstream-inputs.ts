@@ -247,7 +247,10 @@ export class KeyedTasks {
     readonly keysFrom: number,
     readonly keysFromMs: number,
     private readonly windows?: CommandWindows,
+    /** Whether a task's `workspaceFiles` may read something at, under or above a folder; left out: each may. */
+    mayRead: (dir: string) => boolean = () => true,
   ) {
+    windows?.readRoots(mayRead)
     if (windows !== undefined)
       this.looks = new SharedLooks((abs, since) =>
         windows.reachedSince(abs, since, Date.now(), true),
@@ -274,7 +277,7 @@ export class KeyedTasks {
       this.opens++
       // A task keyed on root files may read any root output, and is asked by
       // its project's folder only.
-      if (reach === 'workspace' || (roots.length > 0 && this.readsWorkspace)) {
+      if (reach === 'workspace' || (this.readsWorkspace && roots.some(mayRead))) {
         this.workspaceOpenedAt = this.opens
         return
       }

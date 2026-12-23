@@ -1625,6 +1625,7 @@ export function committedOutputOids(
   workspaceRoot: string, // an inputs.workspaceFiles glob naming the file keeps its bytes too
   files: readonly string[],
   staged: ReadonlyMap<string, string>, // GitFilesCache.stagedOids
+  gone?: boolean, // `files` are the committed ones not on disk
 ): Map<string, string> | undefined
 // `staged`'s paths in order, sorted once a map; those under `base` (ends in a
 // separator) only. A task asks for its own project's, never all of them.
@@ -1696,6 +1697,11 @@ export function stampCommitted(
   committed: (abs: string) => boolean,
 ): Map<string, OutputStamp>
 export function stampOf(file: string): OutputStamp | undefined // undefined when it is not there
+export function workspaceReadsAt(
+  root: string,
+  declared: Iterable<readonly string[]>, // each task's workspaceFiles
+  cache: GitFilesCache,
+): (dir: string) => boolean // whether one may read at, under or above a folder; yes for all with a link among the files read
 export async function cleanOutputPaths(args: {
   projectDir: string
   rels: readonly string[]
@@ -2125,7 +2131,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   noteTrackedSorted(scopes: readonly string[], base: string, rels: readonly string[]): void // the enumeration's list, asked by binary search with no set built (the set held a cold run's first wave 19 ms at 38k paths); a set under core.ignorecase
   committedIn(dir: string): (abs: string) => boolean // git tracks it or a gitlink above it, never a link above it: never cleaned (lists an uncovered dir once)
   markWorkspaceOutputsChanged(workspaceRoot: string, relPaths: readonly string[]): void
-  invalidateWorkspacePartition(): void
+  invalidateWorkspacePartition(dir?: string): void // after an uncached command in `dir`: the root's names stand for declarations reaching no such folder
+  noteRootListed(atMs: number | undefined): void // when the root's listing began
   deleteReached(globs: readonly string[]): void // the partition of each project root outputs may lie in; all of them behind a link
   clear(): void // every partition AND its OIDs and pending marks (a write that reached the workspace)
   oidsFor(projectDir: string): ReadonlyMap<string, string> | undefined // trusted index OIDs by path
@@ -2304,7 +2311,10 @@ the next run's enumeration gives. Dropped at every save, and digested by
 stat alone, the listing was remembered under a token no enumeration that
 trusts an OID names: the restore after a cold vueuse build derived 11 of
 its 12 keys again (2026-11-12). Only an uncached, unsandboxed command
-still drops it (`forgetUndeclaredWrites`), and that listing holds no OID.
+still drops its OIDs (`forgetUndeclaredWrites`). Its names stand for a
+declaration whose folders lie apart from that command's project and took no
+name since the listing (each folder's ctime): listed whole again after each,
+800 packages with an uncached test ran git 400 times (2026-12-23).
 A project's own partition is listed again the same way
 (`projectListing`) once a path its globs take was marked changed (a
 sibling task's output under `**/*`): the token reads that listing, the

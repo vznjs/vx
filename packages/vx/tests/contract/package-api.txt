@@ -154,7 +154,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   configValue(key: string): string | null | undefined
   markOutputsChanged(projectDir: string, relPaths: readonly string[]): void
   markWorkspaceOutputsChanged(workspaceRoot: string, relPaths: readonly string[]): void
-  invalidateWorkspacePartition(): void
+  invalidateWorkspacePartition(dir?: string): void
+  noteRootListed(atMs: number | undefined): void
   deleteReached(globs: readonly string[]): void
   filesDigest(projectDir: string, snapshot: readonly string[]): string | undefined
   declarationDigest(
@@ -202,6 +203,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     projectDir: string,
     inputGlobs: readonly Bun.Glob[],
     excluded: (rel: string) => boolean = takesNothingBack,
+    heads?: readonly string[],
   ): readonly string[] | undefined
     readonly string[],
     Map<(rel: string) => boolean, Map<Bun.Glob, number>>

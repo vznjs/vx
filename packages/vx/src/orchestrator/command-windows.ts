@@ -48,9 +48,11 @@ export interface CommandWindows {
     dir: string,
     from: number,
     to: number,
-    /** Count every window with root outputs, wherever they are. */
+    /** Count every window with root outputs a `workspaceFiles` reader may read (`readRoots`). */
     anyRoots?: boolean,
   ): boolean
+  /** Which folders of root outputs `reachedSince` counts under `anyRoots`; until told, each. */
+  readRoots(mayRead: (root: string) => boolean): void
   /** Told of each window as it opens, before its command may write. */
   onOpen(listener: (projectDir: string, reach: WriteReach, roots: readonly string[]) => void): void
 }
@@ -82,6 +84,7 @@ export function commandWindows(): CommandWindows {
   const rooted: Reach = { open: 0, closedTo: -Infinity }
   const listeners: ((projectDir: string, reach: WriteReach, roots: readonly string[]) => void)[] =
     []
+  let mayRead = (_root: string): boolean => true
   const at = (map: Map<string, Reach>, dir: string): Reach => {
     let r = map.get(dir)
     if (r === undefined) map.set(dir, (r = { open: 0, closedTo: -Infinity }))
@@ -117,7 +120,8 @@ export function commandWindows(): CommandWindows {
       if (reach === 'workspace') reached.add(wide)
       else if (reach === 'project') reached.add(at(byDir, projectDir))
       for (const root of roots) {
-        reached.add(at(byDir, root)).add(rooted)
+        reached.add(at(byDir, root))
+        if (mayRead(root)) reached.add(rooted)
         for (const dir of chainOf(root)) reached.add(at(above, dir))
       }
       for (const r of reached) r.open++
@@ -149,6 +153,9 @@ export function commandWindows(): CommandWindows {
       if (overlaps(above.get(dir), from)) return true
       for (const d of chainOf(dir)) if (overlaps(byDir.get(d), from)) return true
       return false
+    },
+    readRoots(reads) {
+      mayRead = reads
     },
     onOpen(listener) {
       listeners.push(listener)

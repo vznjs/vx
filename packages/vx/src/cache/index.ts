@@ -103,6 +103,7 @@ export {
   type OutputStamp,
   stampOf,
   setLinkedOutputClash,
+  workspaceReadsAt,
 } from './inputs.js'
 export {
   GitFilesCache,

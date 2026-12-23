@@ -3,8 +3,13 @@
 // made a 10,000-task chain in one project cubic (1,002 s cold, 2,000 tasks
 // 10.6 s, 8 of them in this check).
 
+import { mkdir, rm, symlink } from 'node:fs/promises'
+import path from 'node:path'
 import { expect, it } from 'bun:test'
+import { workspaceReadsAt } from '../src/cache/index.js'
+import { GitFilesCache, populateGitFilesCache } from '../src/cache/git-inputs.js'
 import { commandWindows } from '../src/orchestrator/command-windows.js'
+import { gitIn, gitInitCommit, makeWorkspace } from './helpers/workspace.js'
 import { cpuClock } from './helpers/cpu-clock.js'
 
 it('answers in constant time however many windows a directory held', () => {
@@ -33,4 +38,46 @@ it('a window open, or closed after `from`, in the directory or above it, reached
   expect(w.reachedSince('/ws/p', later, later + 1)).toBe(false)
   w.open('b', '/ws/q', 'workspace')
   expect(w.reachedSince('/ws/p', later, later + 1)).toBe(true)
+})
+
+// One build reading `tsconfig.base.json` made every write into `dist/<name>`
+// at the root reach every package: 600 of them took 11.3 s, not 3.6 s.
+it('a root output reaches the readers of root files only where they may read it', async () => {
+  const root = await makeWorkspace({ prefix: 'vx-root-reads-' })
+  try {
+    await Bun.write(path.join(root, 'base.json'), '{}')
+    await Bun.write(path.join(root, 'shared', 'x'), 'x')
+    await mkdir(path.join(root, 'dist'))
+    await symlink('dist', path.join(root, 'out'))
+    gitInitCommit(root)
+    const cache = new GitFilesCache()
+    await populateGitFilesCache(root, [], cache, true)
+    const at = (dir: string): string => path.join(root, dir)
+    const reads = (...declared: string[]) => workspaceReadsAt(root, [declared], cache)
+
+    const w = commandWindows()
+    w.readRoots(reads('base.json', 'shared/**'))
+    const from = Date.now() - 1
+    const reached = (): boolean => w.reachedSince(at('packages/a'), from, Date.now(), true)
+    w.open('a', at('packages/b'), 'none', [at('dist/b')])
+    expect(reached()).toBe(false)
+    w.open('a', at('packages/b'), 'none', [at('shared/gen')])
+    expect(reached()).toBe(true)
+
+    expect(reads('dist/b/**')(at('dist'))).toBe(true)
+    expect(reads('dist/b/**')(at('dist/a'))).toBe(false)
+    // Through a link, by either name, and wherever a pattern names no folder.
+    expect(reads('out/b/**')(at('dist/b'))).toBe(true)
+    expect(reads('dist/b/**')(at('out/b'))).toBe(true)
+    expect(reads('**/x')(at('dist/b'))).toBe(true)
+    expect(reads('base.json', '!dist/**')(at('dist/b'))).toBe(false)
+    // A link among the files read leads anywhere.
+    await symlink('../dist/b/x', at('shared/link'))
+    gitIn(root)('add', '-A')
+    const linked = new GitFilesCache()
+    await populateGitFilesCache(root, [], linked, true)
+    expect(workspaceReadsAt(root, [['shared/**']], linked)(at('dist/b'))).toBe(true)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })

@@ -4417,6 +4417,8 @@ check-ignore` over their directories (`util/git-ignored.ts`) that
   answers its probes for it alone. With `early`, a writer that is cached and
   folded (`graph/folds.ts`' `foldedDeps`, transitively) counts for none.
   Memoised per graph; a graph with no probe walks nothing.
+- `lateAbove(nodes, late, missed): ReadonlySet<string>` — `late` with the missed
+  tasks and all above them, which no store holds either: not asked early.
 - `earlyKeysLate(nodes, workspaceRoot): ReadonlySet<string> | undefined` — those
   that wait even for an early key; the others' every writer is cached and
   folded. Their keys are derived up front too (`late`), over `earlyHashCache` (a copy of the run's answers, so none is
@@ -5063,6 +5065,7 @@ export interface PrefetchArgs {
   remoteWrite: boolean // with reads off: hand the keys to probeBeforeUpload
   ended?: Promise<void> | undefined // the graph is done: a run that writes no remote starts no more pulls
   held?: (ids: readonly string[], missed: readonly string[]) => void // once: the stable tasks a store holds, and those none does
+  earlyHeld?: (hits: readonly StableKey[]) => void // the tasks below whose probes wait, held under the key asked before their writers ran
   spans?: Record<string, unknown>[] // --profile: the keys' derivation and the batch probe
 }
 
@@ -5101,6 +5104,10 @@ export function getContext(node: TaskNode, command: string): CacheGetContext
    batch gives no answer and `held` is set, each key is asked on its
    own (`remoteHasEach`): with no answer demand counts every task left
    (main f71b377 asked 15 workers and cancelled 11).
+   With tasks whose probes wait for a writer (`earlyKeysLate`), their
+   early keys are derived and fetched after this answer, leaving out all
+   above a miss (`lateAbove`); `RunContext.earlyHeld` hands those a store
+   holds to `keyFor`, which then asks the command no more.
 5. `concurrency` pumps drain the list through the layer's `prefetch`
    (the hash, the task id and its command); a rejected fetch is
    swallowed.

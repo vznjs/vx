@@ -72,6 +72,7 @@ import {
   type GitLsResult,
   listGitFiles,
   runGitLsFiles,
+  underHeads,
 } from './git-inputs.js'
 import { FILE_HASH_RACY_MS, racyWindowMs, removalStarted } from '../memo/index.js'
 
@@ -254,7 +255,7 @@ function workspaceFilesToken(
   const plan = wsPlanOf(declared)
   if (plan === undefined) return ''
   const { key } = plan
-  const snapshot = workspaceSnapshot(workspaceRoot, plan.globs, cache).files
+  const snapshot = workspaceSnapshot(workspaceRoot, plan.globs, plan.heads, cache).files
   const unlisted = ignoredReach(plan.reach, snapshot, { dir: workspaceRoot, cache })
   const beside = unlisted.length === 0 ? '' : cache.unlistedRecords(workspaceRoot, unlisted)
   if (beside === undefined) return undefined
@@ -321,6 +322,73 @@ function headsOf(positive: readonly string[]): string[] | undefined {
     heads.push(head)
   }
   return heads
+}
+
+/**
+ * Whether one of `declared`, each a task's `workspaceFiles`, may read a file
+ * at, under or above a folder (absolute). Asked of every root output: with
+ * one build reading `tsconfig.base.json`, each write into `dist/<name>` had
+ * vx look at every input of every build again. A link may lead anywhere, so
+ * with one among those files the answer is yes.
+ */
+export function workspaceReadsAt(
+  root: string,
+  declared: Iterable<readonly string[]>,
+  cache: GitFilesCache,
+): (dir: string) => boolean {
+  let read: readonly string[] | undefined
+  let asked = false
+  const answers = new Map<string, boolean>()
+  return (dir) => {
+    if (!asked) {
+      asked = true
+      read = plainHeads(root, declared, cache)
+    }
+    if (read === undefined) return true
+    let answer = answers.get(dir)
+    if (answer === undefined) {
+      const at = realOrSame(dir)
+      const within = (a: string, b: string): boolean => a === b || a.startsWith(b + path.sep)
+      answer = read.some((h) => within(h, at) || within(at, h))
+      answers.set(dir, answer)
+    }
+    return answer
+  }
+}
+
+/** `p` past the links on its way, whether it is there yet or not. */
+function realOrSame(p: string): string {
+  if (lstatOrAbsent(p) !== undefined) {
+    try {
+      return realpathOf(p)
+    } catch {
+      return p
+    }
+  }
+  const up = path.dirname(p)
+  return up === p ? p : path.join(realOrSame(up), path.basename(p))
+}
+
+/** Each declaration's fixed heads, absolute; undefined where one has none or a link lies among its files. */
+function plainHeads(
+  root: string,
+  declared: Iterable<readonly string[]>,
+  cache: GitFilesCache,
+): string[] | undefined {
+  const heads = new Set<string>()
+  for (const list of declared) {
+    const plan = wsPlanOf(list)
+    if (plan === undefined) continue
+    if (plan.heads === undefined) return undefined
+    for (const h of plan.heads) heads.add(h)
+  }
+  const listed = cache.get(root)
+  if (listed === undefined) return undefined
+  const files = underHeads(listed, [...heads])
+  if (files.length > 2_000) return undefined
+  for (const rel of [...files, ...heads])
+    if (lstatOrAbsent(path.join(root, rel))?.isSymbolicLink() === true) return undefined
+  return [...heads].map((h) => realOrSame(path.join(root, h)))
 }
 
 /** The files git tracks that a task's `outputs.workspaceFiles` take, absolute and sorted. */
@@ -527,14 +595,16 @@ export function listInputsAhead(
   if (
     ws === undefined ||
     (projectDir === workspaceRoot && ahead !== undefined) ||
-    cache.snapshotFor(workspaceRoot, ws.globs) !== undefined
+    cache.snapshotFor(workspaceRoot, ws.globs, undefined, ws.heads) !== undefined
   )
     return ahead
+  const atMs = Date.now()
   const root = cache.relisted(
     workspaceRoot,
     () => listGitFiles(workspaceRoot),
     (ls) => {
       relist(cache, workspaceRoot, ls.files)
+      cache.noteRootListed(atMs)
       noteUndecodable(cache, workspaceRoot, ls.undecodable)
     },
   )
@@ -576,12 +646,15 @@ function relist(
 function workspaceSnapshot(
   root: string,
   globs: readonly Bun.Glob[],
+  heads: readonly string[] | undefined,
   cache: GitFilesCache | undefined,
 ): { files: readonly string[]; undecodable: ReadonlySet<string> | undefined } {
-  const files = cache?.snapshotFor(root, globs)
+  const files = cache?.snapshotFor(root, globs, undefined, heads)
   if (files !== undefined) return { files, undecodable: cache!.undecodableNames }
+  const atMs = Date.now()
   const ls = runGitLsFiles(root)
   relist(cache, root, ls.files)
+  cache?.noteRootListed(atMs)
   return { files: ls.files, undecodable: noteUndecodable(cache, root, ls.undecodable) }
 }
 
@@ -621,6 +694,7 @@ function resolveWorkspaceFiles(args: {
   const { files: gitFiles, undecodable } = workspaceSnapshot(
     args.workspaceRoot,
     positiveGlobs,
+    wsPlanOf(args.workspaceFiles)?.heads,
     args.gitFilesCache,
   )
   // Valid for one snapshot: a task that wrote workspace outputs replaces the
