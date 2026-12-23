@@ -657,3 +657,30 @@ it(
   },
   TIMEOUT,
 )
+
+// Staged and new to git, the file was not in the listing as clean, and read as
+// one a stash had put back during the run.
+it(
+  'a generated file staged for the first time does not cost its build the save',
+  async () => {
+    await Bun.write(
+      at('vx.config.mjs'),
+      `export default { tasks: { t: { cache: true, exec: { command: 'cat src/a.txt > out/gen' },
+         inputs: { files: ['**'] }, outputs: { files: ['out/**'], clean: false } } } }`,
+    )
+    await Bun.write(at('src/a.txt'), 'a\n')
+    await Bun.write(at('out/page'), 'page\n')
+    await Bun.write(at('out/gen'), 'a\n')
+    await writeLocalWorkspace(root)
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'config')
+    const go = (...more: string[]): string => vxSync(root, ['run', 't', ...more]).text
+    go()
+    git(root, 'rm', '-q', at('out/gen'))
+    git(root, 'commit', '-q', '-m', 'gone')
+    go()
+    git(root, 'add', '-A')
+    for (const more of [[], ['--force']]) expect(go(...more)).not.toContain('not saved')
+  },
+  TIMEOUT,
+)
