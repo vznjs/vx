@@ -410,7 +410,18 @@ async function runAttempt(
   await outputsStep('clean', m.attempt > 1 ? prior!.exitCode : 1, spentMs, async () => {
     if (described === undefined && m.attempt === 1)
       m.heldUnkeyed = await heldOutputsUnkeyed(hashArgsOf(args))
-    await m.guard.prepare(m.attempt, described?.held ?? m.heldUnkeyed)
+    // It lays git's versions before the command's own window opens: `vx watch`
+    // took them for a person's save, and built again for ever.
+    const close = args.run.commandWindows?.open(
+      node.id,
+      node.projectDir,
+      policy.wsOutputs.length > 0 ? 'workspace' : 'project',
+    )
+    try {
+      await m.guard.prepare(m.attempt, described?.held ?? m.heldUnkeyed)
+    } finally {
+      close?.()
+    }
   })
   // What the attempt before this one left, put back if this one is
   // withdrawn: it stands, with its output and its refusals.
