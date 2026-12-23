@@ -259,7 +259,7 @@ export function readerLinks(
 }
 
 /** `globs`, and each folder a positive one reads through a link of `links`. */
-function throughReaderLinks(
+export function throughReaderLinks(
   globs: readonly string[],
   links: ReadonlyMap<string, string> | undefined,
 ): readonly string[] {

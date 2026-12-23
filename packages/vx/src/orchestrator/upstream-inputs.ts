@@ -1568,8 +1568,11 @@ async function newestBehind(
   // Made anew by the run, a file moves it as well.
   const dirs = new Map<string, number>()
   const own = toRealPath(f)
-  if (![...reached.keys()].some((p) => path.dirname(p) === own))
-    newest = Math.max(newest, statOrAbsent(own)?.ctimeMs ?? Infinity)
+  // One that holds folders alone is judged by what lies below it.
+  if (![...reached.keys()].some((p) => path.dirname(p) === own)) {
+    const ms = statOrAbsent(own)?.ctimeMs ?? Infinity
+    newest = Math.max(newest, Math.min(ms, ...[...reached.keys()].map((p) => judged(p, ms))))
+  }
   for (const p of reached.keys()) {
     const dir = path.dirname(p)
     const ms = dirs.get(dir) ?? statOrAbsent(dir)?.ctimeMs ?? Infinity

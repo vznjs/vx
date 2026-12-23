@@ -1325,6 +1325,7 @@ export interface AffectedChanges {
   wide?: boolean // wholeBy's file reached every project, not only those a claim named
   nested?: readonly string[] // changed nested repositories, workspace-relative: each stands for its files
   dirLinks?: ReadonlySet<string> // changed paths that are (or were) a link to a directory, and the nested repositories, workspace-relative
+  links?: readonly string[] // every link git tracks, and the ignored ones a task's inputs name, workspace-relative
   dirLinksIn?: ReadonlyMap<string, ReadonlySet<string>> // project → its dirLinks and nested repositories, project-relative
   untrackedIn?: ReadonlyMap<string, ReadonlySet<string>> // project → its untracked changed paths, project-relative
   untracked?: ReadonlySet<string> // the changed paths git tracks neither now nor at the base, workspace-relative
