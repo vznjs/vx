@@ -131,3 +131,26 @@ it('a server the run leaves off behind an uncached task is planned as not starte
   })
   expect((await go()).outcomes.map((o) => o.node.id).sort()).toEqual(['app#prep', 'app#t'])
 })
+
+// The root's globs stop at each package, whatever wildcard they open with.
+it('a root task whose inputs open with a wildcard stays cached when a package rebuilds', async () => {
+  await Bun.write(path.join(root, 'package.json'), '{"name":"root","private":true}')
+  await Bun.write(
+    path.join(root, 'vx.config.mjs'),
+    `export default { tasks: { lint: { dependsOn: ['p0#build'], exec: { command: 'true' },
+      inputs: { files: ['**/*.json'], tasks: [] }, outputs: { files: [] }, cache: true } } }`,
+  )
+  const p0 = await addProject(root, 'p0', {
+    config: `export default { tasks: { build: { exec: { command: 'mkdir -p out && cp src/a out/o.json' },
+      inputs: { files: ['src/a'] }, outputs: { files: ['out/**'] }, cache: true } } }`,
+    files: { 'src/a': '1' },
+  })
+  const tasks = ['root#lint']
+  await run({ cwd: root, tasks, log, handleSignals: false })
+  await Bun.write(path.join(p0, 'src/a'), '2')
+  const planned = await planRun({ cwd: root, tasks, log, handleSignals: false })
+  expect(Object.fromEntries(planned.tasks.map((t) => [t.node.id, t.cacheStatus]))).toEqual({
+    'p0#build': 'miss',
+    'root#lint': 'hit-local',
+  })
+})

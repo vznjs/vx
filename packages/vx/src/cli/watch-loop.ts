@@ -222,7 +222,7 @@ interface WatchLoopArgs {
   drifted: string | undefined
   /** Each task's key as the initial run took it; none when the loop armed while it ran. */
   keys: ReadonlyMap<string, string> | undefined
-  /** The projects of the initial run's results the loop may keep with no check of what they read (`keepsOutcome`). */
+  /** The projects of the initial run's failures the loop may keep: nothing checked what they read (`keepsOutcome`). */
   keptDirs: ReadonlySet<string> | undefined
   /** The initial run's failure, when it threw: a later event retries it (`ChangeJudge.failed`). */
   failed?: string
@@ -1870,9 +1870,10 @@ class WatchLoop {
 
   /**
    * Files of `dirs` touched since the initial run started and as committed
-   * now: edited and put back while a task that saves nothing (it failed, or is
-   * uncached) may have read them. Git names none and no save checked them; the
-   * ctime no undo sets back tells.
+   * now: edited and put back while a task that failed may have read them. Git
+   * names none and no save checked them; the ctime no undo sets back tells. A
+   * file the task itself wrote back looks the same, so it runs once more; one
+   * that passed (a formatter) does not.
    */
   private hearPutBack(dirs: ReadonlySet<string> | undefined): boolean {
     if (dirs === undefined || dirs.size === 0 || this.stop.aborted) return false
@@ -1882,7 +1883,9 @@ class WatchLoop {
         continue
       const st = lstatOrAbsent(abs)
       if (st === undefined || st.ctimeMs < this.args.initialRun.from) continue
-      if (this.hear(abs)) heard = true
+      if (!this.hear(abs)) continue
+      this.changes.putBack(abs)
+      heard = true
     }
     return heard
   }

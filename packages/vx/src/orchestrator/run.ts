@@ -469,6 +469,16 @@ export async function runCore(options: CoreRunOptions): Promise<RunSummary> {
   const detach = (): void => {
     unsubscribeTerminal()
     unsubscribeWarned()
+    // Uploads that outlive the run still say when one failed.
+    if (options.handoff?.uploadsLater !== undefined)
+      bus.subscribe(
+        hearsReplay(
+          (e) => {
+            if (e.kind === 'run:status' && 'warn' in e) render(e)
+          },
+          () => false,
+        ),
+      )
     // A run refused or thrown before its tasks never reached the end that takes
     // the live region down: a slow load left `vx:load running` on screen and
     // the refusal was written over it.
@@ -663,6 +673,7 @@ async function runOnBus(
   let tornDown = false
   // The uploads and the cache's close outlive this run (`handoff.uploadsLater`).
   let handedOn = false
+  let handOn: ((errors?: () => void) => void) | undefined
   // A hook that never settles strands the run with no exit of its own:
   // bin.ts tears the plugins down before the process ends.
   let unowe = (): void => {}
@@ -1860,8 +1871,8 @@ async function runOnBus(
           }
           const up = hash === undefined ? kept : { ...kept, hash }
           if (boot === undefined) return up
-          // The cycle that started it kept its lines for a frame it never printed.
-          if (!node.requested)
+          // The cycle that started it kept its lines for a frame only `full` prints.
+          if (!node.requested && options.outputLogs !== 'full')
             for (const c of decodeOutputLog(livedOf(held.child)?.soFar() ?? ''))
               if (c.err === true) log.taskStderr(node, c.text)
               else log.taskStdout(node, c.text)
@@ -2360,13 +2371,15 @@ async function runOnBus(
     // only once its save landed.
     // Not past a cache plugin's teardown, which may take the client the next
     // cycle uploads through, nor with a run record a teardown may read.
-    const later = prepared.plugins.some(
-      (p) => p.teardown !== undefined && (p.cache !== undefined || keeper !== undefined),
-    )
-      ? undefined
-      : options.handoff?.uploadsLater
+    // Nor with a telemetry sink: its summary counts the uploads.
+    const later =
+      telemetry !== undefined ||
+      prepared.plugins.some(
+        (p) => p.teardown !== undefined && (p.cache !== undefined || keeper !== undefined),
+      )
+        ? undefined
+        : options.handoff?.uploadsLater
     const stopUploadsAt = later?.stop ?? stop.signal
-    let landing: Promise<void> | undefined
     await step('vx:uploads', async () => {
       graphDone.resolve()
       await prefetchDone
@@ -2378,14 +2391,20 @@ async function runOnBus(
       }
       if (stopUploadsAt.aborted) bound()
       else stopUploadsAt.addEventListener('abort', bound, { once: true })
-      landing = Promise.all([cache.drainUploads?.(), keeper?.settled()])
+      const landing = Promise.all([cache.drainUploads?.(), keeper?.settled()])
         .then(() => {})
         .finally(() => {
           stopUploadsAt.removeEventListener('abort', bound)
           clearTimeout(late)
         })
       if (later === undefined) await landing
-      else handedOn = await abortedFirst(landing, later.edited)
+      else if (await abortedFirst(landing, later.edited)) {
+        handedOn = true
+        handOn = (errors) => {
+          handOn = undefined
+          later.keep(landing.then(errors).then(closeCache))
+        }
+      }
     })
     // The run ends once its uploads have: the footer is printed after them, and
     // a slow remote's drain read as no time at all (a 6.4 s run said 3.2 s).
@@ -2508,13 +2527,7 @@ async function runOnBus(
     await teardown(undefined, report)
     await bundling
     liveOutlivesLock = keepAlive.children.length > 0 && !hold
-    if (handedOn)
-      later!.keep(
-        landing!.then(() => {
-          lateErrors()
-          return closeCache()
-        }),
-      )
+    if (handedOn) handOn?.(lateErrors)
     else await step('vx:close', closeCache)
     mark('close')
     printTimings()
@@ -2673,7 +2686,8 @@ async function runOnBus(
     // drained: they hold no database state, and a wedged remote would turn a
     // failing run into a hanging one.
     try {
-      if (!handedOn) await closeCache()
+      if (handedOn) handOn?.()
+      else await closeCache()
     } catch {
       // teardown must not throw on the way out
     }

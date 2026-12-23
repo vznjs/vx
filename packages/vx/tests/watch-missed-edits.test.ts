@@ -207,4 +207,55 @@ export const slow = () => definePlugin(import.meta, { cache: () => ({
       await until(async () => (await read(path.join(app, 'out.txt'))) === want, `build ${i}`)
     }
   }, 40_000)
+
+  // Its own rewrite looks like an edit put back: a formatter ran three times
+  // at each start.
+  it('a task that writes a committed file back as it was runs once, one that fails at most twice', async () => {
+    const rewrite = 'cat src/a > src/.t; cat src/.t > src/a; rm src/.t'
+    const task = (id: string, exit: number): string => `export default { tasks: { build: {
+      exec: { command: 'echo ${id} >> ${log}; sleep 0.1; ${rewrite}; exit ${exit}' },
+      inputs: { files: ['src/a'] }, outputs: { files: [] },
+    } } }\n`
+    const files = { 'src/a': '1\n' }
+    await addProject(root, 'fmt', { config: task('fmt', 0), files })
+    await addProject(root, 'snap', { config: task('snap', 1), files })
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'x')
+    // Past the racy window of the files just made.
+    await Bun.sleep(300)
+    watch = startWatch(root, ['--all'])
+    const w = watch
+    await until(() => w.out().includes('watching '), 'the watching marker')
+    await Bun.sleep(3 * SETTLE_MS)
+    expect([await count('fmt'), (await count('snap')) <= 2]).toEqual([1, true])
+  }, 40_000)
+
+  it('an upload that fails after its run returned is still said', async () => {
+    await writeFile(
+      path.join(root, 'bad.mjs'),
+      `import { definePlugin } from '@vzn/vx'
+export const bad = () => definePlugin(import.meta, { cache: () => ({
+  has: async () => null,
+  get: async () => null,
+  async put() { await Bun.sleep(1000); throw new Error('BUCKET-FULL') },
+}) })\n`,
+    )
+    await writeFile(path.join(root, 'package.json'), '{"name":"root","private":true}\n')
+    await rm(path.join(root, '.vx/workspace.ts'), { force: true })
+    await writeFile(
+      path.join(root, '.vx/workspace.mjs'),
+      `import { bad } from '../bad.mjs'\nexport default { plugins: [bad()] }\n`,
+    )
+    await addProject(root, 'app', {
+      config: `export default { tasks: { build: {
+        exec: { command: 'cat src/a > out.txt' },
+        inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] }, cache: true,
+      } } }\n`,
+      files: { 'src/a': '1\n', '.gitignore': 'out.txt\n' },
+    })
+    watch = startWatch(root, ['--all', '--cache-policy=local:rw,remote:rw'])
+    const w = watch
+    await until(() => w.err().includes('BUCKET-FULL'), 'the failed upload')
+    expect(w.err().split('BUCKET-FULL')).toHaveLength(2)
+  }, 40_000)
 })

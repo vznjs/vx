@@ -335,7 +335,11 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
       )
       if (drifted !== undefined) initial.drifted = drifted
       initial.keys = keys
-      keptDirs = new Set(run.outcomes.filter(keepsOutcome).map((o) => o.node.projectDir))
+      keptDirs = new Set(
+        run.outcomes
+          .filter((o) => o.status === 'failed' && keepsOutcome(o))
+          .map((o) => o.node.projectDir),
+      )
       initial.keptDirs = keptDirs
       if (run.refused !== undefined) {
         const hint = run.refused.startsWith('no projects declare')

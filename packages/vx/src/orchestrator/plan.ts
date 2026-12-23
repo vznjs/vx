@@ -402,7 +402,8 @@ function keyedAfterRebuild(
     const written = { wide: undefined, outputsOf }
     if (
       dependsOnSiblingOutputs(node, new Set(outputsOf.keys()), false, dirs, written) ||
-      workspaceInputsReach(rootedInputs(node, workspaceRoot), atRoot.map(literalPrefix))
+      (atRoot.length > 0 &&
+        workspaceInputsReach(rootedInputs(node, workspaceRoot), atRoot.map(literalPrefix)))
     )
       moved.add(id)
   }

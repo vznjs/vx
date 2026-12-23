@@ -292,6 +292,11 @@ export class ChangeJudge {
     if (!this.lastState.has(abs)) this.lastState.set(abs, settledState(abs))
   }
 
+  /** `abs` moved under the initial run and stands as before: a run that moves it again ends the chain (`drifted`). */
+  putBack(abs: string): void {
+    this.driftedLast.add(abs)
+  }
+
   /** Whether `abs` stands otherwise than this loop last saw it; false for one it has not seen. */
   moved(abs: string): boolean {
     const was = this.lastState.get(abs)
