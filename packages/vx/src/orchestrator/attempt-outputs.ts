@@ -840,8 +840,14 @@ export class OutputGuard {
       run.workspaceRoot,
       was,
       now.filter((abs) => !was.has(abs)),
-      () => run.gitFilesCache!.switchedSince(run.runStartedAtMs, run.workspaceRoot),
+      () => this.headMoved(),
     )
+  }
+
+  /** Whether `HEAD` went to other files since the run began: a commit of what lies here is no such move. */
+  private headMoved(): boolean {
+    const { run } = this.args
+    return run.gitFilesCache!.switchedSince(run.runStartedAtMs, run.workspaceRoot)
   }
 
   /**
@@ -1083,7 +1089,9 @@ export class OutputGuard {
       (abs) => !this.starts!.has(abs) && git.broughtSince(abs),
     )
     const brought =
-      since.length === 0 ? undefined : broughtByGit(run.workspaceRoot, new Map(), since)
+      since.length === 0
+        ? undefined
+        : broughtByGit(run.workspaceRoot, new Map(), since, () => this.headMoved())
     if (brought !== undefined) asked.set(brought, undefined)
     return asked.size === 0 ? undefined : writtenByGit(run.workspaceRoot, asked)
   }
