@@ -4150,7 +4150,11 @@ function addedTo(
   }
   const known = listedDirs(l.listed)
   let movedDir: string | undefined
-  const looks = (l.missing?.length ?? 0) === 0 ? sharedLooks : undefined
+  // Git is no command: once it switched, no earlier look answers for another task.
+  const looks =
+    (l.missing?.length ?? 0) === 0 && l.git?.switchedSince(listedAt, l.workspaceRoot) !== true
+      ? sharedLooks
+      : undefined
   const folders = looks?.of(l, listedAt)
   const lookedAt = sweepReads?.at ?? Date.now()
   for (const asked of folders === undefined ? askedDirs(l) : looks!.toAsk(folders)) {

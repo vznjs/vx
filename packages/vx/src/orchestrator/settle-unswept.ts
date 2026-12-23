@@ -137,11 +137,24 @@ export async function settleUnswept(args: SettleArgs): Promise<void> {
   )
   for (const id of topoOrder(nodes))
     if (under.has(id) && nodes.get(id)!.deps.some((d) => written.has(d))) written.add(id)
+  // Its own files its save looked at; one new in a list tasks share, only the end look sees (`SharedLooks`).
+  const added = new Set<string>()
+  await Promise.all(
+    args.keys.map(async ({ hash, node }) => {
+      if (!left.has(hash) || written.has(node.id)) return
+      if (node.config.inputs?.workspaceFiles?.every(isLiteralPattern) !== false) return
+      const outputs = outputsOf.get(node.projectName) ?? []
+      if (await inputWrittenSince(args, node, since, outputs)) added.add(node.id)
+    }),
+  )
   localCache.passSwept(
     args.keys
       .filter(
         ({ hash, node }) =>
-          left.has(hash) && !asksCommand(node) && !node.deps.some((d) => written.has(d)),
+          !added.has(node.id) &&
+          left.has(hash) &&
+          !asksCommand(node) &&
+          !node.deps.some((d) => written.has(d)),
       )
       .map((k) => k.hash),
   )
