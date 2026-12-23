@@ -159,12 +159,9 @@ describe('startRemotePrefetch', () => {
           } }`,
         })
       const { rec } = await prefetchWith(4)
-      expect(rec.prefetched.map(([, ctx]) => ctx?.taskId).toSorted()).toEqual([
-        'a#build',
-        'a#types',
-        'b#build',
-        'b#types',
-      ])
+      expect(
+        rec.prefetched.map(([, ctx]) => ctx?.taskId).toSorted((a, b) => (a! < b! ? -1 : 1)),
+      ).toEqual(['a#build', 'a#types', 'b#build', 'b#types'])
     },
     TIMEOUT,
   )

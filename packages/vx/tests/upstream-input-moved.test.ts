@@ -5,7 +5,7 @@
 // every later hit replayed the edited build under a green run.
 
 import { existsSync } from 'node:fs'
-import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
@@ -732,3 +732,53 @@ it("an uncached codegen's write into a dependency's inputs leaves the dependant 
   expect(await build()).toBe('cache-hit')
   expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('y\nA\nS\n')
 }, 30_000)
+
+// The note of what the run wrote names the real file, and the link was asked for.
+it.each([
+  ['saved', true],
+  ['unsaved after an edit beside it mid-run', false],
+])(
+  "an uncached codegen's write behind a linked input leaves the dependant %s",
+  async (_, saved) => {
+    await addProject(root, 'lib', {
+      config: `export default { tasks: {
+      gen: { exec: { command: 'sleep 0.1; cat schema > ../../conf/gen.txt' }, inputs: { files: ['schema'] }, outputs: { files: [], workspaceFiles: ['conf/gen.txt'] } },
+      build: {
+        exec: { command: 'mkdir -p dist && cat ../../conf/* > dist/o' }, dependsOn: ['gen'],
+        inputs: { files: [], workspaceFiles: ['lnk/**'], tasks: [] }, outputs: { files: ['dist/**'] }, cache: true,
+      },
+    } }`,
+      files: { schema: 'S\n' },
+    })
+    const app = await addProject(root, 'app', {
+      config: `export default { tasks: { build: {
+      exec: { command: 'mkdir -p dist && cat src/a ../lib/dist/o > dist/o; touch ${marks}/started; while [ -f ${marks}/hold ]; do sleep 0.01; done' },
+      dependsOn: ['^build'], inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+    } } }`,
+      files: { 'src/a': 'x\n' },
+    })
+    await Bun.write(path.join(root, 'conf/hand'), 'H\n')
+    await symlink('conf', path.join(root, 'lnk'))
+    git(root, 'add', '-A')
+    git(root, 'commit', '-qm', 'init')
+    const build = async (): Promise<string | undefined> => {
+      const r = await run({ cwd: root, tasks: ['app#build'], log: logger })
+      expect(r.ok).toBe(true)
+      return r.outcomes.find((o) => o.node.id === 'app#build')?.status
+    }
+    expect(await build()).toBe('success')
+    await writeFile(path.join(app, 'src/a'), 'y\n')
+    if (!saved) await writeFile(path.join(marks, 'hold'), '')
+    await rm(path.join(marks, 'started'))
+    const running = build()
+    if (!saved) {
+      while (!existsSync(path.join(marks, 'started'))) await Bun.sleep(5)
+      await writeFile(path.join(root, 'conf/hand'), 'I\n')
+      await rm(path.join(marks, 'hold'))
+    }
+    expect(await running).toBe('success')
+    expect(status.some((l) => l.includes('app#build') && l.includes('not saved'))).toBe(!saved)
+    if (saved) expect(await build()).toBe('cache-hit')
+  },
+  30_000,
+)
