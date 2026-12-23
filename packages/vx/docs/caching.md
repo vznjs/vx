@@ -1109,7 +1109,10 @@ task itself, a checkout, a stash, another process): `packages/lib/dist/a.js`
 Every task
 whose key folds the withheld one's saves nothing either (`ran over
 app#build's outputs, …`), and an uncached task with dependants is held
-the same way. A dependant
+the same way. Past 20,000 files looked at so, the rest of the run's saves
+share one look at every output, soon after them and at the run's end: the
+entries over one that moved are dropped there, and no other run and no
+remote takes an entry before it. A dependant
 that deletes or rewrites a dependency's output is withheld the same way,
 on every run. With local writes off (`--cache-policy local:,remote:rw`, or
 a cache dir vx cannot write) a dependency's fresh files are stamped in

@@ -37,6 +37,7 @@ import {
 } from '../util/index.js'
 import { warnOf } from '../report/index.js'
 import type { ExecuteArgs } from './execute-task.js'
+import type { KeyedTasks } from './upstream-inputs.js'
 import type { Described } from './miss-inputs.js'
 import type { MissRun } from './miss-run.js'
 import { commandWriteReach } from '../sandbox/index.js'
@@ -561,7 +562,8 @@ function readRows(
  * task build from bytes no key names, and the save filed them under one
  * that does, so every later hit replayed them under a green run. Held to
  * the stamps the dependency's own save or restore left; one with none
- * stamped here (it ran elsewhere) is not checked. On every miss's save, so
+ * stamped here (it ran elsewhere) is not checked. On every miss's save of a
+ * small run (`leftToOneLook`), so
  * kept to an lstat per stamped file: rows stamped in this process come from
  * memory, and no directory, link or span is asked.
  */
@@ -599,6 +601,7 @@ export async function upstreamOutputsHeld(
       return false
     }
   }
+  if (!fails && leftToOneLook(m)) return true
   const found = movedUpstreamOutput(args)
   if (found === undefined) return true
   const { node } = args
@@ -620,6 +623,26 @@ export async function upstreamOutputsHeld(
   return false
 }
 
+/** How many files a run looks at before its saves, before it leaves the rest to one look for all. */
+const OUTPUT_LOOKS = 20_000
+const outputLooks = new WeakMap<KeyedTasks, number>()
+
+/**
+ * Whether the outputs under this save are looked at once for every save, soon
+ * after it and at the run's end (`KeyedTasks.unmoved`, `sweepOutputs`): an
+ * entry over one that moved is dropped there, and until then only this run
+ * takes it. 1,000 builds behind 1,000 packages looked at 20 million files.
+ * A small run looks before each save, and says so at the task. `clean: false`
+ * always does: what it kept is dated back at once.
+ */
+function leftToOneLook(m: MissRun): boolean {
+  const { args, policy } = m
+  const { keyedTasks, cache } = args.run
+  if (!policy.save || policy.deferred || policy.keepOutputs) return false
+  if (keyedTasks === undefined || cache.discard === undefined) return false
+  return (outputLooks.get(keyedTasks) ?? 0) > OUTPUT_LOOKS
+}
+
 /** The first dependency's output here that is not as its task left it. */
 export function movedUpstreamOutput(
   args: ExecuteArgs,
@@ -633,12 +656,15 @@ export function movedUpstreamOutput(
   const { memo } = args.run.cache
   const { node } = args
   const root = args.run.workspaceRoot
+  const { keyedTasks } = args.run
   const { judged, later } = lastWriters(deps, args)
   const movedOf = (
     by: TaskOutcome,
     rows: readonly OutputFileRow[],
     rewritten: ReadonlySet<string> | undefined,
   ): { by: TaskOutcome; moved: MovedOutput } | undefined => {
+    if (keyedTasks !== undefined)
+      outputLooks.set(keyedTasks, (outputLooks.get(keyedTasks) ?? 0) + rows.length)
     const moved = outputMoved(rows, by.node.projectDir, root, node, rewritten)
     return moved === undefined ? undefined : { by, moved }
   }
