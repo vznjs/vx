@@ -174,6 +174,49 @@ it(
 )
 
 it(
+  "an uncached later task's file of a deleted source stays gone from a kept folder",
+  async () => {
+    await setUp(`{ gen: ${task('js', "inputs: { files: ['src/**', 'inc.mjs'] },")},
+      build: { dependsOn: ['gen'],
+        exec: { command: 'echo x >> dist/index; while read p; do echo page > dist/$p.html; done < pages' },
+        inputs: { files: ['pages'] }, outputs: { files: ['dist/**'] }, cache: false } }`)
+    await writeFile(path.join(app, 'pages'), 'b0\n')
+    await run()
+    const two = (await stat(path.join(app, 'dist/two.js'))).ino
+    await src('one', 'v2')
+    await run()
+    expect(holds('index')).toBe('x')
+    // What it kept is kept still.
+    expect((await stat(path.join(app, 'dist/two.js'))).ino).toBe(two)
+    await writeFile(path.join(app, 'pages'), 'b1\n')
+    const all = ['b1.html', 'index', 'one.js', 'two.js']
+    await run()
+    expect(dist()).toEqual(all)
+    await fresh()
+    expect([dist(), holds('index')]).toEqual([all, 'x'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'an uncached later task that keeps its files writes them all once they were taken',
+  async () => {
+    await setUp(TWO.replace(/cache: true }\s*}$/, 'cache: false } }'))
+    await run()
+    await src('one', 'v2')
+    for (let i = 0; i < 2; i++) {
+      await run()
+      expect(dist()).toEqual(['one.d', 'one.js', 'two.d', 'two.js'])
+    }
+    await unlink(path.join(app, 'src/two'))
+    await run()
+    await fresh()
+    expect(dist()).toEqual(['one.d', 'one.js'])
+  },
+  TIMEOUT,
+)
+
+it(
   'a kept build put back after a library was edited reads as older than the edit',
   async () => {
     // A tool that goes by file times, over a source a task below keys.

@@ -79,6 +79,7 @@ import { FoundOutputs, renamed } from './found-outputs.js'
 import {
   entriesHold,
   heldAbove,
+  globsHold,
   heldByAdders,
   notePreRun,
   ownLeftovers,
@@ -415,21 +416,57 @@ export class OutputGuard {
    * Whether a task others add to finds a file no entry of its own or of theirs
    * holds as it lies (a run of theirs that saved nothing left it): kept, its
    * save would take a dependant's file for its own. Its own last run, saved or
-   * not, ended before theirs.
+   * not, ended before theirs. An uncached dependant has no entry ever: what it
+   * alone made goes, and it makes it again after this one.
    */
   private async unknownFound(): Promise<boolean> {
-    if ((this.args.node.outputsAddedToBy?.length ?? 0) === 0) return false
-    if (this.args.node.config.cache !== true) return false
-    const theirs = heldByAdders(this.args)
-    if (theirs === undefined) return false
-    const own = entriesHold(this.args, this.args.node)
-    const endedMs = lastEnded(this.args)
+    const { args, cleanArgs, wsCleanArgs } = this
+    const { node, run } = args
+    if ((node.outputsAddedToBy?.length ?? 0) === 0 || node.config.cache !== true) return false
+    const adders = run.overlapping?.get(node.id) ?? []
+    if (adders.length === 0) return false
+    const own = entriesHold(args, node)
+    const theirs = adders.filter((a) => a.config.cache === true).map((a) => entriesHold(args, a))
+    const endedMs = lastEnded(args)
     const unknown = (committed: (f: string) => boolean) => (f: string) =>
-      !own(f) && !theirs(f) && !committed(f) && !((lstatOrAbsent(f)?.ctimeMs ?? 0) <= endedMs)
-    return (
-      (await this.outputsNow()).some(unknown(this.cleanArgs.committed)) ||
-      (await this.wsOutputsNow()).some(unknown(this.wsCleanArgs.committed))
+      !own(f) &&
+      !theirs.some((holds) => holds(f)) &&
+      !committed(f) &&
+      !((lstatOrAbsent(f)?.ctimeMs ?? 0) <= endedMs)
+    const files = (await this.outputsNow()).filter(unknown(cleanArgs.committed))
+    const wsFiles = (await this.wsOutputsNow()).filter(unknown(wsCleanArgs.committed))
+    if (files.length + wsFiles.length === 0) return false
+    const uncached = adders
+      .filter((a) => a.config.cache !== true)
+      .map((a) => globsHold(a.projectDir, run.workspaceRoot, a.config.outputs))
+    // With no entry left, or where one names it, the file may be this task's.
+    const ours = entriesHold(args, node, false)
+    const added = (f: string): boolean => uncached.some((names) => names(f)) && !ours(f)
+    if (
+      endedMs === Number.NEGATIVE_INFINITY ||
+      taskEntryHashes(run.cache, node.id).length === 0 ||
+      !files.every(added) ||
+      !wsFiles.every(added)
     )
+      return true
+    const rels = files.map((f) => relPosix(node.projectDir, f))
+    const wsRels = wsFiles.map((f) => relPosix(run.workspaceRoot, f))
+    await cleanOutputPaths({
+      projectDir: node.projectDir,
+      rels,
+      outputs: this.policy.outputs,
+      committed: cleanArgs.committed,
+    })
+    await cleanOutputPaths({
+      projectDir: run.workspaceRoot,
+      rels: wsRels,
+      outputs: this.policy.wsOutputs,
+      committed: wsCleanArgs.committed,
+    })
+    run.gitFilesCache?.markOutputsChanged(node.projectDir, rels)
+    run.gitFilesCache?.markWorkspaceOutputsChanged(run.workspaceRoot, wsRels)
+    tookFiles(args)
+    return false
   }
 
   /**
