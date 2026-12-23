@@ -347,6 +347,7 @@ export class ChangeJudge {
     const c = this.cycle
     if (c === undefined) return
     let t: number
+    let gone = false
     try {
       t = fs.lstatSync(abs).ctimeMs
     } catch {
@@ -355,12 +356,18 @@ export class ChangeJudge {
       const was = this.lastState.get(abs)
       if (was === undefined || was === ABSENT) return
       t = this.ctx.clock?.() ?? Date.now()
+      gone = true
     }
     // Written before the cycle began and heard after it, a poll's sweep being up
     // to one interval late: the run read this state, and no judgement saw it.
     if (t < c.from) this.late.set(abs, settledState(abs))
     if (t < c.from || t > c.to) return
-    if (c.windows.writerDuring('', abs, t, t + racyWindowMs(t, FILE_HASH_RACY_MS)) !== undefined) {
+    // Heard late, a deletion may be any command's of the cycle that has ended
+    // since: a task emptying a folder a later one fills ran the loop for ever.
+    const from = gone ? c.from : t
+    if (
+      c.windows.writerDuring('', abs, from, t + racyWindowMs(t, FILE_HASH_RACY_MS)) !== undefined
+    ) {
       const was = this.lastState.get(abs)
       if (
         c.to === Infinity &&
