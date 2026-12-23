@@ -130,6 +130,7 @@
   "watch-loop-uncached.test.ts": 11762,
   "watch-loop.test.ts": 34417,
   "watch-lossy-name.test.ts": 1686,
+  "watch-missed-edits.test.ts": 12332,
   "watch-mode-change.test.ts": 136,
   "watch-nested-boundary.test.ts": 7480,
   "watch-new-member-edit.test.ts": 9029,
