@@ -52,7 +52,7 @@ import {
 import { buildRequest } from './attempt-request.js'
 import { backdateUnsaved } from './input-recheck.js'
 import { bracketLiteralHint, reachedFolders, unicodeFormHint, wholeTreeOf } from './miss-save.js'
-import type { MissRun, PriorAttempt } from './miss-run.js'
+import { type MissRun, type PriorAttempt, TaskSecrets } from './miss-run.js'
 import {
   executorFailedOn,
   executorLabel,
@@ -72,7 +72,7 @@ import { programMissing, shellVerdict, unpassedEnv } from './shell-verdict.js'
 import { forgetUndeclaredWrites, taskBinDirs, timeoutOwner } from './task-process.js'
 import { failServer } from './persistent.js'
 import type { OutcomeTiming, TaskOutcome } from '../graph/index.js'
-import { failedOutputLog } from './output-log.js'
+import { encodeOutputLog, failedOutputLog } from './output-log.js'
 import { expandGroupUpstream } from './upstream.js'
 import { mayWriteFingerprint, undeclaredWriteReach } from '../sandbox/index.js'
 
@@ -217,12 +217,12 @@ export async function runAttempts(
       args.run.carriedRan?.(args.servers!.map((s) => s.id))
     if (served.deadServers !== undefined && (a.withdrawn !== true || a.unserved !== undefined)) {
       for (const d of served.deadServers) {
-        failCarried(args.upstream, d)
+        const output = failCarried(args.upstream, d)
         args.run.carriedDied?.(d.taskId)
         // A pass shows no frame: said as a server here says it.
         if (d.began)
           warnOf(log)(
-            `[vx] ${d.taskId}, which ${node.id} depends on, exited with code ${d.exitCode} while it ran`,
+            `[vx] ${d.taskId}, which ${node.id} depends on, exited with code ${d.exitCode} while it ran${output === '' ? '' : `; its output:\n${output}`}`,
           )
       }
       const first = served.deadServers.find((d) => !d.began)
@@ -1062,12 +1062,19 @@ export function outputsMissingFacts(
 function failCarried(
   upstream: readonly TaskOutcome[],
   dead: NonNullable<ExecuteResult['deadServers']>[number],
-): void {
+): string {
+  let said = ''
   for (const o of expandGroupUpstream(upstream))
     if (o.node.id === dead.taskId) {
       failServer(new Map([[dead.taskId, o]]), dead.taskId, dead.exitCode)
       if (dead.notReady !== undefined) Object.assign(o, { notReady: dead.notReady })
+      // Kept once: each dependant it had there tells of it.
+      if (dead.output === undefined || o.failedOutput !== undefined) continue
+      const text = new TaskSecrets(process.env, o.node.config.exec!).text(dead.output)
+      o.failedOutput = encodeOutputLog([{ text, err: false }])
+      said = text.trimEnd()
     }
+  return said
 }
 
 /**

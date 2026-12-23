@@ -279,6 +279,14 @@ describe('renderJobSummary', () => {
     expect(md).toContain('### Workers')
     // Not a 0 ms run: its time is its dependants' (2026-10-23).
     expect(md).toContain('| c#services | 🔗 served |  |')
+    // One that died there served nothing: a failed run named no failed task.
+    const died = renderJobSummary(
+      summary([
+        task({}),
+        task({ taskId: 'c#services', carried: true, status: 'failed', durationMs: 0 }),
+      ]),
+    )
+    expect(died).toContain('| c#services | ❌ failed |')
     // A carried server ran in its dependants; a task that ran on the run's
     // own machine is named, and the counts add up (2026-10-23).
     expect(md).toContain('| this machine | ok |  |  |  |  |  | 1 |  |  |  |  |')

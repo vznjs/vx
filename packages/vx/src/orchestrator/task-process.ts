@@ -118,6 +118,7 @@ export function serverSpec(
     command: step.command,
     cwd: node.projectDir,
     env: taskEnv(node, step, workspaceRoot),
+    ...(step.env?.secret === undefined ? {} : { secret: step.env.secret }),
     ...(readyWhen === undefined ? {} : { readyWhen }),
     ...(timeoutMs === undefined ? {} : { timeoutMs }),
   }

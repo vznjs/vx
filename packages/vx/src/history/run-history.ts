@@ -5,7 +5,7 @@
 
 import type { Database, SQLQueryBindings } from 'bun:sqlite'
 import { KeyRowWriter, lazyStatement, recordEntryPasses } from '../index-db/index.js'
-import { decodeHits, hitRecords, type PackedHits } from './hit-rows.js'
+import { countHits, decodeHits, hitRecords, type PackedHits } from './hit-rows.js'
 
 import { isMeasure, splitTaskId } from '../util/index.js'
 import { type Cache, indexDb, indexError, indexWritable, valueDigest } from '../cache/index.js'
@@ -167,6 +167,19 @@ export function expandHits(db: Database, scope?: HitScope): number {
     db,
     pending.map((p) => p.run),
   )
+}
+
+/** The hits runs started since `since` keep packed, counted where they lie: `vx info` writes nothing. */
+export function keptHitsSince(db: Database, since: number): { hits: number; restored: number } {
+  const out = { hits: 0, restored: 0 }
+  for (const { nums } of db
+    .query('SELECT nums FROM main.run_hits WHERE started_at >= ?')
+    .iterate(since) as Iterable<{ nums: Uint8Array }>) {
+    const of = countHits(nums)
+    out.hits += of.hits
+    out.restored += of.restored
+  }
+  return out
 }
 
 /**

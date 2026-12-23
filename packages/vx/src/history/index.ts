@@ -64,6 +64,7 @@ export { resolveRunId, shortRunId } from './run-id.js'
 // as one packed row a reader writes out (`expandHits`), and the notes it keeps.
 export {
   expandHits,
+  keptHitsSince,
   firstRowAfter,
   type HistoryWrites,
   type InvocationRecord,

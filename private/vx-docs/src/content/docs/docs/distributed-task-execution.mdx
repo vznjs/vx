@@ -317,7 +317,7 @@ If some jobs should not distribute, such as a release, leave `relay` out and set
 | `asked` | when vx asked for each worker, and the run's estimate then |
 | `ideal` | the best end the allowed workers could give; with no `workers` declared, the ones that joined |
 | `perfect` | the end if no task waited: the longest path of tasks that wait on each other |
-| `best` / `any` | the fewest machines of your sizes, or of any size, that end as soon; when working that out takes over 2 s, the footer says `not worked out` and gives neither |
+| `best` / `any` | the fewest machines of your sizes, or of any size, that end as soon; left out of a run too big to work it out in 0.1 s |
 
 </Deeper>
 
