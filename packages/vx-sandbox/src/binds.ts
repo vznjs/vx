@@ -34,10 +34,12 @@ import type { ResolvedSandboxConfig, SandboxedRunArgs } from '@vzn/vx'
 
 const {
   atOrUnder,
+  globOf,
   isMountableLiteral,
   isUnderAny,
   localBindingOn,
   namedHead,
+  namedPath,
   sandboxReads,
   wildcardAt,
   toRealPath,
@@ -864,12 +866,14 @@ export function keyedOutsideGrants(
  * Whether an `ignore` list of paths covers a path: a pattern is matched
  * as written and as a glob, and one that names a folder covers what is in
  * it, as the same word does in a grant (`ignore: { read: ['secret/'] }`
- * silenced nothing).
+ * silenced nothing, nor did `app/\[id\]/`, nor a pattern of a project that
+ * lies under `[client]/`).
  */
 export function ignoresPath(patterns: readonly string[]): (p: string) => boolean {
   if (patterns.length === 0) return () => false
-  const names = new Set(patterns.map((p) => (p.length > 1 ? p.replace(/\/+$/, '') : p)))
-  const globs = [...names].filter((p) => /[*?[{\\!]/.test(p)).map((p) => new Bun.Glob(p))
+  const written = patterns.map((p) => (p.length > 1 ? p.replace(/\/+$/, '') : p))
+  const names = new Set(written.flatMap((p) => [p, namedPath(p) ?? p]))
+  const globs = written.filter((p) => /[*?[{\\!]/.test(p)).map(globOf)
   return (p) => isUnderAny(p, names) || globs.some((g) => g.match(p))
 }
 

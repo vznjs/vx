@@ -358,3 +358,44 @@ describe.skipIf(!linux || !(await sandboxAvailable('route folder grants')))(
     })
   },
 )
+
+describe.skipIf(!linux || !(await sandboxAvailable('ignored route folder')))(
+  'sandbox.ignore and a folder named in brackets',
+  () => {
+    const more = (ignore: object) => ({ sandbox: { ignore } })
+
+    it('takes the folder by its escaped name, as a grant does, and no other', async () => {
+      const b = await makeBox({ 'app/[id]/x': 'x', 'app/i/x': 'x' })
+      const ignored = more({ write: ['app/\\[id\\]/'], read: ['app/\\[id\\]/'] })
+      const t = (command: string) => b.task(command, { write: ['dist/'] }, ignored)
+      try {
+        const own = await t('echo x 2>/dev/null > "app/[id]/n"; cat "app/[id]/x" 2>/dev/null; true')
+        expect([own.status, own.lines]).toEqual(['success', []])
+        const other = await t('echo x 2>/dev/null > app/i/n; true')
+        expect(other.status).toBe('failed')
+      } finally {
+        await rm(b.root, { recursive: true, force: true })
+      }
+    })
+
+    it('matches a pattern in a workspace that lies under one', async () => {
+      const above = await realpath(await mkdtemp(path.join(os.tmpdir(), 'vx-above-')))
+      try {
+        const beside = path.join(above, '[client]')
+        await mkdir(beside)
+        const root = await workspaceIn({ dir: beside })
+        const sandbox = { allow: {}, ignore: { write: ['app/**'] } }
+        const command = 'echo x 2>/dev/null > app/n; true'
+        const config = { tasks: { t: { exec: { command, sandbox } } } }
+        const dir = await addProject(root, 'app', `export default ${JSON.stringify(config)}`)
+        await mkdir(path.join(dir, 'app'))
+        await writeFile(path.join(dir, 'app/x'), 'x')
+        const fx = { root, log: [] as string[], err: [] as string[] }
+        const r = await run({ cwd: root, tasks: ['t'], log: collectingLogger(fx) })
+        expectOk(r, fx)
+      } finally {
+        await rm(above, { recursive: true, force: true })
+      }
+    })
+  },
+)
