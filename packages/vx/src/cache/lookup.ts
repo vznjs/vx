@@ -12,7 +12,7 @@ import {
 } from './layer.js'
 import { type OutputFileRow } from '../memo/index.js'
 import { writeArtifactAndIndex } from './save.js'
-import { unsweptElsewhere } from './unswept.js'
+import { resetByAnotherVx, unsweptElsewhere } from './unswept.js'
 import {
   ORPHAN_GRACE_MS,
   SELECT_ENTRIES,
@@ -111,7 +111,13 @@ export async function get(
     const entry = await readEntry(ix, hash)
     if (entry !== null || ctx === undefined || !ix.write) return entry
     return (await adopt(ix, hash, ctx)) ? readEntry(ix, hash) : null
-  })
+  }).catch((err: unknown) => missIfReset(err, null))
+}
+
+/** An older vx that opened the store since left it without this one's columns: it holds nothing to read. */
+function missIfReset<T>(err: unknown, miss: T): T {
+  if (resetByAnotherVx(err)) return miss
+  throw err
 }
 
 /**
@@ -260,7 +266,7 @@ export async function getMany(
       if (entry !== null) out.set(hash, entry)
     }
     return out
-  })
+  }).catch((err: unknown) => missIfReset(err, new Map<string, CacheEntry>()))
 }
 
 async function getManyEntries(
@@ -316,7 +322,11 @@ async function getManyEntries(
 
 export async function has(ix: StoreIndex, hash: string): Promise<'local' | 'remote' | null> {
   if (!ix.read) return null
-  return guard(ix, () => storedHere(ix, hash)) ? 'local' : null
+  try {
+    return guard(ix, () => storedHere(ix, hash)) ? 'local' : null
+  } catch (err) {
+    return missIfReset(err, null)
+  }
 }
 
 export async function localHasMany(

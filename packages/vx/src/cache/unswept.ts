@@ -60,16 +60,26 @@ export function leave(ix: StoreIndex): void {
   if (ix.runId !== undefined) live.delete(ix.runId)
 }
 
+/** Another vx's open of the store dropped the tables this run's statements name, and made its own. */
+export function resetByAnotherVx(err: unknown): boolean {
+  return /no such (?:column|table)|has no column named/.test(String((err as Error)?.message))
+}
+
 export function unsweptOf(
   ix: StoreIndex,
   root: string,
   hashes: readonly string[],
 ): Map<string, number> {
   const out = new Map<string, number>()
-  const rows = ix.db.query('SELECT hash, unswept FROM entries WHERE unswept IS NOT NULL').all() as {
-    hash: string
-    unswept: string
-  }[]
+  let rows: { hash: string; unswept: string }[]
+  try {
+    rows = ix.db
+      .query('SELECT hash, unswept FROM entries WHERE unswept IS NOT NULL')
+      .all() as typeof rows
+  } catch (err) {
+    if (!resetByAnotherVx(err)) throw err
+    return out
+  }
   if (rows.length === 0) return out
   const asked = new Set(hashes)
   for (const { hash, unswept } of rows) {
@@ -83,8 +93,13 @@ export function unsweptOf(
 /** Nothing under these moved: any run may take them. */
 export function passSwept(ix: StoreIndex, hashes: readonly string[]): void {
   if (hashes.length === 0 || !ix.write) return
-  ix.db
-    .query('UPDATE entries SET unswept = NULL WHERE hash IN (SELECT value FROM json_each(?))')
-    .run(JSON.stringify(hashes))
+  try {
+    ix.db
+      .query('UPDATE entries SET unswept = NULL WHERE hash IN (SELECT value FROM json_each(?))')
+      .run(JSON.stringify(hashes))
+  } catch (err) {
+    // The marks went with the tables.
+    if (!resetByAnotherVx(err)) throw err
+  }
   for (const hash of hashes) ix.sweeps?.left.delete(hash)
 }
