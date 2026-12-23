@@ -123,6 +123,7 @@ src/memo/local-memo.ts
 src/memo/lockfile-memo.ts
 src/memo/output-index.ts
 src/memo/remote-hits.ts
+src/memo/share-bytes.ts
 src/memo/stat-thread.ts
 src/memo/written.ts
 src/orchestrator/admission.ts
@@ -375,6 +376,7 @@ types/memo/local-memo.d.ts
 types/memo/lockfile-memo.d.ts
 types/memo/output-index.d.ts
 types/memo/remote-hits.d.ts
+types/memo/share-bytes.d.ts
 types/memo/written.d.ts
 types/orchestrator/affected-tasks.d.ts
 types/orchestrator/attempt-outputs.d.ts
