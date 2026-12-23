@@ -3534,7 +3534,10 @@ export function committedOutputOids(
     if (rel !== undefined && plan?.isPositive(rel) === true && !plan.isExcluded(rel)) return
     if (named?.(relPosix(workspaceRoot, abs), false) === true) return
     if (files[lowerBoundOf(files, abs)] !== abs && !files.includes(abs)) return
-    ;(out ??= new Map()).set(abs, staged.get(abs)!)
+    // With `gone`, git may hold it no more: a `git add -A` beside the run
+    // staged its deletion, and the task's start was then `undefined`.
+    const oid = staged.get(abs)
+    if (oid !== undefined) (out ??= new Map()).set(abs, oid)
   }
   // The changed set is a handful of files beside a task's thousands: each is
   // asked whether it is an own output first, then found among the inputs.
@@ -4783,12 +4786,13 @@ function literalSpecials(
   excluded: (rel: string) => boolean,
   nested: (rel: string) => boolean,
 ): string[] | undefined {
+  // The walk asks for `a.xml` and `a.xml/**`: the second only holds for a folder.
+  const named = patterns.filter((p) => isLiteralPattern(p))
+  const both = new Set(named.map((p) => `${stripTrailingSlash(p)}/**`))
+  if (!patterns.every((p) => both.has(p) || isLiteralPattern(p))) return undefined
   const out: string[] = []
-  for (const p of patterns) {
-    // The walk asks for `a.xml` and `a.xml/**`: the second only holds for a folder.
-    const head = p.endsWith('/**') ? p.slice(0, -3) : p
-    if (!isLiteralPattern(head)) return undefined
-    const abs = path.resolve(cwd, stripTrailingSlash(normalizeGlob(head)))
+  for (const p of named) {
+    const abs = path.resolve(cwd, stripTrailingSlash(normalizeGlob(p)))
     const st = lstatOrAbsent(abs)
     if (st === undefined || st.isFile() || st.isSymbolicLink()) continue
     if (st.isDirectory()) return undefined

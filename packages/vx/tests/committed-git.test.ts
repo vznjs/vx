@@ -557,3 +557,72 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a command that writes in the moment vx laid its start keeps the file it made again',
+  async () => {
+    await adder('', 'cat src/a.txt > out/list')
+    build()
+    await rm(at('out/list'))
+    await Bun.write(at('src/a.txt'), 'bb\n')
+    const { noteLeft } = OutputGuard.prototype
+    // One inode, one millisecond: only size and date tell the write.
+    const spy = spyOn(OutputGuard.prototype, 'noteLeft').mockImplementation(function (
+      this: OutputGuard,
+      passed: boolean,
+    ) {
+      const { starts } = this as unknown as { starts?: Map<string, { at?: string }> }
+      for (const [abs, start] of starts ?? []) start.at = identityOf(lstatSync(abs))
+      return noteLeft.call(this, passed)
+    })
+    try {
+      await run({ cwd: root, tasks: ['build'], log: nullLogger })
+    } finally {
+      spy.mockRestore()
+    }
+    expect(await list()).toBe('bb')
+  },
+  TIMEOUT,
+)
+
+it(
+  'each file a branch switch brings during a run is asked for, not the first alone',
+  async () => {
+    await adder('', 'git switch -q other; echo mine > out/x1; cat src/a.txt > out/list')
+    git(root, 'switch', '-q', '-c', 'other')
+    await Bun.write(at('out/x1'), 'theirs')
+    await Bun.write(at('out/x2'), 'theirs')
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'other')
+    git(root, 'switch', '-q', '-')
+    expect(build()).toContain('not saved')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a deleted committed output whose deletion is staged during the run is made again',
+  async () => {
+    await writeLocalWorkspace(root)
+    await Bun.write(
+      at('vx.config.mjs'),
+      `export default { tasks: {
+         first: { exec: { command: '[ ! -e go ] || { rm go; git add -A; echo edit >> src/b.txt; }; mkdir -p one; cat src/b.txt > one/o' },
+           inputs: { files: ['src/b.txt'] }, outputs: { files: ['one/**'] }, cache: true },
+         build: { dependsOn: ['first'], exec: { command: 'mkdir -p out; cat one/o src/a.txt > out/list' },
+           inputs: { files: ['src/a.txt'] }, outputs: { files: ['out/**'] }, cache: true } } }`,
+    )
+    for (const f of ['a', 'b']) await Bun.write(at(`src/${f}.txt`), `${f}\n`)
+    build()
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'built')
+    await rm(at('one'), { recursive: true })
+    await rm(at('out'), { recursive: true })
+    await Bun.write(at('src/b.txt'), 'b2\n')
+    await Bun.write(at('go'), '')
+    const r = vxSync(root, ['run', 'build'])
+    expect(r.code, r.text).toBe(0)
+    expect(await list()).toBe('b2 edit a')
+  },
+  TIMEOUT,
+)

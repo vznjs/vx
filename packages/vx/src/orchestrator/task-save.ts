@@ -133,6 +133,7 @@ export async function applySave(
         })
       return { saved: false }
     case 'save': {
+      const theirs = result.foreignOutputs ?? []
       const { landed, gone } = await outputsStep('save', ran.exitCode, ran.spentMs, () =>
         saveMiss({
           ...verdict.own,
@@ -167,11 +168,15 @@ export async function applySave(
             : {
                 outputsMissing: () =>
                   missingOutputs([
-                    { base: node.projectDir, globs: outputs, nestedDirs: nestedProjectDirs },
+                    {
+                      base: node.projectDir,
+                      globs: outputs,
+                      nestedDirs: [...nestedProjectDirs, ...theirs],
+                    },
                     {
                       base: args.run.workspaceRoot,
                       globs: wsOutputs,
-                      nestedDirs: [],
+                      nestedDirs: theirs,
                       scope: 'workspace',
                     },
                   ]).length > 0,

@@ -2248,7 +2248,7 @@ export function broughtByGit(
   was: ReadonlyMap<string, string>,
   found: readonly string[],
   moved: () => boolean, // whether HEAD went to other files (`switchedSince`): a commit of what lies there brings none
-): string | undefined // the first of these a commit that came in (a pull) changed, added or removed since `was` (path to index OID), or left in conflict
+): string[] // the ones a commit that came in (a pull) changed, added or removed since `was` (path to index OID), or left in conflict
 export function indexOids(workspaceRoot: string, files: readonly string[]): Map<string, string> // what the index holds now for each absolute path, as stagedOid
 export function storedOids(files: readonly string[]): Map<string, string> // the blob OID `git add` would give each absolute path, through its filters
 export function writeBlobsTo(files: ReadonlyMap<string, string>, to: (abs: string) => string): void // any version git has of each, as writeIndexBlobs, into the file `to` names

@@ -13,7 +13,7 @@
 import { keepNote, noteEnded, noteKept } from './kept-notes.js'
 import { tagged } from '../ui/index.js'
 import path from 'node:path'
-import { fsClockNow, WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
+import { bothClocksNow, fsClockNow, WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
 import {
   ArtifactVanishedError,
   type CacheEntry,
@@ -411,7 +411,15 @@ async function runMiss(
     throw err
   }
   m.guard.dropFound()
-  await m.guard.noteLeft('exitCode' in ran && ran.exitCode === 0)
+  const passed = 'exitCode' in ran && ran.exitCode === 0
+  const outs = 'outcome' in ran ? undefined : ran.result.outputs
+  // Files still on their way are judged once here: before, the last build's
+  // were taken for this one's, and its own then for an edit.
+  const landed =
+    outs?.kind === 'trailing' ? outs.landed.finally(() => m.guard.noteLeft(passed)) : undefined
+  if (landed === undefined) await m.guard.noteLeft(passed)
+  // A throw before anything waits for it is said by its waiter, not by the process.
+  landed?.catch(() => {})
   noteEnded(args)
   if ('outcome' in ran) return ran.outcome
   // A failure saves no entry: its key's rows are kept as an uncached task's,
@@ -443,7 +451,6 @@ async function runMiss(
   }
   if (ran.exitCode === 0 && (ran.result.changed?.length ?? 0) > 0)
     keyedTasks?.changedElsewhere(node, ran.result.changed!)
-  const landed = ran.result.outputs?.kind === 'trailing' ? ran.result.outputs.landed : undefined
   // Run on another machine, its entry laid here (now, or `landed`): what
   // that machine's tree never held goes before the save reads this disk.
   const sweeps =
@@ -572,8 +579,7 @@ export function prepareKey(args: ExecuteArgs): void {
     return
   const policy = taskPolicy(args)
   if (!policy.cacheable) return
-  const at = fsClockNow(args.run.cacheDir ?? path.join(args.run.workspaceRoot, '.vx'))
-  const atMs = Date.now()
+  const { at, atMs } = bothClocksNow(args.run.cacheDir ?? path.join(args.run.workspaceRoot, '.vx'))
   const listedMs = args.run.gitFilesCache?.droppedAtMs(args.node.projectDir)
   const taken = earlyKey(args, policy).then(async (hash): Promise<PreparedKey> => {
     if (hash !== undefined) return { key: { hash }, at, atMs, early: true }

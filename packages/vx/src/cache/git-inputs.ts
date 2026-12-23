@@ -1819,8 +1819,9 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   indexAtRest(): number | undefined {
     if (this.listedIndex === undefined) return undefined
     const { file } = this.listedIndex
-    const st = lstatOrAbsent(file)
-    return lstatOrAbsent(`${file}.lock`) === undefined ? st?.mtimeMs : undefined
+    // The lock first: a checkout that ends between the two looks shows its new time.
+    if (lstatOrAbsent(`${file}.lock`) !== undefined) return undefined
+    return lstatOrAbsent(file)?.mtimeMs
   }
 
   /**
@@ -4369,7 +4370,7 @@ export async function recordedByGit(
     let out: string
     try {
       const proc = Bun.spawn({
-        cmd: [executablePath('git'), 'ls-files', '-s', '-z', '--debug', '--', '.'],
+        cmd: gitOf(dir, group, 'ls-files', '-s', '-z', '--debug'),
         env: listingEnv(dir, workspaceRoot),
         cwd: dir,
         stdout: 'pipe',
@@ -4434,7 +4435,7 @@ export async function writtenByGit(
 }
 
 /**
- * The first of `outputs` a commit that came in (a pull, a checkout of a
+ * The ones of `was` and `found` a commit that came in (a pull, a checkout of a
  * branch) changed, added or removed since the listing, or left in conflict.
  * `was`: absolute path → the OID it had; `found`: the ones on disk now. What
  * is staged and in no commit is an `add`, maybe the command's own. A file of
@@ -4446,7 +4447,7 @@ export function broughtByGit(
   was: ReadonlyMap<string, string>,
   found: readonly string[],
   moved: () => boolean,
-): string | undefined {
+): string[] {
   const ask = (...args: string[]): string | undefined => {
     const proc = Bun.spawnSync({
       cmd: [executablePath('git'), ...args, '--', '.'],
@@ -4459,13 +4460,13 @@ export function broughtByGit(
   }
   const listed = ask('ls-files', '-s', '-z')
   const changes = ask('diff-index', '--cached', '--name-status', '--relative', '-z', 'HEAD')
-  if (listed === undefined || changes === undefined) return undefined
+  if (listed === undefined || changes === undefined) return []
   const { oids, gitlinks } = parseLsFilesOutput(listed, new Set())
   // `<status>\0<path>\0`
   const staged = new Map<string, string>()
   const fields = changes.split('\0')
   for (let i = 0; i + 1 < fields.length; i += 2) staged.set(fields[i + 1]!, fields[i]!)
-  return [...was.keys(), ...found].find((abs) => {
+  return [...was.keys(), ...found].filter((abs) => {
     const rel = relPosix(workspaceRoot, abs)
     if (staged.has(rel)) return staged.get(rel) === 'U'
     if (oids.get(rel) === was.get(abs) || !moved()) return false
@@ -4478,17 +4479,7 @@ export function stagedOnly(workspaceRoot: string, files: Iterable<string>): Set<
   const out = new Set<string>()
   for (const [dir, group] of byRepo(workspaceRoot, files)) {
     const proc = Bun.spawnSync({
-      cmd: [
-        executablePath('git'),
-        'diff-index',
-        '--cached',
-        '--name-only',
-        '--relative',
-        '-z',
-        'HEAD',
-        '--',
-        '.',
-      ],
+      cmd: gitOf(dir, group, 'diff-index', '--cached', '--name-only', '--relative', '-z', 'HEAD'),
       env: listingEnv(dir, workspaceRoot),
       cwd: dir,
       stdout: 'pipe',
@@ -4499,6 +4490,16 @@ export function stagedOnly(workspaceRoot: string, files: Iterable<string>): Set<
     for (const f of group) if (names.has(relPosix(dir, f))) out.add(f)
   }
   return out
+}
+
+/** Past this many files git is asked for their whole folder: it compares each path with each name. */
+const NAMED_FILES = 100
+
+/** `git <args>` in `dir` for `files` (absolute) by name: a task that writes at both ends of a big repository had all of it listed. */
+function gitOf(dir: string, files: readonly string[], ...args: string[]): string[] {
+  const git = executablePath('git')
+  if (files.length > NAMED_FILES) return [git, ...args, '--', '.']
+  return [git, '--literal-pathspecs', ...args, '--', ...files.map((f) => relPosix(dir, f))]
 }
 
 /**
@@ -4536,7 +4537,7 @@ export function indexOids(workspaceRoot: string, files: readonly string[]): Map<
   const out = new Map<string, string>()
   for (const [dir, group] of byRepo(workspaceRoot, files)) {
     const proc = Bun.spawnSync({
-      cmd: [executablePath('git'), 'ls-files', '-s', '-z', '--', '.'],
+      cmd: gitOf(dir, group, 'ls-files', '-s', '-z'),
       env: listingEnv(dir, workspaceRoot),
       cwd: dir,
       stdout: 'pipe',

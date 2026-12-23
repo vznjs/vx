@@ -126,6 +126,9 @@ export async function outputsStep<T>(
   }
 }
 
+const unmoved = (was: OutputStamp, now: OutputStamp): boolean =>
+  renamed(was, now) && was.ctimeMs === now.ctimeMs
+
 export class OutputGuard {
   readonly cleanArgs
   readonly wsCleanArgs
@@ -458,18 +461,16 @@ export class OutputGuard {
     const uncached = adders
       .filter((a) => a.config.cache !== true)
       .map((a) => globsHold(a.projectDir, run.workspaceRoot, a.config.outputs))
-    // With no entry left, or where one names it, the file may be this task's.
+    // With no entry left, nothing tells whose a file is: it stays, as one an
+    // entry names, which the uncached task wrote over.
     const ours = entriesHold(args, node, false)
-    const added = (f: string): boolean => uncached.some((names) => names(f)) && !ours(f)
-    if (
-      endedMs === Number.NEGATIVE_INFINITY ||
-      taskEntryHashes(run.cache, node.id).length === 0 ||
-      !files.every(added) ||
-      !wsFiles.every(added)
-    )
-      return true
-    const rels = files.map((f) => relPosix(node.projectDir, f))
-    const wsRels = wsFiles.map((f) => relPosix(run.workspaceRoot, f))
+    const rewritten = (f: string): boolean => uncached.some((names) => names(f))
+    const added = (f: string): boolean => rewritten(f) && !ours(f)
+    if (!files.every(rewritten) || !wsFiles.every(rewritten)) return true
+    if (endedMs === Number.NEGATIVE_INFINITY || taskEntryHashes(run.cache, node.id).length === 0)
+      return false
+    const rels = files.filter(added).map((f) => relPosix(node.projectDir, f))
+    const wsRels = wsFiles.filter(added).map((f) => relPosix(run.workspaceRoot, f))
     await cleanOutputPaths({
       projectDir: node.projectDir,
       rels,
@@ -727,8 +728,9 @@ export class OutputGuard {
         this.wsStampedBefore,
       ].find((m) => m?.has(abs) === true)
       if (
-        at === identityOf(st) ||
-        (back !== undefined && identityOf(back.get(abs)!) === identityOf(st)) ||
+        // A quick command writes in the same millisecond vx laid the start in.
+        (was === undefined ? at === identityOf(st) : unmoved(was, st)) ||
+        (back !== undefined && unmoved(back.get(abs)!, st)) ||
         ([was, back?.get(abs)].some((s) => s !== undefined && renamed(s, st)) &&
           (await memo.hashFile(abs).catch(() => null)) === (own?.id ?? git))
       ) {
@@ -841,7 +843,7 @@ export class OutputGuard {
       was,
       now.filter((abs) => !was.has(abs)),
       () => this.headMoved(),
-    )
+    )[0]
   }
 
   /** Whether `HEAD` went to other files since the run began: a commit of what lies here is no such move. */
@@ -1090,9 +1092,9 @@ export class OutputGuard {
     )
     const brought =
       since.length === 0
-        ? undefined
+        ? []
         : broughtByGit(run.workspaceRoot, new Map(), since, () => this.headMoved())
-    if (brought !== undefined) asked.set(brought, undefined)
+    for (const abs of brought) asked.set(abs, undefined)
     return asked.size === 0 ? undefined : writtenByGit(run.workspaceRoot, asked)
   }
 

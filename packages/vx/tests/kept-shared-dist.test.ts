@@ -199,6 +199,28 @@ it(
 )
 
 it(
+  'an uncached later task that writes over the files takes none from a kept folder',
+  async () => {
+    // Its record is in no outputs: cleared, the folder kept only what one edit made.
+    await setUp(`{ gen: ${task('js', "inputs: { files: ['src/**', 'inc.mjs'] },").replace(", '.rec-js'", '')},
+      build: { dependsOn: ['gen'],
+        exec: { command: 'for f in dist/*.js; do grep -q top $f || echo top >> $f; done' },
+        inputs: { files: [] }, outputs: { files: ['dist/**'] }, cache: false } }`)
+    await run()
+    const two = (await stat(path.join(app, 'dist/two.js'))).ino
+    await src('one', 'v2')
+    await run()
+    expect([dist(), holds('one.js'), holds('two.js')]).toEqual([
+      ['one.js', 'two.js'],
+      'v2\ntop',
+      'v1\ntop',
+    ])
+    expect((await stat(path.join(app, 'dist/two.js'))).ino).toBe(two)
+  },
+  TIMEOUT,
+)
+
+it(
   'an uncached later task that keeps its files writes them all once they were taken',
   async () => {
     await setUp(TWO.replace(/cache: true }\s*}$/, 'cache: false } }'))
