@@ -22,6 +22,7 @@ import {
   upstreamAt,
   type OthersOutputs,
 } from './fix.js'
+import { ignoresPath } from './binds.js'
 import { sandboxHost } from '@vzn/vx'
 import type { OutputOwnerOf, SandboxViolation, SandboxedRunArgs } from '@vzn/vx'
 
@@ -909,6 +910,8 @@ export async function othersOutputReadsNote(
   trace: string,
   args: SandboxedRunArgs,
   startedAt: number,
+  /** The command failed. */
+  failed: boolean,
 ): Promise<SandboxViolation[]> {
   if (args.outputOwners === undefined || trace.length === 0) return []
   const known = await args.outputOwners().catch(() => undefined)
@@ -995,7 +998,10 @@ export async function othersOutputReadsNote(
   // The files the build then made lead: a resolver's guesses the host
   // never had (`server.ts`, `server.tsx` beside the `server.js` it wanted)
   // came first and hid it among 165 more (solid).
-  for (const p of absent) missed.add(p)
+  // As the task passed, one absent from a folder that is there is a
+  // resolver's guess at a file no task writes (`build/package.json` on the
+  // way up from `build/types/`). With the folder absent too, nothing built it.
+  for (const p of absent) if (failed || lstatOrAbsent(path.dirname(p)) === undefined) missed.add(p)
   // `othersOutputsHint` names only an owner outside the dependsOn closure.
   const records = (paths: Set<string>) =>
     [...paths].map((p): SandboxViolation => ({
@@ -1049,9 +1055,7 @@ function readsUnder(
   // `ignore.read` says a read is no finding: a dependency's `__pycache__`
   // its importers read is a cache, its key the sources'. A path is listed
   // as itself too: `[id]` in one is no class (`matchesIgnore`).
-  const patterns = args.config.ignore?.read ?? []
-  const globs = patterns.map((pat) => new Bun.Glob(pat))
-  const ignored = (p: string): boolean => patterns.includes(p) || globs.some((g) => g.match(p))
+  const ignored = ignoresPath(args.config.ignore?.read ?? [])
   const real = realPathOnce()
   const listed = folderOnce()
   const read = new Map<string, readonly string[]>()
@@ -1160,18 +1164,23 @@ export function unkeyedReadsNote(
  * `unkeyedReadsNote`'s; a folder is a walk, not a read. A note, never a
  * refusal (M 2026-12-10, a dependency's undeclared files). Linux only.
  */
-export function uncoveredReadsNote(
+export async function uncoveredReadsNote(
   trace: string,
   args: SandboxedRunArgs,
-): SandboxViolation | undefined {
+): Promise<SandboxViolation | undefined> {
   const reached = args.uncoveredReads ?? []
   if (reached.length === 0 || trace.length === 0) return undefined
+  // Another task's output has its own note, the edge to it: "add it to
+  // `inputs.files`", said beside it, is what `vx lock` refuses.
+  const known = await args.outputOwners?.().catch(() => undefined)
+  const others =
+    known === undefined ? undefined : othersOutputsAt(known.owners, args.reportWithin, known.root)
   const ignoredPaths = (args.unkeyedReads ?? []).map((u) => u.path)
   const root = toRealPath(args.keyRoot ?? args.cwd)
   const keyed = new Set(args.keyedFiles?.map((f) => f.path) ?? [])
   const read = readsUnder(trace, args, reached, ['node_modules'], (p) => {
     if (ignoredPaths.some((u) => atOrUnder(p, u))) return true
-    if (keyed.has(relPosix(root, p))) return true
+    if (keyed.has(relPosix(root, p)) || others?.of(p) !== undefined) return true
     try {
       return lstatOrAbsent(p)?.isFile() !== true
     } catch {

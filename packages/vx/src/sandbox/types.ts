@@ -98,6 +98,8 @@ export interface WithheldLink {
 export interface SandboxedRunArgs {
   command: string
   cwd: string
+  /** The task's `exec.env.define`, in `env` too: a proxy variable of its own wins over the sandbox's. */
+  readonly envDefine?: Readonly<Record<string, string>>
   env: NodeJS.ProcessEnv
   forwardArgs?: readonly string[] | undefined
   onStdout?: (chunk: string) => void

@@ -35,7 +35,7 @@ export function taskRoot(env: NodeJS.ProcessEnv = process.env): string {
   const named = env['CLAUDE_CODE_TMPDIR'] ?? env['CLAUDE_TMPDIR']
   return named !== undefined && named !== ''
     ? path.join(named, 'vx-tasks')
-    : `/tmp/vx-tasks-${process.getuid!()}`
+    : `/tmp/vx-${process.getuid!()}`
 }
 
 export const collectingLogger = (fixture: Fixture): Logger => ({

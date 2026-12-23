@@ -670,8 +670,11 @@ export function sandboxFix(
     // The name is granted already: what holds it back is where it leads.
     else if (kind === 'network' && LED_HERE.test(v.line))
       fix.network.add(LED_HERE.exec(v.line)![1]!)
-    else if (kind === 'network') fix.network.add(v.target.replace(/:\d+$/, ''))
-    else if (kind === 'systemInfo') fix.systemInfo.add(v.target)
+    else if (kind === 'network') {
+      // `vx lock` takes an IPv6 address in brackets only.
+      const host = v.target.replace(/:\d+$/, '')
+      fix.network.add(host.includes(':') ? `[${host}]` : host)
+    } else if (kind === 'systemInfo') fix.systemInfo.add(v.target)
     // The process id in a name offered is another each run.
     else if (kind === 'machLookup' && /\smach-register\s/.test(v.line))
       fix.machRegister.add(v.target.replace(/ \(.*\)$/, '').replace(/\.\d+$/, '.*'))
@@ -845,6 +848,8 @@ export function nestedWritesHint(
   let beside: { file: string; wall: string } | undefined
   for (const v of violations) {
     if (v.hint === true || v.path === undefined || kindOf(v, entryOf) !== 'write') continue
+    // It has its own note (`keptReadOnly`).
+    if (v.kept === true) continue
     if (inUpstream(v.path) || owners.of(v.path) !== undefined) continue
     const wall = walls.find((w) => atOrUnder(v.path!, w))
     if (wall !== undefined) hit.add(wall)

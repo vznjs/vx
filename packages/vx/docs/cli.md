@@ -7286,7 +7286,7 @@ and a CI turns them on.
   `@vzn/vx-ci`'s.
 - A sandboxed task's temp dir sits under `CLAUDE_CODE_TMPDIR`, else
   `CLAUDE_TMPDIR` (the sandbox runtime's names), else this user's own
-  `/tmp/vx-tasks-<uid>`.
+  `/tmp/vx-<uid>`.
 - Why the uid: `/tmp/claude` is one directory for every user of the
   machine, and a second user's sandboxed tasks were refused there.
 - See `docs/modules/exec.md` for that temp dir.

@@ -745,7 +745,7 @@ async function serve(
       forwardArgs: [],
       cwd: path.join(opts.root, m.cwd),
       env: localEnv(m.env, root, opts.root, m.unset, m.path === true),
-      envDefine: {},
+      envDefine: Object.fromEntries((m.defined ?? []).map((k) => [k, m.env[k] ?? ''])),
       signal: stop.signal,
       onSpawn: (pid) => {
         for (const sv of serves) {
