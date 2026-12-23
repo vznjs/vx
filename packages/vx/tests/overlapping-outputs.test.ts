@@ -1811,3 +1811,62 @@ it(
   },
   TIMEOUT,
 )
+
+// Both entries hold `dist/u` as it lies: a file two tasks wrote with the same
+// bytes is still the first one's, before the second runs again and in the
+// first one's own entry.
+describe('overlapping outputs: a dependant that writes an upstream file again', () => {
+  const pair = (clean: string): string => `
+    export default {
+      tasks: {
+        one: {
+          exec: { command: 'mkdir -p dist; cp src/a.txt dist/a; cmp -s src/u.txt dist/u || cp src/u.txt dist/u' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['dist/**']${clean} }, cache: true,
+        },
+        two: {
+          dependsOn: ['one'], exec: { command: 'sh two.sh' },
+          inputs: { files: ['two.sh'] }, outputs: { files: ['dist/**'] }, cache: true,
+        },
+      },
+    }
+  `
+  let root: string
+  let app: string
+  const setUp = async (clean: string): Promise<void> => {
+    root = await additive({ prefix: 'vx-overlap-again-' })
+    app = await addProject(root, 'app', {
+      files: { 'src/a.txt': '1', 'src/u.txt': 'u', 'two.sh': 'touch dist/u' },
+      config: pair(clean),
+    })
+  }
+  const vx = async (task: string): Promise<string[]> => {
+    const r = await run({ cwd: root, tasks: [task], log: silent })
+    expect(r.ok).toBe(true)
+    return readdirSync(path.join(app, 'dist')).sort()
+  }
+  afterEach(() => rm(root, { recursive: true, force: true }))
+
+  it(
+    "an edit of the dependant leaves the upstream's files",
+    async () => {
+      await setUp('')
+      expect(await vx('two')).toEqual(['a', 'u'])
+      await writeFile(path.join(app, 'two.sh'), 'echo 3 > dist/c')
+      expect(await vx('two')).toEqual(['a', 'c', 'u'])
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'an upstream with clean: false saves the file as its own',
+    async () => {
+      await setUp(', clean: false')
+      await vx('two')
+      await writeFile(path.join(app, 'src/a.txt'), '2')
+      expect(await vx('two')).toEqual(['a', 'u'])
+      await rm(path.join(app, 'dist'), { recursive: true })
+      expect(await vx('one')).toEqual(['a', 'u'])
+    },
+    TIMEOUT,
+  )
+})

@@ -749,7 +749,8 @@ export class OutputGuard {
     // The globs of one that ran name this task's files too: those lie as an
     // entry of this task left them.
     const mine = entriesHold(args, node)
-    const owned = (f: string): boolean => upstreams(f) && !mine(f)
+    const unsure = upstreamUnsure(args)
+    const owned = (f: string): boolean => upstreams(f) && !(unsure?.(f) === true && mine(f))
     if (outputs.length > 0) {
       const rels = (await resolveOutputs(cleanArgs))
         .filter((f) => !owned(f))
@@ -816,8 +817,11 @@ export class OutputGuard {
       this.policy.keepOutputs && !this.policy.additive ? heldByAdders(this.args) : undefined
     if (theirs !== undefined) {
       const [files, wsFiles] = [await this.outputsNow(), await this.wsOutputsNow()]
-      if (files.some(theirs)) mine.ownOutputFiles = files.filter((f) => !theirs(f))
-      if (wsFiles.some(theirs)) mine.ownWsOutputFiles = wsFiles.filter((f) => !theirs(f))
+      // One a dependant wrote again is still this task's: an entry of its own names it.
+      const ours = entriesHold(this.args, this.args.node, false)
+      const added = (f: string): boolean => theirs(f) && !ours(f)
+      if (files.some(added)) mine.ownOutputFiles = files.filter((f) => !added(f))
+      if (wsFiles.some(added)) mine.ownWsOutputFiles = wsFiles.filter((f) => !added(f))
       return mine
     }
     const left = this.leftByOwnEntries()
