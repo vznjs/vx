@@ -3379,9 +3379,9 @@ function dirLinkInput(abs: string, oids: ReadonlyMap<string, string> | undefined
     // One git holds that leads nowhere yet may lead to a folder once a task made
     // it: dropped, a clean checkout's key named no file and replayed its first
     // build. An untracked one is an editor's lock.
-    return statSync(abs, { throwIfNoEntry: false })?.isDirectory() ?? oid !== undefined
+    return statOrAbsent(abs)?.isDirectory() ?? oid !== undefined
   } catch {
-    // A loop, or a way through a file.
+    // A loop.
     return false
   }
 }
