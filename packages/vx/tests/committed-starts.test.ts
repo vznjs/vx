@@ -476,6 +476,24 @@ it(
 )
 
 it(
+  'a committed output git takes away and brings back is not said to hold a user’s text',
+  async () => {
+    await adder('', 'mkdir -p out; cat src/a.txt > out/list')
+    git(root, 'rm', '-q', '-r', 'out')
+    git(root, 'commit', '-q', '-m', 'none')
+    build()
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'built')
+    build()
+    await rm(at('out/list'))
+    git(root, 'checkout', '-q', '--', 'out')
+    expect(build()).not.toContain('replaced')
+    expect(await list()).toBe('a')
+  },
+  TIMEOUT,
+)
+
+it(
   'a file only the command writes is not kept aside at each change and undo',
   async () => {
     await adder('', 'cat src/a.txt > out/list')

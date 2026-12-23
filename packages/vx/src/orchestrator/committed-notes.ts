@@ -421,7 +421,11 @@ export function settleUnsure(
   kept: readonly Unsure[],
   alone: (k: Unsure) => boolean,
 ): void {
-  const typed = kept.filter((k) => k.why === 'killed' || alone(k))
+  // Git took the file away and brought it back, say: it holds what it held.
+  const held = (k: Unsure): boolean =>
+    lstatOrAbsent(k.abs) !== undefined &&
+    bytesOf(k.abs) === bytesOf(path.join(args.run.workspaceRoot, k.kept))
+  const typed = kept.filter((k) => k.why === 'killed' || (alone(k) && !held(k)))
   for (const k of kept)
     if (!typed.includes(k)) rmSync(path.join(args.run.workspaceRoot, k.kept), { force: true })
   sayReplaced(args, typed)
