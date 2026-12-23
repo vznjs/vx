@@ -3939,7 +3939,8 @@ function addedTo(
     for (const e of entries) {
       const rel = dir === '' ? e.name : `${dir}/${e.name}`
       if (e.isDirectory()) {
-        if (known.has(rel) || e.name === 'node_modules' || l.nested(`${rel}/`)) continue
+        if (known.has(rel) || e.name === 'node_modules' || e.name === '.git') continue
+        if (l.nested(`${rel}/`)) continue
         if (!listingReaches(l, rel) || l.holdsNone?.(rel) === true) continue
         // An unlisted directory this one did not gain: a name added in it, or
         // below, moved only its own ctime (an empty `src/gen/` the command
@@ -3987,8 +3988,7 @@ function addedTo(
     candidates.filter(
       (c) =>
         c !== '' &&
-        !files.some((f) => f.startsWith(`${c}/`)) &&
-        isDirectory(path.resolve(l.root, c)),
+        !files.some((f) => f === c || f.startsWith(`${c}/`)),
     ),
   )
   return undefined
@@ -4165,7 +4165,7 @@ function unlistedMoved(l: InputListing, abs: string, rel: string, listedAt: numb
       return true
     }
     for (const e of entries) {
-      if (!e.isDirectory() || e.name === 'node_modules') continue
+      if (!e.isDirectory() || e.name === 'node_modules' || e.name === '.git') continue
       const r = `${atRel}/${e.name}`
       if (!l.nested(`${r}/`) && listingReaches(l, r)) stack.push([path.join(at, e.name), r])
     }

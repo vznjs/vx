@@ -86,6 +86,12 @@ function probesOne(glob: string): IgnoreProbe | null {
 
 /** The rule `check-ignore -v` named for each path git ignores, per answer it gave. */
 const rulesOf = new WeakMap<ReadonlySet<string>, ReadonlyMap<string, string>>()
+/** The paths of an answer whose rule is a `.gitignore`'s, not one of the user's own excludes file. */
+const byGitignore = new WeakMap<ReadonlySet<string>, ReadonlySet<string>>()
+
+/** The `.gitignore` rule that ignores `at` in `checkIgnoreSync`'s `answer`, if one does. */
+export const gitignoreRuleOf = (answer: ReadonlySet<string>, at: string): string | undefined =>
+  byGitignore.get(answer)?.has(at) === true ? rulesOf.get(answer)?.get(at) : undefined
 
 // `-v`: the rule beside each path, for a probe that stands for a name pattern.
 const CHECK_IGNORE = ['check-ignore', '--stdin', '-z', '-v']
@@ -148,6 +154,7 @@ function ignoredOf(exitCode: number, stdout: Uint8Array): Set<string> | null {
   // is listed too, and is not ignored.
   const fields = new TextDecoder().decode(stdout).split('\0')
   const rules = new Map<string, string>()
+  const own = new Set<string>()
   for (let i = 0; i + 3 < fields.length; i += 4) {
     const rule = fields[i + 2]!
     const at = fields[i + 3]!.slice(2)
@@ -156,10 +163,13 @@ function ignoredOf(exitCode: number, stdout: Uint8Array): Set<string> | null {
     // from above can exclude it: the note told drizzle-orm to stop ignoring
     // drizzle-kit/, where a `!` line works.
     if (at.endsWith('/') && fields[i]!.replace(/^\.\//, '').startsWith(at)) continue
-    if (!rule.startsWith('!')) rules.set(at, rule)
+    if (rule.startsWith('!')) continue
+    rules.set(at, rule)
+    if (path.basename(fields[i]!) === '.gitignore') own.add(at)
   }
   const out = new Set(rules.keys())
   rulesOf.set(out, rules)
+  byGitignore.set(out, own)
   return out
 }
 

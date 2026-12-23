@@ -38,6 +38,7 @@ import {
   gitSpawnRefusal,
   ignoreCaseLies,
   ignoreProbes,
+  gitignoreRuleOf,
   isInstalledPath,
   lstatOrAbsent,
   notAWorkTree,
@@ -64,13 +65,46 @@ export function newFilesIgnoredIn(root: string, dirs: readonly string[]): Set<st
   return new Set(dirs.filter((_, i) => hit?.has(probes[i]!) === true))
 }
 
-/** The state of each `.gitignore` that can ignore `abs`, up to its repository's root. */
-function ruleFilesStamp(abs: string): string {
-  let out = ''
+/**
+ * The rule files that can ignore `abs`, nearest first up to its
+ * repository's root, each with its state: `''` where there is none.
+ */
+function ruleFilesOver(abs: string): { file: string; mark: string }[] {
+  const out: { file: string; mark: string }[] = []
   for (let dir = path.dirname(abs); ; dir = path.dirname(dir)) {
-    out += `${markOf(path.join(dir, '.gitignore'))}\0`
-    if (dir === path.dirname(dir) || lstatOrAbsent(path.join(dir, '.git')) !== undefined)
-      return out + markOf(path.join(dir, '.git/info/exclude'))
+    const file = path.join(dir, '.gitignore')
+    out.push({ file, mark: markOf(file) })
+    if (dir === path.dirname(dir) || lstatOrAbsent(path.join(dir, '.git')) !== undefined) {
+      const exclude = path.join(dir, '.git/info/exclude')
+      return [...out, { file: exclude, mark: markOf(exclude) }]
+    }
+  }
+}
+
+/** The state of each rule file that can ignore `abs`. */
+const ruleFilesStamp = (abs: string): string =>
+  ruleFilesOver(abs)
+    .map((r) => r.mark)
+    .join('\0')
+
+/** `abs`'s name, kind and the rule files there over it: equal for `a/coverage` and `b/coverage`. */
+const byNameKey = (abs: string, isDir: boolean): string =>
+  [
+    path.basename(abs),
+    isDir,
+    ...ruleFilesOver(abs)
+      .filter((r) => r.mark !== '')
+      .map((r) => `${r.file} ${r.mark}`),
+  ].join('\0')
+
+/** Whether no rule file over `abs` takes a path back (`!`): a rule with no `/` then holds at any depth. */
+function rulesOnlyIgnore(abs: string): boolean {
+  try {
+    return ruleFilesOver(abs).every(
+      (r) => r.mark === '' || !/^!/m.test(readFileSync(r.file, 'utf8')),
+    )
+  } catch {
+    return false
   }
 }
 
@@ -835,30 +869,70 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   /** Per folder asked about (absolute): the rule files it was asked under, and git's answer. */
   private readonly askedIgnored = new Map<string, { stamp: string; ignored: boolean }>()
 
-  /** Whether `noteIgnored` found the folder `abs` ignored, by rule files that still stand. */
+  private ignoredSet: { of: readonly string[]; set: ReadonlySet<string> } | undefined
+  /**
+   * Whether the run's one `git status` named `abs` itself ignored, by rule
+   * files that still stand: a `.env.local` in each package had git asked
+   * once per task, before its save.
+   */
+  private listedIgnored(abs: string): boolean {
+    const ig = this.ignored
+    if (ig?.base === undefined || this.rulesWritten || !abs.startsWith(ig.base)) return false
+    if (this.ignoredSet?.of !== ig.paths) this.ignoredSet = { of: ig.paths, set: new Set(ig.paths) }
+    const rel = abs.slice(ig.base.length)
+    return (
+      (this.ignoredSet.set.has(rel) || this.ignoredSet.set.has(`${rel}/`)) && this.rulesStand(rel)
+    )
+  }
+
+  /** Whether git said, in this run, that it ignores `abs`, by rule files that still stand. */
   knownIgnored(abs: string): boolean {
+    if (this.listedIgnored(abs)) return true
     const known = this.askedIgnored.get(abs)
-    return known?.ignored === true && known.stamp === ruleFilesStamp(abs)
+    if (known !== undefined) return known.ignored && known.stamp === ruleFilesStamp(abs)
+    if (this.ignoredNames.size === 0) return false
+    const isDir = lstatOrAbsent(abs)?.isDirectory() === true
+    return (
+      this.ignoredNames.has(byNameKey(abs, isDir)) &&
+      (!isDir || lstatOrAbsent(path.join(abs, '.git')) === undefined)
+    )
   }
 
   /**
-   * Ask git, once each, whether it ignores `rels`, folders of `root` it named
-   * no file in: a build's undeclared `.cache/` had each task after it list
-   * the project.
+   * The `byNameKey` of each path a rule on names alone (`coverage/`,
+   * `*.tsbuildinfo`) ignored: asked per package, 1,000 `coverage` folders
+   * took 27 s instead of 10 s.
+   */
+  private readonly ignoredNames = new Set<string>()
+
+  /**
+   * Remember that git ignores `rels`, paths of `root` it was just asked for
+   * and did not name. It is asked once more, for the rule and because a
+   * folder may only be empty: a build's undeclared `.cache/` had each
+   * task after it list the project.
    */
   noteIgnored(root: string, rels: readonly string[]): void {
-    const asks = rels
-      .map((rel) => ({ rel, abs: path.join(root, rel), stamp: '' }))
-      .filter((a) => {
-        a.stamp = ruleFilesStamp(a.abs)
-        return this.askedIgnored.get(a.abs)?.stamp !== a.stamp
-      })
+    const asks: { at: string; abs: string; stamp: string; isDir: boolean }[] = []
+    for (const rel of rels) {
+      const abs = path.join(root, rel)
+      const stamp = ruleFilesStamp(abs)
+      const st = lstatOrAbsent(abs)
+      if (st === undefined || this.askedIgnored.get(abs)?.stamp === stamp) continue
+      const isDir = st.isDirectory()
+      asks.push({ at: isDir ? `${rel}/` : rel, abs, stamp, isDir })
+    }
+    if (asks.length === 0) return
     const hit = checkIgnoreSync(
       root,
-      asks.map((a) => `${a.rel}/`),
+      asks.map((a) => a.at),
     )
-    for (const { rel, abs, stamp } of asks)
-      this.askedIgnored.set(abs, { stamp, ignored: hit?.has(`${rel}/`) === true })
+    for (const { at, abs, stamp, isDir } of asks) {
+      const byRule = hit?.has(at) === true
+      this.askedIgnored.set(abs, { stamp, ignored: byRule || !isDir })
+      const rule = byRule ? gitignoreRuleOf(hit!, at) : undefined
+      if (rule?.replace(/\/$/, '').includes('/') === false && rulesOnlyIgnore(abs))
+        this.ignoredNames.add(byNameKey(abs, isDir))
+    }
   }
 
   /** What `git status --ignored=matching` named, root-relative and sorted, and the root. */

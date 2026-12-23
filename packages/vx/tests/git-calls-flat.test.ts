@@ -117,6 +117,73 @@ it(
   TIMEOUT,
 )
 
+it.each([
+  ['a file each package holds', '.env.local', ''],
+  ['a file each command writes', '', 'echo x > .eslintcache;'],
+  ['a file under a pattern each command writes', '', 'date +%N > tsconfig.tsbuildinfo;'],
+  ['a folder each command writes', '', 'mkdir -p coverage; date +%N > coverage/x;'],
+])(
+  'an ignored path under the inputs, %s, is not asked about per package',
+  async (_, held, write) => {
+    await packages(
+      (
+        name,
+        before,
+      ) => `build: { exec: { command: '${write}rm -rf dist; mkdir dist; cp src/a.txt dist/' },
+        cache: true, dependsOn: ${JSON.stringify(before.map((b) => `${b}#build`))},
+        inputs: { files: ['**'] }, outputs: { files: ['dist/**'] } }`,
+    )
+    await put('.gitignore', '.vx/cache\ndist\n.env.local\n.eslintcache\n*.tsbuildinfo\ncoverage/\n')
+    gitInitCommit(root)
+    if (held !== '') for (const p of PACKAGES) await put(`packages/${p}/${held}`, 'x')
+    // Packages run in a row, so the first one's answer is there for the rest.
+    const { calls, text } = await run('', 'build', '--concurrency', '1')
+    expect(relists(calls).length).toBeLessThanOrEqual(1)
+    expect(calls.filter((l) => l.includes('check-ignore')).length).toBeLessThanOrEqual(2)
+    expect(text).not.toContain('not saved')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a name one package ignores is still an input where another takes it back',
+  async () => {
+    await packages(
+      (_, before) => `build: { exec: { command: 'mkdir -p gen && date +%N > gen/x' }, cache: true,
+        dependsOn: ${JSON.stringify(before.map((b) => `${b}#build`))},
+        inputs: { files: ['**'] }, outputs: { files: [] } }`,
+    )
+    await put('.gitignore', '.vx/cache\ngen\n')
+    await put('packages/c/.gitignore', '!gen\n')
+    gitInitCommit(root)
+    // `a` and `b` ran before `c`, whose `gen/x` is an input its command made.
+    const { text } = await run('ls-files', 'build', '--concurrency', '1')
+    expect(text).toContain('`packages/c/gen/x` changed after its key was taken')
+    expect(text).not.toContain('packages/b/gen')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a pattern over the whole workspace does not ask git about its own folder',
+  async () => {
+    await packages(
+      (
+        _,
+        before,
+      ) => `build: { exec: { command: 'mkdir -p dist; cp src/a.txt dist/; echo > ../../.git/moved' },
+        cache: true, dependsOn: ${JSON.stringify(before.map((b) => `${b}#build`))},
+        inputs: { files: ['src/**'], workspaceFiles: ['**/.env.*local'] }, outputs: { files: ['dist/**'] } }`,
+    )
+    await put('.gitignore', '.vx/cache\ndist\n')
+    gitInitCommit(root)
+    // More names than one look walks.
+    for (let i = 0; i < 2_100; i++) await put(`.git/objects/zz/${i}`, '')
+    expect(relists((await run('ls-files', 'build')).calls)).toEqual([])
+  },
+  TIMEOUT,
+)
+
 it(
   'a new file under a glob is found once, not listed by each task above it',
   async () => {

@@ -160,6 +160,7 @@ export {
   ignoredByGlobs,
   ignoredInputLine,
   ignoreProbes,
+  gitignoreRuleOf,
   ignoredUnder,
   listedSync,
   nestedRepos,
