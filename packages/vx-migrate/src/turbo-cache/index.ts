@@ -42,6 +42,7 @@ import {
   refusal,
   remoteLabel,
   uploadDeadlineMs,
+  UploadGate,
   withRetry,
 } from '../remote-http.js'
 import { keyedByRef, readScopes, remoteScope, type RemoteScope } from './scope.js'
@@ -459,6 +460,7 @@ const BATCH_MAX = 100
 export class TurboRemoteCache implements RemoteCacheLayer {
   private disabled = false
   private readonly breaker = new OutageBreaker()
+  private readonly uploads = new UploadGate()
   private readonly reach: Reach
   /** Core's `answerMs`: how long a download may take to start (`Reach`). */
   get answerMs(): number | undefined {
@@ -953,11 +955,13 @@ export class TurboRemoteCache implements RemoteCacheLayer {
       headers['x-artifact-tag'] = await artifactTag(this.key, hash, this.config.teamId ?? '', body)
     }
     const { uploadTimeoutMs } = this.config
-    const res = await this.request('PUT', `/${hash}`, {
-      body,
-      headers,
-      timeoutMs: uploadTimeoutMs === 0 ? 0 : uploadDeadlineMs(uploadTimeoutMs, body.size),
-    })
+    const res = await this.uploads.through(body.size, () =>
+      this.request('PUT', `/${hash}`, {
+        body,
+        headers,
+        timeoutMs: uploadTimeoutMs === 0 ? 0 : uploadDeadlineMs(uploadTimeoutMs, body.size),
+      }),
+    )
     if (res === undefined) return false
     // Turbo's client takes any 2xx (`error_for_status`); a server's 201 or
     // 204 stored the artifact and was counted a failed upload.

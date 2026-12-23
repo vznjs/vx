@@ -35,6 +35,7 @@ import {
   refusal,
   remoteLabel,
   uploadDeadlineMs,
+  UploadGate,
   withRetry,
 } from '../remote-http.js'
 
@@ -104,6 +105,7 @@ export function resolveNxCacheConfig(
 export class NxRemoteCache implements RemoteCacheLayer {
   private disabled = false
   private readonly breaker = new OutageBreaker()
+  private readonly uploads = new UploadGate()
   private readonly reach: Reach
   /** Core's `answerMs`: how long a download may take to start (`Reach`). */
   get answerMs(): number | undefined {
@@ -265,7 +267,7 @@ export class NxRemoteCache implements RemoteCacheLayer {
   async put(hash: string, body: Blob, meta?: { replace?: true }): Promise<void | false> {
     // Nothing sent, so no upload is counted.
     if (this.disabled || this.writesRefused) return false
-    const res = await this.request('PUT', hash, body)
+    const res = await this.uploads.through(body.size, () => this.request('PUT', hash, body))
     if (res === undefined) return false
     // The spec answers 200; a store behind it may say 201 or 204.
     if (res.ok) return
