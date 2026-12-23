@@ -126,13 +126,64 @@ function sizeOf(p: string): number {
   return lstatOrAbsent(p)?.size ?? -1
 }
 
-/** The files (relative to `root`) that differ between the commits `HEAD` moved through in its log's lines past `from`. */
-function movedBetween(root: string, log: string, from: number): 'all' | readonly string[] {
-  const files = new Set<string>()
+/** One move of `HEAD`, as its log says it. */
+interface HeadMove {
+  before: string
+  after: string
+  said: string
+}
+
+/** The moves in the lines of `HEAD`'s log past `from`. */
+function movesPast(log: string, from: number): HeadMove[] {
+  const moves: HeadMove[] = []
   for (const line of readFileSync(log).subarray(from).toString().split('\n')) {
     if (line === '') continue
     const [before, after] = line.split(' ', 2)
-    const said = line.slice(line.indexOf('\t') + 1)
+    moves.push({ before: before!, after: after!, said: line.slice(line.indexOf('\t') + 1) })
+  }
+  return moves
+}
+
+/**
+ * The moves since `sinceMs` where the log is in the ref tables, asked of git;
+ * undefined where it cannot say. It dates them by the second, so one from the
+ * second before counts too.
+ */
+function movesInTables(root: string, sinceMs: number): HeadMove[] | undefined {
+  const proc = Bun.spawnSync({
+    cmd: [
+      executablePath('git'),
+      'log',
+      '-g',
+      '--no-show-signature',
+      '--date=unix',
+      '--format=%H %gd%x09%gs',
+      'HEAD',
+    ],
+    env: gitEnv(),
+    cwd: root,
+    stdout: 'pipe',
+    stderr: 'ignore',
+  })
+  const lines = proc.exitCode === 0 ? proc.stdout.toString().split('\n') : []
+  // No log kept (`core.logAllRefUpdates=false`).
+  if (lines.length < 2) return undefined
+  const moves: HeadMove[] = []
+  // The newest first: each line's commit is where the one before it left from.
+  for (let i = 0; i < lines.length - 1; i++) {
+    const m = /^(\S+) \S*@\{(\d+)\}\t(.*)$/.exec(lines[i]!)
+    if (m === null) return undefined
+    if ((Number(m[2]) + 1) * 1000 <= sinceMs) break
+    const before = lines[i + 1]!.split(' ', 1)[0]!
+    moves.push({ before: before === '' ? m[1]! : before, after: m[1]!, said: m[3]! })
+  }
+  return moves
+}
+
+/** The files (relative to `root`) that differ between the commits `HEAD` moved through. */
+function movedBetween(root: string, moves: readonly HeadMove[]): 'all' | readonly string[] {
+  const files = new Set<string>()
+  for (const { before, after, said } of moves) {
     // A commit records what lies there; an amend and a merge's too.
     if (/^commit( \((amend|merge|cherry-pick|initial)\))?:/.test(said)) continue
     if (before === after) {
@@ -148,8 +199,8 @@ function movedBetween(root: string, log: string, from: number): 'all' | readonly
         '--no-renames',
         '--relative',
         '-z',
-        before!,
-        after!,
+        before,
+        after,
       ],
       env: gitEnv(),
       cwd: root,
@@ -898,21 +949,33 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    */
   enumeratedAtMs: number | undefined
   private marks:
-    | { root: string; log: string; size: number; paths: readonly string[]; were: readonly string[] }
+    | {
+        root: string
+        log: string
+        size: number
+        paths: readonly string[]
+        were: readonly string[]
+        /** `paths` are ref tables: they move at a commit and a fetch too. */
+        tables: boolean
+      }
     | undefined
-  /** What the moves of `HEAD` up to a size of its log touched (root-relative), or `all`. */
-  private touched: { size: number; files: 'all' | readonly string[] } | undefined
+  /** What the moves of `HEAD` up to a state of its log touched (root-relative), or `all`. */
+  private touched: { at: number | string; files: 'all' | readonly string[] } | undefined
 
   /** Remember where `HEAD`'s log ends, and without one what `git switch` and `git stash` move. */
   noteGitMarks(root: string): void {
     const facts = repoFacts(root)
     if (facts === null) return
     const log = path.join(facts.gitDir, 'logs', 'HEAD')
-    const paths = [
-      path.join(facts.gitDir, 'HEAD'),
-      path.join(path.resolve(root, facts.commonDir), 'refs'),
-    ]
-    this.marks = { root, log, size: sizeOf(log), paths, were: paths.map(markOf) }
+    const common = path.resolve(root, facts.commonDir)
+    // Reftable writes neither `HEAD` nor `refs/` nor a log file: its table lists alone move.
+    const lists = [...new Set([facts.gitDir, common])].map((d) =>
+      path.join(d, 'reftable', 'tables.list'),
+    )
+    const tables = existsSync(lists.at(-1)!)
+    const paths = tables ? lists : [path.join(facts.gitDir, 'HEAD'), path.join(common, 'refs')]
+    const size = tables ? -1 : sizeOf(log)
+    this.marks = { root, log, size, paths, were: paths.map(markOf), tables }
   }
 
   /**
@@ -923,16 +986,24 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   switchedSince(sinceMs: number, dir: string): boolean {
     const { marks } = this
     if (marks === undefined) return false
-    const size = sizeOf(marks.log)
-    if (marks.size < 0 || size < marks.size)
-      return marks.paths.some((p, i) => {
-        const now = markOf(p)
-        const at = Number(now.split(' ')[0])
-        return now !== marks.were[i] && at >= sinceMs - racyWindowMs(at, FILE_HASH_RACY_MS)
+    const size = marks.tables ? -1 : sizeOf(marks.log)
+    let at: number | string = size
+    if (marks.size < 0 || size < marks.size) {
+      const now = marks.paths.map(markOf)
+      const moved = now.some((mark, i) => {
+        const ms = Number(mark.split(' ')[0])
+        return mark !== marks.were[i] && ms >= sinceMs - racyWindowMs(ms, FILE_HASH_RACY_MS)
       })
-    if (size === marks.size) return false
-    if (this.touched?.size !== size)
-      this.touched = { size, files: movedBetween(marks.root, marks.log, marks.size) }
+      if (!moved || !marks.tables) return moved
+      at = now.join('\0')
+    }
+    if (size === marks.size && !marks.tables) return false
+    if (this.touched?.at !== at) {
+      const moves = marks.tables
+        ? movesInTables(marks.root, this.enumeratedAtMs ?? 0)
+        : movesPast(marks.log, marks.size)
+      this.touched = { at, files: moves === undefined ? 'all' : movedBetween(marks.root, moves) }
+    }
     const { files } = this.touched
     if (files === 'all') return true
     const rel = relPosix(marks.root, dir)
