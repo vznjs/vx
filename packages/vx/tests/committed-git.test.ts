@@ -66,3 +66,69 @@ for (const [what, attr] of [
       },
       TIMEOUT,
     )
+
+it(
+  'text saved in a file its task wrote, once vx laid what the command starts from, is there after the next run',
+  async () => {
+    await adder('', 'cat src/a.txt >> out/list; cat src/a.txt >> out/page')
+    // An edit of the user's, not committed, is what each build starts from.
+    await Bun.write(at('out/list'), 'base\nmine\n')
+    build()
+    await Bun.write(at('src/a.txt'), 'b\n')
+    // The edit is laid first: the user saves while git gives the page's version.
+    await Bun.write(
+      at('.tbin/git'),
+      `#!/bin/sh\ncase "$*" in *cat-file*--filters*) echo typed >> ${at('out/list')};; esac\nexec ${Bun.which('git')} "$@"\n`,
+    )
+    await chmod(at('.tbin/git'), 0o755)
+    const said = vxSync(root, ['run', 'build'], {
+      env: { PATH: `${at('.tbin')}:${process.env['PATH']}` },
+    }).text
+    expect(await list()).toBe('base mine typed b')
+    expect(said).toContain("out/list was changed after the task's key was taken")
+    await Bun.write(at('src/a.txt'), 'c\n')
+    build()
+    expect(await list()).toBe('base mine typed c')
+  },
+  TIMEOUT,
+)
+
+it(
+  'text saved in a committed output its task left alone, just after the command, is there after the next run',
+  async () => {
+    await adder('', 'cat src/a.txt > out/list')
+    build()
+    await Bun.write(at('src/a.txt'), 'b\n')
+    // The user saves once vx has looked at what the command left.
+    const { noteLeft } = OutputGuard.prototype
+    const looked = spyOn(OutputGuard.prototype, 'noteLeft').mockImplementation(async function (
+      this: OutputGuard,
+      passed: boolean,
+    ) {
+      await noteLeft.call(this, passed)
+      await appendFile(at('out/page'), 'typed\n')
+    })
+    try {
+      await run({ cwd: root, tasks: ['build'], log: nullLogger })
+      expect(looked).toHaveBeenCalledTimes(1)
+    } finally {
+      looked.mockRestore()
+    }
+    await Bun.write(at('src/a.txt'), 'c\n')
+    build()
+    expect(await readFile(at('out/page'), 'utf8')).toBe('page\ntyped\n')
+  },
+  TIMEOUT,
+)
+
+it('a committed output saved over since vx judged it gets no note', async () => {
+  await adder()
+  const abs = at('out/list')
+  const st = lstatSync(abs)
+  const note = (seen: string) => {
+    noteCommitted(root, [{ abs, start: undefined, seen }], undefined)
+    return noteAt(root, abs, st)
+  }
+  expect(note(identityOf(st))).toBeDefined()
+  expect(note('1:1')).toBeUndefined()
+})

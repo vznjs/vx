@@ -37,6 +37,7 @@ import {
   braceAlternatives,
   grantPrefix,
   isLiteralPattern,
+  LAID_DATE_S,
   literalPath,
   lstatOrAbsent,
   normalizeGlob,
@@ -150,6 +151,8 @@ export class OutputGuard {
   private edited: string | undefined
   /** A committed file changed after the key was taken and before the command. */
   private late: string | undefined
+  /** The committed files `noteLeft` judged, as it found them (`ino:ctime`). */
+  private judged: ReadonlyMap<string, string> = new Map()
   /** The ones of `held` that were not there (`goneStarts`), and one this command then did not write. */
   private readonly gone = new Set<string>()
   private deleted: string | undefined
@@ -523,7 +526,13 @@ export class OutputGuard {
       if (st === undefined || !isFileOrLink(st)) continue
       // Laid by a task before this one: its start stays what that task's was.
       if (laid?.(abs) === true && noteAt(run.workspaceRoot, abs, st) === undefined) continue
-      const own = await ownStart(this.args, abs, st, laid?.(abs) ? undefined : held?.get(abs), now)
+      const keyed = laid?.(abs) === true ? undefined : held?.get(abs)
+      // Laid just now, with its date: another one is of a save since, and the
+      // command starts from that. Named by the key's start, the next run laid
+      // that start over it.
+      const saved = keyed !== undefined && this.policy.cleans && st.mtimeMs !== LAID_DATE_S * 1000
+      if (saved) this.late = abs
+      const own = await ownStart(this.args, abs, st, saved ? undefined : keyed, now)
       // Saved after the key named git's version of it: no entry may hold it.
       if (
         own !== undefined &&
@@ -571,9 +580,12 @@ export class OutputGuard {
     const left: string[] = []
     const wrote: Parameters<typeof noteCommitted>[1][number][] = []
     const { memo } = this.args.run.cache
+    const judged = new Map<string, string>()
+    this.judged = judged
     for (const [abs, { at, was, own, git }] of starts) {
       const st = heldStat(abs)
       if (st === undefined) continue
+      judged.set(abs, identityOf(st))
       // Put back before a retry, it is as the task found it.
       const back = [
         this.committedBefore,
@@ -597,13 +609,14 @@ export class OutputGuard {
         }
         // An entry's stamp says only that a run saved it, not whose it is.
         if (own !== undefined && noteAt(root, abs, st) === undefined)
-          wrote.push({ abs, start: own, left: true })
+          wrote.push({ abs, start: own, left: true, seen: identityOf(st) })
         // An edit put back after a retry: the task left the file alone.
       } else if (abs === this.edited) left.push(relPosix(root, abs))
       else
         wrote.push({
           abs,
           start: own,
+          seen: identityOf(st),
           unsure: before === undefined ? 'new' : before.has(relPosix(root, abs)) || undefined,
         })
     }
@@ -793,6 +806,11 @@ export class OutputGuard {
    * removed a committed file its clean left (`committedKept`).
    */
   async own(key: string): Promise<OwnOutputs | undefined> {
+    // Saved over since the command ended: an entry of it would call it the task's.
+    for (const [abs, seen] of this.judged) {
+      const st = heldStat(abs)
+      if (st !== undefined && identityOf(st) !== seen) this.late ??= abs
+    }
     if (this.late !== undefined)
       return this.unsaved(
         `${relPosix(this.args.run.workspaceRoot, this.late)} was changed after the task's key was taken: that change is kept`,

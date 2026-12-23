@@ -211,6 +211,8 @@ export function noteCommitted(
     unsure?: Note['unsure']
     /** Not written by a command now: `true` where one ran and left it alone, `'laid'` by a hit. */
     left?: true | 'laid'
+    /** `ino:ctime` as it was judged: one saved over since holds a user's bytes, and gets no note. */
+    seen?: string
   }[],
   git: GitFilesCache | undefined,
 ): void {
@@ -230,6 +232,10 @@ export function noteCommitted(
       const st = lstatOrAbsent(abs)
       if (st === undefined || !isFileOrLink(st)) continue
       const rel = relPosix(root, abs)
+      if (f.seen !== undefined && f.seen !== identityOf(st)) {
+        rmSync(noteOf(root, rel), { force: true })
+        continue
+      }
       const was = read(root, rel)
       const unwritten = was === undefined || was.left === true || left === true
       // Changed twice in a row, it may be saves still: one more pass tells.
