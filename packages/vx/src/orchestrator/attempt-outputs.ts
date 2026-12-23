@@ -92,6 +92,8 @@ import {
   entriesHold,
   heldAbove,
   globsHold,
+  ranBefore,
+  wroteBefore,
   keptAbove,
   notUpstreams,
   ranAbove,
@@ -681,9 +683,12 @@ export class OutputGuard {
           ),
         ]
     const now = unvouched(this.args, found)
+    const theirs = wroteBefore(this.args)
     for (const abs of found) {
       const st = heldStat(abs)
       if (st === undefined || !isFileOrLink(st)) continue
+      // A generator this one waits for wrote it and declares nothing: its key names that task.
+      if (theirs(st) && noteAt(run.workspaceRoot, abs, st) === undefined) continue
       // Laid by a task before this one: its start stays what that task's was.
       if (laid?.(abs) === true && noteAt(run.workspaceRoot, abs, st) === undefined) continue
       const keyed = laid?.(abs) === true ? undefined : held?.get(abs)
@@ -1490,34 +1495,6 @@ function upstreamWrites(
       }
     },
   }
-}
-
-/**
- * The same-project dependencies that ran a command earlier in this run, with
- * their wall-clock windows (ms): a file the clean deletes stamped inside one
- * is that task's write, which the clean is about to take (ngrx: an
- * ng-packagr step with no outputs, then `build` over the same `dist/`).
- */
-function ranBefore(args: ExecuteArgs): { id: string; window: readonly [number, number] }[] {
-  const out: { id: string; window: readonly [number, number] }[] = []
-  const toWall = (ns: bigint): number => args.run.runStartedAtMs + Number(ns) / 1e6
-  const seen = new Set<string>()
-  const visit = (outcomes: readonly TaskOutcome[]): void => {
-    for (const o of outcomes) {
-      if (seen.has(o.node.id)) continue
-      seen.add(o.node.id)
-      if (o.groupUpstream !== undefined) visit(o.groupUpstream)
-      const t = o.timing
-      if (o.status !== 'success' || o.node.projectDir !== args.node.projectDir) continue
-      if (t?.startNs === undefined || t.endNs === undefined || t.endNs <= t.startNs) continue
-      out.push({
-        id: o.node.id,
-        window: [toWall(t.startNs), toWall(t.endNs)],
-      })
-    }
-  }
-  visit(args.upstream)
-  return out
 }
 
 // A literal output is required, a wildcard is optional, and a task that

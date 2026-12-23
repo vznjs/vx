@@ -276,6 +276,36 @@ it(
 )
 
 it(
+  'a cached formatter over the committed files of a generator that declares nothing is a hit once built',
+  async () => {
+    await Bun.write(
+      at('vx.config.mjs'),
+      `export default { tasks: {
+         gen: { exec: { command: 'cp schema out/api' }, inputs: { files: ['schema'] } },
+         fmt: { exec: { command: 'sed -i.t s/^/fmt-/ out/api; rm out/api.t; echo x >> .tran' }, dependsOn: ['gen'], inputs: { files: ['rules'] }, outputs: { files: ['out/**'] }, cache: true } } }`,
+    )
+    await Bun.write(at('schema'), 'a\n')
+    await Bun.write(at('rules'), 'r\n')
+    await Bun.write(at('out/api'), 'fmt-a\n')
+    await writeLocalWorkspace(root)
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'formatted')
+    const fmt = async (): Promise<[string, string]> => {
+      const said = vxSync(root, ['run', 'fmt']).text
+      expect(await readFile(at('out/api'), 'utf8')).toBe('fmt-a\n')
+      return [await readFile(at('.tran'), 'utf8'), said]
+    }
+    expect((await fmt())[1]).not.toContain('not saved')
+    expect((await fmt())[0]).toBe('x\n')
+    // As a fresh checkout has it.
+    await rm(at('out/api'))
+    git(root, 'checkout', '-q', '.')
+    expect((await fmt())[0]).toBe('x\n')
+  },
+  TIMEOUT,
+)
+
+it(
   'text saved in a committed output while its task waits is not written over by a hit',
   async () => {
     await adder()
