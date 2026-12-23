@@ -1883,9 +1883,54 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     return false
   }
 
+  /** Per partition listed again: when that listing began (ms epoch). */
+  private readonly listedAt = new Map<string, number>()
+  /** Per dropped partition: its last listing. */
+  private readonly dropped = new Map<string, { files: readonly string[]; atMs: number }>()
+
+  /** The partition of `dir`, just set, is from a listing begun at `atMs`. */
+  noteListedAt(dir: string, atMs: number): void {
+    this.listedAt.set(dir, atMs)
+  }
+
+  /** What `dir` held when it was last listed, and when: names a write may have moved since. */
+  lastListed(dir: string): { files: readonly string[]; atMs: number } | undefined {
+    return this.dropped.get(dir)
+  }
+
+  private keepLast(dir: string, files: readonly string[]): void {
+    // Unset only under `super()`, which deletes nothing.
+    const atMs = this.listedAt.get(dir) ?? this.enumeratedAtMs
+    if (atMs !== undefined) this.dropped.set(dir, { files, atMs })
+  }
+
+  /**
+   * Whether git still judges the names under `dir` as it did at `atMs`: no
+   * `.gitignore` at or above it moved, nor the index. False in a repository
+   * below the workspace's: its index is another.
+   */
+  judgesAsAt(dir: string, atMs: number): boolean {
+    const root = this.top
+    const facts = root === null ? null : repoFacts(root)
+    if (facts === null || facts.indexFile === '') return false
+    const moved = (st: Stats | undefined): boolean =>
+      st !== undefined && st.ctimeMs >= atMs - racyWindowMs(st.ctimeMs, FILE_HASH_RACY_MS)
+    if (moved(lstatOrAbsent(path.resolve(root!, facts.indexFile)))) return false
+    for (let at = dir; ; at = path.dirname(at)) {
+      const file = path.join(at, '.gitignore')
+      const st = lstatOrAbsent(file)
+      if (moved(st) || (st === undefined && this.isTracked(file))) return false
+      if (at === root) return true
+      if (at === path.dirname(at) || lstatOrAbsent(path.join(at, '.git')) !== undefined)
+        return false
+    }
+  }
+
   override set(key: string, value: readonly string[]): this {
     this.forgetFacts('listed')
     if (key === this.wsRoot) this.forgetRoot()
+    this.listedAt?.delete(key)
+    this.dropped?.delete(key)
     this.changed.delete(key)
     this.oids.delete(key)
     this.digests.delete(key)
@@ -1899,6 +1944,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   }
 
   override delete(key: string): boolean {
+    const files = this.get(key)
+    if (files !== undefined) this.keepLast(key, files)
     this.noteMove(key)
     this.drops++
     this.forgetFacts()
@@ -1910,6 +1957,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   }
 
   override clear(): void {
+    for (const [dir, files] of this) this.keepLast(dir, files)
     this.noteMove('')
     this.drops++
     this.forgetFacts()
@@ -2193,7 +2241,7 @@ function lsFilesResult(
   return parsed
 }
 
-function inOrder(files: string[]): string[] {
+export function inOrder(files: string[]): string[] {
   for (let i = 1; i < files.length; i++) if (files[i - 1]! > files[i]!) return files.toSorted()
   return files
 }

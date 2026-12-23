@@ -213,6 +213,9 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     readonly string[],
     Map<(rel: string) => boolean, Map<Bun.Glob, number>>
   >()
+  noteListedAt(dir: string, atMs: number): void
+  lastListed(dir: string): { files: readonly string[]; atMs: number } | undefined
+  judgesAsAt(dir: string, atMs: number): boolean
   override set(key: string, value: readonly string[]): this
   override delete(key: string): boolean
   override clear(): void
@@ -967,6 +970,7 @@ export interface CacheKeyInput {
   upstreamIds?: ReadonlyMap<string, string>
   forwardArgs?: readonly string[]
   fileHashes?: ReadonlyMap<string, string>
+  linked?: ReadonlyMap<string, string>
   pluginParts?: ReadonlyArray<readonly [name: string, value: string]>
   platform?: string
   captureInto?: Array<{ kind: string; name: string; hash: string }>

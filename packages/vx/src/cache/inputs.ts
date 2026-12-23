@@ -70,6 +70,7 @@ import {
   lowerBoundOf,
   newFilesIgnoredIn,
   type GitLsResult,
+  inOrder,
   listGitFiles,
   runGitLsFiles,
   underHeads,
@@ -546,19 +547,94 @@ function projectListing(
   workspaceRoot: string,
   cache: GitFilesCache | undefined,
 ): { files: readonly string[]; undecodable: ReadonlySet<string> } {
-  return keepListing(
-    projectDir,
-    cache,
-    runGitLsFiles(projectDir, listingEnv(projectDir, workspaceRoot)),
-  )
+  const atMs = Date.now()
+  const ls =
+    standingListing(projectDir, cache) ??
+    runGitLsFiles(projectDir, listingEnv(projectDir, workspaceRoot))
+  return keepListing(projectDir, cache, ls, atMs)
+}
+
+/** Folders `standingListing` looks at before one `git ls-files` costs less. */
+const STANDING_DIRS = 200
+
+/**
+ * The listing a command had dropped, when no name under `dir` came or went
+ * since: then git would list the same. Undefined: ask git. A name moves its
+ * folder's ctime, so an unmoved folder holds what it held; a moved one is read,
+ * and stands when it holds its listed names and none but ignored ones beside
+ * them. An uncached step before each package's build had git asked once per
+ * package on every run.
+ */
+function standingListing(
+  dir: string,
+  cache: GitFilesCache | undefined,
+): Pick<GitLsResult, 'files' | 'undecodable'> | undefined {
+  const last = cache?.lastListed(dir)
+  if (last === undefined || cache!.undecodableNames.size > 0) return undefined
+  const known = listedDirs(last.files)
+  if (known.size > STANDING_DIRS || !cache!.judgesAsAt(dir, last.atMs)) return undefined
+  const base = `${dir}/`
+  let names: Map<string, Set<string>> | undefined
+  const ignored = (rel: string): boolean =>
+    cache!.underIgnoredOutput(relPosix(cache!.top!, base + rel)) || cache!.knownIgnored(base + rel)
+  const stack = [...known]
+  try {
+    for (let seen = 0; stack.length > 0; seen++) {
+      if (seen > STANDING_DIRS) return undefined
+      const rel = stack.pop()!
+      const abs = rel === '' ? dir : base + rel
+      const listed = known.has(rel)
+      const st = lstatOrAbsent(abs)
+      if (st?.isDirectory() !== true) return undefined
+      // A repository below: its own index names its files.
+      if (rel !== '' && lstatOrAbsent(`${abs}/.git`) !== undefined) return undefined
+      const rules = lstatOrAbsent(`${abs}/.gitignore`)
+      if (rules !== undefined && !before(rules.ctimeMs, last.atMs)) return undefined
+      const moved = !before(st.ctimeMs, last.atMs)
+      const entries = moved ? readdirSync(abs, { withFileTypes: true }) : subdirsOf(abs, st.ctimeMs)
+      const own = moved && listed ? (names ??= namesByDir(last.files)).get(rel) : undefined
+      let held = 0
+      for (const e of entries) {
+        const at = rel === '' ? e.name : `${rel}/${e.name}`
+        if (own?.has(e.name) === true) {
+          if (e.isDirectory()) return undefined
+          held++
+        } else if (e.isDirectory()) {
+          if (known.has(at) || e.name === 'node_modules' || e.name === '.git') continue
+          if (!ignored(at)) stack.push(at)
+        } else if (!ignored(at)) return undefined
+      }
+      if (held !== (own?.size ?? 0)) return undefined
+    }
+  } catch {
+    // A folder this user may not read, or one gone meanwhile: git says.
+    return undefined
+  }
+  // A list of its own: the memos of the one dropped go with it.
+  return { files: inOrder([...last.files]), undecodable: [] }
+}
+
+/** The listed names in each folder that holds one. */
+function namesByDir(files: readonly string[]): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>()
+  for (const rel of files) {
+    const slash = rel.lastIndexOf('/')
+    const dir = slash < 0 ? '' : rel.slice(0, slash)
+    let names = out.get(dir)
+    if (names === undefined) out.set(dir, (names = new Set()))
+    names.add(rel.slice(slash + 1))
+  }
+  return out
 }
 
 function keepListing(
   projectDir: string,
   cache: GitFilesCache | undefined,
-  ls: GitLsResult,
+  ls: Pick<GitLsResult, 'files' | 'undecodable'>,
+  atMs: number,
 ): { files: readonly string[]; undecodable: ReadonlySet<string> } {
   const kept = relist(cache, projectDir, ls.files)
+  cache?.noteListedAt(projectDir, atMs)
   const undecodable = noteUndecodable(cache, projectDir, ls.undecodable)
   if (cache !== undefined && ls.undecodable.length === 0) {
     const files = ls.files
@@ -585,12 +661,17 @@ export function listInputsAhead(
   if (
     plan !== null &&
     cache.snapshotFor(projectDir, plan.positiveGlobs, plan.isExcluded) === undefined
-  )
-    ahead = cache.relisted(
-      projectDir,
-      () => listGitFiles(projectDir, listingEnv(projectDir, workspaceRoot)),
-      (ls) => void keepListing(projectDir, cache, ls),
-    )
+  ) {
+    const atMs = Date.now()
+    const standing = standingListing(projectDir, cache)
+    if (standing !== undefined) keepListing(projectDir, cache, standing, atMs)
+    else
+      ahead = cache.relisted(
+        projectDir,
+        () => listGitFiles(projectDir, listingEnv(projectDir, workspaceRoot)),
+        (ls) => void keepListing(projectDir, cache, ls, atMs),
+      )
+  }
   const ws = wsPlanOf(args.inputs?.workspaceFiles)
   if (
     ws === undefined ||

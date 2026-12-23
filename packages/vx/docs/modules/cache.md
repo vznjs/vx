@@ -2353,6 +2353,14 @@ its kept OID or its stat, in the form the next run's enumeration gives.
 Refused there, vueuse's `metadata#build` stored no fold row after
 `metadata#update` wrote `index.json`.
 
+A list an uncached command had dropped is kept when git would give it again
+(`standingListing`): the index, and each `.gitignore` at, above or below the
+project, are as at that listing, and so is each folder's change time. A moved
+folder is read, and must hold its listed names and none but ignored ones
+beside them. Past 200 folders, or in a repository of its own, git is asked.
+With an uncached step before each build, git was asked once per package on
+every run (200 packages: 201 calls, now 1).
+
 A file the index vouches no OID for (untracked, edited, under an
 `ident`/`filter` attribute, or with a blob another size than the file)
 is hashed from the worktree. Its identity is held for the run (`identityOf`), so a
