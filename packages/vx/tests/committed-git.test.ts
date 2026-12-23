@@ -464,8 +464,9 @@ it(
     const said = build()
     expect(said).not.toContain('back while it ran')
     expect(build()).toMatch(HIT)
-    // One git did write is refused still.
-    await adder('', `${same}; git checkout -q -- out/page`)
+    // One git did write is refused still. Dated back: git takes a file of the
+    // same second, size and inode for its own, and writes nothing.
+    await adder('', `${same}; touch -t 200001010000 out/page; git checkout -q -- out/page`)
     expect(build('--force')).toContain('git put out/page back while it ran')
   },
   TIMEOUT,
