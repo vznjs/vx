@@ -99,3 +99,32 @@ it('a deleted project the discover stage added selects its dependants', async ()
   await commitGraph(root, graph(false))
   expect(await ids(root)).toEqual(['b#build'])
 })
+
+// The nested folder's own files did not move: only the discovery list did (a
+// wider or narrower `workspaces` glob), so no marker file is in the diff.
+const NESTED: Entry = { dir: 'packages/a/examples/x', name: 'x' }
+for (const joins of [true, false])
+  it(`a nested package that ${joins ? 'joins' : 'leaves'} the workspace selects the project around it`, async () => {
+    const graph = (nested: boolean): Entry[] => [
+      { dir: 'packages/a', name: 'a', deps: [] },
+      { dir: 'packages/b', name: 'b', deps: [] },
+      ...(nested ? [NESTED] : []),
+    ]
+    const root = await workspace(graph(!joins), async (root) => {
+      await mkdir(path.join(root, NESTED.dir, 'src'), { recursive: true })
+      await Bun.write(path.join(root, NESTED.dir, 'package.json'), '{"name":"x"}\n')
+      for (const name of ['a', 'b'])
+        await Bun.write(
+          path.join(root, `packages/${name}/vx.config.mjs`),
+          build.replace("'src/**'", "'**'"),
+        )
+    })
+    const keys = async (args: string[]) =>
+      new Map((await dry(root, ['build', ...args])).map((t) => [t.id, t.hash]))
+    const before = await keys(['--all'])
+    await commitGraph(root, graph(joins))
+    const after = await keys(['--all'])
+    expect(after.get('a#build')).not.toBe(before.get('a#build'))
+    expect(after.get('b#build')).toBe(before.get('b#build')!)
+    expect((await ids(root)).filter((id) => id !== 'x#build')).toEqual(['a#build'])
+  })

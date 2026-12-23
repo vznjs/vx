@@ -961,6 +961,9 @@ async function pathOwners(
   // own to move with the project, only its definition.
   const movedGroups = new Map<string, Set<string>>()
   const removedTasks = new Map<string, string[]>()
+  // A directory one lock holds and the other does not became a project, or
+  // stopped being one, though no file in it moved (a wider `workspaces` glob).
+  const rezoned = new Map<string, Uint8Array | null>()
   const lockChanged = diffed.paths.includes(LOCKFILE_NAME) || untracked.includes(LOCKFILE_NAME)
   // The lock is what a run reads: an edit it did not move re-keys nothing.
   if (lockChanged) {
@@ -975,6 +978,12 @@ async function pathOwners(
       (before !== null &&
         Object.hasOwn(before, dir) === Object.hasOwn(after, dir) &&
         JSON.stringify(keysSorted(before[dir])) === JSON.stringify(keysSorted(after[dir])))
+    if (before !== null && after !== null) {
+      for (const dir of Object.keys(after))
+        if (!Object.hasOwn(before, dir)) rezoned.set(`${dir}/package.json`, null)
+      for (const dir of Object.keys(before))
+        if (!Object.hasOwn(after, dir)) rezoned.set(`${dir}/package.json`, new Uint8Array())
+    }
     for (const p of projects) {
       const key = lockKey(rootDir, p.dir)
       if (same(key)) continue
@@ -1051,8 +1060,9 @@ async function pathOwners(
   // A config or manifest that makes an existing directory a project took
   // files from the project above it.
   const markers = changed.filter((rel) => PROJECT_MARKERS.has(path.posix.basename(rel)))
-  if (markers.length > 0) {
+  if (markers.length > 0 || rezoned.size > 0) {
     const atBase = await gitBlobsAt(args.workspaceRoot, base, markers)
+    for (const [rel, bytes] of rezoned) if (bytes !== null || !atBase.has(rel)) atBase.set(rel, bytes)
     // A config the base had in a directory that is no project now: its
     // dependants lost an upstream, which only the base's dependencies lock can
     // name. Without one, every project. A moved config (same bytes, new
