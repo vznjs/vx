@@ -688,6 +688,11 @@ export class Engine {
     }
   }
 
+  /** The cores the plan counts `i` for. */
+  coresOf(i: number): number {
+    return this.cEst[i]!
+  }
+
   /** Worker `w`'s tasks have `cores` from `t`. */
   resize(w: number, cores: number, t: number): void {
     this.advance(t)
@@ -1638,7 +1643,9 @@ export class Engine {
       for (let z = 0; z < this.sizes.length && (pinned || tight); z++) {
         if (this.sizePlat[z] !== p || fits.size?.(i, z) === false) continue
         pinned = false
-        if (tight && this.sizes[z]!.max > 0) most = Math.max(most, this.sizes[z]!.cores)
+        // one more of it may come: with all of them online, only those that take it count, below
+        if (tight && this.sizes[z]!.max > online.reduce((k, w) => k + (w.size === z ? 1 : 0), 0))
+          most = Math.max(most, this.sizes[z]!.cores)
       }
       if (tight && most < widest[p]! - 1e-9)
         for (const w of online)

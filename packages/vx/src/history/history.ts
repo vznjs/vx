@@ -561,7 +561,7 @@ export class LocalHistoryProvider implements LocalHistory {
     for (const row of executed) {
       const key = `${row.project}#${row.task}`
       if (!wanted.has(key) || !this.current(key, row.def)) continue
-      if (row.passed === 1) unread.delete(key)
+      if (row.passed === 1 && row.cpu !== null) unread.delete(key)
       out.set(key, {
         p50DurationMs: p50s.get(key),
         ...(row.rss !== null ? { maxPeakRssBytes: row.rss } : {}),
@@ -603,7 +603,7 @@ export class LocalHistoryProvider implements LocalHistory {
          FROM (SELECT r.project, r.task${this.byDef}, r.placement_cores AS cores,
                  AVG(${NEED_SQL} / r.placement_cores) AS fill,
                  MAX(CASE WHEN r.peak_rss_bytes >= ${SATURATED} * r.placement_memory
-                            OR (r.exit_code = 137 AND r.peak_rss_bytes >= 0.5 * r.placement_memory)
+                            OR (r.exit_code = 137 AND r.timed_out IS NOT 1 AND r.peak_rss_bytes >= 0.5 * r.placement_memory)
                           THEN r.placement_memory END) AS memory
                FROM main.runs r
                WHERE r.id >= ? AND r.placement_cores IS NOT NULL AND r.duration_ms > 0

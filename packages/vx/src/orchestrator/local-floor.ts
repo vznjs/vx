@@ -17,6 +17,7 @@ import {
 import { resetSandbox } from '../sandbox/index.js'
 import { localExecutor } from './local-executor.js'
 import { stopServer } from './persistent.js'
+import { secretMask } from '../util/index.js'
 import { prepareSandbox } from '../sandbox/index.js'
 import { forwardedSignal, terminateChildren } from './signals.js'
 
@@ -79,8 +80,12 @@ export function localFloor(
     // exiting 125 said nothing on CI; one that died in use left no word).
     let heard = ''
     const hear = (t: string): void => {
-      heard = (heard + t).slice(-HEARD_BYTES)
+      // Twice what is quoted: a secret cut at its start lies before that.
+      heard = (heard + t).slice(-2 * HEARD_BYTES)
     }
+    // Quoted on a dependant's stream, which masks the dependant's secrets only.
+    const tail = (): string =>
+      (secretMask([spec.env], spec.secret)?.mask(heard) ?? heard).slice(-HEARD_BYTES)
     const spawn = runPersistent({
       command: spec.command,
       cwd: spec.cwd,
@@ -92,7 +97,7 @@ export function localFloor(
     })
     // A spawn that threw hands back no child, only a rejected `ready`.
     if (spawn.child !== undefined) {
-      outputs.set(spawn.child, () => heard)
+      outputs.set(spawn.child, tail)
       children.push(spawn.child)
       onServer?.(spec.taskId, spawn.child.pid)
     }
@@ -110,8 +115,8 @@ export function localFloor(
       const why = err instanceof Error ? err.message : String(err)
       // Its exit kept: the run fails the server's row with it.
       throw err instanceof PersistentReadyError
-        ? new NotReady(why, err.reason, err.exitCode, heard)
-        : new Error(why + quoted(heard))
+        ? new NotReady(why, err.reason, err.exitCode, tail())
+        : new Error(why + quoted(tail()))
     }
     // Ready, so it spawned: only a failed spawn has no child.
     return spawn.child!

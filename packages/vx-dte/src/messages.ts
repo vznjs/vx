@@ -146,6 +146,8 @@ export interface ServerOrder {
   command: string
   cwd: string
   env: Record<string, string>
+  /** Its `env.secret`: masked in the output the worker quotes. */
+  secret?: readonly string[]
   /** Its `env.define` sets PATH: the worker runs it as sent (`RunOrder.path`). */
   path?: true
   readyWhen?: string

@@ -350,6 +350,8 @@ export interface ServerSpec {
   readonly command: string
   readonly cwd: string
   readonly env: NodeJS.ProcessEnv
+  /** `env.secret`: names masked in any output of it that is quoted, as secret-looking ones are. */
+  readonly secret?: readonly string[]
   /** `exec.persistent.readyWhen`: ready at the first output line it matches; absent, at spawn. */
   readonly readyWhen?: string
   /** Bounds the readiness wait: its `exec.timeout`, else the run's. */

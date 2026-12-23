@@ -3776,6 +3776,7 @@ export interface ServerSpec {
   readonly command: string
   readonly cwd: string
   readonly env: NodeJS.ProcessEnv
+  readonly secret?: readonly string[]
   readonly readyWhen?: string
   readonly timeoutMs?: number
 }

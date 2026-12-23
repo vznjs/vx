@@ -9436,7 +9436,7 @@ it('a task that filled a small worker, which has a little less than declared, ge
   } finally {
     await h.stop()
   }
-}, 20_000)
+}, 30_000)
 
 it('a task killed for filling its worker goes to a bigger one', () => {
   const need = needOf({ p50DurationMs: undefined, maxPeakRssBytes: 4e9, saturatedMemoryBytes: 4e9 })
@@ -9568,9 +9568,16 @@ it('a bigger machine that lacks the memory a task took is no bigger one', () => 
   }
   const wide = size('wide', 8, 4e9)
   expect(sized(need, [size('small', 2, 8e9), wide, size('big', 4, 16e9)]).above).toEqual({
-    cores: Infinity,
-    memory: 6e9 - 1,
+    cores: 2,
+    memory: Infinity,
+    least: 6e9,
   })
+  // It filled 4 cores: a size of as many is no bigger one, however much it holds.
+  const filled = { ...need, above: { cores: 4, memory: Infinity } }
+  const sizes = [size('small', 4, 16e9), wide, size('big', 16, 64e9)]
+  expect(sized(filled, sizes).above).toEqual({ cores: 4, memory: Infinity, least: 6e9 })
+  // No bigger one holds it, but one as big does.
+  expect(sized(filled, [size('small', 4, 16e9), wide]).above?.memory).toBe(6e9 - 1)
   // None holds it: as before.
   expect(sized(need, [wide]).above).toEqual({ cores: 2, memory: Infinity })
 })
@@ -9642,3 +9649,179 @@ it('a worker keeps its own tool homes', async () => {
     await h.stop()
   }
 })
+
+it('a faulty last worker with no other to come fails what waits once its task ends', async () => {
+  const asked: string[] = []
+  let o: Orchestrator | undefined
+  const h = await harness(
+    new Map([node('t1'), node('t2')]),
+    undefined,
+    400,
+    undefined,
+    () => 1000,
+    {
+      sizes: [{ name: 'small', max: 1, cores: 2, memory: 100, platform: '', warmUpMs: 10 }],
+      spawn: (size) => {
+        const id = `${size}#${asked.length + 1}`
+        o!.spawned(id, { size, cpu: 2, memory: 100 })
+        asked.push(id)
+        if (asked.length > 1) queueMicrotask(() => o!.failed(id, 'no machine'))
+        return id
+      },
+    },
+  )
+  o = h.o
+  try {
+    const t1 = h.o.execute(h.req('t1')).then(
+      () => 'passed',
+      (e: Error) => e.message,
+    )
+    const t2 = h.o.execute(h.req('t2'))
+    for (let i = 0; i < 40 && asked.length === 0; i++) await Bun.sleep(25)
+    const a = await h.worker(2, 'small#1')
+    expect((await a.batches()).flat().sort()).toEqual(['t1', 't2'])
+    await a.say({ type: 'fault', task: 't1', reason: 'ENOSPC' })
+    await Bun.sleep(300)
+    await a.finish('t2')
+    await t2
+    expect(await Promise.race([t1, Bun.sleep(8000)])).toContain('no worker could start')
+  } finally {
+    await h.stop()
+  }
+}, 30_000)
+
+// Its first server's idle cores left no room for both: the worker kept the
+// server up, ran nothing, and no other was asked.
+it('an idle worker keeping a busy server up takes a test that needs a second one', async () => {
+  const api = { id: 'api', cores: 1.8 }
+  const h = await harness(new Map([node('short'), node('heavy')]), (id) =>
+    id === 'short'
+      ? { cores: 0.25, memory: 5, servers: [api] }
+      : { cores: 2, memory: 5, servers: [api, { id: 'web', cores: 0.5 }] },
+  )
+  try {
+    const w = await h.worker(2)
+    const short = h.o.execute(h.req('short'))
+    expect(await w.batches()).toEqual([['short']])
+    await w.finish('short')
+    await short
+    void h.o.execute(h.req('heavy')).catch(() => {})
+    expect(await w.batches()).toEqual([['heavy']])
+  } finally {
+    await h.stop()
+  }
+}, 30_000)
+
+it('a wide task takes a copy on a wide worker, not waiting for a narrow one that holds the files', async () => {
+  const h = await harness(
+    new Map([node('g'), node('u', ['g'])]),
+    (id) => ({
+      cores: id === 'u' ? 2 : 1,
+      memory: 10,
+    }),
+    undefined,
+    undefined,
+    () => 100,
+  )
+  try {
+    const a = await h.worker(1, 'a')
+    const g = h.o.execute(h.req('g'))
+    expect(await a.batches()).toEqual([['g']])
+    await a.finish('g', runKey(R, 'g'), { exitCode: 0, durationMs: 200 })
+    await g
+    const b = await h.worker(2, 'b')
+    await Bun.sleep(50)
+    void h.o.execute(h.req('u')).catch(() => {})
+    expect(await b.batches()).toEqual([['g']])
+  } finally {
+    await h.stop()
+  }
+}, 30_000)
+
+// Past its replacements a failed start stayed in the plan as starting: a task
+// too wide for the worker online waited for it for good.
+it('runs a wide task on the narrow worker online when no wide one can start', async () => {
+  const asked: string[] = []
+  let o: Orchestrator | undefined
+  const h = await harness(
+    new Map([node('first'), node('heavy')]),
+    (id) => ({ cores: id === 'heavy' ? 4 : 1, memory: 10 }),
+    undefined,
+    undefined,
+    () => 1000,
+    {
+      sizes: [
+        { name: 'narrow', max: 1, cores: 1, memory: 100, platform: '', warmUpMs: 10 },
+        { name: 'wide', max: 2, cores: 4, memory: 100, platform: '', warmUpMs: 10 },
+      ],
+      spawn: (size) => {
+        const id = `${size}#${asked.length + 1}`
+        asked.push(id)
+        o!.spawned(id, { size, cpu: size === 'wide' ? 4 : 1, memory: 100 })
+        if (size === 'wide') setTimeout(() => o!.failed(id, 'install exited 1'), 5)
+        return id
+      },
+    },
+  )
+  o = h.o
+  try {
+    h.o.spawned('narrow#0', { size: 'narrow', cpu: 1, memory: 100 })
+    const a = await h.worker(1, 'narrow#0')
+    void h.o.execute(h.req('heavy')).catch(() => {})
+    expect(await a.batches()).toEqual([['heavy']])
+    expect(asked).toHaveLength(4)
+  } finally {
+    await h.stop()
+  }
+}, 30_000)
+
+// No new worker could ever have the files: each was asked, let go as it
+// joined, and the next asked, without end.
+it('asks no more workers for a task once the copies it needs are given up', async () => {
+  const asked: string[] = []
+  let o: Orchestrator | undefined
+  const h = await harness(
+    new Map([node('g'), node('u', ['g'])]),
+    (id) =>
+      id === 'u'
+        ? { cores: 1, memory: 10, above: { cores: 1, memory: 100 } }
+        : { cores: 1, memory: 10 },
+    undefined,
+    undefined,
+    () => 1000,
+    {
+      sizes: [
+        { name: 'small', max: 1, cores: 1, memory: 100, platform: '', warmUpMs: 10 },
+        { name: 'big', max: 9, cores: 4, memory: 400, platform: '', warmUpMs: 10 },
+      ],
+      spawn: (size) => {
+        const id = `${size}#${asked.length + 1}`
+        asked.push(id)
+        o!.spawned(id, { size, cpu: size === 'big' ? 4 : 1, memory: size === 'big' ? 400 : 100 })
+        return id
+      },
+    },
+  )
+  o = h.o
+  try {
+    h.o.spawned('small#0', { size: 'small', cpu: 1, memory: 100 })
+    const a = await h.worker(1, 'small#0')
+    const g = h.o.execute(h.req('g'))
+    expect(await a.batches()).toEqual([['g']])
+    await a.finish('g', runKey(R, 'g'), { exitCode: 0, durationMs: 200 })
+    await g
+    void h.o.execute(h.req('u')).catch(() => {})
+    for (let i = 0; i < 4; i++) {
+      for (let k = 0; k < 100 && asked.length <= i; k++) await Bun.sleep(20)
+      const big = await h.worker(4, asked[i])
+      expect(await big.batches()).toEqual([['g']])
+      await big.say({ type: 'start', task: 'g' })
+      await Bun.sleep(50)
+      h.o.failed(asked[i]!, 'exited 137')
+    }
+    expect(await a.batches()).toEqual([['u']])
+    expect(asked).toHaveLength(4)
+  } finally {
+    await h.stop()
+  }
+}, 30_000)

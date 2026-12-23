@@ -231,6 +231,41 @@ it('a task its server crashed under passes naming it, one after it fails, each t
   }
 }, 30_000)
 
+it("a dead server's output is quoted with its own secrets masked", async () => {
+  dir = await mkdtemp(path.join(os.tmpdir(), 'vx-floor-srv-'))
+  const floor = localFloor()
+  let heard = ''
+  try {
+    const r = await floor.execute({
+      taskId: 's#t',
+      workspaceRoot: dir,
+      outputs: { files: [], workspaceFiles: [] },
+      command: 'true',
+      forwardArgs: [],
+      cwd: dir,
+      env: { PATH: process.env['PATH'] },
+      envDefine: {},
+      capture: { stdout: false, stderr: false },
+      onStdout: () => {},
+      onStderr: (t) => (heard += t),
+      servers: [
+        {
+          taskId: 's#srv',
+          command: 'echo "no database at $DB_DSN"; exit 3',
+          cwd: dir,
+          env: { PATH: process.env['PATH'], DB_DSN: 'hunter2-hunter2' },
+          secret: ['DB_DSN'],
+          readyWhen: 'up',
+        },
+      ],
+    })
+    expect(heard).toContain('no database at ')
+    expect(heard + JSON.stringify(r)).not.toContain('hunter2')
+  } finally {
+    await floor.close()
+  }
+}, 30_000)
+
 it('CONTROL: a server that exited 0 (a setup step) still serves the next task', async () => {
   dir = await mkdtemp(path.join(os.tmpdir(), 'vx-floor-srv-'))
   const floor = localFloor()

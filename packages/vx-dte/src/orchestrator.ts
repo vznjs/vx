@@ -1004,53 +1004,65 @@ export class Orchestrator extends RunReport<Worker> {
     for (const a of this.workers.values()) byLabel.set(a.label, a)
     // A task that filled its worker goes only to a bigger one, while its platform has or may ask one.
     const roomier = (need: Need, cores: number, memory: number): boolean =>
-      need.above === undefined || cores > need.above.cores || memory > need.above.memory
+      need.above === undefined ||
+      (memory >= (need.above.least ?? 0) &&
+        (cores > need.above.cores || memory > need.above.memory))
     // A size by what its workers of this run really have: declared 4 GB, they had 2 KB less, so a task
     // that filled one was planned on that size again, each worker of it asked and let go without end.
     const roomierSize = (need: Need, name: string, cores: number, memory: number): boolean => {
       const has = this.sizeHas.get(name)
       return roomier(need, has?.cores ?? cores, has?.memory ?? memory)
     }
-    /** What `need` adds to `a`: its memory, and that of each server it starts there. */
-    const memoryOn = (a: Worker, need: Need, started?: ReadonlySet<string>): number => {
-      let m = need.memory
-      if (this.o.serverMemory !== undefined)
-        for (const sv of need.servers ?? [])
-          if (!a.serving.has(sv.id) && started?.has(sv.id) !== true) m += this.o.serverMemory(sv.id)
-      return m
-    }
     const biggers = new Map<string, boolean>()
-    const bigger = (need: Need): boolean => {
-      const key = `${need.platform}\0${need.above!.cores}\0${need.above!.memory}`
+    const online = new Map<string, number>()
+    for (const { declared } of this.workers.values())
+      if (declared !== undefined) online.set(declared.size, (online.get(declared.size) ?? 0) + 1)
+    const bigger = (job: Job): boolean => {
+      const { need } = job
+      const reads = (job.reads ?? []).map((d) => this.kept.get(d)!)
+      // A copy it needs is made on no worker more: none to come can take it.
+      const dead = reads.some((k) => k.dead !== undefined)
+      const own = dead || reads.some((k) => k.failed.size > 0) ? job.req.taskId : ''
+      const key = `${own}\0${need.platform}\0${need.above!.cores}\0${need.above!.memory}\0${need.above!.least}`
       let b = biggers.get(key)
       if (b !== undefined) return b
       const mine = (platform: string | undefined): boolean =>
         need.platform === undefined || platform === need.platform
       b =
-        p.sizes.some((z) => {
-          const has = this.sizeHas.get(z.name)
-          return (
-            z.max > 0 &&
-            mine(z.platform) &&
-            // None more is asked for its place (`spent`): a task that waited for it waited for good.
-            !(z.platform !== undefined && this.spent.has(z.platform)) &&
-            roomier(need, has?.cores ?? z.cores, has?.memory ?? z.memory)
-          )
-        }) ||
+        (!dead &&
+          p.sizes.some((z) => {
+            const has = this.sizeHas.get(z.name)
+            return (
+              // One more of it may come: those online count below.
+              z.max > (online.get(z.name) ?? 0) &&
+              mine(z.platform) &&
+              // None more is asked for its place (`spent`): a task that waited for it waited for good.
+              !(z.platform !== undefined && this.spent.has(z.platform)) &&
+              roomier(need, has?.cores ?? z.cores, has?.memory ?? z.memory)
+            )
+          })) ||
         [...this.workers.values()].some(
-          (a) => !a.faulty && mine(a.platform) && roomier(need, a.cores, a.memory),
+          (a) =>
+            !a.faulty &&
+            this.copyMs(job, a) < Infinity &&
+            mine(a.platform) &&
+            roomier(need, a.cores, a.memory),
         ) ||
-        [...this.spawnedAt].some(
-          ([id, { declared }]) =>
-            !this.cancelled.has(id) &&
-            !this.unstarted.has(id) &&
-            mine(declared.place ?? declared.platform) &&
-            roomier(
-              need,
-              this.sizeHas.get(declared.size)?.cores ?? declared.cpu,
-              this.sizeHas.get(declared.size)?.memory ?? declared.memory,
-            ),
-        )
+        (!dead &&
+          [...this.spawnedAt].some(
+            ([id, { declared }]) =>
+              // one lost since it joined comes no more
+              !byLabel.has(id) &&
+              !this.gone.some((a) => a.label === id) &&
+              !this.cancelled.has(id) &&
+              !this.unstarted.has(id) &&
+              mine(declared.place ?? declared.platform) &&
+              roomier(
+                need,
+                this.sizeHas.get(declared.size)?.cores ?? declared.cpu,
+                this.sizeHas.get(declared.size)?.memory ?? declared.memory,
+              ),
+          ))
       biggers.set(key, b)
       return b
     }
@@ -1059,7 +1071,7 @@ export class Orchestrator extends RunReport<Worker> {
       takes(a, job) &&
       avoids.get(job.req.taskId) !== a.id &&
       // as declared: measured below that (its machine busy besides), no new one of its size has more
-      (roomier(job.need, Math.max(a.cores, a.given), a.memory) || !bigger(job.need))
+      (roomier(job.need, Math.max(a.cores, a.given), a.memory) || !bigger(job))
     const sizeOf = (name: string): PlannerSize | undefined => p.sizes.find((z) => z.name === name)
     /** When a task that waits for its files' worker has waited long enough for a copy elsewhere. */
     let due = Infinity
@@ -1084,7 +1096,7 @@ export class Orchestrator extends RunReport<Worker> {
           return (
             declared === undefined ||
             roomierSize(job.need, declared.size, declared.cpu, declared.memory) ||
-            !bigger(job.need)
+            !bigger(job)
           )
         }
         if (!may(job, a)) return false
@@ -1106,15 +1118,16 @@ export class Orchestrator extends RunReport<Worker> {
         // never fit an idle one, and a failed-jobs rerun waited 25 min beside it on
         // @vzn/vx-migrate#test.bun.live (2026-12-08). `admit` keeps a pass to one such.
         if (a.busy.size === 0 && a.usedMemory === 0) return true
-        return a.memory - this.used(a).memory >= Math.min(memoryOn(a, job.need), a.memory)
+        return a.memory - this.used(a).memory >= Math.min(this.memoryOn(a, job.need), a.memory)
       },
       // A worker the CI has not started blocks no ask: no worker is promised, so each the plan needs is asked (2026-11-19).
       size: (task, size) => {
+        if (this.spentSizes.has(size.name)) return false
         const job = byId.get(task)
         if (job === undefined) return !this.pinnedAhead(nodes, task)
         if (!this.worthNew(job, size, may)) return false
         const { need } = job
-        return roomierSize(need, size.name, size.cores, size.memory) || !bigger(need)
+        return roomierSize(need, size.name, size.cores, size.memory) || !bigger(job)
       },
       // A server base a start brings is booked once on its worker: a worker it fills takes no more this pass.
       admit: (task, worker) => {
@@ -1124,13 +1137,14 @@ export class Orchestrator extends RunReport<Worker> {
         let p = pending.get(a)
         if (p === undefined) pending.set(a, (p = { cores: 0, memory: 0, servers: new Set() }))
         // Started this pass beside one already started there: their memory fits together.
-        const m = Math.min(memoryOn(a, job.need, p.servers), a.memory)
+        const m = Math.min(this.memoryOn(a, job.need, p.servers), a.memory)
         if (p.memory > 0 && p.memory + m > a.memory - this.used(a).memory) return false
         let base = 0
         for (const sv of job.need.servers ?? [])
           if (!a.serving.has(sv.id) && !p.servers.has(sv.id)) base += sv.cores
         const c = Math.min(this.booking(job.need).cores, a.cores) + base
-        if (base > 0 || p.servers.size > 0) {
+        // One running no task takes its first whatever its servers use: they stay up, so waiting frees nothing.
+        if ((base > 0 || p.servers.size > 0) && (a.busy.size > 0 || p.cores > 0)) {
           const load = this.used(a).cores + p.cores
           if (!(load < a.cores - 1e-9 && load + Math.min(c, a.cores) < a.cores + 1 - 1e-9))
             return false
@@ -1339,15 +1353,20 @@ export class Orchestrator extends RunReport<Worker> {
     let best = this.cheapest.get(job)
     if (best === undefined) {
       best = { free: Infinity, any: Infinity }
+      let widest = 0
+      for (const w of this.workers.values()) if (may(job, w)) widest = Math.max(widest, w.cores)
+      const wants = Math.min(this.bound?.coresOf(job.req.taskId) ?? job.need.cores, widest)
       for (const w of this.workers.values()) {
         if (!may(job, w)) continue
+        // the plan never starts it on a narrower one while one this wide is online: waiting for it has no end
+        if (w.cores < wants - 1e-9) continue
         const ms = this.copyMs(job, w)
         if (ms >= best.free) continue
         best.any = Math.min(best.any, ms)
         const used = this.used(w)
         if (
           used.cores + Math.min(this.booking(job.need).cores, w.cores) <= w.cores &&
-          used.memory + Math.min(job.need.memory, w.memory) <= w.memory
+          used.memory + Math.min(this.memoryOn(w, job.need), w.memory) <= w.memory
         )
           best.free = ms
       }
@@ -1368,6 +1387,8 @@ export class Orchestrator extends RunReport<Worker> {
     may: (job: Job, a: Worker) => boolean,
   ): boolean {
     if (job.reads === undefined || job.reads.length === 0) return true
+    // It could never have those files: asked, it left at once, and another was asked, without end.
+    if (job.reads.some((d) => this.kept.get(d)!.dead !== undefined)) return false
     // One online makes its copies now: it takes the task as they end.
     for (const a of this.workers.values()) {
       if (!may(job, a)) continue
@@ -1517,6 +1538,15 @@ export class Orchestrator extends RunReport<Worker> {
       const k = this.kept.get(d)
       return k !== undefined && this.holder(k, mine) !== undefined
     })
+  }
+
+  /** What `need` adds to `a`: its memory, and that of each server it starts there. */
+  private memoryOn(a: Worker, need: Need, started?: ReadonlySet<string>): number {
+    let m = need.memory
+    if (this.o.serverMemory !== undefined)
+      for (const sv of need.servers ?? [])
+        if (!a.serving.has(sv.id) && started?.has(sv.id) !== true) m += this.o.serverMemory(sv.id)
+    return m
   }
 
   /**
@@ -1954,6 +1984,7 @@ export class Orchestrator extends RunReport<Worker> {
                   command: s.command,
                   cwd: path.relative(this.o.root, s.cwd),
                   env: defined(s.env, define),
+                  ...(s.secret === undefined ? {} : { secret: s.secret }),
                   ...('PATH' in define ? { path: true as const } : {}),
                   ...(s.readyWhen === undefined ? {} : { readyWhen: s.readyWhen }),
                   ...(s.timeoutMs === undefined ? {} : { timeoutMs: s.timeoutMs }),
@@ -3130,8 +3161,12 @@ export class Orchestrator extends RunReport<Worker> {
       this.pump()
     } else {
       const declared = this.spawnedAt.get(id)?.declared
-      if (declared !== undefined)
+      if (declared !== undefined) {
         this.spent.set(placeOf(declared), `no worker could start: ${id} ${reason}`)
+        this.spentSizes.add(declared.size)
+      }
+      // The plan had it starting for good, and held a wide task for it.
+      this.bound?.lost(id, this.clock())
       // A task that waited for a bigger worker may take one it has now.
       this.pumpSoon()
     }
@@ -3141,14 +3176,19 @@ export class Orchestrator extends RunReport<Worker> {
   /** Places (a platform or worker type) no further worker is asked for, and why. */
   private readonly spent = new Map<string, string>()
 
+  /** The sizes whose worker was the failed start past `RESTARTS`: none more of one is asked for. */
+  private readonly spentSizes = new Set<string>()
+
   /** Why no worker can take a task of `place` any more; undefined while one can or may. */
   private unserved(place: string | undefined): string | undefined {
-    const why = place === undefined ? undefined : this.spent.get(place)
+    // No place: any worker takes it, and every size is of one platform (`homeOf`).
+    const mine = (p: string | undefined): boolean => place === undefined || p === place
+    const why = place === undefined ? [...this.spent.values()][0] : this.spent.get(place)
     if (why === undefined) return undefined
-    if ([...this.workers.values()].some((a) => !a.faulty && a.platform === place)) return undefined
+    if ([...this.workers.values()].some((a) => !a.faulty && mine(a.platform))) return undefined
     const joined = this.joinedLabels()
     for (const [id, { declared }] of this.spawnedAt)
-      if (placeOf(declared) === place && this.starting(id, joined)) return undefined
+      if (mine(placeOf(declared)) && this.starting(id, joined)) return undefined
     return why
   }
 

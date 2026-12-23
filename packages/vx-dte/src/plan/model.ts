@@ -60,7 +60,14 @@ export interface Need {
   readonly cores: number
   readonly memory: number
   /** It filled a machine this big last time: only a bigger one takes it, if any worker is. */
-  readonly above?: { readonly cores: number; readonly memory: number } | undefined
+  readonly above?:
+    | {
+        readonly cores: number
+        readonly memory: number
+        /** The memory a bigger one has at least. */
+        readonly least?: number
+      }
+    | undefined
   /** The memory it took when it filled its machine's cores: a bigger one holds that too. */
   readonly peak?: number | undefined
   /** The platform it runs on (`ExecuteRequest.platform`): only a worker of it takes it. */
@@ -113,12 +120,11 @@ export function sized(
   if (need.above !== undefined) {
     const { above, peak = 0 } = need
     // a machine with more cores and too little memory for it is no bigger one
-    const small = of.some(
-      (s) => s.memory < peak && (s.cpu > above.cores || s.memory > above.memory),
-    )
-    return small && of.some((s) => s.memory >= peak)
-      ? { ...need, above: { cores: Infinity, memory: peak - 1 } }
-      : need
+    const bigger = of.filter((s) => s.cpu > above.cores || s.memory > above.memory)
+    if (bigger.every((s) => s.memory >= peak) || !of.some((s) => s.memory >= peak)) return need
+    return bigger.some((s) => s.memory >= peak)
+      ? { ...need, above: { ...above, least: peak } }
+      : { ...need, above: { cores: Infinity, memory: peak - 1 } }
   }
   if (!Number.isFinite(need.cores)) return need
   const roomy = (s: Size): boolean => s.cpu >= need.cores - 1e-9 && s.memory >= need.memory
