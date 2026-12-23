@@ -1,6 +1,12 @@
 import { lstatSync, type Stats } from 'node:fs'
 import path from 'node:path'
-import { identityOf, isFileOrLink, notedCommitted, wroteLast } from './committed-notes.js'
+import {
+  identityOf,
+  isFileOrLink,
+  notedCommitted,
+  removedLast,
+  wroteLast,
+} from './committed-notes.js'
 import type { InputStability, TaskConfig } from '../config.js'
 import {
   type FoldMemo,
@@ -1095,7 +1101,7 @@ async function resolveKeyInput(
     if (unlisted.length > 0) files = [...files, ...unlisted].sort()
   }
   const gone = skipFiles ? undefined : goneStarts(args)
-  if (gone !== undefined) files = [...new Set([...files, ...gone.keys()])].sort()
+  if (gone !== undefined && gone !== 'some') files = [...new Set([...files, ...gone.keys()])].sort()
 
   const upstreamPairs = filterUpstreamHashes(
     args.upstream,
@@ -1153,10 +1159,16 @@ async function resolveKeyInput(
     ...(args.node.platform !== undefined ? { platform: args.node.platform } : {}),
     ...(args.captureInto !== undefined ? { captureInto: args.captureInto } : {}),
   }
-  const there = skipFiles ? undefined : await heldOutputs(args, files)
-  const held = gone === undefined ? there : new Map([...(there ?? []), ...gone])
+  const there = skipFiles || gone === 'some' ? undefined : await heldOutputs(args, files)
+  const held = gone === undefined || gone === 'some' ? there : new Map([...(there ?? []), ...gone])
   if (held === undefined) return { input, listings: resolved.listings }
-  const merged = fileHashes === undefined ? held : layered(fileHashes, held)
+  // One the last pass removed is laid back for the command alone: where git's
+  // file lies there still, the build is another, whose removal no hit makes.
+  const keyed = new Map(held)
+  if (gone !== undefined && gone !== 'some')
+    for (const [abs, oid] of gone)
+      if (removedLast(args.workspaceRoot, args.node.id, abs)) keyed.set(abs, `${oid}:removed`)
+  const merged = fileHashes === undefined ? keyed : layered(fileHashes, keyed)
   return { input: { ...input, fileHashes: merged }, listings: resolved.listings, held }
 }
 
@@ -1188,7 +1200,28 @@ async function heldOutputs(
   return held.size > 0 ? held : undefined
 }
 
-const goneOf = new WeakMap<GitFilesCache, readonly string[]>()
+interface Gone {
+  files: readonly string[]
+  /** The folders above them that are not there either: a hit since may have laid one again. */
+  folders: ReadonlySet<string>
+}
+const goneOf = new WeakMap<GitFilesCache, Gone>()
+
+/** The committed files that are gone, as the run first asks: vx's own clean leaves a committed file. */
+function goneFrom(run: GitFilesCache): Gone {
+  let gone = goneOf.get(run)
+  if (gone !== undefined) return gone
+  const files = changedNames(run.stagedOids).filter((abs) => heldStat(abs) === undefined)
+  const folders = new Set<string>()
+  const there = new Set<string>()
+  for (const abs of files) {
+    let dir = path.dirname(abs)
+    for (; !folders.has(dir) && !there.has(dir); dir = path.dirname(dir))
+      (heldStat(dir) === undefined ? folders : there).add(dir)
+  }
+  goneOf.set(run, (gone = { files, folders }))
+  return gone
+}
 
 /**
  * The task's committed outputs that are not there (`rm -rf dist`, a clean
@@ -1196,49 +1229,61 @@ const goneOf = new WeakMap<GitFilesCache, readonly string[]>()
  * starts from that, as in a clean checkout. Keyed without them the build was
  * saved under a key no later run asks, and the next one built again.
  */
-function goneStarts(args: ComputeHashArgs): ReadonlyMap<string, string> | undefined {
+function goneStarts(args: ComputeHashArgs): ReadonlyMap<string, string> | 'some' | undefined {
   const run = args.gitFilesCache
   const { config } = args.node
   if (run === undefined || run.stagedOids.size === 0 || config.cache !== true) return undefined
   if (config.outputs === undefined || config.exec === undefined) return undefined
-  // As the run first asks: vx's own clean leaves a committed file.
-  let gone = goneOf.get(run)
-  if (gone === undefined)
-    goneOf.set(
-      run,
-      (gone = changedNames(run.stagedOids).filter((abs) => heldStat(abs) === undefined)),
-    )
+  const gone = goneFrom(run).files
   if (gone.length === 0) return undefined
   const { projectDir, id } = args.node
   const root = args.workspaceRoot
   const mine = committedOutputOids(config, projectDir, root, gone, run.stagedOids, true)
+  const wiped = wipedFolders(run, config, projectDir, root)
+  const under = (abs: string): boolean =>
+    wiped.some((dir) => abs === dir || abs.startsWith(dir + path.sep))
   // A whole output folder is gone and an incremental tool's state file is
   // not (`rm -rf dist`): it writes only what it thinks changed, and the save held
   // that part. No one deletes a page of theirs that way.
-  const wiped = wipedFolders(config, projectDir, root)
-  const held = new Map(
-    [...(mine ?? [])].filter(
-      ([abs]) =>
-        !run.isFiltered(abs) &&
-        heldStat(abs) === undefined &&
-        (wiped.some((dir) => abs.startsWith(dir + path.sep)) || wroteLast(root, id, abs)),
-    ),
-  )
+  const beside = outputFolders(config, projectDir, root).some((at) => !under(at))
+  // In a folder tasks share, nothing tells whose a missing file is, but for one
+  // this task's own pass removed.
+  const shared =
+    (args.node.addsToOutputsOf?.length ?? 0) + (args.node.outputsAddedToBy?.length ?? 0) > 0
+  const held = new Map<string, string>()
+  for (const [abs, oid] of mine ?? []) {
+    if (heldStat(abs) !== undefined) continue
+    const back =
+      removedLast(root, id, abs) || (beside && under(abs)) || (!shared && wroteLast(root, id, abs))
+    // Deleted by hand: of a start without it, a tool's own record would name a
+    // file that is not there. The command starts from what is.
+    if (!back && !shared) return 'some'
+    if (back && !run.isFiltered(abs)) held.set(abs, oid)
+  }
   return held.size > 0 ? held : undefined
 }
 
-/** The folders of a task's outputs that are gone whole. */
-export function wipedFolders(config: TaskConfig, projectDir: string, root: string): string[] {
+function outputFolders(config: TaskConfig, projectDir: string, root: string): string[] {
   const under = (globs: readonly string[] | undefined, base: string): string[] =>
     (globs ?? [])
       .filter((g) => !g.startsWith('!'))
       .map(staticPrefix)
-      .filter((p) => p !== '' && p !== '.')
       .map((p) => path.resolve(base, p))
   return [
     ...under(config.outputs?.files, projectDir),
     ...under(config.outputs?.workspaceFiles, root),
-  ].filter((dir) => heldStat(dir) === undefined)
+  ]
+}
+
+/** The folders of a task's outputs that were gone whole before any task ran. */
+export function wipedFolders(
+  run: GitFilesCache,
+  config: TaskConfig,
+  projectDir: string,
+  root: string,
+): string[] {
+  const { folders } = goneFrom(run)
+  return outputFolders(config, projectDir, root).filter((dir) => folders.has(dir))
 }
 
 /** The key part of each of `files` a run or a restore here left: what its command starts from. */

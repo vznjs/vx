@@ -707,6 +707,15 @@ export function notUpstreams(args: ExecuteArgs): ((abs: string) => boolean) | un
   return heldFor(args)?.notUpstreams
 }
 
+/** The tasks this one adds to that ran here this run; none where one of them was a hit. */
+export function ranAbove(args: ExecuteArgs): string[] {
+  const seen = seenOf.get(args.run)
+  const above = (args.node.addsToOutputsOf ?? []).map((id) => seen?.get(id))
+  return above.every((o) => o !== undefined && !isCacheHit(o.status))
+    ? above.map((o) => o!.node.id)
+    : []
+}
+
 /** Whether a task this one adds to laid the file; undefined where it adds to none. */
 export function upstreamLaid(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
   return heldFor(args)?.laid
