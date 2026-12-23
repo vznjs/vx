@@ -131,6 +131,38 @@ it.each([
   expect(nodes.get('shop#build')!.deps).toEqual(['ui#build'])
 })
 
+// A generator that takes the build's key while the other generator writes is
+// never saved, and neither is what comes after it.
+it('a writer waits for the writers of a build it waits for', () => {
+  const nodes = graph(
+    ['schema#build', DEFAULT_BUILD],
+    ['client#build', DEFAULT_BUILD, ['schema#build']],
+    ['schema#gen', GEN],
+    ['client#gen', GEN, ['schema#build']],
+    ['sdk#gen', GEN, ['client#build', 'client#gen']],
+    ['app#build', EXEC, ['client#build', 'client#gen', 'schema#build', 'schema#gen', 'sdk#gen']],
+  )
+  expect(ordered(nodes)).toEqual({ 'client#build': ['client#gen'], 'schema#build': ['schema#gen'] })
+  expect(waitsOf(nodes, 'client#gen')).toContain('schema#gen')
+  expect(topoOrder(nodes)).toHaveLength(nodes.size)
+})
+
+it('one of two writers that wait for each other’s build waits for the other', () => {
+  const nodes = graph(
+    ['a#build', DEFAULT_BUILD],
+    ['b#build', DEFAULT_BUILD],
+    ['a#gen', GEN, ['b#build']],
+    ['b#gen', GEN, ['a#build']],
+    ['app#build', EXEC, ['a#build', 'a#gen', 'b#build', 'b#gen']],
+  )
+  ordered(nodes)
+  expect(topoOrder(nodes)).toHaveLength(nodes.size)
+  const waiting = ['a#gen', 'b#gen'].filter((id) =>
+    [...waitsOf(nodes, id)].some((w) => w.endsWith('#gen')),
+  )
+  expect(waiting).toHaveLength(1)
+})
+
 it.each([undefined, 0])('no order of random writers closes a loop, twins %p', (twins) => {
   let seed = 7
   const pick = (n: number): number => (seed = (seed * 48271) % 2147483647) % n
