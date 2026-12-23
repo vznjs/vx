@@ -70,6 +70,7 @@ and has no network. Most tasks start with `sandbox: { allow: { read:
 | `gitConfig`    | writing `.git/config` of a repository inside a write grant        |
 | `writeRoot`    | writing the workspace root, for the root's own project (Linux)    |
 | `machLookup`   | macOS services                                                    |
+| `machRegister` | macOS services the task offers                                    |
 | `pty`          | a terminal, on macOS                                              |
 
 Those are the keys of `allow`. `deny` blocks network domains for the whole run. `ignore` hides a known,

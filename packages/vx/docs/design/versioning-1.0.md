@@ -63,25 +63,25 @@ the values it takes and each refusal's exact words are recorded in
 
 `vx.config.ts`:
 
-| Level                              | Fields                                                                                                                           |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| (top)                              | `name`, `tags`, `tasks`                                                                                                          |
-| `tasks.<name>`                     | `cache`, `dependsOn`, `description`, `exec`, `inputs`, `outputs`                                                                 |
-| `tasks.<name>.exec`                | `allowFailures`, `command`, `env`, `interactive`, `persistent`, `platforms`, `remote`, `retries`, `sandbox`, `timeout`, `worker` |
-| `tasks.<name>.exec.env`            | `define`, `passThrough`, `secret`                                                                                                |
-| `tasks.<name>.exec.persistent`     | `readyWhen`                                                                                                                      |
-| `tasks.<name>.exec.sandbox`        | `allow`, `deny`, `hermetic`, `ignore`, `weakerNetworkIsolation`, `weakerWhenNested`                                              |
-| `tasks.<name>.exec.sandbox.allow`  | `gitConfig`, `localBinding`, `machLookup`, `network`, `pty`, `read`, `systemInfo`, `unixSockets`, `write`, `writeRoot`           |
-| `tasks.<name>.exec.sandbox.deny`   | `network`                                                                                                                        |
-| `tasks.<name>.exec.sandbox.ignore` | `network`, `read`, `systemInfo`, `write`                                                                                         |
-| `tasks.<name>.inputs`              | `env`, `external`, `files`, `runtime`, `stability`, `tasks`, `workspaceFiles`, `workspaceRuntime`                                |
-| `tasks.<name>.inputs.stability`    | `severity`, `strategy`                                                                                                           |
-| `tasks.<name>.outputs`             | `clean`, `files`, `workspaceFiles`                                                                                               |
+| Level                              | Fields                                                                                                                                 |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| (top)                              | `name`, `tags`, `tasks`                                                                                                                |
+| `tasks.<name>`                     | `cache`, `dependsOn`, `description`, `exec`, `inputs`, `outputs`                                                                       |
+| `tasks.<name>.exec`                | `allowFailures`, `command`, `env`, `interactive`, `persistent`, `platforms`, `remote`, `retries`, `sandbox`, `timeout`, `worker`       |
+| `tasks.<name>.exec.env`            | `define`, `passThrough`, `secret`                                                                                                      |
+| `tasks.<name>.exec.persistent`     | `readyWhen`                                                                                                                            |
+| `tasks.<name>.exec.sandbox`        | `allow`, `deny`, `hermetic`, `ignore`, `weakerNetworkIsolation`, `weakerWhenNested`                                                    |
+| `tasks.<name>.exec.sandbox.allow`  | `gitConfig`, `localBinding`, `machLookup`, `machRegister`, `network`, `pty`, `read`, `systemInfo`, `unixSockets`, `write`, `writeRoot` |
+| `tasks.<name>.exec.sandbox.deny`   | `network`                                                                                                                              |
+| `tasks.<name>.exec.sandbox.ignore` | `machLookup`, `network`, `operations`, `read`, `systemInfo`, `write`                                                                   |
+| `tasks.<name>.inputs`              | `env`, `external`, `files`, `runtime`, `stability`, `tasks`, `workspaceFiles`, `workspaceRuntime`                                      |
+| `tasks.<name>.inputs.stability`    | `severity`, `strategy`                                                                                                                 |
+| `tasks.<name>.outputs`             | `clean`, `files`, `workspaceFiles`                                                                                                     |
 
 Keyed by name: `tasks`, `tasks.<name>.exec.env.define`, `pipelines`, `pipelines.<name>.env`.
 
-`sandbox.ignore` takes only the four classes a denial is reported in
-(D-4); any other grant name is refused as an unknown field.
+`sandbox.ignore` takes the classes a denial is reported in (D-4),
+and `operations` for any other by its own name; any other grant name is refused as an unknown field.
 
 ### The plugin API
 

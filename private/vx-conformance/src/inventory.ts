@@ -462,6 +462,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'locked-digests',
     'lockfile-boundary',
     'lockfile-claim',
+    'mac-log',
     'metrics',
     'migration',
     'mixed-outcomes',
