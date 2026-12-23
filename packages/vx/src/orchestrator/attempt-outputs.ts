@@ -266,7 +266,8 @@ export class OutputGuard {
     // An additive task leaves what the tasks it adds to laid: their work.
     const laid = additive ? this.laidAbove() : undefined
     if (held !== undefined && laid !== undefined)
-      held = new Map([...held].filter(([f]) => !laid(f)))
+      // What is not there no task laid, whatever its globs say.
+      held = new Map([...held].filter(([f]) => !laid(f) || heldStat(f) === undefined))
     if (cleans && held !== undefined) {
       // The key folded what the command starts from (git's version, or an
       // edit of the user's), not the bytes an earlier build left: one that

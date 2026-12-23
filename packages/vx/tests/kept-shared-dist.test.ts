@@ -409,3 +409,80 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a committed dist with its record is not put back in part when it was deleted',
+  async () => {
+    await setUp(
+      `{ build: ${task('js', "inputs: { files: ['src/**'] },").replaceAll('.rec-js', 'dist/.rec')} }`,
+    )
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    const git = gitIn(root)
+    await run()
+    git('add', '-A')
+    git('commit', '-q', '-m', 'dist')
+    await src('two', 'v2')
+    await run()
+    git('checkout', '-q', '.')
+    for (let i = 0; i < 2; i++) {
+      await rm(path.join(app, 'dist'), { recursive: true })
+      await run()
+      expect(dist()).toEqual(['.rec', 'one.js', 'two.js'])
+    }
+  },
+  TIMEOUT,
+)
+
+it(
+  'the record a tool keeps stays its own after a build that is not saved',
+  async () => {
+    const kept = (ext: string, more: string): string =>
+      task(ext, more).replaceAll('.rec-', 'dist/.rec-')
+    await setUp(`{
+      js: ${kept('js', "inputs: { files: ['src/**'] },")},
+      build: ${kept('d', "dependsOn: ['js'], inputs: { files: ['src/**', 'types/**'] },")},
+    }`)
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    await run()
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'dist')
+    await src('three', 'v1')
+    await run()
+    await unlink(path.join(app, 'src/one'))
+    await run()
+    expect((await vx(root, ['run', 'packages/app#build', '--force'])).code).toBe(0)
+    expect(dist().filter((f) => f.startsWith('t'))).toEqual([
+      'three.d',
+      'three.js',
+      'two.d',
+      'two.js',
+    ])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page whose source is put back is made again beside a task that ran too',
+  async () => {
+    const kept = (ext: string, more: string): string =>
+      task(ext, more).replaceAll('.rec-', 'dist/.rec-')
+    await setUp(`{
+      js: ${kept('js', "inputs: { files: ['src/**'] },")},
+      build: ${kept('d', "dependsOn: ['js'], inputs: { files: ['src/**', 'types/**'] },")},
+    }`)
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    await run()
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'dist')
+    await src('two', 'v2')
+    await run()
+    await unlink(path.join(app, 'src/two'))
+    await src('one', 'v2')
+    await run()
+    await src('two', 'v1')
+    await src('one', 'v3')
+    await run()
+    expect(dist().filter((f) => f.startsWith('t'))).toEqual(['two.d', 'two.js'])
+  },
+  TIMEOUT,
+)

@@ -234,6 +234,21 @@ export function noteAt(root: string, abs: string, st: Stats): Note | undefined {
   return note?.at === identityOf(st) && startHeld(root, rel, note) ? note : undefined
 }
 
+/** vx dated `abs` anew, which lay as `was`: a note on it holds still, or the next run took it for a user's edit. */
+export function followNote(root: string, abs: string, was: Stats): void {
+  const note = noteAt(root, abs, was)
+  const st = note === undefined ? undefined : lstatOrAbsent(abs)
+  if (st === undefined) return
+  try {
+    writeFileSync(
+      noteOf(root, relPosix(root, abs)),
+      JSON.stringify({ ...note, at: identityOf(st) }),
+    )
+  } catch {
+    // A tree vx cannot write.
+  }
+}
+
 /** The note on `abs`, whose bytes it holds again (`git stash pop`), where git still holds what the note says. */
 export function noteOfBytes(root: string, abs: string, oid: string | undefined): Note | undefined {
   const rel = relPosix(root, abs)
