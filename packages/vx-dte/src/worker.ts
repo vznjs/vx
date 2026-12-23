@@ -208,11 +208,15 @@ async function serve(
   const fit = serverFit()
   const frame = (): Load => {
     const servers = fit.bases()
+    const held: Record<string, number> = {}
+    for (const id of usersOf.keys())
+      if (serverTrees.memoryOf(id) > 0) held[id] = serverTrees.memoryOf(id)
     return {
       ...load.now(),
       // Its servers' too: the run's, not its system's.
       tasks: Math.round((trees.now() + serverTrees.now()) * 100) / 100,
       ...(Object.keys(servers).length === 0 ? {} : { servers }),
+      ...(Object.keys(held).length === 0 ? {} : { held }),
       ...(Object.keys(starts).length === 0 ? {} : { starts }),
     }
   }
@@ -1347,9 +1351,14 @@ export function treeMeter(
   now: () => number
   /** One watched tree's cores over the last look. */
   coresOf: (task: string) => number
+  /** The most memory a watched tree held at a look, bytes. */
+  memoryOf: (task: string) => number
   stop: () => void
 } {
-  const watched = new Map<string, { pid: number; at: number; cpuMs: number; cores: number }>()
+  const watched = new Map<
+    string,
+    { pid: number; at: number; cpuMs: number; cores: number; memory: number }
+  >()
   let timer: ReturnType<typeof setInterval> | undefined
   let looking = false
   /** CPU of the tasks that ended since the last look, past what a look had read. */
@@ -1373,6 +1382,7 @@ export function treeMeter(
         if (at > w.at) w.cores = Math.max(0, (u.cpuMs - w.cpuMs) / (at - w.at))
         w.at = at
         w.cpuMs = u.cpuMs
+        w.memory = Math.max(w.memory, u.rssBytes)
       }
       if (at > lookedAt) cores = used / (at - lookedAt)
       lookedAt = at
@@ -1389,7 +1399,7 @@ export function treeMeter(
   }
   return {
     watch: (task, pid) => {
-      watched.set(task, { pid, at: performance.now(), cpuMs: 0, cores: 0 })
+      watched.set(task, { pid, at: performance.now(), cpuMs: 0, cores: 0, memory: 0 })
       if (timer === undefined) {
         lookedAt = performance.now()
         timer = setInterval(() => void look(), every)
@@ -1403,6 +1413,7 @@ export function treeMeter(
     },
     now: () => Math.round(cores * 100) / 100,
     coresOf: (task) => watched.get(task)?.cores ?? 0,
+    memoryOf: (task) => watched.get(task)?.memory ?? 0,
     stop,
   }
 }

@@ -423,6 +423,11 @@ export interface ExecuteRequest {
    */
   readonly attempt?: number
   /**
+   * Set when core may run the task again if this attempt fails (`retries`,
+   * or a known flake): an executor that plans ahead keeps it to come.
+   */
+  readonly mayRetry?: true
+  /**
    * Whether outputs must land here now. 'eager' (or absent): materialise.
    * 'deferred': leave them remote and return `outputs: {kind:'deferred'}` with
    * a closure core calls if a local consumer needs them. 'trailing': the task
@@ -550,6 +555,8 @@ export interface ExecuteResult extends RunResult {
     readonly began: boolean
     /** Why it never got ready, when it did not: its row says so. */
     readonly notReady?: 'timeout' | 'exited' | 'spawn'
+    /** The end of what it printed there: kept as its failed output. */
+    readonly output?: string
   }[]
   /**
    * The cores and memory of the machine `where` names, as it reports them:
@@ -966,10 +973,19 @@ export function assertExecuteResult(
     dead !== undefined &&
     (!Array.isArray(dead) ||
       dead.some(
-        (d: { taskId?: unknown; exitCode?: unknown; began?: unknown; notReady?: unknown } | null) =>
+        (
+          d: {
+            taskId?: unknown
+            exitCode?: unknown
+            began?: unknown
+            notReady?: unknown
+            output?: unknown
+          } | null,
+        ) =>
           typeof d?.taskId !== 'string' ||
           !Number.isInteger(d.exitCode) ||
           typeof d.began !== 'boolean' ||
+          (d.output !== undefined && typeof d.output !== 'string') ||
           (d.notReady !== undefined &&
             !['timeout', 'exited', 'spawn'].includes(d.notReady as string)),
       ))

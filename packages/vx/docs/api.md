@@ -845,6 +845,7 @@ export interface ExecuteRequest {
   readonly platform?: string
   readonly worker?: string
   readonly attempt?: number
+  readonly mayRetry?: true
   readonly download?: 'eager' | 'deferred' | 'trailing'
   readonly outputs: {
     readonly files: readonly string[]
@@ -891,6 +892,7 @@ export interface ExecuteResult extends RunResult {
     readonly exitCode: number
     readonly began: boolean
     readonly notReady?: 'timeout' | 'exited' | 'spawn'
+    readonly output?: string
   }[]
   readonly machine?: {
     readonly cores: number
