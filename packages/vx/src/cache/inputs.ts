@@ -759,6 +759,7 @@ function resolveWorkspaceFiles(args: {
   const files = base.then((all) => {
     const oids = heads === undefined ? undefined : args.gitFilesCache?.oidsFor(args.workspaceRoot)
     const linked = (abs: string): boolean => heads?.has(abs) !== true || dirLinkInput(abs, oids)
+    listing.resolved = all
     listing.missing = (absentFrom.get(all) ?? []).filter(
       (abs) => !own(relPosix(args.workspaceRoot, abs)) && linked(abs),
     )
@@ -3821,6 +3822,11 @@ export interface InputListing {
    * declaration, for a `workspaceFiles` list no output of the task's reaches.
    */
   declared?: string
+  /**
+   * The files that declaration resolved to, one array for the tasks that share
+   * it. Outside its own project, each such task's key folds exactly these.
+   */
+  resolved?: readonly string[]
   /** What the run knows of git: what it ignores, and whether it switched branches. */
   git?:
     | Pick<
@@ -4013,17 +4019,13 @@ function addedTo(
   const known = listedDirs(l.listed)
   let movedDir: string | undefined
   const looks = (l.missing?.length ?? 0) === 0 ? sharedLooks : undefined
-  const seen = looks?.of(l, listedAt)
+  const folders = looks?.of(l, listedAt)
   const lookedAt = sweepReads?.at ?? Date.now()
-  for (const asked of askedDirs(l)) {
+  for (const asked of folders === undefined ? askedDirs(l) : looks!.toAsk(folders)) {
     const { dir, abs, reached } = asked
-    const shared = seen !== undefined && !looks!.isOwn(abs)
-    if (shared) {
-      const last = seen.get(abs)
-      if (last !== undefined && looks!.answers(abs, last, keyFiles)) continue
-    }
+    const shared = folders !== undefined && !looks!.isOwn(abs)
+    if (shared && looks!.answers(folders, asked)) continue
     const candidatesBefore = candidates.length
-    const names: string[] = []
     let entries: readonly Dirent[]
     let moved
     try {
@@ -4039,8 +4041,10 @@ function addedTo(
       candidates.push(dir)
       continue
     }
-    if (!moved && asked.clear === entries) {
-      if (shared && !quick) seen.set(abs, { at: lookedAt, names })
+    // Of a shared list, its own folders are clear by its own outputs: no other task's answer.
+    const clearable = folders === undefined || shared
+    if (!moved && clearable && asked.clear === entries) {
+      if (shared && !quick) looks!.saw(folders, asked, lookedAt)
       continue
     }
     let walked = false
@@ -4069,14 +4073,13 @@ function addedTo(
         !isInstalledPath(rel)
       ) {
         const file = path.resolve(abs, e.name)
-        if (keyFiles.has(file)) names.push(file)
-        else if (!ignoredPath(l, rel)) candidates.push(rel)
+        if (!keyFiles.has(file) && !ignoredPath(l, rel)) candidates.push(rel)
       }
     }
-    if (!moved && !walked) asked.clear = entries
+    if (!moved && !walked && clearable) asked.clear = entries
     // `quick` passed over the folders in an unmoved one.
     if (shared && (moved || !quick) && candidates.length === candidatesBefore)
-      seen.set(abs, { at: lookedAt, names })
+      looks!.saw(folders, asked, lookedAt)
   }
   if (!candidates.some((c) => mayHoldNew(l, c, keyFiles, skip)))
     // A name that came and went: a tool's own temp file as a rule, but a file
@@ -4120,12 +4123,18 @@ function addedTo(
 /** Paths one `git ls-files` is asked for by name; past it, the whole folder is listed. */
 const MAX_ASKED_PATHS = 500
 
-/** A folder as a look found it: nothing there that its task's key had not folded. */
-interface Looked {
-  /** `Date.now()` before the look. */
-  at: number
-  /** The inputs in it whose names came or went since the listing: in that key. */
-  names: readonly string[]
+/** The folders one `workspaceFiles` list asks, and what the looks at them found. */
+interface LookedFolders {
+  readonly asked: readonly AskedDir[]
+  readonly indexOf: ReadonlyMap<AskedDir, number>
+  /** `asked` by path, for the folders under a project. */
+  readonly sorted: readonly { abs: string; index: number }[]
+  /** `Date.now()` before the last look that found nothing new there. */
+  readonly seen: Map<AskedDir, number>
+  /** The folders no look answers for: never seen, or a command may have written there since. */
+  readonly open: Set<number>
+  /** How many of `SharedLooks.opened` are in `open`. */
+  heard: number
 }
 
 /**
@@ -4133,26 +4142,62 @@ interface Looked {
  * with one `workspaceFiles` list: a folder one task found nothing new in
  * answers for the next until a command may have written there. With
  * `packages/*\/package.json` in every package, each start and save asked
- * every package's folder: 900 took 16 s, 7 of them here.
+ * every package's folder: 900 took 16 s, 7 of them here. The answered ones
+ * are not even walked: only the folders a command opened since.
  */
 export class SharedLooks {
-  private readonly seen = new WeakMap<readonly string[], Map<string, Map<string, Looked>>>()
+  private readonly seen = new WeakMap<readonly string[], Map<number, LookedFolders>>()
   /** The project of the task asking now, and whether it left a folder to an earlier look. */
   own = ''
   skipped = false
+  /** Where each command so far may write: a project's folder, or undefined for anywhere. */
+  private readonly opened: (string | undefined)[] = []
 
   /** `reachedSince`: whether a command may have written in the folder since then. */
   constructor(private readonly reachedSince: (abs: string, since: number) => boolean) {}
 
+  /** A command starts that may write under `dir`, or anywhere. */
+  commandOpened(dir: string | undefined): void {
+    this.opened.push(dir)
+  }
+
   /** What was seen by the tasks that list what `l` lists; undefined when only its own task does. */
-  of(l: InputListing, listedAt: number): Map<string, Looked> | undefined {
-    if (l.declared === undefined) return undefined
-    let byList = this.seen.get(l.listed)
-    if (byList === undefined) this.seen.set(l.listed, (byList = new Map()))
-    const key = `${listedAt} ${l.declared}`
-    let seen = byList.get(key)
-    if (seen === undefined) byList.set(key, (seen = new Map()))
-    return seen
+  of(l: InputListing, listedAt: number): LookedFolders | undefined {
+    // One array of files: the same declaration, over the same listing.
+    if (l.declared === undefined || l.resolved === undefined) return undefined
+    let byList = this.seen.get(l.resolved)
+    if (byList === undefined) this.seen.set(l.resolved, (byList = new Map()))
+    let folders = byList.get(listedAt)
+    if (folders === undefined) {
+      const asked = askedDirs(l)
+      const sorted = asked.map(({ abs }, index) => ({ abs, index }))
+      sorted.sort((a, b) => (a.abs < b.abs ? -1 : a.abs > b.abs ? 1 : 0))
+      folders = {
+        asked,
+        indexOf: new Map(asked.map((a, i) => [a, i])),
+        sorted,
+        seen: new Map(),
+        open: new Set(asked.keys()),
+        heard: this.opened.length,
+      }
+      byList.set(listedAt, folders)
+    }
+    return folders
+  }
+
+  /** The folders the asking task must look at, in the list's order; the others are answered. */
+  toAsk(folders: LookedFolders): readonly AskedDir[] {
+    const { asked, open } = folders
+    for (; folders.heard < this.opened.length; folders.heard++) {
+      const dir = this.opened[folders.heard]
+      if (dir === undefined) for (const i of asked.keys()) open.add(i)
+      else for (const i of foldersUnder(folders, dir)) open.add(i)
+    }
+    const ask = new Set(open)
+    for (const i of foldersUnder(folders, this.own)) ask.add(i)
+    if (ask.size === asked.length) return asked
+    this.skipped = true
+    return [...ask].sort((a, b) => a - b).map((i) => asked[i]!)
   }
 
   /** Whether `abs` is in the asking task's own project: its outputs there are no other's to judge. */
@@ -4160,11 +4205,37 @@ export class SharedLooks {
     return abs.startsWith(this.own) && (abs === this.own || abs[this.own.length] === path.sep)
   }
 
-  answers(abs: string, last: Looked, keyFiles: ReadonlySet<string>): boolean {
-    if (this.reachedSince(abs, last.at) || !last.names.every((n) => keyFiles.has(n))) return false
+  /** Whether the last look at `dir` answers for this task too. */
+  answers(folders: LookedFolders, dir: AskedDir): boolean {
+    const at = folders.seen.get(dir)
+    if (at === undefined || this.reachedSince(dir.abs, at)) return false
+    folders.open.delete(folders.indexOf.get(dir)!)
     this.skipped = true
     return true
   }
+
+  /** A look at `dir`, begun at `at`, found no input that is not in the key. */
+  saw(folders: LookedFolders, dir: AskedDir, at: number): void {
+    folders.seen.set(dir, at)
+    // One a command still runs in is asked by each look until it ended.
+    if (!this.reachedSince(dir.abs, at)) folders.open.delete(folders.indexOf.get(dir)!)
+  }
+}
+
+/** The indexes of the folders at or under `dir`. */
+function* foldersUnder({ sorted }: LookedFolders, dir: string): Generator<number> {
+  let lo = 0
+  let hi = sorted.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (sorted[mid]!.abs < dir) lo = mid + 1
+    else hi = mid
+  }
+  if (sorted[lo]?.abs === dir) yield sorted[lo]!.index
+  const inside = dir + path.sep
+  // `dir-x` sorts between `dir` and what is in it.
+  for (; lo < sorted.length && sorted[lo]!.abs < inside; lo++);
+  for (; sorted[lo]?.abs.startsWith(inside) === true; lo++) yield sorted[lo]!.index
 }
 
 let sharedLooks: SharedLooks | undefined

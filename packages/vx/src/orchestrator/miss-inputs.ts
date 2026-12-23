@@ -96,13 +96,18 @@ export async function describeMiss(
   // they follow from the key, so their change is no moved input.
   const ownOutput = policy.outputs.length === 0 ? undefined : outputMatcher(policy.outputs)
   const ownWsOutput = policy.wsOutputs.length === 0 ? undefined : outputMatcher(policy.wsOutputs)
+  // A file outside the project is no output of it, and relates to it only by
+  // `..`: with every package's package.json an input, that was a second of 900.
+  const inProject = node.projectDir + path.sep
   const keyed = (facts: readonly InputFact[]): readonly InputFact[] =>
     ownOutput === undefined && ownWsOutput === undefined
       ? facts
       : facts.filter(
           (f) =>
-            ownOutput?.(relPosix(node.projectDir, f.path)) !== true &&
-            ownWsOutput?.(relPosix(args.run.workspaceRoot, f.path)) !== true,
+            !(
+              f.path.startsWith(inProject) &&
+              ownOutput?.(relPosix(node.projectDir, f.path)) === true
+            ) && ownWsOutput?.(relPosix(args.run.workspaceRoot, f.path)) !== true,
         )
 
   const secrets = ready ?? new TaskSecrets(env, policy.exec, args.run.processSecrets?.())
@@ -305,7 +310,9 @@ export function markSecretRows(
   // build from `process.env`: the run history stored it and `vx why`
   // printed it. No other name is masked: paths and task ids are in git, and
   // one holding a weak password (`packages/postgres`) read as another file.
-  const nameSecrets = captured.length > 0 ? secrets.mask : null
+  const nameSecrets = captured.some((c) => c.kind === 'runtime' || c.kind === 'ws-runtime')
+    ? secrets.mask
+    : null
   if (nameSecrets !== null) {
     // Two probes that differ only by a secret mask to one name, and a row
     // is stored once per name: numbered, the second's change still shows.

@@ -212,6 +212,10 @@ export function hashFileSeen(
   seen: (ctimeMs: number) => void,
 ): Promise<string>
 
+// The hasher `behindLink` takes, over `memo`: a digest and its file's stamp
+// from one stat, for the link a re-check follows again.
+export function linkedHasher(memo: TaskMemo): LinkedHasher
+
 // Each of `files` by `memo.hashFile`'s answer, with one memo query for
 // them all when the memo is core's own (`hashFiles`); any other memo is
 // asked per file. A file that cannot be hashed is absent: the key's fold
@@ -239,10 +243,16 @@ export function workspaceSpelling(link: string, abs: string): string | undefined
 // and asks when each file and link hop `reached` collects was last written.
 export function behindLink(
   link: string,
-  hashFile: (file: string) => Promise<string>,
+  hashFile: LinkedHasher,
   taskId?: string,
   reached?: Reached,
 ): Promise<string>
+
+// A file's digest; `seen` is told the stamp of the stat behind it.
+export type LinkedHasher = (
+  file: string,
+  seen?: (ctimeMs: number, dev: number) => void,
+) => Promise<string>
 
 // Each path behindLink read, with its stamp taken before the read.
 export type Reached = Map<string, { readonly ctimeMs: number; readonly dev: number }>
@@ -1477,6 +1487,8 @@ export function withDirReads<T>(reads: DirReads | undefined, fn: () => T): T
 // until `reachedSince` says a command may have written there.
 export class SharedLooks {
   constructor(reachedSince: (abs: string, since: number) => boolean)
+  // Told of each command as it starts: the next look asks only the folders under `dir` (anywhere when undefined).
+  commandOpened(dir: string | undefined): void
 }
 // `look` (synchronous) through `looks`, for a task of the project in `ownDir`; `skipped`: it left a folder to an earlier one.
 export function throughLooks<T>(

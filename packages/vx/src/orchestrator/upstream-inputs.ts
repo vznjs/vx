@@ -277,6 +277,8 @@ export class KeyedTasks {
       this.opens++
       // A task keyed on root files may read any root output, and is asked by
       // its project's folder only.
+      // As `reachedSince` asked with `anyRoots`: root outputs may lie anywhere.
+      this.looks?.commandOpened(reach === 'workspace' || roots.length > 0 ? undefined : dir)
       if (reach === 'workspace' || (this.readsWorkspace && roots.some(mayRead))) {
         this.workspaceOpenedAt = this.opens
         return
