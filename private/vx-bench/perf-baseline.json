@@ -31,7 +31,7 @@
       "cold run @100": {
         "hash xxh3": 5682,
         "spawn git": 7,
-        "sqlite statement": 2868
+        "sqlite statement": 2871
       },
       "up-to-date run @100": {
         "hash xxh3": 2697,
@@ -52,7 +52,7 @@
         "hash blob update": 2,
         "hash xxh3": 3421,
         "spawn git": 3,
-        "sqlite statement": 729
+        "sqlite statement": 732
       }
     },
     "time": {

@@ -426,6 +426,8 @@ Folders:
 - `./packages/kit/**` holds kit itself: a trailing `**` matches zero dirs.
 - `./packages/[abc]` is that directory: a path that names a project dir
   literally is read literally first.
+- `./packages/*[main]` is refused: a folder takes a git ref in braces,
+  `{./packages/*}[main]`.
 - A glob matches a package's real directory and follows no link.
 - With `packages/l -> ../ext/l`, `./packages/l` names l, while
   `./packages/*` and `./packages/l/**` leave it out (`./ext/*` holds it).
@@ -2094,13 +2096,16 @@ On a stop signal:
   the terminal is restored.
 - A SIGINT or SIGHUP vx was started with ignored (a script's
   `vx run build &`, `nohup`) stays ignored.
+- With `CI` set, vx also stops, as on a SIGTERM, when the shell of its step
+  is gone: GitHub signals that shell alone on a cancel or a timeout.
+- A dev server, or a step's `vx run … &`, goes on for the steps after it.
 
 Ctrl-C and Ctrl-Z:
 
 - A task runs in its own session, so a terminal's Ctrl-C reaches vx
   alone, and each task hears it once: from vx, as SIGINT.
-- Through `bun vx`, which passes the Ctrl-C on to vx as well, it is
-  still one stop; a second press is the second signal.
+- Through `bun vx`, or any program that passes the Ctrl-C on to vx as well,
+  it is still one stop; a second press is the second signal.
 - Ctrl-Z (SIGTSTP) stops each task's process group, then vx. `vx watch`
   does the same with its tasks and dev servers.
 - `fg` or `bg` continues vx, and vx continues them.
@@ -2751,7 +2756,6 @@ Every other flag is `vx run`'s ([Flags](#flags)).
 - macOS delivers the initial run's own writes after the arm. The later of the path's mtime and ctime says which side it is on.
 - So a file moved in with an old mtime by `mv`, `cp -p` or `tar x` still counts. A symlink's own times are read, never its target's.
 - A path git did not list at the arm that is gone again is no edit: vim's `4913` write probe, a lock file.
-- Nor is the empty file a sandbox write grant names, which vx makes before the task and removes when the task never wrote it.
 - A `.gitignore` edit lists again, so a file it stops ignoring is an edit.
 
 **Nothing is judged during a cycle**
@@ -3331,6 +3335,7 @@ A `vx watch` cycle holding the lock reads `a vx watch cycle (pid N)`, a clean `a
 - A clean started by a task of that run is refused instead: the run holds the lock until the task ends.
 - A run in another checkout takes no lock of this one's, but holds the shared store open until it ends.
 - The clean waits for every process holding the store: `[vx] waiting for another vx process using the cache store <dir> to finish…`.
+- Runs in its own checkout go on while it waits.
 - A cache folder with no store (`--cache-dir`, `cache.dir`, `VX_CACHE_DIR`) may be another workspace's too.
 - Each run on it holds it shared, from before its cache opens to its end, and the clean waits for those runs.
 - That wait says `[vx] waiting for another vx process using the cache directory <dir> to finish…`.
@@ -5565,7 +5570,7 @@ vx info
   [2mmemory          [0m  [39m13 GB usable — cgroup limit; the machine has 16 GB[0m
   [2mcache dir       [0m  [39m/work/demo/.vx/cache (440 KB, this workspace's run history)[0m
   [2mcache store     [0m  [39m~/.cache/vx/stores/97cf846b43fdfb12 (156 KB, shared by this workspace's checkouts)[0m
-  [2mcache versions  [0m  [39mkeys vx-cache-v57 · index schema v62[0m
+  [2mcache versions  [0m  [39mkeys vx-cache-v58 · index schema v63[0m
   [2mcache entries   [0m  [39m4 (1.9 KB)[0m
   [2mtask runs (24h) [0m  [39m58 (19 cache hits: 18 up-to-date, 1 restored)[0m
   [2mflaky tasks     [0m  [39m1 — @demo/web#test (5 of 13 runs failed on unchanged inputs)[0m
@@ -5840,8 +5845,9 @@ It reads the local `cache.db` and hashes nothing again.
   input that changed.
 - So does a no-op task (a source-only package's default `build`): the
   walk goes through it to the file that moved its key.
-- A persistent task, or one a remote executor ran, shows only that the
-  key changed.
+- So does a persistent task: a test behind a dev server names the file
+  that moved the server's key.
+- A task a remote executor ran shows only that its key changed.
 
 </div>
 </details>
@@ -6102,10 +6108,9 @@ a key that reads a dependency's outputs moves only when their bytes do.
 - The miss is right. Only moving the write ends it, for example a build
   that rewrites a translation file in another package.
 - A task that rewrites a file its own key reads names itself.
-- A committed output keys by its bytes after a hand edit. A command that
-  writes it differently each run then misses every run.
-- `git checkout` that file, or commit it, and the key folds what git
-  holds again.
+- A committed output keys by its bytes after a hand edit, and by that edit
+  in the runs after it. `git checkout` that file, or commit it, and the key
+  folds what git holds again.
 - An edit made outside a run, or after the asked run ended, names no
   task.
 - The history holds when tasks ran, not what they wrote. A hand edit

@@ -109,6 +109,19 @@ export class FingerprintWatch {
   }
 
   /**
+   * Whether every one still holds what the run read, asked while it goes: one
+   * that does not is `movedOutside`'s to find at the end, as if never asked.
+   */
+  async holds(): Promise<boolean> {
+    if (this.movedFiles !== undefined) return false
+    if ((this.movedOutside() ?? (await this.movedExtras())) === undefined) return true
+    this.movedFiles = undefined
+    this.said = false
+    this.pending = true
+    return false
+  }
+
+  /**
    * The extra files keys folded (a patch a lockfile names) that moved since:
    * edited and installed with the lockfile's bytes left as they were.
    * One written since the read moved, whatever it holds now: an edit put back
@@ -120,9 +133,14 @@ export class FingerprintWatch {
     return this.movedExtrasBut(() => false)
   }
 
-  /** `movedExtras`, with what one of the run's own commands wrote judged by its bytes. */
+  /**
+   * `movedExtras`, with what one of the run's own commands wrote judged by its
+   * bytes. `switched`: git moved to other files since, so a claimed file
+   * written since moved as well, whatever it holds now.
+   */
   async movedExtrasBut(
     spared: (abs: string, ctimeMs: number) => boolean,
+    switched = false,
   ): Promise<readonly string[] | undefined> {
     if (this.movedFiles !== undefined) return undefined
     const moved: string[] = []
@@ -135,6 +153,14 @@ export class FingerprintWatch {
       ...(declared === undefined ? {} : { declared }),
     }
     this.fresh = fresh
+    // Put back too: another branch checked out, installed, and this one again.
+    // Without the switch, an install that rewrites its lockfile as it was.
+    if (switched)
+      for (const f of this.names) {
+        const abs = path.join(this.workspaceRoot, f)
+        const st = this.read.has(f) ? statOrAbsent(abs) : undefined
+        if (st !== undefined && this.since(st.ctimeMs) && !spared(abs, st.ctimeMs)) moved.push(f)
+      }
     for (const [rel, hash] of this.extras) {
       const abs = path.resolve(this.workspaceRoot, rel)
       const touched = new Set<string>()

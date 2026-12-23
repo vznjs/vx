@@ -2,13 +2,14 @@
 // the lower a hit only the remote holds. The lower was held for the upper, idle
 // for its own dependant, and the run never ended.
 
-import { rm, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { expect, it } from 'bun:test'
+import { describe, expect, it } from 'bun:test'
 import type { RemoteCacheLayer } from '../src/cache/index.js'
 import type { TaskNode } from '../src/graph/index.js'
 import { runGraph } from '../src/graph/scheduler.js'
-import { run } from './helpers/orchestrator.js'
+import { planRun, run } from './helpers/orchestrator.js'
 import { addProject, makeWorkspace, silentLogger } from './helpers/orchestrator-fixture.js'
 
 const HUNG = 'the run never ended'
@@ -142,6 +143,179 @@ it("a server's failing probe is its own failure, not the run's", async () => {
     await rm(path.join(app, 'probe'))
     expect(await vx()).toMatchObject({ dev: 'failed', e2e: 'skipped', unit: 'cache-hit' })
   } finally {
+    await rm(fixture.root, { recursive: true, force: true })
+  }
+}, 30_000)
+
+describe('a server whose only test replays is not started, and the plan says so', () => {
+  const DEV = `exec: { command: 'echo up >> ../../boots; echo READY; exec sleep 30', persistent: { readyWhen: 'READY' } }, inputs: { files: ['src/**'] }`
+  const PREP = `prep: { exec: { command: 'true' }, inputs: { files: ['src/**'] } },`
+  const e2e = (deps: string, more = ''): string =>
+    `e2e: { dependsOn: [${deps}], exec: { command: 'true' }, inputs: { files: ['src/**']${more} }, outputs: { files: [] }, cache: true }`
+  const shapes: Record<string, Record<string, string>> = {
+    'through a group': {
+      api: `dev: { ${DEV} }, stack: { dependsOn: ['dev'] }`,
+      app: `${PREP} ${e2e("'api#stack', 'prep'")}`,
+    },
+    'through a server': {
+      api: `dev: { ${DEV} }`,
+      web: `dev: { dependsOn: ['api#dev'], ${DEV} }`,
+      app: `${PREP} ${e2e("'web#dev', 'prep'")}`,
+    },
+    'through a server of its own project': {
+      web: `api: { ${DEV} }, dev: { dependsOn: ['api'], ${DEV} }`,
+      app: e2e("'web#dev'"),
+    },
+    'with a command in its key': {
+      api: `dev: { ${DEV} }`,
+      app: e2e("'api#dev'", `, workspaceRuntime: ['echo v1']`),
+    },
+  }
+  const remote = (store: Map<string, Uint8Array>): RemoteCacheLayer => ({
+    has: async (h) => (store.has(h) ? {} : null),
+    async get(h) {
+      const b = store.get(h)
+      return b === undefined ? null : { body: new Blob([b]), durationMs: undefined }
+    },
+    async put(h, body) {
+      store.set(h, new Uint8Array(await body.arrayBuffer()))
+    },
+  })
+
+  it.each(Object.keys(shapes))(
+    '%s',
+    async (shape) => {
+      const fixture = await makeWorkspace('vx-idle-server-')
+      try {
+        for (const [name, tasks] of Object.entries(shapes[shape]!)) {
+          const at = await addProject(fixture.root, name, `export default { tasks: { ${tasks} } }`)
+          await mkdir(path.join(at, 'src'))
+          await writeFile(path.join(at, 'src', 'a'), name)
+        }
+        const store = new Map<string, Uint8Array>()
+        const opts = {
+          cwd: fixture.root,
+          tasks: ['e2e'],
+          log: silentLogger(fixture),
+          remoteCache: remote(store),
+          handoff: { remoteReadOnlyByDefault: false },
+        }
+        const boots = path.join(fixture.root, 'boots')
+        const started = async (): Promise<boolean> => {
+          await rm(boots, { force: true })
+          expect((await run(opts)).ok).toBe(true)
+          return existsSync(boots)
+        }
+        expect(await started()).toBe(true)
+        expect(await started()).toBe(false)
+        const planned = await planRun(opts)
+        const statusOf = planned.tasks.filter((t) => t.node.config.exec?.persistent !== undefined)
+        expect(new Set(statusOf.map((t) => t.cacheStatus))).toEqual(new Set(['not-started']))
+        // The next CI job: nothing here, everything on the remote.
+        await rm(path.join(fixture.root, '.vx', 'cache'), { recursive: true, force: true })
+        expect(await started()).toBe(false)
+      } finally {
+        await rm(fixture.root, { recursive: true, force: true })
+      }
+    },
+    30_000,
+  )
+})
+
+// Each service's server was held for the other's test, which waited for it:
+// from the second run on, a green workspace ended on "can never settle".
+it('two services whose cached tests need each other’s server', async () => {
+  const fixture = await makeWorkspace('vx-held-crossed-')
+  const abort = new AbortController()
+  try {
+    for (const [a, b] of [
+      ['users', 'orders'],
+      ['orders', 'users'],
+    ] as const) {
+      await addProject(
+        fixture.root,
+        `${a}-api`,
+        `export default { tasks: { serve: { exec: { command: 'echo READY; exec sleep 30', persistent: { readyWhen: 'READY' } }, inputs: { files: ['a'] } } } }`,
+      )
+      const cached = `exec: { command: 'true' }, inputs: { files: ['a'] }, outputs: { files: [] }, cache: true`
+      await addProject(
+        fixture.root,
+        `${a}-tests`,
+        `export default { tasks: {
+          gen: { exec: { command: 'true' }, inputs: { files: ['a'] } },
+          test: { dependsOn: ['gen', '${a}-api#serve'], ${cached} },
+          e2e: { dependsOn: ['test', '${b}-api#serve'], ${cached} },
+        } }`,
+      )
+    }
+    const go = () =>
+      run({
+        cwd: fixture.root,
+        tasks: ['e2e'],
+        log: silentLogger(fixture),
+        signal: abort.signal,
+      })
+    expect((await go()).ok).toBe(true)
+    const again = await within(8_000, go())
+    if (typeof again === 'string') throw new Error(again)
+    expect(again.ok).toBe(true)
+    expect(again.outcomes.map((o) => `${o.node.taskName} ${o.status}`).sort()).toEqual([
+      'e2e cache-hit',
+      'e2e cache-hit',
+      'gen success',
+      'gen success',
+      'test cache-hit',
+      'test cache-hit',
+    ])
+  } finally {
+    abort.abort()
+    await rm(fixture.root, { recursive: true, force: true })
+  }
+}, 30_000)
+
+// Held together with a server an uncached task needs, the other one started
+// for a cached test on every run.
+it('a server beside one an uncached seed needs stays off for a cached test', async () => {
+  const fixture = await makeWorkspace('vx-held-seed-')
+  const abort = new AbortController()
+  try {
+    const serve = `exec: { command: 'echo READY; exec sleep 30', persistent: { readyWhen: 'READY' } }, inputs: { files: ['a'] }`
+    await addProject(
+      fixture.root,
+      'db',
+      `export default { tasks: {
+        dev: { ${serve} },
+        seed: { dependsOn: ['dev'], exec: { command: 'true' }, inputs: { files: ['a'] } },
+      } }`,
+    )
+    await addProject(
+      fixture.root,
+      'api',
+      `export default { tasks: { serve: { dependsOn: ['db#seed'], ${serve} } } }`,
+    )
+    await addProject(
+      fixture.root,
+      'tests',
+      `export default { tasks: { e2e: { dependsOn: ['api#serve', 'db#dev'],
+        exec: { command: 'true' }, inputs: { files: ['a'] }, outputs: { files: [] }, cache: true } } }`,
+    )
+    const go = async (): Promise<string[]> => {
+      const r = await run({
+        cwd: fixture.root,
+        tasks: ['e2e'],
+        log: silentLogger(fixture),
+        signal: abort.signal,
+      })
+      expect(r.ok).toBe(true)
+      return r.outcomes.map((o) => `${o.node.id} ${o.status}`).sort()
+    }
+    expect(await go()).toContain('api#serve success')
+    const again = await go()
+    expect(again).toContain('tests#e2e cache-hit')
+    expect(again).toContain('db#seed success')
+    expect(again).not.toContain('api#serve success')
+  } finally {
+    abort.abort()
     await rm(fixture.root, { recursive: true, force: true })
   }
 }, 30_000)

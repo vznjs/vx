@@ -333,6 +333,7 @@ export function stdoutToStderr(): () => void // JS routes to stdout → stderr u
 export async function loadProjectConfigs(
   configPaths: readonly string[],
   root?: string,
+  width?: number, // 1: strictly in order
 ): Promise<ProjectConfig[]>
 
 // The batch throws util's ConfigsRefused when more than one config refuses.
@@ -520,11 +521,14 @@ readers that reach it here.
   through own properties and `Map` / `Set` entries, compared by identity,
   getters not called (`module-state.ts`). What an object of a package's class holds
   is noted apart: a validator fills its own cache as it is used, a flag
-  builder takes a flag, and they look alike. When only that changed, each
-  importer is evaluated once more, alone in a worker, and the change is
-  refused only if a config's value then differs. That second look costs
-  about 7 ms an importer on four cores, and nothing when no such object
-  changed. Once every config has
+  builder takes a flag, and they look alike. When only that changed, the
+  importers are evaluated once more, one after another in one worker, with
+  the shared modules' objects put back in between (`undoTo`), and the change
+  is refused only if a config's value then differs. A class with private
+  fields cannot be put back: its importers get a worker each. Nor can a
+  closure, unseen: the look goes last importer first, and a difference is
+  checked in a fresh worker. That costs
+  about 1 ms an importer, and nothing when no such object changed. Once every config has
   loaded, any other change is refused, naming the export and the module; a throwaway worker
   evaluates each importer alone to name the config that made it, as
   D-119 does. Importing first evaluates nothing a config would not, and

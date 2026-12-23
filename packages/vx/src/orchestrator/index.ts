@@ -21,7 +21,6 @@ export {
 } from './prepare.js'
 // `vx lock` judges every task's network entries, as a run's sandbox would.
 export { sandboxConfigRefusal } from '../sandbox/index.js'
-export { isPlaceholder } from '../util/index.js'
 export { missingOutputs } from './attempt-outputs.js'
 export { reachedFolders, wholeTreeOf } from './miss-save.js'
 export { outputsMissingFacts } from './attempt.js'
@@ -52,7 +51,7 @@ export type {
   RunSummary,
 } from './options.js'
 export { commandWindows, type CommandWindows } from './command-windows.js'
-export { keepsOutcome, keptByKey } from './watch-kept.js'
+export { keepsOutcome, keptByKey, noteStood } from './watch-kept.js'
 // Re-surface the cache policy contract (defined in the cache module) so
 // embedders constructing RunOptions.cache and the package façade can
 // reach it without importing the cache module directly.
@@ -67,7 +66,13 @@ export {
 export { exitSignal, shellQuote } from '../exec/index.js'
 export { forwardedSignal, forwardSuspends } from './signals.js'
 // `vx cache clean` waits for a run on the workspace before it evicts.
-export { acquireRunLock, holdLockFiles, killedRun } from './run-lock.js'
+export {
+  acquireRunLock,
+  holdLockFiles,
+  killedRun,
+  refuseInsideRun,
+  refuseStoreOfOuterRun,
+} from './run-lock.js'
 export { type LiveSnapshot, liveSocketPath, liveSocketPaths } from './run-live.js'
 export type { RunPlan, PlannedTask, PlanPrediction, CacheStatus } from './plan.js'
 export {

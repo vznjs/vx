@@ -48,7 +48,7 @@ export function undeclaredWriteReach(
  * reads (stable-keys.ts).
  */
 export function commandWriteReach(
-  node: TaskNode,
+  node: Pick<TaskNode, 'projectDir' | 'config'>,
   workspaceRoot: string,
   nested: readonly string[],
 ): WriteReach {

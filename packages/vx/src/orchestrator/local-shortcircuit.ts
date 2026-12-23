@@ -42,17 +42,25 @@
 //     an exec-tier probe reuse entry so there's no double work.
 
 import { normalizeGlob, relPosix, span, staticPrefix } from '../util/index.js'
-import type { CacheEntry, CacheLayer, GitFilesCache } from '../cache/index.js'
+import {
+  type CacheEntry,
+  type CacheLayer,
+  type GitFilesCache,
+  readLinksOnce,
+} from '../cache/index.js'
 import type { TaskNode } from '../graph/index.js'
 import {
   deriveStableKeys,
+  earlyKeysLate,
+  lateAbove,
+  foldersAbove,
   literalPrefix,
   rederiveKeys,
   type StableKey,
   topoOrder,
 } from './stable-keys.js'
 import { readRunDelta, readRunKeys, runKeysToken, writeRunDelta, writeRunKeys } from './run-keys.js'
-import type { HashCache, UpfrontGroupKey } from './task-hash.js'
+import { earlyHashCache, type HashCache, type UpfrontGroupKey } from './task-hash.js'
 import { getContext } from './remote-prefetch.js'
 
 export interface ShortCircuitArgs {
@@ -130,10 +138,66 @@ export interface ShortCircuit {
  * normal lazy-probe schedule, identical to today.
  */
 export async function startLocalShortCircuit(args: ShortCircuitArgs): Promise<ShortCircuit> {
+  const found = await classify(args)
+  try {
+    await addEarlyHits(args, found)
+  } catch {
+    // Each such task then asks once its writers ran.
+  }
+  return found
+}
+
+/**
+ * The tasks whose probes wait for a cached writer (`earlyKeysLate`), and those
+ * above them, whose key hits as the tree stands. The hit proves the answers
+ * under it: an entry is saved only under what was answered after the writers
+ * whose keys are folded beside it. A miss proves nothing and is left unsaid.
+ */
+async function addEarlyHits(args: ShortCircuitArgs, found: ShortCircuit): Promise<void> {
+  const late = earlyKeysLate(args.nodes, args.workspaceRoot)
+  if (late === undefined) return
+  const missed = [...found.remoteAsk.keys()]
+  for (const [id, { hit }] of found.preProbed) if (hit === null) missed.push(id)
+  const keys = new Map<string, string>()
+  const stable = (
+    await deriveStableKeys({
+      ...args,
+      hashCache: earlyHashCache(args.hashCache),
+      keys,
+      late: lateAbove(args.nodes, late, missed),
+    })
+  ).filter(
+    ({ node }) =>
+      !found.preProbed.has(node.id) &&
+      !found.remoteAsk.has(node.id) &&
+      args.remoteOnly?.has(node.id) !== true,
+  )
+  const byHash = new Map(stable.map((c) => [c.hash, c.node]))
+  const contextOf = (hash: string) => {
+    const node = byHash.get(hash)!
+    return getContext(node, node.config.exec?.command ?? '')
+  }
+  const hits =
+    (await args.cache.getMany?.(
+      stable.map((c) => c.hash),
+      contextOf,
+    )) ?? new Map<string, CacheEntry | null>()
+  const keptOut = restoreTierExclusions(args.nodes, args.workspaceRoot)
+  for (const { hash, node } of stable) {
+    const hit = hits.get(hash) ?? null
+    if (hit === null) continue
+    found.preProbed.set(node.id, { hash, hit })
+    if (!keptOut.has(node.id)) found.restoreTier.add(node.id)
+  }
+}
+
+async function classify(args: ShortCircuitArgs): Promise<ShortCircuit> {
   let stableKeys
   const uncachedKeys = new Map<string, string>()
   const groupKeys = new Map<string, UpfrontGroupKey>()
   const endKeys = span('stable keys')
+  // Nothing of the run has started: no task writes behind a link yet.
+  const linksRead = readLinksOnce(args.workspaceRoot)
   try {
     const at = runKeysToken(args)
     const remembered = at === undefined ? undefined : readRunKeys(args, at)
@@ -177,6 +241,7 @@ export async function startLocalShortCircuit(args: ShortCircuitArgs): Promise<Sh
       remoteAsk: new Map(),
     }
   } finally {
+    linksRead()
     endKeys()
   }
   // Every stable key is a cacheable task's: deriveStableKeys pushes only
@@ -279,13 +344,6 @@ export function aboveUnheld(nodes: ReadonlyMap<string, TaskNode>): ReadonlySet<s
   for (const id of topoOrder(nodes))
     if (nodes.get(id)!.deps.some((d) => unheld.has(d) || above.has(d))) above.add(id)
   return above
-}
-
-/** `a/b/c` → `a`, `a/b`. */
-function foldersAbove(p: string): string[] {
-  const out: string[] = []
-  for (let at = p.indexOf('/'); at !== -1; at = p.indexOf('/', at + 1)) out.push(p.slice(0, at))
-  return out
 }
 
 /**

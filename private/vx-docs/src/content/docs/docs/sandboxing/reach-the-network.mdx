@@ -1,6 +1,6 @@
 ---
 title: Let a sandboxed task reach the network
-description: A sandboxed task reaches no host until you name it. vx names every host it tried, ready to grant.
+description: A sandboxed task reaches no host until you name it. vx names each host it refused, ready to grant.
 ---
 
 import { Levels, Deeper, Concept, Quiz, Takeaway, NextStep } from '../../../../components/learn'
@@ -93,6 +93,20 @@ A bare `localhost`, `127.0.0.1` or `0.0.0.0` reaches no port: name the one you n
 
 <Deeper level="patterns" title="Common setups">
 
+### Call a host from a Node script
+
+A sandboxed task reaches its hosts through the proxy in `HTTPS_PROXY`. Node's own `fetch`, `http` and `https` use it once you ask (Node 22.21, 24.5 and later):
+
+```ts mark={4}
+codegen: {
+  exec: {
+    command: 'node codegen.js',
+    env: { define: { NODE_USE_ENV_PROXY: '1' } },
+    sandbox: { allow: { read: ['.'], network: ['api.example.com'] } },
+  },
+},
+```
+
 ### Block one host
 
 `deny.network` wins over `allow.network`. Allow every subdomain, then take one back:
@@ -127,7 +141,7 @@ publish: {
 
 A task that starts its own server for a moment binds localhost freely on Linux. On macOS grant it: `localBinding: true`. A port list, `localBinding: [5173]`, also opens those ports to the outside.
 
-<Takeaway>keep one host out, open one credential store, and bind the ports a test needs.</Takeaway>
+<Takeaway>let a Node script call its host, keep one out, open one credential store, and bind the ports a test needs.</Takeaway>
 
 </Deeper>
 
@@ -135,6 +149,8 @@ A task that starts its own server for a moment binds localhost freely on Linux. 
 
 - A scheme, a path, a host with no dot, `*` or `*.com` in `allow.network` is refused by `vx lock`.
 - `network: true` reaches every host another task of the run lists, and none in a run that lists none.
+- A tool that looks a host up itself, past the proxy, fails with its own error, granted or not, and vx names no host.
+- Behind an HTTP proxy of your own (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`), granted hosts are reached through it. A SOCKS proxy is not used.
 - `deny.network` takes the same patterns, plus a bare `*` (every host).
 - On macOS, a granted host also lets the task ask the system to check certificates, which Go programs and pip do.
 

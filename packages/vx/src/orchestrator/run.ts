@@ -25,9 +25,11 @@ import {
   holdCacheDir,
   networkConcurrency,
   movedProbes,
+  readLinksOnce,
   stopRuntimeProbes,
   sweepStaging,
   type TaskInputComponent,
+  workspaceReadsAt,
 } from '../cache/index.js'
 import {
   runHistory,
@@ -223,10 +225,10 @@ import {
   startLocalShortCircuit,
   type ShortCircuit,
 } from './local-shortcircuit.js'
-import { settleUnswept } from './settle-unswept.js'
+import { SaveSettler, settleUnswept } from './settle-unswept.js'
 import { deriveStableKeys, probesAfterWrites } from './stable-keys.js'
 import { askRemote, serversToHold } from './held-servers.js'
-import { lateAsks, type LateServers, lateServers } from './late-servers.js'
+import { lateHits, type LateServers, lateServers } from './late-servers.js'
 
 import { writeRunFailures } from './run-failures.js'
 import {
@@ -238,6 +240,7 @@ import {
 } from './run-records.js'
 import {
   hasEnded,
+  asksForServer,
   disposeServers,
   failServer,
   askedBefore,
@@ -924,6 +927,7 @@ async function runOnBus(
     handleSignals: options.handleSignals ?? true,
     handsTerminal: holders.size > 0,
     held: signals.held,
+    asksForServer: asksForServer(nodes),
     ...(terminal !== null ? { drained: () => terminal.drained() } : {}),
     teardowns: prepared.plugins.filter((p) => p.teardown).length,
     onStop: (reason) => {
@@ -1003,6 +1007,8 @@ async function runOnBus(
       })
       return rows.map((r) => ({ entryHash: hash, ...r }))
     }
+  let lockFreed: Promise<void> | undefined
+  const freeRunLock = (): Promise<void> => (lockFreed ??= releaseRunLock())
   const closeCache = async (): Promise<void> => {
     if (cacheClosed) return
     cacheClosed = true
@@ -1018,7 +1024,7 @@ async function runOnBus(
     // Released with the handle, on every exit (see run-lock.ts). Awaited:
     // fire-and-forget lost the race with the CLI's exit and left a lock
     // directory per run in the temp dir.
-    await releaseRunLock()
+    await freeRunLock()
   }
   // Answers `vx last --live` while the lock is held (run-live.ts).
   live = serveLive({
@@ -1305,10 +1311,26 @@ async function runOnBus(
       async () => createForecast(nodes, p50sNow(), concurrency, blocksNow()),
     )
 
+    // Before any key: what an up-front key answers for from (upstream-inputs.ts).
+    const keyedTasks = new KeyedTasks(
+      nodes,
+      fsClockNow(cacheDir ?? path.join(workspaceRoot, '.vx')),
+      Date.now(),
+      windows,
+      workspaceReadsAt(
+        workspaceRoot,
+        [...nodes.values()].flatMap((n) => {
+          const read = n.config.inputs?.workspaceFiles
+          return read === undefined ? [] : [read]
+        }),
+        gitFilesCache,
+      ),
+    )
     // Remote only: background prefetches overlap remote-GET latency with
     // execution. The layer ingests hits locally and dedups, so execute-task's
     // `cache.get` awaits the in-flight promise (one GET per key).
     let prefetchDone: Promise<void> = Promise.resolve()
+    const earlyHeld = Promise.withResolvers<ReadonlyMap<string, string>>()
     const graphDone = Promise.withResolvers<void>()
     /** `--profile`'s run events beside the tasks: the cache probe's. */
     const runSpans: Record<string, unknown>[] = []
@@ -1336,18 +1358,14 @@ async function runOnBus(
           remoteRead: policy.remoteRead,
           remoteWrite: policy.remoteWrite,
           ended: graphDone.promise,
+          earlyHeld: (hits) => {
+            earlyHeld.resolve(new Map(hits.map((k) => [k.node.id, k.hash])))
+          },
           spans: options.profile === undefined ? undefined : runSpans,
-        }),
+        }).finally(() => earlyHeld.resolve(new Map())),
       )
-    }
+    } else earlyHeld.resolve(new Map())
 
-    // Before any key: what an up-front key answers for from (upstream-inputs.ts).
-    const keyedTasks = new KeyedTasks(
-      nodes,
-      fsClockNow(cacheDir ?? path.join(workspaceRoot, '.vx')),
-      Date.now(),
-      windows,
-    )
     // An empty local cache misses every probe: each task derives its key as it
     // starts instead (~100 ms before a cold 1,090-package run's first spawn).
     const remote = cache.hasRemote === true
@@ -1404,7 +1422,7 @@ async function runOnBus(
             }),
         }),
       )
-      if (!coldLocal)
+      if (!coldLocal || askForServers)
         late = await lateServers(
           {
             nodes,
@@ -1504,6 +1522,7 @@ async function runOnBus(
       gitFilesCache,
       hashCache,
       probesAfterWrites: lateProbes,
+      earlyHeld: earlyHeld.promise,
       processSecrets: () => (ownSecrets ??= new ProcessSecrets()),
       ...overlappingOf(nodes),
       fingerprintWatch,
@@ -1900,6 +1919,15 @@ async function runOnBus(
         return executeWithDedup(node, up)
       })
     }
+    const probesMoved = (askers: ReadonlySet<string>): Promise<ReadonlyMap<string, string>> =>
+      movedProbes([hashCache.runtime, hashCache.workspaceRuntime], askers)
+    const settler = new SaveSettler(
+      scope,
+      keyedTasks,
+      prepared.localCache,
+      (id) => closure.outcomeOf(id),
+      probesMoved,
+    )
     const unheld = shortCircuit.restoreTier.size > 0 ? aboveUnheld(nodes) : new Set<string>()
     const outcomes = await runGraph({
       nodes,
@@ -1919,6 +1947,9 @@ async function runOnBus(
           return
         prepareKey(argsOf(node, keyUpstream(node, upstream), true, false))
       },
+      ...(cache instanceof LayeredCache
+        ? { lends: (lend) => void (cache.lend = lend), lendsAtOnce: options.downloadConcurrency }
+        : {}),
       trails: (o) => trailingSaves.has(o.node.id),
       ...(hasPooledExecutor(executors) ? { poolOf: poolOfPlacement(placements) } : {}),
       ...(admit !== undefined ? { admit } : {}),
@@ -1969,6 +2000,7 @@ async function runOnBus(
         endedIn.set(o.node.projectDir, (endedIn.get(o.node.projectDir) ?? 0) + 1)
         if (writesElsewhere(o.node.config.exec)) ignoredIn.clear()
         closure.settle(o)
+        if (keyedTasks.hasSaves) settler.saved()
         judgeFlaky(o)
         log.taskComplete(o.node, o)
         serverOut.release(o.node.id)
@@ -2083,12 +2115,8 @@ async function runOnBus(
     // A stopped task's process may still write in its grace.
     if (stop.signal.aborted) await stop.aborting?.catch(() => {})
     // Every save has landed: the inputs under them, once more (upstream-inputs.ts).
-    const removed = await keyedTasks.sweep(
-      scope,
-      log,
-      (askers) => movedProbes([hashCache.runtime, hashCache.workspaceRuntime], askers),
-      outcomes,
-    )
+    await settler.stop()
+    const removed = await keyedTasks.sweep(scope, log, probesMoved, outcomes)
     prepared.localCache.swept()
     // The footer said `↑` for an entry the sweep took back.
     for (const id of removed) {
@@ -2416,7 +2444,8 @@ async function runOnBus(
         handedOn = true
         handOn = (errors) => {
           handOn = undefined
-          later.keep(landing.then(errors).then(closeCache))
+          // Another process's run takes its turn: nothing left here writes in the workspace.
+          later.keep(Promise.all([freeRunLock(), landing.then(errors)]).then(closeCache))
         }
       }
     })
@@ -2879,6 +2908,8 @@ export async function planCore(options: CoreRunOptions): Promise<RunPlan> {
     false,
     true,
   )
+  // A plan runs no task: what lies behind a link holds for all of it.
+  const linksRead = readLinksOnce(prepared.workspaceRoot)
   try {
     options = withRunSettings(options, prepared.workspaceConfig)
     setRunTimeout(prepared.hashCache, options.timeout)
@@ -2948,6 +2979,7 @@ export async function planCore(options: CoreRunOptions): Promise<RunPlan> {
     }
     return planned
   } finally {
+    linksRead()
     // The plan called the cache and executor factories; teardown releases what
     // they opened, as a run's end does.
     stopRuntimeProbes(prepared.hashCache.runtime, prepared.hashCache.workspaceRuntime)
@@ -2989,10 +3021,8 @@ async function planRestorable(
   const stable = new Set((await deriveStableKeys(keyArgs)).map((k) => k.node.id))
   return {
     restorable: new Set([...stable].filter((id) => !keptOut.has(id))),
-    lateHits: async (restoreTier) =>
-      (await lateAsks(keyArgs, prepared.cache, restoreTier, (id) => stable.has(id))).flatMap(
-        (ask) => ask.dependants.map((d) => d.id),
-      ),
+    lateHits: (restoreTier) =>
+      lateHits(keyArgs, prepared.cache, restoreTier, (id) => stable.has(id)),
   }
 }
 

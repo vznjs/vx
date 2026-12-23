@@ -53,7 +53,7 @@ export async function saveVerdict(
   ran: Attempts,
   check: KeyCheck,
 ): Promise<SaveVerdict> {
-  const { args, policy } = m
+  const { args, policy, hash } = m
   const passed = ran.exitCode === 0
   if (passed && policy.save && (policy.deferred || ran.result.outputs?.kind === 'deferred')) {
     const materialize =
@@ -78,8 +78,10 @@ export async function saveVerdict(
     (await upstreamInputsHeld(m, check)) &&
     (await noServerDied(m))
   ) {
-    const own = await m.guard.own()
+    const own = await m.guard.own(hash)
     if (own !== undefined) return { kind: 'save', own }
+    // What a dependant reads on disk is not what this pass built from.
+    if (m.guard.editedMeanwhile) check.unkeyed = true
   }
   // An input edited while it ran (its own, or a dependency's input it was
   // built over) is older than what it kept, so a tool judging by mtime
@@ -151,6 +153,7 @@ export async function applySave(
           ...(result.peakRssBytes !== undefined ? { peakRssBytes: result.peakRssBytes } : {}),
           outputDirSnapshots: args.run.outputDirSnapshots,
           deferSave: args.run.deferSave,
+          ...(args.executor.capabilities?.remote === true ? { ranElsewhere: true } : {}),
           // A sink listens: say what the save cost.
           measure: args.run.explainMiss !== undefined,
           // Only where the attempt checked this disk: an executor that ran it
@@ -218,7 +221,7 @@ export async function applySave(
         forgetUndeclaredWrites(
           args.node,
           args.run.gitFilesCache,
-          wsOutputs.length > 0 ? 'workspace' : 'project',
+          wsOutputs.length > 0 ? 'outputs' : 'project',
         )
         return { saved: false }
       }
@@ -243,7 +246,7 @@ export async function applySave(
         forgetUndeclaredWrites(
           args.node,
           args.run.gitFilesCache,
-          wsOutputs.length > 0 ? 'workspace' : 'project',
+          wsOutputs.length > 0 ? 'outputs' : 'project',
         )
         return { saved: false }
       }
@@ -278,7 +281,7 @@ export async function applySave(
           forgetUndeclaredWrites(
             args.node,
             args.run.gitFilesCache,
-            wsOutputs.length > 0 ? 'workspace' : 'project',
+            wsOutputs.length > 0 ? 'outputs' : 'project',
           )
         }
       }

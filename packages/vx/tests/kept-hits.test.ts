@@ -430,6 +430,31 @@ it('a task only an older kept list holds is planned by its producer', async () =
 
 // A function that reads `runs` or the flaky record without writing kept
 // hits out first reads a history with every recent hit missing, silently.
+// A task that never passed is in no list, so each is read for it: for that
+// task alone. Read whole, twenty of 4,000 tasks took 234 ms a run, not 55 ms.
+it('a task that only failed reads the older lists for itself alone', async () => {
+  const cache = new Cache(path.join(dir, 'red'))
+  const db = indexDb(cache)
+  const producers = [90, 20]
+  producers.forEach((ms, i) => {
+    const hits = batchOf(1)
+    hits.strs[2] = hashOf(i)
+    runHistory(cache).recordRuns([], undefined, {
+      runId: `run-${i}`,
+      startedAtMs: T + i,
+      ...encodeHits([hits]),
+    })
+    entryOf(db, i, T)
+    db.query("UPDATE entries SET project = 'p0', duration_ms = ? WHERE hash = ?").run(ms, hashOf(i))
+  })
+  expect(count(db, 'main.hit_keys')).toBe(2)
+  const planned = async (...ids: string[]) =>
+    (await localHistory(cache).durationsFor(ids)).get('p0#build')
+  expect(await planned('p0#build')).toBe(20)
+  expect(await planned('p0#build', 'red#build')).toBe(20)
+  cache.close()
+})
+
 /** The same made-up history in a new cache: hits kept packed, passes and failures beside them. */
 function historyOf(name: string, runs: number): Cache {
   const cache = new Cache(path.join(dir, name))

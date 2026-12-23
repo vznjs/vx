@@ -173,7 +173,6 @@ describe('resolveFilters', () => {
     // refusal listed the project names, where `{packages/lib}[HEAD]` works.
     for (const [f, meant] of [
       ['./packages/lib[HEAD]', '{packages/lib}[HEAD]'],
-      ['./packages/*[HEAD]', '{packages/*}[HEAD]'],
       ['..../packages/lib[HEAD]', '...{packages/lib}[HEAD]'],
     ]) {
       const { value } = await quiet(() => resolveFilters(root, [f!]))

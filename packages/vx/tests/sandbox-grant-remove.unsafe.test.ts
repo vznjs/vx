@@ -5,13 +5,17 @@
 
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import {
+  appendFileSync,
   chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
+  readlinkSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -186,6 +190,13 @@ describe.skipIf(process.platform !== 'linux')('staging an output directory', () 
     expect(stagedUnder('mount --bind "$3" "$0/assets" &&')).toBe('unstaged')
   })
 
+  it.skipIf(!userns)('leaves a folder in a mounted parent unstaged', () => {
+    // Empty, it links nothing that would refuse to cross.
+    rmSync(path.join(dist(), '.mcp.json'))
+    const app = path.join(dir, 'app')
+    expect(stagedUnder(`mount --bind ${app} ${app} &&`)).toBe('unstaged')
+  })
+
   // overlayfs moves no directory a lower layer holds (EXDEV): in a
   // container whose image built `dist` in an earlier layer, every sandboxed
   // run failed putting the task's output back.
@@ -269,6 +280,186 @@ describe.skipIf(process.platform !== 'linux')('staging an output directory', () 
     s.restore()
     expect(ids()).toEqual(before)
     expect(readdirSync(path.join(dist(), 'sub'))).toEqual(['new.js'])
+  })
+
+  // `git pull` in a docs folder during its build brought pages that were
+  // gone, or old again, when the build ended: the folder was made to hold
+  // what the task's copy held.
+  const tree = (d: string): Record<string, string> =>
+    Object.fromEntries(
+      (readdirSync(d, { recursive: true }) as string[])
+        .filter((f) => !lstatSync(path.join(d, f)).isDirectory())
+        .sort()
+        .map((f) => {
+          const at = path.join(d, f)
+          return [f, lstatSync(at).isSymbolicLink() ? readlinkSync(at) : readFileSync(at, 'utf8')]
+        }),
+    )
+  // As git and most editors write: a new file in the old one's place.
+  const put = (at: string, text: string) => {
+    mkdirSync(path.dirname(at), { recursive: true })
+    writeFileSync(`${at}~`, text)
+    renameSync(`${at}~`, at)
+  }
+  const relink = (at: string, to: string) => {
+    rmSync(at)
+    symlinkSync(to, at)
+  }
+  const old = { 'api.md': 'old', 'guide/a.md': 'a', 'guide/b.md': 'b', latest: 'v1' }
+  const laidOut = () => {
+    rmSync(path.join(dist(), '.mcp.json'))
+    for (const f of ['api.md', 'guide/a.md', 'guide/b.md'] as const)
+      put(path.join(dist(), f), old[f])
+    symlinkSync(old.latest, path.join(dist(), 'latest'))
+    return stage('')!
+  }
+  type Edit = (d: string) => void
+  it.each<[string, Edit, Edit, Record<string, string>]>([
+    [
+      'a page changed',
+      (d) => put(`${d}/guide/a.md`, 'pulled'),
+      () => {},
+      { 'guide/a.md': 'pulled' },
+    ],
+    ['a page added', (d) => put(`${d}/guide/new/c.md`, 'c'), () => {}, { 'guide/new/c.md': 'c' }],
+    ['a link changed', (d) => relink(`${d}/latest`, 'v2'), () => {}, { latest: 'v2' }],
+    ['a page removed', (d) => rmSync(`${d}/guide/a.md`), () => {}, { 'guide/a.md': '' }],
+    [
+      'a folder removed',
+      (d) => rmSync(`${d}/guide`, { recursive: true }),
+      () => {},
+      { 'guide/a.md': '', 'guide/b.md': '' },
+    ],
+    [
+      'a folder where a page was',
+      (d) => (rmSync(`${d}/guide/a.md`), put(`${d}/guide/a.md/index.md`, 'i')),
+      () => {},
+      { 'guide/a.md': '', 'guide/a.md/index.md': 'i' },
+    ],
+    [
+      'a page where a folder was',
+      (d) => (rmSync(`${d}/guide`, { recursive: true }), put(`${d}/guide`, 'g')),
+      () => {},
+      { 'guide/a.md': '', 'guide/b.md': '', guide: 'g' },
+    ],
+    [
+      'a page the task rebuilt',
+      (d) => put(`${d}/guide/a.md`, 'pulled'),
+      (d) => put(`${d}/guide/a.md`, 'built'),
+      { 'guide/a.md': 'built' },
+    ],
+    [
+      'a page the task wrote in place',
+      (d) => put(`${d}/guide/a.md`, 'pulled'),
+      (d) => writeFileSync(`${d}/guide/a.md`, 'built'),
+      { 'guide/a.md': 'built' },
+    ],
+    [
+      'a folder removed that the task wrote in',
+      (d) => rmSync(`${d}/guide`, { recursive: true }),
+      (d) => put(`${d}/guide/new.md`, 'built'),
+      { 'guide/a.md': '', 'guide/b.md': '', 'guide/new.md': 'built' },
+    ],
+    [
+      'pages added and changed in a folder the task removed',
+      (d) => (put(`${d}/guide/a.md`, 'pulled'), put(`${d}/guide/c.md`, 'c')),
+      (d) => rmSync(`${d}/guide`, { recursive: true }),
+      { 'guide/a.md': 'pulled', 'guide/b.md': '', 'guide/c.md': 'c' },
+    ],
+    [
+      'a page added while the task cleaned and rebuilt all',
+      (d) => put(`${d}/guide/c.md`, 'c'),
+      (d) => (rmSync(d, { recursive: true }), put(`${d}/api.md`, 'built')),
+      { 'api.md': 'built', 'guide/a.md': '', 'guide/b.md': '', 'guide/c.md': 'c', latest: '' },
+    ],
+    [
+      'a page added while the task removed all',
+      (d) => put(`${d}/c.md`, 'c'),
+      (d) => rmSync(d, { recursive: true }),
+      { 'api.md': '', 'c.md': 'c', 'guide/a.md': '', 'guide/b.md': '', latest: '' },
+    ],
+    [
+      'the folder removed, and the task left it alone',
+      (d) => rmSync(d, { recursive: true }),
+      () => {},
+      { 'api.md': '', 'guide/a.md': '', 'guide/b.md': '', latest: '' },
+    ],
+  ])('keeps what changed in the folder meanwhile: %s', (_, host, task, now) => {
+    const s = laidOut()
+    host(dist())
+    task(staged(s))
+    s.restore()
+    const want = Object.entries({ ...old, ...now }).filter(([, text]) => text !== '')
+    expect(existsSync(dist()) ? tree(dist()) : {}).toEqual(Object.fromEntries(want))
+  })
+
+  // The last link gone, its inode is the next file's.
+  it.each<[string, Edit]>([
+    ['made anew', (d) => (rmSync(`${d}/api.md`), writeFileSync(`${d}/api.md`, 'mine'))],
+    [
+      'made anew by a rename',
+      (d) => {
+        rmSync(`${d}/api.md`)
+        writeFileSync(`${d}/api.md~`, 'mine')
+        renameSync(`${d}/api.md~`, `${d}/api.md`)
+      },
+    ],
+  ])('keeps a page the task had removed: %s', async (_, host) => {
+    const s = laidOut()
+    rmSync(staged(s), { recursive: true })
+    await Bun.sleep(20)
+    host(dist())
+    s.restore()
+    expect(tree(dist())).toEqual({ 'api.md': 'mine' })
+  })
+
+  // The task's own last write, not a person's: the file came back.
+  it.each<[string, Edit, Record<string, string>]>([
+    [
+      'written, then deleted',
+      (d) => (writeFileSync(`${d}/api.md`, 'x'), rmSync(`${d}/api.md`)),
+      {},
+    ],
+    [
+      'renamed, then written',
+      (d) => (renameSync(`${d}/api.md`, `${d}/api.old`), appendFileSync(`${d}/api.old`, '+')),
+      { 'api.old': 'old+' },
+    ],
+  ])('takes away a file the task %s', (_, task, made) => {
+    const s = laidOut()
+    task(staged(s))
+    s.restore()
+    const { 'api.md': _gone, ...rest } = old
+    expect(tree(dist())).toEqual({ ...rest, ...made })
+  })
+
+  // A copied link has a date of its own: the host's, older, looked written since.
+  it('takes away a link the task removed', async () => {
+    symlinkSync('api.md', path.join(dist(), 'current'))
+    await Bun.sleep(20)
+    const s = laidOut()
+    rmSync(path.join(staged(s), 'current'))
+    s.restore()
+    expect(tree(dist())).toEqual(old)
+  })
+
+  it('brings an empty folder the task put where a file was', () => {
+    const s = laidOut()
+    rmSync(path.join(staged(s), 'api.md'))
+    mkdirSync(path.join(staged(s), 'api.md'))
+    s.restore()
+    expect(statSync(path.join(dist(), 'api.md')).isDirectory()).toBe(true)
+  })
+
+  it('writes nothing through a link put in the place of the folder', () => {
+    const s = laidOut()
+    writeFileSync(path.join(staged(s), 'api.md'), 'built')
+    const other = path.join(dir, 'other')
+    mkdirSync(other)
+    rmSync(dist(), { recursive: true })
+    symlinkSync(other, dist())
+    expect(() => s.restore()).toThrow("could not put the task's output back in place")
+    expect(readdirSync(other)).toEqual([])
   })
 
   it('says what the task left where a file took the place of the folder', () => {

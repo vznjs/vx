@@ -307,6 +307,77 @@ describe('startRemotePrefetch', () => {
     TIMEOUT,
   )
 
+  it(
+    'keys that ask a command behind a build are pulled ahead at once, and never called missed',
+    async () => {
+      for (const i of [0, 1, 2]) {
+        await addProject(root, `p${i}`, {
+          files: { 'src/in.txt': `${i}` },
+          config: `export default { tasks: { build: { exec: { command: 'echo built > out.txt' }, cache: true,
+            dependsOn: ${i === 0 ? '[]' : `['p${i - 1}#build']`}, outputs: { files: ['out.txt'] },
+            inputs: { files: ['src/**'], workspaceRuntime: ['echo v1'] } } } }`,
+        })
+      }
+      const prefetch = async (present: (hashes: readonly string[]) => Set<string>) => {
+        const calls: [string[], string[]][] = []
+        const early: string[] = []
+        const { rec, handle } = await prefetchWith(4, present, (a) => ({
+          ...a,
+          held: (ids, missed) => calls.push([[...ids], [...missed]]),
+          earlyHeld: (hits) => early.push(...hits.map((k) => k.node.id)),
+        }))
+        await handle
+        return { asked: rec.probed.map((p) => p.length), calls, early }
+      }
+      const above = ['p1#build', 'p2#build']
+      expect(await prefetch((hashes) => new Set(hashes))).toEqual({
+        asked: [1, 2],
+        calls: [[['p0#build', ...above], []]],
+        early: above,
+      })
+      // Nothing above a miss is held: its commands are asked once, as it runs.
+      expect(await prefetch(() => new Set())).toEqual({
+        asked: [1],
+        calls: [[[], ['p0#build']]],
+        early: [],
+      })
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'a remote that never answers holds the tasks waiting on early hits for run.pluginTimeout only',
+    async () => {
+      await addProject(root, 'p0', {
+        files: { 'src/in.txt': 'x' },
+        config: CACHED('echo built > out.txt', `{ files: ['out.txt'] }`),
+      })
+      const before = process.env['VX_RUN_PLUGIN_TIMEOUT']
+      process.env['VX_RUN_PLUGIN_TIMEOUT'] = '50ms'
+      try {
+        // The remote answers only once the tasks were told: without the bound, never.
+        const told = Promise.withResolvers<null>()
+        const early: number[] = []
+        await prefetchWith(4, undefined, (a) => ({
+          ...a,
+          cache: new Proxy(a.cache, {
+            get: (t, prop, r) =>
+              prop === 'remoteHasMany' ? () => told.promise : (Reflect.get(t, prop, r) as unknown),
+          }),
+          earlyHeld: (hits) => {
+            early.push(hits.length)
+            told.resolve(null)
+          },
+        }))
+        expect(early[0]).toBe(0)
+      } finally {
+        if (before === undefined) delete process.env['VX_RUN_PLUGIN_TIMEOUT']
+        else process.env['VX_RUN_PLUGIN_TIMEOUT'] = before
+      }
+    },
+    TIMEOUT,
+  )
+
   // Main f71b377 (2026-10-23): the remote answered no batch query, so demand
   // heard of no hit: 15 workers were asked for 116 tasks, 107 restored, and
   // small#1 joined to nothing. With demand waiting, each key is asked on its

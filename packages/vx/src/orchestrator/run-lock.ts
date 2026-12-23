@@ -38,12 +38,14 @@
 // last to release leaves it.
 
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
-import { rmdirSync, rmSync, unlinkSync } from 'node:fs'
+import { rmdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { mkdir, readdir, readFile, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { Database } from 'bun:sqlite'
+import { holdStore } from '../cache/index.js'
 import { outerRunEnded, VX_RUN_TASK_ENV, VX_RUN_WORKSPACE_ENV } from '../exec/index.js'
+import { openNamed, soleName } from '../index-db/index.js'
 import {
   ignoreDir,
   isTmpdirRefusal,
@@ -53,6 +55,7 @@ import {
   UserError,
   xxh3hex,
 } from '../util/index.js'
+import { repoIdsOf } from '../workspace/index.js'
 
 /** Runs in this process currently holding the lock, per lock directory. */
 const heldHere = new Map<string, number>()
@@ -224,6 +227,10 @@ interface Holder {
 }
 
 const ENTRY = /^h-(\d+)-(\d+|x)-\d+$/
+function holderNamed(entry: string): Holder | null {
+  const m = ENTRY.exec(entry)
+  return m === null ? null : { pid: Number(m[1]), start: m[2] === 'x' ? null : m[2]!, entry }
+}
 
 /**
  * Who holds the lock: 'free' when there is no lock or an empty one, null
@@ -240,8 +247,8 @@ async function holder(lockDir: string): Promise<Holder | 'free' | null> {
   }
   if (entries.length === 0) return 'free'
   for (const entry of entries) {
-    const m = ENTRY.exec(entry)
-    if (m !== null) return { pid: Number(m[1]), start: m[2] === 'x' ? null : m[2]!, entry }
+    const h = holderNamed(entry)
+    if (h !== null) return h
   }
   if (!entries.includes(LEGACY_PID)) return null
   try {
@@ -301,8 +308,10 @@ let ownId: string | undefined
 /** Tells this process's takings of a lock apart, and their staging names. */
 let takings = 0
 function nextEntry(): string {
-  ownId ??= `h-${process.pid}-${procStat('self')?.[19] ?? 'x'}`
-  return `${ownId}-${++takings}`
+  return `${ownIdOf()}-${++takings}`
+}
+function ownIdOf(): string {
+  return (ownId ??= `h-${process.pid}-${procStat('self')?.[19] ?? 'x'}`)
 }
 
 /**
@@ -319,6 +328,45 @@ function holderLive(h: Holder): boolean {
   if (stat === null) return true
   if (stat[0] === 'Z' || stat[0] === 'X') return false
   return h.start === null || stat[19] === h.start
+}
+
+/**
+ * Whether this process runs under a task `h` started: `h` is above it, by way
+ * of a process group a task's spawn made. A program that holds the lock and
+ * starts a vx itself, in its own group, is waited for.
+ */
+function startedByTaskOf(h: Pick<Holder, 'pid' | 'start'>): boolean {
+  const lineage = lineageOf()
+  let pid = process.pid
+  for (let up = 0; up < 1_000; up++) {
+    const at = lineage(pid)
+    if (at === undefined || at.ppid <= 1) return false
+    if (at.ppid === h.pid)
+      return at.pgid === pid && (h.start === null || procStat(h.pid)?.[19] === h.start)
+    pid = at.ppid
+  }
+  return false
+}
+
+function lineageOf(): (pid: number) => { ppid: number; pgid: number } | undefined {
+  if (process.platform === 'linux')
+    return (pid) => {
+      const stat = procStat(pid)
+      return stat === null ? undefined : { ppid: Number(stat[1]), pgid: Number(stat[2]) }
+    }
+  const all = new Map<number, { ppid: number; pgid: number }>()
+  const ps = Bun.spawnSync(['/bin/ps', '-A', '-o', 'pid=,ppid=,pgid='], { stderr: 'ignore' })
+  for (const row of ps.stdout.toString().split('\n')) {
+    const [pid, ppid, pgid] = row.trim().split(/\s+/).map(Number)
+    if (pgid !== undefined) all.set(pid!, { ppid: ppid!, pgid })
+  }
+  return (pid) => all.get(pid)
+}
+
+function ownRunHolds(task: string): UserError {
+  return new UserError(
+    `this vx runs inside ${task} of a vx run on this workspace, which holds its run lock until it ends — run it before or after that run, not from one of its tasks`,
+  )
 }
 
 function alive(pid: number): boolean {
@@ -384,6 +432,35 @@ async function leave(lockDir: string, entry: string): Promise<void> {
   await rmdir(lockDir).catch(() => {})
 }
 
+function lockAlone(file: string): Database {
+  const db = openNamed(soleName(file), true)
+  try {
+    db.exec('PRAGMA busy_timeout = 0')
+    db.exec('BEGIN EXCLUSIVE')
+    return db
+  } catch (err) {
+    db.close()
+    throw err
+  }
+}
+
+/**
+ * Whether a file no other process knows can be locked in `dir`. SQLite answers
+ * "busy" too where the disk refuses every lock (NFS without its lock service),
+ * and a run waited there for a holder that did not exist.
+ */
+function locksWork(dir: string): boolean {
+  const own = path.join(dir, `lock-try-${process.pid}-${Math.random().toString(36).slice(2)}`)
+  try {
+    lockAlone(own).close()
+    return true
+  } catch {
+    return false
+  } finally {
+    rmSync(own, { force: true })
+  }
+}
+
 /** This process's hold in each workspace, by file, with the lock directory it was taken under. */
 const workspaceHolds = new Map<string, { db: Database; lockDir: string }>()
 
@@ -391,7 +468,8 @@ const workspaceHolds = new Map<string, { db: Database; lockDir: string }>()
  * The second hold, in the workspace itself: SQLite's lock on an empty file.
  * It is the kernel's, so it dies with its holder and names no pid. One that
  * cannot be taken (a read-only checkout, a file system with no locks) is no
- * hold. Resolves to whether it waited.
+ * hold. `run.pid` beside it names its holder, for a vx its own task started
+ * with none of its variables. Resolves to whether it waited.
  */
 async function holdWorkspace(
   workspaceRoot: string,
@@ -401,24 +479,27 @@ async function holdWorkspace(
 ): Promise<boolean> {
   const dir = path.join(workspaceRoot, '.vx', 'tmp')
   const file = path.join(dir, 'run.lock')
+  const holderFile = path.join(dir, 'run.pid')
   let said = false
+  let asked = ''
   for (let waited = false; ; waited = true) {
     if (opts.signal?.aborted === true || workspaceHolds.has(file)) return waited
-    let db: Database | undefined
     try {
       if (!existsSync(file)) {
         mkdirSync(dir, { recursive: true })
         ignoreDir(dir)
       }
-      db = new Database(file)
-      db.exec('PRAGMA busy_timeout = 0')
-      db.exec('BEGIN EXCLUSIVE')
-      workspaceHolds.set(file, { db, lockDir })
+      workspaceHolds.set(file, { db: lockAlone(file), lockDir })
+      writeFileSync(holderFile, `${ownIdOf()}-0`)
       return waited
     } catch (err) {
-      db?.close()
       if ((err as { code?: string }).code !== 'SQLITE_BUSY') return waited
+      if (!waited && !locksWork(dir)) return waited
     }
+    const by = await readFile(holderFile, 'utf8').catch(() => '')
+    const h = by === asked ? null : holderNamed(by)
+    asked = by
+    if (h !== null && startedByTaskOf(h)) throw ownRunHolds('a task')
     if (!said && Date.now() - started >= SAY_AFTER_MS) {
       said = true
       ;(opts.wait ?? opts.log)('[vx] waiting for another vx run on this workspace to finish…')
@@ -437,6 +518,44 @@ function leaveWorkspace(lockDir: string): void {
 }
 
 /**
+ * A task's own process (`vx cache clean` in a task) would wait for the run
+ * that started it, which holds the lock, and its store, until that task ends.
+ */
+export function refuseInsideRun(workspaceRoot: string, dir?: string): void {
+  const outer = outerRun()
+  if (outer === undefined || runLockPath(outer.root, dir) !== runLockPath(workspaceRoot, dir))
+    return
+  throw insideRun(outer, 'on this workspace, which holds its run lock')
+}
+
+/** As `refuseInsideRun`, of a store that run holds: another worktree of the repository, or `--global`. */
+export async function refuseStoreOfOuterRun(stores: readonly string[]): Promise<void> {
+  const outer = outerRun()
+  if (outer === undefined || stores.length === 0) return
+  const ids = await repoIdsOf(outer.root)
+  const own = stores.find((s) => ids.includes(path.basename(s)))
+  if (own === undefined) return
+  // A run with a cache directory of its own holds no store.
+  const free = await holdStore(own, () => {}, 0)
+  if (free !== undefined) return free()
+  throw insideRun(outer, `that holds the cache store ${own}`)
+}
+
+/** The run one of whose tasks started this process, while it goes. */
+function outerRun(): { root: string; task: string } | undefined {
+  // Empty is unset: resolved, '' named the cwd.
+  const root = outerRunEnded() ? undefined : process.env[VX_RUN_WORKSPACE_ENV] || undefined
+  return root === undefined
+    ? undefined
+    : { root, task: process.env[VX_RUN_TASK_ENV] ?? '<unknown>' }
+}
+
+const insideRun = ({ task }: { task: string }, what: string): UserError =>
+  new UserError(
+    `this vx runs inside task ${task} of a vx run ${what} until it ends — run it before or after that run, not from one of its tasks`,
+  )
+
+/**
  * Take the workspace's run lock, waiting for a live holder in another
  * process to release it. Resolves to the release function; the caller
  * runs it on every exit path. It carries the lock's `path`, so a run's
@@ -448,17 +567,10 @@ export async function acquireRunLock(
 ): Promise<RunLockRelease> {
   const lockDir = `${runLockPath(workspaceRoot, opts.dir)}${opts.of === 'lock' ? '-lock' : ''}`
   const what = opts.of === 'lock' ? 'vx lock' : 'vx run'
-  // A task's own process (`vx cache clean` in a task) would wait for the
-  // run that started it, which holds the lock until that task ends.
-  // Empty is unset: resolved, '' named the cwd.
-  const outer = outerRunEnded() ? undefined : process.env[VX_RUN_WORKSPACE_ENV] || undefined
-  if (opts.of === undefined && outer !== undefined && runLockPath(outer, opts.dir) === lockDir) {
-    throw new UserError(
-      `this vx runs inside task ${process.env[VX_RUN_TASK_ENV] ?? '<unknown>'} of a vx run on this workspace, which holds its run lock until it ends — run it before or after that run, not from one of its tasks`,
-    )
-  }
+  if (opts.of === undefined) refuseInsideRun(workspaceRoot, opts.dir)
   const started = Date.now()
   let said = false
+  let asked = ''
   const release = async (): Promise<void> => {
     const left = (heldHere.get(lockDir) ?? 1) - 1
     if (left > 0) {
@@ -499,8 +611,13 @@ export async function acquireRunLock(
       if (entry !== null) {
         heldHere.set(lockDir, 1)
         takers.set(lockDir, entry)
-        if (opts.of === undefined && (await holdWorkspace(workspaceRoot, lockDir, started, opts)))
-          waited = true
+        try {
+          if (opts.of === undefined && (await holdWorkspace(workspaceRoot, lockDir, started, opts)))
+            waited = true
+        } catch (err) {
+          await release()
+          throw err
+        }
         return held()
       }
       h = await holder(lockDir)
@@ -518,6 +635,7 @@ export async function acquireRunLock(
         continue
       }
     } catch (err) {
+      if (err instanceof UserError) throw err
       // The lock lives in the temp directory; one that is missing or not
       // writable names its knob (a minimal image).
       const hint = isTmpdirRefusal(err) ? `; ${TMPDIR_HINT}` : ''
@@ -525,6 +643,10 @@ export async function acquireRunLock(
         `[vx] no ${opts.of === 'lock' ? "lock for this workspace's vx lock" : 'run lock for this workspace'} (${(err as Error).message}${hint}) — another ${what} on it at the same time may race this one`,
       )
       return Object.assign(async () => {}, { path: lockDir })
+    }
+    if (h !== null && h.entry !== asked) {
+      asked = h.entry
+      if (startedByTaskOf(h)) throw ownRunHolds('a task')
     }
     if (h !== null && !said && Date.now() - started >= SAY_AFTER_MS) {
       said = true

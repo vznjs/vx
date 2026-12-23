@@ -134,6 +134,11 @@ export interface RunContext {
   hashCache?: HashCache
   /** The run's `probesAfterWrites`, handed to every key this task takes. */
   probesAfterWrites?: ReadonlySet<string>
+  /**
+   * Late-probed tasks a remote holds under the key asked up front. Every writer
+   * below is folded in it, so the hit proves the answer (`addEarlyHits`).
+   */
+  earlyHeld?: Promise<ReadonlyMap<string, string>>
   /** What of vx's own environment the run masks, found once: absent, each task looks. */
   processSecrets?: () => ProcessSecrets
   /**

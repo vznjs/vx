@@ -1,7 +1,7 @@
 // The `inputs.runtime` commands of different tasks run side by side: a cached
 // run and a plan asked one project's, then the next one's, and waited for
 // their sum.
-import { mkdir, readFile, rm } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { existsSync } from 'node:fs'
 import { expect, it } from 'bun:test'
@@ -53,3 +53,53 @@ it('no more of them than the machine has cores', async () => {
     await rm(root, { recursive: true, force: true })
   }
 }, 60_000)
+
+it('packages that build on each other share an answer on a cached run, and a changed one still counts', async () => {
+  const root = await makeWorkspace({ prefix: 'vx-probes-chain-' })
+  try {
+    for (const i of [0, 1, 2, 3])
+      await addProject(root, `p${i}`, {
+        config: `export default { tasks: { build: { exec: { command: 'mkdir -p dist; cat ../../version > dist/o' },
+          dependsOn: ${i === 0 ? '[]' : `['p${i - 1}#build']`}, outputs: { files: ['dist/**'] }, cache: true,
+          inputs: { files: ['src/**'], workspaceRuntime: ['echo x >> asked; cat version'] } } } }`,
+        files: { 'src/a': `${i}\n` },
+      })
+    await writeFile(path.join(root, '.gitignore'), 'dist\nasked\n')
+    const run = async (version: string): Promise<number> => {
+      await writeFile(path.join(root, 'version'), version)
+      await rm(path.join(root, 'asked'), { force: true })
+      expect((await vx(root, ['run', 'build', '--all'])).code).toBe(0)
+      expect(await readFile(path.join(root, 'packages/p3/dist/o'), 'utf8')).toBe(version)
+      return (await readFile(path.join(root, 'asked'), 'utf8')).length / 2
+    }
+    await run('1')
+    await run('2')
+    expect(await run('2')).toBe(1)
+    expect(await run('1')).toBe(1)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}, 30_000)
+
+it('an uncached task that asks a tool the run restores is asked after the restore', async () => {
+  const root = await makeWorkspace({ prefix: 'vx-probes-uncached-' })
+  try {
+    await addProject(root, 'cli', {
+      config: `export default { tasks: { build: { exec: { command: 'mkdir -p dist; cp cli.sh dist/' },
+        inputs: { files: ['cli.sh'] }, outputs: { files: ['dist/**'] }, cache: true } } }`,
+      files: { 'cli.sh': 'echo 1\n' },
+    })
+    await addProject(root, 'app', {
+      config: `export default { tasks: { deploy: { exec: { command: 'true' }, dependsOn: ['cli#build'],
+        inputs: { files: ['src/**'], runtime: ['sh ../cli/dist/cli.sh'] } } } }`,
+      files: { 'src/a': 'a\n' },
+    })
+    await writeFile(path.join(root, '.gitignore'), 'dist\n')
+    for (let job = 0; job < 2; job++) {
+      await rm(path.join(root, 'packages/cli/dist'), { recursive: true, force: true })
+      expect((await vx(root, ['run', 'deploy', '--all'])).code).toBe(0)
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}, 30_000)

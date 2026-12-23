@@ -713,11 +713,12 @@ export class LocalHistoryProvider implements LocalHistory {
       .all(floor) as { at: number }[]
     const packed = from(
       `SELECT DISTINCT j.value ->> 0 AS project, j.value ->> 1 AS task, j.value ->> 2 AS hash, j.value ->> 3 AS def
-       FROM main.hit_keys k, json_each(k.keys) j WHERE k.id = (SELECT keys FROM main.run_hits WHERE first_id = ?)`,
+       FROM main.hit_keys k, json_each(k.keys) j WHERE k.id = (SELECT keys FROM main.run_hits WHERE first_id = ?)
+         AND (j.value ->> 0) || '#' || (j.value ->> 1) IN (SELECT value FROM json_each(?))`,
     )
     for (const { at } of lists) {
       if (unread.size === 0) break
-      add(packed.all(at) as ProducerRow[])
+      add(packed.all(at, JSON.stringify([...unread])) as ProducerRow[])
     }
     return [...out.values()]
   }

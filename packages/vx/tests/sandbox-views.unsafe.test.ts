@@ -17,6 +17,7 @@ import { dropViews, viewStage } from '@vzn/vx-sandbox/testing'
 import { type Box, makeBox } from './helpers/box.js'
 import { storesHome } from '../src/util/index.js'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
+import { gitIn } from './helpers/workspace.js'
 
 const available = await sandboxAvailable('sandbox view tests')
 
@@ -119,14 +120,14 @@ describe.skipIf(!available || process.platform !== 'linux')('many granted files'
   })
 
   // Each was mounted alone: 2,900 of them were refused by bwrap itself.
-  it('over 1 MB each are one mount where the whole folder is granted', async () => {
+  it('too large to copy are one mount where the whole folder is granted', async () => {
     const b = await box(many('img', 110, 'png'))
     for (let i = 0; i < 110; i++)
-      await Bun.$`truncate -s 1048577 ${path.join(b.dir, `img/m${i}.png`)}`.quiet()
+      await Bun.$`truncate -s 2097152 ${path.join(b.dir, `img/m${i}.png`)}`.quiet()
     const spy = spyOn(Bun, 'spawn')
     try {
       const r = await b.task('ls img | wc -l; wc -c < img/m3.png', { read: ['img/**/*.png'] })
-      expect([r.status, r.out]).toEqual(['success', '110\n1048577\n'])
+      expect([r.status, r.out]).toEqual(['success', '110\n2097152\n'])
       const line = spy.mock.calls
         .map((c) => JSON.stringify(c[0]))
         .find((c) => c.includes('bwrap') && c.includes(b.dir))
@@ -136,39 +137,76 @@ describe.skipIf(!available || process.platform !== 'linux')('many granted files'
     }
   })
 
-  // The folder is shown as it is, so what lands in it is seen: said, as a
-  // file no grant names.
-  it('are not joined by one made while the task runs', async () => {
+  // An editor's swap file, a bundler's temp file. Too large to copy, the
+  // folder is shown as it is, and the read of what lands in it is said.
+  it.each([
+    ['small', 0, 'late.txt', ['success', '120\n', 0]],
+    // A source saved meanwhile: the grant's pattern matches it.
+    ['small', 0, 'late.js', ['success', '120\n', 0]],
+    ['too large to copy', 200 << 20, 'late.txt', ['failed', '121\n', 1]],
+  ])('%s (%d) are not joined by %s, made while the task runs', async (_, size, late, want) => {
     const b = await box(many('src', 120))
+    if (size > 0) truncateSync(path.join(b.dir, 'src/m3.js'), size)
     const run = b.task(
-      'touch out/up; until [ -e out/made ]; do sleep 0.02; done; cat src/m1.js src/late.txt || true',
+      'touch out/up; until [ -e out/made ]; do sleep 0.02; done; ls src | wc -l; cat src/* >/dev/null',
       { read: ['src/**/*.js'], write: ['out/'] },
     )
     for (let i = 0; i < 400 && !existsSync(path.join(b.dir, 'out/up')); i++) await Bun.sleep(20)
-    await Bun.write(path.join(b.dir, 'src/late.txt'), 'late\n')
+    await Bun.write(path.join(b.dir, 'src', late), 'late\n')
     await Bun.write(path.join(b.dir, 'out/made'), '')
     const r = await run
-    expect([r.status, r.lines.length, r.lines[0]?.includes('late.txt')]).toEqual([
-      'failed',
-      1,
-      true,
-    ])
+    expect([r.status, r.out, r.lines.filter((l) => l.includes(late)).length]).toEqual(want)
+  })
+
+  // Refused as an input no grant covers, though the pattern names it.
+  it('may lose one after the inputs are listed: the task runs, unsaved', async () => {
+    const build = {
+      exec: { command: 'touch up; until [ -e go ]; do sleep 0.02; done' },
+      inputs: { files: ['*.ts'] },
+      outputs: { files: [] },
+      cache: true,
+    }
+    const config = `export default ${JSON.stringify({ tasks: { build } })}`
+    const lib = { config, files: { 'a.ts': '' } }
+    const b = await box(many('src', 3), { lib })
+    const git = gitIn(b.root)
+    git('add', '-A')
+    git('commit', '-qm', 'i')
+    const at = (file: string): string => path.join(b.root, 'packages/lib', file)
+    const run = b.task(
+      'cat src/*.js > out/all',
+      { read: ['src/**/*.js'], write: ['out/'] },
+      {
+        task: {
+          dependsOn: ['lib#build'],
+          inputs: { files: ['src/**'] },
+          outputs: { files: ['out/**'] },
+          cache: true,
+        },
+      },
+    )
+    for (let i = 0; i < 400 && !existsSync(at('up')); i++) await Bun.sleep(20)
+    await rm(path.join(b.dir, 'src/m1.js'))
+    await Bun.write(at('go'), '')
+    const r = await run
+    expect([r.status, r.lines]).toEqual(['success', []])
+    expect(r.said).toContain('changed after its key was taken')
   })
 
   // Past 500 mounts the rest was copied, whatever its size: 383 MB a task.
   it('of 2 MB each beside one not granted are mounted, not copied', async () => {
-    const b = await box({ ...many('img', 560, 'png'), 'img/notes.md': 'no\n' })
-    for (let i = 0; i < 560; i++) truncateSync(path.join(b.dir, `img/m${i}.png`), 2 << 20)
+    const b = await box({ ...many('img', 600, 'png'), 'img/notes.md': 'no\n' })
+    for (let i = 0; i < 600; i++) truncateSync(path.join(b.dir, `img/m${i}.png`), 2 << 20)
     const spy = spyOn(Bun, 'spawn')
     try {
       const r = await b.task('ls img | wc -l', { read: ['img/**/*.png'] })
-      expect([r.status, r.out]).toEqual(['success', '560\n'])
+      expect([r.status, r.out]).toEqual(['success', '600\n'])
       const line = spy.mock.calls
         .map((c) => JSON.stringify(c[0]))
         .find((c) => c.includes('bwrap') && c.includes(b.dir))!
       const args = /--args-file (\S+)/.exec(line)?.[1]
       expect(args).toBeUndefined()
-      expect(boundIn(line, path.join(b.dir, 'img')).length).toBeGreaterThanOrEqual(528)
+      expect(boundIn(line, path.join(b.dir, 'img')).length).toBeGreaterThanOrEqual(536)
     } finally {
       spy.mockRestore()
     }

@@ -149,7 +149,6 @@
   "watch-restored-output.test.ts": 15698,
   "watch-root-scope.test.ts": 6527,
   "watch-rules.test.ts": 2978,
-  "watch-sandbox-placeholder.test.ts": 272,
   "watch-server-blame.test.ts": 1963,
   "watch-server-boot-writes.test.ts": 19389,
   "watch-server-kept.test.ts": 6846,

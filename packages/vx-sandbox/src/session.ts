@@ -35,6 +35,7 @@ import {
   taskTmpdir,
 } from './tmp.js'
 import { hostBridges, closeTaskNet } from './bridges.js'
+import { machineProxy, sayUnusableProxy } from './machine-proxy.js'
 import { followLog, stopLog } from './mac-log.js'
 import { forgetTraceProbes, takeLogRecord } from './trace.js'
 import { sandboxHost } from '@vzn/vx'
@@ -847,6 +848,8 @@ export async function initSandbox(own?: SessionNeeds): Promise<void> {
   assertDomains(NetworkConfigSchema, opts.allowedDomains ?? [], opts.deniedDomains ?? [])
   scopedDenyScan = process.platform === 'linux' && canScopeDenyScan(process.cwd())
   const applyPath = await applySeccompPath()
+  const parentProxy = machineProxy()
+  if ((opts.allowedDomains ?? []).length > 0) sayUnusableProxy()
   const config: Parameters<typeof SandboxManager.initialize>[0] = {
     network: {
       allowedDomains: [...(opts.allowedDomains ?? [])],
@@ -854,6 +857,7 @@ export async function initSandbox(own?: SessionNeeds): Promise<void> {
       // refusing the union denied one task's host to every task.
       deniedDomains: [],
       ...(opts.allowAllUnixSockets === true ? { allowAllUnixSockets: true } : {}),
+      ...(parentProxy === undefined ? {} : { parentProxy }),
     },
     filesystem: { denyRead: [], allowWrite: [], denyWrite: [] },
     ...linuxToolPaths(),

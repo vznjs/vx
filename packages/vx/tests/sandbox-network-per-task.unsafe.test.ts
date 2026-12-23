@@ -4,6 +4,11 @@
 import { rm } from 'node:fs/promises'
 import { realpathSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { machineProxy, resetSandbox, sayUnusableProxy } from '@vzn/vx-sandbox/testing'
+import { onNotice } from '../src/util/index.js'
+import { makeBox } from './helpers/box.js'
 import { run } from './helpers/orchestrator.js'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
@@ -102,5 +107,75 @@ describe.skipIf(!available)('a network grant', () => {
       'failed',
       ['deny network-outbound b.example.com:443 (host is on the deny list)'],
     ])
+  })
+})
+
+describe('the proxy this machine sits behind', () => {
+  it.each([
+    [{ ALL_PROXY: 'http://p:1' }, { http: 'http://p:1', https: 'http://p:1' }],
+    [{ all_proxy: 'p:1' }, { http: 'http://p:1', https: 'http://p:1' }],
+    [{ ALL_PROXY: 'http://p:1', HTTP_PROXY: 'http://q:1' }, { https: 'http://p:1' }],
+    [{ ALL_PROXY: 'http://p:1', http_proxy: 'q:1', https_proxy: 'q:1' }, undefined],
+    [{ ALL_PROXY: 'socks5h://p:1', HTTP_PROXY: 'http://q:1' }, undefined],
+    [{ HTTPS_PROXY: 'http://q:1' }, undefined],
+    [
+      { ALL_PROXY: 'http://p:1', HTTP_PROXY: 'socks5://q:1', HTTPS_PROXY: 'q:1' },
+      { http: 'http://p:1' },
+    ],
+    [
+      { ALL_PROXY: 'socks5://q:1', all_proxy: 'http://p:1', http_proxy: 'q:1' },
+      { https: 'http://p:1' },
+    ],
+  ])('%j adds %j', (env, add) => {
+    expect(machineProxy(env)).toEqual(add)
+  })
+
+  it('is said once when it is SOCKS alone', () => {
+    const said: string[] = []
+    const back = onNotice((n) => said.push(n.text))
+    try {
+      sayUnusableProxy({})
+      sayUnusableProxy({ ALL_PROXY: 'socks5://p:1', HTTPS_PROXY: 'http://q:1' })
+      expect(said).toEqual([])
+      for (let i = 0; i < 2; i++) sayUnusableProxy({ all_proxy: 'socks5h://me:pw@p:1' })
+      expect(said).toEqual([
+        "[vx] sandbox: all_proxy names a socks5h proxy, which the sandbox cannot use, so a sandboxed task's granted hosts are reached without it. Set HTTPS_PROXY to an HTTP proxy.\n",
+      ])
+    } finally {
+      back()
+    }
+  })
+
+  // Only the proxy knows the name: the client got "Bad Gateway".
+  it.skipIf(!available)('is used when ALL_PROXY alone names it', async () => {
+    const asked: string[] = []
+    const proxy = http.createServer((q, r) => {
+      asked.push(q.url!)
+      r.end('through\n')
+    })
+    await new Promise<void>((r) => proxy.listen(0, '127.0.0.1', r))
+    const names = Object.keys(process.env).filter((n) => /^(https?|all|no)_proxy$/i.test(n))
+    const before = Object.fromEntries(names.map((n) => [n, process.env[n]]))
+    for (const n of names) delete process.env[n]
+    process.env['ALL_PROXY'] = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`
+    // The runtime reads it as it starts, and the check above started it.
+    await resetSandbox()
+    const b = await makeBox()
+    try {
+      const r = await b.task('curl -sS -m 5 http://registry.corp.test:8080/x', {
+        network: ['registry.corp.test:8080'],
+      })
+      expect([r.status, r.out, asked]).toEqual([
+        'success',
+        'through\n',
+        ['http://registry.corp.test:8080/x'],
+      ])
+    } finally {
+      delete process.env['ALL_PROXY']
+      Object.assign(process.env, before)
+      await resetSandbox()
+      proxy.close()
+      await rm(b.root, { recursive: true, force: true })
+    }
   })
 })

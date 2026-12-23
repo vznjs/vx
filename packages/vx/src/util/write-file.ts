@@ -345,10 +345,12 @@ function exchanged(from: string, to: string): boolean {
  * Rename a file over the one standing at `to`. ext4 writes the incoming
  * file's data out when a rename replaces a file (`auto_da_alloc`), ~0.2 ms
  * each: 8,000 restored files took 1.5 s of a 1.9 s hit. The two are swapped
- * instead, as atomically, and the old one removed.
+ * instead, as atomically, and the old one removed. `to` is named first: a
+ * watcher hears both names of a swap in turn, and the other way round its last
+ * word on `to` was "moved away", so it dropped the file and read it no more.
  */
 export async function renameOver(from: string, to: string): Promise<void> {
-  if (exchanged(from, to)) {
+  if (exchanged(to, from)) {
     try {
       await unlink(from)
       return

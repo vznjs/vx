@@ -11,12 +11,12 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
-import { behindLink, setLinkBounds } from '../src/cache/index.js'
+import { behindLink, readLinksOnce, setLinkBounds } from '../src/cache/index.js'
 import { declaresInput } from '../src/cache/inputs.js'
 import type { TaskConfig } from '../src/config.js'
 import type { RunSummary } from '../src/orchestrator/index.js'
 import type { Logger } from '../src/report/index.js'
-import { run } from './helpers/orchestrator.js'
+import { planRun, run } from './helpers/orchestrator.js'
 import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'
 
 const TIMEOUT = 30_000
@@ -1230,3 +1230,155 @@ it("each project a chain folds is made real once, however many tasks' links ask"
     reals.mockRestore()
   }
 })
+
+/** Packages that link `shared`, each with its own outputs, and one inside it. */
+async function sharers(outputs: readonly (readonly string[])[]): Promise<string[]> {
+  await mkdir(path.join(root, 'shared', 'd', 'inner'), { recursive: true })
+  await writeFile(path.join(root, 'shared', 'd', 'y.js'), 'Y\n')
+  await writeFile(path.join(root, 'shared', 'd', 'inner', 'z.txt'), 'Z\n')
+  const dirs = await Promise.all(
+    outputs.map(async (_, i) => {
+      const dir = path.join(root, 'packages', `p${i}`)
+      await mkdir(dir, { recursive: true })
+      await symlink('../../shared', path.join(dir, 'gen'))
+      return dir
+    }),
+  )
+  return dirs
+}
+
+const readsOf = (dir: string): { digest: (f: string) => Promise<string>; asked: string[] } => {
+  const asked: string[] = []
+  return {
+    asked,
+    digest: async (f) => {
+      asked.push(path.relative(dir, f))
+      return fs.lstatSync(f).isSymbolicLink()
+        ? `120000:${fs.readlinkSync(f)}`
+        : fs.readFileSync(f, 'utf8')
+    },
+  }
+}
+
+it('up-front keys read a folder many packages link once', async () => {
+  const dirs = await sharers(Array.from({ length: 20 }, () => ['dist/**']))
+  bound(
+    dirs,
+    dirs.map(() => ['dist/**']),
+    [],
+  )
+  const { asked, digest } = readsOf(fs.realpathSync(root))
+  const lists = spyOn(fs, 'readdirSync')
+  const done = readLinksOnce(root)
+  try {
+    const keys = await Promise.all(
+      dirs.map((d, i) => behindLink(path.join(d, 'gen'), digest, String(i))),
+    )
+    expect(new Set(keys).size).toBe(1)
+    expect(asked.toSorted()).toEqual(['shared/d/inner/z.txt', 'shared/d/y.js', 'shared/x.txt'])
+    expect(lists.mock.calls.length).toBe(3)
+    // Read for good, an edit once tasks run would key the old bytes.
+    done()
+    await writeFile(path.join(root, 'shared', 'x.txt'), 'V2\n')
+    expect(await behindLink(path.join(dirs[0]!, 'gen'), digest, '0')).not.toBe(keys[0]!)
+  } finally {
+    done()
+    lists.mockRestore()
+  }
+})
+
+it(
+  'a run with nothing to do and its plan list a folder many packages link once',
+  async () => {
+    const config = `export default { tasks: { build: { exec: { command: 'echo 1 > out.txt' },
+      inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] }, cache: true } } }`
+    for (let i = 0; i < 12; i++) {
+      const dir = await addProject(root, `k${i}`, { config })
+      await mkdir(path.join(dir, 'src'), { recursive: true })
+      await symlink('../../../shared', path.join(dir, 'src', 'shared'))
+    }
+    commit('one')
+    const opts = { cwd: root, tasks: ['build'], log: logger }
+    await run(opts)
+    const shared = fs.realpathSync(path.join(root, 'shared'))
+    const lists = spyOn(fs, 'readdirSync')
+    const listed = (): number => lists.mock.calls.filter(([p]) => p === shared).length
+    try {
+      const warm = await run(opts)
+      expect(warm.outcomes.every((o) => o.status !== 'success')).toBe(true)
+      expect(listed()).toBe(1)
+      lists.mockClear()
+      await planRun(opts)
+      expect(listed()).toBe(1)
+    } finally {
+      lists.mockRestore()
+    }
+    // One edit behind it is an edit to each.
+    await writeFile(path.join(root, 'shared', 'x.txt'), 'V2\n')
+    expect((await run(opts)).outcomes.every((o) => o.status === 'success')).toBe(true)
+  },
+  TIMEOUT,
+)
+
+it.each([
+  ['nothing left out', false, []],
+  ['a link in the folder', true, []],
+  ['a project in the folder', false, ['shared/d/inner']],
+  ['the folder in a project', false, ['shared']],
+])('a shared read keys as each task reads for itself: %s', async (_name, inside, projects) => {
+  // What a task leaves out behind the link is its own.
+  const outputs = [
+    ['dist/**'],
+    ['gen/**/*.js'],
+    ['gen/d'],
+    ['./gen/d/**', '!gen/d/inner/**'],
+    ['{dist,gen/d}/**'],
+    ['**/*.txt'],
+    ['gen'],
+    ['dist/**'],
+  ]
+  const dirs = await sharers(outputs)
+  if (inside) await symlink('d/y.js', path.join(root, 'shared', 'l'))
+  bound(dirs, outputs, projects)
+  const { digest } = readsOf(root)
+  const keysNow = (): Promise<string[]> =>
+    Promise.all(dirs.map((d, i) => behindLink(path.join(d, 'gen'), digest, String(i))))
+  const alone = await keysNow()
+  const done = readLinksOnce(root)
+  try {
+    expect(await keysNow()).toEqual(alone)
+  } finally {
+    done()
+  }
+  expect(alone[0]).toBe(alone.at(-1)!)
+  expect(new Set(alone).size).toBeGreaterThan(2)
+})
+
+/** Bounds of one task a package; `projects` are folders another project holds, its files declared. */
+function bound(
+  dirs: readonly string[],
+  outputs: readonly (readonly string[])[],
+  projects: readonly string[],
+): void {
+  const others = projects.map((p) => path.join(root, p))
+  setLinkBounds(
+    root,
+    [...dirs, ...others].map((dir) => ({ name: path.basename(dir), dir })),
+    (id) => {
+      const other = id.startsWith('other')
+      return {
+        projectDir: other ? others[Number(id.slice(5))]! : dirs[Number(id)]!,
+        deps: other ? [] : others.map((_, i) => `other${i}`),
+        order: [],
+        defaultBuild: false,
+        config: other
+          ? { inputs: { files: ['inner/**', 'z.txt'] } }
+          : {
+              // Named by the workspace alone, a link has no project boundary.
+              inputs: { files: [], workspaceFiles: ['packages/**'] },
+              outputs: { files: outputs[Number(id)]! },
+            },
+      }
+    },
+  )
+}

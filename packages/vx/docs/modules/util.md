@@ -730,9 +730,15 @@ export const DOT_VX_GITATTRIBUTES =
 export function normalizeGlob(glob: string): string
 export function normalizeBunGlob(glob: string): string
 export function staticPrefix(glob: string): string
+export function mayWriteIn(glob: string, rel: string): boolean // may output `glob` leave a file in folder `rel`, both from the root
 export function grantPrefix(glob: string): string
 export function wholeSubtreePrefixes(globs: readonly string[]): string[] | null
 export function outputDirPrefixes(globs: readonly string[]): string[] | null
+export function outputTreePrefixes(
+  outputs: readonly string[],
+  wsOutputs: readonly string[],
+  wsPrefix: string,
+): string[] | null
 export function asTrees(patterns: readonly string[]): string[]
 // An output list's positive globs and what its `!` entries take back, and
 // the matcher that honours both: a `!` glob compiled as-is is Bun.Glob's own
@@ -845,6 +851,9 @@ that expands the grant sees a wildcard.
   glob as the tree under its static prefix, a root-anchored one
   (`**/dist/**`) as the whole project `''`; `null` when one leaves the
   project. Behind the warm hit's directory proof.
+- `outputTreePrefixes(outputs, wsOutputs, wsPrefix)` — those, and a task's
+  root outputs under `wsPrefix`. Of the latter whole subtrees and literals
+  only: a wildcard's folder may be shared by every project.
 - `asTrees(patterns)` — a literal entry is the file OR its whole tree, so
   every literal compiles to itself plus `<path>/**`. It lives here, not
   beside the resolver, because it is not only the resolver's rule: it
@@ -2136,7 +2145,9 @@ export function relayedCopy(signal: string, earlier: string | undefined): boolea
   same stop (a shell's job has a group of its own), and its arguments end
   with vx's, so it ran vx for its own command line (`bun vx run build`).
   The copy took 0.2 ms; a person's second Ctrl-C comes a key press later,
-  so it still means "now"; so does a different signal.
+  so it still means "now"; so does a different signal. A parent that passed
+  the stop on and left at once is gone when the copy arrives: vx has
+  another parent than at its start, and the copy counts too.
 
 ### Tests
 
@@ -2252,6 +2263,8 @@ export async function checkIgnore(
   paths: readonly string[],
   tracked?: () => Promise<Iterable<string> | null>,
 ): Promise<Set<string> | null>
+/** The `.gitignore` rule that ignores `at` in `checkIgnoreSync`'s answer. */
+export const gitignoreRuleOf: (answer: ReadonlySet<string>, at: string) => string | undefined
 export function checkIgnoreSync(
   cwd: string,
   paths: readonly string[],
@@ -2279,6 +2292,7 @@ export function ignoredByGlobs(
   root: string,
   files: readonly { readonly path: string }[],
 ): [abs: string, rel: string, glob: string][]
+export const gitignoreRuleOf: (answer: ReadonlySet<string>, at: string) => string | undefined
 export function ignoredInputLine(task: string, rel: string, glob: string): string
 ```
 
@@ -2469,21 +2483,6 @@ export function refuseForeignCacheDir(cacheDir: string, workspaceRoot: string | 
 the run and by the clear"): neither an index nor `compiled/` appears
 where the link leads, and the clear deletes nothing there.
 
-## `src/util/placeholders.ts` — the write-grant placeholders this process made
-
-The empty files the sandbox makes for a task's write grants
-(`sandbox/request.ts` notes and forgets them). Here, not in sandbox/, so
-a restore (`cache/`) can tell one from an empty output it keeps in place.
-
-### Public surface
-
-```ts
-export function notePlaceholder(abs: string, mtimeMs: number): void
-export function forgetPlaceholder(abs: string): void
-// Whether `abs` is a placeholder this process made, as made or swept: neither vx watch nor another task's key re-check reads it as an edit
-export function isPlaceholder(abs: string): boolean
-```
-
 ## `util/cgroup.ts` — the machine as this process may use it
 
 Inside a container `navigator.hardwareConcurrency` and `os.totalmem()`
@@ -2585,6 +2584,25 @@ and one decimal of precision below 10 of any unit but PB. Powers of 1024.
 table above is the function's output row for row
 (`tests/module-shape-drift.test.ts`).
 
+## `src/util/run-clock.ts` — a clock that stops with vx
+
+### Purpose
+
+The time vx spends stopped (Ctrl-Z) is no time a task ran, nor a remote's
+silence: a pull going on after `fg` was given up and its task built again.
+
+### Public surface
+
+```ts
+export function markStopped(stopped: boolean): void // Ctrl-Z, fg
+export function runTime(): number // performance.now() less the time stopped
+export function afterRunTime(ms: number, fn: () => void): { clear: () => void }
+```
+
+### Tests
+
+`tests/runner.test.ts`, `tests/layered-cache.test.ts`.
+
 ## `src/util/umask.ts` — the mode a restore gives
 
 ### Purpose
@@ -2600,6 +2618,7 @@ call.
 ### Public surface
 
 ```ts
+export const LAID_DATE_S: number // 1980-01-02 in seconds: the date of a committed output put back for a command to start from, older than any source and new enough for a zip
 // The umask now, never set to read it on Linux.
 export function peekUmask(): number
 export function readUmask(): void

@@ -380,6 +380,11 @@ export function metrics(s: Scenario, sched: Schedule): Metrics {
   }
 }
 
+/** `sched` with task `from` named `to`, on the worker it had. */
+export function renamed(sched: Schedule, from: string, to: string): Schedule {
+  return { ...sched, slots: sched.slots.map((x) => (x.id === from ? { ...x, id: to } : x)) }
+}
+
 const sec = (ms: number): string => `${(ms / 1000).toFixed(1)} s`
 
 /**

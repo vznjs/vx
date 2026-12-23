@@ -10,7 +10,7 @@ import type { CacheKeyInput } from './layer.js'
 // heals itself and needs no bump. A release needs none: its version is in
 // the key. A source checkout's version never moves, so this is what parts
 // two commits there.
-export const CACHE_VERSION = 'vx-cache-v57'
+export const CACHE_VERSION = 'vx-cache-v58'
 
 /**
  * The digest folded for an input gone between enumeration and hash (a `clean`

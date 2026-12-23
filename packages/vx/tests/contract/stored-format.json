@@ -1,7 +1,9 @@
 {
   "index": {
-    "version": "v62",
+    "version": "v63",
     "layout": [
+      "CREATE INDEX entries_unswept ON entries(hash) WHERE unswept IS NOT NULL",
+      "",
       "CREATE INDEX invocations_branch  ON invocations(branch)",
       "",
       "CREATE INDEX invocations_ci      ON invocations(ci)",
@@ -55,7 +57,8 @@
       "accessed_at  INTEGER NOT NULL,",
       "cpu_ms         INTEGER,",
       "peak_rss_bytes INTEGER,",
-      "run_id         TEXT",
+      "run_id         TEXT,",
+      "unswept        TEXT",
       ")",
       "",
       "CREATE TABLE entry_inputs (",
@@ -313,7 +316,7 @@
     ]
   },
   "artifact": {
-    "version": "vx-cache-v57",
+    "version": "vx-cache-v58",
     "layout": {
       "entries": [
         {

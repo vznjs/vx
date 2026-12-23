@@ -3,7 +3,15 @@
 
 import { read, report } from '../report.ts'
 import { projectOf, SIZES, starter, worker, type Scenario, type SimTask } from '../scenario.ts'
-import { cannotRun, metrics, place, type Lane, type Metrics, type Schedule } from '../schedule.ts'
+import {
+  cannotRun,
+  metrics,
+  place,
+  renamed,
+  type Lane,
+  type Metrics,
+  type Schedule,
+} from '../schedule.ts'
 import { colors, renderGraph, type Selection } from './graph.ts'
 import { renderTimeline } from './timeline.ts'
 
@@ -147,6 +155,8 @@ function renameTask(from: string, to: string): void {
       deps: t.deps.map((d) => (d === from ? to : d)),
     })),
   })
+  // After `set`, whose undo keeps the old name.
+  if (st.mine !== undefined) st.mine = renamed(st.mine, from, to)
 }
 
 function addTask(project: string): void {
@@ -223,6 +233,8 @@ let search = new AbortController()
 function schedulePlay(): void {
   clearTimeout(timer)
   search.abort()
+  // An answer still coming is for the scenario before this edit.
+  seq++
   timer = setTimeout(() => void plan(), 150)
 }
 

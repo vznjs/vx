@@ -1,7 +1,7 @@
 // Linux reports a refused `openat` with its flags, and the parse dropped
 // them: the fix judged read or write by whether the host had the file, so
 // `cat optional.cfg 2>/dev/null` suggested a WRITE grant, and applying it
-// made vx create an empty placeholder there (2026-11-06).
+// made vx create an empty file there (2026-11-06).
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'

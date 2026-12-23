@@ -11,7 +11,7 @@
 // 143 and left it running under init. The registries it reads stay with `run()`, which hands
 // them to the runner around every spawn.
 
-import { writeSync } from 'node:fs'
+import { fstatSync, readFileSync, statSync, writeSync } from 'node:fs'
 import { signalExitCode } from '../exec/index.js'
 import {
   claimExitForSignal,
@@ -23,11 +23,12 @@ import {
   settleWithin,
   stopActedOn,
   awaitedStageHooks,
+  ciProvider,
+  markStopped,
 } from '../util/index.js'
 import {
   holdGroups,
   killTree,
-  markStopped,
   pauseTree,
   restoreTerminalModes,
   untilGroupsGone,
@@ -222,6 +223,73 @@ export interface SignalForwarding {
   remove(): void
 }
 
+const SHELL_LOOK_MS = 200
+
+/**
+ * Calls `gone` once a process above vx has ended, under `CI`: its runner
+ * signals a step's shell alone (GitHub: SIGINT, SIGTERM 7.5 s later, the kill
+ * 2.5 s after that), bash passes neither on, and vx ran on to the kill with
+ * nothing uploaded and no failure's output said. A step's `vx run … &` is
+ * meant to outlive its shell: SIGINT ignored, or, below a package manager
+ * (Node resets it), the /dev/null a shell gives it as stdin. So is a vx that
+ * leads a process group of its own (`set -m`, a new session): a step's shell
+ * has no job control.
+ */
+function onShellGone(gone: () => void): () => void {
+  if (ciProvider() === null || startedIgnoring('SIGINT') || readsNothing() || leadsGroup())
+    return () => {}
+  const parent = process.ppid
+  // Each one above: a package manager between vx and the shell outlives it too.
+  const above: number[] = []
+  for (let pid = parent; pid > 1; pid = parentOf(pid)) above.push(pid)
+  // Started by a container's first process: when that ends, so does vx.
+  if (above.length === 0) return () => {}
+  const timer = setInterval(() => {
+    if (process.ppid === parent && above.every(lives)) return
+    clearInterval(timer)
+    gone()
+  }, SHELL_LOOK_MS)
+  timer.unref()
+  return () => clearInterval(timer)
+}
+
+/** A group of this process's own number exists only where it leads one. */
+function leadsGroup(): boolean {
+  try {
+    process.kill(-process.pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function readsNothing(): boolean {
+  try {
+    const st = fstatSync(0)
+    return st.isCharacterDevice() && st.rdev === statSync('/dev/null').rdev
+  } catch {
+    return false // quiet: closed
+  }
+}
+
+const lives = (pid: number): boolean => {
+  try {
+    return process.kill(pid, 0)
+  } catch (err) {
+    return (err as { code?: string }).code === 'EPERM'
+  }
+}
+
+/** The parent of `pid`; 0 where /proc does not say (a Mac: vx's own parent alone is watched). */
+function parentOf(pid: number): number {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
+    return Number(stat.slice(stat.lastIndexOf(')') + 4).split(' ')[0])
+  } catch {
+    return 0 // quiet: gone, or no /proc
+  }
+}
+
 /** The children of each run in flight whose caller owns the signals (`handleSignals: false`). */
 const unowned = new Set<() => Iterable<Child>>()
 
@@ -280,6 +348,8 @@ export function forwardSignals(args: {
    * the signal's code rather than dying of the signal.
    */
   handsTerminal?: boolean
+  /** Stop, as on a SIGTERM, when the CI step's shell that started vx is gone. */
+  withShell?: boolean
   /** The run's held signals: taken over here, and one already heard replayed. */
   held?: HeldSignals | undefined
   /** In-flight children; the runner adds and removes each around its spawn. */
@@ -350,6 +420,13 @@ export function forwardSignals(args: {
     process.on('SIGTERM', onSigterm)
     if (!startedIgnoring('SIGHUP')) process.on('SIGHUP', onSighup)
   }
+  const unwatch =
+    args.enabled && args.withShell === true
+      ? onShellGone(() => {
+          // The signal that ended the shell reached vx too: one stop, not a second.
+          if (stopping === undefined) onSignal('SIGTERM')
+        })
+      : undefined
   // After this module's own listeners are on, so no signal finds none.
   const heard = args.held?.takeOver()
   if (heard !== undefined) onSignal(heard)
@@ -358,6 +435,7 @@ export function forwardSignals(args: {
       process.off('SIGINT', onSigint)
       process.off('SIGTERM', onSigterm)
       process.off('SIGHUP', onSighup)
+      unwatch?.()
       suspends?.()
       unowned.delete(everyChild)
     },

@@ -3,7 +3,7 @@
 // as the last cycle that ran it left it.
 
 import path from 'node:path'
-import { keepsOutcome, keptByKey } from '../orchestrator/index.js'
+import { keepsOutcome, keptByKey, noteStood } from '../orchestrator/index.js'
 import type { TaskOutcome } from '../graph/index.js'
 
 export class KeptResults {
@@ -12,8 +12,10 @@ export class KeptResults {
   /** A cycle's outcomes: each one that may stand replaces the last, any other drops it. */
   record(outcomes: readonly TaskOutcome[]): void {
     for (const o of outcomes) {
-      if (keepsOutcome(o)) this.last.set(o.node.id, o)
-      else this.last.delete(o.node.id)
+      if (keepsOutcome(o)) {
+        noteStood(o)
+        this.last.set(o.node.id, o)
+      } else this.last.delete(o.node.id)
     }
   }
 

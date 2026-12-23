@@ -7,10 +7,11 @@
 // under a green run (turborepo#13788, item 743). Every row here failed on
 // the tree before the fix.
 
-import { readFile, rm, writeFile } from 'node:fs/promises'
+import { readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { Cache, GitFilesCache } from '../src/cache/index.js'
+import { populateGitFilesCache } from '../src/cache/git-inputs.js'
 import { localExecutor } from '../src/orchestrator/local-executor.js'
 import type { TaskExecutor } from '../src/exec/index.js'
 import type { TaskNode } from '../src/graph/index.js'
@@ -192,6 +193,51 @@ describe('the run-start facts a producer can contradict, each one', () => {
   )
 })
 
+// Kept while nothing under a declaration's own folders moved, the listing of
+// the whole repository is not taken again after each uncached command.
+describe('the workspace listing after an uncached command in one project', () => {
+  const said = (cache: GitFilesCache, ...heads: string[]) =>
+    cache.snapshotFor(root, [], undefined, heads)?.filter((f) => heads.some((h) => f.startsWith(h)))
+
+  it('stands for root files no write reached, and for no others', async () => {
+    const dir = await addProject(root, 'app', { files: { 'a.txt': 'a' } })
+    await Bun.write(path.join(root, 'base.json'), '{}')
+    await Bun.write(path.join(root, 'shared', 'deep', 'x.json'), '{}')
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.env\n')
+    await writeFile(path.join(root, '.env'), 'A=1')
+    await symlink('packages/app', path.join(root, 'link'))
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'init')
+    await Bun.sleep(80)
+    const fresh = async (): Promise<GitFilesCache> => {
+      const cache = new GitFilesCache()
+      await populateGitFilesCache(root, [dir], cache, true)
+      cache.invalidateWorkspacePartition(dir)
+      return cache
+    }
+    let cache = await fresh()
+    expect(cache.oidsFor(root)).toBeUndefined()
+    for (const head of ['base.json', 'shared', 'shared/deep', '.env', 'absent.json'])
+      expect(said(cache, head), head).toBeDefined()
+    expect(said(cache, 'shared')).toEqual(['shared/deep/x.json'])
+    for (const head of ['packages', 'packages/app', 'packages/app/a.txt', 'link/a.txt'])
+      expect(said(cache, 'base.json', head), head).toBeUndefined()
+    expect(cache.snapshotFor(root, [])).toBeUndefined()
+    // An edit is each file's own to say, not the listing's.
+    await writeFile(path.join(root, 'base.json'), '{"a":1}')
+    cache = await fresh()
+    await writeFile(path.join(root, 'base.json'), '{"a":2}')
+    expect(said(cache, 'base.json')).toEqual(['base.json'])
+    // What a later command added is not in it.
+    await writeFile(path.join(root, 'absent.json'), '{}')
+    await writeFile(path.join(root, 'shared', 'deep', 'y.json'), '{}')
+    cache.invalidateWorkspacePartition(dir)
+    for (const head of ['absent.json', 'shared', 'shared/deep'])
+      expect(said(cache, head), head).toBeUndefined()
+    expect(said(cache, 'base.json')).toBeDefined()
+  })
+})
+
 describe('execute-task drops what the command may have written, and nothing else', () => {
   const OTHER = '/elsewhere/lib'
 
@@ -245,15 +291,17 @@ describe('execute-task drops what the command may have written, and nothing else
       })
       for (const child of persistentRegistry.values()) child.kill()
       const name = (p: string) => (p === dir ? 'app' : p === OTHER ? 'other' : 'workspace')
-      // A partition's index OIDs go with it, never outlive it.
-      expect([dir, OTHER, root].filter((p) => git.oidsFor(p) !== undefined)).toEqual(
-        [dir, OTHER, root].filter((p) => git.has(p)),
+      // What each still says of files in the project the command ran in.
+      const kept = [dir, OTHER, root].filter(
+        (p) => git.snapshotFor(p, [], undefined, ['packages/app/x']) !== undefined,
       )
+      // A partition's index OIDs go with it, never outlive it.
+      expect([dir, OTHER, root].filter((p) => git.oidsFor(p) !== undefined)).toEqual(kept)
       // What the task said rides the result, so a drop names its reason:
       // the cached control dropped both on macOS CI twice with no word of
       // which input it judged moved (M-3).
       return {
-        partitions: [...git.keys()].map(name).sort(),
+        partitions: kept.map(name).sort(),
         ...(said.length > 0 ? { said } : {}),
       }
     } finally {

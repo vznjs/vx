@@ -35,6 +35,7 @@ import path from 'node:path'
 import {
   closeSync,
   mkdirSync,
+  rmdirSync,
   openSync,
   readdirSync,
   rmSync,
@@ -63,7 +64,8 @@ import {
   withFolderModes,
   widenedEntries,
   withLinkedWrites,
-  stagedOutputs,
+  stagedEverywhere,
+  withoutFolders,
   stageableGrants,
 } from './binds.js'
 import { type ReadViews, readViews, withReadViews } from './views.js'
@@ -759,13 +761,15 @@ async function wrapIn(
     throw err
   }
   if (process.platform === 'linux') wrapped = withFolderModes(wrapped)
-  const staged = stagedOutputs(wrapped, {
+  const without = startsWithout(args.config)
+  const staged = stagedEverywhere(wrapped, {
     cwd: baselines.cwd,
     allowRead: filesystem.allowRead!,
     allowWrite: filesystem.allowWrite,
     granted: args.config.allowWrite,
     linked: args.config.linkedWrites,
     owned: args.ownedOutputs ?? [],
+    without,
     tag,
   })
   const beforeStage = wrapped
@@ -777,13 +781,16 @@ async function wrapIn(
       granted: args.config.allowWrite,
       linked: args.config.linkedWrites,
     })
-  if (staged !== undefined) wrapped = staged.wrapped
+  wrapped = staged.wrapped
+  const unstaged = without.filter((d) => !staged.dirs.includes(d))
+  if (process.platform === 'linux' && unstaged.length > 0)
+    wrapped = withoutFolders(wrapped, unstaged)
   try {
     if (profile !== undefined) unlinkOnExit(argsProfileFile(tag))
     wrapped = collapseArgsProfile(wrapped, profile, argsProfileFile(tag))
   } catch (err) {
     try {
-      staged?.restore()
+      staged.restore?.()
     } catch {
       // The collapse's error says why the task did not run.
     }
@@ -800,8 +807,8 @@ async function wrapIn(
     scratch,
     held: globsHeld,
     live: viewed.live,
-    ...(staged === undefined ? {} : { unstage: staged.restore }),
-    staged: staged?.dirs ?? [],
+    ...(staged.restore === undefined ? {} : { unstage: staged.restore }),
+    staged: staged.dirs,
     kept,
     unmasked,
     ...(keptScan === undefined ? {} : { keptScan: { ...keptScan, hits: keptHits } }),
@@ -937,6 +944,9 @@ export async function runSandboxed(args: SandboxedRunArgs): Promise<SandboxedRun
           ? OBSERVER_RETRY_LINE
           : TRACER_RETRY_LINE)
   args.onStderr?.(notice)
+  // Outputs the command starts without, twice too: `cp -r public dist` went
+  // into the first attempt's `dist`.
+  for (const d of startsWithout(args.config)) rmSync(d, { recursive: true, force: true })
   // `timeout` bounds the task's whole run (schema.md), so the retry gets
   // what the first attempt left of it, not a fresh window.
   const {
@@ -957,6 +967,14 @@ export async function runSandboxed(args: SandboxedRunArgs): Promise<SandboxedRun
     stdout: first.stdout + second.stdout,
     stderr: first.stderr + notice + second.stderr,
   }
+}
+
+/**
+ * The folders to start without, where each was: a first attempt that put a
+ * link on the way would have vx, unsandboxed, clear what the link leads to.
+ */
+function startsWithout(config: ResolvedSandboxConfig): string[] {
+  return (config.startsWithout ?? []).filter((d) => toRealPath(path.dirname(d)) === path.dirname(d))
 }
 
 /** Its exit status with one. */
@@ -1410,6 +1428,7 @@ async function attemptDenials(
           laidLinks(args.config),
           args.config.rootWrite,
           scratch,
+          [...new Set(prepared.wrap.staged.map((d) => path.dirname(d)))],
         )
       : []
   const inGit = (p: string): boolean =>
@@ -1598,9 +1617,21 @@ async function runSandboxedOnce(args: SandboxedRunArgs): Promise<AttemptResult> 
   // Elapsed time, not wall time, less time vx was stopped: see runCommand.
   const start = runTime()
   const { SandboxManager } = await loadSrt()
+  // Gone before a second attempt, and a bind needs one.
+  const without = startsWithout(args.config)
+  if (process.platform === 'linux') for (const d of without) mkdirSync(d, { recursive: true })
   const ready = await prepareAttempt(args, SandboxManager, start)
   if ('result' in ready) return ready.result
   const { prepared } = ready
+  // Linux stages them away (`stagedOutputs`); seatbelt binds nothing.
+  if (process.platform === 'darwin')
+    for (const d of without) {
+      try {
+        rmdirSync(d)
+      } catch {
+        // Gone, or not empty.
+      }
+    }
   const { wrapped, tag, srtCommand, baselines } = prepared.wrap
   let takeRecords: ReturnType<typeof collectRecords>
   let ended!: Ended

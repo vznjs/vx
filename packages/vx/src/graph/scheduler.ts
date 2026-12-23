@@ -30,6 +30,8 @@ import {
 
 /** Ready tasks prepared ahead of a free slot (`prepare`). */
 const PREPARE_AHEAD = 4
+/** Tasks that may wait for a download outside their slot. */
+const LENT_AT_ONCE = 64
 
 export interface ScheduleOptions {
   nodes: Map<string, TaskNode>
@@ -86,6 +88,13 @@ export interface ScheduleOptions {
    */
   prepare?: (node: TaskNode, upstream: TaskOutcome[]) => void
   /**
+   * Handed the run's `lend`: a running task that waits for a download gives
+   * its slot to another meanwhile, and waits for a free one after it.
+   */
+  lends?: (lend: (id: string, download: Promise<unknown>) => Promise<void>) => void
+  /** Places lent at once at most: what the user lets download at once, else 64. */
+  lendsAtOnce?: number | undefined
+  /**
    * True for an outcome whose dependants need nothing of what it still owes
    * (its files are on their way to this machine, and none of them reads this
    * machine): they are released at once, and it finishes when it settles.
@@ -139,8 +148,8 @@ export interface ScheduleOptions {
   /**
    * Servers held back until the caller knows whether their dependants are
    * hits a remote holds. Each resolves to the dependants it has added to
-   * `restoreTier` since the run began (the caller's set, read live); a
-   * server whose every dependant is then in the tier is idle, as above,
+   * the caller's `restoreTier` since the run began, which join the tier
+   * with that answer, and with none after a stop; a server whose every dependant is then in the tier is idle, as above,
    * and any other is dispatched as usual.
    */
   heldServers?: ReadonlyMap<string, Promise<readonly string[]>>
@@ -224,7 +233,12 @@ class GraphRun {
   // its `pending` hits 0, so no tick scans the whole order.
   private readonly dependents = new Map<string, string[]>()
   private readonly pending = new Map<string, number>()
-  private readonly restoreTier: ReadonlySet<string> | undefined
+  /**
+   * The tasks on the restore lane: `options.restoreTier` as the run began, and
+   * what `answer` puts there. Read live, a remote's answer that came after a
+   * stop took a task out of the exec queue that nothing then put in another.
+   */
+  private readonly restoreTier: Set<string> | undefined
   // Restore-tier tasks whose execute threw `RestoreDemoted`: from then on
   // they are exec-tier tasks, gated on their deps like any other.
   private readonly demoted = new Set<string>()
@@ -253,6 +267,11 @@ class GraphRun {
   private readonly readyAt = new Map<string, number>()
   private readonly promoted = new Set<string>()
   private readonly lanes: Lanes
+  /** Running local tasks → how each gives its slot back. */
+  private readonly slots = new Map<string, () => void>()
+  private lent = 0
+  /** Tasks whose download is over, first come first served to a free slot. */
+  private readonly returning: (() => void)[] = []
   private resolved = false
   private resolve: (outcomes: Map<string, TaskOutcome>) => void = () => {}
   private stopListening = (): void => {}
@@ -301,7 +320,7 @@ class GraphRun {
       ? mergePriorities(baseline, options.priorities)
       : (id) => baseline.get(id) ?? 0
 
-    this.restoreTier = options.restoreTier
+    this.restoreTier = options.restoreTier && new Set(options.restoreTier)
     this.idle = idleServers(nodes, this.dependents, this.restoreTier, this.idleGroups)
     for (const g of this.idleGroups) this.idle.add(g)
     this.unanswered = new Set(options.heldServers?.keys() ?? [])
@@ -380,6 +399,29 @@ class GraphRun {
         signal.addEventListener('abort', stop, { once: true })
         this.stopListening = () => signal.removeEventListener('abort', stop)
       }
+      this.options.lends?.((id, download) => this.lend(id, download))
+      this.tick()
+    })
+  }
+
+  private async lend(id: string, download: Promise<unknown>): Promise<void> {
+    const leave = this.slots.get(id)
+    if (
+      leave === undefined ||
+      this.lent >= Math.min(LENT_AT_ONCE, this.options.lendsAtOnce ?? LENT_AT_ONCE)
+    )
+      return
+    this.slots.delete(id)
+    this.lent++
+    leave()
+    this.tick()
+    await download.catch(() => undefined)
+    this.lent--
+    await new Promise<void>((back) => {
+      this.returning.push(() => {
+        this.slots.set(id, this.lanes.take(id, false, false))
+        back()
+      })
       this.tick()
     })
   }
@@ -630,6 +672,8 @@ class GraphRun {
     // `running` only grows, so a refused task cannot be admitted later in the
     // tick; each id pops at most once per tick.
     const parked: Parked = []
+    while (this.returning.length > 0 && !this.lanes.holding && this.lanes.execRoom())
+      this.returning.shift()!()
     for (;;) {
       const id = this.takeFitting(parked)
       if (id === undefined) break // nothing ready is admissible right now
@@ -814,11 +858,9 @@ class GraphRun {
       this.finishOne(id, now)
       return
     }
-    const leave = this.lanes.take(
-      id,
-      this.options.exclusive?.has(id) === true,
-      this.inRestoreTier(id),
-    )
+    const alone = this.options.exclusive?.has(id) === true
+    const restores = this.inRestoreTier(id)
+    const leave = this.lanes.take(id, alone, restores)
     // Listed as running on dispatch, so the policy's next ask in this
     // tick sees it; the completion callbacks unlist it.
     const untrack = this.track(id)
@@ -837,8 +879,13 @@ class GraphRun {
               ...(queuedMs > 0 ? { queuedMs: queuedMs + (o.timing?.queuedMs ?? 0) } : {}),
             },
           }
+    const lends = !alone && !restores && this.options.poolOf?.(id) === undefined
+    if (lends) this.slots.set(id, leave)
     const free = (): void => {
-      leave()
+      if (lends) {
+        this.slots.get(id)?.()
+        this.slots.delete(id)
+      } else leave()
       untrack()
     }
     // Crash-isolated: a throwing onStart would strand the tick with the slot
@@ -980,6 +1027,8 @@ class GraphRun {
   private answer(id: string, found: readonly string[]): void {
     if (this.resolved || !this.unanswered.delete(id)) return
     for (const d of found) {
+      if (this.options.restoreTier?.has(d) !== true) continue
+      this.restoreTier!.add(d)
       // In `readyAt`: already queued, released to the exec queue when its
       // server was skipped before this answer. On both lanes it ran twice.
       if (
@@ -987,7 +1036,7 @@ class GraphRun {
         this.outcomes.has(d) ||
         this.readyAt.has(d) ||
         this.pending.get(d) === 0 ||
-        !this.inRestoreTier(d)
+        this.demoted.has(d)
       )
         continue
       this.promoted.add(d)

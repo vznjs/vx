@@ -14,11 +14,6 @@ export function setSandboxRuntime(runtime: SandboxRuntime | undefined): void {
   current = runtime
 }
 
-/** This process's sandbox runtime, or undefined when no plugin declares one. */
-export function sandboxRuntime(): SandboxRuntime | undefined {
-  return current
-}
-
 // A run with no sandbox plugin drops every task's `exec.sandbox` as it
 // loads (`orchestrator/projects.ts`), so only a caller that skipped that
 // reaches here with none (a DTE worker's order): that task fails, the run
@@ -38,8 +33,10 @@ export const SANDBOX_SET_ENV: { has(name: string): boolean } = {
  *  declared, a task that sets `exec.sandbox` is refused (M, 2026-12-20). */
 export function sandboxConfigRefusal(
   projects: Iterable<{ readonly name: string; readonly config: ProjectConfig }>,
+  /** Whether this workspace's plugins hold one: the process's may be another's. */
+  declared: boolean,
 ): Promise<string | undefined> {
-  if (current !== undefined) return current.networkPatternRefusal(projects)
+  if (declared && current !== undefined) return current.networkPatternRefusal(projects)
   const boxed: string[] = []
   for (const p of projects)
     for (const [task, t] of Object.entries(p.config.tasks ?? {}))
@@ -64,10 +61,6 @@ export const dependencyReads: Rt['dependencyReads'] = (deps, root) =>
     ? Promise.resolve({ reads: [], reported: [] })
     : current.dependencyReads(deps, root)
 export const runSandboxed: Rt['runSandboxed'] = (args) => needed().runSandboxed(args)
-export const sweepPlaceholders: Rt['sweepPlaceholders'] = (p) =>
-  p.length === 0 ? Promise.resolve([]) : needed().sweepPlaceholders(p)
-export const untouchedPlaceholderLine: Rt['untouchedPlaceholderLine'] = (dir, p) =>
-  needed().untouchedPlaceholderLine(dir, p)
 export const reachedWithheld: Rt['reachedWithheld'] = (withheld, violations) =>
   withheld.length === 0 ? [] : needed().reachedWithheld(withheld, violations)
 export const withheldLinkLine: Rt['withheldLinkLine'] = (...a) => needed().withheldLinkLine(...a)

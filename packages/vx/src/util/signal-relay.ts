@@ -26,6 +26,9 @@ let stoppedAt = Number.NEGATIVE_INFINITY
 // ~80 ms of the fastest deliberate second key press.
 const COPY_WINDOW_MS = 40
 
+/** vx's parent at start: one that relays a stop and exits at once is gone when the copy arrives. */
+const PARENT = process.ppid
+
 /** Reads and removes the parent's mark; once, before any task spawns. */
 export function takeSignalRelay(): boolean {
   if (relayed === undefined) {
@@ -43,14 +46,16 @@ export function stopActedOn(): void {
 /**
  * Whether `signal`, after `earlier`, is the relayed copy of one stop. A
  * marked parent outside the terminal's foreground relays every stop; any
- * other copy comes from a parent in vx's group within `COPY_WINDOW_MS`. A repeat
+ * other copy comes from a parent in vx's group, or one that has left, within `COPY_WINDOW_MS`. A repeat
  * after that is the user's own and still means "now"; so is a different
  * signal.
  */
 export function relayedCopy(signal: string, earlier: string | undefined): boolean {
   if (signal !== earlier) return false
   if (takeSignalRelay() && !inForeground()) return true
-  return performance.now() - stoppedAt < COPY_WINDOW_MS && parentInGroup()
+  return (
+    performance.now() - stoppedAt < COPY_WINDOW_MS && (process.ppid !== PARENT || parentInGroup())
+  )
 }
 
 function inForeground(): boolean {

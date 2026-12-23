@@ -53,7 +53,7 @@ describe('LocalMemo.warmOutputs', () => {
     cache.memo.folds.set('proj#build', 'probe', hash)
   }
   const warm = async (tasks: Array<[string, string]>, done = () => false): Promise<void> => {
-    await cache.memo.warmOutputs(tasks, done)
+    await cache.memo.warmOutputs(tasks, done, root)
     await cache.memo.warmSettled()
   }
   const rows = (hash: string) => cache.memo.loadOutputFilesBatch([hash]).get(hash) ?? []

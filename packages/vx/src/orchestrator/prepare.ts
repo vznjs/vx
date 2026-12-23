@@ -106,7 +106,12 @@ import { orderDefaultBuilds } from './default-build-order.js'
 import { FingerprintWatch } from './fingerprint-watch.js'
 import type { VxPlugin } from './plugin.js'
 import { graphCounts, memoGraph, type GraphMemo } from './graph-memo.js'
-import { askIgnoredOutputs, gatedOutputs } from './stable-keys.js'
+import {
+  askIgnoredOutputs,
+  gatedOutputs,
+  rootOutputLinks,
+  workspaceInputsReach,
+} from './stable-keys.js'
 import { cacheRefs, currentBranch, resolveCacheScope } from './run-context.js'
 import { unkeyedWriters } from './unkeyed-outputs.js'
 import { createHashCache, type HashCache, setUnkeyedWriters } from './task-hash.js'
@@ -1030,8 +1035,9 @@ function excludes(options: CoreRunOptions): boolean {
 /** The tasks whose hit is proved file by file (`currentHit`), with where their files are. */
 function* warmable(nodes: Iterable<TaskNode>): Generator<readonly [string, string]> {
   for (const n of nodes) {
-    if (n.config.cache !== true || (n.config.outputs?.files?.length ?? 0) === 0) continue
-    if ((n.config.outputs?.workspaceFiles?.length ?? 0) > 0) continue
+    const { files, workspaceFiles } = n.config.outputs ?? {}
+    if (n.config.cache !== true || (files?.length ?? 0) + (workspaceFiles?.length ?? 0) === 0)
+      continue
     yield [n.id, n.projectDir]
   }
 }
@@ -1091,7 +1097,11 @@ async function enumerateGit(
     answered = true
   }
   enumerating.then(answer, answer)
-  const warming = localCache.memo.warmOutputs(warmable(nodes.values()), () => answered)
+  const warming = localCache.memo.warmOutputs(
+    warmable(nodes.values()),
+    () => answered,
+    workspaceRoot,
+  )
   warming.catch(() => {})
   const enumeration = await enumerating
   localCache.memo.holdBlobSizes()
@@ -1114,6 +1124,10 @@ async function enumerateGit(
       : graphCounts(nodes, hashCache.folds, hashCache.graph)
   await applied
   await settleIgnored(gitFilesCache, enumeration)
+  gitFilesCache.outputLinks = rootOutputLinks(nodes, workspaceRoot, enumeration.links, [
+    ...enumeration.edited,
+    ...(enumeration.untracked ?? []),
+  ])
   await warming
   mark('git enumeration')
   return { gitFilesCache, dependents, nestedDirsByProject: asked.nestedDirsByProject }
@@ -1267,7 +1281,7 @@ async function applyKeyStages(
       })
     }
   }
-  orderDefaultBuilds(nodes, workspaceRoot)
+  orderDefaultBuilds(nodes, workspaceRoot, gitFilesCache.ignoredOutputs)
   return { keyOnly, excluded }
 }
 
@@ -1486,8 +1500,11 @@ function refuseCacheInOutputs(
   if (dir === undefined) return
   const under = (base: string) => dir === base || dir.startsWith(base + path.sep)
   const reaches = (globs: readonly string[], base: string, scope: 'project' | 'workspace') => {
-    const take = restorableOutput(globs, scope)
     const rel = relPosix(base, dir)
+    // By the globs' heads first: a matcher per task was 29 ms of a cached run
+    // of 1,000 packages that build into one root folder.
+    if (!workspaceInputsReach(globs, [rel])) return false
+    const take = restorableOutput(globs, scope)
     return ['cache.db', 'cache.lock'].some((f) => take(rel === '' ? f : `${rel}/${f}`))
   }
   const walls = outputWallsOf(nestedDirsByProject)

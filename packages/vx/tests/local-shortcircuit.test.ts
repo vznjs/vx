@@ -1,3 +1,4 @@
+import { symlinkSync } from 'node:fs'
 import { readFile, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
@@ -398,66 +399,76 @@ describe('local cache short-circuit', () => {
     TIMEOUT,
   )
 
-  it(
-    'a workspace-output producer upstream takes its dependents out of BOTH tiers',
-    async () => {
-      // lib declares a WORKSPACE output (root-anchored, boundary-ignoring).
-      //
-      // This test used to assert the opposite of its second half — that probe
-      // reuse "still applies, so every stable task is still in preProbed (no
-      // double work)". That was the defect, encoded: a root-anchored output can
-      // land inside a dependent's own project dir, so the dependent's key is
-      // preliminary; and `preProbed` is reused VERBATIM by execute-task, which
-      // makes probe reuse the half that actually serves the stale bytes. The
-      // graph-wide restore-tier disable covered the other half only.
-      // `tests/stale-hit.test.ts` drives the resulting wrong answer end to end.
-      await addProject(fixture.root, 'wlib', {
-        files: { 'src/a.txt': 'a' },
-        config: `
-          export default {
-            tasks: {
-              build: {
-                exec: { command: "mkdir -p ../../shared && echo x > ../../shared/g.txt" },
-                inputs: { files: ['src/**'] }, outputs: { files: [], workspaceFiles: ['shared/g.txt'] }, cache: true,
+  // A folder no task's inputs lie in is in no key, so the reader of its
+  // producer keeps its place; through a link the folder is another.
+  for (const [out, link, early] of [
+    ['packages/wapp/gen', undefined, false],
+    ['shared/gen', 'packages/wapp', false],
+    ['shared/gen', undefined, true],
+  ] as const)
+    it(
+      `a producer of ${out}${link === undefined ? '' : ` (shared a link to ${link})`} ${early ? 'leaves its dependents in' : 'takes its dependents out of'} BOTH tiers`,
+      async () => {
+        // lib declares a WORKSPACE output (root-anchored, boundary-ignoring).
+        //
+        // This test used to assert the opposite of its second half — that probe
+        // reuse "still applies, so every stable task is still in preProbed (no
+        // double work)". That was the defect, encoded: a root-anchored output can
+        // land inside a dependent's own project dir, so the dependent's key is
+        // preliminary; and `preProbed` is reused VERBATIM by execute-task, which
+        // makes probe reuse the half that actually serves the stale bytes. The
+        // graph-wide restore-tier disable covered the other half only.
+        // `tests/stale-hit.test.ts` drives the resulting wrong answer end to end.
+        await addProject(fixture.root, 'wlib', {
+          files: { 'src/a.txt': 'a' },
+          config: `
+            export default {
+              tasks: {
+                build: {
+                  exec: { command: "mkdir -p ../../${out} && echo x > ../../${out}/g.txt" },
+                  inputs: { files: ['src/**'] }, outputs: { files: [], workspaceFiles: ['${out}/**'] }, cache: true,
+                },
               },
-            },
-          }
-        `,
-      })
-      await addProject(fixture.root, 'wapp', {
-        files: { 'src/b.txt': 'b' },
-        config: `
-          export default {
-            tasks: {
-              build: {
-                dependsOn: ['^build'],
-                exec: { command: "node -e 'process.stdout.write(String(Date.now()))' > out.txt" },
-                inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] }, cache: true,
+            }
+          `,
+        })
+        await addProject(fixture.root, 'wapp', {
+          files: { 'src/b.txt': 'b' },
+          config: `
+            export default {
+              tasks: {
+                build: {
+                  dependsOn: ['^build'],
+                  exec: { command: "node -e 'process.stdout.write(String(Date.now()))' > out.txt" },
+                  inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] }, cache: true,
+                },
               },
-            },
-          }
-        `,
-      })
+            }
+          `,
+        })
 
-      const cold = await run({ cwd: fixture.root, tasks: ['build'], log: silentLogger(fixture) })
-      expect(cold.ok).toBe(true)
+        if (link !== undefined) symlinkSync(link, path.join(fixture.root, 'shared'))
 
-      const c = await classify(fixture, ['build'])
-      // The dependent is unstable, so it is in NEITHER tier: it probes lazily
-      // in execute-task, after its upstream has actually run.
-      expect(c.preProbedIds.has('wapp#build')).toBe(false)
-      // The restore tier holds the PRODUCER alone (item 584): its key is
-      // stable and its early restore lands where nothing else in the tier
-      // reads; before 584 a workspace output anywhere emptied the tier.
-      expect([...c.restoreTier]).toEqual(['wlib#build'])
-      // The PRODUCER keeps its own short-circuit — it has no output producer
-      // upstream of itself, so its key was never preliminary. Without this the
-      // fix could have been "mark everything unstable", which would pass the
-      // assertion above while silently disabling the optimisation wholesale.
-      expect(c.preProbedIds.has('wlib#build')).toBe(true)
-    },
-    TIMEOUT,
-  )
+        const cold = await run({ cwd: fixture.root, tasks: ['build'], log: silentLogger(fixture) })
+        expect(cold.ok).toBe(true)
+
+        const c = await classify(fixture, ['build'])
+        // The dependent is unstable, so it is in NEITHER tier: it probes lazily
+        // in execute-task, after its upstream has actually run.
+        expect(c.preProbedIds.has('wapp#build')).toBe(early)
+        // The restore tier holds the PRODUCER alone (item 584): its key is
+        // stable and its early restore lands where nothing else in the tier
+        // reads; before 584 a workspace output anywhere emptied the tier.
+        expect(c.restoreTier.has('wlib#build')).toBe(true)
+        expect(c.restoreTier.has('wapp#build')).toBe(early)
+        // The PRODUCER keeps its own short-circuit — it has no output producer
+        // upstream of itself, so its key was never preliminary. Without this the
+        // fix could have been "mark everything unstable", which would pass the
+        // assertion above while silently disabling the optimisation wholesale.
+        expect(c.preProbedIds.has('wlib#build')).toBe(true)
+      },
+      TIMEOUT,
+    )
 
   it(
     'a producer reached THROUGH a stable intermediate still poisons the key',
@@ -670,8 +681,8 @@ describe('local cache short-circuit', () => {
           export default {
             tasks: {
               gen: {
-                exec: { command: "mkdir -p ../../shared && echo x > ../../shared/g.txt" },
-                inputs: { files: ['src/**'] }, outputs: { files: [], workspaceFiles: ['shared/g.txt'] }, cache: true,
+                exec: { command: "mkdir -p gen && echo x > gen/g.txt" },
+                inputs: { files: ['src/**'] }, outputs: { files: [], workspaceFiles: ['packages/wa/gen/g.txt'] }, cache: true,
               },
               all: { dependsOn: ['gen'] },
               consume: {

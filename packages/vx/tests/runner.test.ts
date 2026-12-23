@@ -29,7 +29,8 @@ import {
   OPEN_LINE_HOLD_CHARS,
   OPEN_LINE_WAIT_MS,
 } from '../src/exec/runner.js'
-import { killTree, markStopped } from '../src/exec/kill-tree.js'
+import { killTree } from '../src/exec/kill-tree.js'
+import { markStopped } from '../src/util/index.js'
 import { noteWrite } from '../src/util/out-pace.js'
 import { watchedTrees } from '../src/exec/proc-sample.js'
 import { sparesSettled } from '../src/exec/warm-shell.js'

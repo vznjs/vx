@@ -124,6 +124,7 @@ src/memo/lockfile-memo.ts
 src/memo/output-index.ts
 src/memo/remote-hits.ts
 src/memo/stat-thread.ts
+src/memo/written.ts
 src/orchestrator/admission.ts
 src/orchestrator/affected-tasks.ts
 src/orchestrator/allowed-failure.ts
@@ -222,6 +223,7 @@ src/report/tally.ts
 src/report/task-output.ts
 src/sandbox/host.ts
 src/sandbox/index.ts
+src/sandbox/made-folders.ts
 src/sandbox/paths.ts
 src/sandbox/reach.ts
 src/sandbox/seam.ts
@@ -264,11 +266,11 @@ src/util/notice.ts
 src/util/num.ts
 src/util/out-pace.ts
 src/util/paths.ts
-src/util/placeholders.ts
 src/util/plain-text.ts
 src/util/procfs.ts
 src/util/raw-utf8.ts
 src/util/real-path.ts
+src/util/run-clock.ts
 src/util/secret-mask.ts
 src/util/secrets.ts
 src/util/settle.ts
@@ -328,6 +330,7 @@ types/cache/prune.d.ts
 types/cache/remote-lane.d.ts
 types/cache/run-store.d.ts
 types/cache/store-index.d.ts
+types/cache/unswept.d.ts
 types/cache/zstd.d.ts
 types/config.d.ts
 types/exec/env.d.ts
@@ -372,6 +375,7 @@ types/memo/local-memo.d.ts
 types/memo/lockfile-memo.d.ts
 types/memo/output-index.d.ts
 types/memo/remote-hits.d.ts
+types/memo/written.d.ts
 types/orchestrator/affected-tasks.d.ts
 types/orchestrator/attempt-outputs.d.ts
 types/orchestrator/attempt.d.ts
@@ -426,6 +430,7 @@ types/report/status-line.d.ts
 types/report/summary.d.ts
 types/sandbox/host.d.ts
 types/sandbox/index.d.ts
+types/sandbox/made-folders.d.ts
 types/sandbox/paths.d.ts
 types/sandbox/reach.d.ts
 types/sandbox/seam.d.ts
@@ -465,11 +470,11 @@ types/util/notice.d.ts
 types/util/num.d.ts
 types/util/out-pace.d.ts
 types/util/paths.d.ts
-types/util/placeholders.d.ts
 types/util/plain-text.d.ts
 types/util/procfs.d.ts
 types/util/raw-utf8.d.ts
 types/util/real-path.d.ts
+types/util/run-clock.d.ts
 types/util/secret-mask.d.ts
 types/util/secrets.d.ts
 types/util/settle.d.ts

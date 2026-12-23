@@ -68,13 +68,17 @@ export interface RunOrder {
    * they wrote is no stray or edit of its own.
    */
   made?: string[]
-  /** The tasks it depends on itself, of `deps` and `made`: their files are held to what they left here. */
-  direct?: string[]
   /**
-   * The projects whose files its key may fold; absent, any file's. A tracked
-   * file another task changed elsewhere is no reason to save it under `runKey`.
+   * The files its key may fold; absent, any. A tracked file another task
+   * changed that none of them names is no reason to save it under `runKey`.
    */
-  keyedUnder?: string[]
+  keyedBy?: KeyedFiles[]
+  /** The files its `inputs.files` names one by one: a key holds one git ignores too. */
+  named?: string[]
+  /** Of `made`, the uncached ones whose files here are other than the ones the run took (`WiredResult.laid`). */
+  differs?: string[]
+  /** An uncached task's: what the tasks after it declare, of the files its outputs may be. */
+  readBy?: KeyedFiles[]
   /** `ExecuteRequest.rewrites`. */
   rewrites?: 'mutable' | 'unchecked'
   /** Outputs to put back to the commit's bytes first: workspace-relative path to git blob, as its key folds them. */
@@ -117,6 +121,13 @@ export interface RunOrder {
   servers?: ServerOrder[]
   /** The runtime probes its key includes, as the orchestrator answered them: the worker's must answer the same. */
   runtime?: RuntimeOrder[]
+}
+
+/** Files one or more tasks declare alike, each in its own of `projects` (workspace-relative). */
+export interface KeyedFiles {
+  projects: string[]
+  inputs: { files: string[]; workspaceFiles: string[] }
+  outputs?: { files: string[]; workspaceFiles: string[] }
 }
 
 /**
@@ -296,6 +307,10 @@ export type WiredResult = Omit<ExecuteResult, 'violations' | 'outputs' | 'stdout
   cpuShare?: number
   /** Workspace-relative files under its outputs the task removed (an upstream's, a committed one): this machine removes them too. */
   removed?: string[]
+  /** A digest of the files `readBy` names that an uncached task left: two workers' copies of it may differ. */
+  laid?: string
+  /** A remote took the entry it names from that worker. */
+  sent?: true
   /** Dependency keys whose remote copy did not read back: this machine sends its own over them. */
   unread?: string[]
 }

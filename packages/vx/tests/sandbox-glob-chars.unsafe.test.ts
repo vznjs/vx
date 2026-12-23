@@ -15,8 +15,9 @@ import { runSandboxed } from '@vzn/vx-sandbox/testing'
 import { bindableReads, bindableWrites } from '@vzn/vx-sandbox/testing'
 import { sandboxRequestFor } from '@vzn/vx-sandbox/testing'
 import type { TaskNode } from '../src/graph/index.js'
+import { makeBox } from './helpers/box.js'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
-import { addProject } from './helpers/workspace.js'
+import { addProject, makeWorkspace as workspaceIn } from './helpers/workspace.js'
 import { run } from './helpers/orchestrator.js'
 import {
   TIMEOUT,
@@ -299,5 +300,61 @@ describe.skipIf(!linux || !(await sandboxAvailable('bracketed project')))(
         TIMEOUT,
       )
     }
+  },
+)
+
+// `[client]/shop` beside `[client]/shared`: the file granted there was
+// "No such file", with the advice to grant the path that was granted.
+it.skipIf(!linux || !(await sandboxAvailable('bracketed checkout folder')))(
+  'a hermetic task reads what it is granted beside a checkout under [client]/',
+  async () => {
+    const above = await realpath(await mkdtemp(path.join(os.tmpdir(), 'vx-above-')))
+    try {
+      const beside = path.join(above, '[client]')
+      await mkdir(path.join(beside, 'shared'), { recursive: true })
+      for (const f of ['x.txt', 'y.txt']) await writeFile(path.join(beside, 'shared', f), f)
+      const root = await workspaceIn({ dir: beside })
+      const read = ['../../../shared/x.txt', '../../../shared/y*']
+      const command = 'read x < ../../../shared/x.txt; read y < ../../../shared/y.txt; echo $x $y'
+      const task = { exec: { command, sandbox: { hermetic: true, allow: { read } } } }
+      await addProject(root, 'app', `export default ${JSON.stringify({ tasks: { t: task } })}`)
+      const fx = { root, log: [] as string[], err: [] as string[] }
+      const r = await run({ cwd: root, tasks: ['t'], log: collectingLogger(fx) })
+      expectOk(r, fx)
+      expect(fx.log.join('')).toContain('x.txt y.txt')
+    } finally {
+      await rm(above, { recursive: true, force: true })
+    }
+  },
+  TIMEOUT,
+)
+
+// Each file a pattern grants is a name: `app/[id]/x.ts` read as a pattern
+// counted all of `app/` as granted, and what was granted as hidden.
+describe.skipIf(!linux || !(await sandboxAvailable('route folder grants')))(
+  'inputs in a route folder',
+  () => {
+    it.each(['plain', '[id]', '[...slug]'])('%s', async (name) => {
+      const at = `app/${name}`
+      const b = await makeBox({ [`${at}/page.tsx`]: 'a', [`${at}/x.ts`]: 'b' })
+      const task = {
+        inputs: { files: ['app/**'] },
+        outputs: { files: ['dist/**'] },
+        cache: true,
+      }
+      try {
+        const t = (read: string) =>
+          b.task('cp -r app/. dist/', { read: [read], write: ['dist/'] }, { task })
+        const part = await t('app/**/*.ts')
+        expect([part.status, part.lines.join()]).toEqual([
+          'failed',
+          expect.stringContaining(`${at}/page.tsx`),
+        ])
+        const all = await t('app/**/*.{ts,tsx}')
+        expect([all.status, all.lines, all.said.includes('hid')]).toEqual(['success', [], false])
+      } finally {
+        await rm(b.root, { recursive: true, force: true })
+      }
+    })
   },
 )

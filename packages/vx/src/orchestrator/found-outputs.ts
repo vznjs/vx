@@ -11,6 +11,7 @@ import {
   constants,
   copyFileSync,
   mkdirSync,
+  readFileSync,
   readlinkSync,
   rmSync,
   symlinkSync,
@@ -31,9 +32,23 @@ interface Copy {
   readonly mtime: Date
 }
 
+/**
+ * Whether a file's ctime may have moved with no write: a sandbox links a
+ * task's outputs aside. Its bytes tell.
+ */
+export const renamed = (was: Omit<OutputStamp, 'ctimeMs'>, now: OutputStamp): boolean =>
+  was.ino === now.ino && was.size === now.size && was.mtimeMs === now.mtimeMs
+
+const sameBytes = (file: string, copy: Copy): boolean =>
+  copy.at !== undefined && readFileSync(file).equals(readFileSync(copy.at))
+
 export class FoundOutputs {
   private dir: string | undefined
   private readonly copies = new Map<string, Copy>()
+  /** What `putBack` replaced that may be a user's edit, and the file as it left it. */
+  private readonly replaced = new Map<string, { at: string; left: OutputStamp | undefined }>()
+
+  private asides = 0
 
   constructor(private readonly workspaceRoot: string) {}
 
@@ -71,14 +86,25 @@ export class FoundOutputs {
     return out
   }
 
-  /** `before` as the retry finds it, each file a failed attempt moved put back. */
-  putBack(before: ReadonlyMap<string, OutputStamp>): ReadonlyMap<string, OutputStamp> {
+  /**
+   * `before` as the retry finds it, each file a failed attempt moved put
+   * back. What it held is kept where `theirs` says a user may have typed it.
+   */
+  putBack(
+    before: ReadonlyMap<string, OutputStamp>,
+    theirs: (file: string) => boolean = () => false,
+  ): ReadonlyMap<string, OutputStamp> {
     const moved = this.moved(before)
     if (moved.length === 0) return before
     const out = new Map(before)
     for (const f of moved) {
       const copy = this.copies.get(f)
       if (copy === undefined) continue
+      const kept =
+        theirs(f) && lstatOrAbsent(f)?.isFile() === true && !sameBytes(f, copy)
+          ? path.join(this.stage(), `replaced-${String(this.asides++)}`)
+          : undefined
+      if (kept !== undefined) copyFileSync(f, kept, constants.COPYFILE_FICLONE)
       rmSync(f, { recursive: true, force: true })
       mkdirSync(path.dirname(f), { recursive: true })
       if (copy.link !== undefined) symlinkSync(copy.link, f)
@@ -89,7 +115,34 @@ export class FoundOutputs {
       }
       const now = stampOf(f)
       if (now !== undefined) out.set(f, now)
+      if (kept === undefined) this.replaced.delete(f)
+      else this.replaced.set(f, { at: kept, left: now })
     }
+    return out
+  }
+
+  /** `files` hold their start again, laid by vx after `putBack`: no attempt wrote them. */
+  laidAgain(files: Iterable<string>): void {
+    for (const f of files) {
+      const was = this.replaced.get(f)
+      if (was !== undefined) this.replaced.set(f, { at: was.at, left: stampOf(f) })
+    }
+  }
+
+  /** What `putBack` replaced, a copy each until `drop`, and whether an attempt since wrote the file. */
+  undone(): { file: string; copy: string; written: boolean }[] {
+    const out: { file: string; copy: string; written: boolean }[] = []
+    for (const [f, { at, left }] of this.replaced) {
+      const now = stampOf(f)
+      const same =
+        now !== undefined &&
+        left !== undefined &&
+        (now.ctimeMs === left.ctimeMs
+          ? now.ino === left.ino && now.size === left.size
+          : renamed(left, now) && sameBytes(f, this.copies.get(f)!))
+      out.push({ file: f, copy: at, written: !same })
+    }
+    this.replaced.clear()
     return out
   }
 

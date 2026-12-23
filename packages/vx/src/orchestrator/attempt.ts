@@ -13,7 +13,6 @@ import {
   isExecutorFallback,
   type OutputsMissingFacts,
   maskCaptured,
-  runTime,
   type SandboxViolation,
   signalExitCode,
 } from '../exec/index.js'
@@ -37,6 +36,7 @@ import {
   staticPrefix,
   taskEnvSource,
   UserError,
+  runTime,
 } from '../util/index.js'
 import { warnOf } from '../report/index.js'
 import { tagged } from '../ui/index.js'
@@ -63,18 +63,18 @@ import { lockedDirGone } from './projects.js'
 import {
   commandWriteReach,
   reachedWithheld,
-  sweepPlaceholders,
-  untouchedPlaceholderLine,
+  namedTaskOutputs,
+  sweepMadeFolders,
   withheldLinkLine,
 } from '../sandbox/index.js'
 import { sandboxFix } from '../sandbox/index.js'
 import { programMissing, shellVerdict, unpassedEnv } from './shell-verdict.js'
-import { forgetUndeclaredWrites, taskBinDirs, timeoutOwner } from './task-process.js'
+import { forgetReach, forgetUndeclaredWrites, taskBinDirs, timeoutOwner } from './task-process.js'
 import { failServer } from './persistent.js'
 import type { OutcomeTiming, TaskOutcome } from '../graph/index.js'
 import { encodeOutputLog, failedOutputLog } from './output-log.js'
 import { expandGroupUpstream } from './upstream.js'
-import { mayWriteFingerprint, undeclaredWriteReach } from '../sandbox/index.js'
+import { mayWriteFingerprint } from '../sandbox/index.js'
 
 export interface FailedAttempt {
   endedAt: number
@@ -156,7 +156,7 @@ export async function runAttempts(
   const writeReach =
     args.executor.capabilities?.remote === true
       ? 'none'
-      : undeclaredWriteReach(node, args.run.workspaceRoot, args.nestedProjectDirs)
+      : forgetReach(node, args.run.workspaceRoot, args.nestedProjectDirs)
   const writesFingerprint =
     args.executor.capabilities?.remote !== true &&
     mayWriteFingerprint(node, args.run.workspaceRoot, args.run.fingerprintWatch?.names ?? [])
@@ -421,7 +421,7 @@ async function runAttempt(
   if (m.attempt > 1 && args.run.failFast?.aborted === true) {
     const back = withdrawn()
     signal.settle()
-    await sweepPlaceholders(sandbox.placeholders)
+    sweepMade(m)
     return back
   }
   // An executor that THROWS produces no captured output. Rethrown: the
@@ -527,7 +527,7 @@ async function runAttempt(
           warnOf(log)(
             `[vx] ${node.id}: ${executorLabel(args.executor)} gave it back: ${why} — running it here`,
           )
-          await sweepPlaceholders(sandbox.placeholders)
+          sweepMade(m)
           throw new GivenBack(m)
         }
       } else if (isExecutorFallback(raw)) {
@@ -545,7 +545,7 @@ async function runAttempt(
         for (const e of [err, err instanceof Error ? err.cause : undefined])
           if (e instanceof Error) e.message = secrets.mask.mask(e.message)
       }
-      await sweepPlaceholders(sandbox.placeholders)
+      sweepMade(m)
       throw err
     })
     .finally(() => {
@@ -565,7 +565,7 @@ async function runAttempt(
   // A locked directory moved away after `vx lock`: the spawn's "working
   // directory does not exist" named no way out. Asked only here.
   if (res.spawnFailed === true && !existsSync(node.projectDir)) {
-    await sweepPlaceholders(sandbox.placeholders)
+    sweepMade(m)
     throw new UserError(
       lockedDirGone(args.run.workspaceRoot, node.projectName, node.projectDir),
       'VX_E_LOCK',
@@ -574,7 +574,7 @@ async function runAttempt(
   // A retry the run's stop withdrew is a stopped task, as any attempt the
   // stop ends: aborted, not the failure before it.
   if (signal.unbegun && (m.attempt === 1 || signal.unbegunBy === 'failFast')) {
-    await sweepPlaceholders(sandbox.placeholders)
+    sweepMade(m)
     if (m.attempt === 1)
       return { result: res, exitCode: res.exitCode, unbegun: signal.unbegunBy ?? 'failFast' }
     // A retry withdrawn: the attempt before it stands, as above.
@@ -583,7 +583,7 @@ async function runAttempt(
   // So does a retry whose server was dead before it began: read as skipped,
   // a failed test lost its output and its exit, and the run said it never ran.
   if (m.attempt > 1 && res.deadServers?.some((d) => !d.began) === true) {
-    await sweepPlaceholders(sandbox.placeholders)
+    sweepMade(m)
     return { ...withdrawn(), unserved: res }
   }
   if (secrets.mask !== null)
@@ -598,6 +598,15 @@ async function runAttempt(
   // request carries no timer, so the runner alone decides there.
   if (signal.timeoutFired && res.timedOut !== true) res = { ...res, timedOut: true }
   return { result: res, exitCode: await classifyExit(m, res, req.sandbox) }
+}
+
+/** Takes back the folders made for the attempt's grants that its named outputs left untouched. */
+function sweepMade(m: MissRun): void {
+  const { node } = m.args
+  sweepMadeFolders(
+    m.sandbox.made,
+    namedTaskOutputs(node.projectDir, m.args.run.workspaceRoot, node.config.outputs),
+  )
 }
 
 /**
@@ -632,25 +641,9 @@ async function classifyExit(
       line: withheldLinkLine(node.id, w, project, at?.keying, cut, node.config.dependsOn),
     })
   }
-  // A placeholder the task never wrote is not its output: take it back
-  // before the outputs are collected. On a failure it is also the one clue
-  // to a grant that meant a directory: say so beside the failure, and
-  // beside any violation too (Bun's refused `bunfig.toml` read held it back)
-  // when the name reads as a directory's: beside a refused or hidden read,
-  // `out.txt` never written is the read's failure, not a grant meant as
-  // `out.txt/`.
-  const untouched = await sweepPlaceholders(m.sandbox.placeholders)
-  if (res.exitCode !== 0) {
-    const said = violations.length > 0
-    for (const p of untouched) {
-      if (said && path.extname(p) !== '') continue
-      violations.push({
-        timestamp: new Date(),
-        hint: true,
-        line: untouchedPlaceholderLine(node.projectDir, p),
-      })
-    }
-  }
+  // A folder vx made and the task never touched is not its output.
+  // An executor elsewhere put its outputs here itself, an empty folder too.
+  if (isLocalExecutor(args.executor) || res.exitCode !== 0) sweepMade(m)
   let code = res.exitCode
   // ANY violation fails a sandboxed task, on both platforms. A sandboxed
   // task declares what it touches; a denial means it touched something

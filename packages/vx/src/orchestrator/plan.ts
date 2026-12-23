@@ -16,8 +16,10 @@ import { cachesNothing, FULL_CACHE_POLICY, networkConcurrency } from '../cache/i
 import { ranNoCache, shownCommand } from '../report/index.js'
 import {
   idleServers,
+  idOfTask,
   isGroupTask,
   isKeyFailed,
+  isTwin,
   markKeyFailed,
   runGraph,
   type TaskNode,
@@ -298,13 +300,13 @@ export async function plan(args: PlanArgs): Promise<RunPlan> {
   for (const id of args.nodes.keys()) {
     const o = outcomes.get(id)
     const node = args.nodes.get(id)
-    if (!o || !node) continue
+    if (!o || !node || isTwin(node)) continue
     const executor = args.executorOf?.(id)
     tasks.push({
       node,
       hash: o.hash ?? '',
       cacheStatus: skips.has(id) ? 'skipped' : (cacheStatusById.get(id) ?? 'no-cache'),
-      deps: node.deps,
+      deps: tasksOf(node, args.nodes),
       ...(node.config.exec !== undefined
         ? { command: shownCommand(node, args.forwardArgs ?? [], masked) }
         : {}),
@@ -346,6 +348,12 @@ export async function plan(args: PlanArgs): Promise<RunPlan> {
   return mark({ tasks, ...downgradeField(args) })
 }
 
+/** `node`'s deps, a twin's named by its task: the plan shows each task once. */
+function tasksOf(node: TaskNode, nodes: ReadonlyMap<string, TaskNode>): readonly string[] {
+  const twins = node.deps.some((d) => isTwin(nodes.get(d)!))
+  return twins ? node.deps.map((d) => idOfTask(nodes.get(d)!)).sort() : node.deps
+}
+
 /**
  * The hits whose key is not the run's: the task reads an output of one that
  * would run and leaves that one's key out (`inputs.tasks`), so its key was
@@ -382,7 +390,8 @@ function keyedAfterRebuild(
       moved.add(id)
       continue
     }
-    if (!isHit(status) || !above.has(id) || node.config.inputs?.tasks === undefined) continue
+    // An uncached reader too: a cached task may fold its key.
+    if (!above.has(id) || node.config.inputs?.tasks === undefined) continue
     const outputsOf = new Map<string, string[]>()
     const dirs = new Map<string, string>()
     const atRoot: string[] = []

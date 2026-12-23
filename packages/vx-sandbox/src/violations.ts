@@ -596,6 +596,16 @@ function foreignOwner(p: string): number | undefined {
   return uid === 0 ? undefined : uid
 }
 
+/**
+ * A write grant's path, judged after the run. It was resolved before, and is
+ * not again at its last name: a link the task made there is what the grant
+ * names, and what the link leads to is not.
+ */
+function writeAt(grant: string, real: (p: string) => string = toRealPath): string {
+  const at = absolutize(grant)
+  return path.join(real(path.dirname(at)), path.basename(at))
+}
+
 export async function parseStraceViolations(
   /** The trace's file, or its text already read. */
   log: string | { text: string },
@@ -620,15 +630,15 @@ export async function parseStraceViolations(
   // An entry of a read cut around the walls that is a link is laid as
   // that link: its target is granted only by a grant of its own.
   const cut = cutLinks(args.config.walled)
-  const allowAbs = new Set<string>(
+  const allowAbs = new Set<string>([
     // A grant SRT could not mount (`bindableReads`, `bindableWrites`)
     // permits nothing.
-    [
+    ...[
       ...baselines.allowRead,
       ...bindableReads(args.config.allowRead).filter((r) => !cut.has(r)),
-      ...args.config.allowWrite.filter((w) => bindableWrites([w]).length > 0),
     ].map((p) => toRealPath(absolutize(p))),
-  )
+    ...args.config.allowWrite.filter((w) => bindableWrites([w]).length > 0).map((w) => writeAt(w)),
+  ])
   // A write glob no mount holds is a write grant too (`refusedWrites`
   // counts its scratch): cp's probe of its destination there failed a task
   // on its own output. One a read bind holds is readable; one outside the
@@ -641,14 +651,14 @@ export async function parseStraceViolations(
   const denyAnchors = baselines.denyRead.map((p) => toRealPath(absolutize(p)))
   const mounted = new Set([
     ...allowAbs,
-    ...bindableWrites(args.config.allowWrite).map((p) => toRealPath(absolutize(p))),
+    ...bindableWrites(args.config.allowWrite).map((w) => writeAt(w)),
   ])
   // A read under a widened write grant's directory is never refused, so it
   // is reported when it succeeds: an entry that was there at the start and
   // no grant covers is an input the key never saw, and so is the
   // directory's listing while it holds one. The granted files and what the
   // task made itself stay readable.
-  const written = new Set(args.config.allowWrite.map((p) => toRealPath(absolutize(p))))
+  const written = new Set(args.config.allowWrite.map((w) => writeAt(w)))
   // What a write glob covers, or a directory it may match beneath, is the
   // task's own output: `dist/esm/a.js` under `dist/**/*.js` read back.
   const rawGlobs = args.config.writeGlobs ?? []
@@ -1656,6 +1666,8 @@ export function refusedWrites(
   rootWrite?: { readonly root: string; readonly walls: readonly string[] },
   /** The globs of `scratch` no bind holds: the mask over their folder takes any write (`readOnlyMasks`). */
   unheld: readonly string[] = [],
+  /** The folders a stage is bound over (`stagedEverywhere`): each takes any write, gone with it. */
+  stages: readonly string[] = [],
 ): SandboxViolation[] {
   const real = realPathOnce()
   // Above a wall the root is shown read-only, but for what was there.
@@ -1676,8 +1688,12 @@ export function refusedWrites(
     denies.filter((d) => atOrUnder(p, d)).sort((a, b) => b.length - a.length)[0]
   const unheldDirs = unheld.map((g) => real(globDir(g)))
   const open = new Set(unheldDirs.flatMap((d) => maskOf(d) ?? []))
+  const takesAny = (abs: string): boolean => {
+    const mask = maskOf(abs) ?? ''
+    return open.has(mask) || stages.some((d) => atOrUnder(abs, d) && atOrUnder(d, mask || '/'))
+  }
   const binds = new Set(writable.map((w) => real(absolutize(w))))
-  const granted = new Set((widened?.granted ?? []).map((w) => real(absolutize(w))))
+  const granted = new Set((widened?.granted ?? []).map((w) => writeAt(w, real)))
   const globs = writeGlobsOf(scratch)
   const cwdReal = cwd === undefined ? undefined : real(cwd)
   // Whether a write `binds` covers lands under a widened directory where
@@ -1750,9 +1766,9 @@ export function refusedWrites(
   // An uncovered write outside the project that landed in an open mask, but
   // for a folder on the way to what a glob names.
   const gone = (syscall: string, abs: string): boolean =>
-    open.size > 0 &&
+    (open.size > 0 || stages.length > 0) &&
     (cwdReal === undefined || !atOrUnder(abs, cwdReal)) &&
-    open.has(maskOf(abs) ?? '') &&
+    takesAny(abs) &&
     !isUnderAny(abs, shown) &&
     !(
       syscall.startsWith('mkdir') &&
@@ -1804,8 +1820,10 @@ export function refusedWrites(
       continue
     }
     if (!bound && hid === undefined && gone(syscall, abs)) {
-      if (!TIMES.test(syscall) && !OPEN_EITHER.test(syscall))
-        drop(syscall, abs, raw, moveSource, true)
+      const reads = OPEN_EITHER.test(syscall) && host?.truncated?.has(raw) !== true
+      // It met no folder, as it would with no sandbox (see `host`).
+      const nowhere = host?.missing.has(raw) === true && unmadeParent(abs, made, missing)
+      if (!TIMES.test(syscall) && !reads && !nowhere) drop(syscall, abs, raw, moveSource, true)
       continue
     }
     // A directory a write glob may still match beneath is the way to its

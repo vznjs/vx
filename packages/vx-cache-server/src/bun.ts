@@ -26,6 +26,8 @@ const USAGE = `usage: vx-cache-server [--port 8080] [--host 0.0.0.0]
  */
 const AGAIN_STATUS = new Set([500, 503])
 const S3_TRIES = 3
+/** How long the bucket may take to answer one HEAD. */
+const HEAD_MS = 5000
 
 /** The most one PUT may carry on S3, 5 GiB: a larger artifact failed at the bucket, 502. */
 const S3_MAX_PUT = 5 * 1024 ** 3
@@ -36,16 +38,23 @@ const S3_MAX_PUT = 5 * 1024 ** 3
  * and Bun answers `new Response(s3File)` with a redirect a client may not
  * reach.
  */
-export function s3Blobs(client: Bun.S3Client): Blobs {
+export function s3Blobs(client: Bun.S3Client, headMs = HEAD_MS): Blobs {
   const ask = async (name: string, method: 'GET' | 'HEAD'): Promise<Response | null> => {
     let res: Response
     for (let attempt = 1; ; attempt++) {
       // Identity: Bun's fetch asks for gzip and inflates it, and a
       // compressed answer's Content-Length is not the artifact's size.
-      res = await fetch(client.presign(name, { method }), {
-        method,
-        headers: { 'accept-encoding': 'identity' },
-      })
+      try {
+        res = await fetch(client.presign(name, { method }), {
+          method,
+          headers: { 'accept-encoding': 'identity' },
+          // A HEAD is shared by every check that asks meanwhile: one never answered held them all.
+          ...(method === 'HEAD' ? { signal: AbortSignal.timeout(headMs) } : {}),
+        })
+      } catch (err) {
+        if (method !== 'HEAD' || attempt === S3_TRIES) throw err
+        continue
+      }
       if (attempt === S3_TRIES || !AGAIN_STATUS.has(res.status)) break
       await res.body?.cancel()
       await Bun.sleep(50 * attempt)

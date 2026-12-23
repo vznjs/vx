@@ -18,19 +18,22 @@ import {
   type SucceededOutcome,
   type TaskOutcome,
 } from '../graph/index.js'
-import { isPlaceholder, maskedStreams, secretMask, testTimerMs } from '../util/index.js'
+import { maskedStreams, secretMask, testTimerMs } from '../util/index.js'
 import { type Logger, warnOf } from '../report/index.js'
 import { hashArgsOf } from './execute-args.js'
 import type { ExecuteArgs } from './execute-task.js'
-import { commandWriteReach, mayWriteFingerprint, undeclaredWriteReach } from '../sandbox/index.js'
+import { commandWriteReach, mayWriteFingerprint } from '../sandbox/index.js'
 import { encodeOutputLog, failedOutputHead, failedOutputTail } from './output-log.js'
 import { awaited, type Boot, explainServerExit, starting, timeServer } from './persistent.js'
 import { CYCLE_KEEP_STARTING } from './run-stop.js'
 import { shellVerdict } from './shell-verdict.js'
 import { forwardedSignal, terminateChildren } from './signals.js'
 import { computeTaskHash, describeTaskInputs, keyOf } from './task-hash.js'
+import type { TaskInputComponent } from '../cache/index.js'
+import { markSecretRows } from './miss-inputs.js'
 import { keylessOf } from './task-policy.js'
 import {
+  forgetReach,
   forgetUndeclaredWrites,
   isAborted,
   taskBinDirs,
@@ -221,23 +224,30 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
 
   // Its inputs as it starts, for the saves above it: they judge a write to
   // one by the server's own `inputs.stability`.
+  // And its new key's rows, as an uncached task's (cached-task.ts), so `vx why`
+  // of a test behind the server follows its key down to the edited file.
   const { keyedTasks } = args.run
+  const underSave = keyedTasks?.isUnderSave(node.id) === true
   if (
     hash !== undefined &&
     node.config.inputs !== undefined &&
-    keyedTasks?.isUnderSave(node.id) === true
+    (underSave || args.run.keyRowsKept?.(hash) === false)
   ) {
+    const keyRows: TaskInputComponent[] = []
     const facts = await describeTaskInputs({
       ...hashArgsOf(args),
       probesAfterWrites: args.run.probesAfterWrites,
+      captureInto: keyRows,
     }).then(
-      (d) =>
-        d.hash === hash
-          ? { facts: d.facts, added: (quick?: boolean) => d.added(isPlaceholder, quick) }
-          : undefined,
+      (d) => {
+        if (d.hash !== hash) return undefined
+        markSecretRows(keyRows, step.env?.secret, { mask: serverSecrets })
+        if (args.run.keyRowsKept?.(hash) === false) args.run.keepKeyRows?.(hash, keyRows)
+        return { facts: d.facts, added: d.added }
+      },
       () => undefined,
     )
-    keyedTasks.ran(args, facts)
+    if (underSave) keyedTasks!.ran(args, facts)
   }
   // A stop that landed during the awaits above (the key) leaves nothing to
   // kill yet: spawned now, the
@@ -396,7 +406,7 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
   forgetUndeclaredWrites(
     args.node,
     args.run.gitFilesCache,
-    undeclaredWriteReach(node, args.run.workspaceRoot, args.nestedProjectDirs),
+    forgetReach(node, args.run.workspaceRoot, args.nestedProjectDirs),
   )
   if (mayWriteFingerprint(node, args.run.workspaceRoot, args.run.fingerprintWatch?.names ?? [])) {
     args.run.fingerprintWatch?.wrote()

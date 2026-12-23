@@ -1811,3 +1811,113 @@ it(
   },
   TIMEOUT,
 )
+
+// Both entries hold `dist/u` as it lies: a file two tasks wrote with the same
+// bytes is still the first one's, before the second runs again and in the
+// first one's own entry.
+describe('overlapping outputs: a dependant that writes an upstream file again', () => {
+  const pair = (clean: string): string => `
+    export default {
+      tasks: {
+        one: {
+          exec: { command: 'mkdir -p dist; cp src/a.txt dist/a; cmp -s src/u.txt dist/u || cp src/u.txt dist/u' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['dist/**']${clean} }, cache: true,
+        },
+        two: {
+          dependsOn: ['one'], exec: { command: 'sh two.sh' },
+          inputs: { files: ['two.sh'] }, outputs: { files: ['dist/**'] }, cache: true,
+        },
+      },
+    }
+  `
+  let root: string
+  let app: string
+  const setUp = async (clean: string): Promise<void> => {
+    root = await additive({ prefix: 'vx-overlap-again-' })
+    app = await addProject(root, 'app', {
+      files: { 'src/a.txt': '1', 'src/u.txt': 'u', 'two.sh': 'touch dist/u' },
+      config: pair(clean),
+    })
+  }
+  const vx = async (task: string): Promise<string[]> => {
+    const r = await run({ cwd: root, tasks: [task], log: silent })
+    expect(r.ok).toBe(true)
+    return readdirSync(path.join(app, 'dist')).sort()
+  }
+  afterEach(() => rm(root, { recursive: true, force: true }))
+
+  it(
+    "an edit of the dependant leaves the upstream's files",
+    async () => {
+      await setUp('')
+      expect(await vx('two')).toEqual(['a', 'u'])
+      await writeFile(path.join(app, 'two.sh'), 'echo 3 > dist/c')
+      expect(await vx('two')).toEqual(['a', 'c', 'u'])
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'an upstream with clean: false saves the file as its own',
+    async () => {
+      await setUp(', clean: false')
+      await vx('two')
+      await writeFile(path.join(app, 'src/a.txt'), '2')
+      expect(await vx('two')).toEqual(['a', 'u'])
+      await rm(path.join(app, 'dist'), { recursive: true })
+      expect(await vx('one')).toEqual(['a', 'u'])
+    },
+    TIMEOUT,
+  )
+})
+
+// Cleared in part (its upstream's file, known by globs alone, stayed), the
+// tool's state file told of pages that were gone.
+it(
+  'overlapping outputs: an incremental task beside an uncached one keeps each file it wrote',
+  async () => {
+    const root = await additive({ prefix: 'vx-overlap-half-' })
+    const app = await addProject(root, 'app', {
+      files: {
+        'src/a': '1',
+        'src/b': '1',
+        't.txt': 't',
+        'pages.sh': `
+          touch dist/.pages
+          for f in dist/*.html; do n=$(basename $f .html); [ -f src/$n ] || rm -f $f; done
+          for f in src/*; do n=$(basename $f)
+            grep -qx "$n $(cat $f)" dist/.pages || cp $f dist/$n.html
+          done
+          for f in src/*; do echo "$(basename $f) $(cat $f)"; done > dist/.pages
+        `,
+      },
+      config: `export default { tasks: {
+        types: {
+          exec: { command: 'mkdir -p dist; cmp -s t.txt dist/t.d.ts || cp t.txt dist/t.d.ts' },
+          inputs: { files: ['t.txt'] }, outputs: { files: ['dist/**'], clean: false },
+        },
+        pages: {
+          dependsOn: ['types'], exec: { command: 'sh pages.sh' },
+          inputs: { files: ['src/**', 'pages.sh'] }, outputs: { files: ['dist/**'], clean: false }, cache: true,
+        },
+      } }`,
+    })
+    const pages = async (): Promise<string[]> => {
+      expect((await run({ cwd: root, tasks: ['pages'], log: silent })).ok).toBe(true)
+      return readdirSync(path.join(app, 'dist'))
+        .filter((f) => f.endsWith('.html'))
+        .sort()
+    }
+    try {
+      expect(await pages()).toEqual(['a.html', 'b.html'])
+      await rm(path.join(app, 'src/b'))
+      await writeFile(path.join(app, 'src/c'), '1')
+      expect(await pages()).toEqual(['a.html', 'c.html'])
+      await writeFile(path.join(app, 'src/c'), '2')
+      expect(await pages()).toEqual(['a.html', 'c.html'])
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+  TIMEOUT,
+)
