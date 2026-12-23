@@ -42,7 +42,12 @@
 //     an exec-tier probe reuse entry so there's no double work.
 
 import { normalizeGlob, relPosix, span, staticPrefix } from '../util/index.js'
-import type { CacheEntry, CacheLayer, GitFilesCache } from '../cache/index.js'
+import {
+  type CacheEntry,
+  type CacheLayer,
+  type GitFilesCache,
+  readLinksOnce,
+} from '../cache/index.js'
 import type { TaskNode } from '../graph/index.js'
 import {
   deriveStableKeys,
@@ -188,6 +193,8 @@ async function classify(args: ShortCircuitArgs): Promise<ShortCircuit> {
   const uncachedKeys = new Map<string, string>()
   const groupKeys = new Map<string, UpfrontGroupKey>()
   const endKeys = span('stable keys')
+  // Nothing of the run has started: no task writes behind a link yet.
+  const linksRead = readLinksOnce(args.workspaceRoot)
   try {
     const at = runKeysToken(args)
     const remembered = at === undefined ? undefined : readRunKeys(args, at)
@@ -231,6 +238,7 @@ async function classify(args: ShortCircuitArgs): Promise<ShortCircuit> {
       remoteAsk: new Map(),
     }
   } finally {
+    linksRead()
     endKeys()
   }
   // Every stable key is a cacheable task's: deriveStableKeys pushes only

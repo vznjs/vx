@@ -25,6 +25,7 @@ import {
   holdCacheDir,
   networkConcurrency,
   movedProbes,
+  readLinksOnce,
   stopRuntimeProbes,
   sweepStaging,
   type TaskInputComponent,
@@ -2887,6 +2888,8 @@ export async function planCore(options: CoreRunOptions): Promise<RunPlan> {
     false,
     true,
   )
+  // A plan runs no task: what lies behind a link holds for all of it.
+  const linksRead = readLinksOnce(prepared.workspaceRoot)
   try {
     options = withRunSettings(options, prepared.workspaceConfig)
     setRunTimeout(prepared.hashCache, options.timeout)
@@ -2956,6 +2959,7 @@ export async function planCore(options: CoreRunOptions): Promise<RunPlan> {
     }
     return planned
   } finally {
+    linksRead()
     // The plan called the cache and executor factories; teardown releases what
     // they opened, as a run's end does.
     stopRuntimeProbes(prepared.hashCache.runtime, prepared.hashCache.workspaceRuntime)

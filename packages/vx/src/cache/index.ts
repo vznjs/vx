@@ -49,6 +49,7 @@ export {
   filesBehind,
   linkHops,
   type Reached,
+  readLinksOnce,
   setLinkBounds,
   workspaceSpelling,
 } from './linked-inputs.js'

@@ -260,6 +260,11 @@ export function setLinkBounds(
   task: (id: string) => { projectDir: string; deps: readonly string[] } | undefined,
 ): void
 
+// Until the returned function is called, keys read a folder or file behind
+// links once for the workspace: around a run's up-front keys and a plan,
+// before anything of the run writes.
+export function readLinksOnce(workspaceRoot: string): () => void
+
 export class Cache implements CacheLayer {
   // repoDir: where the file hasher asks git for the object format — the
   // workspace root in a run, so it shares the enumeration's `rev-parse`

@@ -80,6 +80,15 @@ interface RunBounds {
   readonly dirs: Map<string, string>
   readonly reach: Map<string, ReadonlyMap<string, readonly Declared[]>>
   readonly outs: Map<string, readonly OutputList[]>
+  /** While the up-front keys are taken (`readLinksOnce`). */
+  reads?: LinkReads
+}
+
+/** What lies behind links, by real path, read once for every key that folds it. */
+interface LinkReads {
+  readonly digests: Map<string, Promise<string>>
+  /** A folder read whole; undefined where it holds a link, which each task follows by its own bounds. */
+  readonly folders: Map<string, Promise<string | undefined>>
 }
 
 /** One reached task's declared files, relative to its project. */
@@ -110,6 +119,22 @@ export function setLinkBounds(
   })
 }
 
+/**
+ * Until the returned function is called, a key reads a folder or file behind
+ * links once for the workspace: 400 packages linking one folder of 2,000
+ * files looked at each file 400 times, 3 s of a run with nothing to do. Only
+ * for keys taken before anything of the run writes.
+ */
+export function readLinksOnce(workspaceRoot: string): () => void {
+  const run = boundsByRoot.get(workspaceRoot)
+  if (run === undefined) return () => {}
+  const reads: LinkReads = { digests: new Map(), folders: new Map() }
+  run.reads = reads
+  return () => {
+    if (run.reads === reads) delete run.reads
+  }
+}
+
 function realOr(p: string): string {
   try {
     return realpathSync(p)
@@ -131,6 +156,7 @@ const within = (dir: string, p: string, sep: string = path.sep): boolean =>
 interface OutputList {
   readonly matches: (rel: string) => boolean
   readonly trees: (rel: string) => boolean
+  readonly positive: readonly string[]
   readonly negative: readonly string[]
 }
 
@@ -310,16 +336,27 @@ function takenBackUnder(neg: readonly string[], rel: string): string | undefined
   )
 }
 
+const ownersOf = new WeakMap<readonly ProjectAt[], Map<string, ProjectAt | undefined>>()
 const dirsOf = new WeakMap<readonly ProjectAt[], ReadonlyMap<string, ProjectAt>>()
 
 /** The deepest project holding the real path `real`, by its folders, never a scan of the projects. */
 function ownerOf(projects: readonly ProjectAt[], real: string): ProjectAt | undefined {
   let byDir = dirsOf.get(projects)
   if (byDir === undefined) dirsOf.set(projects, (byDir = new Map(projects.map((p) => [p.dir, p]))))
-  for (let at = real; ; at = path.dirname(at)) {
-    const p = byDir.get(at)
-    if (p !== undefined || at === path.dirname(at)) return p
+  const self = byDir.get(real)
+  if (self !== undefined) return self
+  let owners = ownersOf.get(projects)
+  if (owners === undefined) ownersOf.set(projects, (owners = new Map()))
+  // Every file of a folder has its folder's owner: asked once a folder.
+  const dir = real.slice(0, real.lastIndexOf('/')) || '/'
+  if (owners.has(dir)) return owners.get(dir)
+  let found: ProjectAt | undefined
+  for (let at = dir; ; at = path.dirname(at)) {
+    found = byDir.get(at)
+    if (found !== undefined || at === path.dirname(at)) break
   }
+  owners.set(dir, found)
+  return found
 }
 
 /**
@@ -491,7 +528,12 @@ function outputsHere(bounds: LinkBounds): readonly OutputList[] {
     if (files.length > 0 && dir === bounds.own) {
       const { positive, negative } = splitNegations(files)
       const trees = anyTaskGlob(asTrees(positive))
-      out.push({ matches: outputMatcher(files), trees: (rel) => trees(`${rel}/\0`), negative })
+      out.push({
+        matches: outputMatcher(files),
+        trees: (rel) => trees(`${rel}/\0`),
+        positive,
+        negative,
+      })
     }
     stack.push(...node.deps)
   }
@@ -526,6 +568,38 @@ const reaches =
     const p = staticPrefix(g)
     return p === '.' || within(rel, p, '/') || within(p, rel, '/')
   }
+
+const foldersAbove = new WeakMap<readonly ProjectAt[], ReadonlySet<string>>()
+
+/** Whether a project lies strictly under the real path `dir`. */
+function holdsProject(projects: readonly ProjectAt[], dir: string): boolean {
+  let above = foldersAbove.get(projects)
+  if (above === undefined) {
+    const all = new Set<string>()
+    for (const p of projects)
+      for (let at = path.dirname(p.dir); !all.has(at); at = path.dirname(at)) all.add(at)
+    foldersAbove.set(projects, (above = all))
+  }
+  return above.has(dir)
+}
+
+/**
+ * Whether the task leaves nothing out of the folder `real`, linked as
+ * `spelled`: no other project holds it or lies in it, and no output of its
+ * project may name a path there. Its content is then the same for each such
+ * task.
+ */
+function keyedWhole(bounds: LinkBounds, real: string, spelled: string): boolean {
+  const owner = ownerOf(bounds.projects, real)
+  if (owner !== undefined && owner.dir !== bounds.own) return false
+  if (holdsProject(bounds.projects, real)) return false
+  const rels = [real, spelled]
+    .filter((p) => within(bounds.own, p))
+    .map((p) => relPosix(bounds.own, p))
+  return !outputsHere(bounds).some((o) =>
+    o.positive.some((g) => rels.some((rel) => rel === '' || reaches(rel)(normalizeGlob(g)))),
+  )
+}
 
 /**
  * The files under `dir` a linked directory keys, relative and `/`-separated,
@@ -593,7 +667,8 @@ export function workspaceSpelling(link: string, abs: string): string | undefined
  * `NOTHING_BEHIND` for a dangling link, a loop or a target in a project
  * `taskId`'s `dependsOn` reaches (`otherProject`). A special file (a FIFO, a
  * device) is named, never read: a read can block. Never memoized: an upstream
- * task may write behind the link between two keys. `reached` collects each
+ * task may write behind the link between two keys; only the up-front keys share
+ * a read (`readLinksOnce`). `reached` collects each
  * path read, with its stamp taken before its bytes are: what a caller asks
  * of when it was last written.
  */
@@ -606,8 +681,37 @@ export function behindLink(
   const bounds = boundsOf(link, taskId)
   // Hops in the task's own outputs are left out wherever the link lies.
   const hops = reached === undefined ? undefined : (bounds ?? boundsOf(link, taskId, true))
-  return follow(link, hashFile, new Set(), bounds, reached, hops)
+  // A caller asking for stamps reads for itself.
+  const reads =
+    reached === undefined ? (bounds ?? boundsOf(link, taskId, true))?.run.reads : undefined
+  return follow(link, readOnce(hashFile, reads), new Set(), bounds, reached, hops, reads)
 }
+
+function readOnce(
+  hashFile: (file: string) => Promise<string>,
+  reads: LinkReads | undefined,
+): (file: string) => Promise<string> {
+  if (reads === undefined) return hashFile
+  return (file) => {
+    let digest = reads.digests.get(file)
+    if (digest === undefined) reads.digests.set(file, (digest = hashFile(file)))
+    return digest
+  }
+}
+
+/** The content of the folder `real` with nothing left out, or undefined where it holds a link. */
+async function wholeFolder(
+  real: string,
+  hashFile: (file: string) => Promise<string>,
+): Promise<string | undefined> {
+  const files = walkBehind(real, undefined)
+  if (files.length === 0) return NOTHING_BEHIND
+  const ids = await Promise.all(files.map((rel) => hashFile(path.join(real, rel)).catch(absentOr)))
+  if (ids.some((id) => id.startsWith('120000:'))) return undefined
+  return folderContent(files.map((rel, i) => `${rel}\0${ids[i]!}`))
+}
+
+const folderContent = (parts: readonly string[]): string => `dir\0${xxh3hex(parts.join('\n'))}`
 
 /** Each path a link's content was read from, with its stamp before the read. */
 export type Reached = Map<string, { readonly ctimeMs: number; readonly dev: number }>
@@ -732,6 +836,7 @@ async function follow(
   bounds: LinkBounds | undefined,
   reached: Reached | undefined,
   hops?: LinkBounds,
+  reads?: LinkReads,
 ): Promise<string> {
   // Whatever lies behind it now (nothing, an output, another project), a
   // hop may have pointed elsewhere while the command read through it.
@@ -762,6 +867,12 @@ async function follow(
     return `file\0${await hashFile(real).catch(absentOr)}`
   }
   if (!st.isDirectory()) return 'special'
+  if (reads !== undefined && (bounds === undefined || keyedWhole(bounds, real, spelled!))) {
+    let whole = reads.folders.get(real)
+    if (whole === undefined) reads.folders.set(real, (whole = wholeFolder(real, hashFile)))
+    const content = await whole
+    if (content !== undefined) return content
+  }
   const inner = new Set(seen).add(real)
   const behind = walkBehind(real, bounds, spelled)
   // `dist` under `dist/*.js` holds nothing but outputs once built: it keys as
@@ -775,9 +886,9 @@ async function follow(
       if (reached !== undefined && !owned(hops, abs)) note(reached, abs)
       const id = await hashFile(abs).catch(absentOr)
       return id.startsWith('120000:')
-        ? `${rel}\0${id}\0${await follow(abs, hashFile, inner, bounds, reached, hops)}`
+        ? `${rel}\0${id}\0${await follow(abs, hashFile, inner, bounds, reached, hops, reads)}`
         : `${rel}\0${id}`
     }),
   )
-  return `dir\0${xxh3hex(parts.join('\n'))}`
+  return folderContent(parts)
 }
