@@ -347,9 +347,8 @@ describe('vx watch reruns only what a change reaches (e2e)', () => {
       await writeFile(report, 'then\n')
       await Bun.sleep(SETTLE_MS)
       await writeFile(path.join(other, 'src/a.txt'), '3\n')
-      // The run removes the report before its command writes it.
-      const left = (): Promise<string> => readFile(report, 'utf8').catch(() => '')
-      await until(async () => (await left()) === 'now\n', 'its own files')
-      expect(await count('app')).toBe(2)
+      // Counted last by its command, once the report is written.
+      await until(async () => (await count('app')) === 2, 'the kept one again')
+      expect(await readFile(report, 'utf8')).toBe('now\n')
     }, 40_000)
 })
