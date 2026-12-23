@@ -73,7 +73,7 @@ import {
   listGitFiles,
   runGitLsFiles,
 } from './git-inputs.js'
-import { FILE_HASH_RACY_MS, racyWindowMs } from '../memo/index.js'
+import { FILE_HASH_RACY_MS, racyWindowMs, removalStarted } from '../memo/index.js'
 
 // vx's own files are never task inputs, or a re-lock would move every `**`
 // reader's key. Relative to the project, so only where vx writes them: a
@@ -2305,6 +2305,8 @@ async function removeAll(
   keepOpen = false,
 ): Promise<string[]> {
   const files = insideRoot(all, root)
+  if (files.length === 0) return files
+  const removed = removalStarted()
   const reopened: Reopened = new Map()
   const reopen = (dir: string): boolean => reopenDir(dir, reopened)
   const refused = (f: string, err: NodeJS.ErrnoException): UserError => {
@@ -2349,6 +2351,9 @@ async function removeAll(
     return files
   } finally {
     if (!keepOpen) giveBack(reopened)
+    if (keepOpen && trash !== undefined && trash.going.size > 0)
+      void Promise.all(trash.going).then(removed)
+    else removed()
   }
 }
 

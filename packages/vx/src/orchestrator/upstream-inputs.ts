@@ -42,6 +42,7 @@ import {
   noticeClockStep,
   racyWindowMs,
   stampGrainMs,
+  writtenMs,
 } from '../memo/index.js'
 import {
   firstThree,
@@ -138,9 +139,9 @@ const ctimeNow: CtimeOf = (file) => {
   } catch {
     return undefined
   }
-  if (!st.isSymbolicLink()) return st.ctimeMs
+  if (!st.isSymbolicLink()) return writtenMs(file, st)
   try {
-    return Math.max(st.ctimeMs, statSync(file).ctimeMs)
+    return Math.max(st.ctimeMs, writtenMs(file, statSync(file)))
   } catch {
     return st.ctimeMs
   }

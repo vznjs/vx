@@ -573,7 +573,7 @@ export class OutputIndex {
       try {
         if (e.mode === LINK_MODE) return linkCurrent(path.join(projectDir, e.path), e)
         const at = i * STAT_FIELDS
-        let s: { size: number; mode: number; mtimeMs: number; ino: number; ctimeMs: number }
+        let s: Record<'size' | 'mode' | 'mtimeMs' | 'ino' | 'ctimeMs' | 'nlink', number>
         if (ahead !== undefined && !Number.isNaN(ahead[at + 1]!)) {
           s = {
             size: ahead[at]!,
@@ -581,6 +581,7 @@ export class OutputIndex {
             mtimeMs: ahead[at + 2]!,
             ino: ahead[at + 3]!,
             ctimeMs: ahead[at + 4]!,
+            nlink: ahead[at + 5]!,
           }
         } else s = statSync(base + e.path)
         // An empty output directory: current while a directory stands there,
@@ -602,10 +603,10 @@ export class OutputIndex {
           // a green run. No task sets a ctime; the inode is weak (ext4 reuses a
           // freed one). A row without a stamp is never current. Residual: a
           // same-size rewrite inside the stamp's clock tick with the mtime
-          // forged back.
+          // forged back. A hard link made to it moves the ctime alone.
           e.ino !== undefined &&
           s.ino === e.ino &&
-          Math.floor(s.ctimeMs) === e.ctimeMs
+          (Math.floor(s.ctimeMs) === e.ctimeMs || s.nlink > 1)
         )
       } catch {
         return false

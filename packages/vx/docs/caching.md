@@ -1104,8 +1104,8 @@ file bytes no key names. The save checks each dependency's outputs against
 the stamps its save or restore left, and withholds the entry when one
 moved: ``[vx] app#build: an output of lib#build changed while it ran (the
 task itself, a checkout, a stash, another process): `packages/lib/dist/a.js`
-— …``. One whose ctime alone moved is named so, with the way out: a command
-that hard-links it copies it instead. Every task
+— …``. One whose ctime alone moved (a chmod, a chown) is named so.
+Every task
 whose key folds the withheld one's saves nothing either (`ran over
 app#build's outputs, …`), and an uncached task with dependants is held
 the same way. A dependant
@@ -1173,11 +1173,14 @@ Another checkout builds its own.
 
 A file
 whose ctime alone moved during the command, its bytes and mtime as the
-key found them (a hard link such as `cp -al src dist`, a chmod, a chown),
+key found them (a chmod, a chown),
 is withheld too, since an edit undone with its mtime put back looks the
 same; its line says so (``… `app/src/a.txt`'s ctime moved while the task
-ran, but not its bytes or mtime …``) and names the ways out: copy instead
-of linking, or `inputs.stability: { strategy: 'mutable' }`. A task
+ran, but not its bytes or mtime …``) and names the way out:
+`inputs.stability: { strategy: 'mutable' }`. Another name for the file is
+no write of it: one a command hard-links elsewhere, or one vx removes with
+the outputs it clears, moves the ctime alone, and its folder's time stays
+(`memo/written.ts`). A task
 left remote (`--cache-download=none`) is held to the same checks: a moved
 key still lets a local consumer fetch its outputs, but the fetch saves
 no entry; an earlier vx saved them under the old key. A task

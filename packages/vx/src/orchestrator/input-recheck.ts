@@ -13,6 +13,7 @@ import {
 } from '../cache/index.js'
 import {
   digestOrAbsent,
+  nameMoved,
   LINK_MODE,
   linkTargetBytes,
   type OutputFileRow,
@@ -210,7 +211,7 @@ export async function keyStillTrue(
           described!.describedAt,
           Date.now() + 1,
         ))
-  // Only its ctime moved: a hard link (`cp -al src dist`), chmod or chown.
+  // Only its ctime moved: a chmod or chown.
   // It is still withheld: an edit undone with its mtime put back reads the
   // same. Not said of a change an executor reported from where it ran.
   const fact =
@@ -241,7 +242,7 @@ export async function keyStillTrue(
   const what = check.onlyThere
     ? `${name} is in the checkout where it ran, untracked there, but not in this one`
     : ctimeOnly
-      ? `${name}'s ctime moved while the task ran, but not its bytes or mtime (a hard link, chmod or chown)`
+      ? `${name}'s ctime moved while the task ran, but not its bytes or mtime (a chmod or chown)`
       : `${name} changed after its key was taken` +
         (alongside === undefined ? '' : ` while ${alongside} ran`)
   // A task that regenerates its own input (TanStack Router's committed
@@ -282,7 +283,7 @@ export async function keyStillTrue(
   const hint =
     (args.run.watch === true && rewroteBy === undefined ? '; the next cycle runs on it' : '') +
     (ctimeOnly
-      ? "; if the task hard-links it, copy it instead, or set inputs.stability: { strategy: 'mutable' }"
+      ? "; if the task does it, set inputs.stability: { strategy: 'mutable' }"
       : moved === null || !existsSync(moved)
         ? ''
         : ownOutputHint(moved) !== undefined
@@ -583,10 +584,9 @@ export async function upstreamOutputsHeld(
   warnOf(args.log)(
     `[vx] ${node.id}: ` +
       (moved.ctimeOnly
-        ? `the ctime of \`${rel}\`, an output of ${by.node.id}, moved while it ran, but not its size or mtime (a hard link, chmod or chown) — `
+        ? `the ctime of \`${rel}\`, an output of ${by.node.id}, moved while it ran, but not its size or mtime (a chmod or chown) — `
         : `an output of ${by.node.id} changed while it ran (the task itself, a checkout, a stash, another process): \`${rel}\` — `) +
-      said(fails) +
-      (moved.ctimeOnly ? '; if the task hard-links it, copy it instead' : ''),
+      said(fails),
   )
   forgetUndeclaredWrites(args.node, args.run.gitFilesCache, 'workspace')
   // Its bytes are not the ones its key names: a dependant folding that key
@@ -734,7 +734,7 @@ export function outputHeld(r: StampedOutputRow, abs: string, s: Stats | undefine
   if (
     s === undefined ||
     s.ino !== r.ino ||
-    Math.floor(s.ctimeMs) !== r.ctimeMs ||
+    (Math.floor(s.ctimeMs) !== r.ctimeMs && !nameMoved(s)) ||
     s.size !== r.size ||
     Math.abs(s.mtimeMs - (r.stampMtimeMs ?? r.mtimeMs)) >= 1
   )

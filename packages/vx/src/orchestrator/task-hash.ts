@@ -10,6 +10,7 @@ import {
   type StampProbe,
   stampGrainMs,
   WORKSPACE_OUTPUT_PREFIX,
+  writtenMs,
 } from '../memo/index.js'
 import {
   type ProjectFilesCache,
@@ -721,7 +722,7 @@ export async function movedInput(
   for (const f of facts) {
     let ctimeMs: number
     try {
-      ctimeMs = lstatSync(f.path).ctimeMs
+      ctimeMs = writtenMs(f.path, lstatSync(f.path))
     } catch {
       // Gone, as the key folded it (`ABSENT_INPUT`): unmoved.
       if (f.digest === ABSENT_INPUT) continue

@@ -61,14 +61,13 @@ describe('a file under a task moved while it ran', () => {
     expect(r.text).toContain('if app#format writes it itself')
   }, 30_000)
 
-  it("a hard link to a dependency's output is named as one", async () => {
+  it("a chmod of a dependency's output is named as one", async () => {
     await project(`${LIB},
-      pack: { dependsOn: ['lib'], exec: { command: 'sleep 0.1; rm -rf out; mkdir out && ln dist/o out/o' }, inputs: { files: ['src/**'] }, outputs: { files: ['out/**'] }, cache: true }`)
+      pack: { dependsOn: ['lib'], exec: { command: 'sleep 0.1; chmod 755 dist/o; mkdir -p out; cp dist/o out/o' }, inputs: { files: ['src/**'] }, outputs: { files: ['out/**'] }, cache: true }`)
     commit()
     const r = await vx(root, ['run', 'pack', '--all'])
     expect(r.code).toBe(0)
     expect(r.text).toContain('the ctime of `packages/app/dist/o`, an output of app#lib, moved')
-    expect(r.text).toContain('if the task hard-links it, copy it instead')
   }, 30_000)
 
   it("severity 'error' fails a task whose dependency's output changed", async () => {

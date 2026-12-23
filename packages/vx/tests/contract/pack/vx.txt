@@ -124,6 +124,7 @@ src/memo/lockfile-memo.ts
 src/memo/output-index.ts
 src/memo/remote-hits.ts
 src/memo/stat-thread.ts
+src/memo/written.ts
 src/orchestrator/admission.ts
 src/orchestrator/affected-tasks.ts
 src/orchestrator/allowed-failure.ts

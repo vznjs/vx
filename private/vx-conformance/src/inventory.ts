@@ -1251,6 +1251,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'json-position',
     'keep-alive',
     'keep-alive-sigkill',
+    'hard-links',
     'kept-hits',
     'kept-shared-dist',
     'key-fold',

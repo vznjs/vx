@@ -623,18 +623,18 @@ describe('inputs.stability: what a write during the command means', () => {
 
 describe('the other moves', () => {
   it(
-    'an input the task hard-links: the line says only its ctime moved, and mutable saves it',
+    'an input the task runs chmod on: the line says only its ctime moved, and mutable saves it',
     async () => {
-      // A hard link bumps the source's ctime and nothing else, which the
+      // A chmod bumps the source's ctime and nothing else, which the
       // line called a change and answered with a hint for a rewrite. It is
       // still withheld: an edit undone with its mtime put back reads the same.
       // The sleep only clears the kernel's coarse tick (~10 ms, fs-clock.ts),
-      // which can date a link made at once before the command began.
+      // which can date a chmod made at once before the command began.
       const config = (stability: string) => `
         export default {
           tasks: {
             build: {
-              exec: { command: 'sleep 0.1 && mkdir -p dist && ln src/a.txt dist/a.txt' },
+              exec: { command: 'sleep 0.1 && mkdir -p dist && chmod 644 src/a.txt && cp src/a.txt dist/a.txt' },
               inputs: { files: ['src/**']${stability} },
               outputs: { files: ['dist/**'] }, cache: true,
             },
@@ -649,7 +649,7 @@ describe('the other moves', () => {
       commit()
       await runTask('build')
       expect(status.filter((l) => l.includes('packages/app/src/a.txt'))).toEqual([
-        "[vx] app#build: `packages/app/src/a.txt`'s ctime moved while the task ran, but not its bytes or mtime (a hard link, chmod or chown) — vx cannot tell that from an edit undone, so the result stands but is not saved; if the task hard-links it, copy it instead, or set inputs.stability: { strategy: 'mutable' }",
+        "[vx] app#build: `packages/app/src/a.txt`'s ctime moved while the task ran, but not its bytes or mtime (a chmod or chown) — vx cannot tell that from an edit undone, so the result stands but is not saved; if the task does it, set inputs.stability: { strategy: 'mutable' }",
       ])
       await writeFile(
         path.join(app, 'vx.config.mjs'),
