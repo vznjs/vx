@@ -534,6 +534,8 @@ as flaky still gets one more attempt.
   first, so each attempt starts from the same files.
 - No clean deletes a committed file. What you may have saved in one while
   the failed attempt ran is [kept](caching.md#strict-output-ownership).
+- A failed attempt is not retried when a `git pull` meanwhile changed one of
+  the task's committed outputs: starting over would undo the pull on disk.
 - A process a failed attempt left running may still write into the next
   attempt's outputs. That pass is not saved, with the same warning as a
   passing attempt's leftover.

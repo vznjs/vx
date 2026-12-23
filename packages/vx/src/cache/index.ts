@@ -120,6 +120,7 @@ export {
   type LazyGitEnumeration,
   type GitEnumeration,
   type BlobSizeMemo,
+  broughtByGit,
   indexOids,
   storedOids,
   writeBlobsTo,

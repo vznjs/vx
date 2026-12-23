@@ -4122,6 +4122,44 @@ export async function writtenByGit(
   return undefined
 }
 
+/**
+ * The first of `outputs` a commit that came in (a pull, a checkout of a
+ * branch) changed, added or removed since the listing, or left in conflict.
+ * `was`: absolute path → the OID it had; `found`: the ones on disk now. What
+ * is staged and in no commit is an `add`, maybe the command's own. A file of
+ * a submodule is not judged.
+ */
+export function broughtByGit(
+  workspaceRoot: string,
+  was: ReadonlyMap<string, string>,
+  found: readonly string[],
+): string | undefined {
+  const ask = (...args: string[]): string | undefined => {
+    const proc = Bun.spawnSync({
+      cmd: [executablePath('git'), ...args, '--', '.'],
+      env: listingEnv(workspaceRoot, workspaceRoot),
+      cwd: workspaceRoot,
+      stdout: 'pipe',
+      stderr: 'ignore',
+    })
+    return proc.exitCode === 0 ? decodeGitZ(proc.stdout).text : undefined
+  }
+  const listed = ask('ls-files', '-s', '-z')
+  const changes = ask('diff-index', '--cached', '--name-status', '--relative', '-z', 'HEAD')
+  if (listed === undefined || changes === undefined) return undefined
+  const { oids, gitlinks } = parseLsFilesOutput(listed, new Set())
+  // `<status>\0<path>\0`
+  const staged = new Map<string, string>()
+  const fields = changes.split('\0')
+  for (let i = 0; i + 1 < fields.length; i += 2) staged.set(fields[i + 1]!, fields[i]!)
+  return [...was.keys(), ...found].find((abs) => {
+    const rel = relPosix(workspaceRoot, abs)
+    if (staged.has(rel)) return staged.get(rel) === 'U'
+    if (oids.get(rel) === was.get(abs)) return false
+    return ![...gitlinks].some((g) => rel.startsWith(`${g}/`))
+  })
+}
+
 /** What git's index holds for each of `files` (absolute), in the form of `stagedOid`; one it cannot say is left out. */
 export function indexOids(workspaceRoot: string, files: readonly string[]): Map<string, string> {
   const out = new Map<string, string>()

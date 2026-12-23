@@ -31,6 +31,7 @@ import {
   braceAlternatives,
   normalizeGlob,
   printable,
+  relPosix,
   span,
   splitNegations,
   staticPrefix,
@@ -331,6 +332,14 @@ export async function runAttempts(
       args.run.failFast?.aborted === true
     )
       break
+    const pulled = await m.guard.pulled()
+    if (pulled !== undefined) {
+      log.taskStderr(
+        node,
+        `${stream.nl()}vx: ${node.id} is not retried: git changed ${relPosix(args.run.workspaceRoot, pulled)}, one of its outputs, while it ran\n`,
+      )
+      break
+    }
     failedAttempts.push({
       endedAt: Date.now(),
       exitCode: a.exitCode,

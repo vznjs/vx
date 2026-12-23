@@ -132,3 +132,50 @@ it('a committed output saved over since vx judged it gets no note', async () => 
   expect(note(identityOf(st))).toBeDefined()
   expect(note('1:1')).toBeUndefined()
 })
+
+for (const [what, change, held] of [
+  ['changed', 'echo theirs > out/page', 'theirs\n'],
+  ['added', 'echo theirs > out/new', 'page\n'],
+  ['removed', 'rm out/page', undefined],
+] as const)
+  it(
+    `a committed output a git pull ${what} while an attempt fails stays so, and the task is not retried`,
+    async () => {
+      // The first attempt stands in for the user who pulls, then fails.
+      await adder(
+        ', retries: 1',
+        'cat src/a.txt >> out/list; if [ -f .tpull ]; then rm .tpull; git merge -q theirs; exit 1; fi',
+      )
+      git(root, 'checkout', '-q', '-b', 'theirs')
+      await Bun.$`sh -c ${change}`.cwd(root)
+      git(root, 'add', '-A')
+      git(root, 'commit', '-q', '-m', 'theirs')
+      git(root, 'checkout', '-q', '-')
+      await Bun.write(at('.tpull'), '')
+      const said = build()
+      expect(said).toContain('r#build is not retried: git changed out/')
+      expect(existsSync(at('out/page')) ? await readFile(at('out/page'), 'utf8') : undefined).toBe(
+        held,
+      )
+      expect(existsSync(at('out/new'))).toBe(what === 'added')
+      build()
+      expect(await list()).toBe('base a')
+      expect(git(root, 'status', '--short', '-uno').trim()).toBe('M out/list')
+    },
+    TIMEOUT,
+  )
+
+it(
+  'a command that stages its own output is retried',
+  async () => {
+    await adder(
+      ', retries: 1',
+      'cat src/a.txt >> out/list; git add out/list; if [ -f .tonce ]; then rm .tonce; exit 1; fi',
+    )
+    await Bun.write(at('.tonce'), '')
+    const said = build()
+    expect(said).toContain('retrying r#build (attempt 2/2)')
+    expect(said).not.toContain('not retried')
+  },
+  TIMEOUT,
+)

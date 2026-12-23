@@ -24,6 +24,7 @@ import {
   doubtedSinceBoot,
   taskEntryHashes,
   writeIndexBlobs,
+  broughtByGit,
   writtenByGit,
 } from '../cache/index.js'
 import { LINK_MODE, type OutputFileRow, WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
@@ -677,6 +678,24 @@ export class OutputGuard {
     this.wsStampedBefore = back(this.wsStampedBefore)
     this.committedBefore = back(this.committedBefore)
     this.wsCommittedBefore = back(this.wsCommittedBefore)
+  }
+
+  /**
+   * A committed output a `git pull` changed, added or removed since the first
+   * attempt began, asked before a retry: put back as it was found, or cleaned
+   * as the attempt's own, the pull would be undone on disk.
+   */
+  async pulled(): Promise<string | undefined> {
+    const { run } = this.args
+    if (this.starts === undefined || run.gitFilesCache?.indexMoved() !== true) return undefined
+    const was = new Map<string, string>()
+    for (const [abs, { git }] of this.starts) if (git !== undefined) was.set(abs, git)
+    const now = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
+    return broughtByGit(
+      run.workspaceRoot,
+      was,
+      now.filter((abs) => !was.has(abs)),
+    )
   }
 
   /**
