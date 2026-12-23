@@ -10,7 +10,7 @@
 // as its own.
 
 import { realpathSync } from 'node:fs'
-import { realpath } from 'node:fs/promises'
+import { realpath, rmdir } from 'node:fs/promises'
 import path from 'node:path'
 import {
   hostPlatform,
@@ -2332,6 +2332,7 @@ export class Orchestrator extends RunReport<Worker> {
       const landed = (async () => {
         await upstream()
         await this.clear(job, node)
+        await this.unlay(task, head, job, node)
         const got = await restore()
         this.trace.slice({
           track: ORCHESTRATOR,
@@ -2341,7 +2342,6 @@ export class Orchestrator extends RunReport<Worker> {
           to: performance.now(),
         })
         if (got === null) throw new Error(`no cache this machine reads gave its entry ${key}`)
-        await this.unlay(task, head, job, node)
       })()
       const settled: Promise<void> = landed
         .catch(() => {
@@ -2374,7 +2374,14 @@ export class Orchestrator extends RunReport<Worker> {
     const read = () => (eager ? restore() : this.o.artifacts.output(key))
     // Asked once: the cache's `getSaved` asks again past a stalled download
     // and a first "none", within a budget of its own.
-    const log = await (eager ? upstream().then(() => this.clear(job, node)) : Promise.resolve())
+    const log = await (
+      eager
+        ? upstream()
+            .then(() => this.clear(job, node))
+            // Before its files are laid: a committed folder the task made a file stood in its way.
+            .then(() => this.unlay(task, head, job, node))
+        : Promise.resolve()
+    )
       .then(read)
       .catch((err: unknown) => {
         job.reject(err)
@@ -2396,7 +2403,6 @@ export class Orchestrator extends RunReport<Worker> {
       )
       return
     }
-    if (eager) await this.unlay(task, head, job, node)
     // In the order the task wrote it: replayed a stream at a time, an error
     // line came after the stdout that followed it (2026-10-25).
     for (const c of log) (c.err ? job.req.onStderr : job.req.onStdout)(c.text)
@@ -2418,7 +2424,7 @@ export class Orchestrator extends RunReport<Worker> {
   }
 
   /**
-   * Removes here what `task` removed where it ran, once its files are laid.
+   * Removes here what `task` removed where it ran, before its files are laid.
    */
   private async unlay(
     task: string,
@@ -2448,8 +2454,19 @@ export class Orchestrator extends RunReport<Worker> {
         )
       const where = await at
       if (where === undefined) continue
-      if (where === path.join(this.realRoot, dir)) await removeLeft(path.join(this.o.root, f))
-      else
+      if (where === path.join(this.realRoot, dir)) {
+        await removeLeft(path.join(this.o.root, f))
+        // A folder of its outputs it emptied goes too: a file may come where it stood.
+        for (let d = dir; ours(d); d = path.dirname(d))
+          if (
+            !(await rmdir(path.join(this.o.root, d)).then(
+              () => true,
+              // quiet: one still holding something stays
+              () => false,
+            ))
+          )
+            break
+      } else
         this.warn(
           `dte: ${task}: kept ${f}, which the worker removed: a link on its path leads elsewhere`,
         )
