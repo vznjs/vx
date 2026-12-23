@@ -54,6 +54,7 @@ import {
   identityOf,
   isFileOrLink,
   keepUnsure,
+  cleanStill,
   dropRunning,
   noteAt,
   noteCommitted,
@@ -725,12 +726,12 @@ function heldFor(args: ExecuteArgs): Held | undefined {
  * it the text was gone.
  */
 function changedSince(args: ExecuteArgs, files: readonly string[]): string | undefined {
-  const { gitFilesCache: git, runStartedAtMs, workspaceRoot } = args.run
+  const { gitFilesCache: git, workspaceRoot } = args.run
   if (git === undefined) return undefined
   const touched = files.filter((abs) => {
     if (git.cleanAtListing(abs) === undefined) return false
     const st = heldStat(abs)
-    if (st === undefined || !st.isFile() || st.ctimeMs < runStartedAtMs) return false
+    if (st === undefined || !st.isFile() || cleanStill(git, abs, st)) return false
     return noteAt(workspaceRoot, abs, st) === undefined
   })
   if (touched.length === 0) return undefined

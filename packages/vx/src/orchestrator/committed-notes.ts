@@ -406,8 +406,7 @@ export async function ownStart(
   const note = noteAt(run.workspaceRoot, abs, st)
   if (note !== undefined && ((note.start ?? note).git ?? oid) === oid) return note.start
   // Committed since, or never changed: git's version is what it starts from.
-  if (oid === undefined && st.ctimeMs < run.runStartedAtMs && git.cleanAtListing(abs) !== undefined)
-    return undefined
+  if (oid === undefined && cleanStill(git, abs, st)) return undefined
   if (note !== undefined && oid === undefined) return note.start
   // Changed by a user, before the run or while the task waited, or a file
   // git's version is not the bytes of (Git LFS): the next run starts from it
@@ -455,6 +454,16 @@ export function layStart(root: string, abs: string): void {
   }
 }
 
+/**
+ * Whether `abs` holds the version git listed. By when git was asked, not when
+ * the run began: a run that waited for another's end lists git after its wait.
+ */
+export function cleanStill(git: GitFilesCache, abs: string, st: Stats): boolean {
+  if (git.cleanAtListing(abs) === undefined) return false
+  // A file's time is of the kernel's last tick, up to 10 ms behind the clock.
+  return st.ctimeMs < (git.enumeratedAtMs ?? 0) - 10
+}
+
 export interface Unsure {
   readonly abs: string
   /** The copy, workspace-relative. */
@@ -467,7 +476,7 @@ export interface Unsure {
  * (`Note.unsure`), or were written by a killed command or after it.
  */
 export function keepUnsure(
-  { workspaceRoot: root, gitFilesCache: git, runStartedAtMs }: ExecuteArgs['run'],
+  { workspaceRoot: root, gitFilesCache: git }: ExecuteArgs['run'],
   files: Iterable<string>,
 ): Unsure[] {
   const out: Unsure[] = []
@@ -486,7 +495,7 @@ export function keepUnsure(
       why !== 'killed' &&
       note !== undefined &&
       note.left !== true &&
-      !(st.ctimeMs < runStartedAtMs && git?.cleanAtListing(abs) !== undefined)
+      !(git !== undefined && cleanStill(git, abs, st))
     )
       keepOverwritten(root, abs)
   }

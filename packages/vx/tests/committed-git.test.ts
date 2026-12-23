@@ -6,11 +6,12 @@ import { appendFile, chmod, readFile, rm } from 'node:fs/promises'
 import { expect, it, spyOn } from 'bun:test'
 import { OutputGuard } from '../src/orchestrator/attempt-outputs.js'
 import { identityOf, noteAt, noteCommitted } from '../src/orchestrator/committed-notes.js'
+import { acquireRunLock } from '../src/orchestrator/run-lock.js'
 import type { Logger } from '../src/report/index.js'
-import { adder, at, build, freshEach, list, root, TIMEOUT } from './helpers/committed-adder.js'
+import { adder, at, build, freshEach, HIT, list, root, TIMEOUT } from './helpers/committed-adder.js'
 import { writeLocalWorkspace } from './helpers/local-workspace.js'
 import { run } from './helpers/orchestrator.js'
-import { vxSync } from './helpers/vx.js'
+import { BIN, vxSync } from './helpers/vx.js'
 import { git } from './helpers/workspace.js'
 
 const nullLogger: Logger = { status() {}, taskStdout() {}, taskStderr() {}, taskComplete() {} }
@@ -264,6 +265,40 @@ it(
     expect(await list()).toBe('a')
     build()
     expect(await list()).toBe('b')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page a git pull changes while the run waits for another run is built beside, and saved',
+  async () => {
+    await adder('', 'cat src/a.txt > out/list')
+    build()
+    git(root, 'commit', '-q', '-am', 'built')
+    await Bun.write(at('src/a.txt'), 'b\n')
+    const release = await acquireRunLock(root, { log: () => {} })
+    const waited = Bun.spawn([process.execPath, BIN, 'run', 'build'], {
+      cwd: root,
+      stdout: 'pipe',
+      stderr: 'pipe',
+      env: { ...process.env, NO_COLOR: '1' },
+    })
+    let heard = ''
+    const hear = async (stream: ReadableStream<Uint8Array>): Promise<void> => {
+      for await (const chunk of stream) {
+        const before = heard.includes('waiting for another vx run')
+        heard += new TextDecoder().decode(chunk)
+        if (before || !heard.includes('waiting for another vx run')) continue
+        await Bun.write(at('out/page'), 'theirs\n')
+        git(root, 'commit', '-q', '-m', 'theirs', '--', 'out/page')
+        await release()
+      }
+    }
+    await Promise.all([hear(waited.stdout), hear(waited.stderr)])
+    expect(heard).toContain('waiting for another vx run')
+    expect(heard).not.toContain('not saved')
+    expect(await readFile(at('out/page'), 'utf8')).toBe('theirs\n')
+    expect(build()).toMatch(HIT)
   },
   TIMEOUT,
 )
