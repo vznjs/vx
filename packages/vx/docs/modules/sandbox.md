@@ -445,7 +445,6 @@ export function inputFolders(
 export function punchWritePaths(
   readPath: string,
   writePaths: readonly string[],
-  reachable?: (real: string) => boolean, // may a linked child's target (or a grant under it) be reached
   whole?: { cwd: string; dirs: Set<string> }, // filled with the large folders left one mount
 ): string[]
 // Linux: the links a punch handed over as read grants, taken out of
@@ -510,7 +509,8 @@ export function parseStraceViolations(
   args,
   baselines,
   widened?,
-): Promise<SandboxViolation[]> // widened: `widenedEntries` at task start; none, no read parse. Judges each distinct call once and yields every 500: a worker's heartbeat is not held
+  live?, // the folders a read pattern bound whole: a file made there later is reported when read
+): Promise<SandboxViolation[]> // widened: `widenedEntries` at task start; with neither, no read parse. Judges each distinct call once and yields every 500: a worker's heartbeat is not held
 export function reportableViolations(
   violations: readonly SandboxViolation[],
   opts: {
@@ -531,6 +531,8 @@ export function refusedWrites(
   denies?: readonly string[], // the sandbox's folder denies: a write grant above one binds nothing in it
   failed?: boolean, // the command failed: a refused touch in its own project gets a hint then
   laid?: ReadonlySet<string>, // the links a grant lays (`laidLinks`): a write through one is through no hidden link
+  rootWrite?: { root; walls }, // `writeRoot`'s root and its walls: a write under a wall is refused, whatever binds the root
+  unheld?: readonly string[], // the globs of `scratch` no bind holds: a write under one is refused, reported at once
 ): SandboxViolation[]
 // the writes refused past the wall, as paths: a failed task's hint
 export function refusedWritesOutside(violations, opts: { within; linked?; config; skip }): string[]
@@ -1097,8 +1099,14 @@ whose handler has no SA_RESTART. dash's SIGCHLD handler is one: `[ -f x ]`
 said no for a file that is there whenever a background job ended, and the
 green task was saved (2026-12-22). So a process that sets such a handler
 is seized (`ptrace`), and a signal that broke off a call no one had picked
-up is held until the call is made again. Any other signal goes through:
-Python counts on EINTR to run its handlers.
+up is held until the call is made again. A handler for USR1, USR2 or a timer
+counts the same. Any other signal goes through: Python counts on EINTR to
+run its handlers. A process has one tracer, so the supervisor lets go of
+one that asks to be traced or to trace (a debugger, a leak checker).
+
+Once the command has ended, the supervisor leaves its process group: it
+lives as long as a detached helper does, and in the group it read as the
+task's own leftover, so the task was never saved.
 
 In a sandbox the process ids start at a random one: every box counted from
 1, and two tools naming a temporary file by their id in a shared cache
@@ -1130,8 +1138,9 @@ SRT points every sandboxed task's `TMPDIR` at one host directory
 across runs. A file one task wrote there was the next task's, and the
 next run's, undeclared input: a cached reader replayed the first value it
 saw after the writer changed it (item 965). Each task now gets its own,
-`vx-task-<pid>-<tag>` in `vx-tasks` under it (with neither variable set,
-in `/tmp/vx-tasks-<uid>` instead: `/tmp/claude` is one directory for
+named by the first 8 characters of its tag, in `vx-tasks` under it (with
+neither variable set, in `/tmp/vx-<uid>` instead, short since a socket's
+whole path has 107 characters: `/tmp/claude` is one directory for
 every user, made 0755 by the first, and a second user's every sandboxed
 task was refused on the first one's `vx-tasks`), exported as `TMPDIR` after the command's
 tag (SRT keys violations by the first 100 characters), and as `TMP` and
@@ -1170,9 +1179,11 @@ variables (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `GRPC_PROXY`,
 `CLAUDE_CODE_HOST_*_PROXY_PORT`), `GIT_SSH_COMMAND`,
 `GIT_CONFIG_PARAMETERS`, `SOCAT_DEFAULT_LISTEN_IP`, `SHLVL`, `JAVA_TOOL_OPTIONS` (below), and the CA-bundle variables when it has a CA
 (`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE` and the others in its
-`CA_TRUST_VARS`). A task's `define` or `passThrough` of one of these
-names does not reach a sandboxed task: the sandbox's network goes through
-SRT's proxy and nowhere else.
+`CA_TRUST_VARS`). A task's `passThrough` of one of these names does not
+reach a sandboxed task, nor its `define`, but for a proxy variable: that
+one is exported over SRT's (`ownProxyVariables`), for a test that mocks
+HTTPS. The network namespace and the proxy's lists stay as they are, so
+it opens nothing. `define: { JAVA_TOOL_OPTIONS: '' }` drops the agent below.
 So a failed sandboxed task whose output names one gets no line telling
 it to pass that variable through (`SANDBOX_SET_ENV`).
 
@@ -1441,11 +1452,17 @@ bwrap's time grows by the square of its mounts, and past about 2,000 the
 line is too long. So where many entries of one folder would each be a
 mount, vx mounts one folder (2026-12-22):
 
-- `readViews`: read grants of many files in a folder show a folder of vx's
-  own that holds copies of them (a reflink where the disk has them, their
-  mode and time kept), never hard links: a link changes the file's ctime,
-  which read as an edit while the task ran. A file over 1 MiB is mounted
-  over its placeholder.
+- `readViews` (`views.ts`): past 100 granted files, a folder that holds more
+  than 8 is one mount. Granted to its last entry, it is the folder itself,
+  and a read of a file made there later is reported. Otherwise it is a
+  folder of vx's own with copies of them (a reflink where the disk has
+  them, mode and time kept), never hard links: a link changes the file's
+  ctime, which read as an edit while the task ran. The largest are
+  mounted in it, past 1 MiB each or 64 MiB in all.
+- `viewStage` (`tmp.ts`): where those folders are built, `.views` beside the
+  stores. In `.vx/tmp` a root's own vitest and eslint ran the copies, and
+  `/tmp` may be mounted noexec. A write grant or a link in the folder has
+  its place in it. A killed run's are removed after a day.
 - `punchWritePaths` with `MANY_ENTRIES` (64): a write grant in a larger
   folder keeps the folder one read-only mount under it (`wholeFirst`).
   `node_modules/.cache/x/` beside 1,800 packages took 8.2 s a task and
@@ -1634,9 +1651,10 @@ an agent's sandbox that refuses a fresh `/proc` mount.
 ### Network entries
 
 `initSandbox` checks the run's domain union against SRT's own
-`NetworkConfigSchema` before `initialize`, which does not: a URL or a
-dotless host matched nothing, and an allowed `*` opened every host for
-the run. The refusal names each entry. It is thrown past the Linux probe,
+`NetworkConfigSchema` before `initialize`, which does not: a URL
+matched nothing, and an allowed `*` opened every host for
+the run. A host of one word (`api:3000`) passes, which that schema
+refuses and the proxy matches. The refusal names each entry. It is thrown past the Linux probe,
 which brings the runtime up, and only an armed run resets it, so
 `prepareSandbox`'s `arm()` resets the runtime on any failure; before
 that the process hung after the summary (2026-10-02).

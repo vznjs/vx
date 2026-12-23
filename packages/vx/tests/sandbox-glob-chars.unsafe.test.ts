@@ -63,7 +63,8 @@ describe.skipIf(!linux)('a grant holding * or ?', () => {
     }
   })
 
-  it('a write grant is left out of the binds and said once', () => {
+  // bwrap takes any name but one its own words cut at a backslash.
+  it('a write grant binds, but for a backslash, said once', () => {
     const said: string[] = []
     const spy = spyOn(process.stderr, 'write').mockImplementation((s: string | Uint8Array) => {
       said.push(String(s))
@@ -73,12 +74,9 @@ describe.skipIf(!linux)('a grant holding * or ?', () => {
       // `dist/` does not exist, so it binds as a file would: its directory.
       expect(bindableWrites(['/w/p/out*/', '/w/p/o\\ut/', '/w/p/dist/', '/w/d/**'])).toEqual([
         '/w/p',
-        '/w/d/**',
+        '/w/d',
       ])
       expect(said).toEqual([
-        `[vx] sandbox: the write grant /w/p/out*/ holds a *, and the Linux sandbox mounts no ` +
-          `write path that does, so a write under it is refused. Grant the directory above it ` +
-          `instead: /w/p/\n`,
         `[vx] sandbox: the write grant /w/p/o\\ut/ holds a backslash, and the Linux sandbox ` +
           `mounts no write path that does, so a write under it is refused. Grant the directory ` +
           `above it instead: /w/p/\n`,

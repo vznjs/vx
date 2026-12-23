@@ -5822,10 +5822,7 @@
           "[]",
           "[\"x\"]",
           "[\"/x\"]",
-          "[\"!/x\"]",
           "[\"../x\"]",
-          "[\"!x\"]",
-          "[\"!!x\",\"y\"]",
           "[\".\"]",
           "[\"**\"]",
           "[\"A=B\"]",
@@ -5852,6 +5849,15 @@
           "[3000]",
           "{}",
           "{\"x\":\"y\"}"
+        ],
+        "$CONFIG: tasks.t.exec.sandbox.ignore.read: \"!/x\" starts with '!', but `ignore` excludes nothing: list only what the report should leave out": [
+          "[\"!/x\"]"
+        ],
+        "$CONFIG: tasks.t.exec.sandbox.ignore.read: \"!x\" starts with '!', but `ignore` excludes nothing: list only what the report should leave out": [
+          "[\"!x\"]"
+        ],
+        "$CONFIG: tasks.t.exec.sandbox.ignore.read: \"!!x\" starts with '!', but `ignore` excludes nothing: list only what the report should leave out": [
+          "[\"!!x\",\"y\"]"
         ]
       },
       "tasks.*.exec.sandbox.ignore.write": {
@@ -5860,10 +5866,7 @@
           "[]",
           "[\"x\"]",
           "[\"/x\"]",
-          "[\"!/x\"]",
           "[\"../x\"]",
-          "[\"!x\"]",
-          "[\"!!x\",\"y\"]",
           "[\".\"]",
           "[\"**\"]",
           "[\"A=B\"]",
@@ -5891,6 +5894,15 @@
           "[3000]",
           "{}",
           "{\"x\":\"y\"}"
+        ],
+        "$CONFIG: tasks.t.exec.sandbox.ignore.write: \"!/x\" starts with '!', but `ignore` excludes nothing: list only what the report should leave out": [
+          "[\"!/x\"]"
+        ],
+        "$CONFIG: tasks.t.exec.sandbox.ignore.write: \"!x\" starts with '!', but `ignore` excludes nothing: list only what the report should leave out": [
+          "[\"!x\"]"
+        ],
+        "$CONFIG: tasks.t.exec.sandbox.ignore.write: \"!!x\" starts with '!', but `ignore` excludes nothing: list only what the report should leave out": [
+          "[\"!!x\",\"y\"]"
         ]
       },
       "tasks.*.exec.sandbox.ignore.network": {
@@ -5899,10 +5911,7 @@
           "[]",
           "[\"x\"]",
           "[\"/x\"]",
-          "[\"!/x\"]",
           "[\"../x\"]",
-          "[\"!x\"]",
-          "[\"!!x\",\"y\"]",
           "[\".\"]",
           "[\"**\"]",
           "[\"A=B\"]",
@@ -5930,6 +5939,15 @@
           "[3000]",
           "{}",
           "{\"x\":\"y\"}"
+        ],
+        "$CONFIG: tasks.t.exec.sandbox.ignore.network: \"!/x\" starts with '!', but `ignore` excludes nothing: list only what the report should leave out": [
+          "[\"!/x\"]"
+        ],
+        "$CONFIG: tasks.t.exec.sandbox.ignore.network: \"!x\" starts with '!', but `ignore` excludes nothing: list only what the report should leave out": [
+          "[\"!x\"]"
+        ],
+        "$CONFIG: tasks.t.exec.sandbox.ignore.network: \"!!x\" starts with '!', but `ignore` excludes nothing: list only what the report should leave out": [
+          "[\"!!x\",\"y\"]"
         ]
       },
       "tasks.*.exec.sandbox.ignore.systemInfo": {
@@ -5938,10 +5956,7 @@
           "[]",
           "[\"x\"]",
           "[\"/x\"]",
-          "[\"!/x\"]",
           "[\"../x\"]",
-          "[\"!x\"]",
-          "[\"!!x\",\"y\"]",
           "[\".\"]",
           "[\"**\"]",
           "[\"A=B\"]",
@@ -5969,6 +5984,15 @@
           "[3000]",
           "{}",
           "{\"x\":\"y\"}"
+        ],
+        "$CONFIG: tasks.t.exec.sandbox.ignore.systemInfo: \"!/x\" starts with '!', but `ignore` excludes nothing: list only what the report should leave out": [
+          "[\"!/x\"]"
+        ],
+        "$CONFIG: tasks.t.exec.sandbox.ignore.systemInfo: \"!x\" starts with '!', but `ignore` excludes nothing: list only what the report should leave out": [
+          "[\"!x\"]"
+        ],
+        "$CONFIG: tasks.t.exec.sandbox.ignore.systemInfo: \"!!x\" starts with '!', but `ignore` excludes nothing: list only what the report should leave out": [
+          "[\"!!x\",\"y\"]"
         ]
       },
       "tasks.*.exec.sandbox.ignore.machLookup": {
@@ -5977,10 +6001,7 @@
           "[]",
           "[\"x\"]",
           "[\"/x\"]",
-          "[\"!/x\"]",
           "[\"../x\"]",
-          "[\"!x\"]",
-          "[\"!!x\",\"y\"]",
           "[\".\"]",
           "[\"**\"]",
           "[\"A=B\"]",
@@ -6008,6 +6029,15 @@
           "[3000]",
           "{}",
           "{\"x\":\"y\"}"
+        ],
+        "$CONFIG: tasks.t.exec.sandbox.ignore.machLookup: \"!/x\" starts with '!', but `ignore` excludes nothing: list only what the report should leave out": [
+          "[\"!/x\"]"
+        ],
+        "$CONFIG: tasks.t.exec.sandbox.ignore.machLookup: \"!x\" starts with '!', but `ignore` excludes nothing: list only what the report should leave out": [
+          "[\"!x\"]"
+        ],
+        "$CONFIG: tasks.t.exec.sandbox.ignore.machLookup: \"!!x\" starts with '!', but `ignore` excludes nothing: list only what the report should leave out": [
+          "[\"!!x\",\"y\"]"
         ]
       },
       "tasks.*.exec.sandbox.ignore.operations": {
@@ -6016,10 +6046,7 @@
           "[]",
           "[\"x\"]",
           "[\"/x\"]",
-          "[\"!/x\"]",
           "[\"../x\"]",
-          "[\"!x\"]",
-          "[\"!!x\",\"y\"]",
           "[\".\"]",
           "[\"**\"]",
           "[\"A=B\"]",
@@ -6047,6 +6074,15 @@
           "[3000]",
           "{}",
           "{\"x\":\"y\"}"
+        ],
+        "$CONFIG: tasks.t.exec.sandbox.ignore.operations: \"!/x\" starts with '!', but `ignore` excludes nothing: list only what the report should leave out": [
+          "[\"!/x\"]"
+        ],
+        "$CONFIG: tasks.t.exec.sandbox.ignore.operations: \"!x\" starts with '!', but `ignore` excludes nothing: list only what the report should leave out": [
+          "[\"!x\"]"
+        ],
+        "$CONFIG: tasks.t.exec.sandbox.ignore.operations: \"!!x\" starts with '!', but `ignore` excludes nothing: list only what the report should leave out": [
+          "[\"!!x\",\"y\"]"
         ]
       },
       "tasks.*.exec.sandbox.weakerWhenNested": {

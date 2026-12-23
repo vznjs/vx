@@ -88,6 +88,8 @@ export interface RunOrder {
   env: Record<string, string>
   /** `HOST_ENV` names its key folds as unset: the worker leaves them unset, not its own. */
   unset?: string[]
+  /** The names `exec.env.define` sets, for a sandboxed task: a proxy variable of its own wins over the sandbox's. */
+  defined?: string[]
   /** Its `env.define` sets PATH or its `inputs.env` keys it: the worker runs it as sent, not its own. */
   path?: true
   /** Its `exec.env.secret`: the names in `env` whose values its saved output masks. */

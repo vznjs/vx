@@ -1191,6 +1191,11 @@ describe('sandbox refusals the sweep found unheld (item 653)', () => {
     ],
     ['ignore', { ignore: true }, `${W}.sandbox.ignore must be an object`],
     [
+      'an ignore entry that excludes',
+      { ignore: { read: ['a/**', '!a/b'] } },
+      `${W}.sandbox.ignore.read: "!a/b" starts with '!', but \`ignore\` excludes nothing: list only what the report should leave out`,
+    ],
+    [
       'ignore.read',
       { ignore: { read: 'x' } },
       `${W}.sandbox.ignore.read must be an array of non-empty strings`,

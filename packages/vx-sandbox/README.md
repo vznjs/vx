@@ -119,7 +119,7 @@ It imports nothing from vx and needs no Bun. vx has no `setup` verb.
 - `HOME`, `PATH`: where the helpers and the task's home stores live.
 - `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`: move the home stores the sandbox walls off; `XDG_CACHE_HOME` also holds the copied helpers.
 - `CLAUDE_CODE_TMPDIR` (or `CLAUDE_TMPDIR`): the private directory for task temp folders and sockets.
-- `JAVA_TOOL_OPTIONS`: kept as the task's own, beside the sandbox's proxy flags.
+- `JAVA_TOOL_OPTIONS`: kept as the task's own, beside the sandbox's proxy flags. A task that defines it empty has neither.
 - `VX_DEBUG_STRACE=1`: trace with strace instead of the observer.
 
 ## How it works
