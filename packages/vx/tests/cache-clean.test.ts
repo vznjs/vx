@@ -626,6 +626,59 @@ describe('vx cache clean with no bound clears the cache', () => {
     },
     TIMEOUT,
   )
+  // Builds back to back both here and there overlapped, so the store was
+  // never free, and the clean gave this checkout's lock back at each try.
+  it(
+    'a clean gets its turn beside builds that never pause here and in another checkout',
+    async () => {
+      const wt = `${root}-wt`
+      expect((await vx(['run', 'build', '--all'])).code).toBe(0)
+      gitIn(root)('worktree', 'add', '-q', wt)
+      const env = { ...process.env, NO_COLOR: '1', HOME: home, VX_CACHE_DIR: '' }
+      const loops = [root, wt].map((cwd) =>
+        // Its own store connection for 0.8 s of every 0.81, as a build holds it.
+        Bun.spawn(
+          [
+            process.execPath,
+            '-e',
+            `const { acquireRunLock } = await import(${JSON.stringify(path.resolve(import.meta.dir, '../src/orchestrator/index.ts'))})
+             const { Database } = await import('bun:sqlite')
+             const { existsSync } = await import('node:fs')
+             await Bun.sleep(${cwd === root ? 0 : 400})
+             for (;;) {
+               const release = await acquireRunLock(${JSON.stringify(cwd)}, { log: () => {} })
+               const file = process.argv[1]
+               const db = existsSync(file) ? new Database(file) : undefined
+               db?.query('SELECT count(*) FROM sqlite_master').get()
+               console.log('up')
+               await Bun.sleep(800)
+               db?.close()
+               await release()
+               await Bun.sleep(10)
+             }`,
+            path.join(store(), 'store.db'),
+          ],
+          { cwd, env, stdout: 'pipe', stderr: 'inherit' },
+        ),
+      )
+      try {
+        for (const l of loops) await l.stdout.getReader().read()
+        const clean = Bun.spawn([process.execPath, BIN, 'cache', 'clean'], {
+          cwd: root,
+          env,
+          stdout: 'ignore',
+          stderr: 'ignore',
+        })
+        const ended = await Promise.race([clean.exited, Bun.sleep(20_000)])
+        clean.kill()
+        expect(ended).toBe(0)
+      } finally {
+        for (const l of loops) l.kill()
+        await rm(wt, { recursive: true, force: true })
+      }
+    },
+    TIMEOUT,
+  )
   // Deleted where it stood, the store's index went first and its other
   // files after, and a run in another checkout in between made a store.db
   // there that the delete then took, with the entry the run saved.

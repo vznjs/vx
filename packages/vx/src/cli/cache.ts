@@ -320,6 +320,8 @@ async function cleanCmd(args: readonly string[]): Promise<number> {
 /**
  * This workspace's run lock, taken once no other checkout's run has the store
  * open: held while it waited for them, a clean stopped every run here too.
+ * Runs that follow each other both here and there never leave the store free,
+ * so it holds the lock for as long as it waited without, longer each turn.
  */
 async function lockForClean(root: string, storeRoot: string | null): Promise<() => Promise<void>> {
   // Before the store: that run holds it too.
@@ -330,14 +332,16 @@ async function lockForClean(root: string, storeRoot: string | null): Promise<() 
     if (!said) waiting(line)
     said = true
   }
-  for (;;) {
-    if (storeRoot !== null) (await holdStore(storeRoot, once))()
+  // The longest a run here waits behind a clean that waits for a long run there.
+  const longest = 15_000
+  for (let turn = 1_200; ; turn = Math.min(turn * 2, longest)) {
+    if (storeRoot !== null) (await holdStore(storeRoot, once, turn))?.()
     const release = await acquireRunLock(root, {
       log: warnToStderr,
       wait: waiting,
       holder: 'cache clean',
     })
-    const held = storeRoot === null ? () => {} : await holdStore(storeRoot, once, 500)
+    const held = storeRoot === null ? () => {} : await holdStore(storeRoot, once, turn)
     if (held !== undefined) {
       held()
       return release
