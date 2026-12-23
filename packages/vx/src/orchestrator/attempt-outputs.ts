@@ -38,7 +38,7 @@ import {
   timesMayMove,
   WORKSPACE_OUTPUT_PREFIX,
 } from '../memo/index.js'
-import { OutputsFailed, type TaskOutcome } from '../graph/index.js'
+import { OutputsFailed } from '../graph/index.js'
 import { warnOf } from '../report/index.js'
 import {
   firstThree,
@@ -1108,8 +1108,9 @@ export class OutputGuard {
       (f) => lstatOrAbsent(f) === undefined && !this.putBack.has(f),
     )
     if (gone !== undefined) {
-      // A checkout removes a file before it writes it: git's doing, not the command's.
-      if (this.args.run.gitFilesCache?.indexLockedAt() !== undefined) this.edited = gone
+      // Maybe not the command's doing (a clean in another terminal, a checkout
+      // that has yet to write it back): what is built on it is not saved either.
+      this.edited = gone
       return this.unsaved(
         `it removed ${relPosix(this.args.run.workspaceRoot, gone)}, a committed file under its outputs, which no hit puts back`,
       )

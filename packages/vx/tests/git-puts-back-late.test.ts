@@ -1,6 +1,8 @@
 // A checkout writes hundreds of files and its index last, while builds end
-// and wait for their saves: git's old files were saved as the new build.
+// and wait for their saves: git's old files were saved as the new build. A
+// `rm -rf packages/*/dist` then left apps saved that found no library.
 
+import { rmSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { afterEach, expect, it, mock, spyOn } from 'bun:test'
 import { Cache } from '../src/cache/index.js'
@@ -42,7 +44,7 @@ async function two(): Promise<void> {
     `export default { tasks: {
        lib: { exec: { command: 'cat src/a.txt > out/list' },
          inputs: { files: ['src/**'] }, outputs: { files: ['out/list'] }, cache: true },
-       app: { dependsOn: ['lib'], exec: { command: 'cat out/list > out/page' },
+       app: { dependsOn: ['lib'], exec: { command: 'cat out/list > out/page || true' },
          inputs: { files: ['src/**'] }, outputs: { files: ['out/page'] }, cache: true } } }`,
   )
   await writeLocalWorkspace(root)
@@ -62,38 +64,75 @@ const quiet = {
 }
 const go = () => run({ cwd: root, tasks: ['app'], log: quiet, handleSignals: false })
 
-for (const when of ['before its save looks', 'as its save packs it'])
-  it(
-    `nothing above a library is saved whose file git puts back ${when}`,
-    async () => {
-      await two()
-      const save = Cache.prototype.save
-      spyOn(Cache.prototype, 'save').mockImplementation(async function (this: Cache, args) {
-        if (args.entry.taskId.endsWith('#lib')) {
-          const back = (): string => git(root, 'checkout', '-q', '--', 'out/list')
-          if (when === 'before its save looks') back()
-          else {
-            const { writtenOver } = args
-            args = {
-              ...args,
-              writtenOver: () => {
-                const over = writtenOver?.()
-                back()
-                return over
-              },
+const ACTS = {
+  'git puts back': (): unknown => {
+    // Past the kernel clock's grain: a new file on the freed inode number
+    // within it is the command's own to every stamp.
+    Bun.sleepSync(20)
+    return git(root, 'checkout', '-q', '--', 'out/list')
+  },
+  'a clean removes': (): unknown => rmSync(at('out/list'), { force: true }),
+}
+for (const [who, act] of Object.entries(ACTS))
+  for (const when of ['before its save looks', 'as its save packs it'])
+    it(
+      `nothing above a library is saved whose file ${who} ${when}`,
+      async () => {
+        await two()
+        const save = Cache.prototype.save
+        spyOn(Cache.prototype, 'save').mockImplementation(async function (this: Cache, args) {
+          if (args.entry.taskId.endsWith('#lib')) {
+            if (when === 'before its save looks') act()
+            else {
+              const { writtenOver } = args
+              args = {
+                ...args,
+                writtenOver: () => {
+                  const over = writtenOver?.()
+                  act()
+                  return over
+                },
+              }
             }
           }
-        }
-        return save.call(this, args)
-      })
-      const first = await go()
-      expect(first.outcomes.map((o) => o.cache?.saved === true)).toEqual([false, false])
-      mock.restore()
-      await go()
-      expect([await list(), (await Bun.file(at('out/page')).text()).trim()]).toEqual(['b', 'b'])
-    },
-    TIMEOUT,
-  )
+          return save.call(this, args)
+        })
+        const first = await go()
+        expect(first.outcomes.map((o) => o.cache?.saved === true)).toEqual([false, false])
+        mock.restore()
+        await go()
+        expect([await list(), (await Bun.file(at('out/page')).text()).trim()]).toEqual(['b', 'b'])
+      },
+      TIMEOUT,
+    )
+
+it(
+  'nothing is saved over a committed output that was gone when its save began',
+  async () => {
+    // The commands stand in for `rm -rf out` in another terminal.
+    await adder()
+    const write = (lib: string): Promise<number> =>
+      Bun.write(
+        at('vx.config.mjs'),
+        `export default { tasks: {
+           lib: { exec: { command: 'cat src/a.txt > out/list; echo 2 > out/two; if [ -f .late ]; then ${lib}; fi' },
+             inputs: { files: ['src/**'] }, outputs: { files: ['out/**'] }, cache: true },
+           build: { dependsOn: ['lib'], exec: { command: 'mkdir -p made; cat out/* > made/app' },
+             inputs: { files: ['vx.config.mjs'] }, outputs: { files: ['made/**'] }, cache: true } } }`,
+      )
+    await write('rm out/two')
+    build()
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'built')
+    await Bun.write(at('src/a.txt'), 'b\n')
+    await Bun.write(at('.late'), '')
+    expect(build()).toContain('which its key no longer describes')
+    await rm(at('.late'))
+    build()
+    expect(await Bun.file(at('made/app')).text()).toBe('b\npage\n2\n')
+  },
+  TIMEOUT,
+)
 
 it(
   'nothing is saved over an uncached generator whose committed file git puts back while it runs',
