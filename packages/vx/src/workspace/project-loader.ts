@@ -1,5 +1,4 @@
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { availableParallelism } from 'node:os'
 import path from 'node:path'
 import type { ProjectConfig, WorkspaceConfig } from '../config.js'
 import {
@@ -788,29 +787,23 @@ async function refuseReadChange(
   inRound: ReadonlyMap<string, ProjectConfig>,
 ): Promise<void> {
   const owners = [...new Set(changed.flatMap((m) => m.owners))]
-  const alone = new Map<string, Awaited<ReturnType<typeof evaluateAlone>>>()
-  let next = 0
-  const lane = async (): Promise<void> => {
-    while (next < owners.length) {
-      const owner = owners[next++]!
-      // Imported first, as the round did.
-      const files = watch.modules.filter((m) => m.owners.includes(owner)).map((m) => m.file)
-      alone.set(owner, await evaluateAlone(owner, files, watch.classes))
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(availableParallelism(), owners.length) }, lane))
-  for (const owner of owners) {
-    const { json } = alone.get(owner)!
-    // Parsed first: a parse moves integer-like keys, as the round's copy did.
-    if (
-      json !== undefined &&
-      JSON.stringify(JSON.parse(json)) === JSON.stringify(inRound.get(owner))
-    )
-      continue
+  // Imported first, as the round did.
+  const files = watch.modules.map((m) => m.file)
+  // Last first: what a closure keeps cannot be put back, and in the round's own
+  // order a config would find it as it did there.
+  const alone = (await evaluateAlone(owners.toReversed(), files, watch.classes)).toReversed()
+  // Parsed first: a parse moves integer-like keys, as the round's copy did.
+  const same = (owner: string, { json }: (typeof alone)[number]): boolean =>
+    json !== undefined && JSON.stringify(JSON.parse(json)) === JSON.stringify(inRound.get(owner))
+  for (const [i, owner] of owners.entries()) {
+    // What a closure keeps is not put back between two configs, so a difference
+    // is asked again in a worker nothing ran in.
+    if (same(owner, alone[i]!)) continue
+    if (same(owner, (await evaluateAlone([owner], files, watch.classes))[0]!)) continue
     const read = changed.filter((m) => m.owners.includes(owner))
     for (const shared of read)
       for (const by of shared.owners)
-        if (by !== owner && alone.get(by)!.kept.includes(shared.file))
+        if (by !== owner && alone[owners.indexOf(by)]!.kept.includes(shared.file))
           throw sharedModuleRefused(shared, by)
     throw sharedModuleRefused(read[0]!)
   }

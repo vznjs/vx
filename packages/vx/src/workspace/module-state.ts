@@ -1,5 +1,5 @@
 // What a module's exports hold, to tell whether a config changed a module
-// other configs import. Both functions are self-contained: the config
+// other configs import. The functions of state are self-contained: the config
 // worker embeds them by their source (config-eval.ts), as it does
 // `nonJsonPaths`, and a minified build renames only what each one holds.
 
@@ -76,6 +76,60 @@ export function exportState(ns: object, classes: readonly string[]): ExportState
     state.set(name, { own, kept })
   }
   return state
+}
+
+/**
+ * Puts what `states` reached back as it is now, each time it is called: own
+ * properties and Map and Set entries. What refuses stays changed, so a caller
+ * compares again. Undefined where a class keeps private fields, natively or as
+ * a compiler writes them: nothing outside sees those or puts them back.
+ */
+export function undoTo(states: readonly ExportState[]): (() => void) | undefined {
+  const describe = Object.getOwnPropertyDescriptor
+  const held = new Map<object, { props: Map<PropertyKey, PropertyDescriptor>; has?: unknown[] }>()
+  for (const state of states)
+    for (const { own, kept } of state.values())
+      for (const v of [...own, ...kept]) {
+        if (v === null || typeof v !== 'object' || held.has(v) || ArrayBuffer.isView(v)) continue
+        const props = new Map(Reflect.ownKeys(v).map((k) => [k, describe(v, k)!]))
+        const has = v instanceof Map || v instanceof Set ? [...v] : undefined
+        held.set(v, has === undefined ? { props } : { props, has })
+      }
+  const classes = new Set<object>()
+  for (const o of held.keys())
+    for (let p = Object.getPrototypeOf(o); p !== null && !classes.has(p);) {
+      classes.add(p)
+      const made: unknown = describe(p, 'constructor')?.value
+      if (
+        typeof made === 'function' &&
+        /#[\w$]|private(?:Field|Get|Set|Add)/i.test(Function.prototype.toString.call(made))
+      )
+        return undefined
+      p = Object.getPrototypeOf(p)
+    }
+  return () => {
+    for (const [o, { props, has }] of held) {
+      for (const k of Reflect.ownKeys(o)) if (!props.has(k)) Reflect.deleteProperty(o, k)
+      for (const [k, d] of props) {
+        const now = describe(o, k)
+        if (
+          now === undefined ||
+          !Object.is(now.value, d.value) ||
+          now.get !== d.get ||
+          now.set !== d.set ||
+          now.writable !== d.writable
+        )
+          Reflect.defineProperty(o, k, d)
+      }
+      if (has === undefined) continue
+      const c = o as Map<unknown, unknown> & Set<unknown>
+      c.clear()
+      for (const x of has) {
+        if (o instanceof Map) c.set((x as [unknown, unknown])[0], (x as [unknown, unknown])[1])
+        else c.add(x)
+      }
+    }
+  }
 }
 
 /** The class names, and the functions that may stand for one, that a source defines. */
