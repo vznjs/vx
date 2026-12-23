@@ -596,7 +596,9 @@ export class OutputGuard {
         // An entry's stamp says only that a run saved it, not whose it is.
         if (own !== undefined && noteAt(root, abs, st) === undefined)
           wrote.push({ abs, start: own, left: true })
-      } else if (abs !== this.edited)
+        // An edit put back after a retry: the task left the file alone.
+      } else if (abs === this.edited) left.push(relPosix(root, abs))
+      else
         wrote.push({
           abs,
           start: own,

@@ -20,7 +20,7 @@ const build = (...args: string[]) => vxSync(root, ['run', 'build', ...args]).tex
 beforeEach(async () => {
   root = await mkdtemp(path.join(os.tmpdir(), 'vx-committed-'))
   await Bun.write(at('package.json'), '{"name":"r","private":true}')
-  await Bun.write(at('.gitignore'), '.vx/cache/\n.t*\n')
+  await Bun.write(at('.gitignore'), '.vx/cache/\n.t*\n.late\n')
   gitInit(root)
 })
 
@@ -441,7 +441,7 @@ it(
   async () => {
     await adder(
       ', retries: 1',
-      'cat src/a.txt > out/list; if [ -f .type ]; then rm .type; echo more >> out/page; exit 1; fi',
+      'cat src/a.txt > out/list; if [ -f .type ]; then rm .type; echo more >> out/page; exit 1; fi; if [ -f .late ]; then echo later >> out/page; fi',
     )
     await Bun.write(at('out/page'), 'edit\n')
     build()
@@ -450,6 +450,13 @@ it(
     build()
     expect(await readFile(at('out/page'), 'utf8')).toBe('edit\nmore\n')
     expect(await list()).toBe('b')
+    // The page is still one the task leaves alone: a save there is kept.
+    await Bun.write(at('src/a.txt'), 'c\n')
+    await Bun.write(at('.late'), '')
+    build()
+    await rm(at('.late'))
+    await Bun.write(at('src/a.txt'), 'd\n')
+    expect(build()).toContain('.vx/cache/committed/replaced/out/page')
   },
   TIMEOUT,
 )
