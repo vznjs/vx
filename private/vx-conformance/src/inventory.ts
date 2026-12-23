@@ -68,6 +68,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'cleaned-tracked-reader',
     'cli-task-names',
     'committed-case',
+    'committed-git',
     'committed-notes',
     'committed-starts',
     'committed-starts-kept',

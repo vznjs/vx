@@ -269,15 +269,17 @@ it(
 )
 
 it(
-  'a second checkout of a dist during a build is not saved when a build between them was left alone',
+  'a checkout of a dist during a build is never saved, however often',
   async () => {
     await adder(
       '',
       'cat src/a.txt > out/list; [ ! -f .tgit ] || { rm .tgit out/list; git checkout -q out/list; }',
     )
-    for (let i = 0; i < 2; i++) {
+    for (const between of [false, false, true]) {
       await Bun.write(at('.tgit'), '')
       expect(build('--force')).toContain('git put out/list back while it ran')
+      expect(await list()).toBe('base')
+      if (!between) continue
       build('--force')
       expect(await list()).toBe('a')
     }

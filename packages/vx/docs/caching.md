@@ -1523,8 +1523,8 @@ that vx wrote over of each such file are kept under
 When git puts a committed output back while its command runs
 (`git checkout dist`, a stash or a reset in another terminal), the result is
 not saved: git's version is not what these sources make. Git's index tells
-which files git wrote. A command that runs `git add` itself looks the same,
-so the second time in a row for one key is saved.
+which files git wrote. A command that runs `git add` itself looks much the
+same: it is told by git coming after the file, twice in a row for one key.
 
 A directory of this user's that withholds its own write (a task's
 `chmod 555 dist/ro`, which a hit restores too) gets owner write for the

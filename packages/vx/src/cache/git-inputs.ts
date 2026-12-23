@@ -1653,6 +1653,16 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   }
 
   /**
+   * Whether git began to write its index after `st`'s file was last written:
+   * a `git add` does, a checkout writes the file under the index's lock.
+   */
+  indexBegunAfter(st: Stats): boolean {
+    const index = this.listedIndex === undefined ? undefined : lstatOrAbsent(this.listedIndex.file)
+    // Zero where the disk keeps no such time.
+    return index !== undefined && index.birthtimeMs > st.ctimeMs
+  }
+
+  /**
    * What git's index holds for `abs`, where the file held those very bytes at
    * the listing: no status named it changed and no filter or line-end rule
    * reaches it.

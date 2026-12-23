@@ -131,6 +131,7 @@
   "colors.test.ts": 4,
   "command-windows-scale.test.ts": 337,
   "committed-case.test.ts": 21,
+  "committed-git.test.ts": 36000,
   "committed-notes.test.ts": 23115,
   "committed-starts-kept.test.ts": 40000,
   "committed-starts.test.ts": 36000,

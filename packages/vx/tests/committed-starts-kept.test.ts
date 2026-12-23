@@ -154,7 +154,8 @@ for (const [does, tidy] of [
 it(
   'a command that adds its own committed output to git is saved',
   async () => {
-    await adder('', 'rm out/list; cat src/a.txt > out/list; git add out')
+    // Within one tick of the disk's clock the `add` could be a checkout still.
+    await adder('', 'rm out/list; cat src/a.txt > out/list; sleep 0.02; git add out')
     for (const v of ['b', 'c']) {
       await Bun.write(at('src/a.txt'), `${v}\n`)
       build()

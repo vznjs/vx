@@ -128,6 +128,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   trackedRecords(root: string, files: readonly string[]): string | undefined
   noteGitlinks(workspaceRoot: string, gitlinks: Iterable<string>): void
   committedIn(dir: string): (abs: string) => boolean
+  broughtSince(abs: string): boolean
   enumeratedAtMs: number | undefined
     | { root: string; log: string; size: number; paths: readonly string[]; were: readonly string[] }
     | undefined
@@ -188,6 +189,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   ): void
   isFiltered(abs: string): boolean
   indexMoved(): boolean
+  indexBegunAfter(st: Stats): boolean
   cleanAtListing(abs: string): string | undefined
   noteClean(clean: (abs: string) => string | undefined): void
   oidsFor(projectDir: string): ReadonlyMap<string, string> | undefined

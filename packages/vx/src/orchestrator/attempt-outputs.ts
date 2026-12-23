@@ -856,7 +856,7 @@ export class OutputGuard {
     const back = await this.putBackByGit()
     if (back === undefined && (this.starts?.size ?? 0) > 0)
       gitLeftAlone(this.args.run.workspaceRoot, this.args.node.id)
-    if (back !== undefined && !gitWroteAgain(this.args.run.workspaceRoot, this.args.node.id, key)) {
+    if (back !== undefined && !this.commandAdds(back, key)) {
       this.edited = back
       return this.unsaved(
         `git put ${relPosix(this.args.run.workspaceRoot, back)} back while it ran (a checkout, a stash or a reset)`,
@@ -933,6 +933,14 @@ export class OutputGuard {
     for (const abs of [...(await this.outputsNow()), ...(await this.wsOutputsNow())])
       if (!this.starts.has(abs) && run.gitFilesCache.broughtSince(abs)) asked.set(abs, undefined)
     return asked.size === 0 ? undefined : writtenByGit(run.workspaceRoot, asked)
+  }
+
+  /** Whether the command itself runs `git add`: git came after the file, the second time in a row for one key. */
+  private commandAdds(abs: string, key: string): boolean {
+    const { run, node } = this.args
+    const again = gitWroteAgain(run.workspaceRoot, node.id, key)
+    const st = heldStat(abs)
+    return again && st !== undefined && run.gitFilesCache?.indexBegunAfter(st) === true
   }
 
   /** The footer counted it `not saved` and nothing said why; `vx why` reads this line back. */
