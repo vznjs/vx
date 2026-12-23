@@ -1852,9 +1852,67 @@ describe('config', () => {
       away = 5
       expect(await c.put('ab45', new Blob(['y']), { durationMs: 1 })).toBeUndefined()
       expect((await c.hasMany(['ab45']))!.size).toBe(1)
+      // Only one upload refused, checks answered between: the proxy's own refusal, given up as one.
+      const real = performance.now.bind(performance)
+      let skipped = 0
+      let waits = 0
+      const clock = spyOn(performance, 'now').mockImplementation(() => real() + skipped)
+      try {
+        ;(c as unknown as { wait: (ms: number) => Promise<void> }).wait = async (ms) => {
+          skipped += ms
+          away = 0
+          await c.hasMany(['ab45'])
+          away = ++waits < 60 ? 1 : 0
+        }
+        away = 1
+        await c.put('ab46', new Blob(['z']), { durationMs: 1 }).catch(() => {})
+        expect(waits).toBeLessThan(3)
+      } finally {
+        clock.mockRestore()
+      }
     } finally {
       await srv.stop()
     }
+  })
+
+  it("a worker's first upload waits out a restart, refused or behind a proxy", async () => {
+    for (const how of ['refused', 'proxy']) {
+      let away = 6
+      const restarts: typeof fetch = Object.assign(
+        async () => {
+          if (away-- <= 0) return new Response(null, { status: 204 })
+          if (how === 'proxy') return new Response('bad gateway', { status: 502 })
+          throw Object.assign(new Error('Unable to connect'), { code: 'ECONNREFUSED' })
+        },
+        { preconnect: fetch.preconnect },
+      )
+      const c = layer('http://cache.test', 't', [MAIN], restarts, 0)
+      ;(c as unknown as { wait: (ms: number) => Promise<void> }).wait = async () => {}
+      c.lent = () => 'lent-by-the-run'
+      expect(await c.put('ab48', new Blob(['x']), { durationMs: 1 })).toBeUndefined()
+      expect(away).toBeLessThan(0)
+    }
+  })
+
+  // The server answers 502 itself when its bucket takes no writes: waited on,
+  // each CI job ended 27 s later.
+  it("gives up an upload the server's own bucket refuses after its tries", async () => {
+    let sent = 0
+    const refuses: typeof fetch = Object.assign(
+      async () => {
+        sent++
+        return new Response('the store refused it', {
+          status: 502,
+          headers: { 'vx-max-upload-bytes': '1000000', 'vx-max-check-hashes': '1000' },
+        })
+      },
+      { preconnect: fetch.preconnect },
+    )
+    const c = layer('http://cache.test', 't', [MAIN], refuses, 2)
+    ;(c as unknown as { wait: (ms: number) => Promise<void> }).wait = async () => {}
+    ;(c as unknown as { answeredAt: number }).answeredAt = 1
+    await c.put('ab47', new Blob(['x']), { durationMs: 1 }).catch(() => {})
+    expect(sent).toBeLessThanOrEqual(4)
   })
 
   // A check that found no server left the remote on: every task's check

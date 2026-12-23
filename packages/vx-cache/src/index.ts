@@ -87,8 +87,13 @@ const START_MS = 10_000
 /** How long a server that answered this run may be away before it counts as gone. */
 const RESTART_MS = 30_000
 
-/** What a proxy in front of the server answers while the server is away. */
-const GATEWAY = new Set([502, 503, 504])
+/**
+ * Whether a proxy in front of the server answered while the server is away. The
+ * server's own 502 (its bucket refused the bytes) names its limits, as its every
+ * answer does: waited on, a full bucket held each CI job 30 s.
+ */
+const awayBehindProxy = (res: Response): boolean =>
+  (res.status === 502 || res.status === 503 || res.status === 504) && limitsNamed(res) === undefined
 
 const codeOf = (err: unknown): string | undefined => {
   const code = (err as { code?: unknown } | null)?.code
@@ -799,7 +804,7 @@ export class VxCacheLayer implements RemoteCacheLayer {
       })
       .catch(noAnswer)
     if (res === undefined) return undefined
-    if (!GATEWAY.has(res.status)) this.answeredAt = performance.now()
+    if (!awayBehindProxy(res)) this.answeredAt = performance.now()
     // An answer before the last byte (one the scope holds): its body is bounded as any answer's.
     sending?.stop()
     arm()
@@ -1035,6 +1040,7 @@ export class VxCacheLayer implements RemoteCacheLayer {
    */
   private async retried(path: string, init: RequestInit): Promise<Response | undefined> {
     const since = performance.now()
+    let refusedAt = Infinity
     for (let attempt = 1; ; attempt++) {
       // Another request found the server gone while this one waited to try again.
       if (attempt > 1 && this.disabled) return undefined
@@ -1060,7 +1066,14 @@ export class VxCacheLayer implements RemoteCacheLayer {
         return this.unreachable(err as Error & { code: string }, since)
       }
       if (res === undefined || (res.status !== 429 && res.status < 500)) return res
-      if (init.write === true && GATEWAY.has(res.status) && this.restarting()) {
+      // One the server answered another request since is up: the proxy refuses this upload, whose tries count.
+      if (
+        init.write === true &&
+        awayBehindProxy(res) &&
+        this.answeredAt <= refusedAt &&
+        this.restarting()
+      ) {
+        refusedAt = performance.now()
         await res.body?.cancel()
         await this.wait(2000)
         continue
@@ -1073,7 +1086,11 @@ export class VxCacheLayer implements RemoteCacheLayer {
 
   /** Whether a server that answered this run has been away for less than `RESTART_MS`. */
   private restarting(): boolean {
-    if (this.answeredAt < 0) return false
+    // A worker's first request may meet the restart: the run that lent it a token had the server.
+    if (this.answeredAt < 0) {
+      if (this.lent?.() === undefined) return false
+      this.answeredAt = 0
+    }
     if (this.awaySince <= this.answeredAt) this.awaySince = performance.now()
     return performance.now() - this.awaySince < RESTART_MS
   }
