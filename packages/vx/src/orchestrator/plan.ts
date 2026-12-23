@@ -358,8 +358,17 @@ function keyedAfterRebuild(
 ): Set<string> {
   const moved = new Set<string>()
   if (![...nodes.values()].some((n) => n.config.inputs?.tasks !== undefined)) return moved
+  // Tasks over one that would write: only they walk down for it. Each walked
+  // all it is built on, tasks x tasks with everything cached.
+  const overWriter = new Set<string>()
+  const writes = (id: string): boolean => {
+    if (statusOf.get(id) !== 'miss' && !moved.has(id)) return false
+    const out = nodes.get(id)?.config.outputs
+    return (out?.files?.length ?? 0) > 0 || (out?.workspaceFiles?.length ?? 0) > 0
+  }
   for (const id of topoOrder(nodes)) {
     const node = nodes.get(id)!
+    if (node.deps.some((d) => overWriter.has(d) || writes(d))) overWriter.add(id)
     const status = statusOf.get(id)
     if (status === 'miss') continue
     const deps = node.deps.filter((d) => moved.has(d))
@@ -373,7 +382,7 @@ function keyedAfterRebuild(
       continue
     }
     if (status !== 'hit-local' && status !== 'hit-remote') continue
-    if (node.config.inputs?.tasks === undefined) continue
+    if (node.config.inputs?.tasks === undefined || !overWriter.has(id)) continue
     const outputsOf = new Map<string, string[]>()
     const dirs = new Map<string, string>()
     let atRoot = false

@@ -4,7 +4,7 @@
 
 import { rm } from 'node:fs/promises'
 import path from 'node:path'
-import { afterEach, beforeEach, expect, it } from 'bun:test'
+import { afterEach, beforeEach, expect, it, spyOn } from 'bun:test'
 import { planRun, run } from './helpers/orchestrator.js'
 import { addProject, makeWorkspace } from './helpers/workspace.js'
 
@@ -62,4 +62,33 @@ it('a reader of a rebuilt output that leaves its key out is planned to run', asy
     'p2#t success',
     'p3#t cache-hit',
   ])
+})
+
+// Each walked every task it is built on, though none would run: 9,600
+// packages planned in 5.4 s of CPU instead of 1.3 s.
+it('a plan with everything cached walks nothing below its tasks', async () => {
+  const N = 100
+  const tasks = Array.from(
+    { length: N },
+    (
+      _,
+      i,
+    ) => `t${i}: { dependsOn: [${i > 0 ? `'t${i - 1}'` : ''}], exec: { command: 'true' }, cache: true,
+      inputs: { files: ['src/**'], tasks: [] }, outputs: { files: [] } }`,
+  )
+  await addProject(root, 'p0', {
+    config: `export default { tasks: { ${tasks.join(',')} } }`,
+    files: { 'src/a': '1' },
+  })
+  const args = { cwd: root, tasks: [`t${N - 1}`], log, handleSignals: false }
+  await run(args)
+  const add = spyOn(Set.prototype, 'add')
+  try {
+    const plan = await planRun(args)
+    expect(plan.tasks.every((t) => t.cacheStatus === 'hit-local')).toBe(true)
+    const nodes = add.mock.calls.filter(([v]) => (v as { taskName?: string })?.taskName).length
+    expect(nodes).toBeLessThan(10 * N)
+  } finally {
+    add.mockRestore()
+  }
 })
