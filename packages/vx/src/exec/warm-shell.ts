@@ -150,7 +150,13 @@ export async function sparesSettled(): Promise<void> {
 }
 
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
-const quote = (v: string): string => `'${v.replaceAll("'", "'\\''")}'`
+/**
+ * `v` as one word on one line: bash adds an `eval`'s own lines to those of the
+ * `eval` in it, so a line break here moved the line each error names. A shell
+ * just started has it as the last of its IFS.
+ */
+const quote = (v: string): string =>
+  `'${v.replaceAll("'", "'\\''").replaceAll('\n', `'"\${IFS#??}"'`)}'`
 
 /**
  * Names sh sets itself at start, whatever its env holds: dash resets IFS
@@ -177,8 +183,8 @@ const SHELL_SET = new Set([
  * fails; the OLDPWD `cd` sets is not the task's), its env, then `command`
  * through `eval`, which numbers the command's lines from 1 as `sh -c` does
  * (sourced after the script's own lines, sh's "not found" named line 3 +
- * the env's size). All on one line: bash counts on from the `eval`'s own. Undefined when an env name is one sh cannot export or
- * sets itself: that task spawns fresh.
+ * the env's size). All on one line (`quote`). Undefined when an env name is
+ * one sh cannot export or sets itself: that task spawns fresh.
  */
 export function spareScript(
   cwd: string,

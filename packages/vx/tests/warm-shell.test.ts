@@ -128,6 +128,22 @@ describe.skipIf(!linux)('a task runs in a shell started before it', () => {
     },
   )
 
+  // The spare evals what it read: where sh is bash, each line break in the
+  // script moved the line an error named (`line 3` for the first of three).
+  it.each(['dash', 'bash'].filter((s) => Bun.which(s) !== null))(
+    "a script %s evals numbers a command's lines as a fresh sh -c",
+    (shell) => {
+      const command = "nosuchcmd\necho 'it'\\''s'; echo \"$V\"\n\necho $LINENO\nnosuch2"
+      const taskEnv = { PATH: env.PATH, V: 'a\nb\n' }
+      const run = (args: string[], e: Record<string, string>): string => {
+        const r = Bun.spawnSync([Bun.which(shell)!, '-c', ...args], { argv0: 'sh', env: e })
+        return `${r.stdout.toString()}${r.stderr.toString()}`.replaceAll('eval: ', '')
+      }
+      const script = spareScript('/', taskEnv, command)!
+      expect(run(['eval "$1"', 'sh', script], {})).toBe(run([command], taskEnv))
+    },
+  )
+
   // A run's env holds `undefined` for a name it unsets; a spawn drops it.
   it("names a missing program as a fresh shell does, not by the spare's own reading", async () => {
     const res = await runCommand({ command: 'true\nno-such-tool-vx', cwd, env })
