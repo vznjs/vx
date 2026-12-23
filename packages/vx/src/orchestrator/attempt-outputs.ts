@@ -83,6 +83,8 @@ import {
   entriesHold,
   heldAbove,
   globsHold,
+  keptAbove,
+  notUpstreams,
   heldByAdders,
   notePreRun,
   ownLeftovers,
@@ -233,6 +235,7 @@ export class OutputGuard {
         // tells of the last build's, and it would write only what changed.
         (held?.size ?? 0) === 0 &&
         !leftHalfWay(args) &&
+        !this.fileGone() &&
         !(await this.halfGone()) &&
         !(await this.unknownFound()) &&
         !(await this.cutShort(held))
@@ -503,6 +506,45 @@ export class OutputGuard {
 
   private wsOutputsNow(): Promise<string[]> | [] {
     return this.policy.wsOutputs.length === 0 ? [] : resolveWorkspaceOutputs(this.wsCleanArgs)
+  }
+
+  /**
+   * Whether the folder misses a file the last entry holds, and no older entry
+   * alone lies there whole (a switch back restored that one): a tool that goes
+   * by its own record would not make the file again, and the save would lack it.
+   */
+  private fileGone(): boolean {
+    const { node, run } = this.args
+    const [last, ...older] = taskEntryHashes(run.cache, node.id)
+    if (last === undefined || !this.partGone()) return false
+    const rowsOf = (hash: string): readonly OutputFileRow[] =>
+      run.cache.memo.loadOutputFilesBatch([hash]).get(hash) ?? []
+    const isWs = (r: OutputFileRow): boolean => r.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
+    const inWs = (r: OutputFileRow): string => r.path.slice(WORKSPACE_OUTPUT_PREFIX.length)
+    const there = rowsOf(last)
+      .filter(
+        (r) =>
+          lstatOrAbsent(
+            isWs(r) ? path.join(run.workspaceRoot, inWs(r)) : path.join(node.projectDir, r.path),
+          ) !== undefined,
+      )
+      .map((r) => r.path)
+    return !older.some((hash) => {
+      const rows = rowsOf(hash)
+      const paths = new Set(rows.map((r) => r.path))
+      return (
+        rows.length > 0 &&
+        there.every((p) => paths.has(p)) &&
+        run.cache.memo.isOutputsCurrent(
+          node.projectDir,
+          rows.filter((r) => !isWs(r)),
+        ) &&
+        run.cache.memo.isOutputsCurrent(
+          run.workspaceRoot,
+          rows.filter(isWs).map((r) => ({ ...r, path: inWs(r) })),
+        )
+      )
+    })
   }
 
   /** `halfGone` of a task that adds to another's outputs: that one's restore took some of its files. */
@@ -793,7 +835,10 @@ export class OutputGuard {
     const { run, node } = this.args
     const later = run.laterWriters?.of(node.id) ?? []
     if (later.length === 0) return
-    const above = heldAbove(this.args, run.laterWriters!.under(node.id))
+    const under = run.laterWriters!.under(node.id)
+    const above = heldAbove(this.args, under)
+    const kept = keptAbove(this.args, under)
+    const stays = (abs: string): boolean => above.has(abs) || kept(abs)
     for (const w of later) {
       if ((w.config.outputs?.clean ?? run.cleanOutputs ?? true) === false) continue
       const left = ownLeftovers(
@@ -808,8 +853,8 @@ export class OutputGuard {
         [],
         [],
       )
-      const rels = left.rels.filter((r) => !above.has(path.join(w.projectDir, r)))
-      const wsRels = left.wsRels.filter((r) => !above.has(path.join(run.workspaceRoot, r)))
+      const rels = left.rels.filter((r) => !stays(path.join(w.projectDir, r)))
+      const wsRels = left.wsRels.filter((r) => !stays(path.join(run.workspaceRoot, r)))
       if (rels.length > 0) {
         await cleanOutputPaths({
           projectDir: w.projectDir,
@@ -857,7 +902,11 @@ export class OutputGuard {
     // entry of this task left them.
     const mine = entriesHold(args, node)
     const unsure = upstreamUnsure(args)
-    const owned = (f: string): boolean => upstreams(f) && !(unsure?.(f) === true && mine(f))
+    // Also one a dependant wrote again since: its row there lies no longer.
+    const named = entriesHold(args, node, false)
+    const above = notUpstreams(args)
+    const owned = (f: string): boolean =>
+      upstreams(f) && !(unsure?.(f) === true && mine(f)) && !(named(f) && above?.(f) === true)
     // Cleared in part, a tool's state file stays and tells of files that went.
     if (keepOutputs) {
       const found = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
@@ -1154,12 +1203,17 @@ export class OutputGuard {
       if (upstream.unsure?.(abs) === true) this.unsure ??= abs
       return upstream.has !== undefined && !upstream.has(abs)
     }
+    // One a dependant wrote again is still this task's (`own`).
+    const rewritten = (abs: string): boolean =>
+      this.policy.keepOutputs && rowsAt(abs).length > 0 && notUpstreams(args)?.(abs) === true
     return {
       left: (abs) =>
         rowsAt(abs).some(([root, row]) => args.run.cache.memo.isOutputsCurrent(root, [row])) ||
+        rewritten(abs) ||
         noUpstreams(abs),
       wasLeft: (abs, was) =>
         sweptAway(args, abs) ||
+        rewritten(abs) ||
         rowsAt(abs).some(([, row]) => {
           // `isOutputsCurrent`'s proof, on the stamp: a link's row holds no mtime.
           const stamped = (row as OutputFileRow & { stampMtimeMs?: number }).stampMtimeMs

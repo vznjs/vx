@@ -508,6 +508,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
                 wsRels: (ws?.files ?? []).map((f) => relPosix(args.run.workspaceRoot, f)),
               },
               { rels: heldRels, wsRels: heldWsRels },
+              true,
             ),
           )
         }
@@ -696,6 +697,11 @@ export function upstreamOwns(args: ExecuteArgs): ((abs: string) => boolean) | un
   return heldFor(args)?.upstreams
 }
 
+/** Whether no task this one adds to made the file; undefined where it adds to none. */
+export function notUpstreams(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
+  return heldFor(args)?.notUpstreams
+}
+
 /** Whether a task this one adds to laid the file; undefined where it adds to none. */
 export function upstreamLaid(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
   return heldFor(args)?.laid
@@ -708,6 +714,8 @@ interface Held {
   readonly upstreams: (abs: string) => boolean
   readonly held: (abs: string) => boolean
   readonly unsure: (abs: string) => boolean
+  /** No upstream's: none holds it, and each that ran here found it and left it. */
+  readonly notUpstreams: (abs: string) => boolean
   /** Held by an upstream, or by an entry of a dependant that adds to this task: never a stray. */
   readonly kept: (abs: string) => boolean
 }
@@ -840,6 +848,29 @@ export function heldAbove(args: ExecuteArgs, above: ReadonlySet<string>): Readon
       held.add(path.join(ws ? args.run.workspaceRoot : o.node.projectDir, rel))
     }
   return held
+}
+
+/**
+ * Whether a task of `above` that ran here and keeps its outputs (`clean:
+ * false`) made the file in an earlier run, and so did not write it again: its
+ * own even where a later writer's entry holds it too. The run's rows are not
+ * saved yet, so its earlier entries tell; with no cache, its globs.
+ */
+export function keptAbove(args: ExecuteArgs, above: ReadonlySet<string>): (abs: string) => boolean {
+  const { run } = args
+  const holds = [...(seenOf.get(run)?.values() ?? [])]
+    .filter(
+      (o) =>
+        above.has(o.node.id) &&
+        !isCacheHit(o.status) &&
+        (o.node.config.outputs?.clean ?? run.cleanOutputs ?? true) === false,
+    )
+    .map((o) =>
+      o.node.config.cache === true
+        ? entriesHold(args, o.node, false)
+        : globsHold(o.node.projectDir, run.workspaceRoot, o.node.config.outputs),
+    )
+  return (abs) => holds.some((h) => h(abs))
 }
 
 /**
@@ -1045,6 +1076,7 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
     upstreams: (abs) => sure(abs) || byGlobs(abs),
     held: (abs) => sure(abs) || isAddition(abs) || byGlobs(abs),
     kept: (abs) => sure(abs) || byGlobs(abs) || (isAddition(abs) && addersHold(abs)),
+    notUpstreams: (abs) => !sure(abs) && named.every((n) => !n.holds(abs) || leftBy(n.d)(abs)),
     unsure: (abs) => {
       if (sure(abs)) return false
       const naming = named.filter((n) => n.holds(abs))
@@ -1059,7 +1091,10 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
 function leftAloneBy(args: ExecuteArgs, d: TaskOutcome): (abs: string) => boolean {
   const pre = preRunOf.get(args.run)?.get(d.node.id)
   if (pre === undefined) return () => false
-  const own = entriesHold(args, d.node)
+  // One that keeps its folder wrote its files in earlier runs: they stay its
+  // own though a dependant wrote them again.
+  const keeps = (d.node.config.outputs?.clean ?? args.run.cleanOutputs ?? true) === false
+  const own = entriesHold(args, d.node, !keeps)
   return (abs) => {
     const was = pre.get(abs)
     if (was === undefined) return false
@@ -1186,20 +1221,35 @@ export function globsHold(
 /**
  * An additive hit's found files that neither this entry nor an upstream
  * holds (`upstreamHeld`): an unsaved earlier run's, which no run of this
- * key writes. Empty when the upstreams' files cannot be told.
+ * key writes. Empty when the upstreams' files cannot be told. Where the hit
+ * `lays` its entry, one another entry of this task names goes too, though a
+ * dependant wrote it again since: its source is gone, or the entry would
+ * hold it.
  */
 function strays(
   args: ExecuteArgs,
   found: { rels: readonly string[]; wsRels: readonly string[] },
   held: { rels: readonly string[]; wsRels: readonly string[] },
+  lays = false,
 ): Leftovers {
   const none = { rels: [], wsRels: [] }
   if (found.rels.length + found.wsRels.length === 0) return none
   const upstream = heldFor(args)?.kept
   if (upstream === undefined) return none
+  const once = lays ? entriesHold(args, args.node, false) : () => false
+  const above = notUpstreams(args)
+  const gone = (abs: string): boolean => once(abs) && above?.(abs) === true
   const pick = (rels: readonly string[], heldRels: readonly string[], root: string): string[] => {
     const own = new Set(heldRels)
-    return rels.filter((r) => !own.has(r) && !upstream(path.join(root, r)))
+    return rels.filter((r) => {
+      const abs = path.join(root, r)
+      if (own.has(r)) return false
+      if (!upstream(abs)) return true
+      if (!gone(abs)) return false
+      // The dependant's too, where both write one path: its tool starts anew.
+      tookFiles(args)
+      return true
+    })
   }
   return {
     rels: pick(found.rels, held.rels, args.node.projectDir),
