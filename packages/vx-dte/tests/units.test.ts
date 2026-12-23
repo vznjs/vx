@@ -9825,3 +9825,29 @@ it('asks no more workers for a task once the copies it needs are given up', asyn
     await h.stop()
   }
 }, 30_000)
+
+// A step that works only once per run: its copy, made while the first run went
+// on, failed and was made there again about ten times a second.
+it('a copy that failed is not made on that worker again while the first run goes on', async () => {
+  const readers = Array.from({ length: 6 }, (_, i) => `r${i}`)
+  const h = await harness(new Map([node('g'), ...readers.map((r) => node(r, ['g']))]))
+  try {
+    const a = await h.worker(2, 'a')
+    const b = await h.worker(2, 'b')
+    const g = h.o.execute(h.req('g'))
+    const [onA, onB] = await Promise.all([a.batches(), b.batches()])
+    expect([onA, onB]).toEqual([[['g']], [['g']]])
+    const [first, copy] = a.orders[0]!.runKey === runKey(R, 'g') ? [a, b] : [b, a]
+    await copy.finish('g', copy.orders[0]!.runKey, { exitCode: 1, durationMs: 1 })
+    await Bun.sleep(300)
+    await first.finish('g', runKey(R, 'g'))
+    await g
+    const got: string[] = []
+    void serving(first, got)
+    void serving(copy, got)
+    await Promise.all(readers.map((r) => h.o.execute(h.req(r))))
+    expect(got.toSorted()).toEqual(readers)
+  } finally {
+    await h.stop()
+  }
+}, 30_000)
