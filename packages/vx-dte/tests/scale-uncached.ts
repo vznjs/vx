@@ -46,6 +46,7 @@ import { Planner, type PlannerSize } from '../src/plan/planner.js'
 import { outputFiles } from '../src/outputs.js'
 import { Usage } from '../src/usage.js'
 import { join, RelayError } from '../src/wire.js'
+import { joinOffLoop } from '../src/wire-thread.js'
 import { sealOrchestrator, secretProof } from '../src/seal.js'
 import type { DepOrder, RunOrder, SentOrder, ToWorker, WiredResult } from '../src/messages.js'
 import { snapshot } from '../src/tree.js'
@@ -109,7 +110,8 @@ async function harness(
   const cache: { facts: CacheFacts } = { facts: { refs: [], lent: {} } }
   const served = servedRelay(heartbeatMs === undefined ? {} : { heartbeatMs })
   const url = process.env.RURL ?? served.url
-  const me = await join(url, R, 'orchestrator', null, undefined)
+  // off the loop, as dte() joins
+  const me = await joinOffLoop(url, R, null, undefined)
   const { sending } = more
   const o = new Orchestrator({
     me:
