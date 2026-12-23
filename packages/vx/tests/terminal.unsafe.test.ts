@@ -167,6 +167,9 @@ describe('an interactive task under a vx on a terminal', () => {
       await proc.exited
       proc.terminal?.close()
       expect(screen.match(/^ASKING\r?$/gm)).toHaveLength(1)
+      // Nor does its frame say again that it ran.
+      expect(screen.match(/^└─ app#ask .*success/gm)).toHaveLength(1)
+      expect(screen).toMatch(/^└─ app#ask .*kept/m)
     } finally {
       await rm(root, { recursive: true, force: true })
     }
