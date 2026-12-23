@@ -39,3 +39,30 @@ for (const [what, stage, undo] of [
     },
     TIMEOUT,
   )
+
+for (const [what, attr] of [
+  ['line ends', 'text eol=crlf'],
+  ['a filter', 'filter=up'],
+] as const)
+  for (const step of ['staged', 'committed'] as const)
+    it(
+      `a command that adds to a committed file git stores through ${what} keeps the result ${step} since`,
+      async () => {
+        git(root, 'config', 'filter.up.clean', 'tr a-z A-Z')
+        git(root, 'config', 'filter.up.smudge', 'tr A-Z a-z')
+        await adder()
+        await Bun.write(at('.gitattributes'), `out/list ${attr}\n`)
+        git(root, 'add', '-A')
+        git(root, 'commit', '-q', '-m', 'attributes')
+        await rm(at('out/list'))
+        git(root, 'checkout', '-q', 'out/list')
+        build()
+        git(root, 'add', '-A')
+        if (step === 'committed') git(root, 'commit', '-q', '-m', 'built')
+        build()
+        await Bun.write(at('src/a.txt'), 'b\n')
+        build()
+        expect((await list()).replaceAll('\r', '')).toBe('base a b')
+      },
+      TIMEOUT,
+    )

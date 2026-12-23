@@ -66,6 +66,7 @@ import {
   settleUnsure,
   type Unsure,
   ownStart,
+  unvouched,
   gitWroteAgain,
   keepOverwritten,
 } from './committed-notes.js'
@@ -516,12 +517,13 @@ export class OutputGuard {
             this.wsCleanArgs.committed,
           ),
         ]
+    const now = unvouched(this.args, found)
     for (const abs of found) {
       const st = heldStat(abs)
       if (st === undefined || !isFileOrLink(st)) continue
       // Laid by a task before this one: its start stays what that task's was.
       if (laid?.(abs) === true && noteAt(run.workspaceRoot, abs, st) === undefined) continue
-      const own = await ownStart(this.args, abs, st, laid?.(abs) ? undefined : held?.get(abs))
+      const own = await ownStart(this.args, abs, st, laid?.(abs) ? undefined : held?.get(abs), now)
       // Saved after the key named git's version of it: no entry may hold it.
       if (
         own !== undefined &&

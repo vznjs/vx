@@ -121,6 +121,7 @@ export {
   type GitEnumeration,
   type BlobSizeMemo,
   indexOids,
+  storedOids,
   writeBlobsTo,
   writtenByGit,
   writeIndexBlobs,

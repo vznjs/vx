@@ -3967,6 +3967,37 @@ function stillStaged(staged: ReadonlyMap<string, string>): Map<string, string> {
   return kept
 }
 
+/** The blob OID `git add` would give each of `files` (absolute, no links), through its filters; one git cannot say is left out. */
+export function storedOids(files: readonly string[]): Map<string, string> {
+  const out = new Map<string, string>()
+  const repos = new Map<string, { top: string; asked: [abs: string, at: string][] }>()
+  for (const abs of files) {
+    const dir = path.dirname(abs)
+    const facts = /[\n\r]/.test(abs) ? null : repoFacts(dir)
+    if (facts === null) continue
+    let repo = repos.get(facts.gitDir)
+    if (repo === undefined) {
+      const top = path.resolve(dir, facts.prefix.replace(/[^/]+/g, '..'))
+      repos.set(facts.gitDir, (repo = { top, asked: [] }))
+    }
+    repo.asked.push([abs, `${facts.prefix}${path.basename(abs)}`])
+  }
+  for (const { top, asked } of repos.values()) {
+    const proc = Bun.spawnSync({
+      cmd: [executablePath('git'), 'hash-object', '--stdin-paths'],
+      env: gitEnv(),
+      cwd: top,
+      stdin: Buffer.from(asked.map(([, at]) => `${at}\n`).join('')),
+      stdout: 'pipe',
+      stderr: 'ignore',
+    })
+    if (proc.exitCode !== 0) continue
+    const oids = proc.stdout.toString().split('\n')
+    for (const [i, [abs]] of asked.entries()) out.set(abs, oids[i]!)
+  }
+  return out
+}
+
 /** `ino:ctime:size` of a git index, which git replaces by rename on each write; undefined when absent. */
 function indexStampOf(file: string | undefined): string | undefined {
   if (file === undefined) return undefined

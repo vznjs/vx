@@ -2216,6 +2216,7 @@ export interface LazyGitEnumeration {
 }
 export function lazyGitEnumeration(workspaceRoot: string): LazyGitEnumeration
 export function indexOids(workspaceRoot: string, files: readonly string[]): Map<string, string> // what the index holds now for each absolute path, as stagedOid
+export function storedOids(files: readonly string[]): Map<string, string> // the blob OID `git add` would give each absolute path, through its filters
 export function writeBlobsTo(files: ReadonlyMap<string, string>, to: (abs: string) => string): void // any version git has of each, as writeIndexBlobs, into the file `to` names
 export function writtenByGit(
   workspaceRoot: string,

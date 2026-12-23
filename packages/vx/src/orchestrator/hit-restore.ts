@@ -56,6 +56,7 @@ import {
   noteCommitted,
   type OwnStart,
   ownStart,
+  unvouched,
   settleUnsure,
 } from './committed-notes.js'
 import { noteKept, tookFiles } from './kept-notes.js'
@@ -716,11 +717,12 @@ async function committedStarts(
   const { gitFilesCache: git, cache, workspaceRoot } = args.run
   if (git === undefined || files.length === 0) return []
   const held = heldStarts(git, cache.memo, workspaceRoot, files)
+  const now = unvouched(args, files)
   const out = []
   for (const abs of files) {
     const st = heldStat(abs)
     if (st !== undefined && !isFileOrLink(st)) continue
-    const start = st === undefined ? undefined : await ownStart(args, abs, st, held.get(abs))
+    const start = st === undefined ? undefined : await ownStart(args, abs, st, held.get(abs), now)
     out.push({ abs, at: st === undefined ? undefined : identityOf(st), start })
   }
   return out
