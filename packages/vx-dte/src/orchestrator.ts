@@ -938,6 +938,7 @@ export class Orchestrator extends RunReport<Worker> {
     // last one ended. One started by hand is nobody's to replace.
     for (const a of [...this.workers.values()])
       if (a.faulty && a.busy.size === 0 && this.spawnedAt.has(a.label)) this.letGo(a)
+    this.lacking.clear()
     const byId = this.waiting
     const nodes = this.o.nodes()
     const now = performance.now()
@@ -1222,9 +1223,18 @@ export class Orchestrator extends RunReport<Worker> {
     return undefined
   }
 
+  /** `lacks`, as this pump found it: nothing it reads changes within one. */
+  private readonly lacking = new Map<Job, Map<string, string[]>>()
+
   /** The uncached upstreams `job` reads whose files `a` lacks. */
   private lacks(job: Job, a: Worker): string[] {
-    return (job.reads ?? []).filter((d) => !this.kept.get(d)!.workers.has(a.id))
+    if (job.reads === undefined || job.reads.length === 0) return []
+    let by = this.lacking.get(job)
+    if (by === undefined) this.lacking.set(job, (by = new Map()))
+    let had = by.get(a.id)
+    if (had === undefined)
+      by.set(a.id, (had = job.reads.filter((d) => !this.kept.get(d)!.workers.has(a.id))))
+    return had
   }
 
   /** What the copies `job` needs on `a` take (ms); Infinity where one failed. */
