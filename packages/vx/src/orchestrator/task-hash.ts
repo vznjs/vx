@@ -1091,17 +1091,11 @@ async function resolveKeyInput(
   // already folds theirs.
   if (args.captureInto !== undefined) {
     const folded = new Set(upstreamPairs.map(([id]) => id))
-    for (const g of args.upstream) {
-      if (g.groupUpstream === undefined || !folded.has(idOfTask(g.node))) continue
-      for (const m of rowedMembers(g.groupUpstream)) {
-        if (m.hash === undefined) continue
-        args.captureInto.push({
-          kind: 'upstream',
-          name: `${idOfTask(g.node)}${GROUP_VIA}${idOfTask(m.node)}`,
-          hash: m.hash,
-        })
-      }
-    }
+    const groups = args.upstream.filter(
+      (g) => g.groupUpstream !== undefined && folded.has(g.node.id),
+    )
+    const sink = args.hashCache === undefined ? undefined : keyRowSinks.get(args.hashCache)
+    for (const row of groupRows(groups, sink)) args.captureInto.push(row)
   }
   // This project's trusted index-OID map (the run's bulk `git ls-files -s` +
   // `git status`): mapped files skip hashFile, the rest compute the same blob
@@ -1414,20 +1408,40 @@ export function computeGroupHash(node: TaskNode, upstream: TaskOutcome[]): strin
 }
 
 /**
- * A group's members as `vx why` rows: `expandGroupUpstream`'s tasks, and each
- * no-op task on the way, whose key folds its own inputs (kept as key rows).
+ * The rows of a task's dependencies that are groups: a group records no run,
+ * so its direct members are named through it, each once per task. What is under
+ * those keeps rows of its own: a task's in its entry, a no-op's as key rows,
+ * and a group's here, once a run. A row per task below, however deep, was the
+ * packages squared, and cubed where they need each other (4.9 GB at 320).
  */
-function rowedMembers(members: readonly TaskOutcome[]): TaskOutcome[] {
-  const out: TaskOutcome[] = []
-  const seen = new Set<string>()
-  const stack = members.toReversed()
-  while (stack.length > 0) {
-    const u = stack.pop()!
-    if (seen.has(u.node.id)) continue
-    seen.add(u.node.id)
-    if (u.groupUpstream === undefined || u.node.config.inputs !== undefined) out.push(u)
-    if (u.groupUpstream !== undefined)
-      for (let i = u.groupUpstream.length - 1; i >= 0; i--) stack.push(u.groupUpstream[i]!)
+function groupRows(
+  groups: readonly TaskOutcome[],
+  sink: KeyRowsSink | undefined,
+): TaskInputComponent[] {
+  const rows: TaskInputComponent[] = []
+  const seen = new Set<TaskNode>()
+  const nested: TaskOutcome[] = []
+  for (const g of groups)
+    for (const m of g.groupUpstream!) {
+      if (seen.has(m.node) || m.hash === undefined) continue
+      seen.add(m.node)
+      const name = `${idOfTask(g.node)}${GROUP_VIA}${idOfTask(m.node)}`
+      rows.push({ kind: 'upstream', name, hash: m.hash })
+      nested.push(m)
+    }
+  if (sink === undefined) return rows
+  const taken = (groupRowsTaken.get(sink) ?? groupRowsTaken.set(sink, new Set()).get(sink))!
+  for (let g = nested.pop(); g !== undefined; g = nested.pop()) {
+    if (g.groupUpstream === undefined || g.node.config.inputs !== undefined) continue
+    if (g.hash === undefined || taken.has(g.hash)) continue
+    taken.add(g.hash)
+    const own: TaskInputComponent[] = []
+    for (const m of g.groupUpstream) {
+      if (m.hash !== undefined) own.push({ kind: 'upstream', name: idOfTask(m.node), hash: m.hash })
+      nested.push(m)
+    }
+    if (own.length > 0) sink.take(g.node, g.hash, own)
   }
-  return out
+  return rows
 }
+const groupRowsTaken = new WeakMap<KeyRowsSink, Set<string>>()
