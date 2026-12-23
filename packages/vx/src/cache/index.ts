@@ -75,6 +75,7 @@ export {
   rootOutputHeads,
   cleanWorkspaceOutputs,
   declaresInput,
+  underRootGlobs,
   namedIgnoredReach,
   namedOutright,
   workspaceFilesReachInto,
