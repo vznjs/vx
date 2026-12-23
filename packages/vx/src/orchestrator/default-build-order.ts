@@ -201,14 +201,14 @@ export function orderDefaultBuilds(
   }
   const rooted = rootWrites(nodes, builds, workspaceRoot, ignored)
   for (const n of nodes.values()) {
-    if (!depended.has(n.id)) continue
     const at = new Set(n.config.exec === undefined ? [] : rooted(n))
     const own = builds.get(n.projectName)
     const how =
       own === undefined || at.has(own) ? undefined : writesProject(n, workspaceRoot, ignored)
     if (how === 'declared') at.add(own!)
     write(n, at, true)
-    if (how === 'may') write(n, new Set([own!]), false)
+    // One that names no file matters only to who waits for it.
+    if (how === 'may' && depended.has(n.id)) write(n, new Set([own!]), false)
   }
   if (writers.length === 0) return
   const written = [...new Set(writes.flatMap((at) => [...at]))]
@@ -274,6 +274,8 @@ export function orderDefaultBuilds(
       if (at !== undefined) for (let i = 0; i < words; i++) forAll[i]! |= at[i]! & waits[i]!
     }
   }
+  // Named beside a build that nothing says waits for it (`vx run gen build`).
+  for (const [i, w] of writers.entries()) if (!depended.has(w.id)) add(forAll, i)
   for (const i of writers.keys()) if (declared[i] !== true) forAll[i >>> 5]! &= ~(1 << (i & 31))
   const shared = keyOf(forAll) !== ''
   // In a loop of writers that wait for each other's builds, a command waits

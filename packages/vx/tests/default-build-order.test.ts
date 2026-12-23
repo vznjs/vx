@@ -359,6 +359,18 @@ it.each([
   expect(ordered(nodes)).toEqual(Object.fromEntries(builds.map((b) => [b, ['api#gen']])))
 })
 
+it('orders a build behind a generator only the command line names', () => {
+  const nodes = graph(
+    ['ui#build', DEFAULT_BUILD],
+    ['web#build', DEFAULT_BUILD],
+    ['api#gen', ROOTED('packages/ui/src/gen.ts')],
+    // It names no file: nothing says that it writes one.
+    ['web#check', EXEC],
+    ['app#build', EXEC, ['ui#build', 'web#build']],
+  )
+  expect(ordered(nodes)).toEqual({ 'ui#build': ['api#gen'] })
+})
+
 it.each([
   ['cached', ', cache: true', ''],
   ['uncached', '', ''],
