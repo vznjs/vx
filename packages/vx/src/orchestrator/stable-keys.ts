@@ -71,6 +71,14 @@ export interface DeriveStableKeysArgs {
   groupKeys?: Map<string, UpfrontGroupKey>
   /** Filled with every key the walk makes, in the order it makes them (`RunDerivation`). */
   keys?: Map<string, string>
+  /**
+   * The tasks that get no key, `probesAfterWrites` unless given. With fewer, a
+   * probe is asked before what it may read is written: a key made this way may
+   * be trusted for a hit only (`earlyKeysLate`).
+   */
+  late?: ReadonlySet<string>
+  /** Tasks whose probes are answered for each alone (`ComputeHashArgs.probesAfterWrites`). */
+  probesAfterWrites?: ReadonlySet<string>
 }
 
 export interface StableKey {
@@ -153,6 +161,7 @@ function hashInputs(
     nestedProjectDirs: args.nestedDirsByProject.get(node.projectName) ?? [],
     gitFilesCache: args.gitFilesCache,
     hashCache: args.hashCache,
+    ...(args.probesAfterWrites !== undefined ? { probesAfterWrites: args.probesAfterWrites } : {}),
   }
 }
 
@@ -166,7 +175,7 @@ function hashInputs(
  */
 export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<StableKey[]> {
   const order = topoOrder(args.nodes)
-  const late = probesAfterWrites(args.nodes, args.workspaceRoot)
+  const late = args.late ?? probesAfterWrites(args.nodes, args.workspaceRoot)
   askProbes(
     order.flatMap((id) => (late.has(id) ? [] : [args.nodes.get(id)!])),
     (n) => hashInputs(args, n, []),
@@ -365,7 +374,15 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
       continue
     }
 
-    const hash = await computeTaskHash(hashInputs(args, node, upstream))
+    let hash: string
+    try {
+      hash = await computeTaskHash(hashInputs(args, node, upstream))
+    } catch (err) {
+      // Asked before its writer ran, a probe may fail: it has no key yet.
+      if (args.late === undefined) throw err
+      unstableById.add(id)
+      continue
+    }
     keyById.set(id, hash)
 
     const unstable =
@@ -640,27 +657,46 @@ function readableOutputs(
 }
 
 const probesAfterWritesOf = new WeakMap<ReadonlyMap<string, TaskNode>, ReadonlySet<string>>()
+const uncoveredProbesOf = new WeakMap<ReadonlyMap<string, TaskNode>, ReadonlySet<string>>()
 
 /**
- * Cached tasks whose `inputs.runtime` / `workspaceRuntime` probes may read what
- * an upstream writes this run while the key folds nothing of it. A probe may
- * read anywhere, so an answer taken before the writer ran is the previous
- * run's. Such a task is never stable, and its probes are answered after its
- * upstream ran (`probesAfterWrites`).
+ * `DeriveStableKeysArgs.late` for keys asked before the graph's writers ran, or
+ * undefined where no probe waits. Where every writer below is cached and folded
+ * by the key, no entry stands under it with an answer the writers' outputs do
+ * not give: an answer taken early may be wrong and never hits wrongly.
+ */
+export function earlyKeysLate(
+  nodes: ReadonlyMap<string, TaskNode>,
+  workspaceRoot: string,
+): ReadonlySet<string> | undefined {
+  const late = probesAfterWrites(nodes, workspaceRoot)
+  if (late.size === 0) return undefined
+  const uncovered = probesAfterWrites(nodes, workspaceRoot, true)
+  return uncovered.size < late.size ? uncovered : undefined
+}
+
+/**
+ * Tasks whose `inputs.runtime` / `workspaceRuntime` probes may read what an
+ * upstream writes this run. A probe may read anywhere, so an answer taken
+ * before the writer ran is the previous run's. Such a task is never stable,
+ * and its probes are answered after its upstream ran.
  *
  * A writer is any upstream that may write (`commandWriteReach`) or declares
- * outputs, cached or not, whether the key folds it or not.
+ * outputs; `early` leaves out those cached and folded, transitively
+ * (`earlyKeysLate`).
  *
  * Once per graph: every pass asks the same map.
  */
 export function probesAfterWrites(
   nodes: ReadonlyMap<string, TaskNode>,
   workspaceRoot: string,
+  early = false,
 ): ReadonlySet<string> {
-  const memo = probesAfterWritesOf.get(nodes)
+  const memos = early ? uncoveredProbesOf : probesAfterWritesOf
+  const memo = memos.get(nodes)
   if (memo !== undefined) return memo
   const late = new Set<string>()
-  probesAfterWritesOf.set(nodes, late)
+  memos.set(nodes, late)
   const probes = (n: TaskNode): boolean =>
     (n.config.inputs?.runtime?.length ?? 0) > 0 ||
     (n.config.inputs?.workspaceRuntime?.length ?? 0) > 0
@@ -703,12 +739,12 @@ export function probesAfterWrites(
       const folded =
         foldsAll || (folds ??= new Set(foldedDeps(node, nodeOf).map((c) => c.node.id))).has(dep)
       // An uncached writer's writes are not a function of its key.
-      const covers = folded && !writers.has(dep)
+      const covers = folded && (!writers.has(dep) || (early && nodeOf(dep).config.cache === true))
       unfolded = covers ? unfoldedBelow.has(dep) : true
     }
     if (writer) writerBelow.add(id)
     if (unfolded) unfoldedBelow.add(id)
-    if (unfolded && node.config.cache === true && probes(node)) late.add(id)
+    if (unfolded && probes(node)) late.add(id)
   }
   return late
 }

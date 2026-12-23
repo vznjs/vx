@@ -139,8 +139,8 @@ export interface ScheduleOptions {
   /**
    * Servers held back until the caller knows whether their dependants are
    * hits a remote holds. Each resolves to the dependants it has added to
-   * `restoreTier` since the run began (the caller's set, read live); a
-   * server whose every dependant is then in the tier is idle, as above,
+   * the caller's `restoreTier` since the run began, which join the tier
+   * with that answer, and with none after a stop; a server whose every dependant is then in the tier is idle, as above,
    * and any other is dispatched as usual.
    */
   heldServers?: ReadonlyMap<string, Promise<readonly string[]>>
@@ -224,7 +224,12 @@ class GraphRun {
   // its `pending` hits 0, so no tick scans the whole order.
   private readonly dependents = new Map<string, string[]>()
   private readonly pending = new Map<string, number>()
-  private readonly restoreTier: ReadonlySet<string> | undefined
+  /**
+   * The tasks on the restore lane: `options.restoreTier` as the run began, and
+   * what `answer` puts there. Read live, a remote's answer that came after a
+   * stop took a task out of the exec queue that nothing then put in another.
+   */
+  private readonly restoreTier: Set<string> | undefined
   // Restore-tier tasks whose execute threw `RestoreDemoted`: from then on
   // they are exec-tier tasks, gated on their deps like any other.
   private readonly demoted = new Set<string>()
@@ -301,7 +306,7 @@ class GraphRun {
       ? mergePriorities(baseline, options.priorities)
       : (id) => baseline.get(id) ?? 0
 
-    this.restoreTier = options.restoreTier
+    this.restoreTier = options.restoreTier && new Set(options.restoreTier)
     this.idle = idleServers(nodes, this.dependents, this.restoreTier, this.idleGroups)
     for (const g of this.idleGroups) this.idle.add(g)
     this.unanswered = new Set(options.heldServers?.keys() ?? [])
@@ -980,6 +985,8 @@ class GraphRun {
   private answer(id: string, found: readonly string[]): void {
     if (this.resolved || !this.unanswered.delete(id)) return
     for (const d of found) {
+      if (this.options.restoreTier?.has(d) !== true) continue
+      this.restoreTier!.add(d)
       // In `readyAt`: already queued, released to the exec queue when its
       // server was skipped before this answer. On both lanes it ran twice.
       if (
@@ -987,7 +994,7 @@ class GraphRun {
         this.outcomes.has(d) ||
         this.readyAt.has(d) ||
         this.pending.get(d) === 0 ||
-        !this.inRestoreTier(d)
+        this.demoted.has(d)
       )
         continue
       this.promoted.add(d)

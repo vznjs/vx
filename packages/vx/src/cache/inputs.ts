@@ -658,6 +658,7 @@ function resolveWorkspaceFiles(args: {
   // declaring it, then the task's outputs taken out. Keyed by project too,
   // 2,000 tasks sharing one list each scanned the 4,000 files it matched.
   const declared = JSON.stringify([positive, negative])
+  if (args.ownWorkspaceOutputs.length === 0) listing.declared = declared
   let base: Promise<string[]> | undefined
   const hit = args.memo?.get(declared)
   if (hit !== undefined && hit.snapshot === gitFiles) base = hit.result
@@ -731,7 +732,10 @@ async function resolveWorkspaceFilesOver(
   // A clean tracked file exists on disk.
   const oids = args.gitFilesCache?.oidsFor(args.workspaceRoot)
   const mayHold = mayHoldMatch(positive)
-  for (const rel of gitFiles) {
+  const picks = scanIndexes(scanPrefixes(positive, []), gitFiles)
+  const count = picks?.length ?? gitFiles.length
+  for (let i = 0; i < count; i++) {
+    const rel = gitFiles[picks?.[i] ?? i]!
     if (isPositive(rel) && !excluded(rel)) {
       const abs = path.resolve(args.workspaceRoot, rel)
       if (!linkTakenBack(negative, excluded, rel, abs, oids)) candidates.push(abs)
@@ -3731,9 +3735,22 @@ export interface InputListing {
    * `rel` (its own output folder): a name added there needs no `git ls-files`.
    */
   holdsNone?: (rel: string) => boolean
+  /**
+   * What every task with the same answers outside its own project shares: the
+   * declaration, for a `workspaceFiles` list no output of the task's reaches.
+   */
+  declared?: string
   /** What the run knows of git: what it ignores, and whether it switched branches. */
   git?:
-    | Pick<GitFilesCache, 'underIgnoredOutput' | 'knownIgnored' | 'noteIgnored' | 'switchedSince'>
+    | Pick<
+        GitFilesCache,
+        | 'underIgnoredOutput'
+        | 'knownIgnored'
+        | 'noteIgnored'
+        | 'knownNew'
+        | 'noteNew'
+        | 'switchedSince'
+      >
     | undefined
 }
 
@@ -3914,8 +3931,18 @@ function addedTo(
   }
   const known = listedDirs(l.listed)
   let movedDir: string | undefined
+  const looks = (l.missing?.length ?? 0) === 0 ? sharedLooks : undefined
+  const seen = looks?.of(l, listedAt)
+  const lookedAt = sweepReads?.at ?? Date.now()
   for (const asked of askedDirs(l)) {
     const { dir, abs, reached } = asked
+    const shared = seen !== undefined && !looks!.isOwn(abs)
+    if (shared) {
+      const last = seen.get(abs)
+      if (last !== undefined && looks!.answers(abs, last, keyFiles)) continue
+    }
+    const candidatesBefore = candidates.length
+    const names: string[] = []
     let entries: readonly Dirent[]
     let moved
     try {
@@ -3931,12 +3958,16 @@ function addedTo(
       candidates.push(dir)
       continue
     }
-    if (!moved && asked.clear === entries) continue
+    if (!moved && asked.clear === entries) {
+      if (shared && !quick) seen.set(abs, { at: lookedAt, names })
+      continue
+    }
     let walked = false
     for (const e of entries) {
       const rel = dir === '' ? e.name : `${dir}/${e.name}`
       if (e.isDirectory()) {
-        if (known.has(rel) || e.name === 'node_modules' || l.nested(`${rel}/`)) continue
+        if (known.has(rel) || e.name === 'node_modules' || e.name === '.git') continue
+        if (l.nested(`${rel}/`)) continue
         if (!listingReaches(l, rel) || l.holdsNone?.(rel) === true) continue
         // An unlisted directory this one did not gain: a name added in it, or
         // below, moved only its own ctime (an empty `src/gen/` the command
@@ -3954,45 +3985,127 @@ function addedTo(
             l.linked(rel) &&
             dirLinkInput(path.resolve(abs, e.name), undefined))) &&
         !l.nested(rel) &&
-        !isInstalledPath(rel) &&
-        !keyFiles.has(path.resolve(abs, e.name)) &&
-        !ignoredPath(l, rel)
+        !isInstalledPath(rel)
       ) {
-        candidates.push(rel)
+        const file = path.resolve(abs, e.name)
+        if (keyFiles.has(file)) names.push(file)
+        else if (!ignoredPath(l, rel)) candidates.push(rel)
       }
     }
     if (!moved && !walked) asked.clear = entries
+    // `quick` passed over the folders in an unmoved one.
+    if (shared && (moved || !quick) && candidates.length === candidatesBefore)
+      seen.set(abs, { at: lookedAt, names })
   }
   if (!candidates.some((c) => mayHoldNew(l, c, keyFiles, vxOwn)))
     // A name that came and went: a tool's own temp file as a rule, but a file
     // of the other branch when git switched there and back.
     return movedDir !== undefined && l.git?.switchedSince(listedAt) === true ? movedDir : undefined
+  const added = (rel: string): string | undefined => {
+    if (isInstalledPath(rel) || l.nested(rel)) return undefined
+    const abs = path.resolve(l.root, rel)
+    if (!l.isInput(rel) && !(l.linked(rel) && dirLinkInput(abs, undefined))) return undefined
+    return !keyFiles.has(abs) && isInputOnDisk(abs) && !vxOwn(abs) ? abs : undefined
+  }
+  // Named for another task of this run: with a no-op below each package, one
+  // new file was asked about once per package.
+  for (const c of candidates) {
+    const known = l.git?.knownNew(path.resolve(l.root, c))
+    const abs = known === undefined ? undefined : added(relPosix(l.root, known))
+    if (abs !== undefined) return abs
+  }
   const env = listingEnv(l.root, l.workspaceRoot)
   const byName =
     candidates.length <= MAX_ASKED_PATHS && candidates.every((c) => ownedByRoot(l.root, c))
   const { files } = runGitLsFiles(l.root, env, byName ? candidates : undefined)
   for (const rel of files) {
     if (!candidates.some((c) => c === '' || rel === c || rel.startsWith(`${c}/`))) continue
-    if (isInstalledPath(rel) || l.nested(rel)) continue
-    const abs = path.resolve(l.root, rel)
-    if (!l.isInput(rel) && !(l.linked(rel) && dirLinkInput(abs, undefined))) continue
-    if (!keyFiles.has(abs) && isInputOnDisk(abs) && !vxOwn(abs)) return abs
+    const abs = added(rel)
+    if (abs === undefined) continue
+    const asked = candidates.find((c) => c === '' || rel === c || rel.startsWith(`${c}/`))
+    if (asked !== undefined) l.git?.noteNew(path.resolve(l.root, asked), abs)
+    return abs
   }
   // Folders git named nothing in: ignored, as a rule. The next task asks not.
   l.git?.noteIgnored(
     l.root,
-    candidates.filter(
-      (c) =>
-        c !== '' &&
-        !files.some((f) => f.startsWith(`${c}/`)) &&
-        isDirectory(path.resolve(l.root, c)),
-    ),
+    candidates.filter((c) => c !== '' && !files.some((f) => f === c || f.startsWith(`${c}/`))),
   )
   return undefined
 }
 
 /** Paths one `git ls-files` is asked for by name; past it, the whole folder is listed. */
 const MAX_ASKED_PATHS = 500
+
+/** A folder as a look found it: nothing there that its task's key had not folded. */
+interface Looked {
+  /** `Date.now()` before the look. */
+  at: number
+  /** The inputs in it whose names came or went since the listing: in that key. */
+  names: readonly string[]
+}
+
+/**
+ * The looks of a run's tasks at folders outside their own project, for those
+ * with one `workspaceFiles` list: a folder one task found nothing new in
+ * answers for the next until a command may have written there. With
+ * `packages/*\/package.json` in every package, each start and save asked
+ * every package's folder: 900 took 16 s, 7 of them here.
+ */
+export class SharedLooks {
+  private readonly seen = new WeakMap<readonly string[], Map<string, Map<string, Looked>>>()
+  /** The project of the task asking now, and whether it left a folder to an earlier look. */
+  own = ''
+  skipped = false
+
+  /** `reachedSince`: whether a command may have written in the folder since then. */
+  constructor(private readonly reachedSince: (abs: string, since: number) => boolean) {}
+
+  /** What was seen by the tasks that list what `l` lists; undefined when only its own task does. */
+  of(l: InputListing, listedAt: number): Map<string, Looked> | undefined {
+    if (l.declared === undefined) return undefined
+    let byList = this.seen.get(l.listed)
+    if (byList === undefined) this.seen.set(l.listed, (byList = new Map()))
+    const key = `${listedAt} ${l.declared}`
+    let seen = byList.get(key)
+    if (seen === undefined) byList.set(key, (seen = new Map()))
+    return seen
+  }
+
+  /** Whether `abs` is in the asking task's own project: its outputs there are no other's to judge. */
+  isOwn(abs: string): boolean {
+    return abs.startsWith(this.own) && (abs === this.own || abs[this.own.length] === path.sep)
+  }
+
+  answers(abs: string, last: Looked, keyFiles: ReadonlySet<string>): boolean {
+    if (this.reachedSince(abs, last.at) || !last.names.every((n) => keyFiles.has(n))) return false
+    this.skipped = true
+    return true
+  }
+}
+
+let sharedLooks: SharedLooks | undefined
+
+/**
+ * `look` (synchronous), for a task of the project in `ownDir`, and whether it
+ * left a folder to an earlier look: what nobody's declaration admits to
+ * writing there since is for the look at the run's end.
+ */
+export function throughLooks<T>(
+  looks: SharedLooks,
+  ownDir: string,
+  look: () => T,
+): { found: T; skipped: boolean } {
+  const outer = sharedLooks
+  sharedLooks = looks
+  looks.own = ownDir
+  looks.skipped = false
+  try {
+    return { found: look(), skipped: looks.skipped }
+  } finally {
+    sharedLooks = outer
+  }
+}
 
 /** Whether git ignores the root-relative `rel` whole, as far as the run knows. */
 const ignoredPath = (l: InputListing, rel: string): boolean =>
@@ -4014,6 +4127,8 @@ function ownedByRoot(root: string, rel: string): boolean {
  * 49 s of a 53 s cold run.
  */
 export interface DirReads {
+  /** `Date.now()` before the first of them. */
+  readonly at: number
   readonly stats: Map<string, Stats | undefined>
   readonly entries: Map<string, Dirent[]>
   /** What a link leads to → the newest write behind it (`behindSince`). */
@@ -4021,6 +4136,7 @@ export interface DirReads {
 }
 
 export const dirReads = (): DirReads => ({
+  at: Date.now(),
   stats: new Map(),
   entries: new Map(),
   behind: new Map(),
@@ -4162,7 +4278,7 @@ function unlistedMoved(l: InputListing, abs: string, rel: string, listedAt: numb
       return true
     }
     for (const e of entries) {
-      if (!e.isDirectory() || e.name === 'node_modules') continue
+      if (!e.isDirectory() || e.name === 'node_modules' || e.name === '.git') continue
       const r = `${atRel}/${e.name}`
       if (!l.nested(`${r}/`) && listingReaches(l, r)) stack.push([path.join(at, e.name), r])
     }

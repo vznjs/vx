@@ -58,6 +58,8 @@ export {
   listAhead,
   withDirReads,
   type InputListing,
+  SharedLooks,
+  throughLooks,
   cleanOutputs,
   deferRemovals,
   committedFiles,

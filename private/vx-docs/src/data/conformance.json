@@ -1295,19 +1295,19 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 2071,
-        "can": 2071,
-        "of": 2140
+        "pass": 2079,
+        "can": 2079,
+        "of": 2148
       },
       "correctness": {
-        "pass": 1724,
-        "can": 1724,
-        "of": 1785
+        "pass": 1726,
+        "can": 1726,
+        "of": 1787
       },
       "efficiency": {
-        "pass": 347,
-        "can": 347,
-        "of": 355
+        "pass": 353,
+        "can": 353,
+        "of": 361
       },
       "graph": {
         "pass": 289,
@@ -1315,9 +1315,9 @@
         "of": 296
       },
       "failure": {
-        "pass": 144,
-        "can": 144,
-        "of": 156
+        "pass": 146,
+        "can": 146,
+        "of": 158
       },
       "affected": {
         "pass": 209,
@@ -1325,14 +1325,14 @@
         "of": 209
       },
       "cache": {
-        "pass": 135,
-        "can": 135,
-        "of": 158
+        "pass": 139,
+        "can": 139,
+        "of": 162
       },
       "inputs": {
-        "pass": 493,
-        "can": 493,
-        "of": 506
+        "pass": 495,
+        "can": 495,
+        "of": 508
       },
       "outputs": {
         "pass": 330,
@@ -1362,19 +1362,19 @@
     },
     "turbo": {
       "all": {
-        "pass": 1373,
-        "can": 1802,
-        "of": 2140
+        "pass": 1374,
+        "can": 1807,
+        "of": 2148
       },
       "correctness": {
         "pass": 1121,
-        "can": 1466,
-        "of": 1785
+        "can": 1467,
+        "of": 1787
       },
       "efficiency": {
-        "pass": 252,
-        "can": 336,
-        "of": 355
+        "pass": 253,
+        "can": 340,
+        "of": 361
       },
       "graph": {
         "pass": 190,
@@ -1382,9 +1382,9 @@
         "of": 296
       },
       "failure": {
-        "pass": 54,
-        "can": 101,
-        "of": 156
+        "pass": 55,
+        "can": 103,
+        "of": 158
       },
       "affected": {
         "pass": 158,
@@ -1393,13 +1393,13 @@
       },
       "cache": {
         "pass": 96,
-        "can": 130,
-        "of": 158
+        "can": 133,
+        "of": 162
       },
       "inputs": {
         "pass": 353,
         "can": 486,
-        "of": 506
+        "of": 508
       },
       "outputs": {
         "pass": 250,
@@ -1429,19 +1429,19 @@
     },
     "nx": {
       "all": {
-        "pass": 1406,
-        "can": 1849,
-        "of": 2140
+        "pass": 1409,
+        "can": 1857,
+        "of": 2148
       },
       "correctness": {
-        "pass": 1122,
-        "can": 1502,
-        "of": 1785
+        "pass": 1124,
+        "can": 1504,
+        "of": 1787
       },
       "efficiency": {
-        "pass": 284,
-        "can": 347,
-        "of": 355
+        "pass": 285,
+        "can": 353,
+        "of": 361
       },
       "graph": {
         "pass": 229,
@@ -1449,9 +1449,9 @@
         "of": 296
       },
       "failure": {
-        "pass": 82,
-        "can": 111,
-        "of": 156
+        "pass": 84,
+        "can": 113,
+        "of": 158
       },
       "affected": {
         "pass": 149,
@@ -1460,13 +1460,13 @@
       },
       "cache": {
         "pass": 90,
-        "can": 126,
-        "of": 158
+        "can": 130,
+        "of": 162
       },
       "inputs": {
-        "pass": 367,
-        "can": 506,
-        "of": 506
+        "pass": 368,
+        "can": 508,
+        "of": 508
       },
       "outputs": {
         "pass": 234,
@@ -1496,19 +1496,19 @@
     },
     "vite-task": {
       "all": {
-        "pass": 999,
-        "can": 1374,
-        "of": 2140
+        "pass": 1000,
+        "can": 1376,
+        "of": 2148
       },
       "correctness": {
         "pass": 838,
         "can": 1154,
-        "of": 1785
+        "of": 1787
       },
       "efficiency": {
-        "pass": 161,
-        "can": 220,
-        "of": 355
+        "pass": 162,
+        "can": 222,
+        "of": 361
       },
       "graph": {
         "pass": 173,
@@ -1516,9 +1516,9 @@
         "of": 296
       },
       "failure": {
-        "pass": 57,
-        "can": 81,
-        "of": 156
+        "pass": 58,
+        "can": 82,
+        "of": 158
       },
       "affected": {
         "pass": 0,
@@ -1527,13 +1527,13 @@
       },
       "cache": {
         "pass": 78,
-        "can": 105,
-        "of": 158
+        "can": 106,
+        "of": 162
       },
       "inputs": {
         "pass": 320,
         "can": 487,
-        "of": 506
+        "of": 508
       },
       "outputs": {
         "pass": 220,
@@ -1563,19 +1563,19 @@
     },
     "nix": {
       "all": {
-        "pass": 1092,
-        "can": 1397,
-        "of": 2140
+        "pass": 1094,
+        "can": 1400,
+        "of": 2148
       },
       "correctness": {
         "pass": 941,
-        "can": 1204,
-        "of": 1785
+        "can": 1205,
+        "of": 1787
       },
       "efficiency": {
-        "pass": 151,
-        "can": 193,
-        "of": 355
+        "pass": 153,
+        "can": 195,
+        "of": 361
       },
       "graph": {
         "pass": 102,
@@ -1583,9 +1583,9 @@
         "of": 296
       },
       "failure": {
-        "pass": 54,
-        "can": 89,
-        "of": 156
+        "pass": 55,
+        "can": 91,
+        "of": 158
       },
       "affected": {
         "pass": 0,
@@ -1593,14 +1593,14 @@
         "of": 209
       },
       "cache": {
-        "pass": 86,
-        "can": 121,
-        "of": 158
+        "pass": 87,
+        "can": 122,
+        "of": 162
       },
       "inputs": {
         "pass": 354,
         "can": 443,
-        "of": 506
+        "of": 508
       },
       "outputs": {
         "pass": 248,
@@ -1630,19 +1630,19 @@
     },
     "moon": {
       "all": {
-        "pass": 1244,
-        "can": 1709,
-        "of": 2140
+        "pass": 1248,
+        "can": 1717,
+        "of": 2148
       },
       "correctness": {
-        "pass": 992,
-        "can": 1408,
-        "of": 1785
+        "pass": 994,
+        "can": 1410,
+        "of": 1787
       },
       "efficiency": {
-        "pass": 252,
-        "can": 301,
-        "of": 355
+        "pass": 254,
+        "can": 307,
+        "of": 361
       },
       "graph": {
         "pass": 180,
@@ -1650,9 +1650,9 @@
         "of": 296
       },
       "failure": {
-        "pass": 88,
-        "can": 139,
-        "of": 156
+        "pass": 90,
+        "can": 141,
+        "of": 158
       },
       "affected": {
         "pass": 161,
@@ -1660,14 +1660,14 @@
         "of": 209
       },
       "cache": {
-        "pass": 96,
-        "can": 132,
-        "of": 158
+        "pass": 97,
+        "can": 136,
+        "of": 162
       },
       "inputs": {
-        "pass": 356,
-        "can": 503,
-        "of": 506
+        "pass": 357,
+        "can": 505,
+        "of": 508
       },
       "outputs": {
         "pass": 204,
@@ -8906,6 +8906,43 @@
       }
     },
     {
+      "id": "inputs/runtime-shared-along-dependencies",
+      "ref": "x4tzi4",
+      "category": "inputs",
+      "kind": "efficiency",
+      "severity": "major",
+      "title": "A key command shared by packages that build on each other is not run once per package",
+      "why": "Most workspaces key every build on the version of a tool, and most packages depend on another one. The answer is the same for all of them, and a run that replays everything changes nothing the command could read. Asked once per package, the version check of a few dozen milliseconds costs a workspace of a hundred packages seconds on every cached run.",
+      "from": [
+        "probes-together"
+      ],
+      "outcomes": {
+        "moon": {
+          "status": "fail",
+          "detail": "harness: Error: step 4 `test \"$(wc -c < count)\" -lt 10` exited 1:\n"
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "Evaluation reads files and variables, never a command’s output."
+        },
+        "nx": {
+          "status": "fail",
+          "detail": "harness: Error: step 4 `test \"$(wc -c < count)\" -lt 10` exited 1:\n"
+        },
+        "turbo": {
+          "status": "n/a",
+          "detail": "Turborepo inputs are files and variables, never a command’s output."
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task inputs are files and variables, never a command’s output."
+        },
+        "vx": {
+          "status": "pass"
+        }
+      }
+    },
+    {
       "id": "inputs/runtime-ignored-env-file",
       "ref": "arf4xl",
       "category": "inputs",
@@ -8973,6 +9010,41 @@
           "detail": "Evaluation reads files and variables, never a command’s output."
         },
         "moon": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "inputs/runtime-of-a-built-tool-on-an-uncached-task",
+      "ref": "gpl6k8",
+      "category": "inputs",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "An uncached task whose key asks a tool the workspace builds runs when the tool is replayed",
+      "why": "A deploy that is never cached may still declare what it depends on, the answer of a tool built in the same workspace included. On the next CI job that tool comes from the cache and is not on disk when the run starts. The command must be asked after the tool is put back. Asked before, it finds no tool, and every CI job after the first one fails on a correct setup.",
+      "from": [
+        "in-run-writes"
+      ],
+      "outcomes": {
+        "moon": {
+          "status": "pass"
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "Evaluation reads files and variables, never a command’s output."
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "n/a",
+          "detail": "Turborepo inputs are files and variables, never a command’s output."
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task inputs are files and variables, never a command’s output."
+        },
+        "vx": {
           "status": "pass"
         }
       }
@@ -27745,6 +27817,38 @@
       }
     },
     {
+      "id": "failure/killed-run-keeps-what-it-built",
+      "ref": "9y2uug",
+      "category": "failure",
+      "kind": "efficiency",
+      "severity": "major",
+      "title": "A run killed outright leaves its finished builds in the cache",
+      "why": "Runs end without warning: out of memory, a CI job cut off, a machine switched off. The builds that had finished by then are finished, and nothing was edited. The next run should take them from the cache and go on from there. A runner that builds them again starts over each time, so a machine that runs out of memory now and then may never get through.",
+      "from": [
+        "unswept-saves"
+      ],
+      "outcomes": {
+        "moon": {
+          "status": "pass"
+        },
+        "nix": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "pass"
+        },
+        "vx": {
+          "status": "pass"
+        }
+      }
+    },
+    {
       "id": "failure/timeout-kills-an-overrunning-task",
       "ref": "y2xi09",
       "category": "failure",
@@ -29593,6 +29697,43 @@
           "detail": "succeeded, expected a failure"
         },
         "moon": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "failure/library-check-fails-and-builds-still-run",
+      "ref": "h7hwzu",
+      "category": "failure",
+      "kind": "correctness",
+      "severity": "major",
+      "title": "A failed type check of a library stops no build that uses the library",
+      "why": "A library used from its source has no build, only a type check. A build of an app that uses it asks for the builds below it, not for that check. When the check fails, the app still builds and the run fails with the check’s error. A runner that skips the build names a cause the config never gave it, and one type error leaves every app without output.",
+      "from": [
+        "default-build-order"
+      ],
+      "outcomes": {
+        "moon": {
+          "status": "pass"
+        },
+        "nix": {
+          "status": "fail",
+          "step": 1,
+          "detail": "packages/web/dist/out.txt is missing, expected \"web\\n\""
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 1,
+          "detail": "packages/web/dist/out.txt is missing, expected \"web\\n\""
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "`vp run` runs one task name per run."
+        },
+        "vx": {
           "status": "pass"
         }
       }
@@ -77178,6 +77319,125 @@
       }
     },
     {
+      "id": "cache/server-behind-a-group-for-cached-tests-not-started",
+      "ref": "8xh6y7",
+      "category": "cache",
+      "kind": "efficiency",
+      "severity": "major",
+      "title": "A server reached through a group is not started when the only test that needs it replays",
+      "why": "A group names what a test needs, often a whole stack. The test replays from the cache, so the server behind the group serves nobody, and booting it costs its whole start-up time on every run.",
+      "from": [
+        "held-server-under-idle"
+      ],
+      "outcomes": {
+        "moon": {
+          "status": "fail",
+          "step": 1,
+          "detail": "did not finish within 30 s"
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "A derivation is a build that ends: Nix has no long-running task."
+        },
+        "nx": {
+          "status": "fail",
+          "step": 2,
+          "detail": "ran api#dev, expected it replayed or left out"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 1,
+          "detail": "did not finish within 30 s"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task has no long-running task it stops when the run ends."
+        },
+        "vx": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "cache/server-behind-a-server-for-cached-tests-not-started",
+      "ref": "ksoon4",
+      "category": "cache",
+      "kind": "efficiency",
+      "severity": "major",
+      "title": "A server only another server needs is not started when the test behind both replays",
+      "why": "A web server needs its API server, and one test needs the web server. The test replays from the cache, so both servers serve nobody, and booting either costs its whole start-up time on every run.",
+      "from": [
+        "held-server-under-idle"
+      ],
+      "outcomes": {
+        "moon": {
+          "status": "fail",
+          "step": 1,
+          "detail": "did not finish within 30 s"
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "A derivation is a build that ends: Nix has no long-running task."
+        },
+        "nx": {
+          "status": "fail",
+          "step": 2,
+          "detail": "ran api#dev, ui#dev, expected it replayed or left out"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 2,
+          "detail": "ran api#dev, ui#dev, expected it replayed or left out"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task has no long-running task it stops when the run ends."
+        },
+        "vx": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "cache/server-for-cached-tests-keyed-on-a-tool-version-not-started",
+      "ref": "3c9j9n",
+      "category": "cache",
+      "kind": "efficiency",
+      "severity": "major",
+      "title": "A server only a cached test needs is not started when the test is keyed on a tool version",
+      "why": "An end-to-end test pins the version of its tool in its key. Nothing changed, the version included, so the test replays and the server serves nobody. Asked about the version only after the server is up, the runner starts it for nothing, and booting it costs its whole start-up time on every run.",
+      "from": [
+        "held-server-under-idle"
+      ],
+      "outcomes": {
+        "moon": {
+          "status": "fail",
+          "step": 1,
+          "detail": "did not finish within 30 s"
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "A derivation is a build that ends: Nix has no long-running task. Evaluation reads files and variables, never a command’s output."
+        },
+        "nx": {
+          "status": "fail",
+          "step": 2,
+          "detail": "ran api#dev, expected it replayed or left out"
+        },
+        "turbo": {
+          "status": "n/a",
+          "detail": "Turborepo inputs are files and variables, never a command’s output."
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task has no long-running task it stops when the run ends. Vite Task inputs are files and variables, never a command’s output."
+        },
+        "vx": {
+          "status": "pass"
+        }
+      }
+    },
+    {
       "id": "outputs/second-writer-of-a-folder-saves-no-earlier-files",
       "ref": "knwyp2",
       "category": "outputs",
@@ -77360,6 +77620,44 @@
           "status": "pass"
         },
         "moon": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "cache/build-after-a-generator-in-another-package-saved",
+      "ref": "cghl70",
+      "category": "cache",
+      "kind": "efficiency",
+      "severity": "major",
+      "title": "An app built after a generator that writes into another package is saved",
+      "why": "API clients and types are often made by the schema’s package and written into the sources of the client’s package. The app that uses the client waits for the generator, so its build reads the new files. That build is good, and the next run with nothing changed must reuse it. A runner that took note of the client’s files before the generator wrote them builds the app again.",
+      "from": [
+        "default-build-order"
+      ],
+      "outcomes": {
+        "moon": {
+          "status": "pass"
+        },
+        "nix": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "fail",
+          "step": 5,
+          "detail": "ran app#build, expected it replayed or left out"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 5,
+          "detail": "ran app#build, expected it replayed or left out"
+        },
+        "vite-task": {
+          "status": "fail",
+          "step": 4,
+          "detail": "did not run app#build"
+        },
+        "vx": {
           "status": "pass"
         }
       }

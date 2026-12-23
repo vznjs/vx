@@ -1,116 +1,281 @@
-import { isDefaultBuild, isGroupTask, type TaskNode } from '../graph/index.js'
+import { isDefaultBuild, isGroupTask, setTwinOf, type TaskNode } from '../graph/index.js'
 import { undeclaredWriteReach } from '../sandbox/index.js'
+import { mayWriteIn, relPosix, staticPrefix } from '../util/index.js'
 import { topoOrder } from './stable-keys.js'
 
-/** Whether `node` may leave a file in its project before a dependant starts. */
-function writesProject(node: TaskNode, workspaceRoot: string): boolean {
+/**
+ * Whether `node` may leave a file in its project before a dependant starts:
+ * one it declares (`'declared'`), or one no config names (`'may'`). A file
+ * git ignores is in no build's key.
+ */
+function writesProject(
+  node: TaskNode,
+  workspaceRoot: string,
+  ignored: ReadonlySet<string>,
+): 'declared' | 'may' | undefined {
   const { exec, outputs } = node.config
-  if (exec === undefined || exec.persistent !== undefined) return false
-  if (node.config.cache === true) return (outputs?.files?.length ?? 0) > 0
+  if (exec === undefined || exec.persistent !== undefined) return undefined
+  const rel = relPosix(workspaceRoot, node.projectDir)
+  if (
+    outputs?.files?.some(
+      (o) => !o.startsWith('!') && !ignored.has(rel === '' ? o : `${rel}/${o}`),
+    ) === true
+  )
+    return 'declared'
+  if (node.config.cache === true) return undefined
   // Any reach at all: which nested project it is does not matter here.
-  return undeclaredWriteReach(node, workspaceRoot, []) !== 'none'
+  return undeclaredWriteReach(node, workspaceRoot, []) === 'none' ? undefined : 'may'
 }
 
 /**
- * Order each default `build` behind the tasks of its project that may write
- * the files it is keyed on, where one command waits for both: keyed first, the
- * build named the files of before, and that command's result was saved under
- * them. Its config cannot say so, as vx wrote it. The command waits for no
- * more than it did.
+ * The default builds whose projects a task's root outputs may lie in: a schema
+ * package's generator writes a client package's sources. Found up from each
+ * path: every output against every project was tasks times packages.
  */
-export function orderDefaultBuilds(nodes: Map<string, TaskNode>, workspaceRoot: string): void {
+function rootWrites(
+  nodes: ReadonlyMap<string, TaskNode>,
+  builds: ReadonlyMap<string, TaskNode>,
+  workspaceRoot: string,
+): (node: TaskNode) => readonly TaskNode[] {
+  const byDir = new Map<string, TaskNode | undefined>()
+  const dirs = new Map<string, TaskNode | undefined>()
+  for (const n of nodes.values()) dirs.set(n.projectDir, builds.get(n.projectName))
+  for (const [dir, build] of dirs) byDir.set(relPosix(workspaceRoot, dir), build)
+  const known = new Map<string, readonly TaskNode[]>()
+  const of = (glob: string): readonly TaskNode[] => {
+    const at = staticPrefix(glob)
+    const prefix = at === '.' ? '' : at
+    // The nearest project alone: no other reads into it.
+    const found = new Set<TaskNode | undefined>()
+    for (let dir = prefix; ; dir = dir.slice(0, Math.max(0, dir.lastIndexOf('/')))) {
+      if (byDir.has(dir)) found.add(byDir.get(dir))
+      if (byDir.has(dir) || dir === '') break
+    }
+    for (const [dir, build] of byDir)
+      if (dir.startsWith(prefix) && dir !== prefix && mayWriteIn(glob, dir)) found.add(build)
+    return [...found].filter((b) => b !== undefined)
+  }
+  return (node) =>
+    (node.config.outputs?.workspaceFiles ?? []).flatMap((glob) => {
+      if (glob.startsWith('!')) return []
+      let at = known.get(glob)
+      if (at === undefined) known.set(glob, (at = of(glob)))
+      return at
+    })
+}
+
+/** Bits over the writers at hand. */
+type Bits = Uint32Array
+
+const has = (bits: Bits, i: number): boolean => (bits[i >>> 5]! & (1 << (i & 31))) !== 0
+const add = (bits: Bits, i: number): void => {
+  bits[i >>> 5]! |= 1 << (i & 31)
+}
+const keyOf = (bits: Bits): string => (bits.some((w) => w !== 0) ? bits.join() : '')
+function both(a: Bits, b: Bits): Bits {
+  const out = new Uint32Array(a.length)
+  for (let i = 0; i < out.length; i++) out[i] = a[i]! & b[i]!
+  return out
+}
+
+/** For each node, the union of what `of` says of its deps. Same deps share one row. */
+function unionBelow(
+  order: readonly TaskNode[],
+  words: number,
+  from: (node: TaskNode) => boolean,
+  of: (dep: string, rows: ReadonlyMap<string, Bits>) => [Bits | undefined, number | undefined],
+): Map<string, Bits> {
+  const rows = new Map<string, Bits>()
+  const byDeps = new Map<string, Bits | undefined>()
+  for (const node of order) {
+    if (!from(node)) continue
+    const key = node.deps.join('\0')
+    let bits = byDeps.get(key)
+    if (bits === undefined && !byDeps.has(key)) {
+      for (const dep of node.deps) {
+        const [under, bit] = of(dep, rows)
+        if (under === undefined && bit === undefined) continue
+        bits ??= new Uint32Array(words)
+        if (under !== undefined) for (let i = 0; i < words; i++) bits[i]! |= under[i]!
+        if (bit !== undefined) add(bits, bit)
+      }
+      byDeps.set(key, bits)
+    }
+    if (bits !== undefined) rows.set(node.id, bits)
+  }
+  return rows
+}
+
+/**
+ * Order each default `build` behind the tasks that may write the files it is
+ * keyed on, for each command that waits for both: keyed first,
+ * the build named the files of before, and that command's result was saved
+ * under them. Its config cannot say so, as vx wrote it.
+ *
+ * Behind a task that may write no file it names, the order is that command's
+ * alone. Where another waits for the same build and not for the writer, the
+ * first gets a twin of the build (and of the groups between) that waits:
+ * ordered for all, a failed type check of a library skipped every build that
+ * uses it, and a slow one held them up. Behind one that declares a file git
+ * does not ignore the order is for all: a build beside a generator was keyed
+ * before it wrote, and saved on no fresh machine.
+ *
+ * `ignored`: `GitFilesCache.ignoredOutputs`.
+ */
+export function orderDefaultBuilds(
+  nodes: Map<string, TaskNode>,
+  workspaceRoot: string,
+  ignored: ReadonlySet<string> = new Set(),
+): void {
   const builds = new Map<string, TaskNode>()
   for (const n of nodes.values()) if (isDefaultBuild(n.config)) builds.set(n.projectName, n)
   if (builds.size === 0) return
-  const own = new Map<string, TaskNode[]>()
+  const depended = new Set<string>()
+  for (const n of nodes.values()) for (const d of n.deps) depended.add(d)
+  // Numbered past the builds: a bit each, whatever project they are of.
+  const writers: TaskNode[] = []
+  const writes = new Map<TaskNode, ReadonlySet<TaskNode>>()
+  const declared = new Set<TaskNode>()
+  const rooted = rootWrites(nodes, builds, workspaceRoot)
   for (const n of nodes.values()) {
-    if (!builds.has(n.projectName) || !writesProject(n, workspaceRoot)) continue
-    const list = own.get(n.projectName)
-    if (list === undefined) own.set(n.projectName, [n])
-    else list.push(n)
+    if (!depended.has(n.id)) continue
+    const at = new Set(n.config.exec === undefined ? [] : rooted(n))
+    const own = builds.get(n.projectName)
+    const how = own === undefined ? undefined : writesProject(n, workspaceRoot, ignored)
+    if (how !== undefined) at.add(own!)
+    if (how === 'declared') declared.add(n)
+    if (at.size === 0) continue
+    writers.push(n)
+    writes.set(n, at)
   }
-  if (own.size === 0) return
+  if (writers.length === 0) return
+  const written = [...new Set([...writes.values()].flatMap((at) => [...at]))]
+  const bitOf = new Map([...writers, ...written].map((n, i) => [n.id, i]))
+  const words = (bitOf.size + 31) >>> 5
 
-  // What each node waits for, as bits over the projects at hand: a row for
-  // their builds, then one for each project's first writer, second, and so on.
-  const names = [...own.keys()]
-  const row = (names.length + 31) >>> 5
-  const rows = 1 + Math.max(...[...own.values()].map((w) => w.length))
-  const bitOf = new Map<string, number>()
-  for (const [i, name] of names.entries()) {
-    bitOf.set(builds.get(name)!.id, i)
-    for (const [k, w] of own.get(name)!.entries()) bitOf.set(w.id, (k + 1) * row * 32 + i)
-  }
-  const below = new Map<string, Uint32Array>()
-  const byDeps = new Map<string, { bits: Uint32Array | undefined; met: boolean }>()
-  const met = new Uint32Array(row * rows)
-  for (const id of topoOrder(nodes)) {
-    const node = nodes.get(id)!
-    // Dependants of one `^build` list wait for the same tasks.
-    const key = node.deps.join('\0')
-    let at = byDeps.get(key)
-    if (at === undefined) {
-      let bits: Uint32Array | undefined
-      for (const dep of node.deps) {
-        const under = below.get(dep)
-        const bit = bitOf.get(dep)
-        if (under === undefined && bit === undefined) continue
-        bits ??= new Uint32Array(row * rows)
-        if (under !== undefined) for (let i = 0; i < bits.length; i++) bits[i]! |= under[i]!
-        if (bit !== undefined) bits[bit >>> 5]! |= 1 << (bit & 31)
-      }
-      byDeps.set(key, (at = { bits, met: false }))
-    }
-    const { bits } = at
-    if (bits === undefined) continue
-    below.set(id, bits)
-    if (at.met || isGroupTask(node)) continue
-    at.met = true
-    for (let i = row; i < bits.length; i++) met[i]! |= bits[i]! & bits[i % row]!
-  }
-
-  const added: [build: TaskNode, writer: TaskNode][] = []
-  for (const [i, name] of names.entries()) {
-    const build = builds.get(name)!
-    for (const [k, w] of own.get(name)!.entries()) {
-      if ((met[(k + 1) * row + (i >>> 5)]! & (1 << (i & 31))) === 0) continue
+  const order = topoOrder(nodes).map((id) => nodes.get(id)!)
+  const below = unionBelow(
+    order,
+    words,
+    () => true,
+    (dep, rows) => [rows.get(dep), bitOf.get(dep)],
+  )
+  const writersOf = new Map<string, Bits>()
+  for (const [i, w] of writers.entries()) {
+    const under = below.get(w.id)
+    for (const build of writes.get(w)!) {
       // One that waits for the build has its own look at the files.
-      if (((below.get(w.id)?.[i >>> 5] ?? 0) & (1 << (i & 31))) !== 0) continue
-      if (!build.deps.includes(w.id)) added.push([build, w])
+      if (under !== undefined && has(under, bitOf.get(build.id)!)) continue
+      const own = writersOf.get(build.id) ?? new Uint32Array(words)
+      add(own, i)
+      writersOf.set(build.id, own)
     }
   }
-  if (added.length === 0) return
-  for (const [build, w] of added) {
-    build.orderOnly = [...(build.orderOnly ?? []), w.id].sort()
-    build.deps = [...build.deps, w.id].sort()
+  if (writersOf.size === 0) return
+  // The writers of the default builds a dependant reaches through groups alone.
+  const reach = unionBelow(order, words, isGroupTask, (dep, rows) => {
+    const own = writersOf.get(dep)
+    const under = rows.get(dep)
+    if (own === undefined || under === undefined) return [own ?? under, undefined]
+    return [own.map((w, i) => w | under[i]!), undefined]
+  })
+  for (const [id, own] of writersOf) {
+    const under = reach.get(id)
+    reach.set(id, under === undefined ? own : own.map((w, i) => w | under[i]!))
   }
-  // Two packages whose generators each wait for the other's build: an order for
-  // both is a loop, so each edge stays only where it closes none.
-  if (topoOrder(nodes).length === nodes.size) return
-  for (const [build, w] of added) drop(build, w.id)
-  for (const [build, w] of added) {
-    if (reaches(nodes, w, build.id)) continue
-    build.orderOnly = [...(build.orderOnly ?? []), w.id].sort()
-    build.deps = [...build.deps, w.id].sort()
+
+  // What is asked of each group, by its dependants: the writers to wait for.
+  const asked = new Map<string, Map<string, Bits>>()
+  const ask = (node: TaskNode, waits: Bits): void => {
+    for (const dep of node.deps) {
+      const at = reach.get(dep)
+      if (at === undefined) continue
+      const wanted = both(at, waits)
+      let sets = asked.get(dep)
+      if (sets === undefined) asked.set(dep, (sets = new Map()))
+      sets.set(keyOf(wanted), wanted)
+    }
   }
-}
-
-function drop(node: TaskNode, id: string): void {
-  node.deps = node.deps.filter((d) => d !== id)
-  const order = node.orderOnly!.filter((d) => d !== id)
-  if (order.length > 0) node.orderOnly = order
-  else delete node.orderOnly
-}
-
-function reaches(nodes: ReadonlyMap<string, TaskNode>, from: TaskNode, to: string): boolean {
-  const seen = new Set<string>()
-  const stack = [from.id]
+  const nothing = new Uint32Array(words)
+  const commands = order.filter((n) => !isGroupTask(n) && n.deps.some((d) => reach.has(d)))
+  // The declared writers some command waits for beside their build.
+  const forAll = new Uint32Array(words)
+  for (const node of commands) {
+    const waits = below.get(node.id)
+    if (waits === undefined) continue
+    for (const dep of node.deps) {
+      const at = reach.get(dep)
+      if (at !== undefined) for (let i = 0; i < words; i++) forAll[i]! |= at[i]! & waits[i]!
+    }
+  }
+  for (const [i, w] of writers.entries()) if (!declared.has(w)) forAll[i >>> 5]! &= ~(1 << (i & 31))
+  // What a writer waits for keeps its own order: two that wait for each
+  // other's build would close a loop.
+  const before = new Set<string>()
+  const shared = keyOf(forAll) !== ''
+  const stack = shared ? writers.flatMap((w) => w.deps) : []
   while (stack.length > 0) {
     const id = stack.pop()!
-    if (id === to) return true
-    if (seen.has(id)) continue
-    seen.add(id)
+    if (before.has(id)) continue
+    before.add(id)
     stack.push(...nodes.get(id)!.deps)
   }
-  return false
+  const ownAlone = (node: TaskNode): boolean => !shared || before.has(node.id) || writes.has(node)
+  const waitsOf = (node: TaskNode): Bits => {
+    const waits = below.get(node.id) ?? nothing
+    return ownAlone(node) ? waits : waits.map((w, i) => w | forAll[i]!)
+  }
+  const seen = new Set<string>()
+  for (const node of commands) {
+    const deps = `${ownAlone(node)}\0${node.deps.join('\0')}`
+    if (!seen.has(deps)) ask(node, waitsOf(node))
+    seen.add(deps)
+  }
+  for (const node of order.toReversed())
+    if (isGroupTask(node)) for (const waits of asked.get(node.id)?.values() ?? []) ask(node, waits)
+
+  // By group and what is asked of it, the node that answers.
+  const answers = new Map<string, Map<string, string>>()
+  const depsFor = (deps: readonly string[], waits: Bits): string[] =>
+    deps.map((d) => {
+      const at = reach.get(d)
+      return at === undefined ? d : answers.get(d)!.get(keyOf(both(at, waits)))!
+    })
+  for (const node of order) {
+    const sets = asked.get(node.id)
+    if (sets === undefined || !isGroupTask(node)) continue
+    const ids = new Map<string, string>()
+    answers.set(node.id, ids)
+    const own = writersOf.get(node.id)
+    const { deps } = node
+    for (const [key, waits] of sets) {
+      if (key === '') {
+        ids.set(key, node.id)
+        continue
+      }
+      const at = sets.size === 1 ? node : twinOf(node, nodes)
+      ids.set(key, at.id)
+      const next = depsFor(deps, waits)
+      if (own !== undefined) {
+        const first = writers.filter((w, i) => has(own, i) && has(waits, i) && !next.includes(w.id))
+        if (first.length > 0) {
+          at.orderOnly = [...(node.orderOnly ?? []), ...first.map((w) => w.id)].sort()
+          next.push(...first.map((w) => w.id))
+        }
+      }
+      at.deps = next.sort()
+    }
+  }
+  for (const node of commands) node.deps = depsFor(node.deps, waitsOf(node)).sort()
+}
+
+/** A second node for `node`, keyed and named as it is. */
+function twinOf(node: TaskNode, nodes: Map<string, TaskNode>): TaskNode {
+  let n = 2
+  while (nodes.has(`${node.id} (${n})`)) n++
+  const twin: TaskNode = { ...node, id: `${node.id} (${n})`, requested: false }
+  delete twin.surfaced
+  setTwinOf(twin, node.id)
+  nodes.set(twin.id, twin)
+  return twin
 }

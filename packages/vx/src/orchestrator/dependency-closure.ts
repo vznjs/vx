@@ -35,6 +35,11 @@ export class DependencyClosure {
     this.settled.set(outcome.node.id, outcome)
   }
 
+  /** The task's outcome, once it has one. */
+  outcomeOf(id: string): TaskOutcome | undefined {
+    return this.settled.get(id)
+  }
+
   /** Whether the run left the task out: its outputs are what this disk holds. */
   isExcluded(id: string): boolean {
     return this.excluded.has(id)

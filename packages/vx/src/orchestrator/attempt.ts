@@ -69,12 +69,12 @@ import {
 } from '../sandbox/index.js'
 import { sandboxFix } from '../sandbox/index.js'
 import { programMissing, shellVerdict, unpassedEnv } from './shell-verdict.js'
-import { forgetUndeclaredWrites, taskBinDirs, timeoutOwner } from './task-process.js'
+import { forgetReach, forgetUndeclaredWrites, taskBinDirs, timeoutOwner } from './task-process.js'
 import { failServer } from './persistent.js'
 import type { OutcomeTiming, TaskOutcome } from '../graph/index.js'
 import { encodeOutputLog, failedOutputLog } from './output-log.js'
 import { expandGroupUpstream } from './upstream.js'
-import { mayWriteFingerprint, undeclaredWriteReach } from '../sandbox/index.js'
+import { mayWriteFingerprint } from '../sandbox/index.js'
 
 export interface FailedAttempt {
   endedAt: number
@@ -156,7 +156,7 @@ export async function runAttempts(
   const writeReach =
     args.executor.capabilities?.remote === true
       ? 'none'
-      : undeclaredWriteReach(node, args.run.workspaceRoot, args.nestedProjectDirs)
+      : forgetReach(node, args.run.workspaceRoot, args.nestedProjectDirs)
   const writesFingerprint =
     args.executor.capabilities?.remote !== true &&
     mayWriteFingerprint(node, args.run.workspaceRoot, args.run.fingerprintWatch?.names ?? [])

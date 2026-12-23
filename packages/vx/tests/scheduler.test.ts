@@ -1659,6 +1659,39 @@ describe('runGraph restore-tier (local short-circuit)', () => {
     expect(out.get('web#e2e')).toBeDefined()
   })
 
+  // The answer moved the dependant to the restore tier after the stop had
+  // given the server up: released by no one, the run waited for it for good.
+  it('a remote that answers a held server after a stop holds no run', async () => {
+    const live = new Set<string>()
+    let answer!: (ids: readonly string[]) => void
+    const held = new Map([['api#dev', new Promise<readonly string[]>((r) => (answer = r))]])
+    const stop = new AbortController()
+    const out = await runGraph({
+      nodes: nodes(
+        node('a#build'),
+        {
+          ...node('api#dev', ['a#build']),
+          config: { exec: { command: 'serve', persistent: {} } },
+          requested: false,
+        },
+        node('web#e2e', ['api#dev']),
+      ),
+      concurrency: 2,
+      restoreTier: live,
+      heldServers: held,
+      signal: stop.signal,
+      execute: async (n) => {
+        // The build takes a moment to die; the remote answers meanwhile.
+        stop.abort('SIGTERM')
+        live.add('web#e2e')
+        answer(['web#e2e'])
+        await Bun.sleep(5)
+        return failed(n)
+      },
+    })
+    expect(out.get('web#e2e')).toBeDefined()
+  })
+
   // The stop reached the scheduler only through a task's completion, and a
   // held server waiting on the remote has none: Ctrl-C waited for the
   // remote's answer, however long its timeout.

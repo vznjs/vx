@@ -832,7 +832,7 @@ Outputs` additionally refuses when the archive cannot produce an output
 ### `CACHE_VERSION` / `SCHEMA_VERSION`
 
 `CACHE_VERSION` is currently `'vx-cache-v57'`; `SCHEMA_VERSION` is
-`'v62'`. Bump `CACHE_VERSION` when:
+`'v63'`. Bump `CACHE_VERSION` when:
 
 - A new field is added to the cache KEY derivation (folded inside
   `key()`).
@@ -1412,9 +1412,18 @@ export interface InputListing {
   below: (rel: string) => boolean // an entry can match below this directory
   literals: readonly string[]
   holdsNone?: (rel: string) => boolean // no untracked path under this directory is an input (its own outputs, or a `!`)
+  declared?: string // the `workspaceFiles` list, shared by each task with it and no root output
   git?:
-    | Pick<GitFilesCache, 'underIgnoredOutput' | 'knownIgnored' | 'noteIgnored' | 'switchedSince'>
-    | undefined // what the run knows git ignores, and whether it switched branches
+    | Pick<
+        GitFilesCache,
+        | 'underIgnoredOutput'
+        | 'knownIgnored'
+        | 'noteIgnored'
+        | 'knownNew'
+        | 'noteNew'
+        | 'switchedSince'
+      >
+    | undefined // what the run knows git ignores, which new files it named, and whether it switched branches
 }
 
 // An input file that exists now and that `keyFiles` lacks, or undefined.
@@ -1428,6 +1437,7 @@ export function addedInput(
 
 // One sweep's folder reads, shared by every addedInput call inside `fn`: each folder stat'd and listed once.
 export interface DirReads {
+  readonly at: number // ms epoch, before the first of them
   readonly stats: Map<string, Stats | undefined>
   readonly entries: Map<string, Dirent[]>
   readonly behind: Map<string, Promise<number>> // what a link leads to → the newest write behind it
@@ -1435,6 +1445,18 @@ export interface DirReads {
 export function dirReads(): DirReads
 export function listAhead(reads: DirReads): void // lists the folders a look stat'd: the next look at one unmoved lists none
 export function withDirReads<T>(reads: DirReads | undefined, fn: () => T): T
+
+// One task's look at another project's folder answers for the next with the same `workspaceFiles`,
+// until `reachedSince` says a command may have written there.
+export class SharedLooks {
+  constructor(reachedSince: (abs: string, since: number) => boolean)
+}
+// `look` (synchronous) through `looks`, for a task of the project in `ownDir`; `skipped`: it left a folder to an earlier one.
+export function throughLooks<T>(
+  looks: SharedLooks,
+  ownDir: string,
+  look: () => T,
+): { found: T; skipped: boolean }
 
 export async function resolveInputs(args: ResolveInputsArgs): Promise<ResolvedInputs>
 // The listings a key is about to ask for, once per partition and off the
@@ -2077,6 +2099,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   committedIn(dir: string): (abs: string) => boolean // git tracks it or a gitlink above it, never a link above it: never cleaned (lists an uncovered dir once)
   markWorkspaceOutputsChanged(workspaceRoot: string, relPaths: readonly string[]): void
   invalidateWorkspacePartition(): void
+  deleteReached(globs: readonly string[]): void // the partition of each project root outputs may lie in; all of them behind a link
   clear(): void // every partition AND its OIDs and pending marks (a write that reached the workspace)
   oidsFor(projectDir: string): ReadonlyMap<string, string> | undefined // trusted index OIDs by path
   stagedOid(abs: string): string | undefined // what git holds for a tracked file status named changed (`committedOutputOids`)

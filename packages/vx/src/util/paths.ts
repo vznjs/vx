@@ -111,6 +111,21 @@ export function staticPrefix(rawGlob: string): string {
     : g.slice(0, prefix.length).replace(/\\(.)/g, '$1')
 }
 
+/** Whether output `glob` may leave a file in folder `rel`, both from the root. */
+export function mayWriteIn(glob: string, rel: string): boolean {
+  const dirs = rel === '' ? [] : rel.split('/')
+  return braceAlternatives(glob).some((g) => {
+    const parts = g.replace(/^\.\//, '').split('/')
+    for (const [i, dir] of dirs.entries()) {
+      const part = parts[i]
+      // A pattern that ends above the folder names a folder and all in it.
+      if (part === undefined || part === '**') return true
+      if (part !== dir && !taskGlob(part).match(dir)) return false
+    }
+    return true
+  })
+}
+
 /**
  * {@link staticPrefix} in `Bun.Glob`'s alphabet, for a sandbox grant: the scan
  * expanding it reads `[ab]` as a class, so the prefix stops there, or `write:

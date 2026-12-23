@@ -280,11 +280,11 @@ export class Cache implements CacheLayer {
   }
 
   /**
-   * This run looks at the inputs under its saves once more at its end: until
-   * `swept`, no other run takes what it saves (`unswept.ts`).
+   * This run looks at the inputs under its saves once more: until `passSwept`
+   * or `swept`, no other run takes what it saves (`unswept.ts`).
    */
   sweepsFor(root: string, sinceMs: number): void {
-    this.ix.sweeps = { root, sinceMs, marked: false }
+    this.ix.sweeps = { root, sinceMs, left: new Set() }
   }
   swept(): void {
     unswept.swept(this.ix)
@@ -296,6 +296,10 @@ export class Cache implements CacheLayer {
   /** Of `hashes`, each entry a run of `root` that is over left unlooked at → when that run began. */
   unsweptOf(root: string, hashes: readonly string[]): Map<string, number> {
     return unswept.unsweptOf(this.ix, root, hashes)
+  }
+  /** Whether this run's entry is in and not looked at since. */
+  isUnswept(hash: string): boolean {
+    return this.ix.sweeps?.left.has(hash) === true
   }
   /** Their inputs held: any run may take them. */
   passSwept(hashes: readonly string[]): void {

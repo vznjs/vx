@@ -1267,7 +1267,7 @@ async function applyKeyStages(
       })
     }
   }
-  orderDefaultBuilds(nodes, workspaceRoot)
+  orderDefaultBuilds(nodes, workspaceRoot, gitFilesCache.ignoredOutputs)
   return { keyOnly, excluded }
 }
 

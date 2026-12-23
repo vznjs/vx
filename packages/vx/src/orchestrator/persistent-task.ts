@@ -22,7 +22,7 @@ import { isPlaceholder, maskedStreams, secretMask, testTimerMs } from '../util/i
 import { type Logger, warnOf } from '../report/index.js'
 import { hashArgsOf } from './execute-args.js'
 import type { ExecuteArgs } from './execute-task.js'
-import { commandWriteReach, mayWriteFingerprint, undeclaredWriteReach } from '../sandbox/index.js'
+import { commandWriteReach, mayWriteFingerprint } from '../sandbox/index.js'
 import { encodeOutputLog, failedOutputHead, failedOutputTail } from './output-log.js'
 import { awaited, type Boot, explainServerExit, starting, timeServer } from './persistent.js'
 import { CYCLE_KEEP_STARTING } from './run-stop.js'
@@ -31,6 +31,7 @@ import { forwardedSignal, terminateChildren } from './signals.js'
 import { computeTaskHash, describeTaskInputs, keyOf } from './task-hash.js'
 import { keylessOf } from './task-policy.js'
 import {
+  forgetReach,
   forgetUndeclaredWrites,
   isAborted,
   taskBinDirs,
@@ -396,7 +397,7 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
   forgetUndeclaredWrites(
     args.node,
     args.run.gitFilesCache,
-    undeclaredWriteReach(node, args.run.workspaceRoot, args.nestedProjectDirs),
+    forgetReach(node, args.run.workspaceRoot, args.nestedProjectDirs),
   )
   if (mayWriteFingerprint(node, args.run.workspaceRoot, args.run.fingerprintWatch?.names ?? [])) {
     args.run.fingerprintWatch?.wrote()

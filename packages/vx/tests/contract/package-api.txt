@@ -20,6 +20,7 @@ export class Cache implements CacheLayer {
   swept(): void
   readsUnswept(): void
   unsweptOf(root: string, hashes: readonly string[]): Map<string, number>
+  isUnswept(hash: string): boolean
   passSwept(hashes: readonly string[]): void
   get remoteHits(): RemoteHits
   get storeDir(): string | undefined
@@ -100,6 +101,7 @@ export class FingerprintWatch {
   wrote(): void
   moved(): readonly string[] | undefined
   movedOutside(): readonly string[] | undefined
+  async holds(): Promise<boolean>
   async movedExtras(): Promise<readonly string[] | undefined>
   async movedExtrasBut(
     spared: (abs: string, ctimeMs: number) => boolean,
@@ -110,6 +112,7 @@ export class FingerprintWatch {
 == class GitFilesCache (src/cache/git-inputs.ts)
 export class GitFilesCache extends Map<string, readonly string[]> {
   vxDirs: readonly string[]
+  top: string | null
   noteTracked(scopes: readonly string[], absPaths: readonly string[]): void
   noteTrackedLater(scopes: readonly string[], absPaths: () => Iterable<string>): void
   noteTrackedSorted(scopes: readonly string[], base: string, rels: readonly string[]): void
@@ -126,6 +129,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   noteGitMarks(root: string): void
   switchedSince(sinceMs: number): boolean
   ignoredOutputs: ReadonlySet<string>
+  noteNew(asked: string, file: string): void
+  knownNew(asked: string): string | undefined
   underIgnoredOutput(rel: string): boolean
   knownIgnored(abs: string): boolean
   noteIgnored(root: string, rels: readonly string[]): void
@@ -144,6 +149,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   markOutputsChanged(projectDir: string, relPaths: readonly string[]): void
   markWorkspaceOutputsChanged(workspaceRoot: string, relPaths: readonly string[]): void
   invalidateWorkspacePartition(): void
+  deleteReached(globs: readonly string[]): void
   filesDigest(projectDir: string, snapshot: readonly string[]): string | undefined
   declarationDigest(
     root: string,

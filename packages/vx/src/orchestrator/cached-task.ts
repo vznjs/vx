@@ -32,7 +32,12 @@ import { OutputGuard } from './attempt-outputs.js'
 import { upstreamOutputsHere } from './attempt-request.js'
 import { GivenBack, runAttempts } from './attempt.js'
 import { forgetLaid, restoreHit, sweepLanded } from './hit-restore.js'
-import { fingerprintMoved, type KeyCheck, uncachedInputHeld } from './input-recheck.js'
+import {
+  addedInputOf,
+  fingerprintMoved,
+  type KeyCheck,
+  uncachedInputHeld,
+} from './input-recheck.js'
 import {
   commandStart,
   describeMiss,
@@ -364,7 +369,7 @@ async function runMiss(
   const before = inputs.described ?? unsavedFacts?.described
   if (before !== undefined && isLocalExecutor(args.executor)) {
     try {
-      m.addedBefore = before.added(isPlaceholder, true)
+      m.addedBefore = addedInputOf(m, before, true)
     } catch {
       // Unreadable or git refused: moved, so nothing saves over it.
       m.addedBefore = node.projectDir

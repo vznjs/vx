@@ -6,7 +6,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { Database } from 'bun:sqlite'
 import { describe, expect, it } from 'bun:test'
-import { gitIn, makeWorkspace as makeWorkspaceRoot } from './helpers/workspace.js'
+import { addProject, gitIn, makeWorkspace as makeWorkspaceRoot } from './helpers/workspace.js'
 import { writeEdges } from './helpers/plugin.js'
 import { ambiguousTask } from '../src/cli/help.js'
 import { WHAT_TO_DO } from '../src/cli/why.js'
@@ -842,6 +842,52 @@ describe('vx why — what to do names who keyed the component', () => {
         expect((await todo(root, 'app#build')).find((l) => l.startsWith('  env'))).toBe(
           '  env       a variable an inputs.env pattern matched is unset now, which re-keys the task by design',
         )
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+    TIMEOUT,
+  )
+})
+
+describe('vx why — a chain of groups', () => {
+  // Each task kept a row for every task below its groups, however deep: 1,600
+  // packages took 1.6 GB and an index of 75 MB of them.
+  it(
+    'names the edited task through every group, with no more rows a package than the first',
+    async () => {
+      const N = 7
+      const edges = Object.fromEntries(
+        Array.from({ length: N }, (_, i) => [`p${i}`, i === 0 ? [] : [`p${i - 1}`]]),
+      )
+      const root = await makeWorkspaceRoot({ prefix: 'vx-why-groups-', edges })
+      try {
+        for (let i = 0; i < N; i++)
+          await addProject(root, `p${i}`, {
+            config: `export default { tasks: {
+              gen: { exec: { command: 'true' }, inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true },
+              pre: { dependsOn: ['^pre', 'gen'] },
+              t: { dependsOn: ['pre'], exec: { command: 'true' }, inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true },
+            } }`,
+            files: { 'src/a': `${i}\n` },
+          })
+        expect((await vx(root, ['run', 't', '--all'])).code).toBe(0)
+        await writeFile(path.join(root, 'packages/p0/src/a'), 'edited\n')
+        expect((await vx(root, ['run', 't', '--all'])).code).toBe(0)
+        const asked = await vx(root, ['why', `p${N - 1}#t`, '--format', 'json'])
+        const { roots } = JSON.parse(asked.out) as {
+          roots: { chain: string[]; entries: { kind: string; name: string }[] }[]
+        }
+        expect(roots).toHaveLength(1)
+        expect(roots[0]!.chain.at(0)).toBe(`p${N - 1}#t`)
+        expect(roots[0]!.chain.at(-1)).toBe('p0#gen')
+        expect(roots[0]!.entries.map((e) => e.name)).toEqual(['packages/p0/src/a'])
+        const db = new Database(path.join(root, '.vx', 'cache', 'cache.db'), { readonly: true })
+        const most = db
+          .query('SELECT MAX(json_array_length(components)) AS n FROM entry_inputs')
+          .get() as { n: number }
+        db.close()
+        expect(most.n).toBeLessThan(N + 2)
       } finally {
         await rm(root, { recursive: true, force: true })
       }

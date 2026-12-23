@@ -368,7 +368,11 @@ is a link or another owner's is refused and the run goes on unlocked,
 since a lock in the shared directory was anyone's to plant, L-47),
 keyed by the resolved workspace root (`--cache-dir` does not
 make two runs strangers; a read-only checkout can take it; two
-processes whose `TMPDIR` differs hold two locks, item 970), and is a
+processes whose `TMPDIR` differs hold two locks, item 970, and meet at the
+second hold: SQLite's lock on `.vx/tmp/run.lock`, whose holder `run.pid`
+beside it names; a disk that refuses every lock, or an SMB share where
+SQLite's own second lock is refused, has no other holder to wait for,
+`tests/run-lock-no-wait.unsafe.test.ts`), and is a
 directory HELD exactly while it is not empty. Its one entry,
 `h-<pid>-<start>-<n>`, names the holder and is unique to that taking.
 The lock is built beside its name and renamed onto it, which succeeds
@@ -413,7 +417,9 @@ start time unchanged, and the next run waited for the reaper, or for
 good. A process inside a task of the run that holds the lock
 (`VX_RUN_WORKSPACE` names the same lock) is refused rather than left
 to wait for its own parent: `vx cache clean` in a task waited for good
-(X-104). The start time is read once per process for its entry, and
+(X-104). A task that hands on none of vx's variables (`env -i`, `sudo`) is
+known by its processes: the holder is above this one, by way of the process
+group each task gets, and the vx is refused the same way. The start time is read once per process for its entry, and
 `/proc/<pid>/stat` once per poll while waiting; elsewhere, where it
 would cost a `ps` spawn per run, and under a procfs mounted for another
 pid namespace (`util/procfs.ts`), the lock trusts the pid
@@ -754,7 +760,8 @@ one-shot handler mid-cleanup.
    (`keyStillTrue`, item 743): the key the describe re-derived before
    the command must equal it, no input may have moved since its
    fact (`movedInput`), and no input file may have been added since
-   the listing (`described.added`, cache.md's `addedInput`), at the save and
+   the listing (`described.added`, cache.md's `addedInput`; `KeyedTasks.addedTo`
+   leaves another project's folders no command reached to `sweep`), at the save and
    quickly just before the first attempt (`MissRun.addedBefore`: a file added
    while the task waited and gone by the save; an uncached task takes it
    too, handed to `KeyedTasks.ran` for its dependants' saves, and
@@ -858,7 +865,11 @@ run drops the facts it holds about where `undeclaredWriteReach`
 (`orchestrator.md`) says the task may have written: `'project'`
 deletes the project's git snapshot and its index OIDs, the
 workspace-wide partition;
-`'workspace'` clears every partition. The next reader
+`'workspace'` clears every partition, but for one that is there for the
+task's `outputs.workspaceFiles` alone: then the project's go and those of
+the projects these may name a file in (`deleteReached`). Else an edit
+during the first build of 1,000 packages that write to one root folder
+had git list each package again (2026-12-23). The next reader
 re-enumerates (one `git ls-files`) and hashes by content. A task on a
 remote executor wrote on its own disk and drops nothing (item 743:
 turborepo#13788, `tests/undeclared-writes.test.ts`). Any task that
@@ -2817,6 +2828,7 @@ export function forwardSignals(args: {
   done: Promise<void> // settles once run() has left its finally
   boundMs: number // how long a signal waits for `done`
   handsTerminal?: boolean // a task holds the terminal: exit 128 + signo, never die of the signal
+  withShell?: boolean // under CI, the end of the step's shell is a SIGTERM (`onShellGone`)
   held?: HeldSignals // taken over once these listeners are on; a signal it heard is replayed
 }): SignalForwarding // { remove(): void }
 export interface HeldSignals {
@@ -2835,6 +2847,14 @@ SIGHUP handler, here or in `vx watch`: a handler replaces the inherited
 terminal closed (2026-10-08). Nor does one started with SIGINT ignored
 (a script's `vx run build &`) install a SIGINT handler. `startedIgnoring`
 (`util.md`) reads each disposition once, before the first handler.
+
+GitHub signals a cancelled step's shell alone and bash passes nothing on,
+so under `CI` vx looks every 200 ms whether a process above it has ended
+(`onShellGone`) and takes that for a SIGTERM. Not when the run asks for a
+server (`npm run dev &` serves later steps), nor when vx was started in
+the background: SIGINT ignored, `/dev/null` as stdin where Node reset
+the signals, or vx the leader of its own process group (`set -m`, a new
+session). Proven in `tests/stop-with-shell.test.ts`.
 
 Under a parent that relays stops (the Node launcher,
 Bun's `bun vx` runner), a stop sent to the whole group arrives twice; the
@@ -4377,22 +4397,23 @@ check-ignore` over their directories (`util/git-ignored.ts`) that
   builds none of the sets: building them cost about 2 ms (median) of a 27 ms memoised walk
   over the 3,000-task bench.
 
-- `probesAfterWrites(nodes, workspaceRoot): ReadonlySet<string>` — the
-  cached tasks with `inputs.runtime` / `workspaceRuntime` probes
-  behind a writer their key does not fold (X-34). A probe is a shell
-  command and may read anywhere, so its answer taken up front is the
-  previous run's bytes. A writer is an upstream whose command may write
-  (`commandWriteReach`) or that declares outputs; "does not fold" is
-  `graph/folds.ts`' `foldedDeps`, transitively (a writer behind a
-  folded dependency that leaves it out counts; so does a folded writer
-  that is not cached, whose writes its key does not follow). `deriveStableKeys`
-  takes no key for such a task (unstable, so never probed or restored
-  ahead of its writer, and its probe is not spawned up front), and
-  `ComputeHashArgs.probesAfterWrites` answers its probes for it alone.
-  A key that folds a cached writer's keeps the run's shared answer: an early
-  answer then costs a spurious miss on the run after the bytes change,
-  never a stale hit. Memoised per graph; a graph with no probe walks
-  nothing.
+- `probesAfterWrites(nodes, workspaceRoot, early?): ReadonlySet<string>` — the
+  tasks with `inputs.runtime` / `workspaceRuntime` probes behind a writer
+  (X-34), cached or not: a probe is a shell command and may read anywhere,
+  and an uncached task's answer taken before its tool was restored failed it
+  on every CI job after the first. A writer is an upstream whose command may
+  write (`commandWriteReach`) or that declares outputs. `deriveStableKeys`
+  takes no key for such a task, and `ComputeHashArgs.probesAfterWrites`
+  answers its probes for it alone. With `early`, a writer that is cached and
+  folded (`graph/folds.ts`' `foldedDeps`, transitively) counts for none.
+  Memoised per graph; a graph with no probe walks nothing.
+- `earlyKeysLate(nodes, workspaceRoot): ReadonlySet<string> | undefined` — those
+  that wait even for an early key; the others' every writer is cached and
+  folded. Their keys are derived up front too (`late`), over `earlyHashCache` (a copy of the run's answers, so none is
+  taken for a later key), and trusted for a hit alone: the local
+  short-circuit adds the hits, the remote prefetch fetches ahead and never
+  calls one missed. 150 packages keyed on one version command asked it 150
+  times a cached run, and a remote gave them one layer at a time.
 
 The helpers (`synthUpstream`, `foldedBy`, `topoOrder`) are internal and
 not exported.

@@ -1213,7 +1213,11 @@ absent at the key, is seen too: each unlisted directory a glob reaches
 is walked for a moved ctime (up to 1,000 directories per walk; past
 that, it counts as moved), so a task that writes into an unlisted
 directory a glob reaches (an excluded `!src/gen/**`, an ignored one)
-asks git on each miss that saves. Cost: one `lstat` per input, a `readdir` per reached
+asks git on each miss that saves. A folder of another project (a
+`workspaceFiles` list like `packages/*/package.json`) is looked at once
+for every task with the same list, and again only after a command that may
+write there (`SharedLooks`); what any other writer added before a save is
+found at the run's end, which drops that entry. Cost: one `lstat` per input, a `readdir` per reached
 directory and the walk of unlisted ones on a miss that saves, and a
 `git ls-files` only when a candidate turned up; a hit runs no command
 and checks nothing. The same look runs just before a miss's first
@@ -1805,18 +1809,20 @@ each once (`movedProbes`): an answer that moved since, a tool upgraded
 from another terminal, drops every entry whose key took the old one,
 with a warning. No second answer within four times the first's time
 (at least 10 s) counts as moved. A run of hits asks nothing more. A command that reads another task's
-OUTPUT reads whatever is on disk when it is asked. When the reader's key
-folds that task's key and that task is cached, the upstream key covers
-it: an answer taken before the upstream ran costs a spurious miss on the
-run after the output changes, never a stale hit, and the answer stays
-shared. When it does not (`tasks: []`, a filter that leaves it out, an
-uncached writer, whose writes its key does not follow, transitively), nothing
-covered it in earlier versions: the save filed bytes built from the new state
-under the old answer, and a later run that started from the old state
-hit them. Now such a task (`probesAfterWrites`, stable-keys.ts) takes no
-key up front and is never restore-tier, and its probes run for it alone,
-after its upstream finished — one spawn per such task per run, not one
-per project (`tests/in-run-writes.test.ts`). Declaring the producing
+OUTPUT must be asked after that task ran: taken before, the answer is the
+last run's, and the save files new bytes under it. So a task whose command
+may read what a task below it writes (`probesAfterWrites`, stable-keys.ts;
+cached or not) takes its key at its turn, and its commands are answered for
+it alone (`tests/in-run-writes.test.ts`).
+
+A run of hits still asks once. Where every writer below is cached and its
+key folded, an entry exists only under an answer given after they ran, so an
+early answer that hits is right whenever it was taken: such a task is looked
+up, and fetched from a remote, ahead of its turn as any other
+(`earlyKeysLate`, `tests/probes-together.test.ts`). An early miss, or a command
+that fails for want of the file, says nothing: the task asks again at its
+turn. Behind an uncached writer, or one the key leaves out, only that later
+answer counts. Declaring the producing
 task's output as an input (`dependsOn` + files) is still the cheaper
 spelling: files are re-checked, answers are not.
 
@@ -2475,7 +2481,7 @@ keep). The artifacts stay: each is indexed again from its own bytes
 when its task next asks for its key (below).
 
 ```sql
--- src/index-db/schema.ts (SCHEMA_VERSION = 'v62')
+-- src/index-db/schema.ts (SCHEMA_VERSION = 'v63')
 -- With a shared store, entries, entry_stdout, output_files, entry_inputs,
 -- store_meta, task_durations, task_outcomes, blob_sizes, plugin_blobs and remote_hits live in its store.db, attached as `store`; the rest is
 -- the workspace's cache.db. A named cache dir holds all of them.
@@ -2497,8 +2503,10 @@ CREATE TABLE entries (
   accessed_at  INTEGER NOT NULL,  -- ms-epoch; a hit renews it once over an hour old (LRU)
   cpu_ms         INTEGER,         -- v26: the producing execution's usage, from
   peak_rss_bytes INTEGER,         --      the artifact's sidecar (save + ingest)
-  run_id       TEXT               -- v54: the run that wrote it, so `vx last --log` shows a run's own output
+  run_id       TEXT,              -- v54: the run that wrote it, so `vx last --log` shows a run's own output
+  unswept      TEXT                -- v63: its run's root and start, until the run looked at what lies under it again
 );
+CREATE INDEX entries_unswept ON entries(hash) WHERE unswept IS NOT NULL;
 
 -- v29: stdout apart from its entry. An UPDATE rewrites a whole record, so
 -- the accessed_at bump rewrote each hit's stdout (up to 16 MB): 200 hits
@@ -3144,6 +3152,10 @@ breaking footer).
   A task run on a pool saw only its direct dependencies' outputs and none of
   the sources its key folds, and some of its entries were built over an edit
   no key named. A v56 entry may be any of these.
+- **`SCHEMA_VERSION` v62 → v63** (2026-12-23), `CACHE_VERSION` unmoved:
+  `entries` gained `unswept`: each entry its run has not looked under since
+  the save says so, not the run for all it saved, so a kill leaves only the
+  last builds in doubt. The index resets once.
 - **`SCHEMA_VERSION` v61 → v62** (2026-12-22), `CACHE_VERSION` unmoved:
   a long list of input files is kept once (`file_lists`), not in every
   entry's key row: 100 tasks over 2,000 files grew the index by 19.5 MB

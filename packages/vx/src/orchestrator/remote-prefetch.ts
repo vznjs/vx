@@ -22,8 +22,8 @@
 import type { TaskNode } from '../graph/index.js'
 import { maskedCommand } from '../util/index.js'
 import type { CacheLayer, GitFilesCache } from '../cache/index.js'
-import type { HashCache } from './task-hash.js'
-import { deriveStableKeys, type StableKey } from './stable-keys.js'
+import { earlyHashCache, type HashCache } from './task-hash.js'
+import { deriveStableKeys, earlyKeysLate, type StableKey } from './stable-keys.js'
 
 export interface PrefetchArgs {
   nodes: Map<string, TaskNode>
@@ -107,14 +107,26 @@ const OVER: unique symbol = Symbol('the graph is done')
 
 async function runPrefetch(args: PrefetchArgs): Promise<void> {
   const keysAt = performance.now()
-  const stableKeys = await deriveStableKeys(args)
+  let stableKeys = await deriveStableKeys(args)
+  // Keys whose probes are asked again once their writers ran: fetched ahead,
+  // never told as missed.
+  const sure = new Set(stableKeys.map((k) => k.node.id))
+  const late = earlyKeysLate(args.nodes, args.workspaceRoot)
+  if (late !== undefined)
+    stableKeys = await deriveStableKeys({
+      ...args,
+      hashCache: earlyHashCache(args.hashCache),
+      late,
+    }).catch(() => stableKeys)
   span(args.spans, 'stable keys', keysAt, { keys: stableKeys.length })
   // `complete`: every store asked answered for every key, so one it does
   // not hold is a miss; else only its hits are known.
   const tell = (holds: (hash: string) => boolean, complete: boolean): void =>
     args.held?.(
       stableKeys.filter((k) => holds(k.hash)).map((k) => k.node.id),
-      complete ? stableKeys.filter((k) => !holds(k.hash)).map((k) => k.node.id) : [],
+      complete
+        ? stableKeys.filter((k) => sure.has(k.node.id) && !holds(k.hash)).map((k) => k.node.id)
+        : [],
     )
   if (stableKeys.length === 0) {
     tell(() => false, true)

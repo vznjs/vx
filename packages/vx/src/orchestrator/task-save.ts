@@ -218,7 +218,7 @@ export async function applySave(
         forgetUndeclaredWrites(
           args.node,
           args.run.gitFilesCache,
-          wsOutputs.length > 0 ? 'workspace' : 'project',
+          wsOutputs.length > 0 ? 'outputs' : 'project',
         )
         return { saved: false }
       }
@@ -243,7 +243,7 @@ export async function applySave(
         forgetUndeclaredWrites(
           args.node,
           args.run.gitFilesCache,
-          wsOutputs.length > 0 ? 'workspace' : 'project',
+          wsOutputs.length > 0 ? 'outputs' : 'project',
         )
         return { saved: false }
       }
@@ -278,7 +278,7 @@ export async function applySave(
           forgetUndeclaredWrites(
             args.node,
             args.run.gitFilesCache,
-            wsOutputs.length > 0 ? 'workspace' : 'project',
+            wsOutputs.length > 0 ? 'outputs' : 'project',
           )
         }
       }

@@ -307,6 +307,30 @@ describe('startRemotePrefetch', () => {
     TIMEOUT,
   )
 
+  it(
+    'keys that ask a command behind a build are pulled ahead at once, and never called missed',
+    async () => {
+      for (const i of [0, 1, 2]) {
+        await addProject(root, `p${i}`, {
+          files: { 'src/in.txt': `${i}` },
+          config: `export default { tasks: { build: { exec: { command: 'echo built > out.txt' }, cache: true,
+            dependsOn: ${i === 0 ? '[]' : `['p${i - 1}#build']`}, outputs: { files: ['out.txt'] },
+            inputs: { files: ['src/**'], workspaceRuntime: ['echo v1'] } } } }`,
+        })
+      }
+      const calls: [string[], string[]][] = []
+      const { rec, handle } = await prefetchWith(
+        4,
+        () => new Set(),
+        (a) => ({ ...a, held: (ids, missed) => calls.push([[...ids], [...missed]]) }),
+      )
+      await handle
+      expect(rec.probed.flat()).toHaveLength(3)
+      expect(calls).toEqual([[[], ['p0#build']]])
+    },
+    TIMEOUT,
+  )
+
   // Main f71b377 (2026-10-23): the remote answered no batch query, so demand
   // heard of no hit: 15 workers were asked for 116 tasks, 107 restored, and
   // small#1 joined to nothing. With demand waiting, each key is asked on its

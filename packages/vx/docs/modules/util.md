@@ -730,6 +730,7 @@ export const DOT_VX_GITATTRIBUTES =
 export function normalizeGlob(glob: string): string
 export function normalizeBunGlob(glob: string): string
 export function staticPrefix(glob: string): string
+export function mayWriteIn(glob: string, rel: string): boolean // may output `glob` leave a file in folder `rel`, both from the root
 export function grantPrefix(glob: string): string
 export function wholeSubtreePrefixes(globs: readonly string[]): string[] | null
 export function outputDirPrefixes(globs: readonly string[]): string[] | null
@@ -2136,7 +2137,9 @@ export function relayedCopy(signal: string, earlier: string | undefined): boolea
   same stop (a shell's job has a group of its own), and its arguments end
   with vx's, so it ran vx for its own command line (`bun vx run build`).
   The copy took 0.2 ms; a person's second Ctrl-C comes a key press later,
-  so it still means "now"; so does a different signal.
+  so it still means "now"; so does a different signal. A parent that passed
+  the stop on and left at once is gone when the copy arrives: vx has
+  another parent than at its start, and the copy counts too.
 
 ### Tests
 

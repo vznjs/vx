@@ -2094,13 +2094,16 @@ On a stop signal:
   the terminal is restored.
 - A SIGINT or SIGHUP vx was started with ignored (a script's
   `vx run build &`, `nohup`) stays ignored.
+- With `CI` set, vx also stops, as on a SIGTERM, when the shell of its step
+  is gone: GitHub signals that shell alone when a job is cancelled or times
+  out. A dev server, or a step's `vx run … &`, goes on for the steps after it.
 
 Ctrl-C and Ctrl-Z:
 
 - A task runs in its own session, so a terminal's Ctrl-C reaches vx
   alone, and each task hears it once: from vx, as SIGINT.
-- Through `bun vx`, which passes the Ctrl-C on to vx as well, it is
-  still one stop; a second press is the second signal.
+- Through `bun vx`, or any program that passes the Ctrl-C on to vx as well,
+  it is still one stop; a second press is the second signal.
 - Ctrl-Z (SIGTSTP) stops each task's process group, then vx. `vx watch`
   does the same with its tasks and dev servers.
 - `fg` or `bg` continues vx, and vx continues them.
@@ -5565,7 +5568,7 @@ vx info
   [2mmemory          [0m  [39m13 GB usable — cgroup limit; the machine has 16 GB[0m
   [2mcache dir       [0m  [39m/work/demo/.vx/cache (440 KB, this workspace's run history)[0m
   [2mcache store     [0m  [39m~/.cache/vx/stores/97cf846b43fdfb12 (156 KB, shared by this workspace's checkouts)[0m
-  [2mcache versions  [0m  [39mkeys vx-cache-v57 · index schema v62[0m
+  [2mcache versions  [0m  [39mkeys vx-cache-v57 · index schema v63[0m
   [2mcache entries   [0m  [39m4 (1.9 KB)[0m
   [2mtask runs (24h) [0m  [39m58 (19 cache hits: 18 up-to-date, 1 restored)[0m
   [2mflaky tasks     [0m  [39m1 — @demo/web#test (5 of 13 runs failed on unchanged inputs)[0m
