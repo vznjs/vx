@@ -2481,7 +2481,7 @@ keep). The artifacts stay: each is indexed again from its own bytes
 when its task next asks for its key (below).
 
 ```sql
--- src/index-db/schema.ts (SCHEMA_VERSION = 'v62')
+-- src/index-db/schema.ts (SCHEMA_VERSION = 'v63')
 -- With a shared store, entries, entry_stdout, output_files, entry_inputs,
 -- store_meta, task_durations, task_outcomes, blob_sizes, plugin_blobs and remote_hits live in its store.db, attached as `store`; the rest is
 -- the workspace's cache.db. A named cache dir holds all of them.
@@ -3150,6 +3150,10 @@ breaking footer).
   A task run on a pool saw only its direct dependencies' outputs and none of
   the sources its key folds, and some of its entries were built over an edit
   no key named. A v56 entry may be any of these.
+- **`SCHEMA_VERSION` v62 → v63** (2026-12-23), `CACHE_VERSION` unmoved:
+  an entry its run has not looked under since the save is marked by its key,
+  not by its run: a kill leaves only the last builds marked. An old mark would
+  be read as none, so the index resets once.
 - **`SCHEMA_VERSION` v61 → v62** (2026-12-22), `CACHE_VERSION` unmoved:
   a long list of input files is kept once (`file_lists`), not in every
   entry's key row: 100 tasks over 2,000 files grew the index by 19.5 MB

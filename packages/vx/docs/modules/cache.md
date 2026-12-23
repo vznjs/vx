@@ -832,7 +832,7 @@ Outputs` additionally refuses when the archive cannot produce an output
 ### `CACHE_VERSION` / `SCHEMA_VERSION`
 
 `CACHE_VERSION` is currently `'vx-cache-v57'`; `SCHEMA_VERSION` is
-`'v62'`. Bump `CACHE_VERSION` when:
+`'v63'`. Bump `CACHE_VERSION` when:
 
 - A new field is added to the cache KEY derivation (folded inside
   `key()`).

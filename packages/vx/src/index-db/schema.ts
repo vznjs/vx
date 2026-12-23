@@ -593,7 +593,7 @@ export function pruneHistoryRows(db: Database, cutoff: number): number {
 
 // The index's schema. A mismatch drops and recreates the index: no
 // migrations, so any change to what it stores bumps this.
-export const SCHEMA_VERSION = 'v62'
+export const SCHEMA_VERSION = 'v63'
 
 /**
  * SQL predicate selecting `runs` rows that record an EXECUTION.
