@@ -176,6 +176,8 @@ export class OutputGuard {
   private readonly stagedSince = new Map<string, string>()
   /** One git laid another version of while the command ran: what it read is unknown. */
   private moved: string | undefined
+  /** Ones git laid its own version of over a user's edit, while the command ran. */
+  private readonly thrownAway = new Set<string>()
   private looking: ReturnType<typeof setInterval> | undefined
   /** Each time of git's index seen at rest, with the last look at it. */
   private readonly looks: { at: number; index: number }[] = []
@@ -702,7 +704,7 @@ export class OutputGuard {
     noteCommitted(
       root,
       // With no note its bytes are the next command's start: no text goes.
-      wrote.map((w) => (moved.has(w.abs) ? { ...w, seen: '' } : w)),
+      wrote.map((w) => (moved.has(w.abs) || this.thrownAway.has(w.abs) ? { ...w, seen: '' } : w)),
       this.args.run.gitFilesCache,
     )
     dropRunning(root, this.args.node.id, starts.keys())
@@ -783,12 +785,17 @@ export class OutputGuard {
     const was = new Map<string, string>()
     for (const [abs, { git }] of this.starts) if (git !== undefined) was.set(abs, git)
     const now = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
-    return broughtByGit(
+    const brought = broughtByGit(
       run.workspaceRoot,
       was,
       now.filter((abs) => !was.has(abs)),
       () => this.headMoved(),
     )[0]
+    if (brought !== undefined) return brought
+    // A user's edit thrown away (`git checkout -- <file>`): the retry would lay it back.
+    const edited = [...this.starts].filter(([, s]) => s.own !== undefined).map(([abs]) => abs)
+    await this.movedUnder(edited)
+    return [...this.thrownAway][0]
   }
 
   /** Whether `HEAD` went to other files since the run began: a commit of what lies here is no such move. */
@@ -1086,7 +1093,13 @@ export class OutputGuard {
       const had = now ?? git
       const from = own?.id ?? had
       if (was === undefined || from === undefined || is.oid === from) continue
-      if (is.ctimeMs <= was.ctimeMs || liesAsRecorded(abs, is.written)) continue
+      if (is.ctimeMs <= was.ctimeMs) continue
+      if (liesAsRecorded(abs, is.written)) {
+        // Git's own version again, over the edit the command started from: a
+        // note naming that edit would bring back what the user threw away.
+        if (own !== undefined && is.oid === had) this.thrownAway.add(abs)
+        continue
+      }
       out.add(abs)
       if (is.oid !== had) added.push(abs)
     }

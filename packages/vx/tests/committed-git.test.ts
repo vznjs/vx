@@ -559,6 +559,28 @@ it(
   TIMEOUT,
 )
 
+for (const again of ['', ', retries: 1'])
+  it(
+    `text thrown away with git checkout while a build runs stays away${again}`,
+    async () => {
+      // The command stands in for the user, then fails.
+      await adder(
+        again,
+        `t=$(grep -v ^LIST out/list); echo "$t" > out/list; echo "LIST $(cat src/a.txt)" >> out/list; if [ -f .tgit ]; then sh .tgit; rm .tgit; exit ${again === '' ? 0 : 1}; fi`,
+      )
+      await Bun.write(at('out/list'), 'typed\n')
+      build()
+      expect(await list()).toBe('typed LIST a')
+      await Bun.write(at('src/a.txt'), 'b\n')
+      await Bun.write(at('.tgit'), 'git checkout -q -- out/list\n')
+      build()
+      await Bun.write(at('src/a.txt'), 'a\n')
+      build()
+      expect(await list()).toBe('base LIST a')
+    },
+    TIMEOUT,
+  )
+
 it(
   'a command that writes in the moment vx laid its start keeps the file it made again',
   async () => {
