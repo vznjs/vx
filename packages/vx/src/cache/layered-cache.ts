@@ -486,9 +486,32 @@ export class LayeredCache implements CacheLayer {
    * A pull the task waits on is given up when the rest of its body would take
    * longer than running the task (its stored duration, doubled for the save).
    * Only a key the batch probe sized and timed is judged, from its own pace so
-   * far.
+   * far, and from the whole line's: 32 downloads each have a 32nd of it, so each
+   * alone looked slower than its 8 s build and most were built again (48 s, where
+   * the line brings all 32 in 19 s). So its bytes must also cost the line more
+   * than its build costs the machine.
    */
   private async awaitOrRun(hash: string, pull: Promise<boolean>): Promise<boolean> {
+    this.awaited++
+    try {
+      return await this.awaitedOrRun(hash, pull)
+    } finally {
+      this.awaited--
+    }
+  }
+
+  /** Tasks waiting for a download now. */
+  private awaited = 0
+
+  /** Bytes a ms of every download under way, together. */
+  private linePace(): number {
+    let pace = 0
+    for (const dl of this.downloads.values())
+      if (dl.received > 0) pace += dl.received / Math.max(1, runTime() - dl.start)
+    return pace
+  }
+
+  private async awaitedOrRun(hash: string, pull: Promise<boolean>): Promise<boolean> {
     if (this.infos.has(hash) && !judged(this.infos.get(hash)!)) return pull
     for (;;) {
       const done = await Promise.race([pull, Bun.sleep(JUDGE_EVERY_MS).then(() => undefined)])
@@ -506,7 +529,8 @@ export class LayeredCache implements CacheLayer {
             ? Infinity
             : 0
           : ((info.size - dl.received) * elapsed) / dl.received
-      if (left > budget) {
+      const together = Math.min(this.awaited, os.availableParallelism())
+      if (left > budget && (info.size - dl.received) / this.linePace() > budget / together) {
         dl.abandon()
         this.dropped.add(hash)
         await pull
