@@ -111,6 +111,11 @@ export interface TaskArtifacts {
    */
   resend(key: string): Promise<boolean>
   /**
+   * Another machine of the run saved entry `key`, its upload took, and this one
+   * reads none of it: the run's save of it here sends no second copy.
+   */
+  savedElsewhere?(key: string): void
+  /**
    * Whether a remote the workspace writes took entry `key` when `save`
    * uploaded it; undefined when it writes none. Another machine of the
    * run reads the remotes alone, so false there means only this one has it, and
@@ -240,6 +245,7 @@ export function taskArtifacts(cache: CacheLayer, workspaceRoot: string): TaskArt
     shareAs: (key, as) => cache.shareAs?.(key, as) ?? Promise.resolve(false),
     copyOf: (key) => cache.copyOf?.(key) ?? Promise.resolve(undefined),
     refused: async (key) => cache.refused?.(key),
+    savedElsewhere: (key) => cache.savedElsewhere?.(key),
     resend: (key) => cache.resend?.(key) ?? Promise.resolve(false),
     uploaded: (key) => cache.uploaded?.(key) ?? Promise.resolve(undefined),
   }

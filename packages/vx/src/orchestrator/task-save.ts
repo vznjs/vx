@@ -153,6 +153,7 @@ export async function applySave(
           ...(result.peakRssBytes !== undefined ? { peakRssBytes: result.peakRssBytes } : {}),
           outputDirSnapshots: args.run.outputDirSnapshots,
           deferSave: args.run.deferSave,
+          ...(args.executor.capabilities?.remote === true ? { ranElsewhere: true } : {}),
           // A sink listens: say what the save cost.
           measure: args.run.explainMiss !== undefined,
           // Only where the attempt checked this disk: an executor that ran it

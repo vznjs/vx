@@ -236,6 +236,10 @@ export class KeyedTasks {
   private readonly lateKeepers = new Set<string>()
   /** The tasks whose command ran here, while some task keeps its outputs. */
   private readonly ranHere: TaskNode[] = []
+  /** What each task changed on the machine that ran it, workspace-relative (`changedElsewhere`). */
+  private readonly elsewhere = new Map<string, readonly string[]>()
+  /** The tasks `keyedElsewhere` said yes of. */
+  private readonly misnamed = new Set<string>()
 
   constructor(
     private readonly nodes: ReadonlyMap<string, TaskNode>,
@@ -635,7 +639,8 @@ export class KeyedTasks {
     let found: { task: string; file: string; output: boolean } | undefined
     this.walkFolded([node], (i) => {
       const { id, config, projectDir } = this.nodeAt[i]!
-      if (found !== undefined || id === node.id || config.exec?.persistent !== undefined) return
+      // A server's inputs too: the key folds them, and its reader read what it served.
+      if (found !== undefined || id === node.id) return
       const own = outputMatcher(config.outputs?.files ?? [])
       const ws = outputMatcher(config.outputs?.workspaceFiles ?? [])
       const dir = relPosix(root, projectDir)
@@ -650,6 +655,56 @@ export class KeyedTasks {
       }
     })
     return found
+  }
+
+  /**
+   * Task `node`, run on another machine, changed `files` there. They are no
+   * outputs of it, so they did not come back: this disk holds the old ones.
+   */
+  changedElsewhere(node: TaskNode, files: readonly string[]): void {
+    this.elsewhere.set(node.id, files)
+  }
+
+  /**
+   * Whether a key of `node` taken from this disk names other bytes than its
+   * command reads: a task it depends on changed a file it declares on another
+   * machine, or a key it folds is such a one. An uncached generator that
+   * rewrote a committed file on a worker had its reader hit the last commit's
+   * build.
+   */
+  keyedElsewhere(node: TaskNode, folded: readonly TaskOutcome[], root: string): boolean {
+    if (this.elsewhere.size === 0) return false
+    if (this.misnamed.has(node.id)) return true
+    const found =
+      folded.some((u) => this.misnamed.has(u.node.id)) ||
+      this.readsElsewhere(node, relPosix(root, node.projectDir), root)
+    if (found) this.misnamed.add(node.id)
+    return found
+  }
+
+  private readsElsewhere(node: TaskNode, dir: string, root: string): boolean {
+    const by = [...this.elsewhere].filter(
+      ([id, files]) =>
+        id !== node.id &&
+        files.some((file) => {
+          const rel = relPosix(node.projectDir, path.join(root, file))
+          return declaresInput(
+            node.config,
+            rel.startsWith('../') ? null : rel,
+            file,
+            false,
+            true,
+            dir,
+          )
+        }),
+    )
+    if (by.length === 0) return false
+    const seen = new Set(node.deps)
+    for (const id of seen) {
+      if (by.some(([b]) => b === id)) return true
+      for (const d of this.nodes.get(id)?.deps ?? []) seen.add(d)
+    }
+    return false
   }
 
   /** A task that keeps its outputs was restored, its files dated after its key was taken. */

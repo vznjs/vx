@@ -1311,7 +1311,8 @@ export class RemoteLane {
   failed upload is tallied on the local cache's `uploads`. A key it holds
   is not sent again, unless its download here was a corrupt artifact
   (`distrust`): the re-run's save sends good bytes over the bad ones, its
-  `put` told `replace`. Corrupt is a `CorruptArtifactError` by name, from
+  `put` told `replace`. A key a worker of the run saved is not sent
+  either, read here or not (`savedElsewhere`). Corrupt is a `CorruptArtifactError` by name, from
   core's ingest or the layer's own check of its body (a digest).
 - `ResolvedRemote` is also what a plugin's `ctx.cache` and the run store
   walk (`cache.md`), so all three gate a remote the same way.

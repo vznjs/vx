@@ -6,7 +6,7 @@
 // there under its key; the relay carries only orders and status.
 
 import { lstatSync, readFileSync, realpathSync, type Stats } from 'node:fs'
-import { lstat } from 'node:fs/promises'
+import { lstat, readlink } from 'node:fs/promises'
 import os, { constants } from 'node:os'
 import path from 'node:path'
 import {
@@ -54,6 +54,7 @@ import {
 } from './outputs.js'
 import { containerOf, type Container } from './container.js'
 import { serverFit } from './server-fit.js'
+import { declaredFiles, type Git } from './declared.js'
 import { changedFiles, snapshot, unfilter } from './tree.js'
 import { sealWorker, type Proof } from './seal.js'
 import { join, ORCHESTRATOR_SILENT, RelayError, unsent as unsentBy } from './wire.js'
@@ -272,8 +273,16 @@ async function serve(
     }
     return of
   }
-  /** The commands running here: `met` once another that may write anywhere ran beside it. */
-  const commands = new Set<{ readonly wide: boolean; met: boolean }>()
+  const keyedFiles = declaredFiles(opts.root, tracked, rt)
+  /**
+   * The commands running here. `writes`: the folder whose files it may write
+   * ('' any), none when undefined. `met` once another that may write its
+   * project ran beside it, `beside` once any did: one may write a file of a
+   * project it depends on and put it back.
+   */
+  const commands = new Set<Command>()
+  /** Where each server here runs: it may write there as long as it does. */
+  const serverAt = new Map<string, string>()
   /** Where each task that ran here puts its files: an order after names it alone (`RunOrder.made`). */
   const placed = new Map<string, Pick<RunOrder, 'project' | 'outputs'>>()
   // Each task runs in a process group of its own, which a Ctrl-C or a CI
@@ -388,6 +397,9 @@ async function serve(
       // entry, but here its files come back only through one. Taken as a
       // fault, it failed every worker it reached and the run with them.
       if (bare || !isUserError(err)) throw err
+      // Nothing reads its files: it passes and says why, as one too big does.
+      if (m.spare === true && res.exitCode === 0)
+        return reply(m, refusedKey(m), undefined, { ...res, unsent: err.message }, true)
       return reply(
         m,
         m.runKey,
@@ -422,7 +434,7 @@ async function serve(
       return reply(
         m,
         // `m.runKey` may hold the entry refused.
-        Bun.hash.xxHash3(`${m.runKey}\0refused`).toString(16).padStart(16, '0'),
+        refusedKey(m),
         undefined,
         spare
           ? { ...res, unsent: why }
@@ -442,7 +454,11 @@ async function serve(
       type: 'end',
       task: m.task,
       key: saved,
-      result: copy === undefined ? result : { ...result, copy },
+      result: {
+        ...result,
+        ...(copy === undefined ? {} : { copy }),
+        ...(took === true ? { sent: true as const } : {}),
+      },
       startedAt: t?.startedAt ?? endedAt,
       ranAt: t?.ranAt ?? endedAt,
       endedAt,
@@ -609,6 +625,55 @@ async function serve(
     await pruneDirs(opts.root, d.project, d.outputs, d.nested, left, empty, (dir) =>
       another(`${dir}/x`),
     )
+  }
+
+  /** The files `m` names one by one in `inputs.files` that are here though git ignores them, `held` aside. */
+  const unlisted = (m: RunOrder, held: readonly ((file: string) => boolean)[]): string[] =>
+    (m.named ?? [])
+      .map((f) => path.posix.join(m.project, f))
+      .filter(
+        (f) =>
+          !tracked.has(f) &&
+          !held.some((of) => of(f)) &&
+          statAt(path.join(opts.root, f))?.isDirectory() === false,
+      )
+
+  /** What git says of a file under `outputs` of a task in `project`, as the checkout is now. */
+  const gitOf = async (project: string, outputs: RunOrder['outputs']) => {
+    const listed = new Set(
+      await untrackedIn(opts.root, [outputs.workspaceFiles.length > 0 ? '' : project]),
+    )
+    const unsaid = listed.has('.')
+    return (f: string): Git =>
+      tracked.has(f) ? 'tracked' : unsaid || listed.has(f) ? 'untracked' : 'ignored'
+  }
+
+  /** One digest of what `m` left under its outputs that a key of the run may name; undefined for none. */
+  const digestOf = async (m: RunOrder): Promise<string | undefined> => {
+    const left = [...((await lie.get(m.task))?.keys() ?? [])]
+    if (left.length === 0) return undefined
+    const git = await gitOf(m.project, m.outputs)
+    const files = left
+      .filter((f) => (m.readBy ?? []).some((k) => keyedFiles.by(k, f, git(f))))
+      .sort()
+    if (files.length === 0) return undefined
+    const h = new Bun.CryptoHasher('sha256')
+    for (const f of files) {
+      const at = path.join(opts.root, f)
+      const link = statAt(at)?.isSymbolicLink() === true
+      h.update(`${f}\0${link ? 'l' : 'f'}\0`)
+      // One gone meanwhile has no bytes.
+      h.update(
+        link
+          ? await readlink(at)
+          : await Bun.file(at)
+              .bytes()
+              // quiet: it is gone
+              .catch(() => ''),
+      )
+      h.update('\0')
+    }
+    return h.digest('hex').slice(0, 32)
   }
 
   const runTask = async (m: RunOrder, free: () => void): Promise<void> => {
@@ -799,9 +864,28 @@ async function serve(
     const lies = await Promise.all(
       [...m.deps.map((d) => d.task), ...(m.made ?? [])].flatMap((id) => lie.get(id) ?? []),
     )
-    const wide = m.sandbox === undefined || (m.sandbox.config.allow?.write?.length ?? 0) > 0
-    const command = { wide, met: usersOf.size > 0 || [...commands].some((c) => c.wide) }
-    if (wide) for (const c of commands) c.met = true
+    const reach = rt.writes({
+      projectDir: path.join(opts.root, m.project),
+      nested: m.nested.map((n) => path.join(opts.root, n)),
+      sandbox: m.sandbox?.config,
+    })
+    for (const sv of m.servers ?? []) serverAt.set(sv.task, sv.cwd)
+    const command: Command = {
+      writes: reach === 'none' ? undefined : reach === 'workspace' ? '' : m.project,
+      project: m.project,
+      met:
+        [...usersOf.keys()].some((sv) => writesIn(serverAt.get(sv), m.project)) ||
+        [...commands].some((c) => mayWrite(c.writes, m.project)),
+      beside: commands.size > 0,
+    }
+    for (const c of commands) {
+      c.beside = true
+      if (
+        mayWrite(command.writes, c.project) ||
+        (m.servers ?? []).some((sv) => writesIn(sv.cwd, c.project))
+      )
+        c.met = true
+    }
     commands.add(command)
     // A write's ctime is the kernel's last tick, up to 10 ms back.
     const ranFrom = Date.now() - 10
@@ -879,6 +963,14 @@ async function serve(
     // through one, which would lack them, so the task fails and says why.
     const reached = res.exitCode === 0 && outputsMissing.length === 0 ? leftOut(opts.root, m) : ''
     if (reached !== '') {
+      if (m.spare === true)
+        return reply(
+          m,
+          refusedKey(m),
+          undefined,
+          { ...res, output, violations: [], unsent: reached },
+          true,
+        )
       ui.print('err', ui.status('error', m.task, reached))
       return reply(
         m,
@@ -934,10 +1026,17 @@ async function serve(
     // checkout: one another task here changed is in this key too when an
     // input names it, or a dependency's does.
     const own = names(m.project, m.outputs)
-    const [edited, left] = await Promise.all([
+    // One beside it may have changed a file its key names in a project it
+    // depends on, and put it back or added it: read as the committed one, its
+    // result was the next run's hit.
+    const theirs = command.beside ? await keyedFiles.committed(m) : []
+    const [edited, left, added] = await Promise.all([
       edits(),
       untrackedUnder(opts.root, m, [own, ...cachedDeps]),
+      command.beside ? untrackedIn(opts.root, keyedFiles.projects(m)) : [],
     ])
+    const since = (f: string): boolean =>
+      !own(f) && !cachedDeps.some((of) => of(f)) && writtenSince(path.join(opts.root, f), ranFrom)
     const raw = new Set([
       ...edited.filter((f) => f === '.' || !own(f)),
       ...strays,
@@ -948,6 +1047,11 @@ async function serve(
       ...(m.rewrites === undefined || (m.rewrites === 'mutable' && command.met)
         ? committedUnder(m).filter((f) => !own(f) && writtenSince(path.join(opts.root, f), ranFrom))
         : []),
+      ...theirs.filter(since),
+      ...added.filter((f) => f === '.' || (since(f) && keyedFiles.input(m, f, 'untracked'))),
+      // Named in its inputs, ignored by git, made by no task it depends on:
+      // the run's machine, where it is absent, took the key without it.
+      ...unlisted(m, [own, ...upstream]),
     ])
     const at = stampsOf(opts.root, raw)
     const changed = [...raw].filter(
@@ -955,11 +1059,14 @@ async function serve(
     )
     // Nor is a dependency's output another task, or this one, changed here
     // the one its key names: core's `upstreamOutputsHeld`, for a run here.
+    // One it depends on through others too: its command reads that as well.
     const claims = new Map(
-      (m.direct ?? []).flatMap((id): [string, (file: string) => boolean][] => {
-        const d = m.deps.find((x) => x.task === id) ?? placed.get(id)
-        return d === undefined ? [] : [[id, names(d.project, d.outputs)]]
-      }),
+      [...m.deps.map((d) => d.task), ...(m.made ?? [])].flatMap(
+        (id): [string, (file: string) => boolean][] => {
+          const d = m.deps.find((x) => x.task === id) ?? placed.get(id)
+          return d === undefined ? [] : [[id, names(d.project, d.outputs)]]
+        },
+      ),
     )
     const rebuilt = new Set<string>()
     for (const id of claims.keys()) {
@@ -975,6 +1082,18 @@ async function serve(
           rebuilt.add(f)
     }
     changed.push(...rebuilt)
+    // Its own copy of an uncached task, other than the one the run took: a
+    // key that names its files names that one's bytes.
+    const other = new Set<string>()
+    for (const id of m.differs ?? []) {
+      const files = [...((await lie.get(id))?.keys() ?? [])]
+      const d = placed.get(id)
+      if (files.length === 0 || d === undefined) continue
+      const git = await gitOf(d.project, d.outputs)
+      for (const f of files)
+        if (!raw.has(f) && !rebuilt.has(f) && keyedFiles.input(m, f, git(f))) other.add(f)
+    }
+    changed.push(...other)
     const now = await stamps([...found.keys(), ...mine])
     const others = unchanged(found, now)
     const removed = [...found.keys(), ...mine]
@@ -985,13 +1104,23 @@ async function serve(
     // holding it replayed the old bytes over a newer commit. Core saves no
     // such entry; nor does this.
     const linked = committed.filter((f) => !tracked.has(f))
-    // One another task changed in a project its key does not fold is not in it.
-    const ofIt = new Set([...strays, ...left, ...rebuilt])
-    const keyed = (f: string): boolean =>
-      m.keyedUnder === undefined ||
-      f === '.' ||
-      ofIt.has(f) ||
-      m.keyedUnder.some((p) => p === '' || f.startsWith(`${p}/`))
+    // One another task changed that nothing its key folds declares is not in it.
+    const ofIt = new Set([...strays, ...left, ...added, ...rebuilt, ...other])
+    let unkeyed = false
+    // What the run hears of: not what an earlier task there changed and its key does not name.
+    const told: string[] = []
+    for (const f of changed) {
+      const as =
+        f === '.' || ofIt.has(f)
+          ? f
+          : m.key === undefined
+            ? undefined
+            : await keyedFiles.named(m, f)
+      if (as !== undefined) unkeyed = true
+      if (as !== undefined || writtenSince(path.join(opts.root, f), ranFrom)) told.push(f)
+      // Behind a committed link: the declaration names it there.
+      if (as !== undefined && as !== f) told.push(as)
+    }
     const clean =
       res.exitCode === 0 &&
       res.timedOut !== true &&
@@ -999,7 +1128,7 @@ async function serve(
       !stop.signal.aborted &&
       res.violations.length === 0 &&
       res.deadServers === undefined &&
-      !changed.some(keyed) &&
+      !unkeyed &&
       removed.length === 0 &&
       linked.length === 0 &&
       outputsMissing.length === 0
@@ -1015,13 +1144,15 @@ async function serve(
       res.violations.length === 0
     )
       lay(m.task, m.project, m.outputs)
+    const laid = m.readBy === undefined ? undefined : await digestOf(m)
     await reply(m, key, others, {
       ...res,
+      ...(laid === undefined ? {} : { laid }),
       ...(served > 0 ? { cpuMs: (res.cpuMs ?? 0) + served } : {}),
       output,
       violations: back,
       ...(cpuShare === undefined ? {} : { cpuShare }),
-      ...(changed.length === 0 ? {} : { changed }),
+      ...(told.length === 0 ? {} : { changed: told }),
       ...(removed.length === 0 ? {} : { removed }),
       ...(outputsMissing.length === 0 ? {} : { outputsMissing, outputsMissingFacts: outputsWhy }),
     })
@@ -1465,7 +1596,9 @@ function stampsOf(root: string, files: Iterable<string>): Map<string, Stamp> {
   return out
 }
 
-const writtenSince = (file: string, ms: number): boolean => (statAt(file)?.ctimeMs ?? 0) >= ms
+/** One removed counts: nothing says when. */
+const writtenSince = (file: string, ms: number): boolean =>
+  (statAt(file)?.ctimeMs ?? Infinity) >= ms
 
 /** `ask` for all who ask while one runs: each gets an answer begun after it asked. */
 export function shared<T>(ask: () => Promise<T>): () => Promise<T> {
@@ -1545,6 +1678,14 @@ async function untrackedUnder(
   m: RunOrder,
   held: readonly ((file: string) => boolean)[],
 ): Promise<string[]> {
+  return (await untrackedIn(root, [m.project])).filter(
+    (f) => !held.some((h) => h(f)) && !m.nested.some((n) => f.startsWith(`${n}/`)),
+  )
+}
+
+/** Untracked files git does not ignore under folders `dirs`, workspace-relative. */
+async function untrackedIn(root: string, dirs: readonly string[]): Promise<string[]> {
+  if (dirs.length === 0) return []
   const p = Bun.spawn(
     [
       'git',
@@ -1553,19 +1694,34 @@ async function untrackedUnder(
       '--exclude-standard',
       '-z',
       '--',
-      m.project === '' ? '.' : `:(literal)${m.project}`,
+      ...dirs.map((d) => (d === '' ? '.' : `:(literal)${d}`)),
     ],
     { cwd: root, stdin: 'ignore', stdout: 'pipe', stderr: 'ignore' },
   )
   const [out, exit] = await Promise.all([new Response(p.stdout).text(), p.exited])
   // A git that could not say is no proof there are none.
-  if (exit !== 0) return [m.project === '' ? '.' : m.project]
-  return out
-    .split('\0')
-    .filter(
-      (f) => f !== '' && !held.some((h) => h(f)) && !m.nested.some((n) => f.startsWith(`${n}/`)),
-    )
+  if (exit !== 0) return ['.']
+  return out.split('\0').filter((f) => f !== '')
 }
+
+/** What a task's log is saved under when its files are refused. */
+const refusedKey = (m: RunOrder): string =>
+  Bun.hash.xxHash3(`${m.runKey}\0refused`).toString(16).padStart(16, '0')
+
+type Command = {
+  readonly writes: string | undefined
+  readonly project: string
+  met: boolean
+  beside: boolean
+}
+
+/** Whether a server started in `at` may write files of `project`. */
+const writesIn = (at: string | undefined, project: string): boolean =>
+  mayWrite(at, project) || at?.startsWith(`${project}/`) === true
+
+/** Whether what writes under `at` ('' anywhere) may write files of `project`. */
+const mayWrite = (at: string | undefined, project: string): boolean =>
+  at !== undefined && (at === '' || project === at || project.startsWith(`${at}/`))
 
 /** The checkout's tracked files, relative to `root`; none outside git. */
 export function trackedFiles(root: string): Set<string> {

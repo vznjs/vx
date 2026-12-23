@@ -480,6 +480,7 @@ export class Cache implements CacheLayer {
     workspaceRoot?: string
     inputComponents?: readonly TaskInputRow[]
     /** See `CacheLayer.save`. */
+    held?: boolean
   }): Promise<void> {
     return saving.save(this.ix, args)
   }

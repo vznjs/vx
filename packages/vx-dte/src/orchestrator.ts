@@ -10,7 +10,7 @@
 // as its own.
 
 import { realpathSync } from 'node:fs'
-import { realpath } from 'node:fs/promises'
+import { realpath, rmdir } from 'node:fs/promises'
 import path from 'node:path'
 import {
   hostPlatform,
@@ -32,6 +32,7 @@ import {
   bytesOf,
   CHANGED_NAMED,
   HOST_ENV,
+  type KeyedFiles,
   PART_LISTS,
   type PartList,
   type WorkerInfo,
@@ -45,6 +46,7 @@ import {
   type ToOrchestrator,
   type WiredResult,
 } from './messages.js'
+import { ANY, filesOf, grouped, literals, mayRead, type TaskFiles } from './declared.js'
 import { Usage } from './usage.js'
 import {
   FEWEST_CORES,
@@ -404,8 +406,17 @@ export class Orchestrator extends RunReport<Worker> {
   private readonly deps = new WeakMap<ReadonlyMap<string, TaskNode>, Map<string, DepPlace | null>>()
   /** `made`'s answers, once per graph. */
   private readonly outs = new WeakMap<ReadonlyMap<string, TaskNode>, Map<string, DepFiles | null>>()
-  /** Each graph's projects as `keyedUnder` names them, null for one whose key may fold any file. */
-  private readonly dirs = new WeakMap<ReadonlyMap<string, TaskNode>, Map<string, string | null>>()
+  /** What each uncached task left, a digest by worker (`WiredResult.laid`). */
+  private readonly laid = new Map<string, Map<string, string>>()
+  private readonly readFiles = new WeakMap<
+    ReadonlyMap<string, TaskNode>,
+    Map<string, KeyedFiles[]>
+  >()
+  /** What each graph's tasks declare (`declared`). */
+  private readonly declares = new WeakMap<
+    ReadonlyMap<string, TaskNode>,
+    Map<string, TaskFiles | null>
+  >()
   /** Each graph's dependants of each task, walked once (`skipped`). */
   private readonly dependants = new WeakMap<ReadonlyMap<string, TaskNode>, Map<string, string[]>>()
   /** Each graph's tasks' uncached upstreams, whose files lie on one worker only (`pinUp`). */
@@ -1814,31 +1825,81 @@ export class Orchestrator extends RunReport<Worker> {
   }
 
   /**
-   * The projects whose files the key of `id` may fold, workspace-relative: its
-   * own and its upstreams'. None said where one names workspace files.
+   * What the key of `id` may fold: its declared files and its upstreams',
+   * each declaration once with the projects that make it.
    */
-  private keyedUnder(
+  private keyedBy(
     nodes: ReadonlyMap<string, TaskNode> | undefined,
     id: string,
     up: ReadonlySet<string> | undefined,
-  ): { keyedUnder?: string[] } {
+  ): Pick<RunOrder, 'keyedBy'> {
     if (nodes === undefined) return {}
-    let of = this.dirs.get(nodes)
-    if (of === undefined) this.dirs.set(nodes, (of = new Map()))
-    const out = new Set<string>()
+    const all: TaskFiles[] = []
     for (const t of [id, ...(up ?? upstream(nodes, id))]) {
-      let dir = of.get(t)
-      if (dir === undefined) {
-        const n = nodes.get(t)
-        const { inputs, outputs } = n?.config ?? {}
-        const wide = (inputs?.workspaceFiles?.length ?? 0) + (outputs?.workspaceFiles?.length ?? 0)
-        dir = n === undefined || wide > 0 ? null : path.relative(this.o.root, n.projectDir)
-        of.set(t, dir)
-      }
-      if (dir === null) return {}
-      out.add(dir)
+      const of = this.declared(nodes, t)
+      if (of === undefined) return {}
+      if (of !== null) all.push(of)
     }
-    return { keyedUnder: [...out] }
+    const keyedBy = grouped(all)
+    return keyedBy === undefined ? {} : { keyedBy }
+  }
+
+  /** Of `made`, those whose files on worker `a` are other than the ones the run took. */
+  private differs(a: Worker, made: readonly string[]): { differs?: string[] } {
+    const differs = made.filter((id) => {
+      const laid = this.laid.get(id)
+      const by = this.ranOn.get(id)
+      return laid !== undefined && by !== undefined && laid.get(a.id) !== laid.get(by)
+    })
+    return differs.length === 0 ? {} : { differs }
+  }
+
+  /** What the tasks after uncached `id` declare that its outputs may be, once per graph. */
+  private readBy(
+    nodes: ReadonlyMap<string, TaskNode> | undefined,
+    id: string,
+  ): Pick<RunOrder, 'readBy'> {
+    const node = nodes?.get(id)
+    if (nodes === undefined || node === undefined || node.config.cache === true) return {}
+    const { files, workspaceFiles } = filesOf(node.config.outputs ?? {})
+    if (files.length + workspaceFiles.length === 0) return {}
+    let of = this.readFiles.get(nodes)
+    if (of === undefined) this.readFiles.set(nodes, (of = new Map()))
+    let by = of.get(id)
+    if (by === undefined) {
+      const project = path.relative(this.o.root, node.projectDir)
+      const down = this.down(nodes)
+      const all: TaskFiles[] = []
+      const seen = new Set<string>([id])
+      for (const t of seen) {
+        for (const d of down.get(t) ?? []) seen.add(d)
+        const d = t === id ? null : this.declared(nodes, t)
+        if (d != null && mayRead(d, project, { files, workspaceFiles })) all.push(d)
+      }
+      of.set(id, (by = grouped(all) ?? ANY))
+    }
+    return by.length === 0 ? {} : { readBy: by }
+  }
+
+  /** What task `id` declares, once per graph; null for one with no `inputs`, whose files are in no key. */
+  private declared(nodes: ReadonlyMap<string, TaskNode>, id: string): TaskFiles | null | undefined {
+    let of = this.declares.get(nodes)
+    if (of === undefined) this.declares.set(nodes, (of = new Map()))
+    const had = of.get(id)
+    if (had !== undefined) return had
+    const n = nodes.get(id)
+    if (n === undefined) return undefined
+    const { inputs, outputs } = n.config
+    let d: TaskFiles | null = null
+    if (inputs !== undefined) {
+      const files = {
+        inputs: filesOf(inputs),
+        ...(outputs === undefined ? {} : { outputs: filesOf(outputs) }),
+      }
+      d = { project: path.relative(this.o.root, n.projectDir), as: JSON.stringify(files), files }
+    }
+    of.set(id, d)
+    return d
   }
 
   /**
@@ -1928,9 +1989,11 @@ export class Orchestrator extends RunReport<Worker> {
         ...(req.refresh !== true && this.missed.has(req.taskId) ? { absent: true as const } : {}),
         deps,
         ...(made.length === 0 ? {} : { made }),
-        ...direct(nodes, req.taskId),
         ...(req.rewrites === undefined ? {} : { rewrites: req.rewrites }),
-        ...this.keyedUnder(nodes, req.taskId, job.up),
+        ...this.keyedBy(nodes, req.taskId, job.up),
+        ...literals(node),
+        ...this.differs(a, made),
+        ...this.readBy(nodes, req.taskId),
         nested: node === undefined ? [] : wallsOf(node, this.o.root),
         command: withForwardArgs(req.command, req.forwardArgs),
         cwd: path.relative(this.o.root, req.cwd),
@@ -1949,7 +2012,8 @@ export class Orchestrator extends RunReport<Worker> {
         ...(req.timeoutMs === undefined ? {} : { timeoutMs: req.timeoutMs }),
         ...(req.download === 'trailing' ? { trail: true as const } : {}),
         ...((req.remoteOnly === true || req.download === 'deferred') &&
-        !this.hasReader(req.taskId, nodes)
+        // An uncached one's files go to no other worker: each makes its own.
+        (node?.config.cache !== true || !this.hasReader(req.taskId, nodes))
           ? { spare: true as const }
           : {}),
         outputs: {
@@ -2312,6 +2376,11 @@ export class Orchestrator extends RunReport<Worker> {
     a.busy.delete(task)
     const room = job.held?.cores ?? 1
     this.unhold(a, job)
+    if (head.laid !== undefined) {
+      const by = this.laid.get(task)
+      if (by === undefined) this.laid.set(task, new Map([[a.id, head.laid]]))
+      else by.set(a.id, head.laid)
+    }
     if (job.copy === true) return this.copied(a, job, key, head, endAt)
     if (typeof head.copy === 'string') this.copies.set(key, head.copy)
     // its command's own time, what its `ran` could not say (`Engine.finished`); a failure's says nothing of the run's speed
@@ -2387,7 +2456,8 @@ export class Orchestrator extends RunReport<Worker> {
       this.usedMs += Math.min(head.cpuMs / share, a.cores * ms)
       this.needMs += Math.min(job.need.cores, a.cores) * ms
     }
-    if (head.unsent !== undefined)
+    // An uncached one's go nowhere by design: each worker makes its own.
+    if (head.unsent !== undefined && this.o.nodes()?.get(task)?.config.cache === true)
       this.warn(
         `${task}: its files reached no cache: ${head.unsent}. Nothing in this run needs them, so the result stands, but is not saved`,
       )
@@ -2459,6 +2529,7 @@ export class Orchestrator extends RunReport<Worker> {
       const landed = (async () => {
         await upstream()
         await this.clear(job, node)
+        await this.unlay(task, head, job, node)
         const got = await restore()
         this.trace.slice({
           track: ORCHESTRATOR,
@@ -2468,7 +2539,6 @@ export class Orchestrator extends RunReport<Worker> {
           to: performance.now(),
         })
         if (got === null) throw new Error(`no cache this machine reads gave its entry ${key}`)
-        await this.unlay(task, head, job, node)
       })()
       const settled: Promise<void> = landed
         .catch(() => {
@@ -2495,13 +2565,22 @@ export class Orchestrator extends RunReport<Worker> {
       (job.req.outputs.workspaceFiles ?? []).length === 0
     ) {
       for (const c of sentLog) (c.err ? job.req.onStderr : job.req.onStdout)(c.text)
+      // Never read here, it went up a second time as this machine's own.
+      if (key === job.req.cacheKey && head.sent === true) this.o.artifacts.savedElsewhere?.(key)
       job.resolve({ ...result(head, sentLog), ...where })
       return
     }
     const read = () => (eager ? restore() : this.o.artifacts.output(key))
     // Asked once: the cache's `getSaved` asks again past a stalled download
     // and a first "none", within a budget of its own.
-    const log = await (eager ? upstream().then(() => this.clear(job, node)) : Promise.resolve())
+    const log = await (
+      eager
+        ? upstream()
+            .then(() => this.clear(job, node))
+            // Before its files are laid: a committed folder the task made a file stood in its way.
+            .then(() => this.unlay(task, head, job, node))
+        : Promise.resolve()
+    )
       .then(read)
       .catch((err: unknown) => {
         job.reject(err)
@@ -2523,7 +2602,6 @@ export class Orchestrator extends RunReport<Worker> {
       )
       return
     }
-    if (eager) await this.unlay(task, head, job, node)
     // In the order the task wrote it: replayed a stream at a time, an error
     // line came after the stdout that followed it (2026-10-25).
     for (const c of log) (c.err ? job.req.onStderr : job.req.onStdout)(c.text)
@@ -2545,7 +2623,7 @@ export class Orchestrator extends RunReport<Worker> {
   }
 
   /**
-   * Removes here what `task` removed where it ran, once its files are laid.
+   * Removes here what `task` removed where it ran, before its files are laid.
    */
   private async unlay(
     task: string,
@@ -2575,8 +2653,19 @@ export class Orchestrator extends RunReport<Worker> {
         )
       const where = await at
       if (where === undefined) continue
-      if (where === path.join(this.realRoot, dir)) await removeLeft(path.join(this.o.root, f))
-      else
+      if (where === path.join(this.realRoot, dir)) {
+        await removeLeft(path.join(this.o.root, f))
+        // A folder of its outputs it emptied goes too: a file may come where it stood.
+        for (let d = dir; ours(d); d = path.dirname(d))
+          if (
+            !(await rmdir(path.join(this.o.root, d)).then(
+              () => true,
+              // quiet: one still holding something stays
+              () => false,
+            ))
+          )
+            break
+      } else
         this.warn(
           `dte: ${task}: kept ${f}, which the worker removed: a link on its path leads elsewhere`,
         )
@@ -3180,8 +3269,9 @@ export class Orchestrator extends RunReport<Worker> {
       }
       // The plan had it starting for good, and held a wide task for it.
       this.bound?.lost(id, this.clock())
-      // A task that waited for a bigger worker may take one it has now.
-      this.pumpSoon()
+      // A task that waited for a bigger worker may take one it has now, or a new one of a size
+      // that does start: asked before `stranded` counts who is left.
+      this.pump()
     }
     this.stranded(`no worker could start: ${id} ${reason}`)
   }
@@ -3455,25 +3545,6 @@ function upstream(nodes: ReadonlyMap<string, TaskNode> | undefined, id: string):
   }
   walk(id)
   return out
-}
-
-/** The tasks `id` depends on itself, a group's in its place. */
-function direct(
-  nodes: ReadonlyMap<string, TaskNode> | undefined,
-  id: string,
-): { direct?: string[] } {
-  const out = new Set<string>()
-  const seen = new Set<string>()
-  const add = (t: string): void => {
-    for (const d of nodes?.get(t)?.deps ?? []) {
-      if (seen.has(d)) continue
-      seen.add(d)
-      if (nodes!.get(d)?.config.exec === undefined) add(d)
-      else out.add(d)
-    }
-  }
-  add(id)
-  return out.size === 0 ? {} : { direct: [...out] }
 }
 
 /** Whether worker `a` takes tasks of `need`'s platform. */

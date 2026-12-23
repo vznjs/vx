@@ -418,6 +418,13 @@ export class LayeredCache implements CacheLayer {
     return this.local.copyOf(hash)
   }
 
+  savedElsewhere(hash: string): void {
+    const writable = this.lanes.filter((l) => l.write)
+    // One of several took it: each is asked before it is sent a copy.
+    if (writable.length === 1) writable[0]!.tookFromWorker(hash)
+    else for (const lane of writable) lane.savedByRun(hash)
+  }
+
   getSaved(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null> {
     return this.bringHome(hash, ctx, 'saved')
   }

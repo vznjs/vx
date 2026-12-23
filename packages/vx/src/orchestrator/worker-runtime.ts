@@ -2,8 +2,9 @@
 // another machine placed runs here as the local floor would run it, with
 // this machine's sandbox walls, paths and probes.
 
-import type { SandboxConfig } from '../config.js'
-import { answerRuntime } from '../cache/index.js'
+import path from 'node:path'
+import type { SandboxConfig, TaskConfig } from '../config.js'
+import { answerRuntime, declaresInput, namedOutright } from '../cache/index.js'
 import {
   BoundedCapture,
   sampleTrees,
@@ -14,11 +15,14 @@ import {
   type TreeUsage,
 } from '../exec/index.js'
 import {
+  commandWriteReach,
   dependencyReads,
   namedOutputs,
   sandboxRequestFor,
   sweepMadeFolders,
+  type WriteReach,
 } from '../sandbox/index.js'
+import { relPosix } from '../util/index.js'
 import { localFloor, type LocalFloor } from './local-floor.js'
 
 /** A task's `exec.sandbox` as a worker receives it: built into walls on this machine. */
@@ -74,6 +78,24 @@ export interface WorkerRuntime {
   sample(roots: readonly number[]): Promise<ReadonlyMap<number, TreeUsage>>
   /** Arms the sandbox for `sandboxes` from the next sandboxed task on; servers keep running. */
   rearm(sandboxes: readonly SandboxConfig[]): Promise<void>
+  /**
+   * Whether `file` (workspace-relative) is an input, by `config`'s `inputs`
+   * and `outputs`, of a task in `project`, as its key reads them. A
+   * committed file under its own outputs is one; an `untracked` one is not.
+   * One git ignores (`'ignored'`) is only where an entry names it outright.
+   */
+  declares(
+    project: string,
+    config: Pick<TaskConfig, 'inputs' | 'outputs'>,
+    file: string,
+    untracked?: boolean | 'ignored',
+  ): boolean
+  /** Where a task's command may write (`WriteReach`), by its sandbox if it has one. */
+  writes(task: {
+    readonly projectDir: string
+    readonly nested: readonly string[]
+    readonly sandbox?: SandboxConfig | undefined
+  }): WriteReach
   /** Stops server `taskId` if this started it. */
   stop(taskId: string): Promise<void>
   /** Stops its servers and the sandbox runtime it armed. */
@@ -92,6 +114,19 @@ export function workerRuntime(opts: {
     (floor ??= localFloor(sandboxes, opts.onServer))
   const probes = new Map<string, Promise<string>>()
   return {
+    declares(project, config, file, untracked = false) {
+      const rel = relPosix(path.join(opts.root, project), path.join(opts.root, file))
+      const inside = rel.startsWith('../') ? null : rel
+      if (!declaresInput(config, inside, file, false, untracked !== false, project)) return false
+      if (untracked !== 'ignored') return true
+      const { files, workspaceFiles } = namedOutright(config)
+      const at = (f: string) => (n: string) => f === n || f.startsWith(`${n}/`)
+      return (inside !== null && files.some(at(inside))) || workspaceFiles.some(at(file))
+    },
+    writes({ projectDir, nested, sandbox }) {
+      const exec = { command: '', ...(sandbox === undefined ? {} : { sandbox }) }
+      return commandWriteReach({ projectDir, config: { exec } }, opts.root, nested)
+    },
     async prepare(task) {
       const { projectDir, nested, sandbox, ...req } = task
       const listed =

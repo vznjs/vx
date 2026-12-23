@@ -228,6 +228,8 @@ export interface SaveMissArgs {
    * index go to the run's save lane (save-lane.ts).
    */
   deferSave?: ((save: () => Promise<void>, taskId: string) => Promise<boolean>) | undefined
+  /** Another machine ran it: its files here may be the ones the cache's own entry laid. */
+  ranElsewhere?: boolean | undefined
   /** Time the save and size its artifact, for a telemetry sink: one stat. */
   measure?: boolean | undefined
   /** The attempt's outputs check, asked again (`missingOutputs`): whether it would refuse the disk now. */
@@ -477,6 +479,11 @@ export async function saveMiss(
   const unstored = cache.localWritesEnabled === false
   const taken = unstored ? statsOf(outputFiles, true) : undefined
   const wsTaken = unstored ? statsOf(wsOutputFiles, true) : undefined
+  // Taken before the outcome lets a dependant start, as the stats above.
+  const held =
+    a.ranElsewhere === true &&
+    !unstored &&
+    laidFromEntry(a, [...outputFiles, ...tree.emptyDirs], [...wsOutputFiles, ...wsTree.emptyDirs])
   const save = async (): Promise<void> => {
     const saveStart = a.measure === true ? performance.now() : 0
     const endSave = span('miss: save')
@@ -490,6 +497,7 @@ export async function saveMiss(
       ...(tree.emptyDirs.length > 0 ? { outputDirs: tree.emptyDirs } : {}),
       // The root an output symlink's target must stay inside, outputs.workspaceFiles or not.
       workspaceRoot: a.workspaceRoot,
+      ...(held ? { held } : {}),
       ...(wsOutputFiles.length > 0 ? { workspaceOutputFiles: wsOutputFiles } : {}),
       ...(wsTree.emptyDirs.length > 0 ? { workspaceOutputDirs: wsTree.emptyDirs } : {}),
       inputComponents: a.captured.map((c) => ({ entryHash: a.hash, ...c })),
@@ -572,6 +580,34 @@ export async function saveMiss(
   }
   await save()
   return { landed: Promise.resolve({ ...facts, saved: true }) }
+}
+
+/** Whether `files` and `wsFiles` are what the store's entry under this key laid, each as it laid it. */
+function laidFromEntry(
+  a: SaveMissArgs,
+  files: readonly string[],
+  wsFiles: readonly string[],
+): boolean {
+  const { memo } = a.cache
+  const rows = memo.loadOutputFilesBatch([a.hash]).get(a.hash) ?? []
+  if (rows.length === 0 || rows.length !== files.length + wsFiles.length) return false
+  const names = new Set([
+    ...files.map((f) => relPosix(a.node.projectDir, f)),
+    ...wsFiles.map((f) => WORKSPACE_OUTPUT_PREFIX + relPosix(a.workspaceRoot, f)),
+  ])
+  // An empty directory's row ends in a slash.
+  if (!rows.every((r) => names.has(r.path.replace(/\/$/, '')))) return false
+  const ws = rows.filter((r) => r.path.startsWith(WORKSPACE_OUTPUT_PREFIX))
+  return (
+    memo.isOutputsCurrent(
+      a.node.projectDir,
+      ws.length === 0 ? rows : rows.filter((r) => !r.path.startsWith(WORKSPACE_OUTPUT_PREFIX)),
+    ) &&
+    memo.isOutputsCurrent(
+      a.workspaceRoot,
+      ws.map((r) => ({ ...r, path: r.path.slice(WORKSPACE_OUTPUT_PREFIX.length) })),
+    )
+  )
 }
 
 /** What `markUnsaved` reads of a miss: where its declared outputs are. */

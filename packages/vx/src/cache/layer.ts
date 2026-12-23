@@ -435,6 +435,8 @@ export interface CacheLayer {
   getSaved?(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
   /** The entry a remote holds whose download was given up for running the task; null for any other key. */
   getGivenUp?(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
+  /** Another machine of the run saved `hash` and a remote took it, unread here: a save of it is not sent again. */
+  savedElsewhere?(hash: string): void
   /**
    * True once a remote the run reads holds entry `hash`, uploading the local
    * entry where none does.
@@ -515,6 +517,12 @@ export interface CacheLayer {
     inputComponents?: readonly TaskInputRow[]
     /** No remote held `hash` when the run asked: an upload asks none first. */
     absent?: boolean
+    /**
+     * The files were laid from the entry this store holds: it stays, and only
+     * the key's components are recorded. Saved again it was another copy
+     * (`copyOf`) of the one a remote holds.
+     */
+    held?: boolean
   }): Promise<void>
   /**
    * Adopt an artifact produced elsewhere (a remote hit): stream it to

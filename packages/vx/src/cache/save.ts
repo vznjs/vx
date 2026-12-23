@@ -233,6 +233,14 @@ export async function save(ix: StoreIndex, args: SaveArgs): Promise<void> {
   // Local writes off (`local:,remote:rw`): no artifact and no row here; the
   // LayeredCache packs the bytes itself for the upload.
   if (!ix.write) return
+  if (args.held === true) {
+    recordInputs(ix, args.hash, args.inputComponents ?? [])
+    ix.savedBytes.set(
+      args.hash,
+      ix.outputs.rowsOf(args.hash).reduce((n, r) => n + r.size, 0),
+    )
+    return
+  }
   // The constructor makes the cache directory; doing it again per save cost two
   // round trips.
   const endPack = span('save: pack')

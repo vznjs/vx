@@ -814,6 +814,8 @@ every task the one it runs depends on.
 - Later, a dependant goes to a worker that has the files. It waits there no
   longer than the task takes to run, then a free worker makes a copy.
 - Two copies may differ, as two runs of an uncached task may.
+- A cached dependant whose key read one is saved only where it read the same
+  bytes.
 - A sandboxed one with no write grant leaves no file, so its dependants go
   anywhere.
 - An idle worker holding such files stays while a task to come reads them.
@@ -827,6 +829,8 @@ every task the one it runs depends on.
 - That worker takes no more tasks, and the task runs on another. A second
   fault fails the run.
 - The run says each fault as it comes, naming the worker and its reason.
+- An uncached task whose files no entry can hold (a link to an absolute
+  path, as a Python environment has) passes when nothing asks for them.
 - A task whose files are over the remote's upload limit fails, naming the
   size and the limit. It is not run twice, and its worker goes on.
 - It passes with a warning when nothing in the run needs its files: no task
@@ -879,13 +883,21 @@ The same goes for a task core would not save:
 - one whose outputs hold a committed file reached through a linked output
   directory (`dist -> build`): no key names it, so a hit put old bytes back
   over a newer commit
-- one that left a tracked file under its project changed on its worker (a
-  formatter's input)
-- one that found an untracked, unignored file under its project there (its
-  outputs and its dependencies' aside), which this machine never sees
+- one that may have read other bytes than its key names, because a task on
+  its worker changed them, even if only while it ran
 
-For those last two, core withholds its own save when the key read that file
-or its inputs declare it, and says so.
+The files that count for that last one:
+
+- the inputs and outputs of the task, of each dependency, near or far, and
+  of the dev servers it uses, behind a committed link too
+- every file of the project, for a task that declares no inputs
+- a git-ignored file too, when an input names it outright
+
+A change to any other file keeps no result out of the cache. Core withholds
+its own save too, and says which file changed.
+
+- An uncached task that rewrote a committed input is followed: its cached
+  dependants run, and their keys never replay the build of the old file.
 
 - An untracked one, core says, is in the checkout where it ran, untracked
   there, but not in this one.

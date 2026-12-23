@@ -1196,7 +1196,11 @@ and input-fingerprint rows in one transaction, record the whole-subtree
 output prefixes the next hit's skip-restore reads, and mark the exact
 written paths against the git snapshot so a same-project consumer
 re-spawns git only when its globs can see them. Moved out of
-`execute-task.ts` on 2026-09-09 as pure code motion.
+`execute-task.ts` on 2026-09-09 as pure code motion. A task another
+machine ran, whose files here are just as the store's own entry under its
+key laid them, keeps that entry and records only its input rows
+(`save({ held })`): saved again, it was another copy than the one the
+remote holds.
 
 **Stale-hit-critical.** A line changed here changes what a later run
 replays under a green result; treat edits like `execute-task.ts` ones.
@@ -1252,6 +1256,7 @@ export interface SaveMissArgs {
   peakRssBytes?: number | undefined
   outputDirSnapshots?: OutputDirSnapshot[] | undefined // queued for the snapshots when present (`snapshotWhileRunning`)
   deferSave?: ((save: () => Promise<void>, taskId: string) => Promise<boolean>) | undefined // the run's save lane; resolves when the save settles, true when it landed
+  ranElsewhere?: boolean | undefined // another machine ran it: files the store's own entry laid keep that entry
   measure?: boolean | undefined // a telemetry sink listens: time the save, stat its artifact
   outputsMissing?: (() => boolean) | undefined // the attempt's outputs check asked again: only empty folders it refuses save nothing
 }

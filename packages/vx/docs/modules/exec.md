@@ -506,7 +506,8 @@ sandbox violations). Core's own executor, `localExecutor`, is the same
   when its `signal` aborts and no run holds them); a cached task's
   `req.sandbox.keyed` lists the project directories its key answers
   for, so such an executor can build the request again on its own
-  machine (`WorkerRuntime.prepare`);
+  machine (`WorkerRuntime.prepare`), and `WorkerRuntime.declares` /
+  `.writes` say what a task's key names and where its command may write;
   `servers: true` says a remote one starts a task's persistent
   dependencies where it runs the task (`req.servers`, each a `ServerSpec
 { taskId; command; cwd; env; readyWhen?; timeoutMs?; sandbox? }`, in dependency
@@ -716,7 +717,10 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   changed where an executor ran it elsewhere, and the untracked ones it
   found there: one the key read, or one its inputs declare (this disk
   lacks it, so the key never folded it), withholds core's save under the
-  key, with the line an input changed here gets.
+  key, with the line an input changed here gets. What a task that passed
+  changed there is kept for its dependants: a key that folds one of those
+  files here names the old bytes, so it replays nothing
+  (`KeyedTasks.keyedElsewhere`).
   Checked at the
   seam (`assertExecuteResult`): a plugin that resolves something else is
   refused with one line naming the executor, the task and the field

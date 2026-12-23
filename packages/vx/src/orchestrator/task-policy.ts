@@ -98,7 +98,9 @@ export function taskPolicy(args: ExecuteArgs): TaskPolicy {
   const remoteOnly = args.remoteOnly === true
   const { foldedTasks, keylessBy } = keylessOf(node, upstream)
   const keyless = keylessBy !== undefined
-  const reads = policy.localRead || policy.remoteRead
+  const reads =
+    (policy.localRead || policy.remoteRead) &&
+    args.run.keyedTasks?.keyedElsewhere(node, foldedTasks, args.run.workspaceRoot) !== true
   const willRead = !remoteOnly && cacheable && !keyless && reads
   const willWrite = !remoteOnly && cacheable && (policy.localWrite || policy.remoteWrite)
   // This key folds the key of an upstream that ran over moved inputs, while

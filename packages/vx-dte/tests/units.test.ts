@@ -7641,8 +7641,6 @@ it('names a tracked file a task changed as the workspace does, in a repository s
   git('commit', '-qm', 'i')
   await writeFile(path.join(ws, 'a/in.txt'), '2\n')
   await writeFile(path.join(ws, 'a/gen/g.txt'), '2\n')
-  const outputs = { files: ['gen/**'], workspaceFiles: [] }
-  const m = { project: 'a', nested: [], outputs } as unknown as RunOrder
   expect(await changedTracked(ws, 'HEAD')).toEqual(['a/gen/g.txt', 'a/in.txt'])
 })
 
@@ -7821,8 +7819,6 @@ it('a diff git cannot answer names the checkout as changed, never nothing', asyn
   git('init', '-q')
   git('add', '-A')
   git('commit', '-qm', 'i')
-  const outputs = { files: [], workspaceFiles: [] }
-  const m = { project: 'a', nested: [], outputs } as unknown as RunOrder
   expect(await changedTracked(ws, 'HEAD')).toEqual([])
   expect(await changedTracked(ws, '0'.repeat(40))).toEqual(['.'])
 })
@@ -9770,6 +9766,49 @@ it('runs a wide task on the narrow worker online when no wide one can start', as
     void h.o.execute(h.req('heavy')).catch(() => {})
     expect(await a.batches()).toEqual([['heavy']])
     expect(asked).toHaveLength(4)
+  } finally {
+    await h.stop()
+  }
+}, 30_000)
+
+// The small one was let go while the task waited for a bigger: the run failed
+// at the last start that failed, and asked a small one in the same moment.
+it('asks for the smaller size when the bigger one a task waits for cannot start', async () => {
+  const asked: string[] = []
+  let o: Orchestrator | undefined
+  const h = await harness(
+    new Map([node('heavy')]),
+    () => ({ cores: 1, memory: 50, above: { cores: 1, memory: 100 } }),
+    undefined,
+    undefined,
+    () => 1000,
+    {
+      home: 'linux-x64',
+      sizes: [
+        { name: 'small', max: 1, cores: 1, memory: 100, platform: 'linux-x64', warmUpMs: 10 },
+        { name: 'big', max: 2, cores: 4, memory: 400, platform: 'linux-x64', warmUpMs: 10 },
+      ],
+      spawn: (size) => {
+        const id = `${size}#${asked.length + 1}`
+        asked.push(id)
+        const big = size === 'big'
+        o!.spawned(id, { size, cpu: big ? 4 : 1, memory: big ? 400 : 100, platform: 'linux-x64' })
+        if (big) setTimeout(() => o!.failed(id, 'no runner of this size'), 5)
+        return id
+      },
+    },
+  )
+  o = h.o
+  try {
+    let failed: unknown
+    void h.o.execute(h.req('heavy')).catch((e: unknown) => (failed = e))
+    for (let k = 0; k < 100 && !asked.some((id) => id.startsWith('small')); k++) await Bun.sleep(20)
+    const small = asked.find((id) => id.startsWith('small'))
+    expect(asked).toHaveLength(5)
+    const a = await h.worker(1, small, 'linux-x64')
+    const sent = await Promise.race([a.batches(), Bun.sleep(2_000).then(() => 'none')])
+    expect(sent).toEqual([['heavy']])
+    expect(failed).toBeUndefined()
   } finally {
     await h.stop()
   }

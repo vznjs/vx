@@ -441,6 +441,8 @@ async function runMiss(
       m.addedBefore ?? seen,
     )
   }
+  if (ran.exitCode === 0 && (ran.result.changed?.length ?? 0) > 0)
+    keyedTasks?.changedElsewhere(node, ran.result.changed!)
   const landed = ran.result.outputs?.kind === 'trailing' ? ran.result.outputs.landed : undefined
   // Run on another machine, its entry laid here (now, or `landed`): what
   // that machine's tree never held goes before the save reads this disk.

@@ -273,6 +273,7 @@ export class Cache implements CacheLayer {
     workspaceOutputDirs?: string[]
     workspaceRoot?: string
     inputComponents?: readonly TaskInputRow[]
+    held?: boolean
   }): Promise<void>
   get localWritesEnabled(): boolean
   packArtifactBytes(args: SaveArgs): Promise<Uint8Array>
@@ -365,6 +366,7 @@ export interface CacheLayer {
   get(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
   getSaved?(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
   getGivenUp?(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
+  savedElsewhere?(hash: string): void
   share?(hash: string): Promise<boolean>
   shareAs?(hash: string, as: string): Promise<boolean>
   resend?(hash: string): Promise<boolean>
@@ -394,6 +396,7 @@ export interface CacheLayer {
     workspaceRoot?: string
     inputComponents?: readonly TaskInputRow[]
     absent?: boolean
+    held?: boolean
   }): Promise<void>
   ingest(hash: string, body: Blob | Response, meta: IngestMeta): Promise<void>
   recordInputs?(hash: string, components: readonly TaskInputComponent[]): void
@@ -3848,6 +3851,7 @@ export interface TaskArtifacts {
   shareAs?(key: string, as: string): Promise<boolean>
   copyOf?(key: string): Promise<string | undefined>
   resend(key: string): Promise<boolean>
+  savedElsewhere?(key: string): void
   uploaded?(key: string): Promise<boolean | 'held' | undefined>
   refused?(key: string): Promise<string | undefined>
 }
@@ -4558,6 +4562,17 @@ export interface WorkerRuntime {
   probe(command: string, dir: string, workspace: boolean, path?: string): Promise<string>
   sample(roots: readonly number[]): Promise<ReadonlyMap<number, TreeUsage>>
   rearm(sandboxes: readonly SandboxConfig[]): Promise<void>
+  declares(
+    project: string,
+    config: Pick<TaskConfig, 'inputs' | 'outputs'>,
+    file: string,
+    untracked?: boolean | 'ignored',
+  ): boolean
+  writes(task: {
+    readonly projectDir: string
+    readonly nested: readonly string[]
+    readonly sandbox?: SandboxConfig | undefined
+  }): WriteReach
   stop(taskId: string): Promise<void>
   close(): Promise<void>
 }

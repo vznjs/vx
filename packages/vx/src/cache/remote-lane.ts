@@ -428,6 +428,12 @@ export class RemoteLane {
     this.trafficOf(hash).landed = true
   }
 
+  /** `savedByWorker`, of an entry this machine never read: this remote holds it. */
+  tookFromWorker(hash: string): void {
+    this.held.set(hash, {})
+    this.savedByWorker(hash)
+  }
+
   /**
    * Start the batch probe `presence` reads. A lane that reads, never writes, or
    * cannot batch ignores it.
