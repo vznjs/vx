@@ -7,6 +7,8 @@ import { rm } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'bun:test'
 import { type Box, makeBox } from './helpers/box.js'
+import { localWorkspaceSource } from './helpers/local-workspace.js'
+import { pluginSource } from './helpers/plugin.js'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
 
 const available = await sandboxAvailable('sandbox made folders test')
@@ -82,6 +84,42 @@ describe.skipIf(!available)('what vx makes for a write grant', () => {
   })
 })
 
+describe.skipIf(!available)('a task an executor runs elsewhere', () => {
+  it.each([
+    ['throws', "throw new Error('WIRE-DOWN')", 'failed', false],
+    [
+      'fails',
+      'return { exitCode: 1, durationMs: 1, stdout: "", stderr: "", violations: [] }',
+      'failed',
+      false,
+    ],
+    // Its output is an empty folder, as it put it here.
+    [
+      'passes',
+      'return { exitCode: 0, durationMs: 1, stdout: "", stderr: "", violations: [] }',
+      'success',
+      true,
+    ],
+  ])('that %s: its folder made here', async (_, does, status, there) => {
+    const b = await box({ 'public/a': 'a\n' })
+    await Bun.write(
+      path.join(b.root, '.vx/workspace.mjs'),
+      localWorkspaceSource([
+        pluginSource(
+          'org/elsewhere',
+          `{ executor() { return {
+             name: 'elsewhere',
+             capabilities: { sandbox: true },
+             async execute() { ${does} },
+           } } }`,
+        ),
+      ]),
+    )
+    const r = await b.task('mkdir dist', allow(['dist/']), more(['dist']))
+    expect([r.status, existsSync(path.join(b.dir, 'dist'))]).toEqual([status, there])
+  })
+})
+
 describe.skipIf(!available || process.platform !== 'linux')('a link made at its grant', () => {
   it('is granted; a write through it is not', async () => {
     const b = await box({ 'public/a': 'a\n' })
@@ -90,5 +128,16 @@ describe.skipIf(!available || process.platform !== 'linux')('a link made at its 
     await rm(path.join(b.dir, 'now'))
     const through = await b.task('ln -s public/a now && echo x > now', allow(['now']))
     expect(through.status).toBe('failed')
+  })
+
+  // Its key names no `public/a`, and an edit there replayed the old copy.
+  it('shows no input the key never saw', async () => {
+    const b = await box({ 'public/a': 'a\n' })
+    const r = await b.task(
+      'ln -s public/a now && cat now > out.txt',
+      { write: ['now', 'out.txt'] },
+      { task: { inputs: { files: [] }, outputs: { files: ['out.txt'] }, cache: true } },
+    )
+    expect([r.status, r.lines.some((l) => l.includes('public/a'))]).toEqual(['failed', true])
   })
 })

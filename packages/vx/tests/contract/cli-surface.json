@@ -9,11 +9,32 @@
       "--max-size",
       "--older-than"
     ],
-    "completions": ["--help"],
-    "docs": ["--format", "--help", "--limit"],
-    "help": ["--help"],
-    "info": ["--cache-dir", "--format", "--help"],
-    "init": ["--dry", "--force", "--format", "--help", "--keep", "--mjs", "--native", "--plugin"],
+    "completions": [
+      "--help"
+    ],
+    "docs": [
+      "--format",
+      "--help",
+      "--limit"
+    ],
+    "help": [
+      "--help"
+    ],
+    "info": [
+      "--cache-dir",
+      "--format",
+      "--help"
+    ],
+    "init": [
+      "--dry",
+      "--force",
+      "--format",
+      "--help",
+      "--keep",
+      "--mjs",
+      "--native",
+      "--plugin"
+    ],
     "last": [
       "--branch",
       "--cache-dir",
@@ -27,7 +48,11 @@
       "--sql",
       "--stats"
     ],
-    "lock": ["--check", "--format", "--help"],
+    "lock": [
+      "--check",
+      "--format",
+      "--help"
+    ],
     "pipeline": [
       "--affected",
       "--allow-failures",
@@ -81,9 +106,19 @@
       "--timeout",
       "--verbosity"
     ],
-    "show": ["--affected", "--filter", "--format", "--help"],
-    "upgrade": ["--global", "--help"],
-    "version": ["--help"],
+    "show": [
+      "--affected",
+      "--filter",
+      "--format",
+      "--help"
+    ],
+    "upgrade": [
+      "--global",
+      "--help"
+    ],
+    "version": [
+      "--help"
+    ],
     "watch": [
       "--affected",
       "--all",
@@ -108,18 +143,54 @@
       "--schedule",
       "--timeout"
     ],
-    "why": ["--cache-dir", "--format", "--help", "--run"]
+    "why": [
+      "--cache-dir",
+      "--format",
+      "--help",
+      "--run"
+    ]
   },
   "values": {
-    "cache --cache-dir": ["*"],
-    "cache --format": ["json", "pretty"],
-    "cache --max-size": ["10K", "1G", "2T", "30m", "500M"],
-    "cache --older-than": ["12h", "1d", "30m", "30s"],
-    "docs --format": ["json", "pretty"],
-    "docs --limit": ["1", "10", "2"],
-    "info --cache-dir": ["*"],
-    "info --format": ["json", "pretty"],
-    "init --format": ["json", "pretty"],
+    "cache --cache-dir": [
+      "*"
+    ],
+    "cache --format": [
+      "json",
+      "pretty"
+    ],
+    "cache --max-size": [
+      "10K",
+      "1G",
+      "2T",
+      "30m",
+      "500M"
+    ],
+    "cache --older-than": [
+      "12h",
+      "1d",
+      "30m",
+      "30s"
+    ],
+    "docs --format": [
+      "json",
+      "pretty"
+    ],
+    "docs --limit": [
+      "1",
+      "10",
+      "2"
+    ],
+    "info --cache-dir": [
+      "*"
+    ],
+    "info --format": [
+      "json",
+      "pretty"
+    ],
+    "init --format": [
+      "json",
+      "pretty"
+    ],
     "init --plugin": [
       "admit",
       "cache",
@@ -131,21 +202,66 @@
       "schedule",
       "telemetry"
     ],
-    "last --branch": ["*"],
-    "last --cache-dir": ["*"],
-    "last --format": ["json", "pretty"],
-    "last --list": ["1", "10", "2"],
-    "last --log": ["*"],
-    "last --sql": ["*"],
-    "lock --format": ["json", "pretty"],
-    "pipeline --affected": ["*"],
-    "pipeline --allow-failures": ["0", "1", "false", "true"],
-    "pipeline --branch": ["*"],
-    "pipeline --cache-concurrency-download": ["1", "10", "2"],
-    "pipeline --cache-concurrency-restore": ["1", "10", "2"],
-    "pipeline --cache-concurrency-upload": ["1", "10", "2"],
-    "pipeline --cache-dir": ["*"],
-    "pipeline --cache-download": ["all", "none", "toplevel"],
+    "last --branch": [
+      "*"
+    ],
+    "last --cache-dir": [
+      "*"
+    ],
+    "last --format": [
+      "json",
+      "pretty"
+    ],
+    "last --list": [
+      "1",
+      "10",
+      "2"
+    ],
+    "last --log": [
+      "*"
+    ],
+    "last --sql": [
+      "*"
+    ],
+    "lock --format": [
+      "json",
+      "pretty"
+    ],
+    "pipeline --affected": [
+      "*"
+    ],
+    "pipeline --allow-failures": [
+      "0",
+      "1",
+      "false",
+      "true"
+    ],
+    "pipeline --branch": [
+      "*"
+    ],
+    "pipeline --cache-concurrency-download": [
+      "1",
+      "10",
+      "2"
+    ],
+    "pipeline --cache-concurrency-restore": [
+      "1",
+      "10",
+      "2"
+    ],
+    "pipeline --cache-concurrency-upload": [
+      "1",
+      "10",
+      "2"
+    ],
+    "pipeline --cache-dir": [
+      "*"
+    ],
+    "pipeline --cache-download": [
+      "all",
+      "none",
+      "toplevel"
+    ],
     "pipeline --cache-policy": [
       "local:r",
       "local:rw",
@@ -154,60 +270,255 @@
       "remote:rw",
       "remote:w"
     ],
-    "pipeline --concurrency": ["1", "10", "2"],
-    "pipeline --exclude-dependencies": ["*"],
-    "pipeline --fail-fast": ["false", "true"],
-    "pipeline --filter": ["*"],
-    "pipeline --format": ["json", "pretty"],
-    "pipeline --output-logs": ["errors-only", "full", "hash-only", "none"],
-    "pipeline --profile": ["*"],
-    "pipeline --retries": ["0", "1", "10", "2"],
-    "pipeline --schedule": ["critical-path", "direct-dependents", "most-work", "ready-order"],
-    "pipeline --timeout": ["12h", "1d", "30m", "30s"],
-    "pipeline --verbosity": ["0", "1", "10", "2"],
-    "run --affected": ["*"],
-    "run --allow-failures": ["0", "1", "false", "true"],
-    "run --branch": ["*"],
-    "run --cache-concurrency-download": ["1", "10", "2"],
-    "run --cache-concurrency-restore": ["1", "10", "2"],
-    "run --cache-concurrency-upload": ["1", "10", "2"],
-    "run --cache-dir": ["*"],
-    "run --cache-download": ["all", "none", "toplevel"],
-    "run --cache-policy": ["local:r", "local:rw", "local:w", "remote:r", "remote:rw", "remote:w"],
-    "run --concurrency": ["1", "10", "2"],
-    "run --exclude-dependencies": ["*"],
-    "run --fail-fast": ["false", "true"],
-    "run --filter": ["*"],
-    "run --format": ["json", "pretty"],
-    "run --output-logs": ["errors-only", "full", "hash-only", "none"],
-    "run --profile": ["*"],
-    "run --retries": ["0", "1", "10", "2"],
-    "run --schedule": ["critical-path", "direct-dependents", "most-work", "ready-order"],
-    "run --timeout": ["12h", "1d", "30m", "30s"],
-    "run --verbosity": ["0", "1", "10", "2"],
-    "show --affected": ["*"],
-    "show --filter": ["*"],
-    "show --format": ["json", "pretty"],
-    "watch --affected": ["*"],
-    "watch --allow-failures": ["0", "1", "false", "true"],
-    "watch --branch": ["*"],
-    "watch --cache-concurrency-download": ["1", "10", "2"],
-    "watch --cache-concurrency-restore": ["1", "10", "2"],
-    "watch --cache-concurrency-upload": ["1", "10", "2"],
-    "watch --cache-dir": ["*"],
-    "watch --cache-download": ["all", "none", "toplevel"],
-    "watch --cache-policy": ["local:r", "local:rw", "local:w", "remote:r", "remote:rw", "remote:w"],
-    "watch --concurrency": ["1", "10", "2"],
-    "watch --exclude-dependencies": ["*"],
-    "watch --fail-fast": ["false", "true"],
-    "watch --filter": ["*"],
-    "watch --output-logs": ["errors-only", "full", "hash-only", "none"],
-    "watch --retries": ["0", "1", "10", "2"],
-    "watch --schedule": ["critical-path", "direct-dependents", "most-work", "ready-order"],
-    "watch --timeout": ["12h", "1d", "30m", "30s"],
-    "why --cache-dir": ["*"],
-    "why --format": ["json", "pretty"],
-    "why --run": ["*"]
+    "pipeline --concurrency": [
+      "1",
+      "10",
+      "2"
+    ],
+    "pipeline --exclude-dependencies": [
+      "*"
+    ],
+    "pipeline --fail-fast": [
+      "false",
+      "true"
+    ],
+    "pipeline --filter": [
+      "*"
+    ],
+    "pipeline --format": [
+      "json",
+      "pretty"
+    ],
+    "pipeline --output-logs": [
+      "errors-only",
+      "full",
+      "hash-only",
+      "none"
+    ],
+    "pipeline --profile": [
+      "*"
+    ],
+    "pipeline --retries": [
+      "0",
+      "1",
+      "10",
+      "2"
+    ],
+    "pipeline --schedule": [
+      "critical-path",
+      "direct-dependents",
+      "most-work",
+      "ready-order"
+    ],
+    "pipeline --timeout": [
+      "12h",
+      "1d",
+      "30m",
+      "30s"
+    ],
+    "pipeline --verbosity": [
+      "0",
+      "1",
+      "10",
+      "2"
+    ],
+    "run --affected": [
+      "*"
+    ],
+    "run --allow-failures": [
+      "0",
+      "1",
+      "false",
+      "true"
+    ],
+    "run --branch": [
+      "*"
+    ],
+    "run --cache-concurrency-download": [
+      "1",
+      "10",
+      "2"
+    ],
+    "run --cache-concurrency-restore": [
+      "1",
+      "10",
+      "2"
+    ],
+    "run --cache-concurrency-upload": [
+      "1",
+      "10",
+      "2"
+    ],
+    "run --cache-dir": [
+      "*"
+    ],
+    "run --cache-download": [
+      "all",
+      "none",
+      "toplevel"
+    ],
+    "run --cache-policy": [
+      "local:r",
+      "local:rw",
+      "local:w",
+      "remote:r",
+      "remote:rw",
+      "remote:w"
+    ],
+    "run --concurrency": [
+      "1",
+      "10",
+      "2"
+    ],
+    "run --exclude-dependencies": [
+      "*"
+    ],
+    "run --fail-fast": [
+      "false",
+      "true"
+    ],
+    "run --filter": [
+      "*"
+    ],
+    "run --format": [
+      "json",
+      "pretty"
+    ],
+    "run --output-logs": [
+      "errors-only",
+      "full",
+      "hash-only",
+      "none"
+    ],
+    "run --profile": [
+      "*"
+    ],
+    "run --retries": [
+      "0",
+      "1",
+      "10",
+      "2"
+    ],
+    "run --schedule": [
+      "critical-path",
+      "direct-dependents",
+      "most-work",
+      "ready-order"
+    ],
+    "run --timeout": [
+      "12h",
+      "1d",
+      "30m",
+      "30s"
+    ],
+    "run --verbosity": [
+      "0",
+      "1",
+      "10",
+      "2"
+    ],
+    "show --affected": [
+      "*"
+    ],
+    "show --filter": [
+      "*"
+    ],
+    "show --format": [
+      "json",
+      "pretty"
+    ],
+    "watch --affected": [
+      "*"
+    ],
+    "watch --allow-failures": [
+      "0",
+      "1",
+      "false",
+      "true"
+    ],
+    "watch --branch": [
+      "*"
+    ],
+    "watch --cache-concurrency-download": [
+      "1",
+      "10",
+      "2"
+    ],
+    "watch --cache-concurrency-restore": [
+      "1",
+      "10",
+      "2"
+    ],
+    "watch --cache-concurrency-upload": [
+      "1",
+      "10",
+      "2"
+    ],
+    "watch --cache-dir": [
+      "*"
+    ],
+    "watch --cache-download": [
+      "all",
+      "none",
+      "toplevel"
+    ],
+    "watch --cache-policy": [
+      "local:r",
+      "local:rw",
+      "local:w",
+      "remote:r",
+      "remote:rw",
+      "remote:w"
+    ],
+    "watch --concurrency": [
+      "1",
+      "10",
+      "2"
+    ],
+    "watch --exclude-dependencies": [
+      "*"
+    ],
+    "watch --fail-fast": [
+      "false",
+      "true"
+    ],
+    "watch --filter": [
+      "*"
+    ],
+    "watch --output-logs": [
+      "errors-only",
+      "full",
+      "hash-only",
+      "none"
+    ],
+    "watch --retries": [
+      "0",
+      "1",
+      "10",
+      "2"
+    ],
+    "watch --schedule": [
+      "critical-path",
+      "direct-dependents",
+      "most-work",
+      "ready-order"
+    ],
+    "watch --timeout": [
+      "12h",
+      "1d",
+      "30m",
+      "30s"
+    ],
+    "why --cache-dir": [
+      "*"
+    ],
+    "why --format": [
+      "json",
+      "pretty"
+    ],
+    "why --run": [
+      "*"
+    ]
   },
   "env": [
     "VX_AFFECTED_BASE",

@@ -421,6 +421,7 @@ async function runAttempt(
   if (m.attempt > 1 && args.run.failFast?.aborted === true) {
     const back = withdrawn()
     signal.settle()
+    sweepMade(m)
     return back
   }
   // An executor that THROWS produces no captured output. Rethrown: the
@@ -526,6 +527,7 @@ async function runAttempt(
           warnOf(log)(
             `[vx] ${node.id}: ${executorLabel(args.executor)} gave it back: ${why} — running it here`,
           )
+          sweepMade(m)
           throw new GivenBack(m)
         }
       } else if (isExecutorFallback(raw)) {
@@ -543,6 +545,7 @@ async function runAttempt(
         for (const e of [err, err instanceof Error ? err.cause : undefined])
           if (e instanceof Error) e.message = secrets.mask.mask(e.message)
       }
+      sweepMade(m)
       throw err
     })
     .finally(() => {
@@ -562,6 +565,7 @@ async function runAttempt(
   // A locked directory moved away after `vx lock`: the spawn's "working
   // directory does not exist" named no way out. Asked only here.
   if (res.spawnFailed === true && !existsSync(node.projectDir)) {
+    sweepMade(m)
     throw new UserError(
       lockedDirGone(args.run.workspaceRoot, node.projectName, node.projectDir),
       'VX_E_LOCK',
@@ -570,6 +574,7 @@ async function runAttempt(
   // A retry the run's stop withdrew is a stopped task, as any attempt the
   // stop ends: aborted, not the failure before it.
   if (signal.unbegun && (m.attempt === 1 || signal.unbegunBy === 'failFast')) {
+    sweepMade(m)
     if (m.attempt === 1)
       return { result: res, exitCode: res.exitCode, unbegun: signal.unbegunBy ?? 'failFast' }
     // A retry withdrawn: the attempt before it stands, as above.
@@ -578,6 +583,7 @@ async function runAttempt(
   // So does a retry whose server was dead before it began: read as skipped,
   // a failed test lost its output and its exit, and the run said it never ran.
   if (m.attempt > 1 && res.deadServers?.some((d) => !d.began) === true) {
+    sweepMade(m)
     return { ...withdrawn(), unserved: res }
   }
   if (secrets.mask !== null)
@@ -592,6 +598,12 @@ async function runAttempt(
   // request carries no timer, so the runner alone decides there.
   if (signal.timeoutFired && res.timedOut !== true) res = { ...res, timedOut: true }
   return { result: res, exitCode: await classifyExit(m, res, req.sandbox) }
+}
+
+/** Takes back the folders made for the attempt's grants that its named outputs left untouched. */
+function sweepMade(m: MissRun): void {
+  const { node } = m.args
+  sweepMadeFolders(m.sandbox.made, namedOutputs(node.projectDir, node.config.outputs?.files ?? []))
 }
 
 /**
@@ -627,7 +639,8 @@ async function classifyExit(
     })
   }
   // A folder vx made and the task never touched is not its output.
-  sweepMadeFolders(m.sandbox.made, namedOutputs(node.projectDir, node.config.outputs?.files ?? []))
+  // An executor elsewhere put its outputs here itself, an empty folder too.
+  if (isLocalExecutor(args.executor) || res.exitCode !== 0) sweepMade(m)
   let code = res.exitCode
   // ANY violation fails a sandboxed task, on both platforms. A sandboxed
   // task declares what it touches; a denial means it touched something

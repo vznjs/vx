@@ -761,6 +761,7 @@ async function wrapIn(
     throw err
   }
   if (process.platform === 'linux') wrapped = withFolderModes(wrapped)
+  const without = startsWithout(args.config)
   const staged = stagedOutputs(wrapped, {
     cwd: baselines.cwd,
     allowRead: filesystem.allowRead!,
@@ -768,7 +769,7 @@ async function wrapIn(
     granted: args.config.allowWrite,
     linked: args.config.linkedWrites,
     owned: args.ownedOutputs ?? [],
-    without: args.config.startsWithout,
+    without,
     tag,
   })
   const beforeStage = wrapped
@@ -781,7 +782,7 @@ async function wrapIn(
       linked: args.config.linkedWrites,
     })
   if (staged !== undefined) wrapped = staged.wrapped
-  const unstaged = args.config.startsWithout?.filter((d) => staged?.dirs.includes(d) !== true) ?? []
+  const unstaged = without.filter((d) => staged?.dirs.includes(d) !== true)
   if (process.platform === 'linux' && unstaged.length > 0)
     wrapped = withoutFolders(wrapped, unstaged)
   try {
@@ -943,6 +944,9 @@ export async function runSandboxed(args: SandboxedRunArgs): Promise<SandboxedRun
           ? OBSERVER_RETRY_LINE
           : TRACER_RETRY_LINE)
   args.onStderr?.(notice)
+  // Outputs the command starts without, twice too: `cp -r public dist` went
+  // into the first attempt's `dist`.
+  for (const d of startsWithout(args.config)) rmSync(d, { recursive: true, force: true })
   // `timeout` bounds the task's whole run (schema.md), so the retry gets
   // what the first attempt left of it, not a fresh window.
   const {
@@ -963,6 +967,14 @@ export async function runSandboxed(args: SandboxedRunArgs): Promise<SandboxedRun
     stdout: first.stdout + second.stdout,
     stderr: first.stderr + notice + second.stderr,
   }
+}
+
+/**
+ * The folders to start without, where each was: a first attempt that put a
+ * link on the way would have vx, unsandboxed, clear what the link leads to.
+ */
+function startsWithout(config: ResolvedSandboxConfig): string[] {
+  return (config.startsWithout ?? []).filter((d) => toRealPath(path.dirname(d)) === path.dirname(d))
 }
 
 /** Its exit status with one. */
@@ -1604,8 +1616,8 @@ async function runSandboxedOnce(args: SandboxedRunArgs): Promise<AttemptResult> 
   // Elapsed time, not wall time, less time vx was stopped: see runCommand.
   const start = runTime()
   const { SandboxManager } = await loadSrt()
-  // A first attempt that made none took the folder with it, and a bind needs one.
-  const without = args.config.startsWithout ?? []
+  // Gone before a second attempt, and a bind needs one.
+  const without = startsWithout(args.config)
   if (process.platform === 'linux') for (const d of without) mkdirSync(d, { recursive: true })
   const ready = await prepareAttempt(args, SandboxManager, start)
   if ('result' in ready) return ready.result

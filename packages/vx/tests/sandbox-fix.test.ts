@@ -709,7 +709,8 @@ describe('sandboxFix', () => {
     expect(() => validateProjectConfig(refused, 'vx.config.ts')).toThrow(/control character/)
   })
 
-  it('grants a link or node the task makes by its name', () => {
+  // A link still there at the next run has its own grant lead to its target.
+  it('grants a link or node the task makes as its directory, never the path', () => {
     // A member project: a file in the workspace root takes no grant.
     const at = (p: string) => path.join(dir, p)
     const made = (call: string, p: string) =>
@@ -717,7 +718,7 @@ describe('sandboxFix', () => {
     expect(
       sandboxFix([made('symlinkat', 'lnk'), made('mknodat', 'ff')], dir, path.dirname(dir)),
     ).toEqual({
-      write: ['ff', 'lnk'],
+      write: ['.'],
     })
     mkdirSync(at('gen'))
     expect(
@@ -824,17 +825,16 @@ describe('sandboxFix', () => {
     expect(new Bun.Glob(fix!.read![1]!).match('pages/[id].tsx')).toBe(true)
     expect(new Bun.Glob(fix!.read![1]!).match('pages/i.tsx')).toBe(false)
   })
-  it('grants a file or link the task makes in its project by its name', () => {
+  it('grants a file the task makes in its project by its name', () => {
     const tgz = 's-alpha-1.1.0.tgz'
     const denied = [
       v(`openat(${tgz}) = a write no grant covers`, ['write'], path.join(dir, tgz)),
       v('mkdir(out) = -1 EROFS', ['write'], path.join(dir, 'out')),
-      v('symlinkat(now) = -1 EROFS', ['write'], path.join(dir, 'now')),
     ]
     for (const reads of [['.'], []])
       expect(
         sandboxFix(denied, dir, path.dirname(dir), undefined, undefined, [], undefined, [], reads),
-      ).toEqual({ write: ['now', 'out/', tgz] })
+      ).toEqual({ write: ['out/', tgz] })
   })
   // `next build` with its package.json hidden took the workspace's absolute
   // path for a relative one: it looked up `<project>/tmp/ws/node_modules/…`

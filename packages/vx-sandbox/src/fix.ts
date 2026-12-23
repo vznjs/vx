@@ -695,13 +695,15 @@ export function sandboxFix(
     else if (inNested(v.path) || besideNested(v, nested, entryOf)) continue
     else if (rootFile(v, dirs)) continue
     else if (
+      (/^(?:symlink|link|mknod)/.test(v.line) && entryOf(v) === 'missing') ||
       v.line.includes(' = a link or move ') ||
       v.line.startsWith('rename') ||
       // A link itself, removed or replaced: a grant naming it binds where it leads.
       entryOf(v) === 'link'
     ) {
-      // Where a move or link lands its directory is the grant, the project as
-      // `.`: a file bound in place is no name a rename can replace.
+      // Where a link, node or move lands, its directory is the grant, the
+      // project as `.`: a link still there at the next run would have its own
+      // grant lead to its target, and a rename replaces no file bound in place.
       const at = writtenAs(v)
       const dir = path.dirname(at)
       grantWrite(dir === dirs.project ? '.' : writeGrant(dir, dirs, true, readsInput, outDirs), at)

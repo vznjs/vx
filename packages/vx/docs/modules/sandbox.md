@@ -2166,7 +2166,7 @@ grant shape.
 ## `src/sandbox/made-folders.ts` — the folders made for a write grant
 
 The plugin makes them, core sweeps them: `attempt.ts` once the command
-ended, a `@vzn/vx-dte` worker in `sweep`. Only one an output names itself,
+ended (a passing one elsewhere put its outputs here itself), a `@vzn/vx-dte` worker in `sweep`. Only one an output names itself,
 or below it, goes: another task may be bound to any other.
 
 ### Public surface
@@ -2258,9 +2258,10 @@ directory, and vx refuses a bind that holds `.git`. `sandboxFix` named
 `'.'` or the file, which the next run turned down, so it names neither
 and `rootFileWriteHint` says to have the tool write it in a directory.
 
-Where a move or hard link lands its directory is granted, the project as
-`'.'`, and never as a read: `mv a.tmp a.txt` named
-`a.txt`, a file bound in place that no rename can replace.
+Where a link, node, move or hard link lands, its directory is granted, the
+project as `'.'`, and never as a read: `mv a.tmp a.txt` named `a.txt`, a file
+bound in place that no rename can replace, and a link still there at the next
+run would have its own grant lead to its target.
 A literal beside its own directory grant is dropped:
 `rm -rf dist; mkdir dist` named `['dist', 'dist/']`, which `vx lock`
 refuses; `dist/` alone then meets the in-place mount's hint (empty it,
