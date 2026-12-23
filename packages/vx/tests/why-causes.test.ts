@@ -457,6 +457,52 @@ describe('vx why — an upstream that is a no-op task', () => {
   )
 })
 
+describe('vx why — an upstream that is a server', () => {
+  it(
+    "names the edited file, the server's own or a library's below it",
+    async () => {
+      const root = await makeWorkspaceRoot({ prefix: 'vx-why-server-' })
+      try {
+        const task = (name: string, rest: string): string =>
+          `export default { tasks: { ${name}: { ${rest}, inputs: { files: ['src/**'] } } } }\n`
+        const lib = await addProject(root, 'lib', {
+          config: task(
+            'build',
+            "exec: { command: 'cp src/a out' }, outputs: { files: ['out'] }, cache: true",
+          ),
+          files: { 'src/a': '1\n', '.gitignore': 'out\n' },
+        })
+        const api = await addProject(root, 'api', {
+          config: task(
+            'dev',
+            "dependsOn: ['lib#build'], exec: { command: 'echo up; exec sleep 60', persistent: { readyWhen: 'up' } }",
+          ),
+          files: { 'src/a': '1\n' },
+        })
+        await addProject(root, 'e2e', {
+          config: task(
+            'test',
+            "dependsOn: ['api#dev'], exec: { command: 'true' }, outputs: { files: [] }, cache: true",
+          ),
+          files: { 'src/a': '1\n' },
+        })
+        const why = async (): Promise<string> => {
+          expect((await vx(root, ['run', 'e2e#test'])).code).toBe(0)
+          return (await vx(root, ['why', 'e2e#test'])).out
+        }
+        await why()
+        await writeFile(path.join(api, 'src/a'), '2\n')
+        expect(await why()).toMatch(/e2e#test ← api#dev ← file packages\/api\/src\/a/)
+        await writeFile(path.join(lib, 'src/a'), '2\n')
+        expect(await why()).toMatch(/e2e#test ← api#dev ← lib#build ← file packages\/lib\/src\/a/)
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+    TIMEOUT,
+  )
+})
+
 describe('vx why — a no-op task under a group', () => {
   it(
     'follows the group into the no-op task to the file',

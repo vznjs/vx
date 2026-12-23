@@ -5845,8 +5845,9 @@ It reads the local `cache.db` and hashes nothing again.
   input that changed.
 - So does a no-op task (a source-only package's default `build`): the
   walk goes through it to the file that moved its key.
-- A persistent task, or one a remote executor ran, shows only that the
-  key changed.
+- So does a persistent task: a test behind a dev server names the file
+  that moved the server's key.
+- A task a remote executor ran shows only that its key changed.
 
 </div>
 </details>
