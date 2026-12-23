@@ -289,36 +289,43 @@ describe('committed outputs', () => {
   )
 
   it(
-    'a task that keeps its outputs still starts from the committed bytes it is keyed by',
+    'a task that keeps its outputs finds the committed ones too as its last run left them',
     async () => {
-      // `outputs.clean: false` skips the clean before the first attempt, and
-      // with it the write-back: the append saved 'v1 built built' under the
-      // key a clean checkout computes (review).
+      // As `tsc --incremental` over a committed `dist`: its state file, which
+      // git ignores, names the sources built. Git's version of an output put
+      // back before the run stayed, and was saved as this build.
       await Bun.write(path.join(root, 'package.json'), '{"name":"r","private":true}')
-      await writeLocalWorkspace(root)
+      const step =
+        'for f in a b; do cmp -s src/$f dist/.state-$f || { cp src/$f dist/$f; cp src/$f dist/.state-$f; }; done'
       await Bun.write(
         path.join(root, 'vx.config.mjs'),
         `export default {
            tasks: {
              build: {
-               exec: { command: 'mkdir -p dist && cat src/a.txt > dist/out && echo built >> dist/LICENSE' },
+               exec: { command: '${step}' },
                inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'], clean: false }, cache: true,
              },
            },
          }`,
       )
-      await Bun.write(path.join(root, 'src/a.txt'), 'a')
-      await Bun.write(path.join(root, 'dist/LICENSE'), 'license v1\n')
-      await Bun.write(path.join(root, '.gitignore'), '.vx/cache/\ndist/out\n')
+      for (const f of ['src/a', 'src/b', 'dist/a', 'dist/b'])
+        await Bun.write(path.join(root, f), 'v1')
+      await Bun.write(path.join(root, '.gitignore'), '.vx/cache/\n.state-*\n')
+      await writeLocalWorkspace(root)
       gitInit(root)
       git(root, 'add', '-A')
       git(root, 'commit', '-q', '-m', 'initial')
-
-      await writeLocalWorkspace(root)
+      const dist = async () =>
+        `${await readFile(path.join(root, 'dist/a'), 'utf8')} ${await readFile(path.join(root, 'dist/b'), 'utf8')}`
       vx(root, 'run', 'build')
-      await Bun.write(path.join(root, 'src/a.txt'), 'b')
+      await Bun.write(path.join(root, 'src/a'), 'v2')
       vx(root, 'run', 'build')
-      expect(await readFile(path.join(root, 'dist/LICENSE'), 'utf8')).toBe('license v1\nbuilt\n')
+      expect(await dist()).toBe('v2 v1')
+      await Bun.write(path.join(root, 'src/b'), 'v2')
+      vx(root, 'run', 'build')
+      expect(await dist()).toBe('v2 v2')
+      expect(vx(root, 'run', 'build')).toMatch(/build[^\n]*up-to-date/)
+      expect(await dist()).toBe('v2 v2')
     },
     TIMEOUT,
   )

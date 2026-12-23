@@ -59,13 +59,14 @@ const STOPPED = new Set([124, 130, 143])
 
 /** A keeper's command ended: one that did not end by itself leaves its note to the next run. */
 export function keepNote(args: ExecuteArgs, hash: string, out: TaskOutcome): void {
-  const run = args.run.keyedTasks
+  const notes = args.run.keyedTasks && notesOf.get(args.run.keyedTasks)
+  if (notes === undefined) return
   const file = fileOf(args)
-  if (run === undefined || notesOf.get(run)?.written.has(file) !== true) return
+  if (!notes.written.has(file)) return
   const stopped =
     out.status === 'aborted' || out.timedOut === true || STOPPED.has(out.exitCode ?? 0)
   if (!stopped && (out.exitCode ?? 0) <= 128) return
-  notesOf.get(run)!.written.delete(file)
+  notes.written.delete(file)
   if (stopped) writeNote(file, [args.run.runStartedAtMs, hash, 'stopped'])
 }
 

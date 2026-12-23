@@ -192,7 +192,9 @@ export class OutputGuard {
     const laid = additive ? upstreamLaid(args) : undefined
     if (held !== undefined && laid !== undefined)
       held = new Map([...held].filter(([f]) => !laid(f)))
-    if (cleans && held !== undefined) {
+    // One that finds its last outputs finds these too: a tool's state file
+    // (`.tsbuildinfo`) tells of them, not of what git holds.
+    if (cleans && held !== undefined && (clean || attempt > 1 || !keepOutputs)) {
       // The key folded what the command starts from (git's version, or an
       // edit of the user's), not the bytes an earlier build left: one that
       // reads or appends to them saves what a clean checkout builds.
@@ -524,9 +526,9 @@ export class OutputGuard {
     const { run, node, log } = this.args
     const root = run.workspaceRoot
     const aside: string[] = []
-    const alone = leftAlone(root, node.id)
+    let alone: ReadonlySet<string> | undefined
     for (const { file, copy } of this.found.unwritten()) {
-      if (alone.has(relPosix(root, file))) {
+      if ((alone ??= leftAlone(root, node.id)).has(relPosix(root, file))) {
         copyFileSync(copy, file)
         this.edited = file
       } else aside.push(keepReplaced(root, file, copy))
