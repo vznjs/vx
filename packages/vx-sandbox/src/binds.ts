@@ -17,6 +17,7 @@ import {
   rmSync,
   rmdirSync,
   utimesSync,
+  type Stats,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -1184,30 +1185,108 @@ function settleMode(dir: string, mode: number): void {
   }
 }
 
-/** Makes `to` hold what `from` holds, entry by entry, `to` itself and each folder both have kept. */
-function settleInto(from: string, to: string): void {
+/** A file or link `linkTree` laid, and the host's it was laid from. */
+interface LaidFile {
+  readonly ino: number
+  readonly mtimeMs: number
+  /** A symlink's is another inode, and any file's is on overlayfs. */
+  readonly host: { readonly ino: number; readonly birthtimeMs: number }
+}
+
+/** What `linkTree` laid in the stage, by its path there; undefined for a folder. */
+type Laid = Map<string, LaidFile | undefined>
+
+/** Whether `at` was laid as a folder. */
+const laidFolder = (at: string, laid: Laid): boolean => laid.has(at) && laid.get(at) === undefined
+
+/** Whether the task left `at`, a file or a link of the stage, as it was laid. */
+function asLaid(at: string, laid: Laid): boolean {
+  const was = laid.get(at)
+  if (was === undefined) return false
+  const is = lstatSync(at)
+  return is.ino === was.ino && is.mtimeMs === was.mtimeMs
+}
+
+/** Whether the task made or changed anything in `dir`, a folder of the stage. */
+function wroteIn(dir: string, laid: Laid): boolean {
+  if (!laidFolder(dir, laid)) return true
+  return readdirSync(dir, { withFileTypes: true }).some((e) => {
+    const at = path.join(dir, e.name)
+    return e.isDirectory() ? wroteIn(at, laid) : !asLaid(at, laid)
+  })
+}
+
+/**
+ * Whether the host's file is still the one laid: not another in its place (an
+ * inode freed is given out again, at another birth time), nor one written in
+ * place after the task let go of its link, which moved the change time.
+ */
+function stillLaid(st: Stats, was: LaidFile): boolean {
+  if (st.ino !== was.host.ino || st.birthtimeMs !== was.host.birthtimeMs) return false
+  return st.mtimeMs === was.mtimeMs || st.ctimeMs !== st.mtimeMs
+}
+
+/** Removes from the host's `at` what the task removed from the stage's `from`: what lay there as it started, and nothing put or written there since. */
+function takeAway(from: string, at: string, laid: Laid): void {
+  const st = lstatOrAbsent(at)
+  if (st === undefined || !laid.has(from)) return
+  const was = laid.get(from)
+  if (!st.isDirectory()) {
+    if (was !== undefined && stillLaid(st, was)) rmSync(at, { force: true })
+    return
+  }
+  if (was !== undefined) return
+  // A directory's entries go only with write on itself.
+  settleMode(at, (st.mode & 0o7777) | 0o700)
+  for (const name of readdirSync(at)) takeAway(path.join(from, name), path.join(at, name), laid)
+  if (readdirSync(at).length === 0) rmdirSync(at)
+  else settleMode(at, st.mode & 0o7777)
+}
+
+/**
+ * Brings to `to` what the task changed in `from`, entry by entry, `to` itself
+ * and each folder both have kept. What the task left alone is left alone: git
+ * or a person may have replaced, added or removed files in `to` while it ran,
+ * and a `git pull` during a docs build was undone.
+ */
+function settleInto(from: string, to: string, laid: Laid): void {
   // The task may have left either read-only (`chmod 555`), and its mode is an output's.
   const mode = lstatSync(from).mode & 0o7777
   chmodSync(from, mode | 0o700)
   settleMode(to, mode | 0o700)
   const kept = new Map(readdirSync(from, { withFileTypes: true }).map((e) => [e.name, e]))
   for (const e of readdirSync(to, { withFileTypes: true })) {
+    const at = path.join(from, e.name)
     const new_ = kept.get(e.name)
-    if (new_ === undefined || new_.isDirectory() !== e.isDirectory())
-      removeStage(path.join(to, e.name))
-    else if (e.isDirectory()) {
-      settleInto(path.join(from, e.name), path.join(to, e.name))
+    if (new_ === undefined) takeAway(at, path.join(to, e.name), laid)
+    else if (new_.isDirectory() && e.isDirectory()) {
+      settleInto(at, path.join(to, e.name), laid)
       kept.delete(e.name)
+    } else if (new_.isDirectory() !== e.isDirectory()) {
+      if (new_.isDirectory() ? wroteIn(at, laid) : !asLaid(at, laid))
+        removeStage(path.join(to, e.name))
+      else kept.delete(e.name)
     }
   }
   // Over a file: atomic, and nothing at all where both are one file (the stage is hard links).
   for (const [name, e] of kept) {
     const at = path.join(from, name)
-    const held = e.isDirectory() ? lstatSync(at).mode & 0o7777 : undefined
+    if (!e.isDirectory()) {
+      if (!asLaid(at, laid)) renameSync(at, path.join(to, name))
+      continue
+    }
+    if (!wroteIn(at, laid)) continue
+    if (laidFolder(at, laid)) {
+      // The host's was removed meanwhile: only what the task wrote comes back.
+      mkdirSync(path.join(to, name))
+      settleInto(at, path.join(to, name), laid)
+      continue
+    }
+    const held = lstatSync(at).mode & 0o7777
     // A directory changes parent only with write on itself.
-    if (held !== undefined) chmodSync(at, held | 0o700)
+    chmodSync(at, held | 0o700)
     renameSync(at, path.join(to, name))
-    if (held !== undefined) chmodSync(path.join(to, name), held)
+    chmodSync(path.join(to, name), held)
   }
   settleMode(to, mode)
 }
@@ -1226,8 +1305,8 @@ function settleInto(from: string, to: string): void {
  * The host's directory stays as it was meanwhile: a concurrent task still
  * reads it, and a run killed while the task runs loses nothing (its stage is
  * swept). After the
- * task the host's directory is made to hold what the staged one does (it goes
- * when the task removed it and made none); the rest (mount points bwrap made,
+ * task the host's directory takes what the task changed in the staged one (it
+ * goes when the task removed it and made none); the rest (mount points bwrap made,
  * a stray write vx reports) goes with the stage. Returns the line and the
  * restore, which throws when a replace fails, or undefined where nothing
  * is staged.
@@ -1242,6 +1321,7 @@ export function stagedOutputs(
   const { cwd } = opts
   // Named as a restore's staging is, so a killed run's is swept (`sweepStaging`).
   const stage = path.join(stageRoot, 'tmp', `${process.pid.toString(36)}-${opts.tag}`)
+  const laid: Laid = new Map()
   const restore = (): void => {
     if (lstatOrAbsent(stage) === undefined) {
       dropStage(stage)
@@ -1255,17 +1335,25 @@ export function stagedOutputs(
       const fresh = path.join(stage, path.basename(d))
       const made = lstatOrAbsent(fresh)
       try {
-        if (made === undefined) removeStage(d)
+        if (made === undefined) {
+          if (laid.has(fresh)) takeAway(fresh, d, laid)
+          else if (lstatOrAbsent(d) !== undefined && readdirSync(d).length === 0) rmdirSync(d)
+        }
         // A link or file in its place would land on the host where the grant
         // let the task write only inside a directory.
         else if (!made.isDirectory()) replaced.push(path.basename(d))
         // The host's folder stays the folder it was: a server standing in it,
         // or a watcher of it, held the old, deleted one after a rename.
         else if (lstatOrAbsent(d)?.isDirectory() === true) {
-          settleInto(fresh, d)
+          settleInto(fresh, d, laid)
           // Made by the task, and vx's only while untouched (`sweepMadeFolders`).
           if (opts.without?.includes(d) === true) utimesSync(d, made.atime, new Date())
-        } else renameDirAcross(fresh, d)
+        } else if (!laid.has(fresh)) renameDirAcross(fresh, d)
+        else if (wroteIn(fresh, laid)) {
+          // Refused where a link or a file took its place: the task may write neither.
+          mkdirSync(d)
+          settleInto(fresh, d, laid)
+        }
       } catch {
         failed.push(d)
       }
@@ -1290,7 +1378,7 @@ export function stagedOutputs(
     holdStage(stage)
     for (const d of dirs)
       if (opts.without?.includes(d) !== true || readdirSync(d).length > 0)
-        linkTree(d, path.join(stage, path.basename(d)))
+        linkTree(d, path.join(stage, path.basename(d)), laid)
   } catch {
     rmSync(stage, { recursive: true, force: true })
     dropStage(stage)
@@ -1391,16 +1479,24 @@ function nearestVx(dir: string): string | undefined {
  * A copy of `from` at `to` whose files are hard links: no byte is copied.
  * Each directory keeps its mode, set once filled (a read-only one could
  * take nothing): the restore puts the copy on the host, and a 0700 one
- * came back at the umask's mode.
+ * came back at the umask's mode. `laid` notes what it laid, for the restore.
  */
-function linkTree(from: string, to: string): void {
+function linkTree(from: string, to: string, laid: Laid): void {
   mkdirSync(to)
+  laid.set(to, undefined)
   for (const e of readdirSync(from, { withFileTypes: true })) {
     const src = path.join(from, e.name)
     const dst = path.join(to, e.name)
-    if (e.isDirectory()) linkTree(src, dst)
-    else if (e.isSymbolicLink()) symlinkSync(readlinkSync(src), dst)
+    if (e.isDirectory()) {
+      linkTree(src, dst, laid)
+      continue
+    }
+    if (e.isSymbolicLink()) symlinkSync(readlinkSync(src), dst)
     else linkSync(src, dst)
+    const { ino, mtimeMs } = lstatSync(dst)
+    // Asked for by its own name, and after the link: overlayfs numbers one file's two names apart.
+    const host = lstatSync(src)
+    laid.set(dst, { ino, mtimeMs, host: { ino: host.ino, birthtimeMs: host.birthtimeMs } })
   }
   chmodSync(to, statSync(from).mode & 0o7777)
 }
