@@ -62,7 +62,7 @@ export interface WorkerSpawn {
   readonly workspaceRoot: string
   /** The commit of the tracked files as the run saw them at its start, whose tree a worker must check out. */
   readonly commit: string
-  /** The commit this checkout is on, for a CI's workers to fetch, when tracked files changed since (absent: `commit`). */
+  /** The commit this checkout is on, when tracked files changed since (absent: `commit`): what a CI's workers fetch, and what a worker's `HEAD` names. */
   readonly head?: string
   /**
    * The run's cache directory, absolute, when the workspace names one

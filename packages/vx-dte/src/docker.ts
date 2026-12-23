@@ -79,6 +79,9 @@ export function docker(options: DockerOptions): DteAdapter {
         origin === '' ? 'git remote remove origin' : `git remote set-url origin ${quote(origin)}`,
         `git fetch -q --upload-pack='git -c uploadpack.allowAnySHA1InWant=true upload-pack' /src ${sha}`,
         `git checkout -q --detach ${sha}`,
+        // The snapshot's commit is no one's: a task that reads the commit id
+        // gets the checkout's own, with the changed files showing as changed.
+        ...(a.head === undefined ? [] : [`git reset -q --soft ${a.head}`]),
         `cd ${quote(rel)}`,
         // On stderr, which names why a container failed: pnpm prints an install's error on stdout.
         ...(options.prepare === undefined ? [] : ['{', options.prepare, '} >&2']),
