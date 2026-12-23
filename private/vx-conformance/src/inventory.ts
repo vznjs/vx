@@ -1369,6 +1369,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'run-lock',
     'run-lock-e2e',
     'run-lock-fs',
+    'run-lock-no-wait.unsafe',
     'run-lock-owner',
     'run-lock-recycled.unsafe',
     'run-option-shapes',

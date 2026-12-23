@@ -368,7 +368,11 @@ is a link or another owner's is refused and the run goes on unlocked,
 since a lock in the shared directory was anyone's to plant, L-47),
 keyed by the resolved workspace root (`--cache-dir` does not
 make two runs strangers; a read-only checkout can take it; two
-processes whose `TMPDIR` differs hold two locks, item 970), and is a
+processes whose `TMPDIR` differs hold two locks, item 970, and meet at the
+second hold: SQLite's lock on `.vx/tmp/run.lock`, whose holder `run.pid`
+beside it names; a disk that refuses every lock, or an SMB share where
+SQLite's own second lock is refused, has no other holder to wait for,
+`tests/run-lock-no-wait.unsafe.test.ts`), and is a
 directory HELD exactly while it is not empty. Its one entry,
 `h-<pid>-<start>-<n>`, names the holder and is unique to that taking.
 The lock is built beside its name and renamed onto it, which succeeds
@@ -413,7 +417,9 @@ start time unchanged, and the next run waited for the reaper, or for
 good. A process inside a task of the run that holds the lock
 (`VX_RUN_WORKSPACE` names the same lock) is refused rather than left
 to wait for its own parent: `vx cache clean` in a task waited for good
-(X-104). The start time is read once per process for its entry, and
+(X-104). A task that hands on none of vx's variables (`env -i`, `sudo`) is
+known by its processes: the holder is above this one, by way of the process
+group each task gets, and the vx is refused the same way. The start time is read once per process for its entry, and
 `/proc/<pid>/stat` once per poll while waiting; elsewhere, where it
 would cost a `ps` spawn per run, and under a procfs mounted for another
 pid namespace (`util/procfs.ts`), the lock trusts the pid
