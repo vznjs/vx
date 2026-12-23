@@ -34,6 +34,10 @@ const HEADER = /^(\w+)(?:\(([^)]*)\))?!?: (.+?)(?: \(#\d+\))?$/
  * same PR.
  */
 export const STEPS: Readonly<Record<string, { title?: string; steps: string }>> = {
+  'fix(cache)!: keep every edit and build in the cache right': {
+    steps:
+      'A build that adds to a committed file adds to it once more on that first run: `git checkout` the file first.',
+  },
   'fix(vx-dte)!: end a distributed run as a run here ends': {
     title: 'Fail a CI job that is set to distribute and cannot',
     steps: 'To let a job distribute, add `permissions: id-token: write` to it.',
