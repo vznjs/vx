@@ -37,7 +37,7 @@ async function save(cache: Cache, hash: string): Promise<string> {
     entry: { taskId: 'a#build', command: 'build', durationMs: 1, stdout: '' },
   })
   await Bun.sleep(20)
-  cache.memo.recordOutputStamps(hash, project, root)
+  void cache.memo.recordOutputStamps(hash, project, root)
   return path.join(store, `${hash}.tree`, 'dist', 'out')
 }
 

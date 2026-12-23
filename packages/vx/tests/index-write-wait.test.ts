@@ -135,7 +135,7 @@ it("a hit's output stamps wait for another process's write lock", async () => {
       outputFiles: [path.join(projectDir, 'dist', 'out.txt')],
       entry: { taskId: 'p#build', command: 'build', durationMs: 1, stdout: '' },
     })
-    cache.memo.recordOutputStamps('k', projectDir, dir)
+    void cache.memo.recordOutputStamps('k', projectDir, dir)
     // The read that lands pending stamps (`loadOutputDirsBatch` flushes them).
     await whileHeld(() => cache.memo.loadOutputDirsBatch(['k']))
     const st = await stat(path.join(projectDir, 'dist', 'out.txt'))

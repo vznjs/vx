@@ -724,7 +724,7 @@ it('a restore takes away a file another entry of the task left that this one doe
   const app = path.join(here.root, 'app')
   await here.artifacts.restore(KEY, task(here.root))
   // As the run's save of the task here stamps it.
-  here.local.memo.recordOutputStamps(KEY, app, here.root)
+  void here.local.memo.recordOutputStamps(KEY, app, here.root)
   await writeFile(path.join(app, 'dist', 'post', 'z'), 'not an entry file')
   await here.artifacts.restore(K2, task(here.root))
   expect(await readFile(path.join(app, 'dist', 'post', 'y'), 'utf8')).toBe('y2')

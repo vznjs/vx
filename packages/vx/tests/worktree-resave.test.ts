@@ -38,7 +38,7 @@ async function stampedAfter(ours: Record<string, string>, theirs: Record<string,
   try {
     await save(one, 'one', ours, new Date('2026-01-02T03:04:05.123Z'))
     await save(two, 'two', theirs, new Date('2026-01-02T03:04:06.456Z'))
-    one.memo.recordOutputStamps('shared-key', path.join(root, 'one'), root)
+    void one.memo.recordOutputStamps('shared-key', path.join(root, 'one'), root)
     await one.memo.settleResaved('shared-key', path.join(root, 'one'), root)
     const rows = one.memo.stampedRowsOf('shared-key') ?? []
     return rows.map((r) => [r.path, r.ino !== undefined])

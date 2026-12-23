@@ -84,7 +84,7 @@ it('a stray written while a hit walks its outputs is not snapshotted as the entr
     outputFiles: [out],
     entry: { taskId: 'proj#build', command: 'x', durationMs: 1, stdout: '' },
   })
-  b.cache.memo.recordOutputStamps(hash, b.dir, b.root)
+  void b.cache.memo.recordOutputStamps(hash, b.dir, b.root)
   const old = new Date(Math.floor(Date.now() / 2000) * 2000 - 4000)
   utimesSync(path.join(b.dir, 'dist'), old, old)
   // The first hit has no snapshot: it walks, finds the set, stats the file.

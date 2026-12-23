@@ -1665,7 +1665,7 @@ describe('execute-task — what restoreHit reads and records', () => {
       outputFiles: [out()],
       entry: { taskId: 'proj#build', command: 'x', durationMs: 1, stdout: '' },
     })
-    b.cache.memo.recordOutputStamps(hash, b.dir, b.root)
+    void b.cache.memo.recordOutputStamps(hash, b.dir, b.root)
     const hit = await b.cache.get(hash)
     if (hit === null) throw new Error('fixture: seeded entry did not read back')
     return hit

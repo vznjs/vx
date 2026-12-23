@@ -186,13 +186,13 @@ describe('Cache.recordOutputDirs / outputDirsCurrent', () => {
       ino: cache.memo.loadOutputFilesBatch(['h1']).get('h1')![0]!.ino ?? null,
     })
     w('dist/a.js', 'changed and longer')
-    cache.memo.recordOutputStamps('h1', proj, root)
+    void cache.memo.recordOutputStamps('h1', proj, root)
     expect(stamped().ino).toBeNull()
     // CONTROL: the saved bytes back, same size and mtime as the row: stamped.
     w('dist/a.js', 'x')
     const r = cache.memo.loadOutputFilesBatch(['h1']).get('h1')![0]!
     utimesSync(path.join(proj, 'dist/a.js'), new Date(r.mtimeMs), new Date(r.mtimeMs))
-    cache.memo.recordOutputStamps('h1', proj, root)
+    void cache.memo.recordOutputStamps('h1', proj, root)
     expect(stamped().ino).not.toBeNull()
   })
 
@@ -206,7 +206,7 @@ describe('Cache.recordOutputDirs / outputDirsCurrent', () => {
         entry: { taskId: 'p#build', command: 'x', durationMs: 1, stdout: '' },
       })
     // CONTROL: the file as saved is stamped, and the stamp is read pending.
-    cache.memo.recordOutputStamps('h1', proj, root)
+    void cache.memo.recordOutputStamps('h1', proj, root)
     expect(stamped()).not.toBeNull()
     await save()
     expect(stamped()).toBeNull()
@@ -412,7 +412,7 @@ describe('Cache.recordOutputDirs / outputDirsCurrent', () => {
 
   it('a file row is current only while the file is there with its recorded size', async () => {
     // Stamped as the miss path does after a save (item 886).
-    cache.memo.recordOutputStamps('h1', proj, proj)
+    void cache.memo.recordOutputStamps('h1', proj, proj)
     const files = cache.memo.loadOutputFilesBatch(['h1']).get('h1')!
     expect(await cache.memo.isOutputsCurrent(proj, files)).toBe(true)
     // A different size under a forged identical mtime is not current (the
