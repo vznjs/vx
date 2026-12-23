@@ -183,24 +183,72 @@ async function asksThatHit(
       }
     }
     if (!holds || late.size === 0) continue
-    const under = below(nodes, [...late.keys()])
-    const waitsOn = new Set<string>()
-    const above = new Set(group)
-    for (const n of under.values()) {
-      if (n.deps.some((d) => above.has(d))) above.add(n.id)
-      if (late.has(n.id) || isGroupTask(n) || n.config.exec?.persistent !== undefined) continue
-      waitsOn.add(n.id)
-    }
-    // Held for a task that waits for it, it would wait for good.
-    if ([...waitsOn].some((id) => above.has(id))) continue
-    asks.push({ servers: group, dependants: [...late.values()], under, waitsOn })
+    const ask = askOf(nodes, group, [...late.values()])
+    if (ask !== undefined) asks.push(ask)
   }
 
   const hit: Ask[] = []
-  for (const ask of asks)
+  for (const ask of joined(nodes, asks))
     // What fails here is said by the task whose key asks it again.
     if (await hitsAsItStands(args, cache, ask).catch(() => false)) hit.push(ask)
   return hit
+}
+
+/** `servers` held for `dependants`, or undefined where a task they are held for waits for one. */
+function askOf(
+  nodes: ReadonlyMap<string, TaskNode>,
+  servers: string[],
+  dependants: TaskNode[],
+): Ask | undefined {
+  const late = new Set(dependants.map((d) => d.id))
+  const under = below(nodes, [...late])
+  const waitsOn = new Set<string>()
+  const above = new Set(servers)
+  for (const n of under.values()) {
+    if (n.deps.some((d) => above.has(d))) above.add(n.id)
+    if (late.has(n.id) || isGroupTask(n) || n.config.exec?.persistent !== undefined) continue
+    // Held for it, the server would wait for good.
+    if (above.has(n.id)) return undefined
+    waitsOn.add(n.id)
+  }
+  return { servers, dependants, under, waitsOn }
+}
+
+/**
+ * `asks`, those held for each other's dependants as one: apart, each waited for
+ * a task that needs the other's server, and the run never ended.
+ */
+function joined(nodes: ReadonlyMap<string, TaskNode>, asks: readonly Ask[]): Ask[] {
+  if (asks.length < 2) return [...asks]
+  const askOfDependant = new Map(asks.flatMap((a) => a.dependants.map((d) => [d.id, a])))
+  const waitsFor = new Map(
+    asks.map((ask) => {
+      const others = new Set([ask])
+      for (const a of others)
+        for (const id of a.waitsOn) {
+          const other = askOfDependant.get(id)
+          if (other !== undefined) others.add(other)
+        }
+      return [ask, others]
+    }),
+  )
+  const out: Ask[] = []
+  const done = new Set<Ask>()
+  for (const ask of asks) {
+    if (done.has(ask)) continue
+    const ring = [...waitsFor.get(ask)!].filter((a) => waitsFor.get(a)!.has(ask))
+    for (const a of ring) done.add(a)
+    const one =
+      ring.length === 1
+        ? ask
+        : askOf(
+            nodes,
+            ring.flatMap((a) => a.servers),
+            ring.flatMap((a) => a.dependants),
+          )
+    if (one !== undefined) out.push(one)
+  }
+  return out
 }
 
 /** The servers of `idle` that `n` waits for, directly or behind groups and one another. */

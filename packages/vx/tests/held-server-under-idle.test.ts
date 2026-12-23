@@ -221,3 +221,54 @@ describe('a server whose only test replays is not started, and the plan says so'
     30_000,
   )
 })
+
+// Each service's server was held for the other's test, which waited for it:
+// from the second run on, a green workspace ended on "can never settle".
+it('two services whose cached tests need each other’s server', async () => {
+  const fixture = await makeWorkspace('vx-held-crossed-')
+  const abort = new AbortController()
+  try {
+    for (const [a, b] of [
+      ['users', 'orders'],
+      ['orders', 'users'],
+    ] as const) {
+      await addProject(
+        fixture.root,
+        `${a}-api`,
+        `export default { tasks: { serve: { exec: { command: 'echo READY; exec sleep 30', persistent: { readyWhen: 'READY' } }, inputs: { files: ['a'] } } } }`,
+      )
+      const cached = `exec: { command: 'true' }, inputs: { files: ['a'] }, outputs: { files: [] }, cache: true`
+      await addProject(
+        fixture.root,
+        `${a}-tests`,
+        `export default { tasks: {
+          gen: { exec: { command: 'true' }, inputs: { files: ['a'] } },
+          test: { dependsOn: ['gen', '${a}-api#serve'], ${cached} },
+          e2e: { dependsOn: ['test', '${b}-api#serve'], ${cached} },
+        } }`,
+      )
+    }
+    const go = () =>
+      run({
+        cwd: fixture.root,
+        tasks: ['e2e'],
+        log: silentLogger(fixture),
+        signal: abort.signal,
+      })
+    expect((await go()).ok).toBe(true)
+    const again = await within(8_000, go())
+    if (typeof again === 'string') throw new Error(again)
+    expect(again.ok).toBe(true)
+    expect(again.outcomes.map((o) => `${o.node.taskName} ${o.status}`).sort()).toEqual([
+      'e2e cache-hit',
+      'e2e cache-hit',
+      'gen success',
+      'gen success',
+      'test cache-hit',
+      'test cache-hit',
+    ])
+  } finally {
+    abort.abort()
+    await rm(fixture.root, { recursive: true, force: true })
+  }
+}, 30_000)
