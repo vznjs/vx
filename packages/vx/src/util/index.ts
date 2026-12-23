@@ -150,7 +150,15 @@ export {
   taskEnvSource,
   withoutWorkspaceBins,
 } from './essential-env.js'
-export { gitEnv, helperEnv, hideEnvFromTasks } from './hide-env.js'
+export {
+  gitEnv,
+  LOCAL_REPO_ENV,
+  helperEnv,
+  hideEnvFromTasks,
+  noteTaskStart,
+  originGitEnv,
+  outsideRepoEnv,
+} from './hide-env.js'
 export {
   checkIgnore,
   checkIgnoreSync,

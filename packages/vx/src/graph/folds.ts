@@ -306,3 +306,38 @@ function foldUnit(node: TaskNode): string {
   const members = [...keyedDeps(node), ...(node.excludedUpstream ?? []).map((u) => u.node.id)]
   return `group|${JSON.stringify(keysSorted(node.config))}|${members.sort().join('|')}`
 }
+
+/**
+ * Whether one task's key folds another's, however deep. The edges are turned
+ * round once, and each task asked about is walked from once.
+ */
+export function foldReach(
+  nodes: ReadonlyMap<string, TaskNode>,
+): (task: string, dep: string) => boolean {
+  let above: Map<string, string[]> | undefined
+  const reached = new Map<string, ReadonlySet<string>>()
+  return (task, dep) => {
+    let set = reached.get(dep)
+    if (set === undefined) {
+      if (above === undefined) {
+        above = new Map()
+        for (const node of nodes.values())
+          for (const { node: d } of foldedDeps(node, (id) => nodes.get(id)!)) {
+            const list = above.get(d.id)
+            if (list === undefined) above.set(d.id, [node.id])
+            else list.push(node.id)
+          }
+      }
+      const found = new Set<string>()
+      const stack = [dep]
+      while (stack.length > 0)
+        for (const up of above.get(stack.pop()!) ?? [])
+          if (!found.has(up)) {
+            found.add(up)
+            stack.push(up)
+          }
+      reached.set(dep, (set = found))
+    }
+    return set.has(task)
+  }
+}

@@ -42,6 +42,17 @@ describe('expandNxInputs', () => {
     ])
   })
 
+  // A probe sees none of the shell's own variables, so `echo $API_URL` printed
+  // nothing: the task built without the value and replayed for every other.
+  it('a variable a runtime command names is an env input', () => {
+    const got = inputs([
+      { runtime: 'echo $API_URL "${MODE:-dev}" $API_URL' },
+      { runtime: 'cat $HOME/.toolver' },
+      { env: 'MODE' },
+    ])
+    expect(got.envNames).toEqual(['API_URL', 'MODE'])
+  })
+
   // Nx keys a runtime command's stdout and stderr and runs on whatever it
   // exits (`hash_runtime.rs`); vx's probe failed the task on a non-zero
   // exit, so `git describe` in a repo with no tags stopped every run. The

@@ -34,6 +34,8 @@ import {
   executablePath,
   gitCaseArgs,
   gitEnv,
+  LOCAL_REPO_ENV,
+  outsideRepoEnv,
   gitFailure,
   gitSpawnRefusal,
   ignoreCaseLies,
@@ -1798,7 +1800,7 @@ function expandNestedRepos(
     }
     let inner
     try {
-      inner = runGitLsFiles(abs, nestedRepoEnv())
+      inner = runGitLsFiles(abs, outsideRepoEnv())
     } catch {
       // A `.git` git cannot open (a submodule's file naming a lost
       // `.git/modules` entry) answers as no `.git` does: by a walk. It
@@ -1813,37 +1815,7 @@ function expandNestedRepos(
 }
 
 /**
- * Variables that name the repository git works on (git's `local_repo_env`),
- * which a nested repository's git must not inherit. A pre-commit hook runs
- * vx with `GIT_INDEX_FILE` or `GIT_DIR` naming the OUTER repository, and
- * the nested listing read the outer index: a file the nested repository
- * tracks under an ignore rule fell out of the inputs, a stale hit. git
- * clears the same list for a submodule's commands; config variables stay.
- */
-const LOCAL_REPO_ENV = new Set([
-  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
-  'GIT_COMMON_DIR',
-  'GIT_DIR',
-  'GIT_GRAFT_FILE',
-  'GIT_IMPLICIT_WORK_TREE',
-  'GIT_INDEX_FILE',
-  'GIT_INTERNAL_SUPER_PREFIX',
-  'GIT_NO_REPLACE_OBJECTS',
-  'GIT_OBJECT_DIRECTORY',
-  'GIT_PREFIX',
-  'GIT_REPLACE_REF_BASE',
-  'GIT_SHALLOW_FILE',
-  'GIT_WORK_TREE',
-])
-
-function nestedRepoEnv(): Record<string, string> {
-  const env = gitEnv()
-  for (const name of LOCAL_REPO_ENV) delete env[name]
-  return env
-}
-
-/**
- * The environment a listing of `dir` runs in: `nestedRepoEnv` when a
+ * The environment a listing of `dir` runs in: `outsideRepoEnv` when a
  * location variable is set and `dir` sits in a repository nested below
  * `workspaceRoot` (a `.git` at it or between), whose git must not read the
  * workspace repository's index; git's own environment otherwise.
@@ -1851,7 +1823,7 @@ function nestedRepoEnv(): Record<string, string> {
 export function listingEnv(dir: string, workspaceRoot: string): Record<string, string> {
   if (![...LOCAL_REPO_ENV].some((name) => process.env[name] !== undefined)) return gitEnv()
   for (let at = dir; at !== workspaceRoot && at.startsWith(workspaceRoot); at = path.dirname(at)) {
-    if (existsSync(path.join(at, '.git'))) return nestedRepoEnv()
+    if (existsSync(path.join(at, '.git'))) return outsideRepoEnv()
     if (path.dirname(at) === at) break
   }
   return gitEnv()

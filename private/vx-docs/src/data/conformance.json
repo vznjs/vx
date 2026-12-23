@@ -1295,19 +1295,19 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 2064,
-        "can": 2064,
-        "of": 2133
+        "pass": 2068,
+        "can": 2068,
+        "of": 2137
       },
       "correctness": {
-        "pass": 1719,
-        "can": 1719,
-        "of": 1780
+        "pass": 1722,
+        "can": 1722,
+        "of": 1783
       },
       "efficiency": {
-        "pass": 345,
-        "can": 345,
-        "of": 353
+        "pass": 346,
+        "can": 346,
+        "of": 354
       },
       "graph": {
         "pass": 289,
@@ -1320,14 +1320,14 @@
         "of": 156
       },
       "affected": {
-        "pass": 206,
-        "can": 206,
-        "of": 206
+        "pass": 209,
+        "can": 209,
+        "of": 209
       },
       "cache": {
-        "pass": 134,
-        "can": 134,
-        "of": 157
+        "pass": 135,
+        "can": 135,
+        "of": 158
       },
       "inputs": {
         "pass": 493,
@@ -1362,19 +1362,19 @@
     },
     "turbo": {
       "all": {
-        "pass": 1371,
-        "can": 1795,
-        "of": 2133
+        "pass": 1372,
+        "can": 1799,
+        "of": 2137
       },
       "correctness": {
         "pass": 1121,
-        "can": 1461,
-        "of": 1780
+        "can": 1464,
+        "of": 1783
       },
       "efficiency": {
-        "pass": 250,
-        "can": 334,
-        "of": 353
+        "pass": 251,
+        "can": 335,
+        "of": 354
       },
       "graph": {
         "pass": 190,
@@ -1388,13 +1388,13 @@
       },
       "affected": {
         "pass": 158,
-        "can": 203,
-        "of": 206
+        "can": 206,
+        "of": 209
       },
       "cache": {
-        "pass": 95,
-        "can": 129,
-        "of": 157
+        "pass": 96,
+        "can": 130,
+        "of": 158
       },
       "inputs": {
         "pass": 353,
@@ -1429,19 +1429,19 @@
     },
     "nx": {
       "all": {
-        "pass": 1405,
-        "can": 1842,
-        "of": 2133
+        "pass": 1406,
+        "can": 1846,
+        "of": 2137
       },
       "correctness": {
         "pass": 1122,
-        "can": 1497,
-        "of": 1780
+        "can": 1500,
+        "of": 1783
       },
       "efficiency": {
-        "pass": 283,
-        "can": 345,
-        "of": 353
+        "pass": 284,
+        "can": 346,
+        "of": 354
       },
       "graph": {
         "pass": 229,
@@ -1455,13 +1455,13 @@
       },
       "affected": {
         "pass": 149,
-        "can": 205,
-        "of": 206
+        "can": 208,
+        "of": 209
       },
       "cache": {
-        "pass": 89,
-        "can": 125,
-        "of": 157
+        "pass": 90,
+        "can": 126,
+        "of": 158
       },
       "inputs": {
         "pass": 367,
@@ -1496,19 +1496,19 @@
     },
     "vite-task": {
       "all": {
-        "pass": 998,
-        "can": 1373,
-        "of": 2133
+        "pass": 999,
+        "can": 1374,
+        "of": 2137
       },
       "correctness": {
         "pass": 838,
         "can": 1154,
-        "of": 1780
+        "of": 1783
       },
       "efficiency": {
-        "pass": 160,
-        "can": 219,
-        "of": 353
+        "pass": 161,
+        "can": 220,
+        "of": 354
       },
       "graph": {
         "pass": 173,
@@ -1523,12 +1523,12 @@
       "affected": {
         "pass": 0,
         "can": 0,
-        "of": 206
+        "of": 209
       },
       "cache": {
-        "pass": 77,
-        "can": 104,
-        "of": 157
+        "pass": 78,
+        "can": 105,
+        "of": 158
       },
       "inputs": {
         "pass": 320,
@@ -1565,17 +1565,17 @@
       "all": {
         "pass": 1092,
         "can": 1397,
-        "of": 2133
+        "of": 2137
       },
       "correctness": {
         "pass": 941,
         "can": 1204,
-        "of": 1780
+        "of": 1783
       },
       "efficiency": {
         "pass": 151,
         "can": 193,
-        "of": 353
+        "of": 354
       },
       "graph": {
         "pass": 102,
@@ -1590,12 +1590,12 @@
       "affected": {
         "pass": 0,
         "can": 0,
-        "of": 206
+        "of": 209
       },
       "cache": {
         "pass": 86,
         "can": 121,
-        "of": 157
+        "of": 158
       },
       "inputs": {
         "pass": 354,
@@ -1630,19 +1630,19 @@
     },
     "moon": {
       "all": {
-        "pass": 1242,
-        "can": 1705,
-        "of": 2133
+        "pass": 1244,
+        "can": 1709,
+        "of": 2137
       },
       "correctness": {
-        "pass": 991,
-        "can": 1405,
-        "of": 1780
+        "pass": 992,
+        "can": 1408,
+        "of": 1783
       },
       "efficiency": {
-        "pass": 251,
-        "can": 300,
-        "of": 353
+        "pass": 252,
+        "can": 301,
+        "of": 354
       },
       "graph": {
         "pass": 180,
@@ -1655,14 +1655,14 @@
         "of": 156
       },
       "affected": {
-        "pass": 160,
-        "can": 204,
-        "of": 206
+        "pass": 161,
+        "can": 207,
+        "of": 209
       },
       "cache": {
-        "pass": 95,
-        "can": 131,
-        "of": 157
+        "pass": 96,
+        "can": 132,
+        "of": 158
       },
       "inputs": {
         "pass": 356,
@@ -22543,6 +22543,39 @@
       }
     },
     {
+      "id": "cache/file-dir-dependency-built-by-a-task-is-saved",
+      "ref": "g2w67b",
+      "category": "cache",
+      "kind": "efficiency",
+      "severity": "major",
+      "title": "A run that builds a local directory dependency saves its results",
+      "why": "A Rust or codegen package often writes the folder another package depends on with `file:`. The task that uses it waits for the task that builds it, so its key already says what the folder is built from. A tool that takes the folder’s own files for a changed install throws the results away, and a fresh CI machine never gets a hit.",
+      "from": [
+        "extra-moved-mid-run"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "pass"
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "Nix reads no package.json or lockfile and installs nothing into node_modules: what a build depends on is written in Nix."
+        },
+        "moon": {
+          "status": "pass"
+        }
+      }
+    },
+    {
       "id": "inputs/file-dir-dependency-own-node-modules-ignored",
       "ref": "a6icct",
       "category": "inputs",
@@ -31509,6 +31542,46 @@
       }
     },
     {
+      "id": "affected/edit-behind-ignored-link",
+      "ref": "exnt5h",
+      "category": "affected",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "An edit behind an input link git ignores selects its project",
+      "why": "A setup script may put a link in a package, and git ignores the link. The task names it as an input, so its result depends on the file behind it. git lists no such link, but the file it points at is tracked and changed. Judging by git’s list alone skips the project after an edit that changes its result.",
+      "from": [
+        "affected-linked-inputs"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 3,
+          "detail": "did not run b#test"
+        },
+        "nx": {
+          "status": "fail",
+          "step": 3,
+          "detail": "did not run b#test"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task does not select tasks by what git says changed."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build builds the attributes it is named: no git change selects them."
+        },
+        "moon": {
+          "status": "fail",
+          "step": 3,
+          "detail": "did not run b#test"
+        }
+      }
+    },
+    {
       "id": "affected/unchanged-link-target",
       "ref": "o1kpy4",
       "category": "affected",
@@ -31739,6 +31812,44 @@
         "nx": {
           "status": "fail",
           "step": 3,
+          "detail": "did not run sub#test"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task does not select tasks by what git says changed."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build builds the attributes it is named: no git change selects them."
+        },
+        "moon": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "affected/untracked-in-submodule-hidden-by-git",
+      "ref": "4mc4wj",
+      "category": "affected",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "A new file in a submodule project selects it though git is set to hide untracked files",
+      "why": "Some users set `status.showUntrackedFiles=no` to quiet `git status` in a large repository. The new file is still an input of the project’s tasks. git then reports the submodule as clean, and a tool that takes its word skips the project, so the new file goes untested.",
+      "from": [
+        "affected-submodule"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 5,
+          "detail": "did not run sub#test"
+        },
+        "nx": {
+          "status": "fail",
+          "step": 5,
           "detail": "did not run sub#test"
         },
         "vite-task": {
@@ -32571,6 +32682,46 @@
         },
         "moon": {
           "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "affected/workspace-glob-takes-in-nested-project",
+      "ref": "ti1ep5",
+      "category": "affected",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "A wider workspace glob that makes a nested package a project selects the one around it",
+      "why": "The nested package’s files were there before, and the project around it read them. Once the workspace list takes the package in, those files are its own and the outer project reads less. No file in either one changed, so a tool that looks only at changed files skips the outer project though its inputs shrank.",
+      "from": [
+        "affected-discover-stage"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 4,
+          "detail": "did not run a#test"
+        },
+        "nx": {
+          "status": "fail",
+          "step": 4,
+          "detail": "ran b#test, expected it replayed or left out"
+        },
+        "vite-task": {
+          "status": "n/a",
+          "detail": "Vite Task does not select tasks by what git says changed."
+        },
+        "nix": {
+          "status": "n/a",
+          "detail": "nix-build builds the attributes it is named: no git change selects them. Nix reads no package.json or lockfile and installs nothing into node_modules: what a build depends on is written in Nix."
+        },
+        "moon": {
+          "status": "fail",
+          "step": 4,
+          "detail": "did not run a#test"
         }
       }
     },

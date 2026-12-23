@@ -1,6 +1,7 @@
 // `--affected=mian` with the VPN off: git waited two minutes for origin and
 // vx said nothing, or waited for ever behind an origin that never answers.
 import { expect, it } from 'bun:test'
+import { waitForDead } from './helpers/alive.js'
 import { onNotice } from '../src/util/index.js'
 import { askOrigin, whileLocked } from '../src/workspace/origin-wait.js'
 
@@ -23,6 +24,18 @@ it('says what it waits for, and gives up on an origin that says nothing', async 
   } finally {
     back()
   }
+})
+
+// git's transport helper outlived the git vx gave up on, waiting on origin.
+it('leaves no program running that the silent command started', async () => {
+  const proc = Bun.spawn({
+    cmd: ['sh', '-c', '(sleep 31 & echo $! >&3; wait) & echo $! >&3; wait'],
+    stdio: ['ignore', 'ignore', 'pipe', 'pipe'],
+  })
+  await askOrigin(proc, 'x', { sayAfterMs: 60_000, silentMs: 500 })
+  const pids = (await Bun.file(proc.stdio[3] as number).text()).trim().split('\n').map(Number)
+  expect(pids).toHaveLength(2)
+  for (const pid of pids) expect(await waitForDead(pid, 5_000)).toBe(true)
 })
 
 it('CONTROL: waits on while origin still answers, and says nothing of a quick one', async () => {

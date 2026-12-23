@@ -11,6 +11,7 @@ export {
 export {
   type FoldCandidate,
   foldedDeps,
+  foldReach,
   isGroupTask,
   keyedDeps,
   refuseFiltersThroughGroups,
@@ -66,6 +67,7 @@ export {
   markOutsideAdditions,
   markSurfacedDeps,
   outputCovers,
+  leavingTasks,
   outputsOverlap,
   outputTakenBack,
   type TaskNode,

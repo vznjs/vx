@@ -315,6 +315,7 @@ async function mapAll(
   )
   // Only a mapping the kept one no longer holds loads the mapper.
   const { mapTurboWorkspace } = require('./turbo-map.js') as typeof TurboMap
+  const byDir = new Map(metas.map((m) => [m.dir, m]))
   const mapped = await mapTurboWorkspace(root, metas, {
     // Inline: the values themselves.
     splice: (_kind, values) => values,
@@ -326,7 +327,7 @@ async function mapAll(
     buildInfo: (rel, command) => tscBuildInfo(read, path.join(root, rel), command),
     ownBuildInfo: (rel) => ownBuildInfo(read, path.join(root, rel)),
     tscReach: (rel, command) => {
-      const meta = metas.find((m) => m.dir === path.join(root, rel))
+      const meta = byDir.get(path.join(root, rel))
       return meta === undefined ? null : undeclaredTscTodo(read, meta, metas, command, root)
     },
   })

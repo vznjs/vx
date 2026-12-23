@@ -117,6 +117,28 @@ export function gitEnv(): Record<string, string> {
   return env
 }
 
+let taskStarted = false
+
+/** The exec layer's word that a task runs from now on (`originGitEnv`). */
+export function noteTaskStart(): void {
+  taskStarted = true
+}
+
+/**
+ * The env for a `git` that may ask origin or run a filter: what this shell's
+ * own git gets, so a proxy, an ssh agent or a token variable reaches it. Only
+ * before this vx started a task: beside one, `gitEnv` alone (a task could read
+ * the rest). It never prompts.
+ */
+export function originGitEnv(): Record<string, string> {
+  const env: Record<string, string> = {}
+  if (!taskStarted) {
+    for (const [name, value] of Object.entries(process.env))
+      if (value !== undefined && !/^(?:GIT_|LC_|LANGUAGE$)/.test(name)) env[name] = value
+  }
+  return { ...env, ...gitEnv(), GIT_TERMINAL_PROMPT: '0' }
+}
+
 const rediscovered = new Map<string, boolean>()
 
 /**
@@ -148,4 +170,35 @@ function rediscovers(gitDir: string): boolean {
     rediscovered.set(key, hit)
   }
   return hit
+}
+
+/**
+ * Variables that name the repository git works on (git's `local_repo_env`),
+ * which a nested repository's git must not inherit. A pre-commit hook runs
+ * vx with `GIT_INDEX_FILE` or `GIT_DIR` naming the OUTER repository, and
+ * the nested listing read the outer index: a file the nested repository
+ * tracks under an ignore rule fell out of the inputs, a stale hit. git
+ * clears the same list for a submodule's commands; config variables stay.
+ */
+export const LOCAL_REPO_ENV = new Set([
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_COMMON_DIR',
+  'GIT_DIR',
+  'GIT_GRAFT_FILE',
+  'GIT_IMPLICIT_WORK_TREE',
+  'GIT_INDEX_FILE',
+  'GIT_INTERNAL_SUPER_PREFIX',
+  'GIT_NO_REPLACE_OBJECTS',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_PREFIX',
+  'GIT_REPLACE_REF_BASE',
+  'GIT_SHALLOW_FILE',
+  'GIT_WORK_TREE',
+])
+
+/** `gitEnv` for a git that works in another repository than vx's own. */
+export function outsideRepoEnv(): Record<string, string> {
+  const env = gitEnv()
+  for (const name of LOCAL_REPO_ENV) delete env[name]
+  return env
 }

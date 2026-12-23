@@ -266,6 +266,44 @@ describe('a full clone that fetched one branch', () => {
     return to
   }
 
+  // git got only the variables a task gets: a proxy, an ssh agent or a token
+  // the user's own `git fetch` reads was missing, and the fetch failed.
+  it("reaches origin with the shell's own variables", async () => {
+    const asked = new Set<string | null>()
+    const server = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch: (req) => {
+        asked.add(req.headers.get('authorization'))
+        return new Response('', { status: 401, headers: { 'www-authenticate': 'Basic' } })
+      },
+    })
+    try {
+      const root = await single('feat')
+      const g = gitIn(root)
+      g('remote', 'set-url', 'origin', `http://127.0.0.1:${server.port}/r.git`)
+      g(
+        'config',
+        'credential.helper',
+        '!f() { echo username=u; echo "password=$TEST_GIT_TOKEN"; }; f',
+      )
+      // A process of its own: once one started a task, vx's git gets less.
+      const affected = path.join(import.meta.dir, '../src/workspace/affected.ts')
+      await Bun.spawn(
+        [
+          process.execPath,
+          '-e',
+          `import { defaultAffectedBase } from ${JSON.stringify(affected)}
+await defaultAffectedBase(${JSON.stringify(root)}, undefined).catch(() => {})`,
+        ],
+        { env: { ...process.env, TEST_GIT_TOKEN: 't0ken' }, stdout: 'ignore', stderr: 'ignore' },
+      ).exited
+      expect([...asked]).toContain(`Basic ${btoa('u:t0ken')}`)
+    } finally {
+      void server.stop(true)
+    }
+  })
+
   it("never asks for origin's credentials on the terminal", async () => {
     // An origin wanting a login: `ls-remote origin HEAD` asked "Username for
     // …" mid-run, where the fetch after it never prompts.

@@ -730,7 +730,10 @@ plus untracked files, so a new source file counts, as it does in the key.
 - In the project holding it, only the tasks whose globs reach into it
   are marked.
 - A repository's `diff.ignoreSubmodules` or `submodule.<name>.ignore`
-  does not apply: the key sees the change anyway.
+  does not apply: the key sees the change anyway. Nor does
+  `status.showUntrackedFiles`.
+- A submodule whose only change is its projects' `vx.lock.json`, which
+  `vx lock` writes, is none.
 - A file git was told not to look at (`git update-index
 --assume-unchanged` or `--skip-worktree`) counts when its bytes on disk
   differ, as the key hashes them.
@@ -742,7 +745,8 @@ plus untracked files, so a new source file counts, as it does in the key.
   git sees its stat move.
 - That holds even if its filtered bytes match the base: the key hashes
   the raw bytes, so a CRLF edit to an LF file is a change.
-- A symlinked input is its target: a link whose target changed is a change.
+- A symlinked input is its target: a link whose target changed is a change,
+  one git ignores too when an input names it without a wildcard.
 - A link to a target git cannot diff (outside the workspace, or
   ignored) is a change on every run.
 - A link to a directory selects a task whose glob may reach below it

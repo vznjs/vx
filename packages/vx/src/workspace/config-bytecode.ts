@@ -36,13 +36,14 @@ import path from 'node:path'
 import { beforeExit, memoParts, refuseForeignCacheDir, xxh3hex } from '../util/index.js'
 
 /** Bumped when what a bundle holds, or how it is checked, changes. */
-const COMPILED_VERSION = 5
+const COMPILED_VERSION = 6
 
 /** What `import.meta` becomes in a bundled file: an identifier no source spells. */
 const META = '__vxImportMeta'
 const META_FIELDS = new Set(['dir', 'dirname', 'path', 'filename', 'file', 'url', 'main'])
 const META_USE = new RegExp(`\\b${META}\\b(\\.[\\w$]+)?`, 'g')
-const COMPUTED_LOAD = /\b(?:require|import)\(\s*(?![\s'"])|\brequire\.resolve\b/
+const COMPUTED_LOAD =
+  /\b(?:require|import)\(\s*(?![\s'"])|\brequire\.resolve\b|=\s*require\s*(?:[;,)]|$)/m
 // Bun's build and transpiler inline `process.env.NODE_ENV` by default, and a
 // bundle's name folds no env: it froze the building run's value. Defined as
 // itself, it is read at run time, as the source reads it.
@@ -339,6 +340,9 @@ async function build(
               }
               if (!path.isAbsolute(to)) return undefined
               const real = realpathSync(to)
+              // A `require` may lead to another build of the package than an import does.
+              if (args.kind === 'require-call' && requireOf(args.path, from) !== to)
+                faithful = false
               if (!dynamic && !keptOut.has(packageDir(real))) {
                 bundled.add(real)
                 return { path: to }
@@ -367,6 +371,8 @@ async function build(
                   loader,
                   define: {
                     ...LIVE_NODE_ENV,
+                    // Bun's transpiler takes a browser for its target: `process.browser` read true.
+                    'process.browser': 'process.browser',
                     'import.meta': META,
                     __dirname: JSON.stringify(fileDir),
                     __filename: JSON.stringify(file),
@@ -448,6 +454,15 @@ async function build(
     try {
       rmSync(tmp, { recursive: true, force: true })
     } catch {}
+  }
+}
+
+/** Where a `require` in the folder `from` leads, null when nowhere. */
+function requireOf(spec: string, from: string): string | null {
+  try {
+    return createRequire(path.join(from, 'x.js')).resolve(spec)
+  } catch {
+    return null
   }
 }
 

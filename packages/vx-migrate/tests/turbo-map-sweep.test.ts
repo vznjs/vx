@@ -1749,7 +1749,8 @@ describe('turbo-map: `with`', () => {
       // No package has a `build` script: Turbo's no-op runs in cfg too.
       task(m, 'cfg', 'build').task,
     ]).toEqual([
-      { dependsOn: ['^build', 'build:css'] },
+      // `app#check` keys on ui's files through it, as Turbo's does.
+      { inputs: { files: ['**/*'] }, dependsOn: ['^build', 'build:css'] },
       ['build'],
       ['ui#build'],
       { dependsOn: ['^build'] },
@@ -1783,6 +1784,34 @@ describe('turbo-map: `with`', () => {
     })
   })
 
+  // Turbo's node without a script hashes its package's files all the same: an
+  // edit to `lib` replayed `app#check`, and one to a root file both.
+  describe('a task no package has a script for', () => {
+    const PKGS = {
+      lib: { scripts: { check: 'c' } },
+      app: { scripts: { check: 'c' }, dependencies: { lib: 'workspace:*' } },
+    }
+    for (const build of [{}, { dependsOn: ['^build'] }])
+      it(`keys the package's files for a \`^build\` edge, and holds it to no output: ${JSON.stringify(build)}`, async () => {
+        const m = await map(
+          {
+            tasks: { build: { ...build, outputs: ['dist/**'] }, check: { dependsOn: ['^build'] } },
+          },
+          PKGS,
+        )
+        expect(task(m, 'lib', 'build').task).toEqual({ inputs: { files: ['**/*'] }, ...build })
+      })
+
+    it('keys the root file its own `inputs` list, also where another package has the script', async () => {
+      const inputs = ['$TURBO_DEFAULT$', '$TURBO_ROOT$/tsconfig.base.json']
+      const tasks = { config: { inputs }, check: { dependsOn: ['config'] } }
+      const keyed = { files: ['**/*'], workspaceFiles: ['tsconfig.base.json'] }
+      expect(task(await map({ tasks }, PKGS), 'app', 'config').task?.['inputs']).toEqual(keyed)
+      const some = { ...PKGS, lib: { scripts: { check: 'c', config: 'x' } } }
+      expect(task(await map({ tasks }, some), 'app', 'config').task?.['inputs']).toEqual(keyed)
+    })
+  })
+
   it('a no-script group whose own edges all drop still exists for the edges that name it', async () => {
     const m = await map(
       {
@@ -1795,7 +1824,7 @@ describe('turbo-map: `with`', () => {
       { ui: { scripts: {} }, app: { scripts: { check: 'c' } } },
     )
     expect([task(m, 'ui', 'build').task, task(m, 'app', 'check').task?.['dependsOn']]).toEqual([
-      { dependsOn: [] },
+      { inputs: { files: ['**/*'] } },
       ['ui#build'],
     ])
   })
