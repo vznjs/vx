@@ -389,6 +389,24 @@ it(
   TIMEOUT,
 )
 
+it(
+  'a file only the command writes is not kept aside at each change and undo',
+  async () => {
+    await adder('', 'cat src/a.txt > out/list')
+    build()
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'built')
+    for (const v of ['b', 'c', 'd'])
+      for (const text of [v, 'a']) {
+        await Bun.write(at('src/a.txt'), `${text}\n`)
+        const said = build()
+        if (v !== 'b') expect(said).not.toContain('replaced')
+        expect(await list()).toBe(text)
+      }
+  },
+  TIMEOUT,
+)
+
 for (const [does, tidy] of [
   ['checks it out', 'git checkout -q -- out'],
   ['resets', 'git reset -q --hard'],

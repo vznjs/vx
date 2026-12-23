@@ -233,7 +233,7 @@ export function noteCommitted(
       const was = read(root, rel)
       const unwritten = was === undefined || was.left === true || left === true
       // Changed twice in a row, it may be saves still: one more pass tells.
-      const doubt = unwritten ? unsure : was.unsure === undefined ? undefined : 'new'
+      const doubt = unwritten ? unsure : was.unsure === true ? 'new' : undefined
       const note: Note = {
         at: identityOf(st),
         bytes: bytesOf(abs),
