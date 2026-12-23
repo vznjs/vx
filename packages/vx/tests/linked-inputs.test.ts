@@ -11,6 +11,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
+import { FILE_HASH_RACY_MS } from '../src/memo/index.js'
 import { behindLink, readLinksOnce, setLinkBounds } from '../src/cache/index.js'
 import { declaresInput } from '../src/cache/inputs.js'
 import type { TaskConfig } from '../src/config.js'
@@ -1329,6 +1330,8 @@ it(
     commit('one')
     const file = path.join(fs.realpathSync(root), 'shared', 'y.txt')
     const calls: string[] = []
+    // A file written a moment ago is read again on purpose.
+    await Bun.sleep(FILE_HASH_RACY_MS + 20)
     const stats = [spyOn(fs, 'lstatSync'), spyOn(fs, 'statSync')]
     try {
       const built = await run({ cwd: root, tasks: ['build'], log: logger })
