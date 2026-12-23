@@ -821,7 +821,9 @@ export function keyedOutsideGrants(
 ): string[] {
   const head = (g: string): string => {
     const at = wildcardAt(g)
-    return at === -1 ? g : g.slice(0, g.lastIndexOf(path.sep, at)) || path.sep
+    // `app/[id]/x.ts`, a grant's match, is a name and no pattern.
+    if (at === -1 || statOrAbsent(g) !== undefined) return g
+    return g.slice(0, g.lastIndexOf(path.sep, at)) || path.sep
   }
   const { config } = sandbox
   const reach = new Set([...sandbox.baseAllowRead, ...config.allowRead].map(head))
@@ -1044,6 +1046,8 @@ type StageOpts = {
   owned: readonly string[]
   /** Folders the command starts without, while empty (`startsWithout`). */
   without?: readonly string[] | undefined
+  /** The task's directory, where `cwd` is another: the stage lies in its `.vx`, never one beside an output. */
+  home?: string
   tag: string
 }
 
@@ -1073,6 +1077,8 @@ function stagePlan(
       return o
     }
   })
+  const stageRoot = nearestVx(opts.home ?? cwd)
+  if (stageRoot === undefined) return undefined
   // A grant named twice (`out/` and `out`) is staged once: a second link
   // tree over the first threw, and nothing was staged.
   let mounts: ReadonlySet<string> | undefined
@@ -1087,7 +1093,11 @@ function stagePlan(
       // over a bound checkout) has the same device: only the mount table names
       // it. One under it (`dist/assets`) would move aside with it too.
       if (!st.isDirectory() || st.dev !== lstatSync(cwd).dev) return false
-      return ![...(mounts ??= mountPoints())].some((m) => atOrUnder(m, g))
+      // Nor may one hold it and not the stage (a volume over `build/`): no
+      // file is renamed from one mount to another.
+      return ![...(mounts ??= mountPoints())].some(
+        (m) => atOrUnder(m, g) || (atOrUnder(g, m) && !atOrUnder(stageRoot, m)),
+      )
     } catch {
       return false
     }
@@ -1139,8 +1149,6 @@ function stagePlan(
       if (words[i]![0] === '--remount-ro' && unquoted(words[i + 1]![0]) === cwd) remounts.push(i)
     if (remounts.length === 0) return undefined
   }
-  const stageRoot = nearestVx(cwd)
-  if (stageRoot === undefined) return undefined
   return { dirs, words, end, mask, remounts, stageRoot }
 }
 
@@ -1413,6 +1421,58 @@ export function stagedOutputs(
   }
   out += wrapped.slice(last)
   return { wrapped: out, restore, dirs }
+}
+
+/**
+ * `stagedOutputs` for the task's directory, then for each other folder that
+ * holds one the command starts without (`../out/p`, `build/site`): there
+ * nothing is linked, as it is empty. The deeper first: each stage is bound
+ * right after its mask, so a later one lies below those before it.
+ */
+export function stagedEverywhere(
+  wrapped: string,
+  opts: StageOpts,
+): { wrapped: string; restore?: () => void; dirs: readonly string[] } {
+  const beside = new Set((opts.without ?? []).map((d) => path.dirname(d)))
+  beside.delete(opts.cwd)
+  const parents = [...beside].sort((a, b) => b.length - a.length)
+  const own = parents.filter((p) => atOrUnder(p, opts.cwd))
+  const outside = parents.filter((p) => !atOrUnder(p, opts.cwd))
+  const restores: (() => void)[] = []
+  const dirs: string[] = []
+  for (const cwd of [...own, opts.cwd, ...outside]) {
+    const at =
+      cwd === opts.cwd
+        ? opts
+        : {
+            ...opts,
+            cwd,
+            home: opts.cwd,
+            owned: opts.owned.map(toRealPath).filter((d) => opts.without?.includes(d) === true),
+            tag: new Bun.CryptoHasher('sha256')
+              .update(opts.tag + cwd)
+              .digest('hex')
+              .slice(0, 16),
+          }
+    const staged = stagedOutputs(wrapped, at)
+    if (staged === undefined) continue
+    wrapped = staged.wrapped
+    restores.push(staged.restore)
+    dirs.push(...staged.dirs)
+  }
+  if (restores.length === 0) return { wrapped, dirs }
+  const restore = (): void => {
+    const failed: unknown[] = []
+    for (const one of restores) {
+      try {
+        one()
+      } catch (err) {
+        failed.push(err)
+      }
+    }
+    if (failed.length > 0) throw failed[0]
+  }
+  return { wrapped, restore, dirs }
 }
 
 /**

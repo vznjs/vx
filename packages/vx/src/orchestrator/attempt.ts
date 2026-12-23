@@ -63,7 +63,7 @@ import { lockedDirGone } from './projects.js'
 import {
   commandWriteReach,
   reachedWithheld,
-  namedOutputs,
+  namedTaskOutputs,
   sweepMadeFolders,
   withheldLinkLine,
 } from '../sandbox/index.js'
@@ -603,7 +603,10 @@ async function runAttempt(
 /** Takes back the folders made for the attempt's grants that its named outputs left untouched. */
 function sweepMade(m: MissRun): void {
   const { node } = m.args
-  sweepMadeFolders(m.sandbox.made, namedOutputs(node.projectDir, node.config.outputs?.files ?? []))
+  sweepMadeFolders(
+    m.sandbox.made,
+    namedTaskOutputs(node.projectDir, m.args.run.workspaceRoot, node.config.outputs),
+  )
 }
 
 /**

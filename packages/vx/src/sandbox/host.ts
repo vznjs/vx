@@ -73,7 +73,7 @@ export {
   repoFacts,
   repoRootOf,
 } from '../cache/index.js'
-export { madeFolders, namedOutputs } from './made-folders.js'
+export { madeFolders } from './made-folders.js'
 export {
   MOUNT_WILDCARDS,
   absolutize,

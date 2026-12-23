@@ -594,8 +594,6 @@ export function missingOutputs(sets: readonly OutputSet[]): string[]
 export function namedHead(p: string): string
 == function nameDir (src/sandbox/paths.ts)
 export function nameDir(dir: string): void
-== function namedOutputs (src/sandbox/made-folders.ts)
-export function namedOutputs(cwd: string, files: readonly string[]): string[]
 == function namedPath (src/sandbox/paths.ts)
 export function namedPath(grant: string): string | undefined
 == function namesDirectory (src/sandbox/paths.ts)

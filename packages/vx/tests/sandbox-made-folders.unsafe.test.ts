@@ -2,7 +2,7 @@
 // is never the task's output, nor another task's input, and the command finds
 // its named outputs gone, as it does outside the sandbox.
 
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'bun:test'
@@ -66,6 +66,79 @@ describe.skipIf(!available)('what vx makes for a write grant', () => {
       expect([r.status, r.said, r.lines]).toEqual(['success', r.said, []])
       expect(readdirSync(path.join(b.dir, 'dist'))).toEqual([file])
       expect(readFileSync(path.join(b.dir, 'dist', file), 'utf8')).toBe(`hi ${i}\n`)
+    }
+  })
+
+  // Staged where each folder lies, beside the task's own too: `out/p/public`.
+  it.each<[string, string[], object]>([
+    ['out/p', ['../../out/p/'], { files: [], workspaceFiles: ['out/p'] }],
+    ['out', ['../../out/'], { files: [], workspaceFiles: ['out'] }],
+    ['packages/app/build/site', ['build/site/'], { files: ['build/site'] }],
+    ['packages/app/es', ['{dist,es}/'], { files: ['{dist,es}'] }],
+    [
+      'out/p packages/app/dist packages/app/g/x',
+      ['../../out/p/', 'dist/', 'g/x/'],
+      { files: ['dist', 'g/x'], workspaceFiles: ['out/p'] },
+    ],
+  ])('is gone when the command starts: %s', async (dirs, write, outputs) => {
+    const b = await box({ 'public/index.html': 'hi\n' })
+    const all = dirs.split(' ').map((d) => path.join(b.root, d))
+    const task = { inputs: { files: ['public/**'] }, outputs, cache: true }
+    const copies = all.map((d) => `cp -r public ${path.relative(b.dir, d)}`).join(' && ')
+    const r = await b.task(copies, allow(write), { task })
+    expect([r.status, r.lines, all.map((d) => readdirSync(d))]).toEqual([
+      'success',
+      [],
+      all.map(() => ['index.html']),
+    ])
+    for (const d of all) await rm(d, { recursive: true })
+    const empty = await b.task('true', allow(write), { task })
+    expect([empty.status, all.map((d) => existsSync(d))]).toEqual(['failed', all.map(() => false)])
+  })
+
+  // The stage takes any write there, and goes: refused before, it was lost.
+  it.each([
+    ['out/stray', 'out/p'],
+    ['stray', 'out'],
+  ])('a write of %s beside the output %s fails the task', async (stray, output) => {
+    const b = await box({ 'public/a': 'a\n' })
+    const r = await b.task(
+      `cp -r public ../../${output}; mkdir -p ../../out; echo > ../../${stray}`,
+      allow([`../../${output}/`]),
+      { task: { outputs: { files: [], workspaceFiles: [output] } } },
+    )
+    expect([r.status, existsSync(path.join(b.root, stray)), r.lines[0]]).toEqual([
+      'failed',
+      false,
+      expect.stringContaining(`= a write no grant covers  [${path.join(b.root, stray)}]`),
+    ])
+  })
+
+  it('an open under a folder that is not there is no write', async () => {
+    const b = await box({ 'public/a': 'a\n' })
+    const r = await b.task(
+      'cp -r public ../../out; echo > ../../none/x || true',
+      allow(['../../out/']),
+      {
+        task: { outputs: { files: [], workspaceFiles: ['out'] } },
+      },
+    )
+    expect([r.status, r.lines]).toEqual(['success', []])
+  })
+
+  it('is gone in a workspace reached through a link', async () => {
+    const b = await box({ 'public/a': 'a\n' })
+    const link = `${b.root}-link`
+    symlinkSync(b.root, link)
+    try {
+      const task = { outputs: { files: [], workspaceFiles: ['out/p'] } }
+      const r = await b.task('cp -r public ../../out/p', allow(['../../out/p/']), {
+        task,
+        cwd: link,
+      })
+      expect([r.status, readdirSync(path.join(b.root, 'out/p'))]).toEqual(['success', ['a']])
+    } finally {
+      await rm(link)
     }
   })
 

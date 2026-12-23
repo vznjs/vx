@@ -195,7 +195,7 @@ export interface SandboxRuntime {
   /** Moves the process to the workspace root for the run; the returned call moves it back. */
   standAtRoot(workspaceRoot: string): () => void
   sandboxRequestFor(
-    /** `outputs`: the task's `outputs.files`. */
+    /** `outputs`: what `namedTaskOutputs` names, absolute. */
     node: { readonly projectDir: string; readonly outputs?: readonly string[] },
     sandbox: NonNullable<ExecConfig['sandbox']>,
     workspaceRoot: string,

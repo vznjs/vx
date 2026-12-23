@@ -11,6 +11,8 @@ export interface TaskMore {
   sandbox?: object
   /** `exec.env`. */
   env?: object
+  /** The workspace as given to vx, where it is not `root`. */
+  cwd?: string
   /** Beside `exec` in the task: `inputs`, `outputs`, `cache`. */
   task?: object
 }
@@ -54,7 +56,7 @@ export async function makeBox(
       const status = (line: string): void => void (said += `${line}\n`)
       const log = { status, taskStdout: say, taskStderr: say, taskComplete() {} }
       const back = onNotice((n) => status(n.text))
-      const r = await run({ cwd: root, tasks: ['app#t'], log }).finally(back)
+      const r = await run({ cwd: more.cwd ?? root, tasks: ['app#t'], log }).finally(back)
       const o = r.outcomes.find((x) => x.node.id === 'app#t')
       return {
         status: o?.status,

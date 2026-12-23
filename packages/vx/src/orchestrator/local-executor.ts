@@ -6,6 +6,7 @@
 import path from 'node:path'
 import { runCommand, signalExitCode, stopSignal, type TaskExecutor } from '../exec/index.js'
 import { runSandboxed } from '../sandbox/index.js'
+import { braceAlternatives } from '../util/index.js'
 
 const locals = new WeakSet<TaskExecutor>()
 
@@ -74,7 +75,10 @@ export function localExecutor(): TaskExecutor {
         config: req.sandbox.config,
         ...(req.sandbox.keyRoot !== undefined ? { keyRoot: req.sandbox.keyRoot } : {}),
         ...(req.sandbox.keyNested !== undefined ? { keyNested: req.sandbox.keyNested } : {}),
-        ownedOutputs: ownedOutputDirs(req.cwd, req.outputs.files),
+        ownedOutputs: [
+          ...ownedOutputDirs(req.cwd, req.outputs.files),
+          ...ownedOutputDirs(req.workspaceRoot, req.outputs.workspaceFiles),
+        ],
         ...(req.sandbox.outputOwners !== undefined
           ? { outputOwners: req.sandbox.outputOwners }
           : {}),
@@ -101,7 +105,8 @@ export function localExecutor(): TaskExecutor {
 }
 
 /** The directories an output claims whole (`dist`, `dist/`, `dist/**` or `dist/**` then `/*`), absolute. */
-function ownedOutputDirs(cwd: string, files: readonly string[]): string[] {
+function ownedOutputDirs(cwd: string, declared: readonly string[]): string[] {
+  const files = declared.flatMap(braceAlternatives)
   const owned: string[] = []
   for (const f of files) {
     const m = /^(?:\.\/)?([^*?[\]{}!]+?)(?:\/|\/\*\*(?:\/\*)?)?$/.exec(f)

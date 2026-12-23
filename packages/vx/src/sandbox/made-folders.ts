@@ -14,12 +14,24 @@ export interface MadeFolder {
 }
 
 /** The outputs that name a file or folder itself (`dist`, `dist/`), absolute: a run starts without it. */
-export function namedOutputs(cwd: string, files: readonly string[]): string[] {
+function namedOutputs(cwd: string, files: readonly string[]): string[] {
   return files
     .filter((f) => !f.startsWith('!'))
     .flatMap(grantAlternatives)
     .flatMap((f) => namedPath(f) ?? [])
     .map((f) => path.resolve(cwd, f))
+}
+
+/** `namedOutputs` of a task: its `files`, and its `workspaceFiles` from the root. */
+export function namedTaskOutputs(
+  projectDir: string,
+  workspaceRoot: string,
+  outputs: { readonly files?: readonly string[]; readonly workspaceFiles?: readonly string[] } = {},
+): string[] {
+  return [
+    ...namedOutputs(projectDir, outputs.files ?? []),
+    ...namedOutputs(workspaceRoot, outputs.workspaceFiles ?? []),
+  ]
 }
 
 /**

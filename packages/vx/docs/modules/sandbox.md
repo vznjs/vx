@@ -2134,12 +2134,13 @@ node_modules`, `-> ../b`) is judged by its target the same way: bound
   `a.txt/x/*.js`) refuses the task with the grant and the file named; it
   was an internal error (X-81).
 - **A named output is gone when the command starts.** `outputs.files:
-['dist']` clears the folder itself, so one vx made for its grant goes in
+['dist']`, or one in `workspaceFiles` (`namedTaskOutputs`), clears the folder itself, so one vx made for its grant goes in
   the config as `startsWithout`: left out of the stage (`stagedOutputs`),
   or removed with its bind where a wider bind holds the task's directory
   (`withoutFolders`); seatbelt binds nothing, so there it is only
-  removed. `cp -r public dist` had landed in `dist/public`. One that is a
-  mount of its own (`build/site`) stays. `sweepMadeFolders` then takes
+  removed. `cp -r public dist` had landed in `dist/public`. One in
+  another folder (`build/site`, `../out/p`) is staged there, empty, by a
+  stage of its own (`stagedEverywhere`). `sweepMadeFolders` then takes
   back each the task left untouched, so a build that wrote nothing fails.
 - **The repository outside the workspace is walled.** A workspace below
   the git top-level, or in a linked git worktree, keeps

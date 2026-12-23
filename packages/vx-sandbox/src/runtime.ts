@@ -64,7 +64,7 @@ import {
   withFolderModes,
   widenedEntries,
   withLinkedWrites,
-  stagedOutputs,
+  stagedEverywhere,
   withoutFolders,
   stageableGrants,
 } from './binds.js'
@@ -762,7 +762,7 @@ async function wrapIn(
   }
   if (process.platform === 'linux') wrapped = withFolderModes(wrapped)
   const without = startsWithout(args.config)
-  const staged = stagedOutputs(wrapped, {
+  const staged = stagedEverywhere(wrapped, {
     cwd: baselines.cwd,
     allowRead: filesystem.allowRead!,
     allowWrite: filesystem.allowWrite,
@@ -781,8 +781,8 @@ async function wrapIn(
       granted: args.config.allowWrite,
       linked: args.config.linkedWrites,
     })
-  if (staged !== undefined) wrapped = staged.wrapped
-  const unstaged = without.filter((d) => staged?.dirs.includes(d) !== true)
+  wrapped = staged.wrapped
+  const unstaged = without.filter((d) => !staged.dirs.includes(d))
   if (process.platform === 'linux' && unstaged.length > 0)
     wrapped = withoutFolders(wrapped, unstaged)
   try {
@@ -790,7 +790,7 @@ async function wrapIn(
     wrapped = collapseArgsProfile(wrapped, profile, argsProfileFile(tag))
   } catch (err) {
     try {
-      staged?.restore()
+      staged.restore?.()
     } catch {
       // The collapse's error says why the task did not run.
     }
@@ -807,8 +807,8 @@ async function wrapIn(
     scratch,
     held: globsHeld,
     live: viewed.live,
-    ...(staged === undefined ? {} : { unstage: staged.restore }),
-    staged: staged?.dirs ?? [],
+    ...(staged.restore === undefined ? {} : { unstage: staged.restore }),
+    staged: staged.dirs,
     kept,
     unmasked,
     ...(keptScan === undefined ? {} : { keptScan: { ...keptScan, hits: keptHits } }),
@@ -1428,6 +1428,7 @@ async function attemptDenials(
           laidLinks(args.config),
           args.config.rootWrite,
           scratch,
+          [...new Set(prepared.wrap.staged.map((d) => path.dirname(d)))],
         )
       : []
   const inGit = (p: string): boolean =>

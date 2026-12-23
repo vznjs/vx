@@ -9,7 +9,13 @@ import type {
 } from '../exec/index.js'
 import os from 'node:os'
 import path from 'node:path'
-import { atOrUnder, dependencyReads, sandboxRequestFor, toRealPath } from '../sandbox/index.js'
+import {
+  atOrUnder,
+  dependencyReads,
+  namedTaskOutputs,
+  sandboxRequestFor,
+  toRealPath,
+} from '../sandbox/index.js'
 import { grantPrefix, normalizeBunGlob, relPosix } from '../util/index.js'
 import type { MissRun } from './miss-run.js'
 import { serverSpec } from './task-process.js'
@@ -119,7 +125,10 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
     ? { reads: [], reported: [] }
     : await dependencyReads(readable, args.run.workspaceRoot)
   const sb = await sandboxRequestFor(
-    { projectDir: node.projectDir, outputs: node.config.outputs?.files ?? [] },
+    {
+      projectDir: node.projectDir,
+      outputs: namedTaskOutputs(node.projectDir, args.run.workspaceRoot, node.config.outputs),
+    },
     exec.sandbox!,
     args.run.workspaceRoot,
     // A task with inputs is held to its key cached or not: a cached

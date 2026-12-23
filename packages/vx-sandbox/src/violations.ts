@@ -1666,6 +1666,8 @@ export function refusedWrites(
   rootWrite?: { readonly root: string; readonly walls: readonly string[] },
   /** The globs of `scratch` no bind holds: the mask over their folder takes any write (`readOnlyMasks`). */
   unheld: readonly string[] = [],
+  /** The folders a stage is bound over (`stagedEverywhere`): each takes any write, gone with it. */
+  stages: readonly string[] = [],
 ): SandboxViolation[] {
   const real = realPathOnce()
   // Above a wall the root is shown read-only, but for what was there.
@@ -1686,6 +1688,10 @@ export function refusedWrites(
     denies.filter((d) => atOrUnder(p, d)).sort((a, b) => b.length - a.length)[0]
   const unheldDirs = unheld.map((g) => real(globDir(g)))
   const open = new Set(unheldDirs.flatMap((d) => maskOf(d) ?? []))
+  const takesAny = (abs: string): boolean => {
+    const mask = maskOf(abs) ?? ''
+    return open.has(mask) || stages.some((d) => atOrUnder(abs, d) && atOrUnder(d, mask || '/'))
+  }
   const binds = new Set(writable.map((w) => real(absolutize(w))))
   const granted = new Set((widened?.granted ?? []).map((w) => writeAt(w, real)))
   const globs = writeGlobsOf(scratch)
@@ -1760,9 +1766,9 @@ export function refusedWrites(
   // An uncovered write outside the project that landed in an open mask, but
   // for a folder on the way to what a glob names.
   const gone = (syscall: string, abs: string): boolean =>
-    open.size > 0 &&
+    (open.size > 0 || stages.length > 0) &&
     (cwdReal === undefined || !atOrUnder(abs, cwdReal)) &&
-    open.has(maskOf(abs) ?? '') &&
+    takesAny(abs) &&
     !isUnderAny(abs, shown) &&
     !(
       syscall.startsWith('mkdir') &&
@@ -1814,8 +1820,10 @@ export function refusedWrites(
       continue
     }
     if (!bound && hid === undefined && gone(syscall, abs)) {
-      if (!TIMES.test(syscall) && !OPEN_EITHER.test(syscall))
-        drop(syscall, abs, raw, moveSource, true)
+      const reads = OPEN_EITHER.test(syscall) && host?.truncated?.has(raw) !== true
+      // It met no folder, as it would with no sandbox (see `host`).
+      const nowhere = host?.missing.has(raw) === true && unmadeParent(abs, made, missing)
+      if (!TIMES.test(syscall) && !reads && !nowhere) drop(syscall, abs, raw, moveSource, true)
       continue
     }
     // A directory a write glob may still match beneath is the way to its

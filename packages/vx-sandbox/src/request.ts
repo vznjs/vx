@@ -42,7 +42,6 @@ const {
   grantPrefix,
   lstatOrAbsent,
   madeFolders,
-  namedOutputs,
   relPosix,
   restorableOutput,
   scannable,
@@ -397,7 +396,7 @@ export async function sandboxRequestFor(
   // a root project's was refused for `.git`.
   const made = await prepareOutputsForBind(node.projectDir, writes)
   let config = wallOff(resolved, workspaceRoot, walls, sealed, writeRoot)
-  const named = namedOutputs(node.projectDir, node.outputs ?? [])
+  const named = node.outputs ?? []
   const granted = new Set(
     writes.map((w) => path.resolve(node.projectDir, namedPath(w) ?? grantPrefix(w))),
   )

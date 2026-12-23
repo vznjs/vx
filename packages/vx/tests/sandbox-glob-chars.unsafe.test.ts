@@ -15,6 +15,7 @@ import { runSandboxed } from '@vzn/vx-sandbox/testing'
 import { bindableReads, bindableWrites } from '@vzn/vx-sandbox/testing'
 import { sandboxRequestFor } from '@vzn/vx-sandbox/testing'
 import type { TaskNode } from '../src/graph/index.js'
+import { makeBox } from './helpers/box.js'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
 import { addProject, makeWorkspace as workspaceIn } from './helpers/workspace.js'
 import { run } from './helpers/orchestrator.js'
@@ -326,4 +327,34 @@ it.skipIf(!linux || !(await sandboxAvailable('bracketed checkout folder')))(
     }
   },
   TIMEOUT,
+)
+
+// Each file a pattern grants is a name: `app/[id]/x.ts` read as a pattern
+// counted all of `app/` as granted, and what was granted as hidden.
+describe.skipIf(!linux || !(await sandboxAvailable('route folder grants')))(
+  'inputs in a route folder',
+  () => {
+    it.each(['plain', '[id]', '[...slug]'])('%s', async (name) => {
+      const at = `app/${name}`
+      const b = await makeBox({ [`${at}/page.tsx`]: 'a', [`${at}/x.ts`]: 'b' })
+      const task = {
+        inputs: { files: ['app/**'] },
+        outputs: { files: ['dist/**'] },
+        cache: true,
+      }
+      try {
+        const t = (read: string) =>
+          b.task('cp -r app/. dist/', { read: [read], write: ['dist/'] }, { task })
+        const part = await t('app/**/*.ts')
+        expect([part.status, part.lines.join()]).toEqual([
+          'failed',
+          expect.stringContaining(`${at}/page.tsx`),
+        ])
+        const all = await t('app/**/*.{ts,tsx}')
+        expect([all.status, all.lines, all.said.includes('hid')]).toEqual(['success', [], false])
+      } finally {
+        await rm(b.root, { recursive: true, force: true })
+      }
+    })
+  },
 )

@@ -189,6 +189,13 @@ describe.skipIf(process.platform !== 'linux')('staging an output directory', () 
     expect(stagedUnder('mount --bind "$3" "$0/assets" &&')).toBe('unstaged')
   })
 
+  it.skipIf(!userns)('leaves a folder in a mounted parent unstaged', () => {
+    // Empty, it links nothing that would refuse to cross.
+    rmSync(path.join(dist(), '.mcp.json'))
+    const app = path.join(dir, 'app')
+    expect(stagedUnder(`mount --bind ${app} ${app} &&`)).toBe('unstaged')
+  })
+
   // overlayfs moves no directory a lower layer holds (EXDEV): in a
   // container whose image built `dist` in an earlier layer, every sandboxed
   // run failed putting the task's output back.
