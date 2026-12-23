@@ -1623,11 +1623,14 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     staged: Map<string, string>,
     index: { file: string; stamp: string } | undefined,
     filtered: ReadonlySet<string> = new Set(),
+    indexMoved = false,
   ): void {
     this.staged = staged
     this.stagedIndex = index
     this.listedIndex = index
-    this.stagedChecked = true
+    // One `git add` beside the listing: what it moved is asked, or every
+    // committed output already built was keyed by its bytes and built again.
+    this.stagedChecked = !indexMoved
     this.filtered = filtered
   }
 
@@ -3114,6 +3117,8 @@ export interface GitEnumeration {
   filtered: ReadonlySet<string>
   /** The index `staged` was read from and its stamp then; absent when none was. */
   stagedIndex?: { file: string; stamp: string }
+  /** Whether git wrote its index while it was listed. */
+  indexMoved: boolean
   /** Tracked paths git does not look at on disk (assume-unchanged, skip-worktree), workspace-relative. */
   flagged: readonly string[]
   /** Whether the worktree had uncommitted changes; null when `git status` failed. */
@@ -3742,7 +3747,8 @@ export async function startGitEnumeration(
   const filtered = new Set<string>()
   if (dirty !== null) {
     for (const rel of dirty) {
-      const oid = trusted.get(rel)
+      // The listing's, an index that moved since too: `stagedOids` asks it again.
+      const oid = oids.get(rel)
       if (oid === undefined) continue
       staged.set(rel, oid)
       trusted.delete(rel)
@@ -3816,6 +3822,7 @@ export async function startGitEnumeration(
     ...(indexFile !== undefined && stampBefore !== undefined
       ? { stagedIndex: { file: indexFile, stamp: stampBefore } }
       : {}),
+    indexMoved,
     flagged: [...flagged],
     dirty: worktreeDirty,
     vars: vars !== null && vars.exitCode === 0 ? vars.stdout : null,
@@ -4479,7 +4486,12 @@ export async function applyGitEnumeration(
   const lowerBound = (key: string): number => lowerBoundOf(sorted, key)
   const staged = new Map<string, string>()
   for (const [rel, oid] of enumeration.staged) staged.set(abs(rel), oid)
-  cache.setStaged(staged, enumeration.stagedIndex, new Set([...enumeration.filtered].map(abs)))
+  cache.setStaged(
+    staged,
+    enumeration.stagedIndex,
+    new Set([...enumeration.filtered].map(abs)),
+    enumeration.indexMoved,
+  )
   cache.noteClean((file) => trusted.get(relPosix(workspaceRoot, file)))
   const rootOids = (): Map<string, string> => {
     const oids = new Map<string, string>()

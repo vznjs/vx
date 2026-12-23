@@ -492,3 +492,24 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a file staged while vx lists the files builds no finished package again',
+  async () => {
+    await adder('', 'cat src/a.txt > out/list')
+    build()
+    await Bun.write(at('other'), 'x')
+    const real = Bun.which('git')
+    await Bun.write(
+      at('.tgit/git'),
+      `#!/bin/sh\ncase "$*" in *status*) ${real} "$@"; r=$?; env -i ${real} -C ${root} add other; exit $r;; esac\nexec ${real} "$@"\n`,
+    )
+    await chmod(at('.tgit/git'), 0o755)
+    const r = vxSync(root, ['run', 'build'], {
+      env: { PATH: `${at('.tgit')}:${process.env.PATH}` },
+    })
+    expect(git(root, 'status', '--short')).toContain('A  other')
+    expect(r.text).toMatch(HIT)
+  },
+  TIMEOUT,
+)

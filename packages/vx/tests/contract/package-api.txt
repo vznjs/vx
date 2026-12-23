@@ -186,6 +186,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     staged: Map<string, string>,
     index: { file: string; stamp: string } | undefined,
     filtered: ReadonlySet<string> = new Set(),
+    indexMoved = false,
   ): void
   isFiltered(abs: string): boolean
   indexMoved(): boolean

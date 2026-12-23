@@ -2181,6 +2181,7 @@ export interface GitEnumeration {
   staged: Map<string, string> // path → index OID, for the tracked ones status named changed; folded into filesDigest
   filtered: ReadonlySet<string> // those of staged a checkout writes other bytes for than the blob's
   stagedIndex?: { file: string; stamp: string } // the index staged was read from, and its stamp
+  indexMoved: boolean // git wrote its index while it was listed
   flagged: readonly string[] // tracked paths git does not look at on disk (assume-unchanged, skip-worktree)
   dirty: boolean | null
   vars: string | null // `git var -l` output, read once for config lookups
