@@ -287,7 +287,11 @@ describe('orchestrator e2e: injected remote cache (stub HTTP layer)', () => {
     ['asked once by a chain a remote holds', 'echo v1', 1],
     // Asked with no file yet it names no entry, and is asked again once `p0` is
     // back; asked just after, the first answer is right. The hits prove it either way.
-    ['asked again where it reads what a build below wrote', 'cat packages/p0/out.txt || true', undefined],
+    [
+      'asked again where it reads what a build below wrote',
+      'cat packages/p0/out.txt || true',
+      undefined,
+    ],
   ])(
     'a command in the key is %s',
     async (_, command, asks) => {
