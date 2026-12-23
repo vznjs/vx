@@ -148,6 +148,10 @@ export class OutputGuard {
   private wsStampedBefore: ReadonlyMap<string, OutputStamp> | undefined
   /** A found file only an upstream with no entry may also own (`upstreamUnsure`). */
   private unsure: string | undefined
+  /** Committed files a task before this one laid, with no note, as the command found them. */
+  private readonly passedBy = new Map<string, string>()
+  /** Those with a note, of the task that laid them: its doubt stands. */
+  private readonly noted = new Set<string>()
   // The committed files under the outputs as the first attempt found them,
   // stamped only when a retry can follow.
   private committedBefore: ReadonlyMap<string, OutputStamp> | undefined
@@ -573,7 +577,11 @@ export class OutputGuard {
       const st = heldStat(abs)
       if (st === undefined || !isFileOrLink(st)) continue
       // Laid by a task before this one: its start stays what that task's was.
-      if (laid?.(abs) === true && noteAt(run.workspaceRoot, abs, st) === undefined) continue
+      if (laid?.(abs) === true && noteAt(run.workspaceRoot, abs, st) === undefined) {
+        this.passedBy.set(abs, identityOf(st))
+        continue
+      }
+      if (laid?.(abs) === true) this.noted.add(relPosix(run.workspaceRoot, abs))
       const keyed = laid?.(abs) === true ? undefined : held?.get(abs)
       // Laid just now, with its date: another one is of a save since, and the
       // command starts from that. Named by the key's start, the next run laid
@@ -648,7 +656,7 @@ export class OutputGuard {
   async noteLeft(passed: boolean): Promise<void> {
     this.lookAtIndex()
     const { starts } = this
-    if (starts === undefined || starts.size === 0) return
+    if (starts === undefined || starts.size + this.passedBy.size === 0) return
     const root = this.args.run.workspaceRoot
     const before = leftAlone(root, this.args.node.id)
     const left: string[] = []
@@ -713,6 +721,20 @@ export class OutputGuard {
           unsure: before === undefined ? 'new' : before.has(relPosix(root, abs)) || undefined,
         })
     }
+    // Theirs, or a user's save beside this command: one its last pass left alone.
+    for (const [abs, at] of this.passedBy) {
+      const st = heldStat(abs)
+      if (st === undefined) continue
+      const rel = relPosix(root, abs)
+      if (at === identityOf(st)) left.push(rel)
+      else if (before?.has(rel) === true)
+        wrote.push({
+          abs,
+          start: undefined,
+          ...(drifts ? {} : { seen: identityOf(st) }),
+          unsure: true,
+        })
+    }
     const moved = await this.movedUnder(wrote.filter((w) => w.left !== true).map((w) => w.abs))
     this.moved = [...moved][0]
     noteCommitted(
@@ -723,7 +745,7 @@ export class OutputGuard {
     )
     dropRunning(root, this.args.node.id, starts.keys())
     if (passed) {
-      noteLeftAlone(root, this.args.node.id, left, this.args.run.gitFilesCache)
+      noteLeftAlone(root, this.args.node.id, left, this.args.run.gitFilesCache, this.noted)
       noteRemoved(root, this.args.node.id, removed)
     }
     settleUnsure(this.args, this.asked, (k) => left.includes(relPosix(root, k.abs)))
@@ -1122,7 +1144,9 @@ export class OutputGuard {
     if (wrote.length === 0 || run.gitFilesCache?.indexMoved() !== true) return out
     const added = new Map<string, string>()
     for (const [abs, is] of await recordedByGit(run.workspaceRoot, wrote)) {
-      const { was, own, git, now, born } = this.starts!.get(abs)!
+      const start = this.starts!.get(abs)
+      if (start === undefined) continue
+      const { was, own, git, now, born } = start
       const had = now ?? git
       const from = own?.id ?? had
       if (was === undefined || from === undefined) continue

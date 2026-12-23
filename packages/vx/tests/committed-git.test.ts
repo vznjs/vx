@@ -830,3 +830,37 @@ for (const [what, act] of [
     },
     TIMEOUT,
   )
+
+it(
+  'a page saved while the second of two tasks fills their committed folder is kept beside',
+  async () => {
+    // `toc` stands in for the user who saves their page while it runs.
+    await Bun.write(
+      at('vx.config.mjs'),
+      `export default { tasks: {
+         gen: { exec: { command: 'cp src/a.txt out/list' },
+           inputs: { files: ['src/a.txt'] }, outputs: { files: ['out/**'] }, cache: true },
+         build: { dependsOn: ['gen'],
+           exec: { command: 'cp src/b.txt out/toc; if [ -f .tsave ]; then rm .tsave; echo mine > out/page; fi' },
+           inputs: { files: ['src/b.txt'] }, outputs: { files: ['out/**'] }, cache: true } } }`,
+    )
+    for (const f of ['src/a.txt', 'src/b.txt', 'out/list', 'out/toc', 'out/page'])
+      await Bun.write(at(f), 'a\n')
+    await writeLocalWorkspace(root)
+    await Bun.write(
+      at('.vx/workspace.ts'),
+      'export default { run: { rules: { exclusiveOutputs: false } } }\n',
+    )
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'two')
+    build()
+    for (const f of ['src/a.txt', 'src/b.txt']) await Bun.write(at(f), 'b\n')
+    await Bun.write(at('.tsave'), '')
+    build()
+    expect(await readFile(at('out/page'), 'utf8')).toBe('mine\n')
+    await Bun.write(at('src/a.txt'), 'c\n')
+    expect(build()).toContain('what it held is kept: .vx/cache/committed/replaced/out/page')
+    expect(await readFile(at('.vx/cache/committed/replaced/out/page'), 'utf8')).toBe('mine\n')
+  },
+  TIMEOUT,
+)
