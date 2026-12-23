@@ -98,6 +98,19 @@ export class FingerprintWatch {
   }
 
   /**
+   * Whether every one still holds what the run read, asked while it goes: one
+   * that does not is `movedOutside`'s to find at the end, as if never asked.
+   */
+  async holds(): Promise<boolean> {
+    if (this.movedFiles !== undefined) return false
+    if ((this.movedOutside() ?? (await this.movedExtras())) === undefined) return true
+    this.movedFiles = undefined
+    this.said = false
+    this.pending = true
+    return false
+  }
+
+  /**
    * The extra files keys folded (a patch a lockfile names) that moved since:
    * edited and installed with the lockfile's bytes left as they were.
    * One written since the read moved, whatever it holds now: an edit put back

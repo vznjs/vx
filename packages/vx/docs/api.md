@@ -230,6 +230,7 @@ export class Cache implements CacheLayer {
   swept(): void
   readsUnswept(): void
   unsweptOf(root: string, hashes: readonly string[]): Map<string, number>
+  isUnswept(hash: string): boolean
   passSwept(hashes: readonly string[]): void
   get remoteHits(): RemoteHits
   get storeDir(): string | undefined

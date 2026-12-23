@@ -56,7 +56,13 @@ import {
 import { MAX_DECOMPRESSED_ARTIFACT_BYTES } from './zstd.js'
 import { CACHE_VERSION } from './key-fold.js'
 import { WalCheckpointer } from './checkpointer.js'
-import { type RunRow, UNSWEPT_END, UNSWEPT_PREFIX, unsweptElsewhere } from './unswept.js'
+import {
+  type RunRow,
+  type Sweeps,
+  UNSWEPT_END,
+  UNSWEPT_PREFIX,
+  unsweptElsewhere,
+} from './unswept.js'
 import { repoFacts } from './git-inputs.js'
 import { distrustLastBoot } from './last-boot.js'
 import { joinStore, openCacheDir, storeBlocked } from './cache-dir.js'
@@ -338,10 +344,10 @@ function previewIndex(dbFile: string): { db: Database; version: string | undefin
 const LOG_INLINE_BYTES = 4096
 
 /**
- * Whether entry `e` is of a run that never looked at the inputs under its saves
- * a last time (`unswept.ts`). Uncorrelated: read once a statement, mostly empty.
+ * Whether entry `e` is one its run has not looked at the inputs of since the
+ * save (`unswept.ts`). Uncorrelated: read once a statement, mostly empty.
  */
-const UNSWEPT = `e.run_id IN (SELECT substr(key, ${UNSWEPT_PREFIX.length + 1}) FROM store_meta WHERE key >= '${UNSWEPT_PREFIX}' AND key < '${UNSWEPT_END}')`
+const UNSWEPT = `e.hash IN (SELECT substr(key, ${UNSWEPT_PREFIX.length + 1}) FROM store_meta WHERE key >= '${UNSWEPT_PREFIX}' AND key < '${UNSWEPT_END}')`
 
 /**
  * Each asked key's entry row, its stored log while small, and its inline
@@ -433,8 +439,9 @@ export class StoreIndex {
   readonly savedBytes = new Map<string, number>()
   /** The run this cache saves for: each entry it writes records it (`entries.run_id`). */
   runId: string | undefined
-  /** Set while a run saves that sweeps at its end: its first save marks it (`unswept.ts`). */
-  sweeps: { root: string; sinceMs: number; marked: boolean } | undefined
+  /** Set while a run saves that looks at the inputs under them again (`unswept.ts`). */
+  sweeps: Sweeps | undefined
+  readonly markUnswept: ReturnType<Database['prepare']>
   /** Whether any run's entries answer (`Cache.readsUnswept`). */
   readsUnswept = false
   readonly folds: IndexFoldMemo
@@ -785,6 +792,10 @@ export class StoreIndex {
         created_at     = excluded.created_at,
         run_id         = excluded.run_id
     `,
+    )
+    this.markUnswept = lazyStatement(
+      this.db,
+      'INSERT INTO store_meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
     )
     this.upsertStdout = lazyStatement(
       this.db,

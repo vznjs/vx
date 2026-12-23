@@ -20,6 +20,7 @@ export class Cache implements CacheLayer {
   swept(): void
   readsUnswept(): void
   unsweptOf(root: string, hashes: readonly string[]): Map<string, number>
+  isUnswept(hash: string): boolean
   passSwept(hashes: readonly string[]): void
   get remoteHits(): RemoteHits
   get storeDir(): string | undefined
@@ -99,6 +100,7 @@ export class FingerprintWatch {
   wrote(): void
   moved(): readonly string[] | undefined
   movedOutside(): readonly string[] | undefined
+  async holds(): Promise<boolean>
   async movedExtras(): Promise<readonly string[] | undefined>
   async movedExtrasBut(
     spared: (abs: string, ctimeMs: number) => boolean,

@@ -3,7 +3,7 @@
 // as a terminal sends it; each task writes `started` once its own traps are
 // set, and the stop waits for that file.
 import { defineCase, type Stop, type TaskSpec, type WorkspaceSpec } from '../src/spec.ts'
-import { CONCAT } from './shapes.ts'
+import { chainProject, CONCAT } from './shapes.ts'
 
 const WHEN = 'packages/a/started'
 const stop = (signal: Stop['signal']): Stop => ({ signal, when: WHEN })
@@ -449,6 +449,49 @@ export default [
         run: 'build',
         openStdin: true,
         expect: { exit: 0, within: 20, files: { 'packages/a/dist/out.txt': 'done\n' } },
+      },
+    ],
+  }),
+  defineCase({
+    id: 'failure/killed-run-keeps-what-it-built',
+    category: 'failure',
+    kind: 'efficiency',
+    title: 'A run killed outright leaves its finished builds in the cache',
+    why: 'Runs end without warning: out of memory, a CI job cut off, a machine switched off. The builds that had finished by then are finished, and nothing was edited. The next run should take them from the cache and go on from there. A runner that builds them again starts over each time, so a machine that runs out of memory now and then may never get through.',
+    from: ['unswept-saves'],
+    workspace: {
+      projects: {
+        lib: chainProject('lib'),
+        mid: chainProject('mid', ['lib']),
+        app: chainProject('app', ['mid']),
+        slow: {
+          deps: ['app'],
+          tasks: {
+            build: {
+              command: 'test -e ../../go || { sleep 2; touch ../../started; sleep 60; }',
+              dependsOn: ['^build'],
+              inputs: ['src/**'],
+              cache: false,
+            },
+          },
+          files: { 'src/a.txt': 'slow\n' },
+        },
+      },
+    },
+    steps: [
+      {
+        run: 'build',
+        stop: { signal: 'SIGKILL', when: 'started' },
+        expect: { exit: 'fail', ran: ['lib#build', 'mid#build', 'app#build'] },
+      },
+      { write: { go: '' } },
+      {
+        run: 'build',
+        expect: {
+          exit: 0,
+          ran: ['slow#build'],
+          notRan: ['lib#build', 'mid#build', 'app#build'],
+        },
       },
     ],
   }),

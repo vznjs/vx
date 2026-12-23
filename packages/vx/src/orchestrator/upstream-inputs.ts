@@ -12,7 +12,8 @@
 // unmoved: every write in contract. A write out of contract (a task writing
 // another project, an editor) needs no window, so once the graph is done
 // one sweep stats every input under a save again and drops each entry built
-// over one that moved.
+// over one that moved. A save with nothing moved under it is looked at as the
+// run goes (`unmoved`): a run killed before its end loses none of those.
 
 import { lstatSync, readlinkSync, type Stats, statSync } from 'node:fs'
 import path from 'node:path'
@@ -158,6 +159,16 @@ function ctimesOnce(): CtimeOf {
   }
 }
 
+/** An entry this run saved here, for the look at what lies under it. */
+interface Saved {
+  readonly args: ExecuteArgs
+  readonly hash: string
+  readonly at: number
+}
+
+/** The probes that answer otherwise now, by asker (`movedProbes`). */
+export type ProbesMoved = (askers: ReadonlySet<string>) => Promise<ReadonlyMap<string, string>>
+
 /** One run's tasks as each settled its key, by id. */
 export class KeyedTasks {
   /** Per miss, the first file `starting` found added to a task its key folds. */
@@ -207,7 +218,7 @@ export class KeyedTasks {
   private readonly marks: Uint32Array
   private walks = 0
   /** The entries this run saved here, for the end sweep (`sweep`). */
-  private readonly savedHere: { args: ExecuteArgs; hash: string; at: number }[] = []
+  private savedHere: Saved[] = []
   /** Whether any task keys on `inputs.workspaceFiles`. */
   private readonly readsWorkspace: boolean
   /** Windows opened so far: a `reachedSince` answer stands until another opens. */
@@ -644,7 +655,7 @@ export class KeyedTasks {
   async sweep(
     run: RunContext,
     log: Logger,
-    probesMoved?: (askers: ReadonlySet<string>) => Promise<ReadonlyMap<string, string>>,
+    probesMoved?: ProbesMoved,
     outcomes?: ReadonlyMap<string, TaskOutcome>,
   ): Promise<ReadonlySet<string>> {
     const removed = new Set<string>()
@@ -676,16 +687,7 @@ export class KeyedTasks {
       return removed
     }
     const end = span('upstream inputs sweep')
-    const under = new Set<string>()
-    const stack: string[] = []
-    for (const { args } of this.savedHere) stack.push(...this.folded(args.node))
-    while (stack.length > 0) {
-      const id = stack.pop()!
-      if (under.has(id)) continue
-      under.add(id)
-      const node = this.nodes.get(id)
-      if (node !== undefined) stack.push(...this.folded(node))
-    }
+    const under = this.closureOf(this.savedHere, (node) => this.folded(node))
     // A probe's answer is taken once a run: one that moves by the end (a tool
     // upgraded from another terminal) may have built any entry whose key
     // took the old answer, its own or a folded task's.
@@ -785,42 +787,7 @@ export class KeyedTasks {
     removed: Set<string>,
   ): Promise<void> {
     const end = span('upstream outputs sweep')
-    const under = new Set<string>()
-    const stack = this.savedHere.flatMap(({ args }) => args.node.deps)
-    while (stack.length > 0) {
-      const id = stack.pop()!
-      if (under.has(id)) continue
-      under.add(id)
-      stack.push(...(this.nodes.get(id)?.deps ?? []))
-    }
-    const moved: { id: string; file: string; at: number }[] = []
-    const asked: { id: string; hash: string; projectDir: string }[] = []
-    for (const id of under) {
-      const o = outcomes.get(id)
-      // Left on another machine: nothing of it here to read.
-      if (o?.hash === undefined || !isPassStatus(o.status) || o.cache?.deferred === true) continue
-      asked.push({ id, hash: o.hash, projectDir: o.node.projectDir })
-    }
-    const { memo } = run.cache
-    for (let i = 0; i < asked.length; i += OUTPUT_SWEEP_BATCH) {
-      const batch = asked.slice(i, i + OUTPUT_SWEEP_BATCH)
-      const stamped = new Map(batch.map((a) => [a.hash, memo.stampedRowsOf?.(a.hash)]))
-      const read = memo.loadOutputFilesBatch(
-        [...stamped].flatMap(([hash, rows]) => (rows === undefined ? [hash] : [])),
-      )
-      // On this thread: nothing else runs now, and the thread pool took as
-      // long for twice the CPU (3,600 files: 9 ms).
-      for (const { id, hash, projectDir } of batch)
-        for (const r of stamped.get(hash) ?? read.get(hash) ?? []) {
-          // Never stamped here: it ran elsewhere, or its stamp was no proof.
-          if (r.path.endsWith('/') || (r.mode !== LINK_MODE && r.ino === undefined)) continue
-          const abs = outputPath(r, projectDir, run.workspaceRoot)
-          const st = lstatNow(abs)
-          if (outputHeld(r, abs, st)) continue
-          moved.push({ id, file: abs, at: st?.ctimeMs ?? goneAt(abs) })
-          break
-        }
-    }
+    const moved = this.movedOutputs(run, this.savedHere, (id) => outcomes.get(id))
     end()
     const said = new Map<string, { file: string; ids: string[]; by: string | undefined }>()
     for (const { id, file, at } of moved) {
@@ -855,6 +822,126 @@ export class KeyedTasks {
           (by === undefined ? '' : ` while ${by} ran`) +
           ` — the results stand, but the entries of ${firstThree(ids)} are dropped: their keys do not name the bytes they were built from`,
       )
+  }
+
+  /**
+   * The outputs under `saves` that are not as their task left them, a task's
+   * first. `unread`: told each cached task whose files no row names yet.
+   */
+  private movedOutputs(
+    run: RunContext,
+    saves: readonly Saved[],
+    outcomeOf: (id: string) => TaskOutcome | undefined,
+    unread?: (id: string) => void,
+  ): { id: string; file: string; at: number }[] {
+    const moved: { id: string; file: string; at: number }[] = []
+    const asked: { id: string; hash: string; projectDir: string }[] = []
+    for (const id of this.closureOf(saves, (node) => node.deps)) {
+      const o = outcomeOf(id)
+      // Left on another machine: nothing of it here to read.
+      if (o?.hash === undefined || !isPassStatus(o.status) || o.cache?.deferred === true) continue
+      asked.push({ id, hash: o.hash, projectDir: o.node.projectDir })
+    }
+    const { memo } = run.cache
+    for (let i = 0; i < asked.length; i += OUTPUT_SWEEP_BATCH) {
+      const batch = asked.slice(i, i + OUTPUT_SWEEP_BATCH)
+      const stamped = new Map(batch.map((a) => [a.hash, memo.stampedRowsOf?.(a.hash)]))
+      const read = memo.loadOutputFilesBatch(
+        [...stamped].flatMap(([hash, rows]) => (rows === undefined ? [hash] : [])),
+      )
+      // On this thread: nothing else runs now, and the thread pool took as
+      // long for twice the CPU (3,600 files: 9 ms).
+      for (const { id, hash, projectDir } of batch) {
+        const rows = stamped.get(hash) ?? read.get(hash)
+        if (rows === undefined && this.nodes.get(id)?.config.cache === true) unread?.(id)
+        for (const r of rows ?? []) {
+          // Never stamped here: it ran elsewhere, or its stamp was no proof.
+          if (r.path.endsWith('/') || (r.mode !== LINK_MODE && r.ino === undefined)) continue
+          const abs = outputPath(r, projectDir, run.workspaceRoot)
+          const st = lstatNow(abs)
+          if (outputHeld(r, abs, st)) continue
+          moved.push({ id, file: abs, at: st?.ctimeMs ?? goneAt(abs) })
+          break
+        }
+      }
+    }
+    return moved
+  }
+
+  /** Every task under `saves`, transitively by `next`. */
+  private closureOf(
+    saves: readonly Saved[],
+    next: (node: TaskNode) => readonly string[],
+  ): Set<string> {
+    const under = new Set<string>()
+    const stack = saves.flatMap(({ args }) => next(args.node))
+    while (stack.length > 0) {
+      const id = stack.pop()!
+      if (under.has(id)) continue
+      under.add(id)
+      const node = this.nodes.get(id)
+      if (node !== undefined) stack.push(...next(node))
+    }
+    return under
+  }
+
+  /**
+   * Of the entries saved so far, `isIn` the store, those with nothing under
+   * them written since their keys: what was built is built, so no later write
+   * is in them, and the end sweep looks at the rest. Nothing is dropped or
+   * said here: a write a running task makes may yet prove its own.
+   */
+  async unmoved(
+    run: RunContext,
+    isIn: (hash: string) => boolean,
+    outcomeOf: (id: string) => TaskOutcome | undefined,
+    /** Absent: an entry with a probe under it is left. */
+    probesMoved?: ProbesMoved,
+  ): Promise<string[]> {
+    const saves = this.savedHere.filter((s) => isIn(s.hash))
+    if (saves.length === 0 || (await run.fingerprintWatch?.holds()) === false) return []
+    const under = this.closureOf(saves, (node) => this.folded(node))
+    const left = new Set<string>()
+    const askers = new Set<string>()
+    for (const id of [...under, ...saves.map((s) => s.args.node.id)]) {
+      const inputs = this.nodes.get(id)?.config.inputs
+      if ((inputs?.runtime?.length ?? 0) + (inputs?.workspaceRuntime?.length ?? 0) > 0)
+        askers.add(id)
+    }
+    if (askers.size > 0)
+      for (const id of (await probesMoved?.(askers))?.keys() ?? askers) left.add(id)
+    const ctimeOf = ctimesOnce()
+    const reads = dirReads()
+    let from = performance.now()
+    for (const id of under) {
+      const k = this.keyed.get(id)
+      if (k === undefined || k.args.node.config.inputs === undefined || left.has(id)) continue
+      const sweep = movedSince(k, k.args, ctimeOf, reads)
+      if ((typeof sweep === 'object' ? await sweep : sweep) !== undefined) left.add(id)
+      // Beside the scheduler: never long on its thread.
+      if (performance.now() - from > SETTLE_SLICE_MS) {
+        await new Promise((resolve) => setImmediate(resolve))
+        from = performance.now()
+      }
+    }
+    const over = left.size === 0 ? undefined : this.builtOver(left)
+    const above = new Set<string>()
+    const unread = (id: string): void => this.above(id).forEach((up) => above.add(up))
+    for (const { id } of this.movedOutputs(run, saves, outcomeOf, unread)) unread(id)
+    return saves.flatMap(({ args: { node }, hash }) =>
+      left.has(node.id) || over?.has(node.id) === true || above.has(node.id) ? [] : [hash],
+    )
+  }
+
+  /** Whether a save here still waits for its look. */
+  get hasSaves(): boolean {
+    return this.savedHere.length > 0
+  }
+
+  /** These need no look at the end (`unmoved`). */
+  settled(hashes: readonly string[]): void {
+    const done = new Set(hashes)
+    this.savedHere = this.savedHere.filter((s) => !done.has(s.hash))
   }
 
   /** Every task that depends on `id`, transitively. */
@@ -981,6 +1068,9 @@ export class KeyedTasks {
 
 /** How many tasks' outputs `sweepOutputs` looks at at once. */
 const OUTPUT_SWEEP_BATCH = 256
+
+/** How long `unmoved` holds the thread at once. */
+const SETTLE_SLICE_MS = 4
 
 /** When a file that is gone went: the nearest folder still there moved then. */
 function goneAt(file: string): number {

@@ -223,7 +223,7 @@ import {
   startLocalShortCircuit,
   type ShortCircuit,
 } from './local-shortcircuit.js'
-import { settleUnswept } from './settle-unswept.js'
+import { SaveSettler, settleUnswept } from './settle-unswept.js'
 import { deriveStableKeys, probesAfterWrites } from './stable-keys.js'
 import { askRemote, serversToHold } from './held-servers.js'
 import { type LateServers, lateServers } from './late-servers.js'
@@ -1840,6 +1840,15 @@ async function runOnBus(
         return executeWithDedup(node, up)
       })
     }
+    const probesMoved = (askers: ReadonlySet<string>): Promise<ReadonlyMap<string, string>> =>
+      movedProbes([hashCache.runtime, hashCache.workspaceRuntime], askers)
+    const settler = new SaveSettler(
+      scope,
+      keyedTasks,
+      prepared.localCache,
+      (id) => closure.outcomeOf(id),
+      probesMoved,
+    )
     const unheld = shortCircuit.restoreTier.size > 0 ? aboveUnheld(nodes) : new Set<string>()
     const outcomes = await runGraph({
       nodes,
@@ -1906,6 +1915,7 @@ async function runOnBus(
         }
         taint.settled(o)
         closure.settle(o)
+        if (keyedTasks.hasSaves) settler.saved()
         judgeFlaky(o)
         log.taskComplete(o.node, o)
         serverOut.release(o.node.id)
@@ -2020,12 +2030,8 @@ async function runOnBus(
     // A stopped task's process may still write in its grace.
     if (stop.signal.aborted) await stop.aborting?.catch(() => {})
     // Every save has landed: the inputs under them, once more (upstream-inputs.ts).
-    const removed = await keyedTasks.sweep(
-      scope,
-      log,
-      (askers) => movedProbes([hashCache.runtime, hashCache.workspaceRuntime], askers),
-      outcomes,
-    )
+    await settler.stop()
+    const removed = await keyedTasks.sweep(scope, log, probesMoved, outcomes)
     prepared.localCache.swept()
     // The footer said `↑` for an entry the sweep took back.
     for (const id of removed) {
