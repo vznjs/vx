@@ -42,6 +42,7 @@ import {
   makeWatchIgnore,
   shapesWatchedSet,
 } from './watch-filter.js'
+import { firstFrom } from './watch-set.js'
 import { CLOSED, LOOK_AGAIN_MS, realDir, type WatchHandle, WatcherPool } from './watch-fs.js'
 import { ChangeJudge } from './watch-judge.js'
 import { deepest, type KeptResults } from './watch-kept.js'
@@ -49,6 +50,7 @@ import { type WatchCycle, watchCycle } from './watch-cycle.js'
 import {
   asTrees,
   limitSetting,
+  lstatOrAbsent,
   maskedLine,
   normalizeGlob,
   ownOutputFile,
@@ -121,9 +123,15 @@ function targetOf(link: string): { real: string; dir: boolean } | undefined {
 function awayTarget(link: string): string | undefined {
   try {
     let at = link
-    // To a link that dangles in turn: the last one names what is missing.
-    for (let hops = 0; hops < 40 && isLink(at); hops++)
-      at = realDir(path.resolve(fs.realpathSync(path.dirname(at)), fs.readlinkSync(at))) ?? at
+    // To a link that dangles in turn, the path's own or one above it
+    // (`node_modules/icons/svg`): the last one names what is missing.
+    for (let hops = 0; hops < 40; hops++) {
+      let on = at
+      while (lstatOrAbsent(on) === undefined && path.dirname(on) !== on) on = path.dirname(on)
+      if (!isLink(on)) break
+      const to = path.resolve(fs.realpathSync(path.dirname(on)), fs.readlinkSync(on))
+      at = realDir(path.join(to, path.relative(on, at))) ?? at
+    }
     return at
   } catch {
     return undefined
@@ -178,6 +186,7 @@ export interface InitialCycle {
   /** Set once the run returns, for a loop that armed while it ran: `WatchLoopArgs.drifted` and `.keys`. */
   drifted?: string
   keys?: ReadonlyMap<string, string>
+  keptDirs?: ReadonlySet<string>
   /** The run's failure, when it threw: `WatchLoopArgs.failed`. */
   failed?: string
 }
@@ -213,8 +222,12 @@ interface WatchLoopArgs {
   drifted: string | undefined
   /** Each task's key as the initial run took it; none when the loop armed while it ran. */
   keys: ReadonlyMap<string, string> | undefined
+  /** The projects of the initial run's results the loop may keep with no check of what they read (`keepsOutcome`). */
+  keptDirs: ReadonlySet<string> | undefined
   /** The initial run's failure, when it threw: a later event retries it (`ChangeJudge.failed`). */
   failed?: string
+  /** The ends of runs whose uploads outlived them (`watchCycle`). */
+  landing: Set<Promise<void>>
   /** Aborted by the SIGINT/SIGTERM handlers `watchCmd` installed; the loop drains its cycle and resolves. */
   stop: AbortSignal
   workspaceRoot: string
@@ -227,7 +240,7 @@ interface WatchLoopArgs {
   /** Absolute, already-resolved — the loop must never re-derive it. */
   cacheDir: string
   /** Declared output globs per directory they are relative to (project dir, or the root for `workspaceFiles`). */
-  outputs: ReadonlyMap<string, readonly string[]>
+  outputs: ReadonlyMap<string, ReadonlyArray<readonly string[]>>
   /** Declared input globs per directory: never ignored as another task's output. */
   inputs: ReadonlyMap<string, ReadonlyArray<readonly string[]>>
   /** Dirs a task may read any file in (`ConfigSweep.uncached`): a git-ignored path there is still an edit. */
@@ -274,7 +287,7 @@ interface Rediscovered {
   extraFiles: ReadonlySet<string>
   workspaceWide: boolean
   workspaceInputs: readonly string[]
-  outputs: ReadonlyMap<string, readonly string[]>
+  outputs: ReadonlyMap<string, ReadonlyArray<readonly string[]>>
   inputs: ReadonlyMap<string, ReadonlyArray<readonly string[]>>
   uncached: ReadonlySet<string>
   namedIgnored: readonly string[]
@@ -306,7 +319,7 @@ class WatchLoop {
   private workspaceWide: boolean
   private projectDirs: readonly string[]
   private workspaceInputs: readonly string[]
-  private outputs: ReadonlyMap<string, readonly string[]>
+  private outputs: ReadonlyMap<string, ReadonlyArray<readonly string[]>>
   private inputs: ReadonlyMap<string, ReadonlyArray<readonly string[]>>
   private uncached: ReadonlySet<string>
   private namedIgnored: readonly string[]
@@ -587,7 +600,8 @@ class WatchLoop {
     // An edit made during the initial run predates the arm, so no event finds
     // it, and watch idled over stale output. One to a task the run was running
     // its re-check found; any other is heard here.
-    const { heard, inWindow } = this.heardSinceRun(await args.initialRun.dirty)
+    const { heard: written, inWindow } = this.heardSinceRun(await args.initialRun.dirty)
+    const heard = this.hearPutBack(args.keptDirs) || written
     // Armed while the run waits on a server: its keys come when it returns.
     if (args.initial !== undefined) {
       if (!heard) {
@@ -616,6 +630,7 @@ class WatchLoop {
         // it has returned, so the process never exits over a live child.
         await this.inFlight
         await this.held?.stop(forwardedSignal(this.stop.reason))
+        await Promise.all(this.args.landing)
         resolve()
       }
       if (this.stop.aborted) {
@@ -714,7 +729,10 @@ class WatchLoop {
     const changes = this.changes
     if (!changes.pending.has(abs)) changes.pending.set(abs, label)
     changes.sawEvent(abs)
-    if (this.running) return this.interruptIfWaiting()
+    if (this.running) {
+      this.current?.edited()
+      return this.interruptIfWaiting()
+    }
     if (this.debounceTimer) {
       clearTimeout(this.debounceTimer)
     } else this.windowOpened = performance.now()
@@ -810,6 +828,7 @@ class WatchLoop {
           if (initial.failed !== undefined)
             this.failedCycle(initial.failed, this.args.initialRun.from)
           const { keys } = initial
+          this.hearPutBack(initial.keptDirs)
           if (initial.drifted !== undefined) drifted = driftLabel(initial.drifted)
           initial = undefined
           const inWindow = this.inWindowAtArm
@@ -937,6 +956,7 @@ class WatchLoop {
       },
       this.stop,
       this.interruptIfWaiting,
+      this.args.landing,
     )
     this.current = current
     const cycle = await runOrchestrator(current.opts)
@@ -1030,6 +1050,17 @@ class WatchLoop {
     return out
   }
 
+  private sortedDirs: { of: readonly string[]; dirs: string[] } | undefined
+  private holdsProject(abs: string): boolean {
+    if (this.sortedDirs?.of !== this.allDirs)
+      this.sortedDirs = { of: this.allDirs, dirs: [...this.allDirs].sort() }
+    const { dirs } = this.sortedDirs
+    return (
+      dirs[firstFrom(dirs, abs)] === abs ||
+      dirs[firstFrom(dirs, abs + path.sep)]?.startsWith(abs + path.sep) === true
+    )
+  }
+
   /** A folder git ignores whole and nothing reads: no arm enters it. */
   private gitSkips(abs: string): boolean {
     if (!this.ignoredDirs.has(abs)) return false
@@ -1039,7 +1070,7 @@ class WatchLoop {
       this.configImportFiles.some(near) ||
       // Behind a link a key reads every file, ignored or not.
       this.linkedDirs.some((d) => isIn(d, abs)) ||
-      this.allDirs.some((p) => p === abs || isIn(abs, p)) ||
+      this.holdsProject(abs) ||
       // A task with no key reads what it likes in its project.
       [...this.uncached].some((p) => near(p) && !this.fenced(p, abs))
     )
@@ -1428,6 +1459,7 @@ class WatchLoop {
         const target = awayTarget(link)
         if (target !== undefined) away.push({ link, label, target })
         if (!this.changes.pending.has(link)) this.changes.seed(link)
+        if (this.changes.moved(link)) this.trigger(label, link)
         continue
       }
       const targets = new Map([[t.real, t.dir]])
@@ -1464,6 +1496,8 @@ class WatchLoop {
         this.armedAs.set(held, id)
         // One heard and not judged yet is an edit: recorded here it read as seen.
         if (!this.changes.pending.has(link)) this.changes.seed(link)
+        // Moved since it was judged and before this arm: no arm heard it.
+        if (this.changes.moved(link)) this.trigger(label, link)
       } catch (err) {
         sayCannot(`cannot watch ${target}`, err)
       }
@@ -1832,6 +1866,25 @@ class WatchLoop {
     if (this.atArm !== undefined)
       for (const abs of dirtyAtStart ?? []) if (!dirty.has(abs)) inWindow.push(abs)
     return { heard, inWindow }
+  }
+
+  /**
+   * Files of `dirs` touched since the initial run started and as committed
+   * now: edited and put back while a task that saves nothing (it failed, or is
+   * uncached) may have read them. Git names none and no save checked them; the
+   * ctime no undo sets back tells.
+   */
+  private hearPutBack(dirs: ReadonlySet<string> | undefined): boolean {
+    if (dirs === undefined || dirs.size === 0 || this.stop.aborted) return false
+    let heard = false
+    for (const abs of this.atArm?.tracked ?? []) {
+      if (deepest(abs, dirs, this.workspaceRoot) === undefined || this.isDeclaredOutput(abs))
+        continue
+      const st = lstatOrAbsent(abs)
+      if (st === undefined || st.ctimeMs < this.args.initialRun.from) continue
+      if (this.hear(abs)) heard = true
+    }
+    return heard
   }
 
   /**

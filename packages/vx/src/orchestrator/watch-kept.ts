@@ -24,6 +24,13 @@ import { keyBlind } from './persistent.js'
 import type { TaskPolicy } from './task-policy.js'
 import { expandGroupUpstream } from './upstream.js'
 
+const unsaved = new WeakSet<TaskOutcome>()
+
+/** Mark a pass the run's cache policy saves nowhere on this machine: no later cycle hits it. */
+export function noteUnsavedPass(o: TaskOutcome): void {
+  unsaved.add(o)
+}
+
 /**
  * Whether a cycle's outcome may stand for the next cycles while its key
  * holds: a pass that saved no entry, or a command's failure. Not a result
@@ -43,7 +50,8 @@ export function keepsOutcome(o: TaskOutcome): boolean {
   const c = o.cache
   if (c?.unkeyed === true || c?.keylessBy !== undefined || c?.driftedInput !== undefined)
     return false
-  if (o.status === 'success') return node.config.cache !== true || c?.off === true || outrun
+  if (o.status === 'success')
+    return node.config.cache !== true || c?.off === true || unsaved.has(o) || outrun
   return (
     o.status === 'failed' &&
     o.timedOut !== true &&

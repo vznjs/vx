@@ -514,6 +514,11 @@ export interface RunHandoff {
   keep?: HeldPersistent // an earlier hand-back: a server still up whose task is unchanged stays up; the rest stop first
   kept?: ReadonlyMap<string, TaskOutcome> // vx watch: an earlier cycle's uncached passes and failures, kept while key and upstream hold
   commandWindows?: CommandWindows // where the run records when each command ran (and each restore or deferred fetch) and where it may write; vx watch passes its own to tell a user's mid-cycle write from the run's
+  uploadsLater?: {
+    readonly edited: AbortSignal
+    readonly stop: AbortSignal
+    keep(rest: Promise<void>): void
+  } // vx watch: once `edited` aborts, the run returns with its uploads still going and hands their end to `keep`
 }
 // run()'s argument inside vx (runCore / planCore): the public options and the hand-off.
 export interface CoreRunOptions extends RunOptions {
@@ -2367,6 +2372,7 @@ export interface PlanArgs {
   concurrency?: number // the run's workers, for the predicted wall time
   executorOf?: (id: string) => string | undefined // placement labels (`orchestrator.md`)
   restorable?: ReadonlySet<string> // what the run would restore ahead of its deps on a local hit
+  lateHits?: (restoreTier: ReadonlySet<string>) => Promise<readonly string[]> // tasks the run finds cached once the ones before them ended
   otherPlatform?: ReadonlyMap<string, readonly string[]> // tasks `exec.platforms` leave this machine out of, each → its platforms
 }
 

@@ -6,7 +6,7 @@
 // <hook>` writes a runnable plugin for one hook and its test instead
 // (plugin-templates.ts, the examples the gate runs).
 
-import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { mkdir, unlink } from 'node:fs/promises'
 import path from 'node:path'
 import { gitTop, workspaceFileWritten } from '../handoff.js'
@@ -20,6 +20,7 @@ import {
   globalManager,
   isCompiledBinary,
   projectManager,
+  npmOwnedBinary,
   startedVersion,
   targetVersion,
   settleArgv,
@@ -287,16 +288,31 @@ export function initInstalls(
   return out
 }
 
-/** The version the global `vx` on PATH answers: not a runner's cache, not a project's bin. */
-function globalVersion(): string | undefined {
+/** The global `vx` on PATH: not a runner's cache, not a project's bin. */
+function globalVx(): string | undefined {
   for (const dir of (process.env['PATH'] ?? '').split(path.delimiter)) {
     const p = dir.split(path.sep).join('/')
     if (p.includes('/_npx/') || /\/(bunx|dlx)-/.test(p) || p.includes('/node_modules/.bin'))
       continue
     const bin = path.join(dir, 'vx')
-    if (existsSync(bin)) return startedVersion(bin)?.split(' ')[1]
+    if (existsSync(bin)) return bin
   }
   return undefined
+}
+
+/** Whether `bin` is this vx, downloaded as a program: `vx upgrade` moves it, and no manager owns it. */
+export function standAlone(
+  bin: string | undefined,
+  execPath = process.execPath,
+  compiled = isCompiledBinary(),
+): boolean {
+  if (bin === undefined || !compiled || npmOwnedBinary(execPath) !== null) return false
+  try {
+    return realpathSync(bin) === realpathSync(execPath)
+  } catch {
+    // quiet: a link to nothing is no global vx
+    return false
+  }
 }
 
 /**
@@ -335,12 +351,15 @@ async function install(
   hasProject = pkgRoot !== null,
 ): Promise<{ ran: string[]; noGlobal?: string }> {
   if (VERSION === '0.0.0') return { ran: [] }
+  const globalBin = globalVx()
+  const kept = standAlone(globalBin)
+  if (kept && pkgRoot === null) return { ran: [] }
   const version = initVersion(await targetVersion(undefined, 'vx init'))
   const steps = initInstalls(
     version,
     process.env['npm_config_user_agent'],
     pkgRoot,
-    globalVersion(),
+    kept ? version : globalBin && startedVersion(globalBin)?.split(' ')[1],
     process.execPath,
     plugins,
   )
@@ -350,6 +369,10 @@ async function install(
   for (const s of steps) {
     const bin = Bun.which(s.argv[0]!, { PATH: process.env['PATH'] ?? '' })
     if (bin === null) {
+      if (s.cwd === null && hasProject) {
+        noGlobal = `no global vx: ${s.argv[0]} is not on PATH`
+        continue
+      }
       throw new UserError(
         `vx init: ${s.argv[0]} is not on PATH; run it yourself: ${s.argv.join(' ')}`,
       )

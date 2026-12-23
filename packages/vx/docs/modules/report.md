@@ -589,7 +589,7 @@ export function formatPersistentTailBlock(
   forwardArgs?,
   stopped?, // vx stopped it before the block printed: closes `stopped`
 ): string
-export function formatPersistentList(nodes, colors?): string[] // `▸ <id> running` rows
+export function formatPersistentList(nodes, colors?, starting?): string[] // `▸ <id> running` rows, `starting` for a server not ready yet
 ```
 
 ### Task block shape

@@ -80,7 +80,7 @@ function ignoredBy(rel: string): 'always' | 'node_modules' | undefined {
  */
 export function makeWatchIgnore(
   cacheDir: string,
-  outputs: ReadonlyMap<string, readonly string[]> = new Map(),
+  outputs: ReadonlyMap<string, ReadonlyArray<readonly string[]>> = new Map(),
   inputs: ReadonlyMap<string, ReadonlyArray<readonly string[]>> = new Map(),
   /** What git tracked at the arm (`gitFiles`): never an output, so an edit there is one. */
   tracked?: ReadonlySet<string>,
@@ -102,10 +102,12 @@ export function makeWatchIgnore(
   // never count as edits. A `!` entry takes its paths back, so an edit there is
   // an edit; compiled as a glob it would be `Bun.Glob`'s own negation and hide
   // every other path.
-  const declared = [...outputs].map(([dir, globs]) => {
+  const declared = [...outputs].flatMap(([dir, tasks]) => {
     const abs = path.resolve(dir)
-    const containers = globs.flatMap(outputContainers)
-    return [abs, outputMatcher(globs), containers, linkedContainers(abs, containers)] as const
+    return tasks.map((globs) => {
+      const containers = globs.flatMap(outputContainers)
+      return [abs, outputMatcher(globs), containers, linkedContainers(abs, containers)] as const
+    })
   })
   const declaredAt = byDir(declared)
   const linkedOnes = declared.filter(([, , , linked]) => linked.length > 0)

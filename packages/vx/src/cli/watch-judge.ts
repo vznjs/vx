@@ -292,6 +292,12 @@ export class ChangeJudge {
     if (!this.lastState.has(abs)) this.lastState.set(abs, settledState(abs))
   }
 
+  /** Whether `abs` stands otherwise than this loop last saw it; false for one it has not seen. */
+  moved(abs: string): boolean {
+    const was = this.lastState.get(abs)
+    return was !== undefined && was !== settledState(abs)
+  }
+
   /**
    * An event on `abs`. A write that lands after the judgement that started
    * a cycle and before its run ends, where no command of the run may write

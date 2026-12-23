@@ -36,7 +36,7 @@ import {
   type RunContext,
   type TaskBucket,
 } from './summary.js'
-import { isGroupTask, isKeyFailed } from '../graph/index.js'
+import { isGroupTask, isKeyFailed, isStarting } from '../graph/index.js'
 import {
   appendTail,
   createTail,
@@ -1248,7 +1248,7 @@ export function defaultLogger(
     if (outcome.status === 'aborted') {
       if (!isGroupTask(node)) {
         if (neverStarted(outcome)) notRun++
-        else stopped++
+        else if (!isStarting(outcome)) stopped++
       }
       freeSlot(node.id)
       refresh(true)

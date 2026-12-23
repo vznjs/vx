@@ -58,7 +58,8 @@ export async function watchedProjects(
 export interface ConfigSweep {
   workspaceWide: boolean
   workspaceInputs: string[]
-  outputs: Map<string, string[]>
+  /** Each task's output globs per directory: one task's `!` takes nothing from another's. */
+  outputs: Map<string, string[][]>
   /**
    * Each task's input globs per directory they are relative to, the
    * counterweight to `outputs`; the task's own outputs ride along as `!`
@@ -81,6 +82,18 @@ export interface ConfigSweep {
   staged: Map<string, ProjectEntry> | null
 }
 
+/** The first index of sorted `list` not below `key`. */
+export function firstFrom(list: readonly string[], key: string): number {
+  let lo = 0
+  let hi = list.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (list[mid]! < key) lo = mid + 1
+    else hi = mid
+  }
+  return lo
+}
+
 /**
  * One sweep over every config for the two things the loop needs: whether
  * any task declares `inputs.workspaceFiles` — globs with no project
@@ -98,7 +111,7 @@ export async function sweepConfigs(
   load: CliLoadOptions = {},
   tasks?: readonly string[],
 ): Promise<ConfigSweep> {
-  const outputs = new Map<string, string[]>()
+  const outputs = new Map<string, string[][]>()
   const inputs = new Map<string, string[][]>()
   // One task's inputs, less what it writes itself: the key leaves a task's
   // own outputs out of its inputs, so a turbo() task reading `**/*` does not
@@ -106,10 +119,20 @@ export async function sweepConfigs(
   // A project's globs never reach into a project nested in it, as its key
   // does not: the root's `**` (its default `build`) took a package's own
   // `dist/` write for an edit, a second cycle after each.
-  const nested = (dir: string): string[] =>
-    projects
-      .filter((p) => p.dir.startsWith(dir + path.sep))
-      .map((p) => `!${path.relative(dir, p.dir).split(path.sep).join('/')}/**`)
+  // Sorted, so the projects under one are a range: asked of every project for
+  // every task, 9,600 packages took 11 s of a watch's start and re-arm.
+  const sortedDirs = projects.map((p) => p.dir).sort()
+  const nestedOf = new Map<string, string[]>()
+  const nested = (dir: string): string[] => {
+    let out = nestedOf.get(dir)
+    if (out === undefined) {
+      nestedOf.set(dir, (out = []))
+      const under = dir + path.sep
+      for (let i = firstFrom(sortedDirs, under); sortedDirs[i]?.startsWith(under) === true; i++)
+        out.push(`!${path.relative(dir, sortedDirs[i]!).split(path.sep).join('/')}/**`)
+    }
+    return out
+  }
   const addInputs = (
     dir: string,
     files: readonly string[] | undefined,
@@ -121,16 +144,12 @@ export async function sweepConfigs(
     const fenced = workspaceWide ? [] : nested(dir)
     inputs.set(dir, [...(inputs.get(dir) ?? []), [...files, ...minus, ...fenced]])
   }
-  const addTo = (
-    into: Map<string, string[]>,
-    dir: string,
-    globs: readonly string[] | undefined,
-  ): void => {
+  const add = (dir: string, globs: readonly string[] | undefined): void => {
     if (globs === undefined || globs.length === 0) return
-    into.set(dir, [...(into.get(dir) ?? []), ...globs])
+    const lists = outputs.get(dir)
+    if (lists === undefined) outputs.set(dir, [[...globs]])
+    else lists.push([...globs])
   }
-  const add = (dir: string, globs: readonly string[] | undefined): void =>
-    addTo(outputs, dir, globs)
   const workspaceInputs = new Set<string>()
   const uncached = new Set<string>()
   const namedIgnored = new Set<string>()
