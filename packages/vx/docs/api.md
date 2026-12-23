@@ -857,6 +857,7 @@ export interface ExecuteRequest {
     readonly files: readonly string[]
     readonly workspaceFiles: readonly string[]
     readonly nestedDirs?: readonly string[]
+    readonly shared?: true
   }
   readonly command: string
   readonly forwardArgs: readonly string[]
@@ -3298,6 +3299,7 @@ export interface SandboxedRunArgs {
   readonly keyNested?: readonly string[]
   readonly upstreamOutputs?: readonly string[]
   readonly ownedOutputs?: readonly string[]
+  readonly sharedOutputs?: true
   readonly outputOwners?: ExecuteSandbox['outputOwners']
   readonly keyedFiles?: readonly InputFile[]
   readonly inputFiles?: () => Promise<readonly string[]>

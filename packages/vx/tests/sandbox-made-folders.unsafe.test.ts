@@ -2,12 +2,22 @@
 // is never the task's output, nor another task's input, and the command finds
 // its named outputs gone, as it does outside the sandbox.
 
-import { existsSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { rm } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'bun:test'
 import { type Box, makeBox } from './helpers/box.js'
 import { localWorkspaceSource } from './helpers/local-workspace.js'
+import { run } from './helpers/orchestrator.js'
 import { pluginSource } from './helpers/plugin.js'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
 
@@ -288,3 +298,183 @@ describe.skipIf(!available || process.platform !== 'linux')(
     })
   },
 )
+
+// The links the sandbox lays move each found file's change time: the second
+// task's entry held the first one's file, and each hit put the old one back.
+describe.skipIf(!available)('sandboxed tasks that share one dist', () => {
+  const second = async (command: string, retries = 0) => {
+    const b = await box({ 'src/a': '1\n' })
+    await Bun.write(
+      path.join(b.root, '.vx/workspace.mjs'),
+      localWorkspaceSource([], '', '{ exclusiveOutputs: false }'),
+    )
+    const outputs = { files: ['dist/**'] }
+    const exec = { command, retries, sandbox: { allow: allow(['dist/', 'up/']) } }
+    const tasks = {
+      stamp: {
+        exec: { command: 'mkdir -p dist && cat ../../n > dist/version' },
+        inputs: { files: ['src/**'] },
+        outputs,
+      },
+      t: { dependsOn: ['stamp'], cache: true, inputs: { files: ['src/**'] }, outputs, exec },
+    }
+    await Bun.write(
+      path.join(b.dir, 'vx.config.mjs'),
+      `export default ${JSON.stringify({ tasks })}\n`,
+    )
+    return async (n: string) => {
+      await Bun.write(path.join(b.root, 'n'), n)
+      const log = { status() {}, taskStdout() {}, taskStderr() {}, taskComplete() {} }
+      const r = await run({ cwd: b.root, tasks: ['app#t'], log })
+      const status = r.outcomes.find((o) => o.node.id === 'app#t')?.status
+      return [status, b.read('dist/version'), b.read('dist/app.js')]
+    }
+  }
+
+  it.each([
+    ['that adds its own', 'echo app > dist/app.js', 0],
+    ['tried twice', 'echo app > dist/app.js; [ -e up/1 ] || { echo > up/1; exit 1; }', 1],
+  ])('%s keeps the first one’s file out of its entry', async (_, command, retries) => {
+    const go = await second(command, retries)
+    expect(await go('one')).toEqual(['success', 'one', 'app\n'])
+    expect(await go('two')).toEqual(['cache-hit', 'two', 'app\n'])
+  })
+
+  it('saves a found file it rewrote with its size and date', async () => {
+    const go = await second(
+      'touch -r dist/version up/d; printf 1ne > dist/version; touch -r up/d dist/version',
+    )
+    expect((await go('one'))[1]).toBe('1ne')
+    expect((await go('two'))[1]).toBe('1ne')
+  })
+
+  /** `tasks` in one project of a workspace where tasks may share an output folder. */
+  const sharing = async (tasks: (outputs: { files: string[] }) => Record<string, unknown>) => {
+    const b = await box({ 'src/a': '1\n' })
+    await Bun.write(
+      path.join(b.root, '.vx/workspace.mjs'),
+      localWorkspaceSource([], '', '{ exclusiveOutputs: false }'),
+    )
+    const config = { tasks: tasks({ files: ['dist/**'] }) }
+    await Bun.write(path.join(b.dir, 'vx.config.mjs'), `export default ${JSON.stringify(config)}\n`)
+    const go = async (task: string) => {
+      const said: string[] = []
+      const log = {
+        status: (m: string) => void said.push(m),
+        taskStdout() {},
+        taskStderr() {},
+        taskComplete() {},
+      }
+      const r = await run({ cwd: b.root, tasks: [`app#${task}`], log })
+      return { said, of: (id: string) => r.outcomes.find((o) => o.node.id === `app#${id}`)?.status }
+    }
+    return { b, go, set: (n: string) => Bun.write(path.join(b.root, 'n'), n) }
+  }
+  const inputs = { files: ['src/**'] }
+  const boxed = (command: string) => ({ command, sandbox: { allow: allow(['dist/']) } })
+  const stamp = (command: string) => ({ exec: { command: `mkdir -p dist; ${command}` }, inputs })
+
+  it('keeps it out of a third one’s entry, and a file with two names too', async () => {
+    const { b, go, set } = await sharing((outputs) => ({
+      stamp: { ...stamp('cat ../../n > dist/v; sleep 0.02; ln dist/v dist/w'), outputs },
+      t: { dependsOn: ['stamp'], cache: true, inputs, outputs, exec: boxed('echo t > dist/t.js') },
+      u: { dependsOn: ['t'], cache: true, inputs, outputs, exec: boxed('echo u > dist/u.js') },
+    }))
+    await set('one')
+    expect((await go('u')).of('u')).toBe('success')
+    await set('two')
+    expect((await go('u')).of('u')).toBe('cache-hit')
+    expect([b.read('dist/v'), b.read('dist/w')]).toEqual(['two', 'two'])
+    expect([b.read('dist/t.js'), b.read('dist/u.js')]).toEqual(['t\n', 'u\n'])
+  })
+
+  it('saves a task that reads what both wrote', async () => {
+    const { go, set } = await sharing((outputs) => ({
+      gen: { ...stamp('cat ../../n > dist/v'), outputs, cache: true },
+      t: { dependsOn: ['gen'], cache: true, inputs, outputs, exec: boxed('echo t > dist/t.js') },
+      pack: {
+        dependsOn: ['gen', 't'],
+        cache: true,
+        inputs,
+        outputs: { files: ['pack.txt'] },
+        exec: { command: 'cat dist/* > pack.txt' },
+      },
+    }))
+    await set('one')
+    const first = await go('pack')
+    expect(first.of('pack')).toBe('success')
+    expect(first.said.filter((m) => m.includes('moved'))).toEqual([])
+    expect((await go('pack')).of('pack')).toBe('cache-hit')
+  })
+
+  it('saves what an incremental one left as its last run made it', async () => {
+    const { b, go } = await sharing((outputs) => ({
+      gen: {
+        ...stamp('cat src/a > dist/v'),
+        outputs: { ...outputs, clean: false },
+        cache: true,
+      },
+      t: {
+        dependsOn: ['gen'],
+        cache: true,
+        inputs,
+        outputs: { ...outputs, clean: false },
+        exec: boxed('cp src/a dist/a.js; [ -e dist/b.js ] || cp src/a dist/b.js'),
+      },
+    }))
+    await go('t')
+    await Bun.write(path.join(b.dir, 'src/a'), '2\n')
+    expect((await go('t')).of('t')).toBe('success')
+    rmSync(path.join(b.dir, 'dist'), { recursive: true })
+    expect([(await go('t')).of('t'), b.read('dist/b.js')]).toEqual(['cache-hit', '1\n'])
+  })
+
+  it('has the folder’s other task take its renamed page away on a hit', async () => {
+    const { b, go } = await sharing((outputs) => ({
+      stamp: {
+        inputs: { files: [] },
+        outputs: { ...outputs, clean: false },
+        exec: boxed('date +%N > dist/version.txt'),
+      },
+      pages: {
+        dependsOn: ['stamp'],
+        cache: true,
+        inputs,
+        outputs,
+        exec: { command: 'rm -f dist/*.html; for f in $(ls src); do cp src/$f dist/$f.html; done' },
+      },
+    }))
+    const page = async (from: string, to: string) => {
+      renameSync(path.join(b.dir, 'src', from), path.join(b.dir, 'src', to))
+      const status = (await go('pages')).of('pages')
+      return [status, readdirSync(path.join(b.dir, 'dist')).filter((f) => f.endsWith('.html'))]
+    }
+    await go('pages')
+    expect(await page('a', 'b')).toEqual(['success', ['b.html']])
+    expect(await page('b', 'a')).toEqual(['cache-hit', ['a.html']])
+    // Run without the one that shares it, the first leaves its files alone too.
+    await go('stamp')
+    expect(await page('a', 'b')).toEqual(['cache-hit', ['b.html']])
+  })
+
+  it.each([
+    ['one name', 'echo 1 > dist/v'],
+    ['three names', 'echo 1 > dist/u; ln dist/u dist/v; ln dist/u dist/w'],
+  ])('keeps a mode the second gives a file of %s', async (_, command) => {
+    const { b, go } = await sharing((outputs) => ({
+      gen: { ...stamp(command), outputs },
+      t: { dependsOn: ['gen'], inputs, outputs, exec: boxed('chmod 755 dist/v') },
+    }))
+    expect((await go('t')).of('t')).toBe('success')
+    expect(statSync(path.join(b.dir, 'dist/v')).mode & 0o777).toBe(0o755)
+  })
+
+  it('starts over a named pipe, and writes both names of one file', async () => {
+    const { b, go } = await sharing((outputs) => ({
+      gen: { ...stamp('echo 1 > dist/v; ln dist/v dist/w; mkfifo dist/pipe'), outputs },
+      t: { dependsOn: ['gen'], inputs, outputs, exec: boxed('echo 2 >> dist/v') },
+    }))
+    expect((await go('t')).of('t')).toBe('success')
+    expect([b.read('dist/v'), b.read('dist/w')]).toEqual(['1\n2\n', '1\n2\n'])
+  }, 20_000)
+})

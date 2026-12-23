@@ -2019,6 +2019,7 @@ export class Orchestrator extends RunReport<Worker> {
         outputs: {
           files: [...req.outputs.files],
           workspaceFiles: [...req.outputs.workspaceFiles],
+          ...(req.outputs.shared === true ? { shared: true as const } : {}),
         },
         cores: job.held?.cores ?? 1,
         memory: job.held?.memory ?? 0,

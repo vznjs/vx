@@ -103,7 +103,7 @@ export interface RunOrder {
   trail?: true
   /** Nothing in the run reads its files, this machine included: one no remote can take is no failure. */
   spare?: true
-  outputs: { files: string[]; workspaceFiles: string[] }
+  outputs: { files: string[]; workspaceFiles: string[]; shared?: true }
   /** Its recorded peak: the worker starts it when that much is free. */
   cores: number
   memory: number

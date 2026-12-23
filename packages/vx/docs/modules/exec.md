@@ -635,7 +635,8 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   only of a task no dependant reads on this machine).
   `outputs` is the DECLARED output globs (`files` project-relative,
   `workspaceFiles` root-relative) — what an executor running elsewhere has
-  to bring back.
+  to bring back; `shared`: another task writes under them too, so the
+  files' change times must stay as they are.
 - `ExecuteSandbox` — `baseAllowRead`, `baseDenyRead`,
   `reportWithin` (the project: denials there are reported), `reportLinked`
   (the canonical directories of the linked workspace packages core

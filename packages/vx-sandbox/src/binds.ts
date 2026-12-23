@@ -6,9 +6,14 @@
 import {
   existsSync,
   chmodSync,
+  closeSync,
+  constants,
+  copyFileSync,
+  fstatSync,
   linkSync,
   lstatSync,
   mkdirSync,
+  openSync,
   renameSync,
   readdirSync,
   readFileSync,
@@ -1043,6 +1048,8 @@ type StageOpts = {
   linked?: readonly { link: string; target: string }[] | undefined
   /** Directories the task's outputs claim whole: nothing else is staged. */
   owned: readonly string[]
+  /** Another task writes in them too: what is there is copied, not linked (`linkTree`). */
+  shared?: boolean
   /** Folders the command starts without, while empty (`startsWithout`). */
   without?: readonly string[] | undefined
   /** The task's directory, where `cwd` is another: the stage lies in its `.vx`, never one beside an output. */
@@ -1092,10 +1099,10 @@ function stagePlan(
       // over a bound checkout) has the same device: only the mount table names
       // it. One under it (`dist/assets`) would move aside with it too.
       if (!st.isDirectory() || st.dev !== lstatSync(cwd).dev) return false
-      // Nor may one hold it and not the stage (a volume over `build/`): no
-      // file is renamed from one mount to another.
+      // Nor may one hold it and not the stage (a volume over `build/`), or the
+      // stage and not it (one over `.vx`): no file is renamed from one mount to another.
       return ![...(mounts ??= mountPoints())].some(
-        (m) => atOrUnder(m, g) || (atOrUnder(g, m) && !atOrUnder(stageRoot, m)),
+        (m) => atOrUnder(m, g) || atOrUnder(g, m) !== atOrUnder(path.join(stageRoot, 'tmp'), m),
       )
     } catch {
       return false
@@ -1196,12 +1203,17 @@ function settleMode(dir: string, mode: number): void {
 interface LaidFile {
   readonly ino: number
   readonly mtimeMs: number
+  /** A copy's: with its mode changed, or its date put back, it is the task's. */
+  ctimeMs?: number
   /** A symlink's is another inode, and any file's is on overlayfs. */
   readonly host: { readonly ino: number; readonly birthtimeMs: number }
 }
 
 /** What `linkTree` laid in the stage, by its path there; undefined for a folder. */
 type Laid = Map<string, LaidFile | undefined>
+
+/** The copies made of files with more than one name, by the host's inode. */
+type Copies = Map<number, { at: string; file: LaidFile }>
 
 /** Whether `at` was laid as a folder. */
 const laidFolder = (at: string, laid: Laid): boolean => laid.has(at) && laid.get(at) === undefined
@@ -1215,7 +1227,11 @@ function asLaid(at: string, laid: Laid): boolean {
   const was = laid.get(at)
   if (was === undefined) return false
   const is = lstatSync(at)
-  return is.ino === was.ino && is.mtimeMs === was.mtimeMs
+  return (
+    is.ino === was.ino &&
+    is.mtimeMs === was.mtimeMs &&
+    (was.ctimeMs === undefined || is.ctimeMs === was.ctimeMs)
+  )
 }
 
 /** Whether the task made or changed anything in `dir`, a folder of the stage. */
@@ -1391,11 +1407,13 @@ export function stagedOutputs(
   try {
     mkdirSync(stage, { recursive: true })
     holdStage(stage)
+    const copies = opts.shared === true ? new Map() : undefined
     for (const d of dirs)
       if (opts.without?.includes(d) !== true || readdirSync(d).length > 0)
-        linkTree(d, path.join(stage, path.basename(d)), laid)
+        linkTree(d, path.join(stage, path.basename(d)), laid, copies)
   } catch {
-    rmSync(stage, { recursive: true, force: true })
+    // A read-only folder may be laid already.
+    removeStage(stage)
     dropStage(stage)
     return undefined
   }
@@ -1545,22 +1563,64 @@ function nearestVx(dir: string): string | undefined {
 }
 
 /**
+ * Copies the file at `src` to `dst` with its mode and dates; false where a link
+ * must do: not a plain file, another user's, or one vx may not read. Opened
+ * once and never through a link, which a task beside this one may put there.
+ */
+function copyOf(src: string, dst: string, laid: Laid, copies: Copies): boolean {
+  let fd: number
+  try {
+    fd = openSync(src, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  } catch {
+    // quiet: the link says it, or needs no read
+    return false
+  }
+  try {
+    const st = fstatSync(fd)
+    if (!st.isFile() || st.uid !== process.geteuid!()) return false
+    const twin = st.nlink > 1 ? copies.get(st.ino) : undefined
+    if (twin !== undefined) {
+      linkSync(twin.at, dst)
+      // Its making moved the change time of the other names too.
+      twin.file.ctimeMs = lstatSync(dst).ctimeMs
+      laid.set(dst, twin.file)
+      return true
+    }
+    copyFileSync(`/proc/self/fd/${String(fd)}`, dst, constants.COPYFILE_FICLONE)
+    chmodSync(dst, st.mode & 0o7777)
+    // Up to a microsecond late: `cp -u` and `make` take an earlier one for old.
+    utimesSync(dst, st.atimeMs / 1000, st.mtimeMs / 1000 + 5e-7)
+    const { ino, mtimeMs, ctimeMs } = lstatSync(dst)
+    const file = { ino, mtimeMs, ctimeMs, host: { ino: st.ino, birthtimeMs: st.birthtimeMs } }
+    laid.set(dst, file)
+    if (st.nlink > 1) copies.set(st.ino, { at: dst, file })
+    return true
+  } finally {
+    closeSync(fd)
+  }
+}
+
+/**
  * A copy of `from` at `to` whose files are hard links: no byte is copied.
  * Each directory keeps its mode, set once filled (a read-only one could
  * take nothing): the restore puts the copy on the host, and a 0700 one
  * came back at the umask's mode. `laid` notes what it laid, for the restore.
+ * `copies`, those made by the host's inode, has files copied: a link made and dropped moves a file's change time, by which vx
+ * tells whose it is in a folder tasks share: a page removed by one stayed, and
+ * another's entry held it. Elsewhere a big folder is not worth its copy.
  */
-function linkTree(from: string, to: string, laid: Laid): void {
+function linkTree(from: string, to: string, laid: Laid, copies?: Copies): void {
   mkdirSync(to)
   laid.set(to, undefined)
   for (const e of readdirSync(from, { withFileTypes: true })) {
     const src = path.join(from, e.name)
     const dst = path.join(to, e.name)
     if (e.isDirectory()) {
-      linkTree(src, dst, laid)
+      linkTree(src, dst, laid, copies)
       continue
     }
     if (e.isSymbolicLink()) symlinkSync(readlinkSync(src), dst)
+    else if (copies !== undefined && copyOf(src, dst, laid, copies)) continue
     else linkSync(src, dst)
     const { ino, mtimeMs } = lstatSync(dst)
     // Asked for by its own name, and after the link: overlayfs numbers one file's two names apart.
