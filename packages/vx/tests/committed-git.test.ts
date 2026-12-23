@@ -2,7 +2,7 @@
 // a checkout, a filter), and what a user saves at its edges, stays right.
 
 import { appendFileSync, existsSync, lstatSync } from 'node:fs'
-import { appendFile, chmod, readdir, readFile, rm } from 'node:fs/promises'
+import { appendFile, chmod, readdir, readFile, rm, symlink } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it, spyOn } from 'bun:test'
 import { GitFilesCache, populateGitFilesCache } from '../src/cache/git-inputs.js'
@@ -966,6 +966,25 @@ it(
     await Bun.write(at('src/a.txt'), 'd\n')
     build()
     expect(await list()).toBe('base a mine b d')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a build writes no committed output through a link to the sources that stands in its place',
+  async () => {
+    await adder('', 'rm -rf out/pages; mkdir -p out/pages; cp src/pages/* out/pages')
+    await Bun.write(at('src/pages/a'), 'v1\n')
+    build()
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'built')
+    await Bun.write(at('src/pages/a'), 'v2\n')
+    build()
+    await rm(at('out/pages'), { recursive: true })
+    await symlink('../src/pages', at('out/pages'))
+    await Bun.write(at('src/a.txt'), 'b\n')
+    build()
+    expect(await readFile(at('src/pages/a'), 'utf8')).toBe('v2\n')
   },
   TIMEOUT,
 )

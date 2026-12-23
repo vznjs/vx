@@ -116,6 +116,18 @@ export interface OwnOutputs {
   ownWsOutputFiles?: string[]
 }
 
+/** Whether a folder on the way from `root` to `abs` is a link; `seen`: each folder's answer. */
+function behindLink(root: string, abs: string, seen: Map<string, boolean>): boolean {
+  const dir = path.dirname(abs)
+  if (dir.length <= root.length) return false
+  let is = seen.get(dir)
+  if (is === undefined) {
+    is = lstatOrAbsent(dir)?.isSymbolicLink() === true || behindLink(root, dir, seen)
+    seen.set(dir, is)
+  }
+  return is
+}
+
 /** vx's own work on the outputs, around a command that exited `exitCode`. */
 export async function outputsStep<T>(
   step: 'clean' | 'save',
@@ -516,7 +528,13 @@ export class OutputGuard {
     // from it, and no entry may hold what comes of it. Asked right before each
     // write: git takes a while to give its versions.
     const saved = new Set<string>()
+    const links = new Map<string, boolean>()
     const mayWrite = (abs: string): boolean => {
+      // A link stands where git holds a folder: laid, it would land on a source.
+      if (behindLink(root, abs, links)) {
+        saved.add(abs)
+        return false
+      }
       // Put back just now with its date (`putBackFound`): another one is of a save since.
       const st = attempt > 1 ? heldStat(abs) : undefined
       if (attempt > 1 ? st === undefined : !savedSince(root, abs)) return true
