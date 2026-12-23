@@ -61,6 +61,7 @@ import {
   UserError,
   xxh3hex,
   machineParallelism,
+  staticPrefix,
 } from '../util/index.js'
 import { VERSION } from '../version.js'
 import { outputsLeft } from './run-report.js'
@@ -1200,12 +1201,33 @@ function goneStarts(args: ComputeHashArgs): ReadonlyMap<string, string> | undefi
   const { projectDir, id } = args.node
   const root = args.workspaceRoot
   const mine = committedOutputOids(config, projectDir, root, gone, run.stagedOids, true)
+  // A whole output folder is gone and an incremental tool's state file is
+  // not (`rm -rf dist`): it writes only what it thinks changed, and the save held
+  // that part. No one deletes a page of theirs that way.
+  const wiped = wipedFolders(config, projectDir, root)
   const held = new Map(
     [...(mine ?? [])].filter(
-      ([abs]) => !run.isFiltered(abs) && heldStat(abs) === undefined && wroteLast(root, id, abs),
+      ([abs]) =>
+        !run.isFiltered(abs) &&
+        heldStat(abs) === undefined &&
+        (wiped.some((dir) => abs.startsWith(dir + path.sep)) || wroteLast(root, id, abs)),
     ),
   )
   return held.size > 0 ? held : undefined
+}
+
+/** The folders of a task's outputs that are gone whole. */
+export function wipedFolders(config: TaskConfig, projectDir: string, root: string): string[] {
+  const under = (globs: readonly string[] | undefined, base: string): string[] =>
+    (globs ?? [])
+      .filter((g) => !g.startsWith('!'))
+      .map(staticPrefix)
+      .filter((p) => p !== '' && p !== '.')
+      .map((p) => path.resolve(base, p))
+  return [
+    ...under(config.outputs?.files, projectDir),
+    ...under(config.outputs?.workspaceFiles, root),
+  ].filter((dir) => heldStat(dir) === undefined)
 }
 
 /** The key part of each of `files` a run or a restore here left: what its command starts from. */

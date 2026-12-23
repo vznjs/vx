@@ -96,7 +96,7 @@ import {
 } from './hit-restore.js'
 import { additionsTaken, lastEnded, leftHalfWay, tookFiles } from './kept-notes.js'
 import { bracketLiteralHint } from './miss-save.js'
-import { heldBlobs, heldStat } from './task-hash.js'
+import { heldBlobs, heldStat, wipedFolders } from './task-hash.js'
 import type { TaskPolicy } from './task-policy.js'
 
 /** The files a save stores as the task's own; absent fields mean all it declares. */
@@ -576,7 +576,11 @@ export class OutputGuard {
     }
     if (attempt === 1) {
       this.asked = keepUnsure(run, held.keys())
-      for (const abs of held.keys()) if (heldStat(abs) === undefined) this.gone.add(abs)
+      // Of a folder that is gone whole, an incremental tool leaves what is laid and up to date.
+      const wiped = wipedFolders(this.args.node.config, this.args.node.projectDir, root)
+      for (const abs of held.keys())
+        if (heldStat(abs) === undefined && !wiped.some((dir) => abs.startsWith(dir + path.sep)))
+          this.gone.add(abs)
     }
     const git = run.gitFilesCache
     const blobs = heldBlobs(git, held) ?? new Map<string, string>()

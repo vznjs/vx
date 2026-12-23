@@ -5,6 +5,7 @@ import { readdir, readFile, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { adder, at, build, freshEach, HIT, list, root, TIMEOUT } from './helpers/committed-adder.js'
+import { writeLocalWorkspace } from './helpers/local-workspace.js'
 import { vxSync } from './helpers/vx.js'
 import { git } from './helpers/workspace.js'
 
@@ -381,3 +382,38 @@ it(
   },
   TIMEOUT,
 )
+
+for (const keep of ['', ', clean: false'])
+  it(
+    `a deleted folder of committed outputs is whole after an incremental build${keep}`,
+    async () => {
+      // As `tsc -b`: `state` says what was built, and only what changed is written.
+      await adder()
+      const command =
+        'mkdir -p dist; touch state; for f in src/*; do n=$(basename $f); grep -qx "$n $(cat $f)" state || cp $f dist/$n; done; for f in src/*; do echo "$(basename $f) $(cat $f)"; done > state'
+      await Bun.write(
+        at('vx.config.mjs'),
+        `export default { tasks: { build: { exec: { command: ${JSON.stringify(command)} },
+           inputs: { files: ['src/**'] }, outputs: { files: ['dist/**', 'state']${keep} }, cache: true } } }`,
+      )
+      await writeLocalWorkspace(root)
+      await Bun.write(at('src/b.txt'), 'b\n')
+      build()
+      git(root, 'add', '-A')
+      git(root, 'commit', '-q', '-m', 'built')
+      build()
+      await rm(at('dist'), { recursive: true })
+      await Bun.write(at('src/a.txt'), 'a2\n')
+      build()
+      const whole = async (): Promise<string[]> => [
+        await readFile(at('dist/a.txt'), 'utf8'),
+        await readFile(at('dist/b.txt'), 'utf8'),
+      ]
+      expect(await whole()).toEqual(['a2\n', 'b\n'])
+      // As every clone gets it.
+      await rm(at('dist'), { recursive: true })
+      expect(build()).toMatch(HIT)
+      expect(await whole()).toEqual(['a2\n', 'b\n'])
+    },
+    TIMEOUT,
+  )
