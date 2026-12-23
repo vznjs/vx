@@ -3371,10 +3371,13 @@ function dirLinkInput(abs: string, oids: ReadonlyMap<string, string> | undefined
   const oid = oids?.get(abs)
   if (oid !== undefined && !oid.startsWith('120000:')) return false
   try {
-    return lstatSync(abs).isSymbolicLink() && statSync(abs).isDirectory()
+    if (!lstatSync(abs).isSymbolicLink()) return false
   } catch {
     return false
   }
+  // Leading nowhere yet, it may lead to a folder once a task made it: dropped
+  // here, a clean checkout's key named no file and replayed its first build.
+  return statSync(abs, { throwIfNoEntry: false })?.isDirectory() ?? true
 }
 
 /**
