@@ -6,7 +6,7 @@
 // the pass never wrote, if a literal path, fails it (`missingOutputs`).
 
 import path from 'node:path'
-import { copyFileSync, lstatSync, readdirSync, rmSync } from 'node:fs'
+import { copyFileSync, lstatSync, lutimesSync, readdirSync, rmSync } from 'node:fs'
 import {
   changedUnder,
   cleanOutputPaths,
@@ -33,6 +33,7 @@ import {
 } from '../cache/index.js'
 import {
   fileDigest,
+  fsClockNow,
   LINK_MODE,
   type OutputFileRow,
   timesMayMove,
@@ -662,8 +663,9 @@ export class OutputGuard {
         if (again) removed.push(relPosix(root, abs))
         continue
       }
-      judged.set(abs, { id: identityOf(st), ...(drifts ? { bytes: fileDigest(abs) } : {}) })
-      const seen = drifts ? {} : { seen: identityOf(st) }
+      const bytes = drifts ? { bytes: fileDigest(abs) } : {}
+      judged.set(abs, { id: identityOf(st), ...bytes })
+      let seen = drifts ? {} : { seen: identityOf(st) }
       // Put back before a retry, it is as the task found it.
       const back = [
         this.committedBefore,
@@ -686,8 +688,18 @@ export class OutputGuard {
           this.args.run.gitFilesCache?.markWorkspaceOutputsChanged(root, [relPosix(root, abs)])
           continue
         }
+        let now = st
+        // Laid with an old date for the command alone. Left so, `make` or `tsc -b`
+        // takes it for older than what it built from other bytes. A failed one
+        // finds it old again.
+        if (passed && st.mtimeMs === LAID_DATE_S * 1000) {
+          this.dateNow(abs)
+          now = heldStat(abs)!
+          judged.set(abs, { id: identityOf(now), ...bytes })
+          if (!drifts) seen = { seen: identityOf(now) }
+        }
         // An entry's stamp says only that a run saved it, not whose it is.
-        if (own !== undefined && noteAt(root, abs, st) === undefined)
+        if (own !== undefined && noteAt(root, abs, now) === undefined)
           wrote.push({ abs, start: own, left: true, ...seen })
         // An edit put back after a retry: the task left the file alone.
       } else if (abs === this.edited) left.push(relPosix(root, abs))
@@ -714,6 +726,20 @@ export class OutputGuard {
     }
     settleUnsure(this.args, this.asked, (k) => left.includes(relPosix(root, k.abs)))
     this.asked = []
+  }
+
+  /** Dates `abs` now, as a write of this task's. */
+  private dateNow(abs: string): void {
+    const { run, node } = this.args
+    const close = run.commandWindows?.open(node.id, node.projectDir, 'workspace')
+    try {
+      const now = fsClockNow(path.dirname(abs)) / 1000
+      lutimesSync(abs, now, now)
+    } catch {
+      // A tree vx cannot write: it keeps its date.
+    } finally {
+      close?.()
+    }
   }
 
   /**

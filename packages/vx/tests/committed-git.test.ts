@@ -674,3 +674,30 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a generated file laid as git has it and left alone is newer than what was built from its last version',
+  async () => {
+    // `app` stands in for `make`: it goes by file time.
+    await Bun.write(
+      at('vx.config.mjs'),
+      `export default { tasks: {
+         gen: { exec: { command: 'cmp -s src/a.txt out/list || cp src/a.txt out/list' },
+           inputs: { files: ['src/**'] }, outputs: { files: ['out/list'] }, cache: true },
+         build: { dependsOn: ['gen'], cache: false,
+           exec: { command: 'if [ ! -e app ] || [ out/list -nt app ]; then cat out/list > app; fi' } } } }`,
+    )
+    await Bun.write(at('src/a.txt'), 'a\n')
+    await Bun.write(at('out/list'), 'a\n')
+    await writeLocalWorkspace(root)
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'gen')
+    for (const text of ['b\n', 'a\n']) {
+      await Bun.write(at('src/a.txt'), text)
+      build()
+      expect(await readFile(at('app'), 'utf8')).toBe(text)
+      await Bun.sleep(20)
+    }
+  },
+  TIMEOUT,
+)
