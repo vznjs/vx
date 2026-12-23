@@ -79,24 +79,27 @@ it('CONTROL: before any run, the arm decides', async () => {
   expect(judge.judge()).toBe('app src/f10.txt')
 })
 
-// The link's own time says the run read it; its folder came while that run
-// went on, and was recorded as read (CI, 2026-12-23).
-it.each([true, false])(
-  'a folder made behind a link after the run began starts one: %p',
-  async (after) => {
+// The run read the link with nothing behind it: main's own check waited 40 s
+// for a build of the folder made since.
+it('a late event for a link starts one when what it leads to came after the run began', async () => {
+  for (const after of [true, false]) {
     const { root, judge } = await setup()
     const link = path.join(root, 'l')
-    const folder = async (): Promise<number> => {
-      await mkdir(path.join(root, 'v/in'), { recursive: true })
-      return fileAt(root, 'v/in/a')
+    const into = path.join(root, 'shared/v')
+    const target = async (): Promise<void> => {
+      await mkdir(into, { recursive: true })
+      await fileAt(into, 'a')
     }
-    if (!after) await folder()
-    await symlink('v', link)
+    if (!after) await target()
+    await symlink('shared/v', link)
     const made = lstatSync(link).ctimeMs
-    await Bun.sleep(100)
-    if (after) await folder()
-    judge.lastCycle = { start: made + 60, end: made + 2_000 }
-    judge.pending.set(link, 'app l')
-    expect(judge.judge()).toBe(after ? 'app l' : undefined)
-  },
-)
+    judge.lastCycle = { start: made + 100, end: made + 5_000 }
+    if (after) {
+      await Bun.sleep(150)
+      await target()
+    }
+    judge.pending.set(link, 'app src/l')
+    expect(judge.judge()).toBe(after ? 'app src/l' : undefined)
+    await rm(root, { recursive: true, force: true })
+  }
+})

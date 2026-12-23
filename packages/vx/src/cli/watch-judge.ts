@@ -90,6 +90,23 @@ function settledState(abs: string): bigint {
   return xxh3(Buffer.from(entries.join('\n')))
 }
 
+/** Whether all a link leads to was last modified before `t`; true for no link, or one that leads nowhere. */
+function behindBefore(abs: string, t: number): boolean {
+  let real: string
+  let dir: boolean
+  try {
+    if (!fs.lstatSync(abs).isSymbolicLink()) return true
+    real = fs.realpathSync(abs)
+    dir = fs.statSync(real).isDirectory()
+  } catch {
+    return true
+  }
+  return (
+    modifiedBefore(real, t) &&
+    (!dir || filesBehind(real).every((rel) => modifiedBefore(path.join(real, rel), t)))
+  )
+}
+
 function isDirectory(abs: string): boolean {
   try {
     return fs.statSync(abs).isDirectory()
@@ -137,30 +154,6 @@ function behindState(link: string, seen = new Map<string, string>()): string {
     .join('\n')
   seen.set(real, state)
   return state
-}
-
-/**
- * Whether what the link `abs` leads to stands since before `t`; true for no
- * link, or one that leads nowhere. A link made before a run, its folder after
- * the run had read the tree, was recorded with the folder's files as read.
- */
-function behindModifiedBefore(abs: string, t: number): boolean {
-  let real: string
-  try {
-    if (!fs.lstatSync(abs).isSymbolicLink()) return true
-    real = fs.realpathSync(abs)
-  } catch {
-    return true
-  }
-  if (!modifiedBefore(real, t)) return false
-  if (!isDirectory(real)) return true
-  const dirs = new Set([''])
-  for (const rel of filesBehind(real)) {
-    if (path.basename(rel) === WATCH_PROBE) continue
-    dirs.add(path.dirname(rel))
-    if (!modifiedBefore(path.join(real, rel), t)) return false
-  }
-  return [...dirs].every((d) => modifiedBefore(path.join(real, d), t))
 }
 
 /** Each file behind a directory link: its digest, by the stat that saw it. */
@@ -357,7 +350,11 @@ export class ChangeJudge {
     try {
       t = fs.lstatSync(abs).ctimeMs
     } catch {
-      return
+      // Gone has no date: it is as old as its event. Only a path seen there
+      // before counts, not one born and gone in the cycle.
+      const was = this.lastState.get(abs)
+      if (was === undefined || was === ABSENT) return
+      t = this.ctx.clock?.() ?? Date.now()
     }
     // Written before the cycle began and heard after it, a poll's sweep being up
     // to one interval late: the run read this state, and no judgement saw it.
@@ -478,7 +475,9 @@ export class ChangeJudge {
       )
     }
     const since = this.readSince()
-    return modifiedBefore(abs, since) && behindModifiedBefore(abs, since)
+    // A link's own times say nothing of what it leads to: the run read it with
+    // nothing there, and the folder made since was recorded here as seen.
+    return modifiedBefore(abs, since) && behindBefore(abs, since)
   }
 
   // macOS reports a folder renamed over another as one event on the folder,
