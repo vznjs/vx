@@ -1425,17 +1425,28 @@ export type ExternalDigests = ReadonlyMap<
 >
 
 // an extra file's content hash ('' when absent; a directory: every file under
-// it but node_modules, .git, vx.lock.json and declared outputs), read once per run through `hashes`
+// it but node_modules, .git, vx.lock.json and declared outputs, which go to `built`), read once per run through `hashes`
 export function hashExtra(workspaceRoot: string, rel: string, hashes?: ExtraHashes): Promise<string>
 export interface ExtraHashes {
   readonly held: Map<string, Promise<string>> // absolute path → hash, one run's
   readonly declared?: () => Promise<DeclaredOutputs> // asked only for a directory
+  readonly built?: Map<string, BuiltFiles> // absolute path → what its hash left out
+  folds?: (task: string, dep: string) => boolean // set once the run has its graph
+  readonly parts?: BuiltPart[] // each claimant's answer, asked again at the run's end
 }
-export type DeclaredOutputs = (abs: string) => boolean // by the file's real path
+// the tasks declaring a file, by its real path, as an output
+export type DeclaredOutputs = (abs: string) => readonly string[]
+export type BuiltFiles = readonly { readonly by: readonly string[]; hash: string }[]
+// of `tasks`, those whose key took built files that are others now
+export function builtMoved(
+  tasks: Iterable<TaskNode>,
+  then: ExtraHashes,
+  now: ExtraHashes,
+): Promise<string[]>
 // What every task of the workspace declares as outputs, from the lock (`vx lock`: the loaded configs)
 export function declaredOutputs(
   workspaceRoot: string,
-  projects: Iterable<readonly [dir: string, config: ProjectConfig | undefined]>,
+  projects: Iterable<readonly [dir: string, name: string, config: ProjectConfig | undefined]>,
 ): Promise<DeclaredOutputs>
 // `ctx` carrying the run's hashes (a spread of it keeps them); core makes its
 // discover, project, key and fingerprint contexts so
@@ -1501,12 +1512,17 @@ All are on the `@vzn/vx` façade.
   claim carry it (`withExtraHashes`), and every hash a claim takes goes
   through it. A run hashes before any task starts, so no task's write
   falls between; a `vx watch` cycle discovers, and hashes, afresh.
-- **A declared output is no install.** A directory's hash leaves out what
-  any task of the workspace declares as an output, by the file's real
-  place: `file:../../crates/wasm/pkg` is keyed through `dependsOn`, as
-  every output is. Read, it moved during the run that built it, and the run
-  dropped all it had saved, in every CI job. A folder that holds nothing
-  else hashes as absent.
+- **A declared output is keyed by its task, where a key folds it.** A
+  directory's hash leaves out what any task of the workspace declares as an
+  output, by the file's real place: `file:../../crates/wasm/pkg` is keyed
+  through `dependsOn`. Read, it moved during the run that built it, and the
+  run dropped all it had saved, in every CI job. A folder that holds nothing
+  else hashes as absent. A task whose key folds none of the tasks declaring
+  a file still keys on it (`<part>:built`): a build it does not name, a
+  formatter whose outputs are the folder's sources. When such files move in
+  the run, only those tasks' entries are dropped (`FingerprintWatch.movedBuilt`).
+  Whether a folder is in a project's digest is the claimant's own answer, its
+  digests with that file changed beside those without, kept in a memo row.
 - **Once per process.** The file's size, mtime, ctime and inode gate the
   read within a process (a `vx watch` cycle): size and mtime alone keep
   the digests of a same-size file copied in with its mtime (`cp -p`). A

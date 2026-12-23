@@ -1011,6 +1011,10 @@ export function selectFoldedDeps(
 // The dependencies one task's key folds, as `keyUpstream` hands them to
 // the key: scheduled edges less order-only ones, plus `excludedUpstream`.
 export function foldedDeps(node: TaskNode, nodeOf: (id: string) => TaskNode): FoldCandidate[]
+// whether one task's key folds another's, however deep; each `dep` walked from once
+export function foldReach(
+  nodes: ReadonlyMap<string, TaskNode>,
+): (task: string, dep: string) => boolean
 // An `inputs.tasks` spec that matches a member only through a group is refused,
 // and an exact one that names no dependency.
 export function refuseFiltersThroughGroups(nodes: ReadonlyMap<string, TaskNode>): void

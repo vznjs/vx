@@ -75,6 +75,7 @@ import {
   type TaskOutcome,
   undeclaredDepsError,
   unresolvedRequests,
+  foldReach,
 } from '../graph/index.js'
 import {
   applyKeyHooks,
@@ -274,7 +275,7 @@ export async function prepareRunLocked(
       store.claimedBytes,
       store.fingerprintsAt,
       store.keyedExtras,
-      discoveryOf(ws.projectMetas).hashes?.declared,
+      discoveryOf(ws.projectMetas).hashes,
     )
     // What a run holds whether or not it has tasks: an empty run still
     // carries the cache and watch, so the caller closes them uniformly.
@@ -1226,13 +1227,12 @@ async function applyKeyStages(
         return live
       },
     )
+    const { hashes } = discoveryOf(projectMetas)
+    if (hashes !== undefined) hashes.folds = foldReach(nodes)
     await applyKeyHooks(
       plugins,
       nodes,
-      withExtraHashes(
-        { workspaceRoot, cacheDir, warn: warnOf(log), locked },
-        discoveryOf(projectMetas).hashes,
-      ),
+      withExtraHashes({ workspaceRoot, cacheDir, warn: warnOf(log), locked }, hashes),
     )
   }
   refuseFiltersThroughGroups(nodes)

@@ -45,7 +45,7 @@ Its `key` hook hashes one digest per project into the key.
 
 A run whose lockfile changed since the record refuses until you do.
 
-An edit in a `link:` or `file:` directory the lockfile names, or in a patch, needs no `vx lock`. The run sees it moved since the record and digests it anew. What a task declares as its outputs there is left out: `dependsOn` keys it.
+An edit in a `link:` or `file:` directory the lockfile names, or in a patch, needs no `vx lock`. The run sees it moved since the record and digests it anew. What a task there declares as its outputs is left out of the key of each task that reaches it through `dependsOn`, which keys it already.
 
 `vx why <task>` names the material as `plugin @vzn/vx-lockfile/pnpm` (or `/bun`, `/npm`, `/yarn`).
 

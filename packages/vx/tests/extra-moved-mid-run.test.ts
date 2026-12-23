@@ -185,6 +185,93 @@ it(
   TIMEOUT,
 )
 
+/** `packages/lib`, a folder the lockfile names whose one task declares `outputs`, and `a#build` over it. */
+async function overLib(outputs: string, make: string, web: string): Promise<void> {
+  const ws = path.join(root, '.vx/workspace.mjs')
+  await writeFile(
+    ws,
+    (await readFile(ws, 'utf8')).replace(
+      "digest: (text) => new Map(text.split('\\n').filter((l) => l.includes('=')).map((l) => l.split('=')))",
+      "digest: (text, files) => new Map([['packages/a', JSON.stringify([...files])], ['packages/lib', '']])",
+    ),
+  )
+  const lib = path.join(root, 'packages', 'lib')
+  await mkdir(path.join(lib, 'src'), { recursive: true })
+  await writeFile(path.join(lib, 'src/x'), '1')
+  await writeFile(path.join(lib, 'package.json'), JSON.stringify({ name: 'lib' }))
+  await writeFile(
+    path.join(lib, 'vx.config.mjs'),
+    `export default { tasks: { make: { ${make}
+      inputs: { files: ['in'] },
+      outputs: { files: ${outputs}, clean: false } } } }\n`,
+  )
+  await writeFile(
+    path.join(app, 'vx.config.mjs'),
+    `export default { tasks: { build: { cache: true, ${web}
+      exec: { command: 'mkdir -p dist && cat ../lib/src/x ../lib/made > dist/out.txt; true' },
+      outputs: { files: ['dist/**'] } } } }\n`,
+  )
+  await writeFile(path.join(root, 'deps.lock'), 'packages/a=a1\nextra:packages/lib\n')
+  await lock(root)
+}
+const statuses = async (tasks: string[]) => {
+  status = []
+  const r = await run({ cwd: root, tasks, log: logger })
+  return Object.fromEntries(r.outcomes.map((o) => [o.node.id, o.status]))
+}
+
+// A formatter's outputs are the sources: with them out of every key, the app
+// replayed the library as it was before the edit.
+for (const [name, web] of [
+  ['names no task of it', "inputs: { files: ['package.json'] },"],
+  [
+    'keeps it out of its key',
+    "dependsOn: ['lib#make'], inputs: { files: ['package.json'], tasks: [] },",
+  ],
+])
+  it(
+    `a folder's file its own task declares still keys a task that ${name}`,
+    async () => {
+      await overLib("['src/**']", "cache: false, exec: { command: 'true' },", web!)
+      await statuses(['a#build'])
+      expect((await statuses(['a#build']))['a#build']).toBe('cache-hit')
+      await writeFile(path.join(root, 'packages/lib/src/x'), '2')
+      expect((await statuses(['a#build']))['a#build']).toBe('success')
+      expect(await out()).toStartWith('2')
+      expect((await statuses(['a#build']))['a#build']).toBe('cache-hit')
+    },
+    TIMEOUT,
+  )
+
+it(
+  'a folder built in the run drops only what read it without depending on its builder',
+  async () => {
+    await overLib(
+      "['made']",
+      "cache: true, exec: { command: 'cat src/x > made' },",
+      "inputs: { files: ['package.json'] },",
+    )
+    const says = () => status.filter((l) => l.includes('dropped'))
+    expect(await statuses(['a#build', 'lib#make'])).toEqual({
+      'a#build': 'success',
+      'lib#make': 'success',
+    })
+    expect(says()).toEqual([
+      '[vx] a dependency folder another task builds changed during the run — the results stand, but the entries of a#build are dropped: their keys do not name the files they were built against',
+    ])
+    expect(await statuses(['a#build', 'lib#make'])).toEqual({
+      'a#build': 'success',
+      'lib#make': 'cache-hit',
+    })
+    expect(await out()).toBe('11')
+    expect(await statuses(['a#build', 'lib#make'])).toEqual({
+      'a#build': 'cache-hit',
+      'lib#make': 'cache-hit',
+    })
+  },
+  TIMEOUT,
+)
+
 it(
   'a package with no config holds its own files where `vx lock` records them, as in a run',
   async () => {
@@ -229,15 +316,20 @@ it('a declared output is told by its nearest project and its real place', async 
     tasks: { t: { exec: { command: 'x' }, outputs: { files: [], ...outputs } } },
   })
   const declared = await declaredOutputs(root, [
-    [root, tasks({ files: ['**/gen/**'], workspaceFiles: ['shared/**', '!shared/keep'] })],
-    [at('p'), tasks({ files: ['dist/**', '!dist/src/**'] })],
-    [at('p/in'), undefined],
+    [root, 'ws', tasks({ files: ['**/gen/**'], workspaceFiles: ['shared/**', '!shared/keep'] })],
+    [at('p'), 'p', tasks({ files: ['dist/**', '!dist/src/**'] })],
+    [at('p/in'), 'in', undefined],
   ])
   const real = await realpath(root)
   const told = (rel: string) => declared(path.join(real, rel))
-  expect(['p/dist/o', 'p/dist/a/b', 'x/gen/o', 'shared/a'].map(told)).toEqual(Array(4).fill(true))
+  expect(['p/dist/o', 'p/dist/a/b', 'x/gen/o', 'shared/a'].map(told)).toEqual([
+    ['p#t'],
+    ['p#t'],
+    ['ws#t'],
+    ['ws#t'],
+  ])
   expect(['p/dist/src/o', 'p/src/o', 'p/in/dist/o', 'p/gen/o', 'shared/keep'].map(told)).toEqual(
-    Array(5).fill(false),
+    Array(5).fill([]),
   )
-  expect(declared('/elsewhere/dist/o')).toBe(false)
+  expect(declared('/elsewhere/dist/o')).toEqual([])
 })

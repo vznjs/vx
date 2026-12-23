@@ -359,11 +359,14 @@ function lockedDiscovery(
     lock,
     hashes: {
       held: new Map(),
+      built: new Map(),
+      parts: [],
       declared: () =>
         (declared ??= declaredOutputs(
           workspaceRoot,
           Object.entries(read.projects).map(([rel, p]) => [
             path.join(workspaceRoot, rel),
+            p.name,
             p.config,
           ]),
         )),

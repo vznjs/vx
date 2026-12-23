@@ -744,7 +744,7 @@ async function dependenciesOf(
       declared: () =>
         (declared ??= declaredOutputs(
           root,
-          all.map((p) => [p.dir, projects.get(p.name)?.config]),
+          all.map((p) => [p.dir, p.name, projects.get(p.name)?.config]),
         )),
     },
   )

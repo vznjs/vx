@@ -11,15 +11,24 @@
 
 import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
+import type { TaskNode } from '../graph/index.js'
 import { FILE_HASH_RACY_MS, racyWindowMs } from '../memo/index.js'
 import { type Logger, warnOf } from '../report/index.js'
 import { statOrAbsent } from '../util/index.js'
-import { type DeclaredOutputs, type ExtraHashes, hashExtra, UNHASHED } from './lockfile-claim.js'
+import {
+  type BuiltFiles,
+  builtMoved,
+  type DeclaredOutputs,
+  type ExtraHashes,
+  hashExtra,
+  UNHASHED,
+} from './lockfile-claim.js'
 
 export class FingerprintWatch {
   private pending = false
   private movedFiles: string[] | undefined
   private said = false
+  private fresh: ExtraHashes | undefined
 
   /**
    * `names`: the claimed files; `read`: the bytes of those that existed;
@@ -32,8 +41,8 @@ export class FingerprintWatch {
     private readonly at: number,
     /** The extra files keys folded (a patch a lockfile names), root-relative, with their hashes. */
     private readonly extras: ReadonlyMap<string, string> = new Map(),
-    /** What says which files those hashes leave out (`ExtraHashes.declared`). */
-    private readonly declared?: ExtraHashes['declared'],
+    /** The run's own hashes of them, and what they left out. */
+    private readonly run?: ExtraHashes,
   ) {}
 
   /** A task that may rewrite a claimed file (`mayWriteFingerprint`) ran a command. */
@@ -118,12 +127,17 @@ export class FingerprintWatch {
     if (this.movedFiles !== undefined) return undefined
     const moved: string[] = []
     // Hashed afresh, as the run's own hashes are of the start.
+    const declared = this.run?.declared
+    const built = new Map<string, BuiltFiles>()
     const fresh: ExtraHashes = {
       held: new Map(),
-      ...(this.declared === undefined ? {} : { declared: this.declared }),
+      built,
+      ...(declared === undefined ? {} : { declared }),
     }
+    this.fresh = fresh
     for (const [rel, hash] of this.extras) {
       const abs = path.resolve(this.workspaceRoot, rel)
+      const touched = new Set<string>()
       let st
       try {
         st = statSync(abs)
@@ -135,7 +149,7 @@ export class FingerprintWatch {
         continue
       if (
         st.isDirectory()
-          ? this.writtenUnder(realpathSync(abs), spared, await this.declared?.())
+          ? this.writtenUnder(realpathSync(abs), spared, await declared?.(), touched)
           : this.since(st.ctimeMs) && !spared(abs, st.ctimeMs)
       ) {
         moved.push(rel)
@@ -143,11 +157,20 @@ export class FingerprintWatch {
       }
       if ((await hashExtra(this.workspaceRoot, rel, fresh).catch(() => '')) !== hash)
         moved.push(rel)
+      // Put back by the end, a file read others in between: no hash is that.
+      for (const files of built.get(abs) ?? [])
+        if (files.by.some((id) => touched.has(id))) files.hash += '\0written'
     }
     if (moved.length === 0) return undefined
     this.movedFiles = moved
     this.said = true
     return moved
+  }
+
+  /** Of `tasks`, those whose key took a built file that `movedExtrasBut` found moved. */
+  async movedBuilt(tasks: Iterable<TaskNode>): Promise<readonly string[]> {
+    if (this.run === undefined || this.fresh === undefined) return []
+    return builtMoved(tasks, this.run, this.fresh)
   }
 
   /** One written just before the read (an install, then the run at once) is judged by its bytes. */
@@ -160,6 +183,8 @@ export class FingerprintWatch {
     dir: string,
     spared: (abs: string, ctimeMs: number) => boolean,
     declared: DeclaredOutputs | undefined,
+    /** Filled with the tasks declaring a file so written. */
+    touched: Set<string>,
     seen = new Set<string>(),
   ): boolean {
     if (seen.has(dir)) return false
@@ -171,16 +196,14 @@ export class FingerprintWatch {
       // A link is followed to its real place, as the hash does.
       const abs = st !== undefined && !e.isFile() ? realpathSync(at) : at
       if (e.isDirectory() || st?.isDirectory() === true) {
-        if (this.writtenUnder(abs, spared, declared, seen)) return true
+        if (this.writtenUnder(abs, spared, declared, touched, seen)) return true
         continue
       }
-      if (
-        st !== undefined &&
-        this.since(st.ctimeMs) &&
-        !spared(abs, st.ctimeMs) &&
-        declared?.(abs) !== true
-      )
-        return true
+      if (st !== undefined && this.since(st.ctimeMs) && !spared(abs, st.ctimeMs)) {
+        const by = declared?.(abs) ?? []
+        if (by.length === 0) return true
+        for (const id of by) touched.add(id)
+      }
     }
     return false
   }
