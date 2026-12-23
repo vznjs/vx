@@ -126,6 +126,18 @@ function sizeOf(p: string): number {
   return lstatOrAbsent(p)?.size ?? -1
 }
 
+/** What moves when git switches the tree of `root`, as it stood at the enumeration. */
+interface GitMarks {
+  root: string
+  /** `HEAD`'s log and its size; -1 where no such file is kept. */
+  log: string
+  size: number
+  paths: readonly string[]
+  were: readonly string[]
+  /** `paths` are ref tables: they move at a commit and a fetch too. */
+  tables: boolean
+}
+
 /** One move of `HEAD`, as its log says it. */
 interface HeadMove {
   before: string
@@ -948,17 +960,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    * a cache no enumeration filled; its OIDs are then re-checked by content.
    */
   enumeratedAtMs: number | undefined
-  private marks:
-    | {
-        root: string
-        log: string
-        size: number
-        paths: readonly string[]
-        were: readonly string[]
-        /** `paths` are ref tables: they move at a commit and a fetch too. */
-        tables: boolean
-      }
-    | undefined
+  private marks: GitMarks | undefined
   /** What the moves of `HEAD` up to a state of its log touched (root-relative), or `all`. */
   private touched: { at: number | string; files: 'all' | readonly string[] } | undefined
 

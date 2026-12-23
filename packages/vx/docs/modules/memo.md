@@ -268,6 +268,13 @@ export function rowAncestors(rows: readonly OutputFileRow[]): string[]
 // A racy stamp's hash of a file's bytes (`stampUnstored`'s `racyKept`);
 // undefined past 16 MiB or when unreadable.
 export function digestOrAbsent(abs: string, size: number): number | bigint | undefined
+// Where file times move with nobody writing: Linux's SMB client shows its own time until a
+// second after a file's last writer, the server's after. There a stamp holds the bytes' digest
+// too, and a file whose times alone moved is judged by it.
+export function timesMayMove(root: string): boolean
+export function bytesDigest(): { add(chunk: Uint8Array): void; done(): string }
+export function fileDigest(abs: string): string | undefined
+export function notePacked(abs: string, key: string, digest: string): void
 // `dir` and a slash: a row's path appended to it is the file's.
 export const baseOf: (dir: string) => string
 // A file `foldedStamps` asks about: its inode and ctime now, and what git holds for it.

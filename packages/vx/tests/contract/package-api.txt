@@ -130,8 +130,6 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   committedIn(dir: string): (abs: string) => boolean
   broughtSince(abs: string): boolean
   enumeratedAtMs: number | undefined
-    | { root: string; log: string; size: number; paths: readonly string[]; were: readonly string[] }
-    | undefined
   noteGitMarks(root: string): void
   switchedSince(sinceMs: number, dir: string): boolean
   ignoredOutputs: ReadonlySet<string>

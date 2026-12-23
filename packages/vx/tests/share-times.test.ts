@@ -1,0 +1,147 @@
+// Linux's SMB client shows this machine's time for a file until a second after
+// its last writer closed it, the server's after: mtime and ctime move once with
+// nobody writing. Read as an edit, one build in four was not saved there. The
+// disk here is told to be such a share, and `touch` moves the times.
+
+import fs from 'node:fs'
+import { readFile, rm, utimes, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
+import { packArtifactBytes, packArtifactStream, planArtifact } from '../src/cache/archive.js'
+import type { Logger } from '../src/report/index.js'
+import { run } from './helpers/orchestrator.js'
+import { addProject, gitInitCommit, makeWorkspace } from './helpers/workspace.js'
+
+const SMB2 = 0xfe534d42
+const log: Logger = {
+  status: () => {},
+  taskStdout: () => {},
+  taskStderr: () => {},
+  taskComplete: () => {},
+}
+
+let root = ''
+let statfs: { mockRestore(): void } | undefined
+const onShare = (): void => {
+  const real = fs.statfsSync
+  statfs = spyOn(fs, 'statfsSync').mockImplementation(((p: string) => ({
+    ...Object(real(p)),
+    type: SMB2,
+  })) as typeof fs.statfsSync)
+}
+beforeEach(async () => {
+  root = await makeWorkspace({ prefix: 'vx-share-times-' })
+})
+afterEach(async () => {
+  statfs?.mockRestore()
+  statfs = undefined
+  await rm(root, { recursive: true, force: true })
+})
+
+// Linux alone names its file system.
+describe.skipIf(process.platform !== 'linux')('on an SMB share', () => {
+  it.each<[string, number, 'bytes' | 'stream']>([
+    ['small', 10, 'bytes'],
+    ['large', 3_000_000, 'bytes'],
+    ['streamed', 3_000_000, 'stream'],
+  ])('a %s output is saved when only its times move', async (_, size, how) => {
+    const file = path.join(root, 'out')
+    const pack = async (at: string, meanwhile: () => Promise<unknown>): Promise<unknown> => {
+      await writeFile(file, Buffer.alloc(size, 'a'))
+      const plan = await planArtifact({
+        key: 'k',
+        stdout: '',
+        outputs: new Map([['outputs/out', file]]),
+        root: at,
+        projectDir: root,
+      })
+      await meanwhile()
+      return how === 'bytes'
+        ? packArtifactBytes(plan)
+        : new Response(packArtifactStream(plan)).bytes()
+    }
+    const later = new Date(Date.now() + 1300)
+    const settle = () => utimes(file, later, later)
+    // Anywhere else a moved time is an edit.
+    // (A root of its own: a run asks each disk once.)
+    await expect(pack(`${root}/`, settle)).rejects.toThrow('changed while it was saved')
+    onShare()
+    expect(await pack(root, settle)).toBeInstanceOf(Uint8Array)
+  })
+
+  it('an output whose bytes change while it is packed is refused', async () => {
+    onShare()
+    const file = path.join(root, 'out')
+    await writeFile(file, Buffer.alloc(3_000_000, 'a'))
+    const plan = await planArtifact({
+      key: 'k',
+      stdout: '',
+      outputs: new Map([['outputs/out', file]]),
+      root,
+    })
+    const reader = packArtifactStream(plan).getReader()
+    const rest = async (): Promise<void> => {
+      for (let read = 0, edited = false; ;) {
+        const { done, value } = await reader.read()
+        if (done) return
+        read += value.byteLength
+        if (edited || read < 100_000) continue
+        edited = true
+        await writeFile(file, Buffer.alloc(3_000_000, 'b'))
+        const later = new Date(Date.now() + 1300)
+        await utimes(file, later, later)
+      }
+    }
+    await expect(rest()).rejects.toThrow('changed while it was saved')
+  })
+
+  const chain = async (meanwhile: string): Promise<string[]> => {
+    const task = (command: string, deps: string, files: string) =>
+      `export default { tasks: { build: { ${deps} exec: { command: ${JSON.stringify(command)} }, inputs: { files: ['src/**'] }, outputs: { files: [${files}] }, cache: true } } }`
+    await addProject(root, 'lib', {
+      config: task('mkdir -p dist && cat src/a > dist/o', '', "'dist/**'"),
+      files: { 'src/a': 'aaaa' },
+    })
+    await addProject(root, 'app', {
+      config: task(
+        `mkdir -p dist && cat ../lib/dist/o > dist/o && ${meanwhile}`,
+        "dependsOn: ['lib#build'],",
+        "'dist/**'",
+      ),
+      files: { 'src/a': 'b' },
+    })
+    await writeFile(path.join(root, '.gitignore'), 'dist\n.vx/cache\n')
+    gitInitCommit(root)
+    onShare()
+    const first = await run({ cwd: root, tasks: ['build'], projects: ['app'], log })
+    expect(first.ok).toBe(true)
+    const again = await run({ cwd: root, tasks: ['build'], projects: ['app'], log })
+    expect(await readFile(path.join(root, 'packages/app/dist/o'), 'utf8')).toBe('aaaa')
+    return again.outcomes.map((o) => `${o.node.id} ${o.status}`).sort()
+  }
+
+  it("a dependant is saved when only its dependency's times move", async () => {
+    expect(await chain('touch -d "+2 seconds" ../lib/dist/o')).toEqual([
+      'app#build cache-hit',
+      'lib#build cache-hit',
+    ])
+  })
+
+  it("a dependant is not saved when its dependency's bytes move", async () => {
+    expect(await chain('test ! -e ../../go || printf bbbb > ../lib/dist/o')).toEqual([
+      'app#build cache-hit',
+      'lib#build cache-hit',
+    ])
+    await writeFile(path.join(root, 'go'), '')
+    await writeFile(path.join(root, 'packages/app/src/a'), 'c')
+    await run({
+      cwd: root,
+      tasks: ['build'],
+      projects: ['app'],
+      log,
+    })
+    await rm(path.join(root, 'go'))
+    const next = await run({ cwd: root, tasks: ['build'], projects: ['app'], log })
+    expect(next.outcomes.find((o) => o.node.id === 'app#build')?.status).toBe('success')
+  })
+})
