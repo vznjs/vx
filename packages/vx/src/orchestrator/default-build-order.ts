@@ -36,6 +36,7 @@ function rootWrites(
   nodes: ReadonlyMap<string, TaskNode>,
   builds: ReadonlyMap<string, TaskNode>,
   workspaceRoot: string,
+  ignored: ReadonlySet<string>,
 ): (node: TaskNode) => readonly TaskNode[] {
   const byDir = new Map<string, TaskNode | undefined>()
   const dirs = new Map<string, TaskNode | undefined>()
@@ -57,7 +58,7 @@ function rootWrites(
   }
   return (node) =>
     (node.config.outputs?.workspaceFiles ?? []).flatMap((glob) => {
-      if (glob.startsWith('!')) return []
+      if (glob.startsWith('!') || ignored.has(glob)) return []
       let at = known.get(glob)
       if (at === undefined) known.set(glob, (at = of(glob)))
       return at
@@ -191,10 +192,11 @@ export function orderDefaultBuilds(
   const writers: TaskNode[] = []
   const writes = new Map<TaskNode, ReadonlySet<TaskNode>>()
   const declared = new Set<TaskNode>()
-  const rooted = rootWrites(nodes, builds, workspaceRoot)
+  const rooted = rootWrites(nodes, builds, workspaceRoot, ignored)
   for (const n of nodes.values()) {
     if (!depended.has(n.id)) continue
     const at = new Set(n.config.exec === undefined ? [] : rooted(n))
+    if (at.size > 0) declared.add(n)
     const own = builds.get(n.projectName)
     const how = own === undefined ? undefined : writesProject(n, workspaceRoot, ignored)
     if (how !== undefined) at.add(own!)

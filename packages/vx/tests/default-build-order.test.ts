@@ -131,6 +131,29 @@ it.each([
   expect(nodes.get('shop#build')!.deps).toEqual(['ui#build'])
 })
 
+// Its test kept the result of the old client in the run that made the new one.
+it.each([
+  ['written to a tracked file', [], ['schema#gen']],
+  ['written to a file git ignores', ['packages/client/src/gen.ts'], undefined],
+])(
+  'a build waits for a generator in another package for every command: %s',
+  (_, ignored, order) => {
+    const nodes = graph(
+      ['client#build', DEFAULT_BUILD],
+      [
+        'schema#gen',
+        { ...GEN, outputs: { files: [], workspaceFiles: ['packages/client/src/gen.ts'] } },
+      ],
+      ['app#build', EXEC, ['client#build', 'schema#gen']],
+      ['app#test', EXEC, ['client#build']],
+    )
+    expect(ordered(nodes, new Set(ignored))).toEqual(
+      order === undefined ? {} : { 'client#build': order },
+    )
+    expect(nodes.get('app#test')!.deps).toEqual(['client#build'])
+  },
+)
+
 // A generator that takes the build's key while the other generator writes is
 // never saved, and neither is what comes after it.
 it('a writer waits for the writers of a build it waits for', () => {
