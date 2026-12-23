@@ -4439,14 +4439,14 @@ export async function writtenByGit(
  * branch) changed, added or removed since the listing, or left in conflict.
  * `was`: absolute path → the OID it had; `found`: the ones on disk now. What
  * is staged and in no commit is an `add`, maybe the command's own. A file of
- * a submodule is not judged. `moved`: whether `HEAD` went to other files: a
- * commit of what lies there brings none.
+ * a submodule is not judged. `moved`: whether the commit brought the file,
+ * which git now holds as `oid`: one of what the command wrote there did not.
  */
 export function broughtByGit(
   workspaceRoot: string,
   was: ReadonlyMap<string, string>,
   found: readonly string[],
-  moved: () => boolean,
+  moved: (abs: string, oid: string | undefined) => boolean,
 ): string[] {
   const ask = (...args: string[]): string | undefined => {
     const proc = Bun.spawnSync({
@@ -4469,7 +4469,7 @@ export function broughtByGit(
   return [...was.keys(), ...found].filter((abs) => {
     const rel = relPosix(workspaceRoot, abs)
     if (staged.has(rel)) return staged.get(rel) === 'U'
-    if (oids.get(rel) === was.get(abs) || !moved()) return false
+    if (oids.get(rel) === was.get(abs) || !moved(abs, oids.get(rel))) return false
     return ![...gitlinks].some((g) => rel.startsWith(`${g}/`))
   })
 }

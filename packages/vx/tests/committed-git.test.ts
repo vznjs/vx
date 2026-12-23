@@ -168,6 +168,31 @@ for (const [what, change, held] of [
     TIMEOUT,
   )
 
+for (const [what, change, held] of [
+  ['changed', 'echo mine > out/page', 'mine\n'],
+  ['removed', 'rm out/page', undefined],
+  ['renamed', 'mv out/page out/new', undefined],
+] as const)
+  it(
+    `a page the user ${what} and committed while an attempt fails stays so`,
+    async () => {
+      // The attempt stands in for the user, then fails.
+      await adder(
+        ', retries: 1',
+        `cat src/a.txt > out/list; if [ -f .tgit ]; then rm .tgit; ${change}; git add out; git commit -qm mine; exit 1; fi`,
+      )
+      build()
+      await Bun.write(at('src/a.txt'), 'b\n')
+      await Bun.write(at('.tgit'), '')
+      build()
+      expect(existsSync(at('out/page')) ? await readFile(at('out/page'), 'utf8') : undefined).toBe(
+        held,
+      )
+      expect(existsSync(at('out/new'))).toBe(what === 'renamed')
+    },
+    TIMEOUT,
+  )
+
 it('git lists a big repository once when its index moves during a run, not once a folder', async () => {
   const dirs = Array.from({ length: 30 }, (_, i) => `p${i}/dist`)
   for (const d of dirs) await Bun.write(at(`${d}/a`), 'a')

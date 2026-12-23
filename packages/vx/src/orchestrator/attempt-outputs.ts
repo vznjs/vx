@@ -785,11 +785,16 @@ export class OutputGuard {
     const was = new Map<string, string>()
     for (const [abs, { git }] of this.starts) if (git !== undefined) was.set(abs, git)
     const now = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
+    const alone = leftAlone(run.workspaceRoot, this.args.node.id)
     const brought = broughtByGit(
       run.workspaceRoot,
       was,
       now.filter((abs) => !was.has(abs)),
-      () => this.headMoved(),
+      // A user's own commit too, of a page the command is known to leave alone.
+      (abs, oid) =>
+        this.headMoved() ||
+        (was.has(abs) &&
+          (oid === undefined || alone?.has(relPosix(run.workspaceRoot, abs)) === true)),
     )[0]
     if (brought !== undefined) return brought
     // A user's edit thrown away (`git checkout -- <file>`): the retry would lay it back.
