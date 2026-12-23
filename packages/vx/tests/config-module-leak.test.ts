@@ -97,6 +97,28 @@ it('an exported object of a package’s class may fill a cache of its own as con
   expect(await load(shared, [uses, uses], schemas)).toBe('loaded echo dist | echo dist')
 })
 
+it("a change to an object of a package's class is refused when another config reads it", async () => {
+  // `b` was locked with the flag `a` had added.
+  const flags = `exports.Flags = class Flags {
+  list = ['base']
+  add(f) { this.list.push(f); return this }
+}
+`
+  const shared = `import { Flags } from 'schemas'\nexport const flags = new Flags()\n`
+  const uses = `import { flags } from '../s.mjs'\n`
+  const adds = `${uses}flags.add('a-only')\n${task("'echo ' + flags.list.join(' ')")}`
+  const readsIt = `${uses}${task("'echo ' + flags.list.join(' ')")}`
+  expect(await load(shared, [adds, readsIt], flags)).toBe(refused(0, 'export flags'))
+  // Between two that make the same change, whichever loads first.
+  const sets = `${uses}flags.jsx = 'jsx'\n${task("'echo jsx'")}`
+  const readsJsx = `${uses}${task("'echo ' + flags.jsx")}`
+  expect(await load(shared, [sets, readsJsx, sets], flags)).toBe(refused(0, 'export flags'))
+  // CONTROL: a change no other config reads leaves every value its own.
+  expect(await load(shared, [sets, `${uses}${task("'echo b'")}`], flags)).toBe(
+    'loaded echo jsx | echo b',
+  )
+})
+
 it('a change to an exported object of a built-in class is refused', async () => {
   for (const [made, change] of [
     ['/a/g', "k.test('a')"],

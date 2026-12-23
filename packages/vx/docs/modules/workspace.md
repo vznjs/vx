@@ -518,10 +518,14 @@ readers that reach it here.
   module that two or more of them reach by static import, in the order the
   configs reach them, and notes what its exports hold: every value reached
   through own properties and `Map` / `Set` entries, compared by identity,
-  getters not called (`module-state.ts`). An object of a package's class
-  is compared by identity alone (a validator fills its own cache as it is
-  used); one of a class a workspace file defines is walked. Once every config has loaded, a
-  change is refused, naming the export and the module; a throwaway worker
+  getters not called (`module-state.ts`). What an object of a package's class holds
+  is noted apart: a validator fills its own cache as it is used, a flag
+  builder takes a flag, and they look alike. When only that changed, each
+  importer is evaluated once more, alone in a worker, and the change is
+  refused only if a config's value then differs. That second look costs
+  about 7 ms an importer on four cores, and nothing when no such object
+  changed. Once every config has
+  loaded, any other change is refused, naming the export and the module; a throwaway worker
   evaluates each importer alone to name the config that made it, as
   D-119 does. Importing first evaluates nothing a config would not, and
   what could make a shared module evaluate differently by order is a

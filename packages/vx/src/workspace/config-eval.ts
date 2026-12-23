@@ -189,6 +189,10 @@ self.onmessage = async (e) => {
       modules.push([m, ns, exportState(ns, e.data.classes)])
     } catch {}
   }
+  const movedIn = (part) =>
+    modules
+      .filter(([, ns, before]) => changedExports(before, exportState(ns, e.data.classes), part).length > 0)
+      .map(([m]) => m)
   try {
     const literalPath = /[\\\\?]/.test(path)
     if (literalPath) {
@@ -214,7 +218,8 @@ self.onmessage = async (e) => {
       json: isObject && nonJson.length === 0 ? JSON.stringify(mod) : null,
       fn: typeof mod === 'function',
       changed: report,
-      modules: modules.filter(([, ns, before]) => changedExports(before, exportState(ns, e.data.classes)).length > 0).map(([m]) => m),
+      modules: movedIn('own'),
+      kept: movedIn('kept'),
     })
   } catch (thrown) {
     // Two syntax errors arrive as one AggregateError, whose own message
@@ -550,10 +555,32 @@ export async function modulesChangedBy(
   return (await blame(configPath, { modules, classes })).modules ?? []
 }
 
+/**
+ * What `configPath` evaluates to alone, as JSON, in a worker of its own, and
+ * which of `modules` it changes only inside an object of a package's class.
+ * `json` is undefined where it does not evaluate alone.
+ */
+export async function evaluateAlone(
+  configPath: string,
+  modules: readonly string[],
+  /** `exportState`'s. */
+  classes: readonly string[],
+): Promise<{ json: string | undefined; kept: readonly string[] }> {
+  const { json, kept } = await blame(configPath, { modules, classes })
+  return { json: json ?? undefined, kept: kept ?? [] }
+}
+
+interface Blame {
+  changed?: string[]
+  modules?: string[]
+  kept?: string[]
+  json?: string | null
+}
+
 async function blame(
   configPath: string,
   ask: { blame?: true; modules?: readonly string[]; classes?: readonly string[] },
-): Promise<{ changed?: string[]; modules?: string[] }> {
+): Promise<Blame> {
   const w = new Worker(WORKER_URL)
   try {
     return await new Promise((resolve) => {
@@ -561,7 +588,7 @@ async function blame(
       timer.unref?.()
       w.onmessage = (event: MessageEvent): void => {
         clearTimeout(timer)
-        resolve(event.data as { changed?: string[]; modules?: string[] })
+        resolve(event.data as Blame)
       }
       w.onerror = (): void => {
         clearTimeout(timer)

@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { availableParallelism } from 'node:os'
 import path from 'node:path'
 import type { ProjectConfig, WorkspaceConfig } from '../config.js'
 import {
@@ -19,6 +20,7 @@ import {
   evalDeadline,
   evalStarted,
   evaluateConfigFresh,
+  evaluateAlone,
   modulesChangedBy,
   thrownValueMessage,
   WATCHED_BUILTIN_NAMES,
@@ -756,14 +758,62 @@ async function watchSharedModules(
   return { modules, checked, classes }
 }
 
-function sharedModuleChanged(
-  watch: ModuleWatch,
-): { file: string; exports: string[]; owners: string[] } | undefined {
+interface ChangedModule {
+  file: string
+  exports: string[]
+  owners: string[]
+}
+
+function sharedModulesChanged(watch: ModuleWatch): Record<'own' | 'kept', ChangedModule[]> {
+  const out: Record<'own' | 'kept', ChangedModule[]> = { own: [], kept: [] }
   for (const { file, ns, state, owners } of watch.modules) {
-    const exports = changedExports(state, exportState(ns, watch.classes))
-    if (exports.length > 0) return { file, exports, owners }
+    const now = exportState(ns, watch.classes)
+    for (const part of ['own', 'kept'] as const) {
+      const exports = changedExports(state, now, part)
+      if (exports.length > 0) out[part].push({ file, exports, owners })
+    }
   }
-  return undefined
+  return out
+}
+
+/**
+ * Refuses a change to an object of a package's class that another config read.
+ * From outside, a schema filling its own cache and a flag builder taking a flag
+ * look alike, so each config that shares one is evaluated again alone: only one
+ * whose value then differs had read another's change.
+ */
+async function refuseReadChange(
+  changed: readonly ChangedModule[],
+  watch: ModuleWatch,
+  inRound: ReadonlyMap<string, ProjectConfig>,
+): Promise<void> {
+  const owners = [...new Set(changed.flatMap((m) => m.owners))]
+  const alone = new Map<string, Awaited<ReturnType<typeof evaluateAlone>>>()
+  let next = 0
+  const lane = async (): Promise<void> => {
+    while (next < owners.length) {
+      const owner = owners[next++]!
+      // Imported first, as the round did.
+      const files = watch.modules.filter((m) => m.owners.includes(owner)).map((m) => m.file)
+      alone.set(owner, await evaluateAlone(owner, files, watch.classes))
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(availableParallelism(), owners.length) }, lane))
+  for (const owner of owners) {
+    const { json } = alone.get(owner)!
+    // Parsed first: a parse moves integer-like keys, as the round's copy did.
+    if (
+      json !== undefined &&
+      JSON.stringify(JSON.parse(json)) === JSON.stringify(inRound.get(owner))
+    )
+      continue
+    const read = changed.filter((m) => m.owners.includes(owner))
+    for (const shared of read)
+      for (const by of shared.owners)
+        if (by !== owner && alone.get(by)!.kept.includes(shared.file))
+          throw sharedModuleRefused(shared, by)
+    throw sharedModuleRefused(read[0]!)
+  }
 }
 
 function sharedModuleRefused(
@@ -956,7 +1006,8 @@ export async function loadProjectConfigs(
     // that moved it: the worker no longer reads the umask to say so.
     if (changed.length > 0)
       throw builtinsChanged(changed, prepared.length === 1 ? prepared[0]!.configPath : undefined)
-    const shared = watch === undefined ? undefined : sharedModuleChanged(watch)
+    const moved = watch === undefined ? undefined : sharedModulesChanged(watch)
+    const shared = moved?.own[0]
     if (shared !== undefined) {
       for (const { configPath } of prepared) {
         if (!shared.owners.includes(configPath)) continue
@@ -965,6 +1016,13 @@ export async function loadProjectConfigs(
         if (own.length > 0) throw sharedModuleRefused(shared, configPath)
       }
       throw sharedModuleRefused(shared)
+    }
+    if (moved !== undefined && moved.kept.length > 0) {
+      const inRound = new Map(
+        prepared.map(({ configPath }, i) => [configPath, results[i] as ProjectConfig]),
+      )
+      await refuseReadChange(moved.kept, watch!, inRound)
+      restoreUmask(umask)
     }
     return results as ProjectConfig[]
   } finally {
