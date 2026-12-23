@@ -968,6 +968,12 @@ export class Orchestrator extends RunReport<Worker> {
     // A task that filled its worker goes only to a bigger one, while its platform has or may ask one.
     const roomier = (need: Need, cores: number, memory: number): boolean =>
       need.above === undefined || cores > need.above.cores || memory > need.above.memory
+    // A size by what its workers of this run really have: declared 4 GB, they had 2 KB less, so a task
+    // that filled one was planned on that size again, each worker of it asked and let go without end.
+    const roomierSize = (need: Need, name: string, cores: number, memory: number): boolean => {
+      const has = this.sizeHas.get(name)
+      return roomier(need, has?.cores ?? cores, has?.memory ?? memory)
+    }
     const biggers = new Map<string, boolean>()
     const bigger = (need: Need): boolean => {
       const key = `${need.platform}\0${need.above!.cores}\0${need.above!.memory}`
@@ -1027,7 +1033,7 @@ export class Orchestrator extends RunReport<Worker> {
             return false
           return (
             declared === undefined ||
-            roomier(job.need, declared.cpu, declared.memory) ||
+            roomierSize(job.need, declared.size, declared.cpu, declared.memory) ||
             !bigger(job.need)
           )
         }
@@ -1058,7 +1064,7 @@ export class Orchestrator extends RunReport<Worker> {
         if (job === undefined) return !this.pinnedAhead(nodes, task)
         if (!this.worthNew(job, size, may)) return false
         const { need } = job
-        return roomier(need, size.cores, size.memory) || !bigger(need)
+        return roomierSize(need, size.name, size.cores, size.memory) || !bigger(need)
       },
       // A server base a start brings is booked once on its worker: a worker it fills takes no more this pass.
       admit: (task, worker) => {

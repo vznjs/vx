@@ -9348,3 +9348,69 @@ it('HUNT8 a task killed for memory every time so far needs the memory it reached
   expect(need.memory).toBe(2.5e9)
   expect(needOf(undefined, ask).memory).toBe(0)
 })
+
+it('HUNT9 a task that filled a small worker, which has a little less than declared, gets the big one', async () => {
+  const asked: string[] = []
+  let o: Orchestrator | undefined
+  const size = (name: string, memory: number): PlannerSize => ({
+    name,
+    max: 2,
+    cores: 2,
+    memory,
+    platform: 'linux-x64',
+    warmUpMs: name === 'big' ? 60_000 : 10,
+  })
+  const h = await harness(
+    new Map(['heavy', 'l1', 'l2', 'l3'].map((id) => node(id, [], 'linux-x64'))),
+    (id) =>
+      id === 'heavy'
+        ? {
+            cores: Infinity,
+            memory: Infinity,
+            platform: 'linux-x64',
+            above: { cores: Infinity, memory: 100 },
+          }
+        : { cores: 0.25, memory: 5, platform: 'linux-x64' },
+    400,
+    undefined,
+    () => 2_000,
+    {
+      sizes: [size('small', 101), size('big', 200)],
+      spawn: (name) => {
+        const id = `${name}#${asked.length + 1}`
+        o!.spawned(id, {
+          size: name,
+          cpu: 2,
+          memory: name === 'big' ? 200 : 101,
+          platform: 'linux-x64',
+        })
+        asked.push(id)
+        return id
+      },
+    },
+  )
+  o = h.o
+  try {
+    for (const id of ['heavy', 'l1', 'l2', 'l3'])
+      void h.o.execute({ ...h.req(id), platform: 'linux-x64' }).catch(() => {})
+    // Every small one that joins has 100, not its 101.
+    let joined = 0
+    for (let i = 0; i < 200 && asked.length < 6 && !asked.some((a) => a.startsWith('big')); i++) {
+      const id = asked[joined]
+      if (id === undefined) await Bun.sleep(25)
+      else {
+        joined++
+        await h.worker(2, id, 'linux-x64')
+      }
+    }
+    expect(asked.at(-1)).toStartWith('big')
+    expect(asked.length).toBeLessThan(4)
+  } finally {
+    await h.stop()
+  }
+}, 20_000)
+
+it('HUNT8 a task killed for filling its worker goes to a bigger one', () => {
+  const need = needOf({ p50DurationMs: undefined, maxPeakRssBytes: 4e9, saturatedMemoryBytes: 4e9 })
+  expect(need.above).toEqual({ cores: Infinity, memory: 4e9 })
+})

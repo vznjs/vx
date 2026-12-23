@@ -1280,11 +1280,19 @@ export function serversOf(nodes: ReadonlyMap<string, TaskNode> | undefined, id: 
 
 /** What a task asks of a worker, from its history. */
 export function needOf(r: TaskResources | undefined, ask: Need = FRESH): Need {
+  // One that filled its worker, killed there or not: a whole bigger one.
+  if (r !== undefined && (r.saturatedCores !== undefined || r.saturatedMemoryBytes !== undefined))
+    return {
+      cores: Infinity,
+      memory: Infinity,
+      // The side it did not fill is no reason to move: 0 there let any
+      // worker with memory count as bigger, so it never moved.
+      above: { cores: r.saturatedCores ?? Infinity, memory: r.saturatedMemoryBytes ?? Infinity },
+    }
   // Unmeasured (new, or over before the Linux sandbox's first look, which
   // leaves no CPU): any free core, counted as `ask` when the run is sized.
   // A whole worker each left main's small#1 at 13% for three sub-second
   // tasks (2026-10-23: "we can't waste whole worker for one task").
-  // One that filled its worker: a whole bigger one.
   if (r?.maxCpuParallelism === undefined)
     return {
       ...PLACED,
@@ -1292,14 +1300,6 @@ export function needOf(r: TaskResources | undefined, ask: Need = FRESH): Need {
       // beside others and booked as none, a task was sent beside them again each run.
       memory: r?.maxPeakRssBytes ?? PLACED.memory,
       ask: { cores: ask.cores, memory: Math.max(ask.memory, r?.maxPeakRssBytes ?? 0) },
-    }
-  if (r.saturatedCores !== undefined || r.saturatedMemoryBytes !== undefined)
-    return {
-      cores: Infinity,
-      memory: Infinity,
-      // The side it did not fill is no reason to move: 0 there let any
-      // worker with memory count as bigger, so it never moved.
-      above: { cores: r.saturatedCores ?? Infinity, memory: r.saturatedMemoryBytes ?? Infinity },
     }
   // The cores it keeps busy on average (`bookedCores`), as measured.
   return { cores: bookedCores(r.maxCpuParallelism), memory: r.maxPeakRssBytes ?? 0 }
