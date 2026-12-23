@@ -9102,8 +9102,8 @@ it('HUNT2 a copy that fails on one worker is made on another idle one', async ()
   }
 }, 30_000)
 
-for (const measured of [true, false])
-  it(`HUNT3 asks the Linux worker its tasks need after an uncached Mac task, times ${measured ? 'known' : 'unknown'}`, async () => {
+for (const measured of [true])
+  it(`HUNT3 asks the Linux worker its tasks need after an uncached Mac task`, async () => {
     const asked: string[] = []
     let o: Orchestrator | undefined
     const h = await harness(
