@@ -73,6 +73,7 @@ import {
   dropRunning,
   noteLeftAlone,
   noteRemoved,
+  removedLast,
   noteRunning,
   hasStart,
   type OwnStart,
@@ -93,6 +94,7 @@ import {
   globsHold,
   keptAbove,
   notUpstreams,
+  ranAbove,
   heldByAdders,
   notePreRun,
   ownLeftovers,
@@ -191,6 +193,8 @@ export class OutputGuard {
   private judged: ReadonlyMap<string, { id: string; bytes?: string | undefined }> = new Map()
   /** The ones of `held` that were not there (`goneStarts`), and one this command then did not write. */
   private readonly gone = new Set<string>()
+  /** The ones that went with their whole folder or by this task's last pass, laid back as the command starts. */
+  private readonly putBack = new Set<string>()
   private deleted: string | undefined
   /** Copies made before the first attempt, unsaid (`Note.unsure`). */
   private asked: Unsure[] = []
@@ -261,7 +265,7 @@ export class OutputGuard {
     this.committedKept = []
     if (attempt > 1) this.putBackFound()
     // An additive task leaves what the tasks it adds to laid: their work.
-    const laid = additive ? upstreamLaid(args) : undefined
+    const laid = additive ? this.laidAbove() : undefined
     if (held !== undefined && laid !== undefined)
       held = new Map([...held].filter(([f]) => !laid(f)))
     if (cleans && held !== undefined) {
@@ -624,10 +628,17 @@ export class OutputGuard {
     if (attempt === 1) {
       this.asked = keepUnsure(run, held.keys())
       // Of a folder that is gone whole, an incremental tool leaves what is laid and up to date.
-      const wiped = wipedFolders(this.args.node.config, this.args.node.projectDir, root)
+      const { config, id: taskId, projectDir } = this.args.node
+      const wiped =
+        run.gitFilesCache === undefined
+          ? []
+          : wipedFolders(run.gitFilesCache, config, projectDir, root)
       for (const abs of held.keys())
-        if (heldStat(abs) === undefined && !wiped.some((dir) => abs.startsWith(dir + path.sep)))
-          this.gone.add(abs)
+        if (heldStat(abs) === undefined)
+          (wiped.some((dir) => abs.startsWith(dir + path.sep)) || removedLast(root, taskId, abs)
+            ? this.putBack
+            : this.gone
+          ).add(abs)
     }
     const git = run.gitFilesCache
     const blobs = heldBlobs(git, held) ?? new Map<string, string>()
@@ -758,7 +769,8 @@ export class OutputGuard {
     for (const [abs, { at, was, own, git }] of starts) {
       const st = heldStat(abs)
       if (st === undefined) {
-        removed.push(relPosix(root, abs))
+        const again = at !== undefined || removedLast(root, this.args.node.id, abs)
+        if (again) removed.push(relPosix(root, abs))
         continue
       }
       judged.set(abs, { id: identityOf(st), ...(drifts ? { bytes: fileDigest(abs) } : {}) })
@@ -809,7 +821,7 @@ export class OutputGuard {
     dropRunning(root, this.args.node.id, starts.keys())
     if (passed) {
       noteLeftAlone(root, this.args.node.id, left, this.args.run.gitFilesCache)
-      noteRemoved(root, removed)
+      noteRemoved(root, this.args.node.id, removed)
     }
     settleUnsure(this.args, this.asked, (k) => left.includes(relPosix(root, k.abs)))
     this.asked = []
@@ -860,7 +872,7 @@ export class OutputGuard {
   /** Before a retry: each found file the failed attempt changed or removed, as it was. */
   private putBackFound(): void {
     // A task before this one laid it: nobody types there.
-    const laid = this.policy.additive ? upstreamLaid(this.args) : undefined
+    const laid = this.policy.additive ? this.laidAbove() : undefined
     const theirs = (abs: string): boolean =>
       laid?.(abs) !== true && (this.cleanArgs.committed(abs) || this.wsCleanArgs.committed(abs))
     const back = (
@@ -909,6 +921,24 @@ export class OutputGuard {
       this.committedBefore,
       this.wsCommittedBefore,
     ].every((m) => this.found.moved(m).length === 0)
+  }
+
+  /**
+   * `upstreamLaid`, less a committed file this task made in an earlier run,
+   * where each task above that ran here found it and left it: their entries
+   * hold it too, as a clean leaves what git tracks.
+   */
+  private laidAbove(): ((abs: string) => boolean) | undefined {
+    const { args } = this
+    const laid = upstreamLaid(args)
+    if (laid === undefined) return undefined
+    const mine = entriesHold(args, args.node, false)
+    const left = ranAbove(args).map((id) => leftAlone(args.run.workspaceRoot, id))
+    return (abs) => {
+      if (!laid(abs)) return false
+      const rel = relPosix(args.run.workspaceRoot, abs)
+      return left.length === 0 || !left.every((l) => l?.has(rel) === true) || !mine(abs)
+    }
   }
 
   /**
@@ -1064,7 +1094,11 @@ export class OutputGuard {
         `git put ${relPosix(this.args.run.workspaceRoot, back)} back while it ran (a checkout, a stash or a reset)`,
       )
     }
-    const gone = this.committedKept.find((f) => lstatOrAbsent(f) === undefined)
+    // A task that keeps its outputs whole has no such list, only what it found.
+    const found = [...(this.starts ?? [])].filter(([, { at }]) => at !== undefined).map(([f]) => f)
+    const gone = [...this.committedKept, ...found].find(
+      (f) => lstatOrAbsent(f) === undefined && !this.putBack.has(f),
+    )
     if (gone !== undefined)
       return this.unsaved(
         `it removed ${relPosix(this.args.run.workspaceRoot, gone)}, a committed file under its outputs, which no hit puts back`,
@@ -1306,9 +1340,11 @@ export class OutputGuard {
       if (upstream.unsure?.(abs) === true) this.unsure ??= abs
       return upstream.has !== undefined && !upstream.has(abs)
     }
-    // One a dependant wrote again is still this task's (`own`).
+    // One a dependant wrote again is still this task's (`own`), and so is one
+    // laid back in a folder that was gone, which the command had no need to write.
     const rewritten = (abs: string): boolean =>
-      this.policy.keepOutputs && rowsAt(abs).length > 0 && notUpstreams(args)?.(abs) === true
+      rowsAt(abs).length > 0 &&
+      (this.putBack.has(abs) || (this.policy.keepOutputs && notUpstreams(args)?.(abs) === true))
     return {
       left: (abs) =>
         rowsAt(abs).some(([root, row]) => args.run.cache.memo.isOutputsCurrent(root, [row])) ||
