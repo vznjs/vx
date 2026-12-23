@@ -316,4 +316,38 @@ describe('vx watch reruns only what a change reaches (e2e)', () => {
       'the build with the link',
     )
   }, 40_000)
+
+  // A hook hides an edit, runs vx and puts the edit back: the app's key is its
+  // last result's again, over the files the hook's run left.
+  for (const [name, command] of [
+    ['uncached pass', 'true'],
+    ['failure', 'exit 1'],
+  ] as const)
+    it(`a kept ${name} is run again once another run replaced its files`, async () => {
+      const add = (id: string): Promise<string> =>
+        addProject(root, id, {
+          config: `export default { tasks: { test: {
+            exec: { command: 'cp src/a.txt report.txt; echo ${id} >> ${log}; ${command}' },
+            inputs: { files: ['src/**'] }, outputs: { files: ['report.txt'] },
+          } } }\n`,
+          files: { 'src/a.txt': 'now\n', '.gitignore': 'report.txt\n' },
+        })
+      const report = path.join(await add('app'), 'report.txt')
+      const other = await add('other')
+      watch = startWatch(root, ['--all'], {}, 'test')
+      const w = watch
+      await until(() => w.out().includes('watching '), 'the watching marker')
+      await Bun.sleep(SETTLE_MS)
+      // CONTROL: as it left them, it is kept.
+      await writeFile(path.join(other, 'src/a.txt'), '2\n')
+      await until(async () => (await count('other')) === 2, 'the other package again')
+      await Bun.sleep(SETTLE_MS)
+      expect(await count('app')).toBe(1)
+
+      await writeFile(report, 'then\n')
+      await Bun.sleep(SETTLE_MS)
+      await writeFile(path.join(other, 'src/a.txt'), '3\n')
+      await until(async () => (await readFile(report, 'utf8')) === 'now\n', 'its own files')
+      expect(await count('app')).toBe(2)
+    }, 40_000)
 })

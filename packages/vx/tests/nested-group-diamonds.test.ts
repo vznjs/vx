@@ -64,3 +64,36 @@ it.each(Object.entries(kinds))(
   },
   30_000,
 )
+
+it.each(["no-op builds behind each other's", 'packages that declare no build'] as const)(
+  '%s: 40 cached builds put back end at once',
+  async (name) => {
+    const edges = Object.fromEntries(Array.from({ length: N }, (_, i) => [`p${i}`, before(i)]))
+    root = await makeWorkspace({ prefix: 'vx-diamonds-', edges })
+    const under = name.startsWith('no-op')
+      ? `build: { dependsOn: ['^build'], inputs: { files: ['src/**'] } },`
+      : ''
+    // One uncached task below: what is built on it is put back only once it ended.
+    await Promise.all(
+      Array.from({ length: N }, (_, i) =>
+        addProject(root, `p${i}`, {
+          config: `export default { tasks: { ${under}
+            gen: { exec: { command: 'true' }, inputs: { files: ['src/**'] } },
+            types: { dependsOn: ['^build', 'gen'], exec: { command: 'mkdir -p dist && cp src/a dist/a' },
+              inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true } } }`,
+          files: { 'src/a': `${i}\n` },
+        }),
+      ),
+    )
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\ndist/\n')
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'fixture')
+    const last = path.join(root, 'packages', `p${N - 1}`)
+    expect((await vx(root, ['run', `p${N - 1}#types`])).code).toBe(0)
+    await rm(path.join(last, 'dist'), { recursive: true })
+    const r = await vx(root, ['run', `p${N - 1}#types`])
+    expect(r.code, r.text).toBe(0)
+    expect(r.text).toContain('1↓')
+  },
+  30_000,
+)

@@ -1781,6 +1781,31 @@ describe('config', () => {
     expect(asked).toBe(2)
   })
 
+  // Its tries cost every edit on a laptop 3 s for as long as the server was
+  // down. A CI job's first read may meet a restart, and its cache is the job's.
+  it('gives up a first read that is refused at once, but not with a CI token', async () => {
+    for (const [token, lent, tries] of [
+      ['', undefined, 1],
+      ['token', undefined, 3],
+      ['', 'lent', 3],
+    ] as const) {
+      let asked = 0
+      const down: typeof fetch = Object.assign(
+        () => {
+          asked++
+          return Promise.reject(
+            Object.assign(new Error('Unable to connect'), { code: 'ECONNREFUSED' }),
+          )
+        },
+        { preconnect: fetch.preconnect },
+      )
+      const c = layer('http://127.0.0.1:1', token, [MAIN], down)
+      Object.assign(c, { wait: async () => {}, ...(lent && { lent: () => lent }) })
+      await expect(c.hasMany(['ab'])).rejects.toThrow('Unable to connect')
+      expect([token, lent, asked]).toEqual([token, lent, tries])
+    }
+  })
+
   // A server gone for seconds, a deploy of it, failed a distributed run: its
   // workers' finished tasks were held nowhere, and the remote stayed off.
   it('tries an upload on while a server that answered this run restarts, up to 30 s', async () => {
@@ -1828,6 +1853,91 @@ describe('config', () => {
       clock.mockRestore()
       await srv.stop()
     }
+  })
+
+  // Behind a proxy, a restart is no refused connection but its 502: uploads
+  // gave up after their few tries, and it counted as the server's answer.
+  it('tries an upload on while a proxy answers for a server that restarts', async () => {
+    const srv = server()
+    try {
+      let away = 0
+      const proxied: typeof fetch = Object.assign(
+        async (input: string | URL | Request, init?: RequestInit) => {
+          if (away > 0) {
+            away--
+            return new Response('bad gateway', { status: 502 })
+          }
+          return fetch(input, init)
+        },
+        { preconnect: fetch.preconnect },
+      )
+      const c = layer(srv.url, await srv.token(MAIN_JOB), [MAIN], proxied, 0)
+      ;(c as unknown as { wait: (ms: number) => Promise<void> }).wait = async () => {}
+      await c.put('ab44', new Blob(['x']), { durationMs: 1 })
+      away = 5
+      expect(await c.put('ab45', new Blob(['y']), { durationMs: 1 })).toBeUndefined()
+      expect((await c.hasMany(['ab45']))!.size).toBe(1)
+      // Only one upload refused, checks answered between: the proxy's own refusal, given up as one.
+      const real = performance.now.bind(performance)
+      let skipped = 0
+      let waits = 0
+      const clock = spyOn(performance, 'now').mockImplementation(() => real() + skipped)
+      try {
+        ;(c as unknown as { wait: (ms: number) => Promise<void> }).wait = async (ms) => {
+          skipped += ms
+          away = 0
+          await c.hasMany(['ab45'])
+          away = ++waits < 60 ? 1 : 0
+        }
+        away = 1
+        await c.put('ab46', new Blob(['z']), { durationMs: 1 }).catch(() => {})
+        expect(waits).toBeLessThan(3)
+      } finally {
+        clock.mockRestore()
+      }
+    } finally {
+      await srv.stop()
+    }
+  })
+
+  it("a worker's first upload waits out a restart, refused or behind a proxy", async () => {
+    for (const how of ['refused', 'proxy']) {
+      let away = 6
+      const restarts: typeof fetch = Object.assign(
+        async () => {
+          if (away-- <= 0) return new Response(null, { status: 204 })
+          if (how === 'proxy') return new Response('bad gateway', { status: 502 })
+          throw Object.assign(new Error('Unable to connect'), { code: 'ECONNREFUSED' })
+        },
+        { preconnect: fetch.preconnect },
+      )
+      const c = layer('http://cache.test', 't', [MAIN], restarts, 0)
+      ;(c as unknown as { wait: (ms: number) => Promise<void> }).wait = async () => {}
+      c.lent = () => 'lent-by-the-run'
+      expect(await c.put('ab48', new Blob(['x']), { durationMs: 1 })).toBeUndefined()
+      expect(away).toBeLessThan(0)
+    }
+  })
+
+  // The server answers 502 itself when its bucket takes no writes: waited on,
+  // each CI job ended 27 s later.
+  it("gives up an upload the server's own bucket refuses after its tries", async () => {
+    let sent = 0
+    const refuses: typeof fetch = Object.assign(
+      async () => {
+        sent++
+        return new Response('the store refused it', {
+          status: 502,
+          headers: { 'vx-max-upload-bytes': '1000000', 'vx-max-check-hashes': '1000' },
+        })
+      },
+      { preconnect: fetch.preconnect },
+    )
+    const c = layer('http://cache.test', 't', [MAIN], refuses, 2)
+    ;(c as unknown as { wait: (ms: number) => Promise<void> }).wait = async () => {}
+    ;(c as unknown as { answeredAt: number }).answeredAt = 1
+    await c.put('ab47', new Blob(['x']), { durationMs: 1 }).catch(() => {})
+    expect(sent).toBeLessThanOrEqual(4)
   })
 
   // A check that found no server left the remote on: every task's check

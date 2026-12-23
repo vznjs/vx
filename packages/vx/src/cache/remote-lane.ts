@@ -10,6 +10,7 @@ import {
   notify,
   teardownTimeoutMs,
   thrownMessage,
+  afterRunTime,
 } from '../util/index.js'
 import type { RemoteKeyTraffic, RemoteTraffic } from './cache.js'
 import { NeverSent, type Uploaded } from './layer.js'
@@ -212,18 +213,29 @@ export class RemoteLane {
   private bounded<T>(answer: Promise<T>): Promise<T> {
     const ms = teardownTimeoutMs()
     if (ms === 0) return answer
-    let timer: ReturnType<typeof setTimeout> | undefined
+    let timer: { clear: () => void } | undefined
     const late = new Promise<never>((_, reject) => {
-      const say = (after: string) =>
-        reject(new Stalled(`get() did not answer within ${after} — degraded to a miss`))
-      timer = setTimeout(() => {
+      const say = (after: string): Stalled => {
+        const err = new Stalled(`get() did not answer within ${after} — degraded to a miss`)
+        reject(err)
+        return err
+      }
+      timer = afterRunTime(ms, () => {
         const own = this.remote.answerMs
-        if (typeof own === 'number' && own > ms) timer = setTimeout(say, own - ms, `${own} ms`)
-        else say(`${ms} ms (run.pluginTimeout)`)
-      }, ms)
+        if (typeof own === 'number' && own > ms)
+          timer = afterRunTime(own - ms, () => say(`${own} ms`))
+        else {
+          const err = say(`${ms} ms (run.pluginTimeout)`)
+          // Only a layer that names `answerMs` tells a server reached from one not.
+          if ('answerMs' in this.remote) this.unreached = err
+        }
+      })
     })
-    return Promise.race([answer, late]).finally(() => clearTimeout(timer))
+    return Promise.race([answer, late]).finally(() => timer?.clear())
   }
+
+  /** The answer waited out for a server no connection had reached. */
+  private unreached: Stalled | undefined
 
   get read(): boolean {
     return this.resolved.read
@@ -344,6 +356,12 @@ export class RemoteLane {
     fresh = false,
   ): Promise<{ body: Blob | Response; durationMs?: number } | null | undefined | Stalled> {
     if (!fresh && this.absent.has(hash)) return null
+    // The first downloads waited for a server no connection reaches: each of
+    // the rest would wait as long, a few at a time (300 of them: a minute).
+    if (!fresh && this.unreached !== undefined && this.remote.answerMs === undefined) {
+      this.report('download', hash, this.unreached)
+      return this.unreached
+    }
     let result: unknown
     try {
       result = await this.bounded(this.asked('get', () => this.remote.get(hash)))
@@ -408,6 +426,12 @@ export class RemoteLane {
    */
   savedByWorker(hash: string): void {
     this.trafficOf(hash).landed = true
+  }
+
+  /** `savedByWorker`, of an entry this machine never read: this remote holds it. */
+  tookFromWorker(hash: string): void {
+    this.held.set(hash, {})
+    this.savedByWorker(hash)
   }
 
   /**
@@ -492,6 +516,9 @@ export class RemoteLane {
         // stopped first): no traffic, so the footer counts no upload.
         if (key.uploading === 0 && !key.landed && key.failures.length === 0)
           this.traffic.keys.delete(hash)
+        if (holds !== false) this.traffic.saves.set(hash, true)
+        else if (this.remote.off === true && !this.traffic.saves.has(hash))
+          this.traffic.saves.set(hash, false)
         resolve(holds)
       }
     })

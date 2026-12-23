@@ -14,6 +14,7 @@ src/index.ts
 src/install.d.mts
 src/install.mjs
 src/mac-log.ts
+src/machine-proxy.ts
 src/observe/source.sha256
 src/observe/vx-observe-arm64
 src/observe/vx-observe-x64
@@ -28,5 +29,6 @@ src/srt-seccomp.ts
 src/task-proxy.ts
 src/tmp.ts
 src/trace.ts
+src/views.ts
 src/violations.ts
 types/index.d.ts

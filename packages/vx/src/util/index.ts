@@ -86,12 +86,14 @@ export {
   DOT_VX_GITATTRIBUTES,
   DOT_VX_GITIGNORE,
   splitNegations,
+  mayWriteIn,
   staticPrefix,
   stripTrailingSlash,
   anyTaskGlob,
   isInstalledPath,
   taskGlob,
   outputDirPrefixes,
+  outputTreePrefixes,
   wholeSubtreePrefixes,
   slashBraceExpansions,
   braceAlternatives,
@@ -168,6 +170,7 @@ export {
   ignoredByGlobs,
   ignoredInputLine,
   ignoreProbes,
+  gitignoreRuleOf,
   ignoredUnder,
   listedSync,
   nestedRepos,
@@ -190,7 +193,6 @@ export {
   awaitedStageHooks,
 } from './before-exit.js'
 export { OWN_DIR_HINT, refuseForeignCacheDir } from './foreign-cache-dir.js'
-export { forgetPlaceholder, isPlaceholder, notePlaceholder } from './placeholders.js'
 export {
   lstatOrAbsent,
   ownOutputFile,
@@ -243,6 +245,7 @@ export {
 } from './dependency-spec.js'
 export { starPattern } from './star-pattern.js'
 export { keepStyleEscapes, stripEscapes } from './plain-text.js'
-export { modeMatches, peekUmask, readUmask, restoredMode } from './umask.js'
+export { afterRunTime, markStopped, runTime } from './run-clock.js'
+export { LAID_DATE_S, modeMatches, peekUmask, readUmask, restoredMode } from './umask.js'
 export type { Inline, Style, Token, Tone } from './styled.js'
 export { notify, onNotice, type Notice } from './notice.js'

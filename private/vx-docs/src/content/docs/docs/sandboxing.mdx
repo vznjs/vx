@@ -358,6 +358,7 @@ The [full list](../../schema/sandbox/) lives in the config reference. A grant na
 - A task with `interactive` cannot take a `sandbox`.
 - A persistent task (a dev server) cannot take a `sandbox`: it never exits, so vx never judges it.
 - On Linux, a unix socket opened without `unixSockets` fails with the tool's own error (`Operation not permitted`), and no violation names it.
+- On Linux, a granted `localhost:<port>` opens unix sockets too, `/var/run/docker.sock` included.
 - On Linux, a tool that only checks a path exists (`existsSync`, `test -e`) sees a hidden file as missing. vx names it: in the workspace on any task, elsewhere on a failed one.
 
 - Common problems and their fixes: [Fix a task the sandbox stopped](fix-a-stopped-task/).

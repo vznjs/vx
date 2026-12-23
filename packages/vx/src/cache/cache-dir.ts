@@ -426,10 +426,18 @@ function errorText(err: unknown): string {
  * Without WAL (`isSharedIndex`) an idle connection holds no lock, so there a
  * run holds `STORE_LOCK` (`joinStore`).
  */
+export async function holdStore(storeDir: string, log: (line: string) => void): Promise<() => void>
+/** `forMs`: undefined once it could not hold the store that long. */
 export async function holdStore(
   storeDir: string,
   log: (line: string) => void,
-): Promise<() => void> {
+  forMs: number,
+): Promise<(() => void) | undefined>
+export async function holdStore(
+  storeDir: string,
+  log: (line: string) => void,
+  forMs = Infinity,
+): Promise<(() => void) | undefined> {
   // Each index there, not only this machine's: a container's clean of a store
   // the host builds in asked its own alone, and deleted the host's.
   const files = indexNames('store')
@@ -442,6 +450,7 @@ export async function holdStore(
     const release = (): void => held.forEach((db) => closeDb(db))
     if (files.every((file) => holdAlone(file, held))) return release
     release()
+    if (performance.now() - started >= forMs) return undefined
     if (!said && performance.now() - started >= 1_000) {
       said = true
       log(`[vx] waiting for another vx process using the cache store ${storeDir} to finish…`)

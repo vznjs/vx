@@ -1,7 +1,7 @@
 import { lstat, readdir } from 'node:fs/promises'
 import path from 'node:path'
 import type { Cache } from '../cache/index.js'
-import type { TaskNode } from '../graph/index.js'
+import type { TaskNode, TaskOutcome } from '../graph/index.js'
 import {
   braceAlternatives,
   isLiteralPattern,
@@ -12,6 +12,77 @@ import {
 import { outputHeld, outputPath } from './input-recheck.js'
 import { type StableKey, topoOrder } from './stable-keys.js'
 import { type ComputeHashArgs, describeTaskInputs } from './task-hash.js'
+import type { RunContext } from './execute-task.js'
+import type { KeyedTasks, ProbesMoved } from './upstream-inputs.js'
+
+/** The least time from a save to the look at what lies under it: a short run takes the end's alone. */
+const SETTLE_AFTER_MS = 1_000
+/** A look waits this many times what the last one took: 1 % of a run at most. */
+const SETTLE_SHARE = 100
+/** Probes are commands: they are asked again this seldom, on a run this long. */
+const PROBES_EVERY_MS = 10_000
+
+/**
+ * Looks at what lies under a run's saves as it goes, so a run killed at any
+ * moment (out of memory, a machine that went off) leaves all but its last
+ * builds to the next. Taken at the end alone, a kill left every build named,
+ * and the next run built most of them again: it finds no trace of what an
+ * edit or a deleted output was then.
+ */
+export class SaveSettler {
+  private timer: ReturnType<typeof setTimeout> | undefined
+  private look: Promise<void> | undefined
+  private probesAt = performance.now()
+  private over = false
+
+  constructor(
+    private readonly run: RunContext,
+    private readonly keyed: KeyedTasks,
+    private readonly cache: Cache,
+    private readonly outcomeOf: (id: string) => TaskOutcome | undefined,
+    private readonly probesMoved: ProbesMoved,
+  ) {}
+
+  /** A task ended: its save is looked at soon. */
+  saved(after = SETTLE_AFTER_MS): void {
+    if (this.over || this.timer !== undefined || this.look !== undefined) return
+    this.timer = setTimeout(() => {
+      this.timer = undefined
+      const from = performance.now()
+      this.look = this.settle(from).finally(() => {
+        this.look = undefined
+        const next = Math.max(SETTLE_AFTER_MS, (performance.now() - from) * SETTLE_SHARE)
+        if (this.keyed.hasSaves) this.saved(next)
+      })
+    }, after)
+    this.timer.unref()
+  }
+
+  /** The graph is done: the end sweep looks at the rest. */
+  async stop(): Promise<void> {
+    this.over = true
+    clearTimeout(this.timer)
+    await this.look
+  }
+
+  private async settle(from: number): Promise<void> {
+    const probes = from - this.probesAt >= PROBES_EVERY_MS
+    if (probes) this.probesAt = from
+    try {
+      const hashes = await this.keyed.unmoved(
+        this.run,
+        (hash) => this.cache.isUnswept(hash),
+        this.outcomeOf,
+        probes ? this.probesMoved : undefined,
+      )
+      if (hashes.length === 0) return
+      this.cache.passSwept(hashes)
+      this.keyed.settled(hashes)
+    } catch {
+      // A busy index, a folder that cannot be read: the end sweep's to say.
+    }
+  }
+}
 
 export interface SettleArgs extends Pick<ComputeHashArgs, 'gitFilesCache' | 'hashCache'> {
   localCache: Cache
@@ -44,13 +115,22 @@ export async function settleUnswept(args: SettleArgs): Promise<void> {
     under.add(id)
     stack.push(...(nodes.get(id)?.deps ?? []))
   }
+  // One matcher a task: a `!` takes back from its own list alone.
+  const outputsOf = new Map<string, ((rel: string) => boolean)[]>()
+  for (const n of nodes.values()) {
+    const files = n.config.outputs?.files
+    if (files === undefined || files.length === 0) continue
+    const list = outputsOf.get(n.projectName)
+    if (list === undefined) outputsOf.set(n.projectName, [outputMatcher(files)])
+    else list.push(outputMatcher(files))
+  }
   const written = new Set<string>()
   await Promise.all(
     [...under].map(async (id) => {
       const node = nodes.get(id)!
       const moved =
         asksCommand(node) ||
-        (await inputWrittenSince(args, node, since)) ||
+        (await inputWrittenSince(args, node, since, outputsOf.get(node.projectName) ?? [])) ||
         (await outputMoved(args, node, hashOf.get(id)))
       if (moved) written.add(id)
     }),
@@ -77,6 +157,8 @@ async function inputWrittenSince(
   args: SettleArgs,
   node: TaskNode,
   since: number,
+  /** Its project's: a task of the run wrote those, and `outputMoved` answers for them. */
+  outputs: readonly ((rel: string) => boolean)[],
 ): Promise<boolean> {
   if (node.config.inputs === undefined) return false
   const { facts } = await describeTaskInputs({
@@ -88,11 +170,7 @@ async function inputWrittenSince(
     gitFilesCache: args.gitFilesCache,
     hashCache: args.hashCache,
   })
-  // A task of the run wrote those: `outputMoved` answers for them.
-  const outputs = [...args.nodes.values()]
-    .filter((n) => n.projectName === node.projectName)
-    .flatMap((n) => n.config.outputs?.files ?? [])
-  const output = outputMatcher(outputs)
+  const output = (rel: string): boolean => outputs.some((m) => m(rel))
   if (await folderWrittenSince(args, node, since, output)) return true
   for (const { path, behindCtimes } of facts) {
     if (output(relPosix(node.projectDir, path))) continue
@@ -161,7 +239,7 @@ async function outputMoved(
   for (const r of rows) {
     if (r.path.endsWith('/')) continue
     const abs = outputPath(r, node.projectDir, args.workspaceRoot)
-    if (!outputHeld(r, abs, await lstat(abs).catch(() => undefined))) return true
+    if (!outputHeld(r, abs, await lstat(abs).catch(() => undefined), rows)) return true
   }
   return false
 }

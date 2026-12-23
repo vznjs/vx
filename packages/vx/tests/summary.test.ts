@@ -324,7 +324,7 @@ describe('formatRunSummary', () => {
           cache: {
             ...layers,
             localWrite: layers.local,
-            traffic: { inFlight: 0, keys: new Map() },
+            traffic: { inFlight: 0, keys: new Map(), saves: new Map() },
             notDownloaded: () => 0,
           },
         },
@@ -359,7 +359,7 @@ describe('formatRunSummary', () => {
       outcome('h#dev', 'success'),
     ]
     type Traffic = Record<string, { uploading?: number; failures?: string[] }>
-    const trafficOf = (t: Traffic) => {
+    const trafficOf = (t: Traffic, gone: readonly string[] = []) => {
       const keys = new Map(
         Object.entries(t).map(([id, k]) => [
           // An uncached task has no key: its bytes travel under its id.
@@ -369,13 +369,14 @@ describe('formatRunSummary', () => {
       )
       let inFlight = 0
       for (const k of keys.values()) inFlight += k.uploading
-      return { inFlight, keys }
+      return { inFlight, keys, saves: new Map(gone.map((id) => [`h-${id}`, false])) }
     }
     const footer = (
       layers: { local?: boolean; localWrite?: boolean; remote?: boolean },
       traffic: Traffic = { 'a#build': {}, 'b#build': {} },
       notDownloaded = 0,
       colors = { enabled: false },
+      gone: readonly string[] = [],
     ): string[] =>
       formatRunSummary(run, 10, colors, {
         version: '0.0.0',
@@ -385,7 +386,7 @@ describe('formatRunSummary', () => {
           local: layers.local ?? true,
           localWrite: layers.localWrite ?? true,
           remote: layers.remote ?? true,
-          traffic: trafficOf(traffic),
+          traffic: trafficOf(traffic, gone),
           notDownloaded: () => notDownloaded,
         },
       })
@@ -445,6 +446,11 @@ describe('formatRunSummary', () => {
     // showed under no layer (hardening, 2026-11-23).
     it('local ↑ shows only when the policy writes the local layer; else the remote holds the save', () => {
       expect(legend({ localWrite: false }, {})).toBe('local 2✓ 1∅ 1↓ · remote 1↓ 2↑ · 1 not saved')
+      // The run turned the remote off before it took them: held nowhere.
+      expect(legend({ localWrite: false }, {}, 0, undefined, ['a#build'])).toBe(
+        'local 2✓ 1∅ 1↓ · remote 1↓ 1↑ · 2 not saved',
+      )
+      expect(legend({}, {}, 0, undefined, ['a#build'])).toBe(legend({}, {}))
     })
 
     it('the bar has a segment per state, each legend count painted in its colour', () => {
@@ -576,7 +582,7 @@ describe('formatRunSummary', () => {
             local: true,
             localWrite: true,
             remote: true,
-            traffic: { inFlight: 0, keys },
+            traffic: { inFlight: 0, keys, saves: new Map() },
             notDownloaded: () => 0,
           },
         },
@@ -852,7 +858,7 @@ describe('docs/modules/report.md shows what the footer prints', () => {
           local: true,
           localWrite: true,
           remote: false,
-          traffic: { inFlight: 0, keys: new Map() },
+          traffic: { inFlight: 0, keys: new Map(), saves: new Map() },
           notDownloaded: () => 0,
         },
       },

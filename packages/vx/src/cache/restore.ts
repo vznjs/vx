@@ -12,6 +12,7 @@ import {
   readSync,
   readlinkSync,
   renameSync,
+  rmdirSync,
   rmSync,
   type Stats,
   utimesSync,
@@ -20,7 +21,8 @@ import { chmod, mkdir, rm, symlink, utimes } from 'node:fs/promises'
 import path from 'node:path'
 import { isIndexFull, recordEntryPasses } from '../index-db/index.js'
 import {
-  isPlaceholder,
+  braceAlternatives,
+  isLiteralPattern,
   isDiskFull,
   isFsRefusal,
   isOutOfFds,
@@ -28,6 +30,7 @@ import {
   modeMatches,
   OUT_OF_FDS_HINT,
   readUmask,
+  relPosix,
   renameNew,
   renameOver,
   restorableOutput,
@@ -64,6 +67,7 @@ import {
   rowAncestors,
   wideDirMode,
 } from '../memo/index.js'
+import { linkTarget } from './inputs.js'
 import { tarEntries } from './tar-stream.js'
 import { decodedTar, decodedTarBytes } from './zstd.js'
 import {
@@ -781,8 +785,6 @@ async function copyTree(
     const abs = placeOf(r.path)
     const st = lstatOrAbsent(abs)
     if (st?.isFile() !== true || st.nlink !== 1 || st.size !== r.size) return false
-    // An empty one may be a write grant's placeholder: kept, it reads as one.
-    if (r.size === 0 && isPlaceholder(abs)) return false
     if (!src.same(abs, r.path)) return false
     if ((st.mode & 0o7777) !== restoredMode(r.mode)) chmodSync(abs, restoredMode(r.mode))
     replaced.delete(r.path)
@@ -1009,6 +1011,22 @@ function clearFolderPlaces(
       if (!there) break
     }
   }
+  // `current/**` over `current`, a link in this entry and a folder in the last
+  // one: its clean emptied the folder and left it, in the link's place.
+  for (const [prefix, base, declared] of [
+    ['', projectDir, outputs.files],
+    [WORKSPACE_OUTPUT_PREFIX, workspaceRoot, outputs.workspaceFiles],
+  ] as const)
+    for (const g of (declared ?? []).flatMap(braceAlternatives)) {
+      if (base === undefined || !g.endsWith('/**') || !isLiteralPattern(g.slice(0, -3))) continue
+      const head = g.slice(0, -3)
+      if (!rows.some((r) => r.path === prefix + head)) continue
+      try {
+        rmdirSync(path.join(base, head))
+      } catch {
+        // No empty folder.
+      }
+    }
 
   function folderThere(rel: string, ws: boolean): boolean {
     const at = path.join(ws ? workspaceRoot! : projectDir, rel)
@@ -1016,14 +1034,31 @@ function clearFolderPlaces(
     const st = lstatOrAbsent(at)
     if (st === undefined) return false
     if (st.isDirectory()) return true
-    if (!accept(ws ? WORKSPACE_OUTPUT_PREFIX + rel : `outputs/${rel}`)) return true
+    if (!accept(ws ? WORKSPACE_OUTPUT_PREFIX + rel : `outputs/${rel}`))
+      if (!st.isSymbolicLink() || !intoOutputs(rel, ws)) return true
     // A link that is the declared output folder itself is the user's: followed.
+    // Not one into the task's other outputs (`current -> rel/2`): its build made it.
     const declared = ws ? outputs.workspaceFiles : outputs.files
-    if (st.isSymbolicLink() && declared?.some((g) => g === rel || g === `${rel}/`)) return true
+    if (
+      st.isSymbolicLink() &&
+      declared?.some((g) => g === rel || g === `${rel}/`) &&
+      !intoOutputs(rel, ws)
+    )
+      return true
     const to = siblingTemp(at)
     renameSync(at, to)
     aside.set(at, to)
     return false
+  }
+
+  /** Whether a file of this entry below the link would land on another output of the task. */
+  function intoOutputs(rel: string, ws: boolean): boolean {
+    const base = ws ? workspaceRoot! : projectDir
+    const target = linkTarget(path.join(base, rel))
+    if (target === undefined) return false
+    const under = `${ws ? WORKSPACE_OUTPUT_PREFIX : ''}${rel}/`
+    const to = `${ws ? WORKSPACE_OUTPUT_PREFIX : 'outputs/'}${relPosix(base, target)}/`
+    return rows.some((r) => r.path.startsWith(under) && accept(to + r.path.slice(under.length)))
   }
 }
 

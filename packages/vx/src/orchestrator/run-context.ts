@@ -179,6 +179,16 @@ function readHeadDirect(
  * answer. Throws outside a work tree.
  */
 function refDirsOf(workspaceRoot: string): { gitDir: string; commonDir: string } | null {
+  const dirs = gitDirsOf(workspaceRoot)
+  return dirs !== null &&
+    (fs.existsSync(path.join(dirs.gitDir, 'reftable')) ||
+      fs.existsSync(path.join(dirs.commonDir, 'reftable')))
+    ? null
+    : dirs
+}
+
+/** The git dir and common dir behind `workspaceRoot`. Throws outside a work tree. */
+function gitDirsOf(workspaceRoot: string): { gitDir: string; commonDir: string } | null {
   const top = workTree(workspaceRoot)
   if (top === undefined) throw new Error('no .git')
   let gitDir = path.join(top, '.git')
@@ -192,12 +202,6 @@ function refDirsOf(workspaceRoot: string): { gitDir: string; commonDir: string }
   const commonFile = path.join(gitDir, 'commondir')
   if (fs.existsSync(commonFile)) {
     commonDir = path.resolve(gitDir, fs.readFileSync(commonFile, 'utf8').trim())
-  }
-  if (
-    fs.existsSync(path.join(gitDir, 'reftable')) ||
-    fs.existsSync(path.join(commonDir, 'reftable'))
-  ) {
-    return null
   }
   return { gitDir, commonDir }
 }
@@ -515,8 +519,13 @@ export function currentBranch(
   return set ?? captureGitContext(workspaceRoot, null, env).branch
 }
 
+/** HEAD's branch, null when detached: no CI provider's here (a plugin's job). */
+function checkedOutBranch(workspaceRoot: string): string | null {
+  return (readHeadDirect(workspaceRoot) ?? captureGitContext(workspaceRoot, null, {})).branch
+}
+
 /**
- * The cache scope a branch checkout reads, from `.git` files alone:
+ * The cache scope a branch checkout reads, from git's files (reftable: git):
  * `<owner>/<repo>:<branch>`, the tracked branch (`branch.<name>.merge` on its
  * remote) else its own name on `origin`. None on the default branch, a detached
  * HEAD or with no remote URL. CI writes that scope (`github()`), so a laptop
@@ -527,11 +536,11 @@ export function localBranchScope(
   baseBranch: string | undefined,
   env: NodeJS.ProcessEnv = process.env,
 ): string | undefined {
-  const head = readHeadDirect(workspaceRoot)
-  if (head === null || head.branch === null) return undefined
+  const branch = checkedOutBranch(workspaceRoot)
+  if (branch === null) return undefined
   const config = gitConfigSections(workspaceRoot)
-  const own = config.get(`branch "${head.branch}"`)
-  const name = own?.get('merge')?.replace(/^refs\/heads\//, '') ?? head.branch
+  const own = config.get(`branch "${branch}"`)
+  const name = own?.get('merge')?.replace(/^refs\/heads\//, '') ?? branch
   const url = config.get(`remote "${own?.get('remote') ?? 'origin'}"`)?.get('url')
   const repo = url === undefined ? undefined : repoOfUrl(url)
   if (repo === undefined) return undefined
@@ -626,10 +635,7 @@ export function cacheRefs(
 ): string[] {
   if (pluginRefs !== undefined) return [...pluginRefs]
   const head = (b: string | null | undefined) => (b == null ? undefined : `refs/heads/${b}`)
-  // `{}`: a detached HEAD names no branch here, not CI's (a plugin's job).
-  const own = head(
-    (readHeadDirect(workspaceRoot) ?? captureGitContext(workspaceRoot, null, {})).branch,
-  )
+  const own = head(checkedOutBranch(workspaceRoot))
   const trunk = head(trunkBranch(workspaceRoot, baseBranch, env))
   return [...new Set([own, trunk].filter((r): r is string => r !== undefined))]
 }
@@ -647,7 +653,7 @@ function repoOfUrl(url: string): string | undefined {
 function gitConfigSections(workspaceRoot: string): Map<string, Map<string, string>> {
   const sections = new Map<string, Map<string, string>>()
   try {
-    const dirs = refDirsOf(workspaceRoot)
+    const dirs = gitDirsOf(workspaceRoot)
     if (dirs === null) return sections
     let at: Map<string, string> | undefined
     for (const raw of fs.readFileSync(path.join(dirs.commonDir, 'config'), 'utf8').split('\n')) {

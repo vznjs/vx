@@ -34,7 +34,6 @@ import { vxPath } from '../handoff.js'
 import { VERSION } from '../version.js'
 import {
   probeSandbox,
-  sandboxRuntime,
   tmpUnderDev,
   unmountable,
   resetSandbox,
@@ -52,7 +51,7 @@ import {
   resolveCacheDir,
   resolveStoreRoot,
 } from '../workspace/index.js'
-import { expandHits, flakyTasks, type FlakyTask } from '../history/index.js'
+import { flakyTasks, type FlakyTask, keptHitsSince } from '../history/index.js'
 import type { VxPlugin } from './plugin.js'
 import { discoverProjects, loadProjects, loadWorkspacePlugins, lockReader } from './projects.js'
 import {
@@ -249,7 +248,7 @@ async function collectInfoChecked(cwd: string, opts: CollectInfoOptions): Promis
   // The sandbox probe asks nothing of the workspace, so it runs under the
   // loads below instead of after them. Awaited on every path: it resets
   // the runtime it brought up, whose sockets would hold the process open.
-  const probing = sandboxProbe()
+  const probing = sandboxProbe(declaresSandbox(workspace.plugins))
   // Rejects only if the reset does; awaited below, never unhandled.
   probing.catch(() => {})
   try {
@@ -318,9 +317,16 @@ async function collectWorkspaceInfo(
     const cache = new Cache(cacheDir, undefined, undefined, undefined, 'inspect', storeRoot)
     try {
       indexStore = cache.storeDir
-      // The hit counts below read the `runs` of 24 hours: kept hits are written out first.
-      expandHits(indexDb(cache), { since: Date.now() - 48 * 60 * 60 * 1000 })
       stats = cache.stats()
+      // Those of 24 hours no reader has written out as `runs` yet: written here,
+      // 1,000 runs of 2,000 hits took 16 s and grew the index from 18 to 300 MB.
+      const kept = keptHitsSince(indexDb(cache), Date.now() - 24 * 60 * 60 * 1000)
+      stats = {
+        ...stats,
+        runCountLast24h: stats.runCountLast24h + kept.hits,
+        hitCountLast24h: stats.hitCountLast24h + kept.hits,
+        restoredCountLast24h: stats.restoredCountLast24h + kept.restored,
+      }
       orphans = await cache.orphanStats()
       try {
         flaky = flakyTasks(indexDb(cache))
@@ -390,8 +396,9 @@ async function collectWorkspaceInfo(
   const probed = await probing
   // The host's runtime may start, but no sandboxed task runs here (a run
   // refuses each one, sandbox/request.ts).
-  const bad = sandboxRuntime() === undefined ? null : unmountable(toRealPath(root))
-  const devTmp = sandboxRuntime() === undefined ? undefined : tmpUnderDev()
+  const plugin = declaresSandbox(plugins)
+  const bad = plugin ? unmountable(toRealPath(root)) : null
+  const devTmp = plugin ? tmpUnderDev() : undefined
   const reason =
     bad !== null
       ? `the workspace${bad.why.startsWith('is ') ? '' : ' path'} ${bad.why}`
@@ -401,7 +408,7 @@ async function collectWorkspaceInfo(
   const sandbox =
     reason !== undefined
       ? { available: false, reason, untraced: null, declared: sandboxed, plugin: true }
-      : { ...probed, declared: sandboxed, plugin: sandboxRuntime() !== undefined }
+      : { ...probed, declared: sandboxed, plugin }
   // A home the store cannot live in leaves the entries in the cache dir
   // (store-index.ts): no store, not one shared by the checkouts.
   const cacheStore = indexStore === cacheDir ? null : (indexStore ?? storeRoot)
@@ -470,6 +477,10 @@ async function collectWorkspaceInfo(
   }
 }
 
+/** Of this workspace's plugins: the process's runtime may be another workspace's. */
+const declaresSandbox = (plugins: readonly VxPlugin[]): boolean =>
+  plugins.some((p) => p.sandbox !== undefined)
+
 const NO_SANDBOX_PLUGIN = 'no sandbox plugin is declared in .vx/workspace.ts'
 
 /**
@@ -478,9 +489,10 @@ const NO_SANDBOX_PLUGIN = 'no sandbox plugin is declared in .vx/workspace.ts'
  * standalone process alive; reset after asking, since the doctor runs
  * nothing.
  */
-async function sandboxProbe(): Promise<Omit<InfoFacts['sandbox'], 'declared' | 'plugin'>> {
-  if (sandboxRuntime() === undefined)
-    return { available: false, reason: NO_SANDBOX_PLUGIN, untraced: null }
+async function sandboxProbe(
+  plugin: boolean,
+): Promise<Omit<InfoFacts['sandbox'], 'declared' | 'plugin'>> {
+  if (!plugin) return { available: false, reason: NO_SANDBOX_PLUGIN, untraced: null }
   try {
     const verdict = await probeSandbox()
     const untraced = verdict.available ? await untracedReason() : null

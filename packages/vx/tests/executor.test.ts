@@ -292,6 +292,13 @@ describe('assertExecuteResult — what a plugin executor may resolve', () => {
     expect(refusal({ ...ok, outputs: null })).toBe(says('outputs is not an object'))
   })
 
+  it('a dead server whose output is no text is refused', () => {
+    const dead = { taskId: 'a#srv', exitCode: 1, began: false }
+    const bad = says('deadServers is not an array of { taskId, exitCode, began }')
+    expect(refusal({ ...ok, deadServers: [{ ...dead, output: 7 }] })).toBe(bad)
+    expect(refusal({ ...ok, deadServers: [{ ...dead, output: 'up' }] })).toBe('ACCEPTED')
+  })
+
   it('a changed list that is not paths is refused', () => {
     // Core matches each against the key's inputs to withhold a save.
     expect(refusal({ ...ok, changed: 'a.txt' })).toBe(says('changed is not an array of paths'))

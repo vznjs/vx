@@ -16,6 +16,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { initSandbox, resetSandbox } from '@vzn/vx-sandbox/testing'
 import { resolveSandboxConfig } from '@vzn/vx-sandbox/testing'
 import { runSandboxed } from '@vzn/vx-sandbox/testing'
+import { sandbox } from '@vzn/vx-sandbox'
+import { setSandboxRuntime } from '../src/sandbox/index.js'
 import { localExecutor } from '../src/orchestrator/local-executor.js'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
 
@@ -81,7 +83,12 @@ describe.skipIf(!available || process.platform !== 'linux' || realStrace === nul
 
     // `stop`, when given, is aborted as the first attempt's stderr streams:
     // a request aborted before its spawn runs nothing at all (B-72).
-    const run = (command: string, timeoutMs?: number, stop?: AbortController) => {
+    const run = (
+      command: string,
+      timeoutMs?: number,
+      stop?: AbortController,
+      write: string[] = [],
+    ) => {
       let streamed = ''
       return runSandboxed({
         command,
@@ -92,7 +99,10 @@ describe.skipIf(!available || process.platform !== 'linux' || realStrace === nul
         reportWithin: dir,
         reportLinked: [],
         // The fake runs inside the sandbox, where strace now runs (B-11).
-        config: resolveSandboxConfig({ allow: { write: ['count'] } }, dir),
+        config: {
+          ...resolveSandboxConfig({ allow: { write: ['count', ...write] } }, dir),
+          startsWithout: write.map((w) => path.resolve(dir, w)),
+        },
         onStderr: (s) => {
           streamed += s
           stop?.abort()
@@ -114,6 +124,29 @@ describe.skipIf(!available || process.platform !== 'linux' || realStrace === nul
         streamed: `${dir}/bin/strace: ptrace(PTRACE_LISTEN,pid:1,sig:0): Input/output error\n[vx] the sandbox's tracer (strace) failed on its own; running the task again\n`,
         calls: 2,
       })
+    })
+
+    // `cp -r public dist` went into the first attempt's `dist`.
+    it('starts again without the outputs the first attempt left', async () => {
+      await mkdir(path.join(dir, 'public'))
+      await writeFile(path.join(dir, 'public/f'), '')
+      const r = await run(
+        '[ -e dist ] && echo there; cp -r public dist; ls dist',
+        undefined,
+        undefined,
+        ['dist/'],
+      )
+      expect([r.exitCode, r.stdout, r.calls]).toEqual([0, 'f\nf\n', 2])
+    })
+
+    // vx clears them unsandboxed: not through a link the task left on the way.
+    it('clears nothing outside for a second attempt', async () => {
+      const outside = path.join(dir, 'outside')
+      await mkdir(path.join(outside, 'site'), { recursive: true })
+      await writeFile(path.join(outside, 'site/keep'), 'k')
+      await mkdir(path.join(dir, 'build'))
+      await run('rm -rf build; ln -s outside build', undefined, undefined, ['build/site/'])
+      expect(await readFile(path.join(outside, 'site/keep'), 'utf8')).toBe('k')
     })
 
     it("strace's own word is run once more when the task's exit is 0", async () => {
@@ -184,6 +217,7 @@ describe.skipIf(!available || process.platform !== 'linux' || realStrace === nul
       // Aborted once the first attempt has printed: an aborted request
       // spawns nothing at all (B-55), so the stop lands mid-run.
       const stop = new AbortController()
+      setSandboxRuntime(sandbox().sandbox)
       const r = await localExecutor().execute({
         taskId: 'a#t',
         workspaceRoot: dir,

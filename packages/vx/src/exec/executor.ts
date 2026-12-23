@@ -37,6 +37,11 @@ export interface ResolvedSandboxConfig {
    * entry, never the contents, as seatbelt's exact match gives.
    */
   globEntries?: readonly string[]
+  /**
+   * Folders vx made for a write grant that an output names itself (`dist`),
+   * absolute: empty, the command starts without them, as outside the sandbox.
+   */
+  startsWithout?: readonly string[]
   /** Linux: write grants spelled through a link in the project, bound there too (`linkedWriteBinds`). */
   linkedWrites?: readonly { readonly link: string; readonly target: string }[]
   /** Linux: each link a read grant is spelled through in the project, laid as the link it is (`readGrantLinks`). */
@@ -104,8 +109,7 @@ export interface SandboxViolation {
    */
   target?: string
   /**
-   * vx's own note beside a failure (the cwd it cannot read, a placeholder the
-   * task never wrote, a withheld link), not a denial: shown with the denials,
+   * vx's own note beside a failure (the cwd it cannot read, a withheld link), not a denial: shown with the denials,
    * never counted as one.
    */
   hint?: true
@@ -142,7 +146,7 @@ export interface SandboxViolation {
    * it is, never at the wall.
    */
   landed?: true
-  /** macOS: a config file the sandbox keeps read-only inside a write grant (`.git/hooks`). */
+  /** What the sandbox keeps read-only inside a write grant (`.git/hooks`, a wall of `writeRoot`): no grant opens it. */
   kept?: true
   ignorable?: readonly ('read' | 'write' | 'network' | 'systemInfo' | 'machLookup')[]
 }
@@ -350,6 +354,8 @@ export interface ServerSpec {
   readonly command: string
   readonly cwd: string
   readonly env: NodeJS.ProcessEnv
+  /** `env.secret`: names masked in any output of it that is quoted, as secret-looking ones are. */
+  readonly secret?: readonly string[]
   /** `exec.persistent.readyWhen`: ready at the first output line it matches; absent, at spawn. */
   readonly readyWhen?: string
   /** Bounds the readiness wait: its `exec.timeout`, else the run's. */
@@ -422,6 +428,11 @@ export interface ExecuteRequest {
    * retry on another machine, so the machine is not the flake.
    */
   readonly attempt?: number
+  /**
+   * Set when core may run the task again if this attempt fails (`retries`,
+   * or a known flake): an executor that plans ahead keeps it to come.
+   */
+  readonly mayRetry?: true
   /**
    * Whether outputs must land here now. 'eager' (or absent): materialise.
    * 'deferred': leave them remote and return `outputs: {kind:'deferred'}` with
@@ -550,6 +561,8 @@ export interface ExecuteResult extends RunResult {
     readonly began: boolean
     /** Why it never got ready, when it did not: its row says so. */
     readonly notReady?: 'timeout' | 'exited' | 'spawn'
+    /** The end of what it printed there: kept as its failed output. */
+    readonly output?: string
   }[]
   /**
    * The cores and memory of the machine `where` names, as it reports them:
@@ -966,10 +979,19 @@ export function assertExecuteResult(
     dead !== undefined &&
     (!Array.isArray(dead) ||
       dead.some(
-        (d: { taskId?: unknown; exitCode?: unknown; began?: unknown; notReady?: unknown } | null) =>
+        (
+          d: {
+            taskId?: unknown
+            exitCode?: unknown
+            began?: unknown
+            notReady?: unknown
+            output?: unknown
+          } | null,
+        ) =>
           typeof d?.taskId !== 'string' ||
           !Number.isInteger(d.exitCode) ||
           typeof d.began !== 'boolean' ||
+          (d.output !== undefined && typeof d.output !== 'string') ||
           (d.notReady !== undefined &&
             !['timeout', 'exited', 'spawn'].includes(d.notReady as string)),
       ))

@@ -111,6 +111,21 @@ export function staticPrefix(rawGlob: string): string {
     : g.slice(0, prefix.length).replace(/\\(.)/g, '$1')
 }
 
+/** Whether output `glob` may leave a file in folder `rel`, both from the root. */
+export function mayWriteIn(glob: string, rel: string): boolean {
+  const dirs = rel === '' ? [] : rel.split('/')
+  return braceAlternatives(glob).some((g) => {
+    const parts = g.replace(/^\.\//, '').split('/')
+    for (const [i, dir] of dirs.entries()) {
+      const part = parts[i]
+      // A pattern that ends above the folder names a folder and all in it.
+      if (part === undefined || part === '**') return true
+      if (part !== dir && !taskGlob(part).match(dir)) return false
+    }
+    return true
+  })
+}
+
 /**
  * {@link staticPrefix} in `Bun.Glob`'s alphabet, for a sandbox grant: the scan
  * expanding it reads `[ab]` as a class, so the prefix stops there, or `write:
@@ -182,6 +197,22 @@ export function outputDirPrefixes(globs: readonly string[]): string[] | null {
   }
   const sorted = [...new Set(dirs)].sort()
   return sorted.filter((d, i) => !sorted.slice(0, i).some((a) => d.startsWith(`${a}/`)))
+}
+
+/**
+ * `outputDirPrefixes` of a task's project outputs, and of its workspace ones
+ * under `wsPrefix`. Of those only whole subtrees: the folder a wildcard lies
+ * in may be one all projects share, and each task would list all of it.
+ */
+export function outputTreePrefixes(
+  outputs: readonly string[],
+  wsOutputs: readonly string[],
+  wsPrefix: string,
+): string[] | null {
+  const own = outputs.length === 0 ? [] : outputDirPrefixes(outputs)
+  if (own === null || wsOutputs.length === 0) return own
+  const ws = wholeSubtreePrefixes(wsOutputs)
+  return ws === null ? null : [...own, ...ws.map((d) => wsPrefix + d)]
 }
 
 /**

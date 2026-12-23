@@ -4,7 +4,7 @@
 // while this machine can prove its bytes came from such a key.
 
 import { symlinkSync } from 'node:fs'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
@@ -140,6 +140,59 @@ describe('committed outputs', () => {
   )
 
   it(
+    'a committed root output a remote hit rewrote after a dry run hits on the next run',
+    async () => {
+      // A key a dry run left is remembered without what it was made of.
+      const remote = path.join(root, 'remote')
+      const a = path.join(root, 'a')
+      const b = path.join(root, 'b')
+      const plugin = pluginSource(
+        'org/dir-remote',
+        `{ cache: () => {
+            const f = (h) => ${JSON.stringify(remote)} + '/' + h
+            return {
+              has: async (h) => ((await Bun.file(f(h)).exists()) ? {} : null),
+              get: async (h) => ((await Bun.file(f(h)).exists()) ? { body: Bun.file(f(h)), durationMs: undefined } : null),
+              put: async (h, body) => { await Bun.write(f(h), await body.arrayBuffer()) },
+            }
+          } }`,
+      )
+      await Bun.write(
+        path.join(a, 'package.json'),
+        '{"name":"r","private":true,"workspaces":["packages/*"]}',
+      )
+      await Bun.write(path.join(a, '.vx/workspace.mjs'), localWorkspaceSource([plugin]))
+      await Bun.write(path.join(a, 'packages/p/package.json'), '{"name":"p"}')
+      await Bun.write(
+        path.join(a, 'packages/p/vx.config.mjs'),
+        `export default { tasks: { build: {
+           exec: { command: '(cat src/v; od -An -N8 -tx8 /dev/urandom) > ../../api.json' },
+           inputs: { files: ['src/**'] },
+           outputs: { files: [], workspaceFiles: ['api.json'] }, cache: true } } }`,
+      )
+      await Bun.write(path.join(a, 'packages/p/src/v'), 'v')
+      await Bun.write(path.join(a, 'api.json'), 'committed')
+      await Bun.write(path.join(a, '.gitignore'), '.vx/cache/\n')
+      await mkdir(remote)
+      gitInit(a)
+      git(a, 'add', '-A')
+      git(a, 'commit', '-q', '-m', 'initial')
+      git(root, 'clone', '-q', a, b)
+      const all = ['run', 'build', '--all', '--cache-policy=local:rw,remote:rw']
+      vx(a, ...all)
+      const built = await readFile(path.join(a, 'api.json'), 'utf8')
+      // Git's stamps settle first, or no run remembers a key.
+      await Bun.sleep(2_100)
+      vx(b, ...all, '--dry')
+      vx(b, ...all, '--dry')
+      expect(vx(b, ...all)).toContain('remote 1↓')
+      expect(await readFile(path.join(b, 'api.json'), 'utf8')).toBe(built)
+      expect(vx(b, ...all)).toContain('local 1✓')
+    },
+    TIMEOUT,
+  )
+
+  it(
     'a hand edit to a committed output no input glob names still moves the key',
     async () => {
       // CONTROL for the index-OID key: it holds only while the file still has
@@ -266,6 +319,48 @@ describe('committed outputs', () => {
       await Bun.write(path.join(root, 'src/a.txt'), 'b')
       vx(root, 'run', 'build')
       expect(await readFile(path.join(root, 'dist/LICENSE'), 'utf8')).toBe('license v1\nbuilt\n')
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'a task that keeps its outputs writes them all where git’s versions went back',
+    async () => {
+      // As `tsc --incremental` over a committed `dist`: its state file, which
+      // git ignores, names the sources built. Git's version of an output put
+      // back before the run stayed, and was saved as this build.
+      await Bun.write(path.join(root, 'package.json'), '{"name":"r","private":true}')
+      const step =
+        'for f in a b; do cmp -s src/$f dist/.state-$f || { cp src/$f dist/$f; cp src/$f dist/.state-$f; }; done'
+      await Bun.write(
+        path.join(root, 'vx.config.mjs'),
+        `export default {
+           tasks: {
+             build: {
+               exec: { command: '${step}' },
+               inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'], clean: false }, cache: true,
+             },
+           },
+         }`,
+      )
+      for (const f of ['src/a', 'src/b', 'dist/a', 'dist/b'])
+        await Bun.write(path.join(root, f), 'v1')
+      await Bun.write(path.join(root, '.gitignore'), '.vx/cache/\n.state-*\n')
+      await writeLocalWorkspace(root)
+      gitInit(root)
+      git(root, 'add', '-A')
+      git(root, 'commit', '-q', '-m', 'initial')
+      const dist = async () =>
+        `${await readFile(path.join(root, 'dist/a'), 'utf8')} ${await readFile(path.join(root, 'dist/b'), 'utf8')}`
+      vx(root, 'run', 'build')
+      await Bun.write(path.join(root, 'src/a'), 'v2')
+      vx(root, 'run', 'build')
+      expect(await dist()).toBe('v2 v1')
+      await Bun.write(path.join(root, 'src/b'), 'v2')
+      vx(root, 'run', 'build')
+      expect(await dist()).toBe('v2 v2')
+      expect(vx(root, 'run', 'build')).toMatch(/build[^\n]*up-to-date/)
+      expect(await dist()).toBe('v2 v2')
     },
     TIMEOUT,
   )

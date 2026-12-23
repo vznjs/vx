@@ -13,7 +13,7 @@ it.skipIf(!existsSync('/proc/net/tcp6') || Bun.which('socat') === null)(
     const free = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } })
     const { port } = free
     free.stop(true)
-    expect(portsDown([port])).toEqual([port])
+    expect(await portsDown([port])).toEqual([port])
     // As every Java server binds it; Bun takes no such address.
     const server = Bun.spawn([
       'socat',
@@ -24,13 +24,23 @@ it.skipIf(!existsSync('/proc/net/tcp6') || Bun.which('socat') === null)(
       const table = `FFFF00000100007F:${port.toString(16).toUpperCase().padStart(4, '0')}`
       for (let i = 0; i < 500 && !readFileSync('/proc/net/tcp6', 'utf8').includes(table); i++)
         await Bun.sleep(10)
-      expect(portsDown([port])).toEqual([])
+      expect(await portsDown([port])).toEqual([])
     } finally {
       server.kill()
       await server.exited
     }
   },
 )
+
+// A port the kernel forwards (a Kubernetes NodePort) is in no table of
+// listeners: the task waited for a server that was there all along.
+it.skipIf(!linux)('a port that answers is up, listed or not', async () => {
+  const server = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } })
+  const { port } = server
+  expect(await portsDown([port], new Set())).toEqual([])
+  server.stop(true)
+  expect(await portsDown([port], new Set())).toEqual([port])
+})
 
 it.skipIf(!linux || !existsSync('/dev/null'))('a read pattern names the devices it matches', () => {
   const { allowRead } = resolveSandboxConfig({ allow: { read: ['/dev/nul*'] } }, os.tmpdir())

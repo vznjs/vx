@@ -1,85 +1,13 @@
 // What a worker may save under a task's key: only what a clean checkout holding
 // the key's files builds.
 
-import { afterEach, expect, it } from 'bun:test'
+import { expect, it } from 'bun:test'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { CORE_BIN, CORE_INDEX, DTE, LOCAL } from './local-e2e-fixture.js'
-
-let root = ''
-afterEach(async () => {
-  await rm(root, { recursive: true, force: true })
-})
-
-const task = (command: string, extra = ''): string =>
-  `{ exec: { command: '${command}' }, ${extra} }`
-const CACHED = `inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true`
-
-const REMOTE = `import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { definePlugin } from ${JSON.stringify(CORE_INDEX)}
-const at = (h) => process.env.STORE + '/' + h
-const store = definePlugin({ dir: process.env.STORE }, { cache: () => ({
-  has: async (h) => (existsSync(at(h)) ? {} : null),
-  get: async (h) => (existsSync(at(h)) ? { body: new Blob([readFileSync(at(h))]), durationMs: 1 } : null),
-  put: async (h, b) => writeFileSync(at(h), new Uint8Array(await b.arrayBuffer())),
-}) })`
-
-/** `remote`: a remote cache kept in a folder is declared too. */
-async function workspace(files: Record<string, string>, remote = false): Promise<void> {
-  root = await mkdtemp(path.join(os.tmpdir(), 'vx-dte-inputs-'))
-  const all = {
-    'package.json': JSON.stringify({ name: 'ws', private: true }),
-    '.gitignore': 'dist\n.vx/cache\n',
-    '.vx/workspace.mjs': `import { dte } from ${JSON.stringify(DTE)}
-import { local } from ${JSON.stringify(LOCAL)}
-${remote ? REMOTE : 'const store = undefined'}
-export default { plugins: [store, dte({ workers: { linux: { machines: { small: { max: 1, cpu: 2, memory: '1GB' } } } }, adapter: local() })] }
-`,
-    ...files,
-  }
-  for (const [f, text] of Object.entries(all)) {
-    await mkdir(path.dirname(path.join(root, f)), { recursive: true })
-    await writeFile(path.join(root, f), text)
-  }
-  await sh(['git', 'init', '-q'])
-  await commit()
-}
-
-const commit = async (): Promise<void> => {
-  await sh([CORE_BIN, 'lock'])
-  await sh(['git', 'add', '-A'])
-  await sh(['git', '-c', 'user.email=t@vx.local', '-c', 'user.name=t', 'commit', '-qm', 'i'])
-}
-
-async function sh(argv: string[], env: Record<string, string> = {}): Promise<string> {
-  const p = Bun.spawn(argv, {
-    cwd: root,
-    env: { ...process.env, VX_CACHE_DIR: path.join(root, '.vx/cache'), ...env },
-    stdout: 'pipe',
-    stderr: 'pipe',
-  })
-  const [out, err, code] = await Promise.all([
-    new Response(p.stdout).text(),
-    new Response(p.stderr).text(),
-    p.exited,
-  ])
-  if (code !== 0) throw new Error(`${argv.join(' ')}: exit ${code}\n${out}${err}`)
-  return out + err
-}
-
-const dte = (...tasks: string[]): Promise<string> =>
-  sh([CORE_BIN, 'run', ...tasks], { VX_DTE_RUN: crypto.randomUUID() })
-
-/** What app#build leaves in a clean checkout, after `tasks` ran distributed. */
-async function replayed(tasks: string[]): Promise<string> {
-  await dte(...tasks)
-  await sh(['git', 'checkout', '-q', '.'])
-  await sh(['git', 'clean', '-fdXq', 'app', 'lib'])
-  await sh([CORE_BIN, 'run', 'app#build'])
-  return readFile(path.join(root, 'app/dist/o'), 'utf8')
-}
+import { CORE_BIN } from './local-e2e-fixture.js'
+import { CACHED, commit, dte, replayed, root, sh, task, workspace } from './worker-fixture.js'
 
 it('saves no result built from a root file another task on the worker rewrote', async () => {
   await workspace({

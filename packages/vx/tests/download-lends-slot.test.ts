@@ -1,0 +1,127 @@
+// A task waiting for its download held its place, so with as many downloads
+// as places nothing was built until one ended: the processor stood idle.
+
+import { existsSync } from 'node:fs'
+import { appendFile, readFile, rm, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { afterEach, beforeEach, expect, it } from 'bun:test'
+import type { RemoteCacheLayer } from '../src/cache/index.js'
+import type { Logger } from '../src/report/index.js'
+import { run } from './helpers/orchestrator.js'
+import { addProject, makeWorkspace } from './helpers/workspace.js'
+
+const quiet: Logger = { status() {}, taskStdout() {}, taskStderr() {}, taskComplete() {} }
+let root: string
+let logFile: string
+const store = new Map<string, Uint8Array>()
+/** Waited out before a download answers. */
+let slow: () => Promise<void> = async () => {}
+const layer: RemoteCacheLayer = {
+  async has(hash) {
+    return store.has(hash) ? {} : null
+  },
+  async get(hash) {
+    const bytes = store.get(hash)
+    if (bytes === undefined) return null
+    await slow()
+    return { body: new Blob([bytes.slice()]), durationMs: 60_000 }
+  },
+  async put(hash, body) {
+    store.set(hash, await body.bytes())
+  },
+}
+
+beforeEach(async () => {
+  store.clear()
+  slow = async () => {}
+  root = await makeWorkspace({ prefix: 'vx-lends-' })
+  logFile = path.join(root, 'ran.log')
+  for (const name of ['a', 'b', 'own1', 'own2'])
+    await addProject(root, name, {
+      config: `export default { tasks: { build: {
+        exec: { command: 'echo +${name} >> ${logFile}; sleep 0.1; mkdir -p dist; cat src/a > dist/o; echo -${name} >> ${logFile}' },
+        inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true,
+      } } }`,
+      files: { 'src/a': '1\n' },
+    })
+})
+afterEach(async () => {
+  await rm(root, { recursive: true, force: true })
+})
+
+const go = (signal?: AbortSignal) =>
+  run({
+    cwd: root,
+    tasks: ['build'],
+    log: quiet,
+    concurrency: 1,
+    remoteCache: layer,
+    ...(signal === undefined ? {} : { signal }),
+  })
+/** `a` and `b` are the remote's, `own1` and `own2` were edited. */
+async function fresh(): Promise<void> {
+  expect((await go()).ok).toBe(true)
+  await rm(path.join(root, '.vx/cache'), { recursive: true, force: true })
+  await rm(logFile)
+  for (const name of ['a', 'b', 'own1', 'own2'])
+    await rm(path.join(root, 'packages', name, 'dist'), { recursive: true })
+  for (const name of ['own1', 'own2'])
+    await appendFile(path.join(root, 'packages', name, 'src/a'), '2\n')
+}
+
+it('builds start while others wait for their downloads, one at a time still', async () => {
+  await fresh()
+  let sawBuilds = false
+  slow = async () => {
+    const until = performance.now() + 5_000
+    while (performance.now() < until) {
+      if (existsSync(logFile) && (await readFile(logFile, 'utf8')).includes('-own2')) {
+        sawBuilds = true
+        return
+      }
+      await Bun.sleep(5)
+    }
+  }
+  const r = await go()
+  expect(r.ok).toBe(true)
+  expect(sawBuilds).toBe(true)
+  expect((await readFile(logFile, 'utf8')).trim().split('\n')).toEqual([
+    '+own1',
+    '-own1',
+    '+own2',
+    '-own2',
+  ])
+  expect(r.outcomes.map((o) => `${o.node.projectName} ${o.status}`).sort()).toEqual([
+    'a cache-hit-remote',
+    'b cache-hit-remote',
+    'own1 success',
+    'own2 success',
+  ])
+  expect(await readFile(path.join(root, 'packages/a/dist/o'), 'utf8')).toBe('1\n')
+}, 30_000)
+
+it('a download that fails builds in a place of its own', async () => {
+  await fresh()
+  slow = async () => {
+    await Bun.sleep(50)
+    throw new Error('gone')
+  }
+  expect((await go()).ok).toBe(true)
+  const lines = (await readFile(logFile, 'utf8')).trim().split('\n')
+  expect(lines.length).toBe(8)
+  // Never two commands at once.
+  for (let i = 0; i < 8; i += 2) expect(lines[i + 1]).toBe(`-${lines[i]!.slice(1)}`)
+}, 30_000)
+
+it('a stop during downloads ends the run', async () => {
+  await fresh()
+  await writeFile(logFile, '')
+  const abort = new AbortController()
+  slow = () => {
+    setTimeout(() => abort.abort(), 50)
+    return Bun.sleep(20_000)
+  }
+  const from = performance.now()
+  expect((await go(abort.signal)).ok).toBe(false)
+  expect(performance.now() - from).toBeLessThan(10_000)
+}, 30_000)

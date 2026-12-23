@@ -601,6 +601,160 @@ export default [
     ],
   }),
   defineCase({
+    id: 'cache/server-behind-a-group-for-cached-tests-not-started',
+    category: 'cache',
+    kind: 'efficiency',
+    title:
+      'A server reached through a group is not started when the only test that needs it replays',
+    why: 'A group names what a test needs, often a whole stack. The test replays from the cache, so the server behind the group serves nobody, and booting it costs its whole start-up time on every run.',
+    from: ['held-server-under-idle'],
+    needs: ['persistent', 'uncached-task'],
+    workspace: {
+      projects: {
+        api: {
+          tasks: {
+            dev: {
+              command: 'touch up; echo boot >> ../../boots.log; sleep 60',
+              persistent: true,
+              inputs: [],
+            },
+            stack: { dependsOn: ['dev'] },
+          },
+        },
+        web: {
+          tasks: {
+            prep: { command: 'cat src/a.txt', inputs: ['src/**'], cache: false },
+            e2e: {
+              command:
+                'until [ -e ../api/up ]; do sleep 0.05; done; mkdir -p dist && cat src/a.txt > dist/out.txt',
+              dependsOn: ['api#stack', 'prep'],
+              inputs: ['src/**'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'src/a.txt': 'web\n' },
+        },
+      },
+    },
+    steps: [
+      {
+        run: 'e2e',
+        projects: ['web'],
+        expect: { exit: 0, ran: ['api#dev', 'web#e2e'], within: 30 },
+      },
+      {
+        run: 'e2e',
+        projects: ['web'],
+        expect: { exit: 0, notRan: ['api#dev', 'web#e2e'], within: 30 },
+      },
+    ],
+  }),
+  defineCase({
+    id: 'cache/server-behind-a-server-for-cached-tests-not-started',
+    category: 'cache',
+    kind: 'efficiency',
+    title: 'A server only another server needs is not started when the test behind both replays',
+    why: 'A web server needs its API server, and one test needs the web server. The test replays from the cache, so both servers serve nobody, and booting either costs its whole start-up time on every run.',
+    from: ['held-server-under-idle'],
+    needs: ['persistent', 'uncached-task'],
+    workspace: {
+      projects: {
+        api: {
+          tasks: {
+            dev: {
+              command: 'touch up; echo boot >> ../../boots.log; sleep 60',
+              persistent: true,
+              inputs: [],
+            },
+          },
+        },
+        ui: {
+          tasks: {
+            dev: {
+              command: 'touch up; echo boot >> ../../boots.log; sleep 60',
+              persistent: true,
+              inputs: [],
+              dependsOn: ['api#dev'],
+            },
+          },
+        },
+        web: {
+          tasks: {
+            prep: { command: 'cat src/a.txt', inputs: ['src/**'], cache: false },
+            e2e: {
+              command:
+                'until [ -e ../ui/up ]; do sleep 0.05; done; mkdir -p dist && cat src/a.txt > dist/out.txt',
+              dependsOn: ['ui#dev', 'prep'],
+              inputs: ['src/**'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'src/a.txt': 'web\n' },
+        },
+      },
+    },
+    steps: [
+      {
+        run: 'e2e',
+        projects: ['web'],
+        expect: { exit: 0, ran: ['api#dev', 'ui#dev', 'web#e2e'], within: 30 },
+      },
+      {
+        run: 'e2e',
+        projects: ['web'],
+        expect: { exit: 0, notRan: ['api#dev', 'ui#dev', 'web#e2e'], within: 30 },
+      },
+    ],
+  }),
+  defineCase({
+    id: 'cache/server-for-cached-tests-keyed-on-a-tool-version-not-started',
+    category: 'cache',
+    kind: 'efficiency',
+    title:
+      'A server only a cached test needs is not started when the test is keyed on a tool version',
+    why: 'An end-to-end test pins the version of its tool in its key. Nothing changed, the version included, so the test replays and the server serves nobody. Asked about the version only after the server is up, the runner starts it for nothing, and booting it costs its whole start-up time on every run.',
+    from: ['held-server-under-idle'],
+    needs: ['persistent', 'runtime-inputs'],
+    workspace: {
+      projects: {
+        api: {
+          tasks: {
+            dev: {
+              command: 'touch up; echo boot >> ../../boots.log; sleep 60',
+              persistent: true,
+              inputs: [],
+            },
+          },
+        },
+        web: {
+          tasks: {
+            e2e: {
+              command:
+                'until [ -e ../api/up ]; do sleep 0.05; done; mkdir -p dist && cat src/a.txt > dist/out.txt',
+              dependsOn: ['api#dev'],
+              inputs: ['src/**'],
+              runtime: ['echo v1'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'src/a.txt': 'web\n' },
+        },
+      },
+    },
+    steps: [
+      {
+        run: 'e2e',
+        projects: ['web'],
+        expect: { exit: 0, ran: ['api#dev', 'web#e2e'], within: 30 },
+      },
+      {
+        run: 'e2e',
+        projects: ['web'],
+        expect: { exit: 0, notRan: ['api#dev', 'web#e2e'], within: 30 },
+      },
+    ],
+  }),
+  defineCase({
     id: 'outputs/second-writer-of-a-folder-saves-no-earlier-files',
     category: 'outputs',
     kind: 'correctness',
@@ -817,6 +971,57 @@ export default [
         run: 'build',
         projects: ['app'],
         expect: { exit: 0, within: 30, notRan: ['app#build'], files: { [APP]: 'a\n' } },
+      },
+    ],
+  }),
+  defineCase({
+    id: 'cache/build-after-a-generator-in-another-package-saved',
+    category: 'cache',
+    kind: 'efficiency',
+    title: 'An app built after a generator that writes into another package is saved',
+    why: 'API clients and types are often made by the schema’s package and written into the sources of the client’s package. The app that uses the client waits for the generator, so its build reads the new files. That build is good, and the next run with nothing changed must reuse it. A runner that took note of the client’s files before the generator wrote them builds the app again.',
+    from: ['default-build-order'],
+    workspace: {
+      projects: {
+        schema: {
+          tasks: {
+            gen: {
+              command: 'mkdir -p ../client/src && cat schema.txt > ../client/src/gen.txt',
+              inputs: ['schema.txt'],
+              outputs: [],
+              rootOutputs: ['packages/client/src/gen.txt'],
+            },
+          },
+          files: { 'schema.txt': '1\n' },
+        },
+        client: { files: { 'src/gen.txt': '1\n' } },
+        app: {
+          deps: ['client'],
+          tasks: {
+            build: {
+              command: 'mkdir -p dist && cat ../client/src/gen.txt > dist/o.txt',
+              dependsOn: ['^build', 'schema#gen'],
+              inputs: ['src/**'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'src/a.txt': 'a\n', '.gitignore': 'dist/\n' },
+        },
+      },
+    },
+    steps: [
+      { run: 'build', projects: ['app'], expect: { exit: 0, files: { [APP]: '1\n' } } },
+      { run: 'build', projects: ['app'], expect: { exit: 0, notRan: ['app#build'] } },
+      { write: { 'packages/schema/schema.txt': '2\n' } },
+      {
+        run: 'build',
+        projects: ['app'],
+        expect: { exit: 0, ran: ['app#build'], files: { [APP]: '2\n' } },
+      },
+      {
+        run: 'build',
+        projects: ['app'],
+        expect: { exit: 0, notRan: ['app#build'], files: { [APP]: '2\n' } },
       },
     ],
   }),

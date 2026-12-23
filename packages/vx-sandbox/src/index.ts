@@ -13,9 +13,7 @@ import {
   reachedWithheld,
   sandboxRequestFor,
   standAtRoot,
-  sweepPlaceholders,
   tmpUnderDev,
-  untouchedPlaceholderLine,
   withheldLinkLine,
 } from './request.js'
 import { runSandboxed } from './runtime.js'
@@ -34,8 +32,6 @@ const runtime: SandboxRuntime = {
   sandboxRequestFor,
   dependencyReads,
   runSandboxed,
-  sweepPlaceholders,
-  untouchedPlaceholderLine,
   reachedWithheld,
   withheldLinkLine,
   keyedOutsideGrants,

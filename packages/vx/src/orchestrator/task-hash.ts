@@ -1,15 +1,17 @@
 import { lstatSync, type Stats } from 'node:fs'
 import path from 'node:path'
-import { notedCommitted } from './committed-notes.js'
+import { identityOf, isFileOrLink, notedCommitted, wroteLast } from './committed-notes.js'
 import type { InputStability, TaskConfig } from '../config.js'
 import {
   type FoldMemo,
   FILE_HASH_RACY_MS,
+  maySettle,
   noticeClockStep,
   racyWindowMs,
   type StampProbe,
   stampGrainMs,
   WORKSPACE_OUTPUT_PREFIX,
+  writtenMs,
 } from '../memo/index.js'
 import {
   type ProjectFilesCache,
@@ -25,6 +27,8 @@ import {
   filesToken,
   foldHead,
   hashFileSeen,
+  linkedHasher,
+  type LinkedHasher,
   hashFilesOf,
   type InputListing,
   type CacheKeyInput,
@@ -37,6 +41,7 @@ import {
 } from '../cache/index.js'
 import type { InputFile, TaskInputs } from '../exec/index.js'
 import {
+  idOfTask,
   isGroupTask,
   KeyFailed,
   standInsOf,
@@ -139,7 +144,9 @@ function unkeyedWritersOf(args: ComputeHashArgs): readonly TaskNode[] | undefine
  * them: a file an unfolded dependency wrote that git ignores moves no token.
  */
 function tokenOf(args: ComputeHashArgs): string | undefined {
-  return unkeyedWritersOf(args) === undefined ? filesToken(inputsArgs(args)) : undefined
+  return unkeyedWritersOf(args) === undefined && goneStarts(args) === undefined
+    ? filesToken(inputsArgs(args))
+    : undefined
 }
 
 /** Set once the run's settings are resolved, before any key is taken. */
@@ -516,12 +523,12 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
   /** `inputs.upstream` of the dependencies alone, for an executor that lists outputs where it runs a task. */
   upstreamKeys: () => TaskInputs['upstream']
   /** An input file the key did not fold that exists now (see `addedInput`). */
-  added: (vxOwn?: (abs: string) => boolean, quick?: boolean) => string | undefined
+  added: (quick?: boolean, skip?: (abs: string) => boolean) => string | undefined
   /** The fold up to the files (`foldHead`), for a fold memo's probe. */
   head: () => bigint
   /**
-   * The committed outputs keyed by what git holds while their bytes differ
-   * (`heldOutputs`): a miss writes it back before the command
+   * The committed outputs keyed by what the command starts from while their
+   * bytes differ (`heldOutputs`): a miss writes it back before the command
    * (`OutputGuard.prepare`), so the facts and the executor's inputs carry it.
    */
   held?: ReadonlyMap<string, string>
@@ -542,8 +549,9 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
   // move at the re-check (a withheld save), never as content the key
   // did not fold matching it (a stale entry).
   const linkedDigests = new Map<string, string>()
-  const hashFile = async (f: string): Promise<string> => {
-    const digest = await args.cache.memo.hashFile(f)
+  const hasher = linkedHasher(args.cache.memo)
+  const hashFile: LinkedHasher = async (f, seen) => {
+    const digest = await hasher(f, seen)
     linkedDigests.set(f, digest)
     return digest
   }
@@ -560,9 +568,11 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
   // The key folds these same digests: asked again, each file was a second
   // lstat and memo lookup per miss (8,002 cold tasks: 160,000 of each), and
   // the key could fold bytes the facts the re-check compares never saw.
+  // Likewise what lies behind each link.
   const hash = await args.cache.key({
     ...input,
     fileHashes: new Map(sorted.map((f, i) => [f, digests[i]!])),
+    ...(behind.size > 0 ? { linked: behind } : {}),
   })
   // A file gone since the enumeration is no input: the task will not read it.
   // Link targets are real paths, and the workspace may be reached through a link.
@@ -677,8 +687,8 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
     },
     // Built once: every save sweep under the task asks again, a chain's
     // N tasks each asked by the N after it.
-    added: (vxOwn, quick) =>
-      addedInput(listings, (keyFiles ??= new Set(input.inputFiles)), listedAt, vxOwn, quick),
+    added: (quick, skip) =>
+      addedInput(listings, (keyFiles ??= new Set(input.inputFiles)), listedAt, quick, skip),
     inputs: {
       files,
       env: input.envValues.map(([name, value]) => ({ name, value })),
@@ -707,7 +717,9 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
  * upstream's if the describe already saw it (`InputFact.ctimeMs`), else the
  * command's. `byBytes` (`strategy: 'mutable'`) judges a mid-command write by
  * content when it answers true: the task's own identical rewrite (tsdown's
- * package.json), unless another writer ran until then (command-windows.ts). A
+ * package.json), unless another writer ran until then (command-windows.ts), and
+ * so is one an SMB share may have dated by itself (`maySettle`), where `alone`
+ * says no other command may have written it. A
  * link's target (`InputFact.behind`) is followed again.
  */
 export async function movedInput(
@@ -715,13 +727,17 @@ export async function movedInput(
   cache: CacheLayer,
   commandFrom?: number,
   byBytes?: (file: string, ctimeMs: number) => boolean,
+  alone?: (file: string, ctimeMs: number) => boolean,
 ): Promise<string | undefined> {
   noticeClockStep()
   const suspects: InputFact[] = []
   for (const f of facts) {
     let ctimeMs: number
+    let movedMs: number
     try {
-      ctimeMs = lstatSync(f.path).ctimeMs
+      const st = lstatSync(f.path)
+      movedMs = st.ctimeMs
+      ctimeMs = writtenMs(f.path, st)
     } catch {
       // Gone, as the key folded it (`ABSENT_INPUT`): unmoved.
       if (f.digest === ABSENT_INPUT) continue
@@ -730,11 +746,13 @@ export async function movedInput(
     // Back since the key folded it gone.
     if (f.digest === ABSENT_INPUT) return f.path
     if (commandFrom !== undefined && writtenDuring(ctimeMs, commandFrom, f.ctimeMs)) {
-      if (byBytes?.(f.path, ctimeMs) !== true) return f.path
+      const settled = maySettle(f.path, f.ctimeMs, ctimeMs) && alone?.(f.path, ctimeMs) !== false
+      if (!settled && byBytes?.(f.path, ctimeMs) !== true) return f.path
       suspects.push(f)
       continue
     }
-    if (ctimeMs >= f.since - racyWindowMs(ctimeMs, FILE_HASH_RACY_MS)) suspects.push(f)
+    // By `movedMs`: a name explains it, and so would bytes written with their date kept.
+    if (movedMs >= f.since - racyWindowMs(movedMs, FILE_HASH_RACY_MS)) suspects.push(f)
   }
   for (const f of suspects) {
     const now = await cache.memo.hashFile(f.path).catch(() => undefined)
@@ -745,7 +763,7 @@ export async function movedInput(
   // A file behind it written during the command moved too, whatever it
   // holds now: edited and put back, its digest matched and the entry saved
   // the other content's output.
-  const hashFile = (file: string): Promise<string> => cache.memo.hashFile(file)
+  const hashFile = linkedHasher(cache.memo)
   // A network file system stamps on its server's clock, not the one
   // `commandFrom` is read on: there the digest alone judges. Local mounts
   // share the kernel's.
@@ -803,7 +821,8 @@ export async function movedWith(
     const ctimeMs = heldStat(f.path)?.ctimeMs
     if (ctimeMs !== undefined) {
       if (!writtenDuring(ctimeMs, commandFrom, f.ctimeMs)) continue
-      if (byBytes && (await cache.memo.hashFile(f.path).catch(() => undefined)) === f.digest)
+      const byDigest = byBytes || maySettle(f.path, f.ctimeMs, ctimeMs)
+      if (byDigest && (await cache.memo.hashFile(f.path).catch(() => undefined)) === f.digest)
         continue
     }
     out.push(f.path)
@@ -912,7 +931,7 @@ export async function inputListingOf(
   keyedAtMs?: number,
 ): Promise<{
   files: readonly string[]
-  added: (vxOwn?: (abs: string) => boolean, quick?: boolean) => string | undefined
+  added: (quick?: boolean, skip?: (abs: string) => boolean) => string | undefined
   listings: readonly InputListing[]
 }> {
   const cfg = args.node.config.inputs
@@ -928,8 +947,8 @@ export async function inputListingOf(
   let keyFiles: ReadonlySet<string> | undefined
   return {
     files: resolved.files,
-    added: (vxOwn, quick) =>
-      addedInput(resolved.listings, (keyFiles ??= new Set(resolved.files)), listedAt, vxOwn, quick),
+    added: (quick, skip) =>
+      addedInput(resolved.listings, (keyFiles ??= new Set(resolved.files)), listedAt, quick, skip),
     listings: resolved.listings,
   }
 }
@@ -1013,6 +1032,34 @@ function probeTimeoutOf(
   return ms === undefined ? undefined : { ms, whose: timeoutOwner(own !== undefined) }
 }
 
+const earlyForks = new WeakMap<HashCache, HashCache>()
+
+/**
+ * `hashCache` for keys whose probes are asked before the tasks they read ran
+ * (`earlyKeysLate`): what is asked through it answers no later key, and is not
+ * asked again at the run's end. One per run.
+ */
+export function earlyHashCache(hashCache: HashCache): HashCache {
+  let fork = earlyForks.get(hashCache)
+  if (fork === undefined) earlyForks.set(hashCache, (fork = forkHashCache(hashCache)))
+  return fork
+}
+
+/** `hashCache` with command answers of its own, the ones it has so far to begin with. */
+export function forkHashCache(hashCache: HashCache): HashCache {
+  const fork = {
+    ...hashCache,
+    runtime: new Map(hashCache.runtime),
+    workspaceRuntime: new Map(hashCache.workspaceRuntime),
+  }
+  for (const m of [workspaceClean, inputStrategies, runTimeouts, writersOf] as WeakMap<
+    HashCache,
+    unknown
+  >[])
+    if (m.has(hashCache)) m.set(fork, m.get(hashCache))
+  return fork
+}
+
 async function resolveKeyInput(
   args: ComputeHashArgs,
   skipFiles = false,
@@ -1046,6 +1093,8 @@ async function resolveKeyInput(
     )
     if (unlisted.length > 0) files = [...files, ...unlisted].sort()
   }
+  const gone = skipFiles ? undefined : goneStarts(args)
+  if (gone !== undefined) files = [...new Set([...files, ...gone.keys()])].sort()
 
   const upstreamPairs = filterUpstreamHashes(
     args.upstream,
@@ -1062,17 +1111,11 @@ async function resolveKeyInput(
   // already folds theirs.
   if (args.captureInto !== undefined) {
     const folded = new Set(upstreamPairs.map(([id]) => id))
-    for (const g of args.upstream) {
-      if (g.groupUpstream === undefined || !folded.has(g.node.id)) continue
-      for (const m of rowedMembers(g.groupUpstream)) {
-        if (m.hash === undefined) continue
-        args.captureInto.push({
-          kind: 'upstream',
-          name: `${g.node.id}${GROUP_VIA}${m.node.id}`,
-          hash: m.hash,
-        })
-      }
-    }
+    const groups = args.upstream.filter(
+      (g) => g.groupUpstream !== undefined && folded.has(g.node.id),
+    )
+    const sink = args.hashCache === undefined ? undefined : keyRowSinks.get(args.hashCache)
+    for (const row of groupRows(groups, sink)) args.captureInto.push(row)
   }
   // This project's trusted index-OID map (the run's bulk `git ls-files -s` +
   // `git status`): mapped files skip hashFile, the rest compute the same blob
@@ -1093,7 +1136,7 @@ async function resolveKeyInput(
     args.node.requested && !isGroupTask(args.node) ? (args.forwardArgs ?? []) : []
 
   const input: CacheKeyInput = {
-    taskId: args.node.id,
+    taskId: idOfTask(args.node),
     vxVersion: VERSION,
     taskConfigHash,
     envValues: resolved.envValues,
@@ -1109,19 +1152,20 @@ async function resolveKeyInput(
     ...(args.node.platform !== undefined ? { platform: args.node.platform } : {}),
     ...(args.captureInto !== undefined ? { captureInto: args.captureInto } : {}),
   }
-  const held = skipFiles ? undefined : await heldOutputs(args, files)
+  const there = skipFiles ? undefined : await heldOutputs(args, files)
+  const held = gone === undefined ? there : new Map([...(there ?? []), ...gone])
   if (held === undefined) return { input, listings: resolved.listings }
   const merged = fileHashes === undefined ? held : layered(fileHashes, held)
   return { input: { ...input, fileHashes: merged }, listings: resolved.listings, held }
 }
 
 /**
- * The committed outputs no input glob names whose key part is what git holds
- * (`committedOutputOids`), or undefined for none: each whose bytes on disk a
- * save or restore here left under a key that folded that version
- * (`foldedIdentities`). A build that rewrites a committed
+ * The committed outputs no input glob names whose key part is what their
+ * command starts from (`committedOutputOids`), or undefined for none: each
+ * whose bytes on disk a run or a restore here left (`foldedIdentities`). That
+ * is what git holds, or an edit of the user's the run started from. A build that rewrites a committed
  * `dist/index.js.map` with new bytes each run then hits, and a miss first
- * writes back what git holds (`OutputGuard.prepare`), so the entry under that
+ * writes that start back (`OutputGuard.prepare`), so the entry under that
  * key is what a clean checkout builds. A hand edit keys by its bytes, as any
  * input does, and is never written over, even once a miss saved it.
  */
@@ -1139,16 +1183,76 @@ async function heldOutputs(
     run.stagedOids,
   )
   if (found === undefined) return undefined
-  const { ids: proven } = foldedIdentities(run, args.cache.memo, args.workspaceRoot)
+  const held = heldStarts(run, args.cache.memo, args.workspaceRoot, [...found.keys()])
+  return held.size > 0 ? held : undefined
+}
+
+const goneOf = new WeakMap<GitFilesCache, readonly string[]>()
+
+/**
+ * The task's committed outputs that are not there (`rm -rf dist`, a clean
+ * script) though its last pass wrote them, each by what git holds: the command
+ * starts from that, as in a clean checkout. Keyed without them the build was
+ * saved under a key no later run asks, and the next one built again.
+ */
+function goneStarts(args: ComputeHashArgs): ReadonlyMap<string, string> | undefined {
+  const run = args.gitFilesCache
+  const { config } = args.node
+  if (run === undefined || run.stagedOids.size === 0 || config.cache !== true) return undefined
+  if (config.outputs === undefined || config.exec === undefined) return undefined
+  // As the run first asks: vx's own clean leaves a committed file.
+  let gone = goneOf.get(run)
+  if (gone === undefined)
+    goneOf.set(
+      run,
+      (gone = changedNames(run.stagedOids).filter((abs) => heldStat(abs) === undefined)),
+    )
+  if (gone.length === 0) return undefined
+  const { projectDir, id } = args.node
+  const root = args.workspaceRoot
+  const mine = committedOutputOids(config, projectDir, root, gone, run.stagedOids, true)
+  const held = new Map(
+    [...(mine ?? [])].filter(
+      ([abs]) => !run.isFiltered(abs) && heldStat(abs) === undefined && wroteLast(root, id, abs),
+    ),
+  )
+  return held.size > 0 ? held : undefined
+}
+
+/** The key part of each of `files` a run or a restore here left: what its command starts from. */
+export function heldStarts(
+  run: GitFilesCache,
+  memo: CacheLayer['memo'],
+  workspaceRoot: string,
+  files: readonly string[],
+): Map<string, string> {
+  const proven = foldedIdentities(run, memo, workspaceRoot)
   const held = new Map<string, string>()
-  for (const [abs, oid] of found) {
+  for (const abs of files) {
     // Asked now, not at the run's start: a task's write since is no proof.
     const st = heldStat(abs)
-    const rel = relPosix(args.workspaceRoot, abs)
-    if (st?.isFile() === true && proven.has(`${rel}\0${st.ino}:${Math.floor(st.ctimeMs)}`))
-      held.set(abs, oid)
+    if (st === undefined || !isFileOrLink(st)) continue
+    const id = `${relPosix(workspaceRoot, abs)}\0${identityOf(st)}`
+    if (!proven.has(id)) continue
+    const own = proven.get(id)
+    if (own !== undefined) held.set(abs, own)
+    else if (!run.isFiltered(abs)) held.set(abs, run.stagedOids.get(abs)!)
   }
-  return held.size > 0 ? held : undefined
+  return held
+}
+
+/**
+ * The ones of `held` that start from what git holds, by the index OID an
+ * executor with its own checkout writes back (`writeIndexBlobs`).
+ */
+export function heldBlobs(
+  git: GitFilesCache | undefined,
+  held: ReadonlyMap<string, string> | undefined,
+): Map<string, string> | undefined {
+  if (git === undefined || held === undefined) return undefined
+  return new Map(
+    [...held].filter(([abs, id]) => git.stagedOids.get(abs) === id && !git.isFiltered(abs)),
+  )
 }
 
 /**
@@ -1196,18 +1300,16 @@ class Layered extends Map<string, string> {
 const layered = (base: ReadonlyMap<string, string>, over: ReadonlyMap<string, string>) =>
   new Layered(base, over)
 
-/** `foldedIdentities`, and the paths they name. */
-interface Folded {
-  readonly ids: ReadonlySet<string>
-  readonly rels: ReadonlySet<string>
-}
+/** By identity, the start the task had: a user's edit (`OwnStart`), or undefined for git's. */
+type Folded = ReadonlyMap<string, string | undefined>
 
 const foldedOf = new WeakMap<GitFilesCache, Folded>()
 
 /**
  * The `rel\0ino:ctime` of each of the run's changed tracked files, as it first
- * asks that a stamp holds under an entry whose key folded their index OID
- * (`foldedStamps`). One read of the stamps per run.
+ * asks that a run noted as a task's (`notedCommitted`), or that a stamp holds
+ * under an entry whose key folded their index OID (`foldedStamps`). One read
+ * of each per run.
  */
 function foldedIdentities(
   run: GitFilesCache,
@@ -1219,30 +1321,19 @@ function foldedIdentities(
   const probes: StampProbe[] = []
   for (const [abs, oid] of run.stagedOids) {
     const st = heldStat(abs)
-    if (st?.isFile() === true)
+    if (st !== undefined && isFileOrLink(st))
       probes.push({ ino: st.ino, ctimeMs: st.ctimeMs, rel: relPosix(workspaceRoot, abs), oid })
   }
-  const ids = new Set([
-    ...(memo.foldedStamps?.(probes) ?? []),
-    ...notedCommitted(workspaceRoot, probes),
-  ])
-  proven = { ids, rels: new Set([...ids].map((id) => id.slice(0, id.indexOf('\0')))) }
+  const moved = new Set<string>()
+  const noted = notedCommitted(workspaceRoot, probes, moved)
+  const ids = new Map<string, string | undefined>()
+  for (const p of probes)
+    if (noted.has(p.rel)) ids.set(`${p.rel}\0${identityOf(p)}`, noted.get(p.rel))
+  const unnoted = probes.filter((p) => !noted.has(p.rel) && !moved.has(p.rel))
+  for (const id of memo.foldedStamps?.(unnoted) ?? []) ids.set(id, undefined)
+  proven = ids
   foldedOf.set(run, proven)
   return proven
-}
-
-/**
- * Whether `abs` held bytes a user left there as the run started: changed
- * from what git holds, and by no task of ours (`foldedIdentities`).
- */
-export function editedByHand(
-  run: GitFilesCache,
-  memo: CacheLayer['memo'],
-  workspaceRoot: string,
-  abs: string,
-): boolean {
-  if (!run.stagedOids.has(abs)) return false
-  return !foldedIdentities(run, memo, workspaceRoot).rels.has(relPosix(workspaceRoot, abs))
 }
 
 /**
@@ -1378,27 +1469,47 @@ export interface UpfrontGroupKey {
  */
 export function computeGroupHash(node: TaskNode, upstream: TaskOutcome[]): string {
   const ids = upstream
-    .map((u) => `${u.node.id}:${u.hash ?? ''}`)
+    .map((u) => `${idOfTask(u.node)}:${u.hash ?? ''}`)
     .sort()
     .join('|')
   return xxh3hex(`group|${hashTaskConfig(node.config)}|${ids}`)
 }
 
 /**
- * A group's members as `vx why` rows: `expandGroupUpstream`'s tasks, and each
- * no-op task on the way, whose key folds its own inputs (kept as key rows).
+ * The rows of a task's dependencies that are groups: a group records no run,
+ * so its direct members are named through it, each once per task. What is under
+ * those keeps rows of its own: a task's in its entry, a no-op's as key rows,
+ * and a group's here, once a run. A row per task below, however deep, was the
+ * packages squared, and cubed where they need each other (4.9 GB at 320).
  */
-function rowedMembers(members: readonly TaskOutcome[]): TaskOutcome[] {
-  const out: TaskOutcome[] = []
-  const seen = new Set<string>()
-  const stack = members.toReversed()
-  while (stack.length > 0) {
-    const u = stack.pop()!
-    if (seen.has(u.node.id)) continue
-    seen.add(u.node.id)
-    if (u.groupUpstream === undefined || u.node.config.inputs !== undefined) out.push(u)
-    if (u.groupUpstream !== undefined)
-      for (let i = u.groupUpstream.length - 1; i >= 0; i--) stack.push(u.groupUpstream[i]!)
+function groupRows(
+  groups: readonly TaskOutcome[],
+  sink: KeyRowsSink | undefined,
+): TaskInputComponent[] {
+  const rows: TaskInputComponent[] = []
+  const seen = new Set<TaskNode>()
+  const nested: TaskOutcome[] = []
+  for (const g of groups)
+    for (const m of g.groupUpstream!) {
+      if (seen.has(m.node) || m.hash === undefined) continue
+      seen.add(m.node)
+      const name = `${idOfTask(g.node)}${GROUP_VIA}${idOfTask(m.node)}`
+      rows.push({ kind: 'upstream', name, hash: m.hash })
+      nested.push(m)
+    }
+  if (sink === undefined) return rows
+  const taken = (groupRowsTaken.get(sink) ?? groupRowsTaken.set(sink, new Set()).get(sink))!
+  for (let g = nested.pop(); g !== undefined; g = nested.pop()) {
+    if (g.groupUpstream === undefined || g.node.config.inputs !== undefined) continue
+    if (g.hash === undefined || taken.has(g.hash)) continue
+    taken.add(g.hash)
+    const own: TaskInputComponent[] = []
+    for (const m of g.groupUpstream) {
+      if (m.hash !== undefined) own.push({ kind: 'upstream', name: idOfTask(m.node), hash: m.hash })
+      nested.push(m)
+    }
+    if (own.length > 0) sink.take(g.node, g.hash, own)
   }
-  return out
+  return rows
 }
+const groupRowsTaken = new WeakMap<KeyRowsSink, Set<string>>()

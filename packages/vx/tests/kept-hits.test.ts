@@ -16,6 +16,7 @@ import {
   HIT,
   HitBatch,
   hitRecords,
+  keptHitsSince,
   cacheKeyDiff,
   detectFlaky,
   knownFlaky,
@@ -410,8 +411,50 @@ it('a plan reads the producers of kept hits and writes none of them out', async 
   cache.close()
 })
 
+// Each run after an edit keeps a list of its own: read newest first, a task
+// only an older one holds is still found, and `vx info` counts them all packed.
+it('a task only an older kept list holds is planned by its producer', async () => {
+  const { root, ids } = await warmWorkspace()
+  expect((await run({ cwd: root, tasks: ['a'], log: quiet })).ok).toBe(true)
+  const cache = new Cache(path.join(root, '.vx', 'cache'))
+  const db = indexDb(cache)
+  db.exec('DELETE FROM main.runs; DELETE FROM task_durations')
+  expect(count(db, 'main.hit_keys')).toBe(2)
+  const table = await localHistory(cache).resourcesFor(ids)
+  expect(ids.map((id) => (table.get(id)?.p50DurationMs ?? 0) >= 50)).toEqual([true, true, true])
+  expect(keptHitsSince(db, Date.now() - 60_000)).toEqual({ hits: 7, restored: 0 })
+  expect(keptHitsSince(db, Date.now() + 60_000)).toEqual({ hits: 0, restored: 0 })
+  expect(count(db, 'main.run_hits')).toBe(3)
+  cache.close()
+})
+
 // A function that reads `runs` or the flaky record without writing kept
 // hits out first reads a history with every recent hit missing, silently.
+// A task that never passed is in no list, so each is read for it: for that
+// task alone. Read whole, twenty of 4,000 tasks took 234 ms a run, not 55 ms.
+it('a task that only failed reads the older lists for itself alone', async () => {
+  const cache = new Cache(path.join(dir, 'red'))
+  const db = indexDb(cache)
+  const producers = [90, 20]
+  producers.forEach((ms, i) => {
+    const hits = batchOf(1)
+    hits.strs[2] = hashOf(i)
+    runHistory(cache).recordRuns([], undefined, {
+      runId: `run-${i}`,
+      startedAtMs: T + i,
+      ...encodeHits([hits]),
+    })
+    entryOf(db, i, T)
+    db.query("UPDATE entries SET project = 'p0', duration_ms = ? WHERE hash = ?").run(ms, hashOf(i))
+  })
+  expect(count(db, 'main.hit_keys')).toBe(2)
+  const planned = async (...ids: string[]) =>
+    (await localHistory(cache).durationsFor(ids)).get('p0#build')
+  expect(await planned('p0#build')).toBe(20)
+  expect(await planned('p0#build', 'red#build')).toBe(20)
+  cache.close()
+})
+
 /** The same made-up history in a new cache: hits kept packed, passes and failures beside them. */
 function historyOf(name: string, runs: number): Cache {
   const cache = new Cache(path.join(dir, name))
@@ -521,8 +564,8 @@ it('every file that reads the rows of hits writes kept ones out first', () => {
   const src = path.join(import.meta.dir, '..', 'src')
   const reads = /\b(?:FROM|JOIN)\s+(?:main\.)?(?:runs|task_outcomes)\b|\$\{OUTCOMES\}/
   const exempt: Record<string, string> = {
-    // Its one read, the stats of `vx info`: doctor.ts writes them out before asking.
-    'cache/prune.ts': 'expandHits',
+    // Its one read, the stats of `vx info`: doctor.ts adds the kept ones.
+    'cache/prune.ts': 'keptHitsSince',
     // Whether a task ever ran, its packed hits asked of `latestRunId` beside.
     'cli/why.ts': 'latestRunId(',
     // The retention sweep prunes `run_hits` by the same window.
@@ -534,7 +577,7 @@ it('every file that reads the rows of hits writes kept ones out first', () => {
     .sort()
   expect(unguarded).toEqual(Object.keys(exempt).sort())
   expect(readFileSync(path.join(src, 'orchestrator/doctor.ts'), 'utf8')).toContain(
-    'expandHits(indexDb(cache), { since: Date.now() - 48 * 60 * 60 * 1000 })\n      stats = cache.stats()',
+    'keptHitsSince(indexDb(cache), Date.now() - 24 * 60 * 60 * 1000)',
   )
   expect(readFileSync(path.join(src, 'index-db/schema.ts'), 'utf8')).toContain(
     'DELETE FROM main.run_hits WHERE started_at < ?',

@@ -19,7 +19,7 @@ export {
 } from './folds.js'
 export { DEFAULT_BUILD, isDefaultBuild } from './default-build.js'
 export { computeReverseDepCount } from './priorities.js'
-export { setStandIns, type StandIns, standInsOf } from './stand-ins.js'
+export { idOfTask, isTwin, setStandIns, setTwinOf, type StandIns, standInsOf } from './stand-ins.js'
 export { criticalPath } from './critical-path.js'
 export { taskDefinition, taskDefinitions } from './definition.js'
 export {
@@ -29,8 +29,10 @@ export {
   type InputChanges,
   RestoreDemoted,
   isKeyFailed,
+  isStarting,
   KeyFailed,
   markKeyFailed,
+  markStarting,
   markOutputsFailed,
   OutputsFailed,
   outputsFailedOf,

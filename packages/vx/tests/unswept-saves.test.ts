@@ -106,6 +106,27 @@ it('what a killed run saved, with nothing moved, is kept', async () => {
   expect(existsSync(at('packages/app/ran'))).toBe(false)
 }, 30_000)
 
+it('what a killed run saved is kept whatever became of the files since', async () => {
+  // Each looked at soon after its save: a fresh clone, or a deleted `dist`,
+  // leaves the next run nothing to tell an edit by.
+  await kill(await savedNotEnded(false))
+  await rm(at('packages/app/ran'))
+  await rm(at('packages/app/dist'), { recursive: true })
+  await writeFile(at('packages/lib/src/a'), 'one\n')
+  await run(root)
+  expect(existsSync(at('packages/app/ran'))).toBe(false)
+  expect(await readFile(at('packages/app/dist/o'), 'utf8')).toBe('one\n')
+}, 30_000)
+
+it('an entry over an input that moved is dropped at the end, not looked past', async () => {
+  const proc = await savedNotEnded(true)
+  await rm(at('stay'))
+  await proc.exited
+  await writeFile(at('packages/lib/src/a'), 'one\n')
+  await run(root)
+  expect(await readFile(at('packages/app/dist/o'), 'utf8')).toBe('one\n')
+}, 30_000)
+
 it('another worktree does not take what a run has not looked at yet', async () => {
   const other = `${root}-b`
   gitIn(root)('worktree', 'add', '-q', other, '-b', 'b')

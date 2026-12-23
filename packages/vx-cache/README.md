@@ -78,7 +78,9 @@ A task waits up to `timeoutMs` for a server that answered before in the run.
 
 It waits up to 10 s for one that takes connections and has not answered yet, such as one that starts on its first request.
 
-One no connection reaches (a laptop off the VPN) holds a task for core's `run.pluginTimeout` (3 s) at most.
+One no connection reaches (a laptop off the VPN) holds a run for core's `run.pluginTimeout` (3 s): the first downloads wait, the rest are not asked.
+
+One that refuses the first read turns the remote off at once on a laptop. A job with a CI token tries on for 3 s, as the server may be restarting.
 
 A server that answered in the run and then refuses connections is restarting: uploads try on for up to 30 s, and the remote stays on.
 

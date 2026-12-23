@@ -303,6 +303,13 @@ function lazyArtifacts(open: () => Promise<TaskArtifacts>): Required<TaskArtifac
     shareAs: async (key, as) => (await artifacts()).shareAs?.(key, as) ?? false,
     copyOf: async (key) => (await artifacts()).copyOf?.(key),
     refused: async (key) => (await artifacts()).refused?.(key),
+    // Its verbs save no entry another machine did: nothing to note before the cache is open.
+    savedElsewhere: (key) =>
+      void opened?.then(
+        (a) => a.savedElsewhere?.(key),
+        // quiet: a cache that would not open fails the call that asked it.
+        () => undefined,
+      ),
     resend: async (key) => (await artifacts()).resend(key),
     uploaded: async (key) => (await artifacts()).uploaded?.(key),
   }

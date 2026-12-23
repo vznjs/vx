@@ -215,11 +215,12 @@ export class DeferredOutputs {
       })
       // Without the stamps a dependant's save read these files as changed
       // while it ran, and was refused every time.
-      this.args.cache.memo.recordOutputStamps?.(
+      const stamped = this.args.cache.memo.recordOutputStamps?.(
         entry.hash,
         producer.projectDir,
         this.args.workspaceRoot,
       )
+      if (stamped !== undefined) await stamped
     }
     this.entries.delete(taskId)
   }

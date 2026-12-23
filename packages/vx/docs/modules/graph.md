@@ -157,6 +157,16 @@ export function standInsOf(node: TaskNode): StandIns | undefined
 export function setStandIns(node: TaskNode, standIns: StandIns): void
 export function addStandIn(node: TaskNode, id: string, past: readonly string[]): void // the walk's
 
+// A default build waits for its writers where one command waits for
+// both (`orderDefaultBuilds`). Behind a writer that declares a file git does
+// not ignore, every command's build waits. Behind one that declares none (a
+// type check), another command that does not wait for it keeps the build as it
+// is, so the first gets a twin: a second node, `ui#build (2)`, that a key, a
+// row, a plan and a run's result name by its task.
+export function setTwinOf(node: TaskNode, id: string): void
+export function isTwin(node: TaskNode): boolean
+export function idOfTask(node: TaskNode): string // a twin's task, else its id
+
 // True only when two output globs PROVABLY select an overlapping set —
 // the test behind the refusal below, on the façade because
 // `@vzn/vx-migrate` asks the same question at migration time and used to
@@ -661,6 +671,8 @@ export interface ScheduleOptions {
   settledOf?: (outcome: TaskOutcome) => Promise<Partial<TaskOutcome> | void> | undefined
   /** Told of the next ready tasks while no slot is free, once each: their keys are taken while they wait. */
   prepare?: (node: TaskNode, upstream: TaskOutcome[]) => void
+  /** Handed the run's `lend`: a task waiting for a download gives its slot to another meanwhile. */
+  lends?: (lend: (id: string, download: Promise<unknown>) => Promise<void>) => void
   /** True for an outcome whose dependents need nothing of what it still owes. */
   trails?: (outcome: TaskOutcome) => boolean
   /** The outcome of an exec-tier task settled in place, or undefined to dispatch it. */
@@ -731,6 +743,10 @@ export class KeyFailed extends Error {
 // any task's key failed, and `--dry` exits 1 on it.
 export function markKeyFailed<T extends object>(o: T): T
 export function isKeyFailed(o: object): boolean
+// Mark the outcome of a server a stopped run left starting, for the next
+// cycle of `vx watch` to wait on: `aborted` to the graph, `starting` in the output.
+export function markStarting<T extends object>(o: T): T
+export function isStarting(o: object): boolean
 
 // Thrown by `execute` when vx's own clean before an attempt, or its save
 // after an exit 0, threw: the outcome keeps `exitCode` and `durationMs`
@@ -793,7 +809,8 @@ dependants it names join the restore lane, and it is idle when
 beneath it that the same walk passes through; else it dispatches as
 usual (`orchestrator/held-servers.ts` holds every server that walk would
 idle were each remote key a hit, and asks the remote for the keys above
-it).
+it). A demotion above a held server whose answer is still out dispatches
+it at once: the answer waits for the demoted task's end.
 
 A run counts dependents once: the `most-work` baseline is also every
 row's `blocks` (groups count for nothing in either), and the

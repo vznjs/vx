@@ -10,7 +10,7 @@
 //   save      task-save.ts       the one save verdict, carried out
 //   outcome   miss-outcome.ts    what it all adds up to
 
-import { noteKept } from './kept-notes.js'
+import { keepNote, noteEnded, noteKept } from './kept-notes.js'
 import { tagged } from '../ui/index.js'
 import path from 'node:path'
 import { fsClockNow, WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
@@ -24,7 +24,6 @@ import {
 import { signalExitCode, warmSpares } from '../exec/index.js'
 import { RestoreDemoted, RestoreFailed, type TaskOutcome } from '../graph/index.js'
 import { span } from '../util/index.js'
-import { isPlaceholder } from '../util/index.js'
 import { type Logger, warnOf } from '../report/index.js'
 import { hashArgsOf } from './execute-args.js'
 import type { ExecuteArgs } from './execute-task.js'
@@ -32,7 +31,12 @@ import { OutputGuard } from './attempt-outputs.js'
 import { upstreamOutputsHere } from './attempt-request.js'
 import { GivenBack, runAttempts } from './attempt.js'
 import { forgetLaid, restoreHit, sweepLanded } from './hit-restore.js'
-import { fingerprintMoved, type KeyCheck, uncachedInputHeld } from './input-recheck.js'
+import {
+  addedInputOf,
+  fingerprintMoved,
+  type KeyCheck,
+  uncachedInputHeld,
+} from './input-recheck.js'
 import {
   commandStart,
   describeMiss,
@@ -207,7 +211,9 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
   if (hit !== null) return hit
   const from = { hash, taskStartNs, pre, ready: miss?.() }
   try {
-    return await runMiss(args, policy, from)
+    const out = await runMiss(args, policy, from)
+    keepNote(args, hash, out)
+    return (await fetchedAfterAll(args, policy, hash, taskStartNs, out)) ?? out
   } catch (err) {
     if (!(err instanceof GivenBack)) throw err
     const { download: _elsewhere, ...rest } = args
@@ -215,6 +221,31 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
     if (args.belowRemoteOnly === true) here.belowNoop = true
     return runMiss(here, taskPolicy(here), { hash, taskStartNs, back: err })
   }
+}
+
+/**
+ * A task run only because its download was slower failed here (a secret or a
+ * tool this machine lacks): its cached result is fetched after all, or a slow
+ * line turned a hit into a red run.
+ */
+async function fetchedAfterAll(
+  args: ExecuteArgs,
+  policy: TaskPolicy,
+  hash: string,
+  taskStartNs: bigint,
+  ran: TaskOutcome,
+): Promise<TaskOutcome | null> {
+  const { cache } = args.run
+  if (ran.status !== 'failed') return null
+  const opStart = performance.now()
+  const entry = await cache.getGivenUp?.(hash, getContext(args.node, policy.exec.command))
+  if (!entry) return null
+  const restored = await restoreOrMiss(args, hash, entry, opStart, taskStartNs)
+  if (restored !== null)
+    warnOf(args.log)(
+      `[vx] ${args.node.id}: failed here, run instead of a slow download; its cached result was fetched after all`,
+    )
+  return restored
 }
 
 /** Runs the command of a task no cache answered, and saves what it left. */
@@ -265,7 +296,7 @@ async function runMiss(
     guard: (back?.soFar?.attempt ?? 0) > 0 ? back!.from.guard : new OutputGuard(args, policy),
     sandbox: {
       violations: [],
-      placeholders: [],
+      made: [],
       withheld: [],
       upstreamOutputs: [],
       writes: undefined,
@@ -364,13 +395,13 @@ async function runMiss(
   const before = inputs.described ?? unsavedFacts?.described
   if (before !== undefined && isLocalExecutor(args.executor)) {
     try {
-      m.addedBefore = before.added(isPlaceholder, true)
+      m.addedBefore = addedInputOf(m, before, true)
     } catch {
       // Unreadable or git refused: moved, so nothing saves over it.
       m.addedBefore = node.projectDir
     }
   }
-  if (isLocalExecutor(args.executor)) await noteKept(args)
+  if (isLocalExecutor(args.executor)) await noteKept(args, hash)
   let ran: Awaited<ReturnType<typeof runAttempts>>
   try {
     ran = await runAttempts(m, wallclockStartNs, back?.soFar)
@@ -380,7 +411,8 @@ async function runMiss(
     throw err
   }
   m.guard.dropFound()
-  m.guard.noteLeft()
+  m.guard.noteLeft('exitCode' in ran && ran.exitCode === 0)
+  noteEnded(args)
   if ('outcome' in ran) return ran.outcome
   // A failure saves no entry: its key's rows are kept as an uncached task's,
   // so `vx why` names what moved its key, on it and on the run after it.
@@ -409,6 +441,8 @@ async function runMiss(
       m.addedBefore ?? seen,
     )
   }
+  if (ran.exitCode === 0 && (ran.result.changed?.length ?? 0) > 0)
+    keyedTasks?.changedElsewhere(node, ran.result.changed!)
   const landed = ran.result.outputs?.kind === 'trailing' ? ran.result.outputs.landed : undefined
   // Run on another machine, its entry laid here (now, or `landed`): what
   // that machine's tree never held goes before the save reads this disk.
@@ -511,6 +545,8 @@ export interface PreparedKey {
   readonly key: { hash: string; pre?: PreDescribed }
   readonly at: number
   readonly atMs: number
+  /** Taken as the run began (`earlyKey`), not at `at`. */
+  readonly early?: boolean
   /** The local-first lookup under it, asked while the task waited. */
   readonly got?: Promise<CacheEntry | null>
   /** What its command needs, built while it waited once that lookup missed; none before. */
@@ -536,7 +572,9 @@ export function prepareKey(args: ExecuteArgs): void {
   if (!policy.cacheable) return
   const at = fsClockNow(args.run.cacheDir ?? path.join(args.run.workspaceRoot, '.vx'))
   const atMs = Date.now()
-  const taken = derivedKey(args, policy).then((key): PreparedKey => {
+  const taken = earlyKey(args, policy).then(async (hash): Promise<PreparedKey> => {
+    if (hash !== undefined) return { key: { hash }, at, atMs, early: true }
+    const key = await derivedKey(args, policy)
     if (!policy.read) return { key, at, atMs }
     const got = args.run.cache.get(key.hash, getContext(args.node, policy.exec.command))
     got.catch(() => {})
@@ -564,9 +602,9 @@ export function prepareKey(args: ExecuteArgs): void {
  * (its kept log: up to 16 Mi characters a task).
  */
 function addedOf(described: {
-  added: (vxOwn?: (abs: string) => boolean, quick?: boolean) => string | undefined
+  added: (quick?: boolean) => string | undefined
 }): (quick?: boolean) => string | undefined {
-  return (quick) => described.added(isPlaceholder, quick)
+  return (quick) => described.added(quick)
 }
 
 function prepareMiss(args: ExecuteArgs, policy: TaskPolicy): PreparedMiss {
@@ -597,12 +635,24 @@ async function keyFor(
   const prepared = args.run.preparedKeys?.get(args.node.id)
   if (prepared !== undefined) {
     args.run.preparedKeys!.delete(args.node.id)
-    const { key, at, atMs, got, miss } = await prepared
-    args.run.keyedTasks?.keyedAt(args, at, atMs)
+    const { key, at, atMs, early, got, miss } = await prepared
+    if (early !== true) args.run.keyedTasks?.keyedAt(args, at, atMs)
     return got === undefined ? key : { ...key, got, ...(miss !== undefined ? { miss } : {}) }
   }
+  // Taken as the run began, it answers from there: no `keyedNow`.
+  const early = await earlyKey(args, policy)
+  if (early !== undefined) return { hash: early }
   args.run.keyedTasks?.keyedNow(args)
   return derivedKey(args, policy)
+}
+
+/** The key a remote answered for before the writers below ran (`RunContext.earlyHeld`), its entry here now. */
+async function earlyKey(args: ExecuteArgs, policy: TaskPolicy): Promise<string | undefined> {
+  if (!policy.read || args.run.probesAfterWrites?.has(args.node.id) !== true) return undefined
+  const early = (await args.run.earlyHeld)?.get(args.node.id)
+  if (early === undefined) return undefined
+  const hit = await args.run.cache.get(early, getContext(args.node, policy.exec.command))
+  return hit === null ? undefined : early
 }
 
 async function derivedKey(

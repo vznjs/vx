@@ -488,6 +488,46 @@ describe('workspace config bytecode', () => {
   )
 
   it(
+    'runs strict code in the bundle too, and a package that is not strict as it was',
+    async () => {
+      // The bundle was loose code: a forgotten `let` failed one run and no other.
+      const loose = path.join(root, 'node_modules', 'vx-loose')
+      await mkdir(loose, { recursive: true })
+      await writeFile(path.join(loose, 'package.json'), JSON.stringify({ name: 'vx-loose' }))
+      await writeFile(
+        path.join(loose, 'index.js'),
+        'exports.set = () => { undeclaredByLoose = 5; return undeclaredByLoose }\n',
+      )
+      await writeProbe(
+        '`${undeclared()} ${loose.set()} ${(function (this: unknown) { return this === undefined })()}`',
+        "import loose from 'vx-loose'\n" +
+          'const undeclared = () => { try { forgotten = 1; return "set" } catch (e) { return (e as Error).name } }',
+      )
+      const said = 'ReferenceError 5 true'
+      expect(probe()).toMatchObject({ value: said, bundled: false })
+      expect(probe()).toMatchObject({ value: said, bundled: true })
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'loads a package that is not strict from source where a path names its file',
+    async () => {
+      const loose = path.join(root, 'node_modules', 'vx-loose')
+      await mkdir(loose, { recursive: true })
+      await writeFile(path.join(loose, 'package.json'), JSON.stringify({ name: 'vx-loose' }))
+      await writeFile(
+        path.join(loose, 'index.js'),
+        // Many comments: finding no directive after them took seconds.
+        `${'/* a */\n'.repeat(40)}exports.set = () => { undeclaredByLoose = 5; return undeclaredByLoose }\n`,
+      )
+      await writeProbe('String(loose.set())', "import loose from '../vx-loose/index.js'")
+      for (let i = 0; i < 3; i++) expect(probe()).toMatchObject({ value: '5', bundled: false })
+    },
+    TIMEOUT,
+  )
+
+  it(
     'a run that makes .vx/cache leaves the bundle, and a reading verb makes neither',
     async () => {
       // A cold run (no .vx/cache yet) built nothing, so the run after it

@@ -16,7 +16,7 @@ import { bindableReads, bindableWrites } from '@vzn/vx-sandbox/testing'
 import { sandboxRequestFor } from '@vzn/vx-sandbox/testing'
 import type { TaskNode } from '../src/graph/index.js'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
-import { addProject } from './helpers/workspace.js'
+import { addProject, makeWorkspace as workspaceIn } from './helpers/workspace.js'
 import { run } from './helpers/orchestrator.js'
 import {
   TIMEOUT,
@@ -63,7 +63,8 @@ describe.skipIf(!linux)('a grant holding * or ?', () => {
     }
   })
 
-  it('a write grant is left out of the binds and said once', () => {
+  // bwrap takes any name but one its own words cut at a backslash.
+  it('a write grant binds, but for a backslash, said once', () => {
     const said: string[] = []
     const spy = spyOn(process.stderr, 'write').mockImplementation((s: string | Uint8Array) => {
       said.push(String(s))
@@ -73,12 +74,9 @@ describe.skipIf(!linux)('a grant holding * or ?', () => {
       // `dist/` does not exist, so it binds as a file would: its directory.
       expect(bindableWrites(['/w/p/out*/', '/w/p/o\\ut/', '/w/p/dist/', '/w/d/**'])).toEqual([
         '/w/p',
-        '/w/d/**',
+        '/w/d',
       ])
       expect(said).toEqual([
-        `[vx] sandbox: the write grant /w/p/out*/ holds a *, and the Linux sandbox mounts no ` +
-          `write path that does, so a write under it is refused. Grant the directory above it ` +
-          `instead: /w/p/\n`,
         `[vx] sandbox: the write grant /w/p/o\\ut/ holds a backslash, and the Linux sandbox ` +
           `mounts no write path that does, so a write under it is refused. Grant the directory ` +
           `above it instead: /w/p/\n`,
@@ -302,4 +300,30 @@ describe.skipIf(!linux || !(await sandboxAvailable('bracketed project')))(
       )
     }
   },
+)
+
+// `[client]/shop` beside `[client]/shared`: the file granted there was
+// "No such file", with the advice to grant the path that was granted.
+it.skipIf(!linux || !(await sandboxAvailable('bracketed checkout folder')))(
+  'a hermetic task reads what it is granted beside a checkout under [client]/',
+  async () => {
+    const above = await realpath(await mkdtemp(path.join(os.tmpdir(), 'vx-above-')))
+    try {
+      const beside = path.join(above, '[client]')
+      await mkdir(path.join(beside, 'shared'), { recursive: true })
+      for (const f of ['x.txt', 'y.txt']) await writeFile(path.join(beside, 'shared', f), f)
+      const root = await workspaceIn({ dir: beside })
+      const read = ['../../../shared/x.txt', '../../../shared/y*']
+      const command = 'read x < ../../../shared/x.txt; read y < ../../../shared/y.txt; echo $x $y'
+      const task = { exec: { command, sandbox: { hermetic: true, allow: { read } } } }
+      await addProject(root, 'app', `export default ${JSON.stringify({ tasks: { t: task } })}`)
+      const fx = { root, log: [] as string[], err: [] as string[] }
+      const r = await run({ cwd: root, tasks: ['t'], log: collectingLogger(fx) })
+      expectOk(r, fx)
+      expect(fx.log.join('')).toContain('x.txt y.txt')
+    } finally {
+      await rm(above, { recursive: true, force: true })
+    }
+  },
+  TIMEOUT,
 )

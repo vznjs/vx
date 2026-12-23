@@ -24,6 +24,13 @@ import { keyBlind } from './persistent.js'
 import type { TaskPolicy } from './task-policy.js'
 import { expandGroupUpstream } from './upstream.js'
 
+const unsaved = new WeakSet<TaskOutcome>()
+
+/** Mark a pass the run's cache policy saves nowhere on this machine: no later cycle hits it. */
+export function noteUnsavedPass(o: TaskOutcome): void {
+  unsaved.add(o)
+}
+
 /**
  * Whether a cycle's outcome may stand for the next cycles while its key
  * holds: a pass that saved no entry, or a command's failure. Not a result
@@ -43,7 +50,8 @@ export function keepsOutcome(o: TaskOutcome): boolean {
   const c = o.cache
   if (c?.unkeyed === true || c?.keylessBy !== undefined || c?.driftedInput !== undefined)
     return false
-  if (o.status === 'success') return node.config.cache !== true || c?.off === true || outrun
+  if (o.status === 'success')
+    return node.config.cache !== true || c?.off === true || unsaved.has(o) || outrun
   return (
     o.status === 'failed' &&
     o.timedOut !== true &&
@@ -110,6 +118,33 @@ async function leftHeld(args: ExecuteArgs, policy: TaskPolicy, from: TaskNode): 
   return files.length === was.size && files.every((f) => was.get(f) === stampOf(f))
 }
 
+const stood = new WeakMap<TaskOutcome, number>()
+
+/** The cycle that left `o` has ended: its outputs are on disk as it left them. */
+export function noteStood(o: TaskOutcome): void {
+  stood.set(o, Date.now())
+}
+
+/** Whether an output of `args`'s task was written since the cycle that left `last` ended: another run's files. */
+async function writtenSince(
+  args: ExecuteArgs,
+  policy: TaskPolicy,
+  last: TaskOutcome,
+): Promise<boolean> {
+  const at = stood.get(last)
+  if (at === undefined || policy.outputs.length + policy.wsOutputs.length === 0) return false
+  const now = await resolveUnsaved({
+    node: args.node,
+    workspaceRoot: args.run.workspaceRoot,
+    nestedProjectDirs: args.outputNestedDirs ?? args.nestedProjectDirs,
+    outputs: policy.outputs,
+    wsOutputs: policy.wsOutputs,
+  })
+  return [...now.outputFiles, ...now.wsOutputFiles].some(
+    (f) => (lstatOrAbsent(f)?.ctimeMs ?? 0) > at,
+  )
+}
+
 /** The task's kept result from an earlier cycle when its key is the same, else undefined: it runs. */
 export async function keptOutcome(
   args: ExecuteArgs,
@@ -133,12 +168,13 @@ export async function keptOutcome(
   // kept, it left them gone and its dependant read nothing.
   if (last.status === 'success' && policy.outputs.length + policy.wsOutputs.length > 0) {
     if (args.noDependants === true) {
-      if (outputsGone(args, policy)) return undefined
+      if (outputsGone(args, policy) || (await writtenSince(args, policy, last))) return undefined
     } else {
       if (!(await leftHeld(args, policy, last.node))) return undefined
       left.set(args.node, left.get(last.node)!)
     }
   }
+  if (last.status === 'failed' && (await writtenSince(args, policy, last))) return undefined
   const timing = { startNs, endNs: startNs }
   const cache = { ...last.cache, kept: true as const }
   if (last.status === 'failed') {

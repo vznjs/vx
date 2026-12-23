@@ -85,6 +85,7 @@ describe('a project in a checked-out submodule', () => {
       await writeFile(path.join(sub, 'dist', 'out.txt'), 'y')
       const cache = new GitFilesCache()
       cache.noteTracked([root], [path.join(root, '.gitmodules'), sub])
+      cache.noteGitlinks(root, [sub])
       const committed = cache.committedIn(sub)
       expect(committed(path.join(sub, 'dist', 'logo.txt'))).toBe(true)
       expect(committed(path.join(sub, 'dist', 'out.txt'))).toBe(false)

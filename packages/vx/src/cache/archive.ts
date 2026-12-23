@@ -54,7 +54,6 @@ import {
 } from 'node:fs/promises'
 import path from 'node:path'
 import {
-  isPlaceholder,
   ignoreDir,
   lstatOrAbsent,
   rawEncode,
@@ -67,7 +66,15 @@ import {
   UserError,
   writableUnder,
 } from '../util/index.js'
-import { type OutputFileRow, WORKSPACE_OUTPUT_PREFIX, LINK_MODE } from '../memo/index.js'
+import {
+  bytesDigest,
+  LINK_MODE,
+  notePacked,
+  readDigest,
+  type OutputFileRow,
+  timesMayMove,
+  WORKSPACE_OUTPUT_PREFIX,
+} from '../memo/index.js'
 import {
   TarFormatError,
   type TarInput,
@@ -112,9 +119,14 @@ class EntrySum {
   add(chunk: Uint8Array): void {
     this.crc = Bun.hash.crc32(chunk, this.crc)
   }
-  async *through(body: AsyncIterable<Uint8Array>): AsyncGenerator<Uint8Array> {
+  /** `beside`: another digest of the body alone. */
+  async *through(
+    body: AsyncIterable<Uint8Array>,
+    beside?: { add(chunk: Uint8Array): void },
+  ): AsyncGenerator<Uint8Array> {
     for await (const chunk of body) {
       this.add(chunk)
+      beside?.add(chunk)
       yield chunk
     }
   }
@@ -275,6 +287,8 @@ export interface ArtifactPlan {
   size: number
   /** Each regular output as the plan's lstat saw it, held to that after the copy (`assertHeld`). */
   held?: readonly Held[]
+  /** The key it is packed under. */
+  key?: string
 }
 
 /** A regular output as the plan's lstat saw it. */
@@ -284,6 +298,8 @@ interface Held {
   ino: number
   size: number
   mtimeMs: number
+  /** On a disk whose times move by themselves (`timesMayMove`): the digest of its bytes at the plan. */
+  digest?: string
 }
 
 /**
@@ -313,7 +329,27 @@ const sameFile = (h: Held, st: Stats | undefined): boolean =>
   st.isFile() &&
   st.ino === h.ino &&
   st.size === h.size &&
-  Math.floor(st.mtimeMs) === h.mtimeMs
+  // With a digest the bytes packed were held to it (`packedAs`).
+  (Math.floor(st.mtimeMs) === h.mtimeMs || h.digest !== undefined)
+
+/** Hold the bytes packed for `h` to the plan's, where its times may not say whether it moved. */
+function packedAs(h: Held | undefined, key: string | undefined, digest: string | undefined): void {
+  if (h === undefined) return
+  if (digest !== h.digest) throw movedError(h)
+  if (key !== undefined && digest !== undefined) notePacked(h.abs, key, digest)
+}
+
+/** Each output of `plan` whose times may move by themselves, by its entry name. */
+function movingTimes(plan: ArtifactPlan): ReadonlyMap<string, Held> | undefined {
+  if (plan.held?.[0]?.digest === undefined) return undefined
+  return new Map(plan.held.map((h) => [h.name, h]))
+}
+
+function digestOf(bytes: Uint8Array): string {
+  const digest = bytesDigest()
+  digest.add(bytes)
+  return digest.done()
+}
 
 const movedError = (h: Held): Error =>
   new Error(`${h.name} changed while it was saved: it is not the file the task left`)
@@ -482,14 +518,28 @@ export async function planArtifact(args: PackArgs): Promise<ArtifactPlan> {
     })),
     { name: META_ENTRY, size: metaBytes.byteLength, body: metaBytes },
   ]
-  const held = regular.map(({ name, abs, ino, size, mtimeMs }) => ({
+  const at = args.root ?? args.projectDir
+  const timesMove = at !== undefined && regular.length > 0 && timesMayMove(at)
+  const held = regular.map(({ name, abs, ino, size, mtimeMs }): Held => ({
     name,
     abs,
     ino,
     size,
     mtimeMs,
   }))
-  return { inputs, size: tarSize([...inputs, sumInput('0'.repeat(SUM_SIZE))]), held }
+  // What an edit changes and the share's own move of the times does not.
+  if (timesMove)
+    for (const h of held) {
+      const digest = await readDigest(h.abs)
+      if (digest === undefined) throw movedError(h)
+      h.digest = digest
+    }
+  return {
+    inputs,
+    size: tarSize([...inputs, sumInput('0'.repeat(SUM_SIZE))]),
+    held,
+    ...(args.key !== undefined ? { key: args.key } : {}),
+  }
 }
 
 /**
@@ -524,7 +574,7 @@ function narrowDirModes(
 
 /** The tar as a stream: each output is read from disk as it is written. */
 export function packArtifactStream(plan: ArtifactPlan): ReadableStream<Uint8Array> {
-  return streamOf(tarPack(summed(plan.inputs, plan.held)))
+  return streamOf(tarPack(summed(plan.inputs, plan)))
 }
 
 const sumInput = (hex: string): TarInput => ({ name: SUM_ENTRY, size: SUM_SIZE, body: hex })
@@ -534,15 +584,16 @@ const sumInput = (hex: string): TarInput => ({ name: SUM_ENTRY, size: SUM_SIZE, 
  * `tarPack` drains one input before asking for the next, so the sum is whole
  * when asked for.
  */
-async function* summed(
-  inputs: readonly TarInput[],
-  held?: readonly Held[],
-): AsyncGenerator<TarInput> {
+async function* summed(inputs: readonly TarInput[], plan?: ArtifactPlan): AsyncGenerator<TarInput> {
   const sum = new EntrySum()
+  const moving = plan === undefined ? undefined : movingTimes(plan)
   for (const i of inputs) {
     sum.entry(i.name)
     if (i.body instanceof Blob) {
-      yield { ...i, body: sum.through(i.body.stream()) }
+      const h = moving?.get(i.name)
+      const digest = h === undefined ? undefined : bytesDigest()
+      yield { ...i, body: sum.through(i.body.stream(), digest) }
+      packedAs(h, plan?.key, digest?.done())
     } else if (typeof i.body === 'string' || i.body instanceof Uint8Array) {
       const bytes = typeof i.body === 'string' ? new TextEncoder().encode(i.body) : i.body
       sum.add(bytes)
@@ -551,7 +602,7 @@ async function* summed(
       yield { ...i, body: sum.through(i.body) }
     }
   }
-  await assertHeld(held)
+  await assertHeld(plan?.held)
   yield sumInput(sum.hex())
 }
 
@@ -568,6 +619,12 @@ export async function packArtifactBytes(plan: ArtifactPlan): Promise<Uint8Array>
       i.body instanceof Blob ? { ...i, body: await i.body.bytes() } : i,
     ),
   )
+  const moving = movingTimes(plan)
+  if (moving !== undefined)
+    for (const i of inputs) {
+      const h = moving.get(i.name)
+      if (h !== undefined) packedAs(h, plan.key, digestOf(i.body as Uint8Array))
+    }
   await assertHeld(plan.held)
   const out = new Uint8Array(plan.size)
   let off = 0
@@ -582,6 +639,7 @@ export async function packArtifactBytes(plan: ArtifactPlan): Promise<Uint8Array>
 /** `summed` + `tarPack` for a plan whose bodies fit in memory, synchronously. */
 function packSmall(plan: ArtifactPlan): Uint8Array {
   const sum = new EntrySum()
+  const moving = movingTimes(plan)
   const inputs: (TarInput & { body: Uint8Array | string })[] = []
   for (const i of plan.inputs) {
     const body =
@@ -592,6 +650,8 @@ function packSmall(plan: ArtifactPlan): Uint8Array {
           : (i.body as Uint8Array)
     sum.entry(i.name)
     sum.add(body)
+    const h = moving?.get(i.name)
+    if (h !== undefined) packedAs(h, plan.key, digestOf(body))
     inputs.push({ ...i, body })
   }
   inputs.push({ name: SUM_ENTRY, size: SUM_SIZE, body: sum.hex() })
@@ -676,6 +736,7 @@ export async function writeTree(plan: ArtifactPlan, dir: string): Promise<Artifa
     if (i.name === STDOUT_ENTRY) fold.stdout = i.body as Uint8Array
     fold.entry(i.name, i.size, times[i.name]?.[1] ?? 0)
   }
+  const moving = movingTimes(plan)
   // A stdout-only entry writes no file to make the directory.
   await mkdir(dir, { recursive: true })
   // Every write settles before a failure is thrown: the caller removes `dir`,
@@ -688,6 +749,8 @@ export async function writeTree(plan: ArtifactPlan, dir: string): Promise<Artifa
     const n = await Bun.write(to, i.body)
     if (n !== i.size) throw new TarFormatError(`${i.name}: ${n} bytes, ${i.size} declared`)
     await assertWritten(to)
+    const h = moving?.get(i.name)
+    if (h !== undefined) packedAs(h, plan.key, await readDigest(to))
     const at = new Date(times[i.name]![1])
     await utimes(to, at, at)
   })
@@ -1399,7 +1462,8 @@ export async function extractArtifactStream(
       if (provided.has(name) || under.has(name)) {
         throw new ArchiveSecurityError(`archive link ${name} is also a file or directory entry`)
       }
-      if (accept !== undefined && !accept(name)) {
+      // `current/**` declares the tree the link stands for.
+      if (accept !== undefined && !accept(name) && !accept(name, true)) {
         throw new ArchiveSecurityError(
           `archive link is not one of the task's declared outputs: ${name}`,
         )
@@ -1776,10 +1840,8 @@ class Extractor {
     }
     // A target already holding these bytes stays: renaming over a live file
     // costs ~0.4 ms on ext4 (auto_da_alloc). Bytes, not a stamp: a reproducible
-    // build gives every output one mtime. An empty one too (rewritten every
-    // hit, it was too young to stamp on a whole-second file system), unless
-    // it is a write grant's placeholder, which kept would be swept after a
-    // remote task.
+    // build gives every output one mtime. An empty one too: rewritten every
+    // hit, it was too young to stamp on a whole-second file system.
     const st = created === undefined ? lstatOrAbsent(target) : undefined
     // A directory there would fail its rename at commit, after others landed:
     // refused now, nothing replaced.
@@ -1794,7 +1856,6 @@ class Extractor {
         st.isFile() &&
         st.nlink === 1 &&
         st.size === body.byteLength &&
-        (body.byteLength > 0 || !isPlaceholder(target)) &&
         sameBytes(target, body)
       ) {
         this.staged.push({

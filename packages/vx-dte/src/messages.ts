@@ -68,13 +68,17 @@ export interface RunOrder {
    * they wrote is no stray or edit of its own.
    */
   made?: string[]
-  /** The tasks it depends on itself, of `deps` and `made`: their files are held to what they left here. */
-  direct?: string[]
   /**
-   * The projects whose files its key may fold; absent, any file's. A tracked
-   * file another task changed elsewhere is no reason to save it under `runKey`.
+   * The files its key may fold; absent, any. A tracked file another task
+   * changed that none of them names is no reason to save it under `runKey`.
    */
-  keyedUnder?: string[]
+  keyedBy?: KeyedFiles[]
+  /** The files its `inputs.files` names one by one: a key holds one git ignores too. */
+  named?: string[]
+  /** Of `made`, the uncached ones whose files here are other than the ones the run took (`WiredResult.laid`). */
+  differs?: string[]
+  /** An uncached task's: what the tasks after it declare, of the files its outputs may be. */
+  readBy?: KeyedFiles[]
   /** `ExecuteRequest.rewrites`. */
   rewrites?: 'mutable' | 'unchecked'
   /** Outputs to put back to the commit's bytes first: workspace-relative path to git blob, as its key folds them. */
@@ -88,6 +92,8 @@ export interface RunOrder {
   env: Record<string, string>
   /** `HOST_ENV` names its key folds as unset: the worker leaves them unset, not its own. */
   unset?: string[]
+  /** The names `exec.env.define` sets, for a sandboxed task: a proxy variable of its own wins over the sandbox's. */
+  defined?: string[]
   /** Its `env.define` sets PATH or its `inputs.env` keys it: the worker runs it as sent, not its own. */
   path?: true
   /** Its `exec.env.secret`: the names in `env` whose values its saved output masks. */
@@ -115,6 +121,13 @@ export interface RunOrder {
   servers?: ServerOrder[]
   /** The runtime probes its key includes, as the orchestrator answered them: the worker's must answer the same. */
   runtime?: RuntimeOrder[]
+}
+
+/** Files one or more tasks declare alike, each in its own of `projects` (workspace-relative). */
+export interface KeyedFiles {
+  projects: string[]
+  inputs: { files: string[]; workspaceFiles: string[] }
+  outputs?: { files: string[]; workspaceFiles: string[] }
 }
 
 /**
@@ -146,6 +159,8 @@ export interface ServerOrder {
   command: string
   cwd: string
   env: Record<string, string>
+  /** Its `env.secret`: masked in the output the worker quotes. */
+  secret?: readonly string[]
   /** Its `env.define` sets PATH: the worker runs it as sent (`RunOrder.path`). */
   path?: true
   readyWhen?: string
@@ -212,6 +227,8 @@ export interface Load {
   readonly at?: number
   /** Each server it runs, its base as fitted (`server-fit.ts`): cores it uses with no dependant's work. */
   readonly servers?: Record<string, number>
+  /** Each server it runs, the most memory its process tree held there (bytes). */
+  readonly held?: Record<string, number>
   /** Each server it started, ms from its spawn to its first dependant's: what that task waited. */
   readonly starts?: Record<string, number>
 }
@@ -290,6 +307,10 @@ export type WiredResult = Omit<ExecuteResult, 'violations' | 'outputs' | 'stdout
   cpuShare?: number
   /** Workspace-relative files under its outputs the task removed (an upstream's, a committed one): this machine removes them too. */
   removed?: string[]
+  /** A digest of the files `readBy` names that an uncached task left: two workers' copies of it may differ. */
+  laid?: string
+  /** A remote took the entry it names from that worker. */
+  sent?: true
   /** Dependency keys whose remote copy did not read back: this machine sends its own over them. */
   unread?: string[]
 }
@@ -310,6 +331,11 @@ export const HOST_ENV = [
   'TMP',
   'PNPM_HOME',
   'COREPACK_HOME',
+  'RUSTUP_HOME',
+  'CARGO_HOME',
+  'GOPATH',
+  'GOMODCACHE',
+  'GOCACHE',
   'XDG_CONFIG_HOME',
   'XDG_DATA_HOME',
   'XDG_CACHE_HOME',

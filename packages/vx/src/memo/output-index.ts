@@ -16,6 +16,7 @@ import type { Database } from 'bun:sqlite'
 import { inHashes, joinKeyRows, lazyStatement, isIndexFull } from '../index-db/index.js'
 import { lstatOrAbsent, modeMatches, statOrAbsent } from '../util/index.js'
 import { stampGrainMs, racyWindowMs } from './fs-clock.js'
+import { seeAll, type SeenBytes } from './share-bytes.js'
 import { STAT_FIELDS } from './stat-thread.js'
 import {
   lstatSync,
@@ -78,6 +79,10 @@ function secondOf(statMs: number, datedMs: number): boolean {
   return grain > 0 && datedMs >= statMs && datedMs - statMs < grain
 }
 
+/** Whether a file's mtime is the one its save or restore left it with. */
+const datedAt = (s: Stats, datedMs: number): boolean =>
+  Math.abs(s.mtimeMs - datedMs) < 1 || secondOf(s.mtimeMs, datedMs)
+
 /** Stats taken at a command's end; a link's carry its target then. */
 export type TakenStats = Stats & { linkTarget?: Uint8Array }
 
@@ -131,6 +136,8 @@ interface StampedRow extends OutputFileRow {
   stampMtimeMs?: number
   /** The bytes' hash, for a stamp taken in its own whole second (`stampUnstored`'s `racyKept`). */
   racyDigest?: number | bigint
+  /** Where times move by themselves (`timesMayMove`): the digest of the file's bytes as stamped. */
+  bytes?: string
 }
 
 /** The file a row names in this checkout. */
@@ -141,6 +148,14 @@ export const rowPath = (rel: string, projectDir: string, workspaceRoot: string):
 
 /** `dir` and a slash: a row's path is normalized, so appending it is the join. */
 export const baseOf = (dir: string): string => (dir.endsWith('/') ? dir : `${dir}/`)
+
+/** `rowPath` for many rows: `base` and `wsBase` are `baseOf` the two roots. */
+export const underBases = (rel: string, base: string, wsBase: string | undefined): string =>
+  wsBase !== undefined && rel.startsWith(WORKSPACE_OUTPUT_PREFIX)
+    ? wsBase + rel.slice(WORKSPACE_OUTPUT_PREFIX.length)
+    : rel === ''
+      ? base.slice(0, -1) || base
+      : base + rel
 
 /** Stats taken ahead of a check (`noteWarmStats`): `STAT_FIELDS` numbers per row, in the rows' order. */
 interface WarmStats {
@@ -554,12 +569,18 @@ export class OutputIndex {
     this.warmed.clear()
   }
 
-  isOutputsCurrent(projectDir: string, expected: readonly StampedRow[]): boolean {
+  /** `workspaceRoot`: `expected` may hold rows under `WORKSPACE_OUTPUT_PREFIX`, which anchor there. */
+  isOutputsCurrent(
+    projectDir: string,
+    expected: readonly StampedRow[],
+    workspaceRoot?: string,
+  ): boolean {
     // No outputs: trivially current.
     const known = this.dirModes
     this.dirModes = undefined
     if (expected.length === 0) return true
     const base = baseOf(projectDir)
+    const wsBase = workspaceRoot === undefined ? undefined : baseOf(workspaceRoot)
     const warm = this.warmStats.get(expected)
     const ahead =
       warm !== undefined && warm.epoch === this.warmEpoch && warm.base === base
@@ -571,7 +592,7 @@ export class OutputIndex {
     // stat'ed ahead, on a thread (`LocalMemo.warmOutputs`).
     const results = expected.map((e, i) => {
       try {
-        if (e.mode === LINK_MODE) return linkCurrent(path.join(projectDir, e.path), e)
+        if (e.mode === LINK_MODE) return linkCurrent(underBases(e.path, base, wsBase), e)
         const at = i * STAT_FIELDS
         let s: { size: number; mode: number; mtimeMs: number; ino: number; ctimeMs: number }
         if (ahead !== undefined && !Number.isNaN(ahead[at + 1]!)) {
@@ -582,7 +603,7 @@ export class OutputIndex {
             ino: ahead[at + 3]!,
             ctimeMs: ahead[at + 4]!,
           }
-        } else s = statSync(base + e.path)
+        } else s = statSync(underBases(e.path, base, wsBase))
         // An empty output directory: current while a directory stands there,
         // with the mode its row records, or one at least 0755 without.
         if (e.path.endsWith('/'))
@@ -615,7 +636,7 @@ export class OutputIndex {
     // A directory holding outputs has no row unless its mode is narrow, so
     // a chmod of one left the tree "current" (a stat per directory).
     for (const dir of rowAncestors(expected)) {
-      const abs = path.join(projectDir, dir)
+      const abs = underBases(dir, base, wsBase)
       const mode = known?.get(abs) ?? statOrAbsent(abs)?.mode
       if (mode === undefined || !wideDirMode(mode)) return false
     }
@@ -628,21 +649,25 @@ export class OutputIndex {
    * written: `holds` is asked with the files seen, and a refused tree records
    * nothing. Symlinked dirs are not descended. Over `OUTPUT_DIRS_CAP` one row
    * says so; on any error rows are cleared. Either way the next hit walks.
+   * A prefix under `WORKSPACE_OUTPUT_PREFIX` anchors at `workspaceRoot`.
    */
   async recordOutputDirs(
     hash: string,
     projectDir: string,
     prefixes: readonly string[],
     holds?: (files: readonly string[]) => boolean,
+    workspaceRoot?: string,
   ): Promise<void> {
     if (!this.memo) return
+    const base = baseOf(projectDir)
+    const wsBase = workspaceRoot === undefined ? undefined : baseOf(workspaceRoot)
     const rows: Array<[string, number]> = []
     const files: string[] = []
     let overCap = false
     // Synchronous: async lstat and readdir per directory are two thread-pool
     // round trips.
     const walk = (rel: string, isPrefix = false): boolean => {
-      const abs = path.join(projectDir, rel)
+      const abs = underBases(rel, base, wsBase)
       let st
       try {
         st = lstatSync(abs)
@@ -711,13 +736,15 @@ export class OutputIndex {
    * restore left the tree equal to the entry. `dated` holds the mtime a restore
    * left each file with. A file whose size, mode or mtime differs, or whose
    * whole-second ctime is still racy, stays unstamped, so a later write is
-   * never vouched for. Written with the snapshots in one transaction.
+   * never vouched for. Written with the snapshots in one transaction. `seen`:
+   * on a share whose times move by themselves, `seenOutputs`' answer.
    */
   recordOutputStamps(
     hash: string,
     projectDir: string,
     workspaceRoot: string,
     dated?: ReadonlyMap<string, number>,
+    seen?: ReadonlyMap<string, SeenBytes>,
   ): readonly OutputFileRow[] | undefined {
     if (!this.memo) return undefined
     const saved = this.saved.get(hash)
@@ -736,12 +763,12 @@ export class OutputIndex {
       try {
         // lstat: a link swapped into a file's place stats as its target, and
         // a stamp vouched for it on every later hit.
-        const s = lstatSync(abs)
-        const at = dated?.get(e.path) ?? e.mtimeMs
+        const s = seen === undefined ? lstatSync(abs) : seen.get(abs)?.st
+        if (s === undefined) continue
         if (
           s.size === e.size &&
           modeMatches(s.mode, e.mode) &&
-          (Math.abs(s.mtimeMs - at) < 1 || secondOf(s.mtimeMs, at)) &&
+          (seen !== undefined || datedAt(s, dated?.get(e.path) ?? e.mtimeMs)) &&
           // Git's racy-clean rule: on whole-second file systems a same-size
           // rewrite in the same second keeps every stamped field. Left
           // unstamped; a sub-second ctime is trusted.
@@ -758,7 +785,15 @@ export class OutputIndex {
       hash,
       rows.map((r): StampedRow => {
         const t = stamps.get(r.path)
-        return t === undefined ? r : { ...r, ino: t[0], ctimeMs: t[1], stampMtimeMs: t[2] }
+        if (t === undefined) return r
+        const bytes = seen?.get(rowPath(r.path, projectDir, workspaceRoot))?.digest
+        return {
+          ...r,
+          ino: t[0],
+          ctimeMs: t[1],
+          stampMtimeMs: t[2],
+          ...(bytes !== undefined ? { bytes } : {}),
+        }
       }),
     )
     if (saved === undefined || current !== undefined || saved.rows.length !== rows.length)
@@ -776,6 +811,20 @@ export class OutputIndex {
       )
     })
     return alike ? saved.rows : undefined
+  }
+
+  /** `hash`'s files as they are on a share: what `recordOutputStamps` stamps there. */
+  async seenOutputs(
+    hash: string,
+    projectDir: string,
+    workspaceRoot: string,
+    dated?: ReadonlyMap<string, number>,
+  ): Promise<ReadonlyMap<string, SeenBytes>> {
+    const files: [string, number][] = []
+    for (const e of this.saved.get(hash)?.rows ?? this.rowsOf(hash))
+      if (!e.path.endsWith('/') && e.mode !== LINK_MODE)
+        files.push([rowPath(e.path, projectDir, workspaceRoot), dated?.get(e.path) ?? e.mtimeMs])
+    return await seeAll(files, hash, datedAt)
   }
 
   /**
@@ -799,7 +848,7 @@ export class OutputIndex {
           s === undefined ||
           s.size !== r.size ||
           !modeMatches(s.mode, r.mode) ||
-          !(Math.abs(s.mtimeMs - r.mtimeMs) < 1 || secondOf(s.mtimeMs, r.mtimeMs)) ||
+          !datedAt(s, r.mtimeMs) ||
           !(stampGrainMs(s.ctimeMs) === 0 || s.ctimeMs < now - racyWindowMs(s.ctimeMs, 0))
         )
           return r
@@ -821,7 +870,8 @@ export class OutputIndex {
    * could start; one that differs now, or whose whole-second ctime is still
    * racy, stays unstamped and reads as moved. `racyKept` stamps a racy one
    * with its bytes' hash: an uncached task writes every run, so on a
-   * whole-second file system its dependant was never saved.
+   * whole-second file system its dependant was never saved. `seen`: as
+   * `recordOutputStamps`' own.
    */
   stampUnstored(
     hash: string,
@@ -830,6 +880,7 @@ export class OutputIndex {
     taken: ReadonlyMap<string, Stats>,
     wsTaken: ReadonlyMap<string, Stats>,
     racyKept = false,
+    seen?: ReadonlyMap<string, SeenBytes>,
   ): void {
     const rows: StampedRow[] = []
     const now = Date.now()
@@ -858,7 +909,7 @@ export class OutputIndex {
         mode: before.mode,
         mtimeMs: Math.floor(before.mtimeMs),
       }
-      const s = lstatOrAbsent(abs)
+      const s = seen === undefined ? lstatOrAbsent(abs) : seen.get(abs)?.st
       if (
         s !== undefined &&
         s.ino === before.ino &&
@@ -877,6 +928,8 @@ export class OutputIndex {
         row.ino = s.ino
         row.ctimeMs = Math.floor(s.ctimeMs)
         row.stampMtimeMs = s.mtimeMs
+        const bytes = seen?.get(abs)?.digest
+        if (bytes !== undefined) row.bytes = bytes
       }
       rows.push(row)
     }
@@ -961,12 +1014,18 @@ export class OutputIndex {
   }
 
   /** True iff every recorded directory exists with its recorded mtime (ms). Same forged-mtime trade as the file check. */
-  outputDirsCurrent(projectDir: string, rows: readonly OutputDirRow[]): boolean {
+  outputDirsCurrent(
+    projectDir: string,
+    rows: readonly OutputDirRow[],
+    workspaceRoot?: string,
+  ): boolean {
     this.dirModes = undefined
     if (rows.length === 0) return false
     const modes = new Map<string, number>()
+    const base = baseOf(projectDir)
+    const wsBase = workspaceRoot === undefined ? undefined : baseOf(workspaceRoot)
     const results = rows.map((r) => {
-      const abs = path.join(projectDir, r.path)
+      const abs = underBases(r.path, base, wsBase)
       let st
       try {
         // No throw for a missing dir: every restore after a clean asks

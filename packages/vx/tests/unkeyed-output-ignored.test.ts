@@ -134,3 +134,34 @@ it('names only an unfolded dependency whose outputs the inputs meet', () => {
   })
   expect(found(graph(gen, far))).toEqual([['b#use', ['a#gen']]])
 })
+
+it('one task that leaves a dependency out does not compare every task with every other', () => {
+  // 3,200 packages that write under a shared root folder: 34 s and 6 GB before
+  // any task, `--dry` and cached runs too.
+  const nodes = new Map<string, TaskNode>()
+  for (let i = 0; i < 2_000; i++) {
+    const task = (taskName: string, root: string, deps: string[]): void => {
+      const id = `p${i}#${taskName}`
+      nodes.set(id, {
+        id,
+        projectName: `p${i}`,
+        taskName,
+        projectDir: `/w/packages/p${i}`,
+        deps,
+        requested: true,
+        config: {
+          exec: { command: 'x' },
+          inputs: { files: ['src/**'], ...(id === 'p7#test' ? { tasks: [] } : {}) },
+          outputs: { files: [], workspaceFiles: [`${root}/p${i}/**`] },
+          cache: true,
+        },
+      })
+    }
+    task('build', 'dist/packages', i === 0 ? [] : [`p${i - 1}#build`])
+    task('test', 'coverage/packages', [`p${i}#build`])
+  }
+  const started = performance.now()
+  expect(unkeyedWriters(nodes, '/w')).toBeUndefined()
+  // 60 ms; 7 s asking each pair.
+  expect(performance.now() - started).toBeLessThan(2_000)
+})

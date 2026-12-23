@@ -1,10 +1,6 @@
 // The filesystem groundwork a bind needs, and what vx leaves behind. bwrap
-// cannot bind a path that does not exist, so a write grant is pre-created:
-// a literal as an empty file, a glob's prefix or a `dir/` as a directory.
-// The file placeholder is vx's until the task writes it — a task that
-// meant a directory met "File exists" from its own mkdir and the empty
-// file survived every later clean (2026-09-16), so the sweep takes back
-// what the task never wrote, and the failure names the `dir/` spelling.
+// cannot bind a path that does not exist, so the folder of a write grant is
+// made first: a glob's prefix, a `dir/`, or the folder a literal file is in.
 
 import {
   lstat,
@@ -15,7 +11,6 @@ import {
   rm,
   stat,
   symlink,
-  utimes,
   writeFile,
 } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
@@ -27,12 +22,9 @@ import { relPosix } from '../src/util/index.js'
 import {
   dependencyReads,
   helpersUnderWrites,
-  placeholderSweeper,
   reachedWithheld,
   sandboxRequestFor,
   sandboxRunUnion,
-  sweepPlaceholders,
-  untouchedPlaceholderLine,
   withheldLinkLine,
 } from '@vzn/vx-sandbox/testing'
 import type { ExecConfig } from '../src/config.js'
@@ -215,12 +207,8 @@ describe('a brace in a grant', () => {
     expect([
       r.sandbox.config.allowRead.map((p) => relPosix(dir, p)),
       r.sandbox.config.allowWrite.map((p) => relPosix(dir, p)),
-      r.placeholders.map((p) => relPosix(dir, p.path)),
-    ]).toEqual([
-      ['ca', 'cb', 'd{a,b}', 'e1.txt', 'e2.txt'],
-      ['g/x.txt', 'g/y.txt'],
-      ['g/x.txt', 'g/y.txt'],
-    ])
+      r.made.map((p) => relPosix(dir, p.path)),
+    ]).toEqual([['ca', 'cb', 'd{a,b}', 'e1.txt', 'e2.txt'], ['g/x.txt', 'g/y.txt'], ['g']])
   })
 })
 
@@ -360,32 +348,51 @@ describe('the run-wide union SRT is armed with', () => {
 })
 
 describe('a write grant is pre-created for the bind', () => {
-  it('a literal names a file: an empty placeholder, reported', async () => {
+  const made = (r: { made: { path: string }[] }) => r.made.map((m) => relPosix(dir, m.path)).sort()
+
+  // An empty file made there was read, and saved, by the task beside it.
+  it('a literal names a file: its folder is made, never the file', async () => {
     const r = await requestFor(['dist/vx'])
-    expect(await kind(path.join(dir, 'dist/vx'))).toBe('file')
-    expect(r.placeholders.map((p) => p.path)).toEqual([path.join(dir, 'dist/vx')])
+    expect(await kind(path.join(dir, 'dist/vx'))).toBe('none')
+    expect([await kind(path.join(dir, 'dist')), made(r)]).toEqual(['dir', ['dist']])
   })
 
-  it('a trailing slash names a directory: created, no placeholder', async () => {
-    const r = await requestFor(['dist/'])
-    expect(await kind(path.join(dir, 'dist'))).toBe('dir')
-    expect(r.placeholders).toEqual([])
+  it('a trailing slash names a directory: made, with the ones above it', async () => {
+    const r = await requestFor(['build/dist/'])
+    expect(await kind(path.join(dir, 'build/dist'))).toBe('dir')
+    expect(made(r)).toEqual(['build', 'build/dist'])
+    expect((await requestFor(['build/dist/'])).made).toEqual([])
   })
 
-  // `dist/.` lost its `/.` to the join and was bound as an empty file: the
-  // task's `mkdir dist` met "File exists".
+  // As outside the sandbox: `cp -r public dist` landed in `dist/public`.
+  it('one an output names itself is told to the runtime; `dist/**` keeps it', async () => {
+    const without = async (outputs: string[], write: string[]) => {
+      const r = await sandboxRequestFor(
+        { projectDir: dir, outputs },
+        { allow: { write } },
+        root,
+        undefined,
+      )
+      await rm(path.join(dir, 'dist'), { recursive: true })
+      return r.sandbox.config.startsWithout?.map((d) => relPosix(dir, d))
+    }
+    expect(await without(['dist'], ['dist/'])).toEqual(['dist'])
+    expect(await without(['./dist/'], ['dist/**'])).toEqual(['dist'])
+    expect(await without(['dist/**'], ['dist/'])).toBeUndefined()
+    expect(await without(['dist'], ['dist/a.js'])).toBeUndefined()
+  })
+
+  // `dist/.` lost its `/.` to the join and was bound as a file.
   it('a last segment `.` or `..` names a directory too', async () => {
     for (const g of ['dist/.', 'gen/x/..']) {
-      const r = await requestFor([g])
+      await requestFor([g])
       expect(await kind(path.join(dir, g))).toBe('dir')
-      expect(r.placeholders).toEqual([])
     }
   })
 
   it('a glob names its static prefix as a directory', async () => {
-    const r = await requestFor(['coverage/**'])
+    await requestFor(['coverage/**'])
     expect(await kind(path.join(dir, 'coverage'))).toBe('dir')
-    expect(r.placeholders).toEqual([])
   })
 
   it('`?` and `[...]` mark a glob too: no literal file is bound for one', async () => {
@@ -393,15 +400,13 @@ describe('a write grant is pre-created for the bind', () => {
     // and every fixture spells `*` — including every `**`, which is why a
     // glob must carry `?` or `[` and NO star to reach the gap at all.
     // Narrow the class to `*` and `out?` stops looking like a glob, so it
-    // is bound as an empty FILE literally named `out?`: the 2026-09-16
-    // trap ("File exists" from the task's own mkdir, the file surviving
-    // every later clean) arriving by a spelling no row covers.
+    // is bound as a file literally named `out?`.
     // (Their static prefix is `.`, deliberately — `out?` names no single
     // directory, so there is nothing to pre-create. What must not happen
     // is the literal.) One fixture per metacharacter.
     for (const g of ['out?', 'gen[ab]']) {
       const r = await requestFor([g])
-      expect(r.placeholders).toEqual([])
+      expect(r.made).toEqual([])
       expect(await kind(path.join(dir, g))).toBe('none')
     }
   })
@@ -410,10 +415,10 @@ describe('a write grant is pre-created for the bind', () => {
     await mkdir(path.join(dir, 'dist'))
     const r = await requestFor(['dist'])
     expect(await kind(path.join(dir, 'dist'))).toBe('dir')
-    expect(r.placeholders).toEqual([])
+    expect(r.made).toEqual([])
   })
 
-  it('a file where a grant needs a directory is refused by name, its placeholders swept', async () => {
+  it('a file where a grant needs a directory is refused by name', async () => {
     await writeFile(path.join(dir, 'a.txt'), 'x')
     for (const grant of ['a.txt/', 'a.txt/x/*.js', 'a.txt/out']) {
       await expect(requestFor(['gen.txt', grant])).rejects.toThrow(
@@ -476,21 +481,6 @@ describe('a write grant that leaves the project through a link is refused', () =
     await symlink('real', path.join(dir, 'alias'))
     const r = await requestFor(['alias/'])
     expect(r.sandbox.config.allowWrite).toEqual([path.join(dir, 'real')])
-  })
-
-  it("the sweep leaves a link the task put in a placeholder's place", async () => {
-    // The link's target is empty and carries the recorded mtime, so a
-    // sweep that followed the link would judge it untouched and remove it.
-    const r = await requestFor(['dist/vx'])
-    const placeholder = path.join(dir, 'dist/vx')
-    await rm(placeholder)
-    await writeFile(path.join(dir, 'empty'), '')
-    await symlink('../empty', placeholder)
-    const recorded = [
-      { ...r.placeholders[0]!, mtimeMs: (await stat(path.join(dir, 'empty'))).mtimeMs },
-    ]
-    expect(await sweepPlaceholders(recorded)).toEqual([])
-    expect(await lexists(placeholder)).toBe(true)
   })
 })
 
@@ -733,10 +723,9 @@ describe('a root project stops at the walls: nested projects, .git, .vx', () => 
     expect(await kind(path.join(root, 'coverage'))).toBe('dir')
   })
 
-  // The refusal still stands for a file grant, and the placeholder made
-  // for its bind does not outlive it.
+  // The refusal still stands for a file grant.
   it.skipIf(process.platform !== 'linux')(
-    'a refused file grant leaves no placeholder behind',
+    'a refused file grant leaves no file behind',
     async () => {
       await walled()
       await expect(
@@ -1426,122 +1415,6 @@ describe("a link to the task's own project, or to a directory holding it, is not
       'vx: packages/app#test read `packages/ui` (linked at `node_modules/@x/ui`), and it is no ' +
         'project, so no `dependsOn` edge reaches it. To read it, grant it yourself (`allow.read`).',
     )
-  })
-})
-
-describe('sweepPlaceholders takes back what the task never wrote', () => {
-  it('an untouched placeholder is removed and named', async () => {
-    const r = await requestFor(['dist/vx'])
-    const untouched = await sweepPlaceholders(r.placeholders)
-    expect(untouched).toEqual([path.join(dir, 'dist/vx')])
-    expect(await kind(path.join(dir, 'dist/vx'))).toBe('none')
-  })
-
-  // The property the persistent path's two askers race over: the SECOND
-  // sweep returns nothing, because the first one already removed the file.
-  // Reading only the second one lost the "named nothing on disk" hint
-  // whenever the child's exit handler swept first, and the failure then
-  // said only "File exists" — the message the hint exists to explain
-  // (seen under the gate's parallel load, 2026-09-20).
-  it('a second sweep names nothing: the first one took it', async () => {
-    const r = await requestFor(['dist/vx'])
-    expect(await sweepPlaceholders(r.placeholders)).toEqual([path.join(dir, 'dist/vx')])
-    expect(await sweepPlaceholders(r.placeholders)).toEqual([])
-  })
-
-  // So execute-task shares ONE sweep rather than running a second and
-  // unioning the lists. The union looks equivalent and is not: it covers
-  // an exit handler that FINISHED, while one still between its `rm` and
-  // its return has published nothing, and the readiness path's own sweep
-  // then finds the file already gone. Both lists are empty and the hint
-  // is lost — reproduced deterministically by delaying each side in turn
-  // (item 450), which is the flake the row above was written after.
-  // The row ABOVE is this one's control: asked raw, the late caller gets
-  // an empty list. Note which interleaving actually loses the hint — two
-  // RAW sweeps started together both stat before either removes, so they
-  // agree; it is the caller that arrives after the first `rm` that is
-  // served nothing, and under load that is the readiness path. Both
-  // shapes are asked here, concurrent and after.
-  it('every asker of a shared sweep gets the same list, concurrently or after', async () => {
-    const r = await requestFor(['dist/vx'])
-    const sweep = placeholderSweeper(r.placeholders)
-    const [first, second] = await Promise.all([sweep(), sweep()])
-    expect(first).toEqual([path.join(dir, 'dist/vx')])
-    expect(second).toEqual([path.join(dir, 'dist/vx')])
-    expect(await sweep()).toEqual([path.join(dir, 'dist/vx')])
-    expect(await kind(path.join(dir, 'dist/vx'))).toBe('none')
-  })
-
-  it('a placeholder the task wrote is its output and stays', async () => {
-    const r = await requestFor(['dist/vx'])
-    await writeFile(path.join(dir, 'dist/vx'), 'bytes')
-    expect(await sweepPlaceholders(r.placeholders)).toEqual([])
-    expect(await kind(path.join(dir, 'dist/vx'))).toBe('file')
-  })
-
-  // The sweep ANDs three conditions — still a file, still empty, mtime
-  // untouched — and the row above trips every changeable one at once:
-  // writing `bytes` moves the size AND the mtime, so either guard alone
-  // still saves the file. The two shapes below move exactly one each, and
-  // each is a real producer rather than a contrivance. Getting them wrong
-  // is vx DELETING A FILE THE TASK WROTE and reporting it as litter it
-  // took back.
-  it('an EMPTY file the task wrote is its output and stays', async () => {
-    // `touch dist/.keep`, a marker, an empty `.tsbuildinfo`, `: > dist/vx`.
-    // Size stays 0, so only the mtime guard tells this from a placeholder
-    // nobody touched.
-    const r = await requestFor(['dist/vx'])
-    const p = path.join(dir, 'dist/vx')
-    const before = r.placeholders[0]!.mtimeMs
-    // A distinct mtime is the whole signal, so make it distinct rather
-    // than assuming the clock moved between two syscalls.
-    const later = new Date(before + 2000)
-    await utimes(p, later, later)
-    expect((await stat(p)).size).toBe(0)
-    expect((await stat(p)).mtimeMs).not.toBe(before)
-
-    expect(await sweepPlaceholders(r.placeholders)).toEqual([])
-    expect(await kind(p)).toBe('file')
-  })
-
-  it('a file the task wrote WITHOUT moving its mtime stays', async () => {
-    // `cp -p`, `tar -x`, `unzip`, `rsync --times`, any SOURCE_DATE_EPOCH
-    // generator — the same producer class that forced ctime into the
-    // file-hash memo, because they write content and restore the mtime.
-    // Size is then the only signal.
-    const r = await requestFor(['dist/vx'])
-    const p = path.join(dir, 'dist/vx')
-    // `mtimeMs` carries sub-millisecond precision that a Date cannot
-    // round-trip, so the file is first normalised to a whole millisecond
-    // and the record taken FROM that — otherwise the restore below misses
-    // by a fraction and the sweep skips the file for the wrong reason.
-    const fixed = new Date(Math.floor(r.placeholders[0]!.mtimeMs))
-    await utimes(p, fixed, fixed)
-    const record = [{ path: p, mtimeMs: (await stat(p)).mtimeMs }]
-
-    await writeFile(p, 'bytes')
-    await utimes(p, fixed, fixed)
-    // The precondition IS the setup: the row is only about the size guard
-    // if the mtime really did come back unchanged.
-    expect((await stat(p)).mtimeMs).toBe(record[0]!.mtimeMs)
-    expect((await stat(p)).size).toBeGreaterThan(0)
-
-    expect(await sweepPlaceholders(record)).toEqual([])
-    expect(await kind(p)).toBe('file')
-  })
-
-  it('a placeholder the task replaced with a directory stays', async () => {
-    const r = await requestFor(['dist'])
-    await rm(path.join(dir, 'dist'))
-    await mkdir(path.join(dir, 'dist'))
-    expect(await sweepPlaceholders(r.placeholders)).toEqual([])
-    expect(await kind(path.join(dir, 'dist'))).toBe('dir')
-  })
-
-  it('the hint names the grant as the task spelled it and the directory spelling', () => {
-    const line = untouchedPlaceholderLine(dir, path.join(dir, 'dist'))
-    expect(line).toContain('write grant `dist` named nothing on disk')
-    expect(line).toContain('spell the grant `dist/`')
   })
 })
 

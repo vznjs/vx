@@ -1,0 +1,126 @@
+// A file a submodule commits under a task's outputs is the user's: no clean
+// deletes it and no hit writes over it, whichever way the run was asked for.
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, expect, it } from 'bun:test'
+import { writeLocalWorkspace } from './helpers/local-workspace.js'
+import { vxSync } from './helpers/vx.js'
+import { git, gitInit } from './helpers/workspace.js'
+
+const TIMEOUT = 60_000
+let root: string
+const at = (rel: string): string => path.join(root, rel)
+const read = (rel: string): Promise<string> => readFile(at(rel), 'utf8')
+const run = (...args: string[]): string => {
+  const r = vxSync(root, ['run', ...args])
+  expect(r.code, r.out).toBe(0)
+  return r.out
+}
+
+/** A repository at `rel`, holding `files`, that the outer one lists as a gitlink. */
+async function repoAt(rel: string, files: Record<string, string>): Promise<void> {
+  for (const [f, text] of Object.entries(files)) await Bun.write(at(`${rel}/${f}`), text)
+  gitInit(at(rel))
+  git(at(rel), 'add', '-A')
+  git(at(rel), 'commit', '-q', '-m', 'sub')
+}
+async function commitAll(): Promise<void> {
+  await writeLocalWorkspace(root)
+  git(root, 'add', '-A')
+  git(root, 'commit', '-q', '-m', 'outer')
+}
+const task = (command: string, outputs: string): string =>
+  `export default { tasks: { build: { exec: { command: '${command}' },
+     inputs: { files: ['src/**'] }, outputs: ${outputs}, cache: true } } }`
+
+beforeEach(async () => {
+  root = await mkdtemp(path.join(tmpdir(), 'vx-submodule-outputs-'))
+  await Bun.write(at('package.json'), '{"name":"r","private":true,"workspaces":["packages/**"]}')
+  await Bun.write(at('.gitignore'), '.vx/cache/\n')
+  gitInit(root)
+})
+afterEach(async () => {
+  await rm(root, { recursive: true, force: true })
+})
+
+const pkg = {
+  'package.json': '{"name":"a"}',
+  'src/x': 'x\n',
+  'dist/logo.txt': 'logo\n',
+  'vx.config.mjs': task('mkdir -p dist && cp src/x dist/x', `{ files: ['dist/**'] }`),
+}
+for (const [what, repo, dir] of [
+  ['the package is the submodule', 'packages/a', ''],
+  ['the submodule holds the package', 'packages/sub', 'a/'],
+] as const)
+  it(
+    `a run of one package keeps the file its submodule commits: ${what}`,
+    async () => {
+      await repoAt(
+        repo,
+        Object.fromEntries(Object.entries(pkg).map(([f, text]) => [`${dir}${f}`, text])),
+      )
+      await commitAll()
+      const logo = `${repo}/${dir}dist/logo.txt`
+      run('build', '--all')
+      expect(run('a#build')).toMatch(/local 1✓/)
+      await Bun.write(at(logo), 'mine\n')
+      await Bun.write(at(`${repo}/${dir}src/x`), 'y\n')
+      expect(run('a#build')).toMatch(/local 1↑/)
+      expect(await read(logo)).toBe('mine\n')
+      expect(run('build', '--all')).toMatch(/local 1✓/)
+    },
+    TIMEOUT,
+  )
+
+it(
+  'a build in a commit hook keeps the file a submodule commits',
+  async () => {
+    await repoAt('packages/a', pkg)
+    await commitAll()
+    await Bun.write(at('packages/a/dist/logo.txt'), 'mine\n')
+    await Bun.write(at('packages/a/src/x'), 'y\n')
+    // What `git commit -a` starts its hooks with.
+    const r = vxSync(root, ['run', 'build', '--all'], { env: { GIT_INDEX_FILE: at('.git/index') } })
+    expect(r.code, r.out).toBe(0)
+    expect(await read('packages/a/dist/x')).toBe('y\n')
+    expect(await read('packages/a/dist/logo.txt')).toBe('mine\n')
+  },
+  TIMEOUT,
+)
+
+for (const [what, repo, glob] of [
+  ['the submodule', 'docs', 'docs/api/**'],
+  ['a folder above the submodule', 'docs/sdk', 'docs/**'],
+  ['a submodule in a submodule', 'docs/in/sdk', 'docs/**'],
+] as const)
+  it(
+    `a hit never writes over a file under a root output in ${what}`,
+    async () => {
+      const page = `${repo}/api/page.md`
+      await repoAt(repo, { 'api/page.md': 'one\n' })
+      if (repo === 'docs/in/sdk') await repoAt('docs/in', { note: 'n' })
+      const up = '../../'
+      const command = `(head -n 1 ${up}${page}; cat src/x) > src/.t && cat src/.t > ${up}${page} && rm src/.t`
+      await Bun.write(at('packages/a/package.json'), '{"name":"a"}')
+      await Bun.write(at('packages/a/src/x'), 'x\n')
+      await Bun.write(
+        at('packages/a/vx.config.mjs'),
+        task(command, `{ files: [], workspaceFiles: ['${glob}'] }`),
+      )
+      await commitAll()
+      run('a#build')
+      run('a#build')
+      expect(run('a#build')).toMatch(/local 1✓/)
+      await Bun.write(at(page), 'committed\nx\n')
+      git(at(repo), 'commit', '-qam', 'newer')
+      run('a#build')
+      expect(await read(page)).toBe('committed\nx\n')
+      await Bun.write(at(page), 'by hand\nx\n')
+      run('a#build')
+      expect(await read(page)).toBe('by hand\nx\n')
+      expect(run('a#build')).toMatch(/local 1✓/)
+    },
+    TIMEOUT,
+  )

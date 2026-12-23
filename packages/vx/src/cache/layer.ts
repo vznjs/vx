@@ -42,6 +42,8 @@ export interface CacheKeyInput {
    * listed path skips `hashFile`; the key is the same either way.
    */
   fileHashes?: ReadonlyMap<string, string>
+  /** What lies behind each linked input (`behindLink`), when the caller has read it. */
+  linked?: ReadonlyMap<string, string>
   /**
    * A plugin's `key` stage material as sorted `[name, value]` pairs. Folded
    * only when non-empty, so a workspace without one keeps its keys.
@@ -310,7 +312,12 @@ export interface TaskMemo {
    * mode and mtime: the hit then skips clean and restore. Any mismatch or
    * missing file falls through to a real restore.
    */
-  isOutputsCurrent(projectDir: string, expected: readonly OutputFileRow[]): boolean
+  isOutputsCurrent(
+    projectDir: string,
+    expected: readonly OutputFileRow[],
+    /** Where a row under `WORKSPACE_OUTPUT_PREFIX` anchors, here and below. */
+    workspaceRoot?: string,
+  ): boolean
   /**
    * The directory-mtime short-circuit behind a warm hit (optional).
    * `recordOutputDirs` snapshots every directory under `prefixes` after a save
@@ -324,13 +331,19 @@ export interface TaskMemo {
     projectDir: string,
     prefixes: readonly string[],
     holds?: (files: readonly string[]) => boolean,
+    workspaceRoot?: string,
   ): Promise<void>
   /**
    * Stamp `hash`'s output rows with each file's inode and ctime once the tree
    * equals the entry (optional: without it `isOutputsCurrent` trusts no row and
-   * every hit restores). Skips a file that no longer matches.
+   * every hit restores). Skips a file that no longer matches. A promise where
+   * it must read them (an SMB share, whose times move by themselves).
    */
-  recordOutputStamps?(hash: string, projectDir: string, workspaceRoot: string): void
+  recordOutputStamps?(
+    hash: string,
+    projectDir: string,
+    workspaceRoot: string,
+  ): Promise<void> | undefined
   /** After it, where another checkout re-saved `hash` since this one's save (optional: its files read as moved). */
   settleResaved?(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined
   /** A save the local store did not take (writes off): stamp its files in memory only. */
@@ -341,9 +354,13 @@ export interface TaskMemo {
     taken: ReadonlyMap<string, Stats>,
     wsTaken: ReadonlyMap<string, Stats>,
     racyKept?: boolean,
-  ): void
+  ): Promise<void> | undefined
   loadOutputDirsBatch?(hashes: readonly string[]): Map<string, OutputDirRow[]>
-  outputDirsCurrent?(projectDir: string, rows: readonly OutputDirRow[]): boolean
+  outputDirsCurrent?(
+    projectDir: string,
+    rows: readonly OutputDirRow[],
+    workspaceRoot?: string,
+  ): boolean
   /**
    * Ends the use of what the store read and stat'ed ahead of the probe
    * (optional; `StoreMemo.warmOutputs`): a run calls it before anything may
@@ -423,6 +440,10 @@ export interface CacheLayer {
    * its work, not a hit.
    */
   getSaved?(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
+  /** The entry a remote holds whose download was given up for running the task; null for any other key. */
+  getGivenUp?(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
+  /** Another machine of the run saved `hash` and a remote took it, unread here: a save of it is not sent again. */
+  savedElsewhere?(hash: string): void
   /**
    * True once a remote the run reads holds entry `hash`, uploading the local
    * entry where none does.
@@ -503,6 +524,12 @@ export interface CacheLayer {
     inputComponents?: readonly TaskInputRow[]
     /** No remote held `hash` when the run asked: an upload asks none first. */
     absent?: boolean
+    /**
+     * The files were laid from the entry this store holds: it stays, and only
+     * the key's components are recorded. Saved again it was another copy
+     * (`copyOf`) of the one a remote holds.
+     */
+    held?: boolean
   }): Promise<void>
   /**
    * Adopt an artifact produced elsewhere (a remote hit): stream it to

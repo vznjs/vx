@@ -13,7 +13,7 @@ import {
 } from '../src/report/status-line.js'
 import { createOutputWriter, type StatusStream } from '../src/ui/live-region.js'
 import { GUTTER, panelTop } from '../src/ui/index.js'
-import { markStopped } from '../src/exec/index.js'
+import { markStopped } from '../src/util/index.js'
 import {
   formatListHeader,
   formatRunningHeader,

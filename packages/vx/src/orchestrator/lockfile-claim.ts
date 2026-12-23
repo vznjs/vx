@@ -977,7 +977,7 @@ export function lockfileClaim<L = unknown>(
         const extAfter = extBefore === undefined ? undefined : externalOn(change.after, 'after')
         // `before` is read under the working tree's settings (a catalog the
         // lockfile names): where that is not what the base recorded, the
-        // names cannot say what moved.
+        // names cannot say what moved, and only the record can say whether.
         const { recorded } = change
         const asLocked =
           recorded === undefined || extAfter === undefined
@@ -985,12 +985,17 @@ export function lockfileClaim<L = unknown>(
             : Object.keys(recorded.extras).length === 0
               ? before
               : digest(decode(change.before), new Map(Object.entries(recorded.extras)))
+        let asNow: ReadonlyMap<string, string> | undefined
         const names: Array<string | ExternalMoved> = []
         for (const p of ctx.projects) {
           const member = memberOf(ctx.workspaceRoot, p.dir)
           const was = asLocked === undefined ? undefined : recorded!.of(p.name)
           if (was !== undefined && was !== digestFor(asLocked!, member)) {
-            names.push(p.name)
+            asNow ??= digest(
+              decode(change.after),
+              new Map([...Object.entries(recorded!.extras), ...extrasOf('after')]),
+            )
+            if (was !== digestFor(asNow, member)) names.push(p.name)
             continue
           }
           const whole = digestFor(before, member) !== digestFor(after, member)

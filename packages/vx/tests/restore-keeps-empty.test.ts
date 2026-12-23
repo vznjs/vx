@@ -10,7 +10,6 @@ import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { afterEach, expect, it } from 'bun:test'
 import { Cache } from '../src/cache/index.js'
-import { forgetPlaceholder, notePlaceholder } from '../src/util/index.js'
 
 const made: string[] = []
 afterEach(async () => {
@@ -21,7 +20,7 @@ for (const [kind, big] of [
   ['an inline entry', 0],
   ['a stored archive', 256 * 1024],
 ] as const) {
-  it(`a restore of ${kind} keeps an empty output that stands, never a placeholder`, async () => {
+  it(`a restore of ${kind} keeps an empty output that stands`, async () => {
     const root = mkdtempSync(path.join(os.tmpdir(), 'vx-keep-empty-'))
     made.push(root)
     const cache = new Cache(path.join(root, 'cache'))
@@ -44,16 +43,6 @@ for (const [kind, big] of [
       await cache.restoreOutputs('h', proj)
       expect(lstatSync(other).isFile()).toBe(true)
       expect(lstatSync(empty).ino).toBe(before)
-      // A write grant's placeholder kept in place would read as vx's own
-      // empty file and be swept after a remote task: it is written anew.
-      await rm(other)
-      notePlaceholder(empty, lstatSync(empty).mtimeMs)
-      try {
-        await cache.restoreOutputs('h', proj)
-        expect(lstatSync(empty).ino).not.toBe(before)
-      } finally {
-        forgetPlaceholder(empty)
-      }
     } finally {
       cache.close()
     }

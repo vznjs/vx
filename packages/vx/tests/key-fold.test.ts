@@ -50,7 +50,7 @@ describe('the key fold (item 691)', () => {
     try {
       const captured: Array<{ kind: string; name: string; hash: string }> = []
       const key = await cache.key(input(captured))
-      expect(key).toBe('bc5039dc2f5c502e')
+      expect(key).toBe('808d5446b4bcbba2')
       // A value-bearing row is a digest under the store's salt (L-4); the
       // Cache-less fold below pins its unsalted default byte for byte.
       const db = indexDb(cache)
@@ -61,7 +61,7 @@ describe('the key fold (item 691)', () => {
       ).value
       const salted = (v: string): string => xxh3hex(`${salt}\0${v}`)
       expect(captured.map((c) => `${c.kind} ${c.name} ${c.hash}`)).toEqual([
-        'format cache-version vx-cache-v57',
+        'format cache-version vx-cache-v58',
         'format vx-version 0.0.0',
         'config config cfg0123456789abc',
         `forward argv ${salted(JSON.stringify(['--watch', 'x y']))}`,
@@ -96,7 +96,7 @@ describe('the key fold (item 691)', () => {
       },
       (f) => relPosix(root, f),
     )
-    expect(key).toBe('bc5039dc2f5c502e')
+    expect(key).toBe('808d5446b4bcbba2')
     expect(asked).toEqual(['a.ts'])
     expect(
       captured

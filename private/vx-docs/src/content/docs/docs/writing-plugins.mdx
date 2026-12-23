@@ -478,7 +478,9 @@ export function release(name: string): VxPlugin {
 
 Its `ctx` has `projects`: every project's `name` and `dir`.
 
-A run is refused with "run `vx lock`" once your digests differ from the recorded ones. For a real lockfile, let `lockfileClaim` from `@vzn/vx` write these fields: you give it a parser, and it remembers what it read.
+A run is refused with "run `vx lock`" once your digests differ from the recorded ones.
+
+For a real lockfile, let `lockfileClaim` from `@vzn/vx` write these fields: you give it a parser, and it remembers what it read.
 
 **`schedule(nodes, ctx)`** returns a map of task id to weight, or `undefined` to keep vx's order. vx asks once, after local hits are known, only when a task will start. A later plugin's weight wins.
 
@@ -967,6 +969,9 @@ vx asks `executor(ctx)` once per run. Per task, the first executor whose `accept
 | `inputs`, `cacheKey` | a cached task's resolved inputs and key, to ship it |
 | `unsaved`, `refresh` | vx saves no entry this time; cache reads are off (`--force`) |
 | `remoteOnly`, `download` | `exec.remote: 'only'`; whether outputs must land now (`eager`, `deferred`, `trailing`) |
+| `keepOutputs` | `outputs.clean: false`: leave what an earlier run left under the outputs |
+| `committedOutputs` | outputs git tracks that an earlier build changed, with the git blob to write back first |
+| `rewrites` | the task's `inputs.stability.strategy`, when it is not `'immutable'` |
 | `platform`, `worker` | the platform and worker type to run on |
 | `sandbox` | the sandbox to enforce, for a `sandbox` executor |
 | `servers` | persistent dependencies to start first, for a `servers` executor |
@@ -977,9 +982,15 @@ vx asks `executor(ctx)` once per run. Per task, the first executor whose `accept
 | `exitCode`, `durationMs`, `stdout`, `stderr` | what the command did |
 | `violations` | sandbox denials; `[]` when unsandboxed |
 | `outputs` | where they are: `disk` (default), `deferred` with `materialize()`, or `trailing` with `landed` |
+| `outputsMissing` | for `remote`: the declared outputs that matched nothing after exit 0. vx fails the task and names them |
+| `outputsMissingFacts` | why they matched nothing, as the disk where it ran shows it |
 | `changed` | files the command changed where it ran, which this disk cannot see |
+| `replayed` | nothing ran: the result came from the executor's own store. `ranMs` is how long the command once took |
+| `deadServers` | for `servers`: each server that failed where it ran, as `{ taskId, exitCode, began }` |
 | `where`, `machine` | which machine ran it, and its `cores`, `memoryBytes` and `cpuShare` |
 | `queuedMs` | how long it held the task before a machine took it (a worker's warm-up, or room on one): vx counts it as queue time, not run time |
+
+A `remote` executor checks the outputs itself: after exit 0, return each declared output that matched nothing in `outputsMissing`. Without it, a build that wrote nothing passes.
 
 `distribution` hooks, each optional:
 

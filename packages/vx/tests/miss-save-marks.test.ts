@@ -133,7 +133,7 @@ describe('a miss marks what it wrote for the rest of the run', () => {
 })
 
 it(
-  'the run-end snapshot of a task with workspace outputs too counts only its project rows',
+  'the run-end snapshot of a task with workspace outputs too records its folders on both sides',
   async () => {
     await addProject(root, 'gen', {
       files: { 'src/a.txt': 'a' },
@@ -151,9 +151,8 @@ it(
       const { hash } = indexDb(c).query("SELECT hash FROM entries WHERE task = 'build'").get() as {
         hash: string
       }
-      expect((c.memo.loadOutputDirsBatch([hash]).get(hash) ?? []).map((r) => r.path)).toEqual([
-        'dist',
-      ])
+      const dirs = (c.memo.loadOutputDirsBatch([hash]).get(hash) ?? []).map((r) => r.path)
+      expect(dirs.sort()).toEqual(['dist', 'workspace-outputs/shared'])
     } finally {
       c.close()
     }

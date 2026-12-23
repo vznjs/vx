@@ -1,10 +1,11 @@
+import { closeSync, openSync, writeFileSync } from 'node:fs'
 import { mkdtemp, rm, symlink } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import { runCommand } from '../src/exec/runner.js'
 import * as spawnOffModule from '../src/exec/spawn-off.js'
-import { primeSpares, spareScript } from '../src/exec/warm-shell.js'
+import { primeSpares, spareScript, WAIT } from '../src/exec/warm-shell.js'
 
 const linux = process.platform === 'linux'
 
@@ -125,6 +126,31 @@ describe.skipIf(!linux)('a task runs in a shell started before it', () => {
         }
         expect(run(script, {})).toBe(run(probe, taskEnv))
       }
+    },
+  )
+
+  // bash counts an `eval`'s lines on from its own: line 1 was named line 3.
+  it.each(['dash', 'bash'].filter((s) => Bun.which(s) !== null))(
+    'numbers the lines of a command of several as sh -c does (%s)',
+    (shell) => {
+      const probe = 'vx_no_such_cmd\nvx_nor_this\necho $LINENO'
+      const taskEnv = { PATH: env.PATH, TWO: 'a\nb' }
+      const file = path.join(cwd, 'script')
+      writeFileSync(file, spareScript('/', taskEnv, probe)!)
+      const run = (cmd: string, e: Record<string, string>): string => {
+        const fd = openSync(file, 'r')
+        const r = Bun.spawnSync([Bun.which(shell)!, '-c', cmd], {
+          argv0: 'sh',
+          cwd: '/',
+          env: e,
+          stdio: ['ignore', 'pipe', 'pipe', fd],
+        })
+        closeSync(fd)
+        return (r.stdout!.toString() + r.stderr!.toString()).replaceAll('eval: ', '')
+      }
+      const fresh = run(probe, taskEnv)
+      expect(fresh).toContain('1: vx_no_such_cmd')
+      expect(run(WAIT, {})).toBe(fresh)
     },
   )
 

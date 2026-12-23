@@ -41,6 +41,14 @@ describe('taintTracker — which tasks build on a seed', () => {
     expect(t.judge(node('d'), [from('a', 'success')])).toBe(true)
   })
 
+  // A group is settled in place and asked for no cause of its own: the task
+  // behind it was put down to the group, and `vx watch` ran it on every save.
+  it('the cause behind a group is the seed below it', () => {
+    const t = taintTracker(new Set(['a']), graph({ a: [], g: ['a'], h: ['g'], b: ['h'] }))
+    for (const id of ['a', 'g', 'h']) t.settled(from(id, 'success'))
+    expect(t.cause(node('b'), [from('h', 'success')])).toBe('a')
+  })
+
   // C-1: a restore-tier hit dispatches before its deps settle and sees a
   // hole where the seed will be. Its dependent asked the verdict that hole
   // gave, heard "clean", and saved the partial tree on its healthy key.

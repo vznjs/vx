@@ -39,8 +39,10 @@ let off = false
 // dash reads the script through its own descriptor, opened on /dev/fd/3 and
 // closed on exec; the script's `exec 3<&-` closes 3, so the task inherits none.
 // bash names the file it sources in every error (`/dev/fd/3: line 18: …`), so
-// it evaluates what it read instead.
-const WAIT = 'if [ -n "$BASH_VERSION" ]; then eval "$(</dev/fd/3)"; else . /dev/fd/3; fi'
+// it evaluates what it read instead. The command is run from here, by an `eval`
+// of its own: bash numbers its lines on from those of every `eval` around it.
+export const WAIT =
+  'if [ -n "$BASH_VERSION" ]; then eval "$(</dev/fd/3)"; else . /dev/fd/3; fi; eval "$__vx"'
 
 function start(): Spare | undefined {
   const fds = heldPipe()
@@ -175,10 +177,9 @@ const SHELL_SET = new Set([
  * The script a spare runs as the task: its directory by its physical path,
  * as a fresh shell's PWD names it (127 when it is gone, as a spawn into it
  * fails; the OLDPWD `cd` sets is not the task's), its env, then `command`
- * through `eval`, which numbers the command's lines from 1 as `sh -c` does
- * (sourced after the script's own lines, sh's "not found" named line 3 +
- * the env's size). All on one line: bash counts on from the `eval`'s own. Undefined when an env name is one sh cannot export or
- * sets itself: that task spawns fresh.
+ * in a variable, which `WAIT` runs with its lines numbered from 1 as `sh -c`
+ * does. Undefined when an env name is one sh cannot export or sets itself:
+ * that task spawns fresh.
  */
 export function spareScript(
   cwd: string,
@@ -195,7 +196,7 @@ export function spareScript(
     if (!NAME.test(k) || SHELL_SET.has(k)) return undefined
     out += `export ${k}=${quote(v)}; `
   }
-  out += `eval ${quote(command)}\n`
+  out += `__vx=${quote(command)}\n`
   return Buffer.byteLength(out) > SCRIPT_BYTES ? undefined : out
 }
 

@@ -10,6 +10,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { lookup } from 'node:dns/promises'
 import { BlockList, isIP, isIPv6, type Socket } from 'node:net'
 import { networkInterfaces } from 'node:os'
+import { machineProxy } from './machine-proxy.js'
 
 /** The deep modules of the runtime the front is built from: its own proxy code, not a copy. */
 async function loadProxyParts() {
@@ -50,14 +51,18 @@ export async function startTaskProxy(opts: {
   /** The run's proxy: its port and the session token both legs carry. */
   runProxyPort: number
   token: string
-  /** The run's proxy hands names on to a proxy of its own, which resolves them. */
-  throughProxy: boolean
   /** The task's attribution key (`srt.<encodedCommand>`'s suffix). */
   encodedCommand: string
   /** A refusal this front made, in the runtime's own record form. */
   refused(line: string): void
 }): Promise<TaskProxy & { port: number | undefined }> {
   const { http, socks, mux, pattern, parent, address } = await loadProxyParts()
+  /** The proxy this machine reaches the network through, as the run's proxy reads it. */
+  const beyond = parent.resolveParentProxy(machineProxy())
+  const resolvedBeyond = (host: string, isHttps: boolean): boolean =>
+    beyond !== undefined &&
+    !parent.shouldBypassParentProxy(beyond, host) &&
+    parent.selectParentProxyUrl(beyond, { isHttps }) !== undefined
   /** A host this front dials on this machine itself: loopback, or the unspecified address, which reaches it too. */
   const local = (h: string): boolean =>
     address.isLoopbackName(h) ||
@@ -88,7 +93,8 @@ export async function startTaskProxy(opts: {
     }
     return at
   }
-  const filter = async (port: number, host: string): Promise<boolean> => {
+  /** `plain`: an http:// request, which a machine with only HTTPS_PROXY sends past that proxy. */
+  const filter = async (port: number, host: string, plain = false): Promise<boolean> => {
     const deny = (reason: string) => {
       opts.refused(`deny network-outbound ${host}:${port} (${reason})`)
       return false
@@ -104,7 +110,8 @@ export async function startTaskProxy(opts: {
       // The run's proxy refuses a name that leads to this machine (`/etc/hosts`,
       // GitHub's relay for its own API) unless the address is listed too, and
       // says only that it did: the fix line named the entry the task had.
-      if (local(canonical) || isIP(canonical) !== 0 || opts.throughProxy) return true
+      if (local(canonical) || isIP(canonical) !== 0 || resolvedBeyond(canonical, !plain))
+        return true
       const at = await leadsHere(canonical)
       if (at === undefined || allows(at, port)) return true
       return deny(`resolved to ${isIPv6(at) ? `[${at}]` : at}:${port}, an address of this machine`)
@@ -125,10 +132,15 @@ export async function startTaskProxy(opts: {
     httpsUrl: up,
     noProxy: { all: false, suffixes: [], cidr: new BlockList() },
   }
+  // A socket file is this task's alone, so it needs no token: a client that sends
+  // none (Java's HttpClient, rsync) got a 407. A localhost port is anyone's.
+  const asked = opts.endpoint === 0 ? { proxyAuthToken: opts.token } : {}
   const httpServer = http.createHttpProxyServer({
-    filter: (port: number, host: string) => filter(port, host),
+    // A CONNECT hands a way to explain a refusal; a plain request hands none.
+    filter: (port: number, host: string, _s: unknown, _c: unknown, explain?: unknown) =>
+      filter(port, host, explain === undefined),
     parentProxy,
-    proxyAuthToken: opts.token,
+    ...asked,
   })
   // Node's limit ends an upload of over 5 minutes; the server behind has its own.
   httpServer.requestTimeout = 0
@@ -150,7 +162,7 @@ export async function startTaskProxy(opts: {
   const socksServer = socks.createSocksProxyServer({
     filter: (port: number, host: string) => filter(port, host),
     parentProxy,
-    proxyAuthToken: opts.token,
+    ...asked,
   })
   const front = mux.createMuxProxyServer({
     httpServer,

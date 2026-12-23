@@ -36,7 +36,7 @@ import {
   type RunContext,
   type TaskBucket,
 } from './summary.js'
-import { isGroupTask, isKeyFailed } from '../graph/index.js'
+import { isGroupTask, isKeyFailed, isStarting } from '../graph/index.js'
 import {
   appendTail,
   createTail,
@@ -49,6 +49,7 @@ import {
   noteWrite,
   ProcessSecrets,
   relPosix,
+  runTime,
 } from '../util/index.js'
 import * as ui from '../ui/index.js'
 import {
@@ -66,7 +67,6 @@ import {
   type StatusStream,
 } from '../ui/index.js'
 import { isCacheHit } from '../graph/index.js'
-import { runTime } from '../exec/index.js'
 import { outcomeLabel, outcomeWord, ranNoCache } from './events.js'
 import type { BlockedTask, Forecast } from './forecast.js'
 
@@ -1248,7 +1248,7 @@ export function defaultLogger(
     if (outcome.status === 'aborted') {
       if (!isGroupTask(node)) {
         if (neverStarted(outcome)) notRun++
-        else stopped++
+        else if (!isStarting(outcome)) stopped++
       }
       freeSlot(node.id)
       refresh(true)

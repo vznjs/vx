@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { FILE_HASH_RACY_MS, clockOffset, onClockNow, racyWindowMs } from '../memo/index.js'
 import { filesBehind } from '../cache/index.js'
-import { commandWindows, isPlaceholder, type CommandWindows } from '../orchestrator/index.js'
+import { commandWindows, type CommandWindows } from '../orchestrator/index.js'
 import { printable, xxh3 } from '../util/index.js'
 import * as ui from '../ui/index.js'
 import { gitIgnored, gitSpeller, gitTracks } from './watch-filter.js'
@@ -292,6 +292,22 @@ export class ChangeJudge {
     if (!this.lastState.has(abs)) this.lastState.set(abs, settledState(abs))
   }
 
+  /** Whether this loop has a state of `abs`. */
+  saw(abs: string): boolean {
+    return this.lastState.has(abs)
+  }
+
+  /** `abs` moved under the initial run and stands as before: a run that moves it again ends the chain (`drifted`). */
+  putBack(abs: string): void {
+    this.driftedLast.add(abs)
+  }
+
+  /** Whether `abs` stands otherwise than this loop last saw it; false for one it has not seen. */
+  moved(abs: string): boolean {
+    const was = this.lastState.get(abs)
+    return was !== undefined && was !== settledState(abs)
+  }
+
   /**
    * An event on `abs`. A write that lands after the judgement that started
    * a cycle and before its run ends, where no command of the run may write
@@ -312,7 +328,7 @@ export class ChangeJudge {
    */
   sawEvent(abs: string): void {
     const c = this.cycle
-    if (c === undefined || isPlaceholder(abs)) return
+    if (c === undefined) return
     let t: number
     try {
       t = fs.lstatSync(abs).ctimeMs
@@ -668,7 +684,6 @@ export class ChangeJudge {
     const changed: string[] = []
     for (const [p, l] of this.pending) {
       if (ignored.has(p) && !editForUncached(p)) continue
-      if (isPlaceholder(p)) continue
       if (this.sameState(p, ignored.has(p), spell)) continue
       changed.push(p)
       if (!fs.existsSync(p)) {
@@ -700,7 +715,6 @@ export class ChangeJudge {
         // Not the failed run's own writes, nor a held server's log: each
         // retried the same failure, unheard, every window.
         if (
-          !isPlaceholder(p) &&
           path.basename(p) !== WATCH_PROBE &&
           (firstAbs === undefined || p < firstAbs) &&
           !this.writtenBy(this.failed, p)

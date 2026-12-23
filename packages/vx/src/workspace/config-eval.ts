@@ -44,7 +44,7 @@ import {
   UserError,
 } from '../util/index.js'
 import { nonJsonMessage, nonJsonPaths, type NonJsonValue } from './json-data.js'
-import { changedExports, exportState } from './module-state.js'
+import { changedExports, exportState, undoTo } from './module-state.js'
 
 /** Why a config's `process.exit` throws, on both load paths. */
 export const CONFIG_EXIT = 'a config exports its object; it cannot end the run'
@@ -85,6 +85,8 @@ const WORKER_SRC = `
 const nonJsonPaths = ${nonJsonPaths.toString()}
 const exportState = ${exportState.toString()}
 const changedExports = ${changedExports.toString()}
+const undoTo = ${undoTo.toString()}
+let shared
 // The parent's stdout is a verb's JSON, and a config printing on a repeat
 // load wrote into it: the parent's own redirect covers the parent thread
 // only (D-64). This worker only evaluates configs, so every route to fd 1
@@ -182,12 +184,25 @@ self.onmessage = async (e) => {
   }
   // Asked which shared modules this config changes: each is imported
   // first, so its state before the config's own code runs is known.
-  const modules = []
-  for (const m of e.data.modules ?? []) {
+  const modules = shared?.modules ?? []
+  if (shared === undefined)
+    for (const m of e.data.modules ?? []) {
+      try {
+        const ns = await import(m)
+        modules.push([m, ns, exportState(ns, e.data.classes)])
+      } catch {}
+    }
+  if (e.data.undo) shared ??= { modules, undo: undoTo(modules.map(([, , state]) => state)) }
+  // Whether the next config finds the modules as this one did.
+  const undone = () => {
+    if (!e.data.undo) return undefined
+    if (shared.undo === undefined) return false
     try {
-      const ns = await import(m)
-      modules.push([m, ns, exportState(ns, e.data.classes)])
-    } catch {}
+      shared.undo()
+      return movedIn('own').length === 0 && movedIn('kept').length === 0
+    } catch {
+      return false
+    }
   }
   const movedIn = (part) =>
     modules
@@ -220,6 +235,7 @@ self.onmessage = async (e) => {
       changed: report,
       modules: movedIn('own'),
       kept: movedIn('kept'),
+      clean: undone(),
     })
   } catch (thrown) {
     // Two syntax errors arrive as one AggregateError, whose own message
@@ -556,18 +572,32 @@ export async function modulesChangedBy(
 }
 
 /**
- * What `configPath` evaluates to alone, as JSON, in a worker of its own, and
- * which of `modules` it changes only inside an object of a package's class.
- * `json` is undefined where it does not evaluate alone.
+ * What each of `configPaths` evaluates to alone, as JSON, and which of
+ * `modules` it changes only inside an object of a package's class. `json` is
+ * undefined where it does not evaluate alone. One worker takes them in turn,
+ * the modules put back after each; what cannot be put back costs a new one.
  */
 export async function evaluateAlone(
-  configPath: string,
+  configPaths: readonly string[],
   modules: readonly string[],
   /** `exportState`'s. */
   classes: readonly string[],
-): Promise<{ json: string | undefined; kept: readonly string[] }> {
-  const { json, kept } = await blame(configPath, { modules, classes })
-  return { json: json ?? undefined, kept: kept ?? [] }
+): Promise<Array<{ json: string | undefined; kept: readonly string[] }>> {
+  const out: Array<{ json: string | undefined; kept: readonly string[] }> = []
+  let w: Worker | undefined
+  try {
+    for (const configPath of configPaths) {
+      w ??= new Worker(WORKER_URL)
+      const { json, kept, clean } = await blame(configPath, { modules, classes, undo: true }, w)
+      out.push({ json: json ?? undefined, kept: kept ?? [] })
+      if (clean === true) continue
+      w.terminate()
+      w = undefined
+    }
+  } finally {
+    w?.terminate()
+  }
+  return out
 }
 
 interface Blame {
@@ -575,13 +605,15 @@ interface Blame {
   modules?: string[]
   kept?: string[]
   json?: string | null
+  clean?: boolean
 }
 
 async function blame(
   configPath: string,
-  ask: { blame?: true; modules?: readonly string[]; classes?: readonly string[] },
+  ask: { blame?: true; modules?: readonly string[]; classes?: readonly string[]; undo?: true },
+  shared?: Worker,
 ): Promise<Blame> {
-  const w = new Worker(WORKER_URL)
+  const w = shared ?? new Worker(WORKER_URL)
   try {
     return await new Promise((resolve) => {
       const timer = setTimeout(() => resolve({}), evalBudgetMs())
@@ -597,6 +629,6 @@ async function blame(
       w.postMessage({ id: 0, path: path.resolve(configPath), env: { ...process.env }, ...ask })
     })
   } finally {
-    w.terminate()
+    if (shared === undefined) w.terminate()
   }
 }

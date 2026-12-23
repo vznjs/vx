@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url'
 import { afterAll, describe, expect, it } from 'bun:test'
 import { definePlugin } from '../src/index.js'
 import { askedCore, skewNote } from '../src/workspace/plugin-skew.js'
-import { pluginFailure } from '../src/orchestrator/plugin-host.js'
+import { pluginFailure, sandboxOf } from '../src/orchestrator/plugin-host.js'
 import { loadWorkspaceConfig } from '../src/workspace/index.js'
 import { PLUGIN_IMPORT, pluginOrigin, pluginSource, testPlugin } from './helpers/plugin.js'
 
@@ -198,6 +198,40 @@ describe('a plugin that asks for another core', () => {
     expect(skewNote(plugin.name, '0.0.650')).toBe('')
     expect(skewNote(plugin.name, '0.0.0')).toBe('')
     expect(skewNote('@acme/unknown', '0.0.665')).toBe('')
+  })
+
+  // Raised without the sandbox plugin, core's own error said "internal error
+  // … stagePutBack is not a function" for every sandboxed task.
+  it('rides a bug of a sandbox plugin of another release', async () => {
+    askedCore.set('@vzn/vx-sandbox', { version: '0.0.670', range: '*' })
+    try {
+      const fails = (err: Error) => ({
+        name: '@vzn/vx-sandbox',
+        sandbox: {
+          runSandboxed: () => Promise.reject(err),
+          taskTmpRoot: () => {
+            throw err
+          },
+        },
+      })
+      const run = (err: Error, core: string): Promise<string> =>
+        (sandboxOf([fails(err) as never], core)!.runSandboxed as () => Promise<never>)().catch(
+          (e: Error) => e.message,
+        )
+      const bug = new TypeError('stagePutBack is not a function')
+      const said =
+        /^plugin '@vzn\/vx-sandbox' failed in sandbox: stagePutBack is not a function.* — @vzn\/vx-sandbox 0\.0\.670 runs under vx 0\.0\.671: `vx upgrade` moves them together$/
+      expect(await run(bug, '0.0.671')).toMatch(said)
+      expect(() =>
+        (
+          sandboxOf([fails(bug) as never], '0.0.671') as never as { taskTmpRoot(): void }
+        ).taskTmpRoot(),
+      ).toThrow(said)
+      // CONTROL: the same release is handed over as it is, a bug its own.
+      expect(await run(bug, '0.0.670')).toBe(bug.message)
+    } finally {
+      askedCore.delete('@vzn/vx-sandbox')
+    }
   })
 
   it('rides a plugin bug, never its own refusal', () => {

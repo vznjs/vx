@@ -34,9 +34,11 @@ export {
   type TaskInputComponent,
   type TaskInputRow,
   hashFileSeen,
+  linkedHasher,
   hashFilesOf,
   type SchemaReset,
   storedLog,
+  doubtedSinceBoot,
   taskEntryHashes,
   vxCacheEntries,
   makeIgnoredCacheDir,
@@ -47,7 +49,9 @@ export {
   behindLink,
   filesBehind,
   linkHops,
+  type LinkedHasher,
   type Reached,
+  readLinksOnce,
   setLinkBounds,
   workspaceSpelling,
 } from './linked-inputs.js'
@@ -58,6 +62,8 @@ export {
   listAhead,
   withDirReads,
   type InputListing,
+  SharedLooks,
+  throughLooks,
   cleanOutputs,
   deferRemovals,
   committedFiles,
@@ -99,6 +105,7 @@ export {
   type OutputStamp,
   stampOf,
   setLinkedOutputClash,
+  workspaceReadsAt,
 } from './inputs.js'
 export {
   GitFilesCache,
@@ -115,6 +122,8 @@ export {
   type LazyGitEnumeration,
   type GitEnumeration,
   type BlobSizeMemo,
+  indexOids,
+  writtenByGit,
   writeIndexBlobs,
 } from './git-inputs.js'
 export {

@@ -3,7 +3,7 @@
 // ownership moves to the run's registry, and this is the one place that
 // decides which of them outlive the graph and how the rest go down.
 
-import { isGroupTask, type TaskNode, type TaskOutcome } from '../graph/index.js'
+import { type FailedOutcome, isGroupTask, type TaskNode, type TaskOutcome } from '../graph/index.js'
 import { killGraceMs, statOrAbsent } from '../util/index.js'
 import {
   holdGroups,
@@ -56,6 +56,12 @@ export function selectKeepAlive(
     out.children.push(child)
   }
   return out
+}
+
+/** Whether the run asks for a server it would keep up in the foreground. */
+export function asksForServer(nodes: ReadonlyMap<string, TaskNode>): boolean {
+  const isServer = (id: string): boolean => nodes.get(id)?.config.exec?.persistent !== undefined
+  return [...keptServers(nodes, isServer)].some(isServer)
 }
 
 /** The servers and groups `selectKeepAlive` keeps in the foreground: the requested ones and what they stand on. */
@@ -588,7 +594,11 @@ export interface Boot {
   ready: Promise<void>
   /** Says once, through `warn`, that readiness is slow, unless `stopped` by then. */
   notice(warn: (line: string) => void, stopped: () => boolean): void
+  /** What `ready`'s rejection makes of the task, once its reason is printed under its output. */
+  failed(err: unknown): Promise<NotReady>
 }
+
+export type NotReady = Pick<FailedOutcome, 'exitCode' | 'notReady' | 'failedOutput'>
 
 /**
  * The servers spawned and not yet ready, with the wait for it: a stop that
@@ -597,14 +607,31 @@ export interface Boot {
  */
 export const starting = new WeakMap<Child, Boot>()
 
-const liveTimes = new WeakMap<Child, { liveMs: () => number; output: () => string }>()
+/** The ones a later run waits on: its task says why one never got ready, so no exit line does. */
+export const awaited = new WeakSet<Child>()
+
+/**
+ * The interactive tasks that ran before an interactive server took the
+ * terminal, by their outcome then. While the server holds it, a later run asks
+ * none of them again: both would read the same keys.
+ */
+export const askedBefore = new WeakMap<Child, ReadonlyMap<string, TaskOutcome>>()
+
+interface Lived {
+  liveMs: () => number
+  output: () => string
+  /** The output while it still runs: what a mask holds back stays held. */
+  soFar: () => string
+}
+
+const liveTimes = new WeakMap<Child, Lived>()
 
 /**
  * How to time `child` if it dies on its own: from its spawn to its exit
  * (`PersistentSpawn.liveMs`), and what it wrote by then (`failedOutput`).
  */
-export function timeServer(child: Child, liveMs: () => number, output: () => string): void {
-  liveTimes.set(child, { liveMs, output })
+export function timeServer(child: Child, lived: Lived): void {
+  liveTimes.set(child, lived)
 }
 
 /**
@@ -618,7 +645,7 @@ export function forgetServer(child: Child): void {
   liveTimes.delete(child)
 }
 
-export function livedOf(child: Child): { output: () => string } | undefined {
+export function livedOf(child: Child): Lived | undefined {
   return liveTimes.get(child)
 }
 

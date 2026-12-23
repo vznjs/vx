@@ -104,6 +104,7 @@ export interface CacheLayer {
   key(input: CacheKeyInput): Promise<string>
   get(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
   getSaved?(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null> // past the read policy: an entry this run's agent saved; a failed download asked again (savedDownloadBudgetMs)
+  getGivenUp?(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null> // the entry whose pull was given up for running the task
   getMany?(
     hashes: readonly string[],
     ctx?: (hash: string) => CacheGetContext, // each hash's get context: an unindexed artifact is adopted
@@ -139,14 +140,25 @@ export interface TaskMemo {
   loadOutputFilesBatch(hashes: readonly string[]): Map<string, OutputFileRow[]>
   stampedRowsOf?(hash: string): readonly OutputFileRow[] | undefined // as this process last stamped them: no query
   foldedStamps?(files: readonly StampProbe[]): Set<string> // each of files (`rel\0ino:ctime`) a stamp holds under an entry whose key folded the file's OID: bytes vx left under git's version (one scan, once a run)
-  isOutputsCurrent(projectDir: string, expected: readonly OutputFileRow[]): boolean
+  // `workspaceRoot`: where a row or prefix under `workspace-outputs/` anchors.
+  isOutputsCurrent(
+    projectDir: string,
+    expected: readonly OutputFileRow[],
+    workspaceRoot?: string,
+  ): boolean
   recordOutputDirs?(
     hash: string,
     projectDir: string,
     prefixes: readonly string[],
     holds?: (files: readonly string[]) => boolean,
+    workspaceRoot?: string,
   ): Promise<void>
-  recordOutputStamps?(hash: string, projectDir: string, workspaceRoot: string): void
+  // A promise where it must read the files (`timesMayMove`).
+  recordOutputStamps?(
+    hash: string,
+    projectDir: string,
+    workspaceRoot: string,
+  ): Promise<void> | undefined
   settleResaved?(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined // memo.md
   stampUnstored?(
     hash: string,
@@ -155,9 +167,13 @@ export interface TaskMemo {
     taken: ReadonlyMap<string, Stats>,
     wsTaken: ReadonlyMap<string, Stats>,
     racyKept?: boolean,
-  ): void // local writes off, or an uncached task: stamp in memory only
+  ): Promise<void> | undefined // local writes off, or an uncached task: stamp in memory only
   loadOutputDirsBatch?(hashes: readonly string[]): Map<string, OutputDirRow[]>
-  outputDirsCurrent?(projectDir: string, rows: readonly OutputDirRow[]): boolean
+  outputDirsCurrent?(
+    projectDir: string,
+    rows: readonly OutputDirRow[],
+    workspaceRoot?: string,
+  ): boolean
 }
 
 export type SaveArgs = {
@@ -188,6 +204,7 @@ export class CorruptArtifactError extends Error {
 export interface RemoteTraffic {
   inFlight: number
   readonly keys: Map<string, RemoteKeyTraffic>
+  readonly saves: Map<string, boolean> // whether a remote has each save sent: false where one was off
 }
 
 // `memo.hashFile(file)`, and `seen` told the ctime of the stat the digest
@@ -199,6 +216,10 @@ export function hashFileSeen(
   file: string,
   seen: (ctimeMs: number) => void,
 ): Promise<string>
+
+// The hasher `behindLink` takes, over `memo`: a digest and its file's stamp
+// from one stat, for the link a re-check follows again.
+export function linkedHasher(memo: TaskMemo): LinkedHasher
 
 // Each of `files` by `memo.hashFile`'s answer, with one memo query for
 // them all when the memo is core's own (`hashFiles`); any other memo is
@@ -227,10 +248,16 @@ export function workspaceSpelling(link: string, abs: string): string | undefined
 // and asks when each file and link hop `reached` collects was last written.
 export function behindLink(
   link: string,
-  hashFile: (file: string) => Promise<string>,
+  hashFile: LinkedHasher,
   taskId?: string,
   reached?: Reached,
 ): Promise<string>
+
+// A file's digest; `seen` is told the stamp of the stat behind it.
+export type LinkedHasher = (
+  file: string,
+  seen?: (ctimeMs: number, dev: number) => void,
+) => Promise<string>
 
 // Each path behindLink read, with its stamp taken before the read.
 export type Reached = Map<string, { readonly ctimeMs: number; readonly dev: number }>
@@ -247,6 +274,11 @@ export function setLinkBounds(
   projects: readonly { name: string; dir: string }[],
   task: (id: string) => { projectDir: string; deps: readonly string[] } | undefined,
 ): void
+
+// Until the returned function is called, keys read a folder or file behind
+// links once for the workspace: around a run's up-front keys and a plan,
+// before anything of the run writes.
+export function readLinksOnce(workspaceRoot: string): () => void
 
 export class Cache implements CacheLayer {
   // repoDir: where the file hasher asks git for the object format — the
@@ -359,7 +391,7 @@ export interface CacheStats {
 // an unchanged key, or when the container changes); SCHEMA_VERSION
 // gates the SQLite schema, and a bump drops every table — which is why
 // the first run after one says so and names `vx cache clean`.
-export const CACHE_VERSION = 'vx-cache-v57' // key-fold.ts
+export const CACHE_VERSION = 'vx-cache-v58' // key-fold.ts
 // An input gone between its listing and its hash folds as this, never an
 // identity a file has (A-55); absentOr maps ENOENT/ENOTDIR to it.
 export const ABSENT_INPUT = 'absent' // key-fold.ts
@@ -380,7 +412,13 @@ export function indexError(cache: Cache, err: unknown): unknown
 // Wait until no other connection has `<storeDir>/store.db` open (a run in
 // any checkout holds it from its run lock to its end; WAL connections keep a shared lock),
 // then hold it alone until the release. Nothing to hold without the file.
+// `forMs`: undefined once it could not hold it that long.
 export function holdStore(storeDir: string, log: (line: string) => void): Promise<() => void>
+export function holdStore(
+  storeDir: string,
+  log: (line: string) => void,
+  forMs: number,
+): Promise<(() => void) | undefined>
 // A cache directory with no store (`--cache-dir`, `cache.dir`, `VX_CACHE_DIR`),
 // which workspaces may share: a run holds `<dir>/cache.lock` shared from
 // before its cache opens to its end, `vx cache clean` exclusive; each waits
@@ -403,6 +441,7 @@ export function flushMemos(cache: Cache): void
 // An entry_stdout row's log, its zstd frame decoded (v52); null reads as ''.
 // `vx last --log` reads the row itself.
 export function storedLog(blob: Uint8Array | null): string
+export function doubtedSinceBoot(layer: CacheLayer): ((ctimeMs: number) => boolean) | undefined // whether a file of that ctime may have lost its bytes to a power cut (a kept output's then starts clean)
 export function taskEntryHashes(layer: CacheLayer, taskId: string): string[] // every entry this machine holds for the task (an additive miss reads their rows)
 // What vx wrote in a cache dir (index, artifacts, run history, its `*`
 // ignore): all a clear of a dir the user named may delete (item 968).
@@ -831,8 +870,8 @@ Outputs` additionally refuses when the archive cannot produce an output
 
 ### `CACHE_VERSION` / `SCHEMA_VERSION`
 
-`CACHE_VERSION` is currently `'vx-cache-v57'`; `SCHEMA_VERSION` is
-`'v62'`. Bump `CACHE_VERSION` when:
+`CACHE_VERSION` is currently `'vx-cache-v58'`; `SCHEMA_VERSION` is
+`'v63'`. Bump `CACHE_VERSION` when:
 
 - A new field is added to the cache KEY derivation (folded inside
   `key()`).
@@ -1194,7 +1233,9 @@ local concerns.
   bytes for as long (`endsOnStop`), is a miss, warned by plugin, and the
   task runs here; a body that keeps streaming is never cut. `'0ms'`
   bounds no download. A layer whose server is there names a longer bound
-  for the answer (`answerMs`), read once those 3 s pass. Every other call is awaited: a `put` holds `drainUploads()`, which the
+  for the answer (`answerMs`), read once those 3 s pass. One that says no
+  connection reached its server is not asked for the rest: each task waited
+  the 3 s in turn. Every other call is awaited: a `put` holds `drainUploads()`, which the
   run awaits before it closes, unless the run was stopped; a plugin's
   call that never settles is marked as its hook (`cache <method>`), so a
   run it strands names the plugin. The layer bounds its own requests: the
@@ -1285,7 +1326,8 @@ export class RemoteLane {
   failed upload is tallied on the local cache's `uploads`. A key it holds
   is not sent again, unless its download here was a corrupt artifact
   (`distrust`): the re-run's save sends good bytes over the bad ones, its
-  `put` told `replace`. Corrupt is a `CorruptArtifactError` by name, from
+  `put` told `replace`. A key a worker of the run saved is not sent
+  either, read here or not (`savedElsewhere`). Corrupt is a `CorruptArtifactError` by name, from
   core's ingest or the layer's own check of its body (a digest).
 - `ResolvedRemote` is also what a plugin's `ctx.cache` and the run store
   walk (`cache.md`), so all three gate a remote the same way.
@@ -1412,9 +1454,18 @@ export interface InputListing {
   below: (rel: string) => boolean // an entry can match below this directory
   literals: readonly string[]
   holdsNone?: (rel: string) => boolean // no untracked path under this directory is an input (its own outputs, or a `!`)
+  declared?: string // the `workspaceFiles` list, shared by each task with it and no root output
   git?:
-    | Pick<GitFilesCache, 'underIgnoredOutput' | 'knownIgnored' | 'noteIgnored' | 'switchedSince'>
-    | undefined // what the run knows git ignores, and whether it switched branches
+    | Pick<
+        GitFilesCache,
+        | 'underIgnoredOutput'
+        | 'knownIgnored'
+        | 'noteIgnored'
+        | 'knownNew'
+        | 'noteNew'
+        | 'switchedSince'
+      >
+    | undefined // what the run knows git ignores, which new files it named, and whether it switched branches
 }
 
 // An input file that exists now and that `keyFiles` lacks, or undefined.
@@ -1422,12 +1473,13 @@ export function addedInput(
   listings: readonly InputListing[],
   keyFiles: ReadonlySet<string>,
   listedAt: number, // ms epoch the listings are as old as
-  vxOwn?: (abs: string) => boolean, // a path vx put there for a while (a sandbox placeholder): no input
   quick?: boolean, // read only the listed directories that moved: no walk of unlisted ones
+  skip?: (abs: string) => boolean, // a file that counts as no input
 ): string | undefined
 
 // One sweep's folder reads, shared by every addedInput call inside `fn`: each folder stat'd and listed once.
 export interface DirReads {
+  readonly at: number // ms epoch, before the first of them
   readonly stats: Map<string, Stats | undefined>
   readonly entries: Map<string, Dirent[]>
   readonly behind: Map<string, Promise<number>> // what a link leads to → the newest write behind it
@@ -1435,6 +1487,20 @@ export interface DirReads {
 export function dirReads(): DirReads
 export function listAhead(reads: DirReads): void // lists the folders a look stat'd: the next look at one unmoved lists none
 export function withDirReads<T>(reads: DirReads | undefined, fn: () => T): T
+
+// One task's look at another project's folder answers for the next with the same `workspaceFiles`,
+// until `reachedSince` says a command may have written there.
+export class SharedLooks {
+  constructor(reachedSince: (abs: string, since: number) => boolean)
+  // Told of each command as it starts: the next look asks only the folders under `dir` (anywhere when undefined).
+  commandOpened(dir: string | undefined): void
+}
+// `look` (synchronous) through `looks`, for a task of the project in `ownDir`; `skipped`: it left a folder to an earlier one.
+export function throughLooks<T>(
+  looks: SharedLooks,
+  ownDir: string,
+  look: () => T,
+): { found: T; skipped: boolean }
 
 export async function resolveInputs(args: ResolveInputsArgs): Promise<ResolvedInputs>
 // The listings a key is about to ask for, once per partition and off the
@@ -1576,6 +1642,7 @@ export function committedOutputOids(
   workspaceRoot: string, // an inputs.workspaceFiles glob naming the file keeps its bytes too
   files: readonly string[],
   staged: ReadonlyMap<string, string>, // GitFilesCache.stagedOids
+  gone?: boolean, // `files` are the committed ones not on disk
 ): Map<string, string> | undefined
 // `staged`'s paths in order, sorted once a map; those under `base` (ends in a
 // separator) only. A task asks for its own project's, never all of them.
@@ -1647,6 +1714,11 @@ export function stampCommitted(
   committed: (abs: string) => boolean,
 ): Map<string, OutputStamp>
 export function stampOf(file: string): OutputStamp | undefined // undefined when it is not there
+export function workspaceReadsAt(
+  root: string,
+  declared: Iterable<readonly string[]>, // each task's workspaceFiles
+  cache: GitFilesCache,
+): (dir: string) => boolean // whether one may read at, under or above a folder; yes for all with a link among the files read
 export async function cleanOutputPaths(args: {
   projectDir: string
   rels: readonly string[]
@@ -2076,7 +2148,9 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   noteTrackedSorted(scopes: readonly string[], base: string, rels: readonly string[]): void // the enumeration's list, asked by binary search with no set built (the set held a cold run's first wave 19 ms at 38k paths); a set under core.ignorecase
   committedIn(dir: string): (abs: string) => boolean // git tracks it or a gitlink above it, never a link above it: never cleaned (lists an uncovered dir once)
   markWorkspaceOutputsChanged(workspaceRoot: string, relPaths: readonly string[]): void
-  invalidateWorkspacePartition(): void
+  invalidateWorkspacePartition(dir?: string): void // after an uncached command in `dir`: the root's names stand for declarations reaching no such folder
+  noteRootListed(atMs: number | undefined): void // when the root's listing began
+  deleteReached(globs: readonly string[]): void // the partition of each project root outputs may lie in; all of them behind a link
   clear(): void // every partition AND its OIDs and pending marks (a write that reached the workspace)
   oidsFor(projectDir: string): ReadonlyMap<string, string> | undefined // trusted index OIDs by path
   stagedOid(abs: string): string | undefined // what git holds for a tracked file status named changed (`committedOutputOids`)
@@ -2116,10 +2190,12 @@ export class GitFilesCache extends Map<string, readonly string[]> {
 export interface GitEnumeration {
   all: string[] // every path git listed, root-relative
   tracked: readonly string[] // every index path (a submodule as its gitlink), root-relative: never cleaned
+  gitlinks: ReadonlySet<string> // those of tracked that are gitlinks
   scopes: readonly string[] // the pathspecs listed, root-relative
   trusted: Map<string, string> // path → index OID, for the tracked-clean ones
   links: readonly string[] // every tracked symlink, trusted or not: --affected checks what each points to
-  staged: Map<string, string> // path → index OID, for the tracked ones status named changed (no link); folded into filesDigest
+  staged: Map<string, string> // path → index OID, for the tracked ones status named changed; folded into filesDigest
+  filtered: ReadonlySet<string> // those of staged a checkout writes other bytes for than the blob's
   stagedIndex?: { file: string; stamp: string } // the index staged was read from, and its stamp
   flagged: readonly string[] // tracked paths git does not look at on disk (assume-unchanged, skip-worktree)
   dirty: boolean | null
@@ -2155,6 +2231,11 @@ export interface LazyGitEnumeration {
   readonly started: Promise<GitEnumeration> | undefined
 }
 export function lazyGitEnumeration(workspaceRoot: string): LazyGitEnumeration
+export function indexOids(workspaceRoot: string, files: readonly string[]): Map<string, string> // what the index holds now for each absolute path, as stagedOid
+export function writtenByGit(
+  workspaceRoot: string,
+  files: ReadonlyMap<string, string>,
+): Promise<string | undefined> // the first of these (path to the index OID it had) that git itself put on disk, by the inode and ctime its index records
 export function writeIndexBlobs(files: ReadonlyMap<string, string>): void // what git holds for each (absolute path → stagedOid), through the checkout's filters, in place: a miss keyed by it starts there; throws when git cannot
 export function newFilesIgnoredIn(root: string, dirs: readonly string[]): Set<string> // which root-relative dirs git ignores a new file directly in, one check-ignore (`newFilesIgnored`'s probe)
 export function freshProbe(dir: string): string // the path that probe asks for dir: a new file directly in it
@@ -2247,7 +2328,10 @@ the next run's enumeration gives. Dropped at every save, and digested by
 stat alone, the listing was remembered under a token no enumeration that
 trusts an OID names: the restore after a cold vueuse build derived 11 of
 its 12 keys again (2026-11-12). Only an uncached, unsandboxed command
-still drops it (`forgetUndeclaredWrites`), and that listing holds no OID.
+still drops its OIDs (`forgetUndeclaredWrites`). Its names stand for a
+declaration whose folders lie apart from that command's project and took no
+name since the listing (each folder's ctime): listed whole again after each,
+800 packages with an uncached test ran git 400 times (2026-12-23).
 A project's own partition is listed again the same way
 (`projectListing`) once a path its globs take was marked changed (a
 sibling task's output under `**/*`): the token reads that listing, the
@@ -2255,6 +2339,14 @@ key that follows reuses it, and `relistedFilesDigest` names each file by
 its kept OID or its stat, in the form the next run's enumeration gives.
 Refused there, vueuse's `metadata#build` stored no fold row after
 `metadata#update` wrote `index.json`.
+
+A list an uncached command had dropped is kept when git would give it again
+(`standingListing`): the index, and each `.gitignore` at, above or below the
+project, are as at that listing, and so is each folder's change time. A moved
+folder is read, and must hold its listed names and none but ignored ones
+beside them. Past 200 folders, or in a repository of its own, git is asked.
+With an uncached step before each build, git was asked once per package on
+every run (200 packages: 201 calls, now 1).
 
 A file the index vouches no OID for (untracked, edited, under an
 `ident`/`filter` attribute, or with a blob another size than the file)

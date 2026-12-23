@@ -11,7 +11,7 @@ import {
 } from '../exec/index.js'
 import type { TaskNode } from '../graph/index.js'
 import type { Logger } from '../report/index.js'
-import type { OutputOwner, Placeholder, WithheldLink } from '../sandbox/index.js'
+import type { MadeFolder, OutputOwner, WithheldLink } from '../sandbox/index.js'
 import {
   heldSecrets,
   killGraceMs,
@@ -33,8 +33,8 @@ import { taskLogMasks, type TreeLoad } from './telemetry.js'
 /** What the last attempt's sandbox request set up, and what it refused. */
 export interface AttemptSandbox {
   violations: SandboxViolation[]
-  /** The empty files created for a literal write grant; swept after the attempt. */
-  placeholders: Placeholder[]
+  /** The folders made for its write grants; an untouched output is swept after the attempt. */
+  made: MadeFolder[]
   /** The linked workspace packages withheld: the key does not answer for them. */
   withheld: WithheldLink[]
   /** The dependencies' outputs: a write refused there is granted no fix. */

@@ -11,6 +11,7 @@ import {
   constants,
   copyFileSync,
   mkdirSync,
+  readFileSync,
   readlinkSync,
   rmSync,
   symlinkSync,
@@ -31,9 +32,16 @@ interface Copy {
   readonly mtime: Date
 }
 
+const sameBytes = (file: string, copy: Copy): boolean =>
+  copy.at !== undefined && readFileSync(file).equals(readFileSync(copy.at))
+
 export class FoundOutputs {
   private dir: string | undefined
   private readonly copies = new Map<string, Copy>()
+  /** What `putBack` replaced that may be a user's edit, and the file as it left it. */
+  private readonly replaced = new Map<string, { at: string; left: OutputStamp | undefined }>()
+
+  private asides = 0
 
   constructor(private readonly workspaceRoot: string) {}
 
@@ -71,14 +79,25 @@ export class FoundOutputs {
     return out
   }
 
-  /** `before` as the retry finds it, each file a failed attempt moved put back. */
-  putBack(before: ReadonlyMap<string, OutputStamp>): ReadonlyMap<string, OutputStamp> {
+  /**
+   * `before` as the retry finds it, each file a failed attempt moved put
+   * back. What it held is kept where `theirs` says a user may have typed it.
+   */
+  putBack(
+    before: ReadonlyMap<string, OutputStamp>,
+    theirs: (file: string) => boolean = () => false,
+  ): ReadonlyMap<string, OutputStamp> {
     const moved = this.moved(before)
     if (moved.length === 0) return before
     const out = new Map(before)
     for (const f of moved) {
       const copy = this.copies.get(f)
       if (copy === undefined) continue
+      const kept =
+        theirs(f) && lstatOrAbsent(f)?.isFile() === true && !sameBytes(f, copy)
+          ? path.join(this.stage(), `replaced-${String(this.asides++)}`)
+          : undefined
+      if (kept !== undefined) copyFileSync(f, kept, constants.COPYFILE_FICLONE)
       rmSync(f, { recursive: true, force: true })
       mkdirSync(path.dirname(f), { recursive: true })
       if (copy.link !== undefined) symlinkSync(copy.link, f)
@@ -89,7 +108,22 @@ export class FoundOutputs {
       }
       const now = stampOf(f)
       if (now !== undefined) out.set(f, now)
+      if (kept === undefined) this.replaced.delete(f)
+      else this.replaced.set(f, { at: kept, left: now })
     }
+    return out
+  }
+
+  /** What `putBack` replaced where no attempt since wrote the file: a copy each, until `drop`. */
+  unwritten(): { file: string; copy: string }[] {
+    const out: { file: string; copy: string }[] = []
+    for (const [f, { at, left }] of this.replaced) {
+      const now = stampOf(f)
+      if (now === undefined || left === undefined || now.ino !== left.ino) continue
+      if (now.ctimeMs !== left.ctimeMs || now.size !== left.size) continue
+      out.push({ file: f, copy: at })
+    }
+    this.replaced.clear()
     return out
   }
 

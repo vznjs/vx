@@ -127,7 +127,13 @@ it('says why a server did not start through the stream a worker ships', async ()
     expect(r.exitCode).toBe(1)
     // What the run fails the server's row and skips the task by.
     expect(r.deadServers).toEqual([
-      { taskId: 's#srv', exitCode: 3, began: false, notReady: 'exited' },
+      {
+        taskId: 's#srv',
+        exitCode: 3,
+        began: false,
+        notReady: 'exited',
+        output: 'port is already allocated\n',
+      },
     ])
     expect(heard.join('')).toContain('s#srv, which s#live depends on, did not start')
     // The server's own words, not only its exit code.
@@ -211,15 +217,50 @@ it('a task its server crashed under passes naming it, one after it fails, each t
     const first = await floor.execute(task(1, 'touch down; sleep 0.3'))
     expect([first.exitCode, first.deadServers]).toEqual([
       0,
-      [{ taskId: 's#srv', exitCode: 3, began: true }],
+      [{ taskId: 's#srv', exitCode: 3, began: true, output: 'up\n' }],
     ])
     const r = await floor.execute(task(2, 'true'))
-    expect(r.deadServers).toEqual([{ taskId: 's#srv', exitCode: 3, began: false }])
+    expect(r.deadServers).toEqual([{ taskId: 's#srv', exitCode: 3, began: false, output: 'up\n' }])
     expect([r.exitCode, heard.join('')]).toEqual([
       1,
       's#srv, which s#t1 depends on, exited with code 3 while it ran\n' +
-        's#srv, which s#t2 depends on, exited with code 3 after it was ready\n',
+        's#srv, which s#t2 depends on, exited with code 3 after it was ready; its output:\nup\n',
     ])
+  } finally {
+    await floor.close()
+  }
+}, 30_000)
+
+it("a dead server's output is quoted with its own secrets masked", async () => {
+  dir = await mkdtemp(path.join(os.tmpdir(), 'vx-floor-srv-'))
+  const floor = localFloor()
+  let heard = ''
+  try {
+    const r = await floor.execute({
+      taskId: 's#t',
+      workspaceRoot: dir,
+      outputs: { files: [], workspaceFiles: [] },
+      command: 'true',
+      forwardArgs: [],
+      cwd: dir,
+      env: { PATH: process.env['PATH'] },
+      envDefine: {},
+      capture: { stdout: false, stderr: false },
+      onStdout: () => {},
+      onStderr: (t) => (heard += t),
+      servers: [
+        {
+          taskId: 's#srv',
+          command: 'echo "no database at $DB_DSN"; exit 3',
+          cwd: dir,
+          env: { PATH: process.env['PATH'], DB_DSN: 'hunter2-hunter2' },
+          secret: ['DB_DSN'],
+          readyWhen: 'up',
+        },
+      ],
+    })
+    expect(heard).toContain('no database at ')
+    expect(heard + JSON.stringify(r)).not.toContain('hunter2')
   } finally {
     await floor.close()
   }

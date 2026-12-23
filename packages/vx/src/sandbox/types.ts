@@ -13,7 +13,8 @@ import type {
   RunResult,
   SandboxViolation,
 } from '../exec/index.js'
-import type { SandboxFix, TaskNode } from '../graph/index.js'
+import type { SandboxFix } from '../graph/index.js'
+import type { MadeFolder } from './made-folders.js'
 
 /** A task whose outputs another reads: the owner a hint names. */
 export type OutputOwner = OutputOwnerOf
@@ -61,27 +62,19 @@ export interface DependencyReads {
 }
 
 /**
- * The sandbox half of the request, plus the empty files vx created so a
- * literal write grant had something to bind (`placeholders`). They are
- * vx's, not the task's, until the task writes them: `sweepPlaceholders`
- * takes back the ones it never touched. `withheld` names the linked
+ * The sandbox half of the request, plus the folders vx made so a write
+ * grant had something to bind (`made`). `withheld` names the linked
  * dependencies a cached task was denied, for the hint a denial under one
  * earns (`withheldLinkLine`).
  */
 export interface SandboxRequest {
   sandbox: NonNullable<ExecuteRequest['sandbox']>
-  placeholders: Placeholder[]
+  made: MadeFolder[]
   withheld: WithheldLink[]
   /** Ignored paths no task declares in a keyed project a link or read grant reaches (canonical), by its dir as vx holds it. */
   unkeyed: Array<{ dir: string; path: string }>
   /** The keyed projects a link or read grant reaches, by their dirs as vx holds them, with their nested projects' (canonical) (Linux, as `unkeyed`). */
   reached: Array<{ dir: string; nested: string[] }>
-}
-
-/** An empty file vx created for a bind, and its mtime at creation. */
-export interface Placeholder {
-  path: string
-  mtimeMs: number
 }
 
 /** A workspace link whose target the task's key does not answer for. */
@@ -98,6 +91,8 @@ export interface WithheldLink {
 export interface SandboxedRunArgs {
   command: string
   cwd: string
+  /** The task's `exec.env.define`, in `env` too: a proxy variable of its own wins over the sandbox's. */
+  readonly envDefine?: Readonly<Record<string, string>>
   env: NodeJS.ProcessEnv
   forwardArgs?: readonly string[] | undefined
   onStdout?: (chunk: string) => void
@@ -200,7 +195,8 @@ export interface SandboxRuntime {
   /** Moves the process to the workspace root for the run; the returned call moves it back. */
   standAtRoot(workspaceRoot: string): () => void
   sandboxRequestFor(
-    node: Pick<TaskNode, 'projectDir'>,
+    /** `outputs`: the task's `outputs.files`. */
+    node: { readonly projectDir: string; readonly outputs?: readonly string[] },
     sandbox: NonNullable<ExecConfig['sandbox']>,
     workspaceRoot: string,
     keyed: ReadonlySet<string> | undefined,
@@ -213,8 +209,6 @@ export interface SandboxRuntime {
   ): Promise<SandboxRequest>
   dependencyReads(deps: readonly ReadableDep[], workspaceRoot: string): Promise<DependencyReads>
   runSandboxed(args: SandboxedRunArgs): Promise<SandboxedRunResult>
-  sweepPlaceholders(placeholders: readonly Placeholder[]): Promise<string[]>
-  untouchedPlaceholderLine(projectDir: string, placeholder: string): string
   reachedWithheld(
     withheld: readonly WithheldLink[],
     violations: readonly SandboxViolation[],

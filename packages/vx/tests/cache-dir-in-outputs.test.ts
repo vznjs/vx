@@ -75,6 +75,31 @@ describe('a cache directory under a task’s outputs', () => {
     )
   }
 
+  for (const glob of ['build/**', 'build/'])
+    it(
+      `refuses a cache directory inside a folder outside the package (${glob})`,
+      async () => {
+        const command = 'mkdir -p ../../build && cat src/x > ../../build/out'
+        await addProject(fx.root, 'a', {
+          config: config(`{ files: [], workspaceFiles: ['${glob}'] }`, command),
+          files: { 'src/x': 'v1\n' },
+        })
+        commit()
+        const cacheDir = path.join(fx.root, 'build', 'cc')
+        const err = await run({
+          cwd: fx.root,
+          tasks: ['build'],
+          cacheDir,
+          log: silentLogger(fx),
+        }).then(
+          () => undefined,
+          (e: unknown) => e,
+        )
+        expect((err as Error | undefined)?.message).toContain(cacheDir)
+      },
+      TIMEOUT,
+    )
+
   it(
     'runs and hits when a take-back keeps the cache directory out of the outputs',
     async () => {

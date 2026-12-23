@@ -50,7 +50,13 @@ import {
 } from '../workspace/index.js'
 import { DEFAULT_BUILD, parseDependencySpec } from '../graph/index.js'
 import { workspaceFile } from '../handoff.js'
-import { applyConfigHooks, applyDiscoverHooks, applyProjectHooks, hasHook } from './plugin-host.js'
+import {
+  applyConfigHooks,
+  applyDiscoverHooks,
+  applyProjectHooks,
+  hasHook,
+  sandboxOf,
+} from './plugin-host.js'
 import type { BranchFacts, VxPlugin } from './plugin.js'
 import { setSandboxRuntime } from '../sandbox/index.js'
 import { freezeDeep, readOnly } from './read-only.js'
@@ -90,7 +96,10 @@ export async function loadWorkspacePlugins(
     }
   }
   const plugins = (loaded?.plugins ?? []) as readonly VxPlugin[]
-  setSandboxRuntime(plugins.find((p) => p.sandbox !== undefined)?.sandbox)
+  // Set only by a workspace that declares one: a program that runs two at once
+  // lost the sandbox of the first as the second, with none, loaded.
+  const sandbox = sandboxOf(plugins)
+  if (sandbox !== undefined) setSandboxRuntime(sandbox)
   const branch: BranchFacts = {}
   const settingPlugins = new Map<string, string>()
   if (loaded === null || !hasHook(plugins, 'config')) {

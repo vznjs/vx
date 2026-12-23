@@ -286,6 +286,17 @@ export interface RunHandoff {
    */
   kept?: ReadonlyMap<string, TaskOutcome>
   /**
+   * `vx watch`: once `edited` aborts, the run returns with its uploads still
+   * going, or the next save waited for the last build's to land. What is left
+   * of it (the uploads, then the cache's close) goes to `keep`, and ends
+   * within the stop's bound once `stop` aborts.
+   */
+  uploadsLater?: {
+    readonly edited: AbortSignal
+    readonly stop: AbortSignal
+    keep(rest: Promise<void>): void
+  }
+  /**
    * Print the per-task table (`--verbosity 1`) just above the footer: the
    * footer is the run's last word, so the caller cannot print it after.
    */

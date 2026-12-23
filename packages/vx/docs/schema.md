@@ -532,8 +532,8 @@ as flaky still gets one more attempt.
   task removes what the failed attempt added instead.
 - What a failed attempt changed or removed of the files it found is put back
   first, so each attempt starts from the same files.
-- No clean deletes a committed file. A pass after a failed attempt that
-  changed, added or removed a committed output is not saved.
+- No clean deletes a committed file. What you may have saved in one while
+  the failed attempt ran is [kept](caching.md#strict-output-ownership).
 - A process a failed attempt left running may still write into the next
   attempt's outputs. That pass is not saved, with the same warning as a
   passing attempt's leftover.
@@ -879,9 +879,7 @@ agent: {
   e2e: {
     dependsOn: ['dev:run'],
     exec: {
-      // Playwright removes its output directory first, and a write
-      // grant cannot be removed on Linux: it writes one inside it.
-      command: 'playwright test --output test-results/run',
+      command: 'playwright test',
       // The server's port, and no other host.
       sandbox: { allow: { read: ['.'], write: ['test-results/'], network: ['localhost:5173'] } },
     },
@@ -893,10 +891,13 @@ agent: {
 - Not started when nothing needs it: a persistent task you did not
   request, whose every dependant is a confirmed cache hit, local or
   remote, is never spawned.
-- So a fully cached `vx run e2e` above does not boot `dev:run`, and the
-  server is in no outcome or count.
+- So a fully cached `e2e` in another project than its server does not
+  boot it, and the server is in no outcome or count.
 - `env: { dependsOn: ['dev'] }`, a group nobody requested between them, is
-  passed through for local hits.
+  passed through.
+- Where a dependant's key can be taken only after a task before it (an
+  uncached code generator, a build whose output it reads), or asks a command
+  (`inputs.runtime`), the server waits for that answer.
 - So is a server nobody requested: `api` that only an idle `web` needs is
   not started either.
 - Behind a remote cache, through the same groups and servers, the server
@@ -1933,6 +1934,13 @@ interface TaskOutputs {
 - `clean: false` with part of the last outputs gone (`dist` deleted, its
   `.tsbuildinfo` still there): the rest is deleted too, or the tool would write
   only half a build.
+- `clean: false` after a build that was stopped (Ctrl-C, a timeout): the next
+  run of the same inputs goes on from what it left, any other starts clean.
+- `clean: false` after a command that crashed (another signal) starts clean.
+- `clean: false` over a file another run of this task did not leave (a later
+  task's, a restore's) starts clean too.
+- `clean: false` where git tracks an output the last build changed: that file
+  starts from git's version again, so the others are deleted too.
 - `clean: false` still starts a retry clean, and a hit still restores the
   cached files bit-identically.
 - `clean: false` and an input edited mid-run: nothing is saved, and the
@@ -2557,9 +2565,8 @@ export default defineProject({
 
 **Linux glob limits**
 
-- `write: ['a[1]/']`: a write path holding a bracket, `*` or `?` cannot
-  be mounted. vx says so once and names the directory above to grant; a
-  write under it is refused and reported.
+- `write: ['app/\\[id\\]/']`: a folder whose name holds a bracket, `*` or
+  `?` is granted by that name. One with a bracket is made when missing.
 - `read: ['a\\*b.txt']`: a read path whose name holds `*` or `?` cannot
   be granted alone (its siblings would be too). vx leaves it out, says so
   once, and a read of it is refused and reported.
@@ -2586,20 +2593,22 @@ export default defineProject({
 
 **A write grant's shape**
 
-- `write: ['dist/vx']`: a missing write path is made before the task
-  starts (a mount needs something to bind). A literal names a file: an
-  empty `dist/vx` the build overwrites.
-- `write: ['coverage/']` or `write: ['dist/**']`: a directory the task
-  will create.
-- `write: ['dist/.']` names a directory too, as `dist/` does.
-- `write: ['~/.bun/install/cache/']`: outside the project only those two
-  shapes are made, never a file.
-- `write: ['coverage']` then `mkdir coverage`: the task meets "File
-  exists" ("Not a directory" for `mkdir -p coverage/lcov`). The failure
-  names the `coverage/` spelling.
-- vx then removes the empty file it made, as it removes any placeholder
-  the task never wrote, so an unwritten one is never archived as an
-  output.
+- `write: ['dist/vx']`: a file. vx makes the folder it is in when that is
+  missing (a mount needs something to bind), never the file.
+- `write: ['coverage/']` or `write: ['dist/**']`: a directory, made first
+  when missing. `dist/.` names one too, as `dist/` does.
+- `write: ['coverage']` works as well when the task makes the directory
+  itself (`mkdir coverage`).
+- `write: ['~/.config/tool/state.json']`: a file's folder is made when it
+  is missing, in the project and outside it. The file is the task's to write.
+- `outputs: { files: ['dist'] }`: the command starts without `dist`, as it
+  does outside the sandbox, so `cp -r public dist` fills `dist` itself.
+- `outputs: { files: ['dist/**'] }` names what is in `dist`: the empty
+  folder is there when the command starts.
+- A directory output deeper in the project (`build/site`), or beside
+  `read: ['./']`, may still be there, empty, when the command starts.
+- A folder vx made and the task left untouched is no output: a build that
+  writes nothing fails, as outside the sandbox.
 - A refused `touch` of a file the task can read changes nothing. On
   Linux a failed task gets a note naming it in its own project; a tool
   that swallows it passes.
@@ -2650,8 +2659,10 @@ export default defineProject({
 - `network: ['example.com', '*.example.com', 'example.com:443', 'localhost']`:
   a network entry is a host pattern, with or without a port.
 - `network: ['https://example.com']` is refused by `vx lock`, naming the
-  task and entry. So are a dotless host, a bad port, and `*` or `*.com`
-  (too broad).
+  task and entry. So are a bad port, and `*` or `*.com` (too broad).
+- `network: ['api:3000', 'nexus']`: a name of one word is a host too, as
+  in Docker Compose. An IPv6 address is written in brackets
+  (`'[2001:db8::1]:443'`).
 - `deny: { network: ['*'] }` denies every host; `['*:22']` denies port
   22 on every host. Only `deny.network` takes a bare `*`.
 - `network: ['registry.npmjs.org']` in one task: each task reaches only
@@ -2672,6 +2683,18 @@ export default defineProject({
 - A task resolves no names: a client that looks the host up itself,
   instead of going through the proxy in `HTTPS_PROXY`, fails, granted or
   not. vx reads no tool's error, so no note says so.
+- `env: { define: { NODE_USE_ENV_PROXY: '1' } }`: Node's own `fetch`,
+  `http` and `https` are such clients. This makes them use the proxy
+  (Node 22.21, 24.5 and later).
+- On a machine behind an HTTP proxy, a granted host is reached through it:
+  the one in `HTTPS_PROXY`, `HTTP_PROXY` or `ALL_PROXY`, less `NO_PROXY`.
+  A SOCKS proxy is not used, and vx says so once.
+- `env: { define: { NO_PROXY: '*', no_proxy: '*' } }`: the task's own
+  proxy variable wins, for a test that mocks HTTPS. It opens nothing: a
+  real request then finds no network.
+- `env: { define: { JAVA_TOOL_OPTIONS: '' } }` starts Java without the
+  sandbox's proxy agent, which a small runtime made by `jlink` cannot
+  load. Java then reaches no host.
 - A host `deny.network` holds gets no `allow.network` entry in the
   `fix:` line: no allow lifts it.
 - `ignore: { network: ['example.com:443'] }` silences one refusal,
@@ -2688,6 +2711,8 @@ export default defineProject({
   grants its port.
 - On Linux the task has a network of its own, and vx relays that port
   alone into it. On macOS the profile allows that port alone.
+- The relay is a unix socket, so on Linux a granted port opens unix sockets
+  too, docker.sock included: see "Unix sockets" below.
 - On Linux a port below 1024 (`localhost:80`) is refused: the relay's
   listener in the task's network cannot bind it. Serve on 1024 or above.
 - Nothing listens on a granted port until the server does, so a client
@@ -2708,9 +2733,10 @@ list names)`, and the `fix:` line names `localhost:<port>`.
 
 **Unix sockets**
 
-- `unixSockets: true` (or a `localBinding` port list, bridged through a
-  unix socket) lifts the `socket(AF_UNIX)` block for that task only,
-  never for the run's other sandboxed tasks.
+- `unixSockets: true` lifts the `socket(AF_UNIX)` block for that task only,
+  never for the run's others.
+- So does, on Linux, a port in `network: ['localhost:5432']` or
+  `localBinding: [4173]`: each is bridged through a unix socket.
 - On Linux no violation names the block: the client fails with its own
   error (`Operation not permitted`), and vx reads none of it.
 - On Linux any grant opens every unix socket, docker.sock included,
@@ -2724,6 +2750,8 @@ list names)`, and the `fix:` line names `localhost:<port>`.
 
 - `ignore: { read: ['~/.cache/probe'] }`: patterns per class a refusal
   is reported in: `read`, `write`, `systemInfo`, `network`, `machLookup`.
+- `ignore: { read: ['probe/'] }`: a folder's name covers what is in it, as
+  in a grant. An entry that starts with `!` is refused.
 - `ignore: { operations: ['iokit-open*'] }`: a refusal no grant covers,
   by the operation the report names, with or without what it was on.
 - `ignore: { env: [] }` is refused: any other class name is.
@@ -2841,9 +2869,9 @@ list names)`, and the `fix:` line names `localhost:<port>`.
 **Removing your own output directory**
 
 - `rm -rf dist && vite build` with `write: ['dist/']` and
-  `outputs: { files: ['dist/**'] }` works on Linux too, in the
+  `outputs: { files: ['dist'] }` (or `dist/**`) works on Linux too, in the
   workspace's root project as well.
-- How: a directory grant the outputs claim whole (`dist/**`, no
+- How: a directory grant the outputs claim whole (`dist` or `dist/**`, no
   `!dist/…`) is copied into `.vx/tmp/` as hard links (no bytes copied)
   and mounted as the task's directory.
 - After the task, that copy replaces the host's. The host's directory is
@@ -3957,8 +3985,7 @@ export default defineProject({
     'docker:build': { exec: { command: 'docker build -t app .', remote: false } },
     e2e: {
       exec: {
-        // Playwright removes its output directory: one inside the grant.
-        command: 'playwright test --output test-results/run',
+        command: 'playwright test',
         env: {
           define: { BASE_URL: 'http://localhost:3000' },
           passThrough: ['E2E_TOKEN'],

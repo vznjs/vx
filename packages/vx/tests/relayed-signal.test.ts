@@ -38,6 +38,14 @@ async function workspace(): Promise<string> {
   return path.join(root, 'packages', 'app')
 }
 
+async function until(held: () => boolean): Promise<void> {
+  const deadline = Date.now() + 15_000
+  while (!held()) {
+    if (Date.now() > deadline) throw new Error('it never came')
+    await Bun.sleep(20)
+  }
+}
+
 /** Starts `cmd` as its own process group, outside any terminal, and stops the group once the task is up. */
 async function stopGroup(
   cmd: string[],
@@ -162,6 +170,43 @@ process.exit(await c.exited)
         code: 130,
         cleaned: true,
       })
+    },
+    TIMEOUT,
+  )
+
+  // One that loads a `.env` file and starts its command passes the stop on and
+  // leaves at once: gone when the copy arrived, it was in no group.
+  it(
+    'a launcher that relays SIGINT and exits at once: the task gets its grace',
+    async () => {
+      const dir = await workspace()
+      const cmd = await launcher()
+      await Bun.write(
+        cmd[1]!,
+        (await Bun.file(cmd[1]!).text()).replace(
+          "c.kill('SIGINT')",
+          "{ c.kill('SIGINT'); process.exit(1) }",
+        ),
+      )
+      const p = Bun.spawn({
+        cmd,
+        cwd: root!,
+        stdio: ['ignore', 'ignore', 'ignore'],
+        detached: true,
+      })
+      try {
+        await until(() => existsSync(path.join(dir, 'started')))
+        process.kill(-p.pid, 'SIGINT')
+        await p.exited
+        await Bun.sleep(1_500)
+        expect(existsSync(path.join(dir, 'cleaned.txt'))).toBe(true)
+      } finally {
+        try {
+          process.kill(-p.pid, 'SIGKILL')
+        } catch {
+          // gone
+        }
+      }
     },
     TIMEOUT,
   )

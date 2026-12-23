@@ -230,6 +230,7 @@ export class Cache implements CacheLayer {
   swept(): void
   readsUnswept(): void
   unsweptOf(root: string, hashes: readonly string[]): Map<string, number>
+  isUnswept(hash: string): boolean
   passSwept(hashes: readonly string[]): void
   get remoteHits(): RemoteHits
   get storeDir(): string | undefined
@@ -272,6 +273,7 @@ export class Cache implements CacheLayer {
     workspaceOutputDirs?: string[]
     workspaceRoot?: string
     inputComponents?: readonly TaskInputRow[]
+    held?: boolean
   }): Promise<void>
   get localWritesEnabled(): boolean
   packArtifactBytes(args: SaveArgs): Promise<Uint8Array>
@@ -363,6 +365,8 @@ export interface CacheLayer {
   key(input: CacheKeyInput): Promise<string>
   get(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
   getSaved?(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
+  getGivenUp?(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
+  savedElsewhere?(hash: string): void
   share?(hash: string): Promise<boolean>
   shareAs?(hash: string, as: string): Promise<boolean>
   resend?(hash: string): Promise<boolean>
@@ -392,6 +396,7 @@ export interface CacheLayer {
     workspaceRoot?: string
     inputComponents?: readonly TaskInputRow[]
     absent?: boolean
+    held?: boolean
   }): Promise<void>
   ingest(hash: string, body: Blob | Response, meta: IngestMeta): Promise<void>
   recordInputs?(hash: string, components: readonly TaskInputComponent[]): void
@@ -845,6 +850,7 @@ export interface ExecuteRequest {
   readonly platform?: string
   readonly worker?: string
   readonly attempt?: number
+  readonly mayRetry?: true
   readonly download?: 'eager' | 'deferred' | 'trailing'
   readonly outputs: {
     readonly files: readonly string[]
@@ -891,6 +897,7 @@ export interface ExecuteResult extends RunResult {
     readonly exitCode: number
     readonly began: boolean
     readonly notReady?: 'timeout' | 'exited' | 'spawn'
+    readonly output?: string
   }[]
   readonly machine?: {
     readonly cores: number
@@ -1706,6 +1713,19 @@ export interface MachineReport {
 }
 ```
 
+## `MadeFolder`
+
+type · `src/sandbox/made-folders.ts`
+
+A folder vx made, and its mtime once all of them were.
+
+```ts
+export interface MadeFolder {
+  path: string
+  mtimeMs: number
+}
+```
+
 ## `Measure`
 
 type · `src/report/events.ts`
@@ -2179,19 +2199,6 @@ export interface Pipeline {
 }
 ```
 
-## `Placeholder`
-
-type · `src/sandbox/types.ts`
-
-An empty file vx created for a bind, and its mtime at creation.
-
-```ts
-export interface Placeholder {
-  path: string
-  mtimeMs: number
-}
-```
-
 ## `PlannedTask`
 
 type · `src/orchestrator/plan.ts`
@@ -2463,7 +2470,7 @@ export interface PreparedRun {
 
 type · `src/orchestrator/worker-runtime.ts`
 
-A task whose sandbox is built: its placeholders exist until `sweep`.
+A task whose sandbox is built: the folders made for it stand until `sweep`.
 
 ```ts
 export interface PreparedTask {
@@ -2760,6 +2767,7 @@ export interface ResolvedSandboxConfig {
   pendingWrites?: readonly string[]
   writeGlobs?: readonly string[]
   globEntries?: readonly string[]
+  startsWithout?: readonly string[]
   linkedWrites?: readonly { readonly link: string; readonly target: string }[]
   linkedReads?: readonly { readonly at: string; readonly text: string }[]
   network?: true | readonly string[]
@@ -2846,6 +2854,7 @@ export interface RunContext {
     traffic: {
       readonly inFlight: number
       readonly keys: ReadonlyMap<string, { uploading: number; failures: readonly string[] }>
+      readonly saves: ReadonlyMap<string, boolean>
     }
     downloads?: { readonly bytes: number }
     uploads?: { readonly bytes: number }
@@ -3269,6 +3278,7 @@ type · `src/sandbox/types.ts`
 export interface SandboxedRunArgs {
   command: string
   cwd: string
+  readonly envDefine?: Readonly<Record<string, string>>
   env: NodeJS.ProcessEnv
   forwardArgs?: readonly string[] | undefined
   onStdout?: (chunk: string) => void
@@ -3401,7 +3411,6 @@ export function resourceUsageToCpuRss(
   usage: ReturnType<ReturnType<typeof Bun.spawn>['resourceUsage']>,
   floorBytes: number | ((peak: number) => number) = 0,
 ): { cpuMs?: number; peakRssBytes?: number }
-export function runTime(): number
 export function sandboxArgTooLongText(bytes: number): string
 export function shellQuote(arg: string): string
 export function signalExitCode(signal: string | number): number
@@ -3474,7 +3483,6 @@ export function asTrees(patterns: readonly string[]): string[]
 export function braceAlternatives(pattern: string): string[]
 export async function embeddedBinaryPath(from: EmbeddedBinary): Promise<string | undefined>
 export function executablePath(name: string): string
-export function forgetPlaceholder(abs: string): void
 export function grantPrefix(rawGlob: string): string
 export function helperDirs(): string[]
 export function helperEnv(): Record<string, string>
@@ -3485,7 +3493,6 @@ export function isLiteralPattern(glob: string): boolean
 export function isTmpdirRefusal(err: unknown): err is NodeJS.ErrnoException
 export function lstatOrAbsent(p: string): Stats | undefined
 export function normalizeGlob(glob: string): string
-export function notePlaceholder(abs: string, mtimeMs: number): void
 export function notify(n: Notice): void
 export function printable(s: string): string
 export function procfsIsOwn(): boolean
@@ -3500,12 +3507,15 @@ export function staticPrefix(rawGlob: string): string
 export function storesHome(): string | undefined
 export function taskShell(): string
 export function xxh3hex(input: string | Uint8Array, seed: bigint = 0n): string
+export function runTime(): number
 export function dropStage(stage: string): void
 export function holdStage(stage: string): void
 export function removeStage(dir: string): void
 export function renameDirAcross(from: string, to: string): void
 export function repoFacts(dir: string): RepoFacts | null
 export function repoRootOf(workspaceRoot: string, gitPrefix: string): string
+export function madeFolders(dirs: readonly string[]): MadeFolder[]
+export function namedOutputs(cwd: string, files: readonly string[]): string[]
 export const MOUNT_WILDCARDS = /[*?[\]]/
 export function absolutize(p: string, cwd?: string): string
 export function atOrUnder(p: string, dir: string): boolean
@@ -3552,17 +3562,15 @@ export interface SandboxIgnore {
 
 type · `src/sandbox/types.ts`
 
-The sandbox half of the request, plus the empty files vx created so a
-literal write grant had something to bind (`placeholders`). They are
-vx's, not the task's, until the task writes them: `sweepPlaceholders`
-takes back the ones it never touched. `withheld` names the linked
+The sandbox half of the request, plus the folders vx made so a write
+grant had something to bind (`made`). `withheld` names the linked
 dependencies a cached task was denied, for the hint a denial under one
 earns (`withheldLinkLine`).
 
 ```ts
 export interface SandboxRequest {
   sandbox: NonNullable<ExecuteRequest['sandbox']>
-  placeholders: Placeholder[]
+  made: MadeFolder[]
   withheld: WithheldLink[]
   unkeyed: Array<{ dir: string; path: string }>
   reached: Array<{ dir: string; nested: string[] }>
@@ -3590,7 +3598,7 @@ export interface SandboxRuntime {
   prepareSandbox(nodes: Iterable<SandboxedNode>): SandboxArmer | null
   standAtRoot(workspaceRoot: string): () => void
   sandboxRequestFor(
-    node: Pick<TaskNode, 'projectDir'>,
+    node: { readonly projectDir: string; readonly outputs?: readonly string[] },
     sandbox: NonNullable<ExecConfig['sandbox']>,
     workspaceRoot: string,
     keyed: ReadonlySet<string> | undefined,
@@ -3603,8 +3611,6 @@ export interface SandboxRuntime {
   ): Promise<SandboxRequest>
   dependencyReads(deps: readonly ReadableDep[], workspaceRoot: string): Promise<DependencyReads>
   runSandboxed(args: SandboxedRunArgs): Promise<SandboxedRunResult>
-  sweepPlaceholders(placeholders: readonly Placeholder[]): Promise<string[]>
-  untouchedPlaceholderLine(projectDir: string, placeholder: string): string
   reachedWithheld(
     withheld: readonly WithheldLink[],
     violations: readonly SandboxViolation[],
@@ -3774,6 +3780,7 @@ export interface ServerSpec {
   readonly command: string
   readonly cwd: string
   readonly env: NodeJS.ProcessEnv
+  readonly secret?: readonly string[]
   readonly readyWhen?: string
   readonly timeoutMs?: number
 }
@@ -3844,6 +3851,7 @@ export interface TaskArtifacts {
   shareAs?(key: string, as: string): Promise<boolean>
   copyOf?(key: string): Promise<string | undefined>
   resend(key: string): Promise<boolean>
+  savedElsewhere?(key: string): void
   uploaded?(key: string): Promise<boolean | 'held' | undefined>
   refused?(key: string): Promise<string | undefined>
 }
@@ -4554,6 +4562,17 @@ export interface WorkerRuntime {
   probe(command: string, dir: string, workspace: boolean, path?: string): Promise<string>
   sample(roots: readonly number[]): Promise<ReadonlyMap<number, TreeUsage>>
   rearm(sandboxes: readonly SandboxConfig[]): Promise<void>
+  declares(
+    project: string,
+    config: Pick<TaskConfig, 'inputs' | 'outputs'>,
+    file: string,
+    untracked?: boolean | 'ignored',
+  ): boolean
+  writes(task: {
+    readonly projectDir: string
+    readonly nested: readonly string[]
+    readonly sandbox?: SandboxConfig | undefined
+  }): WriteReach
   stop(taskId: string): Promise<void>
   close(): Promise<void>
 }

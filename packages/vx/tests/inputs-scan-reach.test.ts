@@ -61,6 +61,28 @@ it("a per-file task asks only the paths its globs reach, not the project's", asy
   }
 })
 
+it("a list of another package's files asks only the paths under it, and takes its links", async () => {
+  const dir = await project(2_000)
+  const tests = spyOn(RegExp.prototype, 'test')
+  const ws = (workspaceFiles: string[]): Promise<string[]> =>
+    resolveInputs({
+      projectDir: dir,
+      workspaceRoot: root!,
+      envSource: {},
+      inputs: { files: [], workspaceFiles },
+      ownOutputs: [],
+      nestedProjectDirs: [],
+    }).then((r) => r.files.map((f) => relPosix(root!, f)))
+  try {
+    expect(await ws(['shared/**', 'p/src/*.js'])).toEqual(['p/src/a.js', 'shared/s.js'])
+    // One ask per path of the repository, per task with a list of its own.
+    expect(tests.mock.calls.length).toBeLessThan(200)
+    expect(await ws(['p/lib/**'])).toEqual(['p/lib'])
+  } finally {
+    tests.mockRestore()
+  }
+})
+
 it('a glob through a linked directory and one with no static prefix still take their paths', async () => {
   const dir = await project(20)
   expect(await resolve(dir, ['lib/**'])).toEqual(['lib'])

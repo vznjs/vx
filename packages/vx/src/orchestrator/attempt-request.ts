@@ -13,7 +13,7 @@ import { atOrUnder, dependencyReads, sandboxRequestFor, toRealPath } from '../sa
 import { grantPrefix, normalizeBunGlob, relPosix } from '../util/index.js'
 import type { MissRun } from './miss-run.js'
 import { serverSpec } from './task-process.js'
-import { describeTaskInputs } from './task-hash.js'
+import { describeTaskInputs, heldBlobs } from './task-hash.js'
 import { hashArgsOf } from './execute-args.js'
 import { movedUpstreamOutput } from './input-recheck.js'
 
@@ -41,6 +41,7 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
   const nestedDirs = (args.outputNestedDirs ?? args.nestedProjectDirs).map((d) =>
     relPosix(node.projectDir, d),
   )
+  const committed = heldBlobs(args.run.gitFilesCache, m.inputs.described?.held)
   // An input or a dependency's output written since a key was taken: what the
   // command builds is not what the key names, so an executor's own record
   // keeps nothing of it either.
@@ -53,6 +54,11 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
   const base: ExecuteRequest = {
     taskId: node.id,
     ...(m.attempt > 1 ? { attempt: m.attempt } : {}),
+    ...(!local &&
+    (m.attempt < policy.maxAttempts ||
+      (m.attempt === 1 && policy.retryCanFollow && args.run.knownFlaky?.(node, m.hash) === true))
+      ? { mayRetry: true as const }
+      : {}),
     workspaceRoot: args.run.workspaceRoot,
     command: exec.command,
     forwardArgs: own(policy.forwardArgs),
@@ -77,10 +83,8 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
     ...(m.inputs.inputs !== undefined ? { inputs: m.inputs.inputs } : {}),
     ...(policy.cacheable ? { cacheKey: m.hash } : {}),
     ...(unsaved ? { unsaved: true } : {}),
-    ...(m.inputs.described?.held !== undefined
-      ? { committedOutputs: m.inputs.described.held }
-      : {}),
-    ...(policy.keepOutputs ? { keepOutputs: true } : {}),
+    ...(committed !== undefined && committed.size > 0 ? { committedOutputs: committed } : {}),
+    ...(policy.keepOutputs && !policy.additive ? { keepOutputs: true } : {}),
     ...(policy.stability.strategy === 'immutable' ? {} : { rewrites: policy.stability.strategy }),
     ...(policy.remoteOnly ? { remoteOnly: true } : {}),
     ...(node.platform !== undefined ? { platform: node.platform } : {}),
@@ -115,7 +119,7 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
     ? { reads: [], reported: [] }
     : await dependencyReads(readable, args.run.workspaceRoot)
   const sb = await sandboxRequestFor(
-    node,
+    { projectDir: node.projectDir, outputs: node.config.outputs?.files ?? [] },
     exec.sandbox!,
     args.run.workspaceRoot,
     // A task with inputs is held to its key cached or not: a cached
@@ -129,7 +133,7 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
     // Noted only from Linux's trace: elsewhere git is not asked.
     local && process.platform === 'linux' ? args.run.unkeyedIgnoredOf : undefined,
   )
-  m.sandbox.placeholders = sb.placeholders
+  m.sandbox.made = sb.made
   m.sandbox.withheld = sb.withheld
   m.sandbox.upstreamOutputs = [...deps.reads, ...deps.reported]
   m.sandbox.listedThere = there

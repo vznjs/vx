@@ -41,14 +41,25 @@ export interface StoreMemo {
   loadOutputFilesBatch(hashes: readonly string[]): Map<string, OutputFileRow[]>
   stampedRowsOf(hash: string): readonly OutputFileRow[] | undefined // as this process last stamped them: no query
   foldedStamps(files: readonly StampProbe[]): Set<string> // each of files (`rel\0ino:ctime`) a stamp (pending or flushed) holds under an entry whose entry_inputs folded the file's oid at rel
-  isOutputsCurrent(projectDir: string, expected: readonly OutputFileRow[]): boolean
+  // `workspaceRoot`: where a row or prefix under `workspace-outputs/` anchors.
+  isOutputsCurrent(
+    projectDir: string,
+    expected: readonly OutputFileRow[],
+    workspaceRoot?: string,
+  ): boolean
   recordOutputDirs(
     hash: string,
     projectDir: string,
     prefixes: readonly string[],
     holds?: (files: readonly string[]) => boolean,
+    workspaceRoot?: string,
   ): Promise<void>
-  recordOutputStamps(hash: string, projectDir: string, workspaceRoot: string): void
+  // A promise where it must read the files (`timesMayMove`).
+  recordOutputStamps(
+    hash: string,
+    projectDir: string,
+    workspaceRoot: string,
+  ): Promise<void> | undefined
   // Another checkout re-saved the key since this one's save: this one's files
   // are stamped once the entry proves to hold their bytes. Undefined otherwise.
   settleResaved(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined
@@ -59,9 +70,13 @@ export interface StoreMemo {
     taken: ReadonlyMap<string, Stats>,
     wsTaken: ReadonlyMap<string, Stats>,
     racyKept?: boolean,
-  ): void // local writes off, or an uncached task: in memory only
+  ): Promise<void> | undefined // local writes off, or an uncached task: in memory only
   loadOutputDirsBatch(hashes: readonly string[]): Map<string, OutputDirRow[]>
-  outputDirsCurrent(projectDir: string, rows: readonly OutputDirRow[]): boolean
+  outputDirsCurrent(
+    projectDir: string,
+    rows: readonly OutputDirRow[],
+    workspaceRoot?: string,
+  ): boolean
   // Reads ahead what a hit on each task's last key will ask, while the run
   // waits for git: its output rows, and from 2,048 files their stats on a
   // thread. It reads until `done` says the wait is over; `warmSettled`
@@ -69,6 +84,7 @@ export interface StoreMemo {
   warmOutputs(
     tasks: Iterable<readonly [taskId: string, projectDir: string]>,
     done: () => boolean,
+    workspaceRoot: string,
   ): Promise<void>
   warmSettled(): Promise<void>
   dropWarm(): void
@@ -286,7 +302,7 @@ export class OutputIndex {}
 ### Purpose
 
 `StatThread`: `statSync` of a list of paths on a worker thread, answered as
-five numbers a path, the ones `isOutputsCurrent` compares (`STAT_FIELDS`; a
+six numbers a path, the ones `isOutputsCurrent` compares (`STAT_FIELDS`; a
 NaN mode where the stat threw). `statSync` is ~2 µs of the main thread a file, and a warm
 run asks one per output file of every hit: 14,484 files were 38 ms asked
 there and 4 ms asked here (the spawn and the post). A thread that fails
@@ -296,7 +312,7 @@ is source, not a file, as `exec/spawn-off.ts`'s is.
 ### Public surface
 
 ```ts
-export const STAT_FIELDS = 5
+export const STAT_FIELDS = 6
 export class StatThread {
   stat(paths: readonly string[]): Promise<Float64Array | undefined>
   hold(): void // holds the process open for the answers
@@ -307,6 +323,53 @@ export class StatThread {
 ### Tests
 
 `tests/warm-outputs.test.ts`.
+
+## `src/memo/share-bytes.ts` — files whose times move by themselves
+
+### Purpose
+
+Linux's SMB client shows its own time for a file until about a second after
+its last writer closed it, the server's after: mtime and ctime move once with
+nobody writing. On such a share a save plans, packs and stamps an output with
+the digest of its bytes, and a file whose times alone moved is judged by it.
+A source is judged by its bytes for two seconds after its own last write.
+
+### Public surface
+
+```ts
+export function timesMayMove(root: string): boolean // asked of the disk once a root
+// Whether a file last written at `was` and dated `now` may only have settled.
+export const maySettle: (abs: string, was: number | undefined, now: number) => boolean
+export function bytesDigest(): { add(chunk: Uint8Array): void; done(): string }
+export function fileDigest(abs: string): string | undefined
+export function readDigest(abs: string): Promise<string | undefined> // the same, off the thread
+export function notePacked(abs: string, key: string, digest: string): void
+```
+
+### Tests
+
+`tests/share-times.test.ts`.
+
+## `src/memo/written.ts` — when a file's content was last written
+
+### Purpose
+
+The checks that ask whether a file moved go by its ctime, which no writer
+sets back. A hard link made or removed elsewhere moves it too and changes no
+byte: there the mtime and the folder's mtime answer. vx's own clears say when
+they ran (`removalStarted`), for a file left with one name again.
+
+### Public surface
+
+```ts
+export function writtenMs(file: string, st: Stats): number
+export function nameMoved(st: Stats): boolean
+export function removalStarted(): () => void // called once the files are gone
+```
+
+### Tests
+
+`tests/hard-links.test.ts`.
 
 ## `src/memo/remote-hits.ts` — the keys a remote last said it holds
 
