@@ -225,10 +225,9 @@ export function rootOutputLinks(
 }
 
 /**
- * The links a `workspaceFiles` reader of a dependency its key leaves out may
- * read through, with what each names, workspace-relative: `shared/**` over
- * `shared -> packages/lib/gen` reads what `lib` generates, by a name no
- * output has.
+ * The links a reader of a dependency its key leaves out may read through,
+ * with what each names, workspace-relative: `shared/**` over `shared ->
+ * packages/lib/gen` reads what `lib` generates, by a name no output has.
  */
 export function readerLinks(
   nodes: ReadonlyMap<string, TaskNode>,
@@ -239,12 +238,17 @@ export function readerLinks(
   const out = new Map<string, string>()
   const heads = new Set<string>()
   for (const n of nodes.values())
-    if (n.config.inputs?.tasks !== undefined || n.orderOnly !== undefined)
+    if (n.config.inputs?.tasks !== undefined || n.orderOnly !== undefined) {
+      const at = relPosix(workspaceRoot, n.projectDir)
       for (const h of headsOf(n.config.inputs?.workspaceFiles)) heads.add(h)
+      for (const h of headsOf(n.config.inputs?.files))
+        heads.add(h === '' ? at : path.posix.join(at, h))
+    }
   if (heads.size === 0) return out
   const at = new Set<string>()
   for (const h of heads) for (const f of [...foldersAbove(h), h]) if (f !== '') at.add(f)
-  for (const l of [...tracked, ...loose]) if (foldersAbove(l).some((f) => heads.has(f))) at.add(l)
+  for (const l of [...tracked, ...loose])
+    if (heads.has('') || foldersAbove(l).some((f) => heads.has(f))) at.add(l)
   for (const l of at) {
     let to: string
     try {
@@ -253,10 +257,16 @@ export function readerLinks(
       continue
     }
     const base = path.isAbsolute(to) ? realpathSync(workspaceRoot) : workspaceRoot
-    out.set(l, relPosix(base, path.resolve(base, path.dirname(l), to)))
+    const target = relPosix(base, path.resolve(base, path.dirname(l), to))
+    out.set(l, target)
+    // A link to a link, or through one.
+    if (!target.startsWith('..')) for (const f of [...foldersAbove(target), target]) at.add(f)
   }
   return out
 }
+
+/** Per `readerLinks`, the links below each folder. */
+const linksBelow = new WeakMap<ReadonlyMap<string, string>, Map<string, string[]>>()
 
 /** `globs`, and each folder a positive one reads through a link of `links`. */
 export function throughReaderLinks(
@@ -264,19 +274,32 @@ export function throughReaderLinks(
   links: ReadonlyMap<string, string> | undefined,
 ): readonly string[] {
   if (links === undefined || links.size === 0 || globs.length === 0) return globs
+  let below = linksBelow.get(links)
+  if (below === undefined) {
+    linksBelow.set(links, (below = new Map()))
+    for (const l of links.keys())
+      for (const f of ['', ...foldersAbove(l)]) {
+        const list = below.get(f)
+        if (list === undefined) below.set(f, [l])
+        else list.push(l)
+      }
+  }
   const reached = new Set<string>()
   // A target that is or holds a link itself is followed too.
   const heads = headsOf(globs)
-  for (const h of heads)
-    for (const [l, to] of links) {
-      const under = h.startsWith(`${l}/`)
-      if (!under && h !== l && !l.startsWith(`${h}/`)) continue
-      const next = under ? path.posix.join(to, h.slice(l.length + 1)) : to
-      if (reached.has(next)) continue
-      reached.add(next)
-      // Links in a circle name ever longer paths.
-      if (heads.length < 100) heads.push(next)
+  const reach = (at: string): void => {
+    if (reached.has(at)) return
+    reached.add(at)
+    // Links in a circle name ever longer paths.
+    if (heads.length < 100) heads.push(at)
+  }
+  for (const h of heads) {
+    for (const f of [...foldersAbove(h), h]) {
+      const to = links.get(f)
+      if (to !== undefined) reach(path.posix.join(to, h.slice(f.length + 1)))
     }
+    for (const l of below.get(h) ?? []) reach(links.get(l)!)
+  }
   return reached.size === 0 ? globs : [...globs, ...reached]
 }
 

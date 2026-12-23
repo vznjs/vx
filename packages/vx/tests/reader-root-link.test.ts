@@ -92,12 +92,13 @@ it('what stands above a reader of a link is saved when its folder is made anew, 
 }, 60_000)
 
 for (const [link, to, read] of [
-  ['shared', 'packages/lib/gen', 'shared/**'],
-  ['links/lib', '../packages/lib/gen', 'links/**'],
+  ['shared', 'packages/lib/gen', `files: ['own'], workspaceFiles: ['shared/**']`],
+  ['links/lib', '../packages/lib/gen', `files: ['own'], workspaceFiles: ['links/**']`],
+  ['packages/app/src/sh', '../../../made', `files: ['own', 'src/**']`],
 ] as const)
   it(`--affected on a fresh clone reaches what reads built files through the link ${link}`, async () => {
     await Bun.write(at('package.json'), '{"name":"r","private":true,"workspaces":["packages/*"]}')
-    await Bun.write(at('.gitignore'), '.vx/cache/\nout\ngen\n')
+    await Bun.write(at('.gitignore'), '.vx/cache/\nout\ngen\nmade\n')
     for (const p of ['lib', 'app'])
       await Bun.write(at(`packages/${p}/package.json`), `{"name":"${p}"}`)
     await Bun.write(at('packages/lib/want'), 'a')
@@ -106,14 +107,14 @@ for (const [link, to, read] of [
     await symlink(to, at(link))
     await Bun.write(
       at('packages/lib/vx.config.mjs'),
-      `export default { tasks: { gen: { exec: { command: 'mkdir -p gen; cp want gen/g.txt' },
-         inputs: { files: ['want'] }, outputs: { files: ['gen/g.txt'] }, cache: true } } }`,
+      `export default { tasks: { gen: { exec: { command: 'mkdir -p gen ../../made; cp want gen/g.txt; cp want ../../made/g.txt' },
+         inputs: { files: ['want'] }, outputs: { files: ['gen/g.txt'], workspaceFiles: ['made/g.txt'] }, cache: true } } }`,
     )
     await Bun.write(
       at('packages/app/vx.config.mjs'),
       `export default { tasks: { build: { dependsOn: ['lib#gen'],
          exec: { command: 'mkdir -p out; cp ../lib/gen/g.txt out/o' },
-         inputs: { files: ['own'], workspaceFiles: ['${read}'], tasks: [] },
+         inputs: { ${read}, tasks: [] },
          outputs: { files: ['out/o'] }, cache: true } } }`,
     )
     gitInit(root)
@@ -125,4 +126,39 @@ for (const [link, to, read] of [
     git(root, 'commit', '-qam', 'edit')
     vxSync(root, ['run', 'build', '--affected=HEAD~1'])
     expect(await readFile(at('packages/app/out/o'), 'utf8')).toBe('b')
+  }, 60_000)
+
+for (const link of ['shared/**', 'links/**', 'again/out.css'])
+  it(`a generated file git ignores beside committed ones is read as built, by ${link}`, async () => {
+    await Bun.write(at('package.json'), '{"name":"r","private":true,"workspaces":["packages/*"]}')
+    await Bun.write(at('.gitignore'), '.vx/cache/\nout\n*.css\n')
+    for (const p of ['lib', 'app'])
+      await Bun.write(at(`packages/${p}/package.json`), `{"name":"${p}"}`)
+    await Bun.write(at('packages/lib/want'), 'a')
+    await Bun.write(at('packages/lib/src/keep'), 'k')
+    await mkdir(at('links'))
+    await symlink('packages/lib/src', at('shared'))
+    await symlink('../packages/lib/src', at('links/lib'))
+    await symlink('shared', at('again'))
+    await Bun.write(
+      at('packages/lib/vx.config.mjs'),
+      `export default { tasks: { css: { exec: { command: 'cp want src/out.css' },
+         inputs: { files: ['want'] }, outputs: { files: ['src/out.css'] }, cache: true } } }`,
+    )
+    await Bun.write(
+      at('packages/app/vx.config.mjs'),
+      `export default { tasks: { build: { dependsOn: ['lib#css'],
+         exec: { command: 'mkdir -p out; cp ../lib/src/out.css out/o' },
+         inputs: { files: [], workspaceFiles: ['${link}'], tasks: [] },
+         outputs: { files: ['out/o'] }, cache: true } } }`,
+    )
+    gitInit(root)
+    await writeLocalWorkspace(root)
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'initial')
+    for (const source of ['a', 'b', 'a', 'c']) {
+      await Bun.write(at('packages/lib/want'), source)
+      vxSync(root, ['run', 'build', '--all'])
+      expect(await readFile(at('packages/app/out/o'), 'utf8')).toBe(source)
+    }
   }, 60_000)
