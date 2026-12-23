@@ -1033,6 +1033,10 @@ it('git is asked once which of many staged files some commit holds', async () =>
   for (const f of files) await Bun.write(f, `${f}\n`)
   git(root, 'add', '-A')
   git(root, 'commit', '-q', '-m', 'many')
+  await Bun.sleep(20)
+  const begun = Date.now()
+  // The clock of the disk ticks behind.
+  await Bun.sleep(20)
   for (const f of files.slice(1)) await Bun.write(f, `new ${f}\n`)
   git(root, 'add', '-A')
   const staged = new Map(
@@ -1040,6 +1044,10 @@ it('git is asked once which of many staged files some commit holds', async () =>
   )
   const spawned = spyOn(Bun, 'spawnSync')
   try {
+    // Written since the run began, an object is in no commit: no walk of the history.
+    expect([...ofACommit(root, new Map([...staged].slice(1)), begun)]).toEqual([])
+    expect(spawned.mock.calls.length).toBe(1)
+    spawned.mockClear()
     expect([...ofACommit(root, staged, Date.now())]).toEqual([files[0]!])
     expect(spawned.mock.calls.length).toBe(2)
   } finally {
@@ -1063,6 +1071,25 @@ it(
     await Bun.write(at('.tfail'), '')
     expect(build()).not.toContain('not saved')
     expect(build()).toMatch(HIT)
+  },
+  TIMEOUT,
+)
+
+it(
+  'a file that stands where a committed output has its folder stops no build',
+  async () => {
+    await Bun.write(at('src/pages/a'), 'v1\n')
+    await adder('', 'rm -rf out/pages; mkdir -p out/pages; cp src/pages/* out/pages')
+    build()
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'built')
+    await Bun.write(at('src/pages/a'), 'v2\n')
+    build()
+    await rm(at('out/pages'), { recursive: true })
+    await Bun.write(at('out/pages'), 'a file\n')
+    await Bun.write(at('src/a.txt'), 'b\n')
+    expect(build()).not.toContain('EEXIST')
+    expect(await readFile(at('out/pages/a'), 'utf8')).toBe('v2\n')
   },
   TIMEOUT,
 )

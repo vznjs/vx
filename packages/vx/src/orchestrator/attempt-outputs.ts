@@ -116,13 +116,13 @@ export interface OwnOutputs {
   ownWsOutputFiles?: string[]
 }
 
-/** Whether a folder on the way from `root` to `abs` is a link; `seen`: each folder's answer. */
-function behindLink(root: string, abs: string, seen: Map<string, boolean>): boolean {
+/** Whether a link or a file stands where `abs`, below `root`, has a folder; `seen`: each folder's answer. */
+function wayBlocked(root: string, abs: string, seen: Map<string, boolean>): boolean {
   const dir = path.dirname(abs)
   if (dir.length <= root.length) return false
   let is = seen.get(dir)
   if (is === undefined) {
-    is = lstatOrAbsent(dir)?.isSymbolicLink() === true || behindLink(root, dir, seen)
+    is = lstatOrAbsent(dir)?.isDirectory() === false || wayBlocked(root, dir, seen)
     seen.set(dir, is)
   }
   return is
@@ -531,14 +531,11 @@ export class OutputGuard {
     // A page saved after the key was taken is the person's: the command starts
     // from it, and no entry may hold what comes of it. Asked right before each
     // write: git takes a while to give its versions.
-    const saved = new Set<string>()
-    const links = new Map<string, boolean>()
+    // Through a link where git holds a folder, a write lands on what that names: a source.
+    const seen = new Map<string, boolean>()
+    const saved = new Set([...held.keys()].filter((abs) => wayBlocked(root, abs, seen)))
+    if (saved.size > 0) held = new Map([...held].filter(([abs]) => !saved.has(abs)))
     const mayWrite = (abs: string): boolean => {
-      // A link stands where git holds a folder: laid, it would land on a source.
-      if (behindLink(root, abs, links)) {
-        saved.add(abs)
-        return false
-      }
       // Put back just now with its date (`putBackFound`): another one is of a save since.
       const st = attempt > 1 ? heldStat(abs) : undefined
       if (attempt > 1 ? st === undefined : !savedSince(root, abs)) return true

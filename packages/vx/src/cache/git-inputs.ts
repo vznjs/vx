@@ -4508,20 +4508,35 @@ export function ofACommit(
       })
       return proc.exitCode === 0 ? decodeGitZ(proc.stdout).text : ''
     }
-    const gitDir = ask([executablePath('git'), 'rev-parse', '--absolute-git-dir']).trimEnd()
+    const [gitDir = '', common = ''] = ask([
+      executablePath('git'),
+      ...['rev-parse', '--absolute-git-dir', '--git-common-dir'],
+    ]).split('\n')
+    const since = Math.floor(sinceMs)
     const stopped = ['MERGE_HEAD', 'REBASE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD'].some(
-      (f) => (lstatOrAbsent(path.join(gitDir, f))?.mtimeMs ?? 0) >= Math.floor(sinceMs),
+      (f) => (lstatOrAbsent(path.join(gitDir, f))?.mtimeMs ?? 0) >= since,
     )
     if (gitDir !== '' && stopped) {
       for (const abs of group) out.add(abs)
       continue
     }
-    const oidOf = new Map(group.map((abs) => [abs, staged.get(abs)!.replace(/^.*:/, '')]))
+    // An object git wrote since then is in no commit, unless a fetch brought both:
+    // the log below reads every commit of the repository.
+    const fetched = (lstatOrAbsent(path.join(gitDir, 'FETCH_HEAD'))?.mtimeMs ?? 0) >= since
+    const objects = path.resolve(dir, common, 'objects')
+    const born = (oid: string): number =>
+      lstatOrAbsent(path.join(objects, oid.slice(0, 2), oid.slice(2)))?.birthtimeMs ?? 0
+    const oidOf = new Map(
+      group
+        .map((abs) => [abs, staged.get(abs)!.replace(/^.*:/, '')] as const)
+        .filter(([, oid]) => fetched || born(oid) < since),
+    )
+    if (oidOf.size === 0) continue
     // `:<mode> <mode> <oid> <oid> <status>\0<path>\0`
     const fields = ask(
       gitOf(
         dir,
-        group,
+        [...oidOf.keys()],
         ...['log', '--all', '--format=', '--raw', '--no-abbrev', '--no-renames', '--relative'],
         ...['-z', ...[...new Set(oidOf.values())].map((oid) => `--find-object=${oid}`)],
       ),
