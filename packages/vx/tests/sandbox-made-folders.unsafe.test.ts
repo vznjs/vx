@@ -49,6 +49,9 @@ describe.skipIf(!available)('what vx makes for a write grant', () => {
   it.each([
     ['cp -r public dist', ['dist'], ['dist/'], 'index.html'],
     ['cp -r public dist', ['dist/'], ['dist'], 'index.html'],
+    ['cp -r public dist', ['dist'], ['@/dist/'], 'index.html'],
+    ['cp -r public dist', ['dist'], ['@//dist/'], 'index.html'],
+    ['cp -r public dist', ['dist'], ['@/dist/.'], 'index.html'],
     // A file granted beside it has the whole package bound.
     ['cp -r public dist; echo > log.txt', ['dist'], ['dist/', 'log.txt'], 'index.html'],
     ['mkdir dist && cp public/index.html dist/', ['dist'], ['dist/'], 'index.html'],
@@ -59,7 +62,7 @@ describe.skipIf(!available)('what vx makes for a write grant', () => {
     const b = await box({ 'public/index.html': 'hi\n' })
     for (let i = 0; i < 2; i++) {
       writeFileSync(path.join(b.dir, 'public/index.html'), `hi ${i}\n`)
-      const r = await b.task(command, allow(write), more(outputs))
+      const r = await b.task(command, allow(write.map((w) => w.replace('@', b.dir))), more(outputs))
       expect([r.status, r.said, r.lines]).toEqual(['success', r.said, []])
       expect(readdirSync(path.join(b.dir, 'dist'))).toEqual([file])
       expect(readFileSync(path.join(b.dir, 'dist', file), 'utf8')).toBe(`hi ${i}\n`)
@@ -117,6 +120,27 @@ describe.skipIf(!available)('a task an executor runs elsewhere', () => {
     )
     const r = await b.task('mkdir dist', allow(['dist/']), more(['dist']))
     expect([r.status, existsSync(path.join(b.dir, 'dist'))]).toEqual([status, there])
+  })
+})
+
+describe.skipIf(!available)('a file granted by its whole path', () => {
+  // It passed only where the folder was there already.
+  it.each([
+    ['in the project', (b: Box) => path.join(b.dir, 'gen/g.txt')],
+    ['in the workspace', (b: Box) => path.join(b.root, 'shared/g.txt')],
+    ['outside it', (b: Box) => path.join(`${b.root}-out`, 'tool/g.txt')],
+  ])('%s is written in a folder not there yet', async (_, at) => {
+    const b = await box()
+    const file = at(b)
+    try {
+      const r = await b.task(`mkdir -p ${path.dirname(file)} && echo x > ${file}`, {
+        read: ['.'],
+        write: [file],
+      })
+      expect([r.status, r.lines, existsSync(file)]).toEqual(['success', [], true])
+    } finally {
+      await rm(`${b.root}-out`, { recursive: true, force: true })
+    }
   })
 })
 

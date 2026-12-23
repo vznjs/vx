@@ -20,7 +20,6 @@ export {
   sandboxConfigRefusal,
   sandboxFix,
   sandboxRequestFor,
-  sandboxRuntime,
   setSandboxRuntime,
   standAtRoot,
   tmpUnderDev,

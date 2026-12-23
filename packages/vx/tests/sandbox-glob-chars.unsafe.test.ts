@@ -16,7 +16,7 @@ import { bindableReads, bindableWrites } from '@vzn/vx-sandbox/testing'
 import { sandboxRequestFor } from '@vzn/vx-sandbox/testing'
 import type { TaskNode } from '../src/graph/index.js'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
-import { addProject } from './helpers/workspace.js'
+import { addProject, makeWorkspace as workspaceIn } from './helpers/workspace.js'
 import { run } from './helpers/orchestrator.js'
 import {
   TIMEOUT,
@@ -300,4 +300,30 @@ describe.skipIf(!linux || !(await sandboxAvailable('bracketed project')))(
       )
     }
   },
+)
+
+// `[client]/shop` beside `[client]/shared`: the file granted there was
+// "No such file", with the advice to grant the path that was granted.
+it.skipIf(!linux || !(await sandboxAvailable('bracketed checkout folder')))(
+  'a hermetic task reads what it is granted beside a checkout under [client]/',
+  async () => {
+    const above = await realpath(await mkdtemp(path.join(os.tmpdir(), 'vx-above-')))
+    try {
+      const beside = path.join(above, '[client]')
+      await mkdir(path.join(beside, 'shared'), { recursive: true })
+      for (const f of ['x.txt', 'y.txt']) await writeFile(path.join(beside, 'shared', f), f)
+      const root = await workspaceIn({ dir: beside })
+      const read = ['../../../shared/x.txt', '../../../shared/y*']
+      const command = 'read x < ../../../shared/x.txt; read y < ../../../shared/y.txt; echo $x $y'
+      const task = { exec: { command, sandbox: { hermetic: true, allow: { read } } } }
+      await addProject(root, 'app', `export default ${JSON.stringify({ tasks: { t: task } })}`)
+      const fx = { root, log: [] as string[], err: [] as string[] }
+      const r = await run({ cwd: root, tasks: ['t'], log: collectingLogger(fx) })
+      expectOk(r, fx)
+      expect(fx.log.join('')).toContain('x.txt y.txt')
+    } finally {
+      await rm(above, { recursive: true, force: true })
+    }
+  },
+  TIMEOUT,
 )

@@ -242,7 +242,7 @@ export function standAtRoot(workspaceRoot: string): () => void {
  */
 export async function sandboxRequestFor(
   node: { readonly projectDir: string; readonly outputs?: readonly string[] },
-  sandbox: NonNullable<ExecConfig['sandbox']>,
+  written: NonNullable<ExecConfig['sandbox']>,
   workspaceRoot: string,
   keyed: ReadonlySet<string> | undefined,
   /** The projects nested in this one (their dirs): a wall its grants do not reach. */
@@ -270,8 +270,11 @@ export async function sandboxRequestFor(
   // Linux mounts each path by name (`nameDir` keeps vx's own globs from
   // reading the project's as a pattern, and SRT is handed it literal).
   if (process.platform === 'linux') {
-    for (const d of [node.projectDir, home, workspaceRoot, toRealPath(workspaceRoot)]) nameDir(d)
+    for (const d of [node.projectDir, home, workspaceRoot, toRealPath(workspaceRoot)])
+      // Each folder above it too: `../../shared` in `[client]/shop` is a name under `[client]`.
+      for (let at = d; at !== path.dirname(at); at = path.dirname(at)) nameDir(at)
   }
+  const sandbox = withProjectWrites(written, node.projectDir)
   const bad = unmountable(home)
   if (bad !== null) throw new UserError(`exec.sandbox: ${home} ${bad.why}${bad.rest}`)
   const devTmp = tmpUnderDev()
@@ -947,6 +950,29 @@ export function reachedWithheld(
 }
 
 /**
+ * The write grants with a place in the project named by its whole path, or
+ * under `~`, spelled from the project: what vx makes, takes back and lays as
+ * a link for `dist/` it does for `<project>/dist/`.
+ */
+function withProjectWrites<S extends NonNullable<ExecConfig['sandbox']>>(
+  sandbox: S,
+  projectDir: string,
+): S {
+  const write = sandbox.allow?.write
+  if (write?.some((g) => path.isAbsolute(g) || g.startsWith('~')) !== true) return sandbox
+  const real = toRealPath(projectDir)
+  const spelled = write.map((grant) => {
+    if (!path.isAbsolute(grant) && !grant.startsWith('~')) return grant
+    // `dist/.` names a folder, which the slash says once normalized.
+    const folder = namesDirectory(grant) ? '/' : ''
+    const abs = path.normalize(expandHome(grant) + folder)
+    const dir = [projectDir, real].find((d) => abs.startsWith(`${d}/`))
+    return dir === undefined ? grant : `./${abs.slice(dir.length + 1)}`
+  })
+  return { ...sandbox, allow: { ...sandbox.allow, write: spelled } }
+}
+
+/**
  * Makes the folder each write grant needs on the host, so bwrap finds one to
  * bind: a glob's static prefix, a literal ending in `/` (`dist/`), or the
  * folder a literal file (`dist/vx`) is in. Without it, writes to a missing
@@ -968,17 +994,19 @@ async function prepareOutputsForBind(
     const hasWildcard = namedPath(grant) === undefined
     // A grant OUTSIDE the project is the user's own path — never joined
     // onto the project dir, which would create a literal `~` there. Its
-    // directory is still created when the grant names one — a glob's
-    // static prefix, or a literal spelled `dir/` — because bwrap cannot
+    // directory is still created — a glob's static prefix, a literal
+    // spelled `dir/`, or the folder a file is in — because bwrap cannot
     // bind a directory that does not exist: `~/.bun/install/cache/**` on a
     // runner that has never populated it silently granted nothing, and the
     // task failed with the tool's own confusing message (`bun build
     // --compile` reported a network error for an unwritable cache;
     // 2026-09-05). The `dir/` spelling was skipped until 2026-09-29.
     if (path.isAbsolute(g) || g.startsWith('~')) {
-      if (!hasWildcard && !namesDirectory(g)) continue
+      // A file's folder too: the bind is the folder, and with none there the
+      // grant did nothing on the first machine to run the task.
       const abs = expandHome(hasWildcard ? grantPrefix(g) : g)
-      await mkdir(abs, { recursive: true }).catch(() => undefined)
+      const dir = hasWildcard || namesDirectory(g) ? abs : path.dirname(abs)
+      await mkdir(dir, { recursive: true }).catch(() => undefined)
       continue
     }
     const dir = hasWildcard || namesDirectory(g)

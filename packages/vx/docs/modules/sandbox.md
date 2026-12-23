@@ -6,8 +6,8 @@ Core owns `exec.sandbox`: its schema and types (`config.ts`), what a
 grant may name, and the seam a run calls through (`src/sandbox/seam.ts`,
 `SandboxRuntime` in `types.ts`). Running it is a plugin's: the one
 plugin whose `sandbox` field holds a runtime (`@vzn/vx-sandbox`'s
-`sandbox()`), set as the workspace loads (`setSandboxRuntime`; `sandboxRuntime()` reads it
-back, undefined with none). Core
+`sandbox()`), set as the workspace loads (`setSandboxRuntime`). A workspace that declares none leaves it as it was:
+one program may run two workspaces at once. Core
 imports no sandbox and names no plugin (M, 2026-12-20). With none
 declared, `vx lock` refuses a task that sets `exec.sandbox`
 (`sandboxConfigRefusal`, M 2026-12-20), and a run on a lock taken before
@@ -951,7 +951,7 @@ grant (B-59).
 
 A Linux project under a directory holding `[`, `]`, `*` or `?`
 (`packages/[legacy]/`) runs sandboxed. `sandboxRequestFor` records the
-project's and the workspace's directories as names (`nameDir`), and every
+project's and the workspace's directories, and those above, as names (`nameDir`), and every
 glob test vx makes (`wildcardAt`, `globOf`) reads past them, so
 `[legacy]` is never a class of six letters. SRT gets each path holding
 one as `{ path, literal: true }` (a read or deny path holding only

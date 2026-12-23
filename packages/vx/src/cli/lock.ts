@@ -471,7 +471,10 @@ async function audit(root: string, warn: (message: string) => void): Promise<Gra
       warn,
       projects: metas,
     })
-    const badNetwork = await sandboxConfigRefusal(projects.values())
+    const badNetwork = await sandboxConfigRefusal(
+      projects.values(),
+      plugins.some((p) => p.sandbox !== undefined),
+    )
     if (badNetwork !== undefined) throw new UserError(badNetwork, 'VX_E_LOCK')
     const names = new Set<string>()
     for (const entry of projects.values()) {

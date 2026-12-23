@@ -96,7 +96,10 @@ export async function loadWorkspacePlugins(
     }
   }
   const plugins = (loaded?.plugins ?? []) as readonly VxPlugin[]
-  setSandboxRuntime(sandboxOf(plugins))
+  // Set only by a workspace that declares one: a program that runs two at once
+  // lost the sandbox of the first as the second, with none, loaded.
+  const sandbox = sandboxOf(plugins)
+  if (sandbox !== undefined) setSandboxRuntime(sandbox)
   const branch: BranchFacts = {}
   const settingPlugins = new Map<string, string>()
   if (loaded === null || !hasHook(plugins, 'config')) {

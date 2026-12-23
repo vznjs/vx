@@ -846,6 +846,8 @@ export function keyedOutsideGrants(
     // sees it: every link on its way readable where it lies, the target
     // too. Only for a file no grant reached by name.
     if (toRealPath(abs) !== abs && sandboxReads(sandbox, abs)) continue
+    // Deleted or renamed since the inputs were listed: a pattern's grant names what is there.
+    if (lstatOrAbsent(abs) === undefined) continue
     out.push(abs)
   }
   return out

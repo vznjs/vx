@@ -2599,8 +2599,8 @@ export default defineProject({
   when missing. `dist/.` names one too, as `dist/` does.
 - `write: ['coverage']` works as well when the task makes the directory
   itself (`mkdir coverage`).
-- `write: ['~/.bun/install/cache/']`: outside the project vx makes only
-  the directory shapes.
+- `write: ['~/.config/tool/state.json']`: a file's folder is made when it
+  is missing, in the project and outside it. The file is the task's to write.
 - `outputs: { files: ['dist'] }`: the command starts without `dist`, as it
   does outside the sandbox, so `cp -r public dist` fills `dist` itself.
 - `outputs: { files: ['dist/**'] }` names what is in `dist`: the empty
@@ -2705,6 +2705,8 @@ export default defineProject({
   grants its port.
 - On Linux the task has a network of its own, and vx relays that port
   alone into it. On macOS the profile allows that port alone.
+- The relay is a unix socket, so on Linux a granted port opens unix sockets
+  too, docker.sock included: see "Unix sockets" below.
 - On Linux a port below 1024 (`localhost:80`) is refused: the relay's
   listener in the task's network cannot bind it. Serve on 1024 or above.
 - Nothing listens on a granted port until the server does, so a client
@@ -2725,9 +2727,9 @@ list names)`, and the `fix:` line names `localhost:<port>`.
 
 **Unix sockets**
 
-- `unixSockets: true` (or a `localBinding` port list, bridged through a
-  unix socket) lifts the `socket(AF_UNIX)` block for that task only,
-  never for the run's other sandboxed tasks.
+- `unixSockets: true`, or on Linux a port in `network: ['localhost:5432']`
+  or `localBinding: [4173]` (each bridged through a unix socket), lifts the
+  `socket(AF_UNIX)` block for that task only, never for the run's others.
 - On Linux no violation names the block: the client fails with its own
   error (`Operation not permitted`), and vx reads none of it.
 - On Linux any grant opens every unix socket, docker.sock included,

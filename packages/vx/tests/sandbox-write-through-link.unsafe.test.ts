@@ -179,18 +179,19 @@ describe.skipIf(!available || process.platform !== 'linux')(
     // A committed `dist -> build`, `build` git-ignored, dangles in a fresh
     // clone: making `dist/` met EEXIST, "a file is there", every CI run.
     it("a folder grant through a dangling link makes the link's target", async () => {
-      const dirOf = (g: string) => g.replace(/\/(\*\*)?$/, '')
+      const dirOf = (g: string) => g.replace(/^@\/|\/(\*\*)?$/g, '')
       for (const [grant, to] of [
         ['dist/', 'build'],
         ['dist/**', 'build'],
         ['dist/types/', 'build'],
         ['dist/types/**', 'build'],
+        ['@/dist/', 'build'],
         ['dist/', '../../outside'],
       ] as const) {
         await rm(path.join(root, 'packages', 'p'), { recursive: true, force: true })
         const dir = await addProject(root, 'p', {
           config: `export default { tasks: { t: {
-          exec: { command: 'mkdir -p ${dirOf(grant)} && cat src/a.txt > ${dirOf(grant)}/o', sandbox: { allow: { read: ['src'], write: ['${grant}'] } } },
+          exec: { command: 'mkdir -p ${dirOf(grant)} && cat src/a.txt > ${dirOf(grant)}/o', sandbox: { allow: { read: ['src'], write: ['${grant.replace('@', path.join(root, 'packages', 'p'))}'] } } },
           inputs: { files: [] },
         } } }\n`,
           files: { 'src/a.txt': 'a\n' },

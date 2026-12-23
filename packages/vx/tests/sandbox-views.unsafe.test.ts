@@ -17,6 +17,7 @@ import { dropViews, viewStage } from '@vzn/vx-sandbox/testing'
 import { type Box, makeBox } from './helpers/box.js'
 import { storesHome } from '../src/util/index.js'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
+import { gitIn } from './helpers/workspace.js'
 
 const available = await sandboxAvailable('sandbox view tests')
 
@@ -139,9 +140,11 @@ describe.skipIf(!available || process.platform !== 'linux')('many granted files'
   // An editor's swap file, a bundler's temp file. Too large to copy, the
   // folder is shown as it is, and the read of what lands in it is said.
   it.each([
-    ['small', 0, ['success', '120\n', 0]],
-    ['too large to copy', 200 << 20, ['failed', '121\n', 1]],
-  ])('%s are not joined by one made while the task runs', async (_, size, want) => {
+    ['small', 0, 'late.txt', ['success', '120\n', 0]],
+    // A source saved meanwhile: the grant's pattern matches it.
+    ['small', 0, 'late.js', ['success', '120\n', 0]],
+    ['too large to copy', 200 << 20, 'late.txt', ['failed', '121\n', 1]],
+  ])('%s (%d) are not joined by %s, made while the task runs', async (_, size, late, want) => {
     const b = await box(many('src', 120))
     if (size > 0) truncateSync(path.join(b.dir, 'src/m3.js'), size)
     const run = b.task(
@@ -149,10 +152,45 @@ describe.skipIf(!available || process.platform !== 'linux')('many granted files'
       { read: ['src/**/*.js'], write: ['out/'] },
     )
     for (let i = 0; i < 400 && !existsSync(path.join(b.dir, 'out/up')); i++) await Bun.sleep(20)
-    await Bun.write(path.join(b.dir, 'src/late.txt'), 'late\n')
+    await Bun.write(path.join(b.dir, 'src', late), 'late\n')
     await Bun.write(path.join(b.dir, 'out/made'), '')
     const r = await run
-    expect([r.status, r.out, r.lines.filter((l) => l.includes('late.txt')).length]).toEqual(want)
+    expect([r.status, r.out, r.lines.filter((l) => l.includes(late)).length]).toEqual(want)
+  })
+
+  // Refused as an input no grant covers, though the pattern names it.
+  it('may lose one after the inputs are listed: the task runs, unsaved', async () => {
+    const build = {
+      exec: { command: 'touch up; until [ -e go ]; do sleep 0.02; done' },
+      inputs: { files: ['*.ts'] },
+      outputs: { files: [] },
+      cache: true,
+    }
+    const config = `export default ${JSON.stringify({ tasks: { build } })}`
+    const lib = { config, files: { 'a.ts': '' } }
+    const b = await box(many('src', 3), { lib })
+    const git = gitIn(b.root)
+    git('add', '-A')
+    git('commit', '-qm', 'i')
+    const at = (file: string): string => path.join(b.root, 'packages/lib', file)
+    const run = b.task(
+      'cat src/*.js > out/all',
+      { read: ['src/**/*.js'], write: ['out/'] },
+      {
+        task: {
+          dependsOn: ['lib#build'],
+          inputs: { files: ['src/**'] },
+          outputs: { files: ['out/**'] },
+          cache: true,
+        },
+      },
+    )
+    for (let i = 0; i < 400 && !existsSync(at('up')); i++) await Bun.sleep(20)
+    await rm(path.join(b.dir, 'src/m1.js'))
+    await Bun.write(at('go'), '')
+    const r = await run
+    expect([r.status, r.lines]).toEqual(['success', []])
+    expect(r.said).toContain('changed after its key was taken')
   })
 
   // Past 500 mounts the rest was copied, whatever its size: 383 MB a task.
