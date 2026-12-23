@@ -1031,6 +1031,8 @@ export class Orchestrator extends RunReport<Worker> {
         // be taken as this one's.
         const held = a.busy.get(task)
         if (held !== undefined && held !== job) return false
+        // A copy it needs failed there: it never runs there.
+        if (this.copyMs(job, a) === Infinity) return false
         if (!at) return true
         const wait = this.copyWait(job, a, now, may)
         if (wait > 0) {
@@ -1201,7 +1203,8 @@ export class Orchestrator extends RunReport<Worker> {
   /** The worker a retry of `job` goes elsewhere than, while another can take it. */
   private avoiding(job: Job): string | undefined {
     if (job.avoid === undefined) return undefined
-    for (const w of this.workers.values()) if (w.id !== job.avoid && takes(w, job)) return job.avoid
+    for (const w of this.workers.values())
+      if (w.id !== job.avoid && takes(w, job) && this.copyMs(job, w) < Infinity) return job.avoid
     return undefined
   }
 

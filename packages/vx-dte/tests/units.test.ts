@@ -9047,3 +9047,54 @@ for (const cached of [true, false])
       await h.stop()
     }
   }, 30_000)
+
+it('HUNT retry whose copy elsewhere fails goes back to the worker holding the files', async () => {
+  const h = await harness(new Map([node('g'), node('u', ['g'])]))
+  try {
+    const a = await h.worker(1, 'a')
+    const g = h.o.execute(h.req('g'))
+    expect(await a.batches()).toEqual([['g']])
+    await a.finish('g', runKey(R, 'g'), { exitCode: 0, durationMs: 200 })
+    await g
+    const first = h.o.execute(h.req('u'))
+    expect(await a.batches()).toEqual([['u']])
+    await a.finish('u', runKey(R, 'u'), { exitCode: 1, durationMs: 1 })
+    expect((await first).exitCode).toBe(1)
+    const b = await h.worker(1, 'b')
+    const u = h.o.execute({ ...h.req('u'), attempt: 2 } as ExecuteRequest)
+    expect(await b.batches()).toEqual([['g']])
+    await b.finish('g', runKey(R, 'g', 1), { exitCode: 2, durationMs: 1 })
+    const next = await Promise.race([a.batches(), Bun.sleep(12_000).then(() => 'nothing')])
+    expect(next).toEqual([['u']])
+    await a.finish('u', runKey(R, 'u', 1))
+    expect((await u).exitCode).toBe(0)
+  } finally {
+    await h.stop()
+  }
+}, 30_000)
+
+it('HUNT2 a copy that fails on one worker is made on another idle one', async () => {
+  const h = await harness(new Map([node('g'), node('x'), node('u', ['g'])]))
+  try {
+    const a = await h.worker(1, 'a')
+    const g = h.o.execute(h.req('g'))
+    expect(await a.batches()).toEqual([['g']])
+    await a.finish('g', runKey(R, 'g'), { exitCode: 0, durationMs: 200 })
+    await g
+    h.o.failed('worker#1', 'exited 137')
+    const b = await h.worker(1, 'b')
+    const c = await h.worker(1, 'c')
+    await Bun.sleep(50)
+    const u = h.o.execute(h.req('u'))
+    const one = await Promise.race([b.batches().then((x) => [b, x] as const), c.batches().then((x) => [c, x] as const)])
+    expect(one[1]).toEqual([['g']])
+    await one[0].finish('g', runKey(R, 'g', 1), { exitCode: 2, durationMs: 1 })
+    const other = one[0] === b ? c : b
+    const t0 = performance.now()
+    while (other.orders.length === 0 && performance.now() - t0 < 12_000) await Bun.sleep(50)
+    expect(other.orders.map((o) => o.task)).toEqual(['g'])
+    void u
+  } finally {
+    await h.stop()
+  }
+}, 30_000)
