@@ -803,7 +803,7 @@ export function dte(options: DteOptions = {}) {
         else secret = seal.runSecret()
       }
       proof ??= seal.secretProof(secret!)
-      const { commit, tree, head } = await snapshot(ctx.workspaceRoot)
+      const { commit, tree, head, absent } = await snapshot(ctx.workspaceRoot)
       if (tree === '') throw new UserError('dte(): a DTE run needs a git commit')
       const untracked = await untrackedWorkspace(ctx.workspaceRoot, tree)
       if (untracked !== undefined)
@@ -857,6 +857,7 @@ export function dte(options: DteOptions = {}) {
         ),
         root: ctx.workspaceRoot,
         tree,
+        ...(absent === undefined ? {} : { absent }),
         nodes: () => nodes,
         need,
         bases,

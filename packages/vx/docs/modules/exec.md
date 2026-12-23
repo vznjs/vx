@@ -626,7 +626,11 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   write that left an input's bytes withholds the entry), `committedOutputs?`
   (committed outputs an earlier build changed, absolute path to the blob the
   key folds: an executor with its own checkout writes them with
-  `writeIndexBlobs`), `platform?` (one of the task's
+  `writeIndexBlobs`), `editedOutputs?` (committed outputs the command starts
+  from as edited here: such an executor sends them), `onKeptEdit?` (it left an
+  output someone wrote here meanwhile as it is; core then saves nothing from
+  this disk), `describeInputs?` (an uncached task's inputs, described when
+  asked), `attempts?` (how many tries the task has), `platform?` (one of the task's
   `exec.platforms` the executor's `platforms` lists: run it there; its key
   folds it), `worker?` (the type of the executor's `workers` to run it
   on: `exec.worker`, else the first with one of its platforms; unkeyed),
@@ -683,7 +687,7 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   hit would have matched; held in memory for the attempt and never
   persisted (`env`/`runtime` values may be secrets — `entry_inputs` stores
   digests only).
-- `ExecuteResult extends RunResult { violations; outputs?; changed?; outputsMissing?; outputsMissingFacts?; replayed?; deadServers?; where?; queuedMs?; foreignOutputs? }` —
+- `ExecuteResult extends RunResult { violations; outputs?; changed?; lacked?; outputsMissing?; outputsMissingFacts?; replayed?; deadServers?; where?; queuedMs?; foreignOutputs? }` —
   `outputs` is `{ kind: 'disk' }` or `{ kind: 'deferred'; materialize }`
   (outputs left remote, fetched only if a local consumer needs them), or,
   to a `trailing` request alone, `{ kind: 'trailing'; landed }`: on their
@@ -702,6 +706,8 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   `replayed` says nothing ran: the result is an earlier run's, from the
   executor's own store. Core counts the task as a remote hit, so the look's
   few milliseconds never become its usual time.
+  `lacked` names a file the key folds that the machine which ran the task did
+  not have: core saves nothing.
   A `servers` executor names in `deadServers` each server of the request
   that failed where it ran (`{ taskId, exitCode, began, notReady?, output? }`): core fails
   that server's row, and with `began: false` (it died or never became

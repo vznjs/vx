@@ -174,6 +174,7 @@ describe('package boundaries', () => {
       'VERSION',
       'applyMigration',
       'branchCacheScope',
+      'clearsDir',
       'criticalPath',
       'currentBranch',
       'definePlugin',
@@ -272,6 +273,9 @@ describe('package boundaries', () => {
       // Widened 2026-12-22: a worker starts from the committed outputs the
       // key folds (`ExecuteRequest.committedOutputs`).
       'writeIndexBlobs',
+      // Widened 2026-12-23: a worker asks what a retry may keep by core's own
+      // answer to when a file's content was written, as `clearsDir` above.
+      'writtenMs',
     ]
     expect(actual).toEqual(expected)
   })

@@ -100,6 +100,9 @@ A CI job's requests carry its own OIDC token. The server's `ALLOW` decides wheth
 
   After a 5xx, a 429 or no answer from GitHub it is asked again, `retries` + 1 tries in all (3 by default), before the remote turns off.
 
+  A token it still holds is used until it ends, and a new one asked for meanwhile.
+  With none left, it is asked for during 30 s before the remote turns off.
+
   The job needs `permissions: id-token: write`, which sets `ACTIONS_ID_TOKEN_REQUEST_URL` and `ACTIONS_ID_TOKEN_REQUEST_TOKEN`.
 
   Without it (`GITHUB_ACTIONS` is set but no token comes), the plugin warns and the job reads only.

@@ -47,13 +47,25 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
   const nestedDirs = (args.outputNestedDirs ?? args.nestedProjectDirs).map((d) =>
     relPosix(node.projectDir, d),
   )
-  const committed = heldBlobs(args.run.gitFilesCache, m.inputs.described?.held)
+  // An uncached task's too: its command starts from the same bytes. The clean
+  // before this attempt laid them all here.
+  const starts = local ? undefined : m.guard.starting
+  // One whose files stay there is cleaned nothing here: its key's own.
+  const committed =
+    starts === undefined && !local
+      ? m.inputs.described?.held
+      : heldBlobs(args.run.gitFilesCache, starts)
+  const edited = [...(starts?.keys() ?? [])].filter((f) => committed?.has(f) !== true)
   // An input or a dependency's output written since a key was taken: what the
   // command builds is not what the key names, so an executor's own record
   // keeps nothing of it either.
   const unsaved =
     policy.unsaved ||
     (!local && policy.cacheable && movedUpstreamOutput(args) !== undefined) ||
+    // An uncached task it depends on ran elsewhere over a file its key lacks.
+    (!local &&
+      policy.cacheable &&
+      args.run.keyedTasks?.declaredUnder(node, [], args.run.workspaceRoot) !== undefined) ||
     (m.inputs.described !== undefined && m.inputs.described.hash !== m.hash) ||
     (m.inputs.inputs?.folded !== undefined &&
       (await args.run.closure?.moved(args, m.inputs.inputs.folded, false)) !== undefined)
@@ -65,6 +77,7 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
       (m.attempt === 1 && policy.retryCanFollow && args.run.knownFlaky?.(node, m.hash) === true))
       ? { mayRetry: true as const }
       : {}),
+    ...(!local && policy.maxAttempts > 1 ? { attempts: policy.maxAttempts } : {}),
     workspaceRoot: args.run.workspaceRoot,
     command: exec.command,
     forwardArgs: own(policy.forwardArgs),
@@ -87,9 +100,14 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
       : {}),
     ...(policy.timeout !== undefined ? { timeoutMs: policy.timeout } : {}),
     ...(m.inputs.inputs !== undefined ? { inputs: m.inputs.inputs } : {}),
+    ...(!local && m.inputs.inputs === undefined && node.config.inputs !== undefined
+      ? { describeInputs: async () => (await describeTaskInputs(hashArgsOf(args))).inputs }
+      : {}),
     ...(policy.cacheable ? { cacheKey: m.hash } : {}),
     ...(unsaved ? { unsaved: true } : {}),
     ...(committed !== undefined && committed.size > 0 ? { committedOutputs: committed } : {}),
+    ...(edited.length > 0 ? { editedOutputs: edited } : {}),
+    ...(local ? {} : { onKeptEdit: (file: string) => m.guard.keptEdit(file) }),
     ...(policy.keepOutputs && !policy.additive ? { keepOutputs: true } : {}),
     ...(policy.stability.strategy === 'immutable' ? {} : { rewrites: policy.stability.strategy }),
     ...(policy.remoteOnly ? { remoteOnly: true } : {}),
