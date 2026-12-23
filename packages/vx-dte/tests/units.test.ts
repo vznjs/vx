@@ -9086,7 +9086,10 @@ it('HUNT2 a copy that fails on one worker is made on another idle one', async ()
     const c = await h.worker(1, 'c')
     await Bun.sleep(50)
     const u = h.o.execute(h.req('u'))
-    const one = await Promise.race([b.batches().then((x) => [b, x] as const), c.batches().then((x) => [c, x] as const)])
+    const one = await Promise.race([
+      b.batches().then((x) => [b, x] as const),
+      c.batches().then((x) => [c, x] as const),
+    ])
     expect(one[1]).toEqual([['g']])
     await one[0].finish('g', runKey(R, 'g', 1), { exitCode: 2, durationMs: 1 })
     const other = one[0] === b ? c : b
@@ -9196,3 +9199,56 @@ for (const max of [1, 2])
       await h.stop()
     }
   })
+
+it('HUNT5 no worker is asked for a task whose uncached upstream is being made on a free one', async () => {
+  const asked: string[] = []
+  let o: Orchestrator | undefined
+  const mac = 'darwin-arm64'
+  const h = await harness(
+    new Map([
+      node('gen', [], mac),
+      node('fill', [], mac),
+      node('test', ['gen'], 'linux-x64'),
+      node('long', [], 'linux-x64'),
+    ]),
+    undefined,
+    400,
+    undefined,
+    (id) => ({ gen: 300, fill: 60_000, test: 5_000, long: 60_000 })[id]!,
+    {
+      sizes: [
+        { name: 'mac', max: 1, cores: 2, memory: 100, platform: mac, warmUpMs: 2000 },
+        { name: 'linux', max: 5, cores: 2, memory: 100, platform: 'linux-x64', warmUpMs: 2000 },
+      ],
+      spawn: (size) => {
+        const id = `${size}#${asked.length + 1}`
+        const platform = size === 'mac' ? mac : 'linux-x64'
+        o!.spawned(id, { size, cpu: 2, memory: 100, platform })
+        asked.push(id)
+        return id
+      },
+    },
+  )
+  o = h.o
+  try {
+    const go = (id: string, platform: string) => h.o.execute({ ...h.req(id), platform })
+    const gen = go('gen', mac)
+    void go('fill', mac)
+    void go('long', 'linux-x64')
+    for (let i = 0; i < 40 && asked.length < 2; i++) await Bun.sleep(25)
+    expect(asked.length).toBe(2)
+    const ws = await Promise.all(
+      asked.slice(0, 2).map((id) => h.worker(2, id, id.startsWith('mac') ? mac : 'linux-x64')),
+    )
+    const got = await Promise.all(ws.map(async (w) => (await w.batches()).flat()))
+    const holder = got.findIndex((b) => b.includes('gen'))
+    await ws[holder]!.finish('gen', runKey(R, 'gen'))
+    await gen
+    void go('test', 'linux-x64')
+    expect(await ws[1 - holder]!.batches()).toEqual([['gen']])
+    await Bun.sleep(200)
+    expect(asked.length).toBe(2)
+  } finally {
+    await h.stop()
+  }
+})

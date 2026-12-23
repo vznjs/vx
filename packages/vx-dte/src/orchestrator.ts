@@ -1277,6 +1277,12 @@ export class Orchestrator extends RunReport<Worker> {
     may: (job: Job, a: Worker) => boolean,
   ): boolean {
     if (job.reads === undefined || job.reads.length === 0) return true
+    // One online makes its copies now: it takes the task as they end.
+    for (const a of this.workers.values()) {
+      if (!may(job, a)) continue
+      const lacks = this.lacks(job, a)
+      if (lacks.length > 0 && lacks.every((d) => a.busy.has(d))) return false
+    }
     let ms = 0
     for (const d of job.reads) {
       const k = this.kept.get(d)!
