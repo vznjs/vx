@@ -1124,7 +1124,10 @@ async function enumerateGit(
       : graphCounts(nodes, hashCache.folds, hashCache.graph)
   await applied
   await settleIgnored(gitFilesCache, enumeration)
-  gitFilesCache.outputLinks = rootOutputLinks(nodes, workspaceRoot, enumeration.links)
+  gitFilesCache.outputLinks = rootOutputLinks(nodes, workspaceRoot, enumeration.links, [
+    ...enumeration.edited,
+    ...(enumeration.untracked ?? []),
+  ])
   await warming
   mark('git enumeration')
   return { gitFilesCache, dependents, nestedDirsByProject: asked.nestedDirsByProject }

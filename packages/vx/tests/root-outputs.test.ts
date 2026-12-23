@@ -317,6 +317,47 @@ it.skipIf(!CAN_MOUNT)(
   TIMEOUT,
 )
 
+// Only the links git tracks were asked: over another, the reader's key was
+// taken before the producer had restored, and every clean copy built again.
+for (const [name, ignored, inputs] of [
+  ['git does not track', '', `files: ['src/**']`],
+  ['git ignores and the inputs name', 'src/lnk\n', `files: ['src/a.txt', 'src/lnk']`],
+] as const)
+  it(
+    `a clean copy hits over a link to a root output ${name}`,
+    async () => {
+      root = await makeWorkspace({ prefix: 'vx-root-link-' })
+      await addProject(root, 'lib', {
+        config: task(
+          'mkdir -p ../../shared && cat src/a.txt > ../../shared/g.txt',
+          `files: [], workspaceFiles: ['shared/**']`,
+        ),
+        files: { 'src/a.txt': 'one' },
+      })
+      const app = await addProject(root, 'app', {
+        config: task('cat src/lnk > out.txt', `files: ['out.txt']`, inputs).replace(
+          'build: {',
+          `build: { dependsOn: ['lib#build'],`,
+        ),
+        files: { 'src/a.txt': 'x' },
+      })
+      await put('.gitignore', `.vx/cache\nout.txt\nshared\n${ignored}`)
+      gitInitCommit(root)
+      await symlink('../../../shared/g.txt', path.join(app, 'src/lnk'))
+      for (const local of ['local 2↑', 'local 2✓', 'local 2↓']) {
+        if (local.endsWith('↓')) {
+          await rm(path.join(root, 'shared'), { recursive: true })
+          await rm(path.join(app, 'out.txt'))
+        }
+        const out = vx('run', 'build')
+        expect(out).not.toContain('not saved')
+        expect(out).toContain(local)
+        expect(await text('packages/app/out.txt')).toBe('one')
+      }
+    },
+    TIMEOUT,
+  )
+
 // Where no task can read a root output its producer's dependants are keyed up
 // front, before the producer runs. Each of these reads one all the same.
 for (const [name, out, link, inputs] of [

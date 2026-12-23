@@ -171,24 +171,39 @@ function rootOutputHeadsOf(nodes: ReadonlyMap<string, TaskNode>): Map<string, nu
 }
 
 /**
- * Beside root outputs, each link on the way to one, and each tracked link with
- * what it names: a key reads through a link, so `lnk -> dist` read by one task
- * makes `dist` read. Part of the token a remembered key stands on.
+ * Beside root outputs, each link on the way to one, and each link a key may
+ * read through with what it names: `lnk -> dist` read by one task makes `dist`
+ * read. Those are the `tracked` ones, any of `loose` (the untracked and edited
+ * files), and one git ignores that a task's inputs name. Part of the token a
+ * remembered key stands on.
  */
 export function rootOutputLinks(
   nodes: ReadonlyMap<string, TaskNode>,
   workspaceRoot: string,
   tracked: readonly string[],
+  loose: readonly string[],
 ): string[] {
   const heads = rootOutputHeadsOf(nodes)
   if (heads.size === 0) return []
   const out = new Set<string>()
   const folders = new Set<string>()
   for (const h of heads.keys()) for (const f of [...foldersAbove(h), h]) folders.add(f)
-  for (const f of folders)
-    if (lstatOrAbsent(path.join(workspaceRoot, f))?.isSymbolicLink() === true) out.add(f)
+  const isLink = (rel: string): boolean =>
+    lstatOrAbsent(path.join(workspaceRoot, rel))?.isSymbolicLink() === true
+  for (const f of folders) if (isLink(f)) out.add(f)
+  const named = new Set(loose)
+  for (const n of nodes.values()) {
+    const { files, workspaceFiles } = n.config.inputs ?? {}
+    const project = relPosix(workspaceRoot, n.projectDir)
+    for (const h of headsOf(files))
+      for (const f of [...foldersAbove(h), h])
+        if (f !== '') named.add(project === '' ? f : `${project}/${f}`)
+    for (const h of headsOf(workspaceFiles))
+      for (const f of [...foldersAbove(h), h]) if (f !== '') named.add(f)
+  }
+  for (const l of tracked) named.delete(l)
   let real: string | undefined
-  for (const l of tracked) {
+  for (const l of [...tracked, ...[...named].filter(isLink)]) {
     out.add(l)
     const at = path.join(workspaceRoot, l)
     let to: string
