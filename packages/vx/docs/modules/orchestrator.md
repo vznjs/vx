@@ -1929,7 +1929,8 @@ export interface UpfrontGroupKey {
   `VX_INPUTS_STABILITY_STRATEGY=mutable`, true when no other command
   that may write the file ran between the describe and that write,
   `command-windows.ts`; `vx watch` reads the same windows to tell a
-  user's write during a cycle from the run's own, `RunHandoff.commandWindows`) such a write is hashed and compared instead. Returns the
+  user's write during a cycle from the run's own, `RunHandoff.commandWindows`) such a write is hashed and compared instead. So is one an SMB
+  share may have dated by itself (`maySettle`, memo.md). Returns the
   first moved path; execute-task then withholds the save.
 - `keyOf` — wraps a key derivation for `executeTask` and `plan()`: a
   throw (a runtime probe that exits non-zero, a refused `inputs.env`

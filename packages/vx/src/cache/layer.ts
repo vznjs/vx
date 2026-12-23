@@ -336,9 +336,14 @@ export interface TaskMemo {
   /**
    * Stamp `hash`'s output rows with each file's inode and ctime once the tree
    * equals the entry (optional: without it `isOutputsCurrent` trusts no row and
-   * every hit restores). Skips a file that no longer matches.
+   * every hit restores). Skips a file that no longer matches. A promise where
+   * it must read them (an SMB share, whose times move by themselves).
    */
-  recordOutputStamps?(hash: string, projectDir: string, workspaceRoot: string): void
+  recordOutputStamps?(
+    hash: string,
+    projectDir: string,
+    workspaceRoot: string,
+  ): Promise<void> | undefined
   /** After it, where another checkout re-saved `hash` since this one's save (optional: its files read as moved). */
   settleResaved?(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined
   /** A save the local store did not take (writes off): stamp its files in memory only. */
@@ -349,7 +354,7 @@ export interface TaskMemo {
     taken: ReadonlyMap<string, Stats>,
     wsTaken: ReadonlyMap<string, Stats>,
     racyKept?: boolean,
-  ): void
+  ): Promise<void> | undefined
   loadOutputDirsBatch?(hashes: readonly string[]): Map<string, OutputDirRow[]>
   outputDirsCurrent?(
     projectDir: string,

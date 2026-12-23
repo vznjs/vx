@@ -546,10 +546,18 @@ export async function saveMiss(
     // so the next hit can tell them from another entry's with the same
     // size and mtime (item 886).
     if (!kept) {
-      cache.memo.stampUnstored?.(a.hash, node.projectDir, a.workspaceRoot, taken!, wsTaken!)
+      const stamped = cache.memo.stampUnstored?.(
+        a.hash,
+        node.projectDir,
+        a.workspaceRoot,
+        taken!,
+        wsTaken!,
+      )
+      if (stamped !== undefined) await stamped
       return
     }
-    cache.memo.recordOutputStamps?.(a.hash, node.projectDir, a.workspaceRoot)
+    const stamped = cache.memo.recordOutputStamps?.(a.hash, node.projectDir, a.workspaceRoot)
+    if (stamped !== undefined) await stamped
     const compared = cache.memo.settleResaved?.(a.hash, node.projectDir, a.workspaceRoot)
     if (compared !== undefined) await compared
     // The directory snapshot behind the next hit's skip-restore, taken at
@@ -671,7 +679,7 @@ export async function markWrittenOutputs(
 ): Promise<{ thin: boolean; files: string[] }> {
   const { outputFiles, wsOutputFiles } = await resolveUnsaved(a)
   markWritten(a, outputFiles, wsOutputFiles)
-  a.cache.memo.stampUnstored?.(
+  const stamped = a.cache.memo.stampUnstored?.(
     a.hash,
     a.node.projectDir,
     a.workspaceRoot,
@@ -679,6 +687,7 @@ export async function markWrittenOutputs(
     statsOf(wsOutputFiles),
     true,
   )
+  if (stamped !== undefined) await stamped
   return {
     thin: thinOutputs(a, outputFiles, wsOutputFiles),
     files: [...outputFiles, ...wsOutputFiles],

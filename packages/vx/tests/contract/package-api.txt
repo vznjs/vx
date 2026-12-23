@@ -130,13 +130,14 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   committedIn(dir: string): (abs: string) => boolean
   broughtSince(abs: string): boolean
   enumeratedAtMs: number | undefined
-  noteGitMarks(root: string): void
+  noteGitMarks(root: string): Promise<void> | undefined
   switchedSince(sinceMs: number, dir: string): boolean
   ignoredOutputs: ReadonlySet<string>
   outputLinks: readonly string[]
   noteNew(asked: string, file: string): void
   knownNew(asked: string): string | undefined
   underIgnoredOutput(rel: string): boolean
+  namedIgnored(abs: string): boolean
   knownIgnored(abs: string): boolean
   noteIgnored(root: string, rels: readonly string[]): void
   setIgnored(root: string, paths: readonly string[]): void
@@ -2938,7 +2939,11 @@ export interface StoreMemo {
     holds?: (files: readonly string[]) => boolean,
     workspaceRoot?: string,
   ): Promise<void>
-  recordOutputStamps(hash: string, projectDir: string, workspaceRoot: string): void
+  recordOutputStamps(
+    hash: string,
+    projectDir: string,
+    workspaceRoot: string,
+  ): Promise<void> | undefined
   settleResaved(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined
   stampUnstored(
     hash: string,
@@ -2947,7 +2952,7 @@ export interface StoreMemo {
     taken: ReadonlyMap<string, Stats>,
     wsTaken: ReadonlyMap<string, Stats>,
     racyKept?: boolean,
-  ): void
+  ): Promise<void> | undefined
   loadOutputDirsBatch(hashes: readonly string[]): Map<string, OutputDirRow[]>
   outputDirsCurrent(
     projectDir: string,
@@ -3107,7 +3112,11 @@ export interface TaskMemo {
     holds?: (files: readonly string[]) => boolean,
     workspaceRoot?: string,
   ): Promise<void>
-  recordOutputStamps?(hash: string, projectDir: string, workspaceRoot: string): void
+  recordOutputStamps?(
+    hash: string,
+    projectDir: string,
+    workspaceRoot: string,
+  ): Promise<void> | undefined
   settleResaved?(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined
   stampUnstored?(
     hash: string,
@@ -3116,7 +3125,7 @@ export interface TaskMemo {
     taken: ReadonlyMap<string, Stats>,
     wsTaken: ReadonlyMap<string, Stats>,
     racyKept?: boolean,
-  ): void
+  ): Promise<void> | undefined
   loadOutputDirsBatch?(hashes: readonly string[]): Map<string, OutputDirRow[]>
   outputDirsCurrent?(
     projectDir: string,

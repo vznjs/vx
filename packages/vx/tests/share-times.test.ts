@@ -3,11 +3,12 @@
 // nobody writing. Read as an edit, one build in four was not saved there. The
 // disk here is told to be such a share, and `touch` moves the times.
 
-import fs from 'node:fs'
+import fs, { writeFileSync } from 'node:fs'
 import { readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import { packArtifactBytes, packArtifactStream, planArtifact } from '../src/cache/archive.js'
+import { seeBytes } from '../src/memo/share-bytes.js'
 import type { Logger } from '../src/report/index.js'
 import { run } from './helpers/orchestrator.js'
 import { addProject, gitInitCommit, makeWorkspace } from './helpers/workspace.js'
@@ -93,6 +94,58 @@ describe.skipIf(process.platform !== 'linux')('on an SMB share', () => {
       }
     }
     await expect(rest()).rejects.toThrow('changed while it was saved')
+  })
+
+  it.each<[string, number, 'bytes' | 'stream']>([
+    ['small', 10, 'bytes'],
+    ['large', 3_000_000, 'bytes'],
+    ['streamed', 3_000_000, 'stream'],
+  ])('a %s output edited before it is packed is refused', async (_, size, how) => {
+    onShare()
+    const file = path.join(root, 'out')
+    await writeFile(file, Buffer.alloc(size, 'a'))
+    const plan = await planArtifact({
+      key: 'k',
+      stdout: '',
+      outputs: new Map([['outputs/out', file]]),
+      root,
+    })
+    await writeFile(file, Buffer.alloc(size, 'b'))
+    const pack = async (): Promise<unknown> =>
+      how === 'bytes' ? packArtifactBytes(plan) : new Response(packArtifactStream(plan)).bytes()
+    await expect(pack()).rejects.toThrow('changed while it was saved')
+  })
+
+  it('a file that moves while it is read is not vouched for', async () => {
+    const file = path.join(root, 'out')
+    await writeFile(file, Buffer.alloc(5_000_000, 'a'))
+    expect((await seeBytes(file, 'k', () => true))?.st.size).toBe(5_000_000)
+    const seen = seeBytes(file, 'k', () => true)
+    // The first look is done before `seeBytes` first waits.
+    writeFileSync(file, Buffer.alloc(5_000_000, 'b'))
+    expect(await seen).toBeUndefined()
+  })
+
+  it.each<[string, string, string]>([
+    ['is saved when only the times of a source just written move', 'touch src/a', 'cache-hit'],
+    ['is not when its bytes do', 'printf b > src/a', 'success'],
+    ['is not when a source is written long after', 'sleep 2.1; touch src/a', 'success'],
+  ])('a build %s', async (_, meanwhile, next) => {
+    const command = `mkdir -p dist && cat src/a > dist/o && if test -e ../../go; then ${meanwhile}; fi`
+    const app = await addProject(root, 'app', {
+      config: `export default { tasks: { build: { exec: { command: ${JSON.stringify(command)} }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true } } }`,
+      files: { 'src/a': 'x' },
+    })
+    await writeFile(path.join(root, '.gitignore'), 'dist\n.vx/cache\ngo\n')
+    gitInitCommit(root)
+    onShare()
+    const build = () => run({ cwd: root, tasks: ['build'], projects: ['app'], log })
+    await writeFile(path.join(root, 'go'), '')
+    await writeFile(path.join(app, 'src/a'), 'a')
+    expect((await build()).ok).toBe(true)
+    await rm(path.join(root, 'go'))
+    await writeFile(path.join(app, 'src/a'), 'a')
+    expect((await build()).outcomes.map((o) => o.status)).toEqual([next as 'success'])
   })
 
   const chain = async (meanwhile: string): Promise<string[]> => {

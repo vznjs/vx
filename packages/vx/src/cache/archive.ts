@@ -68,9 +68,9 @@ import {
 } from '../util/index.js'
 import {
   bytesDigest,
-  fileDigest,
   LINK_MODE,
   notePacked,
+  readDigest,
   type OutputFileRow,
   timesMayMove,
   WORKSPACE_OUTPUT_PREFIX,
@@ -298,9 +298,8 @@ interface Held {
   ino: number
   size: number
   mtimeMs: number
-  /** On a disk whose times move by themselves (`timesMayMove`): the bytes packed, once read. */
+  /** On a disk whose times move by themselves (`timesMayMove`): the digest of its bytes at the plan. */
   digest?: string
-  timesMove?: boolean
 }
 
 /**
@@ -330,19 +329,19 @@ const sameFile = (h: Held, st: Stats | undefined): boolean =>
   st.isFile() &&
   st.ino === h.ino &&
   st.size === h.size &&
-  (Math.floor(st.mtimeMs) === h.mtimeMs ||
-    (h.digest !== undefined && fileDigest(h.abs) === h.digest))
+  // With a digest the bytes packed were held to it (`packedAs`).
+  (Math.floor(st.mtimeMs) === h.mtimeMs || h.digest !== undefined)
 
-/** Note the bytes packed for `h`, where its times may not say whether it moved. */
+/** Hold the bytes packed for `h` to the plan's, where its times may not say whether it moved. */
 function packedAs(h: Held | undefined, key: string | undefined, digest: string | undefined): void {
-  if (h === undefined || digest === undefined) return
-  h.digest = digest
-  if (key !== undefined) notePacked(h.abs, key, digest)
+  if (h === undefined) return
+  if (digest !== h.digest) throw movedError(h)
+  if (key !== undefined && digest !== undefined) notePacked(h.abs, key, digest)
 }
 
 /** Each output of `plan` whose times may move by themselves, by its entry name. */
 function movingTimes(plan: ArtifactPlan): ReadonlyMap<string, Held> | undefined {
-  if (plan.held?.[0]?.timesMove !== true) return undefined
+  if (plan.held?.[0]?.digest === undefined) return undefined
   return new Map(plan.held.map((h) => [h.name, h]))
 }
 
@@ -527,8 +526,14 @@ export async function planArtifact(args: PackArgs): Promise<ArtifactPlan> {
     ino,
     size,
     mtimeMs,
-    ...(timesMove ? { timesMove } : {}),
   }))
+  // What an edit changes and the share's own move of the times does not.
+  if (timesMove)
+    for (const h of held) {
+      const digest = await readDigest(h.abs)
+      if (digest === undefined) throw movedError(h)
+      h.digest = digest
+    }
   return {
     inputs,
     size: tarSize([...inputs, sumInput('0'.repeat(SUM_SIZE))]),
@@ -745,7 +750,7 @@ export async function writeTree(plan: ArtifactPlan, dir: string): Promise<Artifa
     if (n !== i.size) throw new TarFormatError(`${i.name}: ${n} bytes, ${i.size} declared`)
     await assertWritten(to)
     const h = moving?.get(i.name)
-    if (h !== undefined) packedAs(h, plan.key, fileDigest(to))
+    if (h !== undefined) packedAs(h, plan.key, await readDigest(to))
     const at = new Date(times[i.name]![1])
     await utimes(to, at, at)
   })

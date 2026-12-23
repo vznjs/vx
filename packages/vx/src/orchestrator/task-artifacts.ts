@@ -194,7 +194,8 @@ export function taskArtifacts(cache: CacheLayer, workspaceRoot: string): TaskArt
       // vouches for it, and the landing leaves one it finds current as it
       // lies. Unstamped, the orchestrator saved only what the landing
       // changed, over the worker's whole entry (2026-12-03).
-      cache.memo.recordOutputStamps?.(key, task.projectDir, workspaceRoot)
+      const stamped = cache.memo.recordOutputStamps?.(key, task.projectDir, workspaceRoot)
+      if (stamped !== undefined) await stamped
       noteLaid(
         cache,
         task.id,

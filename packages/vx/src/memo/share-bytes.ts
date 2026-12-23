@@ -1,5 +1,6 @@
-import { closeSync, openSync, readSync } from 'node:fs'
-import { onSmbShare } from '../util/index.js'
+import { closeSync, openSync, readSync, type Stats } from 'node:fs'
+import path from 'node:path'
+import { lstatOrAbsent, onSmbShare } from '../util/index.js'
 
 const shares = new Map<string, boolean>()
 
@@ -15,6 +16,17 @@ export function timesMayMove(root: string): boolean {
   if (known === undefined) shares.set(root, (known = onSmbShare(root)))
   return known
 }
+
+/** The most a share moves a file's times by itself: `closetimeo`, and the write before it. */
+const SETTLE_MS = 2_000
+
+/**
+ * Whether the file at `abs`, last written at `was` and dated `now`, may only
+ * have settled (`timesMayMove`): its bytes say. Saved a moment before the run,
+ * a source moved once its task ran, and the build was not saved.
+ */
+export const maySettle = (abs: string, was: number | undefined, now: number): boolean =>
+  was !== undefined && now > was && now - was <= SETTLE_MS && timesMayMove(path.dirname(abs))
 
 /** A digest of bytes read in pieces, told apart by content where times tell nothing. */
 export function bytesDigest(): { add(chunk: Uint8Array): void; done(): string } {
@@ -42,6 +54,52 @@ export function fileDigest(abs: string): string | undefined {
   return digest.done()
 }
 
+/** `fileDigest` that lets other work run while the disk answers. */
+export async function readDigest(abs: string): Promise<string | undefined> {
+  const digest = bytesDigest()
+  try {
+    for await (const chunk of Bun.file(abs).stream()) digest.add(chunk)
+  } catch {
+    return undefined
+  }
+  return digest.done()
+}
+
+const sameStat = (a: Stats, b: Stats | undefined): boolean =>
+  b !== undefined &&
+  a.ino === b.ino &&
+  a.size === b.size &&
+  a.mtimeMs === b.mtimeMs &&
+  a.ctimeMs === b.ctimeMs
+
+/** A file on a share as it was found: its stats and the bytes they held. */
+export interface SeenBytes {
+  st: Stats
+  digest: string
+}
+
+/**
+ * The file at `abs` as it is now, for a stamp; undefined when it moved while
+ * it was read. `near`: whether its times are those its task or its restore
+ * left. A save under `key` read its bytes already: they are read again only
+ * where its times moved since.
+ */
+export async function seeBytes(
+  abs: string,
+  key: string,
+  near: (st: Stats) => boolean,
+): Promise<SeenBytes | undefined> {
+  const saved = takePacked(abs, key)
+  const st = lstatOrAbsent(abs)
+  if (st?.isFile() !== true) return undefined
+  const held = near(st)
+  if (saved !== undefined && held) return { st, digest: saved }
+  if (saved === undefined && !held) return undefined
+  const digest = await readDigest(abs)
+  if (digest === undefined || (saved !== undefined && saved !== digest)) return undefined
+  return sameStat(st, lstatOrAbsent(abs)) ? { st, digest } : undefined
+}
+
 /** What each output held as a save under `key` packed it, until the stamp takes it. */
 const packed = new Map<string, { key: string; digest: string }>()
 
@@ -50,7 +108,7 @@ export function notePacked(abs: string, key: string, digest: string): void {
 }
 
 /** The digest the file at `abs` was packed with under `key`, once. */
-export function takePacked(abs: string, key: string): string | undefined {
+function takePacked(abs: string, key: string): string | undefined {
   const found = packed.get(abs)
   if (found?.key !== key) return undefined
   packed.delete(abs)

@@ -126,6 +126,35 @@ function sizeOf(p: string): number {
   return lstatOrAbsent(p)?.size ?? -1
 }
 
+/** The user's own git files: their config, and what they have git ignore everywhere. */
+function globalGitFiles(): string[] {
+  const { HOME: home, XDG_CONFIG_HOME: xdg, GIT_CONFIG_GLOBAL: own } = process.env
+  const config = xdg !== undefined && xdg !== '' ? xdg : home && path.join(home, '.config')
+  const files = config ? [path.join(config, 'git', 'ignore')] : []
+  if (own !== undefined) return own === '' ? files : [...files, own]
+  if (config) files.push(path.join(config, 'git', 'config'))
+  if (home) files.push(path.join(home, '.gitconfig'))
+  return files
+}
+
+const excludesFiles = new Map<string, string | undefined>()
+
+/** The file `core.excludesFile` names for the repository at `root`, asked of git once. */
+function excludesFile(root: string): string | undefined {
+  if (!excludesFiles.has(root)) {
+    const proc = Bun.spawnSync({
+      cmd: [executablePath('git'), 'config', '--type=path', '--get', 'core.excludesFile'],
+      env: gitEnv(),
+      cwd: root,
+      stdout: 'pipe',
+      stderr: 'ignore',
+    })
+    const said = proc.stdout.toString().trim()
+    excludesFiles.set(root, said === '' ? undefined : path.resolve(root, said))
+  }
+  return excludesFiles.get(root)
+}
+
 /** What moves when git switches the tree of `root`, as it stood at the enumeration. */
 interface GitMarks {
   root: string
@@ -136,6 +165,11 @@ interface GitMarks {
   were: readonly string[]
   /** `paths` are ref tables: they move at a commit and a fetch too. */
   tables: boolean
+  /** `movesLogged` then, where `tables`. */
+  logged?: number | undefined
+  /** The files outside the tree that name what git ignores, or where that is named, and their state. */
+  rules: readonly string[]
+  rulesWere: readonly string[]
 }
 
 /** One move of `HEAD`, as its log says it. */
@@ -156,40 +190,42 @@ function movesPast(log: string, from: number): HeadMove[] {
   return moves
 }
 
+const tablesLog = (root: string): { cmd: string[]; env: Record<string, string>; cwd: string } => ({
+  cmd: [
+    executablePath('git'),
+    'log',
+    '-g',
+    '--no-show-signature',
+    '--format=%H%x09%gs',
+    'HEAD',
+    '--',
+  ],
+  env: gitEnv(),
+  cwd: root,
+})
+
+/** How many moves `HEAD`'s log in the ref tables holds; undefined where none is kept. */
+async function movesLogged(root: string): Promise<number | undefined> {
+  const proc = Bun.spawn({ ...tablesLog(root), stdin: 'ignore', stdout: 'pipe', stderr: 'ignore' })
+  const said = await new Response(proc.stdout).text()
+  return (await proc.exited) === 0 && said !== '' ? said.split('\n').length - 1 : undefined
+}
+
 /**
- * The moves since `sinceMs` where the log is in the ref tables, asked of git;
- * undefined where it cannot say. It dates them by the second, so one from the
- * second before counts too.
+ * The moves past the first `known`, where the log is in the ref tables;
+ * undefined where it cannot say. Counted, not dated: `GIT_COMMITTER_DATE`
+ * dates a move too.
  */
-function movesInTables(root: string, sinceMs: number): HeadMove[] | undefined {
-  const proc = Bun.spawnSync({
-    cmd: [
-      executablePath('git'),
-      'log',
-      '-g',
-      '--no-show-signature',
-      '--date=unix',
-      '--format=%H %gd%x09%gs',
-      'HEAD',
-    ],
-    env: gitEnv(),
-    cwd: root,
-    stdout: 'pipe',
-    stderr: 'ignore',
-  })
-  const lines = proc.exitCode === 0 ? proc.stdout.toString().split('\n') : []
-  // No log kept (`core.logAllRefUpdates=false`).
-  if (lines.length < 2) return undefined
-  const moves: HeadMove[] = []
+function movesInTables(root: string, known: number | undefined): HeadMove[] | undefined {
+  if (known === undefined) return undefined
+  const proc = Bun.spawnSync({ ...tablesLog(root), stdout: 'pipe', stderr: 'ignore' })
+  const lines = proc.stdout.toString().split('\n').slice(0, -1)
+  if (proc.exitCode !== 0 || lines.length < known) return undefined
   // The newest first: each line's commit is where the one before it left from.
-  for (let i = 0; i < lines.length - 1; i++) {
-    const m = /^(\S+) \S*@\{(\d+)\}\t(.*)$/.exec(lines[i]!)
-    if (m === null) return undefined
-    if ((Number(m[2]) + 1) * 1000 <= sinceMs) break
-    const before = lines[i + 1]!.split(' ', 1)[0]!
-    moves.push({ before: before === '' ? m[1]! : before, after: m[1]!, said: m[3]! })
-  }
-  return moves
+  return lines.slice(0, lines.length - known).map((line, i) => {
+    const [after, said] = line.split('\t', 2)
+    return { before: (lines[i + 1] ?? line).split('\t', 1)[0]!, after: after!, said: said ?? '' }
+  })
 }
 
 /** The files (relative to `root`) that differ between the commits `HEAD` moved through. */
@@ -965,9 +1001,9 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   private touched: { at: number | string; files: 'all' | readonly string[] } | undefined
 
   /** Remember where `HEAD`'s log ends, and without one what `git switch` and `git stash` move. */
-  noteGitMarks(root: string): void {
+  noteGitMarks(root: string): Promise<void> | undefined {
     const facts = repoFacts(root)
-    if (facts === null) return
+    if (facts === null) return undefined
     const log = path.join(facts.gitDir, 'logs', 'HEAD')
     const common = path.resolve(root, facts.commonDir)
     // Reftable writes neither `HEAD` nor `refs/` nor a log file: its table lists alone move.
@@ -977,7 +1013,24 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     const tables = existsSync(lists.at(-1)!)
     const paths = tables ? lists : [path.join(facts.gitDir, 'HEAD'), path.join(common, 'refs')]
     const size = tables ? -1 : sizeOf(log)
-    this.marks = { root, log, size, paths, were: paths.map(markOf), tables }
+    const rules = [
+      path.join(common, 'config'),
+      path.join(common, 'info', 'exclude'),
+      ...globalGitFiles(),
+    ]
+    const marks: GitMarks = {
+      root,
+      log,
+      size,
+      paths,
+      were: paths.map(markOf),
+      tables,
+      rules,
+      rulesWere: rules.map(markOf),
+    }
+    this.marks = marks
+    if (!tables) return undefined
+    return movesLogged(root).then((n) => void (marks.logged = n))
   }
 
   /**
@@ -1002,7 +1055,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     if (size === marks.size && !marks.tables) return false
     if (this.touched?.at !== at) {
       const moves = marks.tables
-        ? movesInTables(marks.root, this.enumeratedAtMs ?? 0)
+        ? movesInTables(marks.root, marks.logged)
         : movesPast(marks.log, marks.size)
       this.touched = { at, files: moves === undefined ? 'all' : movedBetween(marks.root, moves) }
     }
@@ -1074,7 +1127,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
       const st = lstatOrAbsent(file)
       if (
         st === undefined
-          ? this.isTracked(file)
+          ? this.isTracked(file) || this.namedIgnored(file)
           : st.ctimeMs >= since - racyWindowMs(st.ctimeMs, FILE_HASH_RACY_MS)
       )
         this.rulesWritten = true
@@ -1093,13 +1146,19 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    * once per task, before its save.
    */
   private listedIgnored(abs: string): boolean {
-    const ig = this.ignored
-    if (ig?.base === undefined || this.rulesWritten || !abs.startsWith(ig.base)) return false
-    if (this.ignoredSet?.of !== ig.paths) this.ignoredSet = { of: ig.paths, set: new Set(ig.paths) }
-    const rel = abs.slice(ig.base.length)
     return (
-      (this.ignoredSet.set.has(rel) || this.ignoredSet.set.has(`${rel}/`)) && this.rulesStand(rel)
+      !this.rulesWritten &&
+      (this.namedIgnored(abs) || this.namedIgnored(`${abs}/`)) &&
+      this.rulesStand(abs.slice(this.ignored!.base!.length))
     )
+  }
+
+  /** Whether the run's `git status` named `abs` itself ignored: it was there then. */
+  namedIgnored(abs: string): boolean {
+    const ig = this.ignored
+    if (ig?.base === undefined || !abs.startsWith(ig.base)) return false
+    if (this.ignoredSet?.of !== ig.paths) this.ignoredSet = { of: ig.paths, set: new Set(ig.paths) }
+    return this.ignoredSet.set.has(abs.slice(ig.base.length))
   }
 
   /** Whether git said, in this run, that it ignores `abs`, by rule files that still stand. */
@@ -1908,8 +1967,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
 
   /**
    * Whether git still judges the names under `dir` as it did at `atMs`: no
-   * `.gitignore` at or above it moved, nor the index. False in a repository
-   * below the workspace's: its index is another.
+   * rule file at or above it moved, up to the repository's top, nor the
+   * index. False in a repository below the workspace's: its index is another.
    */
   judgesAsAt(dir: string, atMs: number): boolean {
     const root = this.top
@@ -1918,13 +1977,26 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     const moved = (st: Stats | undefined): boolean =>
       st !== undefined && st.ctimeMs >= atMs - racyWindowMs(st.ctimeMs, FILE_HASH_RACY_MS)
     if (moved(lstatOrAbsent(path.resolve(root!, facts.indexFile)))) return false
+    const { marks } = this
+    if (marks === undefined || marks.rules.some((p, i) => markOf(p) !== marks.rulesWere[i]))
+      return false
+    const excludes = excludesFile(root!)
+    if (excludes !== undefined) {
+      const st = lstatOrAbsent(excludes)
+      if (st === undefined || moved(st)) return false
+    }
     for (let at = dir; ; at = path.dirname(at)) {
       const file = path.join(at, '.gitignore')
       const st = lstatOrAbsent(file)
-      if (moved(st) || (st === undefined && this.isTracked(file))) return false
-      if (at === root) return true
-      if (at === path.dirname(at) || lstatOrAbsent(path.join(at, '.git')) !== undefined)
-        return false
+      if (moved(st)) return false
+      if (st === undefined) {
+        if (this.isTracked(file) || this.namedIgnored(file)) return false
+        // One git did not track may be gone: that moved its folder.
+        if (at !== dir && moved(lstatOrAbsent(at))) return false
+      }
+      if (lstatOrAbsent(path.join(at, '.git')) !== undefined)
+        return at === root || root!.startsWith(at === path.sep ? at : at + path.sep)
+      if (at === path.dirname(at)) return false
     }
   }
 
@@ -4560,7 +4632,7 @@ export async function applyGitEnumeration(
   cache.setGitVars(enumeration.vars)
   cache.setIgnored(workspaceRoot, enumeration.ignored)
   cache.enumeratedAtMs = enumeration.startedAtMs
-  cache.noteGitMarks(workspaceRoot)
+  const marked = cache.noteGitMarks(workspaceRoot)
   cache.markUndecodable(enumeration.undecodable.map((rel) => path.join(workspaceRoot, rel)))
   cache.setPresent(
     workspaceRoot,
@@ -4726,6 +4798,7 @@ export async function applyGitEnumeration(
   partition()
   await check
   if (trusted.size !== before) partition()
+  if (marked !== undefined) await marked
 }
 
 /** The whole of a file held only by `fd`, from its start. */
