@@ -1007,6 +1007,8 @@ async function runOnBus(
       })
       return rows.map((r) => ({ entryHash: hash, ...r }))
     }
+  let lockFreed: Promise<void> | undefined
+  const freeRunLock = (): Promise<void> => (lockFreed ??= releaseRunLock())
   const closeCache = async (): Promise<void> => {
     if (cacheClosed) return
     cacheClosed = true
@@ -1022,7 +1024,7 @@ async function runOnBus(
     // Released with the handle, on every exit (see run-lock.ts). Awaited:
     // fire-and-forget lost the race with the CLI's exit and left a lock
     // directory per run in the temp dir.
-    await releaseRunLock()
+    await freeRunLock()
   }
   // Answers `vx last --live` while the lock is held (run-live.ts).
   live = serveLive({
@@ -2440,7 +2442,8 @@ async function runOnBus(
         handedOn = true
         handOn = (errors) => {
           handOn = undefined
-          later.keep(landing.then(errors).then(closeCache))
+          // Another process's run takes its turn: nothing left here writes in the workspace.
+          later.keep(Promise.all([freeRunLock(), landing.then(errors)]).then(closeCache))
         }
       }
     })
