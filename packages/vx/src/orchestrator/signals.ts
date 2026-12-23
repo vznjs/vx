@@ -407,7 +407,12 @@ export function forwardSignals(args: {
     if (!startedIgnoring('SIGHUP')) process.on('SIGHUP', onSighup)
   }
   const unwatch =
-    args.enabled && args.withShell === true ? onShellGone(() => onSignal('SIGTERM')) : undefined
+    args.enabled && args.withShell === true
+      ? onShellGone(() => {
+          // The signal that ended the shell reached vx too: one stop, not a second.
+          if (stopping === undefined) onSignal('SIGTERM')
+        })
+      : undefined
   // After this module's own listeners are on, so no signal finds none.
   const heard = args.held?.takeOver()
   if (heard !== undefined) onSignal(heard)

@@ -96,6 +96,29 @@ process.exit(await c.exited)
   TIMEOUT,
 )
 
+// The shell's end counted as a second stop, and that one waits for nothing.
+it(
+  'a stop sent to the whole step leaves each task its cleanup',
+  async () => {
+    await addProject(
+      root,
+      'app',
+      `export default { tasks: { slow: { exec: { command: "trap 'sleep 1; touch cleaned; exit 1' TERM; touch started; while :; do sleep 0.05; done" } } } }`,
+    )
+    await lock(root)
+    const p = step(`${VX} run app#slow\necho next\n`)
+    try {
+      await until(() => existsSync(at('started')))
+      process.kill(-p.pid, 'SIGTERM')
+      await until(() => log().includes('Summary'), 10_000)
+      expect(existsSync(at('cleaned'))).toBe(true)
+    } finally {
+      stop(p)
+    }
+  },
+  TIMEOUT,
+)
+
 // Node gives its child each signal back, so below a package manager only the
 // stdin a shell hands a job in the background tells it.
 it.skipIf(NODE === null).each(['late', 'dev'])(
