@@ -28,6 +28,6 @@ src/srt-seccomp.ts
 src/task-proxy.ts
 src/tmp.ts
 src/trace.ts
+src/views.ts
 src/violations.ts
 types/index.d.ts
-src/views.ts

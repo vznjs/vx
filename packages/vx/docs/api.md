@@ -3271,6 +3271,7 @@ type · `src/sandbox/types.ts`
 export interface SandboxedRunArgs {
   command: string
   cwd: string
+  readonly envDefine?: Readonly<Record<string, string>>
   env: NodeJS.ProcessEnv
   forwardArgs?: readonly string[] | undefined
   onStdout?: (chunk: string) => void

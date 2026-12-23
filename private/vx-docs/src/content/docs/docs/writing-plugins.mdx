@@ -478,7 +478,9 @@ export function release(name: string): VxPlugin {
 
 Its `ctx` has `projects`: every project's `name` and `dir`.
 
-A run is refused with "run `vx lock`" once your digests differ from the recorded ones. For a real lockfile, let `lockfileClaim` from `@vzn/vx` write these fields: you give it a parser, and it remembers what it read.
+A run is refused with "run `vx lock`" once your digests differ from the recorded ones.
+
+For a real lockfile, let `lockfileClaim` from `@vzn/vx` write these fields: you give it a parser, and it remembers what it read.
 
 **`schedule(nodes, ctx)`** returns a map of task id to weight, or `undefined` to keep vx's order. vx asks once, after local hits are known, only when a task will start. A later plugin's weight wins.
 

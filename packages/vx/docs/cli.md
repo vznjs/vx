@@ -7809,9 +7809,10 @@ never fails the build.
 
 - A remote hit fills the local cache too.
 - A background prefetch overlaps remote GETs with running tasks.
-- Uploads drain at the end of the run. Under `vx watch` a save does not
-  wait for them: the next cycle builds while they land. It does wait with a
-  telemetry plugin, whose summary counts them, or a cache plugin with a `teardown`.
+- Uploads drain at the end of the run.
+- Under `vx watch` a save does not wait for them: the next cycle builds
+  while they land. A telemetry plugin, whose summary counts them, or a
+  cache plugin with a `teardown` makes it wait.
 - `@vzn/vx-reapi` is a client for any remote-execution API (REAPI)
   server: ActionCache + CAS.
 - Any other server (S3-direct, …): implement `RemoteCacheLayer` in a
