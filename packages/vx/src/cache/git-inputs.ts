@@ -626,6 +626,15 @@ const sortedMemo = new WeakMap<readonly string[], readonly string[]>()
 /** Past this many, a directory is asked alone, when it is: one git each, so the bound is only for memory. */
 const BATCHED_DIRS = 100_000
 
+/** Folders git lists one by one, once its index moved, before the whole repository is listed. */
+const TRACKED_ONE_BY_ONE = 8
+
+interface TrackedNow {
+  stamp?: string | undefined
+  lookedMs: number
+  byDir: Map<string, ReadonlySet<string>>
+}
+
 /**
  * The directories `newFilesIgnored` can be asked of and has not been: each
  * above an ignored path, and an ignored directory itself. Undefined past
@@ -962,29 +971,33 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    * waiting its turn deleted it. Git is asked once each time its index moved.
    */
   private trackedSince(dir: string): (abs: string) => boolean {
-    let stamp = this.listedIndex?.stamp
-    let lookedMs = -Infinity
-    let files: ReadonlySet<string> = new Set()
     return (abs) => {
-      const { listedIndex } = this
+      const { listedIndex, trackedNow: now } = this
       if (listedIndex === undefined) return false
       // Asked of each file of a clean: one stat answers a burst.
-      const now = performance.now()
-      if (now - lookedMs > 5) {
-        lookedMs = now
-        const moved = indexStampOf(listedIndex.file)
-        if (moved !== stamp) {
-          stamp = moved
-          files = new Set(
-            moved === listedIndex.stamp
-              ? []
-              : listTracked(dir, listingEnv(dir, this.top ?? dir)).files,
-          )
-        }
+      const ms = performance.now()
+      if (ms - now.lookedMs > 5) {
+        now.lookedMs = ms
+        const stamp = indexStampOf(listedIndex.file)
+        if (stamp !== now.stamp) this.trackedNow = { stamp, lookedMs: ms, byDir: new Map() }
+      }
+      const { stamp, byDir } = this.trackedNow
+      if (stamp === undefined || stamp === listedIndex.stamp) return false
+      const { top } = this
+      let files = byDir.get(dir)
+      if (files === undefined) {
+        // One listing of all once many folders ask: a spawn each held up a big run.
+        const whole = byDir.size >= TRACKED_ONE_BY_ONE && top !== null
+        const at = whole && nestedRepoOf(dir, top) === undefined ? top : dir
+        files = byDir.get(at) ?? new Set(listTracked(at, listingEnv(at, top ?? at)).files)
+        byDir.set(at, files).set(dir, files)
       }
       return files.has(abs)
     }
   }
+
+  /** What `trackedSince` last asked, by folder, and the index it asked. */
+  private trackedNow: TrackedNow = { lookedMs: -Infinity, byDir: new Map() }
 
   /**
    * When the enumeration that vouched for `oids` started (ms since the
@@ -4425,12 +4438,14 @@ export async function writtenByGit(
  * branch) changed, added or removed since the listing, or left in conflict.
  * `was`: absolute path → the OID it had; `found`: the ones on disk now. What
  * is staged and in no commit is an `add`, maybe the command's own. A file of
- * a submodule is not judged.
+ * a submodule is not judged. `moved`: whether `HEAD` went to other files: a
+ * commit of what lies there brings none.
  */
 export function broughtByGit(
   workspaceRoot: string,
   was: ReadonlyMap<string, string>,
   found: readonly string[],
+  moved: () => boolean,
 ): string | undefined {
   const ask = (...args: string[]): string | undefined => {
     const proc = Bun.spawnSync({
@@ -4453,7 +4468,7 @@ export function broughtByGit(
   return [...was.keys(), ...found].find((abs) => {
     const rel = relPosix(workspaceRoot, abs)
     if (staged.has(rel)) return staged.get(rel) === 'U'
-    if (oids.get(rel) === was.get(abs)) return false
+    if (oids.get(rel) === was.get(abs) || !moved()) return false
     return ![...gitlinks].some((g) => rel.startsWith(`${g}/`))
   })
 }

@@ -3,7 +3,9 @@
 
 import { existsSync, lstatSync } from 'node:fs'
 import { appendFile, chmod, readFile, rm } from 'node:fs/promises'
+import path from 'node:path'
 import { expect, it, spyOn } from 'bun:test'
+import { GitFilesCache, populateGitFilesCache } from '../src/cache/git-inputs.js'
 import { OutputGuard } from '../src/orchestrator/attempt-outputs.js'
 import { identityOf, noteAt, noteCommitted } from '../src/orchestrator/committed-notes.js'
 import { acquireRunLock } from '../src/orchestrator/run-lock.js'
@@ -165,6 +167,48 @@ for (const [what, change, held] of [
     },
     TIMEOUT,
   )
+
+it('git lists a big repository once when its index moves during a run, not once a folder', async () => {
+  const dirs = Array.from({ length: 30 }, (_, i) => `p${i}/dist`)
+  for (const d of dirs) await Bun.write(at(`${d}/a`), 'a')
+  git(root, 'add', '-A')
+  const cache = new GitFilesCache()
+  await populateGitFilesCache(
+    root,
+    dirs.map((d) => at(path.dirname(d))),
+    cache,
+  )
+  for (const d of dirs) await Bun.write(at(`${d}/new`), 'n')
+  git(root, 'add', '-A')
+  const spawned = spyOn(Bun, 'spawnSync')
+  try {
+    for (const _ of [1, 2])
+      for (const d of dirs) {
+        const committed = cache.committedIn(at(d))
+        expect([committed(at(`${d}/new`)), committed(at(`${d}/none`))]).toEqual([true, false])
+      }
+    expect(spawned.mock.calls.length).toBeLessThan(12)
+  } finally {
+    spawned.mockRestore()
+  }
+})
+
+it(
+  'a commit of what an attempt left, made before it fails, keeps its retry',
+  async () => {
+    // The command stands in for the user who commits beside it.
+    await adder(
+      ', retries: 1',
+      'cat src/a.txt >> out/list; if [ -f .tonce ]; then rm .tonce; git commit -qam wip; exit 1; fi',
+    )
+    await Bun.write(at('.tonce'), '')
+    const said = build()
+    expect(said).toContain('retrying r#build (attempt 2/2)')
+    expect(said).not.toContain('not retried')
+    expect(await list()).toBe('base a')
+  },
+  TIMEOUT,
+)
 
 it(
   'a new page staged while an attempt fails stays, with what was typed since, and in no entry',

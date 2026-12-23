@@ -52,6 +52,7 @@ export interface AffectedChanges {
   wide?: boolean
   nested?: readonly string[]
   dirLinks?: ReadonlySet<string>
+  links?: readonly string[]
   dirLinksIn?: ReadonlyMap<string, ReadonlySet<string>>
   untrackedIn?: ReadonlyMap<string, ReadonlySet<string>>
   untracked?: ReadonlySet<string>

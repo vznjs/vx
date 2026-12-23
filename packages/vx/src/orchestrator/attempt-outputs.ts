@@ -31,7 +31,13 @@ import {
   stagedOnly,
   writtenByGit,
 } from '../cache/index.js'
-import { LINK_MODE, type OutputFileRow, WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
+import {
+  fileDigest,
+  LINK_MODE,
+  type OutputFileRow,
+  timesMayMove,
+  WORKSPACE_OUTPUT_PREFIX,
+} from '../memo/index.js'
 import { OutputsFailed, type TaskOutcome } from '../graph/index.js'
 import { warnOf } from '../report/index.js'
 import {
@@ -170,8 +176,8 @@ export class OutputGuard {
   private readonly looks: { at: number; index: number }[] = []
   /** A committed file changed after the key was taken and before the command. */
   private late: string | undefined
-  /** The committed files `noteLeft` judged, as it found them (`ino:ctime`). */
-  private judged: ReadonlyMap<string, string> = new Map()
+  /** The committed files `noteLeft` judged, as it found them; `bytes` where times move by themselves (`timesMayMove`). */
+  private judged: ReadonlyMap<string, { id: string; bytes?: string | undefined }> = new Map()
   /** The ones of `held` that were not there (`goneStarts`), and one this command then did not write. */
   private readonly gone = new Set<string>()
   private deleted: string | undefined
@@ -705,12 +711,14 @@ export class OutputGuard {
     const left: string[] = []
     const wrote: Parameters<typeof noteCommitted>[1][number][] = []
     const { memo } = this.args.run.cache
-    const judged = new Map<string, string>()
+    const judged = new Map<string, { id: string; bytes?: string | undefined }>()
     this.judged = judged
+    const drifts = timesMayMove(root)
     for (const [abs, { at, was, own, git }] of starts) {
       const st = heldStat(abs)
       if (st === undefined) continue
-      judged.set(abs, identityOf(st))
+      judged.set(abs, { id: identityOf(st), ...(drifts ? { bytes: fileDigest(abs) } : {}) })
+      const seen = drifts ? {} : { seen: identityOf(st) }
       // Put back before a retry, it is as the task found it.
       const back = [
         this.committedBefore,
@@ -734,14 +742,14 @@ export class OutputGuard {
         }
         // An entry's stamp says only that a run saved it, not whose it is.
         if (own !== undefined && noteAt(root, abs, st) === undefined)
-          wrote.push({ abs, start: own, left: true, seen: identityOf(st) })
+          wrote.push({ abs, start: own, left: true, ...seen })
         // An edit put back after a retry: the task left the file alone.
       } else if (abs === this.edited) left.push(relPosix(root, abs))
       else
         wrote.push({
           abs,
           start: own,
-          seen: identityOf(st),
+          ...seen,
           unsure: before === undefined ? 'new' : before.has(relPosix(root, abs)) || undefined,
         })
     }
@@ -832,6 +840,7 @@ export class OutputGuard {
       run.workspaceRoot,
       was,
       now.filter((abs) => !was.has(abs)),
+      () => run.gitFilesCache!.switchedSince(run.runStartedAtMs, run.workspaceRoot),
     )
   }
 
@@ -1144,9 +1153,10 @@ export class OutputGuard {
    * ones in the entry.
    */
   writtenOver(): string | undefined {
-    for (const [abs, seen] of this.judged) {
+    for (const [abs, { id, bytes }] of this.judged) {
       const st = heldStat(abs)
-      if (st !== undefined && identityOf(st) !== seen) return abs
+      if (st === undefined || identityOf(st) === id) continue
+      if (bytes === undefined || fileDigest(abs) !== bytes) return abs
     }
     return undefined
   }
