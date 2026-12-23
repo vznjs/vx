@@ -216,6 +216,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   lastListed(dir: string): { files: readonly string[]; atMs: number } | undefined
   judgesAsAt(dir: string, atMs: number): boolean
   override set(key: string, value: readonly string[]): this
+  droppedAtMs(dir: string): number
   override delete(key: string): boolean
   override clear(): void
 }

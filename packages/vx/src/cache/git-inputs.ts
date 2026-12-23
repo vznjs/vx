@@ -2017,9 +2017,21 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     this.rootListedAtMs = undefined
   }
 
+  private readonly droppedAt = new Map<string, number>()
+  private allDroppedAt = 0
+
+  /**
+   * When the listing of the project `dir` was last dropped (`delete`), or 0: a
+   * key taken since listed its files anew and hashed them by content.
+   */
+  droppedAtMs(dir: string): number {
+    return Math.max(this.droppedAt.get(dir) ?? 0, this.allDroppedAt)
+  }
+
   override delete(key: string): boolean {
     const files = this.get(key)
     if (files !== undefined) this.keepLast(key, files)
+    this.droppedAt.set(key, Date.now())
     this.noteMove(key)
     this.drops++
     this.forgetFacts()
@@ -2032,6 +2044,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
 
   override clear(): void {
     for (const [dir, files] of this) this.keepLast(dir, files)
+    this.allDroppedAt = Date.now()
     this.noteMove('')
     this.drops++
     this.forgetFacts()

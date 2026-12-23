@@ -17,12 +17,12 @@ let root: string
 const at = (rel: string) => path.join(root, rel)
 const run = () => vxSync(root, ['run', 'app']).text
 
-async function workspace(cached: boolean): Promise<void> {
+async function workspace(cached: boolean, declared: boolean): Promise<void> {
   await Bun.write(
     at('vx.config.mjs'),
     `export default { tasks: {
        generate: { exec: { command: 'cat schema > src/gen.ts' }, inputs: { files: ['schema'] },
-         outputs: { files: ['src/gen.ts'] }, cache: ${cached} },
+         ${declared ? "outputs: { files: ['src/gen.ts'] }," : ''} cache: ${cached} },
        sources: { dependsOn: ['generate'], inputs: { files: ['src/**'] } },
        app: { dependsOn: ['sources'], exec: { command: 'mkdir -p dist && cat src/gen.ts > dist/o' },
          inputs: { files: ['own'], tasks: ['sources'] }, outputs: { files: ['dist/**'] }, cache: true } } }`,
@@ -47,11 +47,15 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
-for (const cached of [true, false])
+for (const [name, cached, declared] of [
+  ['a cached', true, true],
+  ['an uncached', false, true],
+  ['an uncached and undeclared', false, false],
+] as const)
   it(
-    `a dependant behind a no-op over ${cached ? 'a cached' : 'an uncached'} generator's file is saved once and right`,
+    `a dependant behind a no-op over ${name} generator's file is saved once and right`,
     async () => {
-      await workspace(cached)
+      await workspace(cached, declared)
       for (const schema of ['2', '3', '1']) {
         await Bun.write(at('schema'), schema)
         expect(run()).not.toContain('not saved')

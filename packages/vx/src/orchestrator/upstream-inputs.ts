@@ -94,6 +94,8 @@ export interface MovedInput {
 
 /** What a dependant's save asks of one task under it. */
 interface Keyed {
+  /** When its project's listing was last dropped before the key (`droppedAtMs`). */
+  listedMs?: number | undefined
   args: ExecuteArgs
   /**
    * On the file system's clock, when its key stopped answering for a write
@@ -421,6 +423,9 @@ export class KeyedTasks {
     if (k === undefined) return
     k.at = clockOf(args.run)
     k.atMs = Date.now()
+    // A command's inputs are judged by its own re-check; a no-op task has none.
+    if (args.node.config.exec === undefined)
+      k.listedMs = args.run.gitFilesCache?.droppedAtMs(args.node.projectDir)
     this.mark(args.node.id)
   }
 
@@ -1383,8 +1388,18 @@ async function movedFile(
     if (wrote === undefined || wrote <= indexedAtMs || wrote > k.atMs) return at
     return Math.min(k.at, Math.max(at, k.at - (k.atMs - wrote) + FS_CLOCK_TICK_MS))
   }
+  // Once a task that declares no outputs ran in the project, its files were
+  // listed anew and read by content: judged since then. Not a root file, whose
+  // listing may have stayed.
+  const relisted =
+    k.listedMs !== undefined && indexedAtMs !== undefined && k.listedMs > indexedAtMs
+      ? Math.min(k.at, k.at - (k.atMs - k.listedMs))
+      : at
   for (const f of files) {
-    const from = listed(f) ? at : readFrom(f)
+    const from = Math.max(
+      listed(f) ? at : readFrom(f),
+      f.startsWith(projectDir + path.sep) ? relisted : at,
+    )
     const ctimeMs = ctimeOf(f)
     if (ctimeMs === undefined) {
       // Gone: since `from` only if its directory changed since.
