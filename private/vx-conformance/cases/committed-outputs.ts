@@ -131,7 +131,7 @@ export default [
     kind: 'correctness',
     title: 'A committed dist that git puts back during a build is not kept as that build’s result',
     why: 'Some repositories commit their dist. A build shows it as changed, and people clean that up in another terminal with `git checkout dist` or `git stash`, now and then while the build still runs. Git then writes the old dist over the new one. A tool that saves what it finds at the end keeps the old dist as the result of the new source, and serves it on every later run.',
-    from: ['git'],
+    from: ['committed-starts'],
     workspace: {
       projects: {
         a: {

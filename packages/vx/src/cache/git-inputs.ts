@@ -28,6 +28,7 @@ import {
   symlinkSync,
   utimesSync,
   writeFileSync,
+  type BigIntStats,
   type Stats,
 } from 'node:fs'
 import {
@@ -3951,14 +3952,16 @@ export async function writtenByGit(
     for (const f of group) {
       const at = held.get(path.basename(f))
       if (at === undefined || at.oid !== files.get(f)) continue
-      const st = lstatSync(f, { bigint: true, throwIfNoEntry: false })
+      let st: BigIntStats
+      try {
+        st = lstatSync(f, { bigint: true })
+      } catch {
+        // Gone, or its folder is a file now: git's write is not what lies there.
+        continue
+      }
       // The index keeps 32 bits of an inode.
-      if (
-        st !== undefined &&
-        at.written ===
-          `${st.ctimeNs / 1_000_000_000n}:${st.ctimeNs % 1_000_000_000n}:${st.ino & 0xffffffffn}`
-      )
-        return f
+      const now = `${st.ctimeNs / 1_000_000_000n}:${st.ctimeNs % 1_000_000_000n}:${st.ino & 0xffffffffn}`
+      if (at.written === now) return f
     }
   }
   return undefined

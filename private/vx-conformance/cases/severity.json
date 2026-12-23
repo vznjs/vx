@@ -295,6 +295,7 @@
   "outputs/committed-file-kept-when-git-fails": "critical",
   "outputs/committed-file-behind-output-link": "critical",
   "outputs/committed-file-in-submodule-kept": "critical",
+  "outputs/replay-keeps-a-page-committed-in-a-submodule": "critical",
   "outputs/committed-file-in-nested-repo-kept": "critical",
   "inputs/negation-across-two-globs": "major",
   "inputs/single-star-dotfile": "critical",

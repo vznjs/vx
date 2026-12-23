@@ -51,7 +51,8 @@ function step(script: string): Bun.Subprocess<'pipe'> {
   const p = Bun.spawn({
     cmd: ['bash', '-e', 'step.sh'],
     cwd: root,
-    env: { ...process.env, CI: 'true' },
+    // A test file before this one in the shard may have cut the grace short.
+    env: { ...process.env, CI: 'true', VX_RUN_KILL_GRACE: '5000ms' },
     stdin: 'pipe',
     stdout: Bun.file(path.join(root, 'log')),
     stderr: Bun.file(path.join(root, 'err')),

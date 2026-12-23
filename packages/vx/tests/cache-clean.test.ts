@@ -636,7 +636,8 @@ describe('vx cache clean with no bound clears the cache', () => {
       gitIn(root)('worktree', 'add', '-q', wt)
       const env = { ...process.env, NO_COLOR: '1', HOME: home, VX_CACHE_DIR: '' }
       const loops = [root, wt].map((cwd) =>
-        // Its own store connection for 0.8 s of every 0.81, as a build holds it.
+        // Its own store connection for 0.8 s of every 0.9, as a build holds it:
+        // the next vx takes that long to start and open the store.
         Bun.spawn(
           [
             process.execPath,
@@ -654,7 +655,7 @@ describe('vx cache clean with no bound clears the cache', () => {
                await Bun.sleep(800)
                db?.close()
                await release()
-               await Bun.sleep(10)
+               await Bun.sleep(100)
              }`,
             path.join(store(), 'store.db'),
           ],
