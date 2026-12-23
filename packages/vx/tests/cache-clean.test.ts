@@ -343,6 +343,8 @@ describe('vx cache clean with no bound clears the cache', () => {
         )
         expect([proc.exitCode, existsSync(path.join(st, 'store.db'))]).toEqual([null, true])
         expect((held.query('SELECT count(*) AS n FROM entries').get() as { n: number }).n).toBe(1)
+        // This checkout's own runs go on meanwhile.
+        expect((await vx(['run', 'build', '--all'])).code).toBe(0)
       } finally {
         held.close()
       }

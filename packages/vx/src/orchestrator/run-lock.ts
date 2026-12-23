@@ -54,6 +54,7 @@ import {
   UserError,
   xxh3hex,
 } from '../util/index.js'
+import { repoIdsOf } from '../workspace/index.js'
 
 /** Runs in this process currently holding the lock, per lock directory. */
 const heldHere = new Map<string, number>()
@@ -516,6 +517,40 @@ function leaveWorkspace(lockDir: string): void {
 }
 
 /**
+ * A task's own process (`vx cache clean` in a task) would wait for the run
+ * that started it, which holds the lock, and its store, until that task ends.
+ */
+export function refuseInsideRun(workspaceRoot: string, dir?: string): void {
+  const outer = outerRun()
+  if (outer === undefined || runLockPath(outer.root, dir) !== runLockPath(workspaceRoot, dir))
+    return
+  throw insideRun(outer, 'on this workspace, which holds its run lock')
+}
+
+/** As `refuseInsideRun`, of a store that run holds: another worktree of the repository, or `--global`. */
+export async function refuseStoreOfOuterRun(stores: readonly string[]): Promise<void> {
+  const outer = outerRun()
+  if (outer === undefined || stores.length === 0) return
+  const ids = await repoIdsOf(outer.root)
+  const held = stores.find((s) => ids.includes(path.basename(s)))
+  if (held !== undefined) throw insideRun(outer, `that holds the cache store ${held}`)
+}
+
+/** The run one of whose tasks started this process, while it goes. */
+function outerRun(): { root: string; task: string } | undefined {
+  // Empty is unset: resolved, '' named the cwd.
+  const root = outerRunEnded() ? undefined : process.env[VX_RUN_WORKSPACE_ENV] || undefined
+  return root === undefined
+    ? undefined
+    : { root, task: process.env[VX_RUN_TASK_ENV] ?? '<unknown>' }
+}
+
+const insideRun = ({ task }: { task: string }, what: string): UserError =>
+  new UserError(
+    `this vx runs inside task ${task} of a vx run ${what} until it ends — run it before or after that run, not from one of its tasks`,
+  )
+
+/**
  * Take the workspace's run lock, waiting for a live holder in another
  * process to release it. Resolves to the release function; the caller
  * runs it on every exit path. It carries the lock's `path`, so a run's
@@ -527,13 +562,7 @@ export async function acquireRunLock(
 ): Promise<RunLockRelease> {
   const lockDir = `${runLockPath(workspaceRoot, opts.dir)}${opts.of === 'lock' ? '-lock' : ''}`
   const what = opts.of === 'lock' ? 'vx lock' : 'vx run'
-  // A task's own process (`vx cache clean` in a task) would wait for the
-  // run that started it, which holds the lock until that task ends.
-  // Empty is unset: resolved, '' named the cwd.
-  const outer = outerRunEnded() ? undefined : process.env[VX_RUN_WORKSPACE_ENV] || undefined
-  if (opts.of === undefined && outer !== undefined && runLockPath(outer, opts.dir) === lockDir) {
-    throw ownRunHolds(`task ${process.env[VX_RUN_TASK_ENV] ?? '<unknown>'}`)
-  }
+  if (opts.of === undefined) refuseInsideRun(workspaceRoot, opts.dir)
   const started = Date.now()
   let said = false
   let asked = ''

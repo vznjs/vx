@@ -47,6 +47,7 @@ import type { TaskNode } from '../graph/index.js'
 import {
   deriveStableKeys,
   earlyKeysLate,
+  foldersAbove,
   literalPrefix,
   rederiveKeys,
   type StableKey,
@@ -332,13 +333,6 @@ export function aboveUnheld(nodes: ReadonlyMap<string, TaskNode>): ReadonlySet<s
   for (const id of topoOrder(nodes))
     if (nodes.get(id)!.deps.some((d) => unheld.has(d) || above.has(d))) above.add(id)
   return above
-}
-
-/** `a/b/c` → `a`, `a/b`. */
-function foldersAbove(p: string): string[] {
-  const out: string[] = []
-  for (let at = p.indexOf('/'); at !== -1; at = p.indexOf('/', at + 1)) out.push(p.slice(0, at))
-  return out
 }
 
 /**

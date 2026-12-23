@@ -364,6 +364,7 @@ export interface CacheLayer {
   key(input: CacheKeyInput): Promise<string>
   get(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
   getSaved?(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
+  getGivenUp?(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
   share?(hash: string): Promise<boolean>
   shareAs?(hash: string, as: string): Promise<boolean>
   resend?(hash: string): Promise<boolean>
@@ -2850,6 +2851,7 @@ export interface RunContext {
     traffic: {
       readonly inFlight: number
       readonly keys: ReadonlyMap<string, { uploading: number; failures: readonly string[] }>
+      readonly saves: ReadonlyMap<string, boolean>
     }
     downloads?: { readonly bytes: number }
     uploads?: { readonly bytes: number }
@@ -3406,7 +3408,6 @@ export function resourceUsageToCpuRss(
   usage: ReturnType<ReturnType<typeof Bun.spawn>['resourceUsage']>,
   floorBytes: number | ((peak: number) => number) = 0,
 ): { cpuMs?: number; peakRssBytes?: number }
-export function runTime(): number
 export function sandboxArgTooLongText(bytes: number): string
 export function shellQuote(arg: string): string
 export function signalExitCode(signal: string | number): number
@@ -3503,6 +3504,7 @@ export function staticPrefix(rawGlob: string): string
 export function storesHome(): string | undefined
 export function taskShell(): string
 export function xxh3hex(input: string | Uint8Array, seed: bigint = 0n): string
+export function runTime(): number
 export function dropStage(stage: string): void
 export function holdStage(stage: string): void
 export function removeStage(dir: string): void

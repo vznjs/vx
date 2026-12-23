@@ -281,6 +281,32 @@ it('asks the bucket once for lookups of one object made at once, and an upload f
   }
 })
 
+// Shared by every check that asked meanwhile, one HEAD whose connection died
+// held each CI job a minute, until the server's own request timed out.
+it('asks the bucket again for a HEAD it never answers', async () => {
+  let heads = 0
+  const bucket = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    fetch: () => (++heads === 1 ? new Promise(() => {}) : new Response(null, { status: 404 })),
+  })
+  try {
+    const blobs = s3Blobs(
+      new Bun.S3Client({
+        endpoint: bucket.url.href,
+        bucket: 'b',
+        accessKeyId: 'a',
+        secretAccessKey: 's',
+      }),
+      50,
+    )
+    expect(await Promise.all([blobs.head('k'), blobs.head('k')])).toEqual([null, null])
+    expect(heads).toBe(2)
+  } finally {
+    await bucket.stop(true)
+  }
+})
+
 it('answers a flag it does not know with its usage', () => {
   const cli = Bun.spawnSync(['bun', `${import.meta.dir}/../src/bun.ts`, '--bogus'], {
     stderr: 'pipe',

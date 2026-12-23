@@ -1295,19 +1295,19 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 2079,
-        "can": 2079,
-        "of": 2148
+        "pass": 2082,
+        "can": 2082,
+        "of": 2151
       },
       "correctness": {
-        "pass": 1726,
-        "can": 1726,
-        "of": 1787
+        "pass": 1728,
+        "can": 1728,
+        "of": 1789
       },
       "efficiency": {
-        "pass": 353,
-        "can": 353,
-        "of": 361
+        "pass": 354,
+        "can": 354,
+        "of": 362
       },
       "graph": {
         "pass": 289,
@@ -1325,9 +1325,9 @@
         "of": 209
       },
       "cache": {
-        "pass": 139,
-        "can": 139,
-        "of": 162
+        "pass": 140,
+        "can": 140,
+        "of": 163
       },
       "inputs": {
         "pass": 495,
@@ -1335,9 +1335,9 @@
         "of": 508
       },
       "outputs": {
-        "pass": 330,
-        "can": 330,
-        "of": 341
+        "pass": 332,
+        "can": 332,
+        "of": 343
       },
       "config": {
         "pass": 32,
@@ -1362,19 +1362,19 @@
     },
     "turbo": {
       "all": {
-        "pass": 1374,
-        "can": 1807,
-        "of": 2148
+        "pass": 1376,
+        "can": 1810,
+        "of": 2151
       },
       "correctness": {
-        "pass": 1121,
-        "can": 1467,
-        "of": 1787
+        "pass": 1122,
+        "can": 1469,
+        "of": 1789
       },
       "efficiency": {
-        "pass": 253,
-        "can": 340,
-        "of": 361
+        "pass": 254,
+        "can": 341,
+        "of": 362
       },
       "graph": {
         "pass": 190,
@@ -1392,9 +1392,9 @@
         "of": 209
       },
       "cache": {
-        "pass": 96,
-        "can": 133,
-        "of": 162
+        "pass": 97,
+        "can": 134,
+        "of": 163
       },
       "inputs": {
         "pass": 353,
@@ -1402,9 +1402,9 @@
         "of": 508
       },
       "outputs": {
-        "pass": 250,
-        "can": 327,
-        "of": 341
+        "pass": 251,
+        "can": 329,
+        "of": 343
       },
       "config": {
         "pass": 27,
@@ -1429,19 +1429,19 @@
     },
     "nx": {
       "all": {
-        "pass": 1409,
-        "can": 1857,
-        "of": 2148
+        "pass": 1411,
+        "can": 1860,
+        "of": 2151
       },
       "correctness": {
-        "pass": 1124,
-        "can": 1504,
-        "of": 1787
+        "pass": 1125,
+        "can": 1506,
+        "of": 1789
       },
       "efficiency": {
-        "pass": 285,
-        "can": 353,
-        "of": 361
+        "pass": 286,
+        "can": 354,
+        "of": 362
       },
       "graph": {
         "pass": 229,
@@ -1459,9 +1459,9 @@
         "of": 209
       },
       "cache": {
-        "pass": 90,
-        "can": 130,
-        "of": 162
+        "pass": 91,
+        "can": 131,
+        "of": 163
       },
       "inputs": {
         "pass": 368,
@@ -1469,9 +1469,9 @@
         "of": 508
       },
       "outputs": {
-        "pass": 234,
-        "can": 326,
-        "of": 341
+        "pass": 235,
+        "can": 328,
+        "of": 343
       },
       "config": {
         "pass": 19,
@@ -1496,19 +1496,19 @@
     },
     "vite-task": {
       "all": {
-        "pass": 1000,
-        "can": 1376,
-        "of": 2148
+        "pass": 1001,
+        "can": 1379,
+        "of": 2151
       },
       "correctness": {
-        "pass": 838,
-        "can": 1154,
-        "of": 1787
+        "pass": 839,
+        "can": 1156,
+        "of": 1789
       },
       "efficiency": {
         "pass": 162,
-        "can": 222,
-        "of": 361
+        "can": 223,
+        "of": 362
       },
       "graph": {
         "pass": 173,
@@ -1527,8 +1527,8 @@
       },
       "cache": {
         "pass": 78,
-        "can": 106,
-        "of": 162
+        "can": 107,
+        "of": 163
       },
       "inputs": {
         "pass": 320,
@@ -1536,9 +1536,9 @@
         "of": 508
       },
       "outputs": {
-        "pass": 220,
-        "can": 326,
-        "of": 341
+        "pass": 221,
+        "can": 328,
+        "of": 343
       },
       "config": {
         "pass": 21,
@@ -1563,19 +1563,19 @@
     },
     "nix": {
       "all": {
-        "pass": 1094,
-        "can": 1400,
-        "of": 2148
+        "pass": 1096,
+        "can": 1403,
+        "of": 2151
       },
       "correctness": {
-        "pass": 941,
-        "can": 1205,
-        "of": 1787
+        "pass": 942,
+        "can": 1207,
+        "of": 1789
       },
       "efficiency": {
-        "pass": 153,
-        "can": 195,
-        "of": 361
+        "pass": 154,
+        "can": 196,
+        "of": 362
       },
       "graph": {
         "pass": 102,
@@ -1593,9 +1593,9 @@
         "of": 209
       },
       "cache": {
-        "pass": 87,
-        "can": 122,
-        "of": 162
+        "pass": 88,
+        "can": 123,
+        "of": 163
       },
       "inputs": {
         "pass": 354,
@@ -1603,9 +1603,9 @@
         "of": 508
       },
       "outputs": {
-        "pass": 248,
-        "can": 333,
-        "of": 341
+        "pass": 249,
+        "can": 335,
+        "of": 343
       },
       "config": {
         "pass": 16,
@@ -1630,19 +1630,19 @@
     },
     "moon": {
       "all": {
-        "pass": 1248,
-        "can": 1717,
-        "of": 2148
+        "pass": 1251,
+        "can": 1720,
+        "of": 2151
       },
       "correctness": {
-        "pass": 994,
-        "can": 1410,
-        "of": 1787
+        "pass": 996,
+        "can": 1412,
+        "of": 1789
       },
       "efficiency": {
-        "pass": 254,
-        "can": 307,
-        "of": 361
+        "pass": 255,
+        "can": 308,
+        "of": 362
       },
       "graph": {
         "pass": 180,
@@ -1660,9 +1660,9 @@
         "of": 209
       },
       "cache": {
-        "pass": 97,
-        "can": 136,
-        "of": 162
+        "pass": 98,
+        "can": 137,
+        "of": 163
       },
       "inputs": {
         "pass": 357,
@@ -1670,9 +1670,9 @@
         "of": 508
       },
       "outputs": {
-        "pass": 204,
-        "can": 331,
-        "of": 341
+        "pass": 206,
+        "can": 333,
+        "of": 343
       },
       "config": {
         "pass": 25,
@@ -78158,6 +78158,112 @@
           "detail": "Vite Task does not select tasks by what git says changed."
         },
         "vx": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "outputs/replay-keeps-a-page-committed-in-a-submodule",
+      "ref": "5q77sw",
+      "category": "outputs",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "A replay never writes over a newer commit of a page in a docs submodule",
+      "why": "The docs live in a repository of their own, held here as a submodule, and a package generates one page of them. Someone corrects that page and commits it there. The outer git lists none of the submodule’s files, so a tool that asks only the outer git sees no committed page. It then puts its stored page back, and the correction is gone under a green run.",
+      "from": [
+        "submodule-committed-outputs"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 7,
+          "detail": "docs/api/page.md is \"v1\\n\", a stale result"
+        },
+        "nx": {
+          "status": "fail",
+          "step": 7,
+          "detail": "docs/api/page.md is \"v1\\n\", a stale result"
+        },
+        "vite-task": {
+          "status": "fail",
+          "step": 7,
+          "detail": "docs/api/page.md is \"v1\\n\", a stale result"
+        },
+        "nix": {
+          "status": "fail",
+          "step": 7,
+          "detail": "docs/api/page.md is \"v1\\n\", a stale result"
+        },
+        "moon": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "outputs/committed-output-judged-by-its-date-follows-the-edit",
+      "ref": "97ber4",
+      "category": "outputs",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "A command that skips work when its committed output is newer still builds each edit",
+      "why": "Many builds compare dates: when the output is newer than the source, there is nothing to do. The output here is committed. A tool that touches or rewrites it before the command starts makes it newer than the edit just saved. The command then skips its work, and the old output is stored as the build of the new source.",
+      "from": [
+        "committed-starts"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "pass"
+        },
+        "nix": {
+          "status": "pass"
+        },
+        "moon": {
+          "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "cache/hard-link-to-a-library-costs-no-rebuild",
+      "ref": "kvtlj2",
+      "category": "cache",
+      "kind": "efficiency",
+      "severity": "major",
+      "title": "A step that hard-links a library’s files does not make the tasks beside it build again",
+      "why": "A packaging step often hard-links a library’s built files into a folder of its own, which costs no copy. The files get a second name and keep every byte. A tool that reads the new link count or date as an edit throws away the builds that ran beside that step. The next run then builds them again though nobody changed anything.",
+      "from": [
+        "hard-links"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "pass"
+        },
+        "nx": {
+          "status": "pass"
+        },
+        "vite-task": {
+          "status": "fail",
+          "step": 4,
+          "detail": "packages/web/dist/a.txt is \"one\\n\", expected \"two\\n\""
+        },
+        "nix": {
+          "status": "pass"
+        },
+        "moon": {
           "status": "pass"
         }
       }

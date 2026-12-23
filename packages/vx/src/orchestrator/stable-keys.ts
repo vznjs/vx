@@ -29,6 +29,7 @@ import {
   checkIgnore,
   ignoreProbes,
   isLiteralPattern,
+  lstatOrAbsent,
   normalizeGlob,
   relPosix,
   taskGlob,
@@ -146,6 +147,68 @@ function projectDirs(
   return dirs
 }
 
+/** `a/b/c` → `a`, `a/b`. */
+export function foldersAbove(p: string): string[] {
+  const out: string[] = []
+  for (let at = p.indexOf('/'); at !== -1; at = p.indexOf('/', at + 1)) out.push(p.slice(0, at))
+  return out
+}
+
+/**
+ * Whether a task's root outputs may lie where any task of the graph reads or
+ * writes: at, above or below a project's folder, a root input, a file a plugin
+ * keys on or another task's root output, or in a folder that is a link. A
+ * build of each package in its own folder of one root `dist` is in no key, and
+ * a workspace of them keyed every dependant late, its entry read one by one.
+ */
+function rootOutputReach(
+  nodes: ReadonlyMap<string, TaskNode>,
+  workspaceRoot: string,
+  claimedFiles: DeriveStableKeysArgs['claimedFiles'],
+): (outputs: readonly string[] | undefined) => boolean {
+  const headsOf = (globs: readonly string[] | undefined): string[] =>
+    (globs ?? [])
+      .filter((g) => !g.startsWith('!'))
+      .flatMap((g) => braceAlternatives(g).map(literalPrefix))
+  /** How many tasks write at each head, and what is at or above one of `taken`. */
+  const writers = new Map<string, number>()
+  for (const n of nodes.values())
+    for (const h of new Set(headsOf(n.config.outputs?.workspaceFiles)))
+      writers.set(h, (writers.get(h) ?? 0) + 1)
+  if (writers.size === 0) return () => false
+  const read = new Set<string>(claimedFiles)
+  for (const n of nodes.values()) {
+    read.add(relPosix(workspaceRoot, n.projectDir))
+    for (const h of headsOf(n.config.inputs?.workspaceFiles)) read.add(h)
+  }
+  const above = new Set<string>()
+  for (const p of [...read, ...writers.keys()]) for (const a of foldersAbove(p)) above.add(a)
+  const linked = new Map<string, boolean>()
+  const isLink = (dir: string): boolean => {
+    let is = linked.get(dir)
+    if (is === undefined)
+      linked.set(
+        dir,
+        (is = lstatOrAbsent(path.join(workspaceRoot, dir))?.isSymbolicLink() === true),
+      )
+    return is
+  }
+  const free = (head: string): boolean => {
+    if (head === '' || head === '.' || read.has('') || read.has('.')) return false
+    if (writers.get(head)! > 1 || read.has(head) || above.has(head)) return false
+    return ![...foldersAbove(head), head].some(
+      (a) => (a !== head && (read.has(a) || writers.has(a))) || isLink(a),
+    )
+  }
+  const reached = new Map<string, boolean>()
+  return (outputs) =>
+    headsOf(outputs).some((h) => {
+      let is = reached.get(h)
+      if (is === undefined) reached.set(h, (is = !free(h)))
+      return is
+    })
+}
+
 /** What `computeTaskHash` reads for `node`. */
 function hashInputs(
   args: DeriveStableKeysArgs,
@@ -188,7 +251,8 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
   // - outputProjects: projects of every upstream declaring `outputs.files`, or
   //   uncached and able to write its own project (`undeclaredWriteReach`). A
   //   bitset: a string Set per dep was 101 ms of a 513 ms warm run.
-  // - wsOutputUpstream: any upstream with `outputs.workspaceFiles`, an uncached
+  // - wsOutputUpstream: any upstream with an `outputs.workspaceFiles` that some
+  //   task may read or also write (`rootOutputReach`), an uncached
   //   one with a write grant elsewhere, or one that may rewrite a
   //   plugin-claimed root file (a root `pnpm install`).
   // - rewritersById / unfoldedById: projects of upstream cached tasks that may
@@ -224,6 +288,7 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
     { outputProjects: ProjectSet; wide: ProjectSet | undefined; wsOutputUpstream: boolean }
   >()
   const noProjects = projects.empty()
+  const rootOutputRead = rootOutputReach(args.nodes, args.workspaceRoot, args.claimedFiles)
   const stableKeys: StableKey[] = []
   // Workspace-relative project dirs, for the reach test of a
   // `workspaceFiles` reader against its upstream producers.
@@ -253,7 +318,7 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
         if (wsOutputUpstreamById.get(dep) === true) wsOutputUpstream = true
         const depOut = depNode.config.outputs
         if ((depOut?.files?.length ?? 0) > 0) outputs.add(depNode.projectName)
-        if ((depOut?.workspaceFiles?.length ?? 0) > 0) wsOutputUpstream = true
+        if (rootOutputRead(depOut?.workspaceFiles)) wsOutputUpstream = true
         // An uncached producer declares no outputs, yet a same-project reader
         // after it (`tasks: []` decouples the key, not the order) read what it
         // wrote: the up-front key was the pre-producer one (turborepo#13788).
@@ -850,8 +915,8 @@ export function dependsOnSiblingOutputs(
   // A root-anchored output ignores boundaries, so it can land in this task's
   // own dir, where a project-relative input reads it; neither other clause sees
   // that. That gap was a real stale hit (`pkgs/app/gen/**` written, `gen/**`
-  // read by app), so any workspace-output producer upstream makes the key
-  // preliminary.
+  // read by app), so a workspace-output producer upstream makes the key
+  // preliminary, but for one whose folder is no task's (`rootOutputReach`).
   if (hasWsOutputUpstream) return true
   const wsInputs = declared.workspaceFiles ?? []
   if (wsInputs.length > 0 && upstreamOutputProjects.size > 0) {

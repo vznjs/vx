@@ -10,7 +10,7 @@
 //   save      task-save.ts       the one save verdict, carried out
 //   outcome   miss-outcome.ts    what it all adds up to
 
-import { noteKept } from './kept-notes.js'
+import { keepNote, noteEnded, noteKept } from './kept-notes.js'
 import { tagged } from '../ui/index.js'
 import path from 'node:path'
 import { fsClockNow, WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
@@ -211,7 +211,9 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
   if (hit !== null) return hit
   const from = { hash, taskStartNs, pre, ready: miss?.() }
   try {
-    return await runMiss(args, policy, from)
+    const out = await runMiss(args, policy, from)
+    keepNote(args, hash, out)
+    return (await fetchedAfterAll(args, policy, hash, taskStartNs, out)) ?? out
   } catch (err) {
     if (!(err instanceof GivenBack)) throw err
     const { download: _elsewhere, ...rest } = args
@@ -219,6 +221,31 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
     if (args.belowRemoteOnly === true) here.belowNoop = true
     return runMiss(here, taskPolicy(here), { hash, taskStartNs, back: err })
   }
+}
+
+/**
+ * A task run only because its download was slower failed here (a secret or a
+ * tool this machine lacks): its cached result is fetched after all, or a slow
+ * line turned a hit into a red run.
+ */
+async function fetchedAfterAll(
+  args: ExecuteArgs,
+  policy: TaskPolicy,
+  hash: string,
+  taskStartNs: bigint,
+  ran: TaskOutcome,
+): Promise<TaskOutcome | null> {
+  const { cache } = args.run
+  if (ran.status !== 'failed') return null
+  const opStart = performance.now()
+  const entry = await cache.getGivenUp?.(hash, getContext(args.node, policy.exec.command))
+  if (!entry) return null
+  const restored = await restoreOrMiss(args, hash, entry, opStart, taskStartNs)
+  if (restored !== null)
+    warnOf(args.log)(
+      `[vx] ${args.node.id}: failed here, run instead of a slow download; its cached result was fetched after all`,
+    )
+  return restored
 }
 
 /** Runs the command of a task no cache answered, and saves what it left. */
@@ -374,7 +401,7 @@ async function runMiss(
       m.addedBefore = node.projectDir
     }
   }
-  if (isLocalExecutor(args.executor)) await noteKept(args)
+  if (isLocalExecutor(args.executor)) await noteKept(args, hash)
   let ran: Awaited<ReturnType<typeof runAttempts>>
   try {
     ran = await runAttempts(m, wallclockStartNs, back?.soFar)
@@ -384,7 +411,8 @@ async function runMiss(
     throw err
   }
   m.guard.dropFound()
-  m.guard.noteLeft()
+  m.guard.noteLeft('exitCode' in ran && ran.exitCode === 0)
+  noteEnded(args)
   if ('outcome' in ran) return ran.outcome
   // A failure saves no entry: its key's rows are kept as an uncached task's,
   // so `vx why` names what moved its key, on it and on the run after it.

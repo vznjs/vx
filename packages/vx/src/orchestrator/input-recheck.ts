@@ -15,10 +15,12 @@ import {
   digestOrAbsent,
   LINK_MODE,
   linkTargetBytes,
+  nameMoved,
   type OutputFileRow,
   racyWindowMs,
   stampGrainMs,
   WORKSPACE_OUTPUT_PREFIX,
+  writtenMs,
 } from '../memo/index.js'
 import { type ExecuteResult } from '../exec/index.js'
 import { isPassStatus, type TaskNode, type TaskOutcome } from '../graph/index.js'
@@ -220,7 +222,7 @@ export async function keyStillTrue(
             ) ?? []
           ).filter((id) => id !== node.id)
   const alongside = beside.length === 0 ? undefined : firstThree(beside)
-  // Only its ctime moved: a hard link (`cp -al src dist`), chmod or chown.
+  // Only its ctime moved: a chmod or chown.
   // It is still withheld: an edit undone with its mtime put back reads the
   // same. Not said of a change an executor reported from where it ran.
   const fact =
@@ -251,7 +253,7 @@ export async function keyStillTrue(
   const what = check.onlyThere
     ? `${name} is in the checkout where it ran, untracked there, but not in this one`
     : ctimeOnly
-      ? `${name}'s ctime moved while the task ran, but not its bytes or mtime (a hard link, chmod or chown)`
+      ? `${name}'s ctime moved while the task ran, but not its bytes or mtime (a chmod or chown)`
       : `${name} changed after its key was taken` +
         (alongside === undefined ? '' : ` while ${alongside} ran`)
   // A task that regenerates its own input (TanStack Router's committed
@@ -292,7 +294,7 @@ export async function keyStillTrue(
   const hint =
     (args.run.watch === true && rewroteBy === undefined ? '; the next cycle runs on it' : '') +
     (ctimeOnly
-      ? "; if the task hard-links it, copy it instead, or set inputs.stability: { strategy: 'mutable' }"
+      ? "; if the task does it, set inputs.stability: { strategy: 'mutable' }"
       : moved === null || !existsSync(moved)
         ? ''
         : ownOutputHint(moved) !== undefined
@@ -606,10 +608,9 @@ export async function upstreamOutputsHeld(
   warnOf(args.log)(
     `[vx] ${node.id}: ` +
       (moved.ctimeOnly
-        ? `the ctime of \`${rel}\`, an output of ${by.node.id}, moved while it ran, but not its size or mtime (a hard link, chmod or chown) — `
+        ? `the ctime of \`${rel}\`, an output of ${by.node.id}, moved while it ran, but not its size or mtime (a chmod or chown) — `
         : `an output of ${by.node.id} changed while it ran (the task itself, a checkout, a stash, another process): \`${rel}\` — `) +
-      said(fails) +
-      (moved.ctimeOnly ? '; if the task hard-links it, copy it instead' : ''),
+      said(fails),
   )
   forgetUndeclaredWrites(args.node, args.run.gitFilesCache, 'workspace')
   // Its bytes are not the ones its key names: a dependant folding that key
@@ -730,13 +731,13 @@ function outputMoved(
     if (rewritten?.has(abs) === true) continue
     if (r.mode !== LINK_MODE && r.ino === undefined) return { file: abs, ctimeOnly: false }
     const s = r.mode === LINK_MODE ? undefined : lstatOrAbsent(abs)
-    if (outputHeld(r, abs, s)) continue
+    if (outputHeld(r, abs, s, rows)) continue
     return {
       file: abs,
       ctimeOnly:
         s !== undefined &&
         Math.floor(s.ctimeMs) !== r.ctimeMs &&
-        outputHeld({ ...r, ctimeMs: Math.floor(s.ctimeMs) }, abs, s),
+        outputHeld({ ...r, ctimeMs: Math.floor(s.ctimeMs) }, abs, s, rows),
     }
   }
   return undefined
@@ -749,15 +750,32 @@ export function outputPath(r: OutputFileRow, projectDir: string, root: string): 
   return projectDir.endsWith('/') ? projectDir + r.path : `${projectDir}/${r.path}`
 }
 
-/** Whether the file at `abs`, found as `s`, is the one row `r`'s stamp names. A link is read, not judged by `s`. */
-export function outputHeld(r: StampedOutputRow, abs: string, s: Stats | undefined): boolean {
+const leftAtOf = new WeakMap<readonly OutputFileRow[], number>()
+
+/** When a task left the outputs `rows` stamp: the newest of them, and a second for the links and folders beside them. */
+function leftAt(rows: readonly OutputFileRow[]): number {
+  let at = leftAtOf.get(rows)
+  if (at === undefined) {
+    at = rows.reduce((max, r) => Math.max(max, r.ctimeMs ?? 0), 0) + 1000
+    leftAtOf.set(rows, at)
+  }
+  return at
+}
+
+/** Whether the file at `abs`, found as `s`, is the one row `r` of `rows` names by its stamp. A link is read, not judged by `s`. */
+export function outputHeld(
+  r: StampedOutputRow,
+  abs: string,
+  s: Stats | undefined,
+  rows: readonly OutputFileRow[],
+): boolean {
   // A link's row holds its target's length and CRC-32: one repointed
   // (`ln -sfn`) while the dependant ran led it to other bytes.
   if (r.mode === LINK_MODE) return linkHeld(abs, r)
   if (
     s === undefined ||
     s.ino !== r.ino ||
-    Math.floor(s.ctimeMs) !== r.ctimeMs ||
+    (Math.floor(s.ctimeMs) !== r.ctimeMs && (!nameMoved(s) || writtenMs(abs, s) > leftAt(rows))) ||
     s.size !== r.size ||
     Math.abs(s.mtimeMs - (r.stampMtimeMs ?? r.mtimeMs)) >= 1
   )

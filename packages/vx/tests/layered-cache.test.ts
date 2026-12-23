@@ -9,6 +9,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import { Cache } from '../src/cache/cache.js'
 import { LayeredCache, type RemoteCacheLayer } from '../src/cache/layered-cache.js'
+import { afterRunTime, markStopped } from '../src/util/index.js'
 import { indexDb, networkConcurrency } from '../src/cache/index.js'
 import { runHistory, type InvocationRecord } from '../src/history/index.js'
 import { isInline, removeStoredArtifact, storedArtifact } from './helpers/stored-artifact.js'
@@ -512,6 +513,49 @@ describe('LayeredCache', () => {
       expect(errors.map((e) => e.message)).toEqual([
         'download h-hung failed: get() did not answer within 50 ms (run.pluginTimeout) — degraded to a miss',
       ])
+    })
+
+    // 300 changed tasks waited their 3 s in turn, a few at a time: a minute.
+    it('a server no connection reaches is waited for once, until it is reached', async () => {
+      let asked = 0
+      const away = {
+        answerMs: undefined as number | undefined,
+        has: async () => ({}),
+        get: () => (asked++, new Promise<null>(() => {})),
+        put: async () => {},
+      }
+      const errors: Error[] = []
+      const layered = layeredOver(local, away, { onRemoteError: (e) => errors.push(e) })
+      const get = (hash: string) =>
+        withTimeout('50ms', () => layered.get(hash, { taskId: 'pkg#build', command: 'tsc' }))
+      for (let i = 0; i < 5; i++) expect(await get(`h-${i}`)).toBeNull()
+      expect(asked).toBe(1)
+      expect(errors.length).toBe(1)
+      away.answerMs = 60
+      expect(await get('h-reached')).toBeNull()
+      expect(asked).toBe(2)
+    })
+
+    // Ctrl-Z and `fg` in the middle of a pull built every task again.
+    it('the time vx is stopped is no silence of the remote', async () => {
+      await saveSample(makeLayered(), 'h-stopped')
+      const whole = remote.store.get('h-stopped')!
+      await wipeLocal()
+      const layered = layeredOver(local, trickling(whole, 0, false, 150))
+      const went = Promise.withResolvers<void>()
+      markStopped(true)
+      try {
+        const got = withTimeout('50ms', () =>
+          layered.get('h-stopped', { taskId: 'pkg#build', command: 'echo produced' }),
+        )
+        afterRunTime(0, went.resolve)
+        await Bun.sleep(200)
+        markStopped(false)
+        expect((await got) !== null).toBe(true)
+        await went.promise
+      } finally {
+        markStopped(false)
+      }
     })
 
     // A server that starts on its first request answered after 4 s: every hit
@@ -1080,6 +1124,44 @@ describe('LayeredCache', () => {
     }
     expect(errors.map((e) => e.message)).toEqual(['upload h-pack failed: pack exploded'])
     expect(remote.puts).toBe(0)
+  })
+
+  // Each stopped run left its builds in the OS temp, which nothing cleans.
+  it('a stopped run with local writes off leaves no packed build behind', async () => {
+    const writeless = new Cache(path.join(workspaceRoot, '.vx', 'nowrite-stop'), {
+      read: true,
+      write: false,
+    })
+    const started = Promise.withResolvers<void>()
+    const hung: RemoteCacheLayer = {
+      has: async () => null,
+      get: async () => null,
+      put: () => (started.resolve(), new Promise(() => {})),
+    }
+    const layered = layeredOver(writeless, hung, {
+      policy: { localRead: true, localWrite: false, remoteRead: true, remoteWrite: true },
+    })
+    const left = async () =>
+      (await readdir(os.tmpdir())).filter((f) => f.startsWith(`vx-upload-${process.pid}-`))
+    const outFile = path.join(projectDir, 'out.txt')
+    await writeFile(outFile, 'x')
+    try {
+      for (const hash of ['h-one', 'h-two'])
+        await layered.save({
+          hash,
+          projectDir,
+          outputFiles: [outFile],
+          entry: { taskId: 'pkg#build', command: 'c', durationMs: 1, stdout: '' },
+        })
+      expect((await left()).length).toBe(2)
+      const drained = layered.drainUploads()
+      await started.promise
+      layered.stopUploads()
+      await drained
+      expect(await left()).toEqual([])
+    } finally {
+      writeless.close()
+    }
   })
 
   it('markRemoteAbsent() makes a later get() a miss with NO remote GET', async () => {

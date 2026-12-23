@@ -32,7 +32,7 @@ import {
   treeBytes,
 } from '../util/index.js'
 import * as ui from '../ui/index.js'
-import { acquireRunLock } from '../orchestrator/index.js'
+import { acquireRunLock, refuseInsideRun, refuseStoreOfOuterRun } from '../orchestrator/index.js'
 import { findWorkspaceRoot, repoIdsOf } from '../workspace/index.js'
 import {
   loadCliWorkspace,
@@ -281,7 +281,7 @@ async function cleanCmd(args: readonly string[]): Promise<number> {
   // takes the run's lock and waits its turn. A dry run deletes nothing.
   const releaseRunLock = parsed.dry
     ? async (): Promise<void> => {}
-    : await acquireRunLock(root, { log: warnToStderr, wait: waiting, holder: 'cache clean' })
+    : await lockForClean(root, storeRoot)
   try {
     // A run in another checkout of the repository holds no lock of this
     // one's, and shares the store: the prune waits for every process that
@@ -315,6 +315,35 @@ async function cleanCmd(args: readonly string[]): Promise<number> {
     await releaseRunLock()
   }
   return 0
+}
+
+/**
+ * This workspace's run lock, taken once no other checkout's run has the store
+ * open: held while it waited for them, a clean stopped every run here too.
+ */
+async function lockForClean(root: string, storeRoot: string | null): Promise<() => Promise<void>> {
+  // Before the store: that run holds it too.
+  refuseInsideRun(root)
+  if (storeRoot !== null) await refuseStoreOfOuterRun([storeRoot])
+  let said = false
+  const once = (line: string): void => {
+    if (!said) waiting(line)
+    said = true
+  }
+  for (;;) {
+    if (storeRoot !== null) (await holdStore(storeRoot, once))()
+    const release = await acquireRunLock(root, {
+      log: warnToStderr,
+      wait: waiting,
+      holder: 'cache clean',
+    })
+    const held = storeRoot === null ? () => {} : await holdStore(storeRoot, once, 500)
+    if (held !== undefined) {
+      held()
+      return release
+    }
+    await release()
+  }
 }
 
 function printPruned(
@@ -405,10 +434,7 @@ async function clear(
   // A clear beside a run deletes what the run is restoring or saving; it
   // waits for the run's lock, as a trim does, and only then reads what to
   // delete: read first, what the run saved meanwhile went uncounted.
-  const release =
-    parsed.dry === true
-      ? async () => {}
-      : await acquireRunLock(root, { log: warnToStderr, wait: waiting, holder: 'cache clean' })
+  const release = parsed.dry === true ? async () => {} : await lockForClean(root, storeRoot)
   try {
     return await clearHeld(args, root, dir, storeRoot, parsed)
   } finally {
@@ -515,10 +541,16 @@ async function clearHeld(
     t === named
       ? vxCacheEntries(t).map((e) => path.join(t, e))
       : linked && t === own
-        ? [...vxCacheEntries(t), 'compiled', 'committed', 'first-commit', 'kept']
+        ? [...vxCacheEntries(t), 'compiled', 'first-commit', 'kept']
             .map((e) => path.join(t, e))
             .filter((e) => existsSync(e))
-        : [t]
+        : t === own && existsSync(path.join(t, 'committed'))
+          ? // Whose bytes the checkout's committed outputs hold, and copies of
+            // edits: facts of the working tree, no cache of it.
+            readdirSync(t)
+              .filter((e) => e !== 'committed')
+              .map((e) => path.join(t, e))
+          : [t]
   const measure = (): number =>
     doomed.reduce((n, t) => n + entries(t).reduce((m, e) => m + treeBytes(e), 0), 0)
   // A clear measures once it holds every target: what a run in another
@@ -526,24 +558,29 @@ async function clearHeld(
   let bytes = dry ? measure() : 0
   const kept: string[] = []
   if (!dry) {
+    await refuseStoreOfOuterRun(doomed.filter((t) => t !== self))
     // A run in another checkout of the repository holds no lock of this
     // one's: each store is deleted once no process has it open, and held
     // until then; so is a cache directory with no store, which another
-    // workspace's runs may share. In path order, so two clears never wait
-    // on each other.
+    // workspace's runs may share. One at a time: held together, a clear that
+    // waited on one busy repository stopped every other one's runs.
     const shared = storeRoot === null ? self : undefined
-    const holds: (() => void)[] = []
+    let holds: (() => void)[] = []
+    const letGo = (): void => {
+      for (const release of holds) release()
+      holds = []
+    }
     const asides: string[] = []
     try {
       // A leftover is nobody's: no run opens it, so nothing is held or renamed.
       const leftover = (t: string): boolean => LEFTOVER.test(path.basename(t))
-      for (const t of doomed.filter((d) => !leftover(d)).sort()) {
-        holds.push(await holdStore(t, waiting))
-        if (t === shared) holds.push(await holdCacheDir(t, 'exclusive', waiting))
-      }
-      bytes = measure()
       for (const t of doomed) {
+        if (!leftover(t)) {
+          holds.push(await holdStore(t, waiting))
+          if (t === shared) holds.push(await holdCacheDir(t, 'exclusive', waiting))
+        }
         for (const e of entries(t)) {
+          bytes += treeBytes(e)
           // A store leaves its name at once, under the hold, and is deleted
           // after it. Deleted where it stood, a run in another checkout
           // opening it mid-delete made a store.db there that the delete then
@@ -561,9 +598,10 @@ async function clearHeld(
             // Not empty: the user's files, or that run's.
           }
         }
+        letGo()
       }
     } finally {
-      for (const release of holds) release()
+      letGo()
     }
     for (const aside of asides) kept.push(...removeWhatCan(aside))
     if (kept.length > 0)

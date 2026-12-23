@@ -30,7 +30,8 @@ import {
   isLiteralPattern,
   literalPath,
   normalizeGlob,
-  outputDirPrefixes,
+  outputTreePrefixes,
+  restorableOutput,
   outputExcluded,
   printable,
   lstatOrAbsent,
@@ -49,6 +50,7 @@ export interface OutputDirSnapshot {
   hash: string
   projectDir: string
   prefixes: readonly string[]
+  workspaceRoot: string
   /** Whether the files the run-end walk saw are the entry's rows (`recordOutputDirs`). */
   holds: (files: readonly string[], rows: ReadonlyArray<{ path: string }>) => boolean
   /**
@@ -60,7 +62,7 @@ export interface OutputDirSnapshot {
 
 /**
  * The `holds` of a run-end snapshot: the files under the prefixes are the
- * entry's project rows, by the rule the next hit's walk applies. An
+ * entry's rows, by the rule the next hit's walk applies. An
  * additive task's rows need only be present (the upstream's files sit
  * beside them); an upstream's tree may also hold what a dependant's glob
  * adds. A stray a later task or another process wrote there before run
@@ -69,21 +71,27 @@ export interface OutputDirSnapshot {
  */
 export function entryHolds(
   node: TaskNode,
-  takes: (rel: string) => boolean,
+  outputs: readonly string[],
+  nestedProjectDirs: string[],
 ): (files: readonly string[], rows: ReadonlyArray<{ path: string }>) => boolean {
+  const takesOwn = outputWalkTakes(node.projectDir, outputs, nestedProjectDirs)
+  const takesWs = restorableOutput(node.config.outputs?.workspaceFiles ?? [], 'workspace')
+  const ws = WORKSPACE_OUTPUT_PREFIX
+  const takes = (p: string): boolean =>
+    p.startsWith(ws) ? takesWs(p.slice(ws.length)) : takesOwn(p)
   return (walked, rows) => {
     // A root-anchored glob's snapshot walks the whole project: only what
     // the glob takes is the entry's.
     const files = walked.filter(takes)
-    const expected = new Set(
-      rows
-        .map((r) => r.path)
-        .filter((p) => !p.startsWith(WORKSPACE_OUTPUT_PREFIX) && !p.endsWith('/')),
-    )
+    const expected = new Set(rows.map((r) => r.path).filter((p) => !p.endsWith('/')))
     const seen = new Set(files)
     if ((node.addsToOutputsOf?.length ?? 0) > 0) return [...expected].every((p) => seen.has(p))
     const added = (node.outputsAddedToBy ?? []).flatMap((g) => asTrees([g])).map(taskGlob)
-    const kept = files.filter((f) => expected.has(f) || !added.some((g) => g.match(f)))
+    const isAdded = (f: string): boolean => {
+      const rel = f.startsWith(ws) ? f.slice(ws.length) : f
+      return added.some((g) => g.match(rel))
+    }
+    const kept = files.filter((f) => expected.has(f) || !isAdded(f))
     return kept.length === expected.size && kept.every((f) => expected.has(f))
   }
 }
@@ -125,8 +133,12 @@ export async function recordOutputDirSnapshots(
       ready
         .slice(i, i + 32)
         .map((s) =>
-          cache.memo.recordOutputDirs?.(s.hash, s.projectDir, s.prefixes, (files) =>
-            s.holds(files, rowsOf.get(s.hash) ?? []),
+          cache.memo.recordOutputDirs?.(
+            s.hash,
+            s.projectDir,
+            s.prefixes,
+            (files) => s.holds(files, rowsOf.get(s.hash) ?? []),
+            s.workspaceRoot,
           ),
         ),
     )
@@ -531,13 +543,18 @@ export async function saveMiss(
     // list gets no snapshot: recording here was that same refusal (item
     // 637 deleted the fallback and nothing reddened), and the next hit
     // walks, as it did.
-    const savedDirPrefixes = outputDirPrefixes(splitNegations(a.outputs).positive)
+    const savedDirPrefixes = outputTreePrefixes(
+      splitNegations(a.outputs).positive,
+      splitNegations(a.wsOutputs).positive,
+      WORKSPACE_OUTPUT_PREFIX,
+    )
     if (savedDirPrefixes !== null && a.outputDirSnapshots !== undefined) {
       a.outputDirSnapshots.push({
         hash: a.hash,
         projectDir: node.projectDir,
         prefixes: savedDirPrefixes,
-        holds: entryHolds(node, outputWalkTakes(node.projectDir, a.outputs, a.nestedProjectDirs)),
+        workspaceRoot: a.workspaceRoot,
+        holds: entryHolds(node, a.outputs, a.nestedProjectDirs),
         ...((node.outputsAddedToBy?.length ?? 0) > 0 ? { atEnd: true } : {}),
       })
     }

@@ -63,6 +63,10 @@ export function acquireRunLock(
   workspaceRoot: string,
   opts: { log: (line: string) => void; signal?: AbortSignal; dir?: string; of?: 'lock' },
 ): Promise<(() => Promise<void>) & { path: string; waited?: boolean }> // waited: another process held it; run() then loads again
+// Throws inside a task of a run on this workspace: a wait for that run never ends.
+export function refuseInsideRun(workspaceRoot: string, dir?: string): void
+// The same of a store that run holds: another worktree's clean, or `--global`.
+export function refuseStoreOfOuterRun(stores: readonly string[]): Promise<void>
 // The run a kill ended before it wrote its rows, which `vx last` names; null while the lock's holder lives.
 export function killedRun(
   workspaceRoot: string,
@@ -1206,13 +1210,15 @@ export function wholeTreeOf(glob: string, folder: string): string // what the wa
 export interface OutputDirSnapshot {
   hash: string
   projectDir: string
-  prefixes: readonly string[] // the whole-subtree output prefixes
+  prefixes: readonly string[] // the whole-subtree output prefixes, a root output's under `workspace-outputs/`
+  workspaceRoot: string
   holds: (files: readonly string[], rows: ReadonlyArray<{ path: string }>) => boolean // the walk's files are the entry's rows (item 1087)
   atEnd?: boolean // a dependant's glob adds to this tree: walked at run end only
 }
 export function entryHolds(
   node: TaskNode,
-  takes: (rel: string) => boolean,
+  outputs: readonly string[],
+  nestedProjectDirs: string[],
 ): (files: readonly string[], rows: ReadonlyArray<{ path: string }>) => boolean
 export async function recordOutputDirSnapshots(
   cache: CacheLayer,
@@ -1742,9 +1748,9 @@ restores or runs after it, by the edge.
   up-front `preProbed` entry) happens before.
 - Save anything: a hit writes no rows and no artifact. The miss path is
   `miss-save.ts`.
-- Restore a `workspaceFiles` output through the directory proof: a
-  root-anchored output can land anywhere, so the proof is skipped and
-  the glob walk decides.
+- Prove a `workspaceFiles` output under a wildcard (`dist/*.js`) by its
+  directories: every project may share that folder, so the glob walk
+  decides. A whole tree or a literal is proven as a project output is.
 
 ### Tests
 
@@ -4348,8 +4354,9 @@ check-ignore` over their directories (`util/git-ignored.ts`) that
   `GitFilesCache.ignoredOutputs`),
   when a same-project upstream may write undeclared (every input), when
   its own `outputs.files` meet another same-project task's (M-5: restored
-  early, it raced the producer's restore), when ANY upstream declares
-  `outputs.workspaceFiles` (it may land in this project), or the task
+  early, it raced the producer's restore), when any upstream declares
+  `outputs.workspaceFiles` that some task may read or also write
+  (`rootOutputReach`), or the task
   reads `inputs.workspaceFiles` whose literal prefixes reach an
   upstream `outputs.files` producer's outputs: their globs, less what
   git ignores whole unless an entry starts inside it, as for a
@@ -5004,7 +5011,10 @@ export function restoreTierExclusions(
   the `schedule` stage, and a `@vzn/vx-dte` run waited on a worker it
   never started (2026-11-11).
 - An `outputs.workspaceFiles` producer upstream takes its dependents out
-  of BOTH tiers — not just the restore tier. A root-anchored output is
+  of BOTH tiers — not just the restore tier — unless its folder is no
+  task's: apart from every project, root input, claimed file and other
+  root output, and no link on the way (`rootOutputReach`). A root-anchored
+  output is
   boundary-ignoring, so it can land in a dependent's own project dir; and
   execute-task reuses a `preProbed` hash verbatim, which makes probe reuse
   a stale-hit path when the key is preliminary.

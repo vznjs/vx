@@ -73,7 +73,7 @@ import {
   listGitFiles,
   runGitLsFiles,
 } from './git-inputs.js'
-import { FILE_HASH_RACY_MS, racyWindowMs } from '../memo/index.js'
+import { FILE_HASH_RACY_MS, racyWindowMs, removalStarted } from '../memo/index.js'
 
 // vx's own files are never task inputs, or a re-lock would move every `**`
 // reader's key. Relative to the project, so only where vx writes them: a
@@ -2309,6 +2309,8 @@ async function removeAll(
   keepOpen = false,
 ): Promise<string[]> {
   const files = insideRoot(all, root)
+  if (files.length === 0) return files
+  const removed = removalStarted()
   const reopened: Reopened = new Map()
   const reopen = (dir: string): boolean => reopenDir(dir, reopened)
   const refused = (f: string, err: NodeJS.ErrnoException): UserError => {
@@ -2353,6 +2355,9 @@ async function removeAll(
     return files
   } finally {
     if (!keepOpen) giveBack(reopened)
+    if (keepOpen && trash !== undefined && trash.going.size > 0)
+      void Promise.all(trash.going).then(removed)
+    else removed()
   }
 }
 
@@ -4000,7 +4005,9 @@ function addedTo(
   if (!candidates.some((c) => mayHoldNew(l, c, keyFiles, skip)))
     // A name that came and went: a tool's own temp file as a rule, but a file
     // of the other branch when git switched there and back.
-    return movedDir !== undefined && l.git?.switchedSince(listedAt) === true ? movedDir : undefined
+    return movedDir !== undefined && l.git?.switchedSince(listedAt, movedDir) === true
+      ? movedDir
+      : undefined
   const added = (rel: string): string | undefined => {
     if (isInstalledPath(rel) || l.nested(rel)) return undefined
     const abs = path.resolve(l.root, rel)
@@ -4425,6 +4432,11 @@ async function scanUnion(
           take(`${from.prefix}/${rel}`)
         })
         if (!found && from.rest === '**') takeRoot(from.prefix)
+        // `current/**` names all the link reaches, as `current` does.
+        if (from.rest === '**' && lstatOrAbsent(from.dir)?.isSymbolicLink() === true) {
+          take(from.prefix)
+          literals.add(from.dir)
+        }
       }
     }
   } finally {
@@ -4469,7 +4481,7 @@ async function scanUnion(
 }
 
 /** Where the link `abs` leads, spelled from its folder as `abs` spells it; undefined where nothing is. */
-function linkTarget(abs: string): string | undefined {
+export function linkTarget(abs: string): string | undefined {
   const real = realOrNull(abs)
   const dir = realOrNull(path.dirname(abs))
   if (real === null || dir === null) return undefined

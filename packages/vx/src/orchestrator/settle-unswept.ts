@@ -239,7 +239,7 @@ async function outputMoved(
   for (const r of rows) {
     if (r.path.endsWith('/')) continue
     const abs = outputPath(r, node.projectDir, args.workspaceRoot)
-    if (!outputHeld(r, abs, await lstat(abs).catch(() => undefined))) return true
+    if (!outputHeld(r, abs, await lstat(abs).catch(() => undefined), rows)) return true
   }
   return false
 }

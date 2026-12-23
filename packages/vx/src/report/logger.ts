@@ -49,6 +49,7 @@ import {
   noteWrite,
   ProcessSecrets,
   relPosix,
+  runTime,
 } from '../util/index.js'
 import * as ui from '../ui/index.js'
 import {
@@ -66,7 +67,6 @@ import {
   type StatusStream,
 } from '../ui/index.js'
 import { isCacheHit } from '../graph/index.js'
-import { runTime } from '../exec/index.js'
 import { outcomeLabel, outcomeWord, ranNoCache } from './events.js'
 import type { BlockedTask, Forecast } from './forecast.js'
 

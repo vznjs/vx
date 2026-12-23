@@ -37,6 +37,7 @@ export {
   hashFilesOf,
   type SchemaReset,
   storedLog,
+  doubtedSinceBoot,
   taskEntryHashes,
   vxCacheEntries,
   makeIgnoredCacheDir,
@@ -117,6 +118,7 @@ export {
   type LazyGitEnumeration,
   type GitEnumeration,
   type BlobSizeMemo,
+  indexOids,
   writeIndexBlobs,
 } from './git-inputs.js'
 export {

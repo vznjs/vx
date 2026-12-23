@@ -333,3 +333,37 @@ it('a declared output is told by its nearest project and its real place', async 
   )
   expect(declared('/elsewhere/dist/o')).toEqual([])
 })
+// Another branch checked out and installed, then this one again: the bytes are
+// the first ones at the end, and the build read the other branch's packages.
+it(
+  'a lockfile put back by a switch of branch drops the entry, an install that rewrites it as it was does not',
+  async () => {
+    const git = (...args: string[]): void => {
+      const cmd = ['git', '-c', 'user.name=x', '-c', 'user.email=x@x.x', ...args]
+      expect(Bun.spawnSync({ cmd, cwd: root }).exitCode).toBe(0)
+    }
+    const file = path.join(root, 'deps.lock')
+    const mine = await readFile(file, 'utf8')
+    git('add', '-A')
+    git('commit', '-qm', 'one')
+    git('checkout', '-qb', 'other')
+    await writeFile(file, mine.replace('a1', 'a2'))
+    git('commit', '-qam', 'two')
+    git('checkout', '-q', '-')
+    await Bun.sleep(1100)
+    const dropped = (): boolean => status.some((l) => l.includes('changed during the run'))
+    await build(async () => {
+      await Bun.sleep(20)
+      git('checkout', '-q', 'other')
+      git('checkout', '-q', '-')
+    })
+    expect(dropped()).toBe(true)
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await build(async () => {
+      await Bun.sleep(20)
+      await writeFile(file, mine)
+    })
+    expect(dropped()).toBe(false)
+  },
+  TIMEOUT,
+)

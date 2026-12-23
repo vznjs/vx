@@ -44,7 +44,7 @@ The cache key for one task is a **16-hex xxHash3 digest**, seed-chained
 over (in order):
 
 1. **`CACHE_VERSION`** — the key-derivation sentinel
-   (currently `'vx-cache-v57'`, in `src/cache/key-fold.ts`). Bumped when
+   (currently `'vx-cache-v58'`, in `src/cache/key-fold.ts`). Bumped when
    the key derivation or the artifact container changes, or stored bytes
    are wrong under an unchanged key. See
    [§ Bumping CACHE_VERSION](#bumping-cache_version). The **vx version**
@@ -592,8 +592,8 @@ On a hit:
    to 4 MiB, an empty one too) is left in place, only its mode set: an
    empty file rewritten on every hit was too young to stamp on a
    whole-second file system, so it restored on every run. Every file the restore
-   writes is dated the run's first restore, one moment for every hit (now,
-   under a dependency that ran this run): dated each at its own write, a
+   writes is dated when the run took its keys, one moment for every hit (now,
+   under a dependency that ran this run), so any later edit is newer: dated each at its own write, a
    dependency restored beside its dependant came out newer, and `tsc -b` or
    make rebuilt it inside the edited package's task
    (`tests/restore-order.test.ts`). Never its saved mtime, and no file's
@@ -668,9 +668,12 @@ undeclared writes reaches every input), whose
 own `outputs.files` meet another same-project task's (it would restore
 into that tree beside the producer's restore), or whose
 `inputs.workspaceFiles` could reach any upstream's outputs, has a
-_preliminary_ key and stays exec-tier / dep-gated. **Any**
+_preliminary_ key and stays exec-tier / dep-gated. An
 `outputs.workspaceFiles` producer upstream also makes a dependent's key
-preliminary, whatever that dependent reads: a root-anchored output is
+preliminary, whatever that dependent reads, unless it writes where no task
+reads: its folder (`dist/packages/ui`) holds no project, root input,
+lockfile or other task's root output, lies in none, and is no link.
+A root-anchored output is
 boundary-ignoring by design, so it can land inside the dependent's own
 project dir, where an ordinary project-relative glob reads it. Such a
 dependent is therefore in NEITHER tier — it is excluded from probe
@@ -1082,7 +1085,8 @@ reference by its newest source, which the edit left older than the
 dependant's dist. A run that saves nothing (`--cache-policy
 local:r`, `--no-cache`, a failed command, or a check before the key's)
 may never re-check its key, so its kept outputs are always dated so:
-make leaves what a failing recipe wrote. So are a task's that
+make leaves what a failing recipe wrote. So are the kept outputs a hit
+put back after its dependency ran, when an input moved since the key. So are a task's that
 `--fail-fast` or Ctrl-C killed, and an uncached task's declared outputs
 it kept (`outputs.clean: false`): a cached dependant
 folds its key. Dating only moves a file back: one the
@@ -1101,8 +1105,8 @@ file bytes no key names. The save checks each dependency's outputs against
 the stamps its save or restore left, and withholds the entry when one
 moved: ``[vx] app#build: an output of lib#build changed while it ran (the
 task itself, a checkout, a stash, another process): `packages/lib/dist/a.js`
-— …``. One whose ctime alone moved is named so, with the way out: a command
-that hard-links it copies it instead. Every task
+— …``. One whose ctime alone moved (a chmod, a chown) is named so.
+Every task
 whose key folds the withheld one's saves nothing either (`ran over
 app#build's outputs, …`), and an uncached task with dependants is held
 the same way. A dependant
@@ -1170,11 +1174,14 @@ Another checkout builds its own.
 
 A file
 whose ctime alone moved during the command, its bytes and mtime as the
-key found them (a hard link such as `cp -al src dist`, a chmod, a chown),
+key found them (a chmod, a chown),
 is withheld too, since an edit undone with its mtime put back looks the
 same; its line says so (``… `app/src/a.txt`'s ctime moved while the task
-ran, but not its bytes or mtime …``) and names the ways out: copy instead
-of linking, or `inputs.stability: { strategy: 'mutable' }`. A task
+ran, but not its bytes or mtime …``) and names the way out:
+`inputs.stability: { strategy: 'mutable' }`. Another name for the file is
+no write of it: one a command hard-links elsewhere, or one vx removes with
+the outputs it clears, moves the ctime alone, and its folder's time stays
+(`memo/written.ts`). A task
 left remote (`--cache-download=none`) is held to the same checks: a moved
 key still lets a local consumer fetch its outputs, but the fetch saves
 no entry; an earlier vx saved them under the old key. A task
@@ -1264,7 +1271,8 @@ that hit restored the old install's bytes. One rewritten by a writer
 outside the run (`bun install` in another terminal) is caught at the
 run's end: every entry the run saved is dropped, since any command may
 have read the new install. So is a file the lockfile names but does not
-pin (a patch) edited and installed during the run.
+pin (a patch) edited and installed during the run, and a lockfile put
+back by a switch of branch and back, with an install between.
 
 A miss that ran here and saves **nothing** — it failed, the cache
 policy writes nothing (`--cache-policy=local:r,remote:r`), it built on a
@@ -1411,24 +1419,26 @@ out, and a hit wrote the old bytes over a committed edit, as
 turborepo#14831 fixed in Turbo) or a `!` entry takes it back (`**`,
 `!dist/**`; until 2026-11-10 the negation dropped it too), so an edit
 moves the key and the saved bytes follow from it; the task's rewrite is no input that moved mid-run.
-Where no input glob names it, the key folds the version git holds (its
-index OID) while the file has bytes a save or restore on this machine
-left under a key that folded that version (an output stamp holds its
-inode and ctime, under an entry whose inputs name that OID), and its
-bytes otherwise
+Where no input glob names it, the key folds what the command starts from
+while the bytes on disk are a task's own, and its bytes otherwise
 (2026-11-23): a build that writes a timestamped `dist/index.js.map` over
-the committed one moved its own next key by its bytes and never hit. A
-miss so keyed first writes back what git holds, so the command starts
-from what a clean checkout has and the entry under that key is what that
-checkout builds, even for a command that appends to the file. A staged
-or committed edit still moves the key, and a hand edit keys by its bytes
-and is never written back, even once a miss saved it. A remote hit
-proves its restore too: an ingest carries no inputs, so a hit that
-restores a file git tracks records the ones this machine derived the same
-key from, taken before the restore
-rewrites the file (2026-11-23: a fresh clone's remote hit missed on its
-next run). One an input glob names (`src/**` over its
-`routeTree.gen.ts`) keys by its bytes.
+the committed one moved its own next key by its bytes and never hit. The
+start is the version git holds (its index OID). For a file a user had
+edited before the run, and for one git checks out with other bytes than
+it holds (Git LFS, `core.autocrlf true`), it is the bytes the command
+found, kept as a copy (until v58 the next run started from the task's own
+result, so a command that appends added to it again on every run). A
+miss so keyed first writes the start back, dated before every input as
+`make` judges by file times, so the entry under that key is what those
+inputs make. A staged or committed edit still moves the key, and a hand
+edit keys by its bytes and is never written back.
+Whose bytes they are, a run or a restore notes for each such file it
+wrote (`.vx/cache/committed/`: inode, ctime and a hash of the bytes, so
+`git stash pop`, a `touch` or a copied checkout changes nothing). An
+output stamp under an entry whose inputs name git's version proves it
+too. The notes describe the checkout, so `vx cache clean` leaves them.
+One an input glob names (`src/**` over its `routeTree.gen.ts`) keys by
+its bytes.
 A run that removes one (`rm dist/tracked.txt`) saves nothing: no hit
 could replay the removal, since its restore leaves the file too, so the
 tree a hit left (a fresh CI checkout's) held a file the run took away,
@@ -1437,7 +1447,11 @@ the key moves, and the next run saves as usual. The clean before the run
 lists the committed files it leaves; after a passing run, one lstat each
 says whether one is gone (none, and no stat, for outputs git tracks
 nothing under). Under `outputs.clean: false` the first attempt cleans
-nothing, so no list is taken: that opt-out keeps this gap.
+nothing, so no list is taken: that opt-out keeps this gap. It cleans all
+the same when what lies there is not one run's whole build: a run was
+killed or its command crashed, a run of other inputs was stopped half way
+(the same inputs go on from there), part is gone, or a file is a later
+task's and no entry holds it (`tests/kept-shared-dist.test.ts`).
 A committed file under `outputs.workspaceFiles` is keyed the same way, by
 its index OID beside the task's inputs, and `--affected` selects the task
 for an edit to one: left out until v57, a hit wrote the saved bytes over
@@ -1475,7 +1489,23 @@ Skipped when:
 A committed output the task rewrites starts from what git holds, as on a
 clean checkout: a command that appends to it (`cat x >> out/log`) writes the
 same file every run, cached, uncached or under `--no-cache`. An edit of your
-own is never written over.
+own is never written over: the next runs start from it too. Two saves land
+where vx cannot tell yours from the command's, and what vx writes over is
+then kept under `.vx/cache/committed/replaced/`, and a line names it once a
+run shows that the command leaves the file alone:
+
+- In a file the task's last pass left alone, while its command ran. The
+  next run starts from git's version again, or a hit lays its own.
+- While an attempt that failed ran. The retry starts from the file as the
+  first attempt found it. Where the last pass left the file alone, your
+  edit is put back after the retry instead, and that result is not saved.
+
+A line saved in a file the command itself writes, while it runs, is not told
+from its work, and the next build writes over it. So the last five versions
+that vx wrote over of each such file are kept under
+`.vx/cache/committed/overwritten/`: look there for a lost line. After a run that was killed
+(`kill -9`, out of memory), what such a file held is kept under
+`.vx/cache/committed/replaced/`, and the next run names it.
 
 A directory of this user's that withholds its own write (a task's
 `chmod 555 dist/ro`, which a hit restores too) gets owner write for the
@@ -1568,8 +1598,10 @@ With the rule off, an edge fixes the order, and the dependant is
   files and a pass is saved;
 - before a **run**, what earlier runs left under its outputs is removed,
   and what the tasks before it hold stays (`outputs.clean: false` keeps
-  both). With `--exclude-dependencies` vx does not know what a skipped
-  dependency holds: the old files stay, nothing is saved, and vx says so;
+  both, except its own rows when its upstream's clean or restore took files
+  away, or its tool's record would name files that are gone). With
+  `--exclude-dependencies` vx does not know what a skipped dependency
+  holds: the old files stay, nothing is saved, and vx says so;
 - before a **restore** it cleans by recorded rows, never by glob
   (its rows only, pruning emptied directories only
   inside its declared trees, so a sibling's fresh directory stays); a
@@ -2131,7 +2163,8 @@ reached the disk (ext4 keeps the two apart). So on Linux the first run after
 another boot drops the entries of the minute before the newest save that hold
 such a file (`SEEK_HOLE` tells, nothing is read), and the output stamps and
 file hashes of that minute: those outputs are restored once, not called up to
-date. A tree no row names
+date, and a task that keeps its outputs (`outputs.clean: false`) starts clean once where one was
+written then. A tree no row names
 is an orphan the sweep reaps; only the archive form is adopted back
 after a `SCHEMA_VERSION` reset, as a tree's stdout lives in its row.
 
@@ -2355,8 +2388,10 @@ followed by the clean as by the save and restore, named by a glob
 output and an entry holds only what its run wrote. Where its target is an output
 of the task under its own name (`current -> rel/2` beside `rel/**`), a link
 an entry names (`current`) is stored as the link: followed, a hit wrote one
-version's files into another's folder (until v57). Where the other entries
-name only part of the target (`rel/*.txt`), the link is followed. One that
+version's files into another's folder (until v57; until v58 for the link
+named `current/**`). Where the other entries
+name only part of the target (`rel/*.txt`), the link is followed by the save,
+and a hit lays a folder in its place. One that
 resolves outside the project refuses the task, naming the link, and
 nothing is deleted through it; so does one, in either scope, that
 resolves into a directory an entry of the task's own `inputs.files` or
@@ -3143,6 +3178,11 @@ breaking footer).
 
 ### History
 
+- **`CACHE_VERSION` v57 → v58** (2026-12-23): stored bytes wrong under a key
+  the change does not move. A command that adds to a committed output
+  could add twice, or start from a build before (after `git stash pop`, under
+  Git LFS or `core.autocrlf true`), a make-style one could save an old build,
+  and a link declared as `current/**` was stored as a copy of its files.
 - **`CACHE_VERSION` v56 → v57** (2026-12-22): stored bytes wrong under a key
   the change does not move. An output that is a link into the task's other
   outputs (`current -> rel/2`) was stored as a copy of its files, and an

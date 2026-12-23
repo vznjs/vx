@@ -17,7 +17,6 @@ export {
   markTree,
   releaseGroup,
   resourceUsageToCpuRss,
-  runTime,
   sandboxArgTooLongText,
   shellQuote,
   signalExitCode,
@@ -64,6 +63,7 @@ export {
   storesHome,
   taskShell,
   xxh3hex,
+  runTime,
 } from '../util/index.js'
 export {
   dropStage,

@@ -310,7 +310,12 @@ export interface TaskMemo {
    * mode and mtime: the hit then skips clean and restore. Any mismatch or
    * missing file falls through to a real restore.
    */
-  isOutputsCurrent(projectDir: string, expected: readonly OutputFileRow[]): boolean
+  isOutputsCurrent(
+    projectDir: string,
+    expected: readonly OutputFileRow[],
+    /** Where a row under `WORKSPACE_OUTPUT_PREFIX` anchors, here and below. */
+    workspaceRoot?: string,
+  ): boolean
   /**
    * The directory-mtime short-circuit behind a warm hit (optional).
    * `recordOutputDirs` snapshots every directory under `prefixes` after a save
@@ -324,6 +329,7 @@ export interface TaskMemo {
     projectDir: string,
     prefixes: readonly string[],
     holds?: (files: readonly string[]) => boolean,
+    workspaceRoot?: string,
   ): Promise<void>
   /**
    * Stamp `hash`'s output rows with each file's inode and ctime once the tree
@@ -343,7 +349,11 @@ export interface TaskMemo {
     racyKept?: boolean,
   ): void
   loadOutputDirsBatch?(hashes: readonly string[]): Map<string, OutputDirRow[]>
-  outputDirsCurrent?(projectDir: string, rows: readonly OutputDirRow[]): boolean
+  outputDirsCurrent?(
+    projectDir: string,
+    rows: readonly OutputDirRow[],
+    workspaceRoot?: string,
+  ): boolean
   /**
    * Ends the use of what the store read and stat'ed ahead of the probe
    * (optional; `StoreMemo.warmOutputs`): a run calls it before anything may
@@ -423,6 +433,8 @@ export interface CacheLayer {
    * its work, not a hit.
    */
   getSaved?(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
+  /** The entry a remote holds whose download was given up for running the task; null for any other key. */
+  getGivenUp?(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
   /**
    * True once a remote the run reads holds entry `hash`, uploading the local
    * entry where none does.

@@ -142,6 +142,14 @@ export const rowPath = (rel: string, projectDir: string, workspaceRoot: string):
 /** `dir` and a slash: a row's path is normalized, so appending it is the join. */
 export const baseOf = (dir: string): string => (dir.endsWith('/') ? dir : `${dir}/`)
 
+/** `rowPath` for many rows: `base` and `wsBase` are `baseOf` the two roots. */
+export const underBases = (rel: string, base: string, wsBase: string | undefined): string =>
+  wsBase !== undefined && rel.startsWith(WORKSPACE_OUTPUT_PREFIX)
+    ? wsBase + rel.slice(WORKSPACE_OUTPUT_PREFIX.length)
+    : rel === ''
+      ? base.slice(0, -1) || base
+      : base + rel
+
 /** Stats taken ahead of a check (`noteWarmStats`): `STAT_FIELDS` numbers per row, in the rows' order. */
 interface WarmStats {
   base: string
@@ -554,12 +562,18 @@ export class OutputIndex {
     this.warmed.clear()
   }
 
-  isOutputsCurrent(projectDir: string, expected: readonly StampedRow[]): boolean {
+  /** `workspaceRoot`: `expected` may hold rows under `WORKSPACE_OUTPUT_PREFIX`, which anchor there. */
+  isOutputsCurrent(
+    projectDir: string,
+    expected: readonly StampedRow[],
+    workspaceRoot?: string,
+  ): boolean {
     // No outputs: trivially current.
     const known = this.dirModes
     this.dirModes = undefined
     if (expected.length === 0) return true
     const base = baseOf(projectDir)
+    const wsBase = workspaceRoot === undefined ? undefined : baseOf(workspaceRoot)
     const warm = this.warmStats.get(expected)
     const ahead =
       warm !== undefined && warm.epoch === this.warmEpoch && warm.base === base
@@ -571,7 +585,7 @@ export class OutputIndex {
     // stat'ed ahead, on a thread (`LocalMemo.warmOutputs`).
     const results = expected.map((e, i) => {
       try {
-        if (e.mode === LINK_MODE) return linkCurrent(path.join(projectDir, e.path), e)
+        if (e.mode === LINK_MODE) return linkCurrent(underBases(e.path, base, wsBase), e)
         const at = i * STAT_FIELDS
         let s: { size: number; mode: number; mtimeMs: number; ino: number; ctimeMs: number }
         if (ahead !== undefined && !Number.isNaN(ahead[at + 1]!)) {
@@ -582,7 +596,7 @@ export class OutputIndex {
             ino: ahead[at + 3]!,
             ctimeMs: ahead[at + 4]!,
           }
-        } else s = statSync(base + e.path)
+        } else s = statSync(underBases(e.path, base, wsBase))
         // An empty output directory: current while a directory stands there,
         // with the mode its row records, or one at least 0755 without.
         if (e.path.endsWith('/'))
@@ -615,7 +629,7 @@ export class OutputIndex {
     // A directory holding outputs has no row unless its mode is narrow, so
     // a chmod of one left the tree "current" (a stat per directory).
     for (const dir of rowAncestors(expected)) {
-      const abs = path.join(projectDir, dir)
+      const abs = underBases(dir, base, wsBase)
       const mode = known?.get(abs) ?? statOrAbsent(abs)?.mode
       if (mode === undefined || !wideDirMode(mode)) return false
     }
@@ -628,21 +642,25 @@ export class OutputIndex {
    * written: `holds` is asked with the files seen, and a refused tree records
    * nothing. Symlinked dirs are not descended. Over `OUTPUT_DIRS_CAP` one row
    * says so; on any error rows are cleared. Either way the next hit walks.
+   * A prefix under `WORKSPACE_OUTPUT_PREFIX` anchors at `workspaceRoot`.
    */
   async recordOutputDirs(
     hash: string,
     projectDir: string,
     prefixes: readonly string[],
     holds?: (files: readonly string[]) => boolean,
+    workspaceRoot?: string,
   ): Promise<void> {
     if (!this.memo) return
+    const base = baseOf(projectDir)
+    const wsBase = workspaceRoot === undefined ? undefined : baseOf(workspaceRoot)
     const rows: Array<[string, number]> = []
     const files: string[] = []
     let overCap = false
     // Synchronous: async lstat and readdir per directory are two thread-pool
     // round trips.
     const walk = (rel: string, isPrefix = false): boolean => {
-      const abs = path.join(projectDir, rel)
+      const abs = underBases(rel, base, wsBase)
       let st
       try {
         st = lstatSync(abs)
@@ -961,12 +979,18 @@ export class OutputIndex {
   }
 
   /** True iff every recorded directory exists with its recorded mtime (ms). Same forged-mtime trade as the file check. */
-  outputDirsCurrent(projectDir: string, rows: readonly OutputDirRow[]): boolean {
+  outputDirsCurrent(
+    projectDir: string,
+    rows: readonly OutputDirRow[],
+    workspaceRoot?: string,
+  ): boolean {
     this.dirModes = undefined
     if (rows.length === 0) return false
     const modes = new Map<string, number>()
+    const base = baseOf(projectDir)
+    const wsBase = workspaceRoot === undefined ? undefined : baseOf(workspaceRoot)
     const results = rows.map((r) => {
-      const abs = path.join(projectDir, r.path)
+      const abs = underBases(r.path, base, wsBase)
       let st
       try {
         // No throw for a missing dir: every restore after a clean asks

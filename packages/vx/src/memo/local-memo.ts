@@ -13,6 +13,7 @@ import {
   type OutputFileRow,
   type OutputIndex,
   rowPath,
+  underBases,
   type StampProbe,
 } from './output-index.js'
 import { STAT_FIELDS, StatThread } from './stat-thread.js'
@@ -39,12 +40,17 @@ export interface StoreMemo {
   loadOutputFilesBatch(hashes: readonly string[]): Map<string, OutputFileRow[]>
   stampedRowsOf(hash: string): readonly OutputFileRow[] | undefined
   foldedStamps(files: readonly StampProbe[]): Set<string>
-  isOutputsCurrent(projectDir: string, expected: readonly OutputFileRow[]): boolean
+  isOutputsCurrent(
+    projectDir: string,
+    expected: readonly OutputFileRow[],
+    workspaceRoot?: string,
+  ): boolean
   recordOutputDirs(
     hash: string,
     projectDir: string,
     prefixes: readonly string[],
     holds?: (files: readonly string[]) => boolean,
+    workspaceRoot?: string,
   ): Promise<void>
   recordOutputStamps(hash: string, projectDir: string, workspaceRoot: string): void
   settleResaved(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined
@@ -57,10 +63,15 @@ export interface StoreMemo {
     racyKept?: boolean,
   ): void
   loadOutputDirsBatch(hashes: readonly string[]): Map<string, OutputDirRow[]>
-  outputDirsCurrent(projectDir: string, rows: readonly OutputDirRow[]): boolean
+  outputDirsCurrent(
+    projectDir: string,
+    rows: readonly OutputDirRow[],
+    workspaceRoot?: string,
+  ): boolean
   warmOutputs(
     tasks: Iterable<readonly [taskId: string, projectDir: string]>,
     done: () => boolean,
+    workspaceRoot: string,
   ): Promise<void>
   warmSettled(): Promise<void>
   dropWarm(): void
@@ -266,8 +277,12 @@ export class LocalMemo implements StoreMemo {
    * it (size, mode, mtime, and the stamp a save or restore left). Pure FS
    * check: a mismatch, a missing file or a stat error is false.
    */
-  isOutputsCurrent(projectDir: string, expected: readonly OutputFileRow[]): boolean {
-    return this.outputs.isOutputsCurrent(projectDir, expected)
+  isOutputsCurrent(
+    projectDir: string,
+    expected: readonly OutputFileRow[],
+    workspaceRoot?: string,
+  ): boolean {
+    return this.outputs.isOutputsCurrent(projectDir, expected, workspaceRoot)
   }
 
   /** `hash`'s rows as this process last stamped them: no read. */
@@ -290,8 +305,9 @@ export class LocalMemo implements StoreMemo {
     projectDir: string,
     prefixes: readonly string[],
     holds?: (files: readonly string[]) => boolean,
+    workspaceRoot?: string,
   ): Promise<void> {
-    return this.outputs.recordOutputDirs(hash, projectDir, prefixes, holds)
+    return this.outputs.recordOutputDirs(hash, projectDir, prefixes, holds, workspaceRoot)
   }
 
   /**
@@ -363,11 +379,13 @@ export class LocalMemo implements StoreMemo {
   async warmOutputs(
     tasks: Iterable<readonly [taskId: string, projectDir: string]>,
     done: () => boolean,
+    workspaceRoot: string,
   ): Promise<void> {
     this.outputs.dropWarm()
     this.warming = undefined
     if (!this.read) return
     const name = this.outputs.warmName
+    const wsBase = baseOf(workspaceRoot)
     type Tree = readonly [rows: readonly OutputFileRow[], base: string]
     const asked: Array<Promise<void>> = []
     let thread: StatThread | undefined
@@ -375,7 +393,8 @@ export class LocalMemo implements StoreMemo {
     let files = 0
     const ask = (trees: readonly Tree[]): void => {
       const paths: string[] = []
-      for (const [rows, base] of trees) for (const r of rows) paths.push(base + r.path)
+      for (const [rows, base] of trees)
+        for (const r of rows) paths.push(underBases(r.path, base, wsBase))
       asked.push(
         thread!.stat(paths).then((stats) => {
           if (stats === undefined) return
@@ -445,8 +464,12 @@ export class LocalMemo implements StoreMemo {
     return this.guard(() => this.outputs.loadOutputDirsBatch(hashes))
   }
 
-  outputDirsCurrent(projectDir: string, rows: readonly OutputDirRow[]): boolean {
-    return this.outputs.outputDirsCurrent(projectDir, rows)
+  outputDirsCurrent(
+    projectDir: string,
+    rows: readonly OutputDirRow[],
+    workspaceRoot?: string,
+  ): boolean {
+    return this.outputs.outputDirsCurrent(projectDir, rows, workspaceRoot)
   }
 }
 

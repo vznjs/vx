@@ -200,6 +200,22 @@ export function outputDirPrefixes(globs: readonly string[]): string[] | null {
 }
 
 /**
+ * `outputDirPrefixes` of a task's project outputs, and of its workspace ones
+ * under `wsPrefix`. Of those only whole subtrees: the folder a wildcard lies
+ * in may be one all projects share, and each task would list all of it.
+ */
+export function outputTreePrefixes(
+  outputs: readonly string[],
+  wsOutputs: readonly string[],
+  wsPrefix: string,
+): string[] | null {
+  const own = outputs.length === 0 ? [] : outputDirPrefixes(outputs)
+  if (own === null || wsOutputs.length === 0) return own
+  const ws = wholeSubtreePrefixes(wsOutputs)
+  return ws === null ? null : [...own, ...ws.map((d) => wsPrefix + d)]
+}
+
+/**
  * Spellings readers, Turbo and `.gitignore` accept but a raw matcher turns into
  * nothing (a task keyed on nothing replays old outputs green): leading `./`,
  * inner `/./`, doubled `//`, a trailing `/` on a pattern (`src/*\/` becomes

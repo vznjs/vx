@@ -532,8 +532,8 @@ as flaky still gets one more attempt.
   task removes what the failed attempt added instead.
 - What a failed attempt changed or removed of the files it found is put back
   first, so each attempt starts from the same files.
-- No clean deletes a committed file. A pass after a failed attempt that
-  changed, added or removed a committed output is not saved.
+- No clean deletes a committed file. What you may have saved in one while
+  the failed attempt ran is [kept](caching.md#strict-output-ownership).
 - A process a failed attempt left running may still write into the next
   attempt's outputs. That pass is not saved, with the same warning as a
   passing attempt's leftover.
@@ -1934,6 +1934,13 @@ interface TaskOutputs {
 - `clean: false` with part of the last outputs gone (`dist` deleted, its
   `.tsbuildinfo` still there): the rest is deleted too, or the tool would write
   only half a build.
+- `clean: false` after a build that was stopped (Ctrl-C, a timeout): the next
+  run of the same inputs goes on from what it left, any other starts clean.
+- `clean: false` after a command that crashed (another signal) starts clean.
+- `clean: false` over a file another run of this task did not leave (a later
+  task's, a restore's) starts clean too.
+- `clean: false` where git tracks an output the last build changed: that file
+  starts from git's version again, so the others are deleted too.
 - `clean: false` still starts a retry clean, and a hit still restores the
   cached files bit-identically.
 - `clean: false` and an input edited mid-run: nothing is saved, and the

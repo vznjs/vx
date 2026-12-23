@@ -104,6 +104,7 @@ export interface CacheLayer {
   key(input: CacheKeyInput): Promise<string>
   get(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
   getSaved?(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null> // past the read policy: an entry this run's agent saved; a failed download asked again (savedDownloadBudgetMs)
+  getGivenUp?(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null> // the entry whose pull was given up for running the task
   getMany?(
     hashes: readonly string[],
     ctx?: (hash: string) => CacheGetContext, // each hash's get context: an unindexed artifact is adopted
@@ -139,12 +140,18 @@ export interface TaskMemo {
   loadOutputFilesBatch(hashes: readonly string[]): Map<string, OutputFileRow[]>
   stampedRowsOf?(hash: string): readonly OutputFileRow[] | undefined // as this process last stamped them: no query
   foldedStamps?(files: readonly StampProbe[]): Set<string> // each of files (`rel\0ino:ctime`) a stamp holds under an entry whose key folded the file's OID: bytes vx left under git's version (one scan, once a run)
-  isOutputsCurrent(projectDir: string, expected: readonly OutputFileRow[]): boolean
+  // `workspaceRoot`: where a row or prefix under `workspace-outputs/` anchors.
+  isOutputsCurrent(
+    projectDir: string,
+    expected: readonly OutputFileRow[],
+    workspaceRoot?: string,
+  ): boolean
   recordOutputDirs?(
     hash: string,
     projectDir: string,
     prefixes: readonly string[],
     holds?: (files: readonly string[]) => boolean,
+    workspaceRoot?: string,
   ): Promise<void>
   recordOutputStamps?(hash: string, projectDir: string, workspaceRoot: string): void
   settleResaved?(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined // memo.md
@@ -157,7 +164,11 @@ export interface TaskMemo {
     racyKept?: boolean,
   ): void // local writes off, or an uncached task: stamp in memory only
   loadOutputDirsBatch?(hashes: readonly string[]): Map<string, OutputDirRow[]>
-  outputDirsCurrent?(projectDir: string, rows: readonly OutputDirRow[]): boolean
+  outputDirsCurrent?(
+    projectDir: string,
+    rows: readonly OutputDirRow[],
+    workspaceRoot?: string,
+  ): boolean
 }
 
 export type SaveArgs = {
@@ -188,6 +199,7 @@ export class CorruptArtifactError extends Error {
 export interface RemoteTraffic {
   inFlight: number
   readonly keys: Map<string, RemoteKeyTraffic>
+  readonly saves: Map<string, boolean> // whether a remote has each save sent: false where one was off
 }
 
 // `memo.hashFile(file)`, and `seen` told the ctime of the stat the digest
@@ -359,7 +371,7 @@ export interface CacheStats {
 // an unchanged key, or when the container changes); SCHEMA_VERSION
 // gates the SQLite schema, and a bump drops every table — which is why
 // the first run after one says so and names `vx cache clean`.
-export const CACHE_VERSION = 'vx-cache-v57' // key-fold.ts
+export const CACHE_VERSION = 'vx-cache-v58' // key-fold.ts
 // An input gone between its listing and its hash folds as this, never an
 // identity a file has (A-55); absentOr maps ENOENT/ENOTDIR to it.
 export const ABSENT_INPUT = 'absent' // key-fold.ts
@@ -380,7 +392,13 @@ export function indexError(cache: Cache, err: unknown): unknown
 // Wait until no other connection has `<storeDir>/store.db` open (a run in
 // any checkout holds it from its run lock to its end; WAL connections keep a shared lock),
 // then hold it alone until the release. Nothing to hold without the file.
+// `forMs`: undefined once it could not hold it that long.
 export function holdStore(storeDir: string, log: (line: string) => void): Promise<() => void>
+export function holdStore(
+  storeDir: string,
+  log: (line: string) => void,
+  forMs: number,
+): Promise<(() => void) | undefined>
 // A cache directory with no store (`--cache-dir`, `cache.dir`, `VX_CACHE_DIR`),
 // which workspaces may share: a run holds `<dir>/cache.lock` shared from
 // before its cache opens to its end, `vx cache clean` exclusive; each waits
@@ -403,6 +421,7 @@ export function flushMemos(cache: Cache): void
 // An entry_stdout row's log, its zstd frame decoded (v52); null reads as ''.
 // `vx last --log` reads the row itself.
 export function storedLog(blob: Uint8Array | null): string
+export function doubtedSinceBoot(layer: CacheLayer): ((ctimeMs: number) => boolean) | undefined // whether a file of that ctime may have lost its bytes to a power cut (a kept output's then starts clean)
 export function taskEntryHashes(layer: CacheLayer, taskId: string): string[] // every entry this machine holds for the task (an additive miss reads their rows)
 // What vx wrote in a cache dir (index, artifacts, run history, its `*`
 // ignore): all a clear of a dir the user named may delete (item 968).
@@ -831,7 +850,7 @@ Outputs` additionally refuses when the archive cannot produce an output
 
 ### `CACHE_VERSION` / `SCHEMA_VERSION`
 
-`CACHE_VERSION` is currently `'vx-cache-v57'`; `SCHEMA_VERSION` is
+`CACHE_VERSION` is currently `'vx-cache-v58'`; `SCHEMA_VERSION` is
 `'v63'`. Bump `CACHE_VERSION` when:
 
 - A new field is added to the cache KEY derivation (folded inside
@@ -1194,7 +1213,9 @@ local concerns.
   bytes for as long (`endsOnStop`), is a miss, warned by plugin, and the
   task runs here; a body that keeps streaming is never cut. `'0ms'`
   bounds no download. A layer whose server is there names a longer bound
-  for the answer (`answerMs`), read once those 3 s pass. Every other call is awaited: a `put` holds `drainUploads()`, which the
+  for the answer (`answerMs`), read once those 3 s pass. One that says no
+  connection reached its server is not asked for the rest: each task waited
+  the 3 s in turn. Every other call is awaited: a `put` holds `drainUploads()`, which the
   run awaits before it closes, unless the run was stopped; a plugin's
   call that never settles is marked as its hook (`cache <method>`), so a
   run it strands names the plugin. The layer bounds its own requests: the
@@ -2138,10 +2159,12 @@ export class GitFilesCache extends Map<string, readonly string[]> {
 export interface GitEnumeration {
   all: string[] // every path git listed, root-relative
   tracked: readonly string[] // every index path (a submodule as its gitlink), root-relative: never cleaned
+  gitlinks: ReadonlySet<string> // those of tracked that are gitlinks
   scopes: readonly string[] // the pathspecs listed, root-relative
   trusted: Map<string, string> // path → index OID, for the tracked-clean ones
   links: readonly string[] // every tracked symlink, trusted or not: --affected checks what each points to
-  staged: Map<string, string> // path → index OID, for the tracked ones status named changed (no link); folded into filesDigest
+  staged: Map<string, string> // path → index OID, for the tracked ones status named changed; folded into filesDigest
+  filtered: ReadonlySet<string> // those of staged a checkout writes other bytes for than the blob's
   stagedIndex?: { file: string; stamp: string } // the index staged was read from, and its stamp
   flagged: readonly string[] // tracked paths git does not look at on disk (assume-unchanged, skip-worktree)
   dirty: boolean | null
@@ -2177,6 +2200,7 @@ export interface LazyGitEnumeration {
   readonly started: Promise<GitEnumeration> | undefined
 }
 export function lazyGitEnumeration(workspaceRoot: string): LazyGitEnumeration
+export function indexOids(workspaceRoot: string, files: readonly string[]): Map<string, string> // what the index holds now for each absolute path, as stagedOid
 export function writeIndexBlobs(files: ReadonlyMap<string, string>): void // what git holds for each (absolute path → stagedOid), through the checkout's filters, in place: a miss keyed by it starts there; throws when git cannot
 export function newFilesIgnoredIn(root: string, dirs: readonly string[]): Set<string> // which root-relative dirs git ignores a new file directly in, one check-ignore (`newFilesIgnored`'s probe)
 export function freshProbe(dir: string): string // the path that probe asks for dir: a new file directly in it

@@ -172,6 +172,13 @@ function cacheBuckets(stats: SummaryStats, layers: RunContext['cache']): Buckets
   // Saved with no local write and no upload: the remote already held the key,
   // so the remote holds the save. As `saved` it showed under no layer.
   if (!layers.localWrite) {
+    // Unless the run turned the remote off before it took them: held nowhere.
+    for (const [key, held] of layers.traffic.saves) {
+      const from = stats.buckets.get(key)
+      if (held || from?.bucket !== 'saved' || moved.has(from.task)) continue
+      b.saved--
+      b.notSaved++
+    }
     b.uploaded += b.saved
     b.saved = 0
   }
@@ -231,6 +238,8 @@ export interface RunContext {
       /** Uploads queued or running. */
       readonly inFlight: number
       readonly keys: ReadonlyMap<string, { uploading: number; failures: readonly string[] }>
+      /** Of the saves sent, whether a remote has each: false where one was turned off first. */
+      readonly saves: ReadonlyMap<string, boolean>
     }
     /** Bytes the run's remote hits pulled, and its landed uploads pushed (live refs). */
     downloads?: { readonly bytes: number }

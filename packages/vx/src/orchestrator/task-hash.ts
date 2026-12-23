@@ -1,6 +1,6 @@
 import { lstatSync, type Stats } from 'node:fs'
 import path from 'node:path'
-import { notedCommitted } from './committed-notes.js'
+import { identityOf, isFileOrLink, notedCommitted } from './committed-notes.js'
 import type { InputStability, TaskConfig } from '../config.js'
 import {
   type FoldMemo,
@@ -10,6 +10,7 @@ import {
   type StampProbe,
   stampGrainMs,
   WORKSPACE_OUTPUT_PREFIX,
+  writtenMs,
 } from '../memo/index.js'
 import {
   type ProjectFilesCache,
@@ -521,8 +522,8 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
   /** The fold up to the files (`foldHead`), for a fold memo's probe. */
   head: () => bigint
   /**
-   * The committed outputs keyed by what git holds while their bytes differ
-   * (`heldOutputs`): a miss writes it back before the command
+   * The committed outputs keyed by what the command starts from while their
+   * bytes differ (`heldOutputs`): a miss writes it back before the command
    * (`OutputGuard.prepare`), so the facts and the executor's inputs carry it.
    */
   held?: ReadonlyMap<string, string>
@@ -721,8 +722,11 @@ export async function movedInput(
   const suspects: InputFact[] = []
   for (const f of facts) {
     let ctimeMs: number
+    let movedMs: number
     try {
-      ctimeMs = lstatSync(f.path).ctimeMs
+      const st = lstatSync(f.path)
+      movedMs = st.ctimeMs
+      ctimeMs = writtenMs(f.path, st)
     } catch {
       // Gone, as the key folded it (`ABSENT_INPUT`): unmoved.
       if (f.digest === ABSENT_INPUT) continue
@@ -735,7 +739,8 @@ export async function movedInput(
       suspects.push(f)
       continue
     }
-    if (ctimeMs >= f.since - racyWindowMs(ctimeMs, FILE_HASH_RACY_MS)) suspects.push(f)
+    // By `movedMs`: a name explains it, and so would bytes written with their date kept.
+    if (movedMs >= f.since - racyWindowMs(movedMs, FILE_HASH_RACY_MS)) suspects.push(f)
   }
   for (const f of suspects) {
     const now = await cache.memo.hashFile(f.path).catch(() => undefined)
@@ -1139,12 +1144,12 @@ async function resolveKeyInput(
 }
 
 /**
- * The committed outputs no input glob names whose key part is what git holds
- * (`committedOutputOids`), or undefined for none: each whose bytes on disk a
- * save or restore here left under a key that folded that version
- * (`foldedIdentities`). A build that rewrites a committed
+ * The committed outputs no input glob names whose key part is what their
+ * command starts from (`committedOutputOids`), or undefined for none: each
+ * whose bytes on disk a run or a restore here left (`foldedIdentities`). That
+ * is what git holds, or an edit of the user's the run started from. A build that rewrites a committed
  * `dist/index.js.map` with new bytes each run then hits, and a miss first
- * writes back what git holds (`OutputGuard.prepare`), so the entry under that
+ * writes that start back (`OutputGuard.prepare`), so the entry under that
  * key is what a clean checkout builds. A hand edit keys by its bytes, as any
  * input does, and is never written over, even once a miss saved it.
  */
@@ -1162,16 +1167,44 @@ async function heldOutputs(
     run.stagedOids,
   )
   if (found === undefined) return undefined
-  const { ids: proven } = foldedIdentities(run, args.cache.memo, args.workspaceRoot)
+  const held = heldStarts(run, args.cache.memo, args.workspaceRoot, [...found.keys()])
+  return held.size > 0 ? held : undefined
+}
+
+/** The key part of each of `files` a run or a restore here left: what its command starts from. */
+export function heldStarts(
+  run: GitFilesCache,
+  memo: CacheLayer['memo'],
+  workspaceRoot: string,
+  files: readonly string[],
+): Map<string, string> {
+  const proven = foldedIdentities(run, memo, workspaceRoot)
   const held = new Map<string, string>()
-  for (const [abs, oid] of found) {
+  for (const abs of files) {
     // Asked now, not at the run's start: a task's write since is no proof.
     const st = heldStat(abs)
-    const rel = relPosix(args.workspaceRoot, abs)
-    if (st?.isFile() === true && proven.has(`${rel}\0${st.ino}:${Math.floor(st.ctimeMs)}`))
-      held.set(abs, oid)
+    if (st === undefined || !isFileOrLink(st)) continue
+    const id = `${relPosix(workspaceRoot, abs)}\0${identityOf(st)}`
+    if (!proven.has(id)) continue
+    const own = proven.get(id)
+    if (own !== undefined) held.set(abs, own)
+    else if (!run.isFiltered(abs)) held.set(abs, run.stagedOids.get(abs)!)
   }
-  return held.size > 0 ? held : undefined
+  return held
+}
+
+/**
+ * The ones of `held` that start from what git holds, by the index OID an
+ * executor with its own checkout writes back (`writeIndexBlobs`).
+ */
+export function heldBlobs(
+  git: GitFilesCache | undefined,
+  held: ReadonlyMap<string, string> | undefined,
+): Map<string, string> | undefined {
+  if (git === undefined || held === undefined) return undefined
+  return new Map(
+    [...held].filter(([abs, id]) => git.stagedOids.get(abs) === id && !git.isFiltered(abs)),
+  )
 }
 
 /**
@@ -1219,18 +1252,16 @@ class Layered extends Map<string, string> {
 const layered = (base: ReadonlyMap<string, string>, over: ReadonlyMap<string, string>) =>
   new Layered(base, over)
 
-/** `foldedIdentities`, and the paths they name. */
-interface Folded {
-  readonly ids: ReadonlySet<string>
-  readonly rels: ReadonlySet<string>
-}
+/** By identity, the start the task had: a user's edit (`OwnStart`), or undefined for git's. */
+type Folded = ReadonlyMap<string, string | undefined>
 
 const foldedOf = new WeakMap<GitFilesCache, Folded>()
 
 /**
  * The `rel\0ino:ctime` of each of the run's changed tracked files, as it first
- * asks that a stamp holds under an entry whose key folded their index OID
- * (`foldedStamps`). One read of the stamps per run.
+ * asks that a run noted as a task's (`notedCommitted`), or that a stamp holds
+ * under an entry whose key folded their index OID (`foldedStamps`). One read
+ * of each per run.
  */
 function foldedIdentities(
   run: GitFilesCache,
@@ -1242,30 +1273,19 @@ function foldedIdentities(
   const probes: StampProbe[] = []
   for (const [abs, oid] of run.stagedOids) {
     const st = heldStat(abs)
-    if (st?.isFile() === true)
+    if (st !== undefined && isFileOrLink(st))
       probes.push({ ino: st.ino, ctimeMs: st.ctimeMs, rel: relPosix(workspaceRoot, abs), oid })
   }
-  const ids = new Set([
-    ...(memo.foldedStamps?.(probes) ?? []),
-    ...notedCommitted(workspaceRoot, probes),
-  ])
-  proven = { ids, rels: new Set([...ids].map((id) => id.slice(0, id.indexOf('\0')))) }
+  const moved = new Set<string>()
+  const noted = notedCommitted(workspaceRoot, probes, moved)
+  const ids = new Map<string, string | undefined>()
+  for (const p of probes)
+    if (noted.has(p.rel)) ids.set(`${p.rel}\0${identityOf(p)}`, noted.get(p.rel))
+  const unnoted = probes.filter((p) => !noted.has(p.rel) && !moved.has(p.rel))
+  for (const id of memo.foldedStamps?.(unnoted) ?? []) ids.set(id, undefined)
+  proven = ids
   foldedOf.set(run, proven)
   return proven
-}
-
-/**
- * Whether `abs` held bytes a user left there as the run started: changed
- * from what git holds, and by no task of ours (`foldedIdentities`).
- */
-export function editedByHand(
-  run: GitFilesCache,
-  memo: CacheLayer['memo'],
-  workspaceRoot: string,
-  abs: string,
-): boolean {
-  if (!run.stagedOids.has(abs)) return false
-  return !foldedIdentities(run, memo, workspaceRoot).rels.has(relPosix(workspaceRoot, abs))
 }
 
 /**

@@ -105,6 +105,7 @@ export class FingerprintWatch {
   async movedExtras(): Promise<readonly string[] | undefined>
   async movedExtrasBut(
     spared: (abs: string, ctimeMs: number) => boolean,
+    switched = false,
   ): Promise<readonly string[] | undefined>
   async movedBuilt(tasks: Iterable<TaskNode>): Promise<readonly string[]>
   say(log: Logger): void
@@ -124,10 +125,13 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   ): readonly string[]
   unlistedRecords(root: string, rels: readonly string[]): string | undefined
   trackedRecords(root: string, files: readonly string[]): string | undefined
+  noteGitlinks(workspaceRoot: string, gitlinks: Iterable<string>): void
   committedIn(dir: string): (abs: string) => boolean
   enumeratedAtMs: number | undefined
+    | { root: string; log: string; size: number; paths: readonly string[]; were: readonly string[] }
+    | undefined
   noteGitMarks(root: string): void
-  switchedSince(sinceMs: number): boolean
+  switchedSince(sinceMs: number, dir: string): boolean
   ignoredOutputs: ReadonlySet<string>
   noteNew(asked: string, file: string): void
   knownNew(asked: string): string | undefined
@@ -173,7 +177,14 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   ): void
   stagedOid(abs: string): string | undefined
   get stagedOids(): ReadonlyMap<string, string>
-  setStaged(staged: Map<string, string>, index: { file: string; stamp: string } | undefined): void
+  setStaged(
+    staged: Map<string, string>,
+    index: { file: string; stamp: string } | undefined,
+    filtered: ReadonlySet<string> = new Set(),
+  ): void
+  isFiltered(abs: string): boolean
+  cleanAtListing(abs: string): string | undefined
+  noteClean(clean: (abs: string) => string | undefined): void
   oidsFor(projectDir: string): ReadonlyMap<string, string> | undefined
   setOids(projectDir: string, oids: Map<string, string>): void
   setLazyOids(projectDir: string, build: () => Map<string, string>): void
@@ -672,7 +683,7 @@ export function restorableOutput(
 ): (rel: string) => boolean
 == function run (src/orchestrator/run.ts)
 export async function run(options: RunOptions): Promise<RunSummary>
-== function runTime (src/exec/kill-tree.ts)
+== function runTime (src/util/run-clock.ts)
 export function runTime(): number
 == function sandboxArgTooLongText (src/exec/runner.ts)
 export function sandboxArgTooLongText(bytes: number): string
@@ -969,6 +980,7 @@ export interface CacheLayer {
   key(input: CacheKeyInput): Promise<string>
   get(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
   getSaved?(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
+  getGivenUp?(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
   share?(hash: string): Promise<boolean>
   shareAs?(hash: string, as: string): Promise<boolean>
   resend?(hash: string): Promise<boolean>
@@ -2267,6 +2279,7 @@ export interface RemoteOpenContext extends PluginSecrets {
 export interface RemoteTraffic {
   inFlight: number
   readonly keys: Map<string, RemoteKeyTraffic>
+  readonly saves: Map<string, boolean>
 }
 == type RepoFacts (src/cache/git-inputs.ts)
 export interface RepoFacts {
@@ -2344,6 +2357,7 @@ export interface RunContext {
     traffic: {
       readonly inFlight: number
       readonly keys: ReadonlyMap<string, { uploading: number; failures: readonly string[] }>
+      readonly saves: ReadonlyMap<string, boolean>
     }
     downloads?: { readonly bytes: number }
     uploads?: { readonly bytes: number }
@@ -2897,12 +2911,17 @@ export interface StoreMemo {
   loadOutputFilesBatch(hashes: readonly string[]): Map<string, OutputFileRow[]>
   stampedRowsOf(hash: string): readonly OutputFileRow[] | undefined
   foldedStamps(files: readonly StampProbe[]): Set<string>
-  isOutputsCurrent(projectDir: string, expected: readonly OutputFileRow[]): boolean
+  isOutputsCurrent(
+    projectDir: string,
+    expected: readonly OutputFileRow[],
+    workspaceRoot?: string,
+  ): boolean
   recordOutputDirs(
     hash: string,
     projectDir: string,
     prefixes: readonly string[],
     holds?: (files: readonly string[]) => boolean,
+    workspaceRoot?: string,
   ): Promise<void>
   recordOutputStamps(hash: string, projectDir: string, workspaceRoot: string): void
   settleResaved(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined
@@ -2915,10 +2934,15 @@ export interface StoreMemo {
     racyKept?: boolean,
   ): void
   loadOutputDirsBatch(hashes: readonly string[]): Map<string, OutputDirRow[]>
-  outputDirsCurrent(projectDir: string, rows: readonly OutputDirRow[]): boolean
+  outputDirsCurrent(
+    projectDir: string,
+    rows: readonly OutputDirRow[],
+    workspaceRoot?: string,
+  ): boolean
   warmOutputs(
     tasks: Iterable<readonly [taskId: string, projectDir: string]>,
     done: () => boolean,
+    workspaceRoot: string,
   ): Promise<void>
   warmSettled(): Promise<void>
   dropWarm(): void
@@ -3055,12 +3079,17 @@ export interface TaskMemo {
   loadOutputFilesBatch(hashes: readonly string[]): Map<string, OutputFileRow[]>
   stampedRowsOf?(hash: string): readonly OutputFileRow[] | undefined
   foldedStamps?(files: readonly StampProbe[]): Set<string>
-  isOutputsCurrent(projectDir: string, expected: readonly OutputFileRow[]): boolean
+  isOutputsCurrent(
+    projectDir: string,
+    expected: readonly OutputFileRow[],
+    workspaceRoot?: string,
+  ): boolean
   recordOutputDirs?(
     hash: string,
     projectDir: string,
     prefixes: readonly string[],
     holds?: (files: readonly string[]) => boolean,
+    workspaceRoot?: string,
   ): Promise<void>
   recordOutputStamps?(hash: string, projectDir: string, workspaceRoot: string): void
   settleResaved?(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined
@@ -3073,7 +3102,11 @@ export interface TaskMemo {
     racyKept?: boolean,
   ): void
   loadOutputDirsBatch?(hashes: readonly string[]): Map<string, OutputDirRow[]>
-  outputDirsCurrent?(projectDir: string, rows: readonly OutputDirRow[]): boolean
+  outputDirsCurrent?(
+    projectDir: string,
+    rows: readonly OutputDirRow[],
+    workspaceRoot?: string,
+  ): boolean
   dropWarm?(): void
 }
 == type TaskNode (src/graph/task-graph.ts)
