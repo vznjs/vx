@@ -2683,6 +2683,12 @@ export default defineProject({
 - A task resolves no names: a client that looks the host up itself,
   instead of going through the proxy in `HTTPS_PROXY`, fails, granted or
   not. vx reads no tool's error, so no note says so.
+- `env: { define: { NODE_USE_ENV_PROXY: '1' } }`: Node's own `fetch`,
+  `http` and `https` are such clients. This makes them use the proxy
+  (Node 22.21, 24.5 and later).
+- On a machine behind an HTTP proxy, a granted host is reached through it:
+  the one in `HTTPS_PROXY`, `HTTP_PROXY` or `ALL_PROXY`, less `NO_PROXY`.
+  A SOCKS proxy is not used, and vx says so once.
 - `env: { define: { NO_PROXY: '*', no_proxy: '*' } }`: the task's own
   proxy variable wins, for a test that mocks HTTPS. It opens nothing: a
   real request then finds no network.

@@ -10,6 +10,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { lookup } from 'node:dns/promises'
 import { BlockList, isIP, isIPv6, type Socket } from 'node:net'
 import { networkInterfaces } from 'node:os'
+import { machineProxy } from './machine-proxy.js'
 
 /** The deep modules of the runtime the front is built from: its own proxy code, not a copy. */
 async function loadProxyParts() {
@@ -57,7 +58,7 @@ export async function startTaskProxy(opts: {
 }): Promise<TaskProxy & { port: number | undefined }> {
   const { http, socks, mux, pattern, parent, address } = await loadProxyParts()
   /** The proxy this machine reaches the network through, as the run's proxy reads it. */
-  const beyond = parent.resolveParentProxy()
+  const beyond = parent.resolveParentProxy(machineProxy())
   const resolvedBeyond = (host: string, isHttps: boolean): boolean =>
     beyond !== undefined &&
     !parent.shouldBypassParentProxy(beyond, host) &&

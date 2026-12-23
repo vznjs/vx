@@ -61,6 +61,9 @@ import cycle holds them together:
   closed with the task (`closeTaskNet`).
 - `vx-sandbox/src/tmp.ts` — a task's own TMPDIR and the temp files the
   process's `exit` removes.
+- `vx-sandbox/src/machine-proxy.ts` — `ALL_PROXY`, which the runtime does
+  not read, handed to it as the proxy above its own; a machine with only
+  a SOCKS proxy is told once that it is not used.
 - `vx-sandbox/src/grants.ts` — `resolveSandboxConfig`, grant expansion, the
   canonical baselines.
 - `vx-sandbox/src/seatbelt.ts` — the macOS profile rules vx adds to SRT's.
