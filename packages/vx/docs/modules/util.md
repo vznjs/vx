@@ -2290,6 +2290,7 @@ export function ignoredByGlobs(
   root: string,
   files: readonly { readonly path: string }[],
 ): [abs: string, rel: string, glob: string][]
+export const gitignoreRuleOf: (answer: ReadonlySet<string>, at: string) => string | undefined
 export function ignoredInputLine(task: string, rel: string, glob: string): string
 ```
 
