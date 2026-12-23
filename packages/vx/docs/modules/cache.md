@@ -2247,7 +2247,7 @@ export function broughtByGit(
   workspaceRoot: string,
   was: ReadonlyMap<string, string>,
   found: readonly string[],
-  moved: () => boolean, // whether HEAD went to other files (`switchedSince`): a commit of what lies there brings none
+  moved: (abs: string, oid: string | undefined) => boolean, // whether the commit brought the file, which git now holds as `oid`: one of what the command wrote there did not
 ): string[] // the ones a commit that came in (a pull) changed, added or removed since `was` (path to index OID), or left in conflict
 export function indexOids(workspaceRoot: string, files: readonly string[]): Map<string, string> // what the index holds now for each absolute path, as stagedOid
 export function storedOids(files: readonly string[]): Map<string, string> // the blob OID `git add` would give each absolute path, through its filters
@@ -2258,6 +2258,7 @@ export function recordedByGit(
 ): Promise<Map<string, { oid: string; written: string; ctimeMs: number }>> // the version the index holds of each, with the ctime and inode of the file as git last wrote it or found it to hold that version
 export function liesAsRecorded(abs: string, written: string): boolean // whether the file on disk is still the one `recordedByGit` names
 export function stagedOnly(workspaceRoot: string, files: Iterable<string>): Set<string> // the ones whose staged version is in no commit checked out: a `git add` put it there
+export function ofACommit(abs: string, oid: string): boolean // whether the staged version `oid` of a file is a commit's (another branch's, a merge under way), not a `git add`'s
 export function writtenByGit(
   workspaceRoot: string,
   files: ReadonlyMap<string, readonly string[] | undefined>,

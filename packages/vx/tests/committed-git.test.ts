@@ -864,3 +864,27 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a pull that conflicts in the very page a build rewrites puts no conflict marks in an entry',
+  async () => {
+    // The command stands in for the user first, then rewrites its own line in place.
+    await adder(
+      '',
+      'if [ -f .tgit ]; then rm .tgit; git merge -q mate; fi; t=$(grep -v ^LIST out/list); echo "$t" > out/list; echo "LIST $(cat src/a.txt)" >> out/list',
+    )
+    git(root, 'checkout', '-q', '-b', 'mate')
+    await Bun.write(at('out/list'), 'theirs\n')
+    git(root, 'commit', '-q', '-am', 'mate')
+    git(root, 'checkout', '-q', '-')
+    await Bun.write(at('out/list'), 'mine\n')
+    git(root, 'commit', '-q', '-am', 'mine')
+    await Bun.write(at('.tgit'), '')
+    expect(build()).toContain('git changed out/list while it ran')
+    expect(await list()).toContain('<<<<<<<')
+    git(root, 'merge', '--abort')
+    build()
+    expect(await list()).toBe('mine LIST a')
+  },
+  TIMEOUT,
+)

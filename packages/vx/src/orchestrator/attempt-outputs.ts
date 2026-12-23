@@ -1143,7 +1143,15 @@ export class OutputGuard {
     const { run } = this.args
     if (wrote.length === 0 || run.gitFilesCache?.indexMoved() !== true) return out
     const added = new Map<string, string>()
-    for (const [abs, is] of await recordedByGit(run.workspaceRoot, wrote)) {
+    const recorded = await recordedByGit(run.workspaceRoot, wrote)
+    // Held as the command began and no longer: a merge stopped at a conflict in
+    // the file, whose marks the command read, or git took it out.
+    for (const abs of wrote) {
+      const start = this.starts!.get(abs)
+      if (start?.was !== undefined && (start.now ?? start.git) !== undefined && !recorded.has(abs))
+        out.add(abs)
+    }
+    for (const [abs, is] of recorded) {
       const start = this.starts!.get(abs)
       if (start === undefined) continue
       const { was, own, git, now, born } = start
