@@ -23,6 +23,7 @@ import {
   settleWithin,
   stopActedOn,
   awaitedStageHooks,
+  ciProvider,
   markStopped,
 } from '../util/index.js'
 import {
@@ -235,7 +236,8 @@ const SHELL_LOOK_MS = 200
  * has no job control.
  */
 function onShellGone(gone: () => void): () => void {
-  if (!process.env['CI'] || startedIgnoring('SIGINT') || readsNothing()) return () => {}
+  if (ciProvider() === null || startedIgnoring('SIGINT') || readsNothing() || leadsGroup())
+    return () => {}
   const parent = process.ppid
   // Each one above: a package manager between vx and the shell outlives it too.
   const above: number[] = []
@@ -249,6 +251,16 @@ function onShellGone(gone: () => void): () => void {
   }, SHELL_LOOK_MS)
   timer.unref()
   return () => clearInterval(timer)
+}
+
+/** A group of this process's own number exists only where it leads one. */
+function leadsGroup(): boolean {
+  try {
+    process.kill(-process.pid, 0)
+    return true
+  } catch {
+    return false
+  }
 }
 
 function readsNothing(): boolean {
