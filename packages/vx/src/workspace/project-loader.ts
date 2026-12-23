@@ -34,7 +34,7 @@ import {
 } from './config-imports.js'
 import { readOnce, unreadable } from './load-reads.js'
 import { buildCompiled, loadCompiled, loadedModules } from './config-bytecode.js'
-import { changedExports, exportState, type ExportState } from './module-state.js'
+import { changedExports, classNames, exportState, type ExportState } from './module-state.js'
 
 // The validator lives in config-schema.ts; re-exported so a reader that
 // reaches the loader for it (the tests do) keeps working.
@@ -412,16 +412,38 @@ function refuseUnprovided(source: string, file: string, configPath: string, kind
   )
 }
 
+/** Whether a file of a package this process has loaded spells `key`. */
+function packagesNaming(root: string): (key: string) => boolean {
+  const packages = `${path.sep}node_modules${path.sep}`
+  const texts = new Map<string, string>()
+  const read = (file: string): string => {
+    let text = texts.get(file)
+    if (text === undefined) {
+      try {
+        text = readFileSync(file, 'utf8')
+      } catch {
+        text = ''
+      }
+      texts.set(file, text)
+    }
+    return text
+  }
+  return (key) =>
+    [...loadedModules(root)].some((file) => file.includes(packages) && read(file).includes(key))
+}
+
 /** What one load learned of the files its configs share, each asked once. */
 interface SharedReads {
   texts: Map<string, Promise<string>>
+  /** Source of the workspace's own files the configs import. */
+  own: string[]
   round: ImportRound
   /** Scripts whose bare imports all resolve. */
   provided: Set<string>
 }
 
 function sharedReads(): SharedReads {
-  return { texts: new Map(), round: importRound(), provided: new Set() }
+  return { texts: new Map(), own: [], round: importRound(), provided: new Set() }
 }
 
 const SCRIPT = /\.[cm]?[jt]sx?$/
@@ -451,6 +473,7 @@ async function refuseUnprovidedClosure(
     if (!SCRIPT.test(file) || reads.provided.has(file)) continue
     const text = await read(file).catch(() => null)
     if (text === null || reads.provided.has(file)) continue
+    reads.own.push(text)
     refuseUnprovided(text, file, configPath, kind)
     reads.provided.add(file)
   }
@@ -663,6 +686,8 @@ interface ModuleWatch {
   modules: Array<{ file: string; ns: object; state: ExportState; owners: string[] }>
   /** First loads whose unprovided imports, closure included, were refused here already. */
   checked: Set<string>
+  /** The classes the workspace's own files define (`exportState`). */
+  classes: readonly string[]
 }
 
 async function watchSharedModules(
@@ -701,7 +726,8 @@ async function watchSharedModules(
   })
   const modules: ModuleWatch['modules'] = []
   const shared = [...owners].filter(([file, list]) => list.length > 1 && !/[\\?]/.test(file))
-  if (shared.length === 0) return { modules, checked }
+  if (shared.length === 0) return { modules, checked, classes: [] }
+  const classes = [...new Set(reads.own.flatMap(classNames))]
   const loaded: Array<[string, object, string[]]> = []
   const unguard = guardExit()
   const budget = evalBudgetMs()
@@ -726,15 +752,15 @@ async function watchSharedModules(
   // Noted once all are imported: a shared module that changes another as
   // it evaluates does so in every round alike.
   for (const [file, ns, list] of loaded)
-    modules.push({ file, ns, state: exportState(ns), owners: list })
-  return { modules, checked }
+    modules.push({ file, ns, state: exportState(ns, classes), owners: list })
+  return { modules, checked, classes }
 }
 
 function sharedModuleChanged(
   watch: ModuleWatch,
 ): { file: string; exports: string[]; owners: string[] } | undefined {
   for (const { file, ns, state, owners } of watch.modules) {
-    const exports = changedExports(state, exportState(ns))
+    const exports = changedExports(state, exportState(ns, watch.classes))
     if (exports.length > 0) return { file, exports, owners }
   }
   return undefined
@@ -785,6 +811,16 @@ export async function loadProjectConfigs(
   // be another's.
   let overlapping = false
   const reads = sharedReads()
+  // A package may keep state of its own on `globalThis` as it loads, for a
+  // second copy of itself to find: a file of one names the key, and no config
+  // and no file one imports does. A key no file spells may be a config's.
+  const packageNames = packagesNaming(root ?? process.cwd())
+  const packageGlobal = (key: string): boolean =>
+    packageNames(key) &&
+    !reads.own.some((text) => text.includes(key)) &&
+    !prepared.some(({ bytes }) =>
+      Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length).includes(key),
+    )
   const loadOne = async (entry: (typeof prepared)[number]): Promise<ProjectConfig> => {
     const { configPath, bytes } = entry
     // A repeat load re-evaluates in a worker: the bust cannot reach the import
@@ -813,7 +849,7 @@ export async function loadProjectConfigs(
     const changed = repeat
       ? []
       : [
-          ...restoreBuiltins(builtins, overlapping),
+          ...restoreBuiltins(builtins, overlapping, packageGlobal),
           // Overlapping, the env is checked once at the round's end: after
           // every load it was 15-25 µs a config.
           ...(overlapping ? [] : restoreEnv(env)),
@@ -881,7 +917,7 @@ export async function loadProjectConfigs(
     const changed =
       prepared.length > 0
         ? [
-            ...restoreBuiltins(builtins),
+            ...restoreBuiltins(builtins, false, packageGlobal),
             ...restoreEnv(env),
             ...restoreCwd(cwd),
             ...restoreUmask(umask),
@@ -897,7 +933,10 @@ export async function loadProjectConfigs(
           : undefined
     if (changedInRound !== undefined) {
       for (const { configPath } of prepared) {
-        const own = await builtinsChangedBy(configPath)
+        const own = (await builtinsChangedBy(configPath)).filter((c) => {
+          const key = /^globalThis\.(?:Symbol\((.*)\)|(.*))$/s.exec(c)
+          return key === null || !packageGlobal(key[1] ?? key[2]!)
+        })
         // The blaming worker is gone, so this thread reads alone; a worker over
         // its budget never put the umask back.
         restoreUmask(umask)
@@ -921,7 +960,7 @@ export async function loadProjectConfigs(
     if (shared !== undefined) {
       for (const { configPath } of prepared) {
         if (!shared.owners.includes(configPath)) continue
-        const own = await modulesChangedBy(configPath, [shared.file])
+        const own = await modulesChangedBy(configPath, [shared.file], watch!.classes)
         restoreUmask(umask)
         if (own.length > 0) throw sharedModuleRefused(shared, configPath)
       }
@@ -1324,7 +1363,11 @@ const EVERY_LOAD: readonly boolean[] = WATCHED_BUILTINS.map(([name]) =>
 )
 
 /** Puts back what changed since `before`, naming each property it put back. */
-function restoreBuiltins(before: BuiltinSnapshot | undefined, everyLoadOnly = false): string[] {
+function restoreBuiltins(
+  before: BuiltinSnapshot | undefined,
+  everyLoadOnly = false,
+  mayAdd?: (key: string) => boolean,
+): string[] {
   const changed: string[] = []
   if (before === undefined) return changed
   const p = before.prims
@@ -1348,6 +1391,10 @@ function restoreBuiltins(before: BuiltinSnapshot | undefined, everyLoadOnly = fa
       }
       if (prior === UNREAD) continue
       if (prior !== undefined && sameDescriptor(p, prior, p.descriptorOf(proto, key)!)) continue
+      if (prior === undefined && name === 'globalThis' && mayAdd !== undefined) {
+        const said = typeof key === 'symbol' ? (key.description ?? '') : p.keyName(key)
+        if (mayAdd(said)) continue
+      }
       changed[changed.length] = name + '.' + p.keyName(key)
       if (prior === undefined) p.deleteOwn(proto, key)
       else p.defineOwn(proto, key, prior)

@@ -186,7 +186,7 @@ self.onmessage = async (e) => {
   for (const m of e.data.modules ?? []) {
     try {
       const ns = await import(m)
-      modules.push([m, ns, exportState(ns)])
+      modules.push([m, ns, exportState(ns, e.data.classes)])
     } catch {}
   }
   try {
@@ -214,7 +214,7 @@ self.onmessage = async (e) => {
       json: isObject && nonJson.length === 0 ? JSON.stringify(mod) : null,
       fn: typeof mod === 'function',
       changed: report,
-      modules: modules.filter(([, ns, before]) => changedExports(before, exportState(ns)).length > 0).map(([m]) => m),
+      modules: modules.filter(([, ns, before]) => changedExports(before, exportState(ns, e.data.classes)).length > 0).map(([m]) => m),
     })
   } catch (thrown) {
     // Two syntax errors arrive as one AggregateError, whose own message
@@ -544,13 +544,15 @@ export async function builtinsChangedBy(configPath: string): Promise<string[]> {
 export async function modulesChangedBy(
   configPath: string,
   modules: readonly string[],
+  /** `exportState`'s. */
+  classes: readonly string[],
 ): Promise<string[]> {
-  return (await blame(configPath, { modules })).modules ?? []
+  return (await blame(configPath, { modules, classes })).modules ?? []
 }
 
 async function blame(
   configPath: string,
-  ask: { blame?: true; modules?: readonly string[] },
+  ask: { blame?: true; modules?: readonly string[]; classes?: readonly string[] },
 ): Promise<{ changed?: string[]; modules?: string[] }> {
   const w = new Worker(WORKER_URL)
   try {
