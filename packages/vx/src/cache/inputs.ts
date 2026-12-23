@@ -731,7 +731,10 @@ async function resolveWorkspaceFilesOver(
   // A clean tracked file exists on disk.
   const oids = args.gitFilesCache?.oidsFor(args.workspaceRoot)
   const mayHold = mayHoldMatch(positive)
-  for (const rel of gitFiles) {
+  const picks = scanIndexes(scanPrefixes(positive, []), gitFiles)
+  const count = picks?.length ?? gitFiles.length
+  for (let i = 0; i < count; i++) {
+    const rel = gitFiles[picks?.[i] ?? i]!
     if (isPositive(rel) && !excluded(rel)) {
       const abs = path.resolve(args.workspaceRoot, rel)
       if (!linkTakenBack(negative, excluded, rel, abs, oids)) candidates.push(abs)
