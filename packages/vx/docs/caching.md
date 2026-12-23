@@ -1803,18 +1803,20 @@ each once (`movedProbes`): an answer that moved since, a tool upgraded
 from another terminal, drops every entry whose key took the old one,
 with a warning. No second answer within four times the first's time
 (at least 10 s) counts as moved. A run of hits asks nothing more. A command that reads another task's
-OUTPUT reads whatever is on disk when it is asked. When the reader's key
-folds that task's key and that task is cached, the upstream key covers
-it: an answer taken before the upstream ran costs a spurious miss on the
-run after the output changes, never a stale hit, and the answer stays
-shared. When it does not (`tasks: []`, a filter that leaves it out, an
-uncached writer, whose writes its key does not follow, transitively), nothing
-covered it in earlier versions: the save filed bytes built from the new state
-under the old answer, and a later run that started from the old state
-hit them. Now such a task (`probesAfterWrites`, stable-keys.ts) takes no
-key up front and is never restore-tier, and its probes run for it alone,
-after its upstream finished — one spawn per such task per run, not one
-per project (`tests/in-run-writes.test.ts`). Declaring the producing
+OUTPUT must be asked after that task ran: taken before, the answer is the
+last run's, and the save files new bytes under it. So a task whose command
+may read what a task below it writes (`probesAfterWrites`, stable-keys.ts;
+cached or not) takes its key at its turn, and its commands are answered for
+it alone (`tests/in-run-writes.test.ts`).
+
+A run of hits still asks once. Where every writer below is cached and its
+key folded, an entry exists only under an answer given after they ran, so an
+early answer that hits is right whenever it was taken: such a task is looked
+up, and fetched from a remote, ahead of its turn as any other
+(`earlyProbes`, `tests/probes-together.test.ts`). An early miss, or a command
+that fails for want of the file, says nothing: the task asks again at its
+turn. Behind an uncached writer, or one the key leaves out, only that later
+answer counts. Declaring the producing
 task's output as an input (`dependsOn` + files) is still the cheaper
 spelling: files are re-checked, answers are not.
 

@@ -311,6 +311,42 @@ export default [
   }),
 
   defineCase({
+    id: 'inputs/runtime-shared-along-dependencies',
+    category: 'inputs',
+    kind: 'efficiency',
+    needs: ['runtime-inputs'],
+    title: 'A key command shared by packages that build on each other is not run once per package',
+    why: 'Most workspaces key every build on the version of a tool, and most packages depend on another one. The answer is the same for all of them, and a run that replays everything changes nothing the command could read. Asked once per package, the version check of a few dozen milliseconds costs a workspace of a hundred packages seconds on every cached run.',
+    from: ['probes-together'],
+    workspace: {
+      projects: Object.fromEntries(
+        Array.from({ length: 10 }, (_, i) => [
+          `p${i}`,
+          {
+            tasks: {
+              build: {
+                command: 'mkdir -p dist && cp src.txt dist/out.txt',
+                dependsOn: i === 0 ? [] : [`p${i - 1}#build`],
+                inputs: ['src.txt'],
+                runtime: ['printf x >> count && echo v1'],
+                outputs: ['dist/**'],
+              },
+            },
+            files: { 'src.txt': `${i}\n`, '.gitignore': 'dist\n' },
+          },
+        ]),
+      ),
+      files: { '.gitignore': 'count\n' },
+    },
+    steps: [
+      { run: 'build', expect: { exit: 0 } },
+      { write: { count: null } },
+      { run: 'build', expect: { exit: 0, notRan: ['p0#build', 'p9#build'] } },
+      { sh: 'test "$(wc -c < count)" -lt 10' },
+    ],
+  }),
+
+  defineCase({
     id: 'inputs/runtime-ignored-env-file',
     category: 'inputs',
     kind: 'correctness',
@@ -373,6 +409,48 @@ export default [
       },
     },
     steps: seeded('packages/lib/seed.txt', out('app'), 'build', ABBA),
+  }),
+
+  defineCase({
+    id: 'inputs/runtime-of-a-built-tool-on-an-uncached-task',
+    category: 'inputs',
+    kind: 'correctness',
+    needs: ['runtime-inputs'],
+    title:
+      'An uncached task whose key asks a tool the workspace builds runs when the tool is replayed',
+    why: 'A deploy that is never cached may still declare what it depends on, the answer of a tool built in the same workspace included. On the next CI job that tool comes from the cache and is not on disk when the run starts. The command must be asked after the tool is put back. Asked before, it finds no tool, and every CI job after the first one fails on a correct setup.',
+    from: ['in-run-writes'],
+    workspace: {
+      projects: {
+        cli: {
+          tasks: {
+            build: {
+              command: 'mkdir -p dist && cp cli.sh dist/cli.sh',
+              inputs: ['cli.sh'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'cli.sh': 'echo 1\n', '.gitignore': 'dist\n' },
+        },
+        app: {
+          tasks: {
+            deploy: {
+              command: 'sh ../cli/dist/cli.sh > out.txt',
+              dependsOn: ['cli#build'],
+              inputs: ['a.txt'],
+              runtime: ['sh packages/cli/dist/cli.sh'],
+              cache: false,
+            },
+          },
+          files: { 'a.txt': 'a\n', '.gitignore': 'out.txt\n' },
+        },
+      },
+    },
+    steps: [
+      { run: 'deploy', expect: { exit: 0, files: { 'packages/app/out.txt': '1\n' } } },
+      { write: { 'packages/cli/dist': null, 'packages/app/out.txt': null } },
+      { run: 'deploy', expect: { exit: 0, files: { 'packages/app/out.txt': '1\n' } } },
+    ],
   }),
 
   defineCase({

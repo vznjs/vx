@@ -2133,5 +2133,7 @@
   "watch/slow-server-not-restarted-by-edits-elsewhere": "major",
   "watch/pass-against-an-old-server-is-not-reused": "critical",
   "failure/library-check-fails-and-builds-still-run": "major",
-  "failure/killed-run-keeps-what-it-built": "major"
+  "failure/killed-run-keeps-what-it-built": "major",
+  "inputs/runtime-shared-along-dependencies": "major",
+  "inputs/runtime-of-a-built-tool-on-an-uncached-task": "major"
 }

@@ -4344,22 +4344,23 @@ check-ignore` over their directories (`util/git-ignored.ts`) that
   builds none of the sets: building them cost about 2 ms (median) of a 27 ms memoised walk
   over the 3,000-task bench.
 
-- `probesAfterWrites(nodes, workspaceRoot): ReadonlySet<string>` — the
-  cached tasks with `inputs.runtime` / `workspaceRuntime` probes
-  behind a writer their key does not fold (X-34). A probe is a shell
-  command and may read anywhere, so its answer taken up front is the
-  previous run's bytes. A writer is an upstream whose command may write
-  (`commandWriteReach`) or that declares outputs; "does not fold" is
-  `graph/folds.ts`' `foldedDeps`, transitively (a writer behind a
-  folded dependency that leaves it out counts; so does a folded writer
-  that is not cached, whose writes its key does not follow). `deriveStableKeys`
-  takes no key for such a task (unstable, so never probed or restored
-  ahead of its writer, and its probe is not spawned up front), and
-  `ComputeHashArgs.probesAfterWrites` answers its probes for it alone.
-  A key that folds a cached writer's keeps the run's shared answer: an early
-  answer then costs a spurious miss on the run after the bytes change,
-  never a stale hit. Memoised per graph; a graph with no probe walks
-  nothing.
+- `probesAfterWrites(nodes, workspaceRoot, early?): ReadonlySet<string>` — the
+  tasks with `inputs.runtime` / `workspaceRuntime` probes behind a writer
+  (X-34), cached or not: a probe is a shell command and may read anywhere,
+  and an uncached task's answer taken before its tool was restored failed it
+  on every CI job after the first. A writer is an upstream whose command may
+  write (`commandWriteReach`) or that declares outputs. `deriveStableKeys`
+  takes no key for such a task, and `ComputeHashArgs.probesAfterWrites`
+  answers its probes for it alone. With `early`, a writer that is cached and
+  folded (`graph/folds.ts`' `foldedDeps`, transitively) counts for none.
+  Memoised per graph; a graph with no probe walks nothing.
+- `earlyProbes(nodes, workspaceRoot): ReadonlySet<string>` — those whose
+  every writer is cached and folded. Their keys are derived up front too,
+  `early`, over `earlyHashCache` (a copy of the run's answers, so none is
+  taken for a later key), and trusted for a hit alone: the local
+  short-circuit adds the hits, the remote prefetch fetches ahead and never
+  calls one missed. 150 packages keyed on one version command asked it 150
+  times a cached run, and a remote gave them one layer at a time.
 
 The helpers (`synthUpstream`, `foldedBy`, `topoOrder`) are internal and
 not exported.
