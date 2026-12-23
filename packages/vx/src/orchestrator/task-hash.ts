@@ -1062,9 +1062,12 @@ async function resolveKeyInput(
   // already folds theirs.
   if (args.captureInto !== undefined) {
     const folded = new Set(upstreamPairs.map(([id]) => id))
+    // Once per task, through the first group that leads to it: a row per way
+    // there was the packages cubed (4.9 GB at 320 packages in pairs).
+    const seen = new Set<string>()
     for (const g of args.upstream) {
       if (g.groupUpstream === undefined || !folded.has(g.node.id)) continue
-      for (const m of rowedMembers(g.groupUpstream)) {
+      for (const m of rowedMembers(g.groupUpstream, seen)) {
         if (m.hash === undefined) continue
         args.captureInto.push({
           kind: 'upstream',
@@ -1388,16 +1391,16 @@ export function computeGroupHash(node: TaskNode, upstream: TaskOutcome[]): strin
  * A group's members as `vx why` rows: `expandGroupUpstream`'s tasks, and each
  * no-op task on the way, whose key folds its own inputs (kept as key rows).
  */
-function rowedMembers(members: readonly TaskOutcome[]): TaskOutcome[] {
+function rowedMembers(members: readonly TaskOutcome[], seen: Set<string>): TaskOutcome[] {
   const out: TaskOutcome[] = []
-  const seen = new Set<string>()
   const stack = members.toReversed()
   while (stack.length > 0) {
     const u = stack.pop()!
     if (seen.has(u.node.id)) continue
     seen.add(u.node.id)
     if (u.groupUpstream === undefined || u.node.config.inputs !== undefined) out.push(u)
-    if (u.groupUpstream !== undefined)
+    // A no-op with inputs keeps its own rows, which name those below it.
+    if (u.groupUpstream !== undefined && u.node.config.inputs === undefined)
       for (let i = u.groupUpstream.length - 1; i >= 0; i--) stack.push(u.groupUpstream[i]!)
   }
   return out
