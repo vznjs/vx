@@ -225,8 +225,7 @@ export function rootOutputLinks(
 }
 
 /**
- * The links a reader of a dependency its key leaves out may read through,
- * with what each names, workspace-relative: `shared/**` over `shared ->
+ * The links a task that has dependencies may read through, with what each names, workspace-relative: `shared/**` over `shared ->
  * packages/lib/gen` reads what `lib` generates, by a name no output has.
  */
 export function readerLinks(
@@ -237,18 +236,28 @@ export function readerLinks(
 ): Map<string, string> {
   const out = new Map<string, string>()
   const heads = new Set<string>()
-  for (const n of nodes.values())
-    if (n.config.inputs?.tasks !== undefined || n.orderOnly !== undefined) {
-      const at = relPosix(workspaceRoot, n.projectDir)
-      for (const h of headsOf(n.config.inputs?.workspaceFiles)) heads.add(h)
-      for (const h of headsOf(n.config.inputs?.files))
-        heads.add(h === '' ? at : path.posix.join(at, h))
-    }
-  if (heads.size === 0) return out
+  // A task whose key folds its dependencies reads them early all the same: the
+  // links git lists are enough there, as a look at every folder that every
+  // task names cost each run.
+  const folding = new Set<string>()
+  const listed = [...tracked, ...loose]
+  for (const n of nodes.values()) {
+    const { inputs } = n.config
+    const leavesOut = inputs?.tasks !== undefined || n.orderOnly !== undefined
+    if (!leavesOut && (inputs === undefined || n.deps.length === 0 || listed.length === 0)) continue
+    const into = leavesOut ? heads : folding
+    const at = relPosix(workspaceRoot, n.projectDir)
+    for (const h of headsOf(inputs?.workspaceFiles)) into.add(h)
+    for (const h of headsOf(inputs?.files)) into.add(h === '' ? at : path.posix.join(at, h))
+  }
+  if (heads.size + folding.size === 0) return out
   const at = new Set<string>()
   for (const h of heads) for (const f of [...foldersAbove(h), h]) if (f !== '') at.add(f)
-  for (const l of [...tracked, ...loose])
-    if (heads.has('') || foldersAbove(l).some((f) => heads.has(f))) at.add(l)
+  const through = new Set<string>()
+  for (const h of folding) for (const f of [...foldersAbove(h), h]) through.add(f)
+  const isRead = (f: string): boolean => heads.has(f) || folding.has(f)
+  for (const l of listed)
+    if (through.has(l) || isRead('') || foldersAbove(l).some(isRead)) at.add(l)
   for (const l of at) {
     let to: string
     try {
