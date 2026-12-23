@@ -2131,5 +2131,8 @@
   "watch/root-uncached-task-not-rerun-by-a-package-edit": "major",
   "watch/library-typo-leaves-server-up": "major",
   "watch/slow-server-not-restarted-by-edits-elsewhere": "major",
-  "watch/pass-against-an-old-server-is-not-reused": "critical"
+  "watch/pass-against-an-old-server-is-not-reused": "critical",
+  "outputs/replay-keeps-a-page-committed-in-a-submodule": "critical",
+  "outputs/committed-output-judged-by-its-date-follows-the-edit": "critical",
+  "cache/hard-link-to-a-library-costs-no-rebuild": "major"
 }
