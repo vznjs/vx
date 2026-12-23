@@ -1,0 +1,94 @@
+// What the sandbox makes on the host so a write grant has something to bind
+// is never the task's output, nor another task's input, and the command finds
+// its named outputs gone, as it does outside the sandbox.
+
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
+import path from 'node:path'
+import { afterEach, describe, expect, it } from 'bun:test'
+import { type Box, makeBox } from './helpers/box.js'
+import { sandboxAvailable } from './helpers/sandbox-gate.js'
+
+const available = await sandboxAvailable('sandbox made folders test')
+
+let root: string | undefined
+afterEach(async () => {
+  if (root !== undefined) await rm(root, { recursive: true, force: true })
+  root = undefined
+})
+async function box(files: Record<string, string> = {}): Promise<Box> {
+  const b = await makeBox(files)
+  root = b.root
+  return b
+}
+/** macOS 27's `cp` asks it. */
+const more = (outputs: string[]) => ({
+  task: { inputs: { files: ['public/**'] }, outputs: { files: outputs }, cache: true },
+})
+const allow = (write: string[]) => ({ read: ['.'], write, systemInfo: ['vfs.disk-space'] })
+
+describe.skipIf(!available)('what vx makes for a write grant', () => {
+  // A lint beside it read the empty `report.json`, and a build saved it.
+  it('is never a file the task has yet to write', async () => {
+    const b = await box({ 'public/a': 'a\n' })
+    const run = b.task(
+      'touch up/on; until [ -e up/go ]; do sleep 0.02; done; echo {} > gen/report.json; echo {} > r.json',
+      allow(['gen/report.json', 'r.json', 'up/']),
+    )
+    for (let i = 0; i < 400 && !existsSync(path.join(b.dir, 'up/on')); i++) await Bun.sleep(20)
+    const during = [existsSync(path.join(b.dir, 'r.json')), readdirSync(path.join(b.dir, 'gen'))]
+    writeFileSync(path.join(b.dir, 'up/go'), '')
+    const r = await run
+    expect([during, r.status, r.lines]).toEqual([[false, []], 'success', []])
+    expect([b.read('r.json'), b.read('gen/report.json')]).toEqual(['{}\n', '{}\n'])
+  })
+
+  // It landed in `dist/public`, and was saved there.
+  it.each([
+    ['cp -r public dist', ['dist'], ['dist/'], 'index.html'],
+    ['cp -r public dist', ['dist/'], ['dist'], 'index.html'],
+    // A file granted beside it has the whole package bound.
+    ['cp -r public dist; echo > log.txt', ['dist'], ['dist/', 'log.txt'], 'index.html'],
+    ['mkdir dist && cp public/index.html dist/', ['dist'], ['dist/'], 'index.html'],
+    ['mkdir t && cp public/index.html t/ && mv t dist', ['dist'], ['dist/', 't'], 'index.html'],
+    // The outputs name what is in the folder: it stands, empty.
+    ['cp public/index.html dist/', ['dist/**'], ['dist/'], 'index.html'],
+  ])('is gone when `%s` starts, output %j, grant %j', async (command, outputs, write, file) => {
+    const b = await box({ 'public/index.html': 'hi\n' })
+    for (let i = 0; i < 2; i++) {
+      writeFileSync(path.join(b.dir, 'public/index.html'), `hi ${i}\n`)
+      const r = await b.task(command, allow(write), more(outputs))
+      expect([r.status, r.said, r.lines]).toEqual(['success', r.said, []])
+      expect(readdirSync(path.join(b.dir, 'dist'))).toEqual([file])
+      expect(readFileSync(path.join(b.dir, 'dist', file), 'utf8')).toBe(`hi ${i}\n`)
+    }
+  })
+
+  // The empty folder passed as the output, and was saved.
+  it.each([
+    ['dist', 'dist/'],
+    ['g/x', 'g/x/'],
+  ])('is no output of a build that wrote nothing: %s, grant %s', async (output, write) => {
+    const b = await box({ 'public/a': 'a\n' })
+    const r = await b.task('true', allow([write]), more([output]))
+    expect([r.status, r.said.includes('outputs matched no files')]).toEqual(['failed', true])
+    expect(existsSync(path.join(b.dir, output))).toBe(false)
+  })
+
+  it('is an output once the task made it', async () => {
+    const b = await box({ 'public/a': 'a\n' })
+    const r = await b.task('mkdir dist', allow(['dist/']), more(['dist']))
+    expect([r.status, readdirSync(path.join(b.dir, 'dist'))]).toEqual(['success', []])
+  })
+})
+
+describe.skipIf(!available || process.platform !== 'linux')('a link made at its grant', () => {
+  it('is granted; a write through it is not', async () => {
+    const b = await box({ 'public/a': 'a\n' })
+    const linked = await b.task('ln -s public/a now', allow(['now']))
+    expect([linked.status, linked.lines]).toEqual(['success', []])
+    await rm(path.join(b.dir, 'now'))
+    const through = await b.task('ln -s public/a now && echo x > now', allow(['now']))
+    expect(through.status).toBe('failed')
+  })
+})

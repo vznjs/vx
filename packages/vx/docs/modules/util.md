@@ -2472,21 +2472,6 @@ export function refuseForeignCacheDir(cacheDir: string, workspaceRoot: string | 
 the run and by the clear"): neither an index nor `compiled/` appears
 where the link leads, and the clear deletes nothing there.
 
-## `src/util/placeholders.ts` — the write-grant placeholders this process made
-
-The empty files the sandbox makes for a task's write grants
-(`sandbox/request.ts` notes and forgets them). Here, not in sandbox/, so
-a restore (`cache/`) can tell one from an empty output it keeps in place.
-
-### Public surface
-
-```ts
-export function notePlaceholder(abs: string, mtimeMs: number): void
-export function forgetPlaceholder(abs: string): void
-// Whether `abs` is a placeholder this process made, as made or swept: neither vx watch nor another task's key re-check reads it as an edit
-export function isPlaceholder(abs: string): boolean
-```
-
 ## `util/cgroup.ts` — the machine as this process may use it
 
 Inside a container `navigator.hardwareConcurrency` and `os.totalmem()`

@@ -24,7 +24,6 @@ import {
 import { signalExitCode, warmSpares } from '../exec/index.js'
 import { RestoreDemoted, RestoreFailed, type TaskOutcome } from '../graph/index.js'
 import { span } from '../util/index.js'
-import { isPlaceholder } from '../util/index.js'
 import { type Logger, warnOf } from '../report/index.js'
 import { hashArgsOf } from './execute-args.js'
 import type { ExecuteArgs } from './execute-task.js'
@@ -270,7 +269,7 @@ async function runMiss(
     guard: (back?.soFar?.attempt ?? 0) > 0 ? back!.from.guard : new OutputGuard(args, policy),
     sandbox: {
       violations: [],
-      placeholders: [],
+      made: [],
       withheld: [],
       upstreamOutputs: [],
       writes: undefined,
@@ -569,9 +568,9 @@ export function prepareKey(args: ExecuteArgs): void {
  * (its kept log: up to 16 Mi characters a task).
  */
 function addedOf(described: {
-  added: (vxOwn?: (abs: string) => boolean, quick?: boolean) => string | undefined
+  added: (quick?: boolean) => string | undefined
 }): (quick?: boolean) => string | undefined {
-  return (quick) => described.added(isPlaceholder, quick)
+  return (quick) => described.added(quick)
 }
 
 function prepareMiss(args: ExecuteArgs, policy: TaskPolicy): PreparedMiss {

@@ -709,9 +709,7 @@ describe('sandboxFix', () => {
     expect(() => validateProjectConfig(refused, 'vx.config.ts')).toThrow(/control character/)
   })
 
-  // `ln -s src lnk` was granted `write: ['lnk']`, a literal vx makes as an
-  // empty file before the run, so the next run failed "File exists".
-  it('grants a link or node the task makes as its directory, never the path', () => {
+  it('grants a link or node the task makes by its name', () => {
     // A member project: a file in the workspace root takes no grant.
     const at = (p: string) => path.join(dir, p)
     const made = (call: string, p: string) =>
@@ -719,7 +717,7 @@ describe('sandboxFix', () => {
     expect(
       sandboxFix([made('symlinkat', 'lnk'), made('mknodat', 'ff')], dir, path.dirname(dir)),
     ).toEqual({
-      write: ['.'],
+      write: ['ff', 'lnk'],
     })
     mkdirSync(at('gen'))
     expect(
@@ -826,27 +824,17 @@ describe('sandboxFix', () => {
     expect(new Bun.Glob(fix!.read![1]!).match('pages/[id].tsx')).toBe(true)
     expect(new Bun.Glob(fix!.read![1]!).match('pages/i.tsx')).toBe(false)
   })
-  // `bun pm pack` reads its project whole and writes its tarball there: the
-  // literal grant the fix named made vx create an empty one before the run,
-  // and bun packed it, `package/s-alpha-1.1.0.tgz` at 0 bytes, under a green run.
-  it('grants a file the task makes in the project it lists the project, never the file', () => {
+  it('grants a file or link the task makes in its project by its name', () => {
     const tgz = 's-alpha-1.1.0.tgz'
     const denied = [
       v(`openat(${tgz}) = a write no grant covers`, ['write'], path.join(dir, tgz)),
       v('mkdir(out) = -1 EROFS', ['write'], path.join(dir, 'out')),
+      v('symlinkat(now) = -1 EROFS', ['write'], path.join(dir, 'now')),
     ]
-    const fix = (reads: string[], outputs?: { files: string[] }) =>
-      sandboxFix(denied, dir, path.dirname(dir), undefined, undefined, [], outputs, [], reads)
-        ?.write
-    for (const reads of [['.', '~/.bun'], ['./'], ['**'], ['./**/*'], ['..']])
-      expect(fix(reads)).toEqual(['.'])
-    // CONTROL: the task may not list the project, so the empty file is unseen.
-    expect(fix(['src/', 'package.json'])).toEqual(['out/', tgz])
-    expect(fix([])).toEqual(['out/', tgz])
-    // CONTROL: the file is there and no output clean takes it, so no empty one is made.
-    writeFileSync(path.join(dir, tgz), 'x')
-    expect(fix(['.'])).toEqual(['out/', tgz])
-    expect(fix(['.'], { files: ['*.tgz'] })).toEqual(['.'])
+    for (const reads of [['.'], []])
+      expect(
+        sandboxFix(denied, dir, path.dirname(dir), undefined, undefined, [], undefined, [], reads),
+      ).toEqual({ write: ['now', 'out/', tgz] })
   })
   // `next build` with its package.json hidden took the workspace's absolute
   // path for a relative one: it looked up `<project>/tmp/ws/node_modules/…`

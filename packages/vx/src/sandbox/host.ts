@@ -43,7 +43,6 @@ export {
   braceAlternatives,
   embeddedBinaryPath,
   executablePath,
-  forgetPlaceholder,
   grantPrefix,
   helperDirs,
   helperEnv,
@@ -54,7 +53,6 @@ export {
   isTmpdirRefusal,
   lstatOrAbsent,
   normalizeGlob,
-  notePlaceholder,
   notify,
   printable,
   procfsIsOwn,
@@ -75,6 +73,7 @@ export {
   repoFacts,
   repoRootOf,
 } from '../cache/index.js'
+export { madeFolders, namedOutputs } from './made-folders.js'
 export {
   MOUNT_WILDCARDS,
   absolutize,

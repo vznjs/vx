@@ -23,9 +23,7 @@ export {
   sandboxRuntime,
   setSandboxRuntime,
   standAtRoot,
-  sweepPlaceholders,
   tmpUnderDev,
-  untouchedPlaceholderLine,
   untracedReason,
   withheldLinkLine,
 } from './seam.js'
@@ -40,7 +38,6 @@ export {
 export type {
   DependencyReads,
   OutputOwner,
-  Placeholder,
   ReadableDep,
   SandboxArmer,
   SandboxAvailability,
@@ -53,3 +50,4 @@ export type {
 } from './types.js'
 import * as sandboxHost from './host.js'
 export { sandboxHost }
+export { type MadeFolder, namedOutputs, sweepMadeFolders } from './made-folders.js'

@@ -339,7 +339,7 @@ export {
   sandboxHost,
   type DependencyReads,
   type OutputOwner,
-  type Placeholder,
+  type MadeFolder,
   type ReadableDep,
   type SandboxArmer,
   type SandboxAvailability,

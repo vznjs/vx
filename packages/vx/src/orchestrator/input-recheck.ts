@@ -38,7 +38,6 @@ import type { ExecuteArgs } from './execute-task.js'
 import type { Described } from './miss-inputs.js'
 import type { MissRun } from './miss-run.js'
 import { commandWriteReach } from '../sandbox/index.js'
-import { isPlaceholder } from '../util/index.js'
 import { type InputFact, movedInput, movedWith } from './task-hash.js'
 import { forgetUndeclaredWrites } from './task-process.js'
 import { expandGroupUpstream } from './upstream.js'
@@ -122,9 +121,7 @@ export async function movedSinceKey(
   }
   return (
     (await movedInput(
-      // A sandbox grant's placeholder another task of the project made and
-      // swept is vx's, never an input that moved.
-      keyed(described!.facts).filter((f) => !isPlaceholder(f.path)),
+      keyed(described!.facts),
       args.run.cache,
       commandFrom,
       m.policy.stability.strategy === 'mutable' ? ownRewrite : undefined,
@@ -137,7 +134,7 @@ export function addedInputOf(m: MissRun, described: Described, quick = false): s
   const { keyedTasks } = m.args.run
   // Said at the run's end, a move fails no task.
   if (keyedTasks === undefined || !m.policy.save || m.policy.stability.severity === 'error')
-    return described.added(isPlaceholder, quick)
+    return described.added(quick)
   return keyedTasks.addedTo(m.args, described.added, quick)
 }
 
@@ -238,7 +235,7 @@ export async function keyStillTrue(
       ? []
       : await movedWith(
           fact,
-          keyed(described!.facts).filter((f) => !isPlaceholder(f.path)),
+          keyed(described!.facts),
           args.run.cache,
           commandFrom,
           stability.strategy === 'mutable',

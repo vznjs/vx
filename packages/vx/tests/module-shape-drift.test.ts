@@ -123,7 +123,6 @@ const SHAPES: ReadonlyArray<[source: string, name: string]> = [
   ['orchestrator/admission.ts', 'AdmissionArgs'],
   ['sandbox/types.ts', 'SandboxArmer'],
   ['sandbox/types.ts', 'SandboxRequest'],
-  ['sandbox/types.ts', 'Placeholder'],
   ['vx-sandbox/request.ts', 'SandboxRunUnion'],
   ['cache/git-inputs.ts', 'GitEnumeration'],
   ['cli/upgrade.ts', 'SignedRelease'],

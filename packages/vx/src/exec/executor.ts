@@ -37,6 +37,11 @@ export interface ResolvedSandboxConfig {
    * entry, never the contents, as seatbelt's exact match gives.
    */
   globEntries?: readonly string[]
+  /**
+   * Folders vx made for a write grant that an output names itself (`dist`),
+   * absolute: empty, the command starts without them, as outside the sandbox.
+   */
+  startsWithout?: readonly string[]
   /** Linux: write grants spelled through a link in the project, bound there too (`linkedWriteBinds`). */
   linkedWrites?: readonly { readonly link: string; readonly target: string }[]
   /** Linux: each link a read grant is spelled through in the project, laid as the link it is (`readGrantLinks`). */
@@ -104,8 +109,7 @@ export interface SandboxViolation {
    */
   target?: string
   /**
-   * vx's own note beside a failure (the cwd it cannot read, a placeholder the
-   * task never wrote, a withheld link), not a denial: shown with the denials,
+   * vx's own note beside a failure (the cwd it cannot read, a withheld link), not a denial: shown with the denials,
    * never counted as one.
    */
   hint?: true

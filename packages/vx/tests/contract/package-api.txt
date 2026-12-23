@@ -468,8 +468,6 @@ export async function findWorkspaceRoot(
 ): Promise<string>
 == function fix (src/ui/components.ts)
 export function fix(action: Inline): Block
-== function forgetPlaceholder (src/util/placeholders.ts)
-export function forgetPlaceholder(abs: string): void
 == function gap (src/ui/components.ts)
 export function gap(): Block
 == function globOf (src/sandbox/paths.ts)
@@ -564,6 +562,8 @@ export function lstatOrAbsent(p: string): Stats | undefined
 export function machineMemoryBytes(probe: CgroupProbe = {}): number
 == function machineParallelism (src/util/cgroup.ts)
 export function machineParallelism(probe: CgroupProbe = {}): number
+== function madeFolders (src/sandbox/made-folders.ts)
+export function madeFolders(dirs: readonly string[]): MadeFolder[]
 == function markTree (src/exec/kill-tree.ts)
 export function markTree(child: Child, token: string): void
 == function mergeBaseWith (src/workspace/affected.ts)
@@ -577,6 +577,8 @@ export function missingOutputs(sets: readonly OutputSet[]): string[]
 export function namedHead(p: string): string
 == function nameDir (src/sandbox/paths.ts)
 export function nameDir(dir: string): void
+== function namedOutputs (src/sandbox/made-folders.ts)
+export function namedOutputs(cwd: string, files: readonly string[]): string[]
 == function namedPath (src/sandbox/paths.ts)
 export function namedPath(grant: string): string | undefined
 == function namesDirectory (src/sandbox/paths.ts)
@@ -585,8 +587,6 @@ export function namesDirectory(grant: string): boolean
 export function next(command: Inline): Block
 == function normalizeGlob (src/util/paths.ts)
 export function normalizeGlob(glob: string): string
-== function notePlaceholder (src/util/placeholders.ts)
-export function notePlaceholder(abs: string, mtimeMs: number): void
 == function notice (src/ui/components.ts)
 export function notice(p: NoticeParts): Block
 == function notify (src/util/notice.ts)
@@ -1711,6 +1711,11 @@ export interface MachineReport {
   warmUpMs?: number
   startMs?: number
 }
+== type MadeFolder (src/sandbox/made-folders.ts)
+export interface MadeFolder {
+  path: string
+  mtimeMs: number
+}
 == type Measure (src/report/events.ts)
 export interface Measure {
   readonly id: string
@@ -1974,11 +1979,6 @@ export interface Pipeline {
   profile?: boolean | string
   dry?: boolean
   format?: 'pretty' | 'json'
-}
-== type Placeholder (src/sandbox/types.ts)
-export interface Placeholder {
-  path: string
-  mtimeMs: number
 }
 == type PlannedTask (src/orchestrator/plan.ts)
 export interface PlannedTask {
@@ -2291,6 +2291,7 @@ export interface ResolvedSandboxConfig {
   pendingWrites?: readonly string[]
   writeGlobs?: readonly string[]
   globEntries?: readonly string[]
+  startsWithout?: readonly string[]
   linkedWrites?: readonly { readonly link: string; readonly target: string }[]
   linkedReads?: readonly { readonly at: string; readonly text: string }[]
   network?: true | readonly string[]
@@ -2684,7 +2685,7 @@ export interface SandboxIgnore {
 == type SandboxRequest (src/sandbox/types.ts)
 export interface SandboxRequest {
   sandbox: NonNullable<ExecuteRequest['sandbox']>
-  placeholders: Placeholder[]
+  made: MadeFolder[]
   withheld: WithheldLink[]
   unkeyed: Array<{ dir: string; path: string }>
   reached: Array<{ dir: string; nested: string[] }>
@@ -2702,7 +2703,7 @@ export interface SandboxRuntime {
   prepareSandbox(nodes: Iterable<SandboxedNode>): SandboxArmer | null
   standAtRoot(workspaceRoot: string): () => void
   sandboxRequestFor(
-    node: Pick<TaskNode, 'projectDir'>,
+    node: { readonly projectDir: string; readonly outputs?: readonly string[] },
     sandbox: NonNullable<ExecConfig['sandbox']>,
     workspaceRoot: string,
     keyed: ReadonlySet<string> | undefined,
@@ -2715,8 +2716,6 @@ export interface SandboxRuntime {
   ): Promise<SandboxRequest>
   dependencyReads(deps: readonly ReadableDep[], workspaceRoot: string): Promise<DependencyReads>
   runSandboxed(args: SandboxedRunArgs): Promise<SandboxedRunResult>
-  sweepPlaceholders(placeholders: readonly Placeholder[]): Promise<string[]>
-  untouchedPlaceholderLine(projectDir: string, placeholder: string): string
   reachedWithheld(
     withheld: readonly WithheldLink[],
     violations: readonly SandboxViolation[],

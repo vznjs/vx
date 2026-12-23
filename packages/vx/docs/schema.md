@@ -2586,20 +2586,22 @@ export default defineProject({
 
 **A write grant's shape**
 
-- `write: ['dist/vx']`: a missing write path is made before the task
-  starts (a mount needs something to bind). A literal names a file: an
-  empty `dist/vx` the build overwrites.
-- `write: ['coverage/']` or `write: ['dist/**']`: a directory the task
-  will create.
-- `write: ['dist/.']` names a directory too, as `dist/` does.
-- `write: ['~/.bun/install/cache/']`: outside the project only those two
-  shapes are made, never a file.
-- `write: ['coverage']` then `mkdir coverage`: the task meets "File
-  exists" ("Not a directory" for `mkdir -p coverage/lcov`). The failure
-  names the `coverage/` spelling.
-- vx then removes the empty file it made, as it removes any placeholder
-  the task never wrote, so an unwritten one is never archived as an
-  output.
+- `write: ['dist/vx']`: a file. vx makes the folder it is in when that is
+  missing (a mount needs something to bind), never the file.
+- `write: ['coverage/']` or `write: ['dist/**']`: a directory, made first
+  when missing. `dist/.` names one too, as `dist/` does.
+- `write: ['coverage']` works as well when the task makes the directory
+  itself (`mkdir coverage`).
+- `write: ['~/.bun/install/cache/']`: outside the project vx makes only
+  the directory shapes.
+- `outputs: { files: ['dist'] }`: the command starts without `dist`, as it
+  does outside the sandbox, so `cp -r public dist` fills `dist` itself.
+- `outputs: { files: ['dist/**'] }` names what is in `dist`: the empty
+  folder is there when the command starts.
+- A directory output deeper in the project (`build/site`), or beside
+  `read: ['./']`, may still be there, empty, when the command starts.
+- A folder vx made and the task left untouched is no output: a build that
+  writes nothing fails, as outside the sandbox.
 - A refused `touch` of a file the task can read changes nothing. On
   Linux a failed task gets a note naming it in its own project; a tool
   that swallows it passes.

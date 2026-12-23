@@ -3878,13 +3878,13 @@ export function addedInput(
   listings: readonly InputListing[],
   keyFiles: ReadonlySet<string>,
   listedAt: number,
-  /** A path vx itself put there for a while (a sandbox grant's placeholder): no input. */
-  vxOwn: (abs: string) => boolean = () => false,
   /** Read only the listed directories that changed: no walk for an emptied one. */
   quick = false,
+  /** A file that counts as no input. */
+  skip: (abs: string) => boolean = () => false,
 ): string | undefined {
   for (const l of listings) {
-    const found = addedTo(l, keyFiles, listedAt, vxOwn, quick)
+    const found = addedTo(l, keyFiles, listedAt, quick, skip)
     if (found !== undefined) return found
   }
   return undefined
@@ -3921,8 +3921,8 @@ function addedTo(
   l: InputListing,
   keyFiles: ReadonlySet<string>,
   listedAt: number,
-  vxOwn: (abs: string) => boolean,
   quick: boolean,
+  skip: (abs: string) => boolean,
 ): string | undefined {
   const candidates: string[] = []
   for (const lit of l.literals) {
@@ -3997,7 +3997,7 @@ function addedTo(
     if (shared && (moved || !quick) && candidates.length === candidatesBefore)
       seen.set(abs, { at: lookedAt, names })
   }
-  if (!candidates.some((c) => mayHoldNew(l, c, keyFiles, vxOwn)))
+  if (!candidates.some((c) => mayHoldNew(l, c, keyFiles, skip)))
     // A name that came and went: a tool's own temp file as a rule, but a file
     // of the other branch when git switched there and back.
     return movedDir !== undefined && l.git?.switchedSince(listedAt) === true ? movedDir : undefined
@@ -4005,7 +4005,7 @@ function addedTo(
     if (isInstalledPath(rel) || l.nested(rel)) return undefined
     const abs = path.resolve(l.root, rel)
     if (!l.isInput(rel) && !(l.linked(rel) && dirLinkInput(abs, undefined))) return undefined
-    return !keyFiles.has(abs) && isInputOnDisk(abs) && !vxOwn(abs) ? abs : undefined
+    return !keyFiles.has(abs) && isInputOnDisk(abs) && !skip(abs) ? abs : undefined
   }
   // Named for another task of this run: with a no-op below each package, one
   // new file was asked about once per package.
@@ -4213,7 +4213,7 @@ const KNOWN_WALK_NAMES = 2_000
 /**
  * Whether git could name an input under the candidate `rel` that the key did
  * not fold. A folder is walked first: when every name in it is a key file
- * (a dependency's output the key read after it ran), vx's own, or no input,
+ * (a dependency's output the key read after it ran) or no input,
  * git can name none of them, and no spawn is needed. The walk sees a
  * superset of what git lists, so it never hides a name git would give.
  */
@@ -4221,7 +4221,7 @@ function mayHoldNew(
   l: InputListing,
   rel: string,
   keyFiles: ReadonlySet<string>,
-  vxOwn: (abs: string) => boolean,
+  skip: (abs: string) => boolean,
 ): boolean {
   if (rel === '') return true
   const stack: Array<[string, string]> = [[path.resolve(l.root, rel), rel]]
@@ -4249,7 +4249,7 @@ function mayHoldNew(
           stack.push([abs, r])
         continue
       }
-      if (keyFiles.has(abs) || vxOwn(abs) || isInstalledPath(r) || l.nested(r)) continue
+      if (keyFiles.has(abs) || skip(abs) || isInstalledPath(r) || l.nested(r)) continue
       if ((l.isInput(r) || (e.isSymbolicLink() && l.linked(r))) && !ignoredPath(l, r)) return true
     }
   }

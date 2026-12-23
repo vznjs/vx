@@ -35,6 +35,7 @@ import path from 'node:path'
 import {
   closeSync,
   mkdirSync,
+  rmdirSync,
   openSync,
   readdirSync,
   rmSync,
@@ -64,6 +65,7 @@ import {
   widenedEntries,
   withLinkedWrites,
   stagedOutputs,
+  withoutFolders,
   stageableGrants,
 } from './binds.js'
 import { type ReadViews, readViews, withReadViews } from './views.js'
@@ -766,6 +768,7 @@ async function wrapIn(
     granted: args.config.allowWrite,
     linked: args.config.linkedWrites,
     owned: args.ownedOutputs ?? [],
+    without: args.config.startsWithout,
     tag,
   })
   const beforeStage = wrapped
@@ -778,6 +781,9 @@ async function wrapIn(
       linked: args.config.linkedWrites,
     })
   if (staged !== undefined) wrapped = staged.wrapped
+  const unstaged = args.config.startsWithout?.filter((d) => staged?.dirs.includes(d) !== true) ?? []
+  if (process.platform === 'linux' && unstaged.length > 0)
+    wrapped = withoutFolders(wrapped, unstaged)
   try {
     if (profile !== undefined) unlinkOnExit(argsProfileFile(tag))
     wrapped = collapseArgsProfile(wrapped, profile, argsProfileFile(tag))
@@ -1598,9 +1604,21 @@ async function runSandboxedOnce(args: SandboxedRunArgs): Promise<AttemptResult> 
   // Elapsed time, not wall time, less time vx was stopped: see runCommand.
   const start = runTime()
   const { SandboxManager } = await loadSrt()
+  // A first attempt that made none took the folder with it, and a bind needs one.
+  const without = args.config.startsWithout ?? []
+  if (process.platform === 'linux') for (const d of without) mkdirSync(d, { recursive: true })
   const ready = await prepareAttempt(args, SandboxManager, start)
   if ('result' in ready) return ready.result
   const { prepared } = ready
+  // Linux stages them away (`stagedOutputs`); seatbelt binds nothing.
+  if (process.platform === 'darwin')
+    for (const d of without) {
+      try {
+        rmdirSync(d)
+      } catch {
+        // Gone, or not empty.
+      }
+    }
   const { wrapped, tag, srtCommand, baselines } = prepared.wrap
   let takeRecords: ReturnType<typeof collectRecords>
   let ended!: Ended

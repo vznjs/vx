@@ -234,31 +234,6 @@ function entriesOnce(): EntryOf {
   }
 }
 
-/**
- * Whether a literal grant of the project file `abs` has vx make an empty
- * one before the run (`prepareOutputsForBind`): it is not there, or it is
- * a declared output, which the clean before the run takes. A task that
- * lists its project reads that file: `bun pm pack` packed an empty
- * `package/s-alpha-1.1.0.tgz` under a green run. Its grant is then the
- * project, `'.'`, which makes no empty file: on Linux it is the bind the
- * file grant made anyway, and a glob is none (a write glob covers only
- * what exists when the task starts).
- */
-function placeheld(
-  v: SandboxViolation,
-  output: (rel: string) => boolean,
-  entryOf: EntryOf,
-): boolean {
-  return entryOf(v) === 'missing' || output(path.basename(v.path!))
-}
-
-/** Whether read grant `g`, as written, covers directory `dir` whole: `.`, `./**`, `..`. */
-function readsWhole(g: string, dir: string): boolean {
-  const at = g.replace(/(?:^|\/)\*\*(?:\/\*)?$/, '') || '.'
-  if (!isLiteralPattern(at) || at.startsWith('~')) return false
-  return atOrUnder(dir, toRealPath(path.resolve(dir, at)))
-}
-
 /** The task proxy's refusals an `allow.network` entry cannot lift (task-proxy.ts). */
 const REFUSED_ANYWAY = /\((?:host is on the deny list|malformed host)\)$/
 /** Its refusal of a name that leads to this machine: the address, as an entry spells it. */
@@ -544,7 +519,7 @@ export function sandboxFix(
    * spelled into one (`vx lock` refuses it; `nestedWritesHint` names it).
    */
   nested: readonly string[] = [],
-  /** The task's `allow.read` grants, as written: whether it may list its project (`placeheld`). */
+  /** The task's `allow.read` grants, as written. */
   reads: readonly string[] = [],
   /**
    * Whether git ignores a project-relative directory. A glob reaches no
@@ -574,8 +549,6 @@ export function sandboxFix(
   const readsInput = (dir: string): boolean =>
     files.some((g) => readsDir(g, dir) && (namesDir(g, dir, ignored) || ignored?.(dir) !== true)) &&
     !files.some((g) => dropsDir(g, dir))
-  const listsProject = reads.some((g) => readsWhole(g, dirs.project))
-  const output = keyedBy(outputs?.files ?? [])
   let stores: string[] | undefined
   const entryOf = entriesOnce()
   const owners = ownersIn(others, dirs)
@@ -722,16 +695,13 @@ export function sandboxFix(
     else if (inNested(v.path) || besideNested(v, nested, entryOf)) continue
     else if (rootFile(v, dirs)) continue
     else if (
-      (/^(?:symlink|link|mknod)/.test(v.line) && entryOf(v) === 'missing') ||
       v.line.includes(' = a link or move ') ||
       v.line.startsWith('rename') ||
       // A link itself, removed or replaced: a grant naming it binds where it leads.
       entryOf(v) === 'link'
     ) {
-      // A link or node the task makes: a literal grant has vx make an empty
-      // file there first, and `ln -s src lnk` then failed "File exists". Its
-      // directory is the grant, the project as `.`. So is where a move or
-      // link lands: a file bound in place is no name a rename can replace.
+      // Where a move or link lands its directory is the grant, the project as
+      // `.`: a file bound in place is no name a rename can replace.
       const at = writtenAs(v)
       const dir = path.dirname(at)
       grantWrite(dir === dirs.project ? '.' : writeGrant(dir, dirs, true, readsInput, outDirs), at)
@@ -741,12 +711,7 @@ export function sandboxFix(
       const isDir = v.line.startsWith('mkdir') || entryOf(v) === 'dir'
       const at = writtenAs(v)
       const grant = writeGrant(at, dirs, isDir, readsInput, outDirs)
-      grantWrite(
-        !isDir && listsProject && path.dirname(at) === dirs.project && placeheld(v, output, entryOf)
-          ? '.'
-          : grant,
-        isDir ? undefined : at,
-      )
+      grantWrite(grant, isDir ? undefined : at)
     }
   }
   for (const [grant, made] of madeFor) {
@@ -770,8 +735,7 @@ export function sandboxFix(
   }
   for (const k of ['read', 'write'] as const) {
     const dirsNamed = new Set([...fix[k]].filter((g) => g.endsWith('/')))
-    // `dist` beside `dist/` (`rm -rf dist; mkdir dist`): a literal is a file
-    // vx makes before the run, where `dist/` then finds no directory.
+    // `dist` beside `dist/` (`rm -rf dist; mkdir dist`) grants the same path.
     for (const g of fix[k])
       if (
         dirsNamed.has(`${g}/`) ||

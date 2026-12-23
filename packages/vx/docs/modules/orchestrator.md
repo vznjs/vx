@@ -648,7 +648,7 @@ both paths share are `taskEnv` and `taskTimeoutMs` in `task-process.ts`.
    got none, and `vx run dev -- --port 4000` dropped the port.
 3. If the run's stop landed during the awaits before this (the key,
    the sandbox's arming, request and wrap), spawn nothing: release the
-   bridges and placeholders and return `aborted` with the signal's exit.
+   bridges and return `aborted` with the signal's exit.
    Spawned anyway, the server came up after the teardown, and a Ctrl-C
    took 7 s to end the run.
 4. Call `runPersistent(opts)`. Stash the returned `child` in
@@ -904,9 +904,6 @@ credential file); the outcome's `fix:` adds the outputs' write grants
 (`refusedWrites`), and its label is vx's exit 1, never "exited 0". Asked from the request, not a trace: a tool that stats
 a config before opening it (oxlint) leaves no record.
 
-A file refused at the project's top, which vx would make empty before
-the next run for its literal grant, is granted `'.'` when the task's
-`allow.read` lets it list the project: a pack read the empty file.
 A write refused in a dependency's declared outputs (the request's
 `dependencyReads` and `dependencyReported`) gets none either: that
 project's task writes them, and the runtime's note says so
@@ -2626,7 +2623,7 @@ export function workerRuntime(opts: {
   just before the spawn: a stop landing there ran the task (B-72). Internal, not on `@vzn/vx`.
 - `workerRuntime({ root, onServer })` — runs a task another machine
   placed as the local floor would: `prepare` builds its sandbox here
-  (walls, real paths, placeholders) from the config the task carries,
+  (walls, real paths, the folders its grants bind) from the config the task carries,
   before anything lists the tree; `run` runs it on the floor with both
   streams in one bounded capture, in written order; `sweep` removes each
   bind the task never wrote. `probe` answers a runtime probe once per

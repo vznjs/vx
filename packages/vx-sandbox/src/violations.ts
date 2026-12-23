@@ -1677,7 +1677,14 @@ export function refusedWrites(
   const unheldDirs = unheld.map((g) => real(globDir(g)))
   const open = new Set(unheldDirs.flatMap((d) => maskOf(d) ?? []))
   const binds = new Set(writable.map((w) => real(absolutize(w))))
-  const granted = new Set((widened?.granted ?? []).map((w) => real(absolutize(w))))
+  // Resolved before the task ran, and not again at its last name: a link the
+  // task made there is what the grant names, and what it leads to is not.
+  const granted = new Set(
+    (widened?.granted ?? []).map((w) => {
+      const at = absolutize(w)
+      return path.join(real(path.dirname(at)), path.basename(at))
+    }),
+  )
   const globs = writeGlobsOf(scratch)
   const cwdReal = cwd === undefined ? undefined : real(cwd)
   // Whether a write `binds` covers lands under a widened directory where

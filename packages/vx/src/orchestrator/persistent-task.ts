@@ -18,7 +18,7 @@ import {
   type SucceededOutcome,
   type TaskOutcome,
 } from '../graph/index.js'
-import { isPlaceholder, maskedStreams, secretMask, testTimerMs } from '../util/index.js'
+import { maskedStreams, secretMask, testTimerMs } from '../util/index.js'
 import { type Logger, warnOf } from '../report/index.js'
 import { hashArgsOf } from './execute-args.js'
 import type { ExecuteArgs } from './execute-task.js'
@@ -232,10 +232,7 @@ export async function executePersistentTask(args: ExecuteArgs): Promise<TaskOutc
       ...hashArgsOf(args),
       probesAfterWrites: args.run.probesAfterWrites,
     }).then(
-      (d) =>
-        d.hash === hash
-          ? { facts: d.facts, added: (quick?: boolean) => d.added(isPlaceholder, quick) }
-          : undefined,
+      (d) => (d.hash === hash ? { facts: d.facts, added: d.added } : undefined),
       () => undefined,
     )
     keyedTasks.ran(args, facts)

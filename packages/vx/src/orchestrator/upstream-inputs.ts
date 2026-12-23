@@ -68,20 +68,19 @@ import {
   movedInput,
 } from './task-hash.js'
 import { inputStabilityOf } from './task-policy.js'
-import { isPlaceholder } from '../util/index.js'
 
 /** A dependency's input files listed again (`ownInputs`), less its own outputs. */
 interface OwnInputs {
   files: readonly string[]
   /** `quick`: only the listed folders that moved (cache.md's `addedInput`). */
-  added: (quick?: boolean) => string | undefined
+  added: (quick?: boolean, skip?: (abs: string) => boolean) => string | undefined
   listings: readonly InputListing[]
   /** Whether a path is one of its own outputs, which its restore or clean writes. */
   output?: (abs: string) => boolean
 }
 
-/** A task's look for an input its key did not fold; `vxOwn` names what is none (`addedInput`). */
-export type LookForAdded = (vxOwn?: (abs: string) => boolean, quick?: boolean) => string | undefined
+/** A task's look for an input its key did not fold; `skip` names what counts as none (`addedInput`). */
+export type LookForAdded = (quick?: boolean, skip?: (abs: string) => boolean) => string | undefined
 
 /** An input of `task` written since its key was taken. */
 export interface MovedInput {
@@ -296,10 +295,8 @@ export class KeyedTasks {
       // `saved` keeps none of these for the end.
       args.executor.capabilities?.remote === true
     )
-      return added(isPlaceholder, quick)
-    const { found, skipped } = throughLooks(this.looks, args.node.projectDir, () =>
-      added(isPlaceholder, quick),
-    )
+      return added(quick)
+    const { found, skipped } = throughLooks(this.looks, args.node.projectDir, () => added(quick))
     if (skipped) this.leftToEnd.set(args.node.id, added)
     return found
   }
@@ -315,11 +312,11 @@ export class KeyedTasks {
     if (added === undefined) return undefined
     const { projectDir } = saved.args.node
     const later = (abs: string): boolean =>
-      isPlaceholder(abs) || (lstatOrAbsent(abs)?.ctimeMs ?? 0) > saved.at + FS_CLOCK_TICK_MS
+      (lstatOrAbsent(abs)?.ctimeMs ?? 0) > saved.at + FS_CLOCK_TICK_MS
     try {
       return withDirReads(
         reads,
-        () => throughLooks(looks, projectDir, () => added(later, false)).found,
+        () => throughLooks(looks, projectDir, () => added(false, later)).found,
       )
     } catch {
       return projectDir
@@ -1485,7 +1482,7 @@ async function ownInputs(args: ExecuteArgs, keyedAtMs: number): Promise<OwnInput
     return { files: [], added: () => node.projectDir, listings: [] }
   }
   const { files, listings } = listing
-  const added = (quick?: boolean): string | undefined => listing.added(isPlaceholder, quick)
+  const { added } = listing
   end()
   const own = node.config.outputs?.files ?? []
   const ws = node.config.outputs?.workspaceFiles ?? []

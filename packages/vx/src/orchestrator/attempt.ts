@@ -63,8 +63,8 @@ import { lockedDirGone } from './projects.js'
 import {
   commandWriteReach,
   reachedWithheld,
-  sweepPlaceholders,
-  untouchedPlaceholderLine,
+  namedOutputs,
+  sweepMadeFolders,
   withheldLinkLine,
 } from '../sandbox/index.js'
 import { sandboxFix } from '../sandbox/index.js'
@@ -421,7 +421,6 @@ async function runAttempt(
   if (m.attempt > 1 && args.run.failFast?.aborted === true) {
     const back = withdrawn()
     signal.settle()
-    await sweepPlaceholders(sandbox.placeholders)
     return back
   }
   // An executor that THROWS produces no captured output. Rethrown: the
@@ -527,7 +526,6 @@ async function runAttempt(
           warnOf(log)(
             `[vx] ${node.id}: ${executorLabel(args.executor)} gave it back: ${why} — running it here`,
           )
-          await sweepPlaceholders(sandbox.placeholders)
           throw new GivenBack(m)
         }
       } else if (isExecutorFallback(raw)) {
@@ -545,7 +543,6 @@ async function runAttempt(
         for (const e of [err, err instanceof Error ? err.cause : undefined])
           if (e instanceof Error) e.message = secrets.mask.mask(e.message)
       }
-      await sweepPlaceholders(sandbox.placeholders)
       throw err
     })
     .finally(() => {
@@ -565,7 +562,6 @@ async function runAttempt(
   // A locked directory moved away after `vx lock`: the spawn's "working
   // directory does not exist" named no way out. Asked only here.
   if (res.spawnFailed === true && !existsSync(node.projectDir)) {
-    await sweepPlaceholders(sandbox.placeholders)
     throw new UserError(
       lockedDirGone(args.run.workspaceRoot, node.projectName, node.projectDir),
       'VX_E_LOCK',
@@ -574,7 +570,6 @@ async function runAttempt(
   // A retry the run's stop withdrew is a stopped task, as any attempt the
   // stop ends: aborted, not the failure before it.
   if (signal.unbegun && (m.attempt === 1 || signal.unbegunBy === 'failFast')) {
-    await sweepPlaceholders(sandbox.placeholders)
     if (m.attempt === 1)
       return { result: res, exitCode: res.exitCode, unbegun: signal.unbegunBy ?? 'failFast' }
     // A retry withdrawn: the attempt before it stands, as above.
@@ -583,7 +578,6 @@ async function runAttempt(
   // So does a retry whose server was dead before it began: read as skipped,
   // a failed test lost its output and its exit, and the run said it never ran.
   if (m.attempt > 1 && res.deadServers?.some((d) => !d.began) === true) {
-    await sweepPlaceholders(sandbox.placeholders)
     return { ...withdrawn(), unserved: res }
   }
   if (secrets.mask !== null)
@@ -632,25 +626,8 @@ async function classifyExit(
       line: withheldLinkLine(node.id, w, project, at?.keying, cut, node.config.dependsOn),
     })
   }
-  // A placeholder the task never wrote is not its output: take it back
-  // before the outputs are collected. On a failure it is also the one clue
-  // to a grant that meant a directory: say so beside the failure, and
-  // beside any violation too (Bun's refused `bunfig.toml` read held it back)
-  // when the name reads as a directory's: beside a refused or hidden read,
-  // `out.txt` never written is the read's failure, not a grant meant as
-  // `out.txt/`.
-  const untouched = await sweepPlaceholders(m.sandbox.placeholders)
-  if (res.exitCode !== 0) {
-    const said = violations.length > 0
-    for (const p of untouched) {
-      if (said && path.extname(p) !== '') continue
-      violations.push({
-        timestamp: new Date(),
-        hint: true,
-        line: untouchedPlaceholderLine(node.projectDir, p),
-      })
-    }
-  }
+  // A folder vx made and the task never touched is not its output.
+  sweepMadeFolders(m.sandbox.made, namedOutputs(node.projectDir, node.config.outputs?.files ?? []))
   let code = res.exitCode
   // ANY violation fails a sandboxed task, on both platforms. A sandboxed
   // task declares what it touches; a denial means it touched something

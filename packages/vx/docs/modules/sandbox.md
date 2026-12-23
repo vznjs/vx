@@ -768,11 +768,10 @@ ask once").
 
 A task that failed with nothing to show gets vx's own notes beside the
 failure, each a `SandboxViolation` marked `hint`: the cwd it cannot read
-(the one denial macOS never logs), a write placeholder it never wrote, a
+(the one denial macOS never logs), a
 dependency read through a withheld link. They are shown with the denials
 and never counted as one, so the `(N sandbox violations)` label and
-fail-on-violation count denials only; the placeholder's note had read
-"1 sandbox violation" beside a failure of the task's own. The cwd note
+fail-on-violation count denials only. The cwd note
 asks whether a read grant covers the cwd, and on Linux also whether one
 lies inside it: bwrap builds the path to a bind, so the cwd lists, and a
 root's `read: ['.']`, bound as its children around the walls, drew the
@@ -1227,13 +1226,10 @@ files spent 13 s there after it ended (2026-12-12).
 
 Canonicalizing a WRITE grant is also how a link moved it: `out.txt ->
 ../b/src/x`, committed or planted by the task's own previous run, bound
-project b's directory writable, and vx, unsandboxed, created the empty
-placeholder at the link's target first (item 1003). A project-relative
+project b's directory writable (item 1003). A project-relative
 write grant whose path through its links (a dangling last one included)
 leaves the project, or reaches a wall from outside it (`dist ->
-inner/build`, inner a nested project), is now refused before anything is created, a
-placeholder is made only where nothing is (an exclusive create after an
-`lstat`), and the sweep takes back only a regular file. A read grant may
+inner/build`, inner a nested project), is now refused before anything is created. A read grant may
 still resolve out through a link: `node_modules` links into the store.
 
 A grant is mounted at its real path and bwrap mounts no link, so
@@ -1453,12 +1449,12 @@ line is too long. So where many entries of one folder would each be a
 mount, vx mounts one folder (2026-12-22):
 
 - `readViews` (`views.ts`): past 100 granted files, a folder that holds more
-  than 8 is one mount. Granted to its last entry, it is the folder itself,
-  and a read of a file made there later is reported. Otherwise it is a
-  folder of vx's own with copies of them (a reflink where the disk has
-  them, mode and time kept), never hard links: a link changes the file's
-  ctime, which read as an edit while the task ran. The largest are
-  mounted in it, past 1 MiB each or 64 MiB in all.
+  than 8 is one mount: a folder of vx's own with copies of them (a reflink
+  where the disk has them, mode and time kept), never hard links: a link
+  changes the file's ctime, which read as an edit while the task ran. The
+  largest are mounted in it, past 1 MiB each or 128 MiB in all. Past that,
+  a folder granted to its last entry is bound itself, and a read of a file
+  made there later is reported; below it, an editor's swap file is unseen.
 - `viewStage` (`tmp.ts`): where those folders are built, `.views` beside the
   stores. In `.vx/tmp` a root's own vitest and eslint ran the copies, and
   `/tmp` may be mounted noexec. A write grant or a link in the folder has
@@ -1906,14 +1902,10 @@ export function sandboxRunUnion(nodes: Iterable<TaskNode>): SandboxRunUnion | nu
 
 export interface SandboxRequest {
   sandbox: NonNullable<ExecuteRequest['sandbox']> // the request's sandbox half
-  placeholders: Placeholder[] // the empty files created for a literal write grant that named nothing yet
+  made: MadeFolder[] // the folders made so its write grants had something to bind
   withheld: WithheldLink[] // the linked packages a cached task was denied
   unkeyed: Array<{ dir: string; path: string }> // ignored paths no task declares in a keyed project a link or read grant reaches (canonical)
   reached: Array<{ dir: string; nested: string[] }> // the keyed projects a link or read grant reaches, with their nested projects (Linux, as unkeyed)
-}
-export interface Placeholder {
-  path: string
-  mtimeMs: number // as created; a later mtime means the task wrote it
 }
 export interface WithheldLink {
   dir: string // the canonical target, inside the workspace root
@@ -1922,7 +1914,7 @@ export interface WithheldLink {
   link: string // workspace-relative POSIX, for the hint
 }
 export async function sandboxRequestFor(
-  node: Pick<TaskNode, 'projectDir'>,
+  node: { readonly projectDir: string; readonly outputs?: readonly string[] }, // `outputs`: the task's `outputs.files`
   sandbox: NonNullable<ExecConfig['sandbox']>,
   workspaceRoot: string,
   keyed: ReadonlySet<string> | undefined, // keyed-projects.ts's set; undefined for a task with no `inputs`
@@ -1958,10 +1950,6 @@ export async function dependencyReads(
 // unavailable. Resolved once while the variables naming them stay.
 export function tmpUnderDev(): string | undefined
 
-export async function sweepPlaceholders(placeholders: readonly Placeholder[]): Promise<string[]>
-// One shared sweep: every caller gets the same answer, whoever asked first
-export function placeholderSweeper(placeholders: readonly Placeholder[]): () => Promise<string[]>
-export function untouchedPlaceholderLine(projectDir: string, placeholder: string): string
 export function reachedWithheld(
   withheld: readonly WithheldLink[],
   violations: readonly SandboxViolation[],
@@ -2023,7 +2011,7 @@ export function mayWriteFingerprint(
   `weakerNested` takes EVERY, so one task's opt-in cannot weaken the
   profile the others run under.
 - `sandboxRequestFor` builds the sandbox half of one request, plus the
-  placeholders.
+  folders it made for the binds.
 - `dependencyReads` lists what a task may read of the outputs of the
   dependencies its key folds, through a group to its members, never past
   an exec task (`readableDeps`, keyed-projects.ts): the files their
@@ -2056,12 +2044,6 @@ export function mayWriteFingerprint(
   show the files its target's outputs leave out. The walk of a 10,000-file `dist/`
   takes 4 ms. Asked when the task runs, after its dependencies ran or
   were restored.
-- `sweepPlaceholders` removes the placeholders the task never wrote
-  (still empty, mtime untouched) and returns their paths. execute-task
-  calls it after every attempt of a one-shot task; a failed
-  task with nothing else reported gets one line per untouched
-  placeholder (`untouchedPlaceholderLine`). A `@vzn/vx-dte` worker
-  calls it after each task too, from the package.
 - `reachedWithheld` names the withheld packages a reported denial lies
   under; execute-task appends `withheldLinkLine` for each, beside the
   denial (so never on a pass): the package, where it is linked (a
@@ -2134,23 +2116,24 @@ node_modules`, `-> ../b`) is judged by its target the same way: bound
   (`reportLinked`), are reported, because those are the reads the cache
   key never folded.
 - **Binds need paths.** bwrap silently no-ops a bind on a missing path,
-  so declared write paths are pre-created: a glob's static prefix or a
-  literal ending in `/` as a directory, any other literal as an empty
-  file unless something is already there; a grant outside the project
-  (`~/…`, absolute) only when it is a glob or ends in `/`. The empty files are vx's
-  until the task writes them: the sweep after the attempt removes the
-  untouched ones (an unwritten placeholder is never archived as an
-  output), and a failed task is told that a grant it meant as a
-  directory is spelled `dir/` — its own `mkdir` said only "File exists",
-  or "Not a directory" for a path inside it (B-96), and the file used to
-  survive every later clean (2026-09-16). They are made before the walls
-  judge the binds, so a directory grant naming nothing yet is judged as
-  the directory, not its parent (a root project's `dist/` was refused for
-  `.git`, X-61); a refused grant's placeholders are taken back, and so
-  are a server's when its wrap is refused (a port the host holds, X-83).
-  A file where a grant needs a directory (`out.txt/` over a file,
-  `a.txt/x/*.js`) refuses the task with the grant and the file named, its
-  placeholders taken back; it was an internal error (X-81).
+  so the folder of each declared write is made first: a glob's static
+  prefix, a literal ending in `/`, or the folder a literal file is in; a
+  grant outside the project (`~/…`, absolute) only when it is a glob or
+  ends in `/`. Never the file: an empty one was read, and saved, by the
+  task beside it. They are made before the walls judge the binds, so a
+  directory grant naming nothing yet is judged as the directory, not its
+  parent (a root project's `dist/` was refused for `.git`, X-61). A file
+  where a grant needs a directory (`out.txt/` over a file,
+  `a.txt/x/*.js`) refuses the task with the grant and the file named; it
+  was an internal error (X-81).
+- **A named output is gone when the command starts.** `outputs.files:
+['dist']` clears the folder itself, so one vx made for its grant goes in
+  the config as `startsWithout`: left out of the stage (`stagedOutputs`),
+  or removed with its bind where a wider bind holds the task's directory
+  (`withoutFolders`); seatbelt binds nothing, so there it is only
+  removed. `cp -r public dist` had landed in `dist/public`. One that is a
+  mount of its own (`build/site`) stays. `sweepMadeFolders` then takes
+  back each the task left untouched, so a build that wrote nothing fails.
 - **The repository outside the workspace is walled.** A workspace below
   the git top-level, or in a linked git worktree, keeps
   its git dir outside, and `git --git-dir` read any project's committed
@@ -2179,6 +2162,24 @@ a linked package's nested projects);
 `tests/execute-task*.test.ts` for the request shape;
 `tests/undeclared-writes.test.ts` for `undeclaredWriteReach`, each
 grant shape.
+
+## `src/sandbox/made-folders.ts` — the folders made for a write grant
+
+The plugin makes them, core sweeps them: `attempt.ts` once the command
+ended, a `@vzn/vx-dte` worker in `sweep`. Only one an output names itself,
+or below it, goes: another task may be bound to any other.
+
+### Public surface
+
+```ts
+export interface MadeFolder {
+  path: string
+  mtimeMs: number // once all were made: a later one means the task wrote in it
+}
+export function namedOutputs(cwd: string, files: readonly string[]): string[] // `dist`, `dist/`: absolute
+export function madeFolders(dirs: readonly string[]): MadeFolder[]
+export function sweepMadeFolders(made: readonly MadeFolder[], outputs: readonly string[]): void
+```
 
 ## `vx-sandbox/src/fix.ts` — the grants a failed run needed
 
@@ -2257,12 +2258,10 @@ directory, and vx refuses a bind that holds `.git`. `sandboxFix` named
 `'.'` or the file, which the next run turned down, so it names neither
 and `rootFileWriteHint` says to have the tool write it in a directory.
 
-A link or node the task makes (`ln -s`, `ln`, `mkfifo`) is granted its
-directory, the project as `'.'`: a literal grant has vx make an empty file
-there before the run, and `ln -s src lnk` then failed "File exists".
-So is where a move or hard link lands, and never as a read: `mv a.tmp a.txt` named
+Where a move or hard link lands its directory is granted, the project as
+`'.'`, and never as a read: `mv a.tmp a.txt` named
 `a.txt`, a file bound in place that no rename can replace.
-For the same reason a literal beside its own directory grant is dropped:
+A literal beside its own directory grant is dropped:
 `rm -rf dist; mkdir dist` named `['dist', 'dist/']`, which `vx lock`
 refuses; `dist/` alone then meets the in-place mount's hint (empty it,
 `rm -rf dist/*`).

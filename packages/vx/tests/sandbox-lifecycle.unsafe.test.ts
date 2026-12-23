@@ -665,9 +665,8 @@ describe.skipIf(!available || process.platform !== 'linux')(
   'a brace in a write grant names each alternative, and the grant works',
   () => {
     // The measurement `MOUNT_WILDCARDS` (sandbox/paths.ts) cites:
-    // `write: ['g/{a,b}.txt']` is expanded to two file grants, each gets a
-    // placeholder file and is widened to `g/` like any file-shaped grant,
-    // so the task writes `g/a.txt`. Sent to the scan instead, a grant
+    // `write: ['g/{a,b}.txt']` is expanded to two file grants, each
+    // widened to `g/` like any file-shaped grant, so the task writes `g/a.txt`. Sent to the scan instead, a grant
     // matches nothing before the task has written, and the write fails
     // with `Read-only file system` (item 577).
     let fixture: Fixture

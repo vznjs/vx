@@ -15,6 +15,8 @@ import {
   readlinkSync,
   realpathSync,
   rmSync,
+  rmdirSync,
+  utimesSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -1037,6 +1039,8 @@ type StageOpts = {
   linked?: readonly { link: string; target: string }[] | undefined
   /** Directories the task's outputs claim whole: nothing else is staged. */
   owned: readonly string[]
+  /** Folders the command starts without, while empty (`startsWithout`). */
+  without?: readonly string[] | undefined
   tag: string
 }
 
@@ -1141,7 +1145,10 @@ function stagePlan(
  * The write grants `stagedOutputs` would stage if the outputs claimed
  * them whole: where claiming one lets the task remove it.
  */
-export function stageableGrants(wrapped: string, opts: Omit<StageOpts, 'tag' | 'owned'>): string[] {
+export function stageableGrants(
+  wrapped: string,
+  opts: Omit<StageOpts, 'tag' | 'owned' | 'without'>,
+): string[] {
   return stagePlan(wrapped, { ...opts, owned: opts.granted })?.dirs ?? []
 }
 
@@ -1252,8 +1259,11 @@ export function stagedOutputs(
         else if (!made.isDirectory()) replaced.push(path.basename(d))
         // The host's folder stays the folder it was: a server standing in it,
         // or a watcher of it, held the old, deleted one after a rename.
-        else if (lstatOrAbsent(d)?.isDirectory() === true) settleInto(fresh, d)
-        else renameDirAcross(fresh, d)
+        else if (lstatOrAbsent(d)?.isDirectory() === true) {
+          settleInto(fresh, d)
+          // Made by the task, and vx's only while untouched (`sweepMadeFolders`).
+          if (opts.without?.includes(d) === true) utimesSync(d, made.atime, new Date())
+        } else renameDirAcross(fresh, d)
       } catch {
         failed.push(d)
       }
@@ -1276,7 +1286,9 @@ export function stagedOutputs(
   try {
     mkdirSync(stage, { recursive: true })
     holdStage(stage)
-    for (const d of dirs) linkTree(d, path.join(stage, path.basename(d)))
+    for (const d of dirs)
+      if (opts.without?.includes(d) !== true || readdirSync(d).length > 0)
+        linkTree(d, path.join(stage, path.basename(d)))
   } catch {
     rmSync(stage, { recursive: true, force: true })
     dropStage(stage)
@@ -1311,6 +1323,57 @@ export function stagedOutputs(
   }
   out += wrapped.slice(last)
   return { wrapped: out, restore, dirs }
+}
+
+/**
+ * Linux: the folders a command starts without that `stagedOutputs` did not
+ * stage, because a grant beside them (`write: ['dist/', 'log.txt']`) binds
+ * the task's whole directory: that bind lets the task make and remove them,
+ * so their own is dropped and the empty folder goes.
+ */
+export function withoutFolders(wrapped: string, without: readonly string[]): string {
+  const words = [...wrapped.matchAll(SHELL_WORD)]
+  const end = words.findIndex((w) => w[0] === '--')
+  if (end === -1) return wrapped
+  const at = words.slice(0, end).map((w) => unquoted(w[0]))
+  const drop = new Set<number>()
+  for (const d of without) {
+    const over = at.findLastIndex(
+      (w, i) =>
+        w === '--bind' && at[i + 1] === at[i + 2] && at[i + 1] !== d && atOrUnder(d, at[i + 1]!),
+    )
+    if (over === -1) continue
+    const own: number[] = []
+    const held = at.some((w, i) => {
+      if (!path.isAbsolute(w)) return false
+      if (w === d && at[i - 1] === '--bind' && at[i + 1] === d) return own.push(i - 1) === 0
+      if (w === d && at[i - 2] === '--bind' && at[i - 1] === d) return false
+      // Something else is laid in it, or over it after the bind.
+      if (atOrUnder(w, d)) return true
+      if (i <= over + 2 || !atOrUnder(d, w)) return false
+      // Read-only above that bind leaves the bind as it is.
+      if (at[i - 1] === '--remount-ro') return atOrUnder(w, at[over + 1]!)
+      return at[i - 1] === '--tmpfs' || /^--(?:ro-)?bind(?:-try)?$/.test(at[i - 2]!)
+    })
+    if (held) continue
+    try {
+      rmdirSync(d)
+    } catch {
+      continue
+    }
+    for (const i of own)
+      drop
+        .add(i)
+        .add(i + 1)
+        .add(i + 2)
+  }
+  let out = ''
+  let last = 0
+  for (const i of [...drop].sort((a, b) => a - b)) {
+    out += wrapped.slice(last, words[i]!.index)
+    last = words[i]!.index + words[i]![0].length
+  }
+  return out + wrapped.slice(last)
 }
 
 /** The `.vx` nearest above `dir`: the workspace's, which `sweepStaging` sweeps. */

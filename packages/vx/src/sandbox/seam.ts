@@ -64,10 +64,6 @@ export const dependencyReads: Rt['dependencyReads'] = (deps, root) =>
     ? Promise.resolve({ reads: [], reported: [] })
     : current.dependencyReads(deps, root)
 export const runSandboxed: Rt['runSandboxed'] = (args) => needed().runSandboxed(args)
-export const sweepPlaceholders: Rt['sweepPlaceholders'] = (p) =>
-  p.length === 0 ? Promise.resolve([]) : needed().sweepPlaceholders(p)
-export const untouchedPlaceholderLine: Rt['untouchedPlaceholderLine'] = (dir, p) =>
-  needed().untouchedPlaceholderLine(dir, p)
 export const reachedWithheld: Rt['reachedWithheld'] = (withheld, violations) =>
   withheld.length === 0 ? [] : needed().reachedWithheld(withheld, violations)
 export const withheldLinkLine: Rt['withheldLinkLine'] = (...a) => needed().withheldLinkLine(...a)

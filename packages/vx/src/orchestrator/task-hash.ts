@@ -517,7 +517,7 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
   /** `inputs.upstream` of the dependencies alone, for an executor that lists outputs where it runs a task. */
   upstreamKeys: () => TaskInputs['upstream']
   /** An input file the key did not fold that exists now (see `addedInput`). */
-  added: (vxOwn?: (abs: string) => boolean, quick?: boolean) => string | undefined
+  added: (quick?: boolean, skip?: (abs: string) => boolean) => string | undefined
   /** The fold up to the files (`foldHead`), for a fold memo's probe. */
   head: () => bigint
   /**
@@ -678,8 +678,8 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
     },
     // Built once: every save sweep under the task asks again, a chain's
     // N tasks each asked by the N after it.
-    added: (vxOwn, quick) =>
-      addedInput(listings, (keyFiles ??= new Set(input.inputFiles)), listedAt, vxOwn, quick),
+    added: (quick, skip) =>
+      addedInput(listings, (keyFiles ??= new Set(input.inputFiles)), listedAt, quick, skip),
     inputs: {
       files,
       env: input.envValues.map(([name, value]) => ({ name, value })),
@@ -913,7 +913,7 @@ export async function inputListingOf(
   keyedAtMs?: number,
 ): Promise<{
   files: readonly string[]
-  added: (vxOwn?: (abs: string) => boolean, quick?: boolean) => string | undefined
+  added: (quick?: boolean, skip?: (abs: string) => boolean) => string | undefined
   listings: readonly InputListing[]
 }> {
   const cfg = args.node.config.inputs
@@ -929,8 +929,8 @@ export async function inputListingOf(
   let keyFiles: ReadonlySet<string> | undefined
   return {
     files: resolved.files,
-    added: (vxOwn, quick) =>
-      addedInput(resolved.listings, (keyFiles ??= new Set(resolved.files)), listedAt, vxOwn, quick),
+    added: (quick, skip) =>
+      addedInput(resolved.listings, (keyFiles ??= new Set(resolved.files)), listedAt, quick, skip),
     listings: resolved.listings,
   }
 }

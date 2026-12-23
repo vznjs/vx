@@ -1431,7 +1431,6 @@ export function addedInput(
   listings: readonly InputListing[],
   keyFiles: ReadonlySet<string>,
   listedAt: number, // ms epoch the listings are as old as
-  vxOwn?: (abs: string) => boolean, // a path vx put there for a while (a sandbox placeholder): no input
   quick?: boolean, // read only the listed directories that moved: no walk of unlisted ones
 ): string | undefined
 

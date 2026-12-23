@@ -48932,7 +48932,7 @@
       "why": "A cache folder a tool creates on first use does not exist before the first run. The grant names it, so writes there are declared. A sandbox that can only grant folders that already exist fails the first run of every such tool.",
       "from": [
         "sandbox-mkdir-ancestor.unsafe",
-        "sandbox-placeholder-nested.unsafe"
+        "sandbox-made-folders.unsafe"
       ],
       "outcomes": {
         "vx": {
@@ -49681,7 +49681,7 @@
       "why": "Some projects keep `dist` as a link to a build folder of their own. The writes land inside the project, in a folder the task owns through the link. Only a link that leaves the project is a reason to refuse.",
       "from": [
         "sandbox-output-link.unsafe",
-        "sandbox-placeholder-nested.unsafe"
+        "sandbox-made-folders.unsafe"
       ],
       "outcomes": {
         "vx": {

@@ -120,7 +120,7 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
     ? { reads: [], reported: [] }
     : await dependencyReads(readable, args.run.workspaceRoot)
   const sb = await sandboxRequestFor(
-    node,
+    { projectDir: node.projectDir, outputs: node.config.outputs?.files ?? [] },
     exec.sandbox!,
     args.run.workspaceRoot,
     // A task with inputs is held to its key cached or not: a cached
@@ -134,7 +134,7 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
     // Noted only from Linux's trace: elsewhere git is not asked.
     local && process.platform === 'linux' ? args.run.unkeyedIgnoredOf : undefined,
   )
-  m.sandbox.placeholders = sb.placeholders
+  m.sandbox.made = sb.made
   m.sandbox.withheld = sb.withheld
   m.sandbox.upstreamOutputs = [...deps.reads, ...deps.reported]
   m.sandbox.listedThere = there

@@ -1092,9 +1092,7 @@ vx's own output goes to (`vx run build > build.log`, or on Linux
 `| tee build.log`, with the log inside the task's inputs, or a
 dependency's) moves every run: the line says so,
 and the way out is to git-ignore the log or write it outside those
-inputs. The
-empty file vx makes for a sibling task's sandbox write grant, and
-removes when that task never wrote it, is vx's own: it moves nothing. A
+inputs. A
 dependency's outputs are held the same way. The key folds a dependency's
 input key, never its bytes. So a `git checkout` or `git stash` that puts
 back a committed output of a dependency while its dependant runs, or a

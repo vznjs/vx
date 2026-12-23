@@ -43,7 +43,7 @@ const VIEW_OVER = 8
 /** A larger file is mounted in its view, not copied to it. */
 const COPIED_UP_TO = 1024 * 1024
 /** What the views of one task copy at most. */
-const COPIED_IN_ALL = 64 * COPIED_UP_TO
+const COPIED_IN_ALL = 128 * COPIED_UP_TO
 /** bwrap's time grows by the square of its mounts: past this one, only to keep to `COPIED_IN_ALL`. */
 const MOUNTED = 500
 const MOUNTED_AT_MOST = 2000
@@ -51,9 +51,11 @@ const MOUNTED_AT_MOST = 2000
 /**
  * Many granted files of one folder as ONE mount. bwrap's time grows by the
  * square of its mounts (2,000 files took 7 s) and it takes 9,000 words at
- * most. A folder granted to its last entry is bound itself. Any other is
- * shown as a folder of vx's own that holds a copy of each file, with what
- * else is mounted in it on top. Not a hard link: one more link is a change
+ * most. The folder is shown as one of vx's own that holds a copy of each
+ * file, with what else is mounted in it on top. One granted to its last
+ * entry is bound itself where the files are too much to copy, and only
+ * there: it shows what appears in it later, and an editor's swap file
+ * failed the check reading it. Not a hard link: one more link is a change
  * of the file to vx's own checks, and a dependency's output "changed while
  * the task ran". A folder a mask lies in, and the task's own directory,
  * keep their mounts; so does what a write grant already shows, which a
@@ -129,9 +131,14 @@ export async function readViews(
       return st === undefined || st.isSymbolicLink()
     }),
   ])
+  let sum = 0
+  for (const f of files)
+    if (hidden(path.dirname(f)) && topOf(f) !== undefined) sum += lstatOrAbsent(f)?.size ?? 0
+  const tooMuch = sum > COPIED_IN_ALL
   const wholeAt = new Map<string, boolean>()
-  /** Whether each entry of a folder, to its last, is granted as it is. */
+  /** Whether to bind a folder itself: each entry of it, to its last, is granted as it is. */
   const whole = (dir: string): boolean => {
+    if (!tooMuch) return false
     let is = wholeAt.get(dir)
     if (is !== undefined) return is
     try {

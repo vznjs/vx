@@ -222,6 +222,7 @@ src/report/tally.ts
 src/report/task-output.ts
 src/sandbox/host.ts
 src/sandbox/index.ts
+src/sandbox/made-folders.ts
 src/sandbox/paths.ts
 src/sandbox/reach.ts
 src/sandbox/seam.ts
@@ -264,7 +265,6 @@ src/util/notice.ts
 src/util/num.ts
 src/util/out-pace.ts
 src/util/paths.ts
-src/util/placeholders.ts
 src/util/plain-text.ts
 src/util/procfs.ts
 src/util/raw-utf8.ts
@@ -426,6 +426,7 @@ types/report/status-line.d.ts
 types/report/summary.d.ts
 types/sandbox/host.d.ts
 types/sandbox/index.d.ts
+types/sandbox/made-folders.d.ts
 types/sandbox/paths.d.ts
 types/sandbox/reach.d.ts
 types/sandbox/seam.d.ts
@@ -465,7 +466,6 @@ types/util/notice.d.ts
 types/util/num.d.ts
 types/util/out-pace.d.ts
 types/util/paths.d.ts
-types/util/placeholders.d.ts
 types/util/plain-text.d.ts
 types/util/procfs.d.ts
 types/util/raw-utf8.d.ts

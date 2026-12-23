@@ -168,8 +168,7 @@ it('a save reads a folder its tasks share once, however many list it', async () 
   }
   // Listed after every write here: only a read finds nothing new.
   const listedAt = Date.now() + 60_000
-  const added = (quick?: boolean) =>
-    addedInput([listing], new Set([file]), listedAt, undefined, quick)
+  const added = (quick?: boolean) => addedInput([listing], new Set([file]), listedAt, quick)
   const keyed = new KeyedTasks(nodes, 0, 0, commandWindows())
   const run = {
     workspaceRoot: root,
@@ -228,8 +227,7 @@ it('a file added while a save awaits is seen by the tasks it asks after', async 
   }
   await Bun.sleep(50)
   const listedAt = Date.now()
-  const added = (quick?: boolean) =>
-    addedInput([listing], new Set([file]), listedAt, undefined, quick)
+  const added = (quick?: boolean) => addedInput([listing], new Set([file]), listedAt, quick)
   let release = () => {}
   const gate = new Promise<void>((r) => (release = r))
   const hashed = path.join(dir, 'h')

@@ -1193,7 +1193,7 @@ const writes: Case[] = [
     id: 'sandbox/write-grant-dir-made-by-task-passes',
     title: 'An isolated task may make and fill a granted folder that does not exist yet',
     why: 'A cache folder a tool creates on first use does not exist before the first run. The grant names it, so writes there are declared. A sandbox that can only grant folders that already exist fails the first run of every such tool.',
-    from: ['sandbox-mkdir-ancestor.unsafe', 'sandbox-placeholder-nested.unsafe'],
+    from: ['sandbox-mkdir-ancestor.unsafe', 'sandbox-made-folders.unsafe'],
     workspace: isoOne('mkdir -p dist gen && echo g > gen/g.txt && echo x > dist/out.txt', {
       write: ['gen/'],
     }),
@@ -1462,7 +1462,7 @@ const writes: Case[] = [
     title:
       'An isolated task may write through an output folder that links to another folder of its project',
     why: 'Some projects keep `dist` as a link to a build folder of their own. The writes land inside the project, in a folder the task owns through the link. Only a link that leaves the project is a reason to refuse.',
-    from: ['sandbox-output-link.unsafe', 'sandbox-placeholder-nested.unsafe'],
+    from: ['sandbox-output-link.unsafe', 'sandbox-made-folders.unsafe'],
     workspace: isoOne('cat src/a.txt > dist/out.txt', {}, { 'build/.keep': '' }),
     steps: [{ link: { [`${A}/dist`]: 'build' } }, ...passes({ [`${A}/build/out.txt`]: 'a\n' })],
   }),
