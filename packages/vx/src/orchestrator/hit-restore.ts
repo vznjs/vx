@@ -1175,10 +1175,16 @@ function addedByEntries(
   return (abs) => holds.some((h) => h(abs))
 }
 
-/** Whether an entry of a task adding to this one's outputs holds a file as it is; undefined where one has none. */
+/**
+ * Whether an entry of a task adding to this one's outputs holds a file as it
+ * is; undefined where none has entries. An uncached one's went before the run
+ * (`unknownFound`).
+ */
 export function heldByAdders(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
-  const adders = args.run.overlapping?.get(args.node.id) ?? []
-  if (adders.length === 0 || adders.some((a) => a.config.cache !== true)) return undefined
+  const adders = (args.run.overlapping?.get(args.node.id) ?? []).filter(
+    (a) => a.config.cache === true,
+  )
+  if (adders.length === 0) return undefined
   const holds = adders.map((a) => entriesHold(args, a))
   return (abs) => holds.some((h) => h(abs))
 }
@@ -1198,7 +1204,7 @@ export function notePreRun(args: ExecuteArgs, stamps: ReadonlyMap<string, Output
 }
 
 /** Whether `outputs`, a task's in `projectDir`, name a file (absolute). */
-function globsHold(
+export function globsHold(
   projectDir: string,
   workspaceRoot: string,
   outputs:

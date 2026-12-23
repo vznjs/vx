@@ -202,4 +202,37 @@ describe('outputs.clean', () => {
     },
     TIMEOUT,
   )
+
+  // The tool's own record lies in dist too: it made only what changed, and the
+  // page deleted by hand was missing from the entry, `--force` or not.
+  it(
+    'a file gone from the folder makes a task that keeps its outputs start clean; an older whole entry does not',
+    async () => {
+      const dir = await addProject(f.root, 'app', {
+        files: { 'src/a': '1' },
+        config: task(
+          'mkdir -p dist/state; [ -z "$(ls dist/state)" ] || echo kept > ../../kept; for s in src/*; do n=$(basename $s); cmp -s $s dist/state/$n || { cp $s dist/$n.js; cp $s dist/state/$n; }; done; for s in dist/state/*; do n=$(basename $s); [ -e src/$n ] || rm $s dist/$n.js; done',
+          ', clean: false',
+        ),
+      })
+      const kept = path.join(f.root, 'kept')
+      await build()
+      await writeFile(path.join(dir, 'src/b'), '1')
+      await build()
+      await rm(path.join(dir, 'dist/b.js'))
+      await rm(kept, { force: true })
+      await writeFile(path.join(dir, 'src/a'), '2')
+      expect(await build()).toBe('success')
+      expect(existsSync(path.join(dir, 'dist/b.js'))).toBe(true)
+      expect(existsSync(kept)).toBe(false)
+      // CONTROL: back to the entry with one page, then an edit: nothing is gone.
+      await rm(path.join(dir, 'src/b'))
+      await writeFile(path.join(dir, 'src/a'), '1')
+      await build()
+      await writeFile(path.join(dir, 'src/a'), '3')
+      await build()
+      expect(existsSync(kept)).toBe(true)
+    },
+    TIMEOUT,
+  )
 })
