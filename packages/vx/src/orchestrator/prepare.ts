@@ -106,7 +106,12 @@ import { orderDefaultBuilds } from './default-build-order.js'
 import { FingerprintWatch } from './fingerprint-watch.js'
 import type { VxPlugin } from './plugin.js'
 import { graphCounts, memoGraph, type GraphMemo } from './graph-memo.js'
-import { askIgnoredOutputs, gatedOutputs, workspaceInputsReach } from './stable-keys.js'
+import {
+  askIgnoredOutputs,
+  gatedOutputs,
+  rootOutputLinks,
+  workspaceInputsReach,
+} from './stable-keys.js'
 import { cacheRefs, currentBranch, resolveCacheScope } from './run-context.js'
 import { unkeyedWriters } from './unkeyed-outputs.js'
 import { createHashCache, type HashCache, setUnkeyedWriters } from './task-hash.js'
@@ -1119,6 +1124,7 @@ async function enumerateGit(
       : graphCounts(nodes, hashCache.folds, hashCache.graph)
   await applied
   await settleIgnored(gitFilesCache, enumeration)
+  gitFilesCache.outputLinks = rootOutputLinks(nodes, workspaceRoot, enumeration.links)
   await warming
   mark('git enumeration')
   return { gitFilesCache, dependents, nestedDirsByProject: asked.nestedDirsByProject }

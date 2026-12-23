@@ -354,6 +354,12 @@ describe('two runs on one workspace', () => {
             `runs inside task app#${t} of a vx run that holds the cache store`,
           )
         }
+        // A run with a cache directory of its own holds no store: nothing to wait for.
+        const r = await vx(root, ['run', 'all', '--all'], undefined, {
+          ...env,
+          VX_CACHE_DIR: path.join(root, 'named'),
+        })
+        expect(`${r.code}\n${r.out + r.err}`).toStartWith('0\n')
       } finally {
         await rm(other, { recursive: true, force: true })
       }

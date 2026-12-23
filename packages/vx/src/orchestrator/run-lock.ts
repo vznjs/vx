@@ -43,6 +43,7 @@ import { mkdir, readdir, readFile, rename, rm, rmdir, unlink, writeFile } from '
 import os from 'node:os'
 import path from 'node:path'
 import { Database } from 'bun:sqlite'
+import { holdStore } from '../cache/index.js'
 import { outerRunEnded, VX_RUN_TASK_ENV, VX_RUN_WORKSPACE_ENV } from '../exec/index.js'
 import { openNamed, soleName } from '../index-db/index.js'
 import {
@@ -532,8 +533,12 @@ export async function refuseStoreOfOuterRun(stores: readonly string[]): Promise<
   const outer = outerRun()
   if (outer === undefined || stores.length === 0) return
   const ids = await repoIdsOf(outer.root)
-  const held = stores.find((s) => ids.includes(path.basename(s)))
-  if (held !== undefined) throw insideRun(outer, `that holds the cache store ${held}`)
+  const own = stores.find((s) => ids.includes(path.basename(s)))
+  if (own === undefined) return
+  // A run with a cache directory of its own holds no store.
+  const free = await holdStore(own, () => {}, 0)
+  if (free !== undefined) return free()
+  throw insideRun(outer, `that holds the cache store ${own}`)
 }
 
 /** The run one of whose tasks started this process, while it goes. */

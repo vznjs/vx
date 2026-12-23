@@ -316,3 +316,61 @@ it.skipIf(!CAN_MOUNT)(
   },
   TIMEOUT,
 )
+
+// Where no task can read a root output its producer's dependants are keyed up
+// front, before the producer runs. Each of these reads one all the same.
+for (const [name, out, link, inputs] of [
+  ['named with a trailing slash', 'shared/', undefined, `workspaceFiles: ['shared/g.txt']`],
+  ['through a link at the root', 'shared/**', ['lnk', 'shared'], `workspaceFiles: ['lnk/**']`],
+  [
+    'through a link in the package',
+    'shared/**',
+    ['packages/app/gen', '../../shared'],
+    `files: ['gen/**']`,
+  ],
+  [
+    'through a link of its folder',
+    'shared/**',
+    ['shared', 'packages/app/gen'],
+    `files: ['gen/**']`,
+  ],
+] as const)
+  for (const tasks of name.includes('slash')
+    ? [', tasks: []']
+    : name.endsWith('its folder')
+      ? ['']
+      : ['', ', tasks: []'])
+    it(
+      `a task that reads a root output ${name} builds from what it is now${tasks}`,
+      async () => {
+        root = await makeWorkspace({ prefix: 'vx-root-read-' })
+        await addProject(root, 'lib', {
+          config: task(
+            'mkdir -p ../../shared && cat src/a.txt > ../../shared/g.txt',
+            `files: [], workspaceFiles: ['${out}']`,
+          ),
+          files: { 'src/a.txt': 'zero' },
+        })
+        await addProject(root, 'app', {
+          config: task(
+            'cat ../../shared/g.txt > out.txt',
+            `files: ['out.txt']`,
+            `${inputs.startsWith('files') ? '' : 'files: [], '}${inputs}${tasks}`,
+          ).replace('build: {', `build: { dependsOn: ['lib#build'],`),
+          files: { 'src/a.txt': 'x', 'gen/.keep': '' },
+        })
+        if (link !== undefined) {
+          if (link[0].startsWith('packages'))
+            await rm(path.join(root, link[0]), { recursive: true })
+          await symlink(link[1], path.join(root, link[0]))
+        }
+        await put('.gitignore', '.vx/cache\nout.txt\n')
+        gitInitCommit(root)
+        for (const v of ['a', 'b', 'a', 'b']) {
+          await put('packages/lib/src/a.txt', v)
+          vx('run', 'build')
+          expect(await text('packages/app/out.txt')).toBe(v)
+        }
+      },
+      TIMEOUT,
+    )

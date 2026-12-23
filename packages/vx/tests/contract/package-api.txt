@@ -135,6 +135,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   ignoredOutputs: ReadonlySet<string>
   noteNew(asked: string, file: string): void
   knownNew(asked: string): string | undefined
+  outputLinks: readonly string[]
   underIgnoredOutput(rel: string): boolean
   knownIgnored(abs: string): boolean
   noteIgnored(root: string, rels: readonly string[]): void

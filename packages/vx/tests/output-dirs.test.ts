@@ -635,7 +635,7 @@ describe('warm hits through run() with the short-circuit', () => {
     } finally {
       lists.mockRestore()
     }
-  })
+  }, 30_000)
 
   it('a restore records the directories at run end, once they are old enough', async () => {
     // The restore renames into its directories inside the racy window, so

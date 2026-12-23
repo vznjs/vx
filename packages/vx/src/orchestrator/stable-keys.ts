@@ -8,6 +8,7 @@
 // until it runs). Unstable tasks fall back to lazy read-through in
 // execute-task. When unsure, unstable.
 
+import { readlinkSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 import {
   foldedDeps,
@@ -154,52 +155,87 @@ export function foldersAbove(p: string): string[] {
   return out
 }
 
-/**
- * Whether a task's root outputs may lie where any task of the graph reads or
- * writes: at, above or below a project's folder, a root input, a file a plugin
- * keys on or another task's root output, or in a folder that is a link. A
- * build of each package in its own folder of one root `dist` is in no key, and
- * a workspace of them keyed every dependant late, its entry read one by one.
- */
-function rootOutputReach(
-  nodes: ReadonlyMap<string, TaskNode>,
-  workspaceRoot: string,
-  claimedFiles: DeriveStableKeysArgs['claimedFiles'],
-): (outputs: readonly string[] | undefined) => boolean {
-  const headsOf = (globs: readonly string[] | undefined): string[] =>
-    (globs ?? [])
-      .filter((g) => !g.startsWith('!'))
-      .flatMap((g) => braceAlternatives(g).map(literalPrefix))
-  /** How many tasks write at each head, and what is at or above one of `taken`. */
+/** The leading folder or file of each positive glob, per brace alternative. */
+const headsOf = (globs: readonly string[] | undefined): string[] =>
+  (globs ?? [])
+    .filter((g) => !g.startsWith('!'))
+    .flatMap((g) => braceAlternatives(g).map(literalPrefix))
+
+/** The heads of every task's root outputs, and how many tasks write at each. */
+function rootOutputHeadsOf(nodes: ReadonlyMap<string, TaskNode>): Map<string, number> {
   const writers = new Map<string, number>()
   for (const n of nodes.values())
     for (const h of new Set(headsOf(n.config.outputs?.workspaceFiles)))
       writers.set(h, (writers.get(h) ?? 0) + 1)
+  return writers
+}
+
+/**
+ * Beside root outputs, each link on the way to one, and each tracked link with
+ * what it names: a key reads through a link, so `lnk -> dist` read by one task
+ * makes `dist` read. Part of the token a remembered key stands on.
+ */
+export function rootOutputLinks(
+  nodes: ReadonlyMap<string, TaskNode>,
+  workspaceRoot: string,
+  tracked: readonly string[],
+): string[] {
+  const heads = rootOutputHeadsOf(nodes)
+  if (heads.size === 0) return []
+  const out = new Set<string>()
+  const folders = new Set<string>()
+  for (const h of heads.keys()) for (const f of [...foldersAbove(h), h]) folders.add(f)
+  for (const f of folders)
+    if (lstatOrAbsent(path.join(workspaceRoot, f))?.isSymbolicLink() === true) out.add(f)
+  let real: string | undefined
+  for (const l of tracked) {
+    out.add(l)
+    const at = path.join(workspaceRoot, l)
+    let to: string
+    try {
+      to = readlinkSync(at)
+    } catch {
+      continue // Gone, or a file now: `git status` names it, and its bytes are keyed.
+    }
+    const abs = path.resolve(path.dirname(at), to)
+    out.add(relPosix(workspaceRoot, abs))
+    if (path.isAbsolute(to)) out.add(relPosix((real ??= realpathSync(workspaceRoot)), abs))
+  }
+  return [...out].sort()
+}
+
+/**
+ * Whether a task's root outputs may lie where any task of the graph reads or
+ * writes: at, above or below a project's folder, a root input, a file a plugin
+ * keys on, a link (`rootOutputLinks`) or another task's root output. Each
+ * package's own folder of one root `dist` is in no key, and a workspace of
+ * them keyed every dependant late, its entry read one by one. Where a key
+ * leaves a dependency out, every root output is taken as read: only a key
+ * that folds its producers misses when a link this does not see leads there.
+ */
+function rootOutputReach(
+  args: Pick<DeriveStableKeysArgs, 'nodes' | 'workspaceRoot' | 'claimedFiles' | 'gitFilesCache'>,
+): (outputs: readonly string[] | undefined) => boolean {
+  const { nodes, workspaceRoot } = args
+  const writers = rootOutputHeadsOf(nodes)
   if (writers.size === 0) return () => false
-  const read = new Set<string>(claimedFiles)
+  const any = (outputs: readonly string[] | undefined): boolean => (outputs?.length ?? 0) > 0
+  if (anyTaskFilter(nodes)) return any
+  const read = new Set<string>([...args.claimedFiles, ...args.gitFilesCache.outputLinks])
   for (const n of nodes.values()) {
+    if (n.orderOnly !== undefined) return any
     read.add(relPosix(workspaceRoot, n.projectDir))
     for (const h of headsOf(n.config.inputs?.workspaceFiles)) read.add(h)
   }
+  if (read.has('') || read.has('.')) return any
   const above = new Set<string>()
   for (const p of [...read, ...writers.keys()]) for (const a of foldersAbove(p)) above.add(a)
-  const linked = new Map<string, boolean>()
-  const isLink = (dir: string): boolean => {
-    let is = linked.get(dir)
-    if (is === undefined)
-      linked.set(
-        dir,
-        (is = lstatOrAbsent(path.join(workspaceRoot, dir))?.isSymbolicLink() === true),
-      )
-    return is
-  }
-  const free = (head: string): boolean => {
-    if (head === '' || head === '.' || read.has('') || read.has('.')) return false
-    if (writers.get(head)! > 1 || read.has(head) || above.has(head)) return false
-    return ![...foldersAbove(head), head].some(
-      (a) => (a !== head && (read.has(a) || writers.has(a))) || isLink(a),
-    )
-  }
+  const free = (head: string): boolean =>
+    head !== '' &&
+    writers.get(head) === 1 &&
+    !read.has(head) &&
+    !above.has(head) &&
+    !foldersAbove(head).some((a) => read.has(a) || writers.has(a))
   const reached = new Map<string, boolean>()
   return (outputs) =>
     headsOf(outputs).some((h) => {
@@ -288,7 +324,7 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
     { outputProjects: ProjectSet; wide: ProjectSet | undefined; wsOutputUpstream: boolean }
   >()
   const noProjects = projects.empty()
-  const rootOutputRead = rootOutputReach(args.nodes, args.workspaceRoot, args.claimedFiles)
+  const rootOutputRead = rootOutputReach(args)
   const stableKeys: StableKey[] = []
   // Workspace-relative project dirs, for the reach test of a
   // `workspaceFiles` reader against its upstream producers.

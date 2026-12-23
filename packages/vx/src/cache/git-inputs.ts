@@ -902,6 +902,11 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    * beside their producer keys up front (`dependsOnSiblingOutputs`).
    */
   ignoredOutputs: ReadonlySet<string> = new Set()
+  /**
+   * Where a link may lead a reader into a root output (`rootOutputLinks`):
+   * each such link and what it names, workspace-relative.
+   */
+  outputLinks: readonly string[] = []
   private ignoredHeads: { of: ReadonlySet<string>; heads: ReadonlySet<string> } | undefined
   /** A task wrote a `.gitignore`: what git ignored at the start may be listed now. */
   private rulesWritten = false
