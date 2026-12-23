@@ -59,3 +59,53 @@ it.skipIf(!available || process.platform !== 'linux')(
   },
   60_000,
 )
+
+// One that may write anywhere may have written there too.
+it.skipIf(!available || process.platform !== 'linux')(
+  'and once more after a task with no sandbox, which wrote one',
+  async () => {
+    const root = await makeWorkspace({ prefix: 'vx-git-again-' })
+    try {
+      await addProject(root, 'lib', {
+        files: { 'a.txt': 'a' },
+        config: `export default { tasks: { build: {
+          exec: { command: 'true' }, inputs: { files: ['**'] }, outputs: { files: [] }, cache: true,
+        } } }`,
+      })
+      await addProject(root, 'gen', {
+        config: `export default { tasks: { build: {
+          dependsOn: ['one#build'],
+          exec: { command: 'mkdir -p ../lib/made; echo x > ../lib/made/x' },
+        } } }`,
+      })
+      const reads = (command: string, on: string[]): string => `export default { tasks: { build: {
+        dependsOn: ${JSON.stringify(on)},
+        exec: { command: '${command}', sandbox: { allow: { read: ['.', '../lib/'] } } },
+        inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true,
+      } } }`
+      await addProject(root, 'one', { config: reads('cat ../lib/a.txt', ['lib#build']) })
+      await addProject(root, 'two', {
+        config: reads('cat ../lib/made/x', ['gen#build', 'lib#build']),
+      })
+      for (const p of ['one', 'two']) {
+        await mkdir(path.join(root, 'packages', p, 'node_modules'))
+        await symlink('../../lib', path.join(root, 'packages', p, 'node_modules/lib'))
+        await writeFile(
+          path.join(root, 'packages', p, 'package.json'),
+          JSON.stringify({ name: p, dependencies: { lib: 'workspace:*' } }),
+        )
+      }
+      await writeFile(path.join(root, '.gitignore'), 'node_modules\nmade\n.vx/cache\n.vx/tmp\n')
+      gitInitCommit(root)
+      const env = { ...process.env, VX_CACHE_DIR: path.join(root, '.vx/cache'), NO_COLOR: '1' }
+      const vx = (...args: string[]): string => {
+        const r = Bun.spawnSync([process.execPath, BIN, ...args], { cwd: root, env })
+        return r.stdout.toString() + r.stderr.toString()
+      }
+      vx('lock')
+      expect(vx('run', 'two#build')).toMatch(/two#build: .*lib\/made\/x/)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)

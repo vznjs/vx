@@ -831,7 +831,13 @@ static void send(int pid) {
     }
 }
 
+/* The processes a tracer of the task's own asked for last: none we seize, between the answer and its call. */
+static int theirs_now[64];
+#define NTHEIRS ((int)(sizeof theirs_now / sizeof theirs_now[0]))
+
 static void handler(const struct notif *q) {
+  for (int i = 0; i < NTHEIRS; i++)
+    if (theirs_now[i] == (int)q->pid) return;
   u64 act[2];
   struct iovec l = {act, sizeof act}, r = {(void *)q->args[1], sizeof act};
   if (S6(NR_process_vm_readv, (int)q->pid, &l, 1, &r, 1, 0) != (long)sizeof act) return;
@@ -892,13 +898,13 @@ static void answer(u64 id, int error) {
   S3(NR_ioctl, listener, NOTIF_SEND, r);
 }
 
-/* Lets `pid` go to who asked for it, or (gone) tells them to go on. */
-static int release(int pid, int gone) {
+/* Lets `pid` go to who asked for it, with the signal it stopped for, or (gone) tells them to go on. */
+static int release(int pid, int gone, int sig) {
   int was = 0;
   for (int i = 0; i < NASKED; i++)
     if (asked[i].pid == pid) {
       if (!was && !gone) {
-        S4(NR_ptrace, PTRACE_DETACH, pid, 0, 0);
+        S4(NR_ptrace, PTRACE_DETACH, pid, 0, sig);
         for (int k = 0; k < NHELD; k++)
           if (helds[k].pid == pid && !helds[k].sent) S2(NR_tkill, pid, helds[k].sig);
         forget(pid);
@@ -910,9 +916,17 @@ static int release(int pid, int gone) {
   return was;
 }
 
+static int wanted(int pid) {
+  for (int i = 0; i < NASKED; i++)
+    if (asked[i].pid == pid) return 1;
+  return 0;
+}
+
 /* Whether the ptrace call `q` is answered later or already. */
 static int tracer(const struct notif *q) {
   int me = q->args[0] == PTRACE_TRACEME, pid = me ? (int)q->pid : (int)q->args[1];
+  static u32 last;
+  theirs_now[last++ % NTHEIRS] = pid;
   int i = 0;
   while (i < NASKED && asked[i].pid != 0) i++;
   if (i == NASKED || S4(NR_ptrace, PTRACE_INTERRUPT, pid, 0, 0) != 0) return 0;
@@ -924,10 +938,11 @@ static int tracer(const struct notif *q) {
 
 static void stopped(int pid, int status) {
   int sig = (status >> 8) & 0xff, event = status >> 16;
-  if (event == PTRACE_EVENT_STOP && release(pid, 0)) return;
+  /* An exec sets every handler back. */
+  if (event == PTRACE_EVENT_EXEC) forget(pid);
+  /* At any stop: another one takes the place of the stop we asked for. */
+  if (event != 0 && release(pid, 0, 0)) return;
   if (event == PTRACE_EVENT_EXEC) {
-    /* An exec sets every handler back. */
-    forget(pid);
     S4(NR_ptrace, PTRACE_DETACH, pid, 0, 0);
     return;
   }
@@ -940,6 +955,12 @@ static void stopped(int pid, int status) {
     return;
   }
   struct held *h = held(pid, sig);
+  if (wanted(pid)) {
+    if (h != 0 && h->sent) S4(NR_ptrace, PTRACE_SETSIGINFO, pid, 0, h->info);
+    if (h != 0) h->pid = 0;
+    release(pid, 0, sig);
+    return;
+  }
   if (h != 0 && h->sent) {
     S4(NR_ptrace, PTRACE_SETSIGINFO, pid, 0, h->info);
     h->pid = 0;
@@ -1329,7 +1350,7 @@ static void main_(int argc, char **argv, char **envp) {
           continue;
         }
         forget((int)pid);
-        release((int)pid, 1);
+        release((int)pid, 1, 0);
         if (pid != child || told) continue;
         /* The command's lines are whole before its status is: vx reads
          * the report once the shell has the status. What it left running

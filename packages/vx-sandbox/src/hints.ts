@@ -998,9 +998,10 @@ export async function othersOutputReadsNote(
   // The files the build then made lead: a resolver's guesses the host
   // never had (`server.ts`, `server.tsx` beside the `server.js` it wanted)
   // came first and hid it among 165 more (solid).
-  // Still absent as the task passed, it is a resolver's guess at a file no
-  // task writes (`build/package.json` on the way up from `build/types/`).
-  if (failed) for (const p of absent) missed.add(p)
+  // As the task passed, one absent from a folder that is there is a
+  // resolver's guess at a file no task writes (`build/package.json` on the
+  // way up from `build/types/`). With the folder absent too, nothing built it.
+  for (const p of absent) if (failed || lstatOrAbsent(path.dirname(p)) === undefined) missed.add(p)
   // `othersOutputsHint` names only an owner outside the dependsOn closure.
   const records = (paths: Set<string>) =>
     [...paths].map((p): SandboxViolation => ({

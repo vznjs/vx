@@ -603,6 +603,8 @@ export async function parseStraceViolations(
   baselines: { allowRead: readonly string[]; denyRead: readonly string[]; cwd: string },
   /** `widenedEntries` taken as the task started: no entry, no read parse. */
   widened: ReadonlyMap<string, ReadonlySet<string>> = new Map(),
+  /** The folders a read pattern had bound whole (`ReadViews.live`): what no grant names there came later. */
+  live: readonly string[] = [],
 ): Promise<SandboxViolation[]> {
   const text = typeof log === 'string' ? await Bun.file(log).text() : log.text
   if (text.length === 0) return []
@@ -671,6 +673,13 @@ export async function parseStraceViolations(
     }
     return false
   }
+
+  const cameLater = (abs: string): boolean =>
+    live.some((d) => atOrUnder(abs, d)) &&
+    !isUnderAny(abs, written) &&
+    !underGlob(abs, writeGlobs) &&
+    !made.has(abs) &&
+    lstatOrAbsent(abs)?.isFile() === true
 
   const walledReads = (args.config.walled?.reads ?? []).map((p) => toRealPath(absolutize(p)))
   const walls = args.config.walled?.walls ?? []
@@ -768,7 +777,7 @@ export async function parseStraceViolations(
   const all = args.cwd === baselines.cwd ? tracedCalls(text, args) : undefined
   for (const { syscall, rawPath, errno, dir, read, writes } of all ??
     deniedCalls(text, baselines.cwd, true)) {
-    if (read === true && widened.size === 0) continue
+    if (read === true && widened.size === 0 && live.length === 0) continue
     // A suite's log repeats a call by the thousand, each judged by sync
     // stats: a test shard's 44,788 calls held the event loop 2.9 s, and a
     // DTE worker that quiet for two heartbeats was lost (main, 2026-10-25).
@@ -830,7 +839,8 @@ export async function parseStraceViolations(
       (judgedDirs.some(([d]) => atOrUnder(path.dirname(abs), d)) || !lstatOrAbsent(abs))
     )
       continue
-    if (read === true && !undeclared(abs)) continue
+    const late = read === true && cameLater(abs)
+    if (read === true && !late && !undeclared(abs)) continue
     // A hidden path answers ENOENT, as a missing one does: a probe
     // (`./gen.sh || …`, `test -x`, a PATH walk) is a refusal only where
     // the host has the file, and the task did not make it as its own output:
@@ -856,7 +866,7 @@ export async function parseStraceViolations(
     const v: SandboxViolation =
       read === true
         ? {
-            line: `${syscall}(${said}) read under a write grant's directory, granted no read  [${shown}]`,
+            line: `${syscall}(${said}) read ${late ? 'though made since the task started' : "under a write grant's directory"}, granted no read  [${shown}]`,
             timestamp: new Date(),
             target: abs,
             path: abs,

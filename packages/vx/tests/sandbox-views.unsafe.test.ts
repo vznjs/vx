@@ -1,11 +1,21 @@
 // Linux: a read pattern over more than 100 files is shown to the task as
 // one mount per folder, not one per file (`vx-sandbox/src/views.ts`).
-import { chmodSync, existsSync, readdirSync, statSync, symlinkSync } from 'node:fs'
-import { mkdir, rm } from 'node:fs/promises'
+import {
+  chmodSync,
+  existsSync,
+  readdirSync,
+  statSync,
+  symlinkSync,
+  truncateSync,
+  utimesSync,
+} from 'node:fs'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, spyOn } from 'bun:test'
+import { dropViews, viewStage } from '@vzn/vx-sandbox/testing'
 import { type Box, makeBox } from './helpers/box.js'
-import { taskRoot } from './helpers/sandbox-fixture.js'
+import { storesHome } from '../src/util/index.js'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
 
 const available = await sandboxAvailable('sandbox view tests')
@@ -41,7 +51,7 @@ describe.skipIf(!available || process.platform !== 'linux')('many granted files'
     await Bun.write(path.join(b.dir, 'out/seen'), '')
     expect([(await run).status, during]).toEqual(['success', ['packages/app/src/m7.js']])
     // And none beside it once the task ended.
-    expect([...new Bun.Glob('*/0/m119.js').scanSync(taskRoot())]).toEqual([])
+    expect([...new Bun.Glob('**/m119.js').scanSync({ cwd: storesHome()!, dot: true })]).toEqual([])
   })
 
   // A write grant in the folder, or one link among the sources, turned the
@@ -123,6 +133,68 @@ describe.skipIf(!available || process.platform !== 'linux')('many granted files'
       expect(boundIn(line!, path.join(b.dir, 'img'))).toEqual([path.join(b.dir, 'img')])
     } finally {
       spy.mockRestore()
+    }
+  })
+
+  // The folder is shown as it is, so what lands in it is seen: said, as a
+  // file no grant names.
+  it('are not joined by one made while the task runs', async () => {
+    const b = await box(many('src', 120))
+    const run = b.task(
+      'touch out/up; until [ -e out/made ]; do sleep 0.02; done; cat src/m1.js src/late.txt || true',
+      { read: ['src/**/*.js'], write: ['out/'] },
+    )
+    for (let i = 0; i < 400 && !existsSync(path.join(b.dir, 'out/up')); i++) await Bun.sleep(20)
+    await Bun.write(path.join(b.dir, 'src/late.txt'), 'late\n')
+    await Bun.write(path.join(b.dir, 'out/made'), '')
+    const r = await run
+    expect([r.status, r.lines.length, r.lines[0]?.includes('late.txt')]).toEqual([
+      'failed',
+      1,
+      true,
+    ])
+  })
+
+  // Past 500 mounts the rest was copied, whatever its size: 383 MB a task.
+  it('of 2 MB each beside one not granted are mounted, not copied', async () => {
+    const b = await box({ ...many('img', 560, 'png'), 'img/notes.md': 'no\n' })
+    for (let i = 0; i < 560; i++) truncateSync(path.join(b.dir, `img/m${i}.png`), 2 << 20)
+    const spy = spyOn(Bun, 'spawn')
+    try {
+      const r = await b.task('ls img | wc -l', { read: ['img/**/*.png'] })
+      expect([r.status, r.out]).toEqual(['success', '560\n'])
+      const line = spy.mock.calls
+        .map((c) => JSON.stringify(c[0]))
+        .find((c) => c.includes('bwrap') && c.includes(b.dir))!
+      const args = /--args-file (\S+)/.exec(line)?.[1]
+      expect(args).toBeUndefined()
+      expect(boundIn(line, path.join(b.dir, 'img')).length).toBeGreaterThanOrEqual(528)
+    } finally {
+      spy.mockRestore()
+    }
+  }, 30_000)
+
+  // Beside the stores: `/tmp` may run no program, and nothing ever removed
+  // what a killed run left there.
+  it('are copied beside the stores, where a killed run’s are removed later', async () => {
+    const cache = await mkdtemp(path.join(os.tmpdir(), 'vx-views-home-'))
+    const before = process.env['XDG_CACHE_HOME']
+    process.env['XDG_CACHE_HOME'] = cache
+    try {
+      const old = path.join(cache, 'vx/stores/.views/vx-view-old')
+      await mkdir(old, { recursive: true })
+      utimesSync(old, 0, 0)
+      const stage = viewStage('box-test')
+      expect([path.dirname(stage), readdirSync(path.dirname(stage))]).toEqual([
+        path.dirname(old),
+        ['vx-view-box-test'],
+      ])
+      dropViews('box-test')
+      expect(readdirSync(path.dirname(stage))).toEqual([])
+    } finally {
+      if (before === undefined) delete process.env['XDG_CACHE_HOME']
+      else process.env['XDG_CACHE_HOME'] = before
+      await rm(cache, { recursive: true, force: true })
     }
   })
 })

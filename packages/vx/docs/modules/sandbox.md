@@ -509,7 +509,8 @@ export function parseStraceViolations(
   args,
   baselines,
   widened?,
-): Promise<SandboxViolation[]> // widened: `widenedEntries` at task start; none, no read parse. Judges each distinct call once and yields every 500: a worker's heartbeat is not held
+  live?, // the folders a read pattern bound whole: a file made there later is reported when read
+): Promise<SandboxViolation[]> // widened: `widenedEntries` at task start; with neither, no read parse. Judges each distinct call once and yields every 500: a worker's heartbeat is not held
 export function reportableViolations(
   violations: readonly SandboxViolation[],
   opts: {
@@ -1452,13 +1453,16 @@ line is too long. So where many entries of one folder would each be a
 mount, vx mounts one folder (2026-12-22):
 
 - `readViews` (`views.ts`): past 100 granted files, a folder that holds more
-  than 8 is one mount. Granted to its last entry, it is the folder itself.
-  Otherwise it is a folder of vx's own with copies of them (mode and time
-  kept), never hard links: a link changes the file's ctime, which read as
-  an edit while the task ran. The largest are mounted in it, not copied,
-  past 1 MiB each or 64 MiB in all. It lies outside the workspace, beside
-  the task's `TMPDIR`: in `.vx/tmp` a root's own vitest and eslint ran the
-  copies. A write grant or a link in the folder has its place in it.
+  than 8 is one mount. Granted to its last entry, it is the folder itself,
+  and a read of a file made there later is reported. Otherwise it is a
+  folder of vx's own with copies of them (a reflink where the disk has
+  them, mode and time kept), never hard links: a link changes the file's
+  ctime, which read as an edit while the task ran. The largest are
+  mounted in it, past 1 MiB each or 64 MiB in all.
+- `viewStage` (`tmp.ts`): where those folders are built, `.views` beside the
+  stores. In `.vx/tmp` a root's own vitest and eslint ran the copies, and
+  `/tmp` may be mounted noexec. A write grant or a link in the folder has
+  its place in it. A killed run's are removed after a day.
 - `punchWritePaths` with `MANY_ENTRIES` (64): a write grant in a larger
   folder keeps the folder one read-only mount under it (`wholeFirst`).
   `node_modules/.cache/x/` beside 1,800 packages took 8.2 s a task and

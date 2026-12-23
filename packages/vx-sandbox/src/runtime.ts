@@ -291,6 +291,8 @@ export async function wrapSandboxedCommand(
    * `unshown`, those no read grant shows, whose reads are judged too.
    */
   held: { dirs: string[]; globs: string[]; unshown: string[] }
+  /** Folders a read pattern had bound whole (`ReadViews.live`). */
+  live: readonly string[]
   /** Moves the output directories staged for the task back (`stagedOutputs`): once, after it ends. */
   unstage?: () => void
   /** The write grants staged (`stagedOutputs`): the task may remove these, no other grant. */
@@ -546,6 +548,22 @@ async function wrapIn(
     writeFileSync(portDialScript(tag), portDialScriptText())
     later = watchReached(tag, await portsDown(reach))
   }
+  const viewed: ReadViews =
+    process.platform === 'linux'
+      ? await readViews(
+          allowRead,
+          {
+            writes: filesystem.allowWrite,
+            masks: [...filesystem.denyRead, ...(args.config.rootWrite?.walls ?? [])],
+            laidOver: linkedWriteBinds(args.config.linkedWrites).map(([, at]) => at),
+            entries: args.config.globEntries ?? [],
+            cwd: baselines.cwd,
+          },
+          tag,
+          links,
+        )
+      : { views: [], reads: allowRead, live: [] }
+  if (viewed.views.length > 0) allowRead.splice(0, allowRead.length, ...viewed.reads)
   const grouped =
     process.platform === 'linux'
       ? ownGroupCommand(
@@ -557,7 +575,7 @@ async function wrapIn(
               : { observer }
             : args.trace,
           // A glob's directory no read grant shows is judged as a widened grant's.
-          args.tracePaths === true || globsHeld.unshown.length > 0,
+          args.tracePaths === true || globsHeld.unshown.length > 0 || viewed.live.length > 0,
         )
       : { command: taggedCommand, forwards: false, traced: false, trace: undefined }
   // The tag leads: SRT keys a record by the wrap's first 100 characters,
@@ -594,22 +612,6 @@ async function wrapIn(
       throw err
     }
   }
-  const viewed: ReadViews =
-    process.platform === 'linux'
-      ? await readViews(
-          allowRead,
-          {
-            writes: filesystem.allowWrite,
-            masks: [...filesystem.denyRead, ...(args.config.rootWrite?.walls ?? [])],
-            laidOver: linkedWriteBinds(args.config.linkedWrites).map(([, at]) => at),
-            entries: args.config.globEntries ?? [],
-            cwd: baselines.cwd,
-          },
-          tag,
-          links,
-        )
-      : { views: [], reads: allowRead }
-  if (viewed.views.length > 0) allowRead.splice(0, allowRead.length, ...viewed.reads)
   let wrapped = await wrap(
     process.platform === 'linux'
       ? literalReadPaths(customConfig)
@@ -797,6 +799,7 @@ async function wrapIn(
     baselines,
     scratch,
     held: globsHeld,
+    live: viewed.live,
     ...(staged === undefined ? {} : { unstage: staged.restore }),
     staged: staged?.dirs ?? [],
     kept,
@@ -1420,6 +1423,7 @@ async function attemptDenials(
                 args,
                 await judgedBaselines(baselines, args.config),
                 prepared.readJudged,
+                prepared.wrap.live,
               ).catch(() => [])
             : []),
           ...refused,

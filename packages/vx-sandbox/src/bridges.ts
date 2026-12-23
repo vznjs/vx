@@ -361,7 +361,9 @@ async function answers(port: number): Promise<boolean> {
         socket.destroy()
         resolve(up)
       }
-      socket.once('connect', end(true)).once('error', end(false)).once('timeout', end(false))
+      // A dial to a free port can be given that port itself, and meets itself.
+      const met = (): void => end(socket.localPort !== port)()
+      socket.once('connect', met).once('error', end(false)).once('timeout', end(false))
     })
     if (opened) return true
   }

@@ -179,4 +179,16 @@ describe.skipIf(!available || process.platform !== 'linux')("another task's outp
     )
     expect([r.status, r.lines]).toEqual(['success', []])
   })
+
+  // With a fallback the task passes, saved without the file it wanted.
+  it('are named to a task that passed before their folder was built', async () => {
+    b = await makeBox(
+      {},
+      { lib: lib("js: { exec: { command: 'true' }, outputs: { files: ['build/**'] } }") },
+    )
+    const r = await b.task('cat ../lib/build/i.js 2> /dev/null || echo none', {
+      read: ['../lib/'],
+    })
+    expect([r.status, r.said.includes('depend on lib#js')]).toEqual(['success', true])
+  })
 })

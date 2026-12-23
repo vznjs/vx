@@ -121,6 +121,45 @@ print('ended with', os.waitstatus_to_exitcode(st))
     expect([r.status, r.out]).toEqual(['success', 'ended with 5\n'])
   })
 
+  // A tracer that asked for a process as it forked waited for ever.
+  it('a debugger attaches to a program at work that has a handler', async () => {
+    const b = await box({
+      'attach.py': `import ctypes, os, signal, time
+libc = ctypes.CDLL(None, use_errno=True)
+for i in range(60):
+    pid = os.fork()
+    if pid == 0:
+        signal.signal(signal.SIGCHLD, lambda *a: None)
+        while True:
+            c = os.fork()
+            if c == 0: os._exit(0)
+            os.waitpid(c, 0)
+    time.sleep(0.002 + i % 7 / 2000)
+    if libc.ptrace(16, pid, 0, 0) != 0: raise OSError(ctypes.get_errno())
+    os.waitpid(pid, 0); os.kill(pid, 9); os.waitpid(pid, 0)
+print('attached')
+`,
+    })
+    const r = await b.task('timeout -s KILL 15 python3 attach.py', { read: ['attach.py'] })
+    expect([r.status, r.out]).toEqual(['success', 'attached\n'])
+  }, 30_000)
+
+  // A dial to a free port may be given that very port, and meets itself:
+  // a task was told a server is up that nobody had started.
+  it('a port that only the asking itself answers on is down', () => {
+    const ask = `import { portsDown } from '@vzn/vx-sandbox/testing'
+      const said = []
+      for (let i = 0; i < 20; i++) said.push(...(await portsDown([40000], new Set())))
+      console.log(said.length)`
+    const range = 'echo "40000 40001" > /proc/sys/net/ipv4/ip_local_port_range'
+    const own = '--dev-bind / / --unshare-user --unshare-net --uid 0 --gid 0 --cap-add ALL'
+    const r = Bun.spawnSync(
+      ['bwrap', ...own.split(' '), 'sh', '-c', `${range} && "$0" -e "$1"`, process.execPath, ask],
+      { cwd: import.meta.dir },
+    )
+    expect([r.stdout.toString(), r.stderr.toString()]).toEqual(['20\n', ''])
+  })
+
   // A link a pattern matched was bound as a file of its own: a bundler and
   // Node loaded one module twice, and a copy held two files.
   it('a link a pattern grants is that link', async () => {

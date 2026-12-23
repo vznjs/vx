@@ -12,7 +12,7 @@ import {
   writeFileSync,
   type Stats,
 } from 'node:fs'
-import { chmod, copyFile, utimes } from 'node:fs/promises'
+import { chmod, constants, copyFile, utimes } from 'node:fs/promises'
 import path from 'node:path'
 import { sandboxHost } from '@vzn/vx'
 import { SHELL_WORD, unquoted } from './binds.js'
@@ -29,7 +29,12 @@ export type ReadView = {
   readonly mounts: readonly string[]
 }
 
-export type ReadViews = { views: ReadView[]; reads: string[] }
+export type ReadViews = {
+  views: ReadView[]
+  reads: string[]
+  /** The host's folders shown as they are: a file made in one later is no granted one, and its read is reported. */
+  live: string[]
+}
 
 /** With no more granted files than this, each is its own mount. */
 const VIEWS_FROM = 100
@@ -37,10 +42,11 @@ const VIEWS_FROM = 100
 const VIEW_OVER = 8
 /** A larger file is mounted in its view, not copied to it. */
 const COPIED_UP_TO = 1024 * 1024
-/** What the views of one task copy at most, while a file more can still be mounted. */
+/** What the views of one task copy at most. */
 const COPIED_IN_ALL = 64 * COPIED_UP_TO
-/** bwrap's time grows by the square of its mounts. */
-const MOUNTED_AT_MOST = 500
+/** bwrap's time grows by the square of its mounts: past this one, only to keep to `COPIED_IN_ALL`. */
+const MOUNTED = 500
+const MOUNTED_AT_MOST = 2000
 
 /**
  * Many granted files of one folder as ONE mount. bwrap's time grows by the
@@ -69,7 +75,7 @@ export async function readViews(
   /** The links the wrap lays, `[target, at]`: one in a view is laid there. */
   links: ReadonlyArray<readonly [string, string]>,
 ): Promise<ReadViews> {
-  const none = { views: [], reads: [...reads] }
+  const none = { views: [], reads: [...reads], live: [] }
   if (reads.length <= VIEWS_FROM) return none
   const writes = new Set(others.writes)
   const masks = new Set(others.masks)
@@ -183,12 +189,19 @@ export async function readViews(
     let bytes = copied.reduce((sum, c) => sum + c.st.size, 0)
     let mounted = 0
     while (
-      mounted < Math.min(copied.length, MOUNTED_AT_MOST) &&
-      (copied[mounted]!.st.size > COPIED_UP_TO || bytes > COPIED_IN_ALL)
+      mounted < copied.length &&
+      (bytes > COPIED_IN_ALL
+        ? mounted < MOUNTED_AT_MOST
+        : mounted < MOUNTED && copied[mounted]!.st.size > COPIED_UP_TO)
     ) {
       const { from, st, view } = copied[mounted++]!
       view.mounts.push(from)
       bytes -= st.size
+    }
+    // Too much either way: one mount each, which bwrap refuses by name.
+    if (bytes > COPIED_IN_ALL) {
+      dropViews(tag)
+      return none
     }
     const small = copied.slice(mounted)
     for (const { stage } of views.values())
@@ -198,7 +211,7 @@ export async function readViews(
     for (let i = 0; i < small.length; i += 64)
       await Promise.all(
         small.slice(i, i + 64).map(async ({ from, to, st }) => {
-          await copyFile(from, to)
+          await copyFile(from, to, constants.COPYFILE_FICLONE)
           await chmod(to, st.mode)
           await utimes(to, st.atime, st.mtime)
         }),
@@ -207,6 +220,10 @@ export async function readViews(
     return {
       views: [...views.values()],
       reads: [...[...rest].filter((r) => !inView(r)), ...kept],
+      live: [
+        ...[...views.values()].filter((v) => v.stage === undefined).map((v) => v.at),
+        ...bound,
+      ],
     }
   } catch {
     dropViews(tag)

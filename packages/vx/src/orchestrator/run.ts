@@ -1494,7 +1494,8 @@ async function runOnBus(
       nestedDirsOf: nestedOf,
       unkeyedIgnoredOf: unkeyedIgnoredOf(
         // Asked again once a task of that project has ended: it may have
-        // written there. A project per dependency per task was 5 s of 17.
+        // written there, as one that may write anywhere has. A project per
+        // dependency per task was 5 s of 17.
         (dir) => {
           const ended = endedIn.get(dir) ?? 0
           const known = ignoredIn.get(dir)
@@ -1917,6 +1918,7 @@ async function runOnBus(
         }
         taint.settled(o)
         endedIn.set(o.node.projectDir, (endedIn.get(o.node.projectDir) ?? 0) + 1)
+        if (writesElsewhere(o.node.config.exec)) ignoredIn.clear()
         closure.settle(o)
         judgeFlaky(o)
         log.taskComplete(o.node, o)
@@ -2699,6 +2701,17 @@ async function nothingToRun(
         )}${initHint(prepared)}`
       : 'no tasks to run.'
   return { ok: false, outcomes: [], refused }
+}
+
+/** Whether a task may write outside its own project. */
+function writesElsewhere(exec: TaskNode['config']['exec']): boolean {
+  if (exec === undefined) return false
+  const allow = exec.sandbox?.allow
+  return (
+    exec.sandbox === undefined ||
+    allow?.writeRoot === true ||
+    (allow?.write ?? []).some((g) => /^(?:\/|~|\.\.(?:\/|$))/.test(path.posix.normalize(g)))
+  )
 }
 
 /** Why an `--affected` run has nothing to run, said alike by the run and its `--dry` plan. */
