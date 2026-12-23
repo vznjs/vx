@@ -79,6 +79,9 @@ function runtimeCommand(cmd: string, rel: string, name: string): string {
   return `(${c}${c.includes('#') ? '\n' : ''}) || echo "exit $?"`
 }
 
+/** Machine facts a probe sees as the shell does: keyed, `cat $HOME/v` missed on every other machine. */
+const PROBE_ENV = new Set(['HOME', 'LOGNAME', 'OLDPWD', 'PATH', 'PWD', 'SHELL', 'TMPDIR', 'USER'])
+
 /** Expands `entries` into `into`; a gap is a line in `todos`. */
 export function expandNxInputs(
   entries: readonly unknown[],
@@ -192,6 +195,10 @@ export function expandNxInputs(
         return
       }
       if (typeof o['runtime'] === 'string') {
+        // A probe sees none of the shell's own variables: `echo $API_URL`, a
+        // way to key one, printed nothing. Each it names is an env input too.
+        for (const [, name] of o['runtime'].matchAll(/\$\{?([A-Za-z_][A-Za-z0-9_]*)/g))
+          if (!PROBE_ENV.has(name!) && !into.envNames.includes(name!)) into.envNames.push(name!)
         into.runtimeCmds.push(runtimeCommand(o['runtime'], at.rel, at.name))
         return
       }

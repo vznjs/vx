@@ -43,6 +43,7 @@ export async function migrateTurbo(
   const tracked = await trackedFiles(root)
   const tsc = onceReader()
   const members = await withRootProject(root, metas)
+  const byDir = new Map(members.map((m) => [m.dir, m]))
   const mapping = await mapTurboWorkspace(root, members, {
     ownOnly: true,
     splice: (_, values) => values,
@@ -55,7 +56,7 @@ export async function migrateTurbo(
     buildInfo: (rel, command) => tscBuildInfo(tsc.read, path.join(root, rel), command),
     ownBuildInfo: (rel) => ownBuildInfo(tsc.read, path.join(root, rel)),
     tscReach: (rel, command) => {
-      const meta = members.find((m) => m.dir === path.join(root, rel))
+      const meta = byDir.get(path.join(root, rel))
       return meta === undefined ? null : undeclaredTscTodo(tsc.read, meta, members, command, root)
     },
   })

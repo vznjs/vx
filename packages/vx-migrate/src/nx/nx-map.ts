@@ -986,6 +986,25 @@ function allTargetNames(nodeMap: Readonly<Record<string, NxNode>>): string[] {
   return names
 }
 
+type MatchedNodes = Parameters<typeof matchNxProjects>[1]
+const matchedMemo = new WeakMap<object, MatchedNodes>()
+/** The graph's nodes as `matchNxProjects` reads them, once per graph. */
+function matchedNodes(nodeMap: Readonly<Record<string, NxNode>>): MatchedNodes {
+  let nodes = matchedMemo.get(nodeMap)
+  if (nodes === undefined) {
+    nodes = Object.entries(nodeMap).map(([name, n]) => ({
+      name,
+      // Every tag Nx matches, its own `npm:*` too: nxTags is what vx writes.
+      tags: Array.isArray(n?.data?.tags)
+        ? n.data.tags.filter((t): t is string => typeof t === 'string')
+        : [],
+      ...(typeof n?.data?.root === 'string' ? { root: n.data.root } : {}),
+    }))
+    matchedMemo.set(nodeMap, nodes)
+  }
+  return nodes
+}
+
 function buildTask(
   meta: PackageMeta,
   projectRel: string,
@@ -1070,18 +1089,7 @@ function buildTask(
     taskNameFor,
     (p, t) => Object.hasOwn(nodeMap[p]?.data?.targets ?? {}, t),
     todos,
-    (patterns) =>
-      matchNxProjects(
-        patterns,
-        Object.entries(nodeMap).map(([name, n]) => ({
-          name,
-          // Every tag Nx matches, its own `npm:*` too: nxTags is what vx writes.
-          tags: Array.isArray(n?.data?.tags)
-            ? n.data.tags.filter((t): t is string => typeof t === 'string')
-            : [],
-          ...(typeof n?.data?.root === 'string' ? { root: n.data.root } : {}),
-        })),
-      ),
+    (patterns) => matchNxProjects(patterns, matchedNodes(nodeMap)),
     allTargetNames(nodeMap),
     variant.name === targetName
       ? undefined
