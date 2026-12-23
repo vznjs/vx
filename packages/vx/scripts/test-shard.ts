@@ -64,6 +64,8 @@ export function testFiles(suite: Suite = 'safe', platform = false): string[] {
 // shards 57 to 84 s of work (2026-11-18). Only the safe suite has one.
 // Weighed on CI's Macs: a passing task's output is in no log, so a probe
 // PR's shards printed their JUnit file times and failed (#5330).
+// 2026-12-23: files added or grown since were weighed on Linux, times the
+// 0.58 the others took on a Mac; at the median they ran a shard past 3 min.
 const PLATFORM_TABLE = path.join(TESTS, 'platform-shard-weights.json')
 
 export function readWeights(suite: Suite = 'safe', platform = false): Record<string, number> {
