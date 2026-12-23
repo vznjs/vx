@@ -959,7 +959,18 @@ export function dte(options: DteOptions = {}) {
             afterMs = Math.max(afterMs, starts.get(sv) ?? learned.starts.get(sv) ?? 0)
           return {
             ms: p.p50DurationMs,
-            cores: p.maxCpuParallelism,
+            // The plan packs by cores alone: a light task's share of a worker's memory counts as
+            // its cores, or the plan put four of 2.5 GB on one 4 GB worker and asked for no other
+            // until that one had joined and refused them.
+            cores:
+              p.maxCpuParallelism === undefined || p.maxPeakRssBytes === undefined
+                ? p.maxCpuParallelism
+                : Math.max(
+                    p.maxCpuParallelism,
+                    Math.min(
+                      ...sizes.map((z) => Math.min(1, p.maxPeakRssBytes! / z.memory) * z.cpu),
+                    ),
+                  ),
             ...(afterMs > 0 ? { afterMs } : {}),
           }
         }
