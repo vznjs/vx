@@ -755,7 +755,8 @@ one-shot handler mid-cleanup.
    (`keyStillTrue`, item 743): the key the describe re-derived before
    the command must equal it, no input may have moved since its
    fact (`movedInput`), and no input file may have been added since
-   the listing (`described.added`, cache.md's `addedInput`), at the save and
+   the listing (`described.added`, cache.md's `addedInput`; `KeyedTasks.addedTo`
+   leaves another project's folders no command reached to `sweep`), at the save and
    quickly just before the first attempt (`MissRun.addedBefore`: a file added
    while the task waited and gone by the save; an uncached task takes it
    too, handed to `KeyedTasks.ran` for its dependants' saves, and

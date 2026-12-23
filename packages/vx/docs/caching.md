@@ -1213,7 +1213,11 @@ absent at the key, is seen too: each unlisted directory a glob reaches
 is walked for a moved ctime (up to 1,000 directories per walk; past
 that, it counts as moved), so a task that writes into an unlisted
 directory a glob reaches (an excluded `!src/gen/**`, an ignored one)
-asks git on each miss that saves. Cost: one `lstat` per input, a `readdir` per reached
+asks git on each miss that saves. A folder of another project (a
+`workspaceFiles` list like `packages/*/package.json`) is looked at once
+for every task with the same list, and again only after a command that may
+write there (`SharedLooks`); what any other writer added before a save is
+found at the run's end, which drops that entry. Cost: one `lstat` per input, a `readdir` per reached
 directory and the walk of unlisted ones on a miss that saves, and a
 `git ls-files` only when a candidate turned up; a hit runs no command
 and checks nothing. The same look runs just before a miss's first

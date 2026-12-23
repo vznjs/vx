@@ -31,6 +31,8 @@ import {
   type DirReads,
   dirReads,
   type InputListing,
+  SharedLooks,
+  throughLooks,
   listAhead,
   type Reached,
   withDirReads,
@@ -77,6 +79,9 @@ interface OwnInputs {
   /** Whether a path is one of its own outputs, which its restore or clean writes. */
   output?: (abs: string) => boolean
 }
+
+/** A task's look for an input its key did not fold; `vxOwn` names what is none (`addedInput`). */
+export type LookForAdded = (vxOwn?: (abs: string) => boolean, quick?: boolean) => string | undefined
 
 /** An input of `task` written since its key was taken. */
 export interface MovedInput {
@@ -237,6 +242,10 @@ export class KeyedTasks {
     private readonly keysFromMs: number,
     private readonly windows?: CommandWindows,
   ) {
+    if (windows !== undefined)
+      this.looks = new SharedLooks((abs, since) =>
+        windows.reachedSince(abs, since, Date.now(), true),
+      )
     let i = 0
     const projectOf: number[] = []
     for (const [id, node] of nodes) {
@@ -272,6 +281,49 @@ export class KeyedTasks {
           if (i !== undefined) this.openedAt[i] = this.opens
         }
     })
+  }
+
+  /**
+   * The input file of `args`, a task that saves here, that its key did not
+   * fold. A folder of another project is asked once for every task with the
+   * same `workspaceFiles`, and again only after a command that may write
+   * there: what any other writer adds is found at the run's end (`addedLate`).
+   */
+  addedTo(args: ExecuteArgs, added: LookForAdded, quick = false): string | undefined {
+    if (
+      this.looks === undefined ||
+      args.run.cache.discard === undefined ||
+      // `saved` keeps none of these for the end.
+      args.executor.capabilities?.remote === true
+    )
+      return added(isPlaceholder, quick)
+    const { found, skipped } = throughLooks(this.looks, args.node.projectDir, () =>
+      added(isPlaceholder, quick),
+    )
+    if (skipped) this.leftToEnd.set(args.node.id, added)
+    return found
+  }
+  private readonly looks: SharedLooks | undefined
+  private readonly leftToEnd = new Map<string, LookForAdded>()
+
+  /**
+   * The input of `saved` that a writer out of contract added to a folder
+   * `addedTo` left, before it was saved: a later one is in no bytes it kept.
+   */
+  private addedLate(saved: Saved, looks: SharedLooks, reads: DirReads): string | undefined {
+    const added = this.leftToEnd.get(saved.args.node.id)
+    if (added === undefined) return undefined
+    const { projectDir } = saved.args.node
+    const later = (abs: string): boolean =>
+      isPlaceholder(abs) || (lstatOrAbsent(abs)?.ctimeMs ?? 0) > saved.at + FS_CLOCK_TICK_MS
+    try {
+      return withDirReads(
+        reads,
+        () => throughLooks(looks, projectDir, () => added(later, false)).found,
+      )
+    } catch {
+      return projectDir
+    }
   }
 
   /** The project directories at or under `dir`: a window there may write in each. */
@@ -740,6 +792,15 @@ export class KeyedTasks {
       const file = typeof sweep === 'object' ? await sweep : sweep
       if (file !== undefined) moved.set(id, { file, sinceMs: k.atMs })
     }
+    const late = new Set<string>()
+    const looks = new SharedLooks(() => false)
+    for (const saved of this.savedHere) {
+      const { id } = saved.args.node
+      const file = moved.has(id) ? undefined : this.addedLate(saved, looks, reads)
+      if (file === undefined) continue
+      late.add(id)
+      moved.set(id, { file, sinceMs: this.keyed.get(id)?.atMs ?? this.keysFromMs })
+    }
     end()
     if (outcomes !== undefined) await this.sweepOutputs(run, log, outcomes, gone, removed)
     if (moved.size === 0) return removed
@@ -747,7 +808,7 @@ export class KeyedTasks {
     const dropped = new Map<string, string[]>()
     for (const { args, hash } of this.savedHere) {
       if (gone.has(hash)) continue
-      const hit = over.get(args.node.id)
+      const hit = late.has(args.node.id) ? args.node.id : over.get(args.node.id)
       if (hit === undefined) continue
       await discard.call(run.cache, hash).then(
         () => removed.add(args.node.id),
@@ -924,6 +985,9 @@ export class KeyedTasks {
         from = performance.now()
       }
     }
+    const looks = new SharedLooks(() => false)
+    for (const saved of saves)
+      if (this.addedLate(saved, looks, reads) !== undefined) left.add(saved.args.node.id)
     const over = left.size === 0 ? undefined : this.builtOver(left)
     const above = new Set<string>()
     const unread = (id: string): void => this.above(id).forEach((up) => above.add(up))
@@ -941,7 +1005,11 @@ export class KeyedTasks {
   /** These need no look at the end (`unmoved`). */
   settled(hashes: readonly string[]): void {
     const done = new Set(hashes)
-    this.savedHere = this.savedHere.filter((s) => !done.has(s.hash))
+    this.savedHere = this.savedHere.filter((s) => {
+      if (!done.has(s.hash)) return true
+      this.leftToEnd.delete(s.args.node.id)
+      return false
+    })
   }
 
   /** Every task that depends on `id`, transitively. */

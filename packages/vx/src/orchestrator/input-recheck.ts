@@ -128,8 +128,17 @@ export async function movedSinceKey(
       args.run.cache,
       commandFrom,
       m.policy.stability.strategy === 'mutable' ? ownRewrite : undefined,
-    )) ?? described!.added(isPlaceholder)
+    )) ?? addedInputOf(m, described!)
   )
+}
+
+/** An input file of `m`'s task, on this disk now, that `described` did not key. */
+export function addedInputOf(m: MissRun, described: Described, quick = false): string | undefined {
+  const { keyedTasks } = m.args.run
+  // Said at the run's end, a move fails no task.
+  if (keyedTasks === undefined || !m.policy.save || m.policy.stability.severity === 'error')
+    return described.added(isPlaceholder, quick)
+  return keyedTasks.addedTo(m.args, described.added, quick)
 }
 
 /** The file this process's stdout or stderr writes to, asked once. */

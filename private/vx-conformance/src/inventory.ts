@@ -119,6 +119,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'inputs-property',
     'inputs-resolution',
     'inputs-scan-reach',
+    'shared-looks',
     'key-not-derived',
     'key-portable',
     'keyed-group-config',
