@@ -61,7 +61,7 @@ import type { BranchFacts, VxPlugin } from './plugin.js'
 import { setSandboxRuntime } from '../sandbox/index.js'
 import { freezeDeep, readOnly } from './read-only.js'
 import { holdLockFiles } from './run-lock.js'
-import { type ExtraHashes, withExtraHashes } from './lockfile-claim.js'
+import { declaredOutputs, type ExtraHashes, withExtraHashes } from './lockfile-claim.js'
 
 /**
  * The workspace config with the plugin `config` stage applied — the first
@@ -359,7 +359,25 @@ function lockedDiscovery(
   const projects = lockedProjects(workspaceRoot, read.projects)
   // An `--affected` selection reads its untracked files from `git`, and the
   // run reuses it.
-  const facts: DiscoveryFacts = { git, lock, hashes: new Map() }
+  let declared: ReturnType<typeof declaredOutputs> | undefined
+  const facts: DiscoveryFacts = {
+    git,
+    lock,
+    hashes: {
+      held: new Map(),
+      built: new Map(),
+      parts: [],
+      declared: () =>
+        (declared ??= declaredOutputs(
+          workspaceRoot,
+          Object.entries(read.projects).map(([rel, p]) => [
+            path.join(workspaceRoot, rel),
+            p.name,
+            p.config,
+          ]),
+        )),
+    },
+  }
   if (read.nestedWorkspaces !== undefined)
     facts.walls = read.nestedWorkspaces.map((rel) => path.join(workspaceRoot, rel))
   discoveries.set(projects, facts)

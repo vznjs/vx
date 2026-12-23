@@ -474,7 +474,8 @@ export interface LockedFile {
   /**
    * The other files the digests read → each one's hash then (`hashExtra`).
    * Not checked by core: a `link:` directory is edited with no install,
-   * so a claimant whose extra file moved digests anew.
+   * so a claimant whose extra file moved digests anew (`lockfileClaim` does;
+   * any other claimant's run is refused until `vx lock`).
    */
   readonly extras: Readonly<Record<string, string>>
   /** The project at `projectDir`'s digest; undefined when none. Refuses for a project the lock does not list. */

@@ -2160,6 +2160,8 @@ function positives(globs: readonly string[] | undefined): readonly string[] {
 /** One task's inputs (`reads`) or outputs in one namespace, for `detectInputOverlaps`. */
 interface Side {
   node: TaskNode
+  /** Every task that reads these `globs` and takes back the same: a shared list is matched once. */
+  readers?: TaskNode[]
   globs: readonly string[]
   /** A writer's `!` entries, as `globs` are spelled: what they take whole is no output of its. */
   back?: readonly string[]
@@ -2198,7 +2200,8 @@ function detectInputOverlaps(
   const filesWriters: TaskNode[] = []
   let projectReaders = false
   let rootReaders = false
-  const memo: TakeBackMemo = { bySide: new Map(), byList: new Map(), files: new Map() }
+  const memo: TakeBackMemo = { byTask: new Map(), byList: new Map(), files: new Map() }
+  const byList = new Map<string, Side>()
   const found: Found = new Map()
   const bucket = (name: string): Side[] => {
     let list = byProject.get(name)
@@ -2239,7 +2242,15 @@ function detectInputOverlaps(
       projectReaders = true
     }
     if (inWs.length > 0) {
-      rooted.push({ node: n, globs: inWs, reads: true })
+      const list = inputs.workspaceFiles!.join('\0')
+      const same = byList.get(list)
+      if (same !== undefined) {
+        same.readers!.push(n)
+        continue
+      }
+      const side = { node: n, readers: [n], globs: inWs, reads: true }
+      byList.set(list, side)
+      rooted.push(side)
       rootReaders = true
     }
   }
@@ -2300,9 +2311,9 @@ function readsRootedOutputs(
   }
 }
 
-/** One reader of another task's output: where the reader's glob reaches it, root-relative. */
+/** The readers of another task's output through one glob list: where its globs reach it, root-relative. */
 interface Overlap {
-  reader: TaskNode
+  readers: readonly TaskNode[]
   /** The reader's input field: each is judged alone, as one may name an ignored output the other does not. */
   field: 'files' | 'workspaceFiles'
   writer: TaskNode
@@ -2316,17 +2327,25 @@ interface Overlap {
   reach: { glob: string; prefix: string; covers: string[] }[]
   /** The output's brace alternatives, each to be covered by a keying glob. */
   parts: string[]
+  /** Whether what `reader` alone takes back (its own outputs) covers the output. */
+  back: (reader: TaskNode) => boolean
   /**
    * `left`: what the reader's key would do with the writer left out of it (hash
    * the bytes), or only folded. `waits`: the writer runs after the reader.
+   * `through`: the dependency that brings the writer's key into the reader's.
    */
-  refuse: (left: 'keyed' | 'folded' | 'neither', waits: boolean) => UserError
+  refuse: (
+    reader: TaskNode,
+    left: 'keyed' | 'folded' | 'neither',
+    waits: boolean,
+    through: TaskNode | undefined,
+  ) => UserError
   /** The refusal when the reader depends on the writer unfolded, yet `glob` keys none of the output. */
-  unkeyed: (glob: string, unknown: boolean) => UserError
+  unkeyed: (reader: TaskNode, glob: string, unknown: boolean) => UserError
 }
 
-/** Each overlapped output, root-relative, and every reader of it. */
-type Found = Map<string, Overlap[]>
+/** Each overlapped output, root-relative, and what reads it, by glob list and field. */
+type Found = Map<string, Map<string, Overlap>>
 
 function isFile(p: string): boolean {
   try {
@@ -2357,43 +2376,67 @@ function refuseOverlaps(
     if (refusals === undefined) throw err
     refusals.push(err)
   }
-  const { reads, dependsOn } = dependencyReads(nodes)
-  const left = new Map<string, Overlap[]>()
+  const { dependsOn, folds, leftOut, leaving } = dependencyReads(nodes)
   // Reads of an unfolded dependency's output: they stand only where the
   // reader's glob keys the bytes, which it does not for an output git
-  // ignores unless the glob names the ignored path.
-  const decoupled = new Map<string, Overlap[]>()
-  for (const [g, list] of found) {
-    const refused = list.filter((o) => !reads(o.reader, o.writer))
-    if (refused.length > 0) left.set(g, refused)
-    if (refused.length < list.length)
-      decoupled.set(
-        g,
-        list.filter((o) => reads(o.reader, o.writer)),
-      )
+  // ignores unless the glob names the ignored path. Found from what each reader
+  // leaves out, usually nothing: every reader against every output was N².
+  const decoupled = new Map<Overlap, Set<TaskNode>>()
+  const byWriter = new Map<string, Overlap[]>()
+  if (leaving.size > 0)
+    for (const by of found.values())
+      for (const o of by.values()) {
+        const list = byWriter.get(o.writer.id)
+        if (list === undefined) byWriter.set(o.writer.id, [o])
+        else list.push(o)
+      }
+  const readersOf = new Map<Overlap['readers'], ReadonlySet<TaskNode>>()
+  const reads = (o: Overlap, reader: TaskNode): boolean => {
+    if (o.readers.length === 1) return o.readers[0] === reader
+    let set = readersOf.get(o.readers)
+    if (set === undefined) readersOf.set(o.readers, (set = new Set(o.readers)))
+    return set.has(reader)
+  }
+  for (const id of leaving) {
+    const reader = nodes.get(id)!
+    if (reader.config.inputs === undefined) continue
+    for (const w of leftOut(reader))
+      for (const o of byWriter.get(w) ?? []) {
+        if (!reads(o, reader) || o.back(reader)) continue
+        const list = decoupled.get(o)
+        if (list === undefined) decoupled.set(o, new Set([reader]))
+        else list.add(reader)
+      }
+  }
+  const refuseLeft = (o: Overlap, reader: TaskNode, left: 'keyed' | 'folded' | 'neither'): void =>
+    refuse(
+      o.refuse(reader, left, dependsOn(o.writer, reader), through(folds, reader, o.writer, nodes)),
+    )
+  /** The readers whose key folds the writer, or that do not depend on it. */
+  const leftOf = function* (o: Overlap): Generator<TaskNode> {
+    const out = decoupled.get(o)
+    for (const reader of o.readers)
+      if (reader !== o.writer && out?.has(reader) !== true && !o.back(reader)) yield reader
   }
   if (workspaceRoot === undefined) {
-    for (const list of left.values())
-      for (const o of list) refuse(o.refuse('keyed', dependsOn(o.writer, o.reader)))
+    for (const by of found.values())
+      for (const o of by.values()) for (const reader of leftOf(o)) refuseLeft(o, reader, 'keyed')
     return
   }
-  const globs = new Set([...left.keys(), ...decoupled.keys()])
-  const asks = [...globs].flatMap((g) => ignoreProbes(g) ?? [])
+  const asks = [...found.keys()].flatMap((g) => ignoreProbes(g) ?? [])
   const prefixes = new Set<string>()
-  for (const [g, list] of left) {
-    for (const o of list) for (const p of o.prefixes) if (p !== '') prefixes.add(p).add(`${p}/`)
-    // The output's own folders: `packages/*/dist/**` spells an ignored one too.
-    if (list.some((o) => o.reach.some((r) => wildFolder(r.glob))))
-      for (const d of literalFolders(g)) prefixes.add(d).add(`${d}/`)
-  }
-  for (const list of decoupled.values()) {
-    for (const o of list) {
-      for (const { prefix: p } of o.reach) if (p !== '') prefixes.add(p).add(`${p}/`)
+  for (const [g, by] of found) {
+    let wild = false
+    for (const o of by.values()) {
+      for (const p of o.prefixes) if (p !== '') prefixes.add(p).add(`${p}/`)
+      wild ||= o.reach.some((r) => wildFolder(r.glob))
     }
+    // The output's own folders: `packages/*/dist/**` spells an ignored one too.
+    if (wild) for (const d of literalFolders(g)) prefixes.add(d).add(`${d}/`)
   }
   const ignored = checkIgnoreSync(workspaceRoot, [...asks.flatMap((a) => a.paths), ...prefixes])
   let listed: string[] | null | undefined
-  const pass = wholeIgnored(globs, ignored, (g) => {
+  const pass = wholeIgnored(new Set(found.keys()), ignored, (g) => {
     listed ??= listedSync(workspaceRoot, [...new Set(asks.flatMap((a) => (a.deep ? [a.dir] : [])))])
     return listed === null || listed.some((f) => taskGlob(g).match(f))
   })
@@ -2412,31 +2455,32 @@ function refuseOverlaps(
       o.reach.some((r) => named(r.prefix) && r.covers.includes(part))
     return blind === undefined || o.parts.every(keyed) ? undefined : blind.glob
   }
-  for (const [g, list] of left) {
+  for (const [g, by] of found) {
     // A literal folder after a wildcard (`packages/*/dist/**`) asks for an ignored
     // output by name as `packages/a/dist/**` does; `**/*` only happens on it.
     const hidden = literalFolders(g)
       .filter(named)
       .map((d) => d.slice(d.lastIndexOf('/') + 1))
-    // A reader whose key folds the writer needs none of its bytes.
-    const spelled = (o: Overlap): boolean =>
-      !dependsOn(o.reader, o.writer) &&
-      o.reach.some((r) => afterWildcard(r.glob).some((seg) => hidden.includes(seg)))
-    for (const o of list) {
-      if (!pass.has(g) || o.prefixes.some(named) || (hidden.length > 0 && spelled(o)))
-        refuse(
-          o.refuse(
-            // What leaving the writer out of the key, or folding it, would do.
-            blindOf(g, o) === undefined ? 'keyed' : pass.has(g) ? 'folded' : 'neither',
-            dependsOn(o.writer, o.reader),
-          ),
-        )
+    for (const o of by.values()) {
+      const reached = !pass.has(g) || o.prefixes.some(named)
+      const spelled =
+        hidden.length > 0 &&
+        o.reach.some((r) => afterWildcard(r.glob).some((seg) => hidden.includes(seg)))
+      if (!reached && !spelled) continue
+      // What leaving the writer out of the key, or folding it, would do.
+      const left = blindOf(g, o) === undefined ? 'keyed' : pass.has(g) ? 'folded' : 'neither'
+      for (const reader of leftOf(o))
+        // A reader whose key folds the writer needs none of its bytes.
+        if (reached || !dependsOn(reader, o.writer)) refuseLeft(o, reader, left)
     }
   }
-  for (const [g, list] of decoupled)
-    for (const o of list) {
+  for (const [g, by] of found)
+    for (const o of by.values()) {
+      const readers = decoupled.get(o)
+      if (readers === undefined) continue
       const blind = blindOf(g, o)
-      if (blind !== undefined) refuse(o.unkeyed(blind, !pass.has(g)))
+      if (blind === undefined) continue
+      for (const reader of readers) refuse(o.unkeyed(reader, blind, !pass.has(g)))
     }
 }
 
@@ -2480,39 +2524,118 @@ function wildFolder(glob: string): boolean {
 }
 
 /**
- * Whether the writer is in the reader's `dependsOn` closure and not its folded
- * closure. Each closure walked once per reader.
+ * The tasks with a dependency somewhere below them that a key on the way leaves
+ * out: only they can depend on a task their own key does not fold.
  */
-function dependencyReads(
+export function leavingTasks(
   nodes: ReadonlyMap<string, TaskNode>,
-): Record<'reads' | 'dependsOn', (reader: TaskNode, writer: TaskNode) => boolean> {
-  const nodeOf = (id: string): TaskNode => nodes.get(id)!
-  const deps = new Map<string, Set<string>>()
-  const folded = new Map<string, Set<string>>()
-  const closure = (
-    memo: Map<string, Set<string>>,
-    root: TaskNode,
-    next: (n: TaskNode) => Iterable<TaskNode>,
-  ): Set<string> => {
-    let out = memo.get(root.id)
-    if (out !== undefined) return out
-    out = new Set()
-    const stack = [...next(root)]
-    while (stack.length > 0) {
-      const n = stack.pop()!
-      if (out.has(n.id)) continue
-      out.add(n.id)
-      stack.push(...next(n))
+  folded: (id: string) => readonly string[],
+): Set<string> {
+  const leaving = new Set<string>()
+  const above = new Map<string, string[]>()
+  for (const n of nodes.values()) {
+    const ups = new Set(folded(n.id))
+    for (const d of n.deps) {
+      if (!ups.has(d)) leaving.add(n.id)
+      const list = above.get(d)
+      if (list === undefined) above.set(d, [n.id])
+      else list.push(n.id)
     }
-    memo.set(root.id, out)
+  }
+  for (const id of leaving) for (const up of above.get(id) ?? []) leaving.add(up)
+  return leaving
+}
+
+/** Entries of kept closures: a reader's whole closure, one for each, was 3.9 GB at 9,600 packages. */
+const CLOSURES_KEPT = 1_000_000
+
+/** Whether one task reaches another along `next`, itself left out. */
+function reachability(
+  nodes: ReadonlyMap<string, TaskNode>,
+  next: (id: string) => readonly string[],
+): { reaches: (from: string, to: string) => boolean; closure: (from: string) => Set<string> } {
+  const kept = new Map<string, Set<string>>()
+  let size = 0
+  const asked = new Map<string, number>()
+  /** Nearest first, stopped at `to`, which is usually a direct dependency. */
+  const walk = (from: string, to?: string): Set<string> => {
+    const seen = new Set<string>()
+    const queue = [from]
+    for (let i = 0; i < queue.length; i++)
+      for (const d of next(queue[i]!)) {
+        if (seen.has(d) || !nodes.has(d)) continue
+        seen.add(d)
+        if (d === to) return seen
+        queue.push(d)
+      }
+    return seen
+  }
+  const closure = (from: string): Set<string> => {
+    let out = kept.get(from)
+    if (out === undefined) {
+      out = walk(from)
+      if ((size += out.size) > CLOSURES_KEPT) {
+        kept.clear()
+        size = out.size
+      }
+      kept.set(from, out)
+    }
     return out
   }
-  const dependsOn = (reader: TaskNode, writer: TaskNode): boolean =>
-    closure(deps, reader, (n) => n.deps.flatMap((d) => nodes.get(d) ?? [])).has(writer.id)
-  const reads = (reader: TaskNode, writer: TaskNode): boolean =>
-    dependsOn(reader, writer) &&
-    !closure(folded, reader, (n) => foldedDeps(n, nodeOf).map((c) => c.node)).has(writer.id)
-  return { reads, dependsOn }
+  return {
+    closure,
+    reaches: (from, to) => {
+      const times = asked.get(from) ?? 0
+      asked.set(from, times + 1)
+      // One task that reads every package's output asks once for each.
+      return (times < 2 ? walk(from, to) : closure(from)).has(to)
+    },
+  }
+}
+
+interface DependencyReads {
+  /** The writer is in the reader's `dependsOn` closure. */
+  dependsOn: (reader: TaskNode, writer: TaskNode) => boolean
+  /** The reader's key folds the writer's. */
+  folds: (reader: TaskNode, writer: TaskNode) => boolean
+  /** The tasks below the reader its key does not fold. */
+  leftOut: (reader: TaskNode) => string[]
+  /** `leavingTasks`: every other task's `leftOut` is empty. */
+  leaving: ReadonlySet<string>
+}
+
+function dependencyReads(nodes: ReadonlyMap<string, TaskNode>): DependencyReads {
+  const folded = new Map<string, readonly string[]>()
+  const foldedOf = (id: string): readonly string[] => {
+    let ups = folded.get(id)
+    if (ups === undefined)
+      folded.set(id, (ups = foldedDeps(nodes.get(id)!, (d) => nodes.get(d)!).map((c) => c.node.id)))
+    return ups
+  }
+  const all = reachability(nodes, (id) => nodes.get(id)!.deps)
+  const keyed = reachability(nodes, foldedOf)
+  return {
+    dependsOn: (reader, writer) => all.reaches(reader.id, writer.id),
+    folds: (reader, writer) => keyed.reaches(reader.id, writer.id),
+    leftOut: (reader) => {
+      const seen = keyed.closure(reader.id)
+      return [...all.closure(reader.id)].filter((id) => !seen.has(id))
+    },
+    leaving: leavingTasks(nodes, foldedOf),
+  }
+}
+
+/** The dependency other than the writer itself that brings the writer's key into the reader's. */
+function through(
+  folds: DependencyReads['folds'],
+  reader: TaskNode,
+  writer: TaskNode,
+  nodes: ReadonlyMap<string, TaskNode>,
+): TaskNode | undefined {
+  if (!folds(reader, writer)) return undefined
+  return foldedDeps(reader, (id) => nodes.get(id)!)
+    .map((c) => c.node)
+    .find((n) => n !== writer && folds(n, writer))
 }
 
 /**
@@ -2524,38 +2647,52 @@ interface TakeBack {
   verdicts: Map<string, boolean>
 }
 type TakeBackMemo = {
-  bySide: Map<Side, TakeBack>
+  /** A task's own take-backs per field, and those its outputs hand back with a `!`. */
+  byTask: Map<TaskNode, Map<string, { all: TakeBack; shared: TakeBack; handedBack: string[] }>>
   byList: Map<string, TakeBack>
   /** Whether a path is a file, stated once per build: every writer glob asks again. */
   files: Map<string, boolean>
 }
 
+/**
+ * Whether a reader's key reads nothing of the output `go`: its `!` entries and,
+ * unless `sharedOnly`, its own outputs take it back.
+ */
 function takenBack(
   memo: TakeBackMemo,
-  reader: Side,
+  reader: TaskNode,
+  /** The reader's project as rebased globs spell it, with its `/`. */
+  at: string,
   field: 'files' | 'workspaceFiles',
   go: string,
+  /** What the reader reads, spelled as `go` is. */
+  reads: readonly string[],
+  sharedOnly = false,
 ): boolean {
-  let tb = memo.bySide.get(reader)
-  if (tb === undefined) {
-    const inputs = reader.node.config.inputs!
-    const declaredOutputs = reader.node.config.outputs
-    // A reader rebased to the root speaks in its project's terms.
-    const at = reader.at === undefined || reader.at === '' ? '' : `${reader.at}/`
-    // What the reader's key never reads: its `!` entries and its own outputs.
-    const list = [
-      ...splitNegations(field === 'files' ? inputs.files : (inputs.workspaceFiles ?? [])).negative,
-      ...splitNegations(
-        field === 'files'
-          ? (declaredOutputs?.files ?? [])
-          : (declaredOutputs?.workspaceFiles ?? []),
-      ).positive,
-    ].map((g) => at + g)
-    const key = list.join('\0')
-    tb = memo.byList.get(key)
-    if (tb === undefined) memo.byList.set(key, (tb = { list, verdicts: new Map() }))
-    memo.bySide.set(reader, tb)
+  let byField = memo.byTask.get(reader)
+  if (byField === undefined) memo.byTask.set(reader, (byField = new Map()))
+  let own = byField.get(field + at)
+  if (own === undefined) {
+    const backOf = (list: readonly string[]): TakeBack => {
+      const rebased = at === '' ? [...list] : list.map((g) => at + g)
+      const key = rebased.join('\0')
+      let tb = memo.byList.get(key)
+      if (tb === undefined) memo.byList.set(key, (tb = { list: rebased, verdicts: new Map() }))
+      return tb
+    }
+    const outputs = splitNegations(reader.config.outputs?.[field] ?? [])
+    const { negative } = splitNegations(reader.config.inputs![field] ?? [])
+    own = {
+      all: backOf([...negative, ...outputs.positive]),
+      shared: backOf(negative),
+      handedBack: outputs.negative.map((g) => at + g),
+    }
+    byField.set(field + at, own)
   }
+  // What its own outputs take back with a `!` stays an input (cache/inputs.ts).
+  const handed = (n: string): boolean =>
+    outputsOverlap(n, go) && reads.some((r) => outputsOverlap(r, n))
+  const tb = sharedOnly || own.handedBack.some(handed) ? own.shared : own.all
   let verdict = tb.verdicts.get(go)
   if (verdict === undefined) tb.verdicts.set(go, (verdict = outputTakenBack(go, tb.list)))
   return verdict
@@ -2583,8 +2720,10 @@ function readsOutputs(
   y: Side,
   field: 'files' | 'workspaceFiles',
 ): void {
-  if (x.reads === y.reads || x.node === y.node) return
+  if (x.reads === y.reads) return
   const [reader, writer] = x.reads ? [x, y] : [y, x]
+  const readers = reader.readers ?? [reader.node]
+  if (readers.length === 1 && reader.node === writer.node) return
   const at = reader.at === undefined || reader.at === '' ? '' : `${reader.at}/`
   const readerAt = reader.anchor === undefined || reader.anchor === '' ? '' : `${reader.anchor}/`
   // Each output alternative on its own: `{dist,zz}` with only `dist` ignored is
@@ -2594,12 +2733,17 @@ function readsOutputs(
   )) {
     const rooted =
       writer.anchor === undefined || writer.anchor === '' ? go : `${writer.anchor}/${go}`
-    let list = found.get(rooted)
-    if (list?.some((o) => o.reader === reader.node && o.field === field) === true) continue
+    // One record a reader, field and writer: of two tasks with this same output,
+    // the reader may depend on the first alone, or be it.
+    const who = `${field}\0${reader.node.id}\0${writer.node.id}`
+    let by = found.get(rooted)
+    if (by?.has(who) === true) continue
     // The part of the output in the reader's folder: `*/src/gen` is the reader's
     // `src/gen`, which its `!src/gen` takes back.
     const mine = at === '' ? go : outputWithin(go, reader.rel!, reader.at!)
-    if (takenBack(memo, reader, field, mine)) continue
+    // Readers of one list differ by their own outputs alone: asked of each only
+    // where the overlap may stand.
+    if (takenBack(memo, reader.node, at, field, mine, reader.globs, readers.length > 1)) continue
     // `outputsOverlap` reads a literal as a folder an output may write in:
     // `tsconfig.json` met `**\/dist`. A literal that is a file in the
     // reader's own project meets an output only where the output covers it.
@@ -2633,12 +2777,13 @@ function readsOutputs(
       const out = at !== '' && mine.startsWith(at) ? mine.slice(at.length) : mine
       // `!out` that takes back the whole entry is refused in turn: name only
       // the other way out.
-      const exclude = outputTakenBack(gi.slice(at.length), [out])
-        ? undefined
-        : `add ${JSON.stringify(`!${out}`)} to ${reader.node.id}'s inputs.${field}`
-      if (list === undefined) found.set(rooted, (list = []))
-      list.push({
-        reader: reader.node,
+      const exclude = (r: string): string | undefined =>
+        outputTakenBack(gi.slice(at.length), [out])
+          ? undefined
+          : `add ${JSON.stringify(`!${out}`)} to ${r}'s inputs.${field}`
+      if (by === undefined) found.set(rooted, (by = new Map()))
+      by.set(who, {
+        readers,
         field,
         writer: writer.node,
         // Every glob that reaches it: `['**/*.js', 'dist/**']` names the
@@ -2652,54 +2797,63 @@ function readsOutputs(
           })),
         ),
         parts: mineParts,
-        refuse: (left, waits) => {
-          const [r, w] = [reader.node.id, writer.node.id]
+        back: (task) => readers.length > 1 && takenBack(memo, task, at, field, mine, reader.globs),
+        refuse: (task, left, waits, via) => {
+          const [r, w] = [task.id, writer.node.id]
           const reads = reader.globs.flatMap(alternativesOf)
           const whole = mineParts.every((m) => outputTakenBack(m, reads))
           const leave =
             left !== 'keyed'
               ? undefined
-              : `leave ${reader.node.deps.includes(w) ? w : 'it'} out of ${r}'s inputs.tasks` +
+              : `leave ${task.deps.includes(w) ? w : 'it'} out of ${r}'s inputs.tasks` +
                 // A key that hashes only some of those bytes replays the others stale.
                 (whole ? '' : ` and name every file it reads there in its inputs.${field}`) +
                 ', so its key hashes those bytes instead'
-          const other = reader.node.deps.includes(w)
-            ? leave
-            : waits
+          const other =
+            // Left out, the writer's key still comes in through that dependency.
+            via !== undefined
               ? undefined
-              : leave !== undefined
-                ? `depend on ${w} and ${leave}`
-                : left === 'folded'
-                  ? `depend on ${w}`
-                  : undefined
-          const fixes = [exclude, other].filter((f) => f !== undefined)
+              : task.deps.includes(w)
+                ? leave
+                : waits
+                  ? undefined
+                  : leave !== undefined
+                    ? `depend on ${w} and ${leave}`
+                    : left === 'folded'
+                      ? `depend on ${w}`
+                      : undefined
+          const fixes = [exclude(r), other].filter((f) => f !== undefined)
+          const drop =
+            via === undefined
+              ? 'drop that entry'
+              : `drop that entry, as ${r}'s key already covers those files through ${via.id}`
           return new UserError(
             `${r} reads ${JSON.stringify(gi.slice(at.length))} in inputs.${field}, which matches ` +
               `${w}'s output ${shown} — ` +
               // "or depend on it" told a task that already did to do it.
-              (reader.node.deps.includes(w)
+              (task.deps.includes(w)
                 ? `it depends on ${w}, whose key its own already includes. `
                 : waits
                   ? `${w} waits for it, so it reads what the run before wrote. `
                   : `a task's key must not read the outputs of a task it does not depend on, or whose key it already includes. `) +
-              `Exclude it: ${fixes.length > 0 ? fixes.join(', or ') : 'drop that entry'}.`,
+              `Exclude it: ${fixes.length > 0 ? fixes.join(', or ') : drop}.`,
             'VX_E_INPUT_IS_OUTPUT',
           )
         },
-        unkeyed: (glob, unknown) => {
+        unkeyed: (task, glob, unknown) => {
           const fixes = [
             // A name with no folder of its own (`**/*.gen.ts`) is walked nowhere: only folding keys it.
             // Nor one git may ignore unasked: no glob keys it, named or not.
             ...(unknown || rootless(staticPrefix(out)) === ''
               ? []
-              : [`add ${JSON.stringify(out)} to ${reader.node.id}'s inputs.${field}`]),
+              : [`add ${JSON.stringify(out)} to ${task.id}'s inputs.${field}`]),
             // inputs.tasks names direct dependencies only.
-            reader.node.deps.includes(writer.node.id)
+            task.deps.includes(writer.node.id)
               ? `fold ${writer.node.id} into its inputs.tasks`
               : `fold the dependency it reaches ${writer.node.id} through into its inputs.tasks`,
           ]
           return new UserError(
-            `${reader.node.id} reads ${JSON.stringify(glob.slice(at.length))} in inputs.${field}, which matches ` +
+            `${task.id} reads ${JSON.stringify(glob.slice(at.length))} in inputs.${field}, which matches ` +
               `${writer.node.id}'s output ${shown} — ` +
               (unknown
                 ? 'git may ignore that output (vx cannot ask git about a wildcard folder) and a glob keys '

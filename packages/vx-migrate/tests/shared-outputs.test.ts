@@ -505,6 +505,34 @@ describe('excludeSiblingOutputs — no key reads a sibling output (X-54)', () =>
 })
 
 describe('excludeWorkspaceOutputs — workspace inputs against every output (X-54)', () => {
+  // Turbo's `globalDependencies` gives every task one list, and `.env*` may name
+  // any folder: per task it was matched against every output again (28 s of a
+  // `vx lock` at 4,800 packages). Each reader still gets its own answer.
+  it('matches a list many tasks share once, and answers each task by itself', () => {
+    const N = 3_000
+    const projects = Array.from({ length: N }, (_, i) => ({
+      name: `p${i}`,
+      dir: `/w/packages/p${i}`,
+      tasks: [
+        reader('test', ['src/**'], ['.env*', 'packages/p1/gen/*']),
+        task('build', ['dist/**']),
+      ],
+    }))
+    const gen = task('gen', ['gen/**'])
+    ;(gen.task!['inputs'] as Record<string, unknown>)['workspaceFiles'] = [
+      '.env*',
+      'packages/p1/gen/*',
+    ]
+    projects[1]!.tasks.push(gen)
+    const before = process.cpuUsage()
+    excludeWorkspaceOutputs('/w', projects)
+    const { user, system } = process.cpuUsage(before)
+    expect((user + system) / 1e6).toBeLessThan(8)
+    for (const p of projects) expect(inputsOf(p.tasks[0]!)).toBeUndefined()
+    // The writer reads its own output through the same list: left alone.
+    expect(inputsOf(gen)?.['workspaceFiles']).toEqual(['.env*', 'packages/p1/gen/*'])
+  }, 60_000)
+
   it('takes back workspace and rebased project outputs, skips its own', () => {
     const gen: GeneratedTask = {
       name: 'gen',

@@ -36,6 +36,7 @@ describe('unprovidedBareImports', () => {
       import z from 'nope-pkg'
       import rel from './preset.js'
       import type { T } from 'types-only-pkg'
+      void [a, sub, p, q, fs, os, Database, defineProject, x, y, z, rel]
     `
     // Found from a nested directory too: the walk climbs.
     const from = path.join(dir, 'packages', 'app')
@@ -57,6 +58,7 @@ describe('unprovidedBareImports', () => {
     const src = `
       import a from '@acme/present'
       import b from '@acme/missing'
+      void [a, b]
     `
     expect(unprovidedBareImports(src, dir, 'ts')).toEqual(['@acme/missing'])
   })
@@ -240,6 +242,23 @@ describe('unprovidedBareImports', () => {
   it('a RELATIVE specifier resolves by path, never as a package, beside one that is', () => {
     const src = `import a from './helper.mjs'\nimport b from 'nope-pkg'`
     expect(unprovidedBareImports(src, dir, 'js')).toEqual(['nope-pkg'])
+  })
+
+  it('below a node_modules, an import the source can do without is not listed', async () => {
+    // Bun installs nothing by itself there. A linked preset with an optional
+    // package or a type from `@types` stopped every command.
+    const src = `
+      import { T } from 'types-only-pkg'
+      const a = await import('optional-dyn').catch(() => null)
+      const b = () => { try { return require('optional-cjs') } catch {} }
+      export const c: T = { a, b }
+    `
+    const all = ['types-only-pkg', 'optional-dyn', 'optional-cjs']
+    expect(unprovidedBareImports(src, dir, 'ts').sort()).toEqual(all.sort())
+    await mkdir(path.join(dir, 'node_modules'))
+    expect(unprovidedBareImports(src, dir, 'ts')).toEqual([])
+    // CONTROL: one it runs with is.
+    expect(unprovidedBareImports(`${src}import 'nope-pkg'\n`, dir, 'ts')).toEqual(['nope-pkg'])
   })
 
   it('is empty for unparseable source even when it names a package: the syntax error is the report', () => {

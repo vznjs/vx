@@ -675,6 +675,28 @@ export class KeyedTasks {
       )
       return removed
     }
+    // A dependency folder a task of the run built, read by one whose key took
+    // its files because it does not depend on that task.
+    const gone = new Set<string>()
+    const rebuilt = (await watch?.movedBuilt(this.savedHere.map(({ args }) => args.node))) ?? []
+    if (rebuilt.length > 0) {
+      const over = this.builtOver(rebuilt)
+      for (const id of rebuilt) over.set(id, id)
+      const ids: string[] = []
+      for (const { args, hash } of this.savedHere) {
+        if (!over.has(args.node.id)) continue
+        gone.add(hash)
+        ids.push(args.node.id)
+        await discard.call(run.cache, hash).then(
+          () => removed.add(args.node.id),
+          () => {},
+        )
+      }
+      warnOf(log)(
+        `[vx] a dependency folder another task builds changed during the run` +
+          ` — the results stand, but the entries of ${firstThree(ids)} are dropped: their keys do not name the files they were built against`,
+      )
+    }
     const end = span('upstream inputs sweep')
     const under = new Set<string>()
     const stack: string[] = []
@@ -689,7 +711,6 @@ export class KeyedTasks {
     // A probe's answer is taken once a run: one that moves by the end (a tool
     // upgraded from another terminal) may have built any entry whose key
     // took the old answer, its own or a folded task's.
-    const gone = new Set<string>()
     if (probesMoved !== undefined) {
       const askers = new Set(under)
       for (const { args } of this.savedHere) askers.add(args.node.id)
@@ -700,7 +721,7 @@ export class KeyedTasks {
         for (const { args, hash } of this.savedHere) {
           const id = args.node.id
           const hit = probed.has(id) ? id : over.get(id)
-          if (hit === undefined) continue
+          if (hit === undefined || gone.has(hash)) continue
           gone.add(hash)
           await discard.call(run.cache, hash).then(
             () => removed.add(id),

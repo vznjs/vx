@@ -20,6 +20,15 @@ export type TaskNameFor = (project: string, target: string, configuration: strin
  */
 type HasTarget = (project: string, target: string) => boolean
 
+interface MatchedNode {
+  readonly name: string
+  readonly tags: readonly string[]
+  readonly root?: string
+}
+
+/** Each list's names: asked per `projects` entry, of one list per graph. */
+const namesMemo = new WeakMap<readonly MatchedNode[], ReadonlySet<string>>()
+
 /**
  * The graph nodes a `projects` list names, ported from Nx's
  * `findMatchingProjects` (nx 23.2): a `name:`, `tag:` or `directory:`
@@ -33,14 +42,11 @@ type HasTarget = (project: string, target: string) => boolean
  */
 export function matchNxProjects(
   patterns: readonly string[],
-  nodes: ReadonlyArray<{
-    readonly name: string
-    readonly tags: readonly string[]
-    readonly root?: string
-  }>,
+  nodes: readonly MatchedNode[],
 ): string[] {
   if (patterns.every((p) => p.length === 0)) return []
-  const byName = new Map(nodes.map((n) => [n.name, n]))
+  let byName = namesMemo.get(nodes)
+  if (byName === undefined) namesMemo.set(nodes, (byName = new Set(nodes.map((n) => n.name))))
   const glob = (p: string, s: string): boolean => s === p || new Bun.Glob(p).match(s)
   const out = new Set<string>()
   const list = patterns[0]!.startsWith('!') ? ['*', ...patterns] : patterns

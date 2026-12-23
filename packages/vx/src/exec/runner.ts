@@ -19,6 +19,7 @@ import {
   RawUtf8Decoder,
   statOrAbsent,
   type SecretMask,
+  noteTaskStart,
 } from '../util/index.js'
 import {
   type Child,
@@ -1014,6 +1015,7 @@ export function runPersistent(opts: PersistentOptions): PersistentSpawn {
   const readyFrom = opts.readyWhen !== undefined ? new RegExp(opts.readyWhen, 'g') : undefined
 
   let child: ReturnType<typeof Bun.spawn>
+  noteTaskStart()
   const pipes = new TaskPipes(opts.terminal, true)
   const restoreModes = opts.terminal === true ? keepTerminalModes() : undefined
   // What the server starts carries it: a stop finds what left its group
@@ -1429,6 +1431,7 @@ export async function runCommand(opts: RunOptions): Promise<RunResult> {
     opts.terminal === true ? undefined : spareScript(opts.cwd, env, execWrap(fullCommand))
   const spare = script === undefined ? undefined : takeSpare()
   const onSpare = spare === undefined ? undefined : await runOnSpare(spare, script!)
+  noteTaskStart()
   const pipes = onSpare === undefined ? new TaskPipes(opts.terminal) : spare!.pipes
   const restoreModes = opts.terminal === true ? keepTerminalModes() : undefined
   if (onSpare !== undefined) proc = onSpare as unknown as Child

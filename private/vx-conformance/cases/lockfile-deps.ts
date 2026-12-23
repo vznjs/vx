@@ -601,6 +601,60 @@ export default [
   }),
 
   defineCase({
+    id: 'cache/file-dir-dependency-built-by-a-task-is-saved',
+    category: 'cache',
+    kind: 'efficiency',
+    title: 'A run that builds a local directory dependency saves its results',
+    why: 'A Rust or codegen package often writes the folder another package depends on with `file:`. The task that uses it waits for the task that builds it, so its key already says what the folder is built from. A tool that takes the folder’s own files for a changed install throws the results away, and a fresh CI machine never gets a hit.',
+    from: ['extra-moved-mid-run'],
+    needs: ['package-manager'],
+    workspace: {
+      projects: {
+        gen: {
+          tasks: {
+            build: {
+              command: 'cp src/a.txt pkg/out.txt',
+              inputs: ['src/**'],
+              outputs: ['pkg/out.txt'],
+            },
+          },
+          files: {
+            '.gitignore': 'pkg/out.txt\n',
+            'src/a.txt': 'a\n',
+            'pkg/package.json': JSON.stringify({ name: 'dep', version: '1.0.0' }),
+          },
+        },
+        web: {
+          tasks: {
+            build: {
+              command: 'mkdir -p dist && cat ../gen/pkg/out.txt src/a.txt > dist/out.txt',
+              dependsOn: ['gen#build'],
+              inputs: ['src/**'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: {
+            'package.json': manifest('web', { dep: 'file:../gen/pkg' }),
+            'src/a.txt': 'web\n',
+          },
+        },
+        other: reader('other', {}, 'cat src/a.txt'),
+      },
+    },
+    steps: [
+      { run: 'build', expect: { exit: 0, files: { [out('web')]: 'a\nweb\n' } } },
+      {
+        run: 'build',
+        expect: {
+          exit: 0,
+          notRan: ['gen#build', 'web#build', 'other#build'],
+          files: { [out('web')]: 'a\nweb\n' },
+        },
+      },
+    ],
+  }),
+
+  defineCase({
     id: 'inputs/file-dir-dependency-own-node-modules-ignored',
     category: 'inputs',
     kind: 'efficiency',

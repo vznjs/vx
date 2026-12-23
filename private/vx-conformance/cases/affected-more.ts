@@ -558,6 +558,41 @@ export default [
     ],
   }),
 
+  defineCase({
+    id: 'affected/workspace-glob-takes-in-nested-project',
+    category: 'affected',
+    kind: 'correctness',
+    title: 'A wider workspace glob that makes a nested package a project selects the one around it',
+    why: 'The nested package’s files were there before, and the project around it read them. Once the workspace list takes the package in, those files are its own and the outer project reads less. No file in either one changed, so a tool that looks only at changed files skips the outer project though its inputs shrank.',
+    from: ['affected-discover-stage'],
+    needs: ['affected'],
+    workspace: {
+      projects: {
+        a: {
+          tasks: { test: ALL_FILES },
+          files: {
+            'own.txt': 'a\n',
+            'sub/data.txt': 'data\n',
+            'sub/package.json': manifest('sub'),
+          },
+        },
+        b: { tasks: { test: ALL_FILES }, files: { 'own.txt': 'b\n' } },
+      },
+    },
+    steps: [
+      {
+        write: { 'package.json': rootManifest(['packages/a', 'packages/b', 'packages/a/sub']) },
+      },
+      { install: true },
+      { commit: 'take sub in' },
+      {
+        affected: 'test',
+        base: 'HEAD~1',
+        expect: { exit: 0, ran: ['a#test'], notRan: ['b#test'] },
+      },
+    ],
+  }),
+
   // --- Bases that are no plain commit ---
 
   defineCase({

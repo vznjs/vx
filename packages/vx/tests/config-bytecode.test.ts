@@ -397,6 +397,48 @@ describe('workspace config bytecode', () => {
     TIMEOUT,
   )
 
+  // Each answers another way in a bundle built as a browser's or an import's.
+  const LOOKS: Array<[string, Record<string, string>, string, string]> = [
+    ['process.browser', {}, "process.browser ? 'browser' : 'node'", 'node'],
+    [
+      'the `require` build of a package a CommonJS one loads',
+      {
+        'dual/package.json': JSON.stringify({
+          name: 'dual',
+          exports: { import: './esm.mjs', require: './cjs.cjs' },
+        }),
+        'dual/esm.mjs': "export default 'import'\n",
+        'dual/cjs.cjs': "module.exports = 'require'\n",
+        'user/package.json': JSON.stringify({ name: 'user', main: 'index.js' }),
+        'user/index.js': "const d = require('dual')\nmodule.exports = d.default ?? d\n",
+      },
+      'user',
+      'require',
+    ],
+    [
+      'a file loaded through a renamed `require`',
+      {
+        'user/package.json': JSON.stringify({ name: 'user', main: 'index.js' }),
+        'user/index.js':
+          "let v = 'none'\ntry { const load = require; v = load('./lang/' + 'fr.js') } catch {}\nmodule.exports = v\n",
+        'user/lang/fr.js': "module.exports = 'fr'\n",
+      },
+      'user',
+      'fr',
+    ],
+  ]
+  for (const [what, files, value, want] of LOOKS)
+    it(
+      `every run sees ${what}`,
+      async () => {
+        for (const [name, text] of Object.entries(files))
+          await Bun.write(path.join(root, 'node_modules', name), text)
+        await writeProbe(value, value === 'user' ? "import user from 'user'" : '')
+        expect([probe().value, probe().value, probe().value]).toEqual([want, want, want])
+      },
+      TIMEOUT,
+    )
+
   it(
     'a linked config retargeted at the same bytes loads the new target, not the old bundle',
     async () => {
