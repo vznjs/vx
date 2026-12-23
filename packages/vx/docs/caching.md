@@ -1813,7 +1813,7 @@ A run of hits still asks once. Where every writer below is cached and its
 key folded, an entry exists only under an answer given after they ran, so an
 early answer that hits is right whenever it was taken: such a task is looked
 up, and fetched from a remote, ahead of its turn as any other
-(`earlyProbes`, `tests/probes-together.test.ts`). An early miss, or a command
+(`earlyKeysLate`, `tests/probes-together.test.ts`). An early miss, or a command
 that fails for want of the file, says nothing: the task asks again at its
 turn. Behind an uncached writer, or one the key leaves out, only that later
 answer counts. Declaring the producing

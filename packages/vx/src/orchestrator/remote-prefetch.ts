@@ -23,7 +23,7 @@ import type { TaskNode } from '../graph/index.js'
 import { maskedCommand } from '../util/index.js'
 import type { CacheLayer, GitFilesCache } from '../cache/index.js'
 import { earlyHashCache, type HashCache } from './task-hash.js'
-import { deriveStableKeys, earlyProbes, type StableKey } from './stable-keys.js'
+import { deriveStableKeys, earlyKeysLate, type StableKey } from './stable-keys.js'
 
 export interface PrefetchArgs {
   nodes: Map<string, TaskNode>
@@ -111,11 +111,12 @@ async function runPrefetch(args: PrefetchArgs): Promise<void> {
   // Keys whose probes are asked again once their writers ran: fetched ahead,
   // never told as missed.
   const sure = new Set(stableKeys.map((k) => k.node.id))
-  if (earlyProbes(args.nodes, args.workspaceRoot).size > 0)
+  const late = earlyKeysLate(args.nodes, args.workspaceRoot)
+  if (late !== undefined)
     stableKeys = await deriveStableKeys({
       ...args,
       hashCache: earlyHashCache(args.hashCache),
-      early: true,
+      late,
     }).catch(() => stableKeys)
   span(args.spans, 'stable keys', keysAt, { keys: stableKeys.length })
   // `complete`: every store asked answered for every key, so one it does

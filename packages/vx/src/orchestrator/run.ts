@@ -226,7 +226,7 @@ import {
 import { SaveSettler, settleUnswept } from './settle-unswept.js'
 import { deriveStableKeys, probesAfterWrites } from './stable-keys.js'
 import { askRemote, serversToHold } from './held-servers.js'
-import { type LateServers, lateServers } from './late-servers.js'
+import { lateHits, type LateServers, lateServers } from './late-servers.js'
 
 import { writeRunFailures } from './run-failures.js'
 import {
@@ -1383,7 +1383,7 @@ async function runOnBus(
             }),
         }),
       )
-      if (!coldLocal)
+      if (!coldLocal || askForServers)
         late = await lateServers(
           {
             nodes,
@@ -2854,7 +2854,7 @@ async function planRestorable(
   )
   if (!serves || !shouldShortCircuit(nodes, policy)) return {}
   const keptOut = restoreTierExclusions(nodes, prepared.workspaceRoot)
-  const stable = await deriveStableKeys({
+  const args = {
     nodes,
     cache: prepared.cache,
     workspaceRoot: prepared.workspaceRoot,
@@ -2863,10 +2863,11 @@ async function planRestorable(
     nestedDirsByProject: prepared.nestedDirsByProject,
     gitFilesCache: prepared.gitFilesCache,
     hashCache: prepared.hashCache,
-  })
-  return {
-    restorable: new Set(stable.map((k) => k.node.id).filter((id) => !keptOut.has(id))),
   }
+  const stable = await deriveStableKeys(args)
+  const restorable = new Set(stable.map((k) => k.node.id).filter((id) => !keptOut.has(id)))
+  for (const id of await lateHits(args, prepared.cache, restorable)) restorable.add(id)
+  return { restorable }
 }
 
 const LOCK_HINT = ' A run reads the lock: after editing a vx.config, run `vx lock`.'

@@ -1018,24 +1018,27 @@ const earlyForks = new WeakMap<HashCache, HashCache>()
 
 /**
  * `hashCache` for keys whose probes are asked before the tasks they read ran
- * (`earlyProbes`): what is asked through it answers no later key, and is not
+ * (`earlyKeysLate`): what is asked through it answers no later key, and is not
  * asked again at the run's end. One per run.
  */
 export function earlyHashCache(hashCache: HashCache): HashCache {
   let fork = earlyForks.get(hashCache)
-  if (fork === undefined) {
-    fork = {
-      ...hashCache,
-      runtime: new Map(hashCache.runtime),
-      workspaceRuntime: new Map(hashCache.workspaceRuntime),
-    }
-    for (const m of [workspaceClean, inputStrategies, runTimeouts, writersOf] as WeakMap<
-      HashCache,
-      unknown
-    >[])
-      if (m.has(hashCache)) m.set(fork, m.get(hashCache))
-    earlyForks.set(hashCache, fork)
+  if (fork === undefined) earlyForks.set(hashCache, (fork = forkHashCache(hashCache)))
+  return fork
+}
+
+/** `hashCache` with command answers of its own, the ones it has so far to begin with. */
+export function forkHashCache(hashCache: HashCache): HashCache {
+  const fork = {
+    ...hashCache,
+    runtime: new Map(hashCache.runtime),
+    workspaceRuntime: new Map(hashCache.workspaceRuntime),
   }
+  for (const m of [workspaceClean, inputStrategies, runTimeouts, writersOf] as WeakMap<
+    HashCache,
+    unknown
+  >[])
+    if (m.has(hashCache)) m.set(fork, m.get(hashCache))
   return fork
 }
 

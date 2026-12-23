@@ -4354,9 +4354,9 @@ check-ignore` over their directories (`util/git-ignored.ts`) that
   answers its probes for it alone. With `early`, a writer that is cached and
   folded (`graph/folds.ts`' `foldedDeps`, transitively) counts for none.
   Memoised per graph; a graph with no probe walks nothing.
-- `earlyProbes(nodes, workspaceRoot): ReadonlySet<string>` — those whose
-  every writer is cached and folded. Their keys are derived up front too,
-  `early`, over `earlyHashCache` (a copy of the run's answers, so none is
+- `earlyKeysLate(nodes, workspaceRoot): ReadonlySet<string> | undefined` — those
+  that wait even for an early key; the others' every writer is cached and
+  folded. Their keys are derived up front too (`late`), over `earlyHashCache` (a copy of the run's answers, so none is
   taken for a later key), and trusted for a hit alone: the local
   short-circuit adds the hits, the remote prefetch fetches ahead and never
   calls one missed. 150 packages keyed on one version command asked it 150

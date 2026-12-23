@@ -896,7 +896,10 @@ agent: {
 - So a fully cached `vx run e2e` above does not boot `dev:run`, and the
   server is in no outcome or count.
 - `env: { dependsOn: ['dev'] }`, a group nobody requested between them, is
-  passed through for local hits.
+  passed through.
+- Where a dependant's key can be taken only after a task before it (an
+  uncached code generator), or asks a command (`inputs.runtime`), the server
+  waits for that answer.
 - So is a server nobody requested: `api` that only an idle `web` needs is
   not started either.
 - Behind a remote cache, through the same groups and servers, the server

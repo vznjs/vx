@@ -601,6 +601,160 @@ export default [
     ],
   }),
   defineCase({
+    id: 'cache/server-behind-a-group-for-cached-tests-not-started',
+    category: 'cache',
+    kind: 'efficiency',
+    title:
+      'A server reached through a group is not started when the only test that needs it replays',
+    why: 'A group names what a test needs, often a whole stack. The test replays from the cache, so the server behind the group serves nobody, and booting it costs its whole start-up time on every run.',
+    from: ['held-server-under-idle'],
+    needs: ['persistent', 'uncached-task'],
+    workspace: {
+      projects: {
+        api: {
+          tasks: {
+            dev: {
+              command: 'touch up; echo boot >> ../../boots.log; sleep 60',
+              persistent: true,
+              inputs: [],
+            },
+            stack: { dependsOn: ['dev'] },
+          },
+        },
+        web: {
+          tasks: {
+            prep: { command: 'cat src/a.txt', inputs: ['src/**'], cache: false },
+            e2e: {
+              command:
+                'until [ -e ../api/up ]; do sleep 0.05; done; mkdir -p dist && cat src/a.txt > dist/out.txt',
+              dependsOn: ['api#stack', 'prep'],
+              inputs: ['src/**'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'src/a.txt': 'web\n' },
+        },
+      },
+    },
+    steps: [
+      {
+        run: 'e2e',
+        projects: ['web'],
+        expect: { exit: 0, ran: ['api#dev', 'web#e2e'], within: 30 },
+      },
+      {
+        run: 'e2e',
+        projects: ['web'],
+        expect: { exit: 0, notRan: ['api#dev', 'web#e2e'], within: 30 },
+      },
+    ],
+  }),
+  defineCase({
+    id: 'cache/server-behind-a-server-for-cached-tests-not-started',
+    category: 'cache',
+    kind: 'efficiency',
+    title: 'A server only another server needs is not started when the test behind both replays',
+    why: 'A web server needs its API server, and one test needs the web server. The test replays from the cache, so both servers serve nobody, and booting either costs its whole start-up time on every run.',
+    from: ['held-server-under-idle'],
+    needs: ['persistent', 'uncached-task'],
+    workspace: {
+      projects: {
+        api: {
+          tasks: {
+            dev: {
+              command: 'touch up; echo boot >> ../../boots.log; sleep 60',
+              persistent: true,
+              inputs: [],
+            },
+          },
+        },
+        ui: {
+          tasks: {
+            dev: {
+              command: 'touch up; echo boot >> ../../boots.log; sleep 60',
+              persistent: true,
+              inputs: [],
+              dependsOn: ['api#dev'],
+            },
+          },
+        },
+        web: {
+          tasks: {
+            prep: { command: 'cat src/a.txt', inputs: ['src/**'], cache: false },
+            e2e: {
+              command:
+                'until [ -e ../ui/up ]; do sleep 0.05; done; mkdir -p dist && cat src/a.txt > dist/out.txt',
+              dependsOn: ['ui#dev', 'prep'],
+              inputs: ['src/**'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'src/a.txt': 'web\n' },
+        },
+      },
+    },
+    steps: [
+      {
+        run: 'e2e',
+        projects: ['web'],
+        expect: { exit: 0, ran: ['api#dev', 'ui#dev', 'web#e2e'], within: 30 },
+      },
+      {
+        run: 'e2e',
+        projects: ['web'],
+        expect: { exit: 0, notRan: ['api#dev', 'ui#dev', 'web#e2e'], within: 30 },
+      },
+    ],
+  }),
+  defineCase({
+    id: 'cache/server-for-cached-tests-keyed-on-a-tool-version-not-started',
+    category: 'cache',
+    kind: 'efficiency',
+    title:
+      'A server only a cached test needs is not started when the test is keyed on a tool version',
+    why: 'An end-to-end test pins the version of its tool in its key. Nothing changed, the version included, so the test replays and the server serves nobody. Asked about the version only after the server is up, the runner starts it for nothing, and booting it costs its whole start-up time on every run.',
+    from: ['held-server-under-idle'],
+    needs: ['persistent', 'runtime-inputs'],
+    workspace: {
+      projects: {
+        api: {
+          tasks: {
+            dev: {
+              command: 'touch up; echo boot >> ../../boots.log; sleep 60',
+              persistent: true,
+              inputs: [],
+            },
+          },
+        },
+        web: {
+          tasks: {
+            e2e: {
+              command:
+                'until [ -e ../api/up ]; do sleep 0.05; done; mkdir -p dist && cat src/a.txt > dist/out.txt',
+              dependsOn: ['api#dev'],
+              inputs: ['src/**'],
+              runtime: ['echo v1'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'src/a.txt': 'web\n' },
+        },
+      },
+    },
+    steps: [
+      {
+        run: 'e2e',
+        projects: ['web'],
+        expect: { exit: 0, ran: ['api#dev', 'web#e2e'], within: 30 },
+      },
+      {
+        run: 'e2e',
+        projects: ['web'],
+        expect: { exit: 0, notRan: ['api#dev', 'web#e2e'], within: 30 },
+      },
+    ],
+  }),
+  defineCase({
     id: 'outputs/second-writer-of-a-folder-saves-no-earlier-files',
     category: 'outputs',
     kind: 'correctness',

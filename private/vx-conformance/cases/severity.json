@@ -2135,5 +2135,8 @@
   "failure/library-check-fails-and-builds-still-run": "major",
   "failure/killed-run-keeps-what-it-built": "major",
   "inputs/runtime-shared-along-dependencies": "major",
-  "inputs/runtime-of-a-built-tool-on-an-uncached-task": "major"
+  "inputs/runtime-of-a-built-tool-on-an-uncached-task": "major",
+  "cache/server-behind-a-group-for-cached-tests-not-started": "major",
+  "cache/server-behind-a-server-for-cached-tests-not-started": "major",
+  "cache/server-for-cached-tests-keyed-on-a-tool-version-not-started": "major"
 }

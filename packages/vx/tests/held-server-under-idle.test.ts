@@ -2,13 +2,14 @@
 // the lower a hit only the remote holds. The lower was held for the upper, idle
 // for its own dependant, and the run never ended.
 
-import { rm, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { expect, it } from 'bun:test'
+import { describe, expect, it } from 'bun:test'
 import type { RemoteCacheLayer } from '../src/cache/index.js'
 import type { TaskNode } from '../src/graph/index.js'
 import { runGraph } from '../src/graph/scheduler.js'
-import { run } from './helpers/orchestrator.js'
+import { planRun, run } from './helpers/orchestrator.js'
 import { addProject, makeWorkspace, silentLogger } from './helpers/orchestrator-fixture.js'
 
 const HUNG = 'the run never ended'
@@ -145,3 +146,78 @@ it("a server's failing probe is its own failure, not the run's", async () => {
     await rm(fixture.root, { recursive: true, force: true })
   }
 }, 30_000)
+
+describe('a server whose only test replays is not started, and the plan says so', () => {
+  const DEV = `exec: { command: 'echo up >> ../../boots; echo READY; exec sleep 30', persistent: { readyWhen: 'READY' } }, inputs: { files: ['src/**'] }`
+  const PREP = `prep: { exec: { command: 'true' }, inputs: { files: ['src/**'] } },`
+  const e2e = (deps: string, more = ''): string =>
+    `e2e: { dependsOn: [${deps}], exec: { command: 'true' }, inputs: { files: ['src/**']${more} }, outputs: { files: [] }, cache: true }`
+  const shapes: Record<string, Record<string, string>> = {
+    'through a group': {
+      api: `dev: { ${DEV} }, stack: { dependsOn: ['dev'] }`,
+      app: `${PREP} ${e2e("'api#stack', 'prep'")}`,
+    },
+    'through a server': {
+      api: `dev: { ${DEV} }`,
+      web: `dev: { dependsOn: ['api#dev'], ${DEV} }`,
+      app: `${PREP} ${e2e("'web#dev', 'prep'")}`,
+    },
+    'through a server of its own project': {
+      web: `api: { ${DEV} }, dev: { dependsOn: ['api'], ${DEV} }`,
+      app: e2e("'web#dev'"),
+    },
+    'with a command in its key': {
+      api: `dev: { ${DEV} }`,
+      app: e2e("'api#dev'", `, workspaceRuntime: ['echo v1']`),
+    },
+  }
+  const remote = (store: Map<string, Uint8Array>): RemoteCacheLayer => ({
+    has: async (h) => (store.has(h) ? {} : null),
+    async get(h) {
+      const b = store.get(h)
+      return b === undefined ? null : { body: new Blob([b]), durationMs: undefined }
+    },
+    async put(h, body) {
+      store.set(h, new Uint8Array(await body.arrayBuffer()))
+    },
+  })
+
+  it.each(Object.keys(shapes))(
+    '%s',
+    async (shape) => {
+      const fixture = await makeWorkspace('vx-idle-server-')
+      try {
+        for (const [name, tasks] of Object.entries(shapes[shape]!)) {
+          const at = await addProject(fixture.root, name, `export default { tasks: { ${tasks} } }`)
+          await mkdir(path.join(at, 'src'))
+          await writeFile(path.join(at, 'src', 'a'), name)
+        }
+        const store = new Map<string, Uint8Array>()
+        const opts = {
+          cwd: fixture.root,
+          tasks: ['e2e'],
+          log: silentLogger(fixture),
+          remoteCache: remote(store),
+          handoff: { remoteReadOnlyByDefault: false },
+        }
+        const boots = path.join(fixture.root, 'boots')
+        const started = async (): Promise<boolean> => {
+          await rm(boots, { force: true })
+          expect((await run(opts)).ok).toBe(true)
+          return existsSync(boots)
+        }
+        expect(await started()).toBe(true)
+        expect(await started()).toBe(false)
+        const planned = await planRun(opts)
+        const statusOf = planned.tasks.filter((t) => t.node.config.exec?.persistent !== undefined)
+        expect(new Set(statusOf.map((t) => t.cacheStatus))).toEqual(new Set(['not-started']))
+        // The next CI job: nothing here, everything on the remote.
+        await rm(path.join(fixture.root, '.vx', 'cache'), { recursive: true, force: true })
+        expect(await started()).toBe(false)
+      } finally {
+        await rm(fixture.root, { recursive: true, force: true })
+      }
+    },
+    30_000,
+  )
+})

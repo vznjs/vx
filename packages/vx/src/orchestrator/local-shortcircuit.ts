@@ -46,7 +46,7 @@ import type { CacheEntry, CacheLayer, GitFilesCache } from '../cache/index.js'
 import type { TaskNode } from '../graph/index.js'
 import {
   deriveStableKeys,
-  earlyProbes,
+  earlyKeysLate,
   literalPrefix,
   rederiveKeys,
   type StableKey,
@@ -141,21 +141,21 @@ export async function startLocalShortCircuit(args: ShortCircuitArgs): Promise<Sh
 }
 
 /**
- * The tasks whose probes wait for a cached writer (`earlyProbes`), and those
+ * The tasks whose probes wait for a cached writer (`earlyKeysLate`), and those
  * above them, whose key hits as the tree stands. The hit proves the answers
  * under it: an entry is saved only under what was answered after the writers
  * whose keys are folded beside it. A miss proves nothing and is left unsaid.
  */
 async function addEarlyHits(args: ShortCircuitArgs, found: ShortCircuit): Promise<void> {
-  const early = earlyProbes(args.nodes, args.workspaceRoot)
-  if (early.size === 0) return
+  const late = earlyKeysLate(args.nodes, args.workspaceRoot)
+  if (late === undefined) return
   const keys = new Map<string, string>()
   const stable = (
     await deriveStableKeys({
       ...args,
       hashCache: earlyHashCache(args.hashCache),
       keys,
-      early: true,
+      late,
     })
   ).filter(
     ({ node }) =>
