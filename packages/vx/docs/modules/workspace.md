@@ -333,6 +333,7 @@ export function stdoutToStderr(): () => void // JS routes to stdout → stderr u
 export async function loadProjectConfigs(
   configPaths: readonly string[],
   root?: string,
+  width?: number, // 1: strictly in order
 ): Promise<ProjectConfig[]>
 
 // The batch throws util's ConfigsRefused when more than one config refuses.

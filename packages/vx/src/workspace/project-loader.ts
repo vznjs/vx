@@ -839,6 +839,8 @@ const LOAD_WIDTH = 128
 export async function loadProjectConfigs(
   configPaths: readonly string[],
   root?: string,
+  /** 1 takes them strictly in order: what a module counts up is the same each time. */
+  width = LOAD_WIDTH,
 ): Promise<ProjectConfig[]> {
   const prepared = await Promise.all(
     configPaths.map(async (configPath) => ({
@@ -961,7 +963,7 @@ export async function loadProjectConfigs(
         results[i] = await loadOne(prepared[i]!).catch((err: unknown) => ({ failed: err }))
       }
     }
-    await Promise.all(Array.from({ length: Math.min(LOAD_WIDTH, prepared.length) }, lane))
+    await Promise.all(Array.from({ length: Math.min(width, prepared.length) }, lane))
     let first: { failed: unknown } | undefined
     for (const r of results) if ('failed' in r) first ??= r
     const changed =

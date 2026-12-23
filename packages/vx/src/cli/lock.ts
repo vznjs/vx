@@ -1564,15 +1564,18 @@ async function unsteadyConfigs(
     )
   })
   if (drift.length === 0) return none
-  // Twice more, alike: the audit's own evaluation went through the plugins' stages.
+  // Twice more, alike: the audit's own evaluation went through the plugins'
+  // stages. One config at a time, the second round back to front: a counter in
+  // a module the configs share gives each the value of its turn.
   const paths = drift.map(([dir, fresh]) => path.join(root, dir, fresh.file!))
-  const evaluate = () =>
-    loadProjectConfigs(paths, root).then(
+  const evaluate = (order = paths) =>
+    loadProjectConfigs(order, root, 1).then(
       (configs) => JSON.parse(JSON.stringify(configs)) as unknown[],
       () => null,
     )
-  const [one, two] = [await evaluate(), await evaluate()]
+  const [one, two] = [await evaluate(), await evaluate(paths.toReversed())]
   if (one === null || two === null) return none
+  two.reverse()
   const steady = one.map((c, i) => Bun.deepEquals(c, two[i], true))
   // And once as the other side reads `CI`: told to run `vx lock`, a user wrote
   // the same lock again, and CI failed again.
@@ -1674,7 +1677,8 @@ async function checkLock(root: string, json: boolean): Promise<number> {
           ? `${rel} is not the ${locked.file} the lock holds for ${dir === '.' ? 'the workspace root project' : dir} — run 'vx lock'`
           : unsteady.has(dir)
             ? `${rel} evaluates differently each time it is evaluated, with nothing changed — ` +
-              `it reads a value of its own moment (the clock, a random number), so no lock ` +
+              `it reads a value of its own moment (the clock, a random number) or one a module ` +
+              `counts up from config to config, so no lock ` +
               `holds it; build it from its files and environment alone` +
               configDiff(locked.config, fresh.config)
                 .map((d) => `\n  ${maskedLine(d)}`)

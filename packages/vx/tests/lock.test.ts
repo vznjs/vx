@@ -151,6 +151,31 @@ describe('vx lock (e2e)', () => {
   )
 
   it(
+    'names a counter configs share, which gives each the value of its turn',
+    async () => {
+      // The check said an edit or the environment changed the config.
+      await Bun.write(
+        path.join(root, 'ports.mjs'),
+        'let port = 3000\nexport const next = () => port++\n',
+      )
+      const config = (wait: string) => `import { next } from '../../ports.mjs'
+${wait}export default { tasks: { build: { exec: { command: 'echo ' + next() } } } }
+`
+      // `a` takes its turn last while it is locked, first while it is checked.
+      await addProject(root, 'a', config("if (process.env['X'] === 'slow') await Bun.sleep(300)\n"))
+      await addProject(root, 'b', config(''))
+      expect((await vx(root, ['lock'], { X: 'slow' })).code).toBe(0)
+      const check = await vx(root, ['lock', '--check'], {})
+      expect(check.code).toBe(1)
+      for (const name of ['a', 'b'])
+        expect(check.err).toContain(
+          `packages/${name}/vx.config.mjs evaluates differently each time it is evaluated, with nothing changed — it reads a value of its own moment (the clock, a random number) or one a module counts up from config to config`,
+        )
+    },
+    TIMEOUT,
+  )
+
+  it(
     'freezes env-dependent configs: a run trusts the lock; --check audits',
     async () => {
       await addProject(root, 'app', ENV_CONFIG)
