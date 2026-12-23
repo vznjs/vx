@@ -1062,7 +1062,8 @@ async function pathOwners(
   const markers = changed.filter((rel) => PROJECT_MARKERS.has(path.posix.basename(rel)))
   if (markers.length > 0 || rezoned.size > 0) {
     const atBase = await gitBlobsAt(args.workspaceRoot, base, markers)
-    for (const [rel, bytes] of rezoned) if (bytes !== null || !atBase.has(rel)) atBase.set(rel, bytes)
+    for (const [rel, bytes] of rezoned)
+      if (bytes !== null || !atBase.has(rel)) atBase.set(rel, bytes)
     // A config the base had in a directory that is no project now: its
     // dependants lost an upstream, which only the base's dependencies lock can
     // name. Without one, every project. A moved config (same bytes, new
