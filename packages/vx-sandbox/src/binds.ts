@@ -1197,8 +1197,8 @@ function settleMode(dir: string, mode: number): void {
 interface LaidFile {
   readonly ino: number
   readonly mtimeMs: number
-  /** A symlink's is another inode, and any file's is on overlayfs. */
-  readonly host: { readonly ino: number; readonly birthtimeMs: number }
+  /** A symlink's is another inode with a date of its own, and any file's is another on overlayfs. */
+  readonly host: { readonly ino: number; readonly birthtimeMs: number; readonly mtimeMs: number }
 }
 
 /** What `linkTree` laid in the stage, by its path there; undefined for a folder. */
@@ -1231,7 +1231,7 @@ function wroteIn(dir: string, laid: Laid): boolean {
  */
 function stillLaid(st: Stats, was: LaidFile): boolean {
   if (st.ino !== was.host.ino || st.birthtimeMs !== was.host.birthtimeMs) return false
-  return st.mtimeMs === was.mtimeMs || st.ctimeMs !== st.mtimeMs
+  return st.mtimeMs === was.host.mtimeMs || st.ctimeMs !== st.mtimeMs
 }
 
 /** Removes from the host's `at` what the task removed from the stage's `from`: what lay there as it started, and nothing put or written there since. */
@@ -1556,7 +1556,8 @@ function linkTree(from: string, to: string, laid: Laid): void {
     const { ino, mtimeMs } = lstatSync(dst)
     // Asked for by its own name, and after the link: overlayfs numbers one file's two names apart.
     const host = lstatSync(src)
-    laid.set(dst, { ino, mtimeMs, host: { ino: host.ino, birthtimeMs: host.birthtimeMs } })
+    const { birthtimeMs } = host
+    laid.set(dst, { ino, mtimeMs, host: { ino: host.ino, birthtimeMs, mtimeMs: host.mtimeMs } })
   }
   chmodSync(to, statSync(from).mode & 0o7777)
 }

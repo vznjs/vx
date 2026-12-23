@@ -413,6 +413,16 @@ describe.skipIf(process.platform !== 'linux')('staging an output directory', () 
     expect(tree(dist())).toEqual({ 'api.md': 'mine' })
   })
 
+  // A copied link has a date of its own: the host's, older, looked written since.
+  it('takes away a link the task removed', async () => {
+    symlinkSync('api.md', path.join(dist(), 'current'))
+    await Bun.sleep(20)
+    const s = laidOut()
+    rmSync(path.join(staged(s), 'current'))
+    s.restore()
+    expect(tree(dist())).toEqual(old)
+  })
+
   it('brings an empty folder the task put where a file was', () => {
     const s = laidOut()
     rmSync(path.join(staged(s), 'api.md'))
