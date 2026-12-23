@@ -1253,6 +1253,24 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   /** `rootStands`' answer for each head, until the next such command. */
   private readonly standingHeads = new Map<string, boolean>()
 
+  /**
+   * Drop every listing over `file`, last changed at `changedMs`. The workspace
+   * partition stays where its git began later: each build behind one new shared
+   * file listed the whole repository again.
+   */
+  forgetListingsOf(file: string, changedMs: number): void {
+    for (const dir of [...this.keys()]) {
+      if (file !== dir && !file.startsWith(dir + path.sep)) continue
+      if (
+        dir === this.wsRoot &&
+        this.rootListedAtMs !== undefined &&
+        this.rootListedAtMs > changedMs
+      )
+        continue
+      this.delete(dir)
+    }
+  }
+
   /** The workspace partition was listed by a git that began at `atMs`. */
   noteRootListed(atMs: number | undefined): void {
     this.rootListedAtMs = atMs

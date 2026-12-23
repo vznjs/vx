@@ -2133,6 +2133,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   markWorkspaceOutputsChanged(workspaceRoot: string, relPaths: readonly string[]): void
   invalidateWorkspacePartition(dir?: string): void // after an uncached command in `dir`: the root's names stand for declarations reaching no such folder
   noteRootListed(atMs: number | undefined): void // when the root's listing began
+  forgetListingsOf(file: string, changedMs: number): void // drop each listing over a changed file; the root's stays when it began after the change
   deleteReached(globs: readonly string[]): void // the partition of each project root outputs may lie in; all of them behind a link
   clear(): void // every partition AND its OIDs and pending marks (a write that reached the workspace)
   oidsFor(projectDir: string): ReadonlyMap<string, string> | undefined // trusted index OIDs by path

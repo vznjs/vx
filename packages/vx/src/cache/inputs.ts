@@ -4092,27 +4092,35 @@ function addedTo(
   }
   // Named for another task of this run: with a no-op below each package, one
   // new file was asked about once per package.
+  const ask: string[] = []
   for (const c of candidates) {
-    const known = l.git?.knownNew(path.resolve(l.root, c))
+    const at = path.resolve(l.root, c)
+    const known = l.git?.knownNew(at)
     const abs = known === undefined ? undefined : added(relPosix(l.root, known))
     if (abs !== undefined) return abs
+    // Named itself, and not new to this task (saved before it came).
+    if (known !== at) ask.push(c)
   }
+  if (ask.length === 0) return undefined
   const env = listingEnv(l.root, l.workspaceRoot)
-  const byName =
-    candidates.length <= MAX_ASKED_PATHS && candidates.every((c) => ownedByRoot(l.root, c))
-  const { files } = runGitLsFiles(l.root, env, byName ? candidates : undefined)
+  const byName = ask.length <= MAX_ASKED_PATHS && ask.every((c) => ownedByRoot(l.root, c))
+  const { files } = runGitLsFiles(l.root, env, byName ? ask : undefined)
   for (const rel of files) {
-    if (!candidates.some((c) => c === '' || rel === c || rel.startsWith(`${c}/`))) continue
+    if (!ask.some((c) => c === '' || rel === c || rel.startsWith(`${c}/`))) continue
     const abs = added(rel)
-    if (abs === undefined) continue
-    const asked = candidates.find((c) => c === '' || rel === c || rel.startsWith(`${c}/`))
+    if (abs === undefined) {
+      const file = path.resolve(l.root, rel)
+      if (ask.includes(rel)) l.git?.noteNew(file, file)
+      continue
+    }
+    const asked = ask.find((c) => c === '' || rel === c || rel.startsWith(`${c}/`))
     if (asked !== undefined) l.git?.noteNew(path.resolve(l.root, asked), abs)
     return abs
   }
   // Folders git named nothing in: ignored, as a rule. The next task asks not.
   l.git?.noteIgnored(
     l.root,
-    candidates.filter((c) => c !== '' && !files.some((f) => f === c || f.startsWith(`${c}/`))),
+    ask.filter((c) => c !== '' && !files.some((f) => f === c || f.startsWith(`${c}/`))),
   )
   return undefined
 }

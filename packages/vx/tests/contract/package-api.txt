@@ -155,6 +155,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   markOutputsChanged(projectDir: string, relPaths: readonly string[]): void
   markWorkspaceOutputsChanged(workspaceRoot: string, relPaths: readonly string[]): void
   invalidateWorkspacePartition(dir?: string): void
+  forgetListingsOf(file: string, changedMs: number): void
   noteRootListed(atMs: number | undefined): void
   deleteReached(globs: readonly string[]): void
   filesDigest(projectDir: string, snapshot: readonly string[]): string | undefined
