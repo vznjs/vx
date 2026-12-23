@@ -9148,3 +9148,51 @@ for (const measured of [true, false])
       await h.stop()
     }
   }, 30_000)
+
+for (const max of [1, 2])
+  it(`HUNT4 a worker of a size of ${max} that faults one task beside another is replaced once the other ends`, async () => {
+    const asked: string[] = []
+    let o: Orchestrator | undefined
+    const h = await harness(
+      new Map([node('t1'), node('t2')]),
+      undefined,
+      400,
+      undefined,
+      () => 1000,
+      {
+        sizes: [{ name: 'small', max, cores: 2, memory: 100, platform: '', warmUpMs: 10 }],
+        spawn: (size) => {
+          const id = `${size}#${asked.length + 1}`
+          o!.spawned(id, { size, cpu: 2, memory: 100 })
+          asked.push(id)
+          return id
+        },
+      },
+    )
+    o = h.o
+    try {
+      const t1 = h.o.execute(h.req('t1')).then(
+        (r) => r.exitCode,
+        (e: Error) => e.message,
+      )
+      const t2 = h.o.execute(h.req('t2')).then(
+        (r) => r.exitCode,
+        (e: Error) => e.message,
+      )
+      for (let i = 0; i < 40 && asked.length === 0; i++) await Bun.sleep(25)
+      const a = await h.worker(2, 'small#1')
+      expect((await a.batches()).flat().sort()).toEqual(['t1', 't2'])
+      await a.say({ type: 'fault', task: 't1', reason: 'ENOSPC' })
+      await Bun.sleep(200)
+      await a.finish('t2')
+      expect(await Promise.race([t2, Bun.sleep(3000)])).toBe(0)
+      for (let i = 0; i < 80 && asked.length === 1; i++) await Bun.sleep(25)
+      expect(asked).toEqual(['small#1', 'small#2'])
+      const b = await h.worker(2, 'small#2')
+      expect(await b.batches()).toEqual([['t1']])
+      await b.finish('t1')
+      expect(await t1).toBe(0)
+    } finally {
+      await h.stop()
+    }
+  })

@@ -3025,7 +3025,7 @@ export class Orchestrator extends RunReport<Worker> {
   private stranded(reason: string): void {
     const joined = this.joinedLabels()
     const starting = [...this.spawnedAt.keys()].some((s) => this.starting(s, joined))
-    const working = [...this.workers.values()].some((a) => !a.faulty)
+    const working = [...this.workers.values()].some((a) => !a.faulty || a.busy.size > 0)
     if (!working && !starting) this.fail(reason)
     else this.dropUnserved()
   }
