@@ -413,6 +413,21 @@ for (const typed of [false, true])
   )
 
 it(
+  'git status while a build holds the bytes git has is no checkout',
+  async () => {
+    const same = 'cat src/a.txt > out/list; rm out/page; echo page > out/page; sleep 0.8'
+    await adder('', `${same}; git status > .tsaid`)
+    const said = build()
+    expect(said).not.toContain('back while it ran')
+    expect(build()).toMatch(HIT)
+    // One git did write is refused still.
+    await adder('', `${same}; git checkout -q -- out/page`)
+    expect(build('--force')).toContain('git put out/page back while it ran')
+  },
+  TIMEOUT,
+)
+
+it(
   'a command that stages its output and writes on is saved',
   async () => {
     await adder('', 'cat src/a.txt >> out/list; git add out/list; echo end >> out/list')

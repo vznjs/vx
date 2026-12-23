@@ -28,7 +28,6 @@ import {
   symlinkSync,
   utimesSync,
   writeFileSync,
-  type BigIntStats,
   type Stats,
 } from 'node:fs'
 import {
@@ -1660,6 +1659,18 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     const index = this.listedIndex === undefined ? undefined : lstatOrAbsent(this.listedIndex.file)
     // Zero where the disk keeps no such time.
     return index !== undefined && index.birthtimeMs > st.ctimeMs
+  }
+
+  /**
+   * The index's own time (ms) while no git command holds its lock, else
+   * undefined. A checkout writes its files under that lock and dates the index
+   * after them: a file written after this time and before the look is not git's.
+   */
+  indexAtRest(): number | undefined {
+    if (this.listedIndex === undefined) return undefined
+    const { file } = this.listedIndex
+    const st = lstatOrAbsent(file)
+    return lstatOrAbsent(`${file}.lock`) === undefined ? st?.mtimeMs : undefined
   }
 
   /**

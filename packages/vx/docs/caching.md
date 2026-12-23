@@ -1523,7 +1523,8 @@ that vx wrote over of each such file are kept under
 When git puts a committed output back while its command runs
 (`git checkout dist`, a stash or a reset in another terminal), the result is
 not saved: git's version is not what these sources make. Git's index tells
-which files git wrote. A command that runs `git add` itself looks much the
+which files git wrote; `git status` beside a build is told apart by when the
+index changed. A command that runs `git add` itself looks much the
 same: it is told by git coming after the file, twice in a row for one key.
 
 Git may also bring another version while the command runs (a branch switch, a

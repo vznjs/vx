@@ -162,6 +162,9 @@ export class OutputGuard {
   private readonly stagedSince = new Map<string, string>()
   /** One git laid another version of while the command ran: what it read is unknown. */
   private moved: string | undefined
+  private looking: ReturnType<typeof setInterval> | undefined
+  /** Each time of git's index seen at rest, with the last look at it. */
+  private readonly looks: { at: number; index: number }[] = []
   /** A committed file changed after the key was taken and before the command. */
   private late: string | undefined
   /** The committed files `noteLeft` judged, as it found them (`ino:ctime`). */
@@ -359,6 +362,7 @@ export class OutputGuard {
     if (attempt === 1) {
       this.starts = await this.committedStarts(clean, held, laid)
       noteRunning(args.run.workspaceRoot, node.id, this.starts)
+      this.watchIndex()
     }
     // What a dependant adds here survives the clean: stamped once it is
     // done, a file this run then leaves as it was is told from one it wrote
@@ -629,6 +633,7 @@ export class OutputGuard {
    * left alone may be a user's save instead (`Note.unsure`).
    */
   async noteLeft(passed: boolean): Promise<void> {
+    this.lookAtIndex()
     const { starts } = this
     if (starts === undefined || starts.size === 0) return
     const root = this.args.run.workspaceRoot
@@ -697,6 +702,7 @@ export class OutputGuard {
    * of another the edit is kept beside, as the pass is right without it.
    */
   dropFound(): void {
+    clearInterval(this.looking)
     const { run, node, log } = this.args
     const root = run.workspaceRoot
     const aside: string[] = []
@@ -990,7 +996,7 @@ export class OutputGuard {
       const was = [git, now].filter((oid) => oid !== undefined)
       if (was.length === 0) continue
       const st = heldStat(abs)
-      if (st === undefined || identityOf(st) === at) continue
+      if (st === undefined || identityOf(st) === at || this.writtenSinceGit(st)) continue
       // Zero where the disk keeps no such time.
       if (st.birthtimeMs === 0 || st.birthtimeMs !== born) asked.set(abs, was)
     }
@@ -1028,6 +1034,32 @@ export class OutputGuard {
     // Staged by the command, which wrote on after it.
     if (added.length > 0) for (const abs of stagedOnly(run.workspaceRoot, added)) out.delete(abs)
     return out
+  }
+
+  /**
+   * Looks at git's index while the command runs. `git status`, `git diff` and
+   * a commit record a file the command wrote with git's own bytes as a checkout
+   * does; a look between the two says that git had not written since the file.
+   */
+  private watchIndex(): void {
+    clearInterval(this.looking)
+    if ((this.starts?.size ?? 0) === 0) return
+    this.looking = setInterval(() => this.lookAtIndex(), 250)
+    this.looking.unref()
+  }
+
+  private lookAtIndex(): void {
+    const at = Date.now()
+    const index = this.args.run.gitFilesCache?.indexAtRest()
+    if (index === undefined) return
+    const last = this.looks.at(-1)
+    if (last?.index === index) last.at = at
+    else this.looks.push({ at, index })
+  }
+
+  private writtenSinceGit(st: { ctimeMs: number }): boolean {
+    // The kernel's clock ticks up to 10 ms behind.
+    return this.looks.some(({ at, index }) => index < st.ctimeMs && st.ctimeMs < at - 10)
   }
 
   /** Whether the command itself runs `git add`: git came after the file, the second time in a row for one key. */
