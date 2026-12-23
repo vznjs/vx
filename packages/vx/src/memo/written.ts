@@ -20,7 +20,7 @@ export function writtenMs(file: string, st: Stats): number {
 }
 
 /** Whether a name of the file, made or cleared elsewhere, explains its ctime. */
-export function nameMoved(st: Stats): boolean {
+function nameMoved(st: Stats): boolean {
   if (!st.isFile()) return false
   if (st.nlink > 1) return true
   // The first bound first: a file of an earlier day is asked nothing more.

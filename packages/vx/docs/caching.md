@@ -1489,10 +1489,16 @@ where vx cannot tell yours from the command's, and what vx writes over is
 then kept under `.vx/cache/committed/replaced/`, with a line that names it:
 
 - In a file the task's last pass left alone, while its command ran. The
-  next run starts from git's version again.
+  next run starts from git's version again, or a hit lays its own. In a
+  task's first run in a checkout, it is said once a later run left the file alone.
 - While an attempt that failed ran. The retry starts from the file as the
   first attempt found it. Where the last pass left the file alone, your
   edit is put back after the retry instead, and that result is not saved.
+
+A line saved in a file the command itself writes, while it runs, is not told
+from its work: the next build writes over it. After a run that was killed
+(`kill -9`, out of memory), what such a file held is kept under
+`.vx/cache/committed/replaced/`, and the next run names it.
 
 A directory of this user's that withholds its own write (a task's
 `chmod 555 dist/ro`, which a hit restores too) gets owner write for the

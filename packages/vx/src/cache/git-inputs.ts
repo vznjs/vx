@@ -1395,6 +1395,20 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   private stagedIndex: { file: string; stamp: string } | undefined
   private stagedChecked = true
 
+  /**
+   * Whether `abs` held, at the listing, the very bytes git's index holds: a
+   * file no status named changed and no filter or line-end rule reaches.
+   */
+  cleanAtListing(abs: string): boolean {
+    return this.clean(abs)
+  }
+
+  noteClean(clean: (abs: string) => boolean): void {
+    this.clean = clean
+  }
+
+  private clean: (abs: string) => boolean = () => false
+
   /** Trusted index OIDs for a project (abs path → oid), if any survive. */
   oidsFor(projectDir: string): ReadonlyMap<string, string> | undefined {
     return this.oids.get(projectDir)?.map
@@ -3976,6 +3990,7 @@ export async function applyGitEnumeration(
   const staged = new Map<string, string>()
   for (const [rel, oid] of enumeration.staged) staged.set(abs(rel), oid)
   cache.setStaged(staged, enumeration.stagedIndex, new Set([...enumeration.filtered].map(abs)))
+  cache.noteClean((file) => trusted.has(relPosix(workspaceRoot, file)))
   const rootOids = (): Map<string, string> => {
     const oids = new Map<string, string>()
     for (const [rel, oid] of trusted) oids.set(abs(rel), oid)

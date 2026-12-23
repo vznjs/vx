@@ -41,6 +41,8 @@ export class FoundOutputs {
   /** What `putBack` replaced that may be a user's edit, and the file as it left it. */
   private readonly replaced = new Map<string, { at: string; left: OutputStamp | undefined }>()
 
+  private asides = 0
+
   constructor(private readonly workspaceRoot: string) {}
 
   /** Copies `files` aside, sharing their blocks where the disk can. */
@@ -93,7 +95,7 @@ export class FoundOutputs {
       if (copy === undefined) continue
       const kept =
         theirs(f) && lstatOrAbsent(f)?.isFile() === true && !sameBytes(f, copy)
-          ? path.join(this.stage(), `replaced-${String(this.replaced.size)}`)
+          ? path.join(this.stage(), `replaced-${String(this.asides++)}`)
           : undefined
       if (kept !== undefined) copyFileSync(f, kept, constants.COPYFILE_FICLONE)
       rmSync(f, { recursive: true, force: true })

@@ -289,7 +289,42 @@ describe('committed outputs', () => {
   )
 
   it(
-    'a task that keeps its outputs finds the committed ones too as its last run left them',
+    'a task that keeps its outputs still starts from the committed bytes it is keyed by',
+    async () => {
+      // `outputs.clean: false` skips the clean before the first attempt, and
+      // with it the write-back: the append saved 'v1 built built' under the
+      // key a clean checkout computes (review).
+      await Bun.write(path.join(root, 'package.json'), '{"name":"r","private":true}')
+      await writeLocalWorkspace(root)
+      await Bun.write(
+        path.join(root, 'vx.config.mjs'),
+        `export default {
+           tasks: {
+             build: {
+               exec: { command: 'mkdir -p dist && cat src/a.txt > dist/out && echo built >> dist/LICENSE' },
+               inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'], clean: false }, cache: true,
+             },
+           },
+         }`,
+      )
+      await Bun.write(path.join(root, 'src/a.txt'), 'a')
+      await Bun.write(path.join(root, 'dist/LICENSE'), 'license v1\n')
+      await Bun.write(path.join(root, '.gitignore'), '.vx/cache/\ndist/out\n')
+      gitInit(root)
+      git(root, 'add', '-A')
+      git(root, 'commit', '-q', '-m', 'initial')
+
+      await writeLocalWorkspace(root)
+      vx(root, 'run', 'build')
+      await Bun.write(path.join(root, 'src/a.txt'), 'b')
+      vx(root, 'run', 'build')
+      expect(await readFile(path.join(root, 'dist/LICENSE'), 'utf8')).toBe('license v1\nbuilt\n')
+    },
+    TIMEOUT,
+  )
+
+  it(
+    'a task that keeps its outputs writes them all where git’s versions went back',
     async () => {
       // As `tsc --incremental` over a committed `dist`: its state file, which
       // git ignores, names the sources built. Git's version of an output put

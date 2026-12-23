@@ -102,6 +102,7 @@ export class FingerprintWatch {
   async movedExtras(): Promise<readonly string[] | undefined>
   async movedExtrasBut(
     spared: (abs: string, ctimeMs: number) => boolean,
+    switched = false,
   ): Promise<readonly string[] | undefined>
   say(log: Logger): void
 }
@@ -174,6 +175,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     filtered: ReadonlySet<string> = new Set(),
   ): void
   isFiltered(abs: string): boolean
+  cleanAtListing(abs: string): boolean
+  noteClean(clean: (abs: string) => boolean): void
   oidsFor(projectDir: string): ReadonlyMap<string, string> | undefined
   setOids(projectDir: string, oids: Map<string, string>): void
   setLazyOids(projectDir: string, build: () => Map<string, string>): void
@@ -962,7 +965,7 @@ export interface CacheLayer {
   key(input: CacheKeyInput): Promise<string>
   get(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
   getSaved?(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
-  gaveUp?(hash: string): boolean
+  getGivenUp?(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
   share?(hash: string): Promise<boolean>
   shareAs?(hash: string, as: string): Promise<boolean>
   resend?(hash: string): Promise<boolean>

@@ -13,13 +13,13 @@ import {
 } from '../cache/index.js'
 import {
   digestOrAbsent,
-  nameMoved,
   LINK_MODE,
   linkTargetBytes,
   type OutputFileRow,
   racyWindowMs,
   stampGrainMs,
   WORKSPACE_OUTPUT_PREFIX,
+  writtenMs,
 } from '../memo/index.js'
 import { type ExecuteResult } from '../exec/index.js'
 import { isPassStatus, type TaskNode, type TaskOutcome } from '../graph/index.js'
@@ -707,13 +707,13 @@ function outputMoved(
     if (rewritten?.has(abs) === true) continue
     if (r.mode !== LINK_MODE && r.ino === undefined) return { file: abs, ctimeOnly: false }
     const s = r.mode === LINK_MODE ? undefined : lstatOrAbsent(abs)
-    if (outputHeld(r, abs, s)) continue
+    if (outputHeld(r, abs, s, rows)) continue
     return {
       file: abs,
       ctimeOnly:
         s !== undefined &&
         Math.floor(s.ctimeMs) !== r.ctimeMs &&
-        outputHeld({ ...r, ctimeMs: Math.floor(s.ctimeMs) }, abs, s),
+        outputHeld({ ...r, ctimeMs: Math.floor(s.ctimeMs) }, abs, s, rows),
     }
   }
   return undefined
@@ -726,15 +726,32 @@ export function outputPath(r: OutputFileRow, projectDir: string, root: string): 
   return projectDir.endsWith('/') ? projectDir + r.path : `${projectDir}/${r.path}`
 }
 
-/** Whether the file at `abs`, found as `s`, is the one row `r`'s stamp names. A link is read, not judged by `s`. */
-export function outputHeld(r: StampedOutputRow, abs: string, s: Stats | undefined): boolean {
+const leftAtOf = new WeakMap<readonly OutputFileRow[], number>()
+
+/** When a task left the outputs `rows` stamp: the newest of them, and a second for the links and folders beside them. */
+function leftAt(rows: readonly OutputFileRow[]): number {
+  let at = leftAtOf.get(rows)
+  if (at === undefined) {
+    at = rows.reduce((max, r) => Math.max(max, r.ctimeMs ?? 0), 0) + 1000
+    leftAtOf.set(rows, at)
+  }
+  return at
+}
+
+/** Whether the file at `abs`, found as `s`, is the one row `r` of `rows` names by its stamp. A link is read, not judged by `s`. */
+export function outputHeld(
+  r: StampedOutputRow,
+  abs: string,
+  s: Stats | undefined,
+  rows: readonly OutputFileRow[],
+): boolean {
   // A link's row holds its target's length and CRC-32: one repointed
   // (`ln -sfn`) while the dependant ran led it to other bytes.
   if (r.mode === LINK_MODE) return linkHeld(abs, r)
   if (
     s === undefined ||
     s.ino !== r.ino ||
-    (Math.floor(s.ctimeMs) !== r.ctimeMs && !nameMoved(s)) ||
+    (Math.floor(s.ctimeMs) !== r.ctimeMs && writtenMs(abs, s) > leftAt(rows)) ||
     s.size !== r.size ||
     Math.abs(s.mtimeMs - (r.stampMtimeMs ?? r.mtimeMs)) >= 1
   )

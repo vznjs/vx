@@ -105,7 +105,7 @@ it(
       for (const f of ['secret', '.vx/cache', 'packages/app/out.txt'])
         await rm(path.join(fx.root, f), { recursive: true, force: true })
       const r = await run({ cwd: fx.root, tasks: ['build'], log, remoteCache: remote })
-      expect(r.outcomes[0]!.status).toBe('cache-hit')
+      expect(r.outcomes[0]!.status).toBe('cache-hit-remote')
       expect(await readFile(path.join(app, 'out.txt'), 'utf8')).toBe('built\n')
     } finally {
       await rm(fx.root, { recursive: true, force: true })

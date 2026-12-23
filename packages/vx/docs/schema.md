@@ -1938,8 +1938,8 @@ interface TaskOutputs {
   command that crashed (another signal) always starts clean.
 - `clean: false` over a file another run of this task did not leave (a later
   task's, a restore's) starts clean too.
-- `clean: false` keeps files git tracks among the outputs as the last run left
-  them too. A command that adds to one adds on every run.
+- `clean: false` where git tracks an output the last build changed: that file
+  starts from git's version again, so the others are deleted too.
 - `clean: false` still starts a retry clean, and a hit still restores the
   cached files bit-identically.
 - `clean: false` and an input edited mid-run: nothing is saved, and the

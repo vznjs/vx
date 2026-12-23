@@ -232,9 +232,9 @@ async function fetchedAfterAll(
   ran: TaskOutcome,
 ): Promise<TaskOutcome | null> {
   const { cache } = args.run
-  if (ran.status !== 'failed' || cache.gaveUp?.(hash) !== true) return null
+  if (ran.status !== 'failed') return null
   const opStart = performance.now()
-  const entry = await cache.getSaved?.(hash, getContext(args.node, policy.exec.command))
+  const entry = await cache.getGivenUp?.(hash, getContext(args.node, policy.exec.command))
   if (!entry) return null
   const restored = await restoreOrMiss(args, hash, entry, opStart, taskStartNs)
   if (restored !== null)

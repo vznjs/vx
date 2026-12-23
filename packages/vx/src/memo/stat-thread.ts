@@ -3,8 +3,8 @@
 // thread each: payload's 14,484 output files were 38 ms of a 170 ms no-op,
 // 4 ms asked here (the spawn and the posts), answered while git walks.
 
-/** Numbers per file in an answer: size, mode, mtimeMs, ino, ctimeMs, nlink. */
-export const STAT_FIELDS = 6
+/** Numbers per file in an answer: size, mode, mtimeMs, ino, ctimeMs. */
+export const STAT_FIELDS = 5
 
 // The thread as source, not a file: a compiled vx carries only its entry
 // points' graphs (spawn-off.ts does the same).
@@ -22,7 +22,6 @@ self.onmessage = (e) => {
       out[at + 2] = s.mtimeMs
       out[at + 3] = s.ino
       out[at + 4] = s.ctimeMs
-      out[at + 5] = s.nlink
     } catch {
       out[at + 1] = NaN
     }

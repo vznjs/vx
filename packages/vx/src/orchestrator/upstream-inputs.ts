@@ -817,16 +817,18 @@ export class KeyedTasks {
       )
       // On this thread: nothing else runs now, and the thread pool took as
       // long for twice the CPU (3,600 files: 9 ms).
-      for (const { id, hash, projectDir } of batch)
-        for (const r of stamped.get(hash) ?? read.get(hash) ?? []) {
+      for (const { id, hash, projectDir } of batch) {
+        const rows = stamped.get(hash) ?? read.get(hash) ?? []
+        for (const r of rows) {
           // Never stamped here: it ran elsewhere, or its stamp was no proof.
           if (r.path.endsWith('/') || (r.mode !== LINK_MODE && r.ino === undefined)) continue
           const abs = outputPath(r, projectDir, run.workspaceRoot)
           const st = lstatNow(abs)
-          if (outputHeld(r, abs, st)) continue
+          if (outputHeld(r, abs, st, rows)) continue
           moved.push({ id, file: abs, at: st?.ctimeMs ?? goneAt(abs) })
           break
         }
+      }
     }
     end()
     const said = new Map<string, { file: string; ids: string[]; by: string | undefined }>()

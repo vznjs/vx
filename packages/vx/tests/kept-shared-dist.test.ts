@@ -116,6 +116,26 @@ it(
 const TWO = `{ gen: ${task('js', "inputs: { files: ['src/**', 'inc.mjs'] },")},
   build: ${task('d', "dependsOn: ['gen'], inputs: { files: ['src/**', 'types/**', 'inc.mjs'] },")} }`
 
+for (const cache of ['true', 'false'])
+  it(
+    `a kept folder others add to is kept past a failed build of its own, cache: ${cache}`,
+    async () => {
+      await setUp(cache === 'true' ? TWO : TWO.replace('cache: true', 'cache: false'))
+      await run()
+      const inode = async () => (await stat(path.join(app, 'dist/two.js'))).ino
+      const two = await inode()
+      await src('one', 'v2')
+      await writeFile(path.join(app, 'die'), 'exit')
+      await run(1)
+      for (const v of ['v2', 'v3']) {
+        await src('one', v)
+        await run()
+        expect([holds('one.js'), await inode()], v).toEqual([v, two])
+      }
+    },
+    TIMEOUT,
+  )
+
 it(
   'a task that adds to a kept folder writes all its files once a restore took them',
   async () => {

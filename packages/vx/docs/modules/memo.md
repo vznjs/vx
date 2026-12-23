@@ -321,7 +321,6 @@ they ran (`removalStarted`), for a file left with one name again.
 
 ```ts
 export function writtenMs(file: string, st: Stats): number
-export function nameMoved(st: Stats): boolean
 export function removalStarted(): () => void // called once the files are gone
 ```
 

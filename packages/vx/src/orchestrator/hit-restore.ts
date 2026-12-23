@@ -52,9 +52,12 @@ import type { ExecuteArgs } from './execute-task.js'
 import {
   identityOf,
   isFileOrLink,
+  keepUnsure,
+  dropRunning,
   noteCommitted,
   type OwnStart,
   ownStart,
+  sayReplaced,
 } from './committed-notes.js'
 import { noteKept, tookFiles } from './kept-notes.js'
 import { entryHolds } from './miss-save.js'
@@ -508,6 +511,13 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
       const dated = datedAt(args)
       if (dated.datedAt === undefined && taskPolicy(args).keepOutputs)
         args.run.keyedTasks?.restoredLate(args)
+      sayReplaced(
+        args,
+        keepUnsure(
+          args.run.workspaceRoot,
+          committedAt.map((c) => c.abs),
+        ),
+      )
       await args.run.cache.restoreOutputs(hash, node.projectDir, args.run.workspaceRoot, {
         files: outputs,
         workspaceFiles: wsOutputs,
@@ -521,6 +531,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
           return st !== undefined && identityOf(st) !== at
         }),
       )
+      if (committedAt.length > 0) dropRunning(args.run.workspaceRoot, node.id)
       if (leftovers !== undefined && leftovers.rels.length > 0) {
         await cleanOutputPaths({
           projectDir: node.projectDir,

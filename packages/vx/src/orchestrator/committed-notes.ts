@@ -19,6 +19,7 @@ import {
   lstatSync,
   lutimesSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   renameSync,
@@ -29,7 +30,8 @@ import {
 } from 'node:fs'
 import path from 'node:path'
 import { indexOids } from '../cache/index.js'
-import { LAID_DATE_S, lstatOrAbsent, relPosix, xxh3hex } from '../util/index.js'
+import { warnOf } from '../report/index.js'
+import { firstThree, LAID_DATE_S, lstatOrAbsent, relPosix, xxh3hex } from '../util/index.js'
 import type { ExecuteArgs } from './execute-task.js'
 
 const dirOf = (root: string): string => path.join(root, '.vx', 'cache', 'committed')
@@ -49,8 +51,18 @@ interface Note {
   readonly at: string
   readonly bytes: string
   readonly start?: OwnStart
-  /** First changed while a command ran that had left it alone before: maybe a user's save. */
-  readonly unsure?: true
+  /**
+   * First changed while a command ran that had left it alone before: maybe a
+   * user's save. `new`: no pass here says what the command leaves alone.
+   */
+  readonly unsure?: true | 'new'
+}
+
+/** What a command found of a committed output, noted before it starts. */
+interface Found {
+  /** `ino:ctime` before it. */
+  readonly at: string
+  readonly start?: OwnStart
 }
 
 /** A changed tracked file the notes are asked about. */
@@ -81,6 +93,59 @@ function read(root: string, rel: string): Note | undefined {
   }
 }
 
+const runningIn = (root: string): string => path.join(dirOf(root), 'running')
+const runningOf = (root: string, taskId: string): string =>
+  path.join(runningIn(root), xxh3hex(taskId))
+
+/**
+ * Notes what `taskId`'s command is about to find of its committed outputs. A
+ * vx killed with it (out of memory) notes nothing after, and what the command
+ * had written would read as a user's edit: one that adds added twice.
+ */
+export function noteRunning(
+  root: string,
+  taskId: string,
+  starts: ReadonlyMap<string, { at: string | undefined; own: OwnStart | undefined }>,
+): void {
+  const found = [...starts].flatMap(([abs, { at, own }]): [string, Found][] =>
+    at === undefined
+      ? []
+      : [[relPosix(root, abs), { at, ...(own === undefined ? {} : { start: own }) }]],
+  )
+  if (found.length === 0) return
+  try {
+    mkdirSync(runningIn(root), { recursive: true })
+    writeFileSync(runningOf(root, taskId), JSON.stringify(found))
+  } catch {
+    // A tree vx cannot write.
+  }
+}
+
+/** `taskId`'s committed outputs are noted as they are now, by its run or by a hit. */
+export function dropRunning(root: string, taskId: string): void {
+  rmSync(runningOf(root, taskId), { force: true })
+}
+
+/** What killed commands found, by workspace-relative path. */
+function killedRuns(root: string): ReadonlyMap<string, Found> {
+  const out = new Map<string, Found>()
+  let names: string[] = []
+  try {
+    names = readdirSync(runningIn(root))
+  } catch {
+    // None was ever noted.
+  }
+  for (const name of names)
+    try {
+      const file = path.join(runningIn(root), name)
+      for (const [rel, f] of JSON.parse(readFileSync(file, 'utf8')) as [string, Found][])
+        out.set(rel, f)
+    } catch {
+      // Half written: killed before its command.
+    }
+  return out
+}
+
 /** The note on `abs`, unmoved since. */
 export function noteAt(root: string, abs: string, st: Stats): Note | undefined {
   const note = read(root, relPosix(root, abs))
@@ -90,7 +155,7 @@ export function noteAt(root: string, abs: string, st: Stats): Note | undefined {
 /** Notes that `files` (absolute), as they are now, were left by a task that started from `start` (absent: git's). */
 export function noteCommitted(
   root: string,
-  files: readonly { abs: string; start?: OwnStart | undefined; unsure?: boolean }[],
+  files: readonly { abs: string; start?: OwnStart | undefined; unsure?: Note['unsure'] }[],
 ): void {
   if (files.length === 0) return
   try {
@@ -110,7 +175,7 @@ export function noteCommitted(
         at: identityOf(st),
         bytes: bytesOf(abs),
         ...(start === undefined ? {} : { start }),
-        ...(unsure === true && read(root, rel) === undefined ? { unsure } : {}),
+        ...(unsure !== undefined && read(root, rel) === undefined ? { unsure } : {}),
       }
       writeFileSync(noteOf(root, rel), JSON.stringify(note))
       if (start === undefined) rmSync(copyOf(root, rel), { force: true })
@@ -118,6 +183,23 @@ export function noteCommitted(
   } catch {
     // A tree vx cannot write: the next key folds the bytes, as without a note.
   }
+}
+
+/** What says `f`'s bytes are a task's: a note on them, or a killed command that found others. */
+function heldNote(
+  root: string,
+  f: NoteProbe,
+  killed: ReadonlyMap<string, Found>,
+): Pick<Note, 'start'> | undefined {
+  const note = read(root, f.rel)
+  try {
+    if (note?.at === identityOf(f)) return note
+    if (note !== undefined && note.bytes === bytesOf(path.join(root, f.rel))) return note
+  } catch {
+    return undefined
+  }
+  const found = killed.get(f.rel)
+  return found === undefined || found.at === identityOf(f) ? undefined : found
 }
 
 /**
@@ -130,20 +212,16 @@ export function notedCommitted(
 ): Map<string, string | undefined> {
   const out = new Map<string, string | undefined>()
   if (files.length === 0 || lstatOrAbsent(dirOf(root)) === undefined) return out
+  const killed = killedRuns(root)
   for (const f of files) {
-    const note = read(root, f.rel)
+    const note = heldNote(root, f, killed)
     if (note === undefined) continue
-    try {
-      if (note.at !== identityOf(f) && note.bytes !== bytesOf(path.join(root, f.rel))) continue
-    } catch {
-      continue
-    }
-    // Staged or committed since, git's version is the newer start.
-    const own =
-      note.start !== undefined &&
-      (note.start.git ?? f.oid) === f.oid &&
-      lstatOrAbsent(copyOf(root, f.rel)) !== undefined
-    out.set(f.rel, own ? note.start.id : undefined)
+    // Git's version moved since a user's edit was the start: forward (staged,
+    // committed) it may hold that edit, back (unstaged, stashed, reset) it does
+    // not. Its bytes are keyed then, and nothing is written over them.
+    if (note.start !== undefined && (note.start.git ?? f.oid) !== f.oid) continue
+    const own = note.start !== undefined && lstatOrAbsent(copyOf(root, f.rel)) !== undefined
+    out.set(f.rel, own ? note.start?.id : undefined)
   }
   return out
 }
@@ -155,7 +233,7 @@ export async function ownStart(
   st: Stats,
   held: string | undefined,
 ): Promise<OwnStart | undefined> {
-  const { run, node } = args
+  const { run } = args
   const git = run.gitFilesCache!
   const oid = git.stagedOids.get(abs)
   if (held !== undefined)
@@ -165,14 +243,14 @@ export async function ownStart(
   // Laid in this run by a hit, or by a task this one adds to.
   const note = noteAt(run.workspaceRoot, abs, st)
   if (note !== undefined) return note.start
-  const known = oid ?? git.oidsFor(node.projectDir)?.get(abs)
-  if (oid === undefined && known !== undefined && st.ctimeMs < run.runStartedAtMs) return undefined
+  if (oid === undefined && st.ctimeMs < run.runStartedAtMs && git.cleanAtListing(abs))
+    return undefined
   // Changed by a user, before the run or while the task waited, or a file
   // git's version is not the bytes of (Git LFS): the next run starts from it
   // too, and never writes git's version over it.
   const id = await run.cache.memo.hashFile(abs)
   keepStart(run.workspaceRoot, abs)
-  return { id, ...(known === undefined ? {} : { git: known }) }
+  return { id, ...(oid === undefined ? {} : { git: oid }) }
 }
 
 /** `from`, a file with its mode or a link, copied to `to`, which is not there. */
@@ -213,15 +291,48 @@ export function layStart(root: string, abs: string): void {
   }
 }
 
-/**
- * Before `abs` is written over: where its bytes went (workspace-relative),
- * if they may be a user's (`Note.unsure`).
- */
-export function keepUnsure(root: string, abs: string): string | undefined {
-  const rel = relPosix(root, abs)
-  if (read(root, rel)?.unsure !== true || lstatOrAbsent(abs) === undefined) return undefined
-  return keepReplaced(root, abs)
+export interface Unsure {
+  readonly abs: string
+  /** The copy, workspace-relative. */
+  readonly kept: string
+  readonly why: true | 'new' | 'killed'
 }
+
+/**
+ * Before `files` are written over: a copy of each whose bytes may be a user's
+ * (`Note.unsure`), or were written by a killed command or after it.
+ */
+export function keepUnsure(root: string, files: Iterable<string>): Unsure[] {
+  const out: Unsure[] = []
+  const killed = killedRuns(root)
+  for (const abs of files) {
+    const st = lstatOrAbsent(abs)
+    if (st === undefined) continue
+    const rel = relPosix(root, abs)
+    const note = read(root, rel)
+    const known = note !== undefined && (note.at === identityOf(st) || note.bytes === bytesOf(abs))
+    const why = !known && killed.has(rel) ? 'killed' : note?.unsure
+    if (why !== undefined) out.push({ abs, kept: keepReplaced(root, abs), why })
+  }
+  return out
+}
+
+/** Names the copies `keepUnsure` made of what `args`'s task wrote over. */
+export function sayReplaced(args: ExecuteArgs, kept: readonly Unsure[]): void {
+  for (const [some, what] of [
+    [kept.filter((k) => k.why !== 'killed'), 'changed during its last run for the first time'],
+    [kept.filter((k) => k.why === 'killed'), 'changed during or after a run that was killed'],
+  ] as const)
+    if (some.length > 0)
+      warnOf(args.log)(
+        `[vx] ${args.node.id}: ${some.length === 1 ? 'a committed output' : `${some.length} committed outputs`} ${what}; ` +
+          `what it held is kept: ${firstThree(some.map((k) => k.kept))}`,
+      )
+}
+
+/** Whether a user's edit is kept that `abs`'s command starts from. */
+export const hasStart = (root: string, abs: string): boolean =>
+  lstatOrAbsent(copyOf(root, relPosix(root, abs))) !== undefined
 
 /** Keeps `from` as what `abs` held before vx wrote it, where no later copy replaces it; answers where. */
 export function keepReplaced(root: string, abs: string, from = abs): string {
@@ -239,23 +350,23 @@ export function keepReplaced(root: string, abs: string, from = abs): string {
   }
 }
 
-/** The committed outputs (workspace-relative) `taskId`'s last pass here left as it found them. */
-export function leftAlone(root: string, taskId: string): ReadonlySet<string> {
+/** The committed outputs (workspace-relative) `taskId`'s last pass here left as it found them; undefined before one. */
+export function leftAlone(root: string, taskId: string): ReadonlySet<string> | undefined {
   try {
     return new Set(JSON.parse(readFileSync(leftOf(root, taskId), 'utf8')) as string[])
   } catch {
-    return new Set()
+    return undefined
   }
 }
 
 export function noteLeftAlone(root: string, taskId: string, rels: readonly string[]): void {
   // It started from git's version and was left so: that save was a user's.
   for (const rel of rels)
-    if (read(root, rel)?.unsure === true) rmSync(noteOf(root, rel), { force: true })
+    if (read(root, rel)?.unsure !== undefined) rmSync(noteOf(root, rel), { force: true })
   const file = leftOf(root, taskId)
   const text = JSON.stringify(rels.toSorted())
   try {
-    if ((lstatOrAbsent(file) === undefined ? '[]' : readFileSync(file, 'utf8')) === text) return
+    if (lstatOrAbsent(file) !== undefined && readFileSync(file, 'utf8') === text) return
     mkdirSync(dirOf(root), { recursive: true })
     writeFileSync(file, text)
   } catch {

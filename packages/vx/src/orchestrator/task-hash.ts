@@ -721,8 +721,11 @@ export async function movedInput(
   const suspects: InputFact[] = []
   for (const f of facts) {
     let ctimeMs: number
+    let movedMs: number
     try {
-      ctimeMs = writtenMs(f.path, lstatSync(f.path))
+      const st = lstatSync(f.path)
+      movedMs = st.ctimeMs
+      ctimeMs = writtenMs(f.path, st)
     } catch {
       // Gone, as the key folded it (`ABSENT_INPUT`): unmoved.
       if (f.digest === ABSENT_INPUT) continue
@@ -735,7 +738,8 @@ export async function movedInput(
       suspects.push(f)
       continue
     }
-    if (ctimeMs >= f.since - racyWindowMs(ctimeMs, FILE_HASH_RACY_MS)) suspects.push(f)
+    // By `movedMs`: a name explains it, and so would bytes written with their date kept.
+    if (movedMs >= f.since - racyWindowMs(movedMs, FILE_HASH_RACY_MS)) suspects.push(f)
   }
   for (const f of suspects) {
     const now = await cache.memo.hashFile(f.path).catch(() => undefined)

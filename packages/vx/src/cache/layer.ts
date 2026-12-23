@@ -423,8 +423,8 @@ export interface CacheLayer {
    * its work, not a hit.
    */
   getSaved?(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
-  /** Whether a remote's copy was given up for running the task: `getSaved` still brings it. */
-  gaveUp?(hash: string): boolean
+  /** The entry a remote holds whose download was given up for running the task; null for any other key. */
+  getGivenUp?(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
   /**
    * True once a remote the run reads holds entry `hash`, uploading the local
    * entry where none does.

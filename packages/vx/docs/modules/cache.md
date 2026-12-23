@@ -104,7 +104,7 @@ export interface CacheLayer {
   key(input: CacheKeyInput): Promise<string>
   get(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null>
   getSaved?(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null> // past the read policy: an entry this run's agent saved; a failed download asked again (savedDownloadBudgetMs)
-  gaveUp?(hash: string): boolean // a pull given up for running the task: getSaved still brings it
+  getGivenUp?(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null> // the entry whose pull was given up for running the task
   getMany?(
     hashes: readonly string[],
     ctx?: (hash: string) => CacheGetContext, // each hash's get context: an unindexed artifact is adopted

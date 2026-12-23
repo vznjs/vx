@@ -414,7 +414,16 @@ export class LayeredCache implements CacheLayer {
     return this.local.copyOf(hash)
   }
 
-  async getSaved(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null> {
+  getSaved(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null> {
+    return this.bringHome(hash, ctx, 'saved')
+  }
+
+  /** `getSaved`'s read, counted as what the entry is: this run's own save, or another run's result. */
+  private async bringHome(
+    hash: string,
+    ctx: CacheGetContext | undefined,
+    whose: 'saved' | 'cached',
+  ): Promise<CacheEntry | null> {
     const here = await this.local.getIngested(hash)
     if (here && (ctx?.copy === undefined || (await this.local.copyOf(hash)) === ctx.copy)) {
       for (const lane of this.lanes) if (lane.write) lane.savedByRun(hash)
@@ -442,8 +451,9 @@ export class LayeredCache implements CacheLayer {
         const got = await this.pullFrom(lane, hash, ctx, true)
         if (got === 'hit') {
           if (asking !== this.lanes) lane.landed(hash)
-          lane.savedByWorker(hash)
-          return this.local.getIngested(hash)
+          if (whose === 'saved') lane.savedByWorker(hash)
+          const entry = await this.local.getIngested(hash)
+          return entry !== null && whose === 'cached' ? this.asRemote(hash, entry) : entry
         }
         if (got === 'stalled' || (got === 'none' && !nonePast.has(lane))) again.push(lane)
         if (got === 'none') nonePast.add(lane)
@@ -457,8 +467,8 @@ export class LayeredCache implements CacheLayer {
 
   /** Keys whose download `awaitOrRun` gave up: a remote holds them still. */
   private readonly dropped = new Set<string>()
-  gaveUp(hash: string): boolean {
-    return this.dropped.has(hash)
+  async getGivenUp(hash: string, ctx?: CacheGetContext): Promise<CacheEntry | null> {
+    return this.dropped.has(hash) ? this.bringHome(hash, ctx, 'cached') : null
   }
 
   /**

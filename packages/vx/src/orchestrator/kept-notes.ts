@@ -9,6 +9,7 @@
 
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { fsClockNow } from '../memo/index.js'
 import { xxh3hex } from '../util/index.js'
 import type { TaskOutcome } from '../graph/index.js'
 import type { ExecuteArgs } from './execute-task.js'
@@ -59,6 +60,7 @@ const STOPPED = new Set([124, 130, 143])
 
 /** A keeper's command ended: one that did not end by itself leaves its note to the next run. */
 export function keepNote(args: ExecuteArgs, hash: string, out: TaskOutcome): void {
+  noteEnded(args)
   const notes = args.run.keyedTasks && notesOf.get(args.run.keyedTasks)
   if (notes === undefined) return
   const file = fileOf(args)
@@ -68,6 +70,23 @@ export function keepNote(args: ExecuteArgs, hash: string, out: TaskOutcome): voi
   if (!stopped && (out.exitCode ?? 0) <= 128) return
   notes.written.delete(file)
   if (stopped) writeNote(file, [args.run.runStartedAtMs, hash, 'stopped'])
+}
+
+const endOf = (args: ExecuteArgs): string => `${fileOf(args)}.end`
+
+/** When the last command here of a keeper others add to ended: what it left is older, what they add newer. */
+export function lastEnded(args: ExecuteArgs): number {
+  const [at] = readNote(endOf(args))
+  return Number.isFinite(at) ? at : Number.NEGATIVE_INFINITY
+}
+
+function noteEnded(args: ExecuteArgs): void {
+  const { cache } = args.node.config
+  if (cache !== true || (args.node.outputsAddedToBy?.length ?? 0) === 0) return
+  if (taskPolicy(args).keepOutputs)
+    writeNote(endOf(args), [
+      fsClockNow(args.run.cacheDir ?? path.join(args.run.workspaceRoot, '.vx')),
+    ])
 }
 
 function readNote(

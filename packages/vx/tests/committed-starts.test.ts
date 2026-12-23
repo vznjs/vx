@@ -2,13 +2,13 @@
 // the user's edit it first ran over. What a user saves in one, and what a task
 // before it laid there, is never written over.
 
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
 import { writeLocalWorkspace } from './helpers/local-workspace.js'
 import { git, gitInit } from './helpers/workspace.js'
-import { vxSync } from './helpers/vx.js'
+import { BIN, vxSync } from './helpers/vx.js'
 
 const TIMEOUT = 60_000
 const HIT = /build[^\n]*(up-to-date|restored)/
@@ -108,6 +108,91 @@ it(
   TIMEOUT,
 )
 
+it(
+  'text saved in a committed output while a command ran is kept when a hit writes over it',
+  async () => {
+    await adder('', 'cat src/a.txt > out/list; if [ -f .type ]; then echo typed >> out/page; fi')
+    build()
+    await Bun.write(at('src/a.txt'), 'b\n')
+    await Bun.write(at('.type'), '')
+    build()
+    await rm(at('.type'))
+    await Bun.write(at('src/a.txt'), 'a\n')
+    const said = build()
+    expect(said).toMatch(HIT)
+    expect(said).toContain('.vx/cache/committed/replaced/out/page')
+    expect(await readFile(at('.vx/cache/committed/replaced/out/page'), 'utf8')).toBe(
+      'page\ntyped\n',
+    )
+  },
+  TIMEOUT,
+)
+
+it(
+  'text saved while a task ran for the first time is kept and named, what the command wrote is not',
+  async () => {
+    await adder('', 'cat src/a.txt > out/list; if [ -f .type ]; then echo typed >> out/page; fi')
+    await Bun.write(at('.type'), '')
+    build()
+    await rm(at('.type'))
+    await Bun.write(at('src/a.txt'), 'b\n')
+    const said = build()
+    expect(said).toContain('a committed output changed')
+    expect(said).toContain('.vx/cache/committed/replaced/out/page')
+    expect(await readdir(at('.vx/cache/committed/replaced/out'))).toEqual(['page'])
+    await Bun.write(at('src/a.txt'), 'c\n')
+    expect(build()).not.toContain('replaced')
+  },
+  TIMEOUT,
+)
+
+it(
+  'each edit made while attempts failed is kept as it was, however many files moved',
+  async () => {
+    await adder(
+      ', retries: 2',
+      `n=$(cat .tn 2>/dev/null); echo x$n > .tn; case x$n in
+         x) echo edit >> out/A; echo edit >> out/B; exit 1;;
+         xx) echo out/A > out/A; echo edit >> out/C; exit 1;; esac; cat src/a.txt > out/list`.replaceAll(
+        '\n',
+        ' ',
+      ),
+    )
+    for (const f of ['out/A', 'out/B', 'out/C']) await Bun.write(at(f), `${f}\n`)
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'three')
+    build()
+    for (const f of ['out/B', 'out/C'])
+      expect(await readFile(at(`.vx/cache/committed/replaced/${f}`), 'utf8')).toBe(`${f}\nedit\n`)
+  },
+  TIMEOUT,
+)
+
+it(
+  'a retry starts from what the key folded though the failed attempt staged the file',
+  async () => {
+    await adder()
+    await Bun.write(
+      at('vx.config.mjs'),
+      `export default { tasks: {
+         other: { exec: { command: 'sleep 0.2' } },
+         all: { dependsOn: ['build', 'other'] },
+         build: { exec: { retries: 1, command: 'if [ -e .try ]; then rm .try; git add out/list; sleep 0.6; exit 1; fi; cat src/a.txt >> out/list' },
+           inputs: { files: ['src/**'] }, outputs: { files: ['out/**'] }, cache: true } } }`,
+    )
+    await writeLocalWorkspace(root)
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'retry')
+    build()
+    await Bun.write(at('src/a.txt'), 'b\n')
+    await Bun.write(at('.try'), '')
+    const r = vxSync(root, ['run', 'all'])
+    expect(r.code, r.text).toBe(0)
+    expect(await list()).toBe('base b')
+  },
+  TIMEOUT,
+)
+
 const retried = `if [ ! -f .tried ]; then touch .tried; echo typed >> out/page; exit 1; fi; cat src/a.txt > out/list`
 it(
   'an edit made while a failed attempt ran is kept by the retry: beside, or in place where the last pass left the file alone',
@@ -127,6 +212,103 @@ it(
     build()
     expect(await readFile(at('out/page'), 'utf8')).toBe('page\ntyped\n')
     expect(build()).toMatch(HIT)
+  },
+  TIMEOUT,
+)
+
+for (const how of ['unstaged', 'reset', 'stashed'])
+  it(
+    `text a run started from is still there once git's index is put back: ${how}`,
+    async () => {
+      // As a README half typed, half generated.
+      await adder('', 'grep -v GEN out/page > .t; echo GEN >> .t; cat .t > out/page')
+      build()
+      git(root, 'add', '.vx')
+      git(root, 'commit', '-q', '-m', 'locks')
+      const save = (line: string) => Bun.write(at('out/page'), `${line}\nGEN\n`)
+      await save('first')
+      git(root, 'add', '-A')
+      if (how === 'reset') git(root, 'commit', '-q', '-m', 'first')
+      await save('second')
+      build()
+      if (how === 'unstaged') git(root, 'reset', '-q')
+      if (how === 'reset') git(root, 'reset', '-q', 'HEAD~1')
+      if (how === 'stashed') {
+        git(root, 'stash', '-q')
+        build()
+        git(root, 'checkout', '-q', '.')
+        git(root, 'stash', 'pop', '-q')
+      }
+      build()
+      expect(await readFile(at('out/page'), 'utf8')).toBe('second\nGEN\n')
+    },
+    TIMEOUT,
+  )
+
+it(
+  'a command killed with its vx adds to a committed file once, and an edit made after is kept beside',
+  async () => {
+    await adder('', 'cat src/a.txt >> out/list; [ -f .thang ] && touch .tup && sleep 30; true')
+    vxSync(root, ['lock'], { bin: BIN })
+    const killed = async () => {
+      await Bun.write(at('.thang'), '')
+      const vx = Bun.spawn([process.execPath, BIN, 'run', 'build'], {
+        cwd: root,
+        env: { ...process.env, HOME: at('.thome') },
+        stdio: ['ignore', 'ignore', 'ignore'],
+      })
+      while (!(await Bun.file(at('.tup')).exists())) await Bun.sleep(20)
+      vx.kill('SIGKILL')
+      await vx.exited
+      await rm(at('.thang'))
+      await rm(at('.tup'))
+    }
+
+    await killed()
+    expect(await list()).toBe('base a')
+    expect(build()).toContain('during or after a run that was killed')
+    expect(await list()).toBe('base a')
+    expect(build()).toMatch(HIT)
+
+    await Bun.write(at('src/a.txt'), 'b\n')
+    await killed()
+    await Bun.write(at('out/list'), 'base\nb\nmine\n')
+    build()
+    expect(await list()).toBe('base b')
+    expect(await readFile(at('.vx/cache/committed/replaced/out/list.3'), 'utf8')).toBe(
+      'base\nb\nmine\n',
+    )
+    // Told by a run since: an edit now is the user's.
+    await Bun.write(at('out/list'), 'base\nmine\n')
+    build()
+    expect(await list()).toBe('base mine b')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a first run copies no committed output git holds as it is',
+  async () => {
+    await adder('', 'cat src/a.txt > out/list; cat src/a.txt > out/page')
+    build()
+    expect((await readdir(at('.vx/cache/committed'))).filter((f) => f.endsWith('.start'))).toEqual(
+      [],
+    )
+  },
+  TIMEOUT,
+)
+
+it(
+  'a command that writes a file only when it changes is not said to have written over a save',
+  async () => {
+    await adder('', '[ "$(cat src/a.txt)" = "$(cat out/list)" ] || cat src/a.txt > out/list')
+    await Bun.write(at('src/a.txt'), 'base\n')
+    build()
+    for (const v of ['b', 'c', 'd']) {
+      await Bun.write(at('src/a.txt'), `${v}\n`)
+      expect(build(), v).not.toContain('replaced')
+      expect(await list()).toBe(v)
+    }
   },
   TIMEOUT,
 )
