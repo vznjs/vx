@@ -1203,13 +1203,14 @@ export class OutputGuard {
   private async beingPutBack(): Promise<string | undefined> {
     const { gitFilesCache: git, cache } = this.args.run
     if (this.starts === undefined || this.starts.size === 0) return undefined
-    const locked = git?.indexLockedAt()
+    const locked = git?.indexLocked()
     if (locked === undefined) return undefined
     let back: string | undefined
     for (const [abs, { at, git: held, now }] of this.starts) {
       const st = heldStat(abs)
       // The kernel's clock ticks up to 10 ms behind.
-      if (st === undefined || identityOf(st) === at || st.ctimeMs < locked - 10) continue
+      if (st === undefined || identityOf(st) === at || st.ctimeMs < locked.at - 10) continue
+      if (st.ctimeMs > locked.until) continue
       const is = await cache.memo.hashFile(abs).catch(() => undefined)
       if (is === undefined || (is !== held && is !== now)) continue
       back = abs
@@ -1217,7 +1218,7 @@ export class OutputGuard {
     }
     if (back === undefined) return undefined
     const until = Date.now() + INDEX_WAIT_MS
-    while (git!.indexLockedAt() === locked) {
+    while (git!.indexLocked()?.at === locked.at) {
       if (Date.now() > until) return back
       await Bun.sleep(20)
     }

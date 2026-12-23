@@ -36,6 +36,25 @@ it(
   TIMEOUT,
 )
 
+it(
+  'a build that writes its committed output alike is saved while a commit waits in its editor',
+  async () => {
+    // `git commit -a` has written its index to the lock, and holds it on.
+    await adder('', 'head -n 1 src/a.txt > out/list')
+    build()
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'built')
+    await Bun.write(at('src/a.txt'), 'a\nmore\n')
+    await Bun.write(at('.git/index.lock'), 'DIRC')
+    await Bun.sleep(30)
+    const out = build()
+    expect(out).not.toContain('back while it ran')
+    await rm(at('.git/index.lock'))
+    expect(build()).toMatch(HIT)
+  },
+  TIMEOUT,
+)
+
 /** `lib` writes the committed `out/list`; `app` builds on it. */
 async function two(): Promise<void> {
   await adder()

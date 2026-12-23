@@ -1811,12 +1811,20 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     return index !== undefined && index.birthtimeMs > st.ctimeMs
   }
 
-  /** When the git command that holds the index's lock now took it (ms), or undefined. */
-  indexLockedAt(): number | undefined {
+  /**
+   * When the git command that holds the index's lock now took it (ms), or
+   * undefined. `until`: it has written its index there, so no file after that
+   * is its own (`git commit -a` holds the lock while its editor is open).
+   */
+  indexLocked(): { at: number; until: number } | undefined {
     if (this.listedIndex === undefined) return undefined
     const lock = lstatOrAbsent(`${this.listedIndex.file}.lock`)
-    // Zero where the disk keeps no such time.
-    return lock === undefined ? undefined : lock.birthtimeMs || lock.mtimeMs
+    if (lock === undefined) return undefined
+    return {
+      // Zero where the disk keeps no such time.
+      at: lock.birthtimeMs || lock.mtimeMs,
+      until: lock.size === 0 ? Number.POSITIVE_INFINITY : lock.mtimeMs,
+    }
   }
 
   /**
