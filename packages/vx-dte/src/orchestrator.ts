@@ -987,6 +987,8 @@ export class Orchestrator extends RunReport<Worker> {
           return (
             z.max > 0 &&
             mine(z.platform) &&
+            // None more is asked for its place (`spent`): a task that waited for it waited for good.
+            !(z.platform !== undefined && this.spent.has(z.platform)) &&
             roomier(need, has?.cores ?? z.cores, has?.memory ?? z.memory)
           )
         }) ||
@@ -1028,6 +1030,8 @@ export class Orchestrator extends RunReport<Worker> {
           return a === undefined ? !at && !this.pinnedAhead(nodes, task) : !a.faulty
         // Not joined yet: it may wait for it, unless the files it reads are sooner had online.
         if (a === undefined) {
+          // Its start failed and none is asked in its place: it never joins.
+          if (this.unstarted.has(worker)) return false
           const declared = this.spawnedAt.get(worker)?.declared
           if (at || (declared !== undefined && !this.worthNew(job, sizeOf(declared.size), may)))
             return false
@@ -3044,6 +3048,8 @@ export class Orchestrator extends RunReport<Worker> {
       const declared = this.spawnedAt.get(id)?.declared
       if (declared !== undefined)
         this.spent.set(placeOf(declared), `no worker could start: ${id} ${reason}`)
+      // A task that waited for a bigger worker may take one it has now.
+      this.pumpSoon()
     }
     this.stranded(`no worker could start: ${id} ${reason}`)
   }
