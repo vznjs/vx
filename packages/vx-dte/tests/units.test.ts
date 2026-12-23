@@ -9414,3 +9414,19 @@ it('HUNT8 a task killed for filling its worker goes to a bigger one', () => {
   const need = needOf({ p50DurationMs: undefined, maxPeakRssBytes: 4e9, saturatedMemoryBytes: 4e9 })
   expect(need.above).toEqual({ cores: Infinity, memory: 4e9 })
 })
+
+it('HUNT11: a worker keeps its own rustup, cargo and go homes, as its HOME', () => {
+  const was = { ...process.env }
+  Object.assign(process.env, { RUSTUP_HOME: '/w/rustup', CARGO_HOME: '/w/cargo', GOPATH: '/w/go' })
+  try {
+    expect(localEnv({ PATH: '' }, '/main', '/w')).toMatchObject({
+      RUSTUP_HOME: '/w/rustup',
+      CARGO_HOME: '/w/cargo',
+      GOPATH: '/w/go',
+    })
+  } finally {
+    for (const k of ['RUSTUP_HOME', 'CARGO_HOME', 'GOPATH'])
+      if (was[k] === undefined) delete process.env[k]
+      else process.env[k] = was[k]
+  }
+})
