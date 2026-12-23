@@ -268,8 +268,12 @@ async function serve(
     }
     return of
   }
-  /** The commands running here: `met` once another that may write anywhere ran beside it. */
-  const commands = new Set<{ readonly wide: boolean; met: boolean }>()
+  /** The commands running here: `met` once another that may write its files ran beside it (core's `commandWriteReach`). */
+  const commands = new Set<{
+    readonly reach: string | undefined
+    readonly in: string
+    met: boolean
+  }>()
   /** Where each task that ran here puts its files: an order after names it alone (`RunOrder.made`). */
   const placed = new Map<string, Pick<RunOrder, 'project' | 'outputs'>>()
   // Each task runs in a process group of its own, which a Ctrl-C or a CI
@@ -794,9 +798,17 @@ async function serve(
     const lies = await Promise.all(
       [...m.deps.map((d) => d.task), ...(m.made ?? [])].flatMap((id) => lie.get(id) ?? []),
     )
-    const wide = m.sandbox === undefined || (m.sandbox.config.allow?.write?.length ?? 0) > 0
-    const command = { wide, met: usersOf.size > 0 || [...commands].some((c) => c.wide) }
-    if (wide) for (const c of commands) c.met = true
+    const reach = reachOf(opts.root, m)
+    const may = (r: string | undefined, of: string): boolean => r === '*' || r === of
+    const command = {
+      reach,
+      in: m.project,
+      met:
+        [...usersOf.keys()].some((sv) =>
+          sv.startsWith(m.task.slice(0, m.task.lastIndexOf('#') + 1)),
+        ) || [...commands].some((c) => may(c.reach, m.project)),
+    }
+    for (const c of commands) if (may(reach, c.in)) c.met = true
     commands.add(command)
     // A write's ctime is the kernel's last tick, up to 10 ms back.
     const ranFrom = Date.now() - 10
@@ -1626,6 +1638,20 @@ export function swapRoots<T>(value: T, pairs: readonly (readonly [string, string
 
 /** A path as JSON spells it inside a string. */
 const esc = (p: string): string => JSON.stringify(p).slice(1, -1)
+
+/** The project whose files `m`'s command may write, `*` for any, undefined for none. */
+function reachOf(root: string, m: RunOrder): string | undefined {
+  if (m.sandbox === undefined) return m.project
+  const own = path.join(root, m.project)
+  let reach: string | undefined
+  for (const g of m.sandbox.config.allow?.write ?? []) {
+    const at = path.resolve(own, g.startsWith('~') ? path.join(os.homedir(), g.slice(1)) : g)
+    if (at === own || at.startsWith(own + path.sep)) reach ??= m.project
+    else if (at === root || at.startsWith(root + path.sep) || root.startsWith(at + path.sep))
+      return '*'
+  }
+  return reach
+}
 
 /** Makes each bind that is missing here: the empty files it made, to take back. */
 const gb = (n: number): string => `${(n / 1e9).toFixed(1)} GB`
