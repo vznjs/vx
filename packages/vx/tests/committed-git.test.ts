@@ -888,3 +888,28 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  "a kept copy of an edit that a power cut left as zeros is not laid over the user's text",
+  async () => {
+    await adder('', 'cat src/a.txt >> out/list')
+    build()
+    await appendFile(at('out/list'), 'mine\n')
+    await Bun.write(at('src/a.txt'), 'b\n')
+    build()
+    expect(await list()).toBe('base a mine b')
+    const notes = at('.vx/cache/committed')
+    const copies = (await readdir(notes)).filter((f) => f.endsWith('.start'))
+    expect(copies.length).toBe(1)
+    const copy = path.join(notes, copies[0]!)
+    await Bun.write(copy, new Uint8Array(Bun.file(copy).size))
+    // The lines after the edit can no longer be told from it: they stay.
+    await Bun.write(at('src/a.txt'), 'c\n')
+    build()
+    expect(await list()).toBe('base a mine b c')
+    await Bun.write(at('src/a.txt'), 'd\n')
+    build()
+    expect(await list()).toBe('base a mine b d')
+  },
+  TIMEOUT,
+)
