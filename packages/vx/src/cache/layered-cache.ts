@@ -519,11 +519,13 @@ export class LayeredCache implements CacheLayer {
 
   /** When each task run in place of its download is over, by its stored time. */
   private readonly runsUntil: number[] = []
+  /** The run's `concurrency`. */
+  places = Number.POSITIVE_INFINITY
   private roomToRun(durationMs: number): boolean {
     const now = runTime()
     const free = this.runsUntil.findIndex((until) => until <= now)
     if (free !== -1) this.runsUntil[free] = now + durationMs
-    else if (this.runsUntil.length < os.availableParallelism())
+    else if (this.runsUntil.length < Math.min(this.places, os.availableParallelism()))
       this.runsUntil.push(now + durationMs)
     else return false
     return true
