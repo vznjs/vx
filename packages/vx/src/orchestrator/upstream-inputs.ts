@@ -423,18 +423,18 @@ export class KeyedTasks {
     if (k === undefined) return
     k.at = clockOf(args.run)
     k.atMs = Date.now()
-    // A command's inputs are judged by its own re-check; a no-op task has none.
-    if (args.node.config.exec === undefined)
-      k.listedMs = args.run.gitFilesCache?.droppedAtMs(args.node.projectDir)
+    // Asked of a task that ran no command: a no-op, or a hit. One that ran is judged by its own re-check.
+    k.listedMs = args.run.gitFilesCache?.droppedAtMs(args.node.projectDir)
     this.mark(args.node.id)
   }
 
   /** The task took its key at `at` (the file system's clock), `atMs` (ms epoch), before its dispatch (`prepareKey`). */
-  keyedAt(args: ExecuteArgs, at: number, atMs: number): void {
+  keyedAt(args: ExecuteArgs, at: number, atMs: number, listedMs?: number): void {
     const k = this.keyed.get(args.node.id)
     if (k === undefined) return
     k.at = at
     k.atMs = atMs
+    k.listedMs = listedMs
     this.mark(args.node.id)
   }
 
@@ -1393,7 +1393,7 @@ async function movedFile(
   // listing may have stayed.
   const relisted =
     k.listedMs !== undefined && indexedAtMs !== undefined && k.listedMs > indexedAtMs
-      ? Math.min(k.at, k.at - (k.atMs - k.listedMs))
+      ? Math.min(k.at, k.at - (k.atMs - k.listedMs) + FS_CLOCK_TICK_MS)
       : at
   for (const f of files) {
     const from = Math.max(

@@ -545,6 +545,8 @@ export interface PreparedKey {
   readonly key: { hash: string; pre?: PreDescribed }
   readonly at: number
   readonly atMs: number
+  /** When its project's listing was last dropped before `at` (`droppedAtMs`). */
+  readonly listedMs?: number | undefined
   /** Taken as the run began (`earlyKey`), not at `at`. */
   readonly early?: boolean
   /** The local-first lookup under it, asked while the task waited. */
@@ -572,10 +574,11 @@ export function prepareKey(args: ExecuteArgs): void {
   if (!policy.cacheable) return
   const at = fsClockNow(args.run.cacheDir ?? path.join(args.run.workspaceRoot, '.vx'))
   const atMs = Date.now()
+  const listedMs = args.run.gitFilesCache?.droppedAtMs(args.node.projectDir)
   const taken = earlyKey(args, policy).then(async (hash): Promise<PreparedKey> => {
     if (hash !== undefined) return { key: { hash }, at, atMs, early: true }
     const key = await derivedKey(args, policy)
-    if (!policy.read) return { key, at, atMs }
+    if (!policy.read) return { key, at, atMs, listedMs }
     const got = args.run.cache.get(key.hash, getContext(args.node, policy.exec.command))
     got.catch(() => {})
     // A miss's env and secret mask were ~0.07 ms of its slot before its
@@ -588,7 +591,7 @@ export function prepareKey(args: ExecuteArgs): void {
       },
       () => {},
     )
-    return { key, at, atMs, got, miss: () => ready }
+    return { key, at, atMs, listedMs, got, miss: () => ready }
   })
   // Read by its dispatch, which rethrows it; a run that stops first never asks.
   taken.catch(() => {})
@@ -635,8 +638,8 @@ async function keyFor(
   const prepared = args.run.preparedKeys?.get(args.node.id)
   if (prepared !== undefined) {
     args.run.preparedKeys!.delete(args.node.id)
-    const { key, at, atMs, early, got, miss } = await prepared
-    if (early !== true) args.run.keyedTasks?.keyedAt(args, at, atMs)
+    const { key, at, atMs, listedMs, early, got, miss } = await prepared
+    if (early !== true) args.run.keyedTasks?.keyedAt(args, at, atMs, listedMs)
     return got === undefined ? key : { ...key, got, ...(miss !== undefined ? { miss } : {}) }
   }
   // Taken as the run began, it answers from there: no `keyedNow`.

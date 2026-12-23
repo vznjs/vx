@@ -66,3 +66,36 @@ for (const [name, cached, declared] of [
     },
     TIMEOUT,
   )
+
+for (const [name, args] of [
+  ['', []],
+  // Its key is taken while it waits, and handed over at its turn.
+  [' that waited for a free place', ['a', 'b', 'c', '--concurrency', '1']],
+] as const)
+  it(
+    `an edited dependant behind a hit${name} whose generator declares no outputs is saved`,
+    async () => {
+      const run = () => vxSync(root, ['run', 'app', ...args]).text
+      await workspace(false, false)
+      await Bun.write(
+        at('vx.config.mjs'),
+        `export default { tasks: {
+         generate: { exec: { command: 'cat schema > src/gen.ts' }, inputs: { files: ['schema'] }, cache: false },
+         build: { dependsOn: ['generate'], exec: { command: 'mkdir -p lib && cat src/gen.ts > lib/o' },
+           inputs: { files: ['src/**'] }, outputs: { files: ['lib/**'] }, cache: true },
+         ...Object.fromEntries(['a', 'b', 'c'].map((n, i, all) => [n,
+           { dependsOn: [all[i - 1] ?? 'generate'], exec: { command: 'sleep 0.1' }, inputs: { files: ['schema'] }, cache: false }])),
+         app: { dependsOn: ['build'], exec: { command: 'mkdir -p dist && cat lib/o own > dist/o' },
+           inputs: { files: ['own'] }, outputs: { files: ['dist/**'] }, cache: true } } }`,
+      )
+      await Bun.write(at('.gitignore'), '.vx/cache/\ndist\nlib\n')
+      vxSync(root, ['lock'])
+      run()
+      expect(run()).toMatch(HIT)
+      await Bun.write(at('own'), 'edited')
+      expect(run()).not.toContain('not saved')
+      expect(await readFile(at('dist/o'), 'utf8')).toBe('1edited')
+      expect(run()).toMatch(HIT)
+    },
+    TIMEOUT,
+  )
