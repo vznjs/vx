@@ -89,7 +89,6 @@ import { FoundOutputs, renamed } from './found-outputs.js'
 import {
   entriesHold,
   heldAbove,
-  globsHold,
   keptAbove,
   notUpstreams,
   heldByAdders,
@@ -245,7 +244,6 @@ export class OutputGuard {
         // tells of the last build's, and it would write only what changed.
         (held?.size ?? 0) === 0 &&
         !leftHalfWay(args) &&
-        !this.fileGone() &&
         !(await this.halfGone()) &&
         !(await this.unknownFound()) &&
         !(await this.cutShort(held))
@@ -438,55 +436,21 @@ export class OutputGuard {
    * Whether a task others add to finds a file no entry of its own or of theirs
    * holds as it lies (a run of theirs that saved nothing left it): kept, its
    * save would take a dependant's file for its own. Its own last run, saved or
-   * not, ended before theirs. An uncached dependant has no entry ever: what it
-   * alone made goes, and it makes it again after this one.
+   * not, ended before theirs.
    */
   private async unknownFound(): Promise<boolean> {
-    const { args, cleanArgs, wsCleanArgs } = this
-    const { node, run } = args
-    if ((node.outputsAddedToBy?.length ?? 0) === 0 || node.config.cache !== true) return false
-    const adders = run.overlapping?.get(node.id) ?? []
-    if (adders.length === 0) return false
-    const own = entriesHold(args, node)
-    const theirs = adders.filter((a) => a.config.cache === true).map((a) => entriesHold(args, a))
-    const endedMs = lastEnded(args)
+    if ((this.args.node.outputsAddedToBy?.length ?? 0) === 0) return false
+    if (this.args.node.config.cache !== true) return false
+    const theirs = heldByAdders(this.args)
+    if (theirs === undefined) return false
+    const own = entriesHold(this.args, this.args.node)
+    const endedMs = lastEnded(this.args)
     const unknown = (committed: (f: string) => boolean) => (f: string) =>
-      !own(f) &&
-      !theirs.some((holds) => holds(f)) &&
-      !committed(f) &&
-      !((lstatOrAbsent(f)?.ctimeMs ?? 0) <= endedMs)
-    const files = (await this.outputsNow()).filter(unknown(cleanArgs.committed))
-    const wsFiles = (await this.wsOutputsNow()).filter(unknown(wsCleanArgs.committed))
-    if (files.length + wsFiles.length === 0) return false
-    const uncached = adders
-      .filter((a) => a.config.cache !== true)
-      .map((a) => globsHold(a.projectDir, run.workspaceRoot, a.config.outputs))
-    // With no entry left, nothing tells whose a file is: it stays, as one an
-    // entry names, which the uncached task wrote over.
-    const ours = entriesHold(args, node, false)
-    const rewritten = (f: string): boolean => uncached.some((names) => names(f))
-    const added = (f: string): boolean => rewritten(f) && !ours(f)
-    if (!files.every(rewritten) || !wsFiles.every(rewritten)) return true
-    if (endedMs === Number.NEGATIVE_INFINITY || taskEntryHashes(run.cache, node.id).length === 0)
-      return false
-    const rels = files.filter(added).map((f) => relPosix(node.projectDir, f))
-    const wsRels = wsFiles.filter(added).map((f) => relPosix(run.workspaceRoot, f))
-    await cleanOutputPaths({
-      projectDir: node.projectDir,
-      rels,
-      outputs: this.policy.outputs,
-      committed: cleanArgs.committed,
-    })
-    await cleanOutputPaths({
-      projectDir: run.workspaceRoot,
-      rels: wsRels,
-      outputs: this.policy.wsOutputs,
-      committed: wsCleanArgs.committed,
-    })
-    run.gitFilesCache?.markOutputsChanged(node.projectDir, rels)
-    run.gitFilesCache?.markWorkspaceOutputsChanged(run.workspaceRoot, wsRels)
-    tookFiles(args)
-    return false
+      !own(f) && !theirs(f) && !committed(f) && !((lstatOrAbsent(f)?.ctimeMs ?? 0) <= endedMs)
+    return (
+      (await this.outputsNow()).some(unknown(this.cleanArgs.committed)) ||
+      (await this.wsOutputsNow()).some(unknown(this.wsCleanArgs.committed))
+    )
   }
 
   /**
@@ -514,45 +478,6 @@ export class OutputGuard {
 
   private wsOutputsNow(): Promise<string[]> | [] {
     return this.policy.wsOutputs.length === 0 ? [] : resolveWorkspaceOutputs(this.wsCleanArgs)
-  }
-
-  /**
-   * Whether the folder misses a file the last entry holds, and no older entry
-   * alone lies there whole (a switch back restored that one): a tool that goes
-   * by its own record would not make the file again, and the save would lack it.
-   */
-  private fileGone(): boolean {
-    const { node, run } = this.args
-    const [last, ...older] = taskEntryHashes(run.cache, node.id)
-    if (last === undefined || !this.partGone()) return false
-    const rowsOf = (hash: string): readonly OutputFileRow[] =>
-      run.cache.memo.loadOutputFilesBatch([hash]).get(hash) ?? []
-    const isWs = (r: OutputFileRow): boolean => r.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
-    const inWs = (r: OutputFileRow): string => r.path.slice(WORKSPACE_OUTPUT_PREFIX.length)
-    const there = rowsOf(last)
-      .filter(
-        (r) =>
-          lstatOrAbsent(
-            isWs(r) ? path.join(run.workspaceRoot, inWs(r)) : path.join(node.projectDir, r.path),
-          ) !== undefined,
-      )
-      .map((r) => r.path)
-    return !older.some((hash) => {
-      const rows = rowsOf(hash)
-      const paths = new Set(rows.map((r) => r.path))
-      return (
-        rows.length > 0 &&
-        there.every((p) => paths.has(p)) &&
-        run.cache.memo.isOutputsCurrent(
-          node.projectDir,
-          rows.filter((r) => !isWs(r)),
-        ) &&
-        run.cache.memo.isOutputsCurrent(
-          run.workspaceRoot,
-          rows.filter(isWs).map((r) => ({ ...r, path: inWs(r) })),
-        )
-      )
-    })
   }
 
   /** `halfGone` of a task that adds to another's outputs: that one's restore took some of its files. */
@@ -1088,7 +1013,12 @@ export class OutputGuard {
     // Neither there nor in the index as the command started: a branch brought it.
     const git = run.gitFilesCache
     const since = [...(await this.outputsNow()), ...(await this.wsOutputsNow())].filter(
-      (abs) => !this.starts!.has(abs) && git.broughtSince(abs),
+      (abs) =>
+        !this.starts!.has(abs) &&
+        git.broughtSince(abs) &&
+        // An ignored `dist` reads as brought once the index moved, and had git
+        // compare all of it with `HEAD`, once a task.
+        (this.cleanArgs.committed(abs) || this.wsCleanArgs.committed(abs)),
     )
     const brought =
       since.length === 0
