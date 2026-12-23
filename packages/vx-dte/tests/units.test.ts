@@ -9851,3 +9851,62 @@ it('a copy that failed is not made on that worker again while the first run goes
     await h.stop()
   }
 }, 30_000)
+
+// Each big worker had one task's files and had failed the other's copy: both
+// counted as holding what it reads, so no third was asked, and it waited.
+it('asks a third big worker for a task whose copies failed on both online', async () => {
+  const asked: string[] = []
+  let o: Orchestrator | undefined
+  const h = await harness(
+    new Map([node('x'), node('g'), node('k'), node('u', ['g', 'k'])]),
+    (id) =>
+      id === 'u'
+        ? { cores: 1, memory: 10, above: { cores: 1, memory: 100 } }
+        : { cores: id === 'x' ? 1 : 2, memory: 60 },
+    undefined,
+    undefined,
+    () => 1000,
+    {
+      sizes: [
+        { name: 'small', max: 1, cores: 1, memory: 100, platform: '', warmUpMs: 10 },
+        { name: 'w', max: 3, cores: 2, memory: 100, platform: '', warmUpMs: 10 },
+      ],
+      spawn: (size) => {
+        const id = `${size}#${asked.length + 1}`
+        asked.push(id)
+        o!.spawned(id, { size, cpu: 2, memory: 100 })
+        return id
+      },
+    },
+  )
+  o = h.o
+  try {
+    // `u` filled one like it: it waits for a big one.
+    h.o.spawned('small#0', { size: 'small', cpu: 1, memory: 100 })
+    const small = await h.worker(1, 'small#0')
+    void h.o.execute(h.req('x')).catch(() => {})
+    expect(await small.batches()).toEqual([['x']])
+    for (let i = 0; i < 100 && asked.length < 2; i++) await Bun.sleep(20)
+    const a = await h.worker(2, 'w#1')
+    const b = await h.worker(2, 'w#2')
+    const first = Promise.all([h.o.execute(h.req('g')), h.o.execute(h.req('k'))])
+    const ran = await Promise.all([a.batches(), b.batches()])
+    expect(ran.flat(2).toSorted()).toEqual(['g', 'k'])
+    const slow = { exitCode: 0, durationMs: 500 }
+    await a.finish(ran[0][0]![0]!, a.orders[0]!.runKey, slow)
+    await b.finish(ran[1][0]![0]!, b.orders[0]!.runKey, slow)
+    await first
+    void h.o.execute(h.req('u')).catch(() => {})
+    // Each makes the copy it lacks, and fails.
+    const copies = await Promise.all([a.batches(), b.batches()])
+    expect(copies.flat(2).toSorted()).toEqual(['g', 'k'])
+    expect(asked).toEqual(['w#1', 'w#2'])
+    const failed = { exitCode: 1, durationMs: 1 }
+    await a.finish(copies[0][0]![0]!, a.orders[1]!.runKey, failed)
+    await b.finish(copies[1][0]![0]!, b.orders[1]!.runKey, failed)
+    for (let i = 0; i < 100 && asked.length < 3; i++) await Bun.sleep(50)
+    expect(asked).toEqual(['w#1', 'w#2', 'w#3'])
+  } finally {
+    await h.stop()
+  }
+}, 30_000)

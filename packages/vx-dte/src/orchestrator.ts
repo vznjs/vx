@@ -1398,7 +1398,9 @@ export class Orchestrator extends RunReport<Worker> {
     let ms = 0
     for (const d of job.reads) {
       const k = this.kept.get(d)!
-      if (this.holder(k, (a) => may(job, a)) === undefined) return true
+      // Held by one where another copy failed, it is no help: neither took the task, and none was asked.
+      if (this.holder(k, (a) => may(job, a) && this.copyMs(job, a) < Infinity) === undefined)
+        return true
       ms += k.ms
     }
     return ms <= (size?.warmUpMs ?? 0)
