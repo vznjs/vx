@@ -1491,8 +1491,9 @@ it) and goes with the staging. After the task, the host's
 directory takes what the task made, changed or removed in the staged one
 (`settleInto`), entry by entry. What the task left as `linkTree` laid it
 (same inode and time) is left alone, so a `git pull` or a save in that
-folder while the task runs stays (2026-12-23; a file saved in place first
-and then replaced looks like the task's own write, and comes back). The directory stays the
+folder while the task runs stays (2026-12-23). A file saved in place is one file for both, so that save
+counts as the task's: replaced after it, the saved one comes back, and
+one the task removed goes. The directory stays the
 folder it was: after a rename a server standing in it, or a
 watcher of it, held the old, deleted one (2026-12-22). If the task removed
 it and made none, the host's goes too; a missing host directory gets the

@@ -5,6 +5,7 @@
 
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import {
+  appendFileSync,
   chmodSync,
   existsSync,
   lstatSync,
@@ -394,7 +395,6 @@ describe.skipIf(process.platform !== 'linux')('staging an output directory', () 
 
   // The last link gone, its inode is the next file's.
   it.each<[string, Edit]>([
-    ['written in place', (d) => writeFileSync(`${d}/api.md`, 'mine')],
     ['made anew', (d) => (rmSync(`${d}/api.md`), writeFileSync(`${d}/api.md`, 'mine'))],
     [
       'made anew by a rename',
@@ -411,6 +411,26 @@ describe.skipIf(process.platform !== 'linux')('staging an output directory', () 
     host(dist())
     s.restore()
     expect(tree(dist())).toEqual({ 'api.md': 'mine' })
+  })
+
+  // The task's own last write, not a person's: the file came back.
+  it.each<[string, Edit, Record<string, string>]>([
+    [
+      'written, then deleted',
+      (d) => (writeFileSync(`${d}/api.md`, 'x'), rmSync(`${d}/api.md`)),
+      {},
+    ],
+    [
+      'renamed, then written',
+      (d) => (renameSync(`${d}/api.md`, `${d}/api.old`), appendFileSync(`${d}/api.old`, '+')),
+      { 'api.old': 'old+' },
+    ],
+  ])('takes away a file the task %s', (_, task, made) => {
+    const s = laidOut()
+    task(staged(s))
+    s.restore()
+    const { 'api.md': _gone, ...rest } = old
+    expect(tree(dist())).toEqual({ ...rest, ...made })
   })
 
   // A copied link has a date of its own: the host's, older, looked written since.

@@ -17,7 +17,6 @@ import {
   rmSync,
   rmdirSync,
   utimesSync,
-  type Stats,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -1197,8 +1196,8 @@ function settleMode(dir: string, mode: number): void {
 interface LaidFile {
   readonly ino: number
   readonly mtimeMs: number
-  /** A symlink's is another inode with a date of its own, and any file's is another on overlayfs. */
-  readonly host: { readonly ino: number; readonly birthtimeMs: number; readonly mtimeMs: number }
+  /** A symlink's is another inode, and any file's is on overlayfs. */
+  readonly host: { readonly ino: number; readonly birthtimeMs: number }
 }
 
 /** What `linkTree` laid in the stage, by its path there; undefined for a folder. */
@@ -1207,7 +1206,11 @@ type Laid = Map<string, LaidFile | undefined>
 /** Whether `at` was laid as a folder. */
 const laidFolder = (at: string, laid: Laid): boolean => laid.has(at) && laid.get(at) === undefined
 
-/** Whether the task left `at`, a file or a link of the stage, as it was laid. */
+/**
+ * Whether the task left `at`, a file or a link of the stage, as it was laid. A
+ * file written in place is the host's too, and no date says by whom: the
+ * task's, as its output lost is worse than a save undone.
+ */
 function asLaid(at: string, laid: Laid): boolean {
   const was = laid.get(at)
   if (was === undefined) return false
@@ -1224,23 +1227,15 @@ function wroteIn(dir: string, laid: Laid): boolean {
   })
 }
 
-/**
- * Whether the host's file is still the one laid: not another in its place (an
- * inode freed is given out again, at another birth time), nor one written in
- * place after the task let go of its link, which moved the change time.
- */
-function stillLaid(st: Stats, was: LaidFile): boolean {
-  if (st.ino !== was.host.ino || st.birthtimeMs !== was.host.birthtimeMs) return false
-  return st.mtimeMs === was.host.mtimeMs || st.ctimeMs !== st.mtimeMs
-}
-
-/** Removes from the host's `at` what the task removed from the stage's `from`: what lay there as it started, and nothing put or written there since. */
+/** Removes from the host's `at` what the task removed from the stage's `from`: what lay there as it started, and nothing put there since. A save in place goes with it: a task's own write before the removal looks the same. */
 function takeAway(from: string, at: string, laid: Laid): void {
   const st = lstatOrAbsent(at)
   if (st === undefined || !laid.has(from)) return
   const was = laid.get(from)
   if (!st.isDirectory()) {
-    if (was !== undefined && stillLaid(st, was)) rmSync(at, { force: true })
+    // Another file may have its inode, given out again: at another birth time.
+    const { ino, birthtimeMs } = was?.host ?? {}
+    if (st.ino === ino && st.birthtimeMs === birthtimeMs) rmSync(at, { force: true })
     return
   }
   if (was !== undefined) return
@@ -1271,8 +1266,8 @@ function settleInto(from: string, to: string, laid: Laid): void {
       settleInto(at, path.join(to, e.name), laid)
       kept.delete(e.name)
     } else if (new_.isDirectory() !== e.isDirectory()) {
-      if (new_.isDirectory() ? wroteIn(at, laid) : !asLaid(at, laid))
-        removeStage(path.join(to, e.name))
+      const there = path.join(to, e.name)
+      if (new_.isDirectory() ? wroteIn(at, laid) : !asLaid(at, laid)) removeStage(there)
       else kept.delete(e.name)
     }
   }
@@ -1556,8 +1551,7 @@ function linkTree(from: string, to: string, laid: Laid): void {
     const { ino, mtimeMs } = lstatSync(dst)
     // Asked for by its own name, and after the link: overlayfs numbers one file's two names apart.
     const host = lstatSync(src)
-    const { birthtimeMs } = host
-    laid.set(dst, { ino, mtimeMs, host: { ino: host.ino, birthtimeMs, mtimeMs: host.mtimeMs } })
+    laid.set(dst, { ino, mtimeMs, host: { ino: host.ino, birthtimeMs: host.birthtimeMs } })
   }
   chmodSync(to, statSync(from).mode & 0o7777)
 }
