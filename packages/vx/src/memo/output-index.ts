@@ -16,7 +16,7 @@ import type { Database } from 'bun:sqlite'
 import { inHashes, joinKeyRows, lazyStatement, isIndexFull } from '../index-db/index.js'
 import { lstatOrAbsent, modeMatches, statOrAbsent } from '../util/index.js'
 import { stampGrainMs, racyWindowMs } from './fs-clock.js'
-import { type SeenBytes, seeBytes } from './share-bytes.js'
+import { seeAll, type SeenBytes } from './share-bytes.js'
 import { STAT_FIELDS } from './stat-thread.js'
 import {
   lstatSync,
@@ -820,15 +820,11 @@ export class OutputIndex {
     workspaceRoot: string,
     dated?: ReadonlyMap<string, number>,
   ): Promise<ReadonlyMap<string, SeenBytes>> {
-    const seen = new Map<string, SeenBytes>()
-    for (const e of this.saved.get(hash)?.rows ?? this.rowsOf(hash)) {
-      if (e.path.endsWith('/') || e.mode === LINK_MODE) continue
-      const abs = rowPath(e.path, projectDir, workspaceRoot)
-      const at = dated?.get(e.path) ?? e.mtimeMs
-      const found = await seeBytes(abs, hash, (st) => datedAt(st, at))
-      if (found !== undefined) seen.set(abs, found)
-    }
-    return seen
+    const files: [string, number][] = []
+    for (const e of this.saved.get(hash)?.rows ?? this.rowsOf(hash))
+      if (!e.path.endsWith('/') && e.mode !== LINK_MODE)
+        files.push([rowPath(e.path, projectDir, workspaceRoot), dated?.get(e.path) ?? e.mtimeMs])
+    return await seeAll(files, hash, datedAt)
   }
 
   /**

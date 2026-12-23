@@ -157,6 +157,28 @@ describe.skipIf(process.platform !== 'linux')('on an SMB share', () => {
     expect(maySettle(`${root}/x`, undefined, now)).toBe(false)
   })
 
+  it('a build is not saved when another task edits its source and puts it back', async () => {
+    const task = (command: string, rest: string) =>
+      `{ exec: { command: ${JSON.stringify(command)} }, ${rest} }`
+    const app = await addProject(root, 'app', {
+      config: `export default { tasks: {
+        build: ${task('mkdir -p dist && sleep 0.4 && cat src/a > dist/o && sleep 0.6', "inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true")},
+        other: ${task('test ! -e ../../go || { sleep 0.2; printf b > src/a; sleep 0.5; printf a > src/a; }', '')},
+      } }`,
+      files: { 'src/a': 'x' },
+    })
+    await writeFile(path.join(root, '.gitignore'), 'dist\n.vx/cache\ngo\n')
+    gitInitCommit(root)
+    onShare()
+    await writeFile(path.join(root, 'go'), '')
+    await writeFile(path.join(app, 'src/a'), 'a')
+    await run({ cwd: root, tasks: ['build', 'other'], projects: ['app'], log, concurrency: 2 })
+    expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('b')
+    await rm(path.join(root, 'go'))
+    await run({ cwd: root, tasks: ['build'], projects: ['app'], log })
+    expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('a')
+  })
+
   const chain = async (meanwhile: string): Promise<string[]> => {
     const task = (command: string, deps: string, files: string) =>
       `export default { tasks: { build: { ${deps} exec: { command: ${JSON.stringify(command)} }, inputs: { files: ['src/**'] }, outputs: { files: [${files}] }, cache: true } } }`

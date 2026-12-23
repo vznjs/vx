@@ -1861,6 +1861,7 @@ export async function movedInput(
   cache: CacheLayer,
   commandFrom?: number, // the command's start on the file system's clock (`fsClockNow`), just after the describe
   byBytes?: (file: string, ctimeMs: number) => boolean, // `'mutable'`: true judges that write by bytes
+  alone?: (file: string, ctimeMs: number) => boolean, // no other command may have written it: a time an SMB share moved is judged by bytes
 ): Promise<string | undefined>
 // command-windows.ts: when each command of the run ran, and each restore or deferred fetch, and where it may write.
 export interface CommandWindows {
@@ -1929,7 +1930,8 @@ export interface UpfrontGroupKey {
   that may write the file ran between the describe and that write,
   `command-windows.ts`; `vx watch` reads the same windows to tell a
   user's write during a cycle from the run's own, `RunHandoff.commandWindows`) such a write is hashed and compared instead. So is one an SMB
-  share may have dated by itself (`maySettle`, memo.md). Returns the
+  share may have dated by itself (`maySettle`, memo.md), where `alone`
+  answers that no other command may have written it. Returns the
   first moved path; execute-task then withholds the save.
 - `keyOf` — wraps a key derivation for `executeTask` and `plan()`: a
   throw (a runtime probe that exits non-zero, a refused `inputs.env`

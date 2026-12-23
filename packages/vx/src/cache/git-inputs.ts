@@ -138,22 +138,17 @@ function globalGitFiles(): string[] {
   return files
 }
 
-const excludesFiles = new Map<string, string | undefined>()
-
-/** The file `core.excludesFile` names for the repository at `root`, asked of git once. */
-function excludesFile(root: string): string | undefined {
-  if (!excludesFiles.has(root)) {
-    const proc = Bun.spawnSync({
-      cmd: [executablePath('git'), 'config', '--type=path', '--get', 'core.excludesFile'],
-      env: gitEnv(),
-      cwd: root,
-      stdout: 'pipe',
-      stderr: 'ignore',
-    })
-    const said = proc.stdout.toString().trim()
-    excludesFiles.set(root, said === '' ? undefined : path.resolve(root, said))
-  }
-  return excludesFiles.get(root)
+/** The file `core.excludesFile` names for the repository at `root`, `''` for none. */
+function excludesFile(root: string): string {
+  const proc = Bun.spawnSync({
+    cmd: [executablePath('git'), 'config', '--type=path', '--get', 'core.excludesFile'],
+    env: gitEnv(),
+    cwd: root,
+    stdout: 'pipe',
+    stderr: 'ignore',
+  })
+  const said = proc.stdout.toString().trim()
+  return said === '' ? '' : path.resolve(root, said)
 }
 
 /** What moves when git switches the tree of `root`, as it stood at the enumeration. */
@@ -171,6 +166,8 @@ interface GitMarks {
   /** The files outside the tree that name what git ignores, or where that is named, and their state. */
   rules: readonly string[]
   rulesWere: readonly string[]
+  /** `excludesFile`, once asked. */
+  excludes?: string
 }
 
 /** One move of `HEAD`, as its log says it. */
@@ -992,7 +989,10 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     }
     this.marks = marks
     if (!tables) return undefined
-    return movesLogged(root).then((n) => void (marks.logged = n))
+    // One made while they are counted may be in the count.
+    return movesLogged(root).then((n) => {
+      if (paths.every((p, i) => markOf(p) === marks.were[i])) marks.logged = n
+    })
   }
 
   /**
@@ -1899,8 +1899,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     const { marks } = this
     if (marks === undefined || marks.rules.some((p, i) => markOf(p) !== marks.rulesWere[i]))
       return false
-    const excludes = excludesFile(root!)
-    if (excludes !== undefined) {
+    const excludes = (marks.excludes ??= excludesFile(root!))
+    if (excludes !== '') {
       const st = lstatOrAbsent(excludes)
       if (st === undefined || moved(st)) return false
     }
