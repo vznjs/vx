@@ -2225,8 +2225,8 @@ export function storedOids(files: readonly string[]): Map<string, string> // the
 export function writeBlobsTo(files: ReadonlyMap<string, string>, to: (abs: string) => string): void // any version git has of each, as writeIndexBlobs, into the file `to` names
 export function writtenByGit(
   workspaceRoot: string,
-  files: ReadonlyMap<string, string>,
-): Promise<string | undefined> // the first of these (path to the index OID it had) that git itself put on disk, by the inode and ctime its index records
+  files: ReadonlyMap<string, readonly string[] | undefined>,
+): Promise<string | undefined> // the first of these (path to the index OIDs it had, undefined for any) that git itself put on disk, by the inode and ctime its index records
 export function writeIndexBlobs(
   files: ReadonlyMap<string, string>,
   mayWrite?: (abs: string) => boolean,

@@ -822,6 +822,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   committedIn(dir: string): (abs: string) => boolean {
     let listed = false
     const gitlinks = new Map<string, boolean>()
+    const since = this.trackedSince(dir)
     return (abs) => {
       if (!listed) {
         listed = true
@@ -848,7 +849,45 @@ export class GitFilesCache extends Map<string, readonly string[]> {
         }
         if (gitlink) return true
       }
-      return false
+      return since(abs)
+    }
+  }
+
+  /** Whether git tracks `abs` only since the listing: no key of this run names it. */
+  broughtSince(abs: string): boolean {
+    if (!this.indexMoved()) return false
+    for (let p = abs; p !== path.dirname(p); p = path.dirname(p))
+      if (this.isTracked(p)) return false
+    return true
+  }
+
+  /**
+   * Whether git's index names a file under `dir` that the listing does not: a
+   * `git pull` during a run brings one, and the clean before a task still
+   * waiting its turn deleted it. Git is asked once each time its index moved.
+   */
+  private trackedSince(dir: string): (abs: string) => boolean {
+    let stamp = this.listedIndex?.stamp
+    let lookedMs = -Infinity
+    let files: ReadonlySet<string> = new Set()
+    return (abs) => {
+      const { listedIndex } = this
+      if (listedIndex === undefined) return false
+      // Asked of each file of a clean: one stat answers a burst.
+      const now = performance.now()
+      if (now - lookedMs > 5) {
+        lookedMs = now
+        const moved = indexStampOf(listedIndex.file)
+        if (moved !== stamp) {
+          stamp = moved
+          files = new Set(
+            moved === listedIndex.stamp
+              ? []
+              : listTracked(dir, listingEnv(dir, this.top ?? dir)).files,
+          )
+        }
+      }
+      return files.has(abs)
     }
   }
 
@@ -4068,7 +4107,7 @@ function eachBlob(
 }
 
 /**
- * The first of `files` (absolute path → the index OID it had) git itself put
+ * The first of `files` (absolute path → the index OIDs it had, undefined for any) git itself put
  * on disk: its index records the inode and ctime of each file it writes, and
  * a file another program wrote since has others. One it only looked at
  * (`git status`, `git add`) is recorded the same, so an OID that moved is an
@@ -4076,7 +4115,7 @@ function eachBlob(
  */
 export async function writtenByGit(
   workspaceRoot: string,
-  files: ReadonlyMap<string, string>,
+  files: ReadonlyMap<string, readonly string[] | undefined>,
 ): Promise<string | undefined> {
   const byDir = new Map<string, string[]>()
   for (const f of files.keys())
@@ -4106,7 +4145,7 @@ export async function writtenByGit(
         held.set(rel!, { oid: fileIdentity(mode!, oid!), written: `${s}:${ns}:${ino}` })
     for (const f of group) {
       const at = held.get(path.basename(f))
-      if (at === undefined || at.oid !== files.get(f)) continue
+      if (at === undefined || files.get(f)?.includes(at.oid) === false) continue
       let st: BigIntStats
       try {
         st = lstatSync(f, { bigint: true })

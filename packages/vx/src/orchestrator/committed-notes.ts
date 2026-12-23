@@ -196,6 +196,11 @@ export function gitWroteAgain(root: string, taskId: string, key: string): boolea
   return false
 }
 
+/** A run git left alone: only a second time in a row says that the command itself runs git. */
+export function gitLeftAlone(root: string, taskId: string): void {
+  rmSync(`${noteOf(root, taskId)}.git`, { force: true })
+}
+
 /** The note on `abs`, unmoved since. */
 export function noteAt(root: string, abs: string, st: Stats): Note | undefined {
   const note = read(root, relPosix(root, abs))

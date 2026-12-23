@@ -179,3 +179,108 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a file a git pull brings into the outputs of a task still waiting its turn stays, and no entry holds it',
+  async () => {
+    await adder()
+    // `slow` stands in for the user who pulls while it runs.
+    await Bun.write(
+      at('vx.config.mjs'),
+      `export default { tasks: {
+         slow: { exec: { command: '[ ! -f .tpull ] || { rm .tpull; git merge -q theirs; }' }, cache: false },
+         build: { dependsOn: ['slow'], exec: { command: 'cat src/a.txt > out/list' },
+           inputs: { files: ['src/**'], tasks: [] }, outputs: { files: ['out/**'] }, cache: true } } }`,
+    )
+    await writeLocalWorkspace(root)
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'waits')
+    git(root, 'checkout', '-q', '-b', 'theirs')
+    await Bun.write(at('out/new'), 'theirs\n')
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'theirs')
+    git(root, 'checkout', '-q', '-')
+    await Bun.write(at('.tpull'), '')
+    // Left by an earlier build: the clean still takes it.
+    await Bun.write(at('out/old'), 'old\n')
+    build()
+    expect(await readFile(at('out/new'), 'utf8')).toBe('theirs\n')
+    expect(existsSync(at('out/old'))).toBe(false)
+    git(root, 'reset', '-q', '--hard', 'HEAD~1')
+    build()
+    expect(existsSync(at('out/new'))).toBe(false)
+  },
+  TIMEOUT,
+)
+
+it(
+  'text saved in a committed output while its task waits is not written over by a hit',
+  async () => {
+    await adder()
+    await Bun.write(
+      at('vx.config.mjs'),
+      `export default { tasks: {
+         slow: { exec: { command: '[ ! -f .ttype ] || { rm .ttype; echo typed >> out/page; }' }, inputs: { files: ['lib/**'] }, outputs: { files: [] }, cache: true },
+         build: { dependsOn: ['slow'], exec: { command: 'cat src/a.txt > out/list' },
+           inputs: { files: ['src/**'], tasks: [] }, outputs: { files: ['out/**'] }, cache: true } } }`,
+    )
+    await Bun.write(at('lib/a'), 'a')
+    await writeLocalWorkspace(root)
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'waits')
+    build()
+    git(root, 'checkout', '-q', '--', 'out')
+    await Bun.write(at('.ttype'), '')
+    await Bun.write(at('lib/a'), 'b')
+    const said = build()
+    expect(await readFile(at('out/page'), 'utf8')).toBe('page\ntyped\n')
+    expect(said).toContain(
+      "out/page, a committed output, was changed since the task's key was taken",
+    )
+    expect(await list()).toBe('a')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a dist git puts back is not saved, once the built one was staged during the run',
+  async () => {
+    await adder()
+    // `slow` and the build stand in for the user's two git commands.
+    await Bun.write(
+      at('vx.config.mjs'),
+      `export default { tasks: {
+         slow: { exec: { command: '[ ! -f .tgit ] || git add -A' }, cache: false },
+         build: { dependsOn: ['slow'], exec: { command: 'cat src/a.txt > out/list; [ ! -f .tgit ] || { rm .tgit out/list; git checkout -q out/list; }' },
+           inputs: { files: ['src/**'], tasks: [] }, outputs: { files: ['out/list'] }, cache: true } } }`,
+    )
+    await writeLocalWorkspace(root)
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'waits')
+    build()
+    await Bun.write(at('src/a.txt'), 'b\n')
+    await Bun.write(at('.tgit'), '')
+    expect(build()).toContain('git put out/list back while it ran')
+    expect(await list()).toBe('a')
+    build()
+    expect(await list()).toBe('b')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a second checkout of a dist during a build is not saved when a build between them was left alone',
+  async () => {
+    await adder(
+      '',
+      'cat src/a.txt > out/list; [ ! -f .tgit ] || { rm .tgit out/list; git checkout -q out/list; }',
+    )
+    for (let i = 0; i < 2; i++) {
+      await Bun.write(at('.tgit'), '')
+      expect(build('--force')).toContain('git put out/list back while it ran')
+      build('--force')
+      expect(await list()).toBe('a')
+    }
+  },
+  TIMEOUT,
+)

@@ -15,7 +15,9 @@ import {
   type GitFilesCache,
   cleanOutputPaths,
   type OutputStamp,
+  ArtifactVanishedError,
   committedFiles,
+  storedOids,
   resolveOutputTree,
   resolveWorkspaceOutputTree,
   sweepRestoreTemps,
@@ -53,6 +55,7 @@ import {
   isFileOrLink,
   keepUnsure,
   dropRunning,
+  noteAt,
   noteCommitted,
   type OwnStart,
   ownStart,
@@ -392,6 +395,15 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
     const heldWsRels = hit.outputFiles
       .filter((p) => p.startsWith(WORKSPACE_OUTPUT_PREFIX))
       .map((p) => p.slice(WORKSPACE_OUTPUT_PREFIX.length))
+    const changed = changedSince(args, [
+      ...heldRels.map((r) => path.join(node.projectDir, r)).filter(cleanArgs.committed),
+      ...heldWsRels.map((r) => path.join(args.run.workspaceRoot, r)).filter(wsCleanArgs.committed),
+    ])
+    if (changed !== undefined)
+      throw new ArtifactVanishedError(
+        hash,
+        `${relPosix(args.run.workspaceRoot, changed)}, a committed output, was changed since the task's key was taken`,
+      )
     // In place, never clean-then-restore: each file is renamed over the one it
     // replaces, so a reader of the tree never finds a declared output missing,
     // and a restore that fails before its renames (a full disk, a damaged
@@ -704,6 +716,29 @@ function heldFor(args: ExecuteArgs): Held | undefined {
   const held = readUpstreamHeld(args)
   heldOf.set(args, held)
   return held
+}
+
+/**
+ * The first of `files`, committed outputs a hit would lay, that no longer
+ * holds the committed bytes the key names: a user's save, or a `git pull`,
+ * while the task waited its turn. The hit is of other files, and laid over
+ * it the text was gone.
+ */
+function changedSince(args: ExecuteArgs, files: readonly string[]): string | undefined {
+  const { gitFilesCache: git, runStartedAtMs, workspaceRoot } = args.run
+  if (git === undefined) return undefined
+  const touched = files.filter((abs) => {
+    if (git.cleanAtListing(abs) === undefined) return false
+    const st = heldStat(abs)
+    if (st === undefined || !st.isFile() || st.ctimeMs < runStartedAtMs) return false
+    return noteAt(workspaceRoot, abs, st) === undefined
+  })
+  if (touched.length === 0) return undefined
+  const now = storedOids(touched)
+  return touched.find((abs) => {
+    const was = git.cleanAtListing(abs)!
+    return now.has(abs) && now.get(abs) !== was.slice(was.indexOf(':') + 1)
+  })
 }
 
 /**

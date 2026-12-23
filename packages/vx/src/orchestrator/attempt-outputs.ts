@@ -23,6 +23,7 @@ import {
   stampWorkspaceOutputs,
   doubtedSinceBoot,
   taskEntryHashes,
+  indexOids,
   writeIndexBlobs,
   broughtByGit,
   writtenByGit,
@@ -69,6 +70,7 @@ import {
   type Unsure,
   ownStart,
   unvouched,
+  gitLeftAlone,
   gitWroteAgain,
   keepOverwritten,
 } from './committed-notes.js'
@@ -144,6 +146,8 @@ export class OutputGuard {
           own: OwnStart | undefined
           /** What git's index held for it, and when the file on disk was made. */
           git?: string | undefined
+          /** The same as the command starts, where git wrote its index since the listing. */
+          now?: string | undefined
           born?: number
         }
       >
@@ -534,6 +538,8 @@ export class OutputGuard {
       const saved = keyed !== undefined && this.policy.cleans && st.mtimeMs !== LAID_DATE_S * 1000
       if (saved) this.late = abs
       const own = await ownStart(this.args, abs, st, saved ? undefined : keyed, now)
+      // A `git pull` brought it since the key was taken: a hit would lay it elsewhere.
+      if (git.broughtSince(abs)) this.late = abs
       // Saved after the key named git's version of it: no entry may hold it.
       if (
         own !== undefined &&
@@ -564,6 +570,11 @@ export class OutputGuard {
         if (mine(rel) && !not(rel) && heldStat(abs) === undefined)
           starts.set(abs, { at: undefined, own: undefined, git: git.stagedOid(abs) })
       }
+    }
+    // The listing's answers are of an index git wrote since (a commit during the run).
+    if (starts.size > 0 && git.indexMoved()) {
+      const now = indexOids(run.workspaceRoot, [...starts.keys()])
+      for (const [abs, start] of starts) start.now = now.get(abs)
     }
     return starts
   }
@@ -843,6 +854,8 @@ export class OutputGuard {
         `${relPosix(this.args.run.workspaceRoot, this.edited)} was changed while an attempt that failed ran, and no later attempt wrote it: that change is kept`,
       )
     const back = await this.putBackByGit()
+    if (back === undefined && (this.starts?.size ?? 0) > 0)
+      gitLeftAlone(this.args.run.workspaceRoot, this.args.node.id)
     if (back !== undefined && !gitWroteAgain(this.args.run.workspaceRoot, this.args.node.id, key)) {
       this.edited = back
       return this.unsaved(
@@ -907,14 +920,18 @@ export class OutputGuard {
   private async putBackByGit(): Promise<string | undefined> {
     const { run } = this.args
     if (this.starts === undefined || run.gitFilesCache?.indexMoved() !== true) return undefined
-    const asked = new Map<string, string>()
-    for (const [abs, { at, git, born }] of this.starts) {
-      if (git === undefined) continue
+    const asked = new Map<string, readonly string[] | undefined>()
+    for (const [abs, { at, git, now, born }] of this.starts) {
+      const was = [git, now].filter((oid) => oid !== undefined)
+      if (was.length === 0) continue
       const st = heldStat(abs)
       if (st === undefined || identityOf(st) === at) continue
       // Zero where the disk keeps no such time.
-      if (st.birthtimeMs === 0 || st.birthtimeMs !== born) asked.set(abs, git)
+      if (st.birthtimeMs === 0 || st.birthtimeMs !== born) asked.set(abs, was)
     }
+    // Neither there nor in the index as the command started: a branch brought it.
+    for (const abs of [...(await this.outputsNow()), ...(await this.wsOutputsNow())])
+      if (!this.starts.has(abs) && run.gitFilesCache.broughtSince(abs)) asked.set(abs, undefined)
     return asked.size === 0 ? undefined : writtenByGit(run.workspaceRoot, asked)
   }
 

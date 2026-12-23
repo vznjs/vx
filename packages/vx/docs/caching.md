@@ -1508,6 +1508,10 @@ run shows that the command leaves the file alone:
 A save in the moment before the command starts stays where it is: the
 command starts from it, and that result is not saved.
 
+A save or a `git pull` while the task waits its turn stays too. Where the
+cache holds the task's result, the task runs instead: that result was made
+beside the older file.
+
 A line saved in a file the command itself writes, while it runs or while an
 attempt that a retry follows fails, is not told
 from its work, and the next build writes over it. So the last five versions
