@@ -154,6 +154,8 @@ export class OutputGuard {
     | undefined
   /** A committed file a failed attempt's time changed and no later one wrote: a user's edit, put back. */
   private edited: string | undefined
+  /** New files staged while an attempt that failed ran, as the next one found them. */
+  private readonly stagedSince = new Map<string, string>()
   /** A committed file changed after the key was taken and before the command. */
   private late: string | undefined
   /** The committed files `noteLeft` judged, as it found them (`ino:ctime`). */
@@ -841,6 +843,11 @@ export class OutputGuard {
       const st = heldStat(abs)
       if (st !== undefined && identityOf(st) !== seen) this.late ??= abs
     }
+    // One the retry left as it was is no work of the command's.
+    for (const [abs, was] of this.stagedSince) {
+      const st = heldStat(abs)
+      if (st !== undefined && identityOf(st) === was) this.edited ??= abs
+    }
     if (this.late !== undefined)
       return this.unsaved(
         `${relPosix(this.args.run.workspaceRoot, this.late)} was changed after the task's key was taken: that change is kept`,
@@ -930,8 +937,13 @@ export class OutputGuard {
       if (st.birthtimeMs === 0 || st.birthtimeMs !== born) asked.set(abs, was)
     }
     // Neither there nor in the index as the command started: a branch brought it.
-    for (const abs of [...(await this.outputsNow()), ...(await this.wsOutputsNow())])
-      if (!this.starts.has(abs) && run.gitFilesCache.broughtSince(abs)) asked.set(abs, undefined)
+    const git = run.gitFilesCache
+    const since = [...(await this.outputsNow()), ...(await this.wsOutputsNow())].filter(
+      (abs) => !this.starts!.has(abs) && git.broughtSince(abs),
+    )
+    const brought =
+      since.length === 0 ? undefined : broughtByGit(run.workspaceRoot, new Map(), since)
+    if (brought !== undefined) asked.set(brought, undefined)
     return asked.size === 0 ? undefined : writtenByGit(run.workspaceRoot, asked)
   }
 
@@ -967,7 +979,14 @@ export class OutputGuard {
       return stamps
     }
     // Those found are put back by now; one the failed attempt made was not there.
-    for (const f of files) if (!before.has(f)) rmSync(f, { force: true })
+    const git = this.args.run.gitFilesCache
+    for (const f of files) {
+      if (before.has(f)) continue
+      // Staged while it ran, by the attempt or by a user: git's now, as any committed file.
+      const st = git?.broughtSince(f) === true ? heldStat(f) : undefined
+      if (st === undefined) rmSync(f, { force: true })
+      else this.stagedSince.set(f, identityOf(st))
+    }
     return before
   }
 

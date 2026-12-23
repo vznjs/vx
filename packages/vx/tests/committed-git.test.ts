@@ -167,6 +167,23 @@ for (const [what, change, held] of [
   )
 
 it(
+  'a new page staged while an attempt fails stays, with what was typed since, and in no entry',
+  async () => {
+    // The first attempt stands in for the user, then fails.
+    await adder(
+      ', retries: 1',
+      'cat src/a.txt > out/list; if [ -f .tadd ]; then rm .tadd; echo mine > out/new; git add out/new; echo more >> out/new; exit 1; fi',
+    )
+    await Bun.write(at('.tadd'), '')
+    const said = build()
+    expect(said).toContain('retrying r#build (attempt 2/2)')
+    expect(said).toContain('out/new was changed while an attempt that failed ran')
+    expect(await readFile(at('out/new'), 'utf8')).toBe('mine\nmore\n')
+  },
+  TIMEOUT,
+)
+
+it(
   'a command that stages its own output is retried',
   async () => {
     await adder(
@@ -265,6 +282,17 @@ it(
     expect(await list()).toBe('a')
     build()
     expect(await list()).toBe('b')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a new file its command stages is saved at once',
+  async () => {
+    await adder('', 'cat src/a.txt > out/new; git add out')
+    const said = build()
+    expect(said).not.toContain('not saved')
+    expect(said).toMatch(/local +1↑/)
   },
   TIMEOUT,
 )
