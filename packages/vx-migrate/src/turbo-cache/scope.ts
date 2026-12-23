@@ -67,6 +67,9 @@ export function keyedByRef(inner: RemoteCacheLayer, allRefs: readonly string[]):
     return null
   }
   return {
+    get answerMs() {
+      return inner.answerMs
+    },
     ...(inner.endpoint !== undefined ? { endpoint: inner.endpoint } : {}),
     ...(inner.open !== undefined ? { open: (ctx) => inner.open!(ctx) } : {}),
     ...(inner.lend !== undefined ? { lend: () => inner.lend!() } : {}),
