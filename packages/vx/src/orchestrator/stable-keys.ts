@@ -792,6 +792,24 @@ export function earlyKeysLate(
 }
 
 /**
+ * `late` with the `missed` tasks and all above them: built on one that no store
+ * holds, a task is held by none either, and asking its commands early only
+ * asks them twice (a first build asked each `npm --version` again).
+ */
+export function lateAbove(
+  nodes: ReadonlyMap<string, TaskNode>,
+  late: ReadonlySet<string>,
+  missed: Iterable<string>,
+): ReadonlySet<string> {
+  const above = new Set(missed)
+  if (above.size === 0) return late
+  for (const id of topoOrder(nodes))
+    if (nodes.get(id)!.deps.some((d) => above.has(d))) above.add(id)
+  for (const id of late) above.add(id)
+  return above
+}
+
+/**
  * Tasks whose `inputs.runtime` / `workspaceRuntime` probes may read what an
  * upstream writes this run. A probe may read anywhere, so an answer taken
  * before the writer ran is the previous run's. Such a task is never stable,

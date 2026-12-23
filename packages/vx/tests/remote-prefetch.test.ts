@@ -318,15 +318,29 @@ describe('startRemotePrefetch', () => {
             inputs: { files: ['src/**'], workspaceRuntime: ['echo v1'] } } } }`,
         })
       }
-      const calls: [string[], string[]][] = []
-      const { rec, handle } = await prefetchWith(
-        4,
-        () => new Set(),
-        (a) => ({ ...a, held: (ids, missed) => calls.push([[...ids], [...missed]]) }),
-      )
-      await handle
-      expect(rec.probed.flat()).toHaveLength(3)
-      expect(calls).toEqual([[[], ['p0#build']]])
+      const prefetch = async (present: (hashes: readonly string[]) => Set<string>) => {
+        const calls: [string[], string[]][] = []
+        const early: string[] = []
+        const { rec, handle } = await prefetchWith(4, present, (a) => ({
+          ...a,
+          held: (ids, missed) => calls.push([[...ids], [...missed]]),
+          earlyHeld: (hits) => early.push(...hits.map((k) => k.node.id)),
+        }))
+        await handle
+        return { asked: rec.probed.map((p) => p.length), calls, early }
+      }
+      const above = ['p1#build', 'p2#build']
+      expect(await prefetch((hashes) => new Set(hashes))).toEqual({
+        asked: [1, 2],
+        calls: [[['p0#build', ...above], []]],
+        early: above,
+      })
+      // Nothing above a miss is held: its commands are asked once, as it runs.
+      expect(await prefetch(() => new Set())).toEqual({
+        asked: [1],
+        calls: [[[], ['p0#build']]],
+        early: [],
+      })
     },
     TIMEOUT,
   )

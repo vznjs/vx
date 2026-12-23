@@ -545,6 +545,8 @@ export interface PreparedKey {
   readonly key: { hash: string; pre?: PreDescribed }
   readonly at: number
   readonly atMs: number
+  /** Taken as the run began (`earlyKey`), not at `at`. */
+  readonly early?: boolean
   /** The local-first lookup under it, asked while the task waited. */
   readonly got?: Promise<CacheEntry | null>
   /** What its command needs, built while it waited once that lookup missed; none before. */
@@ -570,7 +572,9 @@ export function prepareKey(args: ExecuteArgs): void {
   if (!policy.cacheable) return
   const at = fsClockNow(args.run.cacheDir ?? path.join(args.run.workspaceRoot, '.vx'))
   const atMs = Date.now()
-  const taken = derivedKey(args, policy).then((key): PreparedKey => {
+  const taken = earlyKey(args, policy).then(async (hash): Promise<PreparedKey> => {
+    if (hash !== undefined) return { key: { hash }, at, atMs, early: true }
+    const key = await derivedKey(args, policy)
     if (!policy.read) return { key, at, atMs }
     const got = args.run.cache.get(key.hash, getContext(args.node, policy.exec.command))
     got.catch(() => {})
@@ -631,12 +635,24 @@ async function keyFor(
   const prepared = args.run.preparedKeys?.get(args.node.id)
   if (prepared !== undefined) {
     args.run.preparedKeys!.delete(args.node.id)
-    const { key, at, atMs, got, miss } = await prepared
-    args.run.keyedTasks?.keyedAt(args, at, atMs)
+    const { key, at, atMs, early, got, miss } = await prepared
+    if (early !== true) args.run.keyedTasks?.keyedAt(args, at, atMs)
     return got === undefined ? key : { ...key, got, ...(miss !== undefined ? { miss } : {}) }
   }
+  // Taken as the run began, it answers from there: no `keyedNow`.
+  const early = await earlyKey(args, policy)
+  if (early !== undefined) return { hash: early }
   args.run.keyedTasks?.keyedNow(args)
   return derivedKey(args, policy)
+}
+
+/** The key a remote answered for before the writers below ran (`RunContext.earlyHeld`), its entry here now. */
+async function earlyKey(args: ExecuteArgs, policy: TaskPolicy): Promise<string | undefined> {
+  if (!policy.read || args.run.probesAfterWrites?.has(args.node.id) !== true) return undefined
+  const early = (await args.run.earlyHeld)?.get(args.node.id)
+  if (early === undefined) return undefined
+  const hit = await args.run.cache.get(early, getContext(args.node, policy.exec.command))
+  return hit === null ? undefined : early
 }
 
 async function derivedKey(

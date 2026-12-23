@@ -1308,10 +1308,18 @@ async function runOnBus(
       async () => createForecast(nodes, p50sNow(), concurrency, blocksNow()),
     )
 
+    // Before any key: what an up-front key answers for from (upstream-inputs.ts).
+    const keyedTasks = new KeyedTasks(
+      nodes,
+      fsClockNow(cacheDir ?? path.join(workspaceRoot, '.vx')),
+      Date.now(),
+      windows,
+    )
     // Remote only: background prefetches overlap remote-GET latency with
     // execution. The layer ingests hits locally and dedups, so execute-task's
     // `cache.get` awaits the in-flight promise (one GET per key).
     let prefetchDone: Promise<void> = Promise.resolve()
+    const earlyHeld = Promise.withResolvers<ReadonlyMap<string, string>>()
     const graphDone = Promise.withResolvers<void>()
     /** `--profile`'s run events beside the tasks: the cache probe's. */
     const runSpans: Record<string, unknown>[] = []
@@ -1339,18 +1347,14 @@ async function runOnBus(
           remoteRead: policy.remoteRead,
           remoteWrite: policy.remoteWrite,
           ended: graphDone.promise,
+          earlyHeld: (hits) => {
+            earlyHeld.resolve(new Map(hits.map((k) => [k.node.id, k.hash])))
+          },
           spans: options.profile === undefined ? undefined : runSpans,
-        }),
+        }).finally(() => earlyHeld.resolve(new Map())),
       )
-    }
+    } else earlyHeld.resolve(new Map())
 
-    // Before any key: what an up-front key answers for from (upstream-inputs.ts).
-    const keyedTasks = new KeyedTasks(
-      nodes,
-      fsClockNow(cacheDir ?? path.join(workspaceRoot, '.vx')),
-      Date.now(),
-      windows,
-    )
     // An empty local cache misses every probe: each task derives its key as it
     // starts instead (~100 ms before a cold 1,090-package run's first spawn).
     const remote = cache.hasRemote === true
@@ -1507,6 +1511,7 @@ async function runOnBus(
       gitFilesCache,
       hashCache,
       probesAfterWrites: lateProbes,
+      earlyHeld: earlyHeld.promise,
       processSecrets: () => (ownSecrets ??= new ProcessSecrets()),
       ...overlappingOf(nodes),
       fingerprintWatch,

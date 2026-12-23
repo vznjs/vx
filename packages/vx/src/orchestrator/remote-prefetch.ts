@@ -23,7 +23,7 @@ import type { TaskNode } from '../graph/index.js'
 import { maskedCommand } from '../util/index.js'
 import type { CacheLayer, GitFilesCache } from '../cache/index.js'
 import { earlyHashCache, type HashCache } from './task-hash.js'
-import { deriveStableKeys, earlyKeysLate, type StableKey } from './stable-keys.js'
+import { deriveStableKeys, earlyKeysLate, lateAbove, type StableKey } from './stable-keys.js'
 
 export interface PrefetchArgs {
   nodes: Map<string, TaskNode>
@@ -55,6 +55,8 @@ export interface PrefetchArgs {
    * remote, and those every store answered it does not: they run.
    */
   held?: ((ids: readonly string[], missed: readonly string[]) => void) | undefined
+  /** Told the remote's hits under keys whose probes were asked before their writers ran (`earlyKeysLate`), by task. */
+  earlyHeld?: ((hits: readonly StableKey[]) => void) | undefined
   /** `--profile`'s run events: the keys' derivation and the batch probe, `ts` on `performance.now()`. */
   spans?: Record<string, unknown>[] | undefined
 }
@@ -105,29 +107,73 @@ export function startRemotePrefetch(args: PrefetchArgs): Promise<void> {
 
 const OVER: unique symbol = Symbol('the graph is done')
 
+/** The keys some store holds; `complete`: every store asked answered for every key, so one not `held` is a miss. */
+interface Answer {
+  readonly held: ReadonlySet<string>
+  readonly complete: boolean
+}
+
 async function runPrefetch(args: PrefetchArgs): Promise<void> {
   const keysAt = performance.now()
-  let stableKeys = await deriveStableKeys(args)
+  const sure = await deriveStableKeys(args)
+  span(args.spans, 'stable keys', keysAt, { keys: sure.length })
+  let ended = false
+  void args.ended?.then(() => (ended = true))
+  const first = fetchKeys(args, sure)
+  const late = earlyKeysLate(args.nodes, args.workspaceRoot)
+  const answer = await first.answer
+  const missed = answer.complete ? sure.filter((k) => !answer.held.has(k.hash)) : []
   // Keys whose probes are asked again once their writers ran: fetched ahead,
   // never told as missed.
-  const sure = new Set(stableKeys.map((k) => k.node.id))
-  const late = earlyKeysLate(args.nodes, args.workspaceRoot)
-  if (late !== undefined)
-    stableKeys = await deriveStableKeys({
+  let early: StableKey[] = []
+  if (late !== undefined && !ended) {
+    const known = new Set(sure.map((k) => k.node.id))
+    early = await deriveStableKeys({
       ...args,
       hashCache: earlyHashCache(args.hashCache),
-      late,
-    }).catch(() => stableKeys)
-  span(args.spans, 'stable keys', keysAt, { keys: stableKeys.length })
-  // `complete`: every store asked answered for every key, so one it does
-  // not hold is a miss; else only its hits are known.
-  const tell = (holds: (hash: string) => boolean, complete: boolean): void =>
-    args.held?.(
-      stableKeys.filter((k) => holds(k.hash)).map((k) => k.node.id),
-      complete
-        ? stableKeys.filter((k) => sure.has(k.node.id) && !holds(k.hash)).map((k) => k.node.id)
-        : [],
+      late: lateAbove(
+        args.nodes,
+        late,
+        missed.map((k) => k.node.id),
+      ),
+    }).then(
+      (keys) => keys.filter((k) => !known.has(k.node.id)),
+      () => [],
     )
+  }
+  const second = fetchKeys(args, early)
+  const there = (await second.answer).held
+  const earlyHits = early.filter((k) => there.has(k.hash))
+  args.earlyHeld?.(earlyHits)
+  args.held?.(
+    [...sure.filter((k) => answer.held.has(k.hash)), ...earlyHits].map((k) => k.node.id),
+    missed.map((k) => k.node.id),
+  )
+  await Promise.all([first.done, second.done])
+}
+
+function fetchKeys(
+  args: PrefetchArgs,
+  stableKeys: readonly StableKey[],
+): { answer: Promise<Answer>; done: Promise<void> } {
+  const { promise, resolve } = Promise.withResolvers<Answer>()
+  const done = pullKeys(args, stableKeys, resolve)
+    .catch(() => {})
+    .then(() => resolve({ held: new Set(), complete: false }))
+  return { answer: promise, done }
+}
+
+/** Pulls the keys a remote holds; `answered` once it is known which do. */
+async function pullKeys(
+  args: PrefetchArgs,
+  stableKeys: readonly StableKey[],
+  answered: (a: Answer) => void,
+): Promise<void> {
+  const tell = (holds: (hash: string) => boolean, complete: boolean): void =>
+    answered({
+      held: new Set(stableKeys.map((k) => k.hash).filter(holds)),
+      complete,
+    })
   if (stableKeys.length === 0) {
     tell(() => false, true)
     return

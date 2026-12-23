@@ -281,6 +281,48 @@ describe('orchestrator e2e: injected remote cache (stub HTTP layer)', () => {
     TIMEOUT,
   )
 
+  // Its results in the local cache, a chain asked a tool's version once; from a
+  // remote, once per package: 281 `npm --version` on each CI job (2026-12-23).
+  it.each([
+    ['asked once by a chain a remote holds', 'echo v1', 1],
+    // The early answer (no file yet) names no entry: asked again once `p0` is back.
+    ['asked again where it reads what a build below wrote', 'cat packages/p0/out.txt || true', 3],
+  ])(
+    'a command in the key is %s',
+    async (_, command, asks) => {
+      const fixture = await makeFixture('vx-remote-probe-')
+      const remote = startArtifactEndpoint()
+      const asked = path.join(fixture.root, '.vx', 'asked')
+      try {
+        for (const i of [0, 1, 2]) {
+          await addProject(fixture.root, `p${i}`, {
+            files: { 'src/in.txt': `${i}` },
+            config: `export default { tasks: { build: { exec: { command: 'echo built > out.txt' }, cache: true,
+              dependsOn: ${i === 0 ? '[]' : `['p${i - 1}#build']`}, outputs: { files: ['out.txt'] },
+              inputs: { files: ['src/**']${i === 0 ? '' : `, workspaceRuntime: ['printf x >> ${asked}; ${command}']`} } } } }`,
+          })
+        }
+        const build = () =>
+          run({
+            cwd: fixture.root,
+            tasks: ['build'],
+            log: silentLogger(fixture),
+            remoteCache: remote.layer,
+          })
+        expect((await build()).ok).toBe(true)
+        await rm(path.join(fixture.root, '.vx', 'cache'), { recursive: true, force: true })
+        for (const i of [0, 1, 2]) await rm(path.join(fixture.root, 'packages', `p${i}`, 'out.txt'))
+        await rm(asked)
+        const next = await build()
+        expect(next.outcomes.map((o) => o.status)).toEqual(Array(3).fill('cache-hit-remote'))
+        expect((await Bun.file(asked).text()).length).toBe(asks)
+      } finally {
+        await rm(fixture.root, { recursive: true, force: true })
+      }
+    },
+    TIMEOUT,
+  )
+
   // A probe's hit is a hint, not the artifact: the server may have dropped
   // it since, or a hit recorded by an earlier run may be stale. The GET's
   // 404 is the truth, and the task runs (2026-10-23).

@@ -52,6 +52,7 @@ import type { TaskNode } from '../graph/index.js'
 import {
   deriveStableKeys,
   earlyKeysLate,
+  lateAbove,
   foldersAbove,
   literalPrefix,
   rederiveKeys,
@@ -155,13 +156,15 @@ export async function startLocalShortCircuit(args: ShortCircuitArgs): Promise<Sh
 async function addEarlyHits(args: ShortCircuitArgs, found: ShortCircuit): Promise<void> {
   const late = earlyKeysLate(args.nodes, args.workspaceRoot)
   if (late === undefined) return
+  const missed = [...found.remoteAsk.keys()]
+  for (const [id, { hit }] of found.preProbed) if (hit === null) missed.push(id)
   const keys = new Map<string, string>()
   const stable = (
     await deriveStableKeys({
       ...args,
       hashCache: earlyHashCache(args.hashCache),
       keys,
-      late,
+      late: lateAbove(args.nodes, late, missed),
     })
   ).filter(
     ({ node }) =>
