@@ -633,6 +633,10 @@ function walkBehind(
         const child = path.join(abs, e.name)
         if (!skipped(childRel) && !otherProject(bounds, child)) walk(child, childRel)
       } else if ((e.isFile() && !linksOnly) || e.isSymbolicLink()) {
+        if (bounds === undefined) {
+          files.push(childRel)
+          continue
+        }
         const child = path.join(abs, e.name)
         // `dist/a.js` under `dist/*.js`, reached through `dist -> build`.
         const own =
@@ -674,7 +678,7 @@ export function workspaceSpelling(link: string, abs: string): string | undefined
  */
 export function behindLink(
   link: string,
-  hashFile: (file: string) => Promise<string>,
+  hashFile: LinkedHasher,
   taskId?: string,
   reached?: Reached,
 ): Promise<string> {
@@ -687,10 +691,7 @@ export function behindLink(
   return follow(link, readOnce(hashFile, reads), new Set(), bounds, reached, hops, reads)
 }
 
-function readOnce(
-  hashFile: (file: string) => Promise<string>,
-  reads: LinkReads | undefined,
-): (file: string) => Promise<string> {
+function readOnce(hashFile: LinkedHasher, reads: LinkReads | undefined): LinkedHasher {
   if (reads === undefined) return hashFile
   return (file) => {
     let digest = reads.digests.get(file)
@@ -700,10 +701,7 @@ function readOnce(
 }
 
 /** The content of the folder `real` with nothing left out, or undefined where it holds a link. */
-async function wholeFolder(
-  real: string,
-  hashFile: (file: string) => Promise<string>,
-): Promise<string | undefined> {
+async function wholeFolder(real: string, hashFile: LinkedHasher): Promise<string | undefined> {
   const files = walkBehind(real, undefined)
   if (files.length === 0) return NOTHING_BEHIND
   const ids = await Promise.all(files.map((rel) => hashFile(path.join(real, rel)).catch(absentOr)))
@@ -713,14 +711,28 @@ async function wholeFolder(
 
 const folderContent = (parts: readonly string[]): string => `dir\0${xxh3hex(parts.join('\n'))}`
 
+/** A file's digest; `seen` is told the stamp of the stat behind it, taken before its bytes. */
+export type LinkedHasher = (
+  file: string,
+  seen?: (ctimeMs: number, dev: number) => void,
+) => Promise<string>
+
 /** Each path a link's content was read from, with its stamp before the read. */
 export type Reached = Map<string, { readonly ctimeMs: number; readonly dev: number }>
 
-function note(reached: Reached, p: string): void {
-  try {
-    const st = lstatSync(p)
-    reached.set(p, { ctimeMs: st.ctimeMs, dev: st.dev })
-  } catch {}
+const noteIn =
+  (reached: Reached, p: string) =>
+  (ctimeMs: number, dev: number): void => {
+    reached.set(p, { ctimeMs, dev })
+  }
+
+/** Whether no output of the task lies in the folder `real`, under any spelling (`owned`). */
+function outputsMiss(bounds: LinkBounds, link: string, real: string): boolean {
+  const spelled = path.join(realOr(path.dirname(link)), path.basename(link))
+  return (
+    keyedWhole(bounds, real, spelled) &&
+    !outputSpellings(bounds).some(([at]) => within(at, real) || within(real, at))
+  )
 }
 
 function isDirAt(p: string): boolean {
@@ -831,7 +843,7 @@ function hopsOf(link: string, bounds: LinkBounds | undefined, into: Reached): vo
 
 async function follow(
   link: string,
-  hashFile: (file: string) => Promise<string>,
+  hashFile: LinkedHasher,
   seen: ReadonlySet<string>,
   bounds: LinkBounds | undefined,
   reached: Reached | undefined,
@@ -863,28 +875,33 @@ async function follow(
   if (st.isFile()) {
     // The task's own output, through a link no bounds hold (a root
     // `docs/api -> ../packages/a/out.txt`): every build rewrites it.
-    if (reached !== undefined && !owned(hops, real)) note(reached, real)
-    return `file\0${await hashFile(real).catch(absentOr)}`
+    const seen = reached === undefined || owned(hops, real) ? undefined : noteIn(reached, real)
+    return `file\0${await hashFile(real, seen).catch(absentOr)}`
   }
   if (!st.isDirectory()) return 'special'
-  if (reads !== undefined && (bounds === undefined || keyedWhole(bounds, real, spelled!))) {
+  const whole = bounds === undefined || keyedWhole(bounds, real, spelled!)
+  if (reads !== undefined && whole) {
     let whole = reads.folders.get(real)
     if (whole === undefined) reads.folders.set(real, (whole = wholeFolder(real, hashFile)))
     const content = await whole
     if (content !== undefined) return content
   }
   const inner = new Set(seen).add(real)
-  const behind = walkBehind(real, bounds, spelled)
+  const behind = whole ? walkBehind(real, undefined) : walkBehind(real, bounds, spelled)
   // `dist` under `dist/*.js` holds nothing but outputs once built: it keys as
   // the link to nothing it was before the first build, or that build is
   // never saved. An empty folder is one too: git keeps none, and one the
   // clean emptied keyed apart from its built self.
   if (behind.length === 0) return NOTHING_BEHIND
+  // Nothing of it is an output, so no file of it is asked.
+  const noneOwned = hops === undefined || (whole && outputsMiss(hops, link, real))
+  const dir = real.endsWith(path.sep) ? real : real + path.sep
   const parts = await Promise.all(
     behind.map(async (rel) => {
-      const abs = path.join(real, rel)
-      if (reached !== undefined && !owned(hops, abs)) note(reached, abs)
-      const id = await hashFile(abs).catch(absentOr)
+      const abs = dir + rel
+      const seen =
+        reached === undefined || (!noneOwned && owned(hops, abs)) ? undefined : noteIn(reached, abs)
+      const id = await hashFile(abs, seen).catch(absentOr)
       return id.startsWith('120000:')
         ? `${rel}\0${id}\0${await follow(abs, hashFile, inner, bounds, reached, hops, reads)}`
         : `${rel}\0${id}`

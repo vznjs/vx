@@ -11,6 +11,7 @@
 // wraps around this handle. Every layer speaks `CacheLayer` (layer.ts).
 
 import { Database } from 'bun:sqlite'
+import { lstatSync } from 'node:fs'
 import { closeDb } from '../index-db/index.js'
 import { splitTaskId } from '../util/index.js'
 import {
@@ -32,7 +33,7 @@ import {
 import { LocalMemo, type RemoteHits, type StoreMemo } from '../memo/index.js'
 import { MAX_DECOMPRESSED_ARTIFACT_BYTES } from './zstd.js'
 import { foldKey } from './key-fold.js'
-import { behindLink } from './linked-inputs.js'
+import { behindLink, type LinkedHasher } from './linked-inputs.js'
 import { cutWindow } from './last-boot.js'
 import { WalCheckpointer } from './checkpointer.js'
 import * as lookup from './lookup.js'
@@ -94,6 +95,19 @@ export function hashFileSeen(
   seen: (ctimeMs: number) => void,
 ): Promise<string> {
   return ownHasher(memo) ? memo.hashFileSeen(file, seen) : memo.hashFile(file)
+}
+
+/** The hasher `behindLink` takes, over `memo`: the digest and its file's stamp from one stat. */
+export function linkedHasher(memo: TaskMemo): LinkedHasher {
+  return (file, seen) => {
+    if (seen === undefined) return memo.hashFile(file)
+    if (ownHasher(memo)) return memo.hashFileSeen(file, seen)
+    try {
+      const st = lstatSync(file)
+      seen(st.ctimeMs, st.dev)
+    } catch {}
+    return memo.hashFile(file)
+  }
 }
 
 /**
@@ -367,7 +381,7 @@ export class Cache implements CacheLayer {
       hashFile,
       (f) => this.ix.localMemo.relFor(input.workspaceRoot, f),
       (v) => digestValue(this.ix, v),
-      (link) => behindLink(link, hashFile, input.taskId),
+      async (link) => input.linked?.get(link) ?? behindLink(link, hashFile, input.taskId),
     )
   }
 

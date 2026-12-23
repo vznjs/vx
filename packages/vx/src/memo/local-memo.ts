@@ -139,7 +139,7 @@ export class LocalMemo implements StoreMemo {
    * `hashFile`, and `seen` told the ctime of the stat its digest came from
    * (the re-check's tie rule, `InputFact.ctimeMs`).
    */
-  hashFileSeen(filePath: string, seen: (ctimeMs: number) => void): Promise<string> {
+  hashFileSeen(filePath: string, seen: (ctimeMs: number, dev: number) => void): Promise<string> {
     return this.guard(() => this.files.hashFile(filePath, seen))
   }
 

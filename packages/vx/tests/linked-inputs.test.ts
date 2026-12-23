@@ -1320,6 +1320,30 @@ it(
   TIMEOUT,
 )
 
+it(
+  'a build looks at each file behind its link once a check: its key, its command, its save',
+  async () => {
+    await writeFile(path.join(root, 'shared', 'y.txt'), 'Y\n')
+    await project('src/shared/x.txt')
+    await symlink('../../../shared', path.join(app, 'src', 'shared'))
+    commit('one')
+    const file = path.join(fs.realpathSync(root), 'shared', 'y.txt')
+    const calls: string[] = []
+    const stats = [spyOn(fs, 'lstatSync'), spyOn(fs, 'statSync')]
+    try {
+      const built = await run({ cwd: root, tasks: ['build'], log: logger })
+      expect(statusOf(built)).toBe('success')
+      for (const s of stats) for (const [p] of s.mock.calls) if (p === file) calls.push(String(p))
+    } finally {
+      for (const s of stats) s.mockRestore()
+    }
+    // Eight before: the key folded it twice, and each stamp was a look of its own.
+    expect(calls.length).toBe(3)
+    expect(statusOf(await run({ cwd: root, tasks: ['build'], log: logger }))).not.toBe('success')
+  },
+  TIMEOUT,
+)
+
 it.each([
   ['nothing left out', false, []],
   ['a link in the folder', true, []],

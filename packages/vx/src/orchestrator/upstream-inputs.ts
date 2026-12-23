@@ -1517,7 +1517,16 @@ const isLink = (p: string): boolean => lstatNow(p)?.isSymbolicLink() === true
 async function newestBehind(f: string, taskId?: string): Promise<number> {
   const reached: Reached = new Map()
   // The walk alone: a link is told by its mode, and no bytes are read.
-  await behindLink(f, async (p) => (isLink(p) ? '120000:' : ''), taskId, reached)
+  await behindLink(
+    f,
+    async (p, seen) => {
+      const st = lstatNow(p)
+      if (st !== undefined) seen?.(st.ctimeMs, st.dev)
+      return st?.isSymbolicLink() === true ? '120000:' : ''
+    },
+    taskId,
+    reached,
+  )
   let newest = 0
   for (const { ctimeMs } of reached.values()) newest = Math.max(newest, ctimeMs)
   // A file removed: its folder's own time.
