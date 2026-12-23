@@ -31,6 +31,27 @@ for (const [name, tasks, may] of [
     },
     [],
   ],
+  [
+    'one with no dependant in its own project, beside one with',
+    {
+      'api#dev': ['server', []],
+      'web#dev': ['server', []],
+      'api#int': ['build', ['api#dev']],
+      'e2e#test': ['build', ['web#dev', 'api#int']],
+    },
+    ['api#dev'],
+  ],
+  [
+    'one behind a server that starts, beside a build in its own project',
+    {
+      'api#dev': ['server', []],
+      'api#client': ['build', ['api#dev']],
+      'web#build': ['build', ['api#client']],
+      'web#dev': ['server', ['api#dev']],
+      'e2e#test': ['build', ['web#dev', 'web#build']],
+    },
+    ['api#dev'],
+  ],
 ] as [string, Record<string, [Kind, string[]]>, string[]][])
   it(
     `a cached run starts no server: ${name}`,

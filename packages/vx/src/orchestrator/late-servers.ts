@@ -198,6 +198,7 @@ async function asksThatHit(
     if (ask !== undefined) asks.push(ask)
   }
 
+  const idleAll = new Set(servers.map((s) => s.id))
   const hit: Ask[] = []
   const near = new Set<string>()
   for (const ask of joined(nodes, restoreTier, askable, asks))
@@ -206,7 +207,13 @@ async function asksThatHit(
     else {
       // A server beside its own project's dependant starts: held with it, the
       // others were let go too.
-      const own = ask.servers.filter((id) => !writesAway(args, ask, nodes.get(id)!))
+      const reached = ask.servers.filter((id) => !writesAway(args, ask, nodes.get(id)!))
+      // Where only some have a dependant of their own there, those alone.
+      const direct = ask.dependants.flatMap((d) =>
+        serversBelow(nodes, d, idleAll).filter((s) => nodes.get(s)!.projectName === d.projectName),
+      )
+      const beside = reached.filter((id) => direct.includes(id))
+      const own = beside.length > 0 ? beside : reached
       if (own.length < ask.servers.length) for (const id of own) near.add(id)
     }
   if (near.size === 0) return hit
@@ -347,10 +354,19 @@ async function hitsAsItStands(
   ask: Ask,
   restoreTier: ReadonlySet<string>,
 ): Promise<boolean> {
+  // One held for others may run by then: it reaches no key either, but a
+  // command a key asks may read what it wrote.
+  const asksACommand = ask.dependants.some(
+    (d) =>
+      (d.config.inputs?.runtime?.length ?? 0) > 0 ||
+      (d.config.inputs?.workspaceRuntime?.length ?? 0) > 0,
+  )
+  const reachesNoKey = (n: TaskNode): boolean =>
+    ask.servers.includes(n.id) || (!asksACommand && n.config.exec?.persistent !== undefined)
   const ended = new Map(
     [...ask.under].map(([id, n]) => [
       id,
-      ask.waitsOn.has(id) || (ask.servers.includes(id) && writesAway(args, ask, n))
+      ask.waitsOn.has(id) || (reachesNoKey(n) && writesAway(args, ask, n))
         ? { ...n, config: {} }
         : n,
     ]),
