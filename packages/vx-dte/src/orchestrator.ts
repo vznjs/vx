@@ -974,6 +974,7 @@ export class Orchestrator extends RunReport<Worker> {
       const has = this.sizeHas.get(name)
       return roomier(need, has?.cores ?? cores, has?.memory ?? memory)
     }
+    const joined = this.joinedLabels()
     const biggers = new Map<string, boolean>()
     const bigger = (need: Need): boolean => {
       const key = `${need.platform}\0${need.above!.cores}\0${need.above!.memory}`
@@ -997,8 +998,8 @@ export class Orchestrator extends RunReport<Worker> {
         ) ||
         [...this.spawnedAt].some(
           ([id, { declared }]) =>
-            !this.cancelled.has(id) &&
-            !this.unstarted.has(id) &&
+            // Still to come: one that joined and was let go never comes back.
+            this.starting(id, joined) &&
             mine(declared.place ?? declared.platform) &&
             roomier(
               need,
