@@ -704,7 +704,6 @@ function taskDefined(
   return 'none'
 }
 
-/** Every task `pkgName` has, in the order its files name them. */
 /** One file's task names in order: those for every package, and each package's own `pkg#task`. */
 interface FileNames {
   any: { at: number; name: string }[]
@@ -732,6 +731,7 @@ function namesIn(cfg: TurboJson): FileNames {
   return out
 }
 
+/** Every task `pkgName` has, in the order its files name them. */
 function taskNamesFor(
   pkgName: string,
   chain: readonly TurboJson[],

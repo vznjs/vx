@@ -1805,7 +1805,9 @@ async function noFileLink(abs: string): Promise<boolean> {
 
 /** Run a NUL-separated path-listing git command from the workspace root. */
 async function gitPaths(workspaceRoot: string, cmd: string[]): Promise<string[]> {
-  const proc = spawnGit([...cmd], workspaceRoot)
+  // Reaches the `git status` a diff runs in each submodule, which wrote its index.
+  const env = { ...originGitEnv(), GIT_OPTIONAL_LOCKS: '0' }
+  const proc = spawnGit([...cmd], workspaceRoot, undefined, env)
   // `Response.text()` strips a leading U+FEFF, the first path's own.
   const stdout = new TextDecoder('utf-8', { ignoreBOM: true }).decode(
     await new Response(proc.stdout).bytes(),
@@ -1840,8 +1842,6 @@ async function gitDiffPaths(
 ): Promise<{ paths: string[]; gitlinks: Map<string, string>; links: string[] }> {
   const diff = (...revs: string[]) =>
     gitPaths(workspaceRoot, [
-      // Reaches the `git status` a diff runs in each submodule, which wrote its index.
-      '--no-optional-locks',
       '-c',
       'diff.autoRefreshIndex=false',
       // The key reads the worktree mode under `core.fileMode=false` and trusts

@@ -186,7 +186,7 @@ export function hashExtra(
 export interface ExtraHashes {
   readonly held: Map<string, Promise<string>>
   /** The workspace's declared outputs, asked only for a directory. */
-  readonly declared?: () => Promise<DeclaredOutputs>
+  readonly declared?: () => Promise<OutputWriters>
   /** What each directory's hash left out, by its absolute path; filled with `held`. */
   readonly built?: Map<string, BuiltFiles>
   /** Whether `task`'s key folds `dep`'s, however deep. Set once the run has its graph. */
@@ -196,7 +196,7 @@ export interface ExtraHashes {
 }
 
 /** The tasks that declare a file, by its real absolute path, as an output; none for any other. */
-export type DeclaredOutputs = (abs: string) => readonly string[]
+export type OutputWriters = (abs: string) => readonly string[]
 
 /** The files of one directory tasks declare as outputs: who declares them, and their hash. */
 export type BuiltFiles = readonly { readonly by: readonly string[]; hash: string }[]
@@ -231,7 +231,7 @@ export async function builtMoved(
 export async function declaredOutputs(
   workspaceRoot: string,
   projects: Iterable<readonly [dir: string, name: string, config: ProjectConfig | undefined]>,
-): Promise<DeclaredOutputs> {
+): Promise<OutputWriters> {
   type Matcher = { readonly by: string; readonly matches: (rel: string) => boolean }
   const root = await realpath(workspaceRoot)
   const own = new Map<string, Matcher[] | (() => Matcher[])>()
@@ -356,7 +356,7 @@ export const UNHASHED: ReadonlySet<string> = new Set([
  */
 async function hashDir(
   dir: string,
-  declared?: DeclaredOutputs,
+  declared?: OutputWriters,
 ): Promise<{ hash: string; built: BuiltFiles }> {
   const rels: string[] = []
   const left = new Map<string, { by: readonly string[]; rels: string[] }>()

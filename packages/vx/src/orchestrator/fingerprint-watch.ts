@@ -18,7 +18,7 @@ import { statOrAbsent } from '../util/index.js'
 import {
   type BuiltFiles,
   builtMoved,
-  type DeclaredOutputs,
+  type OutputWriters,
   type ExtraHashes,
   hashExtra,
   UNHASHED,
@@ -182,7 +182,7 @@ export class FingerprintWatch {
   private writtenUnder(
     dir: string,
     spared: (abs: string, ctimeMs: number) => boolean,
-    declared: DeclaredOutputs | undefined,
+    declared: OutputWriters | undefined,
     /** Filled with the tasks declaring a file so written. */
     touched: Set<string>,
     seen = new Set<string>(),

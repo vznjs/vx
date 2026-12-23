@@ -1429,13 +1429,13 @@ export type ExternalDigests = ReadonlyMap<
 export function hashExtra(workspaceRoot: string, rel: string, hashes?: ExtraHashes): Promise<string>
 export interface ExtraHashes {
   readonly held: Map<string, Promise<string>> // absolute path → hash, one run's
-  readonly declared?: () => Promise<DeclaredOutputs> // asked only for a directory
+  readonly declared?: () => Promise<OutputWriters> // asked only for a directory
   readonly built?: Map<string, BuiltFiles> // absolute path → what its hash left out
   folds?: (task: string, dep: string) => boolean // set once the run has its graph
   readonly parts?: BuiltPart[] // each claimant's answer, asked again at the run's end
 }
 // the tasks declaring a file, by its real path, as an output
-export type DeclaredOutputs = (abs: string) => readonly string[]
+export type OutputWriters = (abs: string) => readonly string[]
 export type BuiltFiles = readonly { readonly by: readonly string[]; hash: string }[]
 // of `tasks`, those whose key took built files that are others now
 export function builtMoved(
@@ -1447,7 +1447,7 @@ export function builtMoved(
 export function declaredOutputs(
   workspaceRoot: string,
   projects: Iterable<readonly [dir: string, name: string, config: ProjectConfig | undefined]>,
-): Promise<DeclaredOutputs>
+): Promise<OutputWriters>
 // `ctx` carrying the run's hashes (a spread of it keeps them); core makes its
 // discover, project, key and fingerprint contexts so
 export function withExtraHashes<T extends object>(ctx: T, hashes: ExtraHashes | undefined): T

@@ -95,7 +95,7 @@ export class FingerprintWatch {
     private readonly read: ReadonlyMap<string, Uint8Array>,
     private readonly at: number,
     private readonly extras: ReadonlyMap<string, string> = new Map(),
-    private readonly declared?: ExtraHashes['declared'],
+    private readonly run?: ExtraHashes,
   ) {}
   wrote(): void
   moved(): readonly string[] | undefined
@@ -104,6 +104,7 @@ export class FingerprintWatch {
   async movedExtrasBut(
     spared: (abs: string, ctimeMs: number) => boolean,
   ): Promise<readonly string[] | undefined>
+  async movedBuilt(tasks: Iterable<TaskNode>): Promise<readonly string[]>
   say(log: Logger): void
 }
 == class GitFilesCache (src/cache/git-inputs.ts)
@@ -874,6 +875,13 @@ export interface BranchFacts {
   trusted?: boolean
   refs?: readonly string[]
 }
+== type BuiltFiles (src/orchestrator/lockfile-claim.ts)
+export type BuiltFiles = readonly { readonly by: readonly string[]; hash: string }[]
+== type BuiltPart (src/orchestrator/lockfile-claim.ts)
+type BuiltPart = (
+  task: Pick<TaskNode, 'id' | 'projectDir' | 'config'>,
+  hashes: ExtraHashes,
+) => Promise<string | undefined>
 == type CacheContext (src/orchestrator/plugin.ts)
 export interface CacheContext extends BaseContext {
   readonly scope: string | undefined
@@ -1099,8 +1107,6 @@ export interface DeclaredOutputs {
   absent?: ReadonlySet<string>
   datedAt?: number
 }
-== type DeclaredOutputs (src/orchestrator/lockfile-claim.ts)
-export type DeclaredOutputs = (abs: string) => boolean
 == type DependencyReads (src/sandbox/types.ts)
 export interface DependencyReads {
   readonly reads: readonly string[]
@@ -1329,7 +1335,10 @@ export interface ExternalMoved {
 == type ExtraHashes (src/orchestrator/lockfile-claim.ts)
 export interface ExtraHashes {
   readonly held: Map<string, Promise<string>>
-  readonly declared?: () => Promise<DeclaredOutputs>
+  readonly declared?: () => Promise<OutputWriters>
+  readonly built?: Map<string, BuiltFiles>
+  folds?: (task: string, dep: string) => boolean
+  readonly parts?: BuiltPart[]
 }
 == type FailedAttempt (src/orchestrator/telemetry.ts)
 export interface FailedAttempt {
@@ -1924,6 +1933,8 @@ export interface OutputView {
   gha?: boolean
   ci?: boolean
 }
+== type OutputWriters (src/orchestrator/lockfile-claim.ts)
+export type OutputWriters = (abs: string) => readonly string[]
 == type PersistentConfig (src/config.ts)
 export interface PersistentConfig {
   readyWhen?: string

@@ -278,7 +278,6 @@ describe('a full clone that fetched one branch', () => {
         return new Response('', { status: 401, headers: { 'www-authenticate': 'Basic' } })
       },
     })
-    process.env['TEST_GIT_TOKEN'] = 't0ken'
     try {
       const root = await single('feat')
       const g = gitIn(root)
@@ -288,10 +287,19 @@ describe('a full clone that fetched one branch', () => {
         'credential.helper',
         '!f() { echo username=u; echo "password=$TEST_GIT_TOKEN"; }; f',
       )
-      await defaultAffectedBase(root, undefined).catch(() => {})
+      // A process of its own: once one started a task, vx's git gets less.
+      const affected = path.join(import.meta.dir, '../src/workspace/affected.ts')
+      await Bun.spawn(
+        [
+          process.execPath,
+          '-e',
+          `import { defaultAffectedBase } from ${JSON.stringify(affected)}
+await defaultAffectedBase(${JSON.stringify(root)}, undefined).catch(() => {})`,
+        ],
+        { env: { ...process.env, TEST_GIT_TOKEN: 't0ken' }, stdout: 'ignore', stderr: 'ignore' },
+      ).exited
       expect([...asked]).toContain(`Basic ${btoa('u:t0ken')}`)
     } finally {
-      delete process.env['TEST_GIT_TOKEN']
       void server.stop(true)
     }
   })
