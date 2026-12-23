@@ -9340,3 +9340,11 @@ it('HUNT7 a worker that only keeps a dev server up takes a task bigger than its 
     await h.stop()
   }
 })
+
+it('HUNT8 a task killed for memory every time so far needs the memory it reached', () => {
+  const ask = { cores: 2, memory: 4e9 }
+  // Only failed runs: a peak, no cores.
+  const need = needOf({ p50DurationMs: undefined, maxPeakRssBytes: 2.5e9 } as never, ask)
+  expect(need.memory).toBe(2.5e9)
+  expect(needOf(undefined, ask).memory).toBe(0)
+})

@@ -1286,7 +1286,13 @@ export function needOf(r: TaskResources | undefined, ask: Need = FRESH): Need {
   // tasks (2026-10-23: "we can't waste whole worker for one task").
   // One that filled its worker: a whole bigger one.
   if (r?.maxCpuParallelism === undefined)
-    return { ...PLACED, ask: { cores: ask.cores, memory: ask.memory } }
+    return {
+      ...PLACED,
+      // A run that failed says no cores, but the memory it reached it needs: killed for memory
+      // beside others and booked as none, a task was sent beside them again each run.
+      memory: r?.maxPeakRssBytes ?? PLACED.memory,
+      ask: { cores: ask.cores, memory: Math.max(ask.memory, r?.maxPeakRssBytes ?? 0) },
+    }
   if (r.saturatedCores !== undefined || r.saturatedMemoryBytes !== undefined)
     return {
       cores: Infinity,
