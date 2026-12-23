@@ -139,6 +139,30 @@ function behindState(link: string, seen = new Map<string, string>()): string {
   return state
 }
 
+/**
+ * Whether what the link `abs` leads to stands since before `t`; true for no
+ * link, or one that leads nowhere. A link made before a run, its folder after
+ * the run had read the tree, was recorded with the folder's files as read.
+ */
+function behindModifiedBefore(abs: string, t: number): boolean {
+  let real: string
+  try {
+    if (!fs.lstatSync(abs).isSymbolicLink()) return true
+    real = fs.realpathSync(abs)
+  } catch {
+    return true
+  }
+  if (!modifiedBefore(real, t)) return false
+  if (!isDirectory(real)) return true
+  const dirs = new Set([''])
+  for (const rel of filesBehind(real)) {
+    if (path.basename(rel) === WATCH_PROBE) continue
+    dirs.add(path.dirname(rel))
+    if (!modifiedBefore(path.join(real, rel), t)) return false
+  }
+  return [...dirs].every((d) => modifiedBefore(path.join(real, d), t))
+}
+
 /** Each file behind a directory link: its digest, by the stat that saw it. */
 const behind = new Map<string, { stat: string; state: bigint }>()
 
@@ -453,7 +477,8 @@ export class ChangeJudge {
         !this.inArrivedDir(abs)
       )
     }
-    return modifiedBefore(abs, this.readSince())
+    const since = this.readSince()
+    return modifiedBefore(abs, since) && behindModifiedBefore(abs, since)
   }
 
   // macOS reports a folder renamed over another as one event on the folder,

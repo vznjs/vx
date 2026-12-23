@@ -4,8 +4,8 @@
 // second cycle with nothing changed (macOS CI, 2026-11-12). A first
 // sighting is judged against the last run's start, not the arm.
 
-import { statSync } from 'node:fs'
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { lstatSync, statSync } from 'node:fs'
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it } from 'bun:test'
@@ -78,3 +78,25 @@ it('CONTROL: before any run, the arm decides', async () => {
   judge.pending.set(path.join(root, 'f10.txt'), 'app src/f10.txt')
   expect(judge.judge()).toBe('app src/f10.txt')
 })
+
+// The link's own time says the run read it; its folder came while that run
+// went on, and was recorded as read (CI, 2026-12-23).
+it.each([true, false])(
+  'a folder made behind a link after the run began starts one: %p',
+  async (after) => {
+    const { root, judge } = await setup()
+    const link = path.join(root, 'l')
+    const folder = async (): Promise<number> => {
+      await mkdir(path.join(root, 'v/in'), { recursive: true })
+      return fileAt(root, 'v/in/a')
+    }
+    if (!after) await folder()
+    await symlink('v', link)
+    const made = lstatSync(link).ctimeMs
+    await Bun.sleep(100)
+    if (after) await folder()
+    judge.lastCycle = { start: made + 60, end: made + 2_000 }
+    judge.pending.set(link, 'app l')
+    expect(judge.judge()).toBe(after ? 'app l' : undefined)
+  },
+)
