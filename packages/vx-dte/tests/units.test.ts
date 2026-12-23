@@ -9774,6 +9774,24 @@ it('runs a wide task on the narrow worker online when no wide one can start', as
   }
 }, 30_000)
 
+// Its entry holds the log alone: laid as whole, a task read a folder that was
+// never there, and passed.
+it('a file no cache took fails the task on this machine that reads it, with the reason', async () => {
+  const h = await harness(new Map([node('gen')]))
+  try {
+    const w = await h.worker(2)
+    const ran = h.o.execute({ ...h.req('gen'), download: 'deferred' } as ExecuteRequest)
+    await w.batches()
+    await w.finish('gen', 'k-gen', { exitCode: 0, unsent: 'dist/x links out of the workspace' })
+    const { exitCode, outputs } = await ran
+    expect([exitCode, outputs?.kind]).toEqual([0, 'deferred'])
+    const lay = (outputs as { materialize: () => Promise<void> }).materialize()
+    expect(await lay.catch((e: Error) => e.message)).toContain('dist/x links out of the workspace')
+  } finally {
+    await h.stop()
+  }
+})
+
 // The small one was let go while the task waited for a bigger: the run failed
 // at the last start that failed, and asked a small one in the same moment.
 it('asks for the smaller size when the bigger one a task waits for cannot start', async () => {

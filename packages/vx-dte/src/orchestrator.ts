@@ -2612,6 +2612,9 @@ export class Orchestrator extends RunReport<Worker> {
             outputs: {
               kind: 'deferred' as const,
               materialize: async () => {
+                // Its entry holds the log alone.
+                if (head.unsent !== undefined)
+                  throw new Error(`${task}: its files reached no cache: ${head.unsent}`)
                 if ((await restore()) === null)
                   throw new Error(`${task}'s entry ${key} is in no cache this machine reads`)
               },
