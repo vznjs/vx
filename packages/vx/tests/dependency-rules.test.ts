@@ -247,4 +247,53 @@ describe('vx lock', () => {
     },
     TIMEOUT,
   )
+
+  // Only the projects with a config were walked, though the graph held all.
+  it(
+    'holds a package with no vx config to a rule, by `*` and by name',
+    async () => {
+      const root = await mkdtemp(path.join(os.tmpdir(), 'vx-dep-rules-bare-'))
+      roots.push(root)
+      await writeFile(
+        path.join(root, 'package.json'),
+        JSON.stringify({ name: 'r', private: true, workspaces: ['packages/*'] }),
+      )
+      for (const name of ['app', 'ui']) {
+        const dir = path.join(root, 'packages', name)
+        await mkdir(dir, { recursive: true })
+        await writeFile(path.join(dir, 'package.json'), JSON.stringify({ name }))
+      }
+      await writeFile(
+        path.join(root, 'packages/app/vx.config.mjs'),
+        `export default { tags: ['app'], tasks: { t: { exec: { command: 'true' } } } }\n`,
+      )
+      Bun.spawnSync({ cmd: ['git', 'init', '-q'], cwd: root })
+      const lock = async (from: string) => {
+        await Bun.write(
+          path.join(root, '.vx/workspace.mjs'),
+          localWorkspaceSource(
+            [edgesSource({ ui: ['app'] })],
+            '',
+            `{ dependencies: [{ from: '${from}', deny: ['tag:app'] }] }`,
+          ),
+        )
+        return Bun.spawnSync({
+          cmd: [process.execPath, path.resolve(import.meta.dir, '..', 'src', 'bin.ts'), 'lock'],
+          cwd: root,
+          env: { ...process.env, CI: '', VX_LOCK_REVIEW_FILES: 'false' },
+          stderr: 'pipe',
+        }).stderr.toString()
+      }
+      for (const from of ['*', 'ui']) {
+        const err = await lock(from)
+        expect(err).toContain(
+          `ui depends on app, which run.rules.dependencies[0] (from '${from}') denies`,
+        )
+        expect(err).not.toContain('selects no project')
+      }
+      // CONTROL: a name no package has is still told.
+      expect(await lock('uii')).toContain("from 'uii' selects no project")
+    },
+    TIMEOUT,
+  )
 })

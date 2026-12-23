@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'bun:test'
 import path from 'node:path'
 import { watchCmd } from '../src/cli/watch.js'
 import { pendingAfterCycle } from '../src/cli/watch-loop.js'
-import { sweepConfigs } from '../src/cli/watch-set.js'
+import { firstFrom, sweepConfigs } from '../src/cli/watch-set.js'
 import { discoverCliProjects } from '../src/cli/workspace-config.js'
 import {
   isIgnoredWatchPath,
@@ -77,7 +77,7 @@ describe('the ignore filter', () => {
 describe('a committed file under a declared output is an edit (2026-10-14)', () => {
   it('git tracks it, so it is never an output and its edit re-keys the task', () => {
     const dir = path.resolve('/w/app')
-    const outputs = new Map([[dir, ['data/**']]])
+    const outputs = new Map([[dir, [['data/**']]]])
     const tracked = new Set([path.join(dir, 'data/sponsors.json'), path.join(dir, 'data/sub')])
     const ignore = makeWatchIgnore('/w/.vx', outputs, new Map(), tracked)
     expect([
@@ -93,7 +93,7 @@ describe('a committed file under a declared output is an edit (2026-10-14)', () 
 describe("a path some task reads is never ignored as another task's output (item 946)", () => {
   it('an input under a declared output still counts; an output nobody reads does not', () => {
     const dir = path.resolve('/w/app')
-    const outputs = new Map([[dir, ['src/**', 'dist/**']]])
+    const outputs = new Map([[dir, [['src/**', 'dist/**']]]])
     const ignore = makeWatchIgnore('/w/.vx', outputs, new Map([[dir, [['src/**', '!src/*.md']]]]))
     expect([ignore(dir, 'src/a.txt'), ignore(dir, 'dist/out.txt')]).toEqual([false, true])
     // CONTROL: without the input map, the same output hides the same path.
@@ -103,7 +103,7 @@ describe("a path some task reads is never ignored as another task's output (item
   it("a task's own outputs are no input of it, and stay one of a task that reads them", () => {
     // turbo() reads `**/*` by default: its own `dist/` write re-ran every save once more.
     const dir = path.resolve('/w/app')
-    const outputs = new Map([[dir, ['dist/**']]])
+    const outputs = new Map([[dir, [['dist/**']]]])
     const own = makeWatchIgnore('/w/.vx', outputs, new Map([[dir, [['**/*', '!dist/**']]]]))
     // `dist` itself too: the clean before a miss prunes it and the task re-creates it.
     expect([own(dir, 'dist/a.js'), own(dir, 'dist'), own(dir, 'src/a.js')]).toEqual([
@@ -124,7 +124,7 @@ describe("a path some task reads is never ignored as another task's output (item
     const dir = path.resolve('/w/app')
     const skip = makeWatchIgnore(
       '/w/.vx',
-      new Map([[dir, ['src/**/*.js', 'dist/**']]]),
+      new Map([[dir, [['src/**/*.js', 'dist/**']]]]),
       new Map([[dir, [['src/**/*.ts', '!src/**/*.js', '!dist/**'], ['*.json']]]]),
       new Set([path.join(dir, 'gen', 'keep.txt')]),
     )
@@ -135,7 +135,7 @@ describe("a path some task reads is never ignored as another task's output (item
     expect(skip(dir, 'out', true)).toBe(false)
     const outOnly = makeWatchIgnore(
       '/w/.vx',
-      new Map([[dir, ['out/**', 'gen/**']]]),
+      new Map([[dir, [['out/**', 'gen/**']]]]),
       new Map([[dir, [['*.json']]]]),
       new Set([path.join(dir, 'gen', 'keep.txt')]),
     )
@@ -150,7 +150,7 @@ describe("a task's own outputs are not edits, a bracket a class or, escaped, a r
     const dir = path.join(os.tmpdir(), 'vx-watch-route')
     const ignore = makeWatchIgnore(
       path.join(dir, '.vx'),
-      new Map([[dir, ['app/\\[id\\]/*.js', 'lib/[ab]/*.js']]]),
+      new Map([[dir, [['app/\\[id\\]/*.js', 'lib/[ab]/*.js']]]]),
     )
     expect([
       ignore(dir, 'app/[id]/x.js'),
@@ -188,8 +188,8 @@ describe('the ignore filter follows the RESOLVED cache dir, not the .vx literal'
     const ignore = makeWatchIgnore(
       path.join(root, '.vx', 'cache'),
       new Map([
-        [proj, ['dist/**', 'out.txt']],
-        [root, ['generated/*.json']], // outputs.workspaceFiles, root-relative
+        [proj, [['dist/**', 'out.txt']]],
+        [root, [['generated/*.json']]], // outputs.workspaceFiles, root-relative
       ]),
     )
     // per-project watcher: paths relative to the project dir
@@ -212,14 +212,14 @@ describe('the ignore filter follows the RESOLVED cache dir, not the .vx literal'
     const proj = path.join(root, 'packages', 'app')
     const ignore = makeWatchIgnore(
       path.join(root, '.vx', 'cache'),
-      new Map([[proj, ['dist/**', 'build/out/*.js', 'gen', '*.tsbuildinfo']]]),
+      new Map([[proj, [['dist/**', 'build/out/*.js', 'gen', '*.tsbuildinfo']]]]),
     )
     expect(ignore(proj, 'dist')).toBe(true)
     expect(ignore(proj, 'build')).toBe(true)
     // `./dist/**` is `dist/**` (normalizeGlob) — for the tree and its container
     const dotted = makeWatchIgnore(
       path.join(root, '.vx', 'cache'),
-      new Map([[proj, ['./dist/**']]]),
+      new Map([[proj, [['./dist/**']]]]),
     )
     expect(dotted(proj, path.join('dist', 'index.js'))).toBe(true)
     expect(dotted(proj, 'dist')).toBe(true)
@@ -227,7 +227,7 @@ describe('the ignore filter follows the RESOLVED cache dir, not the .vx literal'
     // fixed prefix, and the re-created `dist` ran a second cycle per edit.
     const braced = makeWatchIgnore(
       path.join(root, '.vx', 'cache'),
-      new Map([[proj, ['{./dist,lib}/**', '{out,gen2}/*.js']]]),
+      new Map([[proj, [['{./dist,lib}/**', '{out,gen2}/*.js']]]]),
     )
     for (const d of ['dist', 'lib', 'out', 'gen2']) expect(braced(proj, d)).toBe(true)
     expect(braced(proj, 'src')).toBe(false)
@@ -341,7 +341,7 @@ describe('the sweep sees what a run sees', () => {
     const metas = await discoverCliProjects(root)
     const swept = await sweepConfigs(metas, root)
     expect(swept.workspaceWide).toBe(true)
-    expect([...swept.outputs]).toEqual([[path.join(root, 'packages', 'bare'), ['dist/**']]])
+    expect([...swept.outputs]).toEqual([[path.join(root, 'packages', 'bare'), [['dist/**']]]])
     // Each task's inputs, less its own outputs, as its key reads them.
     expect([...swept.inputs]).toEqual([
       [path.join(root, 'packages', 'bare'), [['src/**', '!dist/**']]],
@@ -426,7 +426,7 @@ describe('sweepConfigs: only the tasks the run reaches are judged', () => {
       ])
       expect(await inputs()).toEqual(await inputs(['all']))
       // Outputs stay every task's: a write to one is never an edit.
-      expect((await sweepConfigs(metas, root, {}, ['gen'])).outputs.get(ui)).toEqual(['dist/**'])
+      expect((await sweepConfigs(metas, root, {}, ['gen'])).outputs.get(ui)).toEqual([['dist/**']])
     } finally {
       await rm(root, { recursive: true, force: true })
     }
@@ -895,7 +895,7 @@ describe('pollWatcher', () => {
       // CONTROL: declared as an output, the same edit is the task's own
       // write and must NOT kick the loop — the caller's filter says so,
       // and the skip is per project rather than a name the poller knows.
-      const ignore = makeWatchIgnore(path.join(dir, '.vx'), new Map([[dir, ['dist/**']]]))
+      const ignore = makeWatchIgnore(path.join(dir, '.vx'), new Map([[dir, [['dist/**']]]]))
       const declared: string[] = []
       const p = pollWatcher(
         dir,
@@ -1264,14 +1264,53 @@ it('a directory not there yet is placed by its nearest ancestor that is', () => 
   expect(realDir('/ws/apps', fake)).toBe('/real/ws/apps')
 })
 
+describe("one task's `!` in a shared output folder", () => {
+  it("takes nothing from another task's outputs", () => {
+    const ignore = makeWatchIgnore(
+      '/w/.vx',
+      new Map([['/w/a', [['build/types/**'], ['build/**', '!build/types/**']]]]),
+    )
+    expect(['build/types/b.d.ts', 'build/b.js', 'src/b.ts'].map((f) => ignore('/w/a', f))).toEqual([
+      true,
+      true,
+      false,
+    ])
+    // CONTROL: a file its only writer takes back is an edit.
+    const alone = makeWatchIgnore('/w/.vx', new Map([['/w/a', [['build/**', '!build/types/**']]]]))
+    expect(alone('/w/a', 'build/types/b.d.ts')).toBe(false)
+  })
+})
+
+describe('the folders under one folder', () => {
+  // One loop over every project for every task took 11 s at 9,600 packages.
+  it('are one range of the sorted list, a neighbour that sorts between never in it', () => {
+    const dirs = [
+      '/w',
+      '/w/a',
+      '/w/a-b',
+      '/w/a-b/c',
+      '/w/a.b',
+      '/w/a/b',
+      '/w/a/b/c',
+      '/w/ab',
+    ].sort()
+    for (const dir of [...dirs, '/w/none', '/a', '/z']) {
+      const found: string[] = []
+      for (let i = firstFrom(dirs, `${dir}/`); dirs[i]?.startsWith(`${dir}/`) === true; i++)
+        found.push(dirs[i]!)
+      expect([dir, found]).toEqual([dir, dirs.filter((d) => d.startsWith(`${dir}/`))])
+    }
+  })
+})
+
 describe('the filter with projects inside projects', () => {
   it('judges a path by every project above it, and by no other', () => {
     const ignore = makeWatchIgnore(
       '/w/.vx/cache',
       new Map([
-        ['/w', ['out/**']],
-        ['/w/a', ['dist/**']],
-        ['/w/a/b', ['gen/**']],
+        ['/w', [['out/**']]],
+        ['/w/a', [['dist/**']]],
+        ['/w/a/b', [['gen/**']]],
       ]),
       new Map([
         ['/w', [['a/b/gen/kept.ts']]],

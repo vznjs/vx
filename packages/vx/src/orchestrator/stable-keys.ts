@@ -649,10 +649,7 @@ const probesAfterWritesOf = new WeakMap<ReadonlyMap<string, TaskNode>, ReadonlyS
  * upstream ran (`probesAfterWrites`).
  *
  * A writer is any upstream that may write (`commandWriteReach`) or declares
- * outputs. A key folding a cached writer's costs at worst a spurious miss,
- * never a stale hit, so its probe keeps the shared answer (one spawn per run).
- * Only a writer the key does not fold, transitively, or an uncached one makes
- * the probe wait.
+ * outputs, cached or not, whether the key folds it or not.
  *
  * Once per graph: every pass asks the same map.
  */
@@ -965,7 +962,7 @@ export function literalPrefix(glob: string): string {
   let prefix = literalPrefixes.get(glob)
   if (prefix !== undefined) return prefix
   const literal: string[] = []
-  for (const seg of normalizeGlob(glob).split('/')) {
+  for (const seg of normalizeGlob(glob).replace(/\/+$/, '').split('/')) {
     if (!isLiteralPattern(seg)) break
     literal.push(seg)
   }

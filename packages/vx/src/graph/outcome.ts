@@ -55,6 +55,19 @@ export function isKeyFailed(o: object): boolean {
   return (o as Record<symbol, unknown>)[KEY_FAILED] === true
 }
 
+const STARTING = Symbol('starting')
+
+/** Mark the outcome of a server the run leaves starting, for `vx watch`'s next cycle to wait on. */
+export function markStarting<T extends object>(o: T): T {
+  ;(o as Record<symbol, unknown>)[STARTING] = true
+  return o
+}
+
+/** Whether `markStarting` marked it: `aborted` to the graph, but nothing stopped it. */
+export function isStarting(o: object): boolean {
+  return (o as Record<symbol, unknown>)[STARTING] === true
+}
+
 /**
  * Thrown by `execute` when vx's own work on a miss's outputs threw (the clean
  * before an attempt, or the save after exit 0). The outcome keeps `exitCode`

@@ -31,6 +31,8 @@ import { declaresInput, lazyGitEnumeration, workspaceFilesReachInto } from '../c
 import {
   isUserError,
   listed,
+  literalPath,
+  lstatOrAbsent,
   maskedCommand,
   maskedLine,
   nearest,
@@ -62,6 +64,41 @@ import {
 } from './workspace-config.js'
 import type { SparseLeft } from '../orchestrator/index.js'
 import { workspaceRunner } from './upgrade.js'
+
+/**
+ * The links among the paths a task's inputs name without a wildcard, those git
+ * ignores when `ignored` (its listing, a folder with its `/`) is known.
+ */
+function ignoredLinkInputs(
+  root: string,
+  projects: Iterable<ProjectEntry>,
+  ignored: readonly string[] | undefined,
+): string[] {
+  const unseen = ignored === undefined ? undefined : new Set(ignored)
+  const isIgnored = (rel: string): boolean => {
+    if (unseen === undefined || unseen.has(rel)) return true
+    for (let i = rel.indexOf('/'); i > 0; i = rel.indexOf('/', i + 1))
+      if (unseen.has(rel.slice(0, i + 1))) return true
+    return false
+  }
+  const named = new Set<string>()
+  for (const { dir, config } of projects) {
+    const at = relPosix(root, dir)
+    for (const { inputs } of Object.values(config.tasks ?? {})) {
+      for (const [base, globs] of [
+        [at, inputs?.files],
+        ['', inputs?.workspaceFiles],
+      ] as const)
+        for (const glob of globs ?? []) {
+          const literal = glob.startsWith('!') ? null : literalPath(glob)
+          if (literal !== null) named.add(path.posix.join(base, literal).replace(/\/$/, ''))
+        }
+    }
+  }
+  return [...named].filter(
+    (rel) => isIgnored(rel) && lstatOrAbsent(path.join(root, rel))?.isSymbolicLink() === true,
+  )
+}
 
 /**
  * The projects whose tasks declare an `inputs.workspaceFiles` glob matching a
@@ -539,6 +576,12 @@ export async function resolveFilters(
       links: async () => {
         const g = await enumeration()
         return g !== undefined && g.scopes.includes('.') ? g.links : null
+      },
+      ignoredLinks: async () => {
+        const g = await enumeration()
+        const ignored = g !== undefined && g.scopes.includes('.') ? g.ignored : undefined
+        if (ignored?.length === 0) return []
+        return ignoredLinkInputs(root, (await stagedOnce()).values(), ignored)
       },
       flagged: async () => {
         const g = await enumeration()

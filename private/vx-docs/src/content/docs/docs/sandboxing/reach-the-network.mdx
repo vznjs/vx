@@ -70,7 +70,7 @@ ping: {
 
 A server is never sandboxed: it never exits, so vx could never judge it. Its sandboxed tests reach it with `localhost:<port>`:
 
-```ts mark={11}
+```ts mark={10}
 dev: {
   dependsOn: ['^build'],
   exec: { command: 'vite --port 5173 --strictPort', persistent: { readyWhen: 'Local:' } },
@@ -78,12 +78,12 @@ dev: {
 e2e: {
   dependsOn: ['dev'],
   exec: {
-    // Playwright empties its output folder first: give it one inside the grant.
-    command: 'playwright test --output test-results/run',
+    command: 'playwright test',
     sandbox: {
       allow: { read: ['.'], write: ['test-results/'], network: ['localhost:5173'] },
     },
   },
+  outputs: { files: ['test-results/**'] },
 },
 ```
 

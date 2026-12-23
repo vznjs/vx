@@ -1,7 +1,7 @@
 // A git command that asks origin, waited for: origin may be behind a VPN that
 // is off, and its packets dropped. git then waits two minutes, or for ever.
 
-import { notify } from '../util/index.js'
+import { helperEnv, notify } from '../util/index.js'
 
 /** How long a wait goes unsaid, and how long origin may say nothing. */
 const LIMITS = { sayAfterMs: 1_000, silentMs: 30_000 }
@@ -12,14 +12,28 @@ const LIMITS = { sayAfterMs: 1_000, silentMs: 30_000 }
  * --progress` prints as it goes).
  */
 export async function askOrigin(
-  proc: { stderr: ReadableStream<Uint8Array>; exited: Promise<number>; kill: () => void },
+  proc: {
+    pid: number
+    stderr: ReadableStream<Uint8Array>
+    exited: Promise<number>
+    kill: () => void
+  },
   what: string,
   limits: { sayAfterMs: number; silentMs: number } = LIMITS,
 ): Promise<{ err: string; exit: number }> {
   let silent = false
   const stop = (): void => {
     silent = true
+    // Read before git dies: what it leaves is init's child from then on.
+    const helpers = startedBy(proc.pid)
     proc.kill()
+    for (const pid of helpers) {
+      try {
+        process.kill(pid)
+      } catch {
+        // It ended with git.
+      }
+    }
   }
   const say = setTimeout(
     () => notify({ kind: 'notice', tone: 'info', text: `${what}…` }),
@@ -47,6 +61,28 @@ export async function askOrigin(
     clearTimeout(say)
     clearTimeout(watch)
   }
+}
+
+/**
+ * What `pid` started, and what those did: git's transport helper outlives a
+ * killed git while origin says nothing. Not a process group of git's own, which
+ * a Ctrl-C would not reach.
+ */
+function startedBy(pid: number): number[] {
+  let table: string
+  try {
+    table = Bun.spawnSync(['ps', '-A', '-o', 'pid=,ppid='], {
+      env: helperEnv(),
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).stdout.toString()
+  } catch {
+    return []
+  }
+  const rows = table.split('\n').map((l) => l.trim().split(/\s+/).map(Number))
+  const found = [pid]
+  for (let i = 0; i < found.length; i++)
+    for (const [child, parent] of rows) if (parent === found[i]) found.push(child!)
+  return found.slice(1)
 }
 
 /**

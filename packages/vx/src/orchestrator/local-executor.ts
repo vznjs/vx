@@ -66,6 +66,7 @@ export function localExecutor(): TaskExecutor {
       }
       return runSandboxed({
         ...common,
+        envDefine: req.envDefine,
         baseAllowRead: req.sandbox.baseAllowRead,
         baseDenyRead: req.sandbox.baseDenyRead,
         reportWithin: req.sandbox.reportWithin,
@@ -99,11 +100,11 @@ export function localExecutor(): TaskExecutor {
   return executor
 }
 
-/** The directories an output glob claims whole (`dist/**` or `dist/**` then `/*`), absolute. */
+/** The directories an output claims whole (`dist`, `dist/`, `dist/**` or `dist/**` then `/*`), absolute. */
 function ownedOutputDirs(cwd: string, files: readonly string[]): string[] {
   const owned: string[] = []
   for (const f of files) {
-    const m = /^(?:\.\/)?([^*?[\]{}!]+?)\/\*\*(?:\/\*)?$/.exec(f)
+    const m = /^(?:\.\/)?([^*?[\]{}!]+?)(?:\/|\/\*\*(?:\/\*)?)?$/.exec(f)
     if (m !== null) owned.push(m[1]!)
   }
   // A directory part of which the outputs exclude (`!.next/cache/**`) is

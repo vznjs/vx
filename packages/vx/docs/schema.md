@@ -879,9 +879,7 @@ agent: {
   e2e: {
     dependsOn: ['dev:run'],
     exec: {
-      // Playwright removes its output directory first, and a write
-      // grant cannot be removed on Linux: it writes one inside it.
-      command: 'playwright test --output test-results/run',
+      command: 'playwright test',
       // The server's port, and no other host.
       sandbox: { allow: { read: ['.'], write: ['test-results/'], network: ['localhost:5173'] } },
     },
@@ -893,8 +891,8 @@ agent: {
 - Not started when nothing needs it: a persistent task you did not
   request, whose every dependant is a confirmed cache hit, local or
   remote, is never spawned.
-- So a fully cached `vx run e2e` above does not boot `dev:run`, and the
-  server is in no outcome or count.
+- So a fully cached `e2e` in another project than its server does not
+  boot it, and the server is in no outcome or count.
 - `env: { dependsOn: ['dev'] }`, a group nobody requested between them, is
   passed through for local hits.
 - So is a server nobody requested: `api` that only an idle `web` needs is
@@ -2557,9 +2555,8 @@ export default defineProject({
 
 **Linux glob limits**
 
-- `write: ['a[1]/']`: a write path holding a bracket, `*` or `?` cannot
-  be mounted. vx says so once and names the directory above to grant; a
-  write under it is refused and reported.
+- `write: ['app/\\[id\\]/']`: a folder whose name holds a bracket, `*` or
+  `?` is granted by that name. One with a bracket is made when missing.
 - `read: ['a\\*b.txt']`: a read path whose name holds `*` or `?` cannot
   be granted alone (its siblings would be too). vx leaves it out, says so
   once, and a read of it is refused and reported.
@@ -2650,8 +2647,10 @@ export default defineProject({
 - `network: ['example.com', '*.example.com', 'example.com:443', 'localhost']`:
   a network entry is a host pattern, with or without a port.
 - `network: ['https://example.com']` is refused by `vx lock`, naming the
-  task and entry. So are a dotless host, a bad port, and `*` or `*.com`
-  (too broad).
+  task and entry. So are a bad port, and `*` or `*.com` (too broad).
+- `network: ['api:3000', 'nexus']`: a name of one word is a host too, as
+  in Docker Compose. An IPv6 address is written in brackets
+  (`'[2001:db8::1]:443'`).
 - `deny: { network: ['*'] }` denies every host; `['*:22']` denies port
   22 on every host. Only `deny.network` takes a bare `*`.
 - `network: ['registry.npmjs.org']` in one task: each task reaches only
@@ -2672,6 +2671,12 @@ export default defineProject({
 - A task resolves no names: a client that looks the host up itself,
   instead of going through the proxy in `HTTPS_PROXY`, fails, granted or
   not. vx reads no tool's error, so no note says so.
+- `env: { define: { NO_PROXY: '*', no_proxy: '*' } }`: the task's own
+  proxy variable wins, for a test that mocks HTTPS. It opens nothing: a
+  real request then finds no network.
+- `env: { define: { JAVA_TOOL_OPTIONS: '' } }` starts Java without the
+  sandbox's proxy agent, which a small runtime made by `jlink` cannot
+  load. Java then reaches no host.
 - A host `deny.network` holds gets no `allow.network` entry in the
   `fix:` line: no allow lifts it.
 - `ignore: { network: ['example.com:443'] }` silences one refusal,
@@ -2724,6 +2729,8 @@ list names)`, and the `fix:` line names `localhost:<port>`.
 
 - `ignore: { read: ['~/.cache/probe'] }`: patterns per class a refusal
   is reported in: `read`, `write`, `systemInfo`, `network`, `machLookup`.
+- `ignore: { read: ['probe/'] }`: a folder's name covers what is in it, as
+  in a grant. An entry that starts with `!` is refused.
 - `ignore: { operations: ['iokit-open*'] }`: a refusal no grant covers,
   by the operation the report names, with or without what it was on.
 - `ignore: { env: [] }` is refused: any other class name is.
@@ -2841,9 +2848,9 @@ list names)`, and the `fix:` line names `localhost:<port>`.
 **Removing your own output directory**
 
 - `rm -rf dist && vite build` with `write: ['dist/']` and
-  `outputs: { files: ['dist/**'] }` works on Linux too, in the
+  `outputs: { files: ['dist'] }` (or `dist/**`) works on Linux too, in the
   workspace's root project as well.
-- How: a directory grant the outputs claim whole (`dist/**`, no
+- How: a directory grant the outputs claim whole (`dist` or `dist/**`, no
   `!dist/…`) is copied into `.vx/tmp/` as hard links (no bytes copied)
   and mounted as the task's directory.
 - After the task, that copy replaces the host's. The host's directory is
@@ -3957,8 +3964,7 @@ export default defineProject({
     'docker:build': { exec: { command: 'docker build -t app .', remote: false } },
     e2e: {
       exec: {
-        // Playwright removes its output directory: one inside the grant.
-        command: 'playwright test --output test-results/run',
+        command: 'playwright test',
         env: {
           define: { BASE_URL: 'http://localhost:3000' },
           passThrough: ['E2E_TOKEN'],

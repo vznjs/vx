@@ -169,15 +169,15 @@ describe.skipIf(!available || process.platform !== 'linux')('runSandboxed, drive
     const port = l.port
     l.stop(true)
     // Each task's socket sits in its own directory under the walled root
-    // (L-10), so the host looks in every task's — this process's alone: a
+    // (L-10), so the host looks in every task's made since: a
     // `kill -9`'d run leaves its directory (no sweep, item 965), and one
     // whose socket shared this run's ephemeral port read as a second
     // socket here, then as the one left behind (the gate, 2026-10-01).
     const root = path.dirname(path.dirname(portBridgeSocket('x', port)))
-    const own = `vx-task-${process.pid}-`
+    const before = new Set(existsSync(root) ? readdirSync(root) : [])
     const socks = (): string[] =>
       (existsSync(root) ? readdirSync(root) : []).flatMap((t) => {
-        if (!t.startsWith(own)) return []
+        if (t === 'dead' || before.has(t)) return []
         try {
           return readdirSync(path.join(root, t)).filter((n) => n.endsWith(`-${port}.sock`))
         } catch {
@@ -185,7 +185,7 @@ describe.skipIf(!available || process.platform !== 'linux')('runSandboxed, drive
         }
       })
     // That dead run's socket, made for this port so the case is every run's.
-    const dead = path.join(root, 'vx-task-0-dead')
+    const dead = path.join(root, 'dead')
     mkdirSync(dead, { recursive: true, mode: 0o700 })
     writeFileSync(path.join(dead, `vx-port-dead-${port}.sock`), '')
     // A port list's bridge needs a unix socket inside: the run lifts
@@ -306,7 +306,7 @@ describe.skipIf(!available || process.platform !== 'linux')('runSandboxed, drive
     // A host's TMP or TEMP follows TMPDIR there (sandbox-temp-vars).
     expect(a.taggedCommand).toMatch(
       new RegExp(
-        `vx-task-${process.pid}-${a.tag}'?; export NO_PROXY=\\S+ no_proxy=\\S+; (export TE?MP="\\$TMPDIR"; )*echo hi$`,
+        `/${a.tag.slice(0, 8)}'?; export NO_PROXY=\\S+ no_proxy=\\S+; (export TE?MP="\\$TMPDIR"; )*echo hi$`,
       ),
     )
     releaseBridges(a.tag)
@@ -326,9 +326,7 @@ describe.skipIf(!available || process.platform !== 'linux')('runSandboxed, drive
         args('echo hi', { env: { JAVA_TOOL_OPTIONS: '-Dsame=1' } }),
       )
       expect(same.taggedCommand).toMatch(
-        new RegExp(
-          `vx-task-${process.pid}-${same.tag}'?; export NO_PROXY=\\S+ no_proxy=\\S+; echo hi$`,
-        ),
+        new RegExp(`/${same.tag.slice(0, 8)}'?; export NO_PROXY=\\S+ no_proxy=\\S+; echo hi$`),
       )
       releaseBridges(same.tag)
       // CONTROL: a task value of its own still gets the prefix.
@@ -734,7 +732,7 @@ describe.skipIf(!available || process.platform !== 'linux')('runSandboxed, drive
         r.spawnFailed,
         argv !== undefined,
         existsSync(path.join(taskRoot(), `vx-strace-${tag}.log`)),
-        existsSync(path.join(taskRoot(), `vx-task-${process.pid}-${tag}`)),
+        existsSync(path.join(taskRoot(), tag!.slice(0, 8))),
       ]).toEqual([true, true, false, false])
     } finally {
       spy.mockRestore()
@@ -759,7 +757,7 @@ describe.skipIf(!available || process.platform !== 'linux')('runSandboxed, drive
     let tmp = ''
     let during = false
     const wrap = spyOn(SandboxManager, 'wrapWithSandbox').mockImplementation(async (c) => {
-      tmp = path.join(taskRoot(), /vx-task-\d+-[0-9a-f]{16}/.exec(c)?.[0] ?? '-')
+      tmp = /TMPDIR=(\S+?);/.exec(c)?.[1] ?? '-'
       during = existsSync(tmp)
       Object.defineProperty(process, 'platform', { value: 'darwin' })
       return `sh -c ${c}`

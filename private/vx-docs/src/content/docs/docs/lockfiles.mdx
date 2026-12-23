@@ -53,7 +53,7 @@ Commit `.vx/dependencies.lock` with `bun.lock`.
 </Frame>
 <Frame title="4. Ask why">
 
-<WhyChain path={['bun.lock', '@demo/web#build']} verdict={'cache key changed: plugin @vzn/vx-lockfile/bun'} changes={[{ kind: 'plugin', name: '@vzn/vx-lockfile/bun', before: 'f37a91c0a5460a03', after: '89490d5a5b05df9d' }]} todo={'@vzn/vx-lockfile keys on bun.lock, bunfig.toml, .npmrc: what this task reads of them moved; that plugin decides what goes into the key'} />
+<WhyChain path={['bun.lock', '@demo/web#build']} verdict={'cache key changed: plugin @vzn/vx-lockfile/bun'} changes={[{ kind: 'plugin', name: '@vzn/vx-lockfile/bun', before: 'f37a91c0a5460a03', after: '89490d5a5b05df9d' }]} todo={'@vzn/vx-lockfile keys on bun.lock: what this task reads of it moved; that plugin decides what goes into the key'} />
 
 Read the **verdict**: `plugin @vzn/vx-lockfile/bun`. The install changed this project's dependencies.
 
@@ -360,8 +360,8 @@ Every project's key also holds the root's own dependencies.
   `--affected` selects them all, though nothing installed changed.
 - **An unreadable lockfile** stops the run and names the install to re-run.
 - **A lockfile changed since `vx lock`** stops the run: `run vx lock`.
-- **A lockfile older than a `package.json`** (a dependency added, no install yet) stops `vx lock`
-  until you install.
+- **A project, or a link between projects,** added with no install yet stops `vx lock` until you
+  install.
 - **`vx why`** names the part `plugin @vzn/vx-lockfile/<manager>`, for example `plugin @vzn/vx-lockfile/pnpm`.
 
 See [`@vzn/vx-lockfile`](../../plugins/vx-lockfile/) for the plugin's own page.

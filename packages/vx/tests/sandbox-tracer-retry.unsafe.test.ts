@@ -16,6 +16,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { initSandbox, resetSandbox } from '@vzn/vx-sandbox/testing'
 import { resolveSandboxConfig } from '@vzn/vx-sandbox/testing'
 import { runSandboxed } from '@vzn/vx-sandbox/testing'
+import { sandbox } from '@vzn/vx-sandbox'
+import { setSandboxRuntime } from '../src/sandbox/index.js'
 import { localExecutor } from '../src/orchestrator/local-executor.js'
 import { sandboxAvailable } from './helpers/sandbox-gate.js'
 
@@ -184,6 +186,7 @@ describe.skipIf(!available || process.platform !== 'linux' || realStrace === nul
       // Aborted once the first attempt has printed: an aborted request
       // spawns nothing at all (B-55), so the stop lands mid-run.
       const stop = new AbortController()
+      setSandboxRuntime(sandbox().sandbox)
       const r = await localExecutor().execute({
         taskId: 'a#t',
         workspaceRoot: dir,

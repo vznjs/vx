@@ -19,8 +19,10 @@ import {
   addedByPlugin,
   applyGraphStage,
   claimedDigests,
+  declaredOutputs,
   claimedExternal,
   lockDiscovery,
+  withExtraHashes,
   withRecordedExtras,
   fingerprintClaims,
   hasHook,
@@ -93,6 +95,7 @@ import {
   type DependenciesLock,
   type LockedProject,
   type Lockfile,
+  type ProjectEntry,
   type ProjectMeta,
   pathName,
   deadExternal,
@@ -448,7 +451,7 @@ async function audit(root: string, warn: (message: string) => void): Promise<Gra
     }
     out.staged = true
     out.loaded = true
-    out.dependencies = await dependenciesOf(root, out.all, plugins, cacheDir, warn)
+    out.dependencies = await dependenciesOf(root, out.all, projects, plugins, cacheDir, warn)
     const claims = fingerprintClaims(plugins)
     const metas = out.all.map((p) => ({ name: p.name, dir: p.dir }))
     out.asRecorded = async (file, extras) => {
@@ -481,7 +484,7 @@ async function audit(root: string, warn: (message: string) => void): Promise<Gra
     if (dependencyRules.length > 0)
       checkDependencyRules(
         dependencyRules,
-        [...projects.keys()],
+        out.all.map((m) => m.name),
         new Map([...projects.values()].map((p) => [p.name, p.config.tags ?? []])),
         buildPackageGraph(out.all, taskEdgesFrom(projects)),
         warn,
@@ -723,16 +726,28 @@ interface GraphCheck {
 async function dependenciesOf(
   root: string,
   all: readonly ProjectMeta[],
+  projects: ReadonlyMap<string, ProjectEntry>,
   plugins: Parameters<typeof fingerprintClaims>[0],
   cacheDir: string,
   warn: (message: string) => void,
 ): Promise<DependenciesLock> {
-  const ctx = {
-    workspaceRoot: root,
-    cacheDir,
-    warn,
-    projects: all.map((p) => ({ name: p.name, dir: p.dir })),
-  }
+  let declared: ReturnType<typeof declaredOutputs> | undefined
+  const ctx = withExtraHashes(
+    {
+      workspaceRoot: root,
+      cacheDir,
+      warn,
+      projects: all.map((p) => ({ name: p.name, dir: p.dir })),
+    },
+    {
+      held: new Map(),
+      declared: () =>
+        (declared ??= declaredOutputs(
+          root,
+          all.map((p) => [p.dir, p.name, projects.get(p.name)?.config]),
+        )),
+    },
+  )
   const files = new Map<string, NonNullable<Awaited<ReturnType<typeof claimedDigests>>>>()
   for (const [file, plugin] of fingerprintClaims(plugins)) {
     const answer = await claimedDigests(plugin, file, ctx)

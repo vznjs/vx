@@ -51,7 +51,7 @@ describe.skipIf(!available)('a network entry SRT does not take', () => {
   }
 
   const refusal = (entry: string) =>
-    `  app#t exec.sandbox: ${entry} is not a host pattern: name a host ("example.com"), a ` +
+    `  app#t exec.sandbox: ${entry} is not a host pattern: name a host ("example.com", "[2001:db8::1]"), a ` +
     `subdomain wildcard ("*.example.com") or either with a port ("example.com:443"); no ` +
     `scheme or path, and "*" or "*.com" is refused as too broad (a bare "*" only in deny)`
 

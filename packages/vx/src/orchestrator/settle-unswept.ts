@@ -89,10 +89,11 @@ async function inputWrittenSince(
     hashCache: args.hashCache,
   })
   // A task of the run wrote those: `outputMoved` answers for them.
-  const outputs = [...args.nodes.values()]
+  // One matcher a task: a `!` takes back from its own list alone.
+  const matchers = [...args.nodes.values()]
     .filter((n) => n.projectName === node.projectName)
-    .flatMap((n) => n.config.outputs?.files ?? [])
-  const output = outputMatcher(outputs)
+    .map((n) => outputMatcher(n.config.outputs?.files ?? []))
+  const output = (rel: string): boolean => matchers.some((m) => m(rel))
   if (await folderWrittenSince(args, node, since, output)) return true
   for (const { path, behindCtimes } of facts) {
     if (output(relPosix(node.projectDir, path))) continue

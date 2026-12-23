@@ -98,6 +98,21 @@ describe('shellVerdict', () => {
     )
   })
 
+  // dash answers 127, not 126, for a file on PATH with no execute bit.
+  it('127 with a tool on PATH nobody may execute names it', async () => {
+    const dir = path.join(cwd, 'bin-built')
+    await mkdir(dir)
+    await symlink(path.join(cwd, 'noexec.sh'), path.join(dir, 'mycli'))
+    const said = (command: string): string | undefined =>
+      shellVerdict({ code: 127, command, cwd, bins: [dir] })
+    expect(said('mkdir -p dist; mycli > dist/o')).toBe(
+      `[vx] exit 127 is the shell's "not found" or "cannot execute": mycli (${path.join(cwd, 'noexec.sh')}) is not executable — if the command runs it, chmod +x it in the task that builds it`,
+    )
+    await chmod(path.join(cwd, 'noexec.sh'), 0o755)
+    expect(said('mkdir -p dist; mycli > dist/o')).toContain('is not on this task')
+    await chmod(path.join(cwd, 'noexec.sh'), 0o644)
+  })
+
   it('126 on a bare word names the word and the fix', () => {
     expect(verdict(126, 'tsc')).toBe(
       `[vx] exit 126 is the shell's "found but cannot execute": tsc is not executable or is a directory — chmod +x it`,

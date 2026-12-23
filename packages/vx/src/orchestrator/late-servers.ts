@@ -17,7 +17,7 @@ export interface LateServers {
   finished(outcome: TaskOutcome): void
 }
 
-interface Ask {
+export interface Ask {
   servers: string[]
   dependants: TaskNode[]
   /** The nodes under the dependants and themselves, in walk order. */
@@ -38,69 +38,17 @@ interface Open extends Ask {
  * dependant's server starts as early as ever.
  */
 export async function lateServers(
-  args: Omit<DeriveStableKeysArgs, 'uncachedKeys' | 'groupKeys' | 'keys'>,
+  args: KeyArgs,
   cache: CacheLayer,
   shortCircuit: Pick<ShortCircuit, 'preProbed' | 'restoreTier' | 'remoteAsk'>,
   remoteOnly: ReadonlySet<string> | undefined,
 ): Promise<LateServers | undefined> {
-  const { nodes } = args
   const { restoreTier } = shortCircuit
-  const servers = [...nodes.values()].filter(
-    (n) => n.config.exec?.persistent !== undefined && !n.requested && n.surfaced !== true,
-  )
-  if (servers.length === 0) return undefined
-  const lateOf = new Map<string, TaskNode[]>()
-  let keptOut: ReturnType<typeof restoreTierExclusions> | undefined
-  const idle = new Set(servers.map((s) => s.id))
-  for (const n of nodes.values()) {
-    for (const d of n.deps) if (idle.has(d)) (lateOf.get(d) ?? lateOf.set(d, []).get(d)!).push(n)
-  }
-  // Servers of one dependant are held together, or each waits for the other.
-  const asks: Ask[] = []
-  const seen = new Set<string>()
-  for (const { id: first } of servers) {
-    if (seen.has(first)) continue
-    const group = [first]
-    const late = new Map<string, TaskNode>()
-    let holds = true
-    for (let i = 0; i < group.length; i++) {
-      const s = group[i]!
-      if (seen.has(s)) continue
-      seen.add(s)
-      for (const d of lateOf.get(s) ?? []) {
-        if (restoreTier.has(d.id)) continue
-        if (
-          d.config.cache !== true ||
-          shortCircuit.preProbed.has(d.id) ||
-          shortCircuit.remoteAsk.has(d.id) ||
-          remoteOnly?.has(d.id) === true ||
-          (keptOut ??= restoreTierExclusions(nodes, args.workspaceRoot)).has(d.id)
-        )
-          holds = false
-        late.set(d.id, d)
-        for (const other of d.deps) if (idle.has(other) && !group.includes(other)) group.push(other)
-      }
-    }
-    if (!holds || late.size === 0) continue
-    const under = below(nodes, [...late.keys()])
-    const waitsOn = new Set<string>()
-    const above = new Set(group)
-    for (const n of under.values()) {
-      if (n.deps.some((d) => above.has(d))) above.add(n.id)
-      if (late.has(n.id) || isGroupTask(n) || n.config.exec?.persistent !== undefined) continue
-      waitsOn.add(n.id)
-    }
-    // Held for a task that waits for it, it would wait for good.
-    if (waitsOn.size === 0 || [...waitsOn].some((id) => above.has(id))) continue
-    asks.push({ servers: group, dependants: [...late.values()], under, waitsOn })
-  }
-
   const held = new Map<string, Promise<readonly string[]>>()
   const open = new Set<Open>()
-  for (const ask of asks) {
-    if (probesAfterWrites(ask.under, args.workspaceRoot).size > 0) continue
-    // What fails here is said by the task whose key asks it again.
-    if (!(await hitsAsItStands(args, cache, ask).catch(() => false))) continue
+  const early = (id: string): boolean =>
+    shortCircuit.preProbed.has(id) || shortCircuit.remoteAsk.has(id) || remoteOnly?.has(id) === true
+  for (const ask of await lateAsks(args, cache, restoreTier, early)) {
     const answer = new Promise<readonly string[]>((resolve) => {
       open.add({ ...ask, left: new Set(ask.waitsOn), resolve })
     })
@@ -145,6 +93,76 @@ export async function lateServers(
   }
 }
 
+type KeyArgs = Omit<DeriveStableKeysArgs, 'uncachedKeys' | 'groupKeys' | 'keys'>
+
+/**
+ * The servers to hold and what for, `restoreTier` being the tasks restored
+ * ahead of all and `early` those whose key was asked up front.
+ */
+export async function lateAsks(
+  args: KeyArgs,
+  cache: CacheLayer,
+  restoreTier: ReadonlySet<string>,
+  early: (id: string) => boolean,
+): Promise<Ask[]> {
+  const { nodes } = args
+  const servers = [...nodes.values()].filter(
+    (n) => n.config.exec?.persistent !== undefined && !n.requested && n.surfaced !== true,
+  )
+  if (servers.length === 0) return []
+  const lateOf = new Map<string, TaskNode[]>()
+  let keptOut: ReturnType<typeof restoreTierExclusions> | undefined
+  const idle = new Set(servers.map((s) => s.id))
+  for (const n of nodes.values()) {
+    for (const d of n.deps) if (idle.has(d)) (lateOf.get(d) ?? lateOf.set(d, []).get(d)!).push(n)
+  }
+  // Servers of one dependant are held together, or each waits for the other.
+  const asks: Ask[] = []
+  const seen = new Set<string>()
+  for (const { id: first } of servers) {
+    if (seen.has(first)) continue
+    const group = [first]
+    const late = new Map<string, TaskNode>()
+    let holds = true
+    for (let i = 0; i < group.length; i++) {
+      const s = group[i]!
+      if (seen.has(s)) continue
+      seen.add(s)
+      for (const d of lateOf.get(s) ?? []) {
+        if (restoreTier.has(d.id)) continue
+        if (
+          d.config.cache !== true ||
+          early(d.id) ||
+          (keptOut ??= restoreTierExclusions(nodes, args.workspaceRoot)).has(d.id)
+        )
+          holds = false
+        late.set(d.id, d)
+        for (const other of d.deps) if (idle.has(other) && !group.includes(other)) group.push(other)
+      }
+    }
+    if (!holds || late.size === 0) continue
+    const under = below(nodes, [...late.keys()])
+    const waitsOn = new Set<string>()
+    const above = new Set(group)
+    for (const n of under.values()) {
+      if (n.deps.some((d) => above.has(d))) above.add(n.id)
+      if (late.has(n.id) || isGroupTask(n) || n.config.exec?.persistent !== undefined) continue
+      waitsOn.add(n.id)
+    }
+    // Held for a task that waits for it, it would wait for good.
+    if (waitsOn.size === 0 || [...waitsOn].some((id) => above.has(id))) continue
+    asks.push({ servers: group, dependants: [...late.values()], under, waitsOn })
+  }
+
+  const found: Ask[] = []
+  for (const ask of asks) {
+    if (probesAfterWrites(ask.under, args.workspaceRoot).size > 0) continue
+    // What fails here is said by the task whose key asks it again.
+    if (await hitsAsItStands(args, cache, ask).catch(() => false)) found.push(ask)
+  }
+  return found
+}
+
 function below(
   nodes: ReadonlyMap<string, TaskNode>,
   roots: readonly string[],
@@ -166,11 +184,7 @@ function below(
  * tasks before it can move it: with those ended, a key the server's own writes
  * could reach is still one taken after it started.
  */
-async function hitsAsItStands(
-  args: Omit<DeriveStableKeysArgs, 'uncachedKeys' | 'groupKeys' | 'keys'>,
-  cache: CacheLayer,
-  ask: Ask,
-): Promise<boolean> {
+async function hitsAsItStands(args: KeyArgs, cache: CacheLayer, ask: Ask): Promise<boolean> {
   const ended = new Map(
     [...ask.under].map(([id, n]) => [id, ask.waitsOn.has(id) ? { ...n, config: {} } : n]),
   )

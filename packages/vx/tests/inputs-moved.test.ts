@@ -318,6 +318,37 @@ describe('inputs.stability: what a write during the command means', () => {
     TIMEOUT,
   )
 
+  // `lint` had ended before the write, and it was the one named.
+  it(
+    'names the task that ran as the input was written, not one that had ended',
+    async () => {
+      const signals = await mkdtemp(path.join(os.tmpdir(), 'vx-moved-signals-'))
+      const waitFor = (file: string) =>
+        `i=0; while [ ! -f ${signals}/${file} ] && [ $i -lt 1000 ]; do sleep 0.01; i=$((i+1)); done`
+      const task = (command: string, rest: string): string =>
+        `{ exec: { command: ${JSON.stringify(command)} }, ${rest} }`
+      await addProject(root, 'app', {
+        config: `export default { tasks: {
+          read: ${task(`touch ${signals}/started; ${waitFor('written')}`, "inputs: { files: ['a.ts'] }, outputs: { files: [] }, cache: true")},
+          lint: ${task(waitFor('started'), 'inputs: { files: [] }')},
+          build: ${task(`${waitFor('started')}; sleep 0.4; echo 2 > a.ts; touch ${signals}/written`, 'inputs: { files: [] }')},
+        } }`,
+        files: { 'a.ts': 'const x = 1\n' },
+      })
+      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n')
+      commit()
+      status = []
+      const tasks = ['read', 'lint', 'build']
+      expect((await run({ cwd: root, tasks, log: logger, concurrency: 3 })).ok).toBe(true)
+      expect(status.filter((l) => MOVED.test(l))).toEqual([
+        '[vx] app#read: `packages/app/a.ts` changed after its key was taken while app#build ran — the result stands, but is not saved under a key that no longer describes it' +
+          ALONGSIDE('app#build'),
+      ])
+      await rm(signals, { recursive: true, force: true })
+    },
+    TIMEOUT,
+  )
+
   // An uncached dependency under 'mutable' is judged by its bytes at a
   // cached dependant's save, as a saving task's re-check is: only while no
   // other command that may write there ran. `meddle` put the bytes back, so

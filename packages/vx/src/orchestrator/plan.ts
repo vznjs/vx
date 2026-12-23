@@ -26,8 +26,14 @@ import {
 import type { AffectedReason } from './affected-tasks.js'
 import type { HistoryProvider } from '../history/index.js'
 import { hostPlatform } from '../exec/index.js'
-import { relPosix, secretMask } from '../util/index.js'
-import { dependsOnSiblingOutputs, foldedBy, topoOrder } from './stable-keys.js'
+import { braceAlternatives, normalizeGlob, relPosix, secretMask } from '../util/index.js'
+import {
+  dependsOnSiblingOutputs,
+  foldedBy,
+  literalPrefix,
+  topoOrder,
+  workspaceInputsReach,
+} from './stable-keys.js'
 import {
   askProbes,
   type ComputeHashArgs,
@@ -157,6 +163,11 @@ export interface PlanArgs {
    * the run holds it for the remote's answer (`held-servers.ts`).
    */
   restorable?: ReadonlySet<string>
+  /**
+   * The tasks the run finds cached once the ones before them ended, given the
+   * ones it restores ahead of them (`late-servers.ts`).
+   */
+  lateHits?: (restoreTier: ReadonlySet<string>) => Promise<readonly string[]>
   /** Tasks whose `exec.platforms` leave this machine out (`placement.ts`), each → its platforms. */
   otherPlatform?: ReadonlyMap<string, readonly string[]>
 }
@@ -260,12 +271,9 @@ export async function plan(args: PlanArgs): Promise<RunPlan> {
     cacheStatusById.set(id, 'miss')
 
   if (args.restorable !== undefined) {
-    const restoreTier = new Set(
-      [...args.restorable].filter((id) => {
-        const status = cacheStatusById.get(id)
-        return status === 'hit-local' || status === 'hit-remote'
-      }),
-    )
+    const restoreTier = new Set([...args.restorable].filter((id) => isHit(cacheStatusById.get(id))))
+    for (const id of (await args.lateHits?.(restoreTier)) ?? [])
+      if (isHit(cacheStatusById.get(id))) restoreTier.add(id)
     const dependents = new Map<string, string[]>()
     for (const node of args.nodes.values())
       for (const dep of node.deps) {
@@ -349,9 +357,19 @@ function keyedAfterRebuild(
   statusOf: ReadonlyMap<string, CacheStatus>,
 ): Set<string> {
   const moved = new Set<string>()
+  // The tasks above one that would run and write: nothing below another
+  // changes, and each walk goes down through these alone.
+  const above = new Set<string>()
+  const writes = (n: TaskNode): boolean => {
+    const status = statusOf.get(n.id)
+    if (status !== 'miss' && status !== 'no-cache' && !moved.has(n.id)) return false
+    const out = n.config.outputs
+    return (out?.files?.length ?? 0) + (out?.workspaceFiles?.length ?? 0) > 0
+  }
   if (![...nodes.values()].some((n) => n.config.inputs?.tasks !== undefined)) return moved
   for (const id of topoOrder(nodes)) {
     const node = nodes.get(id)!
+    if (node.deps.some((d) => above.has(d) || writes(nodes.get(d)!))) above.add(id)
     const status = statusOf.get(id)
     if (status === 'miss') continue
     const deps = node.deps.filter((d) => moved.has(d))
@@ -364,39 +382,59 @@ function keyedAfterRebuild(
       moved.add(id)
       continue
     }
-    if (status !== 'hit-local' && status !== 'hit-remote') continue
-    if (node.config.inputs?.tasks === undefined) continue
+    if (!isHit(status) || !above.has(id) || node.config.inputs?.tasks === undefined) continue
     const outputsOf = new Map<string, string[]>()
     const dirs = new Map<string, string>()
-    let atRoot = false
-    for (const up of upstreamOf(node, nodes)) {
-      if (statusOf.get(up.id) !== 'miss' && !moved.has(up.id)) continue
-      const out = up.config.outputs
-      if ((out?.workspaceFiles?.length ?? 0) > 0) atRoot = true
-      if ((out?.files?.length ?? 0) === 0) continue
+    const atRoot: string[] = []
+    const follow = (n: TaskNode): boolean => above.has(n.id) || writes(n)
+    for (const up of upstreamOf(node, nodes, follow)) {
+      if (!writes(up)) continue
+      const { files, workspaceFiles = [] } = up.config.outputs!
+      // Each brace alternative apart: `{dist,types}/**` has no fixed start.
+      atRoot.push(...workspaceFiles.flatMap(braceAlternatives).filter((g) => !g.startsWith('!')))
+      if (files.length === 0) continue
       dirs.set(up.projectName, relPosix(workspaceRoot, up.projectDir))
-      outputsOf.set(up.projectName, [...(outputsOf.get(up.projectName) ?? []), ...out!.files!])
+      outputsOf.set(up.projectName, [
+        ...(outputsOf.get(up.projectName) ?? []),
+        ...files.flatMap(braceAlternatives),
+      ])
     }
-    if (outputsOf.size === 0 && !atRoot) continue
     const written = { wide: undefined, outputsOf }
-    if (dependsOnSiblingOutputs(node, new Set(outputsOf.keys()), atRoot, dirs, written))
+    if (
+      dependsOnSiblingOutputs(node, new Set(outputsOf.keys()), false, dirs, written) ||
+      (atRoot.length > 0 &&
+        workspaceInputsReach(rootedInputs(node, workspaceRoot), atRoot.map(literalPrefix)))
+    )
       moved.add(id)
   }
-  for (const id of moved) {
-    const status = statusOf.get(id)
-    if (status !== 'hit-local' && status !== 'hit-remote') moved.delete(id)
-  }
+  for (const id of moved) if (!isHit(statusOf.get(id))) moved.delete(id)
   return moved
 }
 
-/** Every task `node` waits for, directly or through another. */
-function upstreamOf(node: TaskNode, nodes: ReadonlyMap<string, TaskNode>): Set<TaskNode> {
+const isHit = (status: CacheStatus | undefined): boolean =>
+  status === 'hit-local' || status === 'hit-remote'
+
+/** Every file glob of `node`'s inputs, from the workspace root. */
+function rootedInputs(node: TaskNode, workspaceRoot: string): string[] {
+  const dir = relPosix(workspaceRoot, node.projectDir)
+  const { files = [], workspaceFiles = [] } = node.config.inputs ?? {}
+  const own =
+    dir === '' ? files : files.map((g) => (g.startsWith('!') ? g : `${dir}/${normalizeGlob(g)}`))
+  return [...own, ...workspaceFiles]
+}
+
+/** Every task `node` waits for that `follow` takes, directly or through another it takes. */
+function upstreamOf(
+  node: TaskNode,
+  nodes: ReadonlyMap<string, TaskNode>,
+  follow: (n: TaskNode) => boolean,
+): Set<TaskNode> {
   const seen = new Set<TaskNode>()
   const queue = [node]
   for (let n = queue.pop(); n !== undefined; n = queue.pop())
     for (const d of n.deps) {
       const dep = nodes.get(d)
-      if (dep === undefined || seen.has(dep)) continue
+      if (dep === undefined || seen.has(dep) || !follow(dep)) continue
       seen.add(dep)
       queue.push(dep)
     }

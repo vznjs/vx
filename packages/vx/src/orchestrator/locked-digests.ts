@@ -13,7 +13,8 @@
 // directory, a patch) are handed to the claimant with their recorded hashes:
 // a linked directory is edited with no install, so one that moved is the
 // claimant's to digest anew, not a refusal; the file is then proved by
-// the claimant's digests under the recorded hashes.
+// the claimant's digests under the recorded hashes. A claimant that cannot
+// digest so (not `lockfileClaim`) is held to its digests now.
 
 import {
   DEPENDENCIES_LOCK_NAME,
@@ -71,17 +72,18 @@ export async function lockedFiles(
     // the file itself must still be what was locked: digested under the
     // recorded extras, it gives the recorded digests. Such a claimant's
     // extras are named by the file, so another set is the file's change.
-    let digests: Readonly<Record<string, string>> | undefined = live.projects
+    let digests = live.projects
     const extras = live.extras ?? {}
     if (!Bun.deepEquals(extras, rec.extras)) {
       const asOf = await now(file, rec.extras)
-      digests = asOf?.asRecorded === true ? asOf.projects : undefined
+      // A claimant that cannot answer so has only its digests now to be held to.
+      if (asOf?.asRecorded === true) digests = asOf.projects
       const named = (r: Readonly<Record<string, string>>) => Object.keys(r).sort()
-      if (digests !== undefined && !Bun.deepEquals(named(extras), named(rec.extras))) throw stale()
+      if (asOf?.asRecorded === true && !Bun.deepEquals(named(extras), named(rec.extras)))
+        throw stale()
     }
-    if (digests !== undefined)
-      for (const p of projects)
-        if (rec.has(p.name) && (digests[p.name] || undefined) !== rec.of(p.name)) throw stale()
+    for (const p of projects)
+      if (rec.has(p.name) && (digests[p.name] || undefined) !== rec.of(p.name)) throw stale()
     records.set(file, {
       extras: rec.extras,
       digest(projectDir) {

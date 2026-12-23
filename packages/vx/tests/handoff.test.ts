@@ -243,6 +243,24 @@ describe('the compiled binary hands off', () => {
     }
   })
 
+  // pnpm writes a script there, not a link: read as the package's own file,
+  // the workspace's binary was not known as its own and handed off to itself.
+  it("never from the workspace's own install behind pnpm's `.bin/vx` script", async () => {
+    const ws = path.join(tree, 'pnpm')
+    // Its global virtual store: outside the workspace.
+    const store = path.join(tree, 'links', 'vx@1', 'node_modules', '@vzn')
+    install(path.join(ws, 'unlinked'), 'own', path.join(store, 'vx'))
+    writeFileSync(path.join(store, 'vx', 'package.json'), '{}')
+    mkdirSync(path.join(ws, 'node_modules', '@vzn'), { recursive: true })
+    symlinkSync(path.join(store, 'vx'), path.join(ws, 'node_modules', '@vzn', 'vx'))
+    exe(path.join(ws, 'node_modules', '.bin', 'vx'), 'exec "$0"')
+    mkdirSync(path.join(ws, '.vx'))
+    writeFileSync(path.join(ws, '.vx/workspace.ts'), '')
+    expect(await localVx(ws, path.join(store, `vx-${KEY}`, 'vx'), true)).toBeNull()
+    // Control: another vx does hand off.
+    expect(await localVx(ws, standalone, true)).toBe(path.join(ws, 'node_modules', '.bin', 'vx'))
+  })
+
   it("from a submodule to the superproject's install", async () => {
     const sub = path.join(repo, 'mods', 'sub')
     mkdirSync(sub, { recursive: true })

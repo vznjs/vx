@@ -42,8 +42,9 @@ export function grantAlternatives(grant: string): string[] {
       : // `src/*/` is `src/*/**`, as a task glob reads it: resolved, the
         // slash went and the grant gave the file `src/a.txt`, which inputs
         // `src/*/` do not key.
-        // `**/` is already everything below: `**`, not `**/**`.
-        g.endsWith('/')
+        // `**/` is already everything below: `**`, not `**/**`. A folder
+        // named with escaped brackets (`app/\[id\]/`) stays the one it names.
+        g.endsWith('/') && namedPath(g) === undefined
         ? g.endsWith('**/')
           ? g.slice(0, -1)
           : `${g}**`

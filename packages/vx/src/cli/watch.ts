@@ -22,6 +22,7 @@ import {
   fingerprintClaims,
   forwardedSignal,
   forwardSuspends,
+  keepsOutcome,
   nestedRunRefusal,
   runCore as runOrchestrator,
   type HeldPersistent,
@@ -294,6 +295,7 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
     index: indexStamp(workspaceRoot),
     dirty: gitDirtyMeanwhile(workspaceRoot),
   }
+  const landing = new Set<Promise<void>>()
   const initial: InitialCycle = {
     cycle: watchCycle(
       { ...opts, handoff: { ...opts.handoff, commandWindows: initialRun.windows } },
@@ -303,9 +305,12 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
         else if (loop === undefined && (scope.length > 0 || unlocked) && !stop.signal.aborted)
           loop = armLoop(initial)
       },
+      landing,
     ),
     held: Promise.resolve(undefined),
   }
+  // No watcher hears an edit until the loop arms, so its uploads never hold that.
+  initial.cycle.edited()
   const openingTasks = (): number | undefined => initial.cycle.tasks
   // A run that throws (a config that does not parse) is a failed cycle, as
   // it is once the loop runs: watch keeps watching, so the fix re-runs.
@@ -318,6 +323,7 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
   let drifted: string | undefined
   /** Each task's key as the initial run took it. */
   let keys: ReadonlyMap<string, string> | undefined
+  let keptDirs: ReadonlySet<string> | undefined
   const kept = new KeptResults()
   initial.held = runOrchestrator(initial.cycle.opts).then(
     async (run) => {
@@ -329,6 +335,12 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
       )
       if (drifted !== undefined) initial.drifted = drifted
       initial.keys = keys
+      keptDirs = new Set(
+        run.outcomes
+          .filter((o) => o.status === 'failed' && keepsOutcome(o))
+          .map((o) => o.node.projectDir),
+      )
+      initial.keptDirs = keptDirs
       if (run.refused !== undefined) {
         const hint = run.refused.startsWith('no projects declare')
           ? await spacedHint(parsed, cwd)
@@ -363,13 +375,18 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
   }
   if (stop.signal.aborted) {
     await held?.stop(forwardedSignal(stop.signal.reason))
+    await Promise.all(landing)
     return stopped()
   }
-  if (refusedToStart) return 1
+  if (refusedToStart) {
+    await Promise.all(landing)
+    return 1
+  }
   // After the initial run, so a `pkg#task` naming no project gets the
   // run's own refusal and its "did you mean".
   if (scope.length === 0 && !unlocked) {
     await held?.stop()
+    await Promise.all(landing)
     sayNotice('error', 'vx watch', 'no projects in scope')
     return 1
   }
@@ -406,7 +423,9 @@ export async function watchCmd(args: readonly string[]): Promise<number> {
       tasks: openingTasks,
       drifted,
       keys,
+      keptDirs,
       ...(failed !== undefined ? { failed } : {}),
+      landing,
       stop: stop.signal,
       workspaceRoot,
       projects: watched,

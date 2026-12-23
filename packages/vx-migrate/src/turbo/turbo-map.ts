@@ -704,6 +704,33 @@ function taskDefined(
   return 'none'
 }
 
+/** One file's task names in order: those for every package, and each package's own `pkg#task`. */
+interface FileNames {
+  any: { at: number; name: string }[]
+  byPackage: Map<string, { at: number; name: string }[]>
+}
+const fileNames = new WeakMap<object, FileNames>()
+
+function namesIn(cfg: TurboJson): FileNames {
+  let out = fileNames.get(cfg)
+  if (out === undefined) {
+    out = { any: [], byPackage: new Map() }
+    for (const [at, key] of Object.keys(tasksOf(cfg)).entries()) {
+      const hash = key.indexOf('#')
+      if (hash === -1) {
+        out.any.push({ at, name: key })
+        continue
+      }
+      const entry = { at, name: key.slice(hash + 1) }
+      const own = out.byPackage.get(key.slice(0, hash))
+      if (own === undefined) out.byPackage.set(key.slice(0, hash), [entry])
+      else own.push(entry)
+    }
+    fileNames.set(cfg, out)
+  }
+  return out
+}
+
 /** Every task `pkgName` has, in the order its files name them. */
 function taskNamesFor(
   pkgName: string,
@@ -712,10 +739,10 @@ function taskNamesFor(
 ): string[] {
   const names = new Set<string>()
   for (const cfg of chain) {
-    for (const key of Object.keys(tasksOf(cfg))) {
-      if (!key.includes('#')) names.add(key)
-      else if (key.startsWith(`${pkgName}#`)) names.add(key.slice(pkgName.length + 1))
-    }
+    const { any, byPackage } = namesIn(cfg)
+    const own = byPackage.get(pkgName)
+    const all = own === undefined ? any : [...any, ...own].sort((a, b) => a.at - b.at)
+    for (const { name } of all) names.add(name)
   }
   return [...names].filter((n) => taskDefined(pkgName, n, files) === 'found')
 }
@@ -1326,7 +1353,30 @@ export async function mapTurboWorkspace(
       }
     }
   }
-  const transit = new Set([...caretSelf].filter((n) => sameRefs.has(n) && !scripted.has(n)))
+  // The no-op nodes that key what the task naming them does not: another
+  // package's files (`app#config`), or, in one package, `inputs` or `env` of
+  // its own (`check: ["config"]`, `config` listing a root file).
+  const keyed = new Set<string>()
+  for (const meta of metas) {
+    const { defined, defFor } = definitions(meta)
+    for (const from of defined)
+      for (const d of defFor(from)?.dependsOn ?? []) {
+        if (d.startsWith('^') || d === from || envDependency(d) !== null) continue
+        if (d.includes('#')) {
+          keyed.add(sidecarId(d, meta.name, rootMeta?.name))
+          continue
+        }
+        const def = defFor(d)
+        if (def?.inputs !== undefined || (def?.env?.length ?? 0) > 0) keyed.add(`${meta.name}#${d}`)
+      }
+  }
+  // A `^name` with no `^name` of its own too (`check: ["^build"]` over a bare
+  // `build`): Turbo's node still hashes the dependency's files.
+  const transit = new Set(
+    [...caretSelf, ...caretNames].filter(
+      (n) => (sameRefs.has(n) || !caretSelf.has(n)) && !scripted.has(n),
+    ),
+  )
   if (transit.size > 0) {
     for (const meta of metas) {
       const { defined, defFor } = definitions(meta)
@@ -1350,7 +1400,7 @@ export async function mapTurboWorkspace(
   // is key-only too: Turbo's `^build` stops at it, and core's walked past
   // it to the builds below, running and keying ones Turbo never waits on.
   // `cache: false` does not stop it: a key-only node stores nothing, and
-  // Turbo's no-op hashes the package's files cached or not.
+  // Turbo's no-op hashes the package's files cached or not. So is one in `keyed`.
   const keyOnly = new Map<string, Set<string>>()
   const declaredBy = new Map<string, Set<string>>()
   for (const m of metas)
@@ -1363,7 +1413,8 @@ export async function mapTurboWorkspace(
     for (const name of defined) {
       const def = defFor(name)
       const stops = depended && caretNames.has(name) && !(def?.dependsOn ?? []).includes(`^${name}`)
-      if (!(caretSelf.has(name) || stops) || !scripted.has(name) || transit.has(name)) continue
+      const walked = scripted.has(name) && (caretSelf.has(name) || stops)
+      if (!(walked || keyed.has(`${meta.name}#${name}`)) || transit.has(name)) continue
       if (scripts[name] !== undefined || commandOverride(def) !== undefined) continue
       if (sidecarGroups.has(`${meta.name}#${name}`)) continue
       if (def?.persistent === true) continue
@@ -1439,7 +1490,8 @@ export async function mapTurboWorkspace(
             buildTask(
               globalPrepended,
               name,
-              noop ? { ...defFor(name)!, outputs: [] } : defFor(name)!,
+              // Turbo's no-op writes nothing, whatever `outputs` say.
+              { ...defFor(name)!, outputs: [] },
               'true',
               own,
               defFor,

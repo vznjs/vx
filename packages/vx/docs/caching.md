@@ -1550,8 +1550,7 @@ With the rule off, an edge fixes the order, and the dependant is
   unsaved; cache it). So is a found file it left alone that the
   outputs of a task adding to its own tree name, when no entry of that
   task holds it: its own, from a run whose rows the store lost, or that
-  task's (an uncached one is taken at its globs). A stale file
-  of its own that its command leaves is saved too;
+  task's (an uncached one is taken at its globs);
 - a run that **removes** a file it found (a bundler deleting the
   upstream's intermediate) saves nothing: an artifact holds what a run
   wrote, never what it took away, and the upstream's restore puts the
@@ -1565,9 +1564,12 @@ With the rule off, an edge fixes the order, and the dependant is
 - before a **retry**, what the failed attempt added is removed and what
   it changed or removed is put back, so each attempt starts from the same
   files and a pass is saved;
-- it **cleans by recorded rows**, never by glob, before a run (nothing:
-  stale files of its own are its command's to clean, as under Turbo) and
-  before a restore (its rows only, pruning emptied directories only
+- before a **run**, what earlier runs left under its outputs is removed,
+  and what the tasks before it hold stays (`outputs.clean: false` keeps
+  both). With `--exclude-dependencies` vx does not know what a skipped
+  dependency holds: the old files stay, nothing is saved, and vx says so;
+- before a **restore** it cleans by recorded rows, never by glob
+  (its rows only, pruning emptied directories only
   inside its declared trees, so a sibling's fresh directory stays); a
   restore also removes a file another of its entries holds and this one
   does not, where it lies as that entry left it: its own from an earlier

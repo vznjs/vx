@@ -200,16 +200,20 @@ export async function keyStillTrue(
   // reads as this task's own, and the way out is ordering, not outputs
   // (trpc: `typecheck` was told to declare package.json, which its sibling
   // `build` rewrote).
-  const alongside =
-    rewroteBy ??
-    (moved === null
-      ? undefined
-      : args.run.commandWindows?.writerDuring(
-          node.id,
-          moved,
-          described!.describedAt,
-          Date.now() + 1,
-        ))
+  // Those that ran as it was written, by its ctime: one that had ended wrote none of it.
+  const beside =
+    rewroteBy !== undefined
+      ? [rewroteBy]
+      : moved === null
+        ? []
+        : (
+            args.run.commandWindows?.writersDuring(
+              moved,
+              Math.max(described!.describedAt, (lstatOrAbsent(moved)?.ctimeMs ?? -Infinity) - 1),
+              writtenBy(moved),
+            ) ?? []
+          ).filter((id) => id !== node.id)
+  const alongside = beside.length === 0 ? undefined : firstThree(beside)
   // Only its ctime moved: a hard link (`cp -al src dist`), chmod or chown.
   // It is still withheld: an edit undone with its mtime put back reads the
   // same. Not said of a change an executor reported from where it ran.
@@ -288,10 +292,11 @@ export async function keyStillTrue(
         : ownOutputHint(moved) !== undefined
           ? ownOutputHint(moved)!
           : alongside !== undefined
-            ? `; vx cannot tell ${alongside}'s writes from this task's: ` +
-              (args.run.persistentRegistry?.has(alongside) === true
-                ? 'keep that server from writing it'
-                : 'make one depend on the other so they never run together')
+            ? (read ? '' : appeared(moved)) +
+              `; vx cannot tell ${alongside}'s writes from this task's: ` +
+              (beside.every((id) => args.run.persistentRegistry?.has(id) === true)
+                ? `keep ${beside.length === 1 ? 'that server' : 'those servers'} from writing it`
+                : `make one depend on the other${beside.length === 1 ? '' : 's'} so they never run together`)
             : notTheTask
               ? '; the sandbox let the task write none of it, so another process changed it during the run (an editor, a checkout)' +
                 (args.run.watch === true ? '' : '; the next run runs on it')
@@ -474,12 +479,24 @@ export async function backdateOutputs(
   // Back, never forward: a file the command left alone (it failed first) is
   // older than an edit made before the run, and dated later it read as
   // built from it.
-  await Promise.all(
-    files.map(async (f) => {
-      const st = await lstat(f).catch(() => undefined)
-      if (st !== undefined && st.mtimeMs > startedMs) await lutimes(f, at, at).catch(() => {})
-    }),
-  )
+  // vx's own write, after the command's window closed: with no window of its
+  // own, `vx watch` took a committed output's new date for a person's edit.
+  const closeWindow =
+    args.run.commandWindows?.open(
+      node.id,
+      node.projectDir,
+      wsOutputs.length > 0 ? 'workspace' : 'project',
+    ) ?? (() => {})
+  try {
+    await Promise.all(
+      files.map(async (f) => {
+        const st = await lstat(f).catch(() => undefined)
+        if (st !== undefined && st.mtimeMs > startedMs) await lutimes(f, at, at).catch(() => {})
+      }),
+    )
+  } finally {
+    closeWindow()
+  }
 }
 
 /** Whether write grant `grant` (absolute) may reach `abs`: a glob by its whole directory, to err toward "it could". */

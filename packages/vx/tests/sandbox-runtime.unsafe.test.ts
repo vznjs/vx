@@ -24,6 +24,7 @@ import {
   expectOk,
   collectingLogger,
   makeWorkspace,
+  taskRoot,
 } from './helpers/sandbox-fixture.js'
 
 const available = await sandboxAvailable('sandbox-runtime tests')
@@ -1346,8 +1347,8 @@ describe.skipIf(!available)(`sandbox-runtime`, () => {
     async () => {
       // SRT binds its whole temp dir writable into every task, where each
       // task's TMPDIR lived: b listed a's and read what a kept there. The
-      // probe reads both layouts, the old (`vx-task-*` at the top) and the
-      // walled one, for as long as a holds its file.
+      // probe reads each layout, the old (`vx-task-*` at the top) and the
+      // walled ones, for as long as a holds its file.
       // `vfs.disk-space`: macOS 27's `cp` and bash ask it, and an ungranted
       // ask is a violation that fails the task.
       const shared =
@@ -1371,7 +1372,7 @@ describe.skipIf(!available)(`sandbox-runtime`, () => {
       })
       await addProject(fixture.root, 'prober', {
         config: task(
-          `for i in $(seq 40); do cat ${shared}/vx-task-*/secret ${shared}/vx-tasks/*/secret 2>/dev/null | grep -q L10 && break; sleep 0.05; done; cat ${shared}/vx-task-*/secret ${shared}/vx-tasks/*/secret > out.txt 2>/dev/null; true`,
+          `for i in $(seq 40); do cat ${shared}/vx-task-*/secret ${taskRoot()}/*/secret 2>/dev/null | grep -q L10 && break; sleep 0.05; done; cat ${shared}/vx-task-*/secret ${taskRoot()}/*/secret > out.txt 2>/dev/null; true`,
         ),
       })
       const r = await run({ cwd: fixture.root, tasks: ['probe'], log: collectingLogger(fixture) })

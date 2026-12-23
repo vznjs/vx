@@ -14,7 +14,7 @@
 
 import { killGraceMs, teardownTimeoutMs } from '../util/index.js'
 import { type Logger, warnOf } from '../report/index.js'
-import { hasEnded, onServerExit, starting, takeExitNotes } from './persistent.js'
+import { awaited, hasEnded, onServerExit, starting, takeExitNotes } from './persistent.js'
 import {
   forwardedSignal,
   forwardSignals,
@@ -127,7 +127,8 @@ export function runStop(args: {
           graphDone ||
           endedBeforeStop !== undefined ||
           controller.signal.aborted ||
-          this.get(id) !== child
+          this.get(id) !== child ||
+          awaited.has(child)
         )
           return
         warnOf(log)(`vx: ${id} exited with code ${code} while the run went on`)

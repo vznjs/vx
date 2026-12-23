@@ -10,6 +10,7 @@ import {
   failedOnRefusals,
   isGroupTask,
   isKeyFailed,
+  isStarting,
   markOutputsFailed,
   outputsFailedOf,
 } from '../graph/index.js'
@@ -360,7 +361,7 @@ export function outcomeWord(
     case 'cache-hit-remote':
       return restored === false ? 'up-to-date' : 'restored-remote'
     default:
-      return o.status
+      return isStarting(o) ? 'starting' : o.status
   }
 }
 

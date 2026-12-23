@@ -9,7 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterAll, describe, expect, it } from 'bun:test'
 import { verbHelpText } from '../src/cli/help.js'
-import { initInstalls, notServed } from '../src/cli/init.js'
+import { initInstalls, notServed, standAlone } from '../src/cli/init.js'
 import * as ui from '../src/ui/index.js'
 import { VERSION } from '../src/version.js'
 import { BIN, vx as spawnVx } from './helpers/vx.js'
@@ -638,6 +638,24 @@ describe('initInstalls', () => {
       initInstalls('1.2.3', undefined, null, '1.2.2', '/bin/vx', [], (b) => b === 'npm'),
     ).toEqual([{ argv: ['npm', 'install', '-g', '@vzn/vx@1.2.3'], cwd: null }])
   })
+})
+
+// A downloaded vx a release behind npm's was asked for a second one from npm.
+it('a downloaded vx on PATH is the global vx, whatever its version', async () => {
+  const root = await tmp('vx-init-alone-')
+  const bin = path.join(root, 'vx')
+  await writeFile(bin, '')
+  await symlink(bin, path.join(root, 'link'))
+  const npm = path.join(root, 'node_modules', '@vzn', 'vx-linux-x64', 'vx')
+  await Bun.write(npm, '')
+  expect([
+    standAlone(path.join(root, 'link'), bin, true),
+    // Installed by a manager, another vx, a source run, none.
+    standAlone(npm, npm, true),
+    standAlone(bin, npm, true),
+    standAlone(bin, bin, false),
+    standAlone(undefined, bin, true),
+  ]).toEqual([true, false, false, false, false])
 })
 
 // v0.0.646's platform tarball answered 404 for minutes after publish, and

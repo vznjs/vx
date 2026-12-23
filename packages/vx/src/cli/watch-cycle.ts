@@ -7,6 +7,8 @@
 
 import { CYCLE_INTERRUPT, CYCLE_KEEP_STARTING, type CoreRunOptions } from '../orchestrator/index.js'
 import { createEventBus, hearsReplay, type RunEvent } from '../report/index.js'
+import { sayNotice } from '../ui/index.js'
+import { maskedLine, thrownMessage } from '../util/index.js'
 
 export interface WatchCycle {
   /** The options for this cycle's run: its own bus and a stop of its own beside watch's. */
@@ -23,6 +25,8 @@ export interface WatchCycle {
    */
   interrupt(keepStarting?: boolean): void
   readonly interrupted: boolean
+  /** An edit waits for this cycle to end: its uploads go on without it. */
+  edited(): void
   /** The run's task count, once it has started. */
   readonly tasks: number | undefined
 }
@@ -32,8 +36,23 @@ export function watchCycle(
   opts: CoreRunOptions,
   stop: AbortSignal,
   onWaiting: () => void,
+  /** The ends of runs whose uploads outlived them (`RunHandoff.uploadsLater`), for the watch's own end to await. */
+  landing: Set<Promise<void>>,
 ): WatchCycle {
   const own = new AbortController()
+  const edited = new AbortController()
+  const uploadsLater = {
+    edited: edited.signal,
+    stop,
+    keep(rest: Promise<void>): void {
+      const ended: Promise<void> = rest
+        .catch((err: unknown) => {
+          sayNotice('warn', 'vx watch', `a run's end failed: ${maskedLine(thrownMessage(err))}`)
+        })
+        .finally(() => landing.delete(ended))
+      landing.add(ended)
+    },
+  }
   const bus = createEventBus()
   // id → persistent; a group task has no process and holds nothing up.
   const active = new Map<string, boolean>()
@@ -56,7 +75,13 @@ export function watchCycle(
   }
   bus.subscribe(hearsReplay(hear, () => false))
   return {
-    opts: { ...opts, bus, footer: false, signal: AbortSignal.any([stop, own.signal]) },
+    opts: {
+      ...opts,
+      handoff: { ...opts.handoff, uploadsLater },
+      bus,
+      footer: false,
+      signal: AbortSignal.any([stop, own.signal]),
+    },
     waitsOnReadiness,
     startedServerDirs: () => [...started],
     waitingProjects: () => {
@@ -66,6 +91,7 @@ export function watchCycle(
     },
     interrupt: (keepStarting) =>
       own.abort(keepStarting === true ? CYCLE_KEEP_STARTING : CYCLE_INTERRUPT),
+    edited: () => edited.abort(),
     get interrupted() {
       return own.signal.aborted
     },

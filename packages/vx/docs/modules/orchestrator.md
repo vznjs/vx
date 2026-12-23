@@ -514,6 +514,11 @@ export interface RunHandoff {
   keep?: HeldPersistent // an earlier hand-back: a server still up whose task is unchanged stays up; the rest stop first
   kept?: ReadonlyMap<string, TaskOutcome> // vx watch: an earlier cycle's uncached passes and failures, kept while key and upstream hold
   commandWindows?: CommandWindows // where the run records when each command ran (and each restore or deferred fetch) and where it may write; vx watch passes its own to tell a user's mid-cycle write from the run's
+  uploadsLater?: {
+    readonly edited: AbortSignal
+    readonly stop: AbortSignal
+    keep(rest: Promise<void>): void
+  } // vx watch: once `edited` aborts, the run returns with its uploads still going and hands their end to `keep`
 }
 // run()'s argument inside vx (runCore / planCore): the public options and the hand-off.
 export interface CoreRunOptions extends RunOptions {
@@ -1425,9 +1430,29 @@ export type ExternalDigests = ReadonlyMap<
 >
 
 // an extra file's content hash ('' when absent; a directory: every file under
-// it but node_modules and .git), read once per run through `hashes`
+// it but node_modules, .git, vx.lock.json and declared outputs, which go to `built`), read once per run through `hashes`
 export function hashExtra(workspaceRoot: string, rel: string, hashes?: ExtraHashes): Promise<string>
-export type ExtraHashes = Map<string, Promise<string>> // absolute path → hash, one run's
+export interface ExtraHashes {
+  readonly held: Map<string, Promise<string>> // absolute path → hash, one run's
+  readonly declared?: () => Promise<OutputWriters> // asked only for a directory
+  readonly built?: Map<string, BuiltFiles> // absolute path → what its hash left out
+  folds?: (task: string, dep: string) => boolean // set once the run has its graph
+  readonly parts?: BuiltPart[] // each claimant's answer, asked again at the run's end
+}
+// the tasks declaring a file, by its real path, as an output
+export type OutputWriters = (abs: string) => readonly string[]
+export type BuiltFiles = readonly { readonly by: readonly string[]; hash: string }[]
+// of `tasks`, those whose key took built files that are others now
+export function builtMoved(
+  tasks: Iterable<TaskNode>,
+  then: ExtraHashes,
+  now: ExtraHashes,
+): Promise<string[]>
+// What every task of the workspace declares as outputs, from the lock (`vx lock`: the loaded configs)
+export function declaredOutputs(
+  workspaceRoot: string,
+  projects: Iterable<readonly [dir: string, name: string, config: ProjectConfig | undefined]>,
+): Promise<OutputWriters>
 // `ctx` carrying the run's hashes (a spread of it keeps them); core makes its
 // discover, project, key and fingerprint contexts so
 export function withExtraHashes<T extends object>(ctx: T, hashes: ExtraHashes | undefined): T
@@ -1492,6 +1517,17 @@ All are on the `@vzn/vx` façade.
   claim carry it (`withExtraHashes`), and every hash a claim takes goes
   through it. A run hashes before any task starts, so no task's write
   falls between; a `vx watch` cycle discovers, and hashes, afresh.
+- **A declared output is keyed by its task, where a key folds it.** A
+  directory's hash leaves out what any task of the workspace declares as an
+  output, by the file's real place: `file:../../crates/wasm/pkg` is keyed
+  through `dependsOn`. Read, it moved during the run that built it, and the
+  run dropped all it had saved, in every CI job. A folder that holds nothing
+  else hashes as absent. A task whose key folds none of the tasks declaring
+  a file still keys on it (`<part>:built`): a build it does not name, a
+  formatter whose outputs are the folder's sources. When such files move in
+  the run, only those tasks' entries are dropped (`FingerprintWatch.movedBuilt`).
+  Whether a folder is in a project's digest is the claimant's own answer, its
+  digests with that file changed beside those without, kept in a memo row.
 - **Once per process.** The file's size, mtime, ctime and inode gate the
   read within a process (a `vx watch` cycle): size and mtime alone keep
   the digests of a same-size file copied in with its mtime (`cp -p`). A
@@ -2367,6 +2403,7 @@ export interface PlanArgs {
   concurrency?: number // the run's workers, for the predicted wall time
   executorOf?: (id: string) => string | undefined // placement labels (`orchestrator.md`)
   restorable?: ReadonlySet<string> // what the run would restore ahead of its deps on a local hit
+  lateHits?: (restoreTier: ReadonlySet<string>) => Promise<readonly string[]> // tasks the run finds cached once the ones before them ended
   otherPlatform?: ReadonlyMap<string, readonly string[]> // tasks `exec.platforms` leave this machine out of, each → its platforms
 }
 
@@ -3716,6 +3753,8 @@ nothing runs and caches here.
 
 - `hasHook(plugins, hook)` — the zero-cost gate: does any plugin
   declare the stage.
+- `sandboxOf(plugins)` → the declared sandbox plugin's runtime. One of
+  another release than core names both versions when it breaks.
 - `pluginFailure(plugin, hook, err)` → the `UserError` naming a
   plugin's throw, as every stage and a plugin verb (`hook` is
   `command '<verb>'`) word it.
@@ -4559,6 +4598,8 @@ export class FingerprintWatch {
     readonly names: readonly string[], // the claimed files
     read: ReadonlyMap<string, Uint8Array>, // the bytes of those present
     at: number,
+    extras?: ReadonlyMap<string, string>, // the extra files keys folded, with their hashes
+    declared?: ExtraHashes['declared'], // what those hashes leave out
   )
   wrote(): void
   moved(): readonly string[] | undefined
