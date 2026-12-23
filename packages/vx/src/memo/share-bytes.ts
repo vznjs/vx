@@ -23,10 +23,11 @@ const SETTLE_MS = 2_000
 /**
  * Whether the file at `abs`, last written at `was` and dated `now`, may only
  * have settled (`timesMayMove`): its bytes say. Saved a moment before the run,
- * a source moved once its task ran, and the build was not saved.
+ * a source moved once its task ran, and the build was not saved. Unmoved, it
+ * may still be dated past the command's start: by the server's clock.
  */
 export const maySettle = (abs: string, was: number | undefined, now: number): boolean =>
-  was !== undefined && now > was && now - was <= SETTLE_MS && timesMayMove(path.dirname(abs))
+  was !== undefined && now >= was && now - was <= SETTLE_MS && timesMayMove(path.dirname(abs))
 
 /** A digest of bytes read in pieces, told apart by content where times tell nothing. */
 export function bytesDigest(): { add(chunk: Uint8Array): void; done(): string } {

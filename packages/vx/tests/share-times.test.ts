@@ -8,7 +8,7 @@ import { readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import { packArtifactBytes, packArtifactStream, planArtifact } from '../src/cache/archive.js'
-import { seeBytes } from '../src/memo/share-bytes.js'
+import { maySettle, seeBytes } from '../src/memo/share-bytes.js'
 import type { Logger } from '../src/report/index.js'
 import { run } from './helpers/orchestrator.js'
 import { addProject, gitInitCommit, makeWorkspace } from './helpers/workspace.js'
@@ -146,6 +146,15 @@ describe.skipIf(process.platform !== 'linux')('on an SMB share', () => {
     await rm(path.join(root, 'go'))
     await writeFile(path.join(app, 'src/a'), 'a')
     expect((await build()).outcomes.map((o) => o.status)).toEqual([next as 'success'])
+  })
+
+  it('a source the server dated past the start, before the key, is not an edit', () => {
+    onShare()
+    const now = Date.now()
+    expect(maySettle(`${root}/x`, now, now)).toBe(true)
+    expect(maySettle(`${root}/x`, now, now + 1_500)).toBe(true)
+    expect(maySettle(`${root}/x`, now, now + 2_500)).toBe(false)
+    expect(maySettle(`${root}/x`, undefined, now)).toBe(false)
   })
 
   const chain = async (meanwhile: string): Promise<string[]> => {
