@@ -85,12 +85,11 @@ it('builds start while others wait for their downloads, one at a time still', as
   const r = await go()
   expect(r.ok).toBe(true)
   expect(sawBuilds).toBe(true)
-  expect((await readFile(logFile, 'utf8')).trim().split('\n')).toEqual([
-    '+own1',
-    '-own1',
-    '+own2',
-    '-own2',
-  ])
+  // One after the other; which key was taken first says who began.
+  const [first, second] = (await readFile(logFile, 'utf8')).startsWith('+own1')
+    ? ['own1', 'own2']
+    : ['own2', 'own1']
+  expect(await readFile(logFile, 'utf8')).toBe(`+${first}\n-${first}\n+${second}\n-${second}\n`)
   expect(r.outcomes.map((o) => `${o.node.projectName} ${o.status}`).sort()).toEqual([
     'a cache-hit-remote',
     'b cache-hit-remote',
