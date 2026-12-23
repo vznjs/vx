@@ -1396,11 +1396,14 @@ async function movedFile(
       ? Math.min(k.at, k.at - (k.atMs - k.listedMs) + FS_CLOCK_TICK_MS)
       : at
   for (const f of files) {
-    const from = Math.max(
+    let from = Math.max(
       listed(f) ? at : readFrom(f),
       f.startsWith(projectDir + path.sep) ? relisted : at,
     )
     const ctimeMs = ctimeOf(f)
+    // Read through a link to its folder, the run marked it under its own name.
+    if (ctimeMs !== undefined && ctimeMs > from && !listed(f))
+      from = Math.max(from, readFrom(toRealPath(f)))
     if (ctimeMs === undefined) {
       // Gone: since `from` only if its directory changed since.
       if (changedAfter(path.dirname(f), from)) return f

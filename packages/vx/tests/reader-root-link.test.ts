@@ -162,3 +162,39 @@ for (const link of ['shared/**', 'links/**', 'again/out.css'])
       expect(await readFile(at('packages/app/out/o'), 'utf8')).toBe(source)
     }
   }, 60_000)
+
+it('what stands above a reader of a link is saved, though an uncached task writes the folder each run', async () => {
+  await Bun.write(at('package.json'), '{"name":"r","private":true,"workspaces":["packages/*"]}')
+  await Bun.write(at('.gitignore'), '.vx/cache/\nout\ntypes\n!/types\n')
+  for (const p of ['lib', 'ui', 'app'])
+    await Bun.write(at(`packages/${p}/package.json`), `{"name":"${p}"}`)
+  await Bun.write(at('packages/lib/want'), 'a')
+  await Bun.write(at('packages/app/own'), 'a')
+  await symlink('packages/lib/types', at('types'))
+  await Bun.write(
+    at('packages/lib/vx.config.mjs'),
+    `export default { tasks: { gen: { exec: { command: 'mkdir -p types; cp want types/t' },
+       inputs: { files: ['want'] }, outputs: { files: ['types/t'] } } } }`,
+  )
+  await Bun.write(
+    at('packages/ui/vx.config.mjs'),
+    `export default { tasks: { build: { dependsOn: ['lib#gen'],
+       exec: { command: 'mkdir -p out; cp ../lib/types/t out/o' },
+       inputs: { files: [], workspaceFiles: ['types/t'], tasks: [] }, outputs: { files: ['out/o'] }, cache: true } } }`,
+  )
+  await Bun.write(
+    at('packages/app/vx.config.mjs'),
+    `export default { tasks: { build: { dependsOn: ['ui#build'],
+       exec: { command: 'mkdir -p out; cat own ../ui/out/o > out/p' },
+       inputs: { files: ['own'] }, outputs: { files: ['out/p'] }, cache: true } } }`,
+  )
+  gitInit(root)
+  await writeLocalWorkspace(root)
+  git(root, 'add', '-A')
+  git(root, 'commit', '-q', '-m', 'initial')
+  const build = () => vxSync(root, ['run', 'build', '--all']).text
+  build()
+  await Bun.write(at('packages/app/own'), 'b')
+  expect(build()).not.toContain('not saved')
+  expect(await readFile(at('packages/app/out/p'), 'utf8')).toBe('ba')
+}, 60_000)
