@@ -2186,6 +2186,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   configValue(key: string): string | null | undefined // undefined: not read, ask git
   enumeratedAtMs: number | undefined // the enumeration's start: what `oidsFor` says is true as of then
   ignoredOutputs: ReadonlySet<string> // declared outputs (root-relative) git ignores whole, asked once per run (`orchestrator.md`)
+  readerLinks: ReadonlyMap<string, string> // each link a `workspaceFiles` reader may meet a dependency's outputs through, and what it names
   setIgnored(root: string, paths: readonly string[]): void // what `status --ignored=matching` named
   newFilesIgnored(dir: string): boolean // an ignored path lies under dir and git ignores a new file there (asked once per dir; a normalized dir under the root is relative as its rest, no path.relative; the first spawn asks every dir above an ignored path, up to 256; none for a dir `answerNewFilesIgnored` answered)
   answerNewFilesIgnored(dirs: readonly string[], ignored: (dir: string) => boolean): void // git's answer for root-relative dirs, asked beside the enumeration (`askIgnoredOutputs`); held until the next enumeration

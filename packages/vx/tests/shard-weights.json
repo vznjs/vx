@@ -574,6 +574,7 @@
   "prune-inline-frees.test.ts": 380,
   "raw-output-bytes.test.ts": 954,
   "read-off.test.ts": 2226,
+  "reader-root-link.test.ts": 4300,
   "reading-verbs-git.test.ts": 1240,
   "ready-wait-notice.test.ts": 7843,
   "real-path.test.ts": 4,

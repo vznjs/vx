@@ -1120,6 +1120,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'download-lends-slot',
     'older-vx-beside-run',
     'origin-wait',
+    'reader-root-link',
     'share-times',
     'standing-listing',
     'workspace-config-holes',

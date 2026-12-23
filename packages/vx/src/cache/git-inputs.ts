@@ -1075,6 +1075,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    * each such link and what it names, workspace-relative.
    */
   outputLinks: readonly string[] = []
+  /** Each link a reader may meet a dependency's outputs through, and what it names (`readerLinks`). */
+  readerLinks: ReadonlyMap<string, string> = new Map()
   private ignoredHeads: { of: ReadonlySet<string>; heads: ReadonlySet<string> } | undefined
   /** A task wrote a `.gitignore`: what git ignored at the start may be listed now. */
   private rulesWritten = false
