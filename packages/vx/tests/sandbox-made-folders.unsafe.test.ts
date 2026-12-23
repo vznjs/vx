@@ -110,7 +110,12 @@ describe.skipIf(!available)('what vx makes for a write grant', () => {
     expect([r.status, existsSync(path.join(b.root, stray)), r.lines[0]]).toEqual([
       'failed',
       false,
-      expect.stringContaining(`= a write no grant covers  [${path.join(b.root, stray)}]`),
+      // No stage on a Mac: its sandbox refuses the write itself.
+      expect.stringContaining(
+        process.platform === 'darwin'
+          ? `refused writes outside the project, which are not reported as violations: ${path.join(b.root, stray)}. `
+          : `= a write no grant covers  [${path.join(b.root, stray)}]`,
+      ),
     ])
   })
 
