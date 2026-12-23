@@ -599,6 +599,7 @@ export class LocalHistoryProvider implements LocalHistory {
          FROM (SELECT r.project, r.task${this.byDef}, r.placement_cores AS cores,
                  AVG(${NEED_SQL} / r.placement_cores) AS fill,
                  MAX(CASE WHEN r.peak_rss_bytes >= ${SATURATED} * r.placement_memory
+                            OR (r.exit_code = 137 AND r.peak_rss_bytes >= 0.5 * r.placement_memory)
                           THEN r.placement_memory END) AS memory
                FROM main.runs r
                WHERE r.id >= ? AND r.placement_cores IS NOT NULL AND r.duration_ms > 0
