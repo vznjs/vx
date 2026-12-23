@@ -1,7 +1,7 @@
 // Whether a miss is saved, decided in one place (`saveVerdict`), and what
 // each verdict does to the cache and the run's facts (`applySave`).
 
-import { span } from '../util/index.js'
+import { printable, span } from '../util/index.js'
 import { warnOf } from '../report/index.js'
 import type { Attempts } from './attempt.js'
 import { missingOutputs, outputsStep, type OwnOutputs } from './attempt-outputs.js'
@@ -56,10 +56,12 @@ export async function saveVerdict(
   const { args, policy, hash } = m
   const passed = ran.exitCode === 0
   if (passed && policy.save && (policy.deferred || ran.result.outputs?.kind === 'deferred')) {
+    const ended = nothingLeftRunning(m, ran) && nothingLacked(m, ran)
     const materialize =
       ran.result.outputs?.kind === 'deferred' ? ran.result.outputs.materialize : undefined
     if (materialize === undefined) return { kind: 'defer', keyed: false }
     const keyed =
+      ended &&
       (await keyStillTrue(m, ran.result, check)) &&
       (await upstreamOutputsHeld(m, ran.result, check)) &&
       (await upstreamInputsHeld(m, check)) &&
@@ -73,6 +75,7 @@ export async function saveVerdict(
     passed &&
     policy.save &&
     nothingLeftRunning(m, ran) &&
+    nothingLacked(m, ran) &&
     (await keyStillTrue(m, ran.result, check)) &&
     (await upstreamOutputsHeld(m, ran.result, check)) &&
     (await upstreamInputsHeld(m, check)) &&
@@ -351,6 +354,17 @@ function nothingLeftRunning(m: MissRun, ran: Attempts): boolean {
   warnOf(m.args.log)(
     `[vx] ${m.args.node.id}: a process it left running may still write its outputs — ` +
       `the result stands, but is not saved; wait for it in the command (\`wait\`)`,
+  )
+  return false
+}
+
+/** A result built without a file its key names is not that key's (`ExecuteResult.lacked`). */
+function nothingLacked(m: MissRun, ran: Attempts): boolean {
+  const { lacked } = ran.result
+  if (lacked === undefined) return true
+  warnOf(m.args.log)(
+    `[vx] ${m.args.node.id}: ${printable(lacked)} was left here by an earlier run, and where it ran it was not — ` +
+      `the result stands, but is not saved; delete the file, or let its task clear its outputs`,
   )
   return false
 }

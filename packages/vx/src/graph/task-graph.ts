@@ -103,6 +103,8 @@ export interface TaskNode {
    * `deps`, so a key is the same whatever the selection.
    */
   excludedUpstream?: TaskOutcome[]
+  /** Of `excludedUpstream`, groups looked through, the tasks with outputs: this disk alone has their files. */
+  excludedMakers?: string[]
   /**
    * Folders inside `projectDir` its outputs never reach, absolute: every nested
    * project of the workspace, in the run or not, and every nested workspace.
@@ -2342,6 +2344,8 @@ interface Overlap {
   ) => UserError
   /** The refusal when the reader depends on the writer unfolded, yet `glob` keys none of the output. */
   unkeyed: (reader: TaskNode, glob: string, unknown: boolean) => UserError
+  /** The error for a reader that leaves out of its key a writer whose files stay on another machine. */
+  remote: (reader: TaskNode) => UserError
 }
 
 /** Each overlapped output, root-relative, and what reads it, by glob list and field. */
@@ -2468,7 +2472,14 @@ function refuseOverlaps(
         o.reach.some((r) => afterWildcard(r.glob).some((seg) => hidden.includes(seg)))
       if (!reached && !spelled) continue
       // What leaving the writer out of the key, or folding it, would do.
-      const left = blindOf(g, o) === undefined ? 'keyed' : pass.has(g) ? 'folded' : 'neither'
+      // Nor may its key hash the bytes of one whose files never come here.
+      const left = neverWritesLocally(o.writer)
+        ? 'neither'
+        : blindOf(g, o) === undefined
+          ? 'keyed'
+          : pass.has(g)
+            ? 'folded'
+            : 'neither'
       for (const reader of leftOf(o))
         // A reader whose key folds the writer needs none of its bytes.
         if (reached || !dependsOn(reader, o.writer)) refuseLeft(o, reader, left)
@@ -2478,6 +2489,12 @@ function refuseOverlaps(
     for (const o of by.values()) {
       const readers = decoupled.get(o)
       if (readers === undefined) continue
+      // Listed here, where the writer's files never are, its key named none of
+      // them and never moved: the first result was a hit whatever they became.
+      if (neverWritesLocally(o.writer)) {
+        for (const reader of readers) refuse(o.remote(reader))
+        continue
+      }
       const blind = blindOf(g, o)
       if (blind === undefined) continue
       for (const reader of readers) refuse(o.unkeyed(reader, blind, !pass.has(g)))
@@ -2840,6 +2857,15 @@ function readsOutputs(
             'VX_E_INPUT_IS_OUTPUT',
           )
         },
+        remote: (task) =>
+          new UserError(
+            `${task.id} reads ${JSON.stringify(gi.slice(at.length))} in inputs.${field}, which matches ` +
+              `${writer.node.id}'s output ${shown} — ${writer.node.id} is exec.remote: 'only', so its files ` +
+              `never come to this machine and ${task.id}'s key never sees them. Drop that entry, and fold ` +
+              `${task.deps.includes(writer.node.id) ? writer.node.id : `the dependency it reaches ${writer.node.id} through`} ` +
+              `into its inputs.tasks.`,
+            'VX_E_INPUT_IS_OUTPUT',
+          ),
         unkeyed: (task, glob, unknown) => {
           const fixes = [
             // A name with no folder of its own (`**/*.gen.ts`) is walked nowhere: only folding keys it.

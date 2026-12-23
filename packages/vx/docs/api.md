@@ -157,6 +157,7 @@ export interface ArtifactTask {
   readonly keep?: boolean
   readonly upstreamHolds?: ((abs: string) => boolean) | undefined
   readonly copy?: string
+  readonly before?: () => Promise<void>
 }
 ```
 
@@ -508,6 +509,17 @@ export interface CiContext {
 }
 ```
 
+## `clearsDir`
+
+function · `src/cache/inputs.ts`
+
+Whether a clean of `outputs` under `base` (both absolute) takes a directory
+it emptied: `dist` itself, only what is below it for `dist/**`.
+
+```ts
+export function clearsDir(base: string, outputs: readonly string[]): (dir: string) => boolean
+```
+
 ## `CommandContext`
 
 type · `src/orchestrator/plugin.ts`
@@ -843,18 +855,22 @@ export interface ExecuteRequest {
   readonly taskId: string
   readonly workspaceRoot: string
   readonly inputs?: TaskInputs
+  readonly describeInputs?: () => Promise<TaskInputs>
   readonly cacheKey?: string
   readonly unsaved?: boolean
   readonly keepOutputs?: boolean
   readonly upstreamHolds?: (abs: string) => boolean
   readonly rewrites?: 'mutable' | 'unchecked'
   readonly committedOutputs?: ReadonlyMap<string, string>
+  readonly editedOutputs?: readonly string[]
+  readonly onKeptEdit?: (file: string) => void
   readonly refresh?: boolean
   readonly remoteOnly?: boolean
   readonly platform?: string
   readonly worker?: string
   readonly attempt?: number
   readonly mayRetry?: true
+  readonly attempts?: number
   readonly download?: 'eager' | 'deferred' | 'trailing'
   readonly outputs: {
     readonly files: readonly string[]
@@ -893,6 +909,7 @@ export interface ExecuteResult extends RunResult {
     | { kind: 'deferred'; materialize: () => Promise<void> }
     | { kind: 'trailing'; landed: Promise<void> }
   readonly changed?: readonly string[]
+  readonly lacked?: string
   readonly outputsMissing?: readonly string[]
   readonly outputsMissingFacts?: OutputsMissingFacts
   readonly replayed?: { readonly ranMs?: number }
@@ -3861,6 +3878,10 @@ export interface TaskArtifacts {
   savedElsewhere?(key: string): void
   uploaded?(key: string): Promise<boolean | 'held' | undefined>
   refused?(key: string): Promise<string | undefined>
+  laid?(
+    task: { readonly id: string; readonly projectDir: string },
+    file: string,
+  ): boolean | undefined
 }
 ```
 
@@ -4036,6 +4057,7 @@ export interface TaskNode {
   outputsAddedToBy?: string[]
   outsideAdders?: TaskNode[]
   excludedUpstream?: TaskOutcome[]
+  excludedMakers?: string[]
   outputWalls?: readonly string[]
 }
 ```
@@ -4725,4 +4747,19 @@ Where a command may have written: nothing a key reads, its own project, or any p
 
 ```ts
 export type WriteReach = 'none' | 'project' | 'workspace'
+```
+
+## `writtenMs`
+
+function · `src/memo/written.ts`
+
+When `file`'s content was last written, for a check that asks whether it
+moved: its ctime, which an edit undone with its mtime put back moves too.
+Another name made for the file elsewhere (a hard link), or taken away with
+the outputs vx clears, moves the ctime and leaves the content: told by
+`nameMoved`, by an mtime that stayed, and by its folder, which a file moved
+away and back changes.
+
+```ts
+export function writtenMs(file: string, st: Stats): number
 ```

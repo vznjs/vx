@@ -49,8 +49,8 @@ interface TokenBudget {
   readonly tries: number
 }
 
-/** A run's own asks: three tries in 10 s, as its loop or start waits on them. */
-const TOKEN_BUDGET: TokenBudget = { ms: 10_000, tries: 3 }
+/** A run's own asks: 10 s, as its loop or start waits on them. Three tries were over in one. */
+const TOKEN_BUDGET: TokenBudget = { ms: 10_000, tries: 20 }
 
 /**
  * A worker's join: it has nothing else to do. One slow minute of GitHub's

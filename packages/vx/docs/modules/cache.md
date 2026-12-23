@@ -1554,6 +1554,9 @@ export function outputWalkTakes(
   nestedProjectDirs: string[],
 ): (rel: string) => boolean
 
+// Whether a clean of `outputs` under `base` takes a directory it emptied.
+export function clearsDir(base: string, outputs: readonly string[]): (dir: string) => boolean
+
 // resolveOutputs, plus the empty directories the globs match: a save keeps them.
 // `special` also lists the FIFOs, sockets and devices they name (Bun's walk
 // skips them): a save leaves them out and warns, a clean removes them.
