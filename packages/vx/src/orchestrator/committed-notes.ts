@@ -131,8 +131,17 @@ export function dropRunning(root: string, taskId: string, files: Iterable<string
   const rels = new Set([...files].map((f) => relPosix(root, f)))
   for (const file of new Set([...killed].flatMap(([rel, k]) => (rels.has(rel) ? k.files : [])))) {
     const rest = foundIn(file).filter(([rel]) => !rels.has(rel))
-    if (rest.length === 0) rmSync(file, { force: true })
-    else writeFileSync(file, JSON.stringify(rest))
+    try {
+      if (rest.length === 0) rmSync(file, { force: true })
+      else {
+        // Renamed in: half written, it would say nothing of the rest.
+        const temp = path.join(dirOf(root), `${path.basename(file)}.${process.pid}`)
+        writeFileSync(temp, JSON.stringify(rest))
+        renameSync(temp, file)
+      }
+    } catch {
+      // A tree vx cannot write, or a full disk: the note stays as it was.
+    }
   }
 }
 
