@@ -26,6 +26,7 @@ import {
 
 export class FingerprintWatch {
   private pending = false
+  private writes = 0
   private movedFiles: string[] | undefined
   private said = false
   private fresh: ExtraHashes | undefined
@@ -45,8 +46,21 @@ export class FingerprintWatch {
     private readonly run?: ExtraHashes,
   ) {}
 
+  /** The same files, asked what happened to them since `at`: a killed run's start. */
+  asOf(at: number): FingerprintWatch {
+    return new FingerprintWatch(
+      this.workspaceRoot,
+      this.names,
+      this.read,
+      at,
+      this.extras,
+      this.run,
+    )
+  }
+
   /** A task that may rewrite a claimed file (`mayWriteFingerprint`) ran a command. */
   wrote(): void {
+    this.writes++
     this.pending = true
   }
 
@@ -117,14 +131,16 @@ export class FingerprintWatch {
    */
   async holds(): Promise<boolean> {
     if (this.movedFiles !== undefined) return false
-    const { pending } = this
+    const { pending, writes } = this
     const extras = (): Promise<readonly string[] | undefined> =>
       this.movedExtrasBut(() => false, this.switched)
-    if ((this.movedOutside() ?? (await extras())) === undefined) return true
+    if ((this.movedOutside() ?? (await extras())) === undefined)
+      return this.movedFiles === undefined
     this.movedFiles = undefined
     this.said = false
     // Not `true`: the next save would take it for a task's own write, and the end look drop nothing.
-    this.pending = pending
+    // Unless one wrote during this look: its move, found or not, is asked about again.
+    this.pending ||= pending || this.writes !== writes
     return false
   }
 

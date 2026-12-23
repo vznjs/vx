@@ -1430,6 +1430,7 @@ async function runOnBus(
               nestedDirsByProject,
               gitFilesCache,
               hashCache,
+              fingerprintWatch,
             }),
         }),
       )

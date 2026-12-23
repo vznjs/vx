@@ -6,7 +6,7 @@
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, expect, it } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import type { RunSummary } from '../src/orchestrator/index.js'
 import type { Logger } from '../src/report/index.js'
 import { FingerprintWatch } from '../src/orchestrator/fingerprint-watch.js'
@@ -14,6 +14,7 @@ import { declaredOutputs, hashExtra } from '../src/orchestrator/lockfile-claim.j
 import { lock, run } from './helpers/orchestrator.js'
 import { CORE_INDEX, localWorkspaceSource } from './helpers/local-workspace.js'
 import { pluginSource } from './helpers/plugin.js'
+import { BIN } from './helpers/vx.js'
 
 const TIMEOUT = 30_000
 let root: string
@@ -404,3 +405,126 @@ it(
   },
   TIMEOUT,
 )
+
+// A run that goes on for a second after a save looks at it then, and the look
+// at the end takes what that one passed as settled.
+describe('in a run that goes on', () => {
+  const file = (): string => path.join(root, 'deps.lock')
+  const git = (...args: string[]): void => {
+    const cmd = ['git', '-c', 'user.name=x', '-c', 'user.email=x@x.x', ...args]
+    expect(Bun.spawnSync({ cmd, cwd: root }).exitCode).toBe(0)
+  }
+  /** `b#slow` keeps the run going until `stay` is gone. */
+  const slow = async (): Promise<void> => {
+    const b = path.join(root, 'packages', 'b')
+    await mkdir(b)
+    await writeFile(path.join(b, 'package.json'), JSON.stringify({ name: 'b' }))
+    await writeFile(
+      path.join(b, 'vx.config.mjs'),
+      `export default { tasks: { slow: { cache: true, inputs: { files: ['package.json'] }, outputs: { files: [] },
+        exec: { command: 'while [ -f ../../stay ]; do sleep 0.02; done' } } } }\n`,
+    )
+    await writeFile(path.join(root, 'stay'), '')
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\ndist/\nmade\nwaiting\ngo\nstay\n')
+    await lock(root)
+  }
+  /** `main` checked out, and `other` with another lockfile. */
+  const branches = async (): Promise<void> => {
+    git('add', '-A')
+    git('commit', '-qm', 'one')
+    git('checkout', '-qb', 'other')
+    await writeFile(file(), (await readFile(file(), 'utf8')).replace('a1', 'a2'))
+    git('commit', '-qam', 'two')
+    git('checkout', '-q', '-')
+    await Bun.sleep(1100)
+  }
+  const waiting = async (): Promise<void> => {
+    while (!(await stat(path.join(root, 'waiting')).catch(() => undefined))) await Bun.sleep(10)
+    await Bun.sleep(20)
+  }
+  const dropped = () => status.filter((l) => l.includes('dropped'))
+
+  for (const [name, during] of [
+    ['a lockfile another install changed', () => writeFile(file(), 'packages/a=a2\n')],
+    [
+      'a lockfile put back by a switch of branch',
+      async () => {
+        git('checkout', '-q', 'other')
+        git('checkout', '-q', '-')
+      },
+    ],
+  ] as const)
+    it(
+      `${name} drops what was saved before`,
+      async () => {
+        await slow()
+        await branches()
+        const r = statuses(['a#build', 'b#slow'])
+        await waiting()
+        await during()
+        await writeFile(path.join(root, 'go'), '')
+        await Bun.sleep(2_500)
+        await rm(path.join(root, 'stay'))
+        await r
+        expect(dropped()).toEqual([
+          '[vx] `deps.lock` changed during the run, which a plugin puts into every key — the results stand, but the 2 entries this run saved are dropped: their keys do not name the install they were built against',
+        ])
+        git('checkout', '-q', '.')
+        expect((await statuses(['a#build']))['a#build']).toBe('success')
+      },
+      TIMEOUT,
+    )
+
+  it(
+    'a folder built in the run drops what read it without depending on its builder',
+    async () => {
+      await overLib(
+        "['made']",
+        "cache: true, exec: { command: 'cat src/x > made' },",
+        "inputs: { files: ['package.json'] },",
+      )
+      await slow()
+      const r = statuses(['a#build', 'lib#make', 'b#slow'])
+      await Bun.sleep(2_500)
+      await rm(path.join(root, 'stay'))
+      await r
+      expect(dropped()).toEqual([
+        '[vx] a dependency folder another task builds changed during the run — the results stand, but the entries of a#build are dropped: their keys do not name the files they were built against',
+      ])
+    },
+    TIMEOUT,
+  )
+
+  // Killed before its looks: the next run judges the save in its stead.
+  for (const [name, switched, want] of [
+    ['what was saved while another branch was installed', true, 'success'],
+    ['control: nothing, with no switch', false, 'cache-hit'],
+  ] as const)
+    it(
+      `a killed run leaves the next one no hit on ${name}`,
+      async () => {
+        await slow()
+        await branches()
+        const proc = Bun.spawn([process.execPath, BIN, 'run', 'a#build', 'b#slow'], {
+          cwd: root,
+          env: { ...process.env, VX_CACHE_DIR: path.join(root, '.vx', 'cache') },
+          stdout: 'ignore',
+          stderr: 'ignore',
+        })
+        await waiting()
+        if (switched) {
+          git('checkout', '-q', 'other')
+          git('checkout', '-q', '-')
+        }
+        await writeFile(path.join(root, 'go'), '')
+        while (!(await out().catch(() => ''))) await Bun.sleep(5)
+        await Bun.sleep(600)
+        proc.kill('SIGKILL')
+        await proc.exited
+        await rm(path.join(root, 'stay'))
+        await Bun.sleep(300)
+        expect((await statuses(['a#build']))['a#build']).toBe(want)
+      },
+      TIMEOUT,
+    )
+})
