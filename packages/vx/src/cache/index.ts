@@ -121,6 +121,7 @@ export {
   type GitEnumeration,
   type BlobSizeMemo,
   indexOids,
+  writeBlobsTo,
   writtenByGit,
   writeIndexBlobs,
 } from './git-inputs.js'

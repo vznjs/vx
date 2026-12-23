@@ -28,7 +28,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import path from 'node:path'
-import { type GitFilesCache, indexOids } from '../cache/index.js'
+import { type GitFilesCache, indexOids, writeBlobsTo } from '../cache/index.js'
 import { warnOf } from '../report/index.js'
 import { firstThree, LAID_DATE_S, lstatOrAbsent, relPosix, xxh3hex } from '../util/index.js'
 import type { ExecuteArgs } from './execute-task.js'
@@ -282,15 +282,25 @@ export function notedCommitted(
   const out = new Map<string, string | undefined>()
   if (files.length === 0 || lstatOrAbsent(dirOf(root)) === undefined) return out
   const killed = killedRuns(root)
+  const old = new Map<string, { f: NoteProbe; note: Note }>()
   for (const f of files) {
     const note = heldNote(root, f, killed)
     if (note === undefined) continue
-    // Git's version moved since the command started: forward (staged,
-    // committed) it may hold what a user typed there, back (unstaged, stashed,
-    // reset) it does not. Its bytes are keyed then, and nothing is written over them.
+    // Git holds another version since the command started. The result itself,
+    // staged or committed: its bytes are keyed, and the next command starts from
+    // them. Any other (that was undone, or a part staged): what the command
+    // started from stays the start, the kept edit or git's version of then.
     if (((note.start ?? note).git ?? f.oid) !== f.oid) {
-      moved?.add(f.rel)
-      continue
+      if (gitHolds(path.join(root, f.rel), f.oid)) {
+        moved?.add(f.rel)
+        continue
+      }
+      if (note.start === undefined) {
+        if ('bytes' in note && (note as Note).left !== true)
+          old.set(path.join(root, f.rel), { f, note: note as Note })
+        else moved?.add(f.rel)
+        continue
+      }
     }
     // Its edit not kept, its bytes are all that is left of it.
     if (note.start !== undefined && lstatOrAbsent(copyOf(root, f.rel)) === undefined) {
@@ -299,7 +309,39 @@ export function notedCommitted(
     }
     out.set(f.rel, note.start?.id)
   }
+  if (old.size === 0) return out
+  try {
+    writeBlobsTo(new Map([...old].map(([abs, { note }]) => [abs, note.git!])), (abs) =>
+      copyOf(root, old.get(abs)!.f.rel),
+    )
+    for (const { f, note } of old.values()) {
+      const { git: id, ...rest } = note
+      const start = { id: id!, git: f.oid }
+      writeFileSync(noteOf(root, f.rel), JSON.stringify({ ...rest, start }))
+      out.set(f.rel, id)
+    }
+  } catch {
+    // Git no longer has one: the files' bytes are keyed.
+    for (const { f } of old.values()) if (!out.has(f.rel)) moved?.add(f.rel)
+  }
   return out
+}
+
+/** Whether `abs` is the version `held` names (`stagedOid`'s form), as git stores its bytes unfiltered. */
+function gitHolds(abs: string, held: string): boolean {
+  try {
+    const link = lstatSync(abs).isSymbolicLink()
+    const bytes = link ? Buffer.from(readlinkSync(abs)) : readFileSync(abs)
+    const oid = held.slice(held.indexOf(':') + 1)
+    return (
+      new Bun.CryptoHasher(oid.length === 64 ? 'sha256' : 'sha1')
+        .update(`blob ${bytes.byteLength}\0`)
+        .update(bytes)
+        .digest('hex') === oid
+    )
+  } catch {
+    return false
+  }
 }
 
 /** The user's edit a command, or the run a hit replays, starts from in `abs`: undefined for git's version. */

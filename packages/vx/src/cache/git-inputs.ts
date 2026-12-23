@@ -3984,6 +3984,26 @@ export function writeIndexBlobs(
   /** Asked right before each write, once git has given its bytes: false leaves the file. */
   mayWrite: (abs: string) => boolean = () => true,
 ): void {
+  eachBlob(files, (b, bytes) => {
+    if (mayWrite(b.abs)) writeIndexBlob(b, bytes)
+  })
+}
+
+/**
+ * As `writeIndexBlobs`, of any version git has, each into the file `to` names
+ * for it. Throws, and may have written some, when git cannot give one.
+ */
+export function writeBlobsTo(
+  files: ReadonlyMap<string, string>,
+  to: (abs: string) => string,
+): void {
+  eachBlob(files, (b, bytes) => writeIndexBlob({ ...b, abs: to(b.abs) }, bytes))
+}
+
+function eachBlob(
+  files: ReadonlyMap<string, string>,
+  take: (b: IndexBlob, bytes: Uint8Array) => void,
+): void {
   // One git per repository: one per file cost 1.7 ms each on the main thread,
   // 2 s before a task with 1,000 committed outputs.
   const repos = new Map<string, { dir: string; blobs: IndexBlob[] }>()
@@ -4007,12 +4027,11 @@ export function writeIndexBlobs(
     const batched = lines.length > 1 ? lines : []
     if (batched.length > 0) {
       const bytes = filteredBlobs(dir, batched)
-      for (const [i, b] of batched.entries()) if (mayWrite(b.abs)) writeIndexBlob(b, bytes[i]!)
+      for (const [i, b] of batched.entries()) take(b, bytes[i]!)
     }
     for (const b of blobs) {
       if (batched.includes(b)) continue
-      const bytes = filteredBlob(dir, b)
-      if (mayWrite(b.abs)) writeIndexBlob(b, bytes)
+      take(b, filteredBlob(dir, b))
     }
   }
 }
