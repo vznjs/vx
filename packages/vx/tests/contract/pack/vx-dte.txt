@@ -4,6 +4,7 @@ index.ts
 package.json
 src/container.ts
 src/cpu-account.ts
+src/declared.ts
 src/docker.ts
 src/forecast.ts
 src/github.ts

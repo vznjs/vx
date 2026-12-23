@@ -2727,9 +2727,10 @@ list names)`, and the `fix:` line names `localhost:<port>`.
 
 **Unix sockets**
 
-- `unixSockets: true`, or on Linux a port in `network: ['localhost:5432']`
-  or `localBinding: [4173]` (each bridged through a unix socket), lifts the
-  `socket(AF_UNIX)` block for that task only, never for the run's others.
+- `unixSockets: true` lifts the `socket(AF_UNIX)` block for that task only,
+  never for the run's others.
+- So does, on Linux, a port in `network: ['localhost:5432']` or
+  `localBinding: [4173]`: each is bridged through a unix socket.
 - On Linux no violation names the block: the client fails with its own
   error (`Operation not permitted`), and vx reads none of it.
 - On Linux any grant opens every unix socket, docker.sock included,
