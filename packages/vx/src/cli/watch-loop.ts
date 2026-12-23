@@ -437,6 +437,8 @@ class WatchLoop {
   > = new Map()
   private readonly aboveLinkArms = new Map<string, WatchHandle>()
   private links: Set<string>
+  /** The links the last `armLinks` read; undefined before the first. */
+  private knownLinks: ReadonlySet<string> | undefined
   /** Under `--affected`, every path a judgement found changed (`withEdits`). */
   private readonly edits = new Set<string>()
   private readonly extraArms = new Map<string, { at: string; handle: WatchHandle }>()
@@ -1369,6 +1371,17 @@ class WatchLoop {
     this.armAncestors()
   }
 
+  /**
+   * Records `link` as it stands. One made since the last arm, whose event has
+   * not come yet, is an edit: recorded, its event read as nothing changed.
+   */
+  private seedLink(label: string, link: string, known: ReadonlySet<string> | undefined): void {
+    if (this.changes.pending.has(link)) return
+    if (known !== undefined && !known.has(link) && !this.changes.saw(link))
+      this.trigger(label, link)
+    else this.changes.seed(link)
+  }
+
   /** A link came, went or moved: the set `armLinks` reads is stale. */
   private linkChanged(abs: string): boolean {
     return this.links.has(abs) || isLink(abs)
@@ -1430,7 +1443,10 @@ class WatchLoop {
       string,
       { link: string; label: string; target: string; dir: boolean; at: string }
     >()
-    for (const link of this.keyedLinks()) {
+    const known = this.knownLinks
+    const links = this.keyedLinks()
+    this.knownLinks = links
+    for (const link of links) {
       let proj: ProjectMeta | undefined
       for (const p of this.watched)
         if (
@@ -1458,7 +1474,7 @@ class WatchLoop {
         // The key reads its target string, until what it leads to is there.
         const target = awayTarget(link)
         if (target !== undefined) away.push({ link, label, target })
-        if (!this.changes.pending.has(link)) this.changes.seed(link)
+        this.seedLink(label, link, known)
         if (this.changes.moved(link)) this.trigger(label, link)
         continue
       }
@@ -1495,7 +1511,7 @@ class WatchLoop {
         this.linkArms.set(key, { link, label, target, held, handle })
         this.armedAs.set(held, id)
         // One heard and not judged yet is an edit: recorded here it read as seen.
-        if (!this.changes.pending.has(link)) this.changes.seed(link)
+        this.seedLink(label, link, known)
         // Moved since it was judged and before this arm: no arm heard it.
         if (this.changes.moved(link)) this.trigger(label, link)
       } catch (err) {

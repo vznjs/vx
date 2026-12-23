@@ -292,6 +292,11 @@ export class ChangeJudge {
     if (!this.lastState.has(abs)) this.lastState.set(abs, settledState(abs))
   }
 
+  /** Whether this loop has a state of `abs`. */
+  saw(abs: string): boolean {
+    return this.lastState.has(abs)
+  }
+
   /** `abs` moved under the initial run and stands as before: a run that moves it again ends the chain (`drifted`). */
   putBack(abs: string): void {
     this.driftedLast.add(abs)

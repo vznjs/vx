@@ -382,7 +382,8 @@ function keyedAfterRebuild(
       moved.add(id)
       continue
     }
-    if (!isHit(status) || !above.has(id) || node.config.inputs?.tasks === undefined) continue
+    // An uncached reader too: a cached task may fold its key.
+    if (!above.has(id) || node.config.inputs?.tasks === undefined) continue
     const outputsOf = new Map<string, string[]>()
     const dirs = new Map<string, string>()
     const atRoot: string[] = []

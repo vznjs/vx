@@ -258,4 +258,31 @@ export const bad = () => definePlugin(import.meta, { cache: () => ({
     await until(() => w.err().includes('BUCKET-FULL'), 'the failed upload')
     expect(w.err().split('BUCKET-FULL')).toHaveLength(2)
   }, 40_000)
+
+  // Git listed the second link while its event was still on the way: recorded
+  // as it stood, it read as nothing changed.
+  it('a link made just after another one is built', async () => {
+    const app = await addProject(root, 'app', {
+      config: `export default { tasks: { build: {
+        exec: { command: 'cat src/* > out.txt; echo build >> ${log}' },
+        inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] }, cache: true,
+      } } }\n`,
+      files: { 'src/own': '0\n', '.gitignore': 'out.txt\nto\n' },
+    })
+    watch = startWatch(root, ['--all'])
+    const w = watch
+    await until(() => w.out().includes('watching '), 'the watching marker')
+    const out = (): Promise<string> => read(path.join(app, 'out.txt'))
+    for (let i = 0; i < 12; i++) {
+      const link = async (name: string): Promise<void> => {
+        await Bun.write(path.join(app, `to/${name}`), `${name}\n`)
+        await symlink(`../to/${name}`, path.join(app, 'src', name))
+      }
+      await link(`a${i}`)
+      await until(async () => (await out()).includes(`a${i}\n`), `link a${i}`)
+      await Bun.sleep(20 + (i % 4) * 25)
+      await link(`b${i}`)
+      await until(async () => (await out()).includes(`b${i}\n`), `link b${i}`)
+    }
+  }, 40_000)
 })

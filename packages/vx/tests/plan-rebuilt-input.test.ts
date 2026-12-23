@@ -154,3 +154,21 @@ it('a root task whose inputs open with a wildcard stays cached when a package re
     'root#lint': 'hit-local',
   })
 })
+
+// `check` saves nothing, but `report` folds its key, taken from the old bytes.
+it('a task behind an uncached reader of a rebuilt output is planned to run', async () => {
+  const p0 = await addProject(root, 'p0', {
+    config: `export default { tasks: {
+      gen: { exec: { command: 'mkdir -p out && cp src/a out/o' }, inputs: { files: ['src/a'] }, outputs: { files: ['out/**'] }, cache: true },
+      check: { dependsOn: ['gen'], exec: { command: 'true' }, inputs: { files: ['out/o'], tasks: [] } },
+      t: { dependsOn: ['check'], exec: { command: 'true' }, inputs: { files: ['src/b'] }, outputs: { files: [] }, cache: true },
+    } }`,
+    files: { 'src/a': '1', 'src/b': '1' },
+  })
+  const go = () => run({ cwd: root, tasks: ['t'], log, handleSignals: false })
+  await go()
+  expect(await statuses()).toMatchObject({ 'p0#t': 'hit-local' })
+  await Bun.write(path.join(p0, 'src/a'), '2')
+  expect(await statuses()).toEqual({ 'p0#gen': 'miss', 'p0#check': 'no-cache', 'p0#t': 'miss' })
+  expect((await go()).outcomes.find((o) => o.node.id === 'p0#t')?.status).toBe('success')
+})
