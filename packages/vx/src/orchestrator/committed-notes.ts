@@ -635,6 +635,11 @@ export function wroteLast(root: string, taskId: string, abs: string): boolean {
   return leftAlone(root, taskId)?.has(rel) === false
 }
 
+/** A pass that removed `rels`: their source is gone, so no later run lays them for the command again (`wroteLast`). */
+export function noteRemoved(root: string, rels: readonly string[]): void {
+  for (const rel of rels) rmSync(noteOf(root, rel), { force: true })
+}
+
 export function noteLeftAlone(
   root: string,
   taskId: string,

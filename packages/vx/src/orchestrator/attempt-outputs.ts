@@ -72,6 +72,7 @@ import {
   noteCommitted,
   dropRunning,
   noteLeftAlone,
+  noteRemoved,
   noteRunning,
   hasStart,
   type OwnStart,
@@ -635,6 +636,7 @@ export class OutputGuard {
     const root = this.args.run.workspaceRoot
     const before = leftAlone(root, this.args.node.id)
     const left: string[] = []
+    const removed: string[] = []
     const wrote: Parameters<typeof noteCommitted>[1][number][] = []
     const { memo } = this.args.run.cache
     const judged = new Map<string, { id: string; bytes?: string | undefined }>()
@@ -642,7 +644,10 @@ export class OutputGuard {
     const drifts = timesMayMove(root)
     for (const [abs, { at, was, own, git }] of starts) {
       const st = heldStat(abs)
-      if (st === undefined) continue
+      if (st === undefined) {
+        removed.push(relPosix(root, abs))
+        continue
+      }
       judged.set(abs, { id: identityOf(st), ...(drifts ? { bytes: fileDigest(abs) } : {}) })
       const seen = drifts ? {} : { seen: identityOf(st) }
       // Put back before a retry, it is as the task found it.
@@ -689,7 +694,10 @@ export class OutputGuard {
       this.args.run.gitFilesCache,
     )
     dropRunning(root, this.args.node.id, starts.keys())
-    if (passed) noteLeftAlone(root, this.args.node.id, left, this.args.run.gitFilesCache)
+    if (passed) {
+      noteLeftAlone(root, this.args.node.id, left, this.args.run.gitFilesCache)
+      noteRemoved(root, removed)
+    }
     settleUnsure(this.args, this.asked, (k) => left.includes(relPosix(root, k.abs)))
     this.asked = []
   }
