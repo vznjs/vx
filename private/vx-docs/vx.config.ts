@@ -1,5 +1,9 @@
 import { defineProject } from '@vzn/vx'
 
+// Some GitHub machines map api.github.com to a relay at 127.0.0.2:443, an
+// address of the machine itself, which the sandbox refuses unless it is named.
+const GITHUB_API = ['api.github.com', '127.0.0.2:443']
+
 // What this site reads from other packages it reads through node_modules
 // (its devDependencies), never by path. Each package declares a `site` task
 // over those files, and a task that reads them depends on `^site`: the edge
@@ -383,7 +387,7 @@ export default defineProject({
             ],
             systemInfo: ['vfs.disk-space', 'net.link.addr'],
             machLookup: ['com.apple.SystemConfiguration.DNSConfiguration'],
-            network: ['api.github.com', '*.blob.core.windows.net'],
+            network: [...GITHUB_API, '*.blob.core.windows.net'],
           },
         },
       },
@@ -409,7 +413,7 @@ export default defineProject({
         sandbox: {
           allow: {
             read: ['.'],
-            network: ['api.github.com'],
+            network: GITHUB_API,
           },
         },
       },
@@ -438,11 +442,7 @@ export default defineProject({
           allow: {
             read: ['**/*'],
             systemInfo: ['vfs.disk-space', 'net.link.addr'],
-            network: [
-              '*.actions.githubusercontent.com',
-              '*.blob.core.windows.net',
-              'api.github.com',
-            ],
+            network: ['*.actions.githubusercontent.com', '*.blob.core.windows.net', ...GITHUB_API],
           },
         },
       },

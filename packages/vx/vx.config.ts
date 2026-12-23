@@ -1,5 +1,9 @@
 import { defineProject } from '@vzn/vx'
 
+// Some GitHub machines map api.github.com to a relay at 127.0.0.2:443, an
+// address of the machine itself, which the sandbox refuses unless it is named.
+const GITHUB_API = ['api.github.com', '127.0.0.2:443']
+
 // The core suite runs as this many parallel `bun test` processes, the files
 // dealt by recorded weight (scripts/test-shard.ts). Many processes is not
 // only speed: `bun test` pins ~2 descriptors per imported module and macOS
@@ -498,7 +502,7 @@ const releaseTasks = {
               allow: {
                 read: ['.', '../../node_modules/'],
                 network: [
-                  'api.github.com',
+                  ...GITHUB_API,
                   '*.actions.githubusercontent.com',
                   'fulcio.sigstore.dev',
                   'rekor.sigstore.dev',
@@ -538,7 +542,7 @@ const releaseTasks = {
             sandbox: {
               allow: {
                 read: ['.'],
-                network: ['api.github.com', 'uploads.github.com'],
+                network: [...GITHUB_API, 'uploads.github.com'],
                 machLookup: DNS,
                 // Bun on Apple Silicon reads it here; the denial failed the
                 // darwin upload after the release published.
@@ -585,7 +589,7 @@ const releaseTasks = {
         secret: ['GH_TOKEN'],
       },
       sandbox: {
-        allow: { read: ['.', '../../.git'], network: ['api.github.com'] },
+        allow: { read: ['.', '../../.git'], network: GITHUB_API },
       },
     },
   },

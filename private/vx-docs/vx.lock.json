@@ -467,6 +467,7 @@
             ],
             "network": [
               "api.github.com",
+              "127.0.0.2:443",
               "*.blob.core.windows.net"
             ]
           }
@@ -502,7 +503,8 @@
               "."
             ],
             "network": [
-              "api.github.com"
+              "api.github.com",
+              "127.0.0.2:443"
             ]
           }
         }
@@ -547,7 +549,8 @@
             "network": [
               "*.actions.githubusercontent.com",
               "*.blob.core.windows.net",
-              "api.github.com"
+              "api.github.com",
+              "127.0.0.2:443"
             ]
           }
         }
