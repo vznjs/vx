@@ -89,3 +89,14 @@ it('a SIGINT vx lock was started deaf to leaves the lock going', async () => {
 it('CONTROL: a SIGINT stops a vx lock started with it on', async () => {
   expect(await lockUnder('')).toBe(130)
 }, 30_000)
+
+// Linux keeps no exit code of a child while SIGCHLD is ignored, and a program
+// hands that on to what it starts: `vx lock` died of ECHILD in its first spawn.
+it('a launcher that ignores its children ends stops no vx it starts', () => {
+  const p = Bun.spawnSync(
+    ['bash', '-c', `trap '' CHLD; "$0" "$1" lock && "$0" "$1" run t --all`, process.execPath, BIN],
+    { cwd: root, stdout: 'pipe', stderr: 'pipe' },
+  )
+  expect(p.stderr.toString()).not.toContain('ECHILD')
+  expect(p.exitCode).toBe(0)
+}, 30_000)
