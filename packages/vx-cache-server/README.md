@@ -61,8 +61,10 @@ read:
 - A merge queue's (`merge_group`) run writes its base branch, since
   queued code is about to land. Its ref is
   `refs/heads/gh-readonly-queue/<base>/pr-<n>-<sha>`.
-- A `pull_request_target`, `issue_comment` or `workflow_run` run writes
-  nothing: it may run a fork's code.
+- A run of any event but `push`, `pull_request`, `merge_group`, `schedule`,
+  `workflow_dispatch` and `release` writes nothing: a
+  `pull_request_target`, `issue_comment`, `check_run` or
+  `repository_dispatch` run may build a fork's code.
 
 `AUDIENCE` is the `aud` a token must name: the origin clients reach the
 server at, such as `https://cache.example.com`.

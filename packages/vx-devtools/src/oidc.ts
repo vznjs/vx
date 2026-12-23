@@ -122,12 +122,21 @@ const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCas
 const QUEUE = /^refs\/heads\/gh-readonly-queue\/(.+)\/pr-\d+-(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 
 /**
- * GitHub events that run in the base branch's context on a pull request's
- * behalf (design cache-signing-2026-10.md, "Events"): the token carries the
- * base's `ref` while the job may run the pull request's code, a fork's
- * included, which must never write the base.
+ * The GitHub events whose run builds the code its token's `ref` names. Any
+ * other (`pull_request_target`, `issue_comment`, `workflow_run`, `check_run`,
+ * `repository_dispatch`, one GitHub adds later) runs in the default branch's
+ * context (design cache-signing-2026-10.md, "Events"): the token carries its
+ * `ref` while the job may run a pull request's code, a fork's included,
+ * which must never write it.
  */
-const ON_BEHALF = new Set(['pull_request_target', 'issue_comment', 'workflow_run'])
+const BUILDS_ITS_REF = new Set([
+  'push',
+  'pull_request',
+  'merge_group',
+  'schedule',
+  'workflow_dispatch',
+  'release',
+])
 
 /**
  * The scope a token writes: its `ref`, GitLab's `ref_path`. A GitHub pull
@@ -136,8 +145,8 @@ const ON_BEHALF = new Set(['pull_request_target', 'issue_comment', 'workflow_run
  * repository's own, so a fork's branch `release` wrote release. A merge
  * queue's (`merge_group`) run writes its base branch, which its code is
  * about to become; only its ref is renamed:
- * anyone can push a branch named like a queue ref. A run of an event in
- * `ON_BEHALF` writes nothing. A GitLab run writes only when the code and
+ * anyone can push a branch named like a queue ref. A run of an event not in
+ * `BUILDS_ITS_REF` writes nothing. A GitLab run writes only when the code and
  * the job are its project's own (`source_project_path`, `job_project_path`):
  * a fork's merge request runs in the parent project with the fork's branch
  * as its `ref_path`, and so may a child pipeline of one or a mirrored pull
@@ -156,7 +165,7 @@ function branchOf(iss: string, claims: JWTPayload): string | undefined {
     if (!own('source_project_path', mr) || !own('job_project_path', false)) return undefined
   }
   const event = claims['event_name']
-  if (ON_BEHALF.has(event as string)) return undefined
+  if (iss === GITHUB && !BUILDS_ITS_REF.has(event as string)) return undefined
   const ref = iss === GITHUB ? claims['ref'] : claims['ref_path']
   if (typeof ref !== 'string' || !ref.startsWith('refs/') || ref.length > 512) return undefined
   const queued = iss === GITHUB && event === 'merge_group' ? QUEUE.exec(ref) : null
