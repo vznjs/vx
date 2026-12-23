@@ -220,6 +220,7 @@ export function noticeClockStep(): void
 // The file's times are read before its first stamp, so Linux 6.13+ stamps
 // it from the fine clock: a write made before the call reads as before it.
 export function fsClockNow(dir: string): number
+export function bothClocksNow(dir: string, now?: () => number): { at: number; atMs: number } // one moment on both clocks
 // The dir a reader that makes no cache dir (a plan, `vx watch`'s opening
 // stamp) stamps in: the cache dir once made, else `.vx`. The stamp file
 // lives an instant, and a `git add -A` in the committed `.vx` failed on it.

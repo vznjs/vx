@@ -39,8 +39,8 @@ import {
 } from '../cache/index.js'
 import {
   FILE_HASH_RACY_MS,
+  bothClocksNow,
   FS_CLOCK_TICK_MS,
-  fsClockNow,
   LINK_MODE,
   noticeClockStep,
   racyWindowMs,
@@ -421,8 +421,7 @@ export class KeyedTasks {
   keyedNow(args: ExecuteArgs): void {
     const k = this.keyed.get(args.node.id)
     if (k === undefined) return
-    k.at = clockOf(args.run)
-    k.atMs = Date.now()
+    Object.assign(k, bothClocksNow(clockDirOf(args.run)))
     // Asked of a task that ran no command: a no-op, or a hit. One that ran is judged by its own re-check.
     k.listedMs = args.run.gitFilesCache?.droppedAtMs(args.node.projectDir)
     this.mark(args.node.id)
@@ -1240,9 +1239,7 @@ function goneAt(file: string): number {
   }
 }
 
-function clockOf(run: RunContext): number {
-  return fsClockNow(run.cacheDir ?? path.join(run.workspaceRoot, '.vx'))
-}
+const clockDirOf = (run: RunContext): string => run.cacheDir ?? path.join(run.workspaceRoot, '.vx')
 
 async function movedInputOf(
   k: Keyed,
