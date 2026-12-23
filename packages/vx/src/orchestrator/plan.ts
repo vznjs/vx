@@ -392,32 +392,44 @@ function keyedAfterRebuild(
     }
     // An uncached reader too: a cached task may fold its key.
     if (!above.has(id) || node.config.inputs?.tasks === undefined) continue
-    const outputsOf = new Map<string, string[]>()
-    const dirs = new Map<string, string>()
-    const atRoot: string[] = []
     const follow = (n: TaskNode): boolean => above.has(n.id) || writes(n)
-    for (const up of upstreamOf(node, nodes, follow)) {
-      if (!writes(up)) continue
-      const { files, workspaceFiles = [] } = up.config.outputs!
-      // Each brace alternative apart: `{dist,types}/**` has no fixed start.
-      atRoot.push(...workspaceFiles.flatMap(braceAlternatives).filter((g) => !g.startsWith('!')))
-      if (files.length === 0) continue
-      dirs.set(up.projectName, relPosix(workspaceRoot, up.projectDir))
-      outputsOf.set(up.projectName, [
-        ...(outputsOf.get(up.projectName) ?? []),
-        ...files.flatMap(braceAlternatives),
-      ])
-    }
-    const written = { wide: undefined, outputsOf }
+    // What a direct dependency writes answers for most; only the rest walk down.
+    const direct = node.deps.map((d) => nodes.get(d)!).filter(writes)
     if (
-      dependsOnSiblingOutputs(node, new Set(outputsOf.keys()), false, dirs, written) ||
-      (atRoot.length > 0 &&
-        workspaceInputsReach(rootedInputs(node, workspaceRoot), atRoot.map(literalPrefix)))
+      readsWrites(node, direct, workspaceRoot) ||
+      readsWrites(node, [...upstreamOf(node, nodes, follow)].filter(writes), workspaceRoot)
     )
       moved.add(id)
   }
   for (const id of moved) if (!isHit(statusOf.get(id))) moved.delete(id)
   return moved
+}
+
+/** Whether an output one of `writers` declares is among `node`'s input files. */
+function readsWrites(node: TaskNode, writers: readonly TaskNode[], workspaceRoot: string): boolean {
+  if (writers.length === 0) return false
+  const outputsOf = new Map<string, string[]>()
+  const dirs = new Map<string, string>()
+  const atRoot: string[] = []
+  for (const up of writers) {
+    const { files, workspaceFiles = [] } = up.config.outputs!
+    // Each brace alternative apart: `{dist,types}/**` has no fixed start.
+    atRoot.push(...workspaceFiles.flatMap(braceAlternatives).filter((g) => !g.startsWith('!')))
+    if (files.length === 0) continue
+    dirs.set(up.projectName, relPosix(workspaceRoot, up.projectDir))
+    outputsOf.set(up.projectName, [
+      ...(outputsOf.get(up.projectName) ?? []),
+      ...files.flatMap(braceAlternatives),
+    ])
+  }
+  return (
+    dependsOnSiblingOutputs(node, new Set(outputsOf.keys()), false, dirs, {
+      wide: undefined,
+      outputsOf,
+    }) ||
+    (atRoot.length > 0 &&
+      workspaceInputsReach(rootedInputs(node, workspaceRoot), atRoot.map(literalPrefix)))
+  )
 }
 
 const isHit = (status: CacheStatus | undefined): boolean =>
