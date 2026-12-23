@@ -532,8 +532,8 @@ as flaky still gets one more attempt.
   task removes what the failed attempt added instead.
 - What a failed attempt changed or removed of the files it found is put back
   first, so each attempt starts from the same files.
-- No clean deletes a committed file. A pass after a failed attempt that
-  changed, added or removed a committed output is not saved.
+- No clean deletes a committed file. What you may have saved in one while
+  the failed attempt ran is [kept](caching.md#strict-output-ownership).
 - A process a failed attempt left running may still write into the next
   attempt's outputs. That pass is not saved, with the same warning as a
   passing attempt's leftover.

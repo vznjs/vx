@@ -115,6 +115,7 @@ export {
   type LazyGitEnumeration,
   type GitEnumeration,
   type BlobSizeMemo,
+  indexOids,
   writeIndexBlobs,
 } from './git-inputs.js'
 export {

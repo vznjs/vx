@@ -119,10 +119,13 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   ): readonly string[]
   unlistedRecords(root: string, rels: readonly string[]): string | undefined
   trackedRecords(root: string, files: readonly string[]): string | undefined
+  noteGitlinks(workspaceRoot: string, gitlinks: Iterable<string>): void
   committedIn(dir: string): (abs: string) => boolean
   enumeratedAtMs: number | undefined
+    | { root: string; log: string; size: number; paths: readonly string[]; were: readonly string[] }
+    | undefined
   noteGitMarks(root: string): void
-  switchedSince(sinceMs: number): boolean
+  switchedSince(sinceMs: number, dir: string): boolean
   ignoredOutputs: ReadonlySet<string>
   underIgnoredOutput(rel: string): boolean
   knownIgnored(abs: string): boolean
@@ -165,7 +168,12 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   ): void
   stagedOid(abs: string): string | undefined
   get stagedOids(): ReadonlyMap<string, string>
-  setStaged(staged: Map<string, string>, index: { file: string; stamp: string } | undefined): void
+  setStaged(
+    staged: Map<string, string>,
+    index: { file: string; stamp: string } | undefined,
+    filtered: ReadonlySet<string> = new Set(),
+  ): void
+  isFiltered(abs: string): boolean
   oidsFor(projectDir: string): ReadonlyMap<string, string> | undefined
   setOids(projectDir: string, oids: Map<string, string>): void
   setLazyOids(projectDir: string, build: () => Map<string, string>): void

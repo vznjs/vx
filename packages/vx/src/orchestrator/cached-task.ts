@@ -380,7 +380,7 @@ async function runMiss(
     throw err
   }
   m.guard.dropFound()
-  m.guard.noteLeft()
+  m.guard.noteLeft('exitCode' in ran && ran.exitCode === 0)
   if ('outcome' in ran) return ran.outcome
   // A failure saves no entry: its key's rows are kept as an uncached task's,
   // so `vx why` names what moved its key, on it and on the run after it.

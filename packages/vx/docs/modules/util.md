@@ -2594,6 +2594,7 @@ call.
 ### Public surface
 
 ```ts
+export const LAID_DATE_S: number // 1980-01-02 in seconds: the date of a committed output put back for a command to start from, older than any source and new enough for a zip
 // The umask now, never set to read it on Linux.
 export function peekUmask(): number
 export function readUmask(): void

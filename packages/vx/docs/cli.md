@@ -5559,7 +5559,7 @@ vx info
   [2mmemory          [0m  [39m13 GB usable — cgroup limit; the machine has 16 GB[0m
   [2mcache dir       [0m  [39m/work/demo/.vx/cache (440 KB, this workspace's run history)[0m
   [2mcache store     [0m  [39m~/.cache/vx/stores/97cf846b43fdfb12 (156 KB, shared by this workspace's checkouts)[0m
-  [2mcache versions  [0m  [39mkeys vx-cache-v57 · index schema v62[0m
+  [2mcache versions  [0m  [39mkeys vx-cache-v58 · index schema v62[0m
   [2mcache entries   [0m  [39m4 (1.9 KB)[0m
   [2mtask runs (24h) [0m  [39m58 (19 cache hits: 18 up-to-date, 1 restored)[0m
   [2mflaky tasks     [0m  [39m1 — @demo/web#test (5 of 13 runs failed on unchanged inputs)[0m
@@ -6096,10 +6096,9 @@ a key that reads a dependency's outputs moves only when their bytes do.
 - The miss is right. Only moving the write ends it, for example a build
   that rewrites a translation file in another package.
 - A task that rewrites a file its own key reads names itself.
-- A committed output keys by its bytes after a hand edit. A command that
-  writes it differently each run then misses every run.
-- `git checkout` that file, or commit it, and the key folds what git
-  holds again.
+- A committed output keys by its bytes after a hand edit, and by that edit
+  in the runs after it. `git checkout` that file, or commit it, and the key
+  folds what git holds again.
 - An edit made outside a run, or after the asked run ended, names no
   task.
 - The history holds when tasks ran, not what they wrote. A hand edit

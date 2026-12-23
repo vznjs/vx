@@ -29,6 +29,13 @@ export function readUmask(): void {
 readUmask()
 
 /**
+ * The date (seconds) of a file vx puts back for a command to start from: older
+ * than any source, so `make` and `[ out -nt in ]` build an input edited before
+ * the run, and the oldest a zip can hold in every time zone.
+ */
+export const LAID_DATE_S = Date.UTC(1980, 0, 2) / 1000
+
+/**
  * The permission bits a restore gives a stored `mode`: minus the umask, as
  * tar gives a non-root user and Turbo does. A hit under `umask 077` gave
  * back 0644 / 0755 where the build left 0600 / 0700, readable by every

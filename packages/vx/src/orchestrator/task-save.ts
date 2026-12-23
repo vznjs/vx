@@ -80,6 +80,8 @@ export async function saveVerdict(
   ) {
     const own = await m.guard.own()
     if (own !== undefined) return { kind: 'save', own }
+    // What a dependant reads on disk is not what this pass built from.
+    if (m.guard.editedMeanwhile) check.unkeyed = true
   }
   // An input edited while it ran (its own, or a dependency's input it was
   // built over) is older than what it kept, so a tool judging by mtime

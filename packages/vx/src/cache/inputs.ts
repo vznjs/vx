@@ -3966,7 +3966,9 @@ function addedTo(
   if (!candidates.some((c) => mayHoldNew(l, c, keyFiles, vxOwn)))
     // A name that came and went: a tool's own temp file as a rule, but a file
     // of the other branch when git switched there and back.
-    return movedDir !== undefined && l.git?.switchedSince(listedAt) === true ? movedDir : undefined
+    return movedDir !== undefined && l.git?.switchedSince(listedAt, movedDir) === true
+      ? movedDir
+      : undefined
   const env = listingEnv(l.root, l.workspaceRoot)
   const byName =
     candidates.length <= MAX_ASKED_PATHS && candidates.every((c) => ownedByRoot(l.root, c))
@@ -4309,6 +4311,11 @@ async function scanUnion(
           take(`${from.prefix}/${rel}`)
         })
         if (!found && from.rest === '**') takeRoot(from.prefix)
+        // `current/**` names all the link reaches, as `current` does.
+        if (from.rest === '**' && lstatOrAbsent(from.dir)?.isSymbolicLink() === true) {
+          take(from.prefix)
+          literals.add(from.dir)
+        }
       }
     }
   } finally {
@@ -4353,7 +4360,7 @@ async function scanUnion(
 }
 
 /** Where the link `abs` leads, spelled from its folder as `abs` spells it; undefined where nothing is. */
-function linkTarget(abs: string): string | undefined {
+export function linkTarget(abs: string): string | undefined {
   const real = realOrNull(abs)
   const dir = realOrNull(path.dirname(abs))
   if (real === null || dir === null) return undefined

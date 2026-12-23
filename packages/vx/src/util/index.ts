@@ -235,6 +235,6 @@ export {
 } from './dependency-spec.js'
 export { starPattern } from './star-pattern.js'
 export { keepStyleEscapes, stripEscapes } from './plain-text.js'
-export { modeMatches, peekUmask, readUmask, restoredMode } from './umask.js'
+export { LAID_DATE_S, modeMatches, peekUmask, readUmask, restoredMode } from './umask.js'
 export type { Inline, Style, Token, Tone } from './styled.js'
 export { notify, onNotice, type Notice } from './notice.js'

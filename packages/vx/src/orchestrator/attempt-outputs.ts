@@ -6,7 +6,7 @@
 // the pass never wrote, if a literal path, fails it (`missingOutputs`).
 
 import path from 'node:path'
-import { lstatSync, readdirSync, rmSync } from 'node:fs'
+import { copyFileSync, lstatSync, readdirSync, rmSync } from 'node:fs'
 import {
   changedNames,
   cleanOutputPaths,
@@ -28,6 +28,7 @@ import { LINK_MODE, type OutputFileRow, WORKSPACE_OUTPUT_PREFIX } from '../memo/
 import { OutputsFailed, type TaskOutcome } from '../graph/index.js'
 import { warnOf } from '../report/index.js'
 import {
+  firstThree,
   outputMatcher,
   anyTaskGlob,
   asTrees,
@@ -45,7 +46,19 @@ import {
   stripTrailingSlash,
   taskGlob,
 } from '../util/index.js'
-import { noteCommitted } from './committed-notes.js'
+import {
+  identityOf,
+  isFileOrLink,
+  keepReplaced,
+  keepUnsure,
+  layStart,
+  leftAlone,
+  noteAt,
+  noteCommitted,
+  noteLeftAlone,
+  type OwnStart,
+  ownStart,
+} from './committed-notes.js'
 import type { ExecuteArgs } from './execute-task.js'
 import { FoundOutputs } from './found-outputs.js'
 import {
@@ -54,11 +67,12 @@ import {
   ownLeftovers,
   sweptAway,
   upstreamHeld,
+  upstreamLaid,
   upstreamOwns,
   upstreamUnsure,
 } from './hit-restore.js'
 import { bracketLiteralHint } from './miss-save.js'
-import { editedByHand, heldStat } from './task-hash.js'
+import { heldBlobs, heldStat } from './task-hash.js'
 import type { TaskPolicy } from './task-policy.js'
 
 /** The files a save stores as the task's own; absent fields mean all it declares. */
@@ -104,8 +118,10 @@ export class OutputGuard {
   // One its run removed cannot be replayed by a hit, whose restore leaves
   // it too: that run saves nothing.
   private committedKept: string[] = []
-  /** The committed outputs no user had edited as the first attempt started, a missing one too. */
-  private unedited: string[] | undefined
+  /** The committed outputs as the first attempt's command found them, a missing one too, and the edit it started from. */
+  private starts: Map<string, { at: string | undefined; own: OwnStart | undefined }> | undefined
+  /** A committed file a failed attempt's time changed and no later one wrote: a user's edit, put back. */
+  private edited: string | undefined
   /** Copies of the files found, while `retries` can follow. */
   private readonly found: FoundOutputs
 
@@ -157,11 +173,15 @@ export class OutputGuard {
     const clean = cleans && !additive && !(keepOutputs && attempt === 1 && !(await this.halfGone()))
     this.committedKept = []
     if (attempt > 1) this.putBackFound()
+    // An additive task leaves what the tasks it adds to laid: their work.
+    const laid = additive ? upstreamLaid(args) : undefined
+    if (held !== undefined && laid !== undefined)
+      held = new Map([...held].filter(([f]) => !laid(f)))
     if (cleans && held !== undefined) {
-      // The key folded what git holds for these, not the bytes an earlier
-      // build left: the command starts from it, as on a clean checkout, so
-      // one that reads or appends to them saves what that checkout builds.
-      writeIndexBlobs(held)
+      // The key folded what the command starts from (git's version, or an
+      // edit of the user's), not the bytes an earlier build left: one that
+      // reads or appends to them saves what a clean checkout builds.
+      this.writeStarts(held, attempt)
       args.run.gitFilesCache?.markOutputsChanged(
         node.projectDir,
         [...held.keys()].map((f) => relPosix(node.projectDir, f)),
@@ -220,7 +240,6 @@ export class OutputGuard {
         this.committedBefore,
       )
     }
-    if (clean && outputs.length > 0) this.unedited ??= this.uneditedCommitted()
     if (stamps && wsOutputs.length > 0) {
       // A root-anchored addition is stamped as the project one above: a
       // glob clean deleted the upstream's files before this task, which
@@ -269,6 +288,7 @@ export class OutputGuard {
         this.wsCommittedBefore,
       )
     }
+    if (attempt === 1) this.starts = await this.committedStarts(clean, held, laid)
     // What a dependant adds here survives the clean: stamped once it is
     // done, a file this run then leaves as it was is told from one it wrote
     // (`upstreamUnsure`).
@@ -326,32 +346,132 @@ export class OutputGuard {
     })
   }
 
-  private uneditedCommitted(): string[] {
+  /** Each of `held` (absolute path → its key part) as its command starts from it. */
+  private writeStarts(held: ReadonlyMap<string, string>, attempt: number): void {
+    const { run, node, log } = this.args
+    const root = run.workspaceRoot
+    const kept = attempt > 1 ? [] : [...held.keys()].flatMap((abs) => keepUnsure(root, abs) ?? [])
+    if (kept.length > 0)
+      warnOf(log)(
+        `[vx] ${node.id}: ${kept.length === 1 ? 'a committed output' : `${kept.length} committed outputs`} changed during its last run for the first time; ` +
+          `it starts from git's version, and what it replaced is kept: ${firstThree(kept)}`,
+      )
+    const blobs = heldBlobs(run.gitFilesCache, held) ?? new Map<string, string>()
+    for (const abs of held.keys()) if (!blobs.has(abs)) layStart(root, abs)
+    writeIndexBlobs(blobs)
+  }
+
+  /**
+   * The committed files under the outputs as the command is about to find
+   * them. One a task before this one laid (`laid`) is theirs while a note says so.
+   */
+  private async committedStarts(
+    cleaned: boolean,
+    held: ReadonlyMap<string, string> | undefined,
+    laid: ((abs: string) => boolean) | undefined,
+  ): Promise<NonNullable<OutputGuard['starts']>> {
     const { node, run } = this.args
+    const starts: NonNullable<OutputGuard['starts']> = new Map()
     const git = run.gitFilesCache
-    if (git === undefined) return []
-    const { positive, negative } = splitNegations(this.policy.outputs)
-    const own = anyTaskGlob(asTrees(positive))
-    const not = anyTaskGlob(asTrees(negative))
-    const base = node.projectDir + path.sep
-    const gone = changedNames(git.stagedOids, base).filter((abs) => {
-      const rel = relPosix(node.projectDir, abs)
-      return own(rel) && !not(rel) && heldStat(abs) === undefined
-    })
-    const kept = this.committedKept.filter(
-      (abs) => !editedByHand(git, run.cache.memo, run.workspaceRoot, abs),
-    )
-    return [...kept, ...gone]
+    if (git === undefined) return starts
+    const { outputs, wsOutputs } = this.policy
+    const found = cleaned
+      ? this.committedKept
+      : [
+          ...(outputs.length > 0 ? await resolveOutputs(this.cleanArgs) : []).filter(
+            this.cleanArgs.committed,
+          ),
+          ...(wsOutputs.length > 0 ? await resolveWorkspaceOutputs(this.wsCleanArgs) : []).filter(
+            this.wsCleanArgs.committed,
+          ),
+        ]
+    for (const abs of found) {
+      const st = heldStat(abs)
+      if (st === undefined || !isFileOrLink(st)) continue
+      // Laid by a task before this one: its start stays what that task's was.
+      if (laid?.(abs) === true && noteAt(run.workspaceRoot, abs, st) === undefined) continue
+      const own = await ownStart(this.args, abs, st, laid?.(abs) ? undefined : held?.get(abs))
+      starts.set(abs, { at: identityOf(st), own })
+    }
+    for (const [base, globs] of [
+      [node.projectDir, outputs],
+      [run.workspaceRoot, wsOutputs],
+    ] as const) {
+      const { positive, negative } = splitNegations(globs)
+      if (positive.length === 0) continue
+      const mine = anyTaskGlob(asTrees(positive))
+      const not = anyTaskGlob(asTrees(negative))
+      for (const abs of changedNames(git.stagedOids, base + path.sep)) {
+        const rel = relPosix(base, abs)
+        if (mine(rel) && !not(rel) && heldStat(abs) === undefined)
+          starts.set(abs, { at: undefined, own: undefined })
+      }
+    }
+    return starts
   }
 
-  /** After the attempts, whatever they came to: the committed outputs they left are the task's. */
-  noteLeft(): void {
-    noteCommitted(this.args.run.workspaceRoot, this.unedited ?? [])
+  /**
+   * After the attempts, whatever they came to: the committed outputs written
+   * since the first one started are the task's. One this task's last pass
+   * left alone may be a user's save instead (`Note.unsure`).
+   */
+  noteLeft(passed: boolean): void {
+    const { starts } = this
+    if (starts === undefined || starts.size === 0) return
+    const root = this.args.run.workspaceRoot
+    const before = leftAlone(root, this.args.node.id)
+    const left: string[] = []
+    const wrote: Parameters<typeof noteCommitted>[1][number][] = []
+    for (const [abs, { at, own }] of starts) {
+      const st = heldStat(abs)
+      if (st === undefined) continue
+      // Put back before a retry, it is as the task found it.
+      const back = [
+        this.committedBefore,
+        this.wsCommittedBefore,
+        this.stampedBefore,
+        this.wsStampedBefore,
+      ].find((m) => m?.has(abs) === true)
+      if (
+        at === identityOf(st) ||
+        (back !== undefined && identityOf(back.get(abs)!) === identityOf(st))
+      )
+        left.push(relPosix(root, abs))
+      else if (abs !== this.edited)
+        wrote.push({ abs, start: own, unsure: before.has(relPosix(root, abs)) })
+    }
+    noteCommitted(root, wrote)
+    if (passed) noteLeftAlone(root, this.args.node.id, left)
   }
 
-  /** The attempts are over: no retry starts from the copies. */
+  /**
+   * The attempts are over. A committed file changed while a failed one ran
+   * and written by none after it holds a user's edit, or what only a failing
+   * command writes. One the task's last pass left alone gets that edit back;
+   * of another the edit is kept beside, as the pass is right without it.
+   */
   dropFound(): void {
+    const { run, node, log } = this.args
+    const root = run.workspaceRoot
+    const aside: string[] = []
+    const alone = leftAlone(root, node.id)
+    for (const { file, copy } of this.found.unwritten()) {
+      if (alone.has(relPosix(root, file))) {
+        copyFileSync(copy, file)
+        this.edited = file
+      } else aside.push(keepReplaced(root, file, copy))
+    }
+    if (aside.length > 0)
+      warnOf(log)(
+        `[vx] ${node.id}: a failed attempt's changes to ${aside.length === 1 ? 'a committed output' : `${aside.length} committed outputs`} were undone before the retry; ` +
+          `if you saved there, that is kept: ${firstThree(aside)}`,
+      )
     this.found.drop()
+  }
+
+  /** Whether the pass is not what the files on disk make: an edit was put back beside it. */
+  get editedMeanwhile(): boolean {
+    return this.edited !== undefined
   }
 
   private keepFound(stamps: ReadonlyMap<string, OutputStamp>): void {
@@ -360,10 +480,14 @@ export class OutputGuard {
 
   /** Before a retry: each found file the failed attempt changed or removed, as it was. */
   private putBackFound(): void {
+    // A task before this one laid it: nobody types there.
+    const laid = this.policy.additive ? upstreamLaid(this.args) : undefined
+    const theirs = (abs: string): boolean =>
+      laid?.(abs) !== true && (this.cleanArgs.committed(abs) || this.wsCleanArgs.committed(abs))
     const back = (
       m: ReadonlyMap<string, OutputStamp> | undefined,
     ): ReadonlyMap<string, OutputStamp> | undefined =>
-      m === undefined ? undefined : this.found.putBack(m)
+      m === undefined ? undefined : this.found.putBack(m, theirs)
     this.stampedBefore = back(this.stampedBefore)
     this.wsStampedBefore = back(this.wsStampedBefore)
     this.committedBefore = back(this.committedBefore)
@@ -477,6 +601,10 @@ export class OutputGuard {
    * removed a committed file its clean left (`committedKept`).
    */
   async own(): Promise<OwnOutputs | undefined> {
+    if (this.edited !== undefined)
+      return this.unsaved(
+        `${relPosix(this.args.run.workspaceRoot, this.edited)} was changed while an attempt that failed ran, and no later attempt wrote it: that change is kept`,
+      )
     const gone = this.committedKept.find((f) => lstatOrAbsent(f) === undefined)
     if (gone !== undefined)
       return this.unsaved(

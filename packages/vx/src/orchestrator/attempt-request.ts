@@ -13,7 +13,7 @@ import { atOrUnder, dependencyReads, sandboxRequestFor, toRealPath } from '../sa
 import { grantPrefix, normalizeBunGlob, relPosix } from '../util/index.js'
 import type { MissRun } from './miss-run.js'
 import { serverSpec } from './task-process.js'
-import { describeTaskInputs } from './task-hash.js'
+import { describeTaskInputs, heldBlobs } from './task-hash.js'
 import { hashArgsOf } from './execute-args.js'
 import { movedUpstreamOutput } from './input-recheck.js'
 
@@ -41,6 +41,7 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
   const nestedDirs = (args.outputNestedDirs ?? args.nestedProjectDirs).map((d) =>
     relPosix(node.projectDir, d),
   )
+  const committed = heldBlobs(args.run.gitFilesCache, m.inputs.described?.held)
   // An input or a dependency's output written since a key was taken: what the
   // command builds is not what the key names, so an executor's own record
   // keeps nothing of it either.
@@ -77,9 +78,7 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
     ...(m.inputs.inputs !== undefined ? { inputs: m.inputs.inputs } : {}),
     ...(policy.cacheable ? { cacheKey: m.hash } : {}),
     ...(unsaved ? { unsaved: true } : {}),
-    ...(m.inputs.described?.held !== undefined
-      ? { committedOutputs: m.inputs.described.held }
-      : {}),
+    ...(committed !== undefined && committed.size > 0 ? { committedOutputs: committed } : {}),
     ...(policy.keepOutputs ? { keepOutputs: true } : {}),
     ...(policy.stability.strategy === 'immutable' ? {} : { rewrites: policy.stability.strategy }),
     ...(policy.remoteOnly ? { remoteOnly: true } : {}),

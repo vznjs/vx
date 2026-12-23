@@ -44,7 +44,7 @@ The cache key for one task is a **16-hex xxHash3 digest**, seed-chained
 over (in order):
 
 1. **`CACHE_VERSION`** — the key-derivation sentinel
-   (currently `'vx-cache-v57'`, in `src/cache/key-fold.ts`). Bumped when
+   (currently `'vx-cache-v58'`, in `src/cache/key-fold.ts`). Bumped when
    the key derivation or the artifact container changes, or stored bytes
    are wrong under an unchanged key. See
    [§ Bumping CACHE_VERSION](#bumping-cache_version). The **vx version**
@@ -1409,24 +1409,26 @@ out, and a hit wrote the old bytes over a committed edit, as
 turborepo#14831 fixed in Turbo) or a `!` entry takes it back (`**`,
 `!dist/**`; until 2026-11-10 the negation dropped it too), so an edit
 moves the key and the saved bytes follow from it; the task's rewrite is no input that moved mid-run.
-Where no input glob names it, the key folds the version git holds (its
-index OID) while the file has bytes a save or restore on this machine
-left under a key that folded that version (an output stamp holds its
-inode and ctime, under an entry whose inputs name that OID), and its
-bytes otherwise
+Where no input glob names it, the key folds what the command starts from
+while the bytes on disk are a task's own, and its bytes otherwise
 (2026-11-23): a build that writes a timestamped `dist/index.js.map` over
-the committed one moved its own next key by its bytes and never hit. A
-miss so keyed first writes back what git holds, so the command starts
-from what a clean checkout has and the entry under that key is what that
-checkout builds, even for a command that appends to the file. A staged
-or committed edit still moves the key, and a hand edit keys by its bytes
-and is never written back, even once a miss saved it. A remote hit
-proves its restore too: an ingest carries no inputs, so a hit that
-restores a file git tracks records the ones this machine derived the same
-key from, taken before the restore
-rewrites the file (2026-11-23: a fresh clone's remote hit missed on its
-next run). One an input glob names (`src/**` over its
-`routeTree.gen.ts`) keys by its bytes.
+the committed one moved its own next key by its bytes and never hit. The
+start is the version git holds (its index OID). For a file a user had
+edited before the run, and for one git checks out with other bytes than
+it holds (Git LFS, `core.autocrlf true`), it is the bytes the command
+found, kept as a copy (until v58 the next run started from the task's own
+result, so a command that appends added to it again on every run). A
+miss so keyed first writes the start back, dated before every input as
+`make` judges by file times, so the entry under that key is what those
+inputs make. A staged or committed edit still moves the key, and a hand
+edit keys by its bytes and is never written back.
+Whose bytes they are, a run or a restore notes for each such file it
+wrote (`.vx/cache/committed/`: inode, ctime and a hash of the bytes, so
+`git stash pop`, a `touch` or a copied checkout changes nothing). An
+output stamp under an entry whose inputs name git's version proves it
+too. The notes describe the checkout, so `vx cache clean` leaves them.
+One an input glob names (`src/**` over its `routeTree.gen.ts`) keys by
+its bytes.
 A run that removes one (`rm dist/tracked.txt`) saves nothing: no hit
 could replay the removal, since its restore leaves the file too, so the
 tree a hit left (a fresh CI checkout's) held a file the run took away,
@@ -1473,7 +1475,15 @@ Skipped when:
 A committed output the task rewrites starts from what git holds, as on a
 clean checkout: a command that appends to it (`cat x >> out/log`) writes the
 same file every run, cached, uncached or under `--no-cache`. An edit of your
-own is never written over.
+own is never written over: the next runs start from it too. Two saves land
+where vx cannot tell yours from the command's, and what vx writes over is
+then kept under `.vx/cache/committed/replaced/`, with a line that names it:
+
+- In a file the task's last pass left alone, while its command ran. The
+  next run starts from git's version again.
+- While an attempt that failed ran. The retry starts from the file as the
+  first attempt found it. Where the last pass left the file alone, your
+  edit is put back after the retry instead, and that result is not saved.
 
 A directory of this user's that withholds its own write (a task's
 `chmod 555 dist/ro`, which a hit restores too) gets owner write for the
@@ -2349,8 +2359,10 @@ followed by the clean as by the save and restore, named by a glob
 output and an entry holds only what its run wrote. Where its target is an output
 of the task under its own name (`current -> rel/2` beside `rel/**`), a link
 an entry names (`current`) is stored as the link: followed, a hit wrote one
-version's files into another's folder (until v57). Where the other entries
-name only part of the target (`rel/*.txt`), the link is followed. One that
+version's files into another's folder (until v57; until v58 for the link
+named `current/**`). Where the other entries
+name only part of the target (`rel/*.txt`), the link is followed by the save,
+and a hit lays a folder in its place. One that
 resolves outside the project refuses the task, naming the link, and
 nothing is deleted through it; so does one, in either scope, that
 resolves into a directory an entry of the task's own `inputs.files` or
@@ -3135,6 +3147,11 @@ breaking footer).
 
 ### History
 
+- **`CACHE_VERSION` v57 → v58** (2026-12-23): stored bytes wrong under a key
+  the change does not move. A command that adds to a committed output
+  could add twice, or start from a build before (after `git stash pop`, under
+  Git LFS or `core.autocrlf true`), a make-style one could save an old build,
+  and a link declared as `current/**` was stored as a copy of its files.
 - **`CACHE_VERSION` v56 → v57** (2026-12-22): stored bytes wrong under a key
   the change does not move. An output that is a link into the task's other
   outputs (`current -> rel/2`) was stored as a copy of its files, and an

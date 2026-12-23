@@ -1399,7 +1399,8 @@ export async function extractArtifactStream(
       if (provided.has(name) || under.has(name)) {
         throw new ArchiveSecurityError(`archive link ${name} is also a file or directory entry`)
       }
-      if (accept !== undefined && !accept(name)) {
+      // `current/**` declares the tree the link stands for.
+      if (accept !== undefined && !accept(name) && !accept(name, true)) {
         throw new ArchiveSecurityError(
           `archive link is not one of the task's declared outputs: ${name}`,
         )

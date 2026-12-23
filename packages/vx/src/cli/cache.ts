@@ -515,10 +515,16 @@ async function clearHeld(
     t === named
       ? vxCacheEntries(t).map((e) => path.join(t, e))
       : linked && t === own
-        ? [...vxCacheEntries(t), 'compiled', 'committed', 'first-commit', 'kept']
+        ? [...vxCacheEntries(t), 'compiled', 'first-commit', 'kept']
             .map((e) => path.join(t, e))
             .filter((e) => existsSync(e))
-        : [t]
+        : t === own && existsSync(path.join(t, 'committed'))
+          ? // Whose bytes the checkout's committed outputs hold, and copies of
+            // edits: facts of the working tree, no cache of it.
+            readdirSync(t)
+              .filter((e) => e !== 'committed')
+              .map((e) => path.join(t, e))
+          : [t]
   const measure = (): number =>
     doomed.reduce((n, t) => n + entries(t).reduce((m, e) => m + treeBytes(e), 0), 0)
   // A clear measures once it holds every target: what a run in another
@@ -529,21 +535,25 @@ async function clearHeld(
     // A run in another checkout of the repository holds no lock of this
     // one's: each store is deleted once no process has it open, and held
     // until then; so is a cache directory with no store, which another
-    // workspace's runs may share. In path order, so two clears never wait
-    // on each other.
+    // workspace's runs may share. One at a time: held together, a clear that
+    // waited on one busy repository stopped every other one's runs.
     const shared = storeRoot === null ? self : undefined
-    const holds: (() => void)[] = []
+    let holds: (() => void)[] = []
+    const letGo = (): void => {
+      for (const release of holds) release()
+      holds = []
+    }
     const asides: string[] = []
     try {
       // A leftover is nobody's: no run opens it, so nothing is held or renamed.
       const leftover = (t: string): boolean => LEFTOVER.test(path.basename(t))
-      for (const t of doomed.filter((d) => !leftover(d)).sort()) {
-        holds.push(await holdStore(t, waiting))
-        if (t === shared) holds.push(await holdCacheDir(t, 'exclusive', waiting))
-      }
-      bytes = measure()
       for (const t of doomed) {
+        if (!leftover(t)) {
+          holds.push(await holdStore(t, waiting))
+          if (t === shared) holds.push(await holdCacheDir(t, 'exclusive', waiting))
+        }
         for (const e of entries(t)) {
+          bytes += treeBytes(e)
           // A store leaves its name at once, under the hold, and is deleted
           // after it. Deleted where it stood, a run in another checkout
           // opening it mid-delete made a store.db there that the delete then
@@ -561,9 +571,10 @@ async function clearHeld(
             // Not empty: the user's files, or that run's.
           }
         }
+        letGo()
       }
     } finally {
-      for (const release of holds) release()
+      letGo()
     }
     for (const aside of asides) kept.push(...removeWhatCan(aside))
     if (kept.length > 0)

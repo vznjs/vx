@@ -359,7 +359,7 @@ export interface CacheStats {
 // an unchanged key, or when the container changes); SCHEMA_VERSION
 // gates the SQLite schema, and a bump drops every table — which is why
 // the first run after one says so and names `vx cache clean`.
-export const CACHE_VERSION = 'vx-cache-v57' // key-fold.ts
+export const CACHE_VERSION = 'vx-cache-v58' // key-fold.ts
 // An input gone between its listing and its hash folds as this, never an
 // identity a file has (A-55); absentOr maps ENOENT/ENOTDIR to it.
 export const ABSENT_INPUT = 'absent' // key-fold.ts
@@ -831,7 +831,7 @@ Outputs` additionally refuses when the archive cannot produce an output
 
 ### `CACHE_VERSION` / `SCHEMA_VERSION`
 
-`CACHE_VERSION` is currently `'vx-cache-v57'`; `SCHEMA_VERSION` is
+`CACHE_VERSION` is currently `'vx-cache-v58'`; `SCHEMA_VERSION` is
 `'v62'`. Bump `CACHE_VERSION` when:
 
 - A new field is added to the cache KEY derivation (folded inside
@@ -2116,10 +2116,12 @@ export class GitFilesCache extends Map<string, readonly string[]> {
 export interface GitEnumeration {
   all: string[] // every path git listed, root-relative
   tracked: readonly string[] // every index path (a submodule as its gitlink), root-relative: never cleaned
+  gitlinks: ReadonlySet<string> // those of tracked that are gitlinks
   scopes: readonly string[] // the pathspecs listed, root-relative
   trusted: Map<string, string> // path → index OID, for the tracked-clean ones
   links: readonly string[] // every tracked symlink, trusted or not: --affected checks what each points to
-  staged: Map<string, string> // path → index OID, for the tracked ones status named changed (no link); folded into filesDigest
+  staged: Map<string, string> // path → index OID, for the tracked ones status named changed; folded into filesDigest
+  filtered: ReadonlySet<string> // those of staged a checkout writes other bytes for than the blob's
   stagedIndex?: { file: string; stamp: string } // the index staged was read from, and its stamp
   flagged: readonly string[] // tracked paths git does not look at on disk (assume-unchanged, skip-worktree)
   dirty: boolean | null
@@ -2155,6 +2157,7 @@ export interface LazyGitEnumeration {
   readonly started: Promise<GitEnumeration> | undefined
 }
 export function lazyGitEnumeration(workspaceRoot: string): LazyGitEnumeration
+export function indexOids(workspaceRoot: string, files: readonly string[]): Map<string, string> // what the index holds now for each absolute path, as stagedOid
 export function writeIndexBlobs(files: ReadonlyMap<string, string>): void // what git holds for each (absolute path → stagedOid), through the checkout's filters, in place: a miss keyed by it starts there; throws when git cannot
 export function newFilesIgnoredIn(root: string, dirs: readonly string[]): Set<string> // which root-relative dirs git ignores a new file directly in, one check-ignore (`newFilesIgnored`'s probe)
 export function freshProbe(dir: string): string // the path that probe asks for dir: a new file directly in it

@@ -49,10 +49,18 @@ import {
   outputDirPrefixes,
 } from '../util/index.js'
 import type { ExecuteArgs } from './execute-task.js'
+import {
+  identityOf,
+  isFileOrLink,
+  noteCommitted,
+  type OwnStart,
+  ownStart,
+} from './committed-notes.js'
 import { backdateOutputs } from './input-recheck.js'
 import { noteKept } from './kept-notes.js'
 import { entryHolds } from './miss-save.js'
 import { decodeOutputLog } from './output-log.js'
+import { heldStarts, heldStat } from './task-hash.js'
 import { taskPolicy } from './task-policy.js'
 import { expandGroupUpstream } from './upstream.js'
 
@@ -488,12 +496,25 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
           )
         }
       }
+      const committedAt = await committedStarts(args, [
+        ...heldRels.map((r) => path.join(node.projectDir, r)).filter(cleanArgs.committed),
+        ...heldWsRels
+          .map((r) => path.join(args.run.workspaceRoot, r))
+          .filter(wsCleanArgs.committed),
+      ])
       await args.run.cache.restoreOutputs(hash, node.projectDir, args.run.workspaceRoot, {
         files: outputs,
         workspaceFiles: wsOutputs,
         ...(absent !== undefined ? { absent } : {}),
         ...datedAt(args),
       })
+      noteCommitted(
+        args.run.workspaceRoot,
+        committedAt.filter(({ abs, at }) => {
+          const st = lstatOrAbsent(abs)
+          return st !== undefined && identityOf(st) !== at
+        }),
+      )
       if (leftovers !== undefined && leftovers.rels.length > 0) {
         await cleanOutputPaths({
           projectDir: node.projectDir,
@@ -626,7 +647,14 @@ export function upstreamOwns(args: ExecuteArgs): ((abs: string) => boolean) | un
   return heldFor(args)?.upstreams
 }
 
+/** Whether a task this one adds to laid the file; undefined where it adds to none. */
+export function upstreamLaid(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
+  return heldFor(args)?.laid
+}
+
 interface Held {
+  /** Laid by an upstream this one adds to, by its rows or, with none, its globs. */
+  readonly laid: (abs: string) => boolean
   /** Held by an upstream, or committed. */
   readonly upstreams: (abs: string) => boolean
   readonly held: (abs: string) => boolean
@@ -640,6 +668,27 @@ function heldFor(args: ExecuteArgs): Held | undefined {
   const held = readUpstreamHeld(args)
   heldOf.set(args, held)
   return held
+}
+
+/**
+ * The committed files a hit is about to lay, with what the run behind it
+ * started from: its key folded that, so the next one must too.
+ */
+async function committedStarts(
+  args: ExecuteArgs,
+  files: readonly string[],
+): Promise<{ abs: string; at: string | undefined; start: OwnStart | undefined }[]> {
+  const { gitFilesCache: git, cache, workspaceRoot } = args.run
+  if (git === undefined || files.length === 0) return []
+  const held = heldStarts(git, cache.memo, workspaceRoot, files)
+  const out = []
+  for (const abs of files) {
+    const st = heldStat(abs)
+    if (st !== undefined && !isFileOrLink(st)) continue
+    const start = st === undefined ? undefined : await ownStart(args, abs, st, held.get(abs))
+    out.push({ abs, at: st === undefined ? undefined : identityOf(st), start })
+  }
+  return out
 }
 
 /** The moment a run's hits are dated, and the tasks dated later than it, by run. */
@@ -656,12 +705,10 @@ function datedAt(args: ExecuteArgs): { datedAt?: number } {
   let dates = datesOf.get(args.run)
   if (dates === undefined) datesOf.set(args.run, (dates = { at: Date.now(), late: new Set() }))
   const { at, late } = dates
-  const isLate = (o: TaskOutcome): boolean =>
-    o.groupUpstream !== undefined
-      ? o.groupUpstream.some(isLate)
-      : !isCacheHit(o.status) || late.has(o.node.id)
   // A hit restored before its dependencies ended has none of them yet.
-  if (!args.upstream.some((o) => o !== undefined && isLate(o))) return { datedAt: at }
+  const there = args.upstream.filter((o) => (o as TaskOutcome | undefined) !== undefined)
+  if (!expandGroupUpstream(there).some((o) => !isCacheHit(o.status) || late.has(o.node.id)))
+    return { datedAt: at }
   late.add(args.node.id)
   return {}
 }
@@ -912,6 +959,7 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
     return f
   }
   return {
+    laid: (abs) => held.has(abs) || dirs.some((d) => abs.startsWith(d)) || byGlobs(abs),
     upstreams: (abs) => sure(abs) || byGlobs(abs),
     held: (abs) => sure(abs) || isAddition(abs) || byGlobs(abs),
     kept: (abs) => sure(abs) || byGlobs(abs) || (isAddition(abs) && addersHold(abs)),
