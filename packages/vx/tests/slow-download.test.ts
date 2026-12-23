@@ -2,8 +2,9 @@
 // up, and the task runs here. The batch probe's size and stored duration
 // are the judge's facts; a key the remote did not size or time is awaited.
 import { rm } from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
-import { expect, it } from 'bun:test'
+import { expect, it, spyOn } from 'bun:test'
 import { addProject, makeWorkspace, silentLogger, TIMEOUT } from './helpers/orchestrator-fixture.js'
 import type { ArtifactInfo, RemoteCacheLayer } from '../src/cache/index.js'
 import { run } from './helpers/orchestrator.js'
@@ -90,3 +91,62 @@ for (const [name, info, gapMs, status, share] of [
     TIMEOUT,
   )
 }
+
+// 16 downloads at once: each has a 16th of the line, so each alone looked
+// slower than its build, and most were built again.
+it(
+  'bodies that share one line are awaited once the machine has no room to build them',
+  async () => {
+    const fx = await makeWorkspace('vx-shared-line-')
+    const cores = spyOn(os, 'availableParallelism').mockReturnValue(2)
+    try {
+      const names = Array.from({ length: 16 }, (_, i) => `app${i}`)
+      for (const name of names)
+        await addProject(fx.root, name, { files: { 'src/in.txt': name }, config: CFG })
+      const stored = new Map<string, Uint8Array>()
+      // Built in 1 s; brought in 4 s, all 16 together.
+      const infoOf = (h: string): ArtifactInfo => ({
+        size: stored.get(h)!.length,
+        durationMs: 1000,
+      })
+      const slowly = (bytes: Uint8Array): Response =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            async start(c) {
+              const step = Math.ceil(bytes.length / 20)
+              for (let i = 0; i < bytes.length; i += step) {
+                c.enqueue(bytes.slice(i, i + step))
+                await Bun.sleep(200)
+              }
+              c.close()
+            },
+          }),
+        )
+      const remote: RemoteCacheLayer = {
+        endpoint: 'mem://test',
+        has: async (h) => (stored.has(h) ? infoOf(h) : null),
+        hasMany: async (hs) =>
+          new Map(hs.filter((h) => stored.has(h)).map((h) => [h, infoOf(h)] as const)),
+        get: async (h) =>
+          stored.has(h) ? { body: slowly(stored.get(h)!), durationMs: 1000 } : null,
+        put: async (h, body) => {
+          stored.set(h, new Uint8Array(await body.arrayBuffer()))
+        },
+      }
+      const log = silentLogger(fx)
+      const build = () =>
+        run({ cwd: fx.root, tasks: ['build'], log, remoteCache: remote, concurrency: 16 })
+      await build()
+      expect(stored.size).toBe(names.length)
+      await rm(path.join(fx.root, '.vx', 'cache'), { recursive: true, force: true })
+      const { outcomes } = await build()
+      // Two places to build in: a few are, while the line brings the rest.
+      const pulled = outcomes.filter((o) => o.status === 'cache-hit-remote').length
+      expect(pulled).toBeGreaterThan(8)
+    } finally {
+      cores.mockRestore()
+      await rm(fx.root, { recursive: true, force: true })
+    }
+  },
+  TIMEOUT,
+)

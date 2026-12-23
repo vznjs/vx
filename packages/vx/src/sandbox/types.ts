@@ -140,6 +140,8 @@ export interface SandboxedRunArgs {
    * task may write or rely on what is in them while it runs.
    */
   readonly ownedOutputs?: readonly string[]
+  /** `ExecuteRequest.outputs.shared`: what is staged must leave the files' change times alone. */
+  readonly sharedOutputs?: true
   /** `ExecuteSandbox.outputOwners`. */
   readonly outputOwners?: ExecuteSandbox['outputOwners']
   /** A cached task's keyed files (`TaskInputs.files`, workspace-relative), for the note on a hollow pass. */
@@ -162,6 +164,8 @@ export interface SandboxedRunArgs {
 export interface SandboxedRunResult extends RunResult {
   /** Violations captured during this task. Empty when nothing tripped. */
   violations: SandboxViolation[]
+  /** `ExecuteResult.foreignOutputs`. */
+  foreignOutputs?: readonly string[]
 }
 
 export interface SandboxAvailability {
@@ -195,7 +199,7 @@ export interface SandboxRuntime {
   /** Moves the process to the workspace root for the run; the returned call moves it back. */
   standAtRoot(workspaceRoot: string): () => void
   sandboxRequestFor(
-    /** `outputs`: the task's `outputs.files`. */
+    /** `outputs`: what `namedTaskOutputs` names, absolute. */
     node: { readonly projectDir: string; readonly outputs?: readonly string[] },
     sandbox: NonNullable<ExecConfig['sandbox']>,
     workspaceRoot: string,

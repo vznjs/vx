@@ -400,3 +400,48 @@ it.each([
   },
   30_000,
 )
+
+// The task above waited for the server's answer and the test below it, and the
+// test for the server its build needs: every second run ended unsettled.
+it('a cached task above a build and its test of dist leaves their server off', async () => {
+  const fixture = await makeWorkspace('vx-held-above-hit-')
+  const abort = new AbortController()
+  try {
+    await addProject(
+      fixture.root,
+      'api',
+      `export default { tasks: { dev: { exec: { command: 'echo READY; exec sleep 30', persistent: { readyWhen: 'READY' } }, inputs: { files: ['a'] } } } }`,
+    )
+    const web = await addProject(fixture.root, 'web', {
+      files: { 'src/a': '1' },
+      config: `export default { tasks: {
+        build: { dependsOn: ['api#dev'], exec: { command: 'mkdir -p dist; cp src/a dist/a' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true },
+        test: { dependsOn: ['build'], exec: { command: 'cat dist/a' },
+          inputs: { files: ['dist/**'], tasks: ['*', '^*', '!build'] }, outputs: { files: [] }, cache: true },
+        e2e: { dependsOn: ['api#dev', 'build', 'test'], exec: { command: 'cat src/a' },
+          inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true },
+      } }`,
+    })
+    const go = async (): Promise<string[]> => {
+      const r = await run({
+        cwd: fixture.root,
+        tasks: ['e2e'],
+        log: silentLogger(fixture),
+        signal: abort.signal,
+      })
+      expect(r.ok).toBe(true)
+      return r.outcomes.map((o) => `${o.node.id} ${o.status}`).sort()
+    }
+    const cached = ['web#build cache-hit', 'web#e2e cache-hit', 'web#test cache-hit']
+    expect(await go()).toContain('api#dev success')
+    expect(await go()).toEqual(cached)
+    await rm(path.join(web, 'dist'), { recursive: true })
+    expect(await go()).toEqual(cached)
+    await writeFile(path.join(web, 'src', 'a'), '2')
+    expect(await go()).toContain('web#e2e success')
+  } finally {
+    abort.abort()
+    await rm(fixture.root, { recursive: true, force: true })
+  }
+}, 30_000)

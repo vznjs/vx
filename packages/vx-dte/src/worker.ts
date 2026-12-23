@@ -355,6 +355,7 @@ async function serve(
     others: ReadonlySet<string> | undefined,
     res: WiredResult & { output: CapturedChunk[] },
     bare = false,
+    foreign?: readonly string[],
   ): Promise<void> => {
     // Stopped by a signal, or by this worker leaving (its orchestrator went
     // silent): its end would fail the task in the run, which runs it again
@@ -377,6 +378,7 @@ async function serve(
           outputs: bare ? { files: [], workspaceFiles: [] } : m.outputs,
           nestedProjectDirs: m.nested.map((n) => path.join(opts.root, n)),
           ...(others === undefined || others.size === 0 ? {} : { others }),
+          foreign,
         },
         {
           output,
@@ -896,6 +898,7 @@ async function serve(
       stdout: _o,
       stderr: _e,
       output,
+      foreignOutputs,
       ...res
     } = await prepared
       .run()
@@ -932,18 +935,19 @@ async function serve(
     // Core's rule for a run here, checked where the files are: a declared
     // output the command never wrote fails the task, and its entry was a
     // hit for every run after.
+    const foreign = foreignOutputs ?? []
     const outputsMissing =
       res.exitCode === 0
         ? missingOutputs([
             {
               base: path.join(opts.root, m.project),
               globs: m.outputs.files,
-              nestedDirs: m.nested.map((n) => path.join(opts.root, n)),
+              nestedDirs: [...m.nested.map((n) => path.join(opts.root, n)), ...foreign],
             },
             {
               base: opts.root,
               globs: m.outputs.workspaceFiles,
-              nestedDirs: [],
+              nestedDirs: foreign,
               scope: 'workspace',
             },
           ])
@@ -1145,17 +1149,24 @@ async function serve(
     )
       lay(m.task, m.project, m.outputs)
     const laid = m.readBy === undefined ? undefined : await digestOf(m)
-    await reply(m, key, others, {
-      ...res,
-      ...(laid === undefined ? {} : { laid }),
-      ...(served > 0 ? { cpuMs: (res.cpuMs ?? 0) + served } : {}),
-      output,
-      violations: back,
-      ...(cpuShare === undefined ? {} : { cpuShare }),
-      ...(told.length === 0 ? {} : { changed: told }),
-      ...(removed.length === 0 ? {} : { removed }),
-      ...(outputsMissing.length === 0 ? {} : { outputsMissing, outputsMissingFacts: outputsWhy }),
-    })
+    await reply(
+      m,
+      key,
+      others,
+      {
+        ...res,
+        ...(laid === undefined ? {} : { laid }),
+        ...(served > 0 ? { cpuMs: (res.cpuMs ?? 0) + served } : {}),
+        output,
+        violations: back,
+        ...(cpuShare === undefined ? {} : { cpuShare }),
+        ...(told.length === 0 ? {} : { changed: told }),
+        ...(removed.length === 0 ? {} : { removed }),
+        ...(outputsMissing.length === 0 ? {} : { outputsMissing, outputsMissingFacts: outputsWhy }),
+      },
+      false,
+      foreignOutputs,
+    )
   }
 
   try {

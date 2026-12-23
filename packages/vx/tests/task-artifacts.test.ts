@@ -475,7 +475,11 @@ it('leaves the files a task names as others out of its entry', async () => {
   await mkdir(dist, { recursive: true })
   await writeFile(path.join(dist, 'up.js'), 'upstream')
   await writeFile(path.join(dist, 'mine.js'), 'mine')
-  await agent.artifacts.save(KEY, task(agent.root, new Set([path.join(dist, 'up.js')])), {
+  await mkdir(path.join(dist, 'theirs'))
+  await writeFile(path.join(dist, 'theirs', 'x'), 'x')
+  const foreign = [path.join(dist, 'theirs')]
+  const own = { ...task(agent.root, new Set([path.join(dist, 'up.js')])), foreign }
+  await agent.artifacts.save(KEY, own, {
     output: [],
     durationMs: 1,
   })
@@ -485,7 +489,8 @@ it('leaves the files a task names as others out of its entry', async () => {
   expect([
     await Bun.file(path.join(there, 'mine.js')).exists(),
     await Bun.file(path.join(there, 'up.js')).exists(),
-  ]).toEqual([true, false])
+    await Bun.file(path.join(there, 'theirs', 'x')).exists(),
+  ]).toEqual([true, false, false])
 })
 
 // A DTE worker restores a dependency from the remotes alone: a hit only
@@ -724,7 +729,7 @@ it('a restore takes away a file another entry of the task left that this one doe
   const app = path.join(here.root, 'app')
   await here.artifacts.restore(KEY, task(here.root))
   // As the run's save of the task here stamps it.
-  here.local.memo.recordOutputStamps(KEY, app, here.root)
+  void here.local.memo.recordOutputStamps(KEY, app, here.root)
   await writeFile(path.join(app, 'dist', 'post', 'z'), 'not an entry file')
   await here.artifacts.restore(K2, task(here.root))
   expect(await readFile(path.join(app, 'dist', 'post', 'y'), 'utf8')).toBe('y2')

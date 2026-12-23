@@ -534,6 +534,8 @@ as flaky still gets one more attempt.
   first, so each attempt starts from the same files.
 - No clean deletes a committed file. What you may have saved in one while
   the failed attempt ran is [kept](caching.md#strict-output-ownership).
+- A failed attempt is not retried when a `git pull` meanwhile changed one of
+  the task's committed outputs: starting over would undo the pull on disk.
 - A process a failed attempt left running may still write into the next
   attempt's outputs. That pass is not saved, with the same warning as a
   passing attempt's leftover.
@@ -2605,8 +2607,9 @@ export default defineProject({
   does outside the sandbox, so `cp -r public dist` fills `dist` itself.
 - `outputs: { files: ['dist/**'] }` names what is in `dist`: the empty
   folder is there when the command starts.
-- A directory output deeper in the project (`build/site`), or beside
-  `read: ['./']`, may still be there, empty, when the command starts.
+- The same goes for one deeper in the project (`build/site`) or named in
+  `outputs.workspaceFiles` (`out/web`). Beside `read: ['./']` it may still
+  be there, empty, when the command starts.
 - A folder vx made and the task left untouched is no output: a build that
   writes nothing fails, as outside the sandbox.
 - A refused `touch` of a file the task can read changes nothing. On

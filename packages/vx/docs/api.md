@@ -52,6 +52,7 @@ export interface AffectedChanges {
   wide?: boolean
   nested?: readonly string[]
   dirLinks?: ReadonlySet<string>
+  links?: readonly string[]
   dirLinksIn?: ReadonlyMap<string, ReadonlySet<string>>
   untrackedIn?: ReadonlyMap<string, ReadonlySet<string>>
   untracked?: ReadonlySet<string>
@@ -152,6 +153,7 @@ export interface ArtifactTask {
   readonly env?: Readonly<Record<string, string | undefined>>
   readonly secret?: readonly string[]
   readonly others?: ReadonlySet<string>
+  readonly foreign?: readonly string[] | undefined
   readonly keep?: boolean
   readonly copy?: string
 }
@@ -856,6 +858,7 @@ export interface ExecuteRequest {
     readonly files: readonly string[]
     readonly workspaceFiles: readonly string[]
     readonly nestedDirs?: readonly string[]
+    readonly shared?: true
   }
   readonly command: string
   readonly forwardArgs: readonly string[]
@@ -882,6 +885,7 @@ type · `src/exec/executor.ts`
 ```ts
 export interface ExecuteResult extends RunResult {
   readonly violations: readonly SandboxViolation[]
+  readonly foreignOutputs?: readonly string[]
   readonly outputs?:
     | { kind: 'disk' }
     | { kind: 'deferred'; materialize: () => Promise<void> }
@@ -3296,6 +3300,7 @@ export interface SandboxedRunArgs {
   readonly keyNested?: readonly string[]
   readonly upstreamOutputs?: readonly string[]
   readonly ownedOutputs?: readonly string[]
+  readonly sharedOutputs?: true
   readonly outputOwners?: ExecuteSandbox['outputOwners']
   readonly keyedFiles?: readonly InputFile[]
   readonly inputFiles?: () => Promise<readonly string[]>
@@ -3313,6 +3318,7 @@ type · `src/sandbox/types.ts`
 ```ts
 export interface SandboxedRunResult extends RunResult {
   violations: SandboxViolation[]
+  foreignOutputs?: readonly string[]
 }
 ```
 
@@ -3515,7 +3521,6 @@ export function renameDirAcross(from: string, to: string): void
 export function repoFacts(dir: string): RepoFacts | null
 export function repoRootOf(workspaceRoot: string, gitPrefix: string): string
 export function madeFolders(dirs: readonly string[]): MadeFolder[]
-export function namedOutputs(cwd: string, files: readonly string[]): string[]
 export const MOUNT_WILDCARDS = /[*?[\]]/
 export function absolutize(p: string, cwd?: string): string
 export function atOrUnder(p: string, dir: string): boolean
@@ -4704,7 +4709,10 @@ Write back what git holds for each file (absolute path → its index OID, as
 key that folded that OID promises. Throws when git cannot give them.
 
 ```ts
-export function writeIndexBlobs(files: ReadonlyMap<string, string>): void
+export function writeIndexBlobs(
+  files: ReadonlyMap<string, string>,
+  mayWrite: (abs: string) => boolean = () => true,
+): void
 ```
 
 ## `WriteReach`

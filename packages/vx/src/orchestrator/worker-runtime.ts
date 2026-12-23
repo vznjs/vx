@@ -17,7 +17,7 @@ import {
 import {
   commandWriteReach,
   dependencyReads,
-  namedOutputs,
+  namedTaskOutputs,
   sandboxRequestFor,
   sweepMadeFolders,
   type WriteReach,
@@ -144,7 +144,7 @@ export function workerRuntime(opts: {
         sandbox === undefined
           ? undefined
           : await sandboxRequestFor(
-              { projectDir, outputs: req.outputs.files },
+              { projectDir, outputs: namedTaskOutputs(projectDir, opts.root, req.outputs) },
               sandbox.config,
               opts.root,
               sandbox.keyed === undefined ? undefined : new Set(sandbox.keyed),
@@ -168,7 +168,7 @@ export function workerRuntime(opts: {
         },
         async sweep() {
           if (sb !== undefined)
-            sweepMadeFolders(sb.made, namedOutputs(projectDir, req.outputs.files))
+            sweepMadeFolders(sb.made, namedTaskOutputs(projectDir, opts.root, req.outputs))
         },
       }
     },

@@ -536,6 +536,7 @@ export function refusedWrites(
   laid?: ReadonlySet<string>, // the links a grant lays (`laidLinks`): a write through one is through no hidden link
   rootWrite?: { root; walls }, // `writeRoot`'s root and its walls: a write under a wall is refused, whatever binds the root
   unheld?: readonly string[], // the globs of `scratch` no bind holds: a write under one is refused, reported at once
+  stages?: readonly string[], // the folders a stage is bound over: a write under one is gone with it
 ): SandboxViolation[]
 // the writes refused past the wall, as paths: a failed task's hint
 export function refusedWritesOutside(violations, opts: { within; linked?; config; skip }): string[]
@@ -1490,8 +1491,16 @@ it) and goes with the staging. After the task, the host's
 directory takes what the task made, changed or removed in the staged one
 (`settleInto`), entry by entry. What the task left as `linkTree` laid it
 (same inode and time) is left alone, so a `git pull` or a save in that
-folder while the task runs stays (2026-12-23; a file saved in place first
-and then replaced looks like the task's own write, and comes back). The directory stays the
+folder while the task runs stays (2026-12-23). A file saved in place is one file for both, so that save
+counts as the task's: replaced after it, the saved one comes back, and
+one the task removed goes. What others put there meanwhile stays on disk,
+until a hit or a run clears the outputs, and out of the task's entry (`foreignOutputs`): saved, each later
+hit brought it back old (2026-12-23).
+Where another task writes in the folder
+too (`sharedOutputs`), files are copied, not linked: a link made and
+dropped moves the change time by which vx tells whose a file is, so a
+renamed page stayed after a hit and one task's entry held the other's
+files (2026-12-23). The directory stays the
 folder it was: after a rename a server standing in it, or a
 watcher of it, held the old, deleted one (2026-12-22). If the task removed
 it and made none, the host's goes too; a missing host directory gets the
@@ -2134,12 +2143,13 @@ node_modules`, `-> ../b`) is judged by its target the same way: bound
   `a.txt/x/*.js`) refuses the task with the grant and the file named; it
   was an internal error (X-81).
 - **A named output is gone when the command starts.** `outputs.files:
-['dist']` clears the folder itself, so one vx made for its grant goes in
+['dist']`, or one in `workspaceFiles` (`namedTaskOutputs`), clears the folder itself, so one vx made for its grant goes in
   the config as `startsWithout`: left out of the stage (`stagedOutputs`),
   or removed with its bind where a wider bind holds the task's directory
   (`withoutFolders`); seatbelt binds nothing, so there it is only
-  removed. `cp -r public dist` had landed in `dist/public`. One that is a
-  mount of its own (`build/site`) stays. `sweepMadeFolders` then takes
+  removed. `cp -r public dist` had landed in `dist/public`. One in
+  another folder (`build/site`, `../out/p`) is staged there, empty, by a
+  stage of its own (`stagedEverywhere`). `sweepMadeFolders` then takes
   back each the task left untouched, so a build that wrote nothing fails.
 - **The repository outside the workspace is walled.** A workspace below
   the git top-level, or in a linked git worktree, keeps
@@ -2183,7 +2193,11 @@ export interface MadeFolder {
   path: string
   mtimeMs: number // once all were made: a later one means the task wrote in it
 }
-export function namedOutputs(cwd: string, files: readonly string[]): string[] // `dist`, `dist/`: absolute
+export function namedTaskOutputs(
+  projectDir: string,
+  workspaceRoot: string,
+  outputs?: { files?; workspaceFiles? },
+): string[] // `dist`, `dist/`: absolute
 export function madeFolders(dirs: readonly string[]): MadeFolder[]
 export function sweepMadeFolders(made: readonly MadeFolder[], outputs: readonly string[]): void
 ```

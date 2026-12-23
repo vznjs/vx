@@ -128,11 +128,13 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   trackedRecords(root: string, files: readonly string[]): string | undefined
   noteGitlinks(workspaceRoot: string, gitlinks: Iterable<string>): void
   committedIn(dir: string): (abs: string) => boolean
+  broughtSince(abs: string): boolean
   enumeratedAtMs: number | undefined
   noteGitMarks(root: string): Promise<void> | undefined
   switchedSince(sinceMs: number, dir: string): boolean
   ignoredOutputs: ReadonlySet<string>
   outputLinks: readonly string[]
+  readerLinks: ReadonlyMap<string, string>
   noteNew(asked: string, file: string): void
   knownNew(asked: string): string | undefined
   underIgnoredOutput(rel: string): boolean
@@ -154,6 +156,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   markOutputsChanged(projectDir: string, relPaths: readonly string[]): void
   markWorkspaceOutputsChanged(workspaceRoot: string, relPaths: readonly string[]): void
   invalidateWorkspacePartition(dir?: string): void
+  forgetListingsOf(file: string, changedMs: number): void
   noteRootListed(atMs: number | undefined): void
   deleteReached(globs: readonly string[]): void
   filesDigest(projectDir: string, snapshot: readonly string[]): string | undefined
@@ -183,9 +186,12 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     staged: Map<string, string>,
     index: { file: string; stamp: string } | undefined,
     filtered: ReadonlySet<string> = new Set(),
+    indexMoved = false,
   ): void
   isFiltered(abs: string): boolean
   indexMoved(): boolean
+  indexBegunAfter(st: Stats): boolean
+  indexAtRest(): number | undefined
   cleanAtListing(abs: string): string | undefined
   noteClean(clean: (abs: string) => string | undefined): void
   oidsFor(projectDir: string): ReadonlyMap<string, string> | undefined
@@ -211,6 +217,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   lastListed(dir: string): { files: readonly string[]; atMs: number } | undefined
   judgesAsAt(dir: string, atMs: number): boolean
   override set(key: string, value: readonly string[]): this
+  droppedAtMs(dir: string): number
   override delete(key: string): boolean
   override clear(): void
 }
@@ -595,8 +602,6 @@ export function missingOutputs(sets: readonly OutputSet[]): string[]
 export function namedHead(p: string): string
 == function nameDir (src/sandbox/paths.ts)
 export function nameDir(dir: string): void
-== function namedOutputs (src/sandbox/made-folders.ts)
-export function namedOutputs(cwd: string, files: readonly string[]): string[]
 == function namedPath (src/sandbox/paths.ts)
 export function namedPath(grant: string): string | undefined
 == function namesDirectory (src/sandbox/paths.ts)
@@ -782,7 +787,10 @@ export function workerRuntime(opts: {
   readonly onServer?: (taskId: string, pid: number | undefined) => void
 }): WorkerRuntime
 == function writeIndexBlobs (src/cache/git-inputs.ts)
-export function writeIndexBlobs(files: ReadonlyMap<string, string>): void
+export function writeIndexBlobs(
+  files: ReadonlyMap<string, string>,
+  mayWrite: (abs: string) => boolean = () => true,
+): void
 == function xxh3hex (src/util/hash.ts)
 export function xxh3hex(input: string | Uint8Array, seed: bigint = 0n): string
 == type AbortedOutcome (src/graph/outcome.ts)
@@ -806,6 +814,7 @@ export interface AffectedChanges {
   wide?: boolean
   nested?: readonly string[]
   dirLinks?: ReadonlySet<string>
+  links?: readonly string[]
   dirLinksIn?: ReadonlyMap<string, ReadonlySet<string>>
   untrackedIn?: ReadonlyMap<string, ReadonlySet<string>>
   untracked?: ReadonlySet<string>
@@ -872,6 +881,7 @@ export interface ArtifactTask {
   readonly env?: Readonly<Record<string, string | undefined>>
   readonly secret?: readonly string[]
   readonly others?: ReadonlySet<string>
+  readonly foreign?: readonly string[] | undefined
   readonly keep?: boolean
   readonly copy?: string
 }
@@ -1272,6 +1282,7 @@ export interface ExecuteRequest {
     readonly files: readonly string[]
     readonly workspaceFiles: readonly string[]
     readonly nestedDirs?: readonly string[]
+    readonly shared?: true
   }
   readonly command: string
   readonly forwardArgs: readonly string[]
@@ -1292,6 +1303,7 @@ export interface ExecuteRequest {
 == type ExecuteResult (src/exec/executor.ts)
 export interface ExecuteResult extends RunResult {
   readonly violations: readonly SandboxViolation[]
+  readonly foreignOutputs?: readonly string[]
   readonly outputs?:
     | { kind: 'disk' }
     | { kind: 'deferred'; materialize: () => Promise<void> }
@@ -2659,6 +2671,7 @@ export interface SandboxedRunArgs {
   readonly keyNested?: readonly string[]
   readonly upstreamOutputs?: readonly string[]
   readonly ownedOutputs?: readonly string[]
+  readonly sharedOutputs?: true
   readonly outputOwners?: ExecuteSandbox['outputOwners']
   readonly keyedFiles?: readonly InputFile[]
   readonly inputFiles?: () => Promise<readonly string[]>
@@ -2670,6 +2683,7 @@ export interface SandboxedRunArgs {
 == type SandboxedRunResult (src/sandbox/types.ts)
 export interface SandboxedRunResult extends RunResult {
   violations: SandboxViolation[]
+  foreignOutputs?: readonly string[]
 }
 == type SandboxFix (src/graph/outcome.ts)
 export interface SandboxFix {

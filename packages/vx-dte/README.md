@@ -186,6 +186,8 @@ and `--memory` come from `cpu` and `memory`.
 
 - The container clones this checkout (mounted read-only) into its own
   filesystem, at its tracked files as they are, uncommitted changes too.
+- `HEAD` there is this checkout's own commit, so a task that reads the
+  commit id gets the real one.
 - It runs `prepare`, then the workspace's own
   `node_modules/.bin/vx dte worker`.
 - So the image needs Bun and git, and `prepare` installs vx.

@@ -76,6 +76,20 @@ it('two packages whose writers wait for each other’s build close no loop', () 
   expect(topoOrder(nodes)).toHaveLength(nodes.size)
 })
 
+it('a writer that declares a file for one build holds back its own only where asked', () => {
+  const nodes = graph(
+    ['a#build', DEFAULT_BUILD],
+    ['b#build', DEFAULT_BUILD],
+    ['a#gen', { ...EXEC, outputs: { files: [], workspaceFiles: ['packages/b/src/gen/**'] } }],
+    ['app#both', EXEC, ['a#build', 'a#gen', 'b#build']],
+    ['app#one', EXEC, ['a#build']],
+    ['app#other', EXEC, ['b#build']],
+  )
+  expect(ordered(nodes)).toEqual({ 'a#build (2)': ['a#gen'], 'b#build': ['a#gen'] })
+  expect(nodes.get('app#one')!.deps).toEqual(['a#build'])
+  expect(nodes.get('app#both')!.deps).toEqual(['a#build (2)', 'a#gen', 'b#build'])
+})
+
 it('a command that does not wait for the writer keeps the build as it was', () => {
   const nodes = graph(
     ['ui#build', DEFAULT_BUILD],
@@ -129,6 +143,61 @@ it.each([
     twins === undefined ? {} : { [twins[0] ?? 'ui#build']: ['ui#gen'] },
   )
   expect(nodes.get('shop#build')!.deps).toEqual(['ui#build'])
+})
+
+// Its test kept the result of the old client in the run that made the new one.
+it.each([
+  ['written to a tracked file', [], ['schema#gen']],
+  ['written to a file git ignores', ['packages/client/src/gen.ts'], undefined],
+])(
+  'a build waits for a generator in another package for every command: %s',
+  (_, ignored, order) => {
+    const nodes = graph(
+      ['client#build', DEFAULT_BUILD],
+      [
+        'schema#gen',
+        { ...GEN, outputs: { files: [], workspaceFiles: ['packages/client/src/gen.ts'] } },
+      ],
+      ['app#build', EXEC, ['client#build', 'schema#gen']],
+      ['app#test', EXEC, ['client#build']],
+    )
+    expect(ordered(nodes, new Set(ignored))).toEqual(
+      order === undefined ? {} : { 'client#build': order },
+    )
+    expect(nodes.get('app#test')!.deps).toEqual(['client#build'])
+  },
+)
+
+// A generator that takes the build's key while the other generator writes is
+// never saved, and neither is what comes after it.
+it('a writer waits for the writers of a build it waits for', () => {
+  const nodes = graph(
+    ['schema#build', DEFAULT_BUILD],
+    ['client#build', DEFAULT_BUILD, ['schema#build']],
+    ['schema#gen', GEN],
+    ['client#gen', GEN, ['schema#build']],
+    ['sdk#gen', GEN, ['client#build', 'client#gen']],
+    ['app#build', EXEC, ['client#build', 'client#gen', 'schema#build', 'schema#gen', 'sdk#gen']],
+  )
+  expect(ordered(nodes)).toEqual({ 'client#build': ['client#gen'], 'schema#build': ['schema#gen'] })
+  expect(waitsOf(nodes, 'client#gen')).toContain('schema#gen')
+  expect(topoOrder(nodes)).toHaveLength(nodes.size)
+})
+
+it('one of two writers that wait for each other’s build waits for the other', () => {
+  const nodes = graph(
+    ['a#build', DEFAULT_BUILD],
+    ['b#build', DEFAULT_BUILD],
+    ['a#gen', GEN, ['b#build']],
+    ['b#gen', GEN, ['a#build']],
+    ['app#build', EXEC, ['a#build', 'a#gen', 'b#build', 'b#gen']],
+  )
+  ordered(nodes)
+  expect(topoOrder(nodes)).toHaveLength(nodes.size)
+  const waiting = ['a#gen', 'b#gen'].filter((id) =>
+    [...waitsOf(nodes, id)].some((w) => w.endsWith('#gen')),
+  )
+  expect(waiting).toHaveLength(1)
 })
 
 it.each([undefined, 0])('no order of random writers closes a loop, twins %p', (twins) => {

@@ -51,6 +51,9 @@ import type { DepOrder, RunOrder, SentOrder, ToWorker, WiredResult } from '../sr
 import { snapshot } from '../src/tree.js'
 import { servedRelay } from './served-relay.js'
 
+// How long advice may take here, ms: its own 100 is up on a busy machine.
+const WHOLE = 60_000
+
 /** Run ids: random UUIDs, as the relay takes. */
 const R = '00000000-0000-4000-8000-000000000001'
 
@@ -2855,7 +2858,7 @@ it('advises the workers that would have run it best, from the same replay', asyn
     await w.finish('t2', 'k-t2', done)
     await Promise.all(runs)
     // Two one-core tasks: one small takes both; of any cores, the least is two.
-    const advice = h.o.advice(() => [], sizes)
+    const advice = h.o.advice(() => [], sizes, WHOLE)
     expect(advice.map((a) => [a.of, a.workers])).toEqual([
       ['declared', [{ count: 1, cores: 4, memoryBytes: 1e10, size: 'small' }]],
       ['any', [{ count: 1, cores: 2, memoryBytes: 5e9 }]],
@@ -2918,7 +2921,7 @@ it('works out ideal, perfect and advice from the workers that joined unasked', a
       .footer(
         () => h.o.idealMs(() => [], []),
         () => h.o.perfectMs(() => []),
-        () => h.o.advice(() => [], []),
+        () => h.o.advice(() => [], [], WHOLE),
       )
       .map(([, line]) => ui.inline(line, { enabled: false }))
     expect(rows.map((r) => /^(\w+) /.exec(r)?.[1]).filter((k) => k !== undefined)).toEqual(
@@ -2941,7 +2944,7 @@ it('says ideal is not worked out when no task on a worker ran to its end', async
       .footer(
         () => h.o.idealMs(() => [], []),
         () => h.o.perfectMs(() => []),
-        () => h.o.advice(() => [], []),
+        () => h.o.advice(() => [], [], WHOLE),
       )
       .map(([, line]) => ui.inline(line, { enabled: false }))
     expect(rows.filter((r) => r.startsWith('ideal'))).toEqual([
@@ -3255,7 +3258,7 @@ it("counts its ideal on the cores the run's workers had", async () => {
     const small = [{ name: 'small', max: 1, cpu: 2, memory: 16e9 }]
     expect(h.o.idealMs(() => [], small)! - h.o.perfectMs(() => [])!).toBeLessThan(300)
     // What to declare is said in the cores declared.
-    expect(h.o.advice(() => [], small)[0]!.workers).toMatchObject([{ count: 1, cores: 2 }])
+    expect(h.o.advice(() => [], small, WHOLE)[0]!.workers).toMatchObject([{ count: 1, cores: 2 }])
   } finally {
     await h.stop()
   }
@@ -9770,6 +9773,24 @@ it('runs a wide task on the narrow worker online when no wide one can start', as
     await h.stop()
   }
 }, 30_000)
+
+// Its entry holds the log alone: laid as whole, a task read a folder that was
+// never there, and passed.
+it('a file no cache took fails the task on this machine that reads it, with the reason', async () => {
+  const h = await harness(new Map([node('gen')]))
+  try {
+    const w = await h.worker(2)
+    const ran = h.o.execute({ ...h.req('gen'), download: 'deferred' } as ExecuteRequest)
+    await w.batches()
+    await w.finish('gen', 'k-gen', { exitCode: 0, unsent: 'dist/x links out of the workspace' })
+    const { exitCode, outputs } = await ran
+    expect([exitCode, outputs?.kind]).toEqual([0, 'deferred'])
+    const lay = (outputs as { materialize: () => Promise<void> }).materialize()
+    expect(await lay.catch((e: Error) => e.message)).toContain('dist/x links out of the workspace')
+  } finally {
+    await h.stop()
+  }
+})
 
 // The small one was let go while the task waited for a bigger: the run failed
 // at the last start that failed, and asked a small one in the same moment.

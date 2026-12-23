@@ -1496,7 +1496,9 @@ Skipped when:
 
 A committed output the task rewrites starts from what git holds, as on a
 clean checkout: a command that appends to it (`cat x >> out/log`) writes the
-same file every run, cached, uncached or under `--no-cache`. An edit of your
+same file every run, cached, uncached or under `--no-cache`. A whole folder of
+them that is gone (`rm -rf dist`) comes back first, as an incremental tool's
+committed state file calls it built. An edit of your
 own is never written over: the next runs start from it too. Two saves land
 where vx cannot tell yours from the command's, and what vx writes over is
 then kept under `.vx/cache/committed/replaced/`, and a line names it once a
@@ -1508,7 +1510,15 @@ run shows that the command leaves the file alone:
   first attempt found it. Where the last pass left the file alone, your
   edit is put back after the retry instead, and that result is not saved.
 
-A line saved in a file the command itself writes, while it runs, is not told
+A save in the moment before the command starts stays where it is: the
+command starts from it, and that result is not saved.
+
+A save or a `git pull` while the task waits its turn stays too. Where the
+cache holds the task's result, the task runs instead: that result was made
+beside the older file.
+
+A line saved in a file the command itself writes, while it runs or while an
+attempt that a retry follows fails, is not told
 from its work, and the next build writes over it. So the last five versions
 that vx wrote over of each such file are kept under
 `.vx/cache/committed/overwritten/`: look there for a lost line. After a run that was killed
@@ -1518,8 +1528,13 @@ that vx wrote over of each such file are kept under
 When git puts a committed output back while its command runs
 (`git checkout dist`, a stash or a reset in another terminal), the result is
 not saved: git's version is not what these sources make. Git's index tells
-which files git wrote. A command that runs `git add` itself looks the same,
-so the second time in a row for one key is saved.
+which files git wrote; `git status` beside a build is told apart by when the
+index changed. A command that runs `git add` itself looks much the
+same: it is told by git coming after the file, twice in a row for one key.
+
+Git may also bring another version while the command runs (a branch switch, a
+pull) and the command writes on top of it. That result is not saved, and the
+next build starts from the file as it lies.
 
 A directory of this user's that withholds its own write (a task's
 `chmod 555 dist/ro`, which a hit restores too) gets owner write for the
@@ -1627,6 +1642,11 @@ With the rule off, an edge fixes the order, and the dependant is
   takes that file away), and ignores everything else under the glob;
 - it is **never restore-tier**: it restores or runs after its upstream,
   by the edge.
+
+An upstream with `outputs.clean: false` keeps its own files and a cached
+dependant's. What only an uncached dependant's globs name goes before the
+upstream runs, so its entry never holds that task's files. A file it cannot
+place starts it clean.
 
 The upstream keeps strict ownership of its glob — a miss or a restore
 wipes the whole tree, the dependant's additions included, and the

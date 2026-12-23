@@ -64,6 +64,7 @@ import {
   UserError,
   xxh3hex,
   machineParallelism,
+  staticPrefix,
 } from '../util/index.js'
 import { VERSION } from '../version.js'
 import { outputsLeft } from './run-report.js'
@@ -1211,12 +1212,33 @@ function goneStarts(args: ComputeHashArgs): ReadonlyMap<string, string> | undefi
   const { projectDir, id } = args.node
   const root = args.workspaceRoot
   const mine = committedOutputOids(config, projectDir, root, gone, run.stagedOids, true)
+  // A whole output folder is gone and an incremental tool's state file is
+  // not (`rm -rf dist`): it writes only what it thinks changed, and the save held
+  // that part. No one deletes a page of theirs that way.
+  const wiped = wipedFolders(config, projectDir, root)
   const held = new Map(
     [...(mine ?? [])].filter(
-      ([abs]) => !run.isFiltered(abs) && heldStat(abs) === undefined && wroteLast(root, id, abs),
+      ([abs]) =>
+        !run.isFiltered(abs) &&
+        heldStat(abs) === undefined &&
+        (wiped.some((dir) => abs.startsWith(dir + path.sep)) || wroteLast(root, id, abs)),
     ),
   )
   return held.size > 0 ? held : undefined
+}
+
+/** The folders of a task's outputs that are gone whole. */
+export function wipedFolders(config: TaskConfig, projectDir: string, root: string): string[] {
+  const under = (globs: readonly string[] | undefined, base: string): string[] =>
+    (globs ?? [])
+      .filter((g) => !g.startsWith('!'))
+      .map(staticPrefix)
+      .filter((p) => p !== '' && p !== '.')
+      .map((p) => path.resolve(base, p))
+  return [
+    ...under(config.outputs?.files, projectDir),
+    ...under(config.outputs?.workspaceFiles, root),
+  ].filter((dir) => heldStat(dir) === undefined)
 }
 
 /** The key part of each of `files` a run or a restore here left: what its command starts from. */
@@ -1232,7 +1254,21 @@ export function heldStarts(
     // Asked now, not at the run's start: a task's write since is no proof.
     const st = heldStat(abs)
     if (st === undefined || !isFileOrLink(st)) continue
-    const id = `${relPosix(workspaceRoot, abs)}\0${identityOf(st)}`
+    const rel = relPosix(workspaceRoot, abs)
+    const id = `${rel}\0${identityOf(st)}`
+    // Put back since the run looked (`git stash pop`): its bytes may be the task's.
+    if (!proven.has(id) && seenOf.get(run)?.has(id) === false) {
+      seenOf.get(run)!.add(id)
+      const oid = run.stagedOids.get(abs)
+      if (oid !== undefined) {
+        const again = notedCommitted(
+          workspaceRoot,
+          [{ ino: st.ino, ctimeMs: st.ctimeMs, rel, oid }],
+          new Set(),
+        )
+        if (again.has(rel)) proven.set(id, again.get(rel))
+      }
+    }
     if (!proven.has(id)) continue
     const own = proven.get(id)
     if (own !== undefined) held.set(abs, own)
@@ -1301,9 +1337,11 @@ const layered = (base: ReadonlyMap<string, string>, over: ReadonlyMap<string, st
   new Layered(base, over)
 
 /** By identity, the start the task had: a user's edit (`OwnStart`), or undefined for git's. */
-type Folded = ReadonlyMap<string, string | undefined>
+type Folded = Map<string, string | undefined>
 
 const foldedOf = new WeakMap<GitFilesCache, Folded>()
+/** Each file `foldedIdentities` asked about, as it was then. */
+const seenOf = new WeakMap<GitFilesCache, Set<string>>()
 
 /**
  * The `rel\0ino:ctime` of each of the run's changed tracked files, as it first
@@ -1324,6 +1362,7 @@ function foldedIdentities(
     if (st !== undefined && isFileOrLink(st))
       probes.push({ ino: st.ino, ctimeMs: st.ctimeMs, rel: relPosix(workspaceRoot, abs), oid })
   }
+  seenOf.set(run, new Set(probes.map((p) => `${p.rel}\0${identityOf(p)}`)))
   const moved = new Set<string>()
   const noted = notedCommitted(workspaceRoot, probes, moved)
   const ids = new Map<string, string | undefined>()

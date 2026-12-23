@@ -49,7 +49,7 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
-const go = (signal?: AbortSignal) =>
+const go = (signal?: AbortSignal, downloadConcurrency?: number) =>
   run({
     cwd: root,
     tasks: ['build'],
@@ -57,6 +57,7 @@ const go = (signal?: AbortSignal) =>
     concurrency: 1,
     remoteCache: layer,
     ...(signal === undefined ? {} : { signal }),
+    ...(downloadConcurrency === undefined ? {} : { downloadConcurrency }),
   })
 /** `a` and `b` are the remote's, `own1` and `own2` were edited. */
 async function fresh(): Promise<void> {
@@ -68,6 +69,35 @@ async function fresh(): Promise<void> {
   for (const name of ['own1', 'own2'])
     await appendFile(path.join(root, 'packages', name, 'src/a'), '2\n')
 }
+
+// Each waiting task lent its place, up to 64 of them, whatever the setting said.
+it('no more wait for a download than the limit lets, beside the ones with a place', async () => {
+  const more = Array.from({ length: 12 }, (_, i) => `p${i}`)
+  for (const name of more)
+    await addProject(root, name, {
+      config: `export default { tasks: { build: {
+        exec: { command: 'cat src/a' }, inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true,
+      } } }`,
+      files: { 'src/a': '1\n' },
+    })
+  expect((await go()).ok).toBe(true)
+  let now = 0
+  let most = 0
+  slow = async () => {
+    most = Math.max(most, ++now)
+    await Bun.sleep(100)
+    now--
+  }
+  // The place itself, one lent, and four asked before their turn.
+  for (const limit of [undefined, 1]) {
+    await rm(path.join(root, '.vx/cache'), { recursive: true, force: true })
+    most = 0
+    const r = await go(undefined, limit)
+    expect(r.outcomes.map((o) => o.status)).toEqual(Array(16).fill('cache-hit-remote'))
+    if (limit === undefined) expect(most).toBeGreaterThan(8)
+    else expect(most).toBeLessThanOrEqual(6)
+  }
+})
 
 it('builds start while others wait for their downloads, one at a time still', async () => {
   await fresh()
@@ -85,12 +115,11 @@ it('builds start while others wait for their downloads, one at a time still', as
   const r = await go()
   expect(r.ok).toBe(true)
   expect(sawBuilds).toBe(true)
-  expect((await readFile(logFile, 'utf8')).trim().split('\n')).toEqual([
-    '+own1',
-    '-own1',
-    '+own2',
-    '-own2',
-  ])
+  // One after the other; which key was taken first says who began.
+  const [first, second] = (await readFile(logFile, 'utf8')).startsWith('+own1')
+    ? ['own1', 'own2']
+    : ['own2', 'own1']
+  expect(await readFile(logFile, 'utf8')).toBe(`+${first}\n-${first}\n+${second}\n-${second}\n`)
   expect(r.outcomes.map((o) => `${o.node.projectName} ${o.status}`).sort()).toEqual([
     'a cache-hit-remote',
     'b cache-hit-remote',

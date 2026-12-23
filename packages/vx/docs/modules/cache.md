@@ -333,6 +333,7 @@ export interface CacheKeyInput {
   upstreamIds?: ReadonlyMap<string, string> // (Tier 3) hash → upstream task id, capture-NAMING only (not folded)
   forwardArgs?: readonly string[] // CLI args after `--`
   fileHashes?: ReadonlyMap<string, string> // (v20) abs path → git blob OID; mapped paths skip hashFile
+  linked?: ReadonlyMap<string, string> // a linked input → what lies behind it, when the caller has read it
   pluginParts?: ReadonlyArray<readonly [name: string, value: string]> // `key` stage parts; folded as `plugin:<n>`
   platform?: string // the platform a task naming `exec.platforms` runs on; folded only when set
   // (Tier 3) Pure side-channel: when set, key() pushes each component
@@ -1371,6 +1372,11 @@ export function declaresInput(
   projectDir?: string, // the task's project, workspace-relative: its outputs.files a workspaceFiles glob reaches
 ): boolean
 
+/** The changed paths (workspace-relative) `declaresInput` can take through
+ *  these root-anchored globs: those at, under or above their fixed starts.
+ *  `--affected` asks each list of these alone. */
+export function underRootGlobs(rels: readonly string[], globs: readonly string[]): readonly string[]
+
 /** May `inputs.workspaceFiles` name a file under `dir` (workspace-relative)?
  *  By the positive entries' static prefixes. A changed nested repository is
  *  one path for all its files; `--affected` asks this of it. */
@@ -1455,6 +1461,7 @@ export interface InputListing {
   literals: readonly string[]
   holdsNone?: (rel: string) => boolean // no untracked path under this directory is an input (its own outputs, or a `!`)
   declared?: string // the `workspaceFiles` list, shared by each task with it and no root output
+  resolved?: readonly string[] // the files it resolved to, one array for those tasks
   git?:
     | Pick<
         GitFilesCache,
@@ -1647,6 +1654,12 @@ export function committedOutputOids(
 // `staged`'s paths in order, sorted once a map; those under `base` (ends in a
 // separator) only. A task asks for its own project's, never all of them.
 export function changedNames(map: ReadonlyMap<string, string>, base?: string): readonly string[]
+// The ones the fixed starts of output `patterns` below `root` can reach.
+export function changedUnder(
+  map: ReadonlyMap<string, string>,
+  root: string,
+  patterns: readonly string[],
+): readonly string[]
 
 // No clean removes a file git tracks (2026-10-14); `committedFiles`
 // answers from the run's enumeration, listing a dir it did not cover once.
@@ -2150,6 +2163,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   markWorkspaceOutputsChanged(workspaceRoot: string, relPaths: readonly string[]): void
   invalidateWorkspacePartition(dir?: string): void // after an uncached command in `dir`: the root's names stand for declarations reaching no such folder
   noteRootListed(atMs: number | undefined): void // when the root's listing began
+  forgetListingsOf(file: string, changedMs: number): void // drop each listing over a changed file; the root's stays when it began after the change
+  droppedAtMs(dir: string): number // when the project's listing was last dropped, or 0: a key taken since read its files anew
   deleteReached(globs: readonly string[]): void // the partition of each project root outputs may lie in; all of them behind a link
   clear(): void // every partition AND its OIDs and pending marks (a write that reached the workspace)
   oidsFor(projectDir: string): ReadonlyMap<string, string> | undefined // trusted index OIDs by path
@@ -2182,6 +2197,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   configValue(key: string): string | null | undefined // undefined: not read, ask git
   enumeratedAtMs: number | undefined // the enumeration's start: what `oidsFor` says is true as of then
   ignoredOutputs: ReadonlySet<string> // declared outputs (root-relative) git ignores whole, asked once per run (`orchestrator.md`)
+  readerLinks: ReadonlyMap<string, string> // each link a `workspaceFiles` reader may meet a dependency's outputs through, and what it names
   setIgnored(root: string, paths: readonly string[]): void // what `status --ignored=matching` named
   newFilesIgnored(dir: string): boolean // an ignored path lies under dir and git ignores a new file there (asked once per dir; a normalized dir under the root is relative as its rest, no path.relative; the first spawn asks every dir above an ignored path, up to 256; none for a dir `answerNewFilesIgnored` answered)
   answerNewFilesIgnored(dirs: readonly string[], ignored: (dir: string) => boolean): void // git's answer for root-relative dirs, asked beside the enumeration (`askIgnoredOutputs`); held until the next enumeration
@@ -2197,6 +2213,7 @@ export interface GitEnumeration {
   staged: Map<string, string> // path → index OID, for the tracked ones status named changed; folded into filesDigest
   filtered: ReadonlySet<string> // those of staged a checkout writes other bytes for than the blob's
   stagedIndex?: { file: string; stamp: string } // the index staged was read from, and its stamp
+  indexMoved: boolean // git wrote its index while it was listed
   flagged: readonly string[] // tracked paths git does not look at on disk (assume-unchanged, skip-worktree)
   dirty: boolean | null
   vars: string | null // `git var -l` output, read once for config lookups
@@ -2231,12 +2248,29 @@ export interface LazyGitEnumeration {
   readonly started: Promise<GitEnumeration> | undefined
 }
 export function lazyGitEnumeration(workspaceRoot: string): LazyGitEnumeration
+export function broughtByGit(
+  workspaceRoot: string,
+  was: ReadonlyMap<string, string>,
+  found: readonly string[],
+  moved: () => boolean, // whether HEAD went to other files (`switchedSince`): a commit of what lies there brings none
+): string | undefined // the first of these a commit that came in (a pull) changed, added or removed since `was` (path to index OID), or left in conflict
 export function indexOids(workspaceRoot: string, files: readonly string[]): Map<string, string> // what the index holds now for each absolute path, as stagedOid
+export function storedOids(files: readonly string[]): Map<string, string> // the blob OID `git add` would give each absolute path, through its filters
+export function writeBlobsTo(files: ReadonlyMap<string, string>, to: (abs: string) => string): void // any version git has of each, as writeIndexBlobs, into the file `to` names
+export function recordedByGit(
+  workspaceRoot: string,
+  files: Iterable<string>,
+): Promise<Map<string, { oid: string; written: string; ctimeMs: number }>> // the version the index holds of each, with the ctime and inode of the file as git last wrote it or found it to hold that version
+export function liesAsRecorded(abs: string, written: string): boolean // whether the file on disk is still the one `recordedByGit` names
+export function stagedOnly(workspaceRoot: string, files: Iterable<string>): Set<string> // the ones whose staged version is in no commit checked out: a `git add` put it there
 export function writtenByGit(
   workspaceRoot: string,
+  files: ReadonlyMap<string, readonly string[] | undefined>,
+): Promise<string | undefined> // the first of these (path to the index OIDs it had, undefined for any) that git itself put on disk, by the inode and ctime its index records
+export function writeIndexBlobs(
   files: ReadonlyMap<string, string>,
-): Promise<string | undefined> // the first of these (path to the index OID it had) that git itself put on disk, by the inode and ctime its index records
-export function writeIndexBlobs(files: ReadonlyMap<string, string>): void // what git holds for each (absolute path → stagedOid), through the checkout's filters, in place: a miss keyed by it starts there; throws when git cannot
+  mayWrite?: (abs: string) => boolean,
+): void // what git holds for each (absolute path → stagedOid), through the checkout's filters, in place: a miss keyed by it starts there; throws when git cannot; mayWrite, asked right before each write, leaves a file
 export function newFilesIgnoredIn(root: string, dirs: readonly string[]): Set<string> // which root-relative dirs git ignores a new file directly in, one check-ignore (`newFilesIgnored`'s probe)
 export function freshProbe(dir: string): string // the path that probe asks for dir: a new file directly in it
 export const MAX_SCOPED_PATHSPECS: number // 64: above it the walk is the whole tree

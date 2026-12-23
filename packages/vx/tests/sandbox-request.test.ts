@@ -18,6 +18,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import type { TaskNode } from '../src/graph/index.js'
+import { namedTaskOutputs } from '../src/sandbox/index.js'
 import { relPosix } from '../src/util/index.js'
 import {
   dependencyReads,
@@ -368,7 +369,7 @@ describe('a write grant is pre-created for the bind', () => {
   it('one an output names itself is told to the runtime; `dist/**` keeps it', async () => {
     const without = async (outputs: string[], write: string[]) => {
       const r = await sandboxRequestFor(
-        { projectDir: dir, outputs },
+        { projectDir: dir, outputs: namedTaskOutputs(dir, root, { files: outputs }) },
         { allow: { write } },
         root,
         undefined,
@@ -380,6 +381,7 @@ describe('a write grant is pre-created for the bind', () => {
     expect(await without(['./dist/'], ['dist/**'])).toEqual(['dist'])
     expect(await without(['dist/**'], ['dist/'])).toBeUndefined()
     expect(await without(['dist'], ['dist/a.js'])).toBeUndefined()
+    expect(await without(['{dist,es}'], ['dist/'])).toEqual(['dist'])
   })
 
   // `dist/.` lost its `/.` to the join and was bound as a file.

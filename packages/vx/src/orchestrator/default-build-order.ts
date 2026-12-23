@@ -36,6 +36,7 @@ function rootWrites(
   nodes: ReadonlyMap<string, TaskNode>,
   builds: ReadonlyMap<string, TaskNode>,
   workspaceRoot: string,
+  ignored: ReadonlySet<string>,
 ): (node: TaskNode) => readonly TaskNode[] {
   const byDir = new Map<string, TaskNode | undefined>()
   const dirs = new Map<string, TaskNode | undefined>()
@@ -57,7 +58,7 @@ function rootWrites(
   }
   return (node) =>
     (node.config.outputs?.workspaceFiles ?? []).flatMap((glob) => {
-      if (glob.startsWith('!')) return []
+      if (glob.startsWith('!') || ignored.has(glob)) return []
       let at = known.get(glob)
       if (at === undefined) known.set(glob, (at = of(glob)))
       return at
@@ -108,6 +109,51 @@ function unionBelow(
   return rows
 }
 
+/**
+ * The nodes that would wait for themselves were each to wait for what `more`
+ * names too, by loop (Tarjan's strongly connected components, no recursion).
+ */
+function loops(
+  order: readonly TaskNode[],
+  more: (id: string) => readonly string[],
+): Map<string, number> {
+  const depsOf = new Map(order.map((n) => [n.id, [...n.deps, ...more(n.id)]]))
+  const low = new Map<string, number>()
+  const open: string[] = []
+  const closed = new Set<string>()
+  const found = new Map<string, number>()
+  for (const { id: root } of order) {
+    if (low.has(root)) continue
+    const path: { id: string; at: number; next: number }[] = []
+    const enter = (id: string): void => {
+      path.push({ id, at: low.size, next: 0 })
+      low.set(id, low.size)
+      open.push(id)
+    }
+    enter(root)
+    while (path.length > 0) {
+      const { id, at, next } = path.at(-1)!
+      const dep = depsOf.get(id)![next]
+      if (dep !== undefined) {
+        path.at(-1)!.next++
+        if (!low.has(dep)) enter(dep)
+        else if (!closed.has(dep)) low.set(id, Math.min(low.get(id)!, low.get(dep)!))
+        continue
+      }
+      path.pop()
+      const up = path.at(-1)
+      if (up !== undefined) low.set(up.id, Math.min(low.get(up.id)!, low.get(id)!))
+      if (low.get(id) !== at) continue
+      const loop = open.splice(open.lastIndexOf(id))
+      for (const n of loop) {
+        closed.add(n)
+        if (loop.length > 1) found.set(n, at)
+      }
+    }
+  }
+  return found
+}
+
 /** 1,600 packages whose tests wait for `^build` and `^typecheck` asked for 40,000: 19 s of planning. */
 const MAX_TWINS = 500
 
@@ -143,25 +189,31 @@ export function orderDefaultBuilds(
   const depended = new Set<string>()
   for (const n of nodes.values()) for (const d of n.deps) depended.add(d)
   // Numbered past the builds: a bit each, whatever project they are of.
+  // One that declares a file for one build and only may write for another is two.
   const writers: TaskNode[] = []
-  const writes = new Map<TaskNode, ReadonlySet<TaskNode>>()
-  const declared = new Set<TaskNode>()
-  const rooted = rootWrites(nodes, builds, workspaceRoot)
+  const writes: ReadonlySet<TaskNode>[] = []
+  const declared: boolean[] = []
+  const write = (n: TaskNode, at: ReadonlySet<TaskNode>, declares: boolean): void => {
+    if (at.size === 0) return
+    writers.push(n)
+    writes.push(at)
+    declared.push(declares)
+  }
+  const rooted = rootWrites(nodes, builds, workspaceRoot, ignored)
   for (const n of nodes.values()) {
     if (!depended.has(n.id)) continue
     const at = new Set(n.config.exec === undefined ? [] : rooted(n))
     const own = builds.get(n.projectName)
-    const how = own === undefined ? undefined : writesProject(n, workspaceRoot, ignored)
-    if (how !== undefined) at.add(own!)
-    if (how === 'declared') declared.add(n)
-    if (at.size === 0) continue
-    writers.push(n)
-    writes.set(n, at)
+    const how =
+      own === undefined || at.has(own) ? undefined : writesProject(n, workspaceRoot, ignored)
+    if (how === 'declared') at.add(own!)
+    write(n, at, true)
+    if (how === 'may') write(n, new Set([own!]), false)
   }
   if (writers.length === 0) return
-  const written = [...new Set([...writes.values()].flatMap((at) => [...at]))]
+  const written = [...new Set(writes.flatMap((at) => [...at]))]
   const bitOf = new Map([...writers, ...written].map((n, i) => [n.id, i]))
-  const words = (bitOf.size + 31) >>> 5
+  const words = (writers.length + written.length + 31) >>> 5
 
   const order = topoOrder(nodes).map((id) => nodes.get(id)!)
   const below = unionBelow(
@@ -170,10 +222,14 @@ export function orderDefaultBuilds(
     () => true,
     (dep, rows) => [rows.get(dep), bitOf.get(dep)],
   )
+  // `bitOf` names the second of a task that is two writers.
+  const second = [...writers.keys()].filter((i) => i > 0 && writers[i] === writers[i - 1])
+  for (const row of new Set(below.values()))
+    for (const i of second) if (has(row, i)) add(row, i - 1)
   const writersOf = new Map<string, Bits>()
   for (const [i, w] of writers.entries()) {
     const under = below.get(w.id)
-    for (const build of writes.get(w)!) {
+    for (const build of writes[i]!) {
       // One that waits for the build has its own look at the files.
       if (under !== undefined && has(under, bitOf.get(build.id)!)) continue
       const own = writersOf.get(build.id) ?? new Uint32Array(words)
@@ -218,26 +274,38 @@ export function orderDefaultBuilds(
       if (at !== undefined) for (let i = 0; i < words; i++) forAll[i]! |= at[i]! & waits[i]!
     }
   }
-  for (const [i, w] of writers.entries()) if (!declared.has(w)) forAll[i >>> 5]! &= ~(1 << (i & 31))
-  // What a writer waits for keeps its own order: two that wait for each
-  // other's build would close a loop.
-  const before = new Set<string>()
+  for (const i of writers.keys()) if (declared[i] !== true) forAll[i >>> 5]! &= ~(1 << (i & 31))
   const shared = keyOf(forAll) !== ''
-  const stack = shared ? writers.flatMap((w) => w.deps) : []
-  while (stack.length > 0) {
-    const id = stack.pop()!
-    if (before.has(id)) continue
-    before.add(id)
-    stack.push(...nodes.get(id)!.deps)
+  // In a loop of writers that wait for each other's builds, a command waits
+  // for those before it in one fixed order; for the rest, by its own config.
+  const loopOf = shared
+    ? loops(order, (id) => {
+        const own = writersOf.get(id)
+        return own === undefined
+          ? []
+          : writers.filter((_, i) => has(own, i) && has(forAll, i)).map((w) => w.id)
+      })
+    : new Map<string, number>()
+  const place = new Map(loopOf.size === 0 ? [] : order.map((n, i) => [n.id, i]))
+  /** The shared writers `node` can wait for: none that waits for it. */
+  const sharedFor = (node: TaskNode): Bits => {
+    const loop = loopOf.get(node.id)
+    if (loop === undefined) return forAll
+    const bits = forAll.slice()
+    for (const [i, w] of writers.entries())
+      if (loopOf.get(w.id) === loop && place.get(w.id)! >= place.get(node.id)!)
+        bits[i >>> 5]! &= ~(1 << (i & 31))
+    return bits
   }
-  const ownAlone = (node: TaskNode): boolean => !shared || before.has(node.id) || writes.has(node)
   const waitsOf = (node: TaskNode): Bits => {
     const waits = below.get(node.id) ?? nothing
-    return ownAlone(node) ? waits : waits.map((w, i) => w | forAll[i]!)
+    if (!shared) return waits
+    const more = sharedFor(node)
+    return waits.map((w, i) => w | more[i]!)
   }
   const seen = new Set<string>()
   for (const node of commands) {
-    const deps = `${ownAlone(node)}\0${node.deps.join('\0')}`
+    const deps = `${loopOf.has(node.id) ? node.id : ''}\0${node.deps.join('\0')}`
     if (!seen.has(deps)) ask(node, waitsOf(node))
     seen.add(deps)
   }

@@ -44,7 +44,7 @@ it('a link swapped in before the stamps is never stamped current', async () => {
     const f1 = path.join(out, 'dist', 'f1.txt')
     rmSync(f1)
     symlinkSync('f0.txt', f1)
-    cache.memo.recordOutputStamps('stamp-link', out, root)
+    void cache.memo.recordOutputStamps('stamp-link', out, root)
     const rows = cache.memo.loadOutputFilesBatch(['stamp-link']).get('stamp-link') ?? []
     expect(readFileSync(f1, 'utf8')).toBe('v-f0\n')
     expect(cache.memo.isOutputsCurrent(out, rows)).toBe(false)

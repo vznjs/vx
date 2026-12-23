@@ -64,7 +64,7 @@ import {
   withFolderModes,
   widenedEntries,
   withLinkedWrites,
-  stagedOutputs,
+  stagedEverywhere,
   withoutFolders,
   stageableGrants,
 } from './binds.js'
@@ -271,7 +271,14 @@ function ownProxyVariables(define: Readonly<Record<string, string>> = {}): strin
 export async function wrapSandboxedCommand(
   args: Pick<
     SandboxedRunArgs,
-    'command' | 'cwd' | 'forwardArgs' | 'config' | 'env' | 'envDefine' | 'ownedOutputs'
+    | 'command'
+    | 'cwd'
+    | 'forwardArgs'
+    | 'config'
+    | 'env'
+    | 'envDefine'
+    | 'ownedOutputs'
+    | 'sharedOutputs'
   > &
     Pick<SandboxedRunArgs, 'baseAllowRead' | 'baseDenyRead'> & {
       /** Report the command's refused reads to descriptor TRACE_FD (Linux; `traceFor`). */
@@ -296,7 +303,7 @@ export async function wrapSandboxedCommand(
   /** Folders a read pattern had bound whole (`ReadViews.live`). */
   live: readonly string[]
   /** Moves the output directories staged for the task back (`stagedOutputs`): once, after it ends. */
-  unstage?: () => void
+  unstage?: () => string[]
   /** The write grants staged (`stagedOutputs`): the task may remove these, no other grant. */
   staged: readonly string[]
   /** The mandatory write denies under the write grants (`mandatoryDenyHits`). */
@@ -762,13 +769,14 @@ async function wrapIn(
   }
   if (process.platform === 'linux') wrapped = withFolderModes(wrapped)
   const without = startsWithout(args.config)
-  const staged = stagedOutputs(wrapped, {
+  const staged = stagedEverywhere(wrapped, {
     cwd: baselines.cwd,
     allowRead: filesystem.allowRead!,
     allowWrite: filesystem.allowWrite,
     granted: args.config.allowWrite,
     linked: args.config.linkedWrites,
     owned: args.ownedOutputs ?? [],
+    shared: args.sharedOutputs === true,
     without,
     tag,
   })
@@ -781,8 +789,8 @@ async function wrapIn(
       granted: args.config.allowWrite,
       linked: args.config.linkedWrites,
     })
-  if (staged !== undefined) wrapped = staged.wrapped
-  const unstaged = without.filter((d) => staged?.dirs.includes(d) !== true)
+  wrapped = staged.wrapped
+  const unstaged = without.filter((d) => !staged.dirs.includes(d))
   if (process.platform === 'linux' && unstaged.length > 0)
     wrapped = withoutFolders(wrapped, unstaged)
   try {
@@ -790,7 +798,7 @@ async function wrapIn(
     wrapped = collapseArgsProfile(wrapped, profile, argsProfileFile(tag))
   } catch (err) {
     try {
-      staged?.restore()
+      staged.restore?.()
     } catch {
       // The collapse's error says why the task did not run.
     }
@@ -807,8 +815,8 @@ async function wrapIn(
     scratch,
     held: globsHeld,
     live: viewed.live,
-    ...(staged === undefined ? {} : { unstage: staged.restore }),
-    staged: staged?.dirs ?? [],
+    ...(staged.restore === undefined ? {} : { unstage: staged.restore }),
+    staged: staged.dirs,
     kept,
     unmasked,
     ...(keptScan === undefined ? {} : { keptScan: { ...keptScan, hits: keptHits } }),
@@ -1428,6 +1436,7 @@ async function attemptDenials(
           laidLinks(args.config),
           args.config.rootWrite,
           scratch,
+          [...new Set(prepared.wrap.staged.map((d) => path.dirname(d)))],
         )
       : []
   const inGit = (p: string): boolean =>
@@ -1653,8 +1662,9 @@ async function runSandboxedOnce(args: SandboxedRunArgs): Promise<AttemptResult> 
     throw err
   }
   let unstaged: unknown
+  let theirs: string[] = []
   try {
-    prepared.wrap.unstage?.()
+    theirs = prepared.wrap.unstage?.() ?? []
   } catch (err) {
     unstaged = err
   }
@@ -1701,6 +1711,13 @@ async function runSandboxedOnce(args: SandboxedRunArgs): Promise<AttemptResult> 
     stdout: ended.stdout,
     stderr: ended.stderr,
     violations: denials.violations,
+    ...(theirs.length === 0
+      ? {}
+      : {
+          foreignOutputs: theirs.map((p) =>
+            path.resolve(args.cwd, path.relative(baselines.cwd, p)),
+          ),
+        }),
     ...(typeof proc.signalCode === 'string' ? { signal: proc.signalCode } : {}),
     ...(timeout.timedOut() ? { timedOut: true } : {}),
     ...(timeout.sigkilled() ? { killedAfterGrace: true } : {}),

@@ -31,7 +31,7 @@ it("stamps a save's outputs against the rows another process committed since", a
   try {
     await save(one, path.join(root, 'one'), 'one\n')
     await save(two, path.join(root, 'two'), 'second\n')
-    one.memo.recordOutputStamps('shared-key', path.join(root, 'one'), root)
+    void one.memo.recordOutputStamps('shared-key', path.join(root, 'one'), root)
     expect(one.memo.stampedRowsOf('shared-key')?.map((r) => [r.path, r.size])).toEqual([
       ['dist/a.txt', 'second\n'.length],
     ])
@@ -46,7 +46,7 @@ it('stamps a save its own rows when no other process committed', async () => {
   const one = new Cache(path.join(root, 'cache'), { read: true, write: true })
   try {
     await save(one, path.join(root, 'one'), 'one\n')
-    one.memo.recordOutputStamps('shared-key', path.join(root, 'one'), root)
+    void one.memo.recordOutputStamps('shared-key', path.join(root, 'one'), root)
     const rows = one.memo.stampedRowsOf('shared-key') ?? []
     expect(rows.map((r) => [r.path, r.size, r.ino !== undefined])).toEqual([
       ['dist/a.txt', 'one\n'.length, true],

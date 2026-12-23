@@ -5,6 +5,7 @@
 
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import {
+  appendFileSync,
   chmodSync,
   existsSync,
   lstatSync,
@@ -23,6 +24,7 @@ import {
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { atOrUnder } from '../src/sandbox/index.js'
 import { initSandbox, resetSandbox } from '@vzn/vx-sandbox/testing'
 import { resolveSandboxConfig } from '@vzn/vx-sandbox/testing'
 import { stagedOutputs } from '@vzn/vx-sandbox/testing'
@@ -187,6 +189,13 @@ describe.skipIf(process.platform !== 'linux')('staging an output directory', () 
   })
   it.skipIf(!userns)('leaves a folder with a bind inside it unstaged', () => {
     expect(stagedUnder('mount --bind "$3" "$0/assets" &&')).toBe('unstaged')
+  })
+
+  it.skipIf(!userns)('leaves a folder in a mounted parent unstaged', () => {
+    // Empty, it links nothing that would refuse to cross.
+    rmSync(path.join(dist(), '.mcp.json'))
+    const app = path.join(dir, 'app')
+    expect(stagedUnder(`mount --bind ${app} ${app} &&`)).toBe('unstaged')
   })
 
   // overlayfs moves no directory a lower layer holds (EXDEV): in a
@@ -380,14 +389,19 @@ describe.skipIf(process.platform !== 'linux')('staging an output directory', () 
     const s = laidOut()
     host(dist())
     task(staged(s))
-    s.restore()
+    const theirs = s.restore()
+    // What it says others added is what no save may take for the task's.
+    const added = (f: string) => theirs.some((t) => atOrUnder(path.join(dist(), f), t))
+    const page = (f: string) => existsSync(dist()) && f in tree(dist())
+    for (const f of ['c.md', 'guide/c.md', 'guide/new/c.md'].filter(page))
+      expect(added(f)).toBe(true)
+    for (const f of ['api.md', 'guide/new.md'].filter(page)) expect(added(f)).toBe(false)
     const want = Object.entries({ ...old, ...now }).filter(([, text]) => text !== '')
     expect(existsSync(dist()) ? tree(dist()) : {}).toEqual(Object.fromEntries(want))
   })
 
   // The last link gone, its inode is the next file's.
   it.each<[string, Edit]>([
-    ['written in place', (d) => writeFileSync(`${d}/api.md`, 'mine')],
     ['made anew', (d) => (rmSync(`${d}/api.md`), writeFileSync(`${d}/api.md`, 'mine'))],
     [
       'made anew by a rename',
@@ -404,6 +418,36 @@ describe.skipIf(process.platform !== 'linux')('staging an output directory', () 
     host(dist())
     s.restore()
     expect(tree(dist())).toEqual({ 'api.md': 'mine' })
+  })
+
+  // The task's own last write, not a person's: the file came back.
+  it.each<[string, Edit, Record<string, string>]>([
+    [
+      'written, then deleted',
+      (d) => (writeFileSync(`${d}/api.md`, 'x'), rmSync(`${d}/api.md`)),
+      {},
+    ],
+    [
+      'renamed, then written',
+      (d) => (renameSync(`${d}/api.md`, `${d}/api.old`), appendFileSync(`${d}/api.old`, '+')),
+      { 'api.old': 'old+' },
+    ],
+  ])('takes away a file the task %s', (_, task, made) => {
+    const s = laidOut()
+    task(staged(s))
+    s.restore()
+    const { 'api.md': _gone, ...rest } = old
+    expect(tree(dist())).toEqual({ ...rest, ...made })
+  })
+
+  // A copied link has a date of its own: the host's, older, looked written since.
+  it('takes away a link the task removed', async () => {
+    symlinkSync('api.md', path.join(dist(), 'current'))
+    await Bun.sleep(20)
+    const s = laidOut()
+    rmSync(path.join(staged(s), 'current'))
+    s.restore()
+    expect(tree(dist())).toEqual(old)
   })
 
   it('brings an empty folder the task put where a file was', () => {

@@ -582,7 +582,8 @@ function listedInPart(
   const globs: { head: string; segs: InstanceType<typeof Bun.Glob>[]; deep: boolean }[] = []
   for (const g of opts.granted) {
     const at = wildcardAt(g)
-    if (at === -1) {
+    // `app/[id]/x.ts`, a grant's match, is a name and no pattern.
+    if (at === -1 || statOrAbsent(g) !== undefined) {
       literal.push(toRealPath(g))
       continue
     }

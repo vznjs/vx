@@ -900,9 +900,7 @@ export async function upstreamInputsHeld(m: MissRun, check: KeyCheck): Promise<b
             : '')),
   )
   forgetUndeclaredWrites(args.node, args.run.gitFilesCache, 'project')
-  const files = args.run.gitFilesCache
-  if (files !== undefined)
-    for (const dir of [...files.keys()]) if (atOrUnder(moved.file, dir)) files.delete(dir)
+  args.run.gitFilesCache?.forgetListingsOf(moved.file, writtenBy(moved.file))
   // Its key folds one that no longer describes its bytes: nothing built on it saves either.
   check.unkeyed = true
   check.drifted = moved.file

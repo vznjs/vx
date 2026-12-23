@@ -49,4 +49,4 @@ export type {
 } from './types.js'
 import * as sandboxHost from './host.js'
 export { sandboxHost }
-export { type MadeFolder, namedOutputs, sweepMadeFolders } from './made-folders.js'
+export { type MadeFolder, namedTaskOutputs, sweepMadeFolders } from './made-folders.js'

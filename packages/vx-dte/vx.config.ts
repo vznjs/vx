@@ -22,6 +22,9 @@ const HEAVY = [
   'sim-theory',
   'docker',
   'seal',
+  // With them the rest ran past its 2 min (2026-12-23).
+  'worker-inputs',
+  'worker-keys',
 ]
 const rest = `$(ls tests/*.test.ts | grep -v ${HEAVY.map((f) => `-e /${f}.test.ts`).join(' ')})`
 

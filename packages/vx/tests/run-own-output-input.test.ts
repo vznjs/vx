@@ -15,10 +15,12 @@ let root: string
 beforeAll(async () => {
   root = await mkdtemp(path.join(os.tmpdir(), 'vx-own-output-'))
   await Bun.write(path.join(root, '.vx/workspace.mjs'), 'export default {}\n')
+  // `half` reaches the log well after the key: the line that starts the task
+  // may land before it on a busy machine.
   await writeFile(
     path.join(root, 'vx.config.mjs'),
     `export default { tasks: {
-      sum: { exec: { command: 'sleep 0.3; echo done > out.txt' }, inputs: { files: ['**'] }, outputs: { files: ['out.txt'] }, cache: true },
+      sum: { exec: { command: 'sleep 0.3; echo half; sleep 0.3; echo done > out.txt' }, inputs: { files: ['**'] }, outputs: { files: ['out.txt'] }, cache: true },
       list: { exec: { command: 'true' }, inputs: { files: ['**'] }, outputs: { files: [] }, cache: true },
     } }\n`,
   )

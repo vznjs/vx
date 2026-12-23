@@ -174,6 +174,49 @@ it(
 )
 
 it(
+  "an uncached later task's file of a deleted source stays gone from a kept folder",
+  async () => {
+    await setUp(`{ gen: ${task('js', "inputs: { files: ['src/**', 'inc.mjs'] },")},
+      build: { dependsOn: ['gen'],
+        exec: { command: 'echo x >> dist/index; while read p; do echo page > dist/$p.html; done < pages' },
+        inputs: { files: ['pages'] }, outputs: { files: ['dist/**'] }, cache: false } }`)
+    await writeFile(path.join(app, 'pages'), 'b0\n')
+    await run()
+    const two = (await stat(path.join(app, 'dist/two.js'))).ino
+    await src('one', 'v2')
+    await run()
+    expect(holds('index')).toBe('x')
+    // What it kept is kept still.
+    expect((await stat(path.join(app, 'dist/two.js'))).ino).toBe(two)
+    await writeFile(path.join(app, 'pages'), 'b1\n')
+    const all = ['b1.html', 'index', 'one.js', 'two.js']
+    await run()
+    expect(dist()).toEqual(all)
+    await fresh()
+    expect([dist(), holds('index')]).toEqual([all, 'x'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'an uncached later task that keeps its files writes them all once they were taken',
+  async () => {
+    await setUp(TWO.replace(/cache: true }\s*}$/, 'cache: false } }'))
+    await run()
+    await src('one', 'v2')
+    for (let i = 0; i < 2; i++) {
+      await run()
+      expect(dist()).toEqual(['one.d', 'one.js', 'two.d', 'two.js'])
+    }
+    await unlink(path.join(app, 'src/two'))
+    await run()
+    await fresh()
+    expect(dist()).toEqual(['one.d', 'one.js'])
+  },
+  TIMEOUT,
+)
+
+it(
   'a kept build put back after a library was edited reads as older than the edit',
   async () => {
     // A tool that goes by file times, over a source a task below keys.
@@ -219,6 +262,100 @@ it.skipIf(process.platform !== 'linux')(
     await src('two', 'v3')
     await run()
     expect(existsSync(path.join(app, 'dist/mark'))).toBe(true)
+  },
+  TIMEOUT,
+)
+
+// A banner, a minifier: the last task writes the kept task's files again.
+const BANNER = `for f in dist/*.js; do grep -q banner $f || echo banner >> $f; done; echo z > dist/z`
+const PLAIN = (more: string, command: string, cache = true): string =>
+  `{ ${more} exec: { command: ${JSON.stringify(command)} }, inputs: { files: ['inc.mjs'] },
+     outputs: { files: ['dist/**'] }, cache: ${cache} }`
+
+it(
+  'a file the kept task had no need to write again is not a later task’s leftover',
+  async () => {
+    await setUp(`{
+      js: ${task('js', "inputs: { files: ['src/**'] },")},
+      copy: ${PLAIN("dependsOn: ['js'],", 'mkdir -p dist; echo c > dist/c')},
+      build: ${PLAIN("dependsOn: ['copy'],", BANNER)},
+    }`)
+    await run()
+    await src('one', 'v2')
+    await run()
+    expect(dist()).toEqual(['c', 'one.js', 'two.js', 'z'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a file an uncached later task wrote again is still in the kept task’s entry',
+  async () => {
+    await setUp(`{
+      copy: ${PLAIN('', 'mkdir -p dist; echo c > dist/c')},
+      js: ${task('js', "dependsOn: ['copy'], inputs: { files: ['src/**'] },")},
+      build: ${PLAIN("dependsOn: ['js'],", BANNER, false)},
+    }`)
+    await run()
+    await src('one', 'v2')
+    await run()
+    expect(dist()).toEqual(['c', 'one.js', 'two.js', 'z'])
+    await fresh()
+    expect(dist()).toEqual(['c', 'one.js', 'two.js', 'z'])
+  },
+  TIMEOUT,
+)
+
+for (const [how, first] of [
+  ['with the hit', '1'],
+  ['with the build', '2'],
+] as const)
+  it(
+    `a page whose source is gone leaves ${how}, though a kept later task wrote it again`,
+    async () => {
+      await setUp(`{
+      copy: { cache: true, inputs: { files: ['first'] }, exec: { command: 'mkdir -p dist; echo c > dist/c' },
+        outputs: { files: ['dist/**'], clean: false } },
+      pages: { dependsOn: ['copy'], cache: true, inputs: { files: ['src/**'] },
+        exec: { command: 'for f in src/*; do cp $f dist/$(basename $f).js; done' }, outputs: { files: ['dist/**'] } },
+      build: { dependsOn: ['pages'], cache: true, inputs: { files: ['last'] },
+        exec: { command: ${JSON.stringify(BANNER)} }, outputs: { files: ['dist/**'], clean: false } },
+    }`)
+      const last = (text: string) => writeFile(path.join(app, 'last'), text)
+      await writeFile(path.join(app, 'first'), '1')
+      await last('1')
+      await run()
+      await src('new', 'v1')
+      await run()
+      await unlink(path.join(app, 'src/new'))
+      await writeFile(path.join(app, 'first'), first)
+      await last('2')
+      await run()
+      expect(dist()).toEqual(['c', 'one.js', 'two.js', 'z'])
+      await fresh()
+      expect(dist()).toEqual(['c', 'one.js', 'two.js', 'z'])
+    },
+    TIMEOUT,
+  )
+
+it(
+  'a later task that starts clean leaves the files a kept task found right',
+  async () => {
+    const last = `n=$(cat last); r=$(cat dist/.z 2>/dev/null); ${BANNER}; [ "$r" = "$n" ] || echo $n > dist/.z`
+    await setUp(`{
+      copy: ${PLAIN('', 'mkdir -p dist; echo c > dist/c')},
+      js: ${task('js', "dependsOn: ['copy'], inputs: { files: ['src/**'] },")},
+      build: { dependsOn: ['js'], cache: true, inputs: { files: ['last'] },
+        exec: { command: ${JSON.stringify(last)} }, outputs: { files: ['dist/**'], clean: false } },
+    }`)
+    for (const text of ['1', '2']) {
+      await writeFile(path.join(app, 'last'), text)
+      await run()
+    }
+    await unlink(path.join(app, 'src/two'))
+    await writeFile(path.join(app, 'last'), '3')
+    expect(await run()).not.toContain('not saved')
+    expect(dist()).toEqual(['.z', 'c', 'one.js', 'z'])
   },
   TIMEOUT,
 )

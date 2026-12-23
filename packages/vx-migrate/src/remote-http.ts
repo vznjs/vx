@@ -151,6 +151,39 @@ export function uploadDeadlineMs(timeoutMs: number, bytes: number): number {
   return Math.max(timeoutMs, Math.ceil((bytes * 1000) / (128 * 1024)))
 }
 
+/** Bytes of uploads on the line at once: 30 s of a 10 Mbit/s one. */
+const UPLOAD_BYTES = 32 * 1024 * 1024
+
+/**
+ * Uploads share one line, and each deadline runs from its send: 64 of 3 MB on a
+ * 40 Mbit/s line each took 38 s, so every one ran out of time. The rest wait
+ * their turn here, before their deadline starts. One bigger than the limit goes alone.
+ */
+export class UploadGate {
+  private onLine = 0
+  private readonly waiting: { bytes: number; go: () => void }[] = []
+
+  async through<T>(bytes: number, send: () => Promise<T>): Promise<T> {
+    if (this.waiting.length > 0 || !this.fits(bytes))
+      await new Promise<void>((go) => this.waiting.push({ bytes, go }))
+    else this.onLine += bytes
+    try {
+      return await send()
+    } finally {
+      this.onLine -= bytes
+      while (this.waiting.length > 0 && this.fits(this.waiting[0]!.bytes)) {
+        const next = this.waiting.shift()!
+        this.onLine += next.bytes
+        next.go()
+      }
+    }
+  }
+
+  private fits(bytes: number): boolean {
+    return this.onLine === 0 || this.onLine + bytes <= UPLOAD_BYTES
+  }
+}
+
 /** The longest delay a timer holds. */
 export const MAX_TIMER_MS = 2 ** 31 - 1
 
@@ -329,6 +362,67 @@ function retryAfterMs(res: Response): number | undefined {
   if (v === null) return undefined
   const ms = /^\d+$/.test(v.trim()) ? Number(v) * 1000 : Date.parse(v) - Date.now()
   return Number.isFinite(ms) ? Math.min(Math.max(ms, 0), MAX_RETRY_AFTER_MS) : undefined
+}
+
+/** How long a server only reached, not heard from yet, may take to start. */
+const START_MS = 10_000
+/** An unanswered request asks for a connection after this long. */
+const REACH_AFTER_MS = 1_000
+/** `timeoutMs: 0` is no deadline: core still needs a number. */
+const NO_DEADLINE_MS = 2 ** 31 - 1
+
+/**
+ * Whether the server is there, for core's `answerMs`: one that answered may take
+ * `timeoutMs`, one that only took a connection `START_MS`; one no connection
+ * reaches (a laptop off the VPN) keeps no task waiting on it.
+ */
+export class Reach {
+  private answered = false
+  private reached = false
+  private asking = false
+  constructor(
+    private readonly url: string,
+    private readonly timeoutMs: number,
+  ) {}
+
+  get answerMs(): number | undefined {
+    const own = this.timeoutMs === 0 ? NO_DEADLINE_MS : this.timeoutMs
+    if (this.answered) return own
+    return this.reached ? Math.min(START_MS, own) : undefined
+  }
+
+  /** `request`, whose answer, whatever it says, shows the server is there. */
+  async hear(request: () => Promise<Response>): Promise<Response> {
+    const unheard =
+      this.answered || this.reached ? undefined : setTimeout(() => this.connect(), REACH_AFTER_MS)
+    unheard?.unref()
+    try {
+      const res = await request()
+      this.answered = true
+      return res
+    } finally {
+      clearTimeout(unheard)
+    }
+  }
+
+  private connect(): void {
+    if (this.asking) return
+    this.asking = true
+    const { hostname, port, protocol } = new URL(this.url)
+    Bun.connect({
+      hostname: hostname.replace(/^\[|\]$/g, ''),
+      port: port === '' ? (protocol === 'https:' ? 443 : 80) : Number(port),
+      socket: {
+        data() {},
+        open: (socket) => {
+          this.reached = true
+          socket.end()
+        },
+      },
+    }).catch(() => {
+      // quiet: not there; the request itself says so when it ends
+    })
+  }
 }
 
 /**

@@ -79,6 +79,11 @@ export interface DeriveStableKeysArgs {
    * be trusted for a hit only (`earlyKeysLate`).
    */
   late?: ReadonlySet<string>
+  /**
+   * Keys to fetch under, not to restore ahead: a task that writes inside
+   * another's outputs counts too. Its key reads none of them.
+   */
+  fetchOnly?: boolean
   /** Tasks whose probes are answered for each alone (`ComputeHashArgs.probesAfterWrites`). */
   probesAfterWrites?: ReadonlySet<string>
 }
@@ -217,6 +222,85 @@ export function rootOutputLinks(
     if (path.isAbsolute(to)) out.add(relPosix((real ??= realpathSync(workspaceRoot)), abs))
   }
   return [...out].sort()
+}
+
+/**
+ * The links a reader of a dependency its key leaves out may read through,
+ * with what each names, workspace-relative: `shared/**` over `shared ->
+ * packages/lib/gen` reads what `lib` generates, by a name no output has.
+ */
+export function readerLinks(
+  nodes: ReadonlyMap<string, TaskNode>,
+  workspaceRoot: string,
+  tracked: readonly string[],
+  loose: readonly string[],
+): Map<string, string> {
+  const out = new Map<string, string>()
+  const heads = new Set<string>()
+  for (const n of nodes.values())
+    if (n.config.inputs?.tasks !== undefined || n.orderOnly !== undefined) {
+      const at = relPosix(workspaceRoot, n.projectDir)
+      for (const h of headsOf(n.config.inputs?.workspaceFiles)) heads.add(h)
+      for (const h of headsOf(n.config.inputs?.files))
+        heads.add(h === '' ? at : path.posix.join(at, h))
+    }
+  if (heads.size === 0) return out
+  const at = new Set<string>()
+  for (const h of heads) for (const f of [...foldersAbove(h), h]) if (f !== '') at.add(f)
+  for (const l of [...tracked, ...loose])
+    if (heads.has('') || foldersAbove(l).some((f) => heads.has(f))) at.add(l)
+  for (const l of at) {
+    let to: string
+    try {
+      to = readlinkSync(path.join(workspaceRoot, l))
+    } catch {
+      continue
+    }
+    const base = path.isAbsolute(to) ? realpathSync(workspaceRoot) : workspaceRoot
+    const target = relPosix(base, path.resolve(base, path.dirname(l), to))
+    out.set(l, target)
+    // A link to a link, or through one.
+    if (!target.startsWith('..')) for (const f of [...foldersAbove(target), target]) at.add(f)
+  }
+  return out
+}
+
+/** Per `readerLinks`, the links below each folder. */
+const linksBelow = new WeakMap<ReadonlyMap<string, string>, Map<string, string[]>>()
+
+/** `globs`, and each folder a positive one reads through a link of `links`. */
+export function throughReaderLinks(
+  globs: readonly string[],
+  links: ReadonlyMap<string, string> | undefined,
+): readonly string[] {
+  if (links === undefined || links.size === 0 || globs.length === 0) return globs
+  let below = linksBelow.get(links)
+  if (below === undefined) {
+    linksBelow.set(links, (below = new Map()))
+    for (const l of links.keys())
+      for (const f of ['', ...foldersAbove(l)]) {
+        const list = below.get(f)
+        if (list === undefined) below.set(f, [l])
+        else list.push(l)
+      }
+  }
+  const reached = new Set<string>()
+  // A target that is or holds a link itself is followed too.
+  const heads = headsOf(globs)
+  const reach = (at: string): void => {
+    if (reached.has(at)) return
+    reached.add(at)
+    // Links in a circle name ever longer paths.
+    if (heads.length < 100) heads.push(at)
+  }
+  for (const h of heads) {
+    for (const f of [...foldersAbove(h), h]) {
+      const to = links.get(f)
+      if (to !== undefined) reach(path.posix.join(to, h.slice(f.length + 1)))
+    }
+    for (const l of below.get(h) ?? []) reach(links.get(l)!)
+  }
+  return reached.size === 0 ? globs : [...globs, ...reached]
 }
 
 /**
@@ -483,6 +567,8 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
                 unfolded === undefined ? wide : wide === undefined ? unfolded : wide.or(unfolded),
               outputsOf,
               readableOf,
+              fetchOnly: args.fetchOnly,
+              links: args.gitFilesCache.readerLinks,
             },
           ))
       )
@@ -512,6 +598,8 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
           wide: unfolded === undefined ? wide : wide === undefined ? unfolded : wide.or(unfolded),
           outputsOf,
           readableOf,
+          fetchOnly: args.fetchOnly,
+          links: args.gitFilesCache.readerLinks,
         },
       )
     if (unstable) unstableById.add(id)
@@ -947,6 +1035,10 @@ export function dependsOnSiblingOutputs(
     outputsOf: ReadonlyMap<string, readonly string[]>
     /** The same less what git ignores whole: no key reads those. */
     readableOf?: ReadonlyMap<string, readonly string[]>
+    /** `DeriveStableKeysArgs.fetchOnly`. */
+    fetchOnly?: boolean | undefined
+    /** `readerLinks`. */
+    links?: ReadonlyMap<string, string> | undefined
   },
 ): boolean {
   const declared = node.config.inputs
@@ -972,7 +1064,7 @@ export function dependsOnSiblingOutputs(
     // docs/design/overlapping-outputs-2026-09.md). `outputsOf` holds this
     // task's own globs; set them aside once.
     const own = node.config.outputs?.files ?? []
-    if (own.length > 0) {
+    if (own.length > 0 && sameProject.fetchOnly !== true) {
       const others = [...outputs]
       for (const g of own) {
         const i = others.indexOf(g)
@@ -987,7 +1079,7 @@ export function dependsOnSiblingOutputs(
   // read by app), so a workspace-output producer upstream makes the key
   // preliminary, but for one whose folder is no task's (`rootOutputReach`).
   if (hasWsOutputUpstream) return true
-  const wsInputs = declared.workspaceFiles ?? []
+  const wsInputs = throughReaderLinks(declared.workspaceFiles ?? [], sameProject?.links)
   if (wsInputs.length > 0 && upstreamOutputProjects.size > 0) {
     // Without dirs, a workspace reader over any producer is preliminary; with
     // them, only one whose globs reach a producer's directory. Turbo-mapped

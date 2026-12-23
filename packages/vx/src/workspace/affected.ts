@@ -291,6 +291,8 @@ export interface AffectedChanges {
    * nested repository), workspace-relative: `declaresInput`'s `dirLink`.
    */
   dirLinks?: ReadonlySet<string>
+  /** Every link git tracks, and the ignored ones a task's inputs name, workspace-relative. */
+  links?: readonly string[]
   /**
    * Project → its changed paths a glob matches as a directory (its `dirLinks`
    * and the nested repositories in it), relative to the project's directory.
@@ -469,6 +471,7 @@ export async function affectedChanges(
     ...(claimedOwned.size > 0 ? { wholeBy: claimedOwned } : {}),
     ...(nestedDirs.length > 0 ? { nested: nestedDirs } : {}),
     ...(dirLinks.size > 0 ? { dirLinks } : {}),
+    ...(diff.links.length > 0 ? { links: diff.links } : {}),
     ...(dirLinksIn.size > 0 ? { dirLinksIn } : {}),
     ...(untrackedIn.size > 0 ? { untrackedIn } : {}),
     ...(untrackedSet.size > 0 ? { untracked: untrackedSet } : {}),
@@ -617,7 +620,7 @@ async function changedPaths(
       !lockedOnly.has(s) &&
       !isReviewCopy(s),
   )
-  const { dirLinks, behind } = await unseenChanges(
+  const { dirLinks, behind, links } = await unseenChanges(
     args,
     changed,
     diffed.links,
@@ -657,6 +660,7 @@ async function changedPaths(
     changed,
     dirLinks,
     behind,
+    links,
     nested,
     baseDependencies,
     loadClaims,
@@ -766,7 +770,7 @@ async function unseenChanges(
     dirLinkSet,
     new Set([...diffedLinks, ...untracked]),
   )
-  return { dirLinks, behind }
+  return { dirLinks, behind, links }
 }
 
 /** Before and after of each extra file a claimed lockfile names, by that lockfile. */

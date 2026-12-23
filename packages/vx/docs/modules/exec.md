@@ -635,7 +635,8 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   only of a task no dependant reads on this machine).
   `outputs` is the DECLARED output globs (`files` project-relative,
   `workspaceFiles` root-relative) — what an executor running elsewhere has
-  to bring back.
+  to bring back; `shared`: another task writes under them too, so the
+  files' change times must stay as they are.
 - `ExecuteSandbox` — `baseAllowRead`, `baseDenyRead`,
   `reportWithin` (the project: denials there are reported), `reportLinked`
   (the canonical directories of the linked workspace packages core
@@ -682,12 +683,14 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   hit would have matched; held in memory for the attempt and never
   persisted (`env`/`runtime` values may be secrets — `entry_inputs` stores
   digests only).
-- `ExecuteResult extends RunResult { violations; outputs?; changed?; outputsMissing?; outputsMissingFacts?; replayed?; deadServers?; where?; queuedMs? }` —
+- `ExecuteResult extends RunResult { violations; outputs?; changed?; outputsMissing?; outputsMissingFacts?; replayed?; deadServers?; where?; queuedMs?; foreignOutputs? }` —
   `outputs` is `{ kind: 'disk' }` or `{ kind: 'deferred'; materialize }`
   (outputs left remote, fetched only if a local consumer needs them), or,
   to a `trailing` request alone, `{ kind: 'trailing'; landed }`: on their
   way here; the run waits for `landed` before it ends, and a rejection
-  fails the run.
+  fails the run. `foreignOutputs` names what something else put under the
+  outputs while the command ran, where the executor can tell (a sandbox on
+  Linux): the save leaves it out.
   A `remote` executor checks the declared outputs where they were written
   (`missingOutputs`, core's rule) and returns the globs that matched
   nothing as `outputsMissing`: core fails the task naming them, as it

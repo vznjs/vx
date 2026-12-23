@@ -141,7 +141,8 @@ it.each([
     if (held !== '') for (const p of PACKAGES) await put(`packages/${p}/${held}`, 'x')
     // Packages run in a row, so the first one's answer is there for the rest.
     const { calls, text } = await run('', 'build', '--concurrency', '1')
-    expect(relists(calls).length).toBeLessThanOrEqual(1)
+    // The one file, and the root's listing after it.
+    expect(relists(calls).length).toBeLessThanOrEqual(2)
     expect(calls.filter((l) => l.includes('check-ignore')).length).toBeLessThanOrEqual(2)
     expect(text).not.toContain('not saved')
   },
@@ -355,6 +356,30 @@ it.each(['src/new.txt', 'src/sub/new.txt'])(
     const { calls, text } = await run('ls-files', 'build', '--concurrency=5')
     expect(text).toContain('5 not saved')
     expect(calls.filter((l) => / -- .*src/.test(l)).length).toBeLessThanOrEqual(1)
+  },
+  TIMEOUT,
+)
+
+// Each build behind the new file dropped the root's listing, and each one
+// saved before it came asked git of it alone.
+it(
+  'a file that appears in a shared folder during a run is asked about once',
+  async () => {
+    await packages(
+      (name, before) => `build: { exec: { command: '${
+        name === 'c' ? 'sleep 0.3; echo new > ../../shared/new.txt; ' : ''
+      }mkdir -p dist && cat ../../shared/* > dist/a.txt' },
+        dependsOn: ${JSON.stringify(name > 'c' ? before.slice(2).map((b) => `${b}#build`) : [])},
+        inputs: { files: ['src/**'], workspaceFiles: ['shared/*'] },
+        outputs: { files: ['dist/**'] }, cache: true }`,
+    )
+    await put('shared/old.txt', 'old')
+    await put('.gitignore', '.vx/cache\ndist\n')
+    gitInitCommit(root)
+    const { calls, text } = await run('ls-files', 'build')
+    expect(text).toContain('not saved')
+    // The one file, and the root's listing after it.
+    expect(relists(calls).length).toBeLessThanOrEqual(2)
   },
   TIMEOUT,
 )

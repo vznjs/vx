@@ -9,6 +9,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import { packArtifactBytes, packArtifactStream, planArtifact } from '../src/cache/archive.js'
 import { maySettle, seeBytes } from '../src/memo/share-bytes.js'
+import { OutputGuard } from '../src/orchestrator/attempt-outputs.js'
 import type { Logger } from '../src/report/index.js'
 import { run } from './helpers/orchestrator.js'
 import { addProject, gitInitCommit, makeWorkspace } from './helpers/workspace.js'
@@ -177,6 +178,40 @@ describe.skipIf(process.platform !== 'linux')('on an SMB share', () => {
     await rm(path.join(root, 'go'))
     await run({ cwd: root, tasks: ['build'], projects: ['app'], log })
     expect(await readFile(path.join(app, 'dist/o'), 'utf8')).toBe('a')
+  })
+
+  it.each([
+    ['is saved when only its times move', 'a', 'cache-hit'],
+    ['is not saved when its bytes do', 'edited', 'success'],
+  ])('a committed output judged as its command ended %s', async (_, bytes, again) => {
+    const app = await addProject(root, 'app', {
+      config: `export default { tasks: { build: { exec: { command: 'cat src/a > dist/o' },
+        inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'], clean: false }, cache: true } } }`,
+      files: { 'src/a': 'a', 'dist/o': 'old' },
+    })
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache\n')
+    gitInitCommit(root)
+    onShare()
+    const file = path.join(app, 'dist/o')
+    const { noteLeft } = OutputGuard.prototype
+    const judged = spyOn(OutputGuard.prototype, 'noteLeft').mockImplementation(async function (
+      this: OutputGuard,
+      passed: boolean,
+    ) {
+      await noteLeft.call(this, passed)
+      await writeFile(file, bytes)
+      const later = new Date(Date.now() + 1300)
+      await utimes(file, later, later)
+    })
+    const build = () => run({ cwd: root, tasks: ['build'], projects: ['app'], log })
+    try {
+      await build()
+      expect(judged).toHaveBeenCalledTimes(1)
+    } finally {
+      judged.mockRestore()
+    }
+    await writeFile(file, 'a')
+    expect((await build()).outcomes.map((o) => o.status)).toEqual([again as 'success'])
   })
 
   const chain = async (meanwhile: string): Promise<string[]> => {
