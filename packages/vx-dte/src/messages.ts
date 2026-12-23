@@ -146,6 +146,8 @@ export interface ServerOrder {
   command: string
   cwd: string
   env: Record<string, string>
+  /** Its `env.secret`: masked in the output the worker quotes. */
+  secret?: readonly string[]
   /** Its `env.define` sets PATH: the worker runs it as sent (`RunOrder.path`). */
   path?: true
   readyWhen?: string
@@ -212,6 +214,8 @@ export interface Load {
   readonly at?: number
   /** Each server it runs, its base as fitted (`server-fit.ts`): cores it uses with no dependant's work. */
   readonly servers?: Record<string, number>
+  /** Each server it runs, the most memory its process tree held there (bytes). */
+  readonly held?: Record<string, number>
   /** Each server it started, ms from its spawn to its first dependant's: what that task waited. */
   readonly starts?: Record<string, number>
 }
@@ -310,6 +314,11 @@ export const HOST_ENV = [
   'TMP',
   'PNPM_HOME',
   'COREPACK_HOME',
+  'RUSTUP_HOME',
+  'CARGO_HOME',
+  'GOPATH',
+  'GOMODCACHE',
+  'GOCACHE',
   'XDG_CONFIG_HOME',
   'XDG_DATA_HOME',
   'XDG_CACHE_HOME',

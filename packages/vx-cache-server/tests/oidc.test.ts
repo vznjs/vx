@@ -163,12 +163,41 @@ describe('CI OIDC tokens', () => {
   // workflow_run a pull request started carries main's ref while it may
   // check out the pull request's code: it wrote main's scope, so a fork's
   // code reached main's entries (#4570 dropped the event filter that
-  // kept it out).
-  it('an issue_comment or workflow_run token writes nothing', async () => {
-    for (const event_name of ['issue_comment', 'workflow_run']) {
+  // kept it out). So may any other event GitHub runs on the default branch.
+  it('a token of an event that may run other code than its ref writes nothing', async () => {
+    for (const event_name of [
+      'issue_comment',
+      'workflow_run',
+      'status',
+      'check_run',
+      'check_suite',
+      'discussion_comment',
+      'issues',
+      'repository_dispatch',
+      'an_event_of_tomorrow',
+    ]) {
       const token = await sign({ event_name, ref: 'refs/heads/main' })
       expect(await detail(await put(token, 'f9'))).toEqual([403, 'this request reads only'])
       expect(await status('f9')).toBe(404)
+    }
+  })
+
+  it('a token of an event that builds its ref writes it', async () => {
+    const events = [
+      'push',
+      'schedule',
+      'workflow_dispatch',
+      'release',
+      'create',
+      'deployment',
+      'deployment_status',
+      'pull_request_review',
+      'pull_request_review_comment',
+    ]
+    for (const [i, event_name] of events.entries()) {
+      const token = await sign({ event_name, ref: 'refs/heads/main' })
+      expect((await put(token, `e${i}`)).status).toBe(204)
+      expect(await status(`e${i}`)).toBe(200)
     }
   })
 

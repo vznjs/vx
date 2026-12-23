@@ -52,7 +52,7 @@ import {
   resolveCacheDir,
   resolveStoreRoot,
 } from '../workspace/index.js'
-import { expandHits, flakyTasks, type FlakyTask } from '../history/index.js'
+import { flakyTasks, type FlakyTask, keptHitsSince } from '../history/index.js'
 import type { VxPlugin } from './plugin.js'
 import { discoverProjects, loadProjects, loadWorkspacePlugins, lockReader } from './projects.js'
 import {
@@ -318,9 +318,16 @@ async function collectWorkspaceInfo(
     const cache = new Cache(cacheDir, undefined, undefined, undefined, 'inspect', storeRoot)
     try {
       indexStore = cache.storeDir
-      // The hit counts below read the `runs` of 24 hours: kept hits are written out first.
-      expandHits(indexDb(cache), { since: Date.now() - 48 * 60 * 60 * 1000 })
       stats = cache.stats()
+      // Those of 24 hours no reader has written out as `runs` yet: written here,
+      // 1,000 runs of 2,000 hits took 16 s and grew the index from 18 to 300 MB.
+      const kept = keptHitsSince(indexDb(cache), Date.now() - 24 * 60 * 60 * 1000)
+      stats = {
+        ...stats,
+        runCountLast24h: stats.runCountLast24h + kept.hits,
+        hitCountLast24h: stats.hitCountLast24h + kept.hits,
+        restoredCountLast24h: stats.restoredCountLast24h + kept.restored,
+      }
       orphans = await cache.orphanStats()
       try {
         flaky = flakyTasks(indexDb(cache))

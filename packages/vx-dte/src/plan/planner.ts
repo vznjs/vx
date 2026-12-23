@@ -265,6 +265,12 @@ export class Planner {
     if (w !== undefined) this.engine.joined(w, t)
   }
 
+  /** The cores the plan counts `task` for: an unmeasured one's are guessed, and no worker with fewer gets it. */
+  coresOf(task: string): number | undefined {
+    const i = this.ix.get(task)
+    return i === undefined ? undefined : this.engine.coresOf(i)
+  }
+
   /** Joined `worker`'s tasks have `cores` now: its machine's less what that spends besides, as measured. */
   resize(worker: string, cores: number, t: number): void {
     const w = this.workerIx.get(worker)

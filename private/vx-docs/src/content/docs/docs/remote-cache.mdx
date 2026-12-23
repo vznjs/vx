@@ -191,7 +191,7 @@ You need vx running on [CI](../ci/) and a Cloudflare account. To host it on Bun 
 | pull request #12 from `feat-x` | `PR #12`, then `feat-x`, then `main` | `PR #12` only |
 | merge queue into `main` | `main` | `main` |
 | `pull_request_target`, `workflow_run` from `feat-x` | `feat-x`, then `main`; never `PR #12`, since they run with your secrets | nothing |
-| `issue_comment` | `main` | nothing |
+| `issue_comment`, `check_run`, `repository_dispatch` and other events | `main` | nothing |
 | a laptop | nothing, unless the server sets `READ_ACCESS=public` | nothing |
 | another repository | refused | refused |
 

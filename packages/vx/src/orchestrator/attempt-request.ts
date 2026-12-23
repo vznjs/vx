@@ -53,6 +53,11 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
   const base: ExecuteRequest = {
     taskId: node.id,
     ...(m.attempt > 1 ? { attempt: m.attempt } : {}),
+    ...(!local &&
+    (m.attempt < policy.maxAttempts ||
+      (m.attempt === 1 && policy.retryCanFollow && args.run.knownFlaky?.(node, m.hash) === true))
+      ? { mayRetry: true as const }
+      : {}),
     workspaceRoot: args.run.workspaceRoot,
     command: exec.command,
     forwardArgs: own(policy.forwardArgs),

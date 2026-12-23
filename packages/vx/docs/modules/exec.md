@@ -700,12 +700,13 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   executor's own store. Core counts the task as a remote hit, so the look's
   few milliseconds never become its usual time.
   A `servers` executor names in `deadServers` each server of the request
-  that failed where it ran (`{ taskId, exitCode, began, notReady? }`): core fails
+  that failed where it ran (`{ taskId, exitCode, began, notReady?, output? }`): core fails
   that server's row, and with `began: false` (it died or never became
   ready before the command began) skips the task blocked by it and says
   why as a warning, as a server here skips its dependants; with `true`
   the task's own exit stands and neither it nor what builds on it is
-  saved, as when a server here dies under it.
+  saved, as when a server here dies under it. `output`, the end of what it
+  printed, is kept as that row's failed output (`vx last --log`).
   `spawnFailed: true` says the command never started (its 127 is the
   executor's, so no "command not found" line follows; A-41).
   `leftRunning: true` says a process the command left still ran when

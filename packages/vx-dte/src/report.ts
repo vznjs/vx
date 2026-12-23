@@ -53,12 +53,21 @@ export interface RecordedWorker {
   faulty: boolean
 }
 
+/** When an attempt of a task joined the queue, was sent, began and ended, and when its worker joined. */
+interface Attempt {
+  readonly queued: number
+  readonly sent: number
+  readonly began: number
+  readonly end: number
+  readonly joined: number
+}
+
 /** A worker that ran this many tasks or fewer names them in the summary. */
 const FEW = 2
 /** The unmeasured tasks the summary names; the rest it counts. */
 const NAMED = 40
-/** How long the advice's replays may hold the run's end, ms. */
-const ADVICE_MS = 2_000
+/** How long the advice's replays may hold the run's end, ms: past it, no advice. */
+const ADVICE_MS = 100
 /** The footer's label of each `WorkerAdvice`. */
 const ADVICE: Record<WorkerAdvice['of'], readonly [label: string, note: string]> = {
   declared: ['best', 'the fewest of its sizes'],
@@ -129,10 +138,10 @@ export class RunReport<W extends RecordedWorker> {
   >()
   /** Each uncached task made again for a dependant: from its ask to its end, each time. */
   protected readonly madeAgain = new Map<string, [number, number][]>()
-  /** Each task a worker ran: when it was first handed over, last joined the queue, was sent, began and ended, and when its worker joined. */
+  /** Each task a worker ran: when it was first handed over, its last attempt, and the failed ones before it, oldest first. */
   protected readonly timeline = new Map<
     string,
-    { first: number; queued: number; sent: number; began: number; end: number; joined: number }
+    Attempt & { readonly first: number; readonly before: readonly Attempt[] }
   >()
   /** Each time the run asked for workers: when, how many, for which work, ending when. */
   protected readonly asks: {
@@ -263,7 +272,9 @@ export class RunReport<W extends RecordedWorker> {
       for (const s of this.shapes(sizes)) {
         if (platform !== undefined && s.platform !== undefined && s.platform !== platform) continue
         const own = [...(ups.get(s.name) ?? [])].sort((a, b) => a - b)
-        for (let i = 0; i < s.max; i++) slots.push([own[i] ?? r.warm(platform), s.cpu])
+        // No more than one a task: a size may have no `max` (Infinity).
+        const most = Math.min(s.max, r.tasks.length)
+        for (let i = 0; i < most; i++) slots.push([own[i] ?? r.warm(platform), s.cpu])
       }
       if (slots.length === 0) continue
       slots.sort((a, b) => a[0] - b[0])
@@ -424,29 +435,36 @@ export class RunReport<W extends RecordedWorker> {
     for (const seen = new Set<string>(); id !== undefined && !seen.has(id);) {
       seen.add(id)
       const l = this.timeline.get(id)!
-      const earliest = Math.max(l.queued, this.startedAt + r.from + r.warm(platform.get(id)))
-      const lost = Math.max(0, l.sent - earliest)
-      // Its own worker joining, and any other asked for its platform: the
-      // room it waited for was theirs to bring (main 7fc6691: six workers
-      // queued 58-216 s at GitHub read as 231.6 s waiting for room).
-      const late: [number, number][] = [[earliest, l.joined]]
-      for (const [w, { at, declared }] of this.spawnedAt)
-        if (declared.platform === undefined || declared.platform === platform.get(id))
-          late.push([
-            at + r.warm(platform.get(id)),
-            // let go by the plan, no longer
-            joinedAt.get(w) ?? this.cancelledAt.get(w) ?? until,
-          ])
-      const joining = covered(late, earliest, l.sent)
-      const again = covered(
-        (deps.get(id) ?? []).flatMap((d) => this.madeAgain.get(d) ?? []),
-        earliest,
-        l.sent,
-      )
-      out.joining += joining
-      out.again += Math.min(again, lost - joining)
-      out.room += Math.max(0, lost - joining - again)
-      out.sending += l.began - l.sent
+      const attempts = [...l.before, l]
+      // Handed over and lost with its worker before any attempt ended.
+      out.failed += attempts[0]!.queued - l.first
+      for (const [k, of] of attempts.entries()) {
+        const earliest = Math.max(of.queued, this.startedAt + r.from + r.warm(platform.get(id)))
+        const lost = Math.max(0, of.sent - earliest)
+        // Its own worker joining, and any other asked for its platform: the
+        // room it waited for was theirs to bring (main 7fc6691: six workers
+        // queued 58-216 s at GitHub read as 231.6 s waiting for room).
+        const late: [number, number][] = [[earliest, of.joined]]
+        for (const [w, { at, declared }] of this.spawnedAt)
+          if (declared.platform === undefined || declared.platform === platform.get(id))
+            late.push([
+              at + r.warm(platform.get(id)),
+              // let go by the plan, no longer
+              joinedAt.get(w) ?? this.cancelledAt.get(w) ?? until,
+            ])
+        const joining = covered(late, earliest, of.sent)
+        const again = covered(
+          (deps.get(id) ?? []).flatMap((d) => this.madeAgain.get(d) ?? []),
+          earliest,
+          of.sent,
+        )
+        out.joining += joining
+        out.again += Math.min(again, lost - joining)
+        out.room += Math.max(0, lost - joining - again)
+        out.sending += of.began - of.sent
+        const after = attempts[k + 1]
+        if (after !== undefined) out.failed += Math.max(0, after.queued - of.began)
+      }
       let next: string | undefined
       for (const d of deps.get(id) ?? []) {
         const e = this.timeline.get(d)?.end
@@ -456,7 +474,6 @@ export class RunReport<W extends RecordedWorker> {
       // machine (main f04866b: 4.4 s of 6.0 s past the ideal, and no part
       // named it).
       if (next !== undefined) out.home += Math.max(0, l.first - this.timeline.get(next)!.end)
-      out.failed += l.queued - l.first
       id = next
     }
     return out
@@ -473,14 +490,13 @@ export class RunReport<W extends RecordedWorker> {
     sizes: readonly Size[],
     budgetMs = ADVICE_MS,
   ): WorkerAdvice[] {
-    // The footer and the summary each ask once the run ended: played once.
-    if (this.ended && this.advised !== undefined) return this.advised
-    const out = this.advise(depsOf, sizes, budgetMs)
-    if (this.ended) this.advised = out
-    return out
+    // The summary and the footer each ask once every task is over: played once.
+    if (this.advised?.ran !== this.took.size)
+      this.advised = { ran: this.took.size, advice: this.advise(depsOf, sizes, budgetMs) }
+    return this.advised.advice
   }
 
-  private advised: WorkerAdvice[] | undefined
+  private advised: { ran: number; advice: WorkerAdvice[] } | undefined
 
   /**
    * `sizes`, or with none (workers that join on their own) the shapes that
@@ -508,8 +524,6 @@ export class RunReport<W extends RecordedWorker> {
     }
     return [...by.values()]
   }
-  /** The advice's replays ran past their budget: it was not worked out. */
-  private adviceCut = false
 
   private advise(
     depsOf: (id: string) => readonly string[],
@@ -524,8 +538,7 @@ export class RunReport<W extends RecordedWorker> {
     // cut short reads as no better, so what finished is not exact either.
     const deadline = Date.now() + budgetMs
     const a = advise(r.tasks, shapes, r.warm, playAside(r.tasks, r.warm, deadline))
-    this.adviceCut = Date.now() >= deadline
-    if (this.adviceCut) return []
+    if (Date.now() >= deadline) return []
     const wire = (of: WorkerAdvice['of'], f: Fleets | undefined): WorkerAdvice[] =>
       f === undefined
         ? []
@@ -845,16 +858,6 @@ export class RunReport<W extends RecordedWorker> {
                   ),
                 ] as [string, ui.Inline],
             ),
-            ...(advice !== undefined && this.adviceCut
-              ? [
-                  [
-                    '',
-                    ui.dim(
-                      `${'best'.padEnd(width)}  not worked out: replaying the run on each fleet took past its ${ADVICE_MS / 1000}s`,
-                    ),
-                  ] as [string, ui.Inline],
-                ]
-              : []),
             ...(this.unmeasured.length === 0
               ? []
               : [
