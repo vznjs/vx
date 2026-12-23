@@ -21,6 +21,7 @@ import {
   stampCommitted,
   stampOutputs,
   stampWorkspaceOutputs,
+  doubtedSinceBoot,
   taskEntryHashes,
   writeIndexBlobs,
 } from '../cache/index.js'
@@ -182,7 +183,8 @@ export class OutputGuard {
         attempt === 1 &&
         !leftHalfWay(args) &&
         !(await this.halfGone()) &&
-        !(await this.unknownFound())
+        !(await this.unknownFound()) &&
+        !(await this.cutShort())
       )
     this.committedKept = []
     if (attempt > 1) this.putBackFound()
@@ -376,6 +378,20 @@ export class OutputGuard {
       (await this.outputsNow()).some(unknown(this.cleanArgs.committed)) ||
       (await this.wsOutputsNow()).some(unknown(this.wsCleanArgs.committed))
     )
+  }
+
+  /**
+   * Whether the machine stopped (a power cut) in the minute after some of these
+   * files were written: they may be empty, dated as built, and a tool that
+   * goes by dates kept them.
+   */
+  private async cutShort(): Promise<boolean> {
+    const doubted = doubtedSinceBoot(this.args.run.cache)
+    if (doubted === undefined) return false
+    return [...(await this.outputsNow()), ...(await this.wsOutputsNow())].some((f) => {
+      const st = lstatOrAbsent(f)
+      return st !== undefined && doubted(st.ctimeMs)
+    })
   }
 
   private outputsNow(): Promise<string[]> | [] {
@@ -618,7 +634,14 @@ export class OutputGuard {
     const { args, cleanArgs, wsCleanArgs } = this
     const { node, run } = args
     const { outputs, wsOutputs, keepOutputs } = this.policy
-    if (keepOutputs && !leftHalfWay(args) && !additionsTaken(args) && !this.partGone()) return
+    if (
+      keepOutputs &&
+      !leftHalfWay(args) &&
+      !additionsTaken(args) &&
+      !this.partGone() &&
+      !(await this.cutShort())
+    )
+      return
     const upstreams = upstreamOwns(args)
     if (upstreams === undefined) return
     // The globs of one that ran name this task's files too: those lie as an

@@ -3325,6 +3325,7 @@ A `vx watch` cycle holding the lock reads `a vx watch cycle (pid N)`, a clean `a
 - A clean started by a task of that run is refused instead: the run holds the lock until the task ends.
 - A run in another checkout takes no lock of this one's, but holds the shared store open until it ends.
 - The clean waits for every process holding the store: `[vx] waiting for another vx process using the cache store <dir> to finish…`.
+- Runs in its own checkout go on while it waits.
 - A cache folder with no store (`--cache-dir`, `cache.dir`, `VX_CACHE_DIR`) may be another workspace's too.
 - Each run on it holds it shared, from before its cache opens to its end, and the clean waits for those runs.
 - That wait says `[vx] waiting for another vx process using the cache directory <dir> to finish…`.

@@ -43,10 +43,17 @@ export function distrustLastBoot(
   if (metas.length === 0) return
   const damaged = metas.includes('store_meta') ? damagedTrees(db, treeOf) : []
   // A writer holding the index is another vx, which did this at its own open.
+  const openedMs = Date.now()
   db.exec('PRAGMA busy_timeout = 0')
   try {
     db.transaction(() => {
       if (metas.includes('main.schema_meta')) {
+        // A new index knows of no boot before.
+        if (last.index !== undefined)
+          db.prepare(
+            `INSERT OR REPLACE INTO main.schema_meta(key, value)
+           SELECT 'cut', printf('%d %d', coalesce(max(ctime_ms), ?1) - ${UNFLUSHED_MS}, ?1) FROM main.output_stamps`,
+          ).run(openedMs)
         for (const table of ['output_stamps', 'file_hashes'])
           db.exec(
             `DELETE FROM main.${table} WHERE ctime_ms > (SELECT max(ctime_ms) FROM main.${table}) - ${UNFLUSHED_MS}`,
@@ -64,6 +71,19 @@ export function distrustLastBoot(
   } finally {
     db.exec(`PRAGMA busy_timeout = ${busyTimeoutMs}`)
   }
+}
+
+/**
+ * When a file must have been written for its bytes to be in doubt since the
+ * last boot: from the minute before the newest stamp to the first open after.
+ */
+export function cutWindow(db: Database): readonly [fromMs: number, toMs: number] | undefined {
+  const row = db.query("SELECT value FROM main.schema_meta WHERE key = 'cut'").get() as {
+    value: string
+  } | null
+  if (row === null) return undefined
+  const [from, to] = row.value.split(' ').map(Number)
+  return [from!, to!]
 }
 
 /** The keys saved in the last minute whose tree holds a file with a hole. */

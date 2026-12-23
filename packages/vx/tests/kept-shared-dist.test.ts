@@ -2,8 +2,9 @@
 // they are not what its record says (stopped half way, taken by another task's
 // restore, a later task's), the next build starts clean, or its save would hold
 // a mix for every machine.
+import { Database } from 'bun:sqlite'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { mkdir, rm, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, rm, stat, unlink, utimes, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, expect, it } from 'bun:test'
 import { vx } from './helpers/vx.js'
@@ -173,6 +174,31 @@ it(
     await second
     await run()
     expect(holds('o')).toBe('v3')
+  },
+  TIMEOUT,
+)
+
+// A power cut keeps a new file's size and date and can lose its bytes: a tool
+// that goes by dates took the empty files for built, and they were saved.
+it.skipIf(process.platform !== 'linux')(
+  'the first build after a power cut starts clean, later ones go on',
+  async () => {
+    await setUp(BUILD)
+    await run()
+    const one = path.join(app, 'dist/one.js')
+    const { mtime } = await stat(one)
+    await writeFile(one, '\0\0\0')
+    await utimes(one, mtime, mtime)
+    const db = new Database(path.join(root, '.vx/cache/cache.db'))
+    db.exec("UPDATE schema_meta SET value = 'another' WHERE key = 'boot'")
+    db.close()
+    await src('two', 'v2')
+    await run()
+    expect([holds('one.js'), holds('two.js')]).toEqual(['v1', 'v2'])
+    await writeFile(path.join(app, 'dist/mark'), '')
+    await src('two', 'v3')
+    await run()
+    expect(existsSync(path.join(app, 'dist/mark'))).toBe(true)
   },
   TIMEOUT,
 )

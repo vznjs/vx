@@ -109,12 +109,25 @@ export class FingerprintWatch {
     return this.movedExtrasBut(() => false)
   }
 
-  /** `movedExtras`, with what one of the run's own commands wrote judged by its bytes. */
+  /**
+   * `movedExtras`, with what one of the run's own commands wrote judged by its
+   * bytes. `switched`: git moved to other files since, so a claimed file
+   * written since moved as well, whatever it holds now.
+   */
   async movedExtrasBut(
     spared: (abs: string, ctimeMs: number) => boolean,
+    switched = false,
   ): Promise<readonly string[] | undefined> {
     if (this.movedFiles !== undefined) return undefined
     const moved: string[] = []
+    // Put back too: another branch checked out, installed, and this one again.
+    // Without the switch, an install that rewrites its lockfile as it was.
+    if (switched)
+      for (const f of this.names) {
+        const abs = path.join(this.workspaceRoot, f)
+        const st = this.read.has(f) ? statOrAbsent(abs) : undefined
+        if (st !== undefined && this.since(st.ctimeMs) && !spared(abs, st.ctimeMs)) moved.push(f)
+      }
     for (const [rel, hash] of this.extras) {
       const abs = path.resolve(this.workspaceRoot, rel)
       let st

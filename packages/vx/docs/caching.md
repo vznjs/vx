@@ -1266,7 +1266,8 @@ that hit restored the old install's bytes. One rewritten by a writer
 outside the run (`bun install` in another terminal) is caught at the
 run's end: every entry the run saved is dropped, since any command may
 have read the new install. So is a file the lockfile names but does not
-pin (a patch) edited and installed during the run.
+pin (a patch) edited and installed during the run, and a lockfile put
+back by a switch of branch and back, with an install between.
 
 A miss that ran here and saves **nothing** — it failed, the cache
 policy writes nothing (`--cache-policy=local:r,remote:r`), it built on a
@@ -2145,7 +2146,8 @@ reached the disk (ext4 keeps the two apart). So on Linux the first run after
 another boot drops the entries of the minute before the newest save that hold
 such a file (`SEEK_HOLE` tells, nothing is read), and the output stamps and
 file hashes of that minute: those outputs are restored once, not called up to
-date. A tree no row names
+date, and a task that keeps its outputs (`outputs.clean: false`) starts clean once where one was
+written then. A tree no row names
 is an orphan the sweep reaps; only the archive form is adopted back
 after a `SCHEMA_VERSION` reset, as a tree's stdout lives in its row.
 

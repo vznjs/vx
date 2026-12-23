@@ -37,6 +37,7 @@ export {
   hashFilesOf,
   type SchemaReset,
   storedLog,
+  doubtedSinceBoot,
   taskEntryHashes,
   vxCacheEntries,
   makeIgnoredCacheDir,

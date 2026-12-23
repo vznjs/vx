@@ -33,6 +33,7 @@ import { LocalMemo, type RemoteHits, type StoreMemo } from '../memo/index.js'
 import { MAX_DECOMPRESSED_ARTIFACT_BYTES } from './zstd.js'
 import { foldKey } from './key-fold.js'
 import { behindLink } from './linked-inputs.js'
+import { cutWindow } from './last-boot.js'
 import { WalCheckpointer } from './checkpointer.js'
 import * as lookup from './lookup.js'
 import * as restoring from './restore.js'
@@ -120,6 +121,20 @@ export async function hashFilesOf(
 /** Core's own memo, its `hashFile` not replaced since (a test's double). */
 function ownHasher(memo: TaskMemo): memo is LocalMemo {
   return memo instanceof LocalMemo && memo.hashFile === LocalMemo.prototype.hashFile
+}
+
+/**
+ * Whether a file written at `ctimeMs` may have lost its bytes to a stop of the
+ * machine (`last-boot.ts`); undefined where none is known.
+ */
+export function doubtedSinceBoot(layer: CacheLayer): ((ctimeMs: number) => boolean) | undefined {
+  const local = layer instanceof Cache ? layer : (layer as { local?: unknown }).local
+  if (!(local instanceof Cache)) return undefined
+  const ix = storeIndexOf(local)
+  const cut = guard(ix, () => cutWindow(ix.db))
+  if (cut === undefined) return undefined
+  const [from, to] = cut
+  return (ctimeMs) => ctimeMs >= from && ctimeMs <= to
 }
 
 /**

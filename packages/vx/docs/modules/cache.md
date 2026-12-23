@@ -382,7 +382,13 @@ export function indexError(cache: Cache, err: unknown): unknown
 // Wait until no other connection has `<storeDir>/store.db` open (a run in
 // any checkout holds it from its run lock to its end; WAL connections keep a shared lock),
 // then hold it alone until the release. Nothing to hold without the file.
+// `forMs`: undefined once it could not hold it that long.
 export function holdStore(storeDir: string, log: (line: string) => void): Promise<() => void>
+export function holdStore(
+  storeDir: string,
+  log: (line: string) => void,
+  forMs: number,
+): Promise<(() => void) | undefined>
 // A cache directory with no store (`--cache-dir`, `cache.dir`, `VX_CACHE_DIR`),
 // which workspaces may share: a run holds `<dir>/cache.lock` shared from
 // before its cache opens to its end, `vx cache clean` exclusive; each waits
@@ -405,6 +411,7 @@ export function flushMemos(cache: Cache): void
 // An entry_stdout row's log, its zstd frame decoded (v52); null reads as ''.
 // `vx last --log` reads the row itself.
 export function storedLog(blob: Uint8Array | null): string
+export function doubtedSinceBoot(layer: CacheLayer): ((ctimeMs: number) => boolean) | undefined // whether a file of that ctime may have lost its bytes to a power cut (a kept output's then starts clean)
 export function taskEntryHashes(layer: CacheLayer, taskId: string): string[] // every entry this machine holds for the task (an additive miss reads their rows)
 // What vx wrote in a cache dir (index, artifacts, run history, its `*`
 // ignore): all a clear of a dir the user named may delete (item 968).

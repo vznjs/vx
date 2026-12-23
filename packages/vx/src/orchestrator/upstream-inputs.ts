@@ -666,6 +666,7 @@ export class KeyedTasks {
       (await watch?.movedExtrasBut(
         (file, ctimeMs) =>
           run.commandWindows?.writerDuring('', file, ctimeMs, ctimeMs) !== undefined,
+        run.gitFilesCache?.switchedSince(run.runStartedAtMs, run.workspaceRoot),
       ))
     if (claimed !== undefined) {
       for (const { args, hash } of this.savedHere) {

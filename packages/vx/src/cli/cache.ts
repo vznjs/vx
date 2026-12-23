@@ -281,7 +281,7 @@ async function cleanCmd(args: readonly string[]): Promise<number> {
   // takes the run's lock and waits its turn. A dry run deletes nothing.
   const releaseRunLock = parsed.dry
     ? async (): Promise<void> => {}
-    : await acquireRunLock(root, { log: warnToStderr, wait: waiting, holder: 'cache clean' })
+    : await lockForClean(root, storeRoot)
   try {
     // A run in another checkout of the repository holds no lock of this
     // one's, and shares the store: the prune waits for every process that
@@ -315,6 +315,32 @@ async function cleanCmd(args: readonly string[]): Promise<number> {
     await releaseRunLock()
   }
   return 0
+}
+
+/**
+ * This workspace's run lock, taken once no other checkout's run has the store
+ * open: held while it waited for them, a clean stopped every run here too.
+ */
+async function lockForClean(root: string, storeRoot: string | null): Promise<() => Promise<void>> {
+  let said = false
+  const once = (line: string): void => {
+    if (!said) waiting(line)
+    said = true
+  }
+  for (;;) {
+    if (storeRoot !== null) (await holdStore(storeRoot, once))()
+    const release = await acquireRunLock(root, {
+      log: warnToStderr,
+      wait: waiting,
+      holder: 'cache clean',
+    })
+    const held = storeRoot === null ? () => {} : await holdStore(storeRoot, once, 500)
+    if (held !== undefined) {
+      held()
+      return release
+    }
+    await release()
+  }
 }
 
 function printPruned(
@@ -405,10 +431,7 @@ async function clear(
   // A clear beside a run deletes what the run is restoring or saving; it
   // waits for the run's lock, as a trim does, and only then reads what to
   // delete: read first, what the run saved meanwhile went uncounted.
-  const release =
-    parsed.dry === true
-      ? async () => {}
-      : await acquireRunLock(root, { log: warnToStderr, wait: waiting, holder: 'cache clean' })
+  const release = parsed.dry === true ? async () => {} : await lockForClean(root, storeRoot)
   try {
     return await clearHeld(args, root, dir, storeRoot, parsed)
   } finally {
