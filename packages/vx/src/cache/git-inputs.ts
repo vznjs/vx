@@ -1811,6 +1811,14 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     return index !== undefined && index.birthtimeMs > st.ctimeMs
   }
 
+  /** When the git command that holds the index's lock now took it (ms), or undefined. */
+  indexLockedAt(): number | undefined {
+    if (this.listedIndex === undefined) return undefined
+    const lock = lstatOrAbsent(`${this.listedIndex.file}.lock`)
+    // Zero where the disk keeps no such time.
+    return lock === undefined ? undefined : lock.birthtimeMs || lock.mtimeMs
+  }
+
   /**
    * The index's own time (ms) while no git command holds its lock, else
    * undefined. A checkout writes its files under that lock and dates the index

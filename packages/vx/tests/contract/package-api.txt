@@ -64,6 +64,7 @@ export class Cache implements CacheLayer {
     workspaceRoot?: string
     inputComponents?: readonly TaskInputRow[]
     held?: boolean
+    writtenOver?: () => string | undefined
   }): Promise<void>
   get localWritesEnabled(): boolean
   packArtifactBytes(args: SaveArgs): Promise<Uint8Array>
@@ -191,6 +192,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   isFiltered(abs: string): boolean
   indexMoved(): boolean
   indexBegunAfter(st: Stats): boolean
+  indexLockedAt(): number | undefined
   indexAtRest(): number | undefined
   cleanAtListing(abs: string): string | undefined
   noteClean(clean: (abs: string) => string | undefined): void
@@ -1030,6 +1032,7 @@ export interface CacheLayer {
     inputComponents?: readonly TaskInputRow[]
     absent?: boolean
     held?: boolean
+    writtenOver?: () => string | undefined
   }): Promise<void>
   ingest(hash: string, body: Blob | Response, meta: IngestMeta): Promise<void>
   recordInputs?(hash: string, components: readonly TaskInputComponent[]): void

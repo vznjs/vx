@@ -259,6 +259,17 @@ export class ArchiveSecurityError extends Error {
   }
 }
 
+/** An output changed before its save had it: nothing built on it may be saved either. */
+export class OutputMovedError extends Error {
+  constructor(
+    name: string,
+    readonly file: string,
+  ) {
+    super(`${name} changed while it was saved: it is not the file the task left`)
+    this.name = 'OutputMovedError'
+  }
+}
+
 /** What `packArtifactStream` packs: stdout plus archive name → absolute source path. */
 interface PackArgs {
   /** The cache key, recorded in the sidecar; ingest refuses an artifact without it. */
@@ -351,8 +362,7 @@ function digestOf(bytes: Uint8Array): string {
   return digest.done()
 }
 
-const movedError = (h: Held): Error =>
-  new Error(`${h.name} changed while it was saved: it is not the file the task left`)
+const movedError = (h: Held): Error => new OutputMovedError(h.name, h.abs)
 
 /**
  * Stat every output once (size, mode, millisecond mtime) and lay out the tar

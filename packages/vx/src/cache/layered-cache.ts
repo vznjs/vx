@@ -34,6 +34,7 @@ import {
   type TaskMemo,
   type Uploaded,
 } from './layer.js'
+import { OutputMovedError } from './archive.js'
 import { RemoteLane, Stalled, type ResolvedRemote } from './remote-lane.js'
 import {
   savedDownloadBudgetMs,
@@ -723,8 +724,10 @@ export class LayeredCache implements CacheLayer {
       try {
         packed = await this.local.packArtifactBytes(args)
       } catch (err) {
-        for (const lane of writable) lane.report('upload', hash, err)
         this.sent.set(hash, Promise.resolve(false))
+        // The run's to say: what is built on it is not saved either.
+        if (err instanceof OutputMovedError) throw err
+        for (const lane of writable) lane.report('upload', hash, err)
         return
       }
     }

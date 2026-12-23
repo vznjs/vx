@@ -122,6 +122,9 @@ export interface OwnOutputs {
   ownWsOutputFiles?: string[]
 }
 
+/** How long a save waits for the git command that is putting its outputs back. */
+const INDEX_WAIT_MS = 5_000
+
 /** vx's own work on the outputs, around a command that exited `exitCode`. */
 export async function outputsStep<T>(
   step: 'clean' | 'save',
@@ -1085,7 +1088,7 @@ export class OutputGuard {
       return this.unsaved(
         `git changed ${relPosix(this.args.run.workspaceRoot, this.moved)} while it ran (a pull, a checkout or a stash)`,
       )
-    const back = await this.putBackByGit()
+    const back = (await this.beingPutBack()) ?? (await this.putBackByGit())
     if (back === undefined && (this.starts?.size ?? 0) > 0)
       gitLeftAlone(this.args.run.workspaceRoot, this.args.node.id)
     if (back !== undefined && !this.commandAdds(back, key)) {
@@ -1099,10 +1102,13 @@ export class OutputGuard {
     const gone = [...this.committedKept, ...found].find(
       (f) => lstatOrAbsent(f) === undefined && !this.putBack.has(f),
     )
-    if (gone !== undefined)
+    if (gone !== undefined) {
+      // A checkout removes a file before it writes it: git's doing, not the command's.
+      if (this.args.run.gitFilesCache?.indexLockedAt() !== undefined) this.edited = gone
       return this.unsaved(
         `it removed ${relPosix(this.args.run.workspaceRoot, gone)}, a committed file under its outputs, which no hit puts back`,
       )
+    }
     const mine: OwnOutputs = {}
     // One that keeps its folder finds what a dependant added there last time:
     // the dependant's, or a hit put it back after its source was gone.
@@ -1146,6 +1152,59 @@ export class OutputGuard {
         `it found ${relPosix(this.args.run.workspaceRoot, this.unsure)} under its outputs and left it alone, and no entry tells whose it is (its own, an upstream's that ran here and left it too, or a dependant's): remove it to save`,
       )
     return mine
+  }
+
+  /**
+   * An uncached task saves nothing, but what is built on it is saved under
+   * its key: whether its committed outputs are its command's.
+   */
+  async outputsAreItsOwn(key: string): Promise<boolean> {
+    this.late ??= this.writtenOver()
+    const back = (await this.beingPutBack()) ?? (await this.putBackByGit())
+    const byGit = back !== undefined && !this.commandAdds(back, key)
+    if (byGit) this.edited = back
+    else if (back === undefined && (this.starts?.size ?? 0) > 0)
+      gitLeftAlone(this.args.run.workspaceRoot, this.args.node.id)
+    const file = this.edited ?? this.late ?? this.moved
+    if (file === undefined) return true
+    warnOf(this.args.log)(
+      `[vx] ${this.args.node.id}: ` +
+        relPosix(this.args.run.workspaceRoot, file) +
+        (byGit ? ' was put back by git' : ' was changed') +
+        ` while it ran — the result stands, but nothing built on it is saved`,
+    )
+    return false
+  }
+
+  /**
+   * A committed output that holds git's own bytes, written under the lock a
+   * git command still holds. A checkout writes all its files first and its
+   * index last, so until then nothing tells its file from one the command
+   * wrote alike: the index is waited for, and one that never comes
+   * (`git commit -a`, its editor open) leaves the file git's.
+   */
+  private async beingPutBack(): Promise<string | undefined> {
+    const { gitFilesCache: git, cache } = this.args.run
+    if (this.starts === undefined || this.starts.size === 0) return undefined
+    const locked = git?.indexLockedAt()
+    if (locked === undefined) return undefined
+    let back: string | undefined
+    for (const [abs, { at, git: held, now }] of this.starts) {
+      const st = heldStat(abs)
+      // The kernel's clock ticks up to 10 ms behind.
+      if (st === undefined || identityOf(st) === at || st.ctimeMs < locked - 10) continue
+      const is = await cache.memo.hashFile(abs).catch(() => undefined)
+      if (is === undefined || (is !== held && is !== now)) continue
+      back = abs
+      break
+    }
+    if (back === undefined) return undefined
+    const until = Date.now() + INDEX_WAIT_MS
+    while (git!.indexLockedAt() === locked) {
+      if (Date.now() > until) return back
+      await Bun.sleep(20)
+    }
+    return undefined
   }
 
   /**

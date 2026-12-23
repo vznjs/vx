@@ -227,6 +227,8 @@ export class KeyedTasks {
   private walks = 0
   /** The entries this run saved here, for the end sweep (`sweep`). */
   private savedHere: Saved[] = []
+  /** Each task whose save found one of its outputs changed, with that file: no row names its files. */
+  private readonly lostOutputs = new Map<string, string>()
   /** Whether any task keys on `inputs.workspaceFiles`. */
   private readonly readsWorkspace: boolean
   /** Windows opened so far: a `reachedSince` answer stands until another opens. */
@@ -539,6 +541,11 @@ export class KeyedTasks {
     if (this.ahead.length === 0) return
     const ahead = this.ahead.splice(0)
     setImmediate(() => ahead.forEach(listAhead))
+  }
+
+  /** An output of task `id` changed before its save had it: the end sweep drops what was built on it. */
+  lost(id: string, file: string): void {
+    this.lostOutputs.set(id, file)
   }
 
   /** An entry saved here under `hash`: the end sweep may take it back. */
@@ -944,7 +951,12 @@ export class KeyedTasks {
     for (const { id, file, at } of moved) {
       const writers = (
         run.commandWindows?.writersDuring(file, at, at + FS_CLOCK_TICK_MS) ?? []
-      ).filter((w) => this.nodes.get(w)?.config.exec?.persistent === undefined)
+      ).filter(
+        (w) =>
+          this.nodes.get(w)?.config.exec?.persistent === undefined &&
+          // Its own save found the change: not its command's, however close behind it.
+          !(w === id && this.lostOutputs.has(id)),
+      )
       const above = this.above(id)
       const spared = new Set(writers.flatMap((w) => [...this.above(w)]))
       for (const { args, hash, at: savedAt } of this.savedHere) {
@@ -1003,6 +1015,11 @@ export class KeyedTasks {
       // On this thread: nothing else runs now, and the thread pool took as
       // long for twice the CPU (3,600 files: 9 ms).
       for (const { id, hash, projectDir } of batch) {
+        const lost = this.lostOutputs.get(id)
+        if (lost !== undefined) {
+          moved.push({ id, file: lost, at: lstatNow(lost)?.ctimeMs ?? goneAt(lost) })
+          continue
+        }
         const known = stamped.get(hash) ?? read.get(hash)
         if (known === undefined && this.nodes.get(id)?.config.cache === true) unread?.(id)
         const rows = known ?? []
