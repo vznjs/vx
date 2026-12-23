@@ -323,11 +323,14 @@ export function resolveSandboxConfig(
     // `app/\[id\]/` names a folder a clean checkout may lack: scanned for as
     // a pattern, it matched nothing and was never made. Linked away, it is
     // judged where it leads, as any name is.
-    const named = process.platform === 'linux' && wildcardAt(p) !== -1 ? namedPath(p) : undefined
+    const all = /\/\*\*(?:\/\*)?$/.exec(p)?.[0] ?? ''
+    const folder = p.slice(0, p.length - all.length)
+    const named =
+      process.platform === 'linux' && wildcardAt(folder) !== -1 ? namedPath(folder) : undefined
     if (named !== undefined) {
       const real = resolve(named)
       const head = namedHead(real)
-      return head + real.slice(head.length).replace(/[[\]]/g, '\\$&')
+      return head + real.slice(head.length).replace(/[[\]]/g, '\\$&') + all
     }
     if (p.startsWith('~')) return toRealPath(path.join(os.homedir(), p.slice(1)))
     if (path.isAbsolute(p)) return toRealPath(p)

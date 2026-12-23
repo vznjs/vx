@@ -1740,6 +1740,29 @@ describe('resolveSandboxConfig', () => {
     },
   )
 
+  it.skipIf(process.platform !== 'linux')(
+    'a write grant with an escaped name is refused where a link takes it out of the project',
+    async () => {
+      const root = realpathSync(await mkdtemp(path.join(os.tmpdir(), 'vx-sbx-esc-link-')))
+      try {
+        await mkdir(path.join(root, 'p/app'), { recursive: true })
+        await mkdir(path.join(root, 'away'))
+        await symlink('../../away', path.join(root, 'p/app/[id]'))
+        for (const tail of ['/', '/**', '/**/*'])
+          expect(() =>
+            resolveSandboxConfig(
+              { allow: { write: [`app/\\[id\\]${tail}`] } },
+              path.join(root, 'p'),
+              [],
+              root,
+            ),
+          ).toThrow('resolves through a symlink')
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+  )
+
   // SRT drops every Linux write path it reads as a glob: a grant of
   // `out/[id]/` bound nothing, and the write failed beside the grant that
   // named it. vx binds it itself, there or made for the task.
