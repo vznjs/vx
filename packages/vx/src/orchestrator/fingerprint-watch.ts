@@ -112,12 +112,15 @@ export class FingerprintWatch {
    * Whether every one still holds what the run read, asked while it goes: one
    * that does not is `movedOutside`'s to find at the end, as if never asked.
    */
-  async holds(): Promise<boolean> {
+  async holds(switched = false): Promise<boolean> {
     if (this.movedFiles !== undefined) return false
-    if ((this.movedOutside() ?? (await this.movedExtras())) === undefined) return true
+    const { pending } = this
+    if ((this.movedOutside() ?? (await this.movedExtrasBut(() => false, switched))) === undefined)
+      return true
     this.movedFiles = undefined
     this.said = false
-    this.pending = true
+    // Not `true`: the next save would take it for a task's own write, and the end look drop nothing.
+    this.pending = pending
     return false
   }
 

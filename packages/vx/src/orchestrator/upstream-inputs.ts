@@ -1068,7 +1068,10 @@ export class KeyedTasks {
     probesMoved?: ProbesMoved,
   ): Promise<string[]> {
     const saves = this.savedHere.filter((s) => isIn(s.hash))
-    if (saves.length === 0 || (await run.fingerprintWatch?.holds()) === false) return []
+    if (saves.length === 0) return []
+    // Another branch's install, put back by now, is no proof either.
+    const switched = run.gitFilesCache?.switchedSince(run.runStartedAtMs, run.workspaceRoot)
+    if ((await run.fingerprintWatch?.holds(switched)) === false) return []
     const under = this.closureOf(saves, (node) => this.folded(node))
     const left = new Set<string>()
     const askers = new Set<string>()

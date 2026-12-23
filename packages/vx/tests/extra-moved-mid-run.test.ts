@@ -125,6 +125,26 @@ it('a patch written just before the run read it did not move', async () => {
   expect(await readAt(ctimeMs - 1).movedExtras()).toEqual([rel])
 })
 
+// Another branch installed while the run goes. The look a second after each save
+// took the lockfile for one a task wrote, and the run's end dropped nothing.
+it("a lockfile another branch brought, seen while the run goes, is still the end look's to find", async () => {
+  const file = path.join(root, 'deps.lock')
+  const bytes = await readFile(file)
+  const watch = () =>
+    new FingerprintWatch(root, ['deps.lock'], new Map([['deps.lock', bytes]]), Date.now())
+  const stayed = watch()
+  await writeFile(file, 'packages/a=a2\n')
+  expect(await stayed.holds()).toBe(false)
+  expect(stayed.moved()).toBeUndefined()
+  expect(stayed.movedOutside()).toEqual(['deps.lock'])
+  // And back again by the time of that look.
+  const back = watch()
+  await Bun.sleep(20)
+  await writeFile(file, bytes)
+  expect(await back.holds(true)).toBe(false)
+  expect(await back.holds()).toBe(true)
+})
+
 // `"wasm": "file:../../crates/wasm/pkg"`, a folder a task builds: its files
 // moved the hash every key folds, so each CI job dropped all it had saved.
 it(
