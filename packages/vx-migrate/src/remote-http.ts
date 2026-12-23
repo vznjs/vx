@@ -119,7 +119,7 @@ export class Deadline {
   private timer: ReturnType<typeof setTimeout> | undefined
 
   constructor(private readonly timeoutMs: number) {
-    this.arm('no answer within')
+    this.arm(NO_ANSWER)
   }
 
   /** A read of the body starts (true) or got its answer (false). */
@@ -151,6 +151,8 @@ export function uploadDeadlineMs(timeoutMs: number, bytes: number): number {
   return Math.max(timeoutMs, Math.ceil((bytes * 1000) / (128 * 1024)))
 }
 
+const NO_ANSWER = 'no answer within'
+
 /** Bytes of uploads on the line at once: 30 s of a 10 Mbit/s one. */
 const UPLOAD_BYTES = 32 * 1024 * 1024
 
@@ -158,17 +160,26 @@ const UPLOAD_BYTES = 32 * 1024 * 1024
  * Uploads share one line, and each deadline runs from its send: 64 of 3 MB on a
  * 40 Mbit/s line each took 38 s, so every one ran out of time. The rest wait
  * their turn here, before their deadline starts. One bigger than the limit goes alone.
+ * While the server has answered no upload, one it left unanswered ends the wait of
+ * the rest too: turn by turn, a silent server held a CI job for three deadlines.
  */
 export class UploadGate {
   private onLine = 0
-  private readonly waiting: { bytes: number; go: () => void }[] = []
+  private readonly waiting: { bytes: number; go: () => void; stop: (err: unknown) => void }[] = []
+  private answered = false
 
   async through<T>(bytes: number, send: () => Promise<T>): Promise<T> {
     if (this.waiting.length > 0 || !this.fits(bytes))
-      await new Promise<void>((go) => this.waiting.push({ bytes, go }))
+      await new Promise<void>((go, stop) => this.waiting.push({ bytes, go, stop }))
     else this.onLine += bytes
     try {
-      return await send()
+      const res = await send()
+      this.answered = true
+      return res
+    } catch (err) {
+      if (!(err instanceof Error && err.message.startsWith(NO_ANSWER))) this.answered = true
+      if (!this.answered) for (const next of this.waiting.splice(0)) next.stop(err)
+      throw err
     } finally {
       this.onLine -= bytes
       while (this.waiting.length > 0 && this.fits(this.waiting[0]!.bytes)) {

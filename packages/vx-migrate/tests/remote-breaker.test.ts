@@ -340,3 +340,28 @@ it.each([
   )
   expect(most).toBe(2)
 })
+
+// 5 builds of 17 MB to a server that takes uploads and never answers: 390 s, where all at once took 130 s.
+it('an upload left unanswered ends the wait of the rest, while none was answered', async () => {
+  const MB = 1024 * 1024
+  const run = async (first: string) => {
+    const gate = new UploadGate()
+    const sent: number[] = []
+    const all = [40, 40, 40].map((mb, i) =>
+      gate.through(mb * MB, async () => {
+        sent.push(i)
+        await Bun.sleep(1)
+        if (i === 0) throw new Error(first)
+      }),
+    )
+    return [(await Promise.allSettled(all)).map((r) => r.status), sent]
+  }
+  expect(await run('no answer within 60000 ms')).toEqual([
+    ['rejected', 'rejected', 'rejected'],
+    [0],
+  ])
+  expect(await run('ECONNRESET')).toEqual([
+    ['rejected', 'fulfilled', 'fulfilled'],
+    [0, 1, 2],
+  ])
+})
