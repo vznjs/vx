@@ -194,6 +194,30 @@ describe('--affected checks only the changed projects', () => {
     kept(nodes, changed({ p0: ['src/a.ts'] }))
     expect(reads.files).toBeGreaterThan(0)
   })
+
+  it('asks a root list of its own per task of the paths it can reach alone', () => {
+    const n = 200
+    const nodes = graphOf(
+      ...Array.from({ length: n }, (_, i) =>
+        node(`p${i}#build`, {
+          ...keyed(),
+          inputs: { files: [], workspaceFiles: [`config/p${i}.json`] },
+          outputs: { files: [], workspaceFiles: [`dist/p${i}/**`] },
+        }),
+      ),
+    )
+    let looks = 0
+    const dirLinks = new (class extends Set<string> {
+      override has(rel: string): boolean {
+        looks++
+        return super.has(rel)
+      }
+    })()
+    const rels = Array.from({ length: n }, (_, i) => `f${i}.ts`)
+    const changes = changed({ config: ['p7.json'], dist: ['p9/a.js'], src: rels }, { dirLinks })
+    expect(kept(nodes, changes)).toEqual(['p7#build', 'p9#build'])
+    expect(looks).toBeLessThan(10)
+  })
 })
 
 describe("a group's key", () => {

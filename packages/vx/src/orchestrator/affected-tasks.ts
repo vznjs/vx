@@ -7,7 +7,7 @@
 
 import path from 'node:path'
 import type { WorkspaceRules } from '../config.js'
-import { declaresInput, workspaceFilesReachInto } from '../cache/index.js'
+import { declaresInput, underRootGlobs, workspaceFilesReachInto } from '../cache/index.js'
 import {
   buildTaskGraph,
   compileTaskPattern,
@@ -194,7 +194,9 @@ export function affectedRoots(
     const key = JSON.stringify([globs, outs])
     let hit = byGlobs.get(key)
     if (hit === undefined) {
-      hit = plain.filter((rel) => declaresInput(task, null, rel, changes.dirLinks?.has(rel)))
+      hit = underRootGlobs(plain, [...globs, ...outs]).filter((rel) =>
+        declaresInput(task, null, rel, changes.dirLinks?.has(rel)),
+      )
       byGlobs.set(key, hit)
     }
     return hit

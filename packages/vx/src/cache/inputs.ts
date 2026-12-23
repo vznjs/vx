@@ -3378,6 +3378,19 @@ function dirLinkInput(abs: string, oids: ReadonlyMap<string, string> | undefined
 }
 
 /**
+ * The ones of `rels` (from the root) that `declaresInput` can take through these
+ * root-anchored globs. With a list of its own per package (`dist/<name>/**`),
+ * asking each of every changed path took 4,000 packages 32 s.
+ */
+export function underRootGlobs(
+  rels: readonly string[],
+  globs: readonly string[],
+): readonly string[] {
+  const heads = headsOf(globs.filter((g) => !g.startsWith('!')))
+  return heads === undefined ? rels : underHeads(rels, heads)
+}
+
+/**
  * Whether a changed path is one of a task's declared file inputs, by
  * `projectRel` against `files` and `workspaceRel` against `workspaceFiles`
  * (null skips that half). A committed path under the task's own outputs counts.
