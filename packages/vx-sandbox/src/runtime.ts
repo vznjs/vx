@@ -827,6 +827,11 @@ async function wrapIn(
   }
 }
 
+/** Whether a program outside may work for the task (Docker, a compile daemon): what one writes in the outputs is the task's. */
+function asksOutside(c: Pick<ResolvedSandboxConfig, 'network' | 'unixSockets'>): boolean {
+  return asksUnixSockets(c) || c.network === true || (c.network?.length ?? 0) > 0
+}
+
 function asksUnixSockets(c: Pick<ResolvedSandboxConfig, 'unixSockets'>): boolean {
   return c.unixSockets === true || (c.unixSockets !== undefined && c.unixSockets.length > 0)
 }
@@ -1724,7 +1729,7 @@ async function runSandboxedOnce(args: SandboxedRunArgs): Promise<AttemptResult> 
     stdout: ended.stdout,
     stderr: ended.stderr,
     violations: denials.violations,
-    ...(theirs.length === 0
+    ...(theirs.length === 0 || asksOutside(args.config)
       ? {}
       : {
           foreignOutputs: theirs.map((p) =>

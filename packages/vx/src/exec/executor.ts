@@ -501,7 +501,8 @@ export interface ExecuteResult extends RunResult {
   readonly violations: readonly SandboxViolation[]
   /**
    * Files and folders something else put under the outputs while the command
-   * ran (absolute), where the executor can tell: a save leaves them out.
+   * ran (absolute), where the executor can tell: a save leaves them out. None
+   * for a task that may ask a program outside, which may write for it.
    */
   readonly foreignOutputs?: readonly string[]
   /**

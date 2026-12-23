@@ -690,7 +690,8 @@ cacheable }` — what `accepts()` sees. Placement happens ONCE per task,
   way here; the run waits for `landed` before it ends, and a rejection
   fails the run. `foreignOutputs` names what something else put under the
   outputs while the command ran, where the executor can tell (a sandbox on
-  Linux): the save leaves it out.
+  Linux, for a task with no `network` or `unixSockets` grant: a program it
+  asks may write for it): the save leaves it out.
   A `remote` executor checks the declared outputs where they were written
   (`missingOutputs`, core's rule) and returns the globs that matched
   nothing as `outputsMissing`: core fails the task naming them, as it

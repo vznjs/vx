@@ -6,13 +6,15 @@ import {
   existsSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'bun:test'
 import { type Box, makeBox } from './helpers/box.js'
@@ -387,6 +389,52 @@ describe.skipIf(!available)('sandboxed tasks that share one dist', () => {
     expect([b.read('dist/v'), b.read('dist/w')]).toEqual(['two', 'two'])
     expect([b.read('dist/t.js'), b.read('dist/u.js')]).toEqual(['t\n', 'u\n'])
   })
+
+  // `docker run -v "$PWD":/app`, a compile daemon: their files were left out of
+  // the entry, and a hit put back a dist without them.
+  it.each(['a socket', 'a port'])(
+    'saves what a program outside wrote for it over %s',
+    async (by) => {
+      const outside = await mkdtemp(path.join(realpathSync(os.tmpdir()), 'vx-helper-'))
+      const socket = path.join(outside, 's')
+      let dist = ''
+      const fetch = () => {
+        writeFileSync(path.join(dist, 'theirs'), 'x')
+        return new Response('ok')
+      }
+      const server =
+        by === 'a socket'
+          ? Bun.serve({ unix: socket, fetch })
+          : Bun.serve({ port: 0, hostname: '127.0.0.1', fetch })
+      try {
+        const at = by === 'a socket' ? '' : `localhost:${server.port}`
+        const command =
+          by === 'a socket'
+            ? `curl -sf --unix-socket ${socket} http://h/`
+            : `curl -sf --noproxy '*' http://${at}/`
+        const grant = by === 'a socket' ? { unixSockets: [socket] } : { network: [at] }
+        const { b, go } = await sharing((outputs) => ({
+          t: {
+            cache: true,
+            inputs,
+            outputs,
+            exec: {
+              command: `echo t > dist/own; ${command}`,
+              sandbox: { allow: { ...allow(['dist/']), ...grant } },
+            },
+          },
+        }))
+        dist = path.join(b.dir, 'dist')
+        expect((await go('t')).of('t')).toBe('success')
+        await rm(dist, { recursive: true })
+        expect((await go('t')).of('t')).toBe('cache-hit')
+        expect(readdirSync(dist).sort()).toEqual(['own', 'theirs'])
+      } finally {
+        await server.stop(true)
+        await rm(outside, { recursive: true, force: true })
+      }
+    },
+  )
 
   it('saves a task that reads what both wrote', async () => {
     const { go, set } = await sharing((outputs) => ({
