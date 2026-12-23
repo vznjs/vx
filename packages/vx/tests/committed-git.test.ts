@@ -701,3 +701,28 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a build over generated files that are staged and new to git is saved',
+  async () => {
+    await adder('', 'cat src/a.txt > out/list; cat src/a.txt > out/gen')
+    const config = await readFile(at('vx.config.mjs'), 'utf8')
+    await Bun.write(
+      at('vx.config.mjs'),
+      config.replace('src/**', '**').replace("['out/**']", "['out/**'], clean: false"),
+    )
+    for (const f of ['out/gen', 'out/list']) await Bun.write(at(f), 'a\n')
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'built')
+    build()
+    git(root, 'rm', '-q', 'out/gen', 'out/list')
+    git(root, 'commit', '-q', '-m', 'without')
+    build()
+    git(root, 'add', '-A')
+    build()
+    const said = build('--force')
+    expect(said).not.toContain('was changed after')
+    expect(said).toContain('1↑')
+  },
+  TIMEOUT,
+)
