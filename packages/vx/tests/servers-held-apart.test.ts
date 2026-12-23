@@ -53,14 +53,7 @@ for (const [name, tasks, may] of [
           projects.set(project, own)
         }
         for (const [project, own] of projects)
-          await addProject(
-            fixture.root,
-            project,
-            `export default { tasks: { ${own.join(', ')} } }`,
-            {
-              'src/a': '1',
-            },
-          )
+          await addProject(fixture.root, project, `export default { tasks: { ${own.join(', ')} } }`)
         appendFileSync(path.join(fixture.root, '.gitignore'), 'dist\n')
         const once = async (): Promise<string[]> => {
           rmSync(log, { force: true })

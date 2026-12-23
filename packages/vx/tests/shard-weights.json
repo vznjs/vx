@@ -133,6 +133,7 @@
   "committed-case.test.ts": 21,
   "committed-git.test.ts": 36000,
   "committed-notes.test.ts": 23115,
+  "committed-starts-git.test.ts": 12000,
   "committed-starts-kept.test.ts": 40000,
   "committed-starts.test.ts": 36000,
   "committed-through-link.test.ts": 2461,
