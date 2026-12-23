@@ -1487,8 +1487,12 @@ the task's directory under the mask, and the other grants bind into it
 as before. The output directory is a plain directory there. What the
 task writes beside it lands in the staging, is reported (no grant covers
 it) and goes with the staging. After the task, the host's
-directory takes what the staged one holds (`settleInto`), entry by entry,
-and stays the folder it was: after a rename a server standing in it, or a
+directory takes what the task made, changed or removed in the staged one
+(`settleInto`), entry by entry. What the task left as `linkTree` laid it
+(same inode and time) is left alone, so a `git pull` or a save in that
+folder while the task runs stays (2026-12-23; a file saved in place first
+and then replaced looks like the task's own write, and comes back). The directory stays the
+folder it was: after a rename a server standing in it, or a
 watcher of it, held the old, deleted one (2026-12-22). If the task removed
 it and made none, the host's goes too; a missing host directory gets the
 staged one by rename. Where the task left a file or a link in its place,
