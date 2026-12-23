@@ -181,9 +181,11 @@ describe('the telemetry source samples a tracked task', () => {
       const untrack = source.track!('p#t', child.pid)
       expect([clock.ms, records.length]).toEqual([[1_000], 0])
       await clock.fire!()
-      // The second look comes once the tree has burned more, however slow the host.
+      // The second look comes once the tree has burned 10 ms more, however slow
+      // the host: a Mac counts in microseconds, and a look in the first one's
+      // millisecond has no time to divide by.
       const first = (records[0] as Extract<TelemetryRecord, { kind: 'task.sample' }>).cpuMs
-      while (((await sampleTrees([child.pid])).get(child.pid)?.cpuMs ?? 0) <= first) {
+      while (((await sampleTrees([child.pid])).get(child.pid)?.cpuMs ?? 0) <= first + 10) {
         await Bun.sleep(20)
       }
       await clock.fire!()
