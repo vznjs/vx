@@ -1,7 +1,7 @@
 // What git does to a committed output around and during a run (a reset, a pull,
 // a checkout, a filter), and what a user saves at its edges, stays right.
 
-import { existsSync, lstatSync } from 'node:fs'
+import { appendFileSync, existsSync, lstatSync } from 'node:fs'
 import { appendFile, chmod, readdir, readFile, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it, spyOn } from 'bun:test'
@@ -120,6 +120,34 @@ it(
     await Bun.write(at('src/a.txt'), 'c\n')
     build()
     expect(await readFile(at('out/page'), 'utf8')).toBe('page\ntyped\n')
+  },
+  TIMEOUT,
+)
+
+it(
+  'text saved in a committed output between a failed try and its retry stays',
+  async () => {
+    await adder(
+      ', retries: 1',
+      'cat src/a.txt >> out/list; if [ -f .tfail ]; then rm .tfail; exit 1; fi',
+    )
+    build()
+    await Bun.write(at('src/a.txt'), 'b\n')
+    await Bun.write(at('.tfail'), '')
+    // The user saves once vx has laid the start of the retry.
+    const guard = OutputGuard.prototype as unknown as { putBackFound(): void }
+    const { putBackFound } = guard
+    const back = spyOn(guard, 'putBackFound').mockImplementation(function (this: OutputGuard) {
+      putBackFound.call(this)
+      appendFileSync(at('out/list'), 'mine\n')
+    })
+    try {
+      await run({ cwd: root, tasks: ['build'], log: nullLogger })
+      expect(back).toHaveBeenCalledTimes(1)
+    } finally {
+      back.mockRestore()
+    }
+    expect(await list()).toBe('base mine b')
   },
   TIMEOUT,
 )

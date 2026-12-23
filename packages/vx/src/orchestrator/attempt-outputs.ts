@@ -517,7 +517,10 @@ export class OutputGuard {
     // write: git takes a while to give its versions.
     const saved = new Set<string>()
     const mayWrite = (abs: string): boolean => {
-      if (attempt > 1 || !savedSince(root, abs)) return true
+      // Put back just now with its date (`putBackFound`): another one is of a save since.
+      const st = attempt > 1 ? heldStat(abs) : undefined
+      if (attempt > 1 ? st === undefined : !savedSince(root, abs)) return true
+      if (st !== undefined && st.mtimeMs === LAID_DATE_S * 1000) return false
       saved.add(abs)
       return false
     }
@@ -537,6 +540,11 @@ export class OutputGuard {
           ).add(abs)
     }
     const git = run.gitFilesCache
+    if (attempt > 1) {
+      const all = held
+      held = new Map([...all].filter(([abs]) => mayWrite(abs)))
+      if (held.size === 0) return saved
+    }
     const blobs = heldBlobs(git, held) ?? new Map<string, string>()
     for (const [abs, id] of held) {
       if (blobs.has(abs)) continue
