@@ -2858,6 +2858,16 @@ function isDirectory(p: string): boolean {
   }
 }
 
+const sortedLists = new WeakMap<readonly string[], boolean>()
+
+/** Whether a listing is in code-unit order, looked at once: a binary search then answers for good. */
+function isSorted(files: readonly string[]): boolean {
+  let yes = sortedLists.get(files)
+  if (yes === undefined)
+    sortedLists.set(files, (yes = files.every((f, i) => i === 0 || files[i - 1]! <= f)))
+  return yes
+}
+
 /**
  * The literals no path in `files` answers (by itself or anything under it). Git
  * lists in order, so a binary search answers; a listing out of code-unit order
@@ -2875,7 +2885,7 @@ function unanswered(
       return (
         files[lowerBoundOf(files, lit)] === lit ||
         files[lowerBoundOf(files, under)]?.startsWith(under) === true ||
-        files.some((rel) => rel === lit || rel.startsWith(under))
+        (!isSorted(files) && files.some((rel) => rel === lit || rel.startsWith(under)))
       )
     },
     newIgnored,

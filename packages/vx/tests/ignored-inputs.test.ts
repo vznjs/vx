@@ -8,7 +8,8 @@ import { mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, expect, it, spyOn } from 'bun:test'
 import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'
-import { GitFilesCache, namedIgnoredReach } from '../src/cache/index.js'
+import { filesToken, GitFilesCache, namedIgnoredReach } from '../src/cache/index.js'
+import { populateGitFilesCache } from '../src/cache/git-inputs.js'
 import { gitFiles } from '../src/cli/watch-filter.js'
 import { dry, planned, PARITY_TIMEOUT as TIMEOUT, summarized, vx } from './helpers/parity.js'
 
@@ -503,3 +504,40 @@ it('a .gitignore an unsaid write changed stops vouching for an ignored output', 
     await rm(at, { recursive: true, force: true })
   }
 })
+
+it(
+  'ignored folders named by many tasks are looked up without a walk of the listing for each',
+  async () => {
+    const files = Object.fromEntries(
+      Array.from({ length: 400 }, (_, i) => [`src/f${String(i).padStart(3, '0')}.txt`, 'x\n']),
+    )
+    root = await workspace({ t: task("{ files: ['src/**'] }") }, files, 'dist*/\n')
+    const cache = new GitFilesCache()
+    await populateGitFilesCache(root, [path.join(root, 'packages', 'lib')], cache, true)
+    let looked = 0
+    const some = Array.prototype.some
+    const walks = spyOn(Array.prototype, 'some').mockImplementation(function (
+      this: unknown[],
+      ...args: Parameters<typeof some>
+    ) {
+      if (this.length > 300) looked++
+      return some.apply(this, args)
+    })
+    try {
+      for (let i = 0; i < 20; i++)
+        filesToken({
+          projectDir: path.join(root, 'packages', 'lib'),
+          workspaceRoot: root,
+          inputs: { files: [], workspaceFiles: ['packages/lib/src/**', `dist${i}/**`] },
+          ownOutputs: [],
+          ownWorkspaceOutputs: [],
+          nestedProjectDirs: [],
+          gitFilesCache: cache,
+        })
+    } finally {
+      walks.mockRestore()
+    }
+    expect(looked).toBe(0)
+  },
+  TIMEOUT,
+)
