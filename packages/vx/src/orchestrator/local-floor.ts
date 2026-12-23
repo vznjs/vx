@@ -17,11 +17,28 @@ import {
 import { resetSandbox } from '../sandbox/index.js'
 import { localExecutor } from './local-executor.js'
 import { stopServer } from './persistent.js'
+import { secretMask } from '../util/index.js'
 import { prepareSandbox } from '../sandbox/index.js'
 import { forwardedSignal, terminateChildren } from './signals.js'
 
-/** How much of a server's output before ready a failure to start quotes. */
+/** How much of the end of a server's output its death quotes. */
 const HEARD_BYTES = 8192
+
+/** A server that never got ready, with the end of what it printed. */
+class NotReady extends PersistentReadyError {
+  constructor(
+    message: string,
+    reason: PersistentReadyError['reason'],
+    exitCode: PersistentReadyError['exitCode'],
+    readonly output: string,
+  ) {
+    super(message, reason, exitCode)
+  }
+}
+
+const quoted = (output: string): string =>
+  output.trimEnd() === '' ? '' : `; its output:\n${output.trimEnd()}`
+const kept = (output: string): { output?: string } => (output === '' ? {} : { output })
 
 export interface LocalFloor {
   execute(req: ExecuteRequest): Promise<ExecuteResult>
@@ -54,15 +71,21 @@ export function localFloor(
   // Each server, by task id: shared by every task here that depends on it.
   const servers = new Map<string, Promise<ReturnType<typeof Bun.spawn>>>()
   const children: ReturnType<typeof Bun.spawn>[] = []
+  /** What each server printed last. */
+  const outputs = new WeakMap<ReturnType<typeof Bun.spawn>, () => string>()
   // Servers this ended (`stop`, `close`): their SIGTERM is no crash.
   const ended = new WeakSet<ReturnType<typeof Bun.spawn>>()
   const start = async (spec: ServerSpec): Promise<ReturnType<typeof Bun.spawn>> => {
-    // Its output until ready, the tail kept: a server that dies first says why
-    // (`docker run` exiting 125 said nothing on CI).
-    let heard: string | undefined = ''
+    // The tail of its output: a server that dies says why (`docker run`
+    // exiting 125 said nothing on CI; one that died in use left no word).
+    let heard = ''
     const hear = (t: string): void => {
-      if (heard !== undefined) heard = (heard + t).slice(-HEARD_BYTES)
+      // Twice what is quoted: a secret cut at its start lies before that.
+      heard = (heard + t).slice(-2 * HEARD_BYTES)
     }
+    // Quoted on a dependant's stream, which masks the dependant's secrets only.
+    const tail = (): string =>
+      (secretMask([spec.env], spec.secret)?.mask(heard) ?? heard).slice(-HEARD_BYTES)
     const spawn = runPersistent({
       command: spec.command,
       cwd: spec.cwd,
@@ -74,6 +97,7 @@ export function localFloor(
     })
     // A spawn that threw hands back no child, only a rejected `ready`.
     if (spawn.child !== undefined) {
+      outputs.set(spawn.child, tail)
       children.push(spawn.child)
       onServer?.(spec.taskId, spawn.child.pid)
     }
@@ -89,14 +113,11 @@ export function localFloor(
       )
         await terminateChildren(() => [spawn.child!])
       const why = err instanceof Error ? err.message : String(err)
-      const said = (heard ?? '').trimEnd()
-      const text = said === '' ? why : `${why}; its output:\n${said}`
       // Its exit kept: the run fails the server's row with it.
       throw err instanceof PersistentReadyError
-        ? new PersistentReadyError(text, err.reason, err.exitCode)
-        : new Error(text)
+        ? new NotReady(why, err.reason, err.exitCode, tail())
+        : new Error(why + quoted(tail()))
     }
-    heard = undefined
     // Ready, so it spawned: only a failed spawn has no child.
     return spawn.child!
   }
@@ -150,7 +171,8 @@ export function localFloor(
           const died = child === undefined ? null : (child.exitCode ?? child.signalCode)
           if (died !== null && died !== 0) {
             const code = typeof died === 'number' ? died : signalExitCode(died)
-            const text = `${spec.taskId}, which ${req.taskId} depends on, exited with code ${code} after it was ready\n`
+            const output = outputs.get(child!)?.() ?? ''
+            const text = `${spec.taskId}, which ${req.taskId} depends on, exited with code ${code} after it was ready${quoted(output)}\n`
             req.onStderr(text)
             return {
               exitCode: 1,
@@ -158,17 +180,17 @@ export function localFloor(
               stdout: '',
               stderr: text,
               violations: [],
-              deadServers: [{ taskId: spec.taskId, exitCode: code, began: false }],
+              deadServers: [{ taskId: spec.taskId, exitCode: code, began: false, ...kept(output) }],
             }
           }
         } catch (err) {
+          const ready = err instanceof NotReady ? err : undefined
           const why = err instanceof Error ? err.message : String(err)
-          const text = `${spec.taskId}, which ${req.taskId} depends on, did not start: ${why}\n`
+          const text = `${spec.taskId}, which ${req.taskId} depends on, did not start: ${why}${quoted(ready?.output ?? '')}\n`
           // Through `onStderr` too, as a spawn failure's text goes: a worker
           // ships only what its callbacks heard, and a dependant failed "exit
           // 1, 0ms" with no word of why (CI).
           req.onStderr(text)
-          const ready = err instanceof PersistentReadyError ? err : undefined
           // A timeout's kill reports the signal's, as a server here does.
           const code =
             ready?.reason === 'timeout' ? signalExitCode('SIGTERM') : (ready?.exitCode ?? 1)
@@ -183,14 +205,14 @@ export function localFloor(
                 taskId: spec.taskId,
                 exitCode: code,
                 began: false,
-                ...(ready === undefined ? {} : { notReady: ready.reason }),
+                ...(ready === undefined ? {} : { notReady: ready.reason, ...kept(ready.output) }),
               },
             ],
           }
         }
       }
       if (req.sandbox !== undefined) await armer?.arm()
-      return servedBy(req, serving, ended, await run(req))
+      return servedBy(req, serving, ended, outputs, await run(req))
     },
     async rearm(list) {
       if (armer?.armed === true) await resetSandbox()
@@ -229,18 +251,19 @@ async function servedBy(
   req: ExecuteRequest,
   serving: readonly [string, ReturnType<typeof Bun.spawn>][],
   ended: WeakSet<ReturnType<typeof Bun.spawn>>,
+  outputs: WeakMap<ReturnType<typeof Bun.spawn>, () => string>,
   res: ExecuteResult,
 ): Promise<ExecuteResult> {
   if (serving.length === 0 || req.signal?.aborted === true) return res
   await new Promise<void>((resolve) => setImmediate(resolve))
   let said = ''
-  const dead: { taskId: string; exitCode: number; began: boolean }[] = []
+  const dead: { taskId: string; exitCode: number; began: boolean; output?: string }[] = []
   for (const [id, child] of serving) {
     const died = child.exitCode ?? child.signalCode
     if (died === null || died === 0 || ended.has(child)) continue
     const code = typeof died === 'number' ? died : signalExitCode(died)
     said += `${id}, which ${req.taskId} depends on, exited with code ${code} while it ran\n`
-    dead.push({ taskId: id, exitCode: code, began: true })
+    dead.push({ taskId: id, exitCode: code, began: true, ...kept(outputs.get(child)?.() ?? '') })
   }
   if (said === '') return res
   req.onStderr(said)

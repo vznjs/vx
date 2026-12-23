@@ -16,6 +16,7 @@ import {
   HIT,
   HitBatch,
   hitRecords,
+  keptHitsSince,
   cacheKeyDiff,
   detectFlaky,
   knownFlaky,
@@ -410,6 +411,23 @@ it('a plan reads the producers of kept hits and writes none of them out', async 
   cache.close()
 })
 
+// Each run after an edit keeps a list of its own: read newest first, a task
+// only an older one holds is still found, and `vx info` counts them all packed.
+it('a task only an older kept list holds is planned by its producer', async () => {
+  const { root, ids } = await warmWorkspace()
+  expect((await run({ cwd: root, tasks: ['a'], log: quiet })).ok).toBe(true)
+  const cache = new Cache(path.join(root, '.vx', 'cache'))
+  const db = indexDb(cache)
+  db.exec('DELETE FROM main.runs; DELETE FROM task_durations')
+  expect(count(db, 'main.hit_keys')).toBe(2)
+  const table = await localHistory(cache).resourcesFor(ids)
+  expect(ids.map((id) => (table.get(id)?.p50DurationMs ?? 0) >= 50)).toEqual([true, true, true])
+  expect(keptHitsSince(db, Date.now() - 60_000)).toEqual({ hits: 7, restored: 0 })
+  expect(keptHitsSince(db, Date.now() + 60_000)).toEqual({ hits: 0, restored: 0 })
+  expect(count(db, 'main.run_hits')).toBe(3)
+  cache.close()
+})
+
 // A function that reads `runs` or the flaky record without writing kept
 // hits out first reads a history with every recent hit missing, silently.
 /** The same made-up history in a new cache: hits kept packed, passes and failures beside them. */
@@ -521,8 +539,8 @@ it('every file that reads the rows of hits writes kept ones out first', () => {
   const src = path.join(import.meta.dir, '..', 'src')
   const reads = /\b(?:FROM|JOIN)\s+(?:main\.)?(?:runs|task_outcomes)\b|\$\{OUTCOMES\}/
   const exempt: Record<string, string> = {
-    // Its one read, the stats of `vx info`: doctor.ts writes them out before asking.
-    'cache/prune.ts': 'expandHits',
+    // Its one read, the stats of `vx info`: doctor.ts adds the kept ones.
+    'cache/prune.ts': 'keptHitsSince',
     // Whether a task ever ran, its packed hits asked of `latestRunId` beside.
     'cli/why.ts': 'latestRunId(',
     // The retention sweep prunes `run_hits` by the same window.
@@ -534,7 +552,7 @@ it('every file that reads the rows of hits writes kept ones out first', () => {
     .sort()
   expect(unguarded).toEqual(Object.keys(exempt).sort())
   expect(readFileSync(path.join(src, 'orchestrator/doctor.ts'), 'utf8')).toContain(
-    'expandHits(indexDb(cache), { since: Date.now() - 48 * 60 * 60 * 1000 })\n      stats = cache.stats()',
+    'keptHitsSince(indexDb(cache), Date.now() - 24 * 60 * 60 * 1000)',
   )
   expect(readFileSync(path.join(src, 'index-db/schema.ts'), 'utf8')).toContain(
     'DELETE FROM main.run_hits WHERE started_at < ?',

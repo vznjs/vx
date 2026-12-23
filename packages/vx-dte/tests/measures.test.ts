@@ -6,6 +6,7 @@ import { expect, it } from 'bun:test'
 import type { TaskNode } from '@vzn/vx'
 import {
   baseId,
+  serverMemoryId,
   learnedOf,
   measureDefs,
   paceId,
@@ -52,6 +53,7 @@ it('defines each size by its name and what it is, and each server by its definit
     '@vzn/vx-dte#pace:linux.small',
     '@vzn/vx-dte#pace-spread:linux.small',
     '@vzn/vx-dte#server-base:a#dev',
+    '@vzn/vx-dte#server-memory:a#dev',
   ])
   // Its worker's warm-up and its spread are two measures, apart.
   expect(defs.get(workerId('linux.small'))).not.toBe(defs.get(spreadId('linux.small')))
@@ -83,6 +85,7 @@ it("reads back a run's measures as what it learned", () => {
     paceSpreads: new Map([['linux.small', 0.23]]),
     bases: new Map([['a#dev', 0.75]]),
     starts: new Map([['a#dev', 9_000]]),
+    memories: new Map([['a#dev', 2 * 2 ** 30]]),
   })
   // A size the run declares no definition for is no measure.
   expect(run.map((m) => m.id)).toEqual([
@@ -91,6 +94,7 @@ it("reads back a run's measures as what it learned", () => {
     paceId('linux.small'),
     paceSpreadId('linux.small'),
     baseId('a#dev'),
+    serverMemoryId('a#dev'),
   ])
   for (const m of run) expect(m.def).toBe(defs.get(m.id)!)
   const learned = learnedOf(new Map(run.map((m) => [m.id, m])))
@@ -101,5 +105,6 @@ it("reads back a run's measures as what it learned", () => {
     paceSpreads: new Map([['linux.small', 0.23]]),
     bases: new Map([['a#dev', 0.75]]),
     starts: new Map([['a#dev', 9_000]]),
+    memories: new Map([['a#dev', 2 * 2 ** 30]]),
   })
 })

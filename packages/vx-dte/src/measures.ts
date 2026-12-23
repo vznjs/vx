@@ -35,6 +35,9 @@ export const paceId = (size: string): string => `${PLUGIN}#pace:${size}`
 export const paceSpreadId = (size: string): string => `${PLUGIN}#pace-spread:${size}`
 /** A server as a task: its start (ms, spawn to ready) and its base, the cores it uses with no dependant's work (`server-fit.ts`). */
 export const baseId = (server: string): string => `${PLUGIN}#server-base:${server}`
+/** The most memory a server's process tree held, MiB: a measure keeps a time, whole numbers. */
+export const serverMemoryId = (server: string): string => `${PLUGIN}#server-memory:${server}`
+const MIB = 1024 * 1024
 
 const hash = (s: string): string => Bun.hash.xxHash3(s).toString(16).padStart(16, '0')
 
@@ -51,8 +54,7 @@ export function measureDefs(
   }
   const servers = [...nodes.values()].filter((n) => n.config.exec?.persistent !== undefined)
   for (const [server, def] of taskDefinitions(servers)) {
-    const id = baseId(server)
-    out.set(id, hash(`${id}\0${def}`))
+    for (const id of [baseId(server), serverMemoryId(server)]) out.set(id, hash(`${id}\0${def}`))
   }
   return out
 }
@@ -71,6 +73,8 @@ export interface Learned {
   readonly bases: Map<string, number>
   /** Each server's start (ms): what the first task needing it on a worker waits. */
   readonly starts: Map<string, number>
+  /** The memory each server holds (bytes). */
+  readonly memories: Map<string, number>
 }
 
 /** The measures history forecast (`measuresFor`), by what each is of. */
@@ -84,6 +88,7 @@ export function learnedOf(
     paceSpreads: new Map(),
     bases: new Map(),
     starts: new Map(),
+    memories: new Map(),
   }
   for (const [id, m] of got) {
     const name = id.slice(id.indexOf(':') + 1)
@@ -97,7 +102,7 @@ export function learnedOf(
     } else if (id.startsWith(`${PLUGIN}#server-base:`)) {
       if (m.cores !== undefined) out.bases.set(name, m.cores)
       if (m.durationMs > 0) out.starts.set(name, m.durationMs)
-    }
+    } else if (id.startsWith(`${PLUGIN}#server-memory:`)) out.memories.set(name, m.durationMs * MIB)
   }
   return out
 }
@@ -115,7 +120,7 @@ const QUEUED_PAST = 2
  * This run's measures: each size a worker of joined (its least warm-up,
  * capped at `QUEUED_PAST` times history's `known`), each size two joined
  * (its spread), each server this run
- * fitted a base of or started (`starts`). Only those `defs` defines.
+ * fitted a base of or started (`starts`), and each one's memory. Only those `defs` defines.
  */
 export function runMeasures(
   defs: ReadonlyMap<string, string>,
@@ -126,6 +131,7 @@ export function runMeasures(
     paceSpreads?: ReadonlyMap<string, number>
     bases: ReadonlyMap<string, number>
     starts?: ReadonlyMap<string, number>
+    memories?: ReadonlyMap<string, number>
   },
   known: ReadonlyMap<string, number> = new Map(),
 ): Measure[] {
@@ -141,5 +147,7 @@ export function runMeasures(
   for (const [size, pace] of run.paces ?? []) add(paceId(size), Math.round(pace * 1000))
   for (const [size, cv] of run.paceSpreads ?? []) add(paceSpreadId(size), Math.round(cv * 1000))
   for (const [server, cores] of run.bases) add(baseId(server), run.starts?.get(server) ?? 0, cores)
+  for (const [server, bytes] of run.memories ?? [])
+    add(serverMemoryId(server), Math.ceil(bytes / MIB))
   return out
 }
