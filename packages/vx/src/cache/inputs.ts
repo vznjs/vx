@@ -2058,6 +2058,10 @@ function reportWritten(
   }
 }
 
+/** When each folder was last swept: a killed run leaves its temps once. */
+const sweptAt = new Map<string, number>()
+const SWEPT_FOR_MS = 30_000
+
 /**
  * Remove restore temps (`.vx-tmp-<pid>-<n>`) a killed run left beside an
  * exact-file output. A restore writes one there only across filesystems
@@ -2082,6 +2086,9 @@ export function sweepRestoreTemps(
   for (const dir of dirs) {
     const real = realOrNull(dir)
     if (real === null || !isInside((realBase ??= realOrNull(base) ?? base), real)) continue
+    const now = Date.now()
+    if (now - (sweptAt.get(dir) ?? 0) < SWEPT_FOR_MS) continue
+    sweptAt.set(dir, now)
     let names: string[]
     try {
       names = readdirSync(dir)
@@ -3531,13 +3538,14 @@ export function committedOutputOids(
   }
   // The changed set is a handful of files beside a task's thousands: each is
   // asked whether it is an own output first, then found among the inputs.
-  const names = gone ? files : changedNames(staged)
+  const names = gone ? files : []
   if (plan !== null && outputs.length > 0)
     for (const abs of gone ? files.filter((f) => f.startsWith(base)) : changedNames(staged, base))
       if (ownOnly(plan, abs.slice(base.length))) offer(abs)
   if (rootOutputs.length > 0) {
     const takes = outputMatcher(rootOutputs)
-    for (const abs of names) if (takes(relPosix(workspaceRoot, abs))) offer(abs)
+    const near = gone ? names : changedUnder(staged, workspaceRoot, rootOutputs)
+    for (const abs of near) if (takes(relPosix(workspaceRoot, abs))) offer(abs)
   }
   return out
 }
@@ -3558,6 +3566,26 @@ export function changedNames(map: ReadonlyMap<string, string>, base = ''): reado
   let to = from
   while (keys[to]?.startsWith(base) === true) to++
   return keys.slice(from, to)
+}
+
+/**
+ * The changed files the fixed starts of `patterns` can reach: every task with
+ * an output at the root looked through every edited file of the repository.
+ */
+export function changedUnder(
+  map: ReadonlyMap<string, string>,
+  root: string,
+  patterns: readonly string[],
+): readonly string[] {
+  const out = new Set<string>()
+  for (const p of patterns.filter((g) => !g.startsWith('!')).flatMap(braceAlternatives)) {
+    const head = isLiteralPattern(p) ? stripTrailingSlash(normalizeGlob(p)) : staticPrefix(p)
+    if (head === '.' || head === '') return changedNames(map)
+    const abs = path.resolve(root, head)
+    if (map.has(abs)) out.add(abs)
+    for (const f of changedNames(map, abs + path.sep)) out.add(f)
+  }
+  return [...out]
 }
 
 /** `FilesPlan.ownOnly`, memoised: asked only of a path `inPlan` refused. */
@@ -4613,6 +4641,8 @@ async function scanUnion(
   const patterns = positive.flatMap(slashBraceExpansions)
   if (special !== undefined) {
     special.find = () => {
+      const named = literalSpecials(patterns, cwd, excluded, nested)
+      if (named !== undefined) return named
       const walked = new Set(roots)
       for (const f of [...matches, ...links]) walked.add(path.dirname(f))
       for (const d of dirs!) walked.add(d).add(path.dirname(d))
@@ -4740,6 +4770,32 @@ function unlistedOutput(cwd: string, dir: string, clearing: boolean): UserError 
 /** Filled by a walk asked for it: what lists the FIFOs, sockets and devices its globs name. */
 interface SpecialProbe {
   find?: () => string[]
+}
+
+/**
+ * The same for outputs that each name one file: asked of that file alone, or a
+ * folder all tasks write one report into was listed by each of them. Undefined
+ * where a pattern is a glob or names a folder.
+ */
+function literalSpecials(
+  patterns: readonly string[],
+  cwd: string,
+  excluded: (rel: string) => boolean,
+  nested: (rel: string) => boolean,
+): string[] | undefined {
+  const out: string[] = []
+  for (const p of patterns) {
+    // The walk asks for `a.xml` and `a.xml/**`: the second only holds for a folder.
+    const head = p.endsWith('/**') ? p.slice(0, -3) : p
+    if (!isLiteralPattern(head)) return undefined
+    const abs = path.resolve(cwd, stripTrailingSlash(normalizeGlob(head)))
+    const st = lstatOrAbsent(abs)
+    if (st === undefined || st.isFile() || st.isSymbolicLink()) continue
+    if (st.isDirectory()) return undefined
+    const rel = path.relative(cwd, abs).split(path.sep).join('/')
+    if (!nested(rel) && !excluded(rel) && !out.includes(abs)) out.push(abs)
+  }
+  return out
 }
 
 /** The FIFOs, sockets and devices in `dirs` that the output globs name. */

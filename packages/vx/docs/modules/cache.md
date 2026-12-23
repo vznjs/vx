@@ -1649,6 +1649,12 @@ export function committedOutputOids(
 // `staged`'s paths in order, sorted once a map; those under `base` (ends in a
 // separator) only. A task asks for its own project's, never all of them.
 export function changedNames(map: ReadonlyMap<string, string>, base?: string): readonly string[]
+// The ones the fixed starts of output `patterns` below `root` can reach.
+export function changedUnder(
+  map: ReadonlyMap<string, string>,
+  root: string,
+  patterns: readonly string[],
+): readonly string[]
 
 // No clean removes a file git tracks (2026-10-14); `committedFiles`
 // answers from the run's enumeration, listing a dir it did not cover once.

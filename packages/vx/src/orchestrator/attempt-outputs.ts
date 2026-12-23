@@ -8,7 +8,7 @@
 import path from 'node:path'
 import { copyFileSync, lstatSync, readdirSync, rmSync } from 'node:fs'
 import {
-  changedNames,
+  changedUnder,
   cleanOutputPaths,
   cleanOutputs,
   cleanWorkspaceOutputs,
@@ -683,7 +683,7 @@ export class OutputGuard {
       if (positive.length === 0) continue
       const mine = anyTaskGlob(asTrees(positive))
       const not = anyTaskGlob(asTrees(negative))
-      for (const abs of changedNames(git.stagedOids, base + path.sep)) {
+      for (const abs of changedUnder(git.stagedOids, base, positive)) {
         const rel = relPosix(base, abs)
         if (mine(rel) && !not(rel) && heldStat(abs) === undefined)
           starts.set(abs, { at: undefined, own: undefined, git: git.stagedOid(abs) })

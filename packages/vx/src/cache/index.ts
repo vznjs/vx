@@ -69,6 +69,7 @@ export {
   committedFiles,
   committedPastOutputLinks,
   changedNames,
+  changedUnder,
   committedOutputOids,
   listInputsAhead,
   rootOutputHeads,
