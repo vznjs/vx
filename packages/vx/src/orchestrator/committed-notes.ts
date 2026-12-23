@@ -392,9 +392,23 @@ export function keepUnsure(root: string, files: Iterable<string>): Unsure[] {
     const why = !known && killed.has(rel) ? 'killed' : note?.unsure
     if (why !== undefined) out.push({ abs, kept: keepReplaced(root, abs), why })
     // A save beside the command's own write is in no other place.
-    if (why !== 'killed' && note !== undefined && note.left !== true) keepOverwritten(root, abs, st)
+    if (why !== 'killed' && note !== undefined && note.left !== true) keepOverwritten(root, abs)
   }
   return out
+}
+
+/** Whether `abs` was saved over since the key was taken: no longer the bytes noted as a task's, and no killed run's. */
+export function savedSince(root: string, abs: string): boolean {
+  const st = lstatOrAbsent(abs)
+  if (st === undefined || !isFileOrLink(st)) return false
+  const rel = relPosix(root, abs)
+  const note = read(root, rel)
+  return (
+    note !== undefined &&
+    note.at !== identityOf(st) &&
+    note.bytes !== bytesOf(abs) &&
+    !killedRuns(root).has(rel)
+  )
 }
 
 /**
@@ -445,13 +459,17 @@ export function keepReplaced(root: string, abs: string, from = abs): string {
 /** How many of its last versions `keepOverwritten` keeps of a file. */
 const VERSIONS = 5
 
-/** Keeps what `abs` holds before the next command's start goes over it, unsaid, as one of its last versions. */
-function keepOverwritten(root: string, abs: string, st: Stats): void {
+/**
+ * Keeps what `abs` holds (or `from`, a copy of what it held) before the next
+ * command's start goes over it, unsaid, as one of its last versions.
+ */
+export function keepOverwritten(root: string, abs: string, from = abs): void {
   const base = path.join(dirOf(root), 'overwritten', relPosix(root, abs))
   let to: string | undefined
   let oldest = Infinity
   try {
-    const bytes = bytesOf(abs)
+    const bytes = bytesOf(from)
+    const { size } = lstatSync(from)
     for (let n = 1; n <= VERSIONS; n++) {
       const at = `${base}.${n}`
       const kept = lstatOrAbsent(at)
@@ -459,7 +477,7 @@ function keepOverwritten(root: string, abs: string, st: Stats): void {
         to = at
         break
       }
-      if (kept.size === st.size && bytesOf(at) === bytes) {
+      if (kept.size === size && bytesOf(at) === bytes) {
         // The newest again: the oldest goes first.
         to = at
         break
@@ -468,7 +486,7 @@ function keepOverwritten(root: string, abs: string, st: Stats): void {
     }
     mkdirSync(path.dirname(base), { recursive: true })
     rmSync(to!, { force: true })
-    copyAs(abs, to!)
+    copyAs(from, to!)
   } catch {
     // A tree vx cannot write, or a file gone: the build goes on.
   }

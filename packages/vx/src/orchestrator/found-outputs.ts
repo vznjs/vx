@@ -114,14 +114,17 @@ export class FoundOutputs {
     return out
   }
 
-  /** What `putBack` replaced where no attempt since wrote the file: a copy each, until `drop`. */
-  unwritten(): { file: string; copy: string }[] {
-    const out: { file: string; copy: string }[] = []
+  /** What `putBack` replaced, a copy each until `drop`, and whether an attempt since wrote the file. */
+  undone(): { file: string; copy: string; written: boolean }[] {
+    const out: { file: string; copy: string; written: boolean }[] = []
     for (const [f, { at, left }] of this.replaced) {
       const now = stampOf(f)
-      if (now === undefined || left === undefined || now.ino !== left.ino) continue
-      if (now.ctimeMs !== left.ctimeMs || now.size !== left.size) continue
-      out.push({ file: f, copy: at })
+      const same =
+        now !== undefined &&
+        now.ino === left?.ino &&
+        now.ctimeMs === left.ctimeMs &&
+        now.size === left.size
+      out.push({ file: f, copy: at, written: !same })
     }
     this.replaced.clear()
     return out

@@ -3961,7 +3961,11 @@ function indexStampOf(file: string | undefined): string | undefined {
  * `stagedOid` answers), through the checkout's filters, in place: the bytes a
  * key that folded that OID promises. Throws when git cannot give them.
  */
-export function writeIndexBlobs(files: ReadonlyMap<string, string>): void {
+export function writeIndexBlobs(
+  files: ReadonlyMap<string, string>,
+  /** Asked right before each write, once git has given its bytes: false leaves the file. */
+  mayWrite: (abs: string) => boolean = () => true,
+): void {
   // One git per repository: one per file cost 1.7 ms each on the main thread,
   // 2 s before a task with 1,000 committed outputs.
   const repos = new Map<string, { dir: string; blobs: IndexBlob[] }>()
@@ -3985,9 +3989,13 @@ export function writeIndexBlobs(files: ReadonlyMap<string, string>): void {
     const batched = lines.length > 1 ? lines : []
     if (batched.length > 0) {
       const bytes = filteredBlobs(dir, batched)
-      for (const [i, b] of batched.entries()) writeIndexBlob(b, bytes[i]!)
+      for (const [i, b] of batched.entries()) if (mayWrite(b.abs)) writeIndexBlob(b, bytes[i]!)
     }
-    for (const b of blobs) if (!batched.includes(b)) writeIndexBlob(b, filteredBlob(dir, b))
+    for (const b of blobs) {
+      if (batched.includes(b)) continue
+      const bytes = filteredBlob(dir, b)
+      if (mayWrite(b.abs)) writeIndexBlob(b, bytes)
+    }
   }
 }
 

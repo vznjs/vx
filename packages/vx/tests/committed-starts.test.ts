@@ -2,7 +2,7 @@
 // the user's edit it first ran over. What a user saves in one, and what a task
 // before it laid there, is never written over.
 
-import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises'
+import { chmod, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
@@ -385,6 +385,53 @@ it(
     await Bun.write(at('src/a.txt'), 'c\n')
     build()
     expect(await readFile(at('out/page'), 'utf8')).toBe('typed\n')
+  },
+  TIMEOUT,
+)
+
+it(
+  'text saved in a file its task wrote, just before the command starts, is there after the run',
+  async () => {
+    await adder()
+    build()
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'built')
+    await Bun.write(at('src/a.txt'), 'b\n')
+    build()
+    await Bun.write(at('src/a.txt'), 'c\n')
+    // The user saves while git gives the version the command would start from.
+    await Bun.write(
+      at('.tbin/git'),
+      `#!/bin/sh\ncase "$*" in *cat-file*--filters*) echo typed >> ${at('out/list')};; esac\nexec ${Bun.which('git')} "$@"\n`,
+    )
+    await chmod(at('.tbin/git'), 0o755)
+    const said = vxSync(root, ['run', 'build'], {
+      env: { PATH: `${at('.tbin')}:${process.env['PATH']}` },
+    }).text
+    expect(await list()).toBe('base a b typed c')
+    expect(said).toContain("out/list was changed after the task's key was taken")
+  },
+  TIMEOUT,
+)
+
+it(
+  'text saved while an attempt fails is among the last versions when the retry writes the file',
+  async () => {
+    // The first attempt stands in for the user, then fails.
+    await adder(
+      ', retries: 1',
+      'cat src/a.txt >> out/list; if [ -f .type ]; then rm .type; echo typed >> out/list; exit 1; fi',
+    )
+    build()
+    await Bun.write(at('src/a.txt'), 'b\n')
+    await Bun.write(at('.type'), '')
+    build()
+    expect(await list()).toBe('base b')
+    const dir = at('.vx/cache/committed/overwritten/out')
+    const kept = await Promise.all(
+      (await readdir(dir)).map((n) => readFile(path.join(dir, n), 'utf8')),
+    )
+    expect(kept.join('')).toContain('typed')
   },
   TIMEOUT,
 )

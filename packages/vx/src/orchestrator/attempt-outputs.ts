@@ -62,10 +62,12 @@ import {
   noteRunning,
   hasStart,
   type OwnStart,
+  savedSince,
   settleUnsure,
   type Unsure,
   ownStart,
   gitWroteAgain,
+  keepOverwritten,
 } from './committed-notes.js'
 import type { ExecuteArgs } from './execute-task.js'
 import { FoundOutputs } from './found-outputs.js'
@@ -224,7 +226,11 @@ export class OutputGuard {
       // The key folded what the command starts from (git's version, or an
       // edit of the user's), not the bytes an earlier build left: one that
       // reads or appends to them saves what a clean checkout builds.
-      this.writeStarts(held, attempt)
+      const saved = this.writeStarts(held, attempt)
+      if (saved.size > 0) {
+        this.late = [...saved][0]
+        held = new Map([...held].filter(([f]) => !saved.has(f)))
+      }
       args.run.gitFilesCache?.markOutputsChanged(
         node.projectDir,
         [...held.keys()].map((f) => relPosix(node.projectDir, f)),
@@ -456,9 +462,18 @@ export class OutputGuard {
   }
 
   /** Each of `held` (absolute path → its key part) as its command starts from it. */
-  private writeStarts(held: ReadonlyMap<string, string>, attempt: number): void {
+  private writeStarts(held: ReadonlyMap<string, string>, attempt: number): ReadonlySet<string> {
     const { run } = this.args
     const root = run.workspaceRoot
+    // A page saved after the key was taken is the person's: the command starts
+    // from it, and no entry may hold what comes of it. Asked right before each
+    // write: git takes a while to give its versions.
+    const saved = new Set<string>()
+    const mayWrite = (abs: string): boolean => {
+      if (attempt > 1 || !savedSince(root, abs)) return true
+      saved.add(abs)
+      return false
+    }
     if (attempt === 1) {
       this.asked = keepUnsure(root, held.keys())
       for (const abs of held.keys()) if (heldStat(abs) === undefined) this.gone.add(abs)
@@ -469,9 +484,10 @@ export class OutputGuard {
       if (blobs.has(abs)) continue
       // Staged since the key was taken, git's index names another version.
       if (git?.isFiltered(abs) === false && !hasStart(root, abs)) blobs.set(abs, id)
-      else layStart(root, abs)
+      else if (mayWrite(abs)) layStart(root, abs)
     }
-    writeIndexBlobs(blobs)
+    writeIndexBlobs(blobs, mayWrite)
+    return saved
   }
 
   /**
@@ -599,8 +615,10 @@ export class OutputGuard {
     const root = run.workspaceRoot
     const aside: string[] = []
     let alone: ReadonlySet<string> | undefined
-    for (const { file, copy } of this.found.unwritten()) {
-      if ((alone ??= leftAlone(root, node.id) ?? new Set()).has(relPosix(root, file))) {
+    for (const { file, copy, written } of this.found.undone()) {
+      // The command writes it, so a save there is not told from its work.
+      if (written) keepOverwritten(root, file, copy)
+      else if ((alone ??= leftAlone(root, node.id) ?? new Set()).has(relPosix(root, file))) {
         copyFileSync(copy, file)
         this.edited = file
       } else aside.push(keepReplaced(root, file, copy))

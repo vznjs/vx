@@ -780,7 +780,10 @@ export function workerRuntime(opts: {
   readonly onServer?: (taskId: string, pid: number | undefined) => void
 }): WorkerRuntime
 == function writeIndexBlobs (src/cache/git-inputs.ts)
-export function writeIndexBlobs(files: ReadonlyMap<string, string>): void
+export function writeIndexBlobs(
+  files: ReadonlyMap<string, string>,
+  mayWrite: (abs: string) => boolean = () => true,
+): void
 == function xxh3hex (src/util/hash.ts)
 export function xxh3hex(input: string | Uint8Array, seed: bigint = 0n): string
 == type AbortedOutcome (src/graph/outcome.ts)

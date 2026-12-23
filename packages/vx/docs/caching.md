@@ -1505,7 +1505,11 @@ run shows that the command leaves the file alone:
   first attempt found it. Where the last pass left the file alone, your
   edit is put back after the retry instead, and that result is not saved.
 
-A line saved in a file the command itself writes, while it runs, is not told
+A save in the moment before the command starts stays where it is: the
+command starts from it, and that result is not saved.
+
+A line saved in a file the command itself writes, while it runs or while an
+attempt that a retry follows fails, is not told
 from its work, and the next build writes over it. So the last five versions
 that vx wrote over of each such file are kept under
 `.vx/cache/committed/overwritten/`: look there for a lost line. After a run that was killed

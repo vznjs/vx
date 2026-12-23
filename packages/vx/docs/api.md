@@ -4704,7 +4704,10 @@ Write back what git holds for each file (absolute path → its index OID, as
 key that folded that OID promises. Throws when git cannot give them.
 
 ```ts
-export function writeIndexBlobs(files: ReadonlyMap<string, string>): void
+export function writeIndexBlobs(
+  files: ReadonlyMap<string, string>,
+  mayWrite: (abs: string) => boolean = () => true,
+): void
 ```
 
 ## `WriteReach`
