@@ -36,7 +36,10 @@ import path from 'node:path'
 import { beforeExit, memoParts, refuseForeignCacheDir, xxh3hex } from '../util/index.js'
 
 /** Bumped when what a bundle holds, or how it is checked, changes. */
-const COMPILED_VERSION = 6
+const COMPILED_VERSION = 7
+
+/** The directive, after comments alone. */
+const USE_STRICT = /^(?:#!.*\n)?(?:\s|\/\/.*\n|\/\*[\s\S]*?\*\/)*(['"])use strict\1/
 
 /** What `import.meta` becomes in a bundled file: an identifier no source spells. */
 const META = '__vxImportMeta'
@@ -306,6 +309,8 @@ async function build(
       target: 'bun',
       format: 'cjs',
       bytecode: true,
+      // The source ran as ES modules, which are strict; the bundle is a function's body.
+      banner: '"use strict";',
       external: ['@vzn/vx'],
       define: LIVE_NODE_ENV,
       // A package's `sideEffects: false` dropped a file imported for what it does.
@@ -411,11 +416,20 @@ async function build(
         },
       ],
     })
-    if (keptOut.size === 0) {
-      const lazily = new Set([...lazy.map(([, , real]) => real), ...required])
-      const shared = await sharedPackages(lazily, bundled, Object.keys(inputs))
-      if (shared.size > 0) return await build(root, configPath, bytes, loaded, shared)
+    const lazily = new Set([...lazy.map(([, , real]) => real), ...required])
+    const apart = new Set(keptOut)
+    for (const dir of await sharedPackages(lazily, bundled, Object.keys(inputs))) apart.add(dir)
+    // CommonJS that does not ask for strict code may set an undeclared name.
+    for (const [input, { format }] of Object.entries(built.metafile?.inputs ?? {})) {
+      const file = realpathSync(path.resolve(input))
+      if (format !== 'cjs' || file.endsWith('.json')) continue
+      if (USE_STRICT.test(await Bun.file(file).text())) continue
+      if (file.includes('/node_modules/')) apart.add(packageDir(file))
+      else faithful = false
     }
+    // One that is not faithful never runs; a second build would not see why.
+    if (faithful && apart.size > keptOut.size)
+      return await build(root, configPath, bytes, loaded, apart)
     const out = path.join(tmp, `${name}.js`)
     const bytecode = built.success && Bun.file(`${out}.jsc`).size > 0
     const manifest: Manifest = {

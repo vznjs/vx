@@ -652,7 +652,9 @@ that throws on require or exports no default object (its bytes lost to a power c
 The bundle is built from the bytes the manifest records, transpiled
 with `import.meta`, `__dirname` and `__filename` replaced by the
 source file's own location, and `process.env.NODE_ENV` left to read at
-run time (Bun inlines it by default, and the name folds no env). A graph the bundle could run differently
+run time (Bun inlines it by default, and the name folds no env). It is strict
+code, as the ES modules it was built from are; a package with a CommonJS file
+that does not ask for that stays in `node_modules`. A graph the bundle could run differently
 gets a `skip` manifest and loads from source while its inputs stay the
 same: an `import.meta` field other than `dir dirname path filename file
 url main`, a computed `require`/`import()` or `require.resolve`, a
