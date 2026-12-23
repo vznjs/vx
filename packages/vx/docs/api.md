@@ -3515,7 +3515,6 @@ export function renameDirAcross(from: string, to: string): void
 export function repoFacts(dir: string): RepoFacts | null
 export function repoRootOf(workspaceRoot: string, gitPrefix: string): string
 export function madeFolders(dirs: readonly string[]): MadeFolder[]
-export function namedOutputs(cwd: string, files: readonly string[]): string[]
 export const MOUNT_WILDCARDS = /[*?[\]]/
 export function absolutize(p: string, cwd?: string): string
 export function atOrUnder(p: string, dir: string): boolean

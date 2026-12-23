@@ -536,6 +536,7 @@ export function refusedWrites(
   laid?: ReadonlySet<string>, // the links a grant lays (`laidLinks`): a write through one is through no hidden link
   rootWrite?: { root; walls }, // `writeRoot`'s root and its walls: a write under a wall is refused, whatever binds the root
   unheld?: readonly string[], // the globs of `scratch` no bind holds: a write under one is refused, reported at once
+  stages?: readonly string[], // the folders a stage is bound over: a write under one is gone with it
 ): SandboxViolation[]
 // the writes refused past the wall, as paths: a failed task's hint
 export function refusedWritesOutside(violations, opts: { within; linked?; config; skip }): string[]
