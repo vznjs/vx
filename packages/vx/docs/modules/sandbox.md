@@ -2186,7 +2186,11 @@ export interface MadeFolder {
   path: string
   mtimeMs: number // once all were made: a later one means the task wrote in it
 }
-export function namedOutputs(cwd: string, files: readonly string[]): string[] // `dist`, `dist/`: absolute
+export function namedTaskOutputs(
+  projectDir: string,
+  workspaceRoot: string,
+  outputs?: { files?; workspaceFiles? },
+): string[] // `dist`, `dist/`: absolute
 export function madeFolders(dirs: readonly string[]): MadeFolder[]
 export function sweepMadeFolders(made: readonly MadeFolder[], outputs: readonly string[]): void
 ```
