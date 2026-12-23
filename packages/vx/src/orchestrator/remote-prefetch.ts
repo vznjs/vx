@@ -23,7 +23,13 @@ import type { TaskNode } from '../graph/index.js'
 import { afterRunTime, maskedCommand, teardownTimeoutMs } from '../util/index.js'
 import type { CacheLayer, GitFilesCache } from '../cache/index.js'
 import { earlyHashCache, type HashCache } from './task-hash.js'
-import { deriveStableKeys, earlyKeysLate, lateAbove, type StableKey } from './stable-keys.js'
+import {
+  deriveStableKeys,
+  earlyKeysLate,
+  lateAbove,
+  topoOrder,
+  type StableKey,
+} from './stable-keys.js'
 
 export interface PrefetchArgs {
   nodes: Map<string, TaskNode>
@@ -134,7 +140,7 @@ async function runPrefetch(args: PrefetchArgs): Promise<void> {
   const answer = await first.answer
   const missed = answer.complete ? sure.filter((k) => !answer.held.has(k.hash)) : []
   // Keys whose probes are asked again once their writers ran: fetched ahead,
-  // never told as missed.
+  // told as missed only above a miss.
   let early: StableKey[] = []
   if (late !== undefined && !ended) {
     const known = new Set(sure.map((k) => k.node.id))
@@ -159,9 +165,36 @@ async function runPrefetch(args: PrefetchArgs): Promise<void> {
   args.earlyHeld?.(earlyHits)
   args.held?.(
     [...sure.filter((k) => answer.held.has(k.hash)), ...earlyHits].map((k) => k.node.id),
-    missed.map((k) => k.node.id),
+    withFolding(args.nodes, sure, missed),
   )
   await Promise.all([first.done, second.done])
+}
+
+/**
+ * The `missed` tasks and each cached one whose key folds one of theirs: no
+ * store holds it either, whatever its own commands answer. Left out, a
+ * distributed run took them for hits to come and let a worker go.
+ */
+function withFolding(
+  nodes: ReadonlyMap<string, TaskNode>,
+  asked: readonly StableKey[],
+  missed: readonly StableKey[],
+): string[] {
+  if (missed.length === 0) return []
+  const answered = new Set(asked.map((k) => k.node.id))
+  const run = new Set(missed.map((k) => k.node.id))
+  for (const id of topoOrder(nodes)) {
+    const node = nodes.get(id)!
+    const { exec, inputs } = node.config
+    // One with no inputs has no key to pass on; a group passes its members'.
+    if (answered.has(id) || (exec !== undefined && inputs === undefined)) continue
+    if (inputs?.tasks !== undefined) continue
+    if (node.deps.some((d) => run.has(d) && node.orderOnly?.includes(d) !== true)) run.add(id)
+  }
+  return [...run].filter((id) => {
+    const { cache, exec } = nodes.get(id)!.config
+    return cache === true && exec !== undefined
+  })
 }
 
 function fetchKeys(

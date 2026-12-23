@@ -5070,7 +5070,7 @@ export interface PrefetchArgs {
   remoteRead: boolean // the policy's remote-read axis; false returns at once
   remoteWrite: boolean // with reads off: hand the keys to probeBeforeUpload
   ended?: Promise<void> | undefined // the graph is done: a run that writes no remote starts no more pulls
-  held?: (ids: readonly string[], missed: readonly string[]) => void // once: the stable tasks a store holds, and those none does
+  held?: (ids: readonly string[], missed: readonly string[]) => void // once: the tasks a store holds, and those none does
   earlyHeld?: (hits: readonly StableKey[]) => void // the tasks below whose probes wait, held under the key asked before their writers ran
   spans?: Record<string, unknown>[] // --profile: the keys' derivation and the batch probe
 }
@@ -5087,7 +5087,9 @@ export function getContext(node: TaskNode, command: string): CacheGetContext
 ### Sequence
 
 1. `deriveStableKeys` — the pure-input keys of every stable task
-   (`orchestrator.md`); none, nothing to do.
+   (`orchestrator.md`), one that writes inside another's outputs too
+   (`fetchOnly`: a download lands in the store, not in the tree); none,
+   nothing to do.
 2. The keys the local store already holds (`localHasMany`) are dropped:
    a run the local cache answers makes no remote call.
 3. The hits the index kept from an earlier probe (`remoteKnown`, maybe
@@ -5113,7 +5115,9 @@ export function getContext(node: TaskNode, command: string): CacheGetContext
    With tasks whose probes wait for a writer (`earlyKeysLate`), their
    early keys are derived and fetched after this answer, leaving out all
    above a miss (`lateAbove`); `RunContext.earlyHeld` hands those a store
-   holds to `keyFor`, which then asks the command no more.
+   holds to `keyFor`, which then asks the command no more. `held` hears
+   as missed each cached task whose key folds a missed one's: left out,
+   a distributed run let a worker go that had work (24 tasks: 28 s, now 22 s).
 5. `concurrency` pumps drain the list through the layer's `prefetch`
    (the hash, the task id and its command); a rejected fetch is
    swallowed.
