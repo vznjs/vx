@@ -268,6 +268,9 @@ async function serve(
     }
     return of
   }
+  let committedLinks: Promise<ReadonlyMap<string, string>> | undefined
+  /** Each committed link of the checkout and what it leads to, workspace-relative; none that leaves it. */
+  const links = (): Promise<ReadonlyMap<string, string>> => (committedLinks ??= linksOf(opts.root))
   const committedAts = new Map<string, readonly string[]>()
   /** The commit's files under folder `dir`, listed once. */
   const committedAt = (dir: string): readonly string[] => {
@@ -993,10 +996,12 @@ async function serve(
     // Nor is a dependency's output another task, or this one, changed here
     // the one its key names: core's `upstreamOutputsHeld`, for a run here.
     const claims = new Map(
-      (m.direct ?? []).flatMap((id): [string, (file: string) => boolean][] => {
-        const d = m.deps.find((x) => x.task === id) ?? placed.get(id)
-        return d === undefined ? [] : [[id, names(d.project, d.outputs)]]
-      }),
+      [...new Set([...(m.direct ?? []), ...m.deps.map((d) => d.task), ...(m.made ?? [])])].flatMap(
+        (id): [string, (file: string) => boolean][] => {
+          const d = m.deps.find((x) => x.task === id) ?? placed.get(id)
+          return d === undefined ? [] : [[id, names(d.project, d.outputs)]]
+        },
+      ),
     )
     const rebuilt = new Set<string>()
     for (const id of claims.keys()) {
@@ -1024,11 +1029,21 @@ async function serve(
     const linked = committed.filter((f) => !tracked.has(f))
     // One another task changed in a project its key does not fold is not in it.
     const ofIt = new Set([...strays, ...left, ...rebuilt])
+    // A key follows a committed link in one of its projects: a file behind it is in the key too.
+    const led = await links()
+    const behind = (dirs: readonly string[]): string[] => {
+      const out: string[] = []
+      for (const [at, to] of led)
+        if (dirs.some((p) => at.startsWith(`${p}/`)) || out.some((o) => at.startsWith(`${o}/`)))
+          out.push(to)
+      return out
+    }
     const keyed = (f: string): boolean =>
       m.keyedUnder === undefined ||
       f === '.' ||
       ofIt.has(f) ||
-      m.keyedUnder.some((p) => p === '' || f.startsWith(`${p}/`))
+      m.keyedUnder.some((p) => p === '' || f.startsWith(`${p}/`)) ||
+      behind(m.keyedUnder).some((at) => f === at || f.startsWith(`${at}/`))
     const clean =
       res.exitCode === 0 &&
       res.timedOut !== true &&
@@ -1595,6 +1610,24 @@ async function untrackedUnder(
     .filter(
       (f) => f !== '' && !held.some((h) => h(f)) && !m.nested.some((n) => f.startsWith(`${n}/`)),
     )
+}
+
+/** The committed links under `root` and what each leads to, both relative to it. */
+async function linksOf(root: string): Promise<Map<string, string>> {
+  const out = new Map<string, string>()
+  const p = Bun.spawn(['git', 'ls-files', '-s', '-z'], { cwd: root, stderr: 'ignore' })
+  const real = realpathSync(root)
+  for (const line of (await new Response(p.stdout).text()).split('\0')) {
+    if (!line.startsWith('120000 ')) continue
+    const at = line.slice(line.indexOf('\t') + 1)
+    try {
+      const to = path.relative(real, realpathSync(path.join(root, at)))
+      if (to !== '' && !to.startsWith('..')) out.set(at, to)
+    } catch {
+      // quiet: a link to nothing leads to no file
+    }
+  }
+  return out
 }
 
 /** The checkout's tracked files, relative to `root`; none outside git. */

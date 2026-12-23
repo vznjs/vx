@@ -576,7 +576,8 @@ export class KeyedTasks {
     let found: { task: string; file: string; output: boolean } | undefined
     this.walkFolded([node], (i) => {
       const { id, config, projectDir } = this.nodeAt[i]!
-      if (found !== undefined || id === node.id || config.exec?.persistent !== undefined) return
+      // A server's inputs too: the key folds them, and its test read what it served.
+      if (found !== undefined || id === node.id) return
       const own = outputMatcher(config.outputs?.files ?? [])
       const ws = outputMatcher(config.outputs?.workspaceFiles ?? [])
       const dir = relPosix(root, projectDir)
