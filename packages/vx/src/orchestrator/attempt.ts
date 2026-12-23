@@ -868,13 +868,21 @@ function outputsMissing(m: MissRun, res: ExecuteResult): string[] | undefined {
       const abs = path.resolve(node.projectDir, g.replace(/(?:\/?\*\*?)?\/*$/, '') || '.')
       return abs === node.projectDir || node.projectDir.startsWith(`${abs}${path.sep}`)
     })
+  // What something else put there is no output of this task.
+  const theirs = res.foreignOutputs ?? []
   let missing: string[]
   if (elsewhere) missing = [...(res.outputsMissing ?? [])]
-  else
+  else {
     missing = missingOutputs([
-      { base: node.projectDir, globs: policy.outputs, nestedDirs: nested },
-      { base: args.run.workspaceRoot, globs: policy.wsOutputs, nestedDirs: [], scope: 'workspace' },
+      { base: node.projectDir, globs: policy.outputs, nestedDirs: [...nested, ...theirs] },
+      {
+        base: args.run.workspaceRoot,
+        globs: policy.wsOutputs,
+        nestedDirs: theirs,
+        scope: 'workspace',
+      },
     ])
+  }
   if (missing.length === 0) return undefined
   // Read where the files are: an executor that ran the command elsewhere
   // says what its disk showed, as this one lacks what the command wrote.
@@ -946,13 +954,16 @@ function outputsMissing(m: MissRun, res: ExecuteResult): string[] | undefined {
           // A coarse filesystem clock stamps a write up to a second early.
           Date.now() - res.durationMs - 2000,
         )
+  const wroteFiles = wrote.files.filter(
+    (f) => !theirs.some((t) => atOrUnder(path.resolve(node.projectDir, f), t)),
+  )
   const line =
     `[vx] ${node.id}: outputs matched no files (${missing.join(', ')}) — the command exited 0 ` +
     `but never wrote ${missing.length === 1 ? 'it' : 'them'}, so the task fails${policy.cacheable ? ' and nothing is cached' : ''}: ` +
     `write ${missing.length === 1 ? 'it' : 'them'}, or fix the pattern` +
-    (wrote.files.length > 0
-      ? ` — it wrote ${wrote.files.slice(0, 3).map(printable).join(', ')}` +
-        `${wrote.files.length > 3 || wrote.more ? ' and more' : ''} under its write grants: ` +
+    (wroteFiles.length > 0
+      ? ` — it wrote ${wroteFiles.slice(0, 3).map(printable).join(', ')}` +
+        `${wroteFiles.length > 3 || wrote.more ? ' and more' : ''} under its write grants: ` +
         `if that is its output, declare it in outputs`
       : '') +
     (unlisted

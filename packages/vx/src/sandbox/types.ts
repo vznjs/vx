@@ -162,6 +162,8 @@ export interface SandboxedRunArgs {
 export interface SandboxedRunResult extends RunResult {
   /** Violations captured during this task. Empty when nothing tripped. */
   violations: SandboxViolation[]
+  /** `ExecuteResult.foreignOutputs`. */
+  foreignOutputs?: readonly string[]
 }
 
 export interface SandboxAvailability {

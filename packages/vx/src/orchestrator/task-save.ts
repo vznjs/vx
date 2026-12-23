@@ -146,6 +146,7 @@ export async function applySave(
           outputs,
           wsOutputs,
           writtenOver: () => m.guard.writtenOver(),
+          ...(result.foreignOutputs === undefined ? {} : { foreignOutputs: result.foreignOutputs }),
           captured: m.inputs.captured,
           command: m.storedCommand,
           durationMs: result.durationMs,

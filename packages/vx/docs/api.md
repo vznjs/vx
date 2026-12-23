@@ -152,6 +152,7 @@ export interface ArtifactTask {
   readonly env?: Readonly<Record<string, string | undefined>>
   readonly secret?: readonly string[]
   readonly others?: ReadonlySet<string>
+  readonly foreign?: readonly string[] | undefined
   readonly keep?: boolean
   readonly copy?: string
 }
@@ -882,6 +883,7 @@ type · `src/exec/executor.ts`
 ```ts
 export interface ExecuteResult extends RunResult {
   readonly violations: readonly SandboxViolation[]
+  readonly foreignOutputs?: readonly string[]
   readonly outputs?:
     | { kind: 'disk' }
     | { kind: 'deferred'; materialize: () => Promise<void> }
@@ -3313,6 +3315,7 @@ type · `src/sandbox/types.ts`
 ```ts
 export interface SandboxedRunResult extends RunResult {
   violations: SandboxViolation[]
+  foreignOutputs?: readonly string[]
 }
 ```
 

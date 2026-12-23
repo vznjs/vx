@@ -1379,6 +1379,7 @@ interface OutputMatches {
 export interface OutputSet {
   readonly base: string
   readonly globs: readonly string[]
+  /** Paths (absolute) whose files are none of the task's: projects inside this one, `ExecuteResult.foreignOutputs`. */
   readonly nestedDirs: readonly string[]
   /** `outputs.workspaceFiles`: what the save never takes is read from the root. Default `project`. */
   readonly scope?: 'project' | 'workspace'

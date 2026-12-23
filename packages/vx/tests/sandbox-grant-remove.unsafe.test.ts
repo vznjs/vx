@@ -24,6 +24,7 @@ import {
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { atOrUnder } from '../src/sandbox/index.js'
 import { initSandbox, resetSandbox } from '@vzn/vx-sandbox/testing'
 import { resolveSandboxConfig } from '@vzn/vx-sandbox/testing'
 import { stagedOutputs } from '@vzn/vx-sandbox/testing'
@@ -388,7 +389,13 @@ describe.skipIf(process.platform !== 'linux')('staging an output directory', () 
     const s = laidOut()
     host(dist())
     task(staged(s))
-    s.restore()
+    const theirs = s.restore()
+    // What it says others added is what no save may take for the task's.
+    const added = (f: string) => theirs.some((t) => atOrUnder(path.join(dist(), f), t))
+    const page = (f: string) => existsSync(dist()) && f in tree(dist())
+    for (const f of ['c.md', 'guide/c.md', 'guide/new/c.md'].filter(page))
+      expect(added(f)).toBe(true)
+    for (const f of ['api.md', 'guide/new.md'].filter(page)) expect(added(f)).toBe(false)
     const want = Object.entries({ ...old, ...now }).filter(([, text]) => text !== '')
     expect(existsSync(dist()) ? tree(dist()) : {}).toEqual(Object.fromEntries(want))
   })

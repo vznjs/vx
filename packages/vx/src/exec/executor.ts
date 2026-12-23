@@ -498,6 +498,11 @@ export interface ExecuteResult extends RunResult {
   /** Sandbox violations (empty when unsandboxed). */
   readonly violations: readonly SandboxViolation[]
   /**
+   * Files and folders something else put under the outputs while the command
+   * ran (absolute), where the executor can tell: a save leaves them out.
+   */
+  readonly foreignOutputs?: readonly string[]
+  /**
    * Where the outputs are. Absent: `{kind:'disk'}`, in place under `cwd`.
    * `deferred`: not on disk; core calls `materialize()` lazily, at most once,
    * then saves an ordinary entry, so nothing stays deferred. An executor may

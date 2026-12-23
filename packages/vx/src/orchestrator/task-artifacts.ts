@@ -4,6 +4,7 @@
 // and the one that needs them restores them, through the workspace's own
 // cache (design packages/vx/docs/design/dte-2026-10.md, "Files").
 
+import { without } from './miss-save.js'
 import path from 'node:path'
 import {
   type CacheLayer,
@@ -42,6 +43,8 @@ export interface ArtifactTask {
    * upstream's, which an additive task builds on, not its entry's.
    */
   readonly others?: ReadonlySet<string>
+  /** `ExecuteResult.foreignOutputs`: files and folders its entry leaves out. */
+  readonly foreign?: readonly string[] | undefined
   /** `outputs.clean: false`: a restore leaves its earlier entries' files. */
   readonly keep?: boolean
   /** The copy a restore lays (`TaskArtifacts.copyOf`), and no other build of the key: null when no cache holds it. */
@@ -132,7 +135,7 @@ export interface TaskArtifacts {
 export function taskArtifacts(cache: CacheLayer, workspaceRoot: string): TaskArtifacts {
   return {
     async save(key, task, run) {
-      const [tree, wsTree] = await Promise.all([
+      const [ownTree, rootTree] = await Promise.all([
         resolveOutputTree({
           projectDir: task.projectDir,
           outputs: task.outputs.files,
@@ -140,6 +143,9 @@ export function taskArtifacts(cache: CacheLayer, workspaceRoot: string): TaskArt
         }),
         resolveWorkspaceOutputTree({ workspaceRoot, outputs: task.outputs.workspaceFiles }),
       ])
+      const folders = (task.others?.size ?? 0) === 0
+      const tree = without(task.foreign, ownTree, folders)
+      const wsTree = without(task.foreign, rootTree, folders)
       const mine = (f: string) => task.others?.has(f) !== true
       const files = tree.files.filter(mine)
       const ws = wsTree.files.filter(mine)

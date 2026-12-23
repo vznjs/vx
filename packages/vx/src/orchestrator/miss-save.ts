@@ -40,9 +40,11 @@ import {
   splitNegations,
   staticPrefix,
   statOrAbsent,
+  stripTrailingSlash,
   taskGlob,
 } from '../util/index.js'
 import { type Logger, warnOf } from '../report/index.js'
+import { atOrUnder } from '../sandbox/index.js'
 import type { OutputSet } from './attempt-outputs.js'
 
 /** A snapshot request for `recordOutputDirs`, taken at run end. */
@@ -211,6 +213,8 @@ export interface SaveMissArgs {
   ownOutputFiles?: string[] | undefined
   /** `ownOutputFiles` for `outputs.workspaceFiles` (A-43). */
   ownWsOutputFiles?: string[] | undefined
+  /** `ExecuteResult.foreignOutputs`: not the task's, so not its entry's. */
+  foreignOutputs?: readonly string[] | undefined
   /** The Tier-3 input fingerprint rows captured by the pre-exec describe. */
   captured: readonly TaskInputComponent[]
   command: string
@@ -291,6 +295,30 @@ export function withSaveFacts(o: TaskOutcome, f: SaveFacts): TaskOutcome {
 }
 
 /**
+ * `tree` without what lies at or under `foreign`. With `folders`, one the task
+ * made and only others filled is an empty one of its own.
+ */
+export function without<T extends { files: string[]; emptyDirs: string[]; special?: string[] }>(
+  foreign: readonly string[] | undefined,
+  tree: T,
+  folders: boolean,
+): T {
+  if (foreign === undefined || foreign.length === 0) return tree
+  const theirs = (f: string): boolean => foreign.some((d) => atOrUnder(stripTrailingSlash(f), d))
+  const files = tree.files.filter((f) => !theirs(f))
+  const emptyDirs = new Set(tree.emptyDirs.filter((f) => !theirs(f)))
+  if (folders && files.length > 0)
+    for (const d of new Set(tree.files.filter(theirs).map(path.dirname)))
+      if (!theirs(d) && !files.some((f) => atOrUnder(f, d))) emptyDirs.add(d)
+  return {
+    ...tree,
+    files,
+    emptyDirs: [...emptyDirs].sort(),
+    ...(tree.special === undefined ? {} : { special: tree.special.filter((f) => !theirs(f)) }),
+  }
+}
+
+/**
  * `landed` settles when the entry is in the cache — at once without a lane —
  * with what it cost when `measure` asked.
  */
@@ -300,7 +328,8 @@ export async function saveMiss(
   const { node, cache, log } = a
   const endResolve = span('miss: resolve outputs')
   // An additive task owns only the files it wrote (item 588), no directory.
-  const tree =
+  const tree = without(
+    a.foreignOutputs,
     a.ownOutputFiles !== undefined
       ? { files: a.ownOutputFiles, emptyDirs: [], special: [] }
       : await resolveOutputTree({
@@ -313,9 +342,12 @@ export async function saveMiss(
             declared: node.config.inputs,
           },
           special: true,
-        })
+        }),
+    a.ownOutputFiles === undefined,
+  )
   const outputFiles = tree.files
-  const wsTree =
+  const wsTree = without(
+    a.foreignOutputs,
     a.ownWsOutputFiles !== undefined
       ? { files: a.ownWsOutputFiles, emptyDirs: [], special: [] }
       : await resolveWorkspaceOutputTree({
@@ -327,7 +359,9 @@ export async function saveMiss(
             declared: node.config.inputs,
           },
           special: true,
-        })
+        }),
+    a.ownWsOutputFiles === undefined,
+  )
   const wsOutputFiles = wsTree.files
   endResolve()
   // A FIFO, socket or device holds no bytes to store (opening a FIFO waits

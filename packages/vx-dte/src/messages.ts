@@ -297,7 +297,10 @@ export const PART_LISTS = ['violations', 'changed', 'removed'] as const
 export type PartList = (typeof PART_LISTS)[number]
 
 /** A result as JSON carries it: its output stays in the cache entry, and a violation's time is a string. */
-export type WiredResult = Omit<ExecuteResult, 'violations' | 'outputs' | 'stdout' | 'stderr'> & {
+export type WiredResult = Omit<
+  ExecuteResult,
+  'violations' | 'outputs' | 'stdout' | 'stderr' | 'foreignOutputs'
+> & {
   violations?: (Omit<ExecuteResult['violations'][number], 'timestamp'> & { timestamp: string })[]
   /** The copy of its entry it saved (`DepOrder.copy`). */
   copy?: string

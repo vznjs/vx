@@ -296,7 +296,7 @@ export async function wrapSandboxedCommand(
   /** Folders a read pattern had bound whole (`ReadViews.live`). */
   live: readonly string[]
   /** Moves the output directories staged for the task back (`stagedOutputs`): once, after it ends. */
-  unstage?: () => void
+  unstage?: () => string[]
   /** The write grants staged (`stagedOutputs`): the task may remove these, no other grant. */
   staged: readonly string[]
   /** The mandatory write denies under the write grants (`mandatoryDenyHits`). */
@@ -1654,8 +1654,9 @@ async function runSandboxedOnce(args: SandboxedRunArgs): Promise<AttemptResult> 
     throw err
   }
   let unstaged: unknown
+  let theirs: string[] = []
   try {
-    prepared.wrap.unstage?.()
+    theirs = prepared.wrap.unstage?.() ?? []
   } catch (err) {
     unstaged = err
   }
@@ -1702,6 +1703,13 @@ async function runSandboxedOnce(args: SandboxedRunArgs): Promise<AttemptResult> 
     stdout: ended.stdout,
     stderr: ended.stderr,
     violations: denials.violations,
+    ...(theirs.length === 0
+      ? {}
+      : {
+          foreignOutputs: theirs.map((p) =>
+            path.resolve(args.cwd, path.relative(baselines.cwd, p)),
+          ),
+        }),
     ...(typeof proc.signalCode === 'string' ? { signal: proc.signalCode } : {}),
     ...(timeout.timedOut() ? { timedOut: true } : {}),
     ...(timeout.sigkilled() ? { killedAfterGrace: true } : {}),

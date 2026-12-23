@@ -2,7 +2,7 @@
 // is never the task's output, nor another task's input, and the command finds
 // its named outputs gone, as it does outside the sandbox.
 
-import { existsSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'bun:test'
@@ -243,3 +243,48 @@ describe.skipIf(!available || process.platform !== 'linux')('a link made at its 
     expect([r.status, r.lines.some((l) => l.includes('public/a'))]).toEqual(['failed', true])
   })
 })
+
+describe.skipIf(!available || process.platform !== 'linux')(
+  'a file something else puts in the outputs of a sandboxed task',
+  () => {
+    const more = {
+      task: { cache: true, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] } },
+    }
+    const meanwhile = async (dir: string) => {
+      while (!existsSync(path.join(dir, 'up/1'))) await Bun.sleep(10)
+      writeFileSync(path.join(dir, 'dist/note'), 'theirs')
+      await Bun.write(path.join(dir, 'dist/theirs/x'), 'x')
+      await Bun.write(path.join(dir, 'dist/bin/x'), 'x')
+      writeFileSync(path.join(dir, 'up/2'), '')
+    }
+    const waits = 'echo > up/1; while [ ! -e up/2 ]; do sleep 0.02; done'
+
+    it('stays there, and is not in its entry', async () => {
+      const b = await box({ 'src/a': '1', 'up/x': '' })
+      const command = `mkdir -p dist/own dist/bin; echo a > dist/own/a; ${waits}`
+      const go = () => b.task(command, allow(['dist/', 'up/']), more)
+      const [first] = await Promise.all([go(), meanwhile(b.dir)])
+      expect(first.status).toBe('success')
+      expect([b.read('dist/own/a'), b.read('dist/note'), b.read('dist/theirs/x')]).toEqual([
+        'a\n',
+        'theirs',
+        'x',
+      ])
+      rmSync(path.join(b.dir, 'dist'), { recursive: true })
+      expect((await go()).status).toBe('cache-hit')
+      expect(readdirSync(path.join(b.dir, 'dist')).sort()).toEqual(['bin', 'own'])
+      expect(readdirSync(path.join(b.dir, 'dist/bin'))).toEqual([])
+    })
+
+    it('is no output of a task that wrote none', async () => {
+      const b = await box({ 'src/a': '1', 'up/x': '' })
+      const go = () => b.task(waits, allow(['dist/', 'up/']), more)
+      const [r] = await Promise.all([go(), meanwhile(b.dir)])
+      expect([r.status, r.said]).toEqual([
+        'failed',
+        expect.stringContaining('matched no files (dist/**)'),
+      ])
+      expect(r.said).not.toContain('dist/note')
+    })
+  },
+)
