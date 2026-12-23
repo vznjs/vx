@@ -284,8 +284,8 @@ async function serve(
     readonly reach: string | undefined
     readonly in: string
     met: boolean
-    /** Where those that ran beside it may write: `reach` of each. */
-    readonly beside: Set<string>
+    /** Whether any ran beside it: one writes a file of another project too, and puts it back. */
+    beside: boolean
   }>()
   /** Where each task that ran here puts its files: an order after names it alone (`RunOrder.made`). */
   const placed = new Map<string, Pick<RunOrder, 'project' | 'outputs'>>()
@@ -821,11 +821,11 @@ async function serve(
         [...usersOf.keys()].some((sv) =>
           sv.startsWith(m.task.slice(0, m.task.lastIndexOf('#') + 1)),
         ) || [...commands].some((c) => may(c.reach, m.project)),
-      beside: new Set([...commands].flatMap((c) => c.reach ?? [])),
+      beside: commands.size > 0,
     }
     for (const c of commands) {
       if (may(reach, c.in)) c.met = true
-      if (reach !== undefined) c.beside.add(reach)
+      c.beside = true
     }
     commands.add(command)
     // A write's ctime is the kernel's last tick, up to 10 ms back.
@@ -973,17 +973,18 @@ async function serve(
       ...(m.rewrites === undefined || (m.rewrites === 'mutable' && command.met)
         ? committedUnder(m).filter((f) => !own(f) && writtenSince(path.join(opts.root, f), ranFrom))
         : []),
-      // So may one that ran beside it have, in its own project, an upstream's of this one or not.
-      ...[...command.beside]
-        .filter((p) => p !== m.project)
-        .flatMap((p) => committedAt(p === '*' ? '' : p))
-        .filter(
-          (f) =>
-            !own(f) &&
-            !cachedDeps.some((of) => of(f)) &&
-            (m.keyedUnder === undefined || m.keyedUnder.some((k) => f.startsWith(`${k}/`))) &&
-            writtenSince(path.join(opts.root, f), ranFrom),
-        ),
+      // Any file its key may hold, once another command ran beside it: an upstream's source it read.
+      ...(command.beside
+        ? (m.keyedUnder ?? [''])
+            .filter((p) => p !== m.project || m.keyedUnder === undefined)
+            .flatMap(committedAt)
+            .filter(
+              (f) =>
+                !own(f) &&
+                !cachedDeps.some((of) => of(f)) &&
+                writtenSince(path.join(opts.root, f), ranFrom),
+            )
+        : []),
     ])
     const at = stampsOf(opts.root, raw)
     const changed = [...raw].filter(
