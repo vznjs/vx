@@ -227,10 +227,11 @@ function askOf(
   const waitsOn = new Set<string>()
   const above = new Set(servers)
   for (const n of under.values()) {
-    // A confirmed hit waits for no server; one demoted lets it go (`demote`).
-    if (!restoreTier.has(n.id) && n.deps.some((d) => above.has(d))) above.add(n.id)
+    if (n.deps.some((d) => above.has(d))) above.add(n.id)
     if (late.has(n.id) || isGroupTask(n) || n.config.exec?.persistent !== undefined) continue
-    if (!above.has(n.id)) {
+    // A confirmed hit waits for no server (one demoted lets it go, `demote`),
+    // but what is above it starts only once the hit's own servers are settled.
+    if (!above.has(n.id) || restoreTier.has(n.id)) {
       waitsOn.add(n.id)
       continue
     }
