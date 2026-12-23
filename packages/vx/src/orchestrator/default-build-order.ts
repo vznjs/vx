@@ -33,17 +33,26 @@ export function orderDefaultBuilds(nodes: Map<string, TaskNode>, workspaceRoot: 
 
   // What each node waits for, as bits over the projects at hand: a row for
   // their builds, then one for each project's first writer, second, and so on.
-  const names = [...own.keys()]
+  // Most writers first, so a row ends with the last project that has one: one
+  // project's 300 end-to-end tasks made 300 rows as wide as the workspace.
+  const names = [...own.keys()].sort((a, b) => own.get(b)!.length - own.get(a)!.length)
   const row = (names.length + 31) >>> 5
-  const rows = 1 + Math.max(...[...own.values()].map((w) => w.length))
+  /** Where each writer row starts; the last entry is the size of all. */
+  const starts = [row]
+  for (let k = 0; k < own.get(names[0]!)!.length; k++) {
+    let wide = names.length
+    while (own.get(names[wide - 1]!)!.length <= k) wide--
+    starts.push(starts[k]! + ((wide + 31) >>> 5))
+  }
+  const size = starts.at(-1)!
   const bitOf = new Map<string, number>()
   for (const [i, name] of names.entries()) {
     bitOf.set(builds.get(name)!.id, i)
-    for (const [k, w] of own.get(name)!.entries()) bitOf.set(w.id, (k + 1) * row * 32 + i)
+    for (const [k, w] of own.get(name)!.entries()) bitOf.set(w.id, starts[k]! * 32 + i)
   }
   const below = new Map<string, Uint32Array>()
   const byDeps = new Map<string, { bits: Uint32Array | undefined; met: boolean }>()
-  const met = new Uint32Array(row * rows)
+  const met = new Uint32Array(size)
   for (const id of topoOrder(nodes)) {
     const node = nodes.get(id)!
     // Dependants of one `^build` list wait for the same tasks.
@@ -55,7 +64,7 @@ export function orderDefaultBuilds(nodes: Map<string, TaskNode>, workspaceRoot: 
         const under = below.get(dep)
         const bit = bitOf.get(dep)
         if (under === undefined && bit === undefined) continue
-        bits ??= new Uint32Array(row * rows)
+        bits ??= new Uint32Array(size)
         if (under !== undefined) for (let i = 0; i < bits.length; i++) bits[i]! |= under[i]!
         if (bit !== undefined) bits[bit >>> 5]! |= 1 << (bit & 31)
       }
@@ -66,14 +75,15 @@ export function orderDefaultBuilds(nodes: Map<string, TaskNode>, workspaceRoot: 
     below.set(id, bits)
     if (at.met || isGroupTask(node)) continue
     at.met = true
-    for (let i = row; i < bits.length; i++) met[i]! |= bits[i]! & bits[i % row]!
+    for (let k = 0; k + 1 < starts.length; k++)
+      for (let i = starts[k]!; i < starts[k + 1]!; i++) met[i]! |= bits[i]! & bits[i - starts[k]!]!
   }
 
   const added: [build: TaskNode, writer: TaskNode][] = []
   for (const [i, name] of names.entries()) {
     const build = builds.get(name)!
     for (const [k, w] of own.get(name)!.entries()) {
-      if ((met[(k + 1) * row + (i >>> 5)]! & (1 << (i & 31))) === 0) continue
+      if ((met[starts[k]! + (i >>> 5)]! & (1 << (i & 31))) === 0) continue
       // One that waits for the build has its own look at the files.
       if (((below.get(w.id)?.[i >>> 5] ?? 0) & (1 << (i & 31))) !== 0) continue
       if (!build.deps.includes(w.id)) added.push([build, w])
