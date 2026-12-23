@@ -439,3 +439,56 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a stash taken and popped before a command adds to a committed file leaves no line of the last source',
+  async () => {
+    await adder()
+    await Bun.write(
+      at('vx.config.mjs'),
+      `export default { tasks: {
+         slow: { exec: { command: '[ ! -f .tgit ] || { rm .tgit; git stash -q; git stash pop -q; }' }, cache: false },
+         build: { dependsOn: ['slow'], exec: { command: 'cat src/a.txt >> out/list' },
+           inputs: { files: ['src/**'], tasks: [] }, outputs: { files: ['out/list'] }, cache: true } } }`,
+    )
+    await writeLocalWorkspace(root)
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'waits')
+    build()
+    await Bun.write(at('src/a.txt'), 'b\n')
+    await Bun.write(at('.tgit'), '')
+    build()
+    expect(await list()).toBe('base b')
+    build()
+    expect(await list()).toBe('base b')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a dist git puts back between the look at it and its save is not saved',
+  async () => {
+    await adder('', 'cat src/a.txt > out/list')
+    build()
+    await Bun.write(at('src/a.txt'), 'b\n')
+    const { own } = OutputGuard.prototype
+    const spy = spyOn(OutputGuard.prototype, 'own').mockImplementation(async function (
+      this: OutputGuard,
+      key: string,
+    ) {
+      const mine = await own.call(this, key)
+      await rm(at('out/list'))
+      git(root, 'checkout', '-q', 'out/list')
+      return mine
+    })
+    try {
+      await run({ cwd: root, tasks: ['build'], log: nullLogger })
+    } finally {
+      spy.mockRestore()
+    }
+    expect(await list()).toBe('base')
+    build()
+    expect(await list()).toBe('b')
+  },
+  TIMEOUT,
+)

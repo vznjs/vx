@@ -1259,6 +1259,7 @@ export interface SaveMissArgs {
   ranElsewhere?: boolean | undefined // another machine ran it: files the store's own entry laid keep that entry
   measure?: boolean | undefined // a telemetry sink listens: time the save, stat its artifact
   outputsMissing?: (() => boolean) | undefined // the attempt's outputs check asked again: only empty folders it refuses save nothing
+  writtenOver?: (() => string | undefined) | undefined // a committed output written over since the save was decided: said, nothing saved
 }
 export interface SaveFacts {
   saveMs?: number // the save's own time (pack, write, index)

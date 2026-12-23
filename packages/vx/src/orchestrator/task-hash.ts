@@ -1243,7 +1243,21 @@ export function heldStarts(
     // Asked now, not at the run's start: a task's write since is no proof.
     const st = heldStat(abs)
     if (st === undefined || !isFileOrLink(st)) continue
-    const id = `${relPosix(workspaceRoot, abs)}\0${identityOf(st)}`
+    const rel = relPosix(workspaceRoot, abs)
+    const id = `${rel}\0${identityOf(st)}`
+    // Put back since the run looked (`git stash pop`): its bytes may be the task's.
+    if (!proven.has(id) && seenOf.get(run)?.has(id) === false) {
+      seenOf.get(run)!.add(id)
+      const oid = run.stagedOids.get(abs)
+      if (oid !== undefined) {
+        const again = notedCommitted(
+          workspaceRoot,
+          [{ ino: st.ino, ctimeMs: st.ctimeMs, rel, oid }],
+          new Set(),
+        )
+        if (again.has(rel)) proven.set(id, again.get(rel))
+      }
+    }
     if (!proven.has(id)) continue
     const own = proven.get(id)
     if (own !== undefined) held.set(abs, own)
@@ -1312,9 +1326,11 @@ const layered = (base: ReadonlyMap<string, string>, over: ReadonlyMap<string, st
   new Layered(base, over)
 
 /** By identity, the start the task had: a user's edit (`OwnStart`), or undefined for git's. */
-type Folded = ReadonlyMap<string, string | undefined>
+type Folded = Map<string, string | undefined>
 
 const foldedOf = new WeakMap<GitFilesCache, Folded>()
+/** Each file `foldedIdentities` asked about, as it was then. */
+const seenOf = new WeakMap<GitFilesCache, Set<string>>()
 
 /**
  * The `rel\0ino:ctime` of each of the run's changed tracked files, as it first
@@ -1335,6 +1351,7 @@ function foldedIdentities(
     if (st !== undefined && isFileOrLink(st))
       probes.push({ ino: st.ino, ctimeMs: st.ctimeMs, rel: relPosix(workspaceRoot, abs), oid })
   }
+  seenOf.set(run, new Set(probes.map((p) => `${p.rel}\0${identityOf(p)}`)))
   const moved = new Set<string>()
   const noted = notedCommitted(workspaceRoot, probes, moved)
   const ids = new Map<string, string | undefined>()

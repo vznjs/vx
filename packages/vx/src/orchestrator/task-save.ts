@@ -145,6 +145,7 @@ export async function applySave(
           gitFilesCache: args.run.gitFilesCache,
           outputs,
           wsOutputs,
+          writtenOver: () => m.guard.writtenOver(),
           captured: m.inputs.captured,
           command: m.storedCommand,
           durationMs: result.durationMs,

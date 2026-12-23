@@ -207,6 +207,17 @@ export function noteAt(root: string, abs: string, st: Stats): Note | undefined {
   return note?.at === identityOf(st) ? note : undefined
 }
 
+/** The note on `abs`, whose bytes it holds again (`git stash pop`), where git still holds what the note says. */
+export function noteOfBytes(root: string, abs: string, oid: string | undefined): Note | undefined {
+  const note = read(root, relPosix(root, abs))
+  if (note === undefined || (note.start ?? note).git !== oid) return undefined
+  try {
+    return note.bytes === bytesOf(abs) ? note : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** Notes that `files` (absolute), as they are now, were left by a task that started from `start` (absent: git's). */
 export function noteCommitted(
   root: string,

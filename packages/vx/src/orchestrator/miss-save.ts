@@ -234,6 +234,8 @@ export interface SaveMissArgs {
   measure?: boolean | undefined
   /** The attempt's outputs check, asked again (`missingOutputs`): whether it would refuse the disk now. */
   outputsMissing?: (() => boolean) | undefined
+  /** A committed output written over since the save was decided (absolute). */
+  writtenOver?: (() => string | undefined) | undefined
 }
 
 /** What a measured save cost, on the outcome once it lands. */
@@ -472,6 +474,14 @@ export async function saveMiss(
           `[vx] ${node.id}: outputs matched no files (${pair[1]}) — a later hit restores none of it${hint}`,
         )
     }
+  }
+  const over = a.writtenOver?.()
+  if (over !== undefined) {
+    warnOf(log)(
+      `[vx] ${node.id}: ${relPosix(a.workspaceRoot, over)} was changed as the task ended — the result stands, but is not saved`,
+    )
+    markWritten(a, outputFiles, wsOutputFiles)
+    return { landed: Promise.resolve({ unkeyed: true }), gone: true }
   }
   const facts: SaveFacts = {}
   // Local writes off: the files' stats now, before the outcome lets a

@@ -62,6 +62,7 @@ import {
   layStart,
   leftAlone,
   noteAt,
+  noteOfBytes,
   noteCommitted,
   dropRunning,
   noteLeftAlone,
@@ -631,7 +632,24 @@ export class OutputGuard {
       // that start over it.
       const saved = keyed !== undefined && this.policy.cleans && st.mtimeMs !== LAID_DATE_S * 1000
       if (saved) this.late = abs
-      const own = await ownStart(this.args, abs, st, saved ? undefined : keyed, now)
+      // The last result, put back since the run looked (`git stash pop`): no edit
+      // of a user's, so the next run starts from what that one did.
+      const back =
+        keyed === undefined &&
+        laid?.(abs) !== true &&
+        (st.ctimeMs >= run.runStartedAtMs || git.cleanAtListing(abs) === undefined) &&
+        noteAt(run.workspaceRoot, abs, st) === undefined
+          ? noteOfBytes(
+              run.workspaceRoot,
+              abs,
+              git.stagedOid(abs) ?? git.cleanAtListing(abs) ?? now.get(abs),
+            )
+          : undefined
+      if (back !== undefined) this.late = abs
+      const own =
+        back === undefined
+          ? await ownStart(this.args, abs, st, saved ? undefined : keyed, now)
+          : back.start
       // A `git pull` brought it since the key was taken: a hit would lay it elsewhere.
       if (git.broughtSince(abs)) this.late = abs
       // Saved after the key named git's version of it: no entry may hold it.
@@ -952,10 +970,7 @@ export class OutputGuard {
    */
   async own(key: string): Promise<OwnOutputs | undefined> {
     // Saved over since the command ended: an entry of it would call it the task's.
-    for (const [abs, seen] of this.judged) {
-      const st = heldStat(abs)
-      if (st !== undefined && identityOf(st) !== seen) this.late ??= abs
-    }
+    this.late ??= this.writtenOver()
     // One the retry left as it was is no work of the command's.
     for (const [abs, was] of this.stagedSince) {
       const st = heldStat(abs)
@@ -1121,6 +1136,19 @@ export class OutputGuard {
     const again = gitWroteAgain(run.workspaceRoot, node.id, key)
     const st = heldStat(abs)
     return again && st !== undefined && run.gitFilesCache?.indexBegunAfter(st) === true
+  }
+
+  /**
+   * A committed output changed since the command's were judged. Asked again
+   * once the save has listed its files: `git checkout dist` in between put old
+   * ones in the entry.
+   */
+  writtenOver(): string | undefined {
+    for (const [abs, seen] of this.judged) {
+      const st = heldStat(abs)
+      if (st !== undefined && identityOf(st) !== seen) return abs
+    }
+    return undefined
   }
 
   /** The footer counted it `not saved` and nothing said why; `vx why` reads this line back. */
