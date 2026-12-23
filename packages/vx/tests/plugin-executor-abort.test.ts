@@ -394,6 +394,42 @@ it("the run's stop ends a retry its executor holds unstarted aborted, not failed
   expect(r.outcomes.map((o) => [o.node.id, o.status])).toEqual([['app#flaky', 'aborted']])
 }, 30_000)
 
+// An executor that plans ahead (vx-dte) keeps a worker for the attempt to come.
+it('a request says whether its task may be tried again', async () => {
+  const g = globalThis as { __vxMayRetry?: unknown[] }
+  g.__vxMayRetry = []
+  await Bun.write(
+    path.join(root, '.vx/workspace.mjs'),
+    localWorkspaceSource([
+      pluginSource(
+        'org/says',
+        `{ executor() { return { name: 'says', async execute(req) {
+          globalThis.__vxMayRetry.push([req.taskId, req.attempt ?? 1, req.mayRetry])
+          return { exitCode: 1, durationMs: 0, stdout: '', stderr: '', violations: [] }
+        } } } }`,
+      ),
+    ]),
+  )
+  await addProject(
+    root,
+    'app',
+    `export default { tasks: { twice: { exec: { command: 'true', retries: 1 } }, once: { exec: { command: 'true' } } } }`,
+  )
+  await run({
+    cwd: root,
+    tasks: ['twice', 'once'],
+    projects: ['app'],
+    log: silent,
+    handleSignals: false,
+  })
+  expect(g.__vxMayRetry.map(String).sort()).toEqual([
+    'app#once,1,',
+    'app#twice,1,true',
+    'app#twice,2,',
+  ])
+  delete g.__vxMayRetry
+}, 30_000)
+
 // An executor that never looks at `signal` held the task, and the run, past
 // both the timeout and the stop (H-14). Core now waits the kill grace after
 // the abort and settles the attempt without it.

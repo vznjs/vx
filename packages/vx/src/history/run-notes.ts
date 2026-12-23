@@ -119,17 +119,14 @@ export function keptWarnings(db: Database, runId: string): string[] {
 }
 
 /**
- * Whether what `runId` kept of its failures was trimmed: enough newer runs kept
- * theirs, or enough output. Its own size went with it, so half the bound tells.
+ * Whether what `runId`, a run with a failed task, kept of its failures was
+ * trimmed: a trim takes whole runs, the oldest first, so only later ones have any.
  */
 export function failuresTrimmed(db: Database, runId: string): boolean {
-  const newer = db
-    .query(
-      `SELECT COUNT(DISTINCT run_id) AS n, COALESCE(SUM(octet_length(output)), 0) AS bytes
-       FROM failures WHERE run_id > ?`,
-    )
-    .get(runId) as { n: number; bytes: number }
-  return newer.n >= KEPT || newer.bytes > KEPT_OUTPUT / 2
+  const { oldest } = db.query('SELECT MIN(run_id) AS oldest FROM failures').get() as {
+    oldest: string | null
+  }
+  return oldest !== null && oldest > runId
 }
 
 /** What `runId` kept of its failed tasks, by task id; empty when it kept none. */

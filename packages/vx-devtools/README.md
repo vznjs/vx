@@ -186,8 +186,12 @@ a job of `acme/app`'s `ci.yml` passes the repository and workflow rules.
   never its `head_ref`, which a fork names.
 - A `merge_group` run writes its base branch for a
   `refs/heads/gh-readonly-queue/<base>/pr-<n>-<sha>` ref.
-- A `pull_request_target`, `issue_comment` or `workflow_run` run writes
-  nothing: its `ref` is the base while it may run a pull request's code.
+- A GitHub run writes only on an event that builds its own ref:
+  - `push`, `merge_group`, `schedule`, `workflow_dispatch`, `release`
+  - `pull_request` and its two review events
+  - `create`, `deployment`, `deployment_status`
+- Any other event's `ref` is the default branch, while the run may build a
+  pull request's code: it writes nothing.
 - Nor does a GitLab run whose `source_project_path` or
   `job_project_path` names another project.
   - That is a fork's merge request, or a child pipeline of one.

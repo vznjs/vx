@@ -688,6 +688,11 @@ export class Engine {
     }
   }
 
+  /** The cores the plan counts `i` for. */
+  coresOf(i: number): number {
+    return this.cEst[i]!
+  }
+
   /** Worker `w`'s tasks have `cores` from `t`. */
   resize(w: number, cores: number, t: number): void {
     this.advance(t)
@@ -1053,6 +1058,8 @@ export class Engine {
     for (let x = 0; x < n; x++) {
       const i = order[x]!
       let m = firstRun[this.plat[i]!]!
+      // done where no worker may ever join (a dev server of no worker type, a hit): it waits for none
+      if (m === Infinity && state[i] === DONE) m = 0
       let mv = 0
       for (let q = dOff[i]!; q < dOff[i + 1]!; q++)
         if (efs[dArr[q]!]! > m) {
@@ -1140,11 +1147,15 @@ export class Engine {
     // the widest worker each platform may have: a size the run may ask, or one online (a size of `max` 0, as with no
     // adapter, only by a worker that joined on its own)
     const widest = new Float64Array(this.platforms)
+    const narrowest = new Float64Array(this.platforms).fill(Infinity)
+    const counts = (p: number, cores: number): void => {
+      widest[p] = Math.max(widest[p]!, cores)
+      narrowest[p] = Math.min(narrowest[p]!, cores)
+    }
     for (let z = 0; z < this.sizes.length; z++)
-      if (this.sizes[z]!.max > 0)
-        widest[this.sizePlat[z]!] = Math.max(widest[this.sizePlat[z]!]!, this.sizes[z]!.cores)
-    for (const w of this.live())
-      widest[this.sizePlat[w.size]!] = Math.max(widest[this.sizePlat[w.size]!]!, w.cores)
+      if (this.sizes[z]!.max > 0) counts(this.sizePlat[z]!, this.sizes[z]!.cores)
+    const online = this.live()
+    for (const w of online) counts(this.sizePlat[w.size]!, w.cores)
     interface Slot {
       readonly plat: number
       readonly size: number
@@ -1625,9 +1636,22 @@ export class Engine {
       // never on fewer cores than it uses while its platform has a size with as many, unless pinned to a worker
       // (it reads files left there): no new worker may take it (M, 2026-12-06: "a task can never run on smaller cpu")
       let pinned = fits.size !== undefined
-      for (let z = 0; z < this.sizes.length && pinned; z++)
-        if (this.sizePlat[z] === p && fits.size!(i, z)) pinned = false
-      const wide = (cores: number): boolean => pinned || cores >= Math.min(c, widest[p]!) - 1e-9
+      // the widest it may run on: where the widest refuse it (a retry's own worker, one whose memory it filled),
+      // counted by them it had nowhere to go
+      const tight = c > narrowest[p]! + 1e-9
+      let most = tight ? 0 : widest[p]!
+      for (let z = 0; z < this.sizes.length && (pinned || tight); z++) {
+        if (this.sizePlat[z] !== p || fits.size?.(i, z) === false) continue
+        pinned = false
+        // one more of it may come: with all of them online, only those that take it count, below
+        if (tight && this.sizes[z]!.max > online.reduce((k, w) => k + (w.size === z ? 1 : 0), 0))
+          most = Math.max(most, this.sizes[z]!.cores)
+      }
+      if (tight && most < widest[p]! - 1e-9)
+        for (const w of online)
+          if (w.cores > most && this.sizePlat[w.size] === p && fits.on?.(i, w.ix, false) !== false)
+            most = w.cores
+      const wide = (cores: number): boolean => pinned || cores >= Math.min(c, most) - 1e-9
       let bs: Slot | undefined
       let bS = Infinity
       let bK = Infinity
@@ -1682,9 +1706,19 @@ export class Engine {
       const consider = (s: Slot): void => {
         if (!allowed(s)) return
         let [K, d] = soonest(s, r, c, e)
-        // which of its tasks holds the memory is not known: once they all end
-        if (refusedNow(s, K) && s.T[s.T.length - 1]! > t + 1e-6)
-          [K, d] = soonest(s, Math.max(r, s.T[s.T.length - 1]!), c, e)
+        if (refusedNow(s, K)) {
+          // which of its tasks holds the memory is not known: once they all end
+          if (s.T[s.T.length - 1]! > t + 1e-6)
+            [K, d] = soonest(s, Math.max(r, s.T[s.T.length - 1]!), c, e)
+          // idle and refusing it now (it lacks files left on another): nothing ends there that lets it in, so not while
+          // another online takes it; planned here, neither started it and the run waited for good
+          else if (
+            byPlat[p]!.some(
+              (o) => o !== s && o.w?.joinedAt != null && allowed(o) && !refusedNow(o, t),
+            )
+          )
+            return
+        }
         if (K === Infinity) return
         if (strict && K > Math.max(r, t, s.joinAt) + 1e-6) return
         const S = K
@@ -2979,7 +3013,7 @@ export class Engine {
         if (better(q2.p, q.p)) q = q2
         this.sizes = all
         const ends = (p: Plan): number => p.end + (p.crowd ?? 0)
-        if (ends(q.p) <= ends(r.p) + 1e-6) {
+        if (ends(q.p) < Infinity && ends(q.p) <= ends(r.p) + 1e-6) {
           r = q
           soon = q === q2
         } else soon = was

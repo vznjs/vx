@@ -263,7 +263,7 @@ export function dte(options: DteOptions = {}) {
       )
     return machines.map(([machine, s]) => ({ type, name: `${type}.${machine}`, s }))
   })
-  const sized = declared.map(({ type, name, s }) => {
+  const every = declared.map(({ type, name, s }) => {
     const at = `workers.${type}.machines.${name.slice(type.length + 1)}`
     refuseUnknownOptions(`dte() option "${at}"`, s, SIZE_KEYS)
     if (!(Number.isInteger(s?.cpu) && s.cpu >= 1)) refuse(`${at}.cpu`, 'a whole number ≥ 1', s?.cpu)
@@ -287,6 +287,9 @@ export function dte(options: DteOptions = {}) {
       runsOn: s.runsOn,
     }
   })
+  // A machine turned off with `max: 0` is started for no task, so no task is placed on it.
+  const off = options.adapter !== undefined && every.some((s) => s.max > 0)
+  const sized = off ? every.filter((s) => s.max > 0) : every
   const types = [...new Set(sized.map((s) => s.type))]
   const typeOf = new Map(sized.map((s) => [s.name, s.type]))
   // With one type every worker is of it; with more, a worker's type rides
@@ -405,6 +408,7 @@ export function dte(options: DteOptions = {}) {
     paceSpreads: new Map(),
     bases: new Map(),
     starts: new Map(),
+    memories: new Map(),
   }
   /** Each size's pace and spread of it this run so far (`Planner.paces`): none before its planner. */
   let pacesNow = (): ReadonlyMap<string, number> => new Map()
@@ -413,6 +417,11 @@ export function dte(options: DteOptions = {}) {
   let starts = new Map<string, number>()
   /** Each server's base an earlier run learned, then this run's workers' over it (`server-fit.ts`). */
   let bases = new Map<string, number>()
+  /** The most memory each server held on one of this run's workers, bytes. */
+  let memories = new Map<string, number>()
+  /** What a worker books for a server beside its tasks: the most any run saw it hold. */
+  const serverMemory = (id: string): number =>
+    Math.max(memories.get(id) ?? 0, learned.memories.get(id) ?? 0)
   /** Each measure as last reported (`ctx.measure`): one unchanged is not reported again. */
   const reported = new Map<string, string>()
   /** Settles once the needs other plugins fetch are in `peaks`: `ctx.refining()`, then the read. */
@@ -445,11 +454,13 @@ export function dte(options: DteOptions = {}) {
       paceSpreads: new Map(),
       bases: new Map(),
       starts: new Map(),
+      memories: new Map(),
     }
     pacesNow = () => new Map()
     paceSpreadsNow = () => new Map()
     bases = new Map()
     starts = new Map()
+    memories = new Map()
     reported.clear()
     peaks = new Map()
     needsIn = undefined
@@ -639,6 +650,7 @@ export function dte(options: DteOptions = {}) {
             paceSpreads: paceSpreadsNow(),
             bases: fitted,
             starts: started,
+            memories,
           },
           learned.warmUps,
         )
@@ -849,6 +861,8 @@ export function dte(options: DteOptions = {}) {
         need,
         bases,
         starts,
+        memories,
+        serverMemory,
         warmUp: (size) => learned.warmUps.get(size) ?? WARM_UP_MS,
         artifacts: ctx.artifacts,
         cacheFacts: () => ctx.cacheFacts(),
@@ -858,6 +872,7 @@ export function dte(options: DteOptions = {}) {
         spawn: (size) => spawnSize(size),
         adapter: adapter !== undefined,
         home,
+        placeOf: (n) => placeOf(n.worker, n.platform),
         joinedPlace,
         // One the plan let go before it joined: stopped, unless its adapter cannot, and then taken when it joins.
         cancel: (ids) =>
@@ -949,6 +964,22 @@ export function dte(options: DteOptions = {}) {
       const plannerOf = (): InstanceType<typeof Planner> | undefined => {
         if (planner !== undefined) return planner
         if (!missed || pending === undefined || nodes === undefined || !ready()) return undefined
+        // The plan packs by cores alone: a task's share of its worker's memory, less its servers',
+        // counts as its cores, or the plan put four of 2.5 GB on one 4 GB worker and asked for no
+        // other until that one had joined and refused them.
+        const withMemory = (id: string, p: TaskResources): number | undefined => {
+          const { maxCpuParallelism: cores, maxPeakRssBytes: memory } = p
+          if (cores === undefined || memory === undefined) return cores
+          const node = nodes!.get(id)
+          const place = node === undefined ? undefined : placeOf(node.worker, node.platform)
+          let served = 0
+          for (const sv of serversOf(nodes, id)) served += serverMemory(sv)
+          let least = Infinity
+          for (const z of sizes)
+            if (place === undefined || z.platform === undefined || z.platform === place)
+              least = Math.min(least, z.cpu * Math.min(1, memory / Math.max(1, z.memory - served)))
+          return least === Infinity ? cores : Math.max(cores, least)
+        }
         const known = (id: string) => {
           const p = peaks.get(id)
           if (p === undefined) return undefined
@@ -959,7 +990,7 @@ export function dte(options: DteOptions = {}) {
             afterMs = Math.max(afterMs, starts.get(sv) ?? learned.starts.get(sv) ?? 0)
           return {
             ms: p.p50DurationMs,
-            cores: p.maxCpuParallelism,
+            cores: withMemory(id, p),
             ...(afterMs > 0 ? { afterMs } : {}),
           }
         }
@@ -1280,20 +1311,27 @@ export function serversOf(nodes: ReadonlyMap<string, TaskNode> | undefined, id: 
 
 /** What a task asks of a worker, from its history. */
 export function needOf(r: TaskResources | undefined, ask: Need = FRESH): Need {
-  // Unmeasured (new, or over before the Linux sandbox's first look, which
-  // leaves no CPU): any free core, counted as `ask` when the run is sized.
-  // A whole worker each left main's small#1 at 13% for three sub-second
-  // tasks (2026-10-23: "we can't waste whole worker for one task").
-  // One that filled its worker: a whole bigger one.
-  if (r?.maxCpuParallelism === undefined)
-    return { ...PLACED, ask: { cores: ask.cores, memory: ask.memory } }
-  if (r.saturatedCores !== undefined || r.saturatedMemoryBytes !== undefined)
+  // One that filled its worker, killed there or not: a whole bigger one.
+  if (r !== undefined && (r.saturatedCores !== undefined || r.saturatedMemoryBytes !== undefined))
     return {
       cores: Infinity,
       memory: Infinity,
       // The side it did not fill is no reason to move: 0 there let any
       // worker with memory count as bigger, so it never moved.
       above: { cores: r.saturatedCores ?? Infinity, memory: r.saturatedMemoryBytes ?? Infinity },
+      peak: r.maxPeakRssBytes,
+    }
+  // Unmeasured (new, or over before the Linux sandbox's first look, which
+  // leaves no CPU): any free core, counted as `ask` when the run is sized.
+  // A whole worker each left main's small#1 at 13% for three sub-second
+  // tasks (2026-10-23: "we can't waste whole worker for one task").
+  if (r?.maxCpuParallelism === undefined)
+    return {
+      ...PLACED,
+      // A run that failed says no cores, but the memory it reached it needs: killed for memory
+      // beside others and booked as none, a task was sent beside them again each run.
+      memory: r?.maxPeakRssBytes ?? PLACED.memory,
+      ask: { cores: ask.cores, memory: Math.max(ask.memory, r?.maxPeakRssBytes ?? 0) },
     }
   // The cores it keeps busy on average (`bookedCores`), as measured.
   return { cores: bookedCores(r.maxCpuParallelism), memory: r.maxPeakRssBytes ?? 0 }
@@ -1391,11 +1429,13 @@ export async function changedSinceParent(workspaceRoot: string): Promise<string[
  * The platform a task naming none runs on: `host`, when the sizes run it
  * and another. A worker of another platform then runs only the tasks that
  * name it, so they never wait behind the rest, and leaves when they are
- * done (2026-10-23). No size of `host`: anywhere, or nothing runs them.
+ * done (2026-10-23). No size of `host`: the first size's, or no worker was
+ * ever asked for and the run waited until killed.
  */
 export function homeOf(sizes: readonly Size[], host: string): string | undefined {
   const of = new Set(sizes.filter((s) => s.max > 0).map((s) => s.platform))
-  return of.has(host) && of.size > 1 ? host : undefined
+  if (!of.has(host)) return [...of][0]
+  return of.size > 1 ? host : undefined
 }
 
 /**
