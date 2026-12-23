@@ -751,6 +751,11 @@ export class OutputGuard {
     const mine = entriesHold(args, node)
     const unsure = upstreamUnsure(args)
     const owned = (f: string): boolean => upstreams(f) && !(unsure?.(f) === true && mine(f))
+    // Cleared in part, a tool's state file stays and tells of files that went.
+    if (keepOutputs) {
+      const found = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
+      if (found.some((f) => unsure?.(f) === true && !mine(f))) return
+    }
     if (outputs.length > 0) {
       const rels = (await resolveOutputs(cleanArgs))
         .filter((f) => !owned(f))

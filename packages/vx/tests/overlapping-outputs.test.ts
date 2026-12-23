@@ -1870,3 +1870,54 @@ describe('overlapping outputs: a dependant that writes an upstream file again', 
     TIMEOUT,
   )
 })
+
+// Cleared in part (its upstream's file, known by globs alone, stayed), the
+// tool's state file told of pages that were gone.
+it(
+  'overlapping outputs: an incremental task beside an uncached one keeps each file it wrote',
+  async () => {
+    const root = await additive({ prefix: 'vx-overlap-half-' })
+    const app = await addProject(root, 'app', {
+      files: {
+        'src/a': '1',
+        'src/b': '1',
+        't.txt': 't',
+        'pages.sh': `
+          touch dist/.pages
+          for f in dist/*.html; do n=$(basename $f .html); [ -f src/$n ] || rm -f $f; done
+          for f in src/*; do n=$(basename $f)
+            grep -qx "$n $(cat $f)" dist/.pages || cp $f dist/$n.html
+          done
+          for f in src/*; do echo "$(basename $f) $(cat $f)"; done > dist/.pages
+        `,
+      },
+      config: `export default { tasks: {
+        types: {
+          exec: { command: 'mkdir -p dist; cmp -s t.txt dist/t.d.ts || cp t.txt dist/t.d.ts' },
+          inputs: { files: ['t.txt'] }, outputs: { files: ['dist/**'], clean: false },
+        },
+        pages: {
+          dependsOn: ['types'], exec: { command: 'sh pages.sh' },
+          inputs: { files: ['src/**', 'pages.sh'] }, outputs: { files: ['dist/**'], clean: false }, cache: true,
+        },
+      } }`,
+    })
+    const pages = async (): Promise<string[]> => {
+      expect((await run({ cwd: root, tasks: ['pages'], log: silent })).ok).toBe(true)
+      return readdirSync(path.join(app, 'dist'))
+        .filter((f) => f.endsWith('.html'))
+        .sort()
+    }
+    try {
+      expect(await pages()).toEqual(['a.html', 'b.html'])
+      await rm(path.join(app, 'src/b'))
+      await writeFile(path.join(app, 'src/c'), '1')
+      expect(await pages()).toEqual(['a.html', 'c.html'])
+      await writeFile(path.join(app, 'src/c'), '2')
+      expect(await pages()).toEqual(['a.html', 'c.html'])
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+  TIMEOUT,
+)
