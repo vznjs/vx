@@ -5367,6 +5367,7 @@
       ],
       "exec": {
         "command": "bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 1 10 --unsafe)",
+        "timeout": "3m",
         "env": {
           "passThrough": [
             "VX_REQUIRE_SANDBOX",
@@ -5445,6 +5446,7 @@
       ],
       "exec": {
         "command": "bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 2 10 --unsafe)",
+        "timeout": "3m",
         "env": {
           "passThrough": [
             "VX_REQUIRE_SANDBOX",
@@ -5523,6 +5525,7 @@
       ],
       "exec": {
         "command": "bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 3 10 --unsafe)",
+        "timeout": "3m",
         "env": {
           "passThrough": [
             "VX_REQUIRE_SANDBOX",
@@ -5601,6 +5604,7 @@
       ],
       "exec": {
         "command": "bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 4 10 --unsafe)",
+        "timeout": "3m",
         "env": {
           "passThrough": [
             "VX_REQUIRE_SANDBOX",
@@ -5679,6 +5683,7 @@
       ],
       "exec": {
         "command": "bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 5 10 --unsafe)",
+        "timeout": "3m",
         "env": {
           "passThrough": [
             "VX_REQUIRE_SANDBOX",
@@ -5757,6 +5762,7 @@
       ],
       "exec": {
         "command": "bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 6 10 --unsafe)",
+        "timeout": "3m",
         "env": {
           "passThrough": [
             "VX_REQUIRE_SANDBOX",
@@ -5835,6 +5841,7 @@
       ],
       "exec": {
         "command": "bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 7 10 --unsafe)",
+        "timeout": "3m",
         "env": {
           "passThrough": [
             "VX_REQUIRE_SANDBOX",
@@ -5913,6 +5920,7 @@
       ],
       "exec": {
         "command": "bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 8 10 --unsafe)",
+        "timeout": "3m",
         "env": {
           "passThrough": [
             "VX_REQUIRE_SANDBOX",
@@ -5991,6 +5999,7 @@
       ],
       "exec": {
         "command": "bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 9 10 --unsafe)",
+        "timeout": "3m",
         "env": {
           "passThrough": [
             "VX_REQUIRE_SANDBOX",
@@ -6069,6 +6078,7 @@
       ],
       "exec": {
         "command": "bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 10 10 --unsafe)",
+        "timeout": "3m",
         "env": {
           "passThrough": [
             "VX_REQUIRE_SANDBOX",
@@ -6147,6 +6157,7 @@
       ],
       "exec": {
         "command": "bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 1 3 --unsafe --platform)",
+        "timeout": "3m",
         "platforms": [
           "darwin-arm64"
         ],
@@ -6228,6 +6239,7 @@
       ],
       "exec": {
         "command": "bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 2 3 --unsafe --platform)",
+        "timeout": "3m",
         "platforms": [
           "darwin-arm64"
         ],
@@ -6309,6 +6321,7 @@
       ],
       "exec": {
         "command": "bun test --only-failures --timeout=30000 $(bun scripts/test-shard.ts 3 3 --unsafe --platform)",
+        "timeout": "3m",
         "platforms": [
           "darwin-arm64"
         ],
