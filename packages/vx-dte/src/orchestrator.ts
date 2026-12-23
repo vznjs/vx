@@ -1398,7 +1398,9 @@ export class Orchestrator extends RunReport<Worker> {
     let ms = 0
     for (const d of job.reads) {
       const k = this.kept.get(d)!
-      if (this.holder(k, (a) => may(job, a)) === undefined) return true
+      // Held by one where another copy failed, it is no help: neither took the task, and none was asked.
+      if (this.holder(k, (a) => may(job, a) && this.copyMs(job, a) < Infinity) === undefined)
+        return true
       ms += k.ms
     }
     return ms <= (size?.warmUpMs ?? 0)
@@ -1426,7 +1428,10 @@ export class Orchestrator extends RunReport<Worker> {
     k: Pick<Kept, 'req' | 'need' | 'reread'>,
     batches: Map<Worker, Job[]>,
   ): boolean {
-    if (a.busy.has(id) || this.kept.get(id)?.workers.has(a.id) === true) return false
+    const known = this.kept.get(id)
+    if (a.busy.has(id) || known?.workers.has(a.id) === true) return false
+    // Failed there while the first run goes on: made again at once, it ran ten times a second.
+    if (known !== undefined && (known.dead !== undefined || known.failed.has(a.id))) return false
     const up = upstream(this.o.nodes(), id)
     for (const d of up) if (this.kept.get(d)?.workers.has(a.id) === false) return false
     this.place(
@@ -2261,6 +2266,8 @@ export class Orchestrator extends RunReport<Worker> {
       const log = await this.o.artifacts.output(key).catch(() => null)
       const text = (log ?? []).map((c) => c.text).join('')
       k.failed.set(a.id, `${task} ran again for it and failed (exit ${head.exitCode})${said(text)}`)
+      // Failed on two workers, it would on the next: each was let go and another asked, without end.
+      if (k.failed.size >= 2) k.dead ??= k.failed.get(a.id)!
     }
     this.pumpSoon()
   }
@@ -2393,15 +2400,18 @@ export class Orchestrator extends RunReport<Worker> {
       this.homes.add(task)
     else this.homes.delete(task)
     const node = this.o.nodes()?.get(task)
-    if (head.exitCode === 0 && node !== undefined && leaves(node))
+    if (head.exitCode === 0 && node !== undefined && leaves(node)) {
+      const dead = this.kept.get(task)?.dead
       this.kept.set(task, {
         // Beside the copies made while it ran.
         workers: new Set([a.id, ...(this.kept.get(task)?.workers ?? [])]),
         failed: this.kept.get(task)?.failed ?? new Map(),
+        ...(dead === undefined ? {} : { dead }),
         req: job.req,
         need: job.need,
         ms: Math.max(0, head.durationMs),
       })
+    }
     this.pumpSoon()
     const restore = () =>
       this.o.artifacts.restore(key, {
