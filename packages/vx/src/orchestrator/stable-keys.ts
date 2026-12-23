@@ -1148,10 +1148,9 @@ function reachesOutputsOf(
   const readable = (declared!.readableOf?.get(p) ?? outputs)
     .filter((o) => !o.startsWith('!'))
     .map(rooted)
-  return workspaceInputsReach(
-    wsInputs,
-    withNamedIgnored(wsInputs, all, readable).map(literalPrefix),
-  )
+  const heads = withNamedIgnored(wsInputs, all, readable).map(literalPrefix)
+  // None left: `*.json` at the root, which starts nowhere, reaches none either.
+  return heads.length > 0 && workspaceInputsReach(wsInputs, heads)
 }
 
 /**
