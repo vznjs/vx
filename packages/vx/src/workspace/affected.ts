@@ -979,10 +979,23 @@ async function pathOwners(
     whole.add(name)
     otherWhole.add(name)
   }
+  const lockChanged = diffed.paths.includes(LOCKFILE_NAME) || untracked.includes(LOCKFILE_NAME)
+  const before = lockChanged
+    ? lockEntries(await gitBytesAt(args.workspaceRoot, base, LOCKFILE_NAME))
+    : null
+  const after = lockChanged
+    ? lockEntries(await bytesOrNull(path.join(args.workspaceRoot, LOCKFILE_NAME)))
+    : null
+  /** The directories only the base's lock holds: no project's now. */
+  const left =
+    before === null || after === null
+      ? []
+      : Object.keys(before).filter((dir) => !Object.hasOwn(after, dir))
   const owned = projectsContaining(
     args.workspaceRoot,
     changed,
     diff.nested,
+    new Set(left.map((dir) => path.resolve(args.workspaceRoot, dir))),
     projects,
     realDirs,
     perTask
@@ -1024,14 +1037,11 @@ async function pathOwners(
   const rezoned = new Map<string, Uint8Array | null>()
   /** Those the base's lock does not hold: new, whatever files the base had there. */
   const joined = new Set<string>()
-  const lockChanged = diffed.paths.includes(LOCKFILE_NAME) || untracked.includes(LOCKFILE_NAME)
   // The lock is what a run reads: an edit it did not move re-keys nothing.
   if (lockChanged) {
     // A base with no lock (or one that will not parse) ran no task from it:
     // every task in the lock now is new to it (the commit that adopts vx).
     // With no lock now, the run is refused before selection.
-    const before = lockEntries(await gitBytesAt(args.workspaceRoot, base, LOCKFILE_NAME))
-    const after = lockEntries(await bytesOrNull(path.join(args.workspaceRoot, LOCKFILE_NAME)))
     const same = (dir: string): boolean =>
       after === null ||
       (before === null && !Object.hasOwn(after, dir)) ||
@@ -1044,8 +1054,7 @@ async function pathOwners(
           rezoned.set(`${dir}/package.json`, null)
           joined.add(dir)
         }
-      for (const dir of Object.keys(before))
-        if (!Object.hasOwn(after, dir)) rezoned.set(`${dir}/package.json`, new Uint8Array())
+      for (const dir of left) rezoned.set(`${dir}/package.json`, new Uint8Array())
     }
     for (const p of projects) {
       const key = lockKey(rootDir, p.dir)
@@ -2688,6 +2697,11 @@ function projectsContaining(
   changedRelPaths: readonly string[],
   /** The changed paths that are nested repositories (`nested` in `affectedChanges`). */
   nested: ReadonlySet<string>,
+  /**
+   * Directories that were projects at the base and are none now: a file that
+   * went with one was never an input of the project above it.
+   */
+  left: ReadonlySet<string>,
   projects: readonly ProjectMeta[],
   realDirs: ReadonlyMap<string, string>,
   /** Told each owned path relative to its project, and the projects a nested repository holds whole. */
@@ -2724,6 +2738,7 @@ function projectsContaining(
         if (repo && dir === at) on?.repo(name)
         break
       }
+      if (left.has(dir) && absent(at)) break
       const parent = path.dirname(dir)
       if (parent === dir) break // reached the filesystem root
       dir = parent
