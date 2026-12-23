@@ -63,7 +63,7 @@ typedef long i64;
 #define ARCH 0xC000003Eu
 enum {
   NR_read = 0, NR_write = 1, NR_close = 3, NR_ioctl = 16, NR_pipe2 = 293, NR_clone = 56,
-  NR_execve = 59, NR_ptrace = 101, NR_exit = 60, NR_geteuid = 107, NR_getrandom = 318, NR_tkill = 200, NR_rt_sigaction = 13, NR_chdir = 80, NR_statx = 332, NR_newfstatat = 262, NR_stat = 4, NR_lstat = 6, NR_statfs = 137, NR_exit_group = 231, NR_wait4 = 61, NR_kill = 62, NR_tgkill = 234, NR_getpid = 39, NR_getrusage = 98,
+  NR_execve = 59, NR_ptrace = 101, NR_exit = 60, NR_geteuid = 107, NR_getrandom = 318, NR_tkill = 200, NR_rt_sigaction = 13, NR_chdir = 80, NR_statx = 332, NR_newfstatat = 262, NR_stat = 4, NR_lstat = 6, NR_statfs = 137, NR_exit_group = 231, NR_wait4 = 61, NR_kill = 62, NR_tgkill = 234, NR_getpid = 39, NR_setpgid = 109, NR_getrusage = 98,
   NR_prctl = 157, NR_seccomp = 317, NR_process_vm_readv = 310, NR_readlinkat = 267,
   NR_faccessat = 269, NR_faccessat2 = 439, NR_ppoll = 271, NR_rt_sigprocmask = 14, NR_rt_sigpending = 127,
   NR_signalfd4 = 289, NR_fcntl = 72, NR_openat = 257, NR_openat2 = 437,
@@ -81,7 +81,7 @@ enum {
 #define ARCH 0xC00000B7u
 enum {
   NR_read = 63, NR_write = 64, NR_close = 57, NR_ioctl = 29, NR_pipe2 = 59, NR_clone = 220,
-  NR_execve = 221, NR_ptrace = 117, NR_exit = 93, NR_geteuid = 175, NR_getrandom = 278, NR_tkill = 130, NR_rt_sigaction = 134, NR_chdir = 49, NR_statx = 291, NR_newfstatat = 79, NR_statfs = 43, NR_exit_group = 94, NR_wait4 = 260, NR_kill = 129, NR_tgkill = 131, NR_getpid = 172, NR_getrusage = 165,
+  NR_execve = 221, NR_ptrace = 117, NR_exit = 93, NR_geteuid = 175, NR_getrandom = 278, NR_tkill = 130, NR_rt_sigaction = 134, NR_chdir = 49, NR_statx = 291, NR_newfstatat = 79, NR_statfs = 43, NR_exit_group = 94, NR_wait4 = 260, NR_kill = 129, NR_tgkill = 131, NR_getpid = 172, NR_setpgid = 154, NR_getrusage = 165,
   NR_prctl = 167, NR_seccomp = 277, NR_process_vm_readv = 270, NR_readlinkat = 78,
   NR_faccessat = 48, NR_faccessat2 = 439, NR_ppoll = 73, NR_rt_sigprocmask = 135, NR_rt_sigpending = 136,
   NR_signalfd4 = 74, NR_fcntl = 25, NR_openat = 56, NR_openat2 = 437,
@@ -1257,6 +1257,8 @@ static void main_(int argc, char **argv, char **envp) {
         used_cpu();
         flush();
         told = 1;
+        /* Out of the command's group: the shell asks it for what the command left. */
+        S2(NR_setpgid, 0, 0);
         int said[2] = {st, lost};
         S3(NR_write, up[1], said, sizeof said);
         S1(NR_close, up[1]);
