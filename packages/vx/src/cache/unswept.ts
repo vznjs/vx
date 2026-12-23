@@ -4,22 +4,18 @@
 // built from this one's edit, and saved its own build of it. Nor may one after
 // it, had it been killed before that look: an edit undone since left no trace.
 //
-// The entry's name stands in `store_meta` from its save to that look, and it
-// answers no other run while it does. The look is taken as the run goes
+// The entry's row says so (`entries.unswept`) from its save to that look, and
+// it answers no other run while it does. The look is taken as the run goes
 // (`SaveSettler`), and for what is left at its end. A run of the same root
 // holds that root's lock, so one whose entries it finds named is over: it looks
 // at the inputs in its stead (`settle-unswept.ts`).
 
 import type { StoreIndex } from './store-index.js'
 
-export const UNSWEPT_PREFIX = 'unswept:'
-/** The first key past every one with the prefix. */
-export const UNSWEPT_END = 'unswept;'
-
 /** What a lookup reads of an entry's run. */
 export interface RunRow {
   run_id: string | null
-  unswept: number | null
+  unswept: string | null
 }
 
 /** A run that looks at the inputs under its saves again, and the entries it has not looked at yet. */
@@ -38,20 +34,17 @@ const live = new Map<string, string>()
 
 /** Whether an entry is one only its own run may take. */
 export function unsweptElsewhere(ix: StoreIndex, row: RunRow): boolean {
-  if (row.unswept !== 1 || row.run_id === ix.runId || ix.readsUnswept) return false
+  if (row.unswept === null || row.run_id === ix.runId || ix.readsUnswept) return false
   return ix.sweeps === undefined || live.get(row.run_id!) !== ix.sweeps.root
 }
 
-/** In the transaction that writes the entry. */
-export function markUnswept(ix: StoreIndex, hash: string): void {
+/** What the row of an entry this run saves holds until the look (`entries.unswept`). */
+export function sweepMark(ix: StoreIndex, hash: string): string | null {
   const { sweeps } = ix
-  if (sweeps === undefined || ix.runId === undefined) return
-  ix.markUnswept.run(
-    UNSWEPT_PREFIX + hash,
-    JSON.stringify({ root: sweeps.root, sinceMs: sweeps.sinceMs }),
-  )
+  if (sweeps === undefined || ix.runId === undefined) return null
   sweeps.left.add(hash)
   live.set(ix.runId, sweeps.root)
+  return JSON.stringify({ root: sweeps.root, sinceMs: sweeps.sinceMs })
 }
 
 /** The run looked at everything it saved. */
@@ -73,36 +66,25 @@ export function unsweptOf(
   hashes: readonly string[],
 ): Map<string, number> {
   const out = new Map<string, number>()
-  const rows = ix.db
-    .query('SELECT key, value FROM store_meta WHERE key >= ? AND key < ?')
-    .all(UNSWEPT_PREFIX, UNSWEPT_END) as { key: string; value: string }[]
+  const rows = ix.db.query('SELECT hash, unswept FROM entries WHERE unswept IS NOT NULL').all() as {
+    hash: string
+    unswept: string
+  }[]
   if (rows.length === 0) return out
   const asked = new Set(hashes)
-  for (const { key, value } of rows) {
-    const hash = key.slice(UNSWEPT_PREFIX.length)
+  for (const { hash, unswept } of rows) {
     if (!asked.has(hash)) continue
-    const at = JSON.parse(value) as { root: string; sinceMs: number }
+    const at = JSON.parse(unswept) as { root: string; sinceMs: number }
     if (at.root === root) out.set(hash, at.sinceMs)
   }
-  if (!ix.write) return out
-  // Named by a run that was killed, and pruned since.
-  const gone = ix.db
-    .query(
-      `SELECT substr(key, ${UNSWEPT_PREFIX.length + 1}) AS hash FROM store_meta m WHERE key >= ? AND key < ? AND NOT EXISTS (SELECT 1 FROM entries WHERE hash = substr(m.key, ${UNSWEPT_PREFIX.length + 1}))`,
-    )
-    .all(UNSWEPT_PREFIX, UNSWEPT_END) as { hash: string }[]
-  passSwept(
-    ix,
-    gone.map((r) => r.hash),
-  )
   return out
 }
 
-/** Nothing under these moved, or nothing of them is left: any run may take them. */
+/** Nothing under these moved: any run may take them. */
 export function passSwept(ix: StoreIndex, hashes: readonly string[]): void {
   if (hashes.length === 0 || !ix.write) return
   ix.db
-    .query('DELETE FROM store_meta WHERE key IN (SELECT ? || value FROM json_each(?))')
-    .run(UNSWEPT_PREFIX, JSON.stringify(hashes))
+    .query('UPDATE entries SET unswept = NULL WHERE hash IN (SELECT value FROM json_each(?))')
+    .run(JSON.stringify(hashes))
   for (const hash of hashes) ix.sweeps?.left.delete(hash)
 }

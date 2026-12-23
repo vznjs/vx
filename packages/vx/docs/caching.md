@@ -2503,8 +2503,10 @@ CREATE TABLE entries (
   accessed_at  INTEGER NOT NULL,  -- ms-epoch; a hit renews it once over an hour old (LRU)
   cpu_ms         INTEGER,         -- v26: the producing execution's usage, from
   peak_rss_bytes INTEGER,         --      the artifact's sidecar (save + ingest)
-  run_id       TEXT               -- v54: the run that wrote it, so `vx last --log` shows a run's own output
+  run_id       TEXT,              -- v54: the run that wrote it, so `vx last --log` shows a run's own output
+  unswept      TEXT                -- v63: its run's root and start, until the run looked at what lies under it again
 );
+CREATE INDEX entries_unswept ON entries(hash) WHERE unswept IS NOT NULL;
 
 -- v29: stdout apart from its entry. An UPDATE rewrites a whole record, so
 -- the accessed_at bump rewrote each hit's stdout (up to 16 MB): 200 hits
@@ -3151,9 +3153,9 @@ breaking footer).
   the sources its key folds, and some of its entries were built over an edit
   no key named. A v56 entry may be any of these.
 - **`SCHEMA_VERSION` v62 → v63** (2026-12-23), `CACHE_VERSION` unmoved:
-  an entry its run has not looked under since the save is marked by its key,
-  not by its run: a kill leaves only the last builds marked. An old mark would
-  be read as none, so the index resets once.
+  `entries` gained `unswept`: each entry its run has not looked under since
+  the save says so, not the run for all it saved, so a kill leaves only the
+  last builds in doubt. The index resets once.
 - **`SCHEMA_VERSION` v61 → v62** (2026-12-22), `CACHE_VERSION` unmoved:
   a long list of input files is kept once (`file_lists`), not in every
   entry's key row: 100 tasks over 2,000 files grew the index by 19.5 MB

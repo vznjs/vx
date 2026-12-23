@@ -47,7 +47,7 @@ import {
 } from './zstd.js'
 import { isIndexLocked } from '../index-db/index.js'
 import { WalCheckpointer } from './checkpointer.js'
-import { markUnswept, passSwept } from './unswept.js'
+import { sweepMark } from './unswept.js'
 import { declaredName, treePlan, usageOfEntry } from './restore.js'
 import {
   BUSY_TIMEOUT_MS,
@@ -918,9 +918,8 @@ export async function writeArtifactAndIndex(
       scanned.exec?.cpuMs ?? null,
       scanned.exec?.peakRssBytes ?? null,
       ix.runId ?? null,
+      own ? sweepMark(ix, hash) : null,
     )
-    if (own) markUnswept(ix, hash)
-    else passSwept(ix, [hash])
     if (stdoutBlob === null) deleteStdout.run(hash)
     else upsertStdout.run(hash, stdoutBlob)
     outputBytes = outputs.replaceFileRows(hash, outputFileRows)

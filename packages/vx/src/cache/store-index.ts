@@ -56,13 +56,7 @@ import {
 import { MAX_DECOMPRESSED_ARTIFACT_BYTES } from './zstd.js'
 import { CACHE_VERSION } from './key-fold.js'
 import { WalCheckpointer } from './checkpointer.js'
-import {
-  type RunRow,
-  type Sweeps,
-  UNSWEPT_END,
-  UNSWEPT_PREFIX,
-  unsweptElsewhere,
-} from './unswept.js'
+import { type RunRow, type Sweeps, unsweptElsewhere } from './unswept.js'
 import { repoFacts } from './git-inputs.js'
 import { distrustLastBoot } from './last-boot.js'
 import { joinStore, openCacheDir, storeBlocked } from './cache-dir.js'
@@ -344,12 +338,6 @@ function previewIndex(dbFile: string): { db: Database; version: string | undefin
 const LOG_INLINE_BYTES = 4096
 
 /**
- * Whether entry `e` is one its run has not looked at the inputs of since the
- * save (`unswept.ts`). Uncorrelated: read once a statement, mostly empty.
- */
-const UNSWEPT = `e.hash IN (SELECT substr(key, ${UNSWEPT_PREFIX.length + 1}) FROM store_meta WHERE key >= '${UNSWEPT_PREFIX}' AND key < '${UNSWEPT_END}')`
-
-/**
  * Each asked key's entry row, its stored log while small, and its inline
  * artifact's last use (null for a file). A larger log is only flagged
  * (`stdout_apart`) and read when its hit replays: joined, every log stayed held
@@ -357,7 +345,7 @@ const UNSWEPT = `e.hash IN (SELECT substr(key, ${UNSWEPT_PREFIX.length + 1}) FRO
  * inline artifact with no row answers too, `hash` null, for the miss to adopt.
  */
 const selectEntries = (keys: string): string =>
-  `SELECT q.value AS key, e.*, CASE WHEN length(s.stdout) <= ${LOG_INLINE_BYTES} THEN s.stdout END AS stdout, length(s.stdout) > ${LOG_INLINE_BYTES} AS stdout_apart, a.at AS inline_at, ${UNSWEPT} AS unswept FROM ${keys} q LEFT JOIN entries e ON e.hash = q.value LEFT JOIN entry_stdout s ON s.hash = e.hash LEFT JOIN artifacts a ON a.hash = q.value WHERE e.hash IS NOT NULL OR a.at IS NOT NULL`
+  `SELECT q.value AS key, e.*, CASE WHEN length(s.stdout) <= ${LOG_INLINE_BYTES} THEN s.stdout END AS stdout, length(s.stdout) > ${LOG_INLINE_BYTES} AS stdout_apart, a.at AS inline_at FROM ${keys} q LEFT JOIN entries e ON e.hash = q.value LEFT JOIN entry_stdout s ON s.hash = e.hash LEFT JOIN artifacts a ON a.hash = q.value WHERE e.hash IS NOT NULL OR a.at IS NOT NULL`
 
 const SELECT_ENTRY = selectEntries('(SELECT ? AS value)')
 
@@ -441,7 +429,6 @@ export class StoreIndex {
   runId: string | undefined
   /** Set while a run saves that looks at the inputs under them again (`unswept.ts`). */
   sweeps: Sweeps | undefined
-  readonly markUnswept: ReturnType<Database['prepare']>
   /** Whether any run's entries answer (`Cache.readsUnswept`). */
   readsUnswept = false
   readonly folds: IndexFoldMemo
@@ -777,8 +764,8 @@ export class StoreIndex {
     this.insertEntry = lazyStatement(
       this.db,
       `
-      INSERT INTO entries(hash, project, task, command, exit_code, duration_ms, size_bytes, created_at, accessed_at, cpu_ms, peak_rss_bytes, run_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO entries(hash, project, task, command, exit_code, duration_ms, size_bytes, created_at, accessed_at, cpu_ms, peak_rss_bytes, run_id, unswept)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(hash) DO UPDATE SET
         project        = excluded.project,
         task           = excluded.task,
@@ -790,12 +777,9 @@ export class StoreIndex {
         cpu_ms         = excluded.cpu_ms,
         peak_rss_bytes = excluded.peak_rss_bytes,
         created_at     = excluded.created_at,
-        run_id         = excluded.run_id
+        run_id         = excluded.run_id,
+        unswept        = excluded.unswept
     `,
-    )
-    this.markUnswept = lazyStatement(
-      this.db,
-      'INSERT INTO store_meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
     )
     this.upsertStdout = lazyStatement(
       this.db,
@@ -812,7 +796,7 @@ export class StoreIndex {
     // column off the index, so a corrupt table refuses here as on `get`.
     this.entryExists = lazyStatement(
       this.db,
-      `SELECT e.exit_code, e.run_id, a.at AS inline_at, ${UNSWEPT} AS unswept FROM entries e LEFT JOIN artifacts a ON a.hash = e.hash WHERE e.hash = ?`,
+      `SELECT e.exit_code, e.run_id, e.unswept, a.at AS inline_at FROM entries e LEFT JOIN artifacts a ON a.hash = e.hash WHERE e.hash = ?`,
     )
     this.selectBlob = lazyStatement(this.db, 'SELECT at, bytes FROM artifacts WHERE hash = ?')
     this.upsertBlob = lazyStatement(

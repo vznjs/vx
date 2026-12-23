@@ -62,7 +62,7 @@ interface EntryRow {
   peak_rss_bytes: number | null
   inline_at: number | null
   run_id: string | null
-  unswept: number | null
+  unswept: string | null
 }
 
 /**
