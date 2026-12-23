@@ -40,7 +40,18 @@ async function actAsBun(argv: readonly string[]): Promise<boolean> {
   return true
 }
 
+/**
+ * A launcher that ignores its children's end (`trap '' CHLD`) hands that on, and
+ * Linux then keeps no exit code: each spawn failed with ECHILD. A listener taken
+ * off again leaves the signal at its default, as git and Node start.
+ */
+function heedChildren(): void {
+  const heed = (): void => {}
+  process.on('SIGCHLD', heed).off('SIGCHLD', heed)
+}
+
 async function main(): Promise<void> {
+  heedChildren()
   const argv = process.argv.slice(2)
   const compiled = Bun.main.startsWith('/$bunfs') || (process.argv[1] ?? '').startsWith('/$bunfs')
   if (compiled && (await actAsBun(argv))) return
