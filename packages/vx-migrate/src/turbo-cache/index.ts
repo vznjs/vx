@@ -1144,17 +1144,22 @@ export function turboCache(options: TurboCacheOptions = {}): VxPlugin {
       if (config.oidc !== undefined) opened = { layer, warn: ctx.warn }
       return scope === 'key' ? keyedByRef(layer, ctx.refs) : layer
     },
-    async teardown() {
-      const run = opened
-      opened = undefined
-      await run?.layer
-        .revoke()
-        .catch((err: unknown) =>
-          run.warn(
-            `[vx] plugin '@vzn/vx-migrate': oidc: ${err instanceof Error ? err.message : String(err)}; the token expires on its own`,
-          ),
-        )
-    },
+    // Only for a token to revoke: under `vx watch` a cache plugin's teardown keeps the next save waiting for the uploads.
+    ...(options.oidc === undefined
+      ? {}
+      : {
+          async teardown() {
+            const run = opened
+            opened = undefined
+            await run?.layer
+              .revoke()
+              .catch((err: unknown) =>
+                run.warn(
+                  `[vx] plugin '@vzn/vx-migrate': oidc: ${err instanceof Error ? err.message : String(err)}; the token expires on its own`,
+                ),
+              )
+          },
+        }),
   })
 }
 
