@@ -76,6 +76,20 @@ it('two packages whose writers wait for each other’s build close no loop', () 
   expect(topoOrder(nodes)).toHaveLength(nodes.size)
 })
 
+it('a writer that declares a file for one build holds back its own only where asked', () => {
+  const nodes = graph(
+    ['a#build', DEFAULT_BUILD],
+    ['b#build', DEFAULT_BUILD],
+    ['a#gen', { ...EXEC, outputs: { files: [], workspaceFiles: ['packages/b/src/gen/**'] } }],
+    ['app#both', EXEC, ['a#build', 'a#gen', 'b#build']],
+    ['app#one', EXEC, ['a#build']],
+    ['app#other', EXEC, ['b#build']],
+  )
+  expect(ordered(nodes)).toEqual({ 'a#build (2)': ['a#gen'], 'b#build': ['a#gen'] })
+  expect(nodes.get('app#one')!.deps).toEqual(['a#build'])
+  expect(nodes.get('app#both')!.deps).toEqual(['a#build (2)', 'a#gen', 'b#build'])
+})
+
 it('a command that does not wait for the writer keeps the build as it was', () => {
   const nodes = graph(
     ['ui#build', DEFAULT_BUILD],

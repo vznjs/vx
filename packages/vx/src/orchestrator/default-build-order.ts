@@ -189,26 +189,31 @@ export function orderDefaultBuilds(
   const depended = new Set<string>()
   for (const n of nodes.values()) for (const d of n.deps) depended.add(d)
   // Numbered past the builds: a bit each, whatever project they are of.
+  // One that declares a file for one build and only may write for another is two.
   const writers: TaskNode[] = []
-  const writes = new Map<TaskNode, ReadonlySet<TaskNode>>()
-  const declared = new Set<TaskNode>()
+  const writes: ReadonlySet<TaskNode>[] = []
+  const declared: boolean[] = []
+  const write = (n: TaskNode, at: ReadonlySet<TaskNode>, declares: boolean): void => {
+    if (at.size === 0) return
+    writers.push(n)
+    writes.push(at)
+    declared.push(declares)
+  }
   const rooted = rootWrites(nodes, builds, workspaceRoot, ignored)
   for (const n of nodes.values()) {
     if (!depended.has(n.id)) continue
     const at = new Set(n.config.exec === undefined ? [] : rooted(n))
-    if (at.size > 0) declared.add(n)
     const own = builds.get(n.projectName)
-    const how = own === undefined ? undefined : writesProject(n, workspaceRoot, ignored)
-    if (how !== undefined) at.add(own!)
-    if (how === 'declared') declared.add(n)
-    if (at.size === 0) continue
-    writers.push(n)
-    writes.set(n, at)
+    const how =
+      own === undefined || at.has(own) ? undefined : writesProject(n, workspaceRoot, ignored)
+    if (how === 'declared') at.add(own!)
+    write(n, at, true)
+    if (how === 'may') write(n, new Set([own!]), false)
   }
   if (writers.length === 0) return
-  const written = [...new Set([...writes.values()].flatMap((at) => [...at]))]
+  const written = [...new Set(writes.flatMap((at) => [...at]))]
   const bitOf = new Map([...writers, ...written].map((n, i) => [n.id, i]))
-  const words = (bitOf.size + 31) >>> 5
+  const words = (writers.length + written.length + 31) >>> 5
 
   const order = topoOrder(nodes).map((id) => nodes.get(id)!)
   const below = unionBelow(
@@ -217,10 +222,14 @@ export function orderDefaultBuilds(
     () => true,
     (dep, rows) => [rows.get(dep), bitOf.get(dep)],
   )
+  // `bitOf` names the second of a task that is two writers.
+  const second = [...writers.keys()].filter((i) => i > 0 && writers[i] === writers[i - 1])
+  for (const row of new Set(below.values()))
+    for (const i of second) if (has(row, i)) add(row, i - 1)
   const writersOf = new Map<string, Bits>()
   for (const [i, w] of writers.entries()) {
     const under = below.get(w.id)
-    for (const build of writes.get(w)!) {
+    for (const build of writes[i]!) {
       // One that waits for the build has its own look at the files.
       if (under !== undefined && has(under, bitOf.get(build.id)!)) continue
       const own = writersOf.get(build.id) ?? new Uint32Array(words)
@@ -265,7 +274,7 @@ export function orderDefaultBuilds(
       if (at !== undefined) for (let i = 0; i < words; i++) forAll[i]! |= at[i]! & waits[i]!
     }
   }
-  for (const [i, w] of writers.entries()) if (!declared.has(w)) forAll[i >>> 5]! &= ~(1 << (i & 31))
+  for (const i of writers.keys()) if (declared[i] !== true) forAll[i >>> 5]! &= ~(1 << (i & 31))
   const shared = keyOf(forAll) !== ''
   // In a loop of writers that wait for each other's builds, a command waits
   // for those before it in one fixed order; for the rest, by its own config.
