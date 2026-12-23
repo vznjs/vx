@@ -132,10 +132,15 @@ const QUEUE = /^refs\/heads\/gh-readonly-queue\/(.+)\/pr-\d+-(?:[0-9a-f]{40}|[0-
 const BUILDS_ITS_REF = new Set([
   'push',
   'pull_request',
+  'pull_request_review',
+  'pull_request_review_comment',
   'merge_group',
   'schedule',
   'workflow_dispatch',
   'release',
+  'create',
+  'deployment',
+  'deployment_status',
 ])
 
 /**

@@ -183,7 +183,17 @@ describe('CI OIDC tokens', () => {
   })
 
   it('a token of an event that builds its ref writes it', async () => {
-    const events = ['push', 'schedule', 'workflow_dispatch', 'release']
+    const events = [
+      'push',
+      'schedule',
+      'workflow_dispatch',
+      'release',
+      'create',
+      'deployment',
+      'deployment_status',
+      'pull_request_review',
+      'pull_request_review_comment',
+    ]
     for (const [i, event_name] of events.entries()) {
       const token = await sign({ event_name, ref: 'refs/heads/main' })
       expect((await put(token, `e${i}`)).status).toBe(204)

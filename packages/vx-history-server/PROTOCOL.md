@@ -25,8 +25,10 @@ is `403`. A token writes its own ref (`refs/heads/<branch>`; a
 `pull_request` run its merge ref, `refs/pull/<n>/merge`, never its
 `head_ref`; a `merge_group` run,
 `refs/heads/gh-readonly-queue/<base>/pr-<n>-<sha>`, its base branch); a
-GitHub run of any event but `push`, `pull_request`, `merge_group`,
-`schedule`, `workflow_dispatch` and `release` reads only, and so does a GitLab run whose `source_project_path` or `job_project_path`
+GitHub run of any event but `push`, `pull_request`,
+`pull_request_review`, `pull_request_review_comment`, `merge_group`,
+`schedule`, `workflow_dispatch`, `release`, `create`, `deployment` and
+`deployment_status` reads only, and so does a GitLab run whose `source_project_path` or `job_project_path`
 names another project, or a merge request pipeline naming no source project
 (GitLab before 19.5). A query names its
 repository; a token of another is `403`. A server whose `READ_ACCESS`
