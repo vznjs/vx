@@ -350,7 +350,11 @@ export class ChangeJudge {
     try {
       t = fs.lstatSync(abs).ctimeMs
     } catch {
-      return
+      // Gone has no date: it is as old as its event. Only a path seen there
+      // before counts, not one born and gone in the cycle.
+      const was = this.lastState.get(abs)
+      if (was === undefined || was === ABSENT) return
+      t = this.ctx.clock?.() ?? Date.now()
     }
     // Written before the cycle began and heard after it, a poll's sweep being up
     // to one interval late: the run read this state, and no judgement saw it.
