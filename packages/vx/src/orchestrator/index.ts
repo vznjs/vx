@@ -136,6 +136,7 @@ export {
   resolveExecutors,
 } from './plugin-host.js'
 export {
+  declaredOutputs,
   hashExtra,
   lockfileClaim,
   reachDigests,

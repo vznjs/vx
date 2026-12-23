@@ -297,3 +297,52 @@ it(
   },
   TIMEOUT,
 )
+
+// A claim written without `lockfileClaim` cannot digest as of the recorded
+// extras: with one moved nothing was checked, and the old build replayed.
+it(
+  'a claim with digests of its own refuses once they move, an extra file with them',
+  async () => {
+    const own = `import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+const patchOf = (v) => 'patches/' + v + '.patch'
+const own = {
+  files: ['deps.lock'],
+  affected: () => undefined,
+  digests(file, ctx) {
+    const at = (f) => join(ctx.workspaceRoot, f)
+    const version = readFileSync(at(file), 'utf8').trim()
+    const patched = existsSync(at(patchOf(version)))
+    const digest = version + (patched ? readFileSync(at(patchOf(version)), 'utf8') : '')
+    return {
+      hash: Bun.hash(version).toString(16),
+      projects: Object.fromEntries(ctx.projects.map((p) => [p.name, digest])),
+      extras: patched ? [patchOf(version)] : [],
+    }
+  },
+}
+const key = async (task, ctx) => ({ deps: (await ctx.locked('deps.lock')).digest(task.projectDir) })
+`
+    await Bun.write(
+      path.join(root, '.vx/workspace.mjs'),
+      localWorkspaceSource([pluginSource('org/claim', '{ fingerprint: own, key }')], own),
+    )
+    const refuses = () =>
+      expect(part()).rejects.toThrow('deps.lock changed since `vx lock`: run `vx lock`')
+    await claimed('1\n')
+    await lock(root)
+    expect(await part()).toBe('1')
+    // To a version with a patch, the patch edited, and off it again.
+    await claimed('p\n')
+    await refuses()
+    await lock(root)
+    expect(await part()).toBe('pone')
+    await writeFile(path.join(root, 'patches', 'p.patch'), 'two')
+    await refuses()
+    await lock(root)
+    expect(await part()).toBe('ptwo')
+    await claimed('3\n')
+    await refuses()
+  },
+  TIMEOUT,
+)

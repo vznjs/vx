@@ -28,8 +28,9 @@ import {
   readLockfileMemo,
   writeLockfileMemo,
 } from '../memo/index.js'
-import { relPosix, UserError, xxh3, xxh3hex } from '../util/index.js'
-import { BASE_SIDE, externalSelects } from '../workspace/index.js'
+import { outputMatcher, relPosix, UserError, xxh3, xxh3hex } from '../util/index.js'
+import { BASE_SIDE, externalSelects, REVIEW_FILE } from '../workspace/index.js'
+import type { ProjectConfig } from '../config.js'
 import type { TaskNode } from '../graph/index.js'
 import type {
   ExternalMoved,
@@ -56,7 +57,8 @@ export interface LockfileClaimOptions<L = unknown> {
    * of). Their content hashes ('' when absent; unreadable refuses) reach
    * `digest` as `files` and join the memo's identity, so an edited patch
    * moves the key. A directory (a local path dependency) hashes every file
-   * under it but `node_modules` and `.git`. Called only when the memo misses.
+   * under it but `node_modules`, `.git` and what a task declares as its
+   * outputs (`dependsOn` keys those). Called only when the memo misses.
    */
   readonly extraFiles?: (text: string) => readonly string[]
   /** Folded into the memo's identity: bump when `digest` folds differently. */
@@ -162,12 +164,12 @@ export function hashExtra(
 ): Promise<string> {
   const abs = path.resolve(workspaceRoot, rel)
   if (hashes === undefined) return hashOf(abs, rel)
-  let held = hashes.get(abs)
+  let held = hashes.held.get(abs)
   if (held === undefined) {
-    held = hashOf(abs, rel)
-    hashes.set(abs, held)
+    held = hashOf(abs, rel, hashes.declared)
+    hashes.held.set(abs, held)
     // A refusal is the read's, never the memo's: the next ask reads again.
-    held.catch(() => hashes.delete(abs))
+    held.catch(() => hashes.held.delete(abs))
   }
   return held
 }
@@ -178,7 +180,56 @@ export function hashExtra(
  * and each would walk and read all of it.
  * A run hashes before any task starts, so no task's write falls between.
  */
-export type ExtraHashes = Map<string, Promise<string>>
+export interface ExtraHashes {
+  readonly held: Map<string, Promise<string>>
+  /** The workspace's declared outputs, asked only for a directory. */
+  readonly declared?: () => Promise<DeclaredOutputs>
+}
+
+/** Whether a file, by its real absolute path, is one a task declares as an output. */
+export type DeclaredOutputs = (abs: string) => boolean
+
+/**
+ * What the tasks of `projects` (every one of the workspace, by absolute
+ * directory, never a run's alone: a key must not depend on what runs beside
+ * it) declare as outputs.
+ */
+export async function declaredOutputs(
+  workspaceRoot: string,
+  projects: Iterable<readonly [dir: string, config: ProjectConfig | undefined]>,
+): Promise<DeclaredOutputs> {
+  const root = await realpath(workspaceRoot)
+  const own = new Map<string, Array<(rel: string) => boolean> | ProjectConfig | undefined>()
+  const anywhere = new Map<string, (rel: string) => boolean>()
+  for (const [dir, config] of projects) {
+    own.set(path.join(root, path.relative(workspaceRoot, dir)), config)
+    for (const { outputs } of Object.values(config?.tasks ?? {})) {
+      const globs = outputs?.workspaceFiles ?? []
+      if (globs.length > 0) anywhere.set(globs.join('\0'), outputMatcher(globs))
+    }
+  }
+  // Matchers are made for the few projects a directory stands in.
+  const matchersAt = (dir: string): Array<(rel: string) => boolean> => {
+    const at = own.get(dir)
+    if (Array.isArray(at)) return at
+    const made = Object.values(at?.tasks ?? {}).flatMap(({ outputs }) =>
+      (outputs?.files?.length ?? 0) > 0 ? [outputMatcher(outputs!.files!)] : [],
+    )
+    own.set(dir, made)
+    return made
+  }
+  return (abs) => {
+    if (abs.startsWith(root + path.sep)) {
+      const rel = relPosix(root, abs)
+      for (const matches of anywhere.values()) if (matches(rel)) return true
+    }
+    // The nearest project above holds the file: another's `files` stop there.
+    for (let dir = path.dirname(abs); ; dir = path.dirname(dir)) {
+      if (own.has(dir)) return matchersAt(dir).some((matches) => matches(relPosix(dir, abs)))
+      if (dir === path.dirname(dir)) return false
+    }
+  }
+}
 
 const RUN_HASHES = Symbol('vx.extraHashes')
 
@@ -212,12 +263,16 @@ export function answeredAsRecorded(answer: unknown): boolean {
   return (answer as { [AS_RECORDED]?: true } | undefined)?.[AS_RECORDED] === true
 }
 
-async function hashOf(abs: string, rel: string): Promise<string> {
+async function hashOf(
+  abs: string,
+  rel: string,
+  declared?: () => Promise<DeclaredOutputs>,
+): Promise<string> {
   try {
     return xxh3hex(await Bun.file(abs).bytes())
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code
-    if (code === 'EISDIR') return hashDir(abs)
+    if (code === 'EISDIR') return hashDir(abs, await declared?.())
     if (code === 'ENOENT' || code === 'ENOTDIR') return ''
     throw unreadable(rel, err)
   }
@@ -229,8 +284,13 @@ function unreadable(rel: string, err: unknown): UserError {
   )
 }
 
-/** Names `hashDir` never reads: an install, git's own files, `vx watch`'s probe. */
-export const UNHASHED: ReadonlySet<string> = new Set(['node_modules', '.git', '.vx-watch-probe'])
+/** Names `hashDir` never reads: an install, git's own files, `vx watch`'s probe, the copy `vx lock` writes. */
+export const UNHASHED: ReadonlySet<string> = new Set([
+  'node_modules',
+  '.git',
+  '.vx-watch-probe',
+  REVIEW_FILE,
+])
 
 /**
  * Every file under `dir` but its `node_modules` and `.git`, as `rel\0hash`
@@ -239,9 +299,14 @@ export const UNHASHED: ReadonlySet<string> = new Set(['node_modules', '.git', '.
  * The walk never enters `node_modules` or `.git`: a glob of `**` that
  * dropped them after would list every file under them. A linked directory
  * that is one of its own ancestors is not entered again.
+ * Nor is a file a task declares as its output read, by its real place (Yarn 1
+ * names `node_modules/lib`, a link to the package): the run writes it, so read
+ * here it moved every key the run had taken. Nothing else there is `''`, the
+ * folder before its build.
  */
-async function hashDir(dir: string): Promise<string> {
+async function hashDir(dir: string, declared?: DeclaredOutputs): Promise<string> {
   const rels: string[] = []
+  const ours = (real: string): boolean => declared?.(real) !== true
   const walk = async (rel: string, real: string, ancestors: readonly string[]): Promise<void> => {
     const entries = await readdir(path.join(dir, rel), { withFileTypes: true })
     await Promise.all(
@@ -251,14 +316,16 @@ async function hashDir(dir: string): Promise<string> {
         // mid-walk it keyed a passing file or failed `vx lock` with ENOENT.
         if (UNHASHED.has(e.name)) return
         const child = rel === '' ? e.name : `${rel}/${e.name}`
-        if (e.isFile()) return void rels.push(child)
+        if (e.isFile()) return void (ours(path.join(real, e.name)) && rels.push(child))
         if (e.isDirectory()) return walk(child, path.join(real, e.name), [...ancestors, real])
         // A link, or an entry the filesystem gave no type: what it names decides.
         const abs = path.join(dir, child)
         const st = await stat(abs).catch(() => undefined)
-        if (st?.isFile()) rels.push(child)
-        else if (st?.isDirectory()) {
-          const target = await realpath(abs)
+        if (st === undefined) return
+        const target = await realpath(abs)
+        if (st.isFile()) {
+          if (ours(target)) rels.push(child)
+        } else if (st.isDirectory()) {
           if (target !== real && !ancestors.includes(target))
             await walk(child, target, [...ancestors, real])
         }
@@ -266,6 +333,7 @@ async function hashDir(dir: string): Promise<string> {
     )
   }
   await walk('', await realpath(dir), [])
+  if (declared !== undefined && rels.length === 0) return ''
   rels.sort()
   const lines = await Promise.all(
     rels.map(async (rel) => `${rel}\0${xxh3hex(await Bun.file(path.join(dir, rel)).bytes())}`),

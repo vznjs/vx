@@ -66,6 +66,7 @@ export {
   markOutsideAdditions,
   markSurfacedDeps,
   outputCovers,
+  leavingTasks,
   outputsOverlap,
   outputTakenBack,
   type TaskNode,

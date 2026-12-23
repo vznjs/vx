@@ -164,6 +164,73 @@ describe('vx lock refuses inputs that read another task’s outputs', () => {
     )
   })
 
+  // Left out of inputs.tasks as told, the same lines came back: codegen's key
+  // still arrived through build.
+  it('says to drop an entry whose files another dependency’s key covers', () => {
+    const gen = task(['a'], ['gen/**'])
+    const build = task(['src/**'], ['dist/**'], { dependsOn: ['gen'] })
+    const test = (tasks?: string[], files = ['gen/**']): TaskConfig => ({
+      ...task(files, [], { dependsOn: ['gen', 'build'] }),
+      inputs: { files, ...(tasks === undefined ? {} : { tasks }) },
+    })
+    for (const tasks of [undefined, ['build'], ['*', '!gen']])
+      expect(refusal(app({ gen, build, test: test(tasks) }))).toEndWith(
+        "Exclude it: drop that entry, as app#test's key already covers those files through app#build.",
+      )
+    // A wider entry is taken back in part: dropping it would lose the rest.
+    expect(refusal(app({ gen, build, test: test(undefined, ['**/*.ts']) }))).toEndWith(
+      'Exclude it: add "!gen/**" to app#test\'s inputs.files.',
+    )
+    expect(refusal(app({ gen, build, test: test([]) }))).toBeNull()
+    expect(refusal(app({ gen, build, test: test(undefined, ['src/**']) }))).toBeNull()
+  })
+
+  // `js` hands build/types back with its `!`, so its key reads it; its own
+  // `build/**` was still taken to cover it, and it built from old types.
+  it('refuses an input the reader’s own outputs hand back with a `!`', () => {
+    const types = task(['src/**'], ['build/types/**'])
+    const js = (out: string[], ins = ['src/**', 'build/types/**']) =>
+      app({ types, js: task(ins, out) })
+    expect(refusal(js(['build/**', '!build/types/**']))).toMatch(
+      /^app#js reads "build\/types\/\*\*" in inputs\.files, which matches app#types's output/,
+    )
+    // CONTROL: not read, or what is handed back holds nothing it reads.
+    expect(refusal(js(['build/**', '!build/types/**'], ['src/**']))).toBeNull()
+    const top = (reads: string): TaskConfig => ({
+      ...wsTask([reads], ['rep/**', '!rep/b/**']),
+      dependsOn: ['w#t'],
+    })
+    const rep = (reads: string) => ({
+      w: { t: wsTask(['src/x'], ['rep/**']) },
+      c: { t: top(reads) },
+    })
+    expect(refusal(rep('*/out'), { exclusiveOutputs: false })).toBeNull()
+    expect(refusal(rep('*/b/out'), { exclusiveOutputs: false })).toMatch(/^c#t reads "\*\/b\/out"/)
+  })
+
+  // Tasks with one `workspaceFiles` list are matched as one reader.
+  it('judges each task of a shared workspaceFiles list by itself', () => {
+    const list = ['rep/**/*.json']
+    const write = (out: string) => wsTask(['src/x'], [out])
+    // The second reader is the writer, or takes the output back as its own.
+    expect(refusal({ a: { t: wsTask(list, []) }, b: { t: wsTask(list, ['rep/b/**']) } })).toMatch(
+      /^a#t reads "rep\/\*\*\/\*\.json" in inputs\.workspaceFiles, which matches b#t's output/,
+    )
+    expect(refusal({ b: { t: wsTask(list, ['rep/b/**']) } })).toBeNull()
+    // Only the one that depends on the writer and leaves it out may read it.
+    const reader = (tasks?: string[]): TaskConfig => ({
+      ...wsTask(list, []),
+      inputs: { files: [], workspaceFiles: list, ...(tasks === undefined ? {} : { tasks }) },
+      dependsOn: ['w#t'],
+    })
+    const w = { t: write('rep/w/**') }
+    expect(refusal({ w, a: { t: reader([]) }, b: { t: reader([]) } })).toBeNull()
+    expect(refusal({ w, a: { t: reader([]) }, b: { t: reader() } })).toMatch(
+      /^b#t reads .* it depends on w#t, whose key its own already includes/,
+    )
+    expect(refusal({ w, a: { t: reader([]) }, b: { t: wsTask(list, []) } })).toMatch(/^b#t reads /)
+  })
+
   // Followed, each of these led to a stale hit, to a cycle or back to itself.
   it('advises only what the next lock accepts and the key sees whole', () => {
     const gen = task(['a'], ['src/gen/**'])
@@ -904,4 +971,29 @@ it('answers a root glob shared by 1,400 tasks once', () => {
   const cpu = cpuClock()
   expect(refusal(projects)).toBeNull()
   expect(cpu()).toBeLessThan(12_000)
+}, 60_000)
+
+// Each reader met each output alone: 1,000 packages took 20 s and 2 GB.
+it('answers a name anywhere in the repository, shared by 1,500 tasks, once per output', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'vx-overlap-anywhere-'))
+  try {
+    Bun.spawnSync({ cmd: ['git', 'init', '-q'], cwd: root })
+    await writeFile(path.join(root, '.gitignore'), 'dist\n')
+    const projects: Record<string, Record<string, TaskConfig>> = {}
+    const dirs: Record<string, string> = {}
+    for (let i = 0; i < 1_500; i++) {
+      dirs[`p${i}`] = path.join(root, 'packages', `p${i}`)
+      projects[`p${i}`] = {
+        build: {
+          ...task(['src/**'], ['dist/**']),
+          inputs: { files: ['src/**'], workspaceFiles: ['**/tsconfig.json'] },
+        },
+      }
+    }
+    const cpu = cpuClock()
+    expect(refusal(projects, undefined, dirs, root)).toBeNull()
+    expect(cpu()).toBeLessThan(8_000)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 }, 60_000)

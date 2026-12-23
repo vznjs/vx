@@ -3,14 +3,14 @@
 // the end check of the claimed files saw nothing, and the entry built
 // against the new patch stood under the old patch's key. Once the patch
 // went back, every hit replayed it.
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
 import type { RunSummary } from '../src/orchestrator/index.js'
 import type { Logger } from '../src/report/index.js'
 import { FingerprintWatch } from '../src/orchestrator/fingerprint-watch.js'
-import { hashExtra } from '../src/orchestrator/lockfile-claim.js'
+import { declaredOutputs, hashExtra } from '../src/orchestrator/lockfile-claim.js'
 import { lock, run } from './helpers/orchestrator.js'
 import { CORE_INDEX, localWorkspaceSource } from './helpers/local-workspace.js'
 import { pluginSource } from './helpers/plugin.js'
@@ -123,4 +123,121 @@ it('a patch written just before the run read it did not move', async () => {
   const readAt = (at: number) => new FingerprintWatch(root, ['deps.lock'], new Map(), at, extras)
   expect(await readAt(ctimeMs + 20).movedExtras()).toBeUndefined()
   expect(await readAt(ctimeMs - 1).movedExtras()).toEqual([rel])
+})
+
+// `"wasm": "file:../../crates/wasm/pkg"`, a folder a task builds: its files
+// moved the hash every key folds, so each CI job dropped all it had saved.
+it(
+  'a dependency folder a task builds is keyed by its builder, not by its bytes',
+  async () => {
+    // A claim that folds the bytes of its extra files, as a lockfile plugin's does.
+    const ws = path.join(root, '.vx/workspace.mjs')
+    const folding = (await readFile(ws, 'utf8')).replace(
+      "digest: (text) => new Map(text.split('\\n').filter((l) => l.includes('=')).map((l) => l.split('=')))",
+      "digest: (text, files) => new Map([['packages/a', JSON.stringify([...files])]])",
+    )
+    expect(folding).toContain('[...files]')
+    await writeFile(ws, folding)
+    const wasm = path.join(root, 'packages', 'wasm')
+    await mkdir(path.join(wasm, 'src'), { recursive: true })
+    await writeFile(path.join(wasm, 'src/x'), '1')
+    await writeFile(path.join(wasm, 'package.json'), JSON.stringify({ name: 'wasm' }))
+    await writeFile(
+      path.join(wasm, 'vx.config.mjs'),
+      `export default { tasks: { build: { cache: true,
+        exec: { command: 'mkdir -p pkg/deep && cp src/x pkg/deep/o' },
+        inputs: { files: ['src/**'] }, outputs: { files: ['pkg/**'] } } } }\n`,
+    )
+    await writeFile(
+      path.join(app, 'vx.config.mjs'),
+      `export default { tasks: { build: { cache: true, dependsOn: ['wasm#build'],
+        exec: { command: 'mkdir -p dist && cat ../wasm/pkg/deep/o ../../vendor/own > dist/out.txt' },
+        inputs: { files: ['package.json'] }, outputs: { files: ['dist/**'] } } } }\n`,
+    )
+    // Named through a link too, as Yarn 1 names a `file:` package.
+    await mkdir(path.join(root, 'vendor'))
+    await writeFile(path.join(root, 'vendor/own'), 'v1')
+    await symlink('../packages/wasm', path.join(root, 'vendor/wasm'))
+    await writeFile(
+      path.join(root, 'deps.lock'),
+      'packages/a=a1\nextra:packages/wasm/pkg\nextra:vendor\n',
+    )
+    await lock(root)
+    const recorded = await readFile(path.join(root, '.vx/dependencies.lock'), 'utf8')
+    const both = async () => {
+      status = []
+      const r = await run({ cwd: root, tasks: ['a#build'], log: logger })
+      expect(status.filter((l) => l.includes('changed during the run'))).toEqual([])
+      return r.outcomes.map((o) => o.status)
+    }
+    expect(await both()).toEqual(['success', 'success'])
+    // The folder there, then gone: the same keys, and the same record.
+    expect(await both()).toEqual(['cache-hit', 'cache-hit'])
+    await lock(root)
+    expect(await readFile(path.join(root, '.vx/dependencies.lock'), 'utf8')).toBe(recorded)
+    await rm(path.join(wasm, 'pkg'), { recursive: true })
+    expect(await both()).toEqual(['cache-hit', 'cache-hit'])
+    // CONTROL: a file no task builds still moves the key.
+    await writeFile(path.join(root, 'vendor/own'), 'v2')
+    expect(await both()).toEqual(['cache-hit', 'success'])
+    expect(await out()).toBe('1v2')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a package with no config holds its own files where `vx lock` records them, as in a run',
+  async () => {
+    const ws = path.join(root, '.vx/workspace.mjs')
+    const text = await readFile(ws, 'utf8')
+    await writeFile(
+      ws,
+      text.replace(
+        "digest: (text) => new Map(text.split('\\n').filter((l) => l.includes('=')).map((l) => l.split('=')))",
+        "digest: (text, files) => new Map([['packages/a', JSON.stringify([...files])]])",
+      ),
+    )
+    // `outer`'s glob reads as if it wrote in `packages/a/in`, a project of its own.
+    await writeFile(
+      path.join(root, 'pnpm-workspace.yaml'),
+      'packages: ["packages/*", "packages/a/in"]\n',
+    )
+    const nested = path.join(app, 'in')
+    await mkdir(path.join(nested, 'dist'), { recursive: true })
+    await writeFile(path.join(nested, 'package.json'), JSON.stringify({ name: 'in' }))
+    await writeFile(path.join(nested, 'dist/o'), 'one')
+    await writeFile(
+      path.join(app, 'vx.config.mjs'),
+      `export default { tasks: { build: { exec: { command: 'x' }, inputs: { files: ['package.json'] },
+        outputs: { files: ['**/dist/**'] }, cache: true } } }\n`,
+    )
+    await writeFile(path.join(root, 'deps.lock'), 'packages/a=a1\nextra:packages/a/in\n')
+    const recorded = async () => {
+      await lock(root)
+      return readFile(path.join(root, '.vx/dependencies.lock'), 'utf8')
+    }
+    const before = await recorded()
+    await writeFile(path.join(nested, 'dist/o'), 'two')
+    expect(await recorded()).not.toBe(before)
+  },
+  TIMEOUT,
+)
+
+it('a declared output is told by its nearest project and its real place', async () => {
+  const at = (rel: string) => path.join(root, rel)
+  const tasks = (outputs: { files?: string[]; workspaceFiles?: string[] }) => ({
+    tasks: { t: { exec: { command: 'x' }, outputs: { files: [], ...outputs } } },
+  })
+  const declared = await declaredOutputs(root, [
+    [root, tasks({ files: ['**/gen/**'], workspaceFiles: ['shared/**', '!shared/keep'] })],
+    [at('p'), tasks({ files: ['dist/**', '!dist/src/**'] })],
+    [at('p/in'), undefined],
+  ])
+  const real = await realpath(root)
+  const told = (rel: string) => declared(path.join(real, rel))
+  expect(['p/dist/o', 'p/dist/a/b', 'x/gen/o', 'shared/a'].map(told)).toEqual(Array(4).fill(true))
+  expect(['p/dist/src/o', 'p/src/o', 'p/in/dist/o', 'p/gen/o', 'shared/keep'].map(told)).toEqual(
+    Array(5).fill(false),
+  )
+  expect(declared('/elsewhere/dist/o')).toBe(false)
 })

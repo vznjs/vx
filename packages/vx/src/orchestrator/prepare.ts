@@ -274,6 +274,7 @@ export async function prepareRunLocked(
       store.claimedBytes,
       store.fingerprintsAt,
       store.keyedExtras,
+      discoveryOf(ws.projectMetas).hashes?.declared,
     )
     // What a run holds whether or not it has tasks: an empty run still
     // carries the cache and watch, so the caller closes them uniformly.

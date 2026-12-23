@@ -143,6 +143,12 @@ export function markOutsideAdditions(
 // returns how many it flagged. See "transparent folders" in cli.md.
 export function markSurfacedDeps(nodes: Map<string, TaskNode>): number
 
+// The tasks whose key leaves a dependency out; `folded` names those it folds.
+export function leavingTasks(
+  nodes: ReadonlyMap<string, TaskNode>,
+  folded: (id: string) => readonly string[],
+): Set<string>
+
 // stand-ins.ts, internal (not on the façade): what each edge past a default
 // build on a package cycle stands in for, kept off TaskNode's public shape
 // under a symbol key that spread copies carry.
@@ -332,7 +338,8 @@ other task's `outputs.workspaceFiles`, which may land in any project
 (X-135). The test is `outputsOverlap`, so only a proven overlap is
 refused; the stability gate keeps the "may reach" cases preliminary. An
 output the reader's own `!` entries take back whole (`outputTakenBack`)
-does not count, nor do its own outputs, nor an output git ignores
+does not count, nor do its own outputs (less what they hand back with a
+`!`, which its key does read), nor an output git ignores
 whole: the overlaps found are collected, one per output, and git is
 asked once for all of them (`refuseOverlaps`: one `git
 check-ignore` over each output's directory, `util/git-ignored.ts`, and a
@@ -343,7 +350,12 @@ through `overlapCandidates`, so it is not all pairs: 4,000 tasks in one
 project check in milliseconds. The index is kept per side, readers and
 writers, and pairs across sides only (X-101): filed together, 5,000
 tasks reading one shared input (`tsconfig.base.json`) paired every
-reader with every other and built the graph in 15 s; 0.2 s now.
+reader with every other and built the graph in 15 s; 0.2 s now. Tasks
+with one `inputs.workspaceFiles` list are one reader (a preset gives every
+package the same): each output is matched once for all of them, and
+`leavingTasks`, the tasks whose `inputs.tasks` leaves a dependency out, are
+the only ones asked what they may read. Told apart, 1,000 packages naming
+`**/tsconfig.json` took 20 s and 2 GB; under 1 s now.
 A refused `vx lock` builds the graph once more with `refusals` to name
 every overlap: built per requested task instead, a 1,500-task chain each
 reading the one before it took 295 s, 1.4 s now. Only a refusal no build

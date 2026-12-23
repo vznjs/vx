@@ -64,13 +64,22 @@ export function readOnlyNodes<V>(nodes: ReadonlyMap<string, V>): ReadonlyMap<str
  * of every task a hook heard (10,000 tasks: 45 ms).
  */
 export function readOnlyViews(): <T>(value: T) => T {
+  // `Object.isFrozen` reads every element of a frozen list: asked per element
+  // read, that is the list squared. Frozen stays frozen.
+  const frozen = new WeakSet<object>()
+  const isFrozenOnce = (o: object): boolean => {
+    if (frozen.has(o)) return true
+    if (!Object.isFrozen(o)) return false
+    frozen.add(o)
+    return true
+  }
   const views = new WeakMap<object, object>()
   const handler: ProxyHandler<object> = {
     // A frozen target's own values are its own: a proxy must answer them
     // unchanged, and they are read-only already.
     get: (target, key) => {
       const value: unknown = Reflect.get(target, key)
-      return Object.isFrozen(target) ? value : view(value)
+      return isFrozenOnce(target) ? value : view(value)
     },
     // Each refused whatever the plugin's mode: a frozen object's write is
     // silent outside strict code.

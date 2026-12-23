@@ -95,6 +95,7 @@ export class FingerprintWatch {
     private readonly read: ReadonlyMap<string, Uint8Array>,
     private readonly at: number,
     private readonly extras: ReadonlyMap<string, string> = new Map(),
+    private readonly declared?: ExtraHashes['declared'],
   ) {}
   wrote(): void
   moved(): readonly string[] | undefined
@@ -1098,6 +1099,8 @@ export interface DeclaredOutputs {
   absent?: ReadonlySet<string>
   datedAt?: number
 }
+== type DeclaredOutputs (src/orchestrator/lockfile-claim.ts)
+export type DeclaredOutputs = (abs: string) => boolean
 == type DependencyReads (src/sandbox/types.ts)
 export interface DependencyReads {
   readonly reads: readonly string[]
@@ -1322,6 +1325,11 @@ export type ExternalDigests = ReadonlyMap<
 export interface ExternalMoved {
   readonly project: string
   readonly moved: readonly string[]
+}
+== type ExtraHashes (src/orchestrator/lockfile-claim.ts)
+export interface ExtraHashes {
+  readonly held: Map<string, Promise<string>>
+  readonly declared?: () => Promise<DeclaredOutputs>
 }
 == type FailedAttempt (src/orchestrator/telemetry.ts)
 export interface FailedAttempt {

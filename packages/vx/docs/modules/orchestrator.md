@@ -1425,9 +1425,18 @@ export type ExternalDigests = ReadonlyMap<
 >
 
 // an extra file's content hash ('' when absent; a directory: every file under
-// it but node_modules and .git), read once per run through `hashes`
+// it but node_modules, .git, vx.lock.json and declared outputs), read once per run through `hashes`
 export function hashExtra(workspaceRoot: string, rel: string, hashes?: ExtraHashes): Promise<string>
-export type ExtraHashes = Map<string, Promise<string>> // absolute path → hash, one run's
+export interface ExtraHashes {
+  readonly held: Map<string, Promise<string>> // absolute path → hash, one run's
+  readonly declared?: () => Promise<DeclaredOutputs> // asked only for a directory
+}
+export type DeclaredOutputs = (abs: string) => boolean // by the file's real path
+// What every task of the workspace declares as outputs, from the lock (`vx lock`: the loaded configs)
+export function declaredOutputs(
+  workspaceRoot: string,
+  projects: Iterable<readonly [dir: string, config: ProjectConfig | undefined]>,
+): Promise<DeclaredOutputs>
 // `ctx` carrying the run's hashes (a spread of it keeps them); core makes its
 // discover, project, key and fingerprint contexts so
 export function withExtraHashes<T extends object>(ctx: T, hashes: ExtraHashes | undefined): T
@@ -1492,6 +1501,12 @@ All are on the `@vzn/vx` façade.
   claim carry it (`withExtraHashes`), and every hash a claim takes goes
   through it. A run hashes before any task starts, so no task's write
   falls between; a `vx watch` cycle discovers, and hashes, afresh.
+- **A declared output is no install.** A directory's hash leaves out what
+  any task of the workspace declares as an output, by the file's real
+  place: `file:../../crates/wasm/pkg` is keyed through `dependsOn`, as
+  every output is. Read, it moved during the run that built it, and the run
+  dropped all it had saved, in every CI job. A folder that holds nothing
+  else hashes as absent.
 - **Once per process.** The file's size, mtime, ctime and inode gate the
   read within a process (a `vx watch` cycle): size and mtime alone keep
   the digests of a same-size file copied in with its mtime (`cp -p`). A
@@ -4559,6 +4574,8 @@ export class FingerprintWatch {
     readonly names: readonly string[], // the claimed files
     read: ReadonlyMap<string, Uint8Array>, // the bytes of those present
     at: number,
+    extras?: ReadonlyMap<string, string>, // the extra files keys folded, with their hashes
+    declared?: ExtraHashes['declared'], // what those hashes leave out
   )
   wrote(): void
   moved(): readonly string[] | undefined
