@@ -609,6 +609,7 @@ export function settleProbedHit(args: ExecuteArgs): (() => TaskOutcome) | undefi
 // watch-kept.ts: an outcome a later `vx watch` cycle may keep while its key holds
 export function keepsOutcome(o: TaskOutcome): boolean
 export function keptByKey(o: TaskOutcome): boolean // a cached pass left unsaved because the server it met is older than its key: its key alone says when it runs again
+export function noteStood(o: TaskOutcome): void // the cycle that left it has ended: a file under its outputs written later is another run's, and the task runs again
 // attempt-outputs.ts: the declared globs a run matched no file for, where the files are (a remote executor's worker);
 // a trailing-slash glob (`out/`) matches only a folder
 export function missingOutputs(sets: readonly OutputSet[]): string[]
