@@ -970,6 +970,7 @@ vx asks `executor(ctx)` once per run. Per task, the first executor whose `accept
 | `unsaved`, `refresh` | vx saves no entry this time; cache reads are off (`--force`) |
 | `remoteOnly`, `download` | `exec.remote: 'only'`; whether outputs must land now (`eager`, `deferred`, `trailing`) |
 | `keepOutputs` | `outputs.clean: false`: leave what an earlier run left under the outputs |
+| `upstreamHolds` | whether a dependency's result of this run holds a file; pass it to `restore`, which then leaves that file |
 | `committedOutputs` | outputs git tracks that an earlier build changed, with the git blob to write back first |
 | `rewrites` | the task's `inputs.stability.strategy`, when it is not `'immutable'` |
 | `platform`, `worker` | the platform and worker type to run on |

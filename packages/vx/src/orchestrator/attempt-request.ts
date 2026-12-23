@@ -22,6 +22,7 @@ import { serverSpec } from './task-process.js'
 import { describeTaskInputs, heldBlobs } from './task-hash.js'
 import { hashArgsOf } from './execute-args.js'
 import { movedUpstreamOutput } from './input-recheck.js'
+import { upstreamRows } from './hit-restore.js'
 
 export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteRequest> {
   const { args, policy, stream, secrets } = m
@@ -91,6 +92,9 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
     ...(unsaved ? { unsaved: true } : {}),
     ...(committed !== undefined && committed.size > 0 ? { committedOutputs: committed } : {}),
     ...(policy.keepOutputs && !policy.additive ? { keepOutputs: true } : {}),
+    ...(policy.additive && !local
+      ? { upstreamHolds: (abs) => upstreamRows(args)?.(abs) === true }
+      : {}),
     ...(policy.stability.strategy === 'immutable' ? {} : { rewrites: policy.stability.strategy }),
     ...(policy.remoteOnly ? { remoteOnly: true } : {}),
     ...(node.platform !== undefined ? { platform: node.platform } : {}),

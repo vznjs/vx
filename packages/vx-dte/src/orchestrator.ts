@@ -2495,6 +2495,7 @@ export class Orchestrator extends RunReport<Worker> {
         outputs: job.req.outputs,
         env: job.req.env,
         ...(job.req.keepOutputs === true ? { keep: true } : {}),
+        upstreamHolds: job.req.upstreamHolds,
         ...(node?.config.exec?.env?.secret === undefined
           ? {}
           : { secret: node.config.exec.env.secret }),

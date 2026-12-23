@@ -486,3 +486,23 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a file two tasks wrote stays when the edit that made the second write it is undone',
+  async () => {
+    const tasks = (more: string): string => `{
+      a: { exec: { command: 'mkdir -p dist; cp src/one dist/app; cp src/one dist/style' }, inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true },
+      build: { exec: { command: '${more}cp src/one dist/b' }, dependsOn: ['a'], inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'], clean: false }, cache: true },
+    }`
+    await setUp(tasks(''))
+    await run()
+    const config = path.join(app, 'vx.config.mjs')
+    const before = readFileSync(config, 'utf8')
+    await writeFile(config, `export default { tasks: ${tasks('cp src/one dist/app; ')} }`)
+    await run()
+    await writeFile(config, before)
+    await run()
+    expect(dist()).toEqual(['app', 'b', 'style'])
+  },
+  TIMEOUT,
+)
