@@ -726,3 +726,21 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a committed file git puts back under a build that then adds to it is not saved',
+  async () => {
+    // The command stands in for the user who runs git between its two writes.
+    await adder(
+      '',
+      'cat src/a.txt > out/list; if [ -f .tgit ]; then rm .tgit; git checkout -q -- out/list; fi; echo tail >> out/list',
+    )
+    build()
+    await Bun.write(at('src/a.txt'), 'b\n')
+    await Bun.write(at('.tgit'), '')
+    expect(build()).toContain('git changed out/list while it ran')
+    build()
+    expect(await list()).toBe('b tail')
+  },
+  TIMEOUT,
+)

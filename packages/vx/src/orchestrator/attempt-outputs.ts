@@ -1121,10 +1121,13 @@ export class OutputGuard {
     if (wrote.length === 0 || run.gitFilesCache?.indexMoved() !== true) return out
     const added: string[] = []
     for (const [abs, is] of await recordedByGit(run.workspaceRoot, wrote)) {
-      const { was, own, git, now } = this.starts!.get(abs)!
+      const { was, own, git, now, born } = this.starts!.get(abs)!
       const had = now ?? git
       const from = own?.id ?? had
-      if (was === undefined || from === undefined || is.oid === from) continue
+      if (was === undefined || from === undefined) continue
+      // The version it started from, laid once more: git writes a new file.
+      const birth = heldStat(abs)?.birthtimeMs ?? 0
+      if (is.oid === from && (birth === 0 || birth === born)) continue
       if (is.ctimeMs <= was.ctimeMs) continue
       if (liesAsRecorded(abs, is.written)) {
         // Git's own version again, over the edit the command started from: a
