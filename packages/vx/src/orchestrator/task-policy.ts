@@ -144,8 +144,8 @@ export function taskPolicy(args: ExecuteArgs): TaskPolicy {
     additive,
     // `outputs.clean: false` leaves the outputs to the first attempt's
     // command and saves whatever they hold after it: the user opted out of
-    // the clean-tree guarantee. An additive task never cleans by glob anyway.
-    keepOutputs: !additive && (cfgOut?.clean ?? args.run.cleanOutputs ?? true) === false,
+    // the clean-tree guarantee.
+    keepOutputs: (cfgOut?.clean ?? args.run.cleanOutputs ?? true) === false,
     sandboxed: exec.sandbox !== undefined,
     retriesSet,
     maxAttempts,

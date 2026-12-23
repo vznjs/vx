@@ -1,0 +1,178 @@
+// `outputs.clean: false` keeps a tool's last outputs for it to build on. Where
+// they are not what its record says (stopped half way, taken by another task's
+// restore, a later task's), the next build starts clean, or its save would hold
+// a mix for every machine.
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { mkdir, rm, unlink, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { afterEach, expect, it } from 'bun:test'
+import { vx } from './helpers/vx.js'
+import { addProject, gitIn, makeWorkspace } from './helpers/workspace.js'
+
+const TIMEOUT = 60_000
+let root = ''
+let app = ''
+afterEach(async () => {
+  await rm(root, { recursive: true, force: true })
+})
+
+// As `tsc --incremental`: a record of what each output was built from, written
+// last; an output is written only where its source is not the record's.
+const INC = `import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+const [ext, rec] = process.argv.slice(2)
+const had = existsSync(rec) ? JSON.parse(readFileSync(rec, 'utf8')) : {}
+const now = {}
+const extra = existsSync('types') ? readFileSync('types/x', 'utf8') : ''
+mkdirSync('dist', { recursive: true })
+for (const f of readdirSync('src')) {
+  now[f] = readFileSync('src/' + f, 'utf8') + (ext === 'd' && f === 'one' ? extra : '')
+  if (had[f] !== now[f]) writeFileSync('dist/' + f + '.' + ext, now[f])
+  if (existsSync('die')) {
+    const how = readFileSync('die', 'utf8').trim()
+    rmSync('die')
+    if (how === 'exit') process.exit(1)
+    process.kill(process.pid, how)
+    await Bun.sleep(1000)
+  }
+}
+for (const f of Object.keys(had)) if (now[f] === undefined) rmSync('dist/' + f + '.' + ext, { force: true })
+writeFileSync(rec, JSON.stringify(now))
+`
+const task = (ext: string, more: string, exec = ''): string =>
+  `{ ${more} exec: { command: 'bun inc.mjs ${ext} .rec-${ext}' ${exec} },
+     outputs: { files: ['dist/**', '.rec-${ext}'], clean: false }, cache: true }`
+
+async function setUp(tasks: string): Promise<void> {
+  root = await makeWorkspace({ prefix: 'vx-kept-shared-', workspaceFile: false })
+  await writeFile(
+    path.join(root, '.vx/workspace.mjs'),
+    `export default { plugins: [], run: { rules: { exclusiveOutputs: false } } }`,
+  )
+  await writeFile(
+    path.join(root, '.gitignore'),
+    '.vx/cache/\n.vx/tmp/\ndist\n.rec-*\ndie\n.hung\ngen\n',
+  )
+  app = await addProject(root, 'app', {
+    config: `export default { tasks: ${tasks} }`,
+    files: { 'src/one': 'v1\n', 'src/two': 'v1\n', 'inc.mjs': INC },
+  })
+  gitIn(root)('add', '-A')
+  gitIn(root)('commit', '-q', '-m', 'fixture')
+}
+const src = (f: string, text: string) => writeFile(path.join(app, 'src', f), `${text}\n`)
+const run = async (code = 0): Promise<string> => {
+  const r = await vx(root, ['run', 'packages/app#build'])
+  expect(r.code, r.text).toBe(code)
+  return r.text
+}
+const dist = (): string[] => readdirSync(path.join(app, 'dist')).toSorted()
+const holds = (f: string): string => readFileSync(path.join(app, 'dist', f), 'utf8').trim()
+/** What a fresh checkout gets from the cache. */
+async function fresh(): Promise<void> {
+  for (const f of ['dist', '.rec-js', '.rec-d'])
+    await rm(path.join(app, f), { recursive: true, force: true })
+  await run()
+}
+
+const BUILD = `{ build: ${task('js', "inputs: { files: ['src/**', 'inc.mjs'] },")} }`
+for (const how of ['SIGABRT', 'SIGKILL', 'SIGTERM'])
+  it(
+    `a build its tool left half way on ${how} is no base for another version`,
+    async () => {
+      await setUp(BUILD)
+      await run()
+      for (const f of ['one', 'two']) await src(f, 'v2')
+      await writeFile(path.join(app, 'die'), how)
+      await run(1)
+      await src('one', 'v1')
+      await src('two', 'v1 edited')
+      await run()
+      expect([holds('one.js'), holds('two.js')]).toEqual(['v1', 'v1 edited'])
+      await fresh()
+      expect([holds('one.js'), holds('two.js')]).toEqual(['v1', 'v1 edited'])
+    },
+    TIMEOUT,
+  )
+
+it(
+  'a build that fails by itself, or is stopped and goes on, keeps what it has',
+  async () => {
+    await setUp(BUILD)
+    await run()
+    await writeFile(path.join(app, 'dist/mark'), '')
+    await src('one', 'v2')
+    for (const how of ['exit', 'SIGTERM']) {
+      await writeFile(path.join(app, 'die'), how)
+      await run(1)
+      await run()
+      expect(existsSync(path.join(app, 'dist/mark')), how).toBe(true)
+      await src('one', 'v3')
+    }
+  },
+  TIMEOUT,
+)
+
+const TWO = `{ gen: ${task('js', "inputs: { files: ['src/**', 'inc.mjs'] },")},
+  build: ${task('d', "dependsOn: ['gen'], inputs: { files: ['src/**', 'types/**', 'inc.mjs'] },")} }`
+
+it(
+  'a task that adds to a kept folder writes all its files once a restore took them',
+  async () => {
+    await setUp(TWO)
+    await mkdir(path.join(app, 'types'))
+    await writeFile(path.join(app, 'types/x'), '')
+    await run()
+    await src('one', 'v2')
+    await run()
+    await src('one', 'v1')
+    // Only the second task's: the first one's entry is put back.
+    await writeFile(path.join(app, 'types/x'), 't')
+    await run()
+    const all = ['one.d', 'one.js', 'two.d', 'two.js']
+    expect(dist()).toEqual(all)
+    await fresh()
+    expect(dist()).toEqual(all)
+  },
+  TIMEOUT,
+)
+
+it(
+  "a later task's file of a deleted source stays gone from a kept folder",
+  async () => {
+    await setUp(TWO)
+    await run()
+    await unlink(path.join(app, 'src/two'))
+    for (let i = 0; i < 2; i++) {
+      await run()
+      expect(dist()).toEqual(['one.d', 'one.js'])
+    }
+    await fresh()
+    expect(dist()).toEqual(['one.d', 'one.js'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a kept build put back after a library was edited reads as older than the edit',
+  async () => {
+    // A tool that goes by file times, over a source a task below keys.
+    await setUp(`{
+      lib: { inputs: { files: ['src/**'] } },
+      gen: { exec: { command: 'touch .hung; sleep 0.8; mkdir -p gen; echo g > gen/x' },
+        inputs: { files: [] }, outputs: { files: ['gen/**'] } },
+      build: { dependsOn: ['gen', 'lib'],
+        exec: { command: '[ dist/o -nt src/one ] || { mkdir -p dist; cp src/one dist/o; }' },
+        inputs: { files: ['gen/**'], tasks: ['lib'] }, outputs: { files: ['dist/**'], clean: false }, cache: true } }`)
+    await run()
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await rm(path.join(app, '.hung'))
+    const second = run()
+    while (!existsSync(path.join(app, '.hung'))) await Bun.sleep(5)
+    await Bun.sleep(50)
+    await src('one', 'v3')
+    await second
+    await run()
+    expect(holds('o')).toBe('v3')
+  },
+  TIMEOUT,
+)

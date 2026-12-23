@@ -62,7 +62,9 @@ import {
 import type { ExecuteArgs } from './execute-task.js'
 import { FoundOutputs } from './found-outputs.js'
 import {
+  entriesHold,
   heldAbove,
+  heldByAdders,
   notePreRun,
   ownLeftovers,
   sweptAway,
@@ -71,6 +73,7 @@ import {
   upstreamOwns,
   upstreamUnsure,
 } from './hit-restore.js'
+import { additionsTaken, leftHalfWay, tookFiles } from './kept-notes.js'
 import { bracketLiteralHint } from './miss-save.js'
 import { heldBlobs, heldStat } from './task-hash.js'
 import type { TaskPolicy } from './task-policy.js'
@@ -164,13 +167,23 @@ export class OutputGuard {
     // A deferred task (`--cache-download`) cleans too: its files stay remote,
     // and what stayed here would be the last build's beside a green run.
     // The first attempt under `clean: false` finds its last outputs (tsc's
-    // `.tsbuildinfo`), unless part of them is gone (`halfGone`).
+    // `.tsbuildinfo`), unless part of them is gone (`halfGone`), a run stopped
+    // or killed left them half way, or some are a later task's no entry holds.
     // An uncached task cleans too: its outputs are its own, not the cache's.
     // An additive one never cleans by glob (its upstream's files are there):
     // its retry removes what the failed attempt added, whatever the cache
     // policy, as an exclusive task's clean does.
     const stamps = additive && (write || cleans)
-    const clean = cleans && !additive && !(keepOutputs && attempt === 1 && !(await this.halfGone()))
+    const clean =
+      cleans &&
+      !additive &&
+      !(
+        keepOutputs &&
+        attempt === 1 &&
+        !leftHalfWay(args) &&
+        !(await this.halfGone()) &&
+        !(await this.unknownFound())
+      )
     this.committedKept = []
     if (attempt > 1) this.putBackFound()
     // An additive task leaves what the tasks it adds to laid: their work.
@@ -224,6 +237,7 @@ export class OutputGuard {
       endClean()
       watch.say()
       args.run.gitFilesCache?.markOutputsChanged(node.projectDir, cleanedRels)
+      if (cleanedRels.length > 0) tookFiles(args)
       this.committedBefore = this.checkCommitted(
         node.projectDir,
         cleanedRels,
@@ -343,6 +357,46 @@ export class OutputGuard {
         const root = r.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
         return root === ws && under(root ? r.path.slice(WORKSPACE_OUTPUT_PREFIX.length) : r.path)
       })
+    })
+  }
+
+  /**
+   * Whether a task others add to finds a file no entry of its own or of theirs
+   * holds as it lies (a run that saved nothing left it): kept, its save would
+   * take a dependant's file for its own.
+   */
+  private async unknownFound(): Promise<boolean> {
+    if ((this.args.node.outputsAddedToBy?.length ?? 0) === 0) return false
+    const theirs = heldByAdders(this.args)
+    if (theirs === undefined) return false
+    const own = entriesHold(this.args, this.args.node)
+    const unknown = (committed: (f: string) => boolean) => (f: string) =>
+      !own(f) && !theirs(f) && !committed(f)
+    return (
+      (await this.outputsNow()).some(unknown(this.cleanArgs.committed)) ||
+      (await this.wsOutputsNow()).some(unknown(this.wsCleanArgs.committed))
+    )
+  }
+
+  private outputsNow(): Promise<string[]> | [] {
+    return this.policy.outputs.length === 0 ? [] : resolveOutputs(this.cleanArgs)
+  }
+
+  private wsOutputsNow(): Promise<string[]> | [] {
+    return this.policy.wsOutputs.length === 0 ? [] : resolveWorkspaceOutputs(this.wsCleanArgs)
+  }
+
+  /** `halfGone` of a task that adds to another's outputs: that one's restore took some of its files. */
+  private partGone(): boolean {
+    const { node, run } = this.args
+    const last = taskEntryHashes(run.cache, node.id)[0]
+    if (last === undefined) return node.config.cache === true
+    const rows = run.cache.memo.loadOutputFilesBatch([last]).get(last) ?? []
+    return rows.some((r) => {
+      const at = r.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
+        ? path.join(run.workspaceRoot, r.path.slice(WORKSPACE_OUTPUT_PREFIX.length))
+        : path.join(node.projectDir, r.path)
+      return lstatOrAbsent(at) === undefined
     })
   }
 
@@ -557,15 +611,20 @@ export class OutputGuard {
   /**
    * Before an additive task's first attempt: removes what an earlier run of
    * it, or of a task adding to it, left under its outputs, as an exclusive
-   * task's clean does. What its upstreams hold stays.
+   * task's clean does. What its upstreams hold stays, and all of it where the
+   * task keeps its outputs whole.
    */
   private async clearEarlierRun(): Promise<void> {
     const { args, cleanArgs, wsCleanArgs } = this
     const { node, run } = args
-    const { outputs, wsOutputs } = this.policy
-    if ((node.config.outputs?.clean ?? run.cleanOutputs ?? true) === false) return
-    const owned = upstreamOwns(args)
-    if (owned === undefined) return
+    const { outputs, wsOutputs, keepOutputs } = this.policy
+    if (keepOutputs && !leftHalfWay(args) && !additionsTaken(args) && !this.partGone()) return
+    const upstreams = upstreamOwns(args)
+    if (upstreams === undefined) return
+    // The globs of one that ran name this task's files too: those lie as an
+    // entry of this task left them.
+    const mine = entriesHold(args, node)
+    const owned = (f: string): boolean => upstreams(f) && !mine(f)
     if (outputs.length > 0) {
       const rels = (await resolveOutputs(cleanArgs))
         .filter((f) => !owned(f))
@@ -611,6 +670,16 @@ export class OutputGuard {
         `it removed ${relPosix(this.args.run.workspaceRoot, gone)}, a committed file under its outputs, which no hit puts back`,
       )
     const mine: OwnOutputs = {}
+    // One that keeps its folder finds what a dependant added there last time:
+    // the dependant's, or a hit put it back after its source was gone.
+    const theirs =
+      this.policy.keepOutputs && !this.policy.additive ? heldByAdders(this.args) : undefined
+    if (theirs !== undefined) {
+      const [files, wsFiles] = [await this.outputsNow(), await this.wsOutputsNow()]
+      if (files.some(theirs)) mine.ownOutputFiles = files.filter((f) => !theirs(f))
+      if (wsFiles.some(theirs)) mine.ownWsOutputFiles = wsFiles.filter((f) => !theirs(f))
+      return mine
+    }
     const left = this.leftByOwnEntries()
     const removed = 'it removed a file it found under its outputs, which no hit puts back'
     if (this.stampedBefore !== undefined) {

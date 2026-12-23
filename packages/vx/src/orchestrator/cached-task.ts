@@ -10,7 +10,7 @@
 //   save      task-save.ts       the one save verdict, carried out
 //   outcome   miss-outcome.ts    what it all adds up to
 
-import { noteKept } from './kept-notes.js'
+import { keepNote, noteKept } from './kept-notes.js'
 import { tagged } from '../ui/index.js'
 import path from 'node:path'
 import { fsClockNow, WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
@@ -207,7 +207,9 @@ export async function executeCachedTask(args: ExecuteArgs): Promise<TaskOutcome>
   if (hit !== null) return hit
   const from = { hash, taskStartNs, pre, ready: miss?.() }
   try {
-    return await runMiss(args, policy, from)
+    const out = await runMiss(args, policy, from)
+    keepNote(args, hash, out)
+    return out
   } catch (err) {
     if (!(err instanceof GivenBack)) throw err
     const { download: _elsewhere, ...rest } = args
@@ -370,7 +372,7 @@ async function runMiss(
       m.addedBefore = node.projectDir
     }
   }
-  if (isLocalExecutor(args.executor)) await noteKept(args)
+  if (isLocalExecutor(args.executor)) await noteKept(args, hash)
   let ran: Awaited<ReturnType<typeof runAttempts>>
   try {
     ran = await runAttempts(m, wallclockStartNs, back?.soFar)

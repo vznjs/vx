@@ -56,8 +56,7 @@ import {
   type OwnStart,
   ownStart,
 } from './committed-notes.js'
-import { backdateOutputs } from './input-recheck.js'
-import { noteKept } from './kept-notes.js'
+import { noteKept, tookFiles } from './kept-notes.js'
 import { entryHolds } from './miss-save.js'
 import { decodeOutputLog } from './output-log.js'
 import { heldStarts, heldStat } from './task-hash.js'
@@ -422,7 +421,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         wsOutputs.length > 0 ? 'workspace' : 'project',
       ) ?? (() => {})
     try {
-      await noteKept(args)
+      await noteKept(args, hash)
       if (!additive) {
         sweepRestoreTemps(node.projectDir, outputs, cleanArgs.committed)
         sweepRestoreTemps(args.run.workspaceRoot, wsOutputs, wsCleanArgs.committed)
@@ -502,11 +501,18 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
           .map((r) => path.join(args.run.workspaceRoot, r))
           .filter(wsCleanArgs.committed),
       ])
+      // Kept for the next run's command (`outputs.clean: false`) and dated now,
+      // they are newer than an input edited after the keys were taken (an
+      // editor's save while this restored): a tool judging by mtime (`tsc -b`,
+      // make) found itself up to date and saved these bytes under the edit's key.
+      const dated = datedAt(args)
+      if (dated.datedAt === undefined && taskPolicy(args).keepOutputs)
+        args.run.keyedTasks?.restoredLate(args)
       await args.run.cache.restoreOutputs(hash, node.projectDir, args.run.workspaceRoot, {
         files: outputs,
         workspaceFiles: wsOutputs,
         ...(absent !== undefined ? { absent } : {}),
-        ...datedAt(args),
+        ...dated,
       })
       noteCommitted(
         args.run.workspaceRoot,
@@ -531,6 +537,8 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
           committed: wsCleanArgs.committed,
         })
       }
+      if (staleRels.length + staleDirs.length + staleWsRels.length + staleWsDirs.length > 0)
+        tookFiles(args)
       if (staleRels.length > 0 || staleDirs.length > 0) {
         await cleanOutputPaths({
           projectDir: node.projectDir,
@@ -566,12 +574,6 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
     }
     // The tree now holds this entry's bytes: stamp them for the next hit.
     args.run.cache.memo.recordOutputStamps?.(hash, node.projectDir, args.run.workspaceRoot)
-    // Kept for the next run's command (`outputs.clean: false`), they are
-    // dated now: an input edited after the key was taken (an editor's save
-    // while this restored) is older, and a tool judging by mtime (`tsc -b`,
-    // make) found itself up to date and saved these bytes under the edit's key.
-    if (taskPolicy(args).keepOutputs && (await args.run.keyedTasks?.ownMoved(args)) !== undefined)
-      await backdateOutputs(args, outputs, wsOutputs)
     // The directory snapshot behind the NEXT hit's skip-restore, taken at run
     // end from the run's list (as the miss path does, see miss-save.ts): the
     // restore renamed into these directories microseconds ago, inside the
@@ -695,15 +697,24 @@ async function committedStarts(
 const datesOf = new WeakMap<object, { at: number; late: Set<string> }>()
 
 /**
- * What a hit's files are dated: the run's first restore, the same for every
+ * What a hit's files are dated: when the run took its keys, the same for every
  * hit, as a dependency restored beside its dependant must not come out newer.
- * That moment is after the run took its lock, so later than any file an
+ * Any later edit is newer. That moment is after the run took its lock, so later than any file an
  * earlier run wrote (`tests/restore-mtime.test.ts`). Under a dependency that
  * ran since, or was itself dated so, it is now.
  */
 function datedAt(args: ExecuteArgs): { datedAt?: number } {
   let dates = datesOf.get(args.run)
-  if (dates === undefined) datesOf.set(args.run, (dates = { at: Date.now(), late: new Set() }))
+  if (dates === undefined) {
+    // A key may hold what git's listing read, taken a little earlier.
+    const { gitFilesCache, keyedTasks } = args.run
+    const at = Math.min(
+      Date.now(),
+      (keyedTasks?.keysFromMs ?? Infinity) - 1,
+      (gitFilesCache?.enumeratedAtMs ?? Infinity) - 1,
+    )
+    datesOf.set(args.run, (dates = { at, late: new Set() }))
+  }
   const { at, late } = dates
   // A hit restored before its dependencies ended has none of them yet.
   const there = args.upstream.filter((o) => (o as TaskOutcome | undefined) !== undefined)
@@ -998,7 +1009,11 @@ function leftAloneBy(args: ExecuteArgs, d: TaskOutcome): (abs: string) => boolea
  * the first ask, and only the rows of an asked path are stat'ed: an upstream's
  * warm hit asks this of each dependant's addition it finds.
  */
-function entriesHold(args: ExecuteArgs, task: TaskNode, asIs = true): (abs: string) => boolean {
+export function entriesHold(
+  args: ExecuteArgs,
+  task: TaskNode,
+  asIs = true,
+): (abs: string) => boolean {
   type HeldRow = { root: string; row: OutputFileRow; rel: string }
   let byPath: Map<string, HeldRow[]> | undefined
   const dirs: { at: string; held: HeldRow }[] = []
@@ -1046,6 +1061,14 @@ function addedByEntries(
   if (adders.length === 0) return () => unknown
   if (adders.some((a) => a.config.cache !== true)) return () => true
   const holds = adders.map((a) => entriesHold(args, a, asIs))
+  return (abs) => holds.some((h) => h(abs))
+}
+
+/** Whether an entry of a task adding to this one's outputs holds a file as it is; undefined where one has none. */
+export function heldByAdders(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
+  const adders = args.run.overlapping?.get(args.node.id) ?? []
+  if (adders.length === 0 || adders.some((a) => a.config.cache !== true)) return undefined
+  const holds = adders.map((a) => entriesHold(args, a))
   return (abs) => holds.some((h) => h(abs))
 }
 

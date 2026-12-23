@@ -1933,6 +1933,11 @@ interface TaskOutputs {
 - `clean: false` with part of the last outputs gone (`dist` deleted, its
   `.tsbuildinfo` still there): the rest is deleted too, or the tool would write
   only half a build.
+- `clean: false` after a build that was stopped (Ctrl-C, a timeout): the next
+  run of the same inputs goes on from what it left, any other starts clean. A
+  command that crashed (another signal) always starts clean.
+- `clean: false` over a file another run of this task did not leave (a later
+  task's, a restore's) starts clean too.
 - `clean: false` still starts a retry clean, and a hit still restores the
   cached files bit-identically.
 - `clean: false` and an input edited mid-run: nothing is saved, and the

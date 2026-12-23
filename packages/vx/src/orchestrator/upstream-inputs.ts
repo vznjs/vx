@@ -216,6 +216,8 @@ export class KeyedTasks {
   private readonly ahead: DirReads[] = []
   /** The tasks that keep their outputs (`outputs.clean: false`), by id. */
   private readonly keepers = new Set<string>()
+  /** Those of them restored under a dependency that ran, so dated then (`restoredLate`). */
+  private readonly lateKeepers = new Set<string>()
   /** The tasks whose command ran here, while some task keeps its outputs. */
   private readonly ranHere: TaskNode[] = []
 
@@ -223,7 +225,7 @@ export class KeyedTasks {
     private readonly nodes: ReadonlyMap<string, TaskNode>,
     /** When the up-front keys were taken: every key dispatch does not take again. */
     readonly keysFrom: number,
-    private readonly keysFromMs: number,
+    readonly keysFromMs: number,
     private readonly windows?: CommandWindows,
   ) {
     let i = 0
@@ -312,11 +314,7 @@ export class KeyedTasks {
     const i = this.index.get(id)
     if (i !== undefined) this.keyedBit[i] = 1
     this.mark(id)
-    const { config, addsToOutputsOf } = args.node
-    if (
-      (addsToOutputsOf?.length ?? 0) === 0 &&
-      (config.outputs?.clean ?? args.run.cleanOutputs ?? true) === false
-    )
+    if ((args.node.config.outputs?.clean ?? args.run.cleanOutputs ?? true) === false)
       this.keepers.add(id)
   }
 
@@ -593,44 +591,51 @@ export class KeyedTasks {
     return found
   }
 
-  /**
-   * The first of the task's own input files written since its key was
-   * taken, or undefined: asked of a hit whose restore dated its files now.
-   */
-  async ownMoved(args: ExecuteArgs): Promise<string | undefined> {
-    const k = this.keyed.get(args.node.id)
-    if (k === undefined || args.node.config.inputs === undefined) return undefined
-    const sweep = movedSince(k, args, ctimeNow)
-    return typeof sweep === 'object' ? await sweep : sweep
+  /** A task that keeps its outputs was restored, its files dated after its key was taken. */
+  restoredLate(args: ExecuteArgs): void {
+    this.lateKeepers.add(args.node.id)
   }
 
   /**
    * Once the graph is done: the tasks run or restored here that keep their
-   * outputs (`outputs.clean: false`) with an input written since their key
-   * was taken. A dependant's command may have rebuilt such a task's outputs
+   * outputs (`outputs.clean: false`) with an input of theirs, or of a task
+   * their key folds, written since the keys were taken. A restore dated its
+   * files after the write. A dependant's command may have rebuilt such a task's outputs
    * (`tsc -b` builds the projects it references) from the bytes before the
    * write, dated after it. Each file stat'd once a run, not once a dependant,
    * and only under a command that ran: a run of hits stats none.
    */
   async movedKeepers(): Promise<ExecuteArgs[]> {
-    if (this.ranHere.length === 0) return []
+    if (this.ranHere.length === 0 && this.lateKeepers.size === 0) return []
     // One walk from every command that ran: a node reached once is not walked again.
     const walk = this.walkFolded(this.ranHere, () => {})
     // Taken before the first await: a walk during it reuses the marks.
-    const under = [...this.keepers].filter((id) => {
+    const kept = [...this.keepers].flatMap((id) => {
       const i = this.index.get(id)
-      return i !== undefined && this.marks[i] === walk
+      if (!this.lateKeepers.has(id) && (i === undefined || this.marks[i] !== walk)) return []
+      const { args } = this.keyed.get(id)!
+      return args.executor.capabilities?.remote === true ? [] : [args]
     })
-    const found: ExecuteArgs[] = []
-    for (const id of under) {
-      const k = this.keyed.get(id)!
-      const { node, executor } = k.args
-      if (executor.capabilities?.remote === true) continue
-      if (node.config.inputs === undefined) continue
+    const under = new Set(kept.map((args) => this.index.get(args.node.id)!))
+    this.walkFolded(
+      kept.map((args) => args.node),
+      (i) => under.add(i),
+    )
+    const moved = new Set<number>()
+    for (const i of under) {
+      const { id, config } = this.nodeAt[i]!
+      const k = this.keyed.get(id)
+      if (k === undefined || config.inputs === undefined || config.exec?.persistent !== undefined)
+        continue
       const sweep = movedSince(k, k.args, ctimeNow)
-      if ((typeof sweep === 'object' ? await sweep : sweep) !== undefined) found.push(k.args)
+      if ((typeof sweep === 'object' ? await sweep : sweep) !== undefined) moved.add(i)
     }
-    return found
+    if (moved.size === 0) return []
+    return kept.filter(({ node }) => {
+      let found = moved.has(this.index.get(node.id)!)
+      this.walkFolded([node], (i) => (found ||= moved.has(i)))
+      return found
+    })
   }
 
   /**

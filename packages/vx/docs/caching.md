@@ -592,8 +592,8 @@ On a hit:
    to 4 MiB, an empty one too) is left in place, only its mode set: an
    empty file rewritten on every hit was too young to stamp on a
    whole-second file system, so it restored on every run. Every file the restore
-   writes is dated the run's first restore, one moment for every hit (now,
-   under a dependency that ran this run): dated each at its own write, a
+   writes is dated when the run took its keys, one moment for every hit (now,
+   under a dependency that ran this run), so any later edit is newer: dated each at its own write, a
    dependency restored beside its dependant came out newer, and `tsc -b` or
    make rebuilt it inside the edited package's task
    (`tests/restore-order.test.ts`). Never its saved mtime, and no file's
@@ -1082,7 +1082,8 @@ reference by its newest source, which the edit left older than the
 dependant's dist. A run that saves nothing (`--cache-policy
 local:r`, `--no-cache`, a failed command, or a check before the key's)
 may never re-check its key, so its kept outputs are always dated so:
-make leaves what a failing recipe wrote. So are a task's that
+make leaves what a failing recipe wrote. So are the kept outputs a hit
+put back after its dependency ran, when an input moved since the key. So are a task's that
 `--fail-fast` or Ctrl-C killed, and an uncached task's declared outputs
 it kept (`outputs.clean: false`): a cached dependant
 folds its key. Dating only moves a file back: one the
@@ -1437,7 +1438,11 @@ the key moves, and the next run saves as usual. The clean before the run
 lists the committed files it leaves; after a passing run, one lstat each
 says whether one is gone (none, and no stat, for outputs git tracks
 nothing under). Under `outputs.clean: false` the first attempt cleans
-nothing, so no list is taken: that opt-out keeps this gap.
+nothing, so no list is taken: that opt-out keeps this gap. It cleans all
+the same when what lies there is not one run's whole build: a run was
+killed or its command crashed, a run of other inputs was stopped half way
+(the same inputs go on from there), part is gone, or a file is a later
+task's and no entry holds it (`tests/kept-shared-dist.test.ts`).
 A committed file under `outputs.workspaceFiles` is keyed the same way, by
 its index OID beside the task's inputs, and `--affected` selects the task
 for an edit to one: left out until v57, a hit wrote the saved bytes over
@@ -1576,8 +1581,10 @@ With the rule off, an edge fixes the order, and the dependant is
   it changed or removed is put back, so each attempt starts from the same
   files and a pass is saved;
 - it **cleans by recorded rows**, never by glob, before a run (nothing:
-  stale files of its own are its command's to clean, as under Turbo) and
-  before a restore (its rows only, pruning emptied directories only
+  stale files of its own are its command's to clean, as under Turbo; under
+  `outputs.clean: false` all its own rows when its upstream's clean or
+  restore took files away, or its tool's record would name files that are
+  gone) and before a restore (its rows only, pruning emptied directories only
   inside its declared trees, so a sibling's fresh directory stays); a
   restore also removes a file another of its entries holds and this one
   does not, where it lies as that entry left it: its own from an earlier
