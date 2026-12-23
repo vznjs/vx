@@ -148,3 +148,17 @@ it.each<[string, (top: string) => unknown]>([
     await rm(top, { recursive: true, force: true })
   }
 })
+
+it("git's own list is read after an edit of the user's ignore file, whichever it is by then", async () => {
+  const rules = (name: string): string => path.join(root, '.git', name)
+  for (const name of ['one', 'two']) {
+    await writeFile(rules(name), 'none\n')
+    git(root, 'config', 'core.excludesFile', rules(name))
+    await Bun.sleep(150)
+    cache = new GitFilesCache()
+    await populateGitFilesCache(root, [app], cache)
+    await Bun.sleep(30)
+    expect((await after(() => {})).asked).toBe(false)
+  }
+  expect((await after(() => writeFile(rules('two'), 'none\n#\n'))).asked).toBe(true)
+})

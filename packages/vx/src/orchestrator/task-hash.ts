@@ -719,7 +719,8 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
  * command's. `byBytes` (`strategy: 'mutable'`) judges a mid-command write by
  * content when it answers true: the task's own identical rewrite (tsdown's
  * package.json), unless another writer ran until then (command-windows.ts), and
- * so is one an SMB share may have dated by itself (`maySettle`). A
+ * so is one an SMB share may have dated by itself (`maySettle`), where `alone`
+ * says no other command may have written it. A
  * link's target (`InputFact.behind`) is followed again.
  */
 export async function movedInput(
@@ -727,6 +728,7 @@ export async function movedInput(
   cache: CacheLayer,
   commandFrom?: number,
   byBytes?: (file: string, ctimeMs: number) => boolean,
+  alone?: (file: string, ctimeMs: number) => boolean,
 ): Promise<string | undefined> {
   noticeClockStep()
   const suspects: InputFact[] = []
@@ -745,8 +747,8 @@ export async function movedInput(
     // Back since the key folded it gone.
     if (f.digest === ABSENT_INPUT) return f.path
     if (commandFrom !== undefined && writtenDuring(ctimeMs, commandFrom, f.ctimeMs)) {
-      if (!maySettle(f.path, f.ctimeMs, ctimeMs) && byBytes?.(f.path, ctimeMs) !== true)
-        return f.path
+      const settled = maySettle(f.path, f.ctimeMs, ctimeMs) && alone?.(f.path, ctimeMs) !== false
+      if (!settled && byBytes?.(f.path, ctimeMs) !== true) return f.path
       suspects.push(f)
       continue
     }

@@ -1283,6 +1283,7 @@ function movedSince(
         (file, ctimeMs) =>
           ctimeMs <= at ||
           (k.unchecked === true && bytesJudge(k) && ownRewrite(k, dependant, file, ctimeMs)),
+        (file, ctimeMs) => ownRewrite(k, dependant, file, ctimeMs),
       )
       return moved instanceof Promise
         ? moved.then((f) => f ?? addedOf(k, k.added, reads))

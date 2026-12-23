@@ -101,6 +101,27 @@ export async function seeBytes(
   return sameStat(st, lstatOrAbsent(abs)) ? { st, digest } : undefined
 }
 
+/** Files read at once: a file is seen before its share moves its times, a second after its writer. */
+const SEEN_AT_ONCE = 16
+
+/** `seeBytes` of each file, with what `near` judges it by; one that moved is left out. */
+export async function seeAll<T>(
+  files: readonly (readonly [abs: string, was: T])[],
+  key: string,
+  near: (st: Stats, was: T) => boolean,
+): Promise<ReadonlyMap<string, SeenBytes>> {
+  const seen = new Map<string, SeenBytes>()
+  const left = files.values()
+  const next = async (): Promise<void> => {
+    for (const [abs, was] of left) {
+      const found = await seeBytes(abs, key, (st) => near(st, was))
+      if (found !== undefined) seen.set(abs, found)
+    }
+  }
+  await Promise.all(Array.from({ length: SEEN_AT_ONCE }, next))
+  return seen
+}
+
 /** What each output held as a save under `key` packed it, until the stamp takes it. */
 const packed = new Map<string, { key: string; digest: string }>()
 

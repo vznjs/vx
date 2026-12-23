@@ -129,6 +129,7 @@ export async function movedSinceKey(
       args.run.cache,
       commandFrom,
       m.policy.stability.strategy === 'mutable' ? ownRewrite : undefined,
+      ownRewrite,
     )) ?? addedInputOf(m, described!)
   )
 }

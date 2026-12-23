@@ -16,7 +16,7 @@ import {
   underBases,
   type StampProbe,
 } from './output-index.js'
-import { type SeenBytes, seeBytes, timesMayMove } from './share-bytes.js'
+import { seeAll, type SeenBytes, timesMayMove } from './share-bytes.js'
 import { STAT_FIELDS, StatThread } from './stat-thread.js'
 
 // About 1.3 ms of inserts per turn: a task's exit waits at most that.
@@ -378,13 +378,8 @@ export class LocalMemo implements StoreMemo {
       this.outputs.stampUnstored(hash, projectDir, workspaceRoot, taken, wsTaken, racyKept, seen)
     if (!timesMayMove(workspaceRoot)) return void stamp()
     return (async () => {
-      const seen = new Map<string, SeenBytes>()
-      for (const [abs, was] of [...taken, ...wsTaken]) {
-        if (!was.isFile()) continue
-        const found = await seeBytes(abs, hash, (st) => st.mtimeMs === was.mtimeMs)
-        if (found !== undefined) seen.set(abs, found)
-      }
-      stamp(seen)
+      const files = [...taken, ...wsTaken].filter(([, was]) => was.isFile())
+      stamp(await seeAll(files, hash, (st, was) => st.mtimeMs === was.mtimeMs))
     })()
   }
 
