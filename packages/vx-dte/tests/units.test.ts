@@ -9098,3 +9098,53 @@ it('HUNT2 a copy that fails on one worker is made on another idle one', async ()
     await h.stop()
   }
 }, 30_000)
+
+for (const measured of [true, false])
+  it(`HUNT3 asks the Linux worker its tasks need after an uncached Mac task, times ${measured ? 'known' : 'unknown'}`, async () => {
+    const asked: string[] = []
+    let o: Orchestrator | undefined
+    const h = await harness(
+      new Map([
+        node('g', [], 'darwin-arm64'),
+        node('build', ['g'], 'linux-x64'),
+        node('test', ['build'], 'linux-x64'),
+      ]),
+      undefined,
+      400,
+      undefined,
+      measured ? () => 60_000 : undefined,
+      {
+        sizes: [
+          { name: 'mac', max: 1, cores: 2, memory: 100, platform: 'darwin-arm64', warmUpMs: 10 },
+          { name: 'linux', max: 2, cores: 2, memory: 100, platform: 'linux-x64', warmUpMs: 10 },
+        ],
+        spawn: (size) => {
+          const id = `${size}#${asked.length + 1}`
+          o!.spawned(id, {
+            size,
+            cpu: 2,
+            memory: 100,
+            platform: size === 'mac' ? 'darwin-arm64' : 'linux-x64',
+          })
+          asked.push(id)
+          return id
+        },
+      },
+    )
+    o = h.o
+    try {
+      const g = h.o.execute({ ...h.req('g'), platform: 'darwin-arm64' })
+      for (let i = 0; i < 40 && asked.length < 1; i++) await Bun.sleep(25)
+      expect(asked).toEqual(['mac#1'])
+      const mac = await h.worker(2, 'mac#1', 'darwin-arm64')
+      expect(await mac.batches()).toEqual([['g']])
+      // Sooner than history says.
+      await mac.finish('g', runKey(R, 'g'), { exitCode: 0, durationMs: 100 })
+      await g
+      void h.o.execute({ ...h.req('build'), platform: 'linux-x64' })
+      for (let i = 0; i < 200 && asked.length < 2; i++) await Bun.sleep(25)
+      expect(asked).toEqual(['mac#1', 'linux#2'])
+    } finally {
+      await h.stop()
+    }
+  }, 30_000)

@@ -2979,7 +2979,7 @@ export class Engine {
         if (better(q2.p, q.p)) q = q2
         this.sizes = all
         const ends = (p: Plan): number => p.end + (p.crowd ?? 0)
-        if (ends(q.p) <= ends(r.p) + 1e-6) {
+        if (ends(q.p) < Infinity && ends(q.p) <= ends(r.p) + 1e-6) {
           r = q
           soon = q === q2
         } else soon = was

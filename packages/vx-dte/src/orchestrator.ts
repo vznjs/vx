@@ -1405,9 +1405,14 @@ export class Orchestrator extends RunReport<Worker> {
       })
       memo.set(id, ups)
     }
+    const platform = nodes.get(id)?.platform ?? this.o.home
     for (const d of ups) {
       const k = this.kept.get(d)
-      if (k !== undefined && this.holder(k) !== undefined) return true
+      if (
+        k !== undefined &&
+        this.holder(k, (a) => platform === undefined || a.platform === platform) !== undefined
+      )
+        return true
     }
     return false
   }
