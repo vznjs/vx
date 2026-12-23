@@ -469,6 +469,26 @@ describe.skipIf(!available)('sandboxed tasks that share one dist', () => {
     expect(statSync(path.join(b.dir, 'dist/v')).mode & 0o777).toBe(0o755)
   })
 
+  it('leaves a file alone whose other name it removes', async () => {
+    const { b, go } = await sharing((outputs) => ({
+      gen: {
+        ...stamp('[ -e dist/w ] || { echo 1 > dist/v; ln dist/v dist/w; }'),
+        outputs: { ...outputs, clean: false },
+      },
+      t: {
+        dependsOn: ['gen'],
+        inputs,
+        outputs: { ...outputs, clean: false },
+        exec: boxed('rm -f dist/v'),
+      },
+    }))
+    await go('gen')
+    const { ino } = statSync(path.join(b.dir, 'dist/w'))
+    expect((await go('t')).of('t')).toBe('success')
+    expect(readdirSync(path.join(b.dir, 'dist'))).toEqual(['w'])
+    expect(statSync(path.join(b.dir, 'dist/w')).ino).toBe(ino)
+  })
+
   it('starts over a named pipe, and writes both names of one file', async () => {
     const { b, go } = await sharing((outputs) => ({
       gen: { ...stamp('echo 1 > dist/v; ln dist/v dist/w; mkfifo dist/pipe'), outputs },

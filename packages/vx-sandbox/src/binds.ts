@@ -24,6 +24,7 @@ import {
   utimesSync,
   statSync,
   symlinkSync,
+  type Stats,
   writeFileSync,
 } from 'node:fs'
 import path from 'node:path'
@@ -1209,6 +1210,8 @@ interface LaidFile {
   readonly mtimeMs: number
   /** A copy's: with its mode changed, or its date put back, it is the task's. */
   ctimeMs?: number
+  /** A copy's with more than one name: how many, and the host's file it was made from. */
+  names?: { count: number; readonly src: string }
   /** A symlink's is another inode, and any file's is on overlayfs. */
   readonly host: { readonly ino: number; readonly birthtimeMs: number }
 }
@@ -1231,10 +1234,21 @@ function asLaid(at: string, laid: Laid): boolean {
   const was = laid.get(at)
   if (was === undefined) return false
   const is = lstatSync(at)
+  if (is.ino !== was.ino || is.mtimeMs !== was.mtimeMs) return false
+  if (was.ctimeMs === undefined || is.ctimeMs === was.ctimeMs) return true
+  // Another of its names removed moves its change time too: its bytes tell.
+  const { names } = was
+  return names !== undefined && is.nlink < names.count && sameFile(at, is, names.src)
+}
+
+/** Whether `src` has the mode and the bytes of `at`, whose stats are `is`. */
+function sameFile(at: string, is: Stats, src: string): boolean {
+  const of = lstatOrAbsent(src)
   return (
-    is.ino === was.ino &&
-    is.mtimeMs === was.mtimeMs &&
-    (was.ctimeMs === undefined || is.ctimeMs === was.ctimeMs)
+    of?.isFile() === true &&
+    of.size === is.size &&
+    of.mode === is.mode &&
+    readFileSync(src).equals(readFileSync(at))
   )
 }
 
@@ -1587,6 +1601,7 @@ function copyOf(src: string, dst: string, laid: Laid, copies: Copies): boolean {
       linkSync(twin.at, dst)
       // Its making moved the change time of the other names too.
       twin.file.ctimeMs = lstatSync(dst).ctimeMs
+      twin.file.names!.count++
       laid.set(dst, twin.file)
       return true
     }
@@ -1595,7 +1610,9 @@ function copyOf(src: string, dst: string, laid: Laid, copies: Copies): boolean {
     // Up to a microsecond late: `cp -u` and `make` take an earlier one for old.
     utimesSync(dst, st.atimeMs / 1000, st.mtimeMs / 1000 + 5e-7)
     const { ino, mtimeMs, ctimeMs } = lstatSync(dst)
-    const file = { ino, mtimeMs, ctimeMs, host: { ino: st.ino, birthtimeMs: st.birthtimeMs } }
+    const host = { ino: st.ino, birthtimeMs: st.birthtimeMs }
+    const names = st.nlink > 1 ? { names: { count: 1, src } } : {}
+    const file: LaidFile = { ino, mtimeMs, ctimeMs, host, ...names }
     laid.set(dst, file)
     if (st.nlink > 1) copies.set(st.ino, { at: dst, file })
     return true
