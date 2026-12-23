@@ -193,20 +193,21 @@ async function asksThatHit(
       }
     }
     if (!holds || late.size === 0) continue
-    const ask = askOf(nodes, group, [...late.values()])
+    const ask = askOf(nodes, restoreTier, group, [...late.values()])
     if (ask !== undefined) asks.push(ask)
   }
 
   const hit: Ask[] = []
-  for (const ask of joined(nodes, asks))
+  for (const ask of joined(nodes, restoreTier, asks))
     // What fails here is said by the task whose key asks it again.
-    if (await hitsAsItStands(args, cache, ask).catch(() => false)) hit.push(ask)
+    if (await hitsAsItStands(args, cache, ask, restoreTier).catch(() => false)) hit.push(ask)
   return hit
 }
 
 /** `servers` held for `dependants`, or undefined where a task they are held for waits for one. */
 function askOf(
   nodes: ReadonlyMap<string, TaskNode>,
+  restoreTier: ReadonlySet<string>,
   servers: string[],
   dependants: TaskNode[],
 ): Ask | undefined {
@@ -215,7 +216,8 @@ function askOf(
   const waitsOn = new Set<string>()
   const above = new Set(servers)
   for (const n of under.values()) {
-    if (n.deps.some((d) => above.has(d))) above.add(n.id)
+    // A confirmed hit waits for no server; one demoted lets it go (`demote`).
+    if (!restoreTier.has(n.id) && n.deps.some((d) => above.has(d))) above.add(n.id)
     if (late.has(n.id) || isGroupTask(n) || n.config.exec?.persistent !== undefined) continue
     // Held for it, the server would wait for good.
     if (above.has(n.id)) return undefined
@@ -228,7 +230,11 @@ function askOf(
  * `asks`, those held for each other's dependants as one: apart, each waited for
  * a task that needs the other's server, and the run never ended.
  */
-function joined(nodes: ReadonlyMap<string, TaskNode>, asks: readonly Ask[]): Ask[] {
+function joined(
+  nodes: ReadonlyMap<string, TaskNode>,
+  restoreTier: ReadonlySet<string>,
+  asks: readonly Ask[],
+): Ask[] {
   if (asks.length < 2) return [...asks]
   const askOfDependant = new Map(asks.flatMap((a) => a.dependants.map((d) => [d.id, a])))
   const waitsFor = new Map(
@@ -253,6 +259,7 @@ function joined(nodes: ReadonlyMap<string, TaskNode>, asks: readonly Ask[]): Ask
         ? ask
         : askOf(
             nodes,
+            restoreTier,
             ring.flatMap((a) => a.servers),
             ring.flatMap((a) => a.dependants),
           )
@@ -301,7 +308,12 @@ function below(
  * could reach is still one taken after it started. A server in no dependant's
  * project, writing in its own, reaches none.
  */
-async function hitsAsItStands(args: KeyArgs, cache: CacheLayer, ask: Ask): Promise<boolean> {
+async function hitsAsItStands(
+  args: KeyArgs,
+  cache: CacheLayer,
+  ask: Ask,
+  restoreTier: ReadonlySet<string>,
+): Promise<boolean> {
   const own = new Set(ask.dependants.map((d) => d.projectName))
   const away = (n: TaskNode): boolean =>
     ask.servers.includes(n.id) &&
@@ -323,6 +335,9 @@ async function hitsAsItStands(args: KeyArgs, cache: CacheLayer, ask: Ask): Promi
     (await deriveStableKeys({ ...early, nodes: ended })).map((k) => k.node.id),
   )
   if (!ask.dependants.every((d) => settled.has(d.id))) return false
+  // Hits alone before it: a fresh checkout has their files in no place yet, so
+  // the key as it stands says nothing, and they take no longer than a restore.
+  if ([...ask.waitsOn].every((id) => restoreTier.has(id))) return true
   const keys = new Map<string, string>()
   await deriveStableKeys({ ...early, nodes: ask.under, keys })
   for (const d of ask.dependants) {
