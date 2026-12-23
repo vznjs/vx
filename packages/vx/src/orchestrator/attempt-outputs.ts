@@ -146,6 +146,9 @@ export class OutputGuard {
   private edited: string | undefined
   /** A committed file changed after the key was taken and before the command. */
   private late: string | undefined
+  /** The ones of `held` that were not there (`goneStarts`), and one this command then did not write. */
+  private readonly gone = new Set<string>()
+  private deleted: string | undefined
   /** Copies made before the first attempt, unsaid (`Note.unsure`). */
   private asked: Unsure[] = []
   /** Copies of the files found, while `retries` can follow. */
@@ -456,7 +459,10 @@ export class OutputGuard {
   private writeStarts(held: ReadonlyMap<string, string>, attempt: number): void {
     const { run } = this.args
     const root = run.workspaceRoot
-    if (attempt === 1) this.asked = keepUnsure(root, held.keys())
+    if (attempt === 1) {
+      this.asked = keepUnsure(root, held.keys())
+      for (const abs of held.keys()) if (heldStat(abs) === undefined) this.gone.add(abs)
+    }
     const git = run.gitFilesCache
     const blobs = heldBlobs(git, held) ?? new Map<string, string>()
     for (const [abs, id] of held) {
@@ -558,6 +564,13 @@ export class OutputGuard {
         (back !== undefined && identityOf(back.get(abs)!) === identityOf(st))
       ) {
         left.push(relPosix(root, abs))
+        if (this.gone.has(abs)) {
+          // Its source went with it: laid for the command alone, it stays deleted.
+          rmSync(abs, { force: true })
+          this.deleted = abs
+          this.args.run.gitFilesCache?.markWorkspaceOutputsChanged(root, [relPosix(root, abs)])
+          continue
+        }
         // An entry's stamp says only that a run saved it, not whose it is.
         if (own !== undefined && noteAt(root, abs, st) === undefined)
           wrote.push({ abs, start: own, left: true })
@@ -602,7 +615,7 @@ export class OutputGuard {
 
   /** Whether the pass is not what its key names, or the files on disk make: an edit was made or put back beside it. */
   get editedMeanwhile(): boolean {
-    return this.edited !== undefined || this.late !== undefined
+    return this.edited !== undefined || this.late !== undefined || this.deleted !== undefined
   }
 
   private keepFound(stamps: ReadonlyMap<string, OutputStamp>): void {
@@ -749,6 +762,10 @@ export class OutputGuard {
     if (this.late !== undefined)
       return this.unsaved(
         `${relPosix(this.args.run.workspaceRoot, this.late)} was changed after the task's key was taken: that change is kept`,
+      )
+    if (this.deleted !== undefined)
+      return this.unsaved(
+        `${relPosix(this.args.run.workspaceRoot, this.deleted)}, a committed output, was deleted before it ran, and it no longer writes it: it stays deleted`,
       )
     if (this.edited !== undefined)
       return this.unsaved(

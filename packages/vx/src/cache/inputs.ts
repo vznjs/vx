@@ -3351,8 +3351,10 @@ export function committedOutputOids(
   task: TaskConfig,
   projectDir: string,
   workspaceRoot: string,
+  /** In order: what the task's inputs resolved to, or, with `gone`, files no longer there. */
   files: readonly string[],
   staged: ReadonlyMap<string, string>,
+  gone = false,
 ): Map<string, string> | undefined {
   const outputs = task.outputs?.files ?? []
   const rootOutputs = task.outputs?.workspaceFiles ?? []
@@ -3371,9 +3373,9 @@ export function committedOutputOids(
   }
   // The changed set is a handful of files beside a task's thousands: each is
   // asked whether it is an own output first, then found among the inputs.
-  const names = changedNames(staged)
+  const names = gone ? files : changedNames(staged)
   if (plan !== null && outputs.length > 0)
-    for (const abs of changedNames(staged, base))
+    for (const abs of gone ? files.filter((f) => f.startsWith(base)) : changedNames(staged, base))
       if (ownOnly(plan, abs.slice(base.length))) offer(abs)
   if (rootOutputs.length > 0) {
     const takes = outputMatcher(rootOutputs)

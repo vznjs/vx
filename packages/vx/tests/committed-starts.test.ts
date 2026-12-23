@@ -610,3 +610,50 @@ it(
   },
   TIMEOUT,
 )
+
+// Keyed without the deleted files, the build was saved under a key no later
+// run asks: the next one built again.
+it.each(['cat src/a.txt > out/list', 'cat src/a.txt >> out/list'])(
+  'a build after a committed output is deleted is the next run’s hit: %s',
+  async (command) => {
+    await adder('', command)
+    build()
+    await Bun.write(at('src/a.txt'), 'b\n')
+    await rm(at('out/list'))
+    expect(build()).not.toMatch(HIT)
+    expect(await list()).toBe(command.includes('>>') ? 'base b' : 'b')
+    expect(build()).toMatch(HIT)
+    // Committed since: the next edit and delete too.
+    git(root, 'commit', '-q', '-a', '-m', 'built')
+    build()
+    await Bun.write(at('src/a.txt'), 'c\n')
+    await rm(at('out/list'))
+    build()
+    expect(await list()).toBe(command.includes('>>') ? 'base b c' : 'c')
+    expect(build()).toMatch(HIT)
+  },
+  TIMEOUT,
+)
+
+it(
+  'a committed output deleted for good, or that the build never writes, stays deleted',
+  async () => {
+    await adder('', 'mkdir -p out; for f in src/*; do cp $f out/$(basename $f); done')
+    await Bun.write(at('src/b.txt'), 'b\n')
+    build()
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'two')
+    await Bun.write(at('src/a.txt'), 'a2\n')
+    build()
+    // A source goes, and its build with it; the page is a person's.
+    await rm(at('src/b.txt'))
+    await rm(at('out/b.txt'))
+    await rm(at('out/page'))
+    for (const run of [1, 2, 3]) {
+      build()
+      expect((await readdir(at('out'))).sort(), `run ${run}`).toEqual(['a.txt', 'list'])
+    }
+    expect(build()).toMatch(HIT)
+  },
+  TIMEOUT,
+)

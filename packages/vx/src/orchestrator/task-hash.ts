@@ -1,6 +1,6 @@
 import { lstatSync, type Stats } from 'node:fs'
 import path from 'node:path'
-import { identityOf, isFileOrLink, notedCommitted } from './committed-notes.js'
+import { identityOf, isFileOrLink, notedCommitted, wroteLast } from './committed-notes.js'
 import type { InputStability, TaskConfig } from '../config.js'
 import {
   type FoldMemo,
@@ -141,7 +141,9 @@ function unkeyedWritersOf(args: ComputeHashArgs): readonly TaskNode[] | undefine
  * them: a file an unfolded dependency wrote that git ignores moves no token.
  */
 function tokenOf(args: ComputeHashArgs): string | undefined {
-  return unkeyedWritersOf(args) === undefined ? filesToken(inputsArgs(args)) : undefined
+  return unkeyedWritersOf(args) === undefined && goneStarts(args) === undefined
+    ? filesToken(inputsArgs(args))
+    : undefined
 }
 
 /** Set once the run's settings are resolved, before any key is taken. */
@@ -1080,6 +1082,8 @@ async function resolveKeyInput(
     )
     if (unlisted.length > 0) files = [...files, ...unlisted].sort()
   }
+  const gone = skipFiles ? undefined : goneStarts(args)
+  if (gone !== undefined) files = [...new Set([...files, ...gone.keys()])].sort()
 
   const upstreamPairs = filterUpstreamHashes(
     args.upstream,
@@ -1137,7 +1141,8 @@ async function resolveKeyInput(
     ...(args.node.platform !== undefined ? { platform: args.node.platform } : {}),
     ...(args.captureInto !== undefined ? { captureInto: args.captureInto } : {}),
   }
-  const held = skipFiles ? undefined : await heldOutputs(args, files)
+  const there = skipFiles ? undefined : await heldOutputs(args, files)
+  const held = gone === undefined ? there : new Map([...(there ?? []), ...gone])
   if (held === undefined) return { input, listings: resolved.listings }
   const merged = fileHashes === undefined ? held : layered(fileHashes, held)
   return { input: { ...input, fileHashes: merged }, listings: resolved.listings, held }
@@ -1168,6 +1173,38 @@ async function heldOutputs(
   )
   if (found === undefined) return undefined
   const held = heldStarts(run, args.cache.memo, args.workspaceRoot, [...found.keys()])
+  return held.size > 0 ? held : undefined
+}
+
+const goneOf = new WeakMap<GitFilesCache, readonly string[]>()
+
+/**
+ * The task's committed outputs that are not there (`rm -rf dist`, a clean
+ * script) though its last pass wrote them, each by what git holds: the command
+ * starts from that, as in a clean checkout. Keyed without them the build was
+ * saved under a key no later run asks, and the next one built again.
+ */
+function goneStarts(args: ComputeHashArgs): ReadonlyMap<string, string> | undefined {
+  const run = args.gitFilesCache
+  const { config } = args.node
+  if (run === undefined || run.stagedOids.size === 0 || config.cache !== true) return undefined
+  if (config.outputs === undefined || config.exec === undefined) return undefined
+  // As the run first asks: vx's own clean leaves a committed file.
+  let gone = goneOf.get(run)
+  if (gone === undefined)
+    goneOf.set(
+      run,
+      (gone = changedNames(run.stagedOids).filter((abs) => heldStat(abs) === undefined)),
+    )
+  if (gone.length === 0) return undefined
+  const { projectDir, id } = args.node
+  const root = args.workspaceRoot
+  const mine = committedOutputOids(config, projectDir, root, gone, run.stagedOids, true)
+  const held = new Map(
+    [...(mine ?? [])].filter(
+      ([abs]) => !run.isFiltered(abs) && heldStat(abs) === undefined && wroteLast(root, id, abs),
+    ),
+  )
   return held.size > 0 ? held : undefined
 }
 

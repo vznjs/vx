@@ -483,6 +483,20 @@ export function leftAlone(root: string, taskId: string): ReadonlySet<string> | u
   }
 }
 
+/**
+ * Whether `taskId`'s last pass here wrote the committed `abs`, which is not
+ * there now: a build that starts without it makes it again. One the command
+ * leaves alone stays deleted.
+ */
+export function wroteLast(root: string, taskId: string, abs: string): boolean {
+  const rel = relPosix(root, abs)
+  const note = read(root, rel)
+  if (note === undefined || note.left === true) return false
+  // Built from an edit of theirs: that one is gone with the file.
+  if (note.start !== undefined) return false
+  return leftAlone(root, taskId)?.has(rel) === false
+}
+
 export function noteLeftAlone(
   root: string,
   taskId: string,
