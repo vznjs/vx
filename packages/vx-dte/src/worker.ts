@@ -799,7 +799,8 @@ async function serve(
       [...m.deps.map((d) => d.task), ...(m.made ?? [])].flatMap((id) => lie.get(id) ?? []),
     )
     const reach = reachOf(opts.root, m)
-    const may = (r: string | undefined, of: string): boolean => r === '*' || r === of
+    const may = (r: string | undefined, of: string): boolean =>
+      r === '*' || r === '' || (r !== undefined && (of === r || of.startsWith(`${r}/`)))
     const command = {
       reach,
       in: m.project,
