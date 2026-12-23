@@ -61,7 +61,7 @@ import {
   noteRunning,
   hasStart,
   type OwnStart,
-  sayReplaced,
+  settleUnsure,
   type Unsure,
   ownStart,
 } from './committed-notes.js'
@@ -213,7 +213,7 @@ export class OutputGuard {
       )
     }
     if (attempt === 1 && cleans) await this.clearLaterWriters()
-    if (stamps && attempt === 1) await this.clearEarlierRun()
+    if (stamps && attempt === 1) await this.clearEarlierRun(held)
     if (stamps && outputs.length > 0) {
       const endStamp = span('miss: stamp outputs')
       if (this.stampedBefore === undefined) {
@@ -537,16 +537,9 @@ export class OutputGuard {
         })
     }
     noteCommitted(root, wrote)
-    dropRunning(root, this.args.node.id)
+    dropRunning(root, this.args.node.id, starts.keys())
     if (passed) noteLeftAlone(root, this.args.node.id, left)
-    // Unsaid until now: one this command wrote again was a build's, one it
-    // left alone was typed.
-    const typed = this.asked.filter(
-      (k) => k.why === 'killed' || left.includes(relPosix(root, k.abs)),
-    )
-    for (const k of this.asked)
-      if (k.why === 'new' && !typed.includes(k)) rmSync(path.join(root, k.kept), { force: true })
-    sayReplaced(this.args, typed)
+    settleUnsure(this.args, this.asked, (k) => left.includes(relPosix(root, k.abs)))
     this.asked = []
   }
 
@@ -666,12 +659,14 @@ export class OutputGuard {
    * task's clean does. What its upstreams hold stays, and all of it where the
    * task keeps its outputs whole.
    */
-  private async clearEarlierRun(): Promise<void> {
+  private async clearEarlierRun(held?: ReadonlyMap<string, string>): Promise<void> {
     const { args, cleanArgs, wsCleanArgs } = this
     const { node, run } = args
     const { outputs, wsOutputs, keepOutputs } = this.policy
     if (
       keepOutputs &&
+      // Git's versions went back (`prepare`).
+      (held?.size ?? 0) === 0 &&
       !leftHalfWay(args) &&
       !additionsTaken(args) &&
       !this.partGone() &&

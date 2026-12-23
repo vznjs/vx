@@ -60,7 +60,7 @@ const STOPPED = new Set([124, 130, 143])
 
 /** A keeper's command ended: one that did not end by itself leaves its note to the next run. */
 export function keepNote(args: ExecuteArgs, hash: string, out: TaskOutcome): void {
-  noteEnded(args)
+  if (ended.has(args)) noteEnded(args)
   const notes = args.run.keyedTasks && notesOf.get(args.run.keyedTasks)
   if (notes === undefined) return
   const file = fileOf(args)
@@ -80,13 +80,18 @@ export function lastEnded(args: ExecuteArgs): number {
   return Number.isFinite(at) ? at : Number.NEGATIVE_INFINITY
 }
 
-function noteEnded(args: ExecuteArgs): void {
+/** The tasks whose command ran, not one that failed before it (a dependency's download). */
+const ended = new WeakSet<ExecuteArgs>()
+
+/** After the command, whatever it came to; again once its outputs were saved, which moves their ctime. */
+export function noteEnded(args: ExecuteArgs): void {
   const { cache } = args.node.config
   if (cache !== true || (args.node.outputsAddedToBy?.length ?? 0) === 0) return
-  if (taskPolicy(args).keepOutputs)
-    writeNote(endOf(args), [
-      fsClockNow(args.run.cacheDir ?? path.join(args.run.workspaceRoot, '.vx')),
-    ])
+  if (!taskPolicy(args).keepOutputs) return
+  ended.add(args)
+  writeNote(endOf(args), [
+    fsClockNow(args.run.cacheDir ?? path.join(args.run.workspaceRoot, '.vx')),
+  ])
 }
 
 function readNote(

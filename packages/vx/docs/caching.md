@@ -1486,11 +1486,11 @@ clean checkout: a command that appends to it (`cat x >> out/log`) writes the
 same file every run, cached, uncached or under `--no-cache`. An edit of your
 own is never written over: the next runs start from it too. Two saves land
 where vx cannot tell yours from the command's, and what vx writes over is
-then kept under `.vx/cache/committed/replaced/`, with a line that names it:
+then kept under `.vx/cache/committed/replaced/`, and a line names it once a
+run shows that the command leaves the file alone:
 
 - In a file the task's last pass left alone, while its command ran. The
-  next run starts from git's version again, or a hit lays its own. In a
-  task's first run in a checkout, it is said once a later run left the file alone.
+  next run starts from git's version again, or a hit lays its own.
 - While an attempt that failed ran. The retry starts from the file as the
   first attempt found it. Where the last pass left the file alone, your
   edit is put back after the retry instead, and that result is not saved.

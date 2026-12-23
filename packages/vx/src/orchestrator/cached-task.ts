@@ -10,7 +10,7 @@
 //   save      task-save.ts       the one save verdict, carried out
 //   outcome   miss-outcome.ts    what it all adds up to
 
-import { keepNote, noteKept } from './kept-notes.js'
+import { keepNote, noteEnded, noteKept } from './kept-notes.js'
 import { tagged } from '../ui/index.js'
 import path from 'node:path'
 import { fsClockNow, WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
@@ -408,6 +408,7 @@ async function runMiss(
   }
   m.guard.dropFound()
   m.guard.noteLeft('exitCode' in ran && ran.exitCode === 0)
+  noteEnded(args)
   if ('outcome' in ran) return ran.outcome
   // A failure saves no entry: its key's rows are kept as an uncached task's,
   // so `vx why` names what moved its key, on it and on the run after it.

@@ -15,7 +15,6 @@ import {
   chmodSync,
   constants,
   copyFileSync,
-  linkSync,
   lstatSync,
   lutimesSync,
   mkdirSync,
@@ -121,28 +120,45 @@ export function noteRunning(
   }
 }
 
-/** `taskId`'s committed outputs are noted as they are now, by its run or by a hit. */
-export function dropRunning(root: string, taskId: string): void {
+/**
+ * `files`, `taskId`'s committed outputs, are noted as they are now, by its run
+ * or by a hit. A note another task left on one (killed, then renamed) goes too.
+ */
+export function dropRunning(root: string, taskId: string, files: Iterable<string>): void {
   rmSync(runningOf(root, taskId), { force: true })
+  const killed = killedRuns(root)
+  if (killed.size === 0) return
+  const rels = new Set([...files].map((f) => relPosix(root, f)))
+  for (const file of new Set([...killed].flatMap(([rel, k]) => (rels.has(rel) ? k.files : [])))) {
+    const rest = foundIn(file).filter(([rel]) => !rels.has(rel))
+    if (rest.length === 0) rmSync(file, { force: true })
+    else writeFileSync(file, JSON.stringify(rest))
+  }
+}
+
+/** What the running note `file` says; nothing for one half written, killed before its command. */
+function foundIn(file: string): [string, Found][] {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8')) as [string, Found][]
+  } catch {
+    return []
+  }
 }
 
 /** What killed commands found, by workspace-relative path. */
-function killedRuns(root: string): ReadonlyMap<string, Found> {
-  const out = new Map<string, Found>()
+function killedRuns(root: string): ReadonlyMap<string, Found & { files: string[] }> {
+  const out = new Map<string, Found & { files: string[] }>()
   let names: string[] = []
   try {
     names = readdirSync(runningIn(root))
   } catch {
     // None was ever noted.
   }
-  for (const name of names)
-    try {
-      const file = path.join(runningIn(root), name)
-      for (const [rel, f] of JSON.parse(readFileSync(file, 'utf8')) as [string, Found][])
-        out.set(rel, f)
-    } catch {
-      // Half written: killed before its command.
-    }
+  for (const name of names) {
+    const file = path.join(runningIn(root), name)
+    for (const [rel, f] of foundIn(file))
+      out.set(rel, { ...f, files: [...(out.get(rel)?.files ?? []), file] })
+  }
   return out
 }
 
@@ -242,9 +258,11 @@ export async function ownStart(
       : { id: held, ...(oid === undefined ? {} : { git: oid }) }
   // Laid in this run by a hit, or by a task this one adds to.
   const note = noteAt(run.workspaceRoot, abs, st)
-  if (note !== undefined) return note.start
+  if (note !== undefined && (note.start?.git ?? oid) === oid) return note.start
+  // Committed since, or never changed: git's version is what it starts from.
   if (oid === undefined && st.ctimeMs < run.runStartedAtMs && git.cleanAtListing(abs))
     return undefined
+  if (note !== undefined && oid === undefined) return note.start
   // Changed by a user, before the run or while the task waited, or a file
   // git's version is not the bytes of (Git LFS): the next run starts from it
   // too, and never writes git's version over it.
@@ -317,8 +335,24 @@ export function keepUnsure(root: string, files: Iterable<string>): Unsure[] {
   return out
 }
 
-/** Names the copies `keepUnsure` made of what `args`'s task wrote over. */
-export function sayReplaced(args: ExecuteArgs, kept: readonly Unsure[]): void {
+/**
+ * Names the copies `keepUnsure` made of what a user typed: of a file the
+ * command left alone since (`alone`), or one a killed run may have written. A
+ * file the command wrote again held a build's bytes.
+ */
+export function settleUnsure(
+  args: ExecuteArgs,
+  kept: readonly Unsure[],
+  alone: (k: Unsure) => boolean,
+): void {
+  const typed = kept.filter((k) => k.why === 'killed' || alone(k))
+  for (const k of kept)
+    if (k.why === 'new' && !typed.includes(k))
+      rmSync(path.join(args.run.workspaceRoot, k.kept), { force: true })
+  sayReplaced(args, typed)
+}
+
+function sayReplaced(args: ExecuteArgs, kept: readonly Unsure[]): void {
   for (const [some, what] of [
     [kept.filter((k) => k.why !== 'killed'), 'changed during its last run for the first time'],
     [kept.filter((k) => k.why === 'killed'), 'changed during or after a run that was killed'],
@@ -341,11 +375,8 @@ export function keepReplaced(root: string, abs: string, from = abs): string {
     const at = n === 1 ? to : `${to}.${n}`
     if (lstatOrAbsent(at) !== undefined) continue
     mkdirSync(path.dirname(at), { recursive: true })
-    try {
-      linkSync(from, at)
-    } catch {
-      copyAs(from, at)
-    }
+    // No second name: that moves the ctime by which its bytes are told a task's.
+    copyAs(from, at)
     return relPosix(root, at)
   }
 }

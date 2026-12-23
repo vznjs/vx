@@ -35,4 +35,4 @@ export {
   WORKSPACE_OUTPUT_PREFIX,
 } from './output-index.js'
 export { IndexRemoteHits, type RemoteHits } from './remote-hits.js'
-export { removalStarted, writtenMs } from './written.js'
+export { nameMoved, removalStarted, writtenMs } from './written.js'

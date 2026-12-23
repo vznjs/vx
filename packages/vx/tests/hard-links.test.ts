@@ -95,30 +95,34 @@ for (const [how, back] of [
     TIMEOUT,
   )
 
-it(
-  'a library’s output swapped for another and put back during a build is still seen',
-  async () => {
-    root = await makeWorkspace({ prefix: 'vx-hard-links-' })
-    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\ndist\nother\n.swap\n')
-    const lib = await project('lib', '', 'mkdir -p dist && cp src/a dist/a', 'dist')
-    const app = await project(
-      'app',
-      "dependsOn: ['lib#build'],",
-      `mkdir -p dist; if [ -e .swap ]; then sleep 1.3; ln ../lib/dist/a other; mv ../lib/dist/a ../lib/b; echo bad > ../lib/dist/a; cat ../lib/dist/a > dist/a; mv ../lib/b ../lib/dist/a; else cat ../lib/dist/a > dist/a; fi`,
-      'dist',
-    )
-    commit()
-    await writeFile(path.join(app, '.swap'), '')
-    expect((await vx(root, ['run', 'build', '--all'])).code).toBe(0)
-    expect(await readFile(path.join(app, 'dist/a'), 'utf8')).toBe('bad\n')
-    await rm(path.join(app, '.swap'))
-    expect((await vx(root, ['run', 'build', '--all'])).code).toBe(0)
-    expect(await readFile(path.join(app, 'dist/a'), 'utf8')).toBe(
-      await readFile(path.join(lib, 'src/a'), 'utf8'),
-    )
-  },
-  TIMEOUT,
-)
+for (const [how, first] of [
+  ['with a second name', 'sleep 1.3; ln ../lib/dist/a other;'],
+  ['at once', ''],
+])
+  it(
+    `a library’s output swapped for another and put back ${how} during a build is still seen`,
+    async () => {
+      root = await makeWorkspace({ prefix: 'vx-hard-links-' })
+      await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\ndist\nother\n.swap\n')
+      const lib = await project('lib', '', 'mkdir -p dist && cp src/a dist/a', 'dist')
+      const app = await project(
+        'app',
+        "dependsOn: ['lib#build'],",
+        `mkdir -p dist; if [ -e .swap ]; then ${first} mv ../lib/dist/a ../lib/b; echo bad > ../lib/dist/a; cat ../lib/dist/a > dist/a; mv ../lib/b ../lib/dist/a; else cat ../lib/dist/a > dist/a; fi`,
+        'dist',
+      )
+      commit()
+      await writeFile(path.join(app, '.swap'), '')
+      expect((await vx(root, ['run', 'build', '--all'])).code).toBe(0)
+      expect(await readFile(path.join(app, 'dist/a'), 'utf8')).toBe('bad\n')
+      await rm(path.join(app, '.swap'))
+      expect((await vx(root, ['run', 'build', '--all'])).code).toBe(0)
+      expect(await readFile(path.join(app, 'dist/a'), 'utf8')).toBe(
+        await readFile(path.join(lib, 'src/a'), 'utf8'),
+      )
+    },
+    TIMEOUT,
+  )
 
 it(
   'a hard-linked source written with its old date during a build is still seen',

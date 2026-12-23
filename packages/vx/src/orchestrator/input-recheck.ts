@@ -15,6 +15,7 @@ import {
   digestOrAbsent,
   LINK_MODE,
   linkTargetBytes,
+  nameMoved,
   type OutputFileRow,
   racyWindowMs,
   stampGrainMs,
@@ -751,7 +752,7 @@ export function outputHeld(
   if (
     s === undefined ||
     s.ino !== r.ino ||
-    (Math.floor(s.ctimeMs) !== r.ctimeMs && writtenMs(abs, s) > leftAt(rows)) ||
+    (Math.floor(s.ctimeMs) !== r.ctimeMs && (!nameMoved(s) || writtenMs(abs, s) > leftAt(rows))) ||
     s.size !== r.size ||
     Math.abs(s.mtimeMs - (r.stampMtimeMs ?? r.mtimeMs)) >= 1
   )

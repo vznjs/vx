@@ -57,7 +57,7 @@ import {
   noteCommitted,
   type OwnStart,
   ownStart,
-  sayReplaced,
+  settleUnsure,
 } from './committed-notes.js'
 import { noteKept, tookFiles } from './kept-notes.js'
 import { entryHolds } from './miss-save.js'
@@ -511,12 +511,9 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
       const dated = datedAt(args)
       if (dated.datedAt === undefined && taskPolicy(args).keepOutputs)
         args.run.keyedTasks?.restoredLate(args)
-      sayReplaced(
-        args,
-        keepUnsure(
-          args.run.workspaceRoot,
-          committedAt.map((c) => c.abs),
-        ),
+      const unsure = keepUnsure(
+        args.run.workspaceRoot,
+        committedAt.map((c) => c.abs),
       )
       await args.run.cache.restoreOutputs(hash, node.projectDir, args.run.workspaceRoot, {
         files: outputs,
@@ -531,7 +528,28 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
           return st !== undefined && identityOf(st) !== at
         }),
       )
-      if (committedAt.length > 0) dropRunning(args.run.workspaceRoot, node.id)
+      if (committedAt.length > 0)
+        dropRunning(
+          args.run.workspaceRoot,
+          node.id,
+          committedAt.map((c) => c.abs),
+        )
+      if (unsure.length > 0) {
+        // Where the entry holds what the command started from, it leaves the
+        // file alone, and what stood there was typed.
+        const { gitFilesCache: git, cache } = args.run
+        const startOf = new Map(committedAt.map(({ abs, start }) => [abs, start?.id]))
+        const now = await Promise.all(
+          unsure.map((k) => cache.memo.hashFile(k.abs).catch(() => undefined)),
+        )
+        const alone = new Set(
+          unsure.filter(({ abs }, i) => {
+            const start = startOf.get(abs) ?? git?.stagedOids.get(abs)
+            return start === undefined || git?.isFiltered(abs) === true || start === now[i]
+          }),
+        )
+        settleUnsure(args, unsure, (k) => alone.has(k))
+      }
       if (leftovers !== undefined && leftovers.rels.length > 0) {
         await cleanOutputPaths({
           projectDir: node.projectDir,

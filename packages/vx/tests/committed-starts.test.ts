@@ -287,6 +287,66 @@ it(
 )
 
 it(
+  'a command that adds adds once, uncached, after its result and an edit were committed',
+  async () => {
+    await adder()
+    await Bun.write(
+      at('vx.config.mjs'),
+      (await readFile(at('vx.config.mjs'), 'utf8')).replace('cache: true', 'cache: false'),
+    )
+    await Bun.write(at('out/list'), 'base\nmine\n')
+    build()
+    expect(await list()).toBe('base mine a')
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'edited')
+    for (const v of ['b', 'c', 'd']) {
+      await Bun.write(at('src/a.txt'), `${v}\n`)
+      build()
+      expect(await list()).toBe(`base mine a ${v}`)
+    }
+  },
+  TIMEOUT,
+)
+
+it(
+  'a hit over a first run’s own build is not said to have written over a save',
+  async () => {
+    await adder('', 'cat src/a.txt > out/list')
+    build()
+    await Bun.write(at('src/a.txt'), 'b\n')
+    build()
+    // Another checkout of the same store: its first run, then a hit on `a`.
+    await rm(at('.vx/cache/committed'), { recursive: true, force: true })
+    git(root, 'checkout', '-q', 'out')
+    await Bun.write(at('src/a.txt'), 'c\n')
+    build()
+    await Bun.write(at('src/a.txt'), 'a\n')
+    const said = build()
+    expect(said).toMatch(HIT)
+    expect(said).not.toContain('replaced')
+    expect(await list()).toBe('a')
+  },
+  TIMEOUT,
+)
+
+it(
+  'an edit is kept in place after a killed task was renamed',
+  async () => {
+    await adder('', 'echo b >> out/list')
+    build()
+    const running = at('.vx/cache/committed/running')
+    await Bun.write(path.join(running, 'old'), JSON.stringify([['out/list', { at: '1:1' }]]))
+    await Bun.write(at('src/a.txt'), 'b\n')
+    build()
+    expect(await readdir(running)).toEqual([])
+    await Bun.write(at('out/list'), 'base\nmine\n')
+    build()
+    expect(await list()).toBe('base mine b')
+  },
+  TIMEOUT,
+)
+
+it(
   'a first run copies no committed output git holds as it is',
   async () => {
     await adder('', 'cat src/a.txt > out/list; cat src/a.txt > out/page')
