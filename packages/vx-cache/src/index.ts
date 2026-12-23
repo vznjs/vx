@@ -87,6 +87,9 @@ const START_MS = 10_000
 /** How long a server that answered this run may be away before it counts as gone. */
 const RESTART_MS = 30_000
 
+/** What a proxy in front of the server answers while the server is away. */
+const GATEWAY = new Set([502, 503, 504])
+
 const codeOf = (err: unknown): string | undefined => {
   const code = (err as { code?: unknown } | null)?.code
   return typeof code === 'string' ? code : undefined
@@ -796,7 +799,7 @@ export class VxCacheLayer implements RemoteCacheLayer {
       })
       .catch(noAnswer)
     if (res === undefined) return undefined
-    this.answeredAt = performance.now()
+    if (!GATEWAY.has(res.status)) this.answeredAt = performance.now()
     // An answer before the last byte (one the scope holds): its body is bounded as any answer's.
     sending?.stop()
     arm()
@@ -1056,12 +1059,13 @@ export class VxCacheLayer implements RemoteCacheLayer {
         }
         return this.unreachable(err as Error & { code: string }, since)
       }
-      if (
-        res === undefined ||
-        (res.status !== 429 && res.status < 500) ||
-        attempt > this.config.retries
-      )
-        return res
+      if (res === undefined || (res.status !== 429 && res.status < 500)) return res
+      if (init.write === true && GATEWAY.has(res.status) && this.restarting()) {
+        await res.body?.cancel()
+        await this.wait(2000)
+        continue
+      }
+      if (attempt > this.config.retries) return res
       await res.body?.cancel()
       await this.wait(1000 * attempt)
     }

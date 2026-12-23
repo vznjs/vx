@@ -1830,6 +1830,33 @@ describe('config', () => {
     }
   })
 
+  // Behind a proxy, a restart is no refused connection but its 502: uploads
+  // gave up after their few tries, and it counted as the server's answer.
+  it('tries an upload on while a proxy answers for a server that restarts', async () => {
+    const srv = server()
+    try {
+      let away = 0
+      const proxied: typeof fetch = Object.assign(
+        async (input: string | URL | Request, init?: RequestInit) => {
+          if (away > 0) {
+            away--
+            return new Response('bad gateway', { status: 502 })
+          }
+          return fetch(input, init)
+        },
+        { preconnect: fetch.preconnect },
+      )
+      const c = layer(srv.url, await srv.token(MAIN_JOB), [MAIN], proxied, 0)
+      ;(c as unknown as { wait: (ms: number) => Promise<void> }).wait = async () => {}
+      await c.put('ab44', new Blob(['x']), { durationMs: 1 })
+      away = 5
+      expect(await c.put('ab45', new Blob(['y']), { durationMs: 1 })).toBeUndefined()
+      expect((await c.hasMany(['ab45']))!.size).toBe(1)
+    } finally {
+      await srv.stop()
+    }
+  })
+
   // A check that found no server left the remote on: every task's check
   // failed the same way, and a host with no address (no network, a
   // mistyped url) was never off, each request paying its own DNS lookup.
