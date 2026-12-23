@@ -3,16 +3,18 @@
 
 import {
   chmodSync,
+  constants,
+  copyFileSync,
   lstatSync,
   mkdirSync,
   readdirSync,
   readlinkSync,
   statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
   type Stats,
 } from 'node:fs'
-import { chmod, constants, copyFile, utimes } from 'node:fs/promises'
 import path from 'node:path'
 import { sandboxHost } from '@vzn/vx'
 import { SHELL_WORD, unquoted } from './binds.js'
@@ -81,9 +83,13 @@ export async function readViews(
   if (reads.length <= VIEWS_FROM) return none
   const writes = new Set(others.writes)
   const masks = new Set(others.masks)
-  const files = new Set<string>()
+  const files = new Map<string, Stats>()
   const rest = new Set<string>()
-  for (const r of reads) (lstatOrAbsent(r)?.isFile() === true ? files : rest).add(r)
+  for (const r of reads) {
+    const st = lstatOrAbsent(r)
+    if (st?.isFile() === true) files.set(r, st)
+    else rest.add(r)
+  }
 
   // Whether a folder is hidden but for what is granted in it.
   const hiddenAt = new Map<string, boolean>()
@@ -97,7 +103,7 @@ export async function readViews(
   }
   const count = new Map<string, number>()
   let viewable = 0
-  for (const f of files) {
+  for (const f of files.keys()) {
     if (writes.has(f) || !hidden(path.dirname(f))) continue
     viewable++
     for (let d = path.dirname(f); d !== path.dirname(d); d = path.dirname(d))
@@ -132,8 +138,7 @@ export async function readViews(
     }),
   ])
   let sum = 0
-  for (const f of files)
-    if (hidden(path.dirname(f)) && topOf(f) !== undefined) sum += lstatOrAbsent(f)?.size ?? 0
+  for (const [f, st] of files) if (hidden(path.dirname(f)) && topOf(f) !== undefined) sum += st.size
   const tooMuch = sum > COPIED_IN_ALL
   const wholeAt = new Map<string, boolean>()
   /** Whether to bind a folder itself: each entry of it, to its last, is granted as it is. */
@@ -169,7 +174,7 @@ export async function readViews(
     const kept: string[] = []
     const copied: { from: string; to: string; st: Stats; view: { mounts: string[] } }[] = []
     const bound = new Set<string>()
-    for (const f of files) {
+    for (const [f, st] of files) {
       const top = hidden(path.dirname(f)) ? topOf(f) : undefined
       if (top === undefined || writes.has(f)) {
         kept.push(f)
@@ -184,7 +189,7 @@ export async function readViews(
         copied.push({
           from: f,
           to: path.join(view.stage, path.relative(top, f)),
-          st: statSync(f),
+          st,
           view,
         })
       else if (!bound.has(own)) {
@@ -215,14 +220,13 @@ export async function readViews(
       if (stage !== undefined) mkdirSync(stage, { recursive: true })
     for (const dir of new Set(small.map((c) => path.dirname(c.to))))
       mkdirSync(dir, { recursive: true })
-    for (let i = 0; i < small.length; i += 64)
-      await Promise.all(
-        small.slice(i, i + 64).map(async ({ from, to, st }) => {
-          await copyFile(from, to, constants.COPYFILE_FICLONE)
-          await chmod(to, st.mode)
-          await utimes(to, st.atime, st.mtime)
-        }),
-      )
+    // Not in parallel: a third of the CPU for the same time, which the tasks beside it want.
+    for (const [i, { from, to, st }] of small.entries()) {
+      copyFileSync(from, to, constants.COPYFILE_FICLONE)
+      chmodSync(to, st.mode)
+      utimesSync(to, st.atime, st.mtime)
+      if (i % 256 === 255) await Bun.sleep(0)
+    }
     const inView = (r: string): boolean => linkAt.has(r) && topOf(r) !== undefined
     return {
       views: [...views.values()],
