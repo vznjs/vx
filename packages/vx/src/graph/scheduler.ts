@@ -271,7 +271,7 @@ class GraphRun {
   private readonly slots = new Map<string, () => void>()
   private lent = 0
   /** Tasks whose download is over, first come first served to a free slot. */
-  private readonly returning: (() => void)[] = []
+  private readonly returning: { id: string; hit: boolean; back: () => void }[] = []
   private resolved = false
   private resolve: (outcomes: Map<string, TaskOutcome>) => void = () => {}
   private stopListening = (): void => {}
@@ -414,14 +414,19 @@ class GraphRun {
     this.slots.delete(id)
     this.lent++
     leave()
+    // Nor what an `admit` policy keeps for its command: with the memory of 4
+    // waiting downloads reserved, no build started until they ended.
+    this.running.delete(id)
     this.tick()
-    await download.catch(() => undefined)
+    const hit = (await download.catch(() => undefined)) === true
     this.lent--
-    await new Promise<void>((back) => {
-      this.returning.push(() => {
+    await new Promise<void>((resolve) => {
+      const back = (): void => {
         this.slots.set(id, this.lanes.take(id, false, false))
-        back()
-      })
+        if (!hit) this.track(id)
+        resolve()
+      }
+      this.returning.push({ id, hit, back })
       this.tick()
     })
   }
@@ -672,8 +677,12 @@ class GraphRun {
     // `running` only grows, so a refused task cannot be admitted later in the
     // tick; each id pops at most once per tick.
     const parked: Parked = []
-    while (this.returning.length > 0 && !this.lanes.holding && this.lanes.execRoom())
-      this.returning.shift()!()
+    while (this.returning.length > 0 && !this.lanes.holding && this.lanes.execRoom()) {
+      // One whose files came runs no command; any other is admitted as at its start.
+      const next = this.returning.findIndex((r) => r.hit || !this.admitActive || this.admits(r.id))
+      if (next === -1) break
+      this.returning.splice(next, 1)[0]!.back()
+    }
     for (;;) {
       const id = this.takeFitting(parked)
       if (id === undefined) break // nothing ready is admissible right now

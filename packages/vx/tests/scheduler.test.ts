@@ -1992,6 +1992,49 @@ describe('runGraph — an admission policy over the count limit (`admit`)', () =
     return peak
   }
 
+  // The memory kept for the builds of four waiting downloads let no other start.
+  it('a task waiting for its download reserves nothing; one without its files is admitted again', async () => {
+    let lend!: (id: string, download: Promise<unknown>) => Promise<void>
+    const ran: string[] = []
+    let active = 0
+    let peak = 0
+    const command = async (id: string): Promise<void> => {
+      peak = Math.max(peak, ++active)
+      ran.push(id)
+      await Bun.sleep(20)
+      active--
+    }
+    const own = Promise.withResolvers<void>()
+    const out = await runGraph({
+      nodes: nodes(...['hit', 'gone', 'own1', 'own2'].map((id) => node(id))),
+      concurrency: 4,
+      admit: packing({ hit: 10, gone: 10, own1: 10, own2: 10 }, 10),
+      lends: (fn) => (lend = fn),
+      execute: async (n) => {
+        if (n.id === 'hit' || n.id === 'gone') {
+          await lend(
+            n.id,
+            Promise.race([own.promise, Bun.sleep(2_000)]).then(() => n.id === 'hit'),
+          )
+          if (n.id === 'hit')
+            return { node: n, exitCode: 0, durationMs: 0, status: 'cache-hit-remote' as const }
+        }
+        await command(n.id)
+        if (n.id === 'own1') own.resolve()
+        return success(n)
+      },
+    })
+    expect([...out.values()].map((o) => o.status).toSorted()).toEqual([
+      'cache-hit-remote',
+      'success',
+      'success',
+      'success',
+    ])
+    expect(ran[0]).toBe('own1')
+    expect(ran.toSorted()).toEqual(['gone', 'own1', 'own2'])
+    expect(peak).toBe(1)
+  })
+
   it('a full exec lane is not scanned under a policy: each ready task is looked at O(1) times', async () => {
     // Every pop asks `exclusive.has`, so its call count is the scan's
     // cost. Scanning past a full lane re-popped the whole frontier per
