@@ -1049,7 +1049,7 @@ export class Orchestrator extends RunReport<Worker> {
         // is no task's. Held to all its memory, a task that filled its worker (booked a whole one)
         // never fit an idle one, and a failed-jobs rerun waited 25 min beside it on
         // @vzn/vx-migrate#test.bun.live (2026-12-08). `admit` keeps a pass to one such.
-        if (a.busy.size === 0 && a.serving.size === 0 && a.usedMemory === 0) return true
+        if (a.busy.size === 0 && a.usedMemory === 0) return true
         return a.memory - this.used(a).memory >= Math.min(job.need.memory, a.memory)
       },
       // A worker the CI has not started blocks no ask: no worker is promised, so each the plan needs is asked (2026-11-19).

@@ -9318,3 +9318,25 @@ for (const how of ['fault', 'lost'] as const)
       await h.stop()
     }
   }, 30_000)
+
+it('HUNT7 a worker that only keeps a dev server up takes a task bigger than its free memory', async () => {
+  const h = await harness(new Map([node('e2e'), node('e2e2')]), () => ({
+    cores: 0.25,
+    memory: 50,
+    servers: [{ id: 'dev', cores: 0 }],
+  }))
+  try {
+    const w = await h.worker(2, 'linux#1')
+    const first = h.o.execute(h.req('e2e'))
+    expect(await w.batches()).toEqual([['e2e']])
+    await w.finish('e2e', runKey(R, 'e2e'))
+    await first
+    // Quiet for 3 s: its heartbeat says what its machine uses, the server included.
+    await w.say({ type: 'report', running: [], batch: 1, load: { cpu: 0, memory: 60, tasks: 0 } })
+    await Bun.sleep(50)
+    void h.o.execute(h.req('e2e2'))
+    expect(await w.batches()).toEqual([['e2e2']])
+  } finally {
+    await h.stop()
+  }
+})
