@@ -2148,5 +2148,6 @@
   "cache/server-for-cached-tests-keyed-on-a-tool-version-not-started": "major",
   "cache/build-after-a-generator-in-another-package-saved": "major",
   "outputs/committed-output-judged-by-its-date-follows-the-edit": "critical",
-  "cache/hard-link-to-a-library-costs-no-rebuild": "major"
+  "cache/hard-link-to-a-library-costs-no-rebuild": "major",
+  "outputs/committed-dist-git-puts-back-mid-build-is-not-replayed": "critical"
 }

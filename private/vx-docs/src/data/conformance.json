@@ -1295,14 +1295,14 @@
   "scores": {
     "vx": {
       "all": {
-        "pass": 2082,
-        "can": 2082,
-        "of": 2151
+        "pass": 2083,
+        "can": 2083,
+        "of": 2152
       },
       "correctness": {
-        "pass": 1728,
-        "can": 1728,
-        "of": 1789
+        "pass": 1729,
+        "can": 1729,
+        "of": 1790
       },
       "efficiency": {
         "pass": 354,
@@ -1335,9 +1335,9 @@
         "of": 508
       },
       "outputs": {
-        "pass": 332,
-        "can": 332,
-        "of": 343
+        "pass": 333,
+        "can": 333,
+        "of": 344
       },
       "config": {
         "pass": 32,
@@ -1363,13 +1363,13 @@
     "turbo": {
       "all": {
         "pass": 1376,
-        "can": 1810,
-        "of": 2151
+        "can": 1811,
+        "of": 2152
       },
       "correctness": {
         "pass": 1122,
-        "can": 1469,
-        "of": 1789
+        "can": 1470,
+        "of": 1790
       },
       "efficiency": {
         "pass": 254,
@@ -1403,8 +1403,8 @@
       },
       "outputs": {
         "pass": 251,
-        "can": 329,
-        "of": 343
+        "can": 330,
+        "of": 344
       },
       "config": {
         "pass": 27,
@@ -1430,13 +1430,13 @@
     "nx": {
       "all": {
         "pass": 1411,
-        "can": 1860,
-        "of": 2151
+        "can": 1861,
+        "of": 2152
       },
       "correctness": {
         "pass": 1125,
-        "can": 1506,
-        "of": 1789
+        "can": 1507,
+        "of": 1790
       },
       "efficiency": {
         "pass": 286,
@@ -1470,8 +1470,8 @@
       },
       "outputs": {
         "pass": 235,
-        "can": 328,
-        "of": 343
+        "can": 329,
+        "of": 344
       },
       "config": {
         "pass": 19,
@@ -1497,13 +1497,13 @@
     "vite-task": {
       "all": {
         "pass": 1001,
-        "can": 1379,
-        "of": 2151
+        "can": 1380,
+        "of": 2152
       },
       "correctness": {
         "pass": 839,
-        "can": 1156,
-        "of": 1789
+        "can": 1157,
+        "of": 1790
       },
       "efficiency": {
         "pass": 162,
@@ -1537,8 +1537,8 @@
       },
       "outputs": {
         "pass": 221,
-        "can": 328,
-        "of": 343
+        "can": 329,
+        "of": 344
       },
       "config": {
         "pass": 21,
@@ -1563,14 +1563,14 @@
     },
     "nix": {
       "all": {
-        "pass": 1096,
-        "can": 1403,
-        "of": 2151
+        "pass": 1097,
+        "can": 1404,
+        "of": 2152
       },
       "correctness": {
-        "pass": 942,
-        "can": 1207,
-        "of": 1789
+        "pass": 943,
+        "can": 1208,
+        "of": 1790
       },
       "efficiency": {
         "pass": 154,
@@ -1603,9 +1603,9 @@
         "of": 508
       },
       "outputs": {
-        "pass": 249,
-        "can": 335,
-        "of": 343
+        "pass": 250,
+        "can": 336,
+        "of": 344
       },
       "config": {
         "pass": 16,
@@ -1631,13 +1631,13 @@
     "moon": {
       "all": {
         "pass": 1251,
-        "can": 1720,
-        "of": 2151
+        "can": 1721,
+        "of": 2152
       },
       "correctness": {
         "pass": 996,
-        "can": 1412,
-        "of": 1789
+        "can": 1413,
+        "of": 1790
       },
       "efficiency": {
         "pass": 255,
@@ -1671,8 +1671,8 @@
       },
       "outputs": {
         "pass": 206,
-        "can": 333,
-        "of": 343
+        "can": 334,
+        "of": 344
       },
       "config": {
         "pass": 25,
@@ -78265,6 +78265,46 @@
         },
         "moon": {
           "status": "pass"
+        }
+      }
+    },
+    {
+      "id": "outputs/committed-dist-git-puts-back-mid-build-is-not-replayed",
+      "ref": "06o9ln",
+      "category": "outputs",
+      "kind": "correctness",
+      "severity": "critical",
+      "title": "A committed dist that git puts back during a build is not kept as that build’s result",
+      "why": "Some repositories commit their dist. A build shows it as changed, and people clean that up in another terminal with `git checkout dist` or `git stash`, now and then while the build still runs. Git then writes the old dist over the new one. A tool that saves what it finds at the end keeps the old dist as the result of the new source, and serves it on every later run.",
+      "from": [
+        "git"
+      ],
+      "outcomes": {
+        "vx": {
+          "status": "pass"
+        },
+        "turbo": {
+          "status": "fail",
+          "step": 7,
+          "detail": "packages/a/dist/a.txt is \"one\\n\", expected \"two\\n\""
+        },
+        "nx": {
+          "status": "fail",
+          "step": 7,
+          "detail": "packages/a/dist/a.txt is \"one\\n\", expected \"two\\n\""
+        },
+        "vite-task": {
+          "status": "fail",
+          "step": 7,
+          "detail": "packages/a/dist/a.txt is \"one\\n\", expected \"two\\n\""
+        },
+        "nix": {
+          "status": "pass"
+        },
+        "moon": {
+          "status": "fail",
+          "step": 7,
+          "detail": "packages/a/dist/a.txt is \"one\\n\", expected \"two\\n\""
         }
       }
     }

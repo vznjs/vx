@@ -125,4 +125,37 @@ export default [
       { run: 'build', expect: { exit: 0, notRan: ['lib#build', 'web#build'] } },
     ],
   }),
+  defineCase({
+    id: 'outputs/committed-dist-git-puts-back-mid-build-is-not-replayed',
+    category: 'outputs',
+    kind: 'correctness',
+    title: 'A committed dist that git puts back during a build is not kept as that build’s result',
+    why: 'Some repositories commit their dist. A build shows it as changed, and people clean that up in another terminal with `git checkout dist` or `git stash`, now and then while the build still runs. Git then writes the old dist over the new one. A tool that saves what it finds at the end keeps the old dist as the result of the new source, and serves it on every later run.',
+    from: ['git'],
+    workspace: {
+      projects: {
+        a: {
+          tasks: {
+            build: {
+              // The other terminal, at the one moment that matters.
+              command:
+                'mkdir -p dist; rm -f dist/a.txt; cat src/a.txt > dist/a.txt; if [ -f ../../.tidy ]; then git checkout -q -- dist; fi',
+              inputs: ['src/**'],
+              outputs: ['dist/**'],
+            },
+          },
+          files: { 'src/a.txt': 'one\n', 'dist/a.txt': 'one\n' },
+        },
+      },
+    },
+    steps: [
+      { sh: 'git add -f packages/a/dist && git commit -qm dist' },
+      { run: 'build', expect: { exit: 0, files: { 'packages/a/dist/a.txt': 'one\n' } } },
+      { write: { 'packages/a/src/a.txt': 'two\n' } },
+      { sh: 'touch .tidy' },
+      { run: 'build', expect: { exit: 0 } },
+      { sh: 'rm .tidy' },
+      { run: 'build', expect: { exit: 0, files: { 'packages/a/dist/a.txt': 'two\n' } } },
+    ],
+  }),
 ] satisfies Case[]

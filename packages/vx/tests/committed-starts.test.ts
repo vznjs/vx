@@ -369,6 +369,71 @@ it(
 )
 
 it(
+  'a page saved while the command ran, committed and built is still there once the commit is undone',
+  async () => {
+    await adder('', 'if [ -f .type ]; then echo typed > out/page; fi; cat src/a.txt > out/list')
+    build()
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'built')
+    await Bun.write(at('src/a.txt'), 'b\n')
+    await Bun.write(at('.type'), '')
+    build()
+    await rm(at('.type'))
+    git(root, 'commit', '-q', '-a', '-m', 'typed')
+    build()
+    git(root, 'reset', '-q', 'HEAD~1')
+    await Bun.write(at('src/a.txt'), 'c\n')
+    build()
+    expect(await readFile(at('out/page'), 'utf8')).toBe('typed\n')
+  },
+  TIMEOUT,
+)
+
+for (const [does, tidy] of [
+  ['checks it out', 'git checkout -q -- out'],
+  ['resets', 'git reset -q --hard'],
+])
+  it(
+    `a committed output git puts back while the command runs is not saved (${does})`,
+    async () => {
+      // The command stands in for the other terminal.
+      await adder('', `cat src/a.txt > out/list; if [ -f .tidy ]; then ${tidy}; fi`)
+      await Bun.write(at('src/a.txt'), 'b\n')
+      git(root, 'commit', '-q', '-a', '-m', 'b')
+      await Bun.write(at('.tidy'), '')
+      expect(build()).toContain('git put out/list back while it ran')
+      await rm(at('.tidy'))
+      expect(build()).not.toMatch(HIT)
+      expect(await list()).toBe('b')
+      expect(build()).toMatch(HIT)
+    },
+    TIMEOUT,
+  )
+
+it(
+  'a command that adds its own committed output to git is saved',
+  async () => {
+    await adder('', 'rm out/list; cat src/a.txt > out/list; git add out')
+    for (const v of ['b', 'c']) {
+      await Bun.write(at('src/a.txt'), `${v}\n`)
+      build()
+      // Git's version moved with the `add`: a new key, and the same bytes.
+      build()
+      build()
+      expect(build()).toMatch(HIT)
+      expect(await list()).toBe(v)
+    }
+    // Written in place with the bytes git has: git only looked at it.
+    await adder('', 'cat src/a.txt | cut -c1 > out/list; git add out')
+    build()
+    await Bun.write(at('src/a.txt'), 'a more\n')
+    build()
+    expect(build()).toMatch(HIT)
+  },
+  TIMEOUT,
+)
+
+it(
   'a page saved while a dependency builds is kept by the next builds and in no entry',
   async () => {
     await adder()
@@ -514,13 +579,16 @@ it(
       expect(await list()).toBe(`base ${next}`)
       expect(await versions()).toContain(`base\nmine\n${v}\n`)
     }
-    // The last five, however many builds, one of each.
-    for (const v of ['1', '2', '3', '4', '5', '6', '7']) {
+    // The last five, however many builds, one of each. `1` is written over
+    // again after `5`, so `2` is the oldest when `6` comes.
+    for (const v of ['1', '2', '3', '4', '5', '1', '6', 'end']) {
       await Bun.write(at('src/a.txt'), `${v}\n`)
-      build()
+      build('--force')
       build('--force')
     }
-    expect((await versions()).sort()).toEqual(['3', '4', '5', '6', '7'].map((v) => `base\n${v}\n`))
+    expect((await versions()).sort()).toEqual(
+      ['1', '4', '5', '6', 'end'].map((v) => `base\n${v}\n`),
+    )
   },
   TIMEOUT,
 )

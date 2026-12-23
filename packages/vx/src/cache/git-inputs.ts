@@ -1500,6 +1500,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   ): void {
     this.staged = staged
     this.stagedIndex = index
+    this.listedIndex = index
     this.stagedChecked = true
     this.filtered = filtered
   }
@@ -1516,6 +1517,13 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   private staged = new Map<string, string>()
   private stagedIndex: { file: string; stamp: string } | undefined
   private stagedChecked = true
+  private listedIndex: { file: string; stamp: string } | undefined
+
+  /** Whether git wrote its index since the listing, with nothing learned from it (`stagedOids` learns). */
+  indexMoved(): boolean {
+    const { listedIndex } = this
+    return listedIndex !== undefined && indexStampOf(listedIndex.file) !== listedIndex.stamp
+  }
 
   /**
    * What git's index holds for `abs`, where the file held those very bytes at
@@ -3647,7 +3655,7 @@ export async function startGitEnumeration(
     links,
     staged,
     filtered,
-    ...(staged.size > 0 && indexFile !== undefined && stampBefore !== undefined
+    ...(indexFile !== undefined && stampBefore !== undefined
       ? { stagedIndex: { file: indexFile, stamp: stampBefore } }
       : {}),
     flagged: [...flagged],
@@ -3901,6 +3909,59 @@ export function writeIndexBlobs(files: ReadonlyMap<string, string>): void {
     }
     for (const b of blobs) if (!batched.includes(b)) writeIndexBlob(b, filteredBlob(dir, b))
   }
+}
+
+/**
+ * The first of `files` (absolute path → the index OID it had) git itself put
+ * on disk: its index records the inode and ctime of each file it writes, and
+ * a file another program wrote since has others. One it only looked at
+ * (`git status`, `git add`) is recorded the same, so an OID that moved is an
+ * `add` of new bytes, not a checkout.
+ */
+export async function writtenByGit(
+  workspaceRoot: string,
+  files: ReadonlyMap<string, string>,
+): Promise<string | undefined> {
+  const byDir = new Map<string, string[]>()
+  for (const f of files.keys())
+    byDir.set(path.dirname(f), [...(byDir.get(path.dirname(f)) ?? []), f])
+  for (const [dir, group] of byDir) {
+    let out: string
+    try {
+      const proc = Bun.spawn({
+        cmd: [executablePath('git'), 'ls-files', '-s', '-z', '--debug', '--', '.'],
+        env: listingEnv(dir, workspaceRoot),
+        cwd: dir,
+        stdout: 'pipe',
+        stderr: 'ignore',
+      })
+      out = decodeGitZ(await new Response(proc.stdout).bytes()).text
+      if ((await proc.exited) !== 0) continue
+    } catch {
+      // The folder went, or git did: nothing says git wrote them.
+      continue
+    }
+    // `<mode> <oid> 0\t<path>\0  ctime: <s>:<ns>\n  mtime: …\n  dev: <n>\tino: <n>\n …`
+    const held = new Map<string, { oid: string; written: string }>()
+    const entry =
+      /(\d{6}) ([0-9a-f]+) 0\t([^\0]+)\0 +ctime: (\d+):(\d+)\n[^\n]*\n +dev: \d+\tino: (\d+)\n/g
+    for (const [, mode, oid, rel, s, ns, ino] of out.matchAll(entry))
+      if (!rel!.includes('/'))
+        held.set(rel!, { oid: fileIdentity(mode!, oid!), written: `${s}:${ns}:${ino}` })
+    for (const f of group) {
+      const at = held.get(path.basename(f))
+      if (at === undefined || at.oid !== files.get(f)) continue
+      const st = lstatSync(f, { bigint: true, throwIfNoEntry: false })
+      // The index keeps 32 bits of an inode.
+      if (
+        st !== undefined &&
+        at.written ===
+          `${st.ctimeNs / 1_000_000_000n}:${st.ctimeNs % 1_000_000_000n}:${st.ino & 0xffffffffn}`
+      )
+        return f
+    }
+  }
+  return undefined
 }
 
 /** What git's index holds for each of `files` (absolute), in the form of `stagedOid`; one it cannot say is left out. */

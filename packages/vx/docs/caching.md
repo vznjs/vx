@@ -1512,6 +1512,12 @@ that vx wrote over of each such file are kept under
 (`kill -9`, out of memory), what such a file held is kept under
 `.vx/cache/committed/replaced/`, and the next run names it.
 
+When git puts a committed output back while its command runs
+(`git checkout dist`, a stash or a reset in another terminal), the result is
+not saved: git's version is not what these sources make. Git's index tells
+which files git wrote. A command that runs `git add` itself looks the same,
+so the second time in a row for one key is saved.
+
 A directory of this user's that withholds its own write (a task's
 `chmod 555 dist/ro`, which a hit restores too) gets owner write for the
 clean's remove, as a restore's write into it does; the subdirectories the

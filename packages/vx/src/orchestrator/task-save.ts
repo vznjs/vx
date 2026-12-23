@@ -53,7 +53,7 @@ export async function saveVerdict(
   ran: Attempts,
   check: KeyCheck,
 ): Promise<SaveVerdict> {
-  const { args, policy } = m
+  const { args, policy, hash } = m
   const passed = ran.exitCode === 0
   if (passed && policy.save && (policy.deferred || ran.result.outputs?.kind === 'deferred')) {
     const materialize =
@@ -78,7 +78,7 @@ export async function saveVerdict(
     (await upstreamInputsHeld(m, check)) &&
     (await noServerDied(m))
   ) {
-    const own = await m.guard.own()
+    const own = await m.guard.own(hash)
     if (own !== undefined) return { kind: 'save', own }
     // What a dependant reads on disk is not what this pass built from.
     if (m.guard.editedMeanwhile) check.unkeyed = true

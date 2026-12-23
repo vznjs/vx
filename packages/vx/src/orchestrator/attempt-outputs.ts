@@ -24,6 +24,7 @@ import {
   doubtedSinceBoot,
   taskEntryHashes,
   writeIndexBlobs,
+  writtenByGit,
 } from '../cache/index.js'
 import { LINK_MODE, type OutputFileRow, WORKSPACE_OUTPUT_PREFIX } from '../memo/index.js'
 import { OutputsFailed, type TaskOutcome } from '../graph/index.js'
@@ -64,6 +65,7 @@ import {
   settleUnsure,
   type Unsure,
   ownStart,
+  gitWroteAgain,
 } from './committed-notes.js'
 import type { ExecuteArgs } from './execute-task.js'
 import { FoundOutputs } from './found-outputs.js'
@@ -128,7 +130,18 @@ export class OutputGuard {
   // it too: that run saves nothing.
   private committedKept: string[] = []
   /** The committed outputs as the first attempt's command found them, a missing one too, and the edit it started from. */
-  private starts: Map<string, { at: string | undefined; own: OwnStart | undefined }> | undefined
+  private starts:
+    | Map<
+        string,
+        {
+          at: string | undefined
+          own: OwnStart | undefined
+          /** What git's index held for it, and when the file on disk was made. */
+          git?: string | undefined
+          born?: number
+        }
+      >
+    | undefined
   /** A committed file a failed attempt's time changed and no later one wrote: a user's edit, put back. */
   private edited: string | undefined
   /** A committed file changed after the key was taken and before the command. */
@@ -494,7 +507,12 @@ export class OutputGuard {
         noteAt(run.workspaceRoot, abs, st) === undefined
       )
         this.late = abs
-      starts.set(abs, { at: identityOf(st), own })
+      starts.set(abs, {
+        at: identityOf(st),
+        own,
+        git: git.stagedOid(abs) ?? git.cleanAtListing(abs),
+        born: st.birthtimeMs,
+      })
     }
     for (const [base, globs] of [
       [node.projectDir, outputs],
@@ -507,7 +525,7 @@ export class OutputGuard {
       for (const abs of changedNames(git.stagedOids, base + path.sep)) {
         const rel = relPosix(base, abs)
         if (mine(rel) && !not(rel) && heldStat(abs) === undefined)
-          starts.set(abs, { at: undefined, own: undefined })
+          starts.set(abs, { at: undefined, own: undefined, git: git.stagedOid(abs) })
       }
     }
     return starts
@@ -552,7 +570,7 @@ export class OutputGuard {
     }
     noteCommitted(root, wrote, this.args.run.gitFilesCache)
     dropRunning(root, this.args.node.id, starts.keys())
-    if (passed) noteLeftAlone(root, this.args.node.id, left)
+    if (passed) noteLeftAlone(root, this.args.node.id, left, this.args.run.gitFilesCache)
     settleUnsure(this.args, this.asked, (k) => left.includes(relPosix(root, k.abs)))
     this.asked = []
   }
@@ -727,7 +745,7 @@ export class OutputGuard {
    * task saves nothing and runs again. Undefined too for any task whose run
    * removed a committed file its clean left (`committedKept`).
    */
-  async own(): Promise<OwnOutputs | undefined> {
+  async own(key: string): Promise<OwnOutputs | undefined> {
     if (this.late !== undefined)
       return this.unsaved(
         `${relPosix(this.args.run.workspaceRoot, this.late)} was changed after the task's key was taken: that change is kept`,
@@ -736,6 +754,13 @@ export class OutputGuard {
       return this.unsaved(
         `${relPosix(this.args.run.workspaceRoot, this.edited)} was changed while an attempt that failed ran, and no later attempt wrote it: that change is kept`,
       )
+    const back = await this.putBackByGit()
+    if (back !== undefined && !gitWroteAgain(this.args.run.workspaceRoot, this.args.node.id, key)) {
+      this.edited = back
+      return this.unsaved(
+        `git put ${relPosix(this.args.run.workspaceRoot, back)} back while it ran (a checkout, a stash or a reset)`,
+      )
+    }
     const gone = this.committedKept.find((f) => lstatOrAbsent(f) === undefined)
     if (gone !== undefined)
       return this.unsaved(
@@ -781,6 +806,25 @@ export class OutputGuard {
         `it found ${relPosix(this.args.run.workspaceRoot, this.unsure)} under its outputs and left it alone, and no entry tells whose it is (its own, an upstream's that ran here and left it too, or a dependant's): remove it to save`,
       )
     return mine
+  }
+
+  /**
+   * A committed output git wrote over the command's (`git checkout dist` in
+   * another terminal): git's version is not what these sources make. Git
+   * writes a new file, so one the command wrote in place is not git's.
+   */
+  private async putBackByGit(): Promise<string | undefined> {
+    const { run } = this.args
+    if (this.starts === undefined || run.gitFilesCache?.indexMoved() !== true) return undefined
+    const asked = new Map<string, string>()
+    for (const [abs, { at, git, born }] of this.starts) {
+      if (git === undefined) continue
+      const st = heldStat(abs)
+      if (st === undefined || identityOf(st) === at) continue
+      // Zero where the disk keeps no such time.
+      if (st.birthtimeMs === 0 || st.birthtimeMs !== born) asked.set(abs, git)
+    }
+    return asked.size === 0 ? undefined : writtenByGit(run.workspaceRoot, asked)
   }
 
   /** The footer counted it `not saved` and nothing said why; `vx why` reads this line back. */

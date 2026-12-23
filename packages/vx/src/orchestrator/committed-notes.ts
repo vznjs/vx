@@ -175,6 +175,27 @@ function killedRuns(root: string): ReadonlyMap<string, Found & { files: string[]
   return out
 }
 
+/**
+ * Whether git wrote a committed output under `taskId`'s last run for `key` too:
+ * a command that itself runs `git add` looks the same as a checkout beside it,
+ * and refused each time it would never be cached. The first time is noted.
+ */
+export function gitWroteAgain(root: string, taskId: string, key: string): boolean {
+  const file = `${noteOf(root, taskId)}.git`
+  try {
+    if (readFileSync(file, 'utf8') === key) return true
+  } catch {
+    // Never yet.
+  }
+  try {
+    mkdirSync(dirOf(root), { recursive: true })
+    writeFileSync(file, key)
+  } catch {
+    // A tree vx cannot write.
+  }
+  return false
+}
+
 /** The note on `abs`, unmoved since. */
 export function noteAt(root: string, abs: string, st: Stats): Note | undefined {
   const note = read(root, relPosix(root, abs))
@@ -438,7 +459,11 @@ function keepOverwritten(root: string, abs: string, st: Stats): void {
         to = at
         break
       }
-      if (kept.size === st.size && bytesOf(at) === bytes) return
+      if (kept.size === st.size && bytesOf(at) === bytes) {
+        // The newest again: the oldest goes first.
+        to = at
+        break
+      }
       if (kept.ctimeMs < oldest) [to, oldest] = [at, kept.ctimeMs]
     }
     mkdirSync(path.dirname(base), { recursive: true })
@@ -458,16 +483,28 @@ export function leftAlone(root: string, taskId: string): ReadonlySet<string> | u
   }
 }
 
-export function noteLeftAlone(root: string, taskId: string, rels: readonly string[]): void {
+export function noteLeftAlone(
+  root: string,
+  taskId: string,
+  rels: readonly string[],
+  git: GitFilesCache | undefined,
+): void {
   // It started from git's version and was left so: that save was a user's.
   // Nor does a note on other bytes say more; one on these is a task's before it.
+  const users: { abs: string; left: true }[] = []
   for (const rel of rels) {
     const note = read(root, rel)
     if (note === undefined || note.left === true) continue
-    const st = lstatOrAbsent(path.join(root, rel))
-    if (note.unsure !== undefined || st === undefined || note.at !== identityOf(st))
-      rmSync(noteOf(root, rel), { force: true })
+    const abs = path.join(root, rel)
+    const st = lstatOrAbsent(abs)
+    const same = st !== undefined && note.at === identityOf(st)
+    if (note.unsure === undefined && same) continue
+    rmSync(noteOf(root, rel), { force: true })
+    // Committed since: with no note, the entry of the run it was saved in
+    // calls it the task's once that commit is undone.
+    if (same) users.push({ abs, left: true })
   }
+  noteCommitted(root, users, git)
   const file = leftOf(root, taskId)
   const text = JSON.stringify(rels.toSorted())
   try {
