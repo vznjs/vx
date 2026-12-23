@@ -272,3 +272,50 @@ it('two services whose cached tests need each other’s server', async () => {
     await rm(fixture.root, { recursive: true, force: true })
   }
 }, 30_000)
+
+// Held together with a server an uncached task needs, the other one started
+// for a cached test on every run.
+it('a server beside one an uncached seed needs stays off for a cached test', async () => {
+  const fixture = await makeWorkspace('vx-held-seed-')
+  const abort = new AbortController()
+  try {
+    const serve = `exec: { command: 'echo READY; exec sleep 30', persistent: { readyWhen: 'READY' } }, inputs: { files: ['a'] }`
+    await addProject(
+      fixture.root,
+      'db',
+      `export default { tasks: {
+        dev: { ${serve} },
+        seed: { dependsOn: ['dev'], exec: { command: 'true' }, inputs: { files: ['a'] } },
+      } }`,
+    )
+    await addProject(
+      fixture.root,
+      'api',
+      `export default { tasks: { serve: { dependsOn: ['db#seed'], ${serve} } } }`,
+    )
+    await addProject(
+      fixture.root,
+      'tests',
+      `export default { tasks: { e2e: { dependsOn: ['api#serve', 'db#dev'],
+        exec: { command: 'true' }, inputs: { files: ['a'] }, outputs: { files: [] }, cache: true } } }`,
+    )
+    const go = async (): Promise<string[]> => {
+      const r = await run({
+        cwd: fixture.root,
+        tasks: ['e2e'],
+        log: silentLogger(fixture),
+        signal: abort.signal,
+      })
+      expect(r.ok).toBe(true)
+      return r.outcomes.map((o) => `${o.node.id} ${o.status}`).sort()
+    }
+    expect(await go()).toContain('api#serve success')
+    const again = await go()
+    expect(again).toContain('tests#e2e cache-hit')
+    expect(again).toContain('db#seed success')
+    expect(again).not.toContain('api#serve success')
+  } finally {
+    abort.abort()
+    await rm(fixture.root, { recursive: true, force: true })
+  }
+}, 30_000)

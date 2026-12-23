@@ -147,11 +147,21 @@ async function asksThatHit(
       if (idle.has(d) || isGroupTask(nodes.get(d)!))
         (lateOf.get(d) ?? lateOf.set(d, []).get(d)!).push(n)
   }
+  // One an uncached task needs starts whatever the others' tests answer: held
+  // with it, a server beside it was never held.
+  for (const { id } of servers) {
+    const above = new Set([id])
+    for (const a of above)
+      for (const d of lateOf.get(a) ?? []) {
+        if (d.config.exec?.persistent !== undefined || isGroupTask(d)) above.add(d.id)
+        else if (d.config.cache !== true) idle.delete(id)
+      }
+  }
   // Servers of one dependant are held together, or each waits for the other.
   const asks: Ask[] = []
   const seen = new Set<string>()
   for (const { id: first } of servers) {
-    if (seen.has(first)) continue
+    if (seen.has(first) || !idle.has(first)) continue
     const group = [first]
     const late = new Map<string, TaskNode>()
     let holds = true
