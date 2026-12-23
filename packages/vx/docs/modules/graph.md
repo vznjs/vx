@@ -811,7 +811,8 @@ dependants it names join the restore lane, and it is idle when
 beneath it that the same walk passes through; else it dispatches as
 usual (`orchestrator/held-servers.ts` holds every server that walk would
 idle were each remote key a hit, and asks the remote for the keys above
-it).
+it). A demotion above a held server whose answer is still out dispatches
+it at once: the answer waits for the demoted task's end.
 
 A run counts dependents once: the `most-work` baseline is also every
 row's `blocks` (groups count for nothing in either), and the
