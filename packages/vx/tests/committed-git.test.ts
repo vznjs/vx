@@ -5,7 +5,7 @@ import { appendFileSync, existsSync, lstatSync } from 'node:fs'
 import { appendFile, chmod, readdir, readFile, rm, symlink } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it, spyOn } from 'bun:test'
-import { GitFilesCache, populateGitFilesCache } from '../src/cache/git-inputs.js'
+import { GitFilesCache, ofACommit, populateGitFilesCache } from '../src/cache/git-inputs.js'
 import { OutputGuard } from '../src/orchestrator/attempt-outputs.js'
 import { identityOf, noteAt, noteCommitted } from '../src/orchestrator/committed-notes.js'
 import { acquireRunLock } from '../src/orchestrator/run-lock.js'
@@ -985,6 +985,84 @@ it(
     await Bun.write(at('src/a.txt'), 'b\n')
     build()
     expect(await readFile(at('src/pages/a'), 'utf8')).toBe('v2\n')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a committed page deleted by hand leaves the start of the ones that are there',
+  async () => {
+    await adder()
+    build()
+    await rm(at('out/page'))
+    await Bun.write(at('src/a.txt'), 'b\n')
+    build()
+    expect(await list()).toBe('base b')
+    expect(build()).toMatch(HIT)
+    await rm(at('out'), { recursive: true })
+    build()
+    expect(await list()).toBe('base b')
+  },
+  TIMEOUT,
+)
+
+it.each(['', 'git rev-parse HEAD > .git/CHERRY_PICK_HEAD'])(
+  'a command that stages an output some commit holds and writes on is cached (%s)',
+  async (stopped) => {
+    await adder(
+      '',
+      'cat src/a.txt > out/list; git add out/list; echo tail >> out/list; echo done > out/page',
+    )
+    await Bun.write(at('out/list'), 'b\n')
+    git(root, 'commit', '-q', '-am', 'older')
+    await Bun.write(at('out/list'), 'base\n')
+    git(root, 'commit', '-q', '-am', 'newer')
+    await Bun.write(at('src/a.txt'), 'b\n')
+    if (stopped !== '') await Bun.$`sh -c ${stopped}`.cwd(root)
+    // Refused twice, as git may have done it: its start is then its own last bytes.
+    build()
+    build()
+    build()
+    expect(build()).toMatch(HIT)
+  },
+  TIMEOUT,
+)
+
+it('git is asked once which of many staged files some commit holds', async () => {
+  const files = Array.from({ length: 30 }, (_, i) => at(`many/f${i}`))
+  for (const f of files) await Bun.write(f, `${f}\n`)
+  git(root, 'add', '-A')
+  git(root, 'commit', '-q', '-m', 'many')
+  for (const f of files.slice(1)) await Bun.write(f, `new ${f}\n`)
+  git(root, 'add', '-A')
+  const staged = new Map(
+    files.map((f) => [f, git(root, 'rev-parse', `:${path.relative(root, f)}`).trim()]),
+  )
+  const spawned = spyOn(Bun, 'spawnSync')
+  try {
+    expect([...ofACommit(root, staged, Date.now())]).toEqual([files[0]!])
+    expect(spawned.mock.calls.length).toBe(2)
+  } finally {
+    spawned.mockRestore()
+  }
+})
+
+it(
+  'a committed link a retry makes again is saved',
+  async () => {
+    await adder(
+      ', retries: 1',
+      'ln -sfn "$(cat src/a.txt)" out/cur; if [ -f .tfail ]; then rm .tfail; exit 1; fi',
+    )
+    await rm(at('out/cur'), { force: true })
+    await symlink('x', at('out/cur'))
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'link')
+    build()
+    await Bun.write(at('src/a.txt'), 'b\n')
+    await Bun.write(at('.tfail'), '')
+    expect(build()).not.toContain('not saved')
+    expect(build()).toMatch(HIT)
   },
   TIMEOUT,
 )

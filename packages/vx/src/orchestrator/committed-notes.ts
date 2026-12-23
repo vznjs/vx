@@ -508,19 +508,24 @@ function copyAs(from: string, to: string): void {
   chmodSync(to, st.mode & 0o7777)
 }
 
-/** How long `flush` may take in all: a codemod over 3,000 committed files waited for seconds. */
+/** How long `flush` may take in a row: a codemod over 3,000 committed files waited for seconds. */
 const FLUSH_MS = 200
+const ROW_MS = 1000
 let flushedMs = 0
+let flushedAt = 0
 
 function flush(file: string): void {
-  if (flushedMs > FLUSH_MS) return
   const from = performance.now()
+  // A watch goes on for days: each of its runs may flush.
+  if (from - flushedAt > ROW_MS) flushedMs = 0
+  if (flushedMs > FLUSH_MS) return
   const fd = openSync(file, 'r')
   try {
     fsyncSync(fd)
   } finally {
     closeSync(fd)
-    flushedMs += performance.now() - from
+    flushedAt = performance.now()
+    flushedMs += flushedAt - from
   }
 }
 

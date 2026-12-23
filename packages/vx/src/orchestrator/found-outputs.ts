@@ -15,6 +15,7 @@ import {
   readlinkSync,
   rmSync,
   symlinkSync,
+  lutimesSync,
   utimesSync,
 } from 'node:fs'
 import path from 'node:path'
@@ -107,8 +108,10 @@ export class FoundOutputs {
       if (kept !== undefined) copyFileSync(f, kept, constants.COPYFILE_FICLONE)
       rmSync(f, { recursive: true, force: true })
       mkdirSync(path.dirname(f), { recursive: true })
-      if (copy.link !== undefined) symlinkSync(copy.link, f)
-      else {
+      if (copy.link !== undefined) {
+        symlinkSync(copy.link, f)
+        lutimesSync(f, copy.atime, copy.mtime)
+      } else {
         copyFileSync(copy.at!, f, constants.COPYFILE_FICLONE)
         chmodSync(f, copy.mode & 0o7777)
         utimesSync(f, copy.atime, copy.mtime)

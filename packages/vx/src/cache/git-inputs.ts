@@ -4447,6 +4447,7 @@ export function broughtByGit(
   was: ReadonlyMap<string, string>,
   found: readonly string[],
   moved: (abs: string, oid: string | undefined) => boolean,
+  sinceMs: number,
 ): string[] {
   const ask = (...args: string[]): string | undefined => {
     const proc = Bun.spawnSync({
@@ -4466,46 +4467,74 @@ export function broughtByGit(
   const staged = new Map<string, string>()
   const fields = changes.split('\0')
   for (let i = 0; i + 1 < fields.length; i += 2) staged.set(fields[i + 1]!, fields[i]!)
-  return [...was.keys(), ...found].filter((abs) => {
+  const files = [...was.keys(), ...found]
+  const anew = new Map<string, string>()
+  for (const abs of files) {
     const rel = relPosix(workspaceRoot, abs)
     const oid = oids.get(rel)
-    if (staged.has(rel))
-      return (
-        staged.get(rel) === 'U' ||
-        // A merge stopped elsewhere, or a page of another branch.
-        (oid !== undefined && oid !== was.get(abs) && ofACommit(abs, oid.replace(/^.*:/, '')))
-      )
+    if (staged.has(rel) && staged.get(rel) !== 'U' && oid !== undefined && oid !== was.get(abs))
+      anew.set(abs, oid)
+  }
+  // A merge stopped elsewhere, or a page of another branch.
+  const theirs = ofACommit(workspaceRoot, anew, sinceMs)
+  return files.filter((abs) => {
+    const rel = relPosix(workspaceRoot, abs)
+    const oid = oids.get(rel)
+    if (staged.has(rel)) return staged.get(rel) === 'U' || theirs.has(abs)
     if (oid === was.get(abs) || !moved(abs, oid)) return false
     return ![...gitlinks].some((g) => rel.startsWith(`${g}/`))
   })
 }
 
 /**
- * Whether the staged version `oid` of `abs` is of a commit, not of a `git add`:
- * one of any branch holds it, or a merge, rebase or cherry-pick is under way.
+ * The ones of `staged` (absolute path → the version staged) that a commit holds
+ * or a merge brought, not a `git add`: one of any branch has it, or a merge,
+ * rebase or cherry-pick stopped since `sinceMs`. Asked of git once a repository.
  */
-export function ofACommit(abs: string, oid: string): boolean {
-  const dir = path.dirname(abs)
-  const ask = (...args: string[]): string => {
-    const proc = Bun.spawnSync({
-      cmd: [executablePath('git'), ...args],
-      env: listingEnv(dir, dir),
-      cwd: dir,
-      stdout: 'pipe',
-      stderr: 'ignore',
-    })
-    return proc.exitCode === 0 ? proc.stdout.toString().trim() : ''
-  }
-  const gitDir = ask('rev-parse', '--absolute-git-dir')
-  if (
-    gitDir !== '' &&
-    ['MERGE_HEAD', 'REBASE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD'].some((f) =>
-      existsSync(path.join(gitDir, f)),
+export function ofACommit(
+  workspaceRoot: string,
+  staged: ReadonlyMap<string, string>,
+  sinceMs: number,
+): Set<string> {
+  const out = new Set<string>()
+  for (const [dir, group] of byRepo(workspaceRoot, staged.keys())) {
+    const ask = (cmd: string[]): string => {
+      const proc = Bun.spawnSync({
+        cmd,
+        env: listingEnv(dir, workspaceRoot),
+        cwd: dir,
+        stdout: 'pipe',
+        stderr: 'ignore',
+      })
+      return proc.exitCode === 0 ? decodeGitZ(proc.stdout).text : ''
+    }
+    const gitDir = ask([executablePath('git'), 'rev-parse', '--absolute-git-dir']).trimEnd()
+    const stopped = ['MERGE_HEAD', 'REBASE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD'].some(
+      (f) => (lstatOrAbsent(path.join(gitDir, f))?.mtimeMs ?? 0) >= Math.floor(sinceMs),
     )
-  )
-    return true
-  const file = path.basename(abs)
-  return ask('log', '--all', '-1', '--format=%H', `--find-object=${oid}`, '--', file) !== ''
+    if (gitDir !== '' && stopped) {
+      for (const abs of group) out.add(abs)
+      continue
+    }
+    const oidOf = new Map(group.map((abs) => [abs, staged.get(abs)!.replace(/^.*:/, '')]))
+    // `:<mode> <mode> <oid> <oid> <status>\0<path>\0`
+    const fields = ask(
+      gitOf(
+        dir,
+        group,
+        ...['log', '--all', '--format=', '--raw', '--no-abbrev', '--no-renames', '--relative'],
+        ...['-z', ...[...new Set(oidOf.values())].map((oid) => `--find-object=${oid}`)],
+      ),
+    ).split('\0')
+    const held = new Set<string>()
+    for (let i = 0; i + 1 < fields.length; i++) {
+      const at = /:\d+ \d+ ([0-9a-f]+) ([0-9a-f]+) [A-Z]\d*$/.exec(fields[i]!)
+      if (at === null) continue
+      held.add(`${at[1]!} ${fields[i + 1]!}`).add(`${at[2]!} ${fields[i + 1]!}`)
+    }
+    for (const [abs, oid] of oidOf) if (held.has(`${oid} ${relPosix(dir, abs)}`)) out.add(abs)
+  }
+  return out
 }
 
 /** The ones of `files` (absolute) whose version in git's index is in no commit checked out: a `git add` put it there. */

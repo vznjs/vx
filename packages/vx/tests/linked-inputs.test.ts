@@ -127,6 +127,24 @@ describe('a symlinked input keys what it points to', () => {
     TIMEOUT,
   )
 
+  it(
+    'a link that loops fails no task, and the lock of an editor beside the inputs moves no key',
+    async () => {
+      await project(
+        'src/a.txt',
+        `inputs: { files: ['src/**/*.txt'] }, outputs: { files: ['out.txt'] }, cache: true,`,
+      )
+      await writeFile(path.join(app, 'src', 'a.txt'), 'V1\n')
+      await symlink('loop', path.join(app, 'src', 'loop'))
+      await symlink('a.txt/x', path.join(app, 'src', 'through'))
+      commit('fixture')
+      expect(statusOf(await build()), said.join('')).toBe('success')
+      await symlink('me@host.1', path.join(app, 'src', 'lock'))
+      expect(statusOf(await build()), said.join('')).toBe('cache-hit')
+    },
+    TIMEOUT,
+  )
+
   // 2026-10-28: a link BELOW a glob's fixed prefix was missed the same way.
   // `src/**/*.txt` over `src/v -> shared` and `**/*.txt` over `lib -> more`
   // matched the link's name against the pattern, which it does not match,

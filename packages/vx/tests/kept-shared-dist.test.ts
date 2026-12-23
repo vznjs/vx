@@ -506,3 +506,21 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a page its build removes from a folder laid back whole is no hit for who has it',
+  async () => {
+    await setUp(`{ build: ${task('js', "inputs: { files: ['src/**'] },")} }`)
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    await run()
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'dist')
+    await unlink(path.join(app, 'src/two'))
+    await rm(path.join(app, 'dist'), { recursive: true })
+    await run()
+    gitIn(root)('checkout', '-q', '--', 'packages/app/dist')
+    await run()
+    expect(dist()).toEqual(['one.js'])
+  },
+  TIMEOUT,
+)

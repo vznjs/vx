@@ -207,6 +207,10 @@ export class OutputGuard {
   private readonly gone = new Set<string>()
   /** The ones that went with their whole folder or by this task's last pass, laid back as the command starts. */
   private readonly putBack = new Set<string>()
+  /** The ones of them the last pass removed: keyed so, one more removal is saved. */
+  private readonly removedBefore = new Set<string>()
+  /** The ones of `moved` that are staged: the command may have done it. */
+  private staged: ReadonlySet<string> = new Set()
   private deleted: string | undefined
   /** Copies made before the first attempt, unsaid (`Note.unsure`). */
   private asked: Unsure[] = []
@@ -551,11 +555,12 @@ export class OutputGuard {
           ? []
           : wipedFolders(run.gitFilesCache, config, projectDir, root)
       for (const abs of held.keys())
-        if (heldStat(abs) === undefined)
-          (wiped.some((dir) => abs.startsWith(dir + path.sep)) || removedLast(root, taskId, abs)
-            ? this.putBack
-            : this.gone
-          ).add(abs)
+        if (heldStat(abs) === undefined) {
+          const before = removedLast(root, taskId, abs)
+          if (before) this.removedBefore.add(abs)
+          const whole = before || wiped.some((dir) => abs.startsWith(dir + path.sep))
+          ;(whole ? this.putBack : this.gone).add(abs)
+        }
     }
     const git = run.gitFilesCache
     if (attempt > 1) {
@@ -872,6 +877,7 @@ export class OutputGuard {
         this.headMoved() ||
         (was.has(abs) &&
           (oid === undefined || alone?.has(relPosix(run.workspaceRoot, abs)) === true)),
+      run.runStartedAtMs,
     )[0]
     if (brought !== undefined) return brought
     // A user's edit thrown away (`git checkout -- <file>`): the retry would lay it back.
@@ -1057,7 +1063,14 @@ export class OutputGuard {
       return this.unsaved(
         `${relPosix(this.args.run.workspaceRoot, this.edited)} was changed while an attempt that failed ran, and no later attempt wrote it: that change is kept`,
       )
-    if (this.moved !== undefined)
+    if (
+      this.moved !== undefined &&
+      // A command that itself stages bytes an old commit holds, as `commandAdds`.
+      !(
+        this.staged.has(this.moved) &&
+        gitWroteAgain(this.args.run.workspaceRoot, this.args.node.id, key)
+      )
+    )
       return this.unsaved(
         `git changed ${relPosix(this.args.run.workspaceRoot, this.moved)} while it ran (a pull, a checkout or a stash)`,
       )
@@ -1073,7 +1086,7 @@ export class OutputGuard {
     // A task that keeps its outputs whole has no such list, only what it found.
     const found = [...(this.starts ?? [])].filter(([, { at }]) => at !== undefined).map(([f]) => f)
     const gone = [...this.committedKept, ...found].find(
-      (f) => lstatOrAbsent(f) === undefined && !this.putBack.has(f),
+      (f) => lstatOrAbsent(f) === undefined && !this.removedBefore.has(f),
     )
     if (gone !== undefined)
       return this.unsaved(
@@ -1154,7 +1167,13 @@ export class OutputGuard {
     const brought =
       since.length === 0
         ? []
-        : broughtByGit(run.workspaceRoot, new Map(), since, () => this.headMoved())
+        : broughtByGit(
+            run.workspaceRoot,
+            new Map(),
+            since,
+            () => this.headMoved(),
+            run.runStartedAtMs,
+          )
     for (const abs of brought) asked.set(abs, undefined)
     return asked.size === 0 ? undefined : writtenByGit(run.workspaceRoot, asked)
   }
@@ -1200,9 +1219,16 @@ export class OutputGuard {
     }
     // Staged by the command, which wrote on after it, not taken from another
     // branch (`git checkout branch -- file`) nor merged by a pull.
-    if (added.size > 0)
-      for (const abs of stagedOnly(run.workspaceRoot, added.keys()))
-        if (!ofACommit(abs, added.get(abs)!)) out.delete(abs)
+    if (added.size > 0) {
+      const staged = stagedOnly(run.workspaceRoot, added.keys())
+      const theirs = ofACommit(
+        run.workspaceRoot,
+        new Map([...staged].map((abs) => [abs, added.get(abs)!])),
+        run.runStartedAtMs,
+      )
+      for (const abs of staged) if (!theirs.has(abs)) out.delete(abs)
+    }
+    if (out.size > 0) this.staged = stagedOnly(run.workspaceRoot, out)
     return out
   }
 
