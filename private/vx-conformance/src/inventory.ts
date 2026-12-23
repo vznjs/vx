@@ -1111,6 +1111,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
   ],
   internal: [
     'config-imports-shared',
+    'older-vx-beside-run',
     'origin-wait',
     'workspace-config-holes',
     'git-calls-flat',
@@ -1480,6 +1481,7 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'upstream-input-scale',
     'upstream-input-window-race',
     'upstream-output-gone-before-save',
+    'upstream-output-looks',
     'upstream-output-moved',
     'user-error-classify',
     'util-hash',
