@@ -774,6 +774,25 @@ describe('input overlaps stay near-linear over a shared input', () => {
   }, 120_000)
 })
 
+// One record per glob, reader and field: the second writer was never looked at.
+it('of two tasks with one output glob, the one a reader does not wait for is refused, in either order', () => {
+  const build = task(['src/**'], ['dist/**'])
+  const types = task(['src/**'], ['dist/**'], { dependsOn: ['build'] })
+  const test = task(['dist/**'], [], {
+    dependsOn: ['build'],
+    inputs: { files: ['dist/**'], tasks: [] },
+  })
+  const off = { exclusiveOutputs: false }
+  for (const tasks of [
+    { types, build, test },
+    { build, types, test },
+  ])
+    expect(refusal(app(tasks), off)).toMatch(/^app#test reads "dist\/\*\*".*app#types/s)
+  // CONTROL: a reader that waits for both.
+  const waits = { ...test, dependsOn: ['build', 'types'] }
+  expect(refusal(app({ build, types, test: waits }), off)).toBeNull()
+})
+
 describe('a task whose own outputs take back an input entry whole is always refused', () => {
   const off = { exclusiveOutputs: false }
   const said = (glob: string, field = 'files') =>

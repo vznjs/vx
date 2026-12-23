@@ -2733,9 +2733,9 @@ function readsOutputs(
   )) {
     const rooted =
       writer.anchor === undefined || writer.anchor === '' ? go : `${writer.anchor}/${go}`
-    // One record a reader and field; of a shared list, one a writer too: the
-    // first writer may be a reader itself.
-    const who = `${field}\0${reader.node.id}${readers.length > 1 ? `\0${writer.node.id}` : ''}`
+    // One record a reader, field and writer: of two tasks with this same output,
+    // the reader may depend on the first alone, or be it.
+    const who = `${field}\0${reader.node.id}\0${writer.node.id}`
     let by = found.get(rooted)
     if (by?.has(who) === true) continue
     // The part of the output in the reader's folder: `*/src/gen` is the reader's
