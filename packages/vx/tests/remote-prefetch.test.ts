@@ -345,6 +345,39 @@ describe('startRemotePrefetch', () => {
     TIMEOUT,
   )
 
+  it(
+    'a remote that never answers holds the tasks waiting on early hits for run.pluginTimeout only',
+    async () => {
+      await addProject(root, 'p0', {
+        files: { 'src/in.txt': 'x' },
+        config: CACHED('echo built > out.txt', `{ files: ['out.txt'] }`),
+      })
+      const before = process.env['VX_RUN_PLUGIN_TIMEOUT']
+      process.env['VX_RUN_PLUGIN_TIMEOUT'] = '50ms'
+      try {
+        // The remote answers only once the tasks were told: without the bound, never.
+        const told = Promise.withResolvers<null>()
+        const early: number[] = []
+        await prefetchWith(4, undefined, (a) => ({
+          ...a,
+          cache: new Proxy(a.cache, {
+            get: (t, prop, r) =>
+              prop === 'remoteHasMany' ? () => told.promise : (Reflect.get(t, prop, r) as unknown),
+          }),
+          earlyHeld: (hits) => {
+            early.push(hits.length)
+            told.resolve(null)
+          },
+        }))
+        expect(early[0]).toBe(0)
+      } finally {
+        if (before === undefined) delete process.env['VX_RUN_PLUGIN_TIMEOUT']
+        else process.env['VX_RUN_PLUGIN_TIMEOUT'] = before
+      }
+    },
+    TIMEOUT,
+  )
+
   // Main f71b377 (2026-10-23): the remote answered no batch query, so demand
   // heard of no hit: 15 workers were asked for 116 tasks, 107 restored, and
   // small#1 joined to nothing. With demand waiting, each key is asked on its

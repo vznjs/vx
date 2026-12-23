@@ -20,7 +20,7 @@
 // layer that implements neither still prefetches, per-hash.
 
 import type { TaskNode } from '../graph/index.js'
-import { maskedCommand } from '../util/index.js'
+import { afterRunTime, maskedCommand, teardownTimeoutMs } from '../util/index.js'
 import type { CacheLayer, GitFilesCache } from '../cache/index.js'
 import { earlyHashCache, type HashCache } from './task-hash.js'
 import { deriveStableKeys, earlyKeysLate, lateAbove, type StableKey } from './stable-keys.js'
@@ -121,6 +121,16 @@ async function runPrefetch(args: PrefetchArgs): Promise<void> {
   void args.ended?.then(() => (ended = true))
   const first = fetchKeys(args, sure)
   const late = earlyKeysLate(args.nodes, args.workspaceRoot)
+  // A task waits on `earlyHeld`: a remote that never answers holds it as long
+  // as it holds a `get`, not for the plugin's own bound (60 s in all).
+  const bounded = async (answer: Promise<Answer>): Promise<void> => {
+    const ms = teardownTimeoutMs()
+    if (ms === 0) return
+    const timer = afterRunTime(ms, () => args.earlyHeld?.([]))
+    await answer
+    timer.clear()
+  }
+  void bounded(first.answer)
   const answer = await first.answer
   const missed = answer.complete ? sure.filter((k) => !answer.held.has(k.hash)) : []
   // Keys whose probes are asked again once their writers ran: fetched ahead,
@@ -142,6 +152,7 @@ async function runPrefetch(args: PrefetchArgs): Promise<void> {
     )
   }
   const second = fetchKeys(args, early)
+  void bounded(second.answer)
   const there = (await second.answer).held
   const earlyHits = early.filter((k) => there.has(k.hash))
   args.earlyHeld?.(earlyHits)
