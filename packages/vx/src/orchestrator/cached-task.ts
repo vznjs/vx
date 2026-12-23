@@ -411,7 +411,7 @@ async function runMiss(
     throw err
   }
   m.guard.dropFound()
-  m.guard.noteLeft('exitCode' in ran && ran.exitCode === 0)
+  await m.guard.noteLeft('exitCode' in ran && ran.exitCode === 0)
   noteEnded(args)
   if ('outcome' in ran) return ran.outcome
   // A failure saves no entry: its key's rows are kept as an uncached task's,

@@ -437,6 +437,45 @@ it(
 )
 
 it(
+  'an edit not committed, saved again while an attempt fails, is there after the retry',
+  async () => {
+    await adder(
+      ', retries: 1',
+      'cat src/a.txt > out/list; if [ -f .type ]; then rm .type; echo more >> out/page; exit 1; fi',
+    )
+    await Bun.write(at('out/page'), 'edit\n')
+    build()
+    await Bun.write(at('src/a.txt'), 'b\n')
+    await Bun.write(at('.type'), '')
+    build()
+    expect(await readFile(at('out/page'), 'utf8')).toBe('edit\nmore\n')
+    expect(await list()).toBe('b')
+  },
+  TIMEOUT,
+)
+
+it(
+  'files linked aside while a command runs, as a sandbox does, are still ones it leaves alone',
+  async () => {
+    await adder(
+      '',
+      'ln out/page .tp; rm .tp; cat src/a.txt > out/list; if [ -f .type ]; then echo typed >> out/page; fi',
+    )
+    build()
+    await Bun.write(at('src/a.txt'), 'b\n')
+    await Bun.write(at('.type'), '')
+    build()
+    await rm(at('.type'))
+    await Bun.write(at('src/a.txt'), 'c\n')
+    expect(build()).toContain('.vx/cache/committed/replaced/out/page')
+    expect(await readFile(at('.vx/cache/committed/replaced/out/page'), 'utf8')).toBe(
+      'page\ntyped\n',
+    )
+  },
+  TIMEOUT,
+)
+
+it(
   'a file only the command writes is not kept aside at each change and undo',
   async () => {
     await adder('', 'cat src/a.txt > out/list')

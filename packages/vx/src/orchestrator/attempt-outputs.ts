@@ -70,7 +70,7 @@ import {
   keepOverwritten,
 } from './committed-notes.js'
 import type { ExecuteArgs } from './execute-task.js'
-import { FoundOutputs } from './found-outputs.js'
+import { FoundOutputs, renamed } from './found-outputs.js'
 import {
   entriesHold,
   heldAbove,
@@ -137,6 +137,7 @@ export class OutputGuard {
         string,
         {
           at: string | undefined
+          was?: OutputStamp
           own: OwnStart | undefined
           /** What git's index held for it, and when the file on disk was made. */
           git?: string | undefined
@@ -487,6 +488,7 @@ export class OutputGuard {
       else if (mayWrite(abs)) layStart(root, abs)
     }
     writeIndexBlobs(blobs, mayWrite)
+    if (attempt > 1) this.found.laidAgain(held.keys())
     return saved
   }
 
@@ -531,6 +533,7 @@ export class OutputGuard {
         this.late = abs
       starts.set(abs, {
         at: identityOf(st),
+        was: st,
         own,
         git: git.stagedOid(abs) ?? git.cleanAtListing(abs),
         born: st.birthtimeMs,
@@ -558,14 +561,15 @@ export class OutputGuard {
    * since the first one started are the task's. One this task's last pass
    * left alone may be a user's save instead (`Note.unsure`).
    */
-  noteLeft(passed: boolean): void {
+  async noteLeft(passed: boolean): Promise<void> {
     const { starts } = this
     if (starts === undefined || starts.size === 0) return
     const root = this.args.run.workspaceRoot
     const before = leftAlone(root, this.args.node.id)
     const left: string[] = []
     const wrote: Parameters<typeof noteCommitted>[1][number][] = []
-    for (const [abs, { at, own }] of starts) {
+    const { memo } = this.args.run.cache
+    for (const [abs, { at, was, own, git }] of starts) {
       const st = heldStat(abs)
       if (st === undefined) continue
       // Put back before a retry, it is as the task found it.
@@ -577,7 +581,9 @@ export class OutputGuard {
       ].find((m) => m?.has(abs) === true)
       if (
         at === identityOf(st) ||
-        (back !== undefined && identityOf(back.get(abs)!) === identityOf(st))
+        (back !== undefined && identityOf(back.get(abs)!) === identityOf(st)) ||
+        ([was, back?.get(abs)].some((s) => s !== undefined && renamed(s, st)) &&
+          (await memo.hashFile(abs).catch(() => null)) === (own?.id ?? git))
       ) {
         left.push(relPosix(root, abs))
         if (this.gone.has(abs)) {
