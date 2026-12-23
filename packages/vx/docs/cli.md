@@ -2097,8 +2097,8 @@ On a stop signal:
 - A SIGINT or SIGHUP vx was started with ignored (a script's
   `vx run build &`, `nohup`) stays ignored.
 - With `CI` set, vx also stops, as on a SIGTERM, when the shell of its step
-  is gone: GitHub signals that shell alone when a job is cancelled or times
-  out. A dev server, or a step's `vx run … &`, goes on for the steps after it.
+  is gone: GitHub signals that shell alone on a cancel or a timeout.
+- A dev server, or a step's `vx run … &`, goes on for the steps after it.
 
 Ctrl-C and Ctrl-Z:
 

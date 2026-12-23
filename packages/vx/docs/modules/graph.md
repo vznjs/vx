@@ -671,6 +671,8 @@ export interface ScheduleOptions {
   settledOf?: (outcome: TaskOutcome) => Promise<Partial<TaskOutcome> | void> | undefined
   /** Told of the next ready tasks while no slot is free, once each: their keys are taken while they wait. */
   prepare?: (node: TaskNode, upstream: TaskOutcome[]) => void
+  /** Handed the run's `lend`: a task waiting for a download gives its slot to another meanwhile. */
+  lends?: (lend: (id: string, download: Promise<unknown>) => Promise<void>) => void
   /** True for an outcome whose dependents need nothing of what it still owes. */
   trails?: (outcome: TaskOutcome) => boolean
   /** The outcome of an exec-tier task settled in place, or undefined to dispatch it. */

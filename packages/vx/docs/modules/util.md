@@ -2263,6 +2263,8 @@ export async function checkIgnore(
   paths: readonly string[],
   tracked?: () => Promise<Iterable<string> | null>,
 ): Promise<Set<string> | null>
+/** The `.gitignore` rule that ignores `at` in `checkIgnoreSync`'s answer. */
+export const gitignoreRuleOf: (answer: ReadonlySet<string>, at: string) => string | undefined
 export function checkIgnoreSync(
   cwd: string,
   paths: readonly string[],
