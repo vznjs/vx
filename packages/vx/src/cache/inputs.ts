@@ -562,7 +562,8 @@ const STANDING_DIRS = 200
  * since: then git would list the same. Undefined: ask git. A name moves its
  * folder's ctime, so an unmoved folder holds what it held; a moved one is read,
  * and stands when it holds its listed names and none but ignored ones beside
- * them. An uncached step before each package's build had git asked once per
+ * them. Below one that arrived whole (`mv new src/icons`) every folder is read:
+ * a rename leaves their times. An uncached step before each package's build had git asked once per
  * package on every run.
  */
 function standingListing(
@@ -577,20 +578,37 @@ function standingListing(
   let names: Map<string, Set<string>> | undefined
   const ignored = (rel: string): boolean =>
     cache!.underIgnoredOutput(relPosix(cache!.top!, base + rel)) || cache!.knownIgnored(base + rel)
+  const pathOf = (rel: string): string => (rel === '' ? dir : base + rel)
+  const isMoved = (rel: string): boolean => {
+    const st = lstatOrAbsent(pathOf(rel))
+    return st === undefined || !before(st.ctimeMs, last.atMs)
+  }
+  const arrivals = new Map<string, boolean>([['', false]])
+  const arrived = (rel: string): boolean => {
+    let is = arrivals.get(rel)
+    if (is === undefined) {
+      const slash = rel.lastIndexOf('/')
+      const parent = slash < 0 ? '' : rel.slice(0, slash)
+      is = arrived(parent) || (isMoved(rel) && isMoved(parent))
+      arrivals.set(rel, is)
+    }
+    return is
+  }
   const stack = [...known]
   try {
     for (let seen = 0; stack.length > 0; seen++) {
       if (seen > STANDING_DIRS) return undefined
       const rel = stack.pop()!
-      const abs = rel === '' ? dir : base + rel
+      const abs = pathOf(rel)
       const listed = known.has(rel)
       const st = lstatOrAbsent(abs)
       if (st?.isDirectory() !== true) return undefined
       // A repository below: its own index names its files.
       if (rel !== '' && lstatOrAbsent(`${abs}/.git`) !== undefined) return undefined
       const rules = lstatOrAbsent(`${abs}/.gitignore`)
-      if (rules !== undefined && !before(rules.ctimeMs, last.atMs)) return undefined
-      const moved = !before(st.ctimeMs, last.atMs)
+      const came = arrived(rel)
+      if (rules !== undefined && (came || !before(rules.ctimeMs, last.atMs))) return undefined
+      const moved = came || !before(st.ctimeMs, last.atMs)
       // Its own rules hid it, and are gone.
       if (moved && rules === undefined && cache!.namedIgnored(`${abs}/.gitignore`)) return undefined
       const entries = moved ? readdirSync(abs, { withFileTypes: true }) : subdirsOf(abs, st.ctimeMs)

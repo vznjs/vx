@@ -24,6 +24,15 @@ beforeEach(async () => {
       'src/deep/c.js': 'hidden',
       'gen/out.ts': 'made',
       'logs/x.log': 'x',
+      ...Object.fromEntries(
+        ['src', 'ruled'].flatMap((d) => [
+          [`gen/${d}/a.ts`, 'a'],
+          [`gen/${d}/deep/b.ts`, 'b'],
+        ]),
+      ),
+      'gen/src/deep/.gitignore': '*.js\n',
+      'gen/src/deep/new.ts': 'new',
+      'gen/ruled/deep/.gitignore': 'b.ts\n',
     },
   })
   gitInitCommit(root)
@@ -86,6 +95,14 @@ it.each<[string, () => unknown]>([
   ['added a file', () => writeFile(at('src/new.ts'), '')],
   ['added one where only ignored files were', () => writeFile(at('logs/new.ts'), '')],
   ['added a folder', () => mkdir(at('more')).then(() => writeFile(at('more/n.ts'), ''))],
+  [
+    'moved a folder made before into place, its new file a folder deeper',
+    () => rm(at('src'), { recursive: true }).then(() => rename(at('gen/src'), at('src'))),
+  ],
+  [
+    'moved one into place whose own rules hide a file',
+    () => rm(at('src'), { recursive: true }).then(() => rename(at('gen/ruled'), at('src'))),
+  ],
   ['removed a file', () => rm(at('src/deep/b.ts'))],
   ['renamed one', () => rename(at('src/a.ts'), at('src/z.ts'))],
   [
