@@ -115,7 +115,7 @@ interface Answer {
 
 async function runPrefetch(args: PrefetchArgs): Promise<void> {
   const keysAt = performance.now()
-  const sure = await deriveStableKeys(args)
+  const sure = await deriveStableKeys({ ...args, fetchOnly: true })
   span(args.spans, 'stable keys', keysAt, { keys: sure.length })
   let ended = false
   void args.ended?.then(() => (ended = true))
@@ -140,6 +140,7 @@ async function runPrefetch(args: PrefetchArgs): Promise<void> {
     const known = new Set(sure.map((k) => k.node.id))
     early = await deriveStableKeys({
       ...args,
+      fetchOnly: true,
       hashCache: earlyHashCache(args.hashCache),
       late: lateAbove(
         args.nodes,

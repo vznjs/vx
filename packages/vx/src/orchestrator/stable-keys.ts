@@ -79,6 +79,11 @@ export interface DeriveStableKeysArgs {
    * be trusted for a hit only (`earlyKeysLate`).
    */
   late?: ReadonlySet<string>
+  /**
+   * Keys to fetch under, not to restore ahead: a task that writes inside
+   * another's outputs counts too. Its key reads none of them.
+   */
+  fetchOnly?: boolean
   /** Tasks whose probes are answered for each alone (`ComputeHashArgs.probesAfterWrites`). */
   probesAfterWrites?: ReadonlySet<string>
 }
@@ -483,6 +488,7 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
                 unfolded === undefined ? wide : wide === undefined ? unfolded : wide.or(unfolded),
               outputsOf,
               readableOf,
+              fetchOnly: args.fetchOnly,
             },
           ))
       )
@@ -512,6 +518,7 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
           wide: unfolded === undefined ? wide : wide === undefined ? unfolded : wide.or(unfolded),
           outputsOf,
           readableOf,
+          fetchOnly: args.fetchOnly,
         },
       )
     if (unstable) unstableById.add(id)
@@ -947,6 +954,8 @@ export function dependsOnSiblingOutputs(
     outputsOf: ReadonlyMap<string, readonly string[]>
     /** The same less what git ignores whole: no key reads those. */
     readableOf?: ReadonlyMap<string, readonly string[]>
+    /** `DeriveStableKeysArgs.fetchOnly`. */
+    fetchOnly?: boolean | undefined
   },
 ): boolean {
   const declared = node.config.inputs
@@ -972,7 +981,7 @@ export function dependsOnSiblingOutputs(
     // docs/design/overlapping-outputs-2026-09.md). `outputsOf` holds this
     // task's own globs; set them aside once.
     const own = node.config.outputs?.files ?? []
-    if (own.length > 0) {
+    if (own.length > 0 && sameProject.fetchOnly !== true) {
       const others = [...outputs]
       for (const g of own) {
         const i = others.indexOf(g)

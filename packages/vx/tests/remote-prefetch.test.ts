@@ -142,6 +142,34 @@ describe('startRemotePrefetch', () => {
   )
 
   it(
+    'pulls a task that writes inside the dist of another, and those above it',
+    async () => {
+      // Left to its own turn, each layer of packages waited for one answer.
+      for (const [name, deps] of [
+        ['a', ''],
+        ['b', `, 'a#build'`],
+      ] as const)
+        await addProject(root, name, {
+          files: { 'src/in.txt': name },
+          config: `export default { tasks: {
+            types: { exec: { command: 'mkdir -p dist/types; echo t > dist/types/t' }, cache: true,
+              inputs: { files: ['src/**'] }, outputs: { files: ['dist/types/**'] } },
+            build: { dependsOn: ['types'${deps}], exec: { command: 'mkdir -p dist; echo b > dist/b' }, cache: true,
+              inputs: { files: ['src/**'] }, outputs: { files: ['dist/**', '!dist/types/**'] } },
+          } }`,
+        })
+      const { rec } = await prefetchWith(4)
+      expect(rec.prefetched.map(([, ctx]) => ctx?.taskId).toSorted()).toEqual([
+        'a#build',
+        'a#types',
+        'b#build',
+        'b#types',
+      ])
+    },
+    TIMEOUT,
+  )
+
+  it(
     'tells the layer the task id, its command and both kinds of declared output',
     async () => {
       // The context is what a pulled artifact's entry row is written from and

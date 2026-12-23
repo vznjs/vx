@@ -4327,7 +4327,8 @@ can never drift on the stability gate.
 - `deriveStableKeys(args: DeriveStableKeysArgs): StableKey[]` — `StableKey`
   is `{ hash, node }`; topo walk deriving every task's key the
   same way execute-task does; returns stable+cacheable non-group tasks
-  with their keys. A persistent task is keyed as on the live path (the
+  with their keys (`fetchOnly`: also those that write inside another's
+  outputs, to download, not to restore, ahead). A persistent task is keyed as on the live path (the
   two paths must agree, item 727: a key only one path had gave its
   dependents a second key a `--force` run never saved under;
   `keyed-projects.test.ts` R4 compares them). Given `uncachedKeys`, it
