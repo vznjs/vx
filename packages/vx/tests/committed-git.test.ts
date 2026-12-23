@@ -1,11 +1,11 @@
 // What git does to a committed output around and during a run (a reset, a pull,
 // a checkout, a filter), and what a user saves at its edges, stays right.
 
-import { existsSync, lstatSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, rmSync } from 'node:fs'
 import { appendFile, chmod, readFile, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it, spyOn } from 'bun:test'
-import { GitFilesCache, populateGitFilesCache } from '../src/cache/git-inputs.js'
+import { GitFilesCache, populateGitFilesCache, writeBlobsTo } from '../src/cache/git-inputs.js'
 import { OutputGuard } from '../src/orchestrator/attempt-outputs.js'
 import { identityOf, noteAt, noteCommitted } from '../src/orchestrator/committed-notes.js'
 import { acquireRunLock } from '../src/orchestrator/run-lock.js'
@@ -684,3 +684,21 @@ it(
   },
   TIMEOUT,
 )
+
+// The task failed as an internal error before its command began.
+it('a committed output folder removed while git is asked for its files is made again', async () => {
+  await adder()
+  const clean = (): void => rmSync(at('out'), { recursive: true, force: true })
+  const oid = git(root, 'rev-parse', 'HEAD:out/page').trim()
+  class Cleaned extends Map<string, string> {
+    override *[Symbol.iterator](): MapIterator<[string, string]> {
+      yield* super[Symbol.iterator]()
+      clean()
+    }
+  }
+  writeBlobsTo(new Cleaned([[at('out/page'), `100644:${oid}`]]), (abs) => {
+    clean()
+    return abs
+  })
+  expect(readFileSync(at('out/page'), 'utf8')).toBe('page\n')
+})

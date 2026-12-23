@@ -103,7 +103,7 @@ export class FingerprintWatch {
   wrote(): void
   moved(): readonly string[] | undefined
   movedOutside(): readonly string[] | undefined
-  async holds(): Promise<boolean>
+  async holds(switched = false): Promise<boolean>
   async movedExtras(): Promise<readonly string[] | undefined>
   async movedExtrasBut(
     spared: (abs: string, ctimeMs: number) => boolean,

@@ -276,6 +276,7 @@ export class Cache implements CacheLayer {
     workspaceRoot?: string
     inputComponents?: readonly TaskInputRow[]
     held?: boolean
+    writtenOver?: () => string | undefined
   }): Promise<void>
   get localWritesEnabled(): boolean
   packArtifactBytes(args: SaveArgs): Promise<Uint8Array>
@@ -399,6 +400,7 @@ export interface CacheLayer {
     inputComponents?: readonly TaskInputRow[]
     absent?: boolean
     held?: boolean
+    writtenOver?: () => string | undefined
   }): Promise<void>
   ingest(hash: string, body: Blob | Response, meta: IngestMeta): Promise<void>
   recordInputs?(hash: string, components: readonly TaskInputComponent[]): void
