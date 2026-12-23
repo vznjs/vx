@@ -95,7 +95,7 @@ for (const [name, info, gapMs, status, share] of [
 // 16 downloads at once: each has a 16th of the line, so each alone looked
 // slower than its build, and most were built again.
 it(
-  'bodies that share one line are awaited where the line brings them all before they are built',
+  'bodies that share one line are awaited once the machine has no room to build them',
   async () => {
     const fx = await makeWorkspace('vx-shared-line-')
     const cores = spyOn(os, 'availableParallelism').mockReturnValue(2)
@@ -140,7 +140,9 @@ it(
       expect(stored.size).toBe(names.length)
       await rm(path.join(fx.root, '.vx', 'cache'), { recursive: true, force: true })
       const { outcomes } = await build()
-      expect(outcomes.map((o) => o.status)).toEqual(names.map(() => 'cache-hit-remote'))
+      // Two places to build in: a few are, while the line brings the rest.
+      const pulled = outcomes.filter((o) => o.status === 'cache-hit-remote').length
+      expect(pulled).toBeGreaterThan(8)
     } finally {
       cores.mockRestore()
       await rm(fx.root, { recursive: true, force: true })

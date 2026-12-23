@@ -486,32 +486,11 @@ export class LayeredCache implements CacheLayer {
    * A pull the task waits on is given up when the rest of its body would take
    * longer than running the task (its stored duration, doubled for the save).
    * Only a key the batch probe sized and timed is judged, from its own pace so
-   * far, and from the whole line's: 32 downloads each have a 32nd of it, so each
-   * alone looked slower than its 8 s build and most were built again (48 s, where
-   * the line brings all 32 in 19 s). So its bytes must also cost the line more
-   * than its build costs the machine.
+   * far. And only while the machine has room to run it now: 32 downloads each
+   * have a 32nd of the line, so all looked slower than their 8 s builds at once
+   * and stood in line to be built, where the line had them all in 19 s.
    */
   private async awaitOrRun(hash: string, pull: Promise<boolean>): Promise<boolean> {
-    this.awaited++
-    try {
-      return await this.awaitedOrRun(hash, pull)
-    } finally {
-      this.awaited--
-    }
-  }
-
-  /** Tasks waiting for a download now. */
-  private awaited = 0
-
-  /** Bytes a ms of every download under way, together. */
-  private linePace(): number {
-    let pace = 0
-    for (const dl of this.downloads.values())
-      if (dl.received > 0) pace += dl.received / Math.max(1, runTime() - dl.start)
-    return pace
-  }
-
-  private async awaitedOrRun(hash: string, pull: Promise<boolean>): Promise<boolean> {
     if (this.infos.has(hash) && !judged(this.infos.get(hash)!)) return pull
     for (;;) {
       const done = await Promise.race([pull, Bun.sleep(JUDGE_EVERY_MS).then(() => undefined)])
@@ -529,14 +508,25 @@ export class LayeredCache implements CacheLayer {
             ? Infinity
             : 0
           : ((info.size - dl.received) * elapsed) / dl.received
-      const together = Math.min(this.awaited, os.availableParallelism())
-      if (left > budget && (info.size - dl.received) / this.linePace() > budget / together) {
+      if (left > budget && this.roomToRun(info.durationMs)) {
         dl.abandon()
         this.dropped.add(hash)
         await pull
         return false
       }
     }
+  }
+
+  /** When each task run in place of its download is over, by its stored time. */
+  private readonly runsUntil: number[] = []
+  private roomToRun(durationMs: number): boolean {
+    const now = runTime()
+    const free = this.runsUntil.findIndex((until) => until <= now)
+    if (free !== -1) this.runsUntil[free] = now + durationMs
+    else if (this.runsUntil.length < os.availableParallelism())
+      this.runsUntil.push(now + durationMs)
+    else return false
+    return true
   }
 
   private asRemote(hash: string, entry: CacheEntry): CacheEntry {
