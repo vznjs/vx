@@ -97,6 +97,19 @@ it('a command that does not wait for the writer keeps the build as it was', () =
   expect(nodes.get('mid#build (2)')!.deps).toEqual(['ui#build (2)'])
 })
 
+/** Every task `id` waits for, transitively. */
+function waitsOf(nodes: ReadonlyMap<string, TaskNode>, id: string): Set<string> {
+  const under = new Set<string>()
+  const stack = [...nodes.get(id)!.deps]
+  while (stack.length > 0) {
+    const at = stack.pop()!
+    if (under.has(at)) continue
+    under.add(at)
+    stack.push(...nodes.get(at)!.deps)
+  }
+  return under
+}
+
 const GEN = { ...EXEC, cache: true, outputs: { files: ['src/gen/**'] } }
 
 it.each([
@@ -118,10 +131,10 @@ it.each([
   expect(nodes.get('shop#build')!.deps).toEqual(['ui#build'])
 })
 
-it('no order of random writers closes a loop', () => {
+it.each([undefined, 0])('no order of random writers closes a loop, twins %p', (twins) => {
   let seed = 7
   const pick = (n: number): number => (seed = (seed * 48271) % 2147483647) % n
-  for (let round = 0; round < 3000; round++) {
+  for (let round = 0; round < 1000; round++) {
     const tasks: [string, object, string[]][] = []
     const names = ['a', 'b', 'c', 'd']
     for (const p of names) tasks.push([`${p}#build`, DEFAULT_BUILD, []])
@@ -135,10 +148,37 @@ it('no order of random writers closes a loop', () => {
     const own = new Map(
       tasks.filter(([, c]) => 'exec' in c).map(([id]) => [id, nodes.get(id)!.deps.length]),
     )
-    ordered(nodes)
+    const waited = new Map([...own.keys()].map((id) => [id, waitsOf(nodes, id)]))
+    orderDefaultBuilds(nodes, '/w', undefined, twins)
     expect(topoOrder(nodes)).toHaveLength(nodes.size)
+    // Only a writer that declares its files, and what it waits for, is waited for unasked.
+    for (const [id, before] of waited) {
+      const news = [...waitsOf(nodes, id)].filter((w) => !before.has(w))
+      if (news.some((w) => w.endsWith('#check')))
+        expect(news.some((w) => w.endsWith('#gen'))).toBe(true)
+    }
     for (const [id, deps] of own) expect(nodes.get(id)!.deps).toHaveLength(deps)
   }
+})
+
+// Each set of type checks asked of a build was one more node: 40,000 for 1,600
+// such packages, and 19 s of planning.
+it('packages whose tests wait for ^build and ^typecheck keep the plan in proportion', () => {
+  let seed = 7
+  const pick = (n: number): number => (seed = (seed * 48271) % 2147483647) % n
+  const tasks: [string, object, string[]][] = []
+  for (let i = 0; i < 400; i++) {
+    const below = [...new Set(Array.from({ length: i > 0 ? 8 : 0 }, () => pick(pick(i) + 1)))]
+    tasks.push([`p${i}#build`, DEFAULT_BUILD, below.map((d) => `p${d}#build`)])
+    tasks.push([`p${i}#typecheck`, EXEC, []])
+    const waits = below.flatMap((d) => [`p${d}#build`, `p${d}#typecheck`])
+    tasks.push([`p${i}#test`, { ...EXEC, cache: true }, waits])
+  }
+  const nodes = graph(...tasks)
+  orderDefaultBuilds(nodes, '/w')
+  // 8,785 before.
+  expect(nodes.size).toBeLessThan(1_200 + 1_000)
+  expect(topoOrder(nodes)).toHaveLength(nodes.size)
 })
 
 it('a chain of 20,000 default builds is walked, one more node for each at most', () => {

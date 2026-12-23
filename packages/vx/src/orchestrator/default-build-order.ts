@@ -78,6 +78,8 @@ function both(a: Bits, b: Bits): Bits {
   return out
 }
 
+const within = (a: Bits, b: Bits): boolean => a.every((w, i) => (w & ~b[i]!) === 0)
+
 /** For each node, the union of what `of` says of its deps. Same deps share one row. */
 function unionBelow(
   order: readonly TaskNode[],
@@ -106,6 +108,9 @@ function unionBelow(
   return rows
 }
 
+/** 1,600 packages whose tests wait for `^build` and `^typecheck` asked for 40,000: 19 s of planning. */
+const MAX_TWINS = 500
+
 /**
  * Order each default `build` behind the tasks that may write the files it is
  * keyed on, for each command that waits for both: keyed first,
@@ -120,12 +125,17 @@ function unionBelow(
  * does not ignore the order is for all: a build beside a generator was keyed
  * before it wrote, and saved on no fresh machine.
  *
+ * A graph gets no more than about `twins` of them. Past that a build waits for
+ * the writers its askers share: one that then writes after the build's key was
+ * taken leaves the command unsaved, never saved under it.
+ *
  * `ignored`: `GitFilesCache.ignoredOutputs`.
  */
 export function orderDefaultBuilds(
   nodes: Map<string, TaskNode>,
   workspaceRoot: string,
   ignored: ReadonlySet<string> = new Set(),
+  twins = MAX_TWINS,
 ): void {
   const builds = new Map<string, TaskNode>()
   for (const n of nodes.values()) if (isDefaultBuild(n.config)) builds.set(n.projectName, n)
@@ -231,15 +241,42 @@ export function orderDefaultBuilds(
     if (!seen.has(deps)) ask(node, waitsOf(node))
     seen.add(deps)
   }
-  for (const node of order.toReversed())
-    if (isGroupTask(node)) for (const waits of asked.get(node.id)?.values() ?? []) ask(node, waits)
+  // Past the limit, by group: what each set asked of it comes down to. Never
+  // more than was asked, so no command waits for a task it did not name.
+  const fewer = new Map<string, (key: string) => string>()
+  let made = 0
+  for (const node of order.toReversed()) {
+    let sets = asked.get(node.id)
+    if (sets === undefined || !isGroupTask(node)) continue
+    // A group's dependants have all asked by now: they come before it here.
+    if (made + sets.size - 1 > twins && sets.size > 2) {
+      const all = both(reach.get(node.id)!, forAll)
+      const less = new Set<string>()
+      let common: Bits | undefined
+      for (const [key, waits] of sets) {
+        if (within(all, waits)) continue
+        less.add(key)
+        common = common === undefined ? waits : both(common, waits)
+      }
+      const few = new Map<string, Bits>()
+      if (less.size < sets.size) few.set(keyOf(all), all)
+      if (common !== undefined) few.set(keyOf(common), common)
+      const [forMost, forLess] = [keyOf(all), common === undefined ? '' : keyOf(common)]
+      fewer.set(node.id, (key) => (less.has(key) ? forLess : forMost))
+      asked.set(node.id, (sets = few))
+    }
+    made += sets.size - 1
+    for (const waits of sets.values()) ask(node, waits)
+  }
 
   // By group and what is asked of it, the node that answers.
   const answers = new Map<string, Map<string, string>>()
   const depsFor = (deps: readonly string[], waits: Bits): string[] =>
     deps.map((d) => {
       const at = reach.get(d)
-      return at === undefined ? d : answers.get(d)!.get(keyOf(both(at, waits)))!
+      if (at === undefined) return d
+      const key = keyOf(both(at, waits))
+      return answers.get(d)!.get(fewer.get(d)?.(key) ?? key)!
     })
   for (const node of order) {
     const sets = asked.get(node.id)
