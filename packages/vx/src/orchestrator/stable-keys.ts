@@ -438,6 +438,7 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
     { outputProjects: ProjectSet; wide: ProjectSet | undefined; wsOutputUpstream: boolean }
   >()
   const noProjects = projects.empty()
+  const reached: ReachedOutputs = new Map()
   const rootOutputRead = rootOutputReach(args)
   const stableKeys: StableKey[] = []
   // Workspace-relative project dirs, for the reach test of a
@@ -585,6 +586,7 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
               readableOf,
               fetchOnly: args.fetchOnly,
               links: args.gitFilesCache.readerLinks,
+              reached,
             },
           ))
       )
@@ -616,6 +618,7 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
           readableOf,
           fetchOnly: args.fetchOnly,
           links: args.gitFilesCache.readerLinks,
+          reached,
         },
       )
     if (unstable) unstableById.add(id)
@@ -1055,6 +1058,8 @@ export function dependsOnSiblingOutputs(
     fetchOnly?: boolean | undefined
     /** `readerLinks`. */
     links?: ReadonlyMap<string, string> | undefined
+    /** One derivation's answers: its outputs and dirs stay as they are. */
+    reached?: ReachedOutputs
   },
 ): boolean {
   const declared = node.config.inputs
@@ -1106,30 +1111,63 @@ export function dependsOnSiblingOutputs(
     // outputs meet the globs, and not through an output git ignores whole that
     // no entry names: vueuse's readers keyed late over an ignored `index.json`.
     // Undeclared writes: the whole project dir.
-    const heads: string[] = []
+    const answers =
+      sameProject?.reached === undefined ? undefined : reachOf(sameProject.reached, wsInputs)
     for (const p of upstreamOutputProjects) {
-      const d = dirByProject.get(p)
-      if (d === undefined) return true
-      const outputs = sameProject?.outputsOf.get(p)
-      if (
-        sameProject === undefined ||
-        sameProject.wide?.has(p) === true ||
-        outputs === undefined ||
-        outputs.length === 0
-      ) {
-        heads.push(d)
-        continue
+      const wide = sameProject === undefined || sameProject.wide?.has(p) === true
+      const known = wide ? answers?.wide : answers?.declared
+      let reached = known?.get(p)
+      if (reached === undefined) {
+        reached = reachesOutputsOf(p, wsInputs, dirByProject, wide ? undefined : sameProject)
+        known?.set(p, reached)
       }
-      const rooted = (o: string): string => (d === '' || d === '.' ? o : `${d}/${o}`)
-      const all = outputs.filter((o) => !o.startsWith('!')).map(rooted)
-      const readable = (sameProject.readableOf?.get(p) ?? outputs)
-        .filter((o) => !o.startsWith('!'))
-        .map(rooted)
-      for (const o of withNamedIgnored(wsInputs, all, readable)) heads.push(literalPrefix(o))
+      if (reached) return true
     }
-    return workspaceInputsReach(wsInputs, heads)
   }
   return false
+}
+
+/** Whether `wsInputs` reach project `p`'s declared outputs, or its whole dir without `declared`. */
+function reachesOutputsOf(
+  p: string,
+  wsInputs: readonly string[],
+  dirByProject: ReadonlyMap<string, string>,
+  declared:
+    | {
+        outputsOf: ReadonlyMap<string, readonly string[]>
+        readableOf?: ReadonlyMap<string, readonly string[]>
+      }
+    | undefined,
+): boolean {
+  const d = dirByProject.get(p)
+  if (d === undefined) return true
+  const outputs = declared?.outputsOf.get(p)
+  if (outputs === undefined || outputs.length === 0) return workspaceInputsReach(wsInputs, [d])
+  const rooted = (o: string): string => (d === '' || d === '.' ? o : `${d}/${o}`)
+  const all = outputs.filter((o) => !o.startsWith('!')).map(rooted)
+  const readable = (declared!.readableOf?.get(p) ?? outputs)
+    .filter((o) => !o.startsWith('!'))
+    .map(rooted)
+  return workspaceInputsReach(
+    wsInputs,
+    withNamedIgnored(wsInputs, all, readable).map(literalPrefix),
+  )
+}
+
+/**
+ * Per `workspaceFiles` list, which projects' outputs it reaches: thousands of
+ * tasks name one root file, and each asked every package below it again.
+ */
+export type ReachedOutputs = Map<
+  string,
+  { declared: Map<string, boolean>; wide: Map<string, boolean> }
+>
+
+function reachOf(memo: ReachedOutputs, wsInputs: readonly string[]) {
+  const key = wsInputs.join('\0')
+  let of = memo.get(key)
+  if (of === undefined) memo.set(key, (of = { declared: new Map(), wide: new Map() }))
+  return of
 }
 
 /**
