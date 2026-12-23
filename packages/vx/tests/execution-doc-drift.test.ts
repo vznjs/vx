@@ -69,9 +69,9 @@ describe('execution.md follows the source it traces', () => {
     const fields = [...iface![1]!.matchAll(/^  ([a-zA-Z]+)\??:/gm)].map((m) => m[1]!)
     // Not key material: `workspaceRoot` only relativizes the input paths,
     // `fileHashes` is where a file's OID comes FROM, `upstreamIds`
-    // names upstream work without being folded,
+    // names upstream work without being folded, `linked` reads a link's target,
     // and `captureInto` is the `vx why` capture sink.
-    const PLUMBING = ['workspaceRoot', 'fileHashes', 'upstreamIds', 'captureInto']
+    const PLUMBING = ['workspaceRoot', 'fileHashes', 'upstreamIds', 'linked', 'captureInto']
     const folded = fields.filter((f) => !PLUMBING.includes(f))
     expect(folded.length).toBeGreaterThan(8)
 

@@ -875,7 +875,8 @@ task's `outputs.workspaceFiles` alone: then the project's go and those of
 the projects these may name a file in (`deleteReached`). Else an edit
 during the first build of 1,000 packages that write to one root folder
 had git list each package again (2026-12-23). The next reader
-re-enumerates (one `git ls-files`) and hashes by content. A task on a
+re-enumerates and hashes by content: the dropped list again when no name
+in the project moved since (`standingListing`), else one `git ls-files`. A task on a
 remote executor wrote on its own disk and drops nothing (item 743:
 turborepo#13788, `tests/undeclared-writes.test.ts`). Any task that
 `mayWriteFingerprint` (`sandbox.md`) tells the run's
