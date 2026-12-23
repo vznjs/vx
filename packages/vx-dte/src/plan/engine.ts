@@ -1053,6 +1053,8 @@ export class Engine {
     for (let x = 0; x < n; x++) {
       const i = order[x]!
       let m = firstRun[this.plat[i]!]!
+      // done where no worker may ever join (a dev server of no worker type, a hit): it waits for none
+      if (m === Infinity && state[i] === DONE) m = 0
       let mv = 0
       for (let q = dOff[i]!; q < dOff[i + 1]!; q++)
         if (efs[dArr[q]!]! > m) {
