@@ -38,8 +38,8 @@ import { beforeExit, memoParts, refuseForeignCacheDir, xxh3hex } from '../util/i
 /** Bumped when what a bundle holds, or how it is checked, changes. */
 const COMPILED_VERSION = 7
 
-/** The directive, after comments alone. */
-const USE_STRICT = /^(?:#!.*\n)?(?:\s|\/\/.*\n|\/\*[\s\S]*?\*\/)*(['"])use strict\1/
+/** The directive, after comments alone. A comment's body stops at its first end: longer tries grow with their power. */
+const USE_STRICT = /^(?:#!.*\n)?(?:\s|\/\/.*\n|\/\*(?:[^*]|\*(?!\/))*\*\/)*(['"])use strict\1/
 
 /** What `import.meta` becomes in a bundled file: an identifier no source spells. */
 const META = '__vxImportMeta'
@@ -424,8 +424,10 @@ async function build(
       const file = realpathSync(path.resolve(input))
       if (format !== 'cjs' || file.endsWith('.json')) continue
       if (USE_STRICT.test(await Bun.file(file).text())) continue
-      if (file.includes('/node_modules/')) apart.add(packageDir(file))
-      else faithful = false
+      const dir = packageDir(file)
+      // Bundled though it was left out: a relative import reached it.
+      if (!file.includes('/node_modules/') || keptOut.has(dir)) faithful = false
+      else apart.add(dir)
     }
     // One that is not faithful never runs; a second build would not see why.
     if (faithful && apart.size > keptOut.size)
