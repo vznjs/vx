@@ -9,7 +9,7 @@
 // and exits 1 (or, with `zero`, the task's own 0).
 
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { realpathSync } from 'node:fs'
+import { existsSync, realpathSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test'
@@ -124,6 +124,30 @@ describe.skipIf(!available || process.platform !== 'linux' || realStrace === nul
         streamed: `${dir}/bin/strace: ptrace(PTRACE_LISTEN,pid:1,sig:0): Input/output error\n[vx] the sandbox's tracer (strace) failed on its own; running the task again\n`,
         calls: 2,
       })
+    })
+
+    // The second attempt finds it there, as it finds what the task left before.
+    it('keeps naming what someone else put in the outputs during the first attempt', async () => {
+      const p = path.join(dir, 'p')
+      await mkdir(path.join(dir, '.vx'))
+      await mkdir(path.join(p, 'dist'), { recursive: true })
+      const r = await runSandboxed({
+        command: 'echo out > dist/a; echo ran; sleep 0.5',
+        cwd: p,
+        env: process.env,
+        baseAllowRead: [path.join(dir, 'bin')],
+        baseDenyRead: [dir],
+        reportWithin: dir,
+        reportLinked: [],
+        config: resolveSandboxConfig({ allow: { write: ['dist/'] } }, p),
+        ownedOutputs: [path.join(p, 'dist')],
+        sharedOutputs: true,
+        onStdout: () => {
+          if (!existsSync(path.join(p, 'dist/note'))) writeFileSync(path.join(p, 'dist/note'), '')
+        },
+      })
+      expect(r.stdout).toBe('ran\nran\n')
+      expect(r.foreignOutputs).toEqual([path.join(p, 'dist/note')])
     })
 
     // `cp -r public dist` went into the first attempt's `dist`.

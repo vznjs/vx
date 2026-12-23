@@ -74,6 +74,20 @@ describe("scope: 'key'", () => {
   })
 
   // Dropped, a worker of a `dte()` run got no OIDC token for the remote.
+  it('names the wait the layer below names, as it stands when asked', () => {
+    let answerMs: number | undefined
+    const inner = {
+      ...memory().layer,
+      get answerMs() {
+        return answerMs
+      },
+    }
+    const layer = keyedByRef(inner, ['refs/heads/main'])
+    expect(layer.answerMs).toBeUndefined()
+    answerMs = 30_000
+    expect(layer.answerMs).toBe(30_000)
+  })
+
   it("lends the run's access through the key-scoped layer", async () => {
     const m = memory()
     const lent = { token: 't', expiresAt: 1 }

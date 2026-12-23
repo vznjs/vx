@@ -8,7 +8,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
 import { affectedProjects } from '../src/workspace/affected.js'
-import { gitIn, gitInitCommit } from './helpers/workspace.js'
+import { lock } from './helpers/orchestrator.js'
+import { addProject, gitIn, gitInitCommit, makeWorkspace } from './helpers/workspace.js'
+
+const BIN = path.resolve(import.meta.dir, 'helpers', 'vx-locked.ts')
 
 let root: string
 let git: (...args: string[]) => string
@@ -130,4 +133,42 @@ it('a config deleted under .vx selects nothing', async () => {
   git('rm', '-rq', '.vx/x')
   commit('drop state')
   expect(await owners(projectsAt(ABC))).toEqual([])
+})
+
+const LINT = `export default { tasks: { lint: {
+  exec: { command: 'true' }, inputs: { files: ['**'] }, outputs: { files: [] }, cache: true,
+} } }
+`
+
+it.each([
+  ['deleted', LINT, []],
+  ['deleted', undefined, []],
+  ['moved', LINT, ['c#lint']],
+  ['kept without its manifest', LINT, ['fixture-root#lint']],
+])('the root over every file, with a package %s', async (how, config, expected) => {
+  const ws = await realpath(await makeWorkspace({ prefix: 'vx-aff-root-', git: false }))
+  try {
+    await writeFile(path.join(ws, 'vx.config.mjs'), LINT)
+    await writeFile(path.join(ws, '.gitignore'), '.vx/cache\n')
+    await addProject(ws, 'a', { config: LINT, files: { 'x.txt': 'a\n' } })
+    const spec = { files: { 'x.txt': 'c\n', 'src/y.txt': 'c\n' } }
+    const dir = await addProject(ws, 'c', config === undefined ? spec : { ...spec, config })
+    await lock(ws)
+    gitInitCommit(ws)
+    if (how === 'deleted') await rm(dir, { recursive: true })
+    else if (how === 'moved') await rename(dir, path.join(ws, 'packages', 'd'))
+    else {
+      await rm(path.join(dir, 'package.json'))
+      await rm(path.join(dir, 'vx.config.mjs'))
+    }
+    const p = Bun.spawnSync({
+      cmd: [process.execPath, BIN, 'run', 'lint', '--affected=HEAD', '--dry', '--format=json'],
+      cwd: ws,
+    })
+    expect(p.exitCode).toBe(0)
+    const plan = JSON.parse(p.stdout.toString()) as { tasks: { id: string }[] }
+    expect(plan.tasks.map((t) => t.id).sort()).toEqual(expected)
+  } finally {
+    await rm(ws, { recursive: true, force: true })
+  }
 })

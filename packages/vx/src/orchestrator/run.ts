@@ -811,6 +811,7 @@ async function runOnBus(
   } = prepared
   const maskInvocation = invocationMask(nodes.values())
   const concurrency = options.concurrency ?? machineParallelism()
+  if (prepared.cache instanceof LayeredCache) prepared.cache.places = concurrency
   // An earlier cycle's servers: those this graph starts again unchanged stay
   // up; the rest go now, before anything binds their ports. A stop meanwhile
   // ends the run here, having run nothing.
@@ -1570,6 +1571,7 @@ async function runOnBus(
       deferSave: saveLane.defer,
       deferredSaves,
       preparedKeys,
+      ...(cache instanceof LayeredCache ? { waitsWithSlot: (id) => cache.waitsWithSlot(id) } : {}),
       trailingSaves,
       replayHeard: (node) => replayHeard(bus, node),
       commandWindows: windows,

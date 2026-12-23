@@ -90,6 +90,23 @@ function settledState(abs: string): bigint {
   return xxh3(Buffer.from(entries.join('\n')))
 }
 
+/** Whether all a link leads to was last modified before `t`; true for no link, or one that leads nowhere. */
+function behindBefore(abs: string, t: number): boolean {
+  let real: string
+  let dir: boolean
+  try {
+    if (!fs.lstatSync(abs).isSymbolicLink()) return true
+    real = fs.realpathSync(abs)
+    dir = fs.statSync(real).isDirectory()
+  } catch {
+    return true
+  }
+  return (
+    modifiedBefore(real, t) &&
+    (!dir || filesBehind(real).every((rel) => modifiedBefore(path.join(real, rel), t)))
+  )
+}
+
 function isDirectory(abs: string): boolean {
   try {
     return fs.statSync(abs).isDirectory()
@@ -330,16 +347,27 @@ export class ChangeJudge {
     const c = this.cycle
     if (c === undefined) return
     let t: number
+    let gone = false
     try {
       t = fs.lstatSync(abs).ctimeMs
     } catch {
-      return
+      // Gone has no date: it is as old as its event. Only a path seen there
+      // before counts, not one born and gone in the cycle.
+      const was = this.lastState.get(abs)
+      if (was === undefined || was === ABSENT) return
+      t = this.ctx.clock?.() ?? Date.now()
+      gone = true
     }
     // Written before the cycle began and heard after it, a poll's sweep being up
     // to one interval late: the run read this state, and no judgement saw it.
     if (t < c.from) this.late.set(abs, settledState(abs))
     if (t < c.from || t > c.to) return
-    if (c.windows.writerDuring('', abs, t, t + racyWindowMs(t, FILE_HASH_RACY_MS)) !== undefined) {
+    // Heard late, a deletion may be any command's of the cycle that has ended
+    // since: a task emptying a folder a later one fills ran the loop for ever.
+    const from = gone ? c.from : t
+    if (
+      c.windows.writerDuring('', abs, from, t + racyWindowMs(t, FILE_HASH_RACY_MS)) !== undefined
+    ) {
       const was = this.lastState.get(abs)
       if (
         c.to === Infinity &&
@@ -453,7 +481,10 @@ export class ChangeJudge {
         !this.inArrivedDir(abs)
       )
     }
-    return modifiedBefore(abs, this.readSince())
+    const since = this.readSince()
+    // A link's own times say nothing of what it leads to: the run read it with
+    // nothing there, and the folder made since was recorded here as seen.
+    return modifiedBefore(abs, since) && behindBefore(abs, since)
   }
 
   // macOS reports a folder renamed over another as one event on the folder,

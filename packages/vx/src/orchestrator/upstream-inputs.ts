@@ -39,8 +39,8 @@ import {
 } from '../cache/index.js'
 import {
   FILE_HASH_RACY_MS,
+  bothClocksNow,
   FS_CLOCK_TICK_MS,
-  fsClockNow,
   LINK_MODE,
   noticeClockStep,
   racyWindowMs,
@@ -56,6 +56,7 @@ import {
   span,
   statOrAbsent,
 } from '../util/index.js'
+import { toRealPath } from '../sandbox/index.js'
 import { type Logger, warnOf } from '../report/index.js'
 import { hashArgsOf } from './execute-args.js'
 import type { ExecuteArgs, RunContext } from './execute-task.js'
@@ -93,6 +94,8 @@ export interface MovedInput {
 
 /** What a dependant's save asks of one task under it. */
 interface Keyed {
+  /** When its project's listing was last dropped before the key (`droppedAtMs`). */
+  listedMs?: number | undefined
   args: ExecuteArgs
   /**
    * On the file system's clock, when its key stopped answering for a write
@@ -277,6 +280,8 @@ export class KeyedTasks {
       this.opens++
       // A task keyed on root files may read any root output, and is asked by
       // its project's folder only.
+      // As `reachedSince` asked with `anyRoots`: root outputs may lie anywhere.
+      this.looks?.commandOpened(reach === 'workspace' || roots.length > 0 ? undefined : dir)
       if (reach === 'workspace' || (this.readsWorkspace && roots.some(mayRead))) {
         this.workspaceOpenedAt = this.opens
         return
@@ -416,17 +421,19 @@ export class KeyedTasks {
   keyedNow(args: ExecuteArgs): void {
     const k = this.keyed.get(args.node.id)
     if (k === undefined) return
-    k.at = clockOf(args.run)
-    k.atMs = Date.now()
+    Object.assign(k, bothClocksNow(clockDirOf(args.run)))
+    // Asked of a task that ran no command: a no-op, or a hit. One that ran is judged by its own re-check.
+    k.listedMs = args.run.gitFilesCache?.droppedAtMs(args.node.projectDir)
     this.mark(args.node.id)
   }
 
   /** The task took its key at `at` (the file system's clock), `atMs` (ms epoch), before its dispatch (`prepareKey`). */
-  keyedAt(args: ExecuteArgs, at: number, atMs: number): void {
+  keyedAt(args: ExecuteArgs, at: number, atMs: number, listedMs?: number): void {
     const k = this.keyed.get(args.node.id)
     if (k === undefined) return
     k.at = at
     k.atMs = atMs
+    k.listedMs = listedMs
     this.mark(args.node.id)
   }
 
@@ -1232,9 +1239,7 @@ function goneAt(file: string): number {
   }
 }
 
-function clockOf(run: RunContext): number {
-  return fsClockNow(run.cacheDir ?? path.join(run.workspaceRoot, '.vx'))
-}
+const clockDirOf = (run: RunContext): string => run.cacheDir ?? path.join(run.workspaceRoot, '.vx')
 
 async function movedInputOf(
   k: Keyed,
@@ -1281,6 +1286,7 @@ function movedSince(
         (file, ctimeMs) =>
           ctimeMs <= at ||
           (k.unchecked === true && bytesJudge(k) && ownRewrite(k, dependant, file, ctimeMs)),
+        (file, ctimeMs) => ownRewrite(k, dependant, file, ctimeMs),
       )
       return moved instanceof Promise
         ? moved.then((f) => f ?? addedOf(k, k.added, reads))
@@ -1367,29 +1373,44 @@ async function movedFile(
   askOids()
   const oidOf = (f: string): string | undefined => oids?.get(f) ?? rootOids?.get(f)
   const listed = (f: string): boolean => oidOf(f) !== undefined
+  // An output the run wrote (a codegen's `gen/` restored, a save's
+  // files), after the listing and before the key: its mark took the run's
+  // identity of it, so the key read it. Judged from the listing, every
+  // dependant's save was withheld; judged from the mark instead, read on
+  // the file system's clock within its tick (a write that close after the
+  // mark passes). A mark before the write (a clean) reads the write as moved.
+  const readFrom = (f: string): number => {
+    if (at >= k.at || indexedAtMs === undefined) return at
+    const wrote = gitFilesCache?.writtenAtMs(f)
+    if (wrote === undefined || wrote <= indexedAtMs || wrote > k.atMs) return at
+    return Math.min(k.at, Math.max(at, k.at - (k.atMs - wrote) + FS_CLOCK_TICK_MS))
+  }
+  // Once a task that declares no outputs ran in the project, its files were
+  // listed anew and read by content: judged since then. Not a root file, whose
+  // listing may have stayed.
+  const relisted =
+    k.listedMs !== undefined && indexedAtMs !== undefined && k.listedMs > indexedAtMs
+      ? Math.min(k.at, k.at - (k.atMs - k.listedMs) + FS_CLOCK_TICK_MS)
+      : at
   for (const f of files) {
-    // An output the run wrote (a codegen's `gen/` restored, a save's
-    // files), after the listing and before the key: its mark took the run's
-    // identity of it, so the key read it. Judged from the listing, every
-    // dependant's save was withheld; judged from the mark instead, read on
-    // the file system's clock within its tick (a write that close after the
-    // mark passes). A mark before the write (a clean) reads the write as moved.
-    let from = at
-    if (at < k.at && indexedAtMs !== undefined) {
-      const wrote = gitFilesCache?.writtenAtMs(f)
-      if (wrote !== undefined && wrote > indexedAtMs && wrote <= k.atMs && !listed(f))
-        from = Math.min(k.at, Math.max(at, k.at - (k.atMs - wrote) + FS_CLOCK_TICK_MS))
-    }
+    let from = Math.max(
+      listed(f) ? at : readFrom(f),
+      f.startsWith(projectDir + path.sep) ? relisted : at,
+    )
     const ctimeMs = ctimeOf(f)
+    // Read through a link to its folder, the run marked it under its own name.
+    if (ctimeMs !== undefined && ctimeMs > from && !listed(f))
+      from = Math.max(from, readFrom(toRealPath(f)))
     if (ctimeMs === undefined) {
       // Gone: since `from` only if its directory changed since.
       if (changedAfter(path.dirname(f), from)) return f
       continue
     }
-    if (ctimeMs > from) return f
+    // A link's time is its target's too, which is judged behind it.
+    if (ctimeMs > from && !((lstatNow(f)?.ctimeMs ?? Infinity) <= from && isLink(f))) return f
     // Git's list says what is a link: only a file it has no id for is asked.
     if (oidOf(f)?.startsWith('120000:') ?? isLink(f)) {
-      if (await behindSince(f, k.args.node.id, from, reads)) return f
+      if (await behindSince(f, k.args.node.id, from, reads, readFrom)) return f
       askOids()
     }
     if (ctimeMs < from - stampGrainMs(ctimeMs)) continue
@@ -1479,12 +1500,14 @@ function addedOf(k: Keyed, added = k.added, reads?: DirReads): string | undefine
 /**
  * Whether a file behind the link `f`, or a link on the way to it, was written
  * after `at`: neither moves the ctime of `f` or of the folder it leads to.
+ * `readFrom`: for a file the run wrote before the key, when the key read it.
  */
 async function behindSince(
   f: string,
   taskId: string,
   at: number,
   reads?: DirReads,
+  readFrom?: (file: string) => number,
 ): Promise<boolean> {
   // A folder many packages link to is walked once a sweep, for every task: a
   // newer write there may be a task's own output, so only then its own walk.
@@ -1499,7 +1522,11 @@ async function behindSince(
     if (newest === undefined) reads.behind.set(target, (newest = newestBehind(f)))
     if ((await newest) <= at) return false
   }
-  return (await newestBehind(f, taskId)) > at
+  // Judged file by file: a generator's file behind the link was read as it left
+  // it, one beside it that a person saved was not.
+  const since =
+    readFrom === undefined ? undefined : (p: string, ms: number) => (ms > readFrom(p) ? ms : 0)
+  return (await newestBehind(f, taskId, since)) > at
 }
 
 /** `lstatSync`, or undefined where it cannot be asked. */
@@ -1513,17 +1540,45 @@ function lstatNow(p: string): Stats | undefined {
 
 const isLink = (p: string): boolean => lstatNow(p)?.isSymbolicLink() === true
 
-/** The newest write at a file or link behind the link `f`; `taskId`'s own outputs are left out. */
-async function newestBehind(f: string, taskId?: string): Promise<number> {
+/**
+ * The newest write at a file or link behind the link `f`; `taskId`'s own
+ * outputs are left out. `judged`: what each write counts as.
+ */
+async function newestBehind(
+  f: string,
+  taskId?: string,
+  judged: (file: string, ms: number) => number = (_, ms) => ms,
+): Promise<number> {
   const reached: Reached = new Map()
   // The walk alone: a link is told by its mode, and no bytes are read.
-  await behindLink(f, async (p) => (isLink(p) ? '120000:' : ''), taskId, reached)
+  await behindLink(
+    f,
+    async (p, seen) => {
+      const st = lstatNow(p)
+      if (st !== undefined) seen?.(st.ctimeMs, st.dev)
+      return st?.isSymbolicLink() === true ? '120000:' : ''
+    },
+    taskId,
+    reached,
+  )
   let newest = 0
-  for (const { ctimeMs } of reached.values()) newest = Math.max(newest, ctimeMs)
+  for (const [p, { ctimeMs }] of reached) newest = Math.max(newest, judged(p, ctimeMs))
   // A file removed: its folder's own time.
   if (statOrAbsent(f)?.isDirectory() !== true) return newest
-  for (const dir of new Set([...reached.keys()].map((p) => path.dirname(p))))
-    newest = Math.max(newest, statOrAbsent(dir)?.ctimeMs ?? Infinity)
+  // Made anew by the run, a file moves it as well.
+  const dirs = new Map<string, number>()
+  const own = toRealPath(f)
+  // One that holds folders alone is judged by what lies below it.
+  if (![...reached.keys()].some((p) => path.dirname(p) === own)) {
+    const ms = statOrAbsent(own)?.ctimeMs ?? Infinity
+    newest = Math.max(newest, Math.min(ms, ...[...reached.keys()].map((p) => judged(p, ms))))
+  }
+  for (const p of reached.keys()) {
+    const dir = path.dirname(p)
+    const ms = dirs.get(dir) ?? statOrAbsent(dir)?.ctimeMs ?? Infinity
+    dirs.set(dir, Math.min(ms, judged(p, ms)))
+  }
+  for (const ms of dirs.values()) newest = Math.max(newest, ms)
   return newest
 }
 

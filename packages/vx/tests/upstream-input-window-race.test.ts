@@ -100,6 +100,7 @@ it("a hit's input written after git listed it, before its key, has moved", async
       oidsFor: () => undefined,
       identityOf: () => undefined,
       writtenAtMs: () => undefined,
+      droppedAtMs: () => 0,
     },
   }
   const args = { node: nodes.get('app#build')!, run, executor: {} } as unknown as ExecuteArgs
@@ -126,6 +127,7 @@ function hitOver(root: string, memo: string, writtenAtMs: () => number | undefin
       oidsFor: () => undefined,
       identityOf: () => undefined,
       writtenAtMs,
+      droppedAtMs: () => 0,
     },
   }
 }

@@ -554,7 +554,7 @@ describePerf('cache baseline: save + restore', () => {
     await mkdir(dest, { recursive: true })
     await cache.restoreOutputs('mf-direct', dest)
     // Stamped as the hit path does after a restore (item 886).
-    cache.memo.recordOutputStamps('mf-direct', dest, dest)
+    void cache.memo.recordOutputStamps('mf-direct', dest, dest)
     const stamped = cache.memo.loadOutputFilesBatch(['mf-direct']).get('mf-direct') ?? []
     expect(await cache.memo.isOutputsCurrent(dest, stamped)).toBe(true)
 
@@ -581,7 +581,7 @@ describePerf('cache baseline: save + restore', () => {
     await mkdir(dest, { recursive: true })
     await cache.restoreOutputs('ms-precision', dest)
     // Stamped as the hit path does after a restore (item 886).
-    cache.memo.recordOutputStamps('ms-precision', dest, dest)
+    void cache.memo.recordOutputStamps('ms-precision', dest, dest)
     const rows = cache.memo.loadOutputFilesBatch(['ms-precision']).get('ms-precision')!
     expect(await cache.memo.isOutputsCurrent(dest, rows)).toBe(true)
 

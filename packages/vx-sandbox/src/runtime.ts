@@ -271,7 +271,14 @@ function ownProxyVariables(define: Readonly<Record<string, string>> = {}): strin
 export async function wrapSandboxedCommand(
   args: Pick<
     SandboxedRunArgs,
-    'command' | 'cwd' | 'forwardArgs' | 'config' | 'env' | 'envDefine' | 'ownedOutputs'
+    | 'command'
+    | 'cwd'
+    | 'forwardArgs'
+    | 'config'
+    | 'env'
+    | 'envDefine'
+    | 'ownedOutputs'
+    | 'sharedOutputs'
   > &
     Pick<SandboxedRunArgs, 'baseAllowRead' | 'baseDenyRead'> & {
       /** Report the command's refused reads to descriptor TRACE_FD (Linux; `traceFor`). */
@@ -296,7 +303,7 @@ export async function wrapSandboxedCommand(
   /** Folders a read pattern had bound whole (`ReadViews.live`). */
   live: readonly string[]
   /** Moves the output directories staged for the task back (`stagedOutputs`): once, after it ends. */
-  unstage?: () => void
+  unstage?: () => string[]
   /** The write grants staged (`stagedOutputs`): the task may remove these, no other grant. */
   staged: readonly string[]
   /** The mandatory write denies under the write grants (`mandatoryDenyHits`). */
@@ -769,6 +776,7 @@ async function wrapIn(
     granted: args.config.allowWrite,
     linked: args.config.linkedWrites,
     owned: args.ownedOutputs ?? [],
+    shared: args.sharedOutputs === true,
     without,
     tag,
   })
@@ -817,6 +825,11 @@ async function wrapIn(
     traced: grouped.traced,
     observed: grouped.traced && typeof grouped.trace === 'object',
   }
+}
+
+/** Whether a program outside may work for the task (Docker, a compile daemon): what one writes in the outputs is the task's. */
+function asksOutside(c: Pick<ResolvedSandboxConfig, 'network' | 'unixSockets'>): boolean {
+  return asksUnixSockets(c) || c.network === true || (c.network?.length ?? 0) > 0
 }
 
 function asksUnixSockets(c: Pick<ResolvedSandboxConfig, 'unixSockets'>): boolean {
@@ -947,6 +960,8 @@ export async function runSandboxed(args: SandboxedRunArgs): Promise<SandboxedRun
   // Outputs the command starts without, twice too: `cp -r public dist` went
   // into the first attempt's `dist`.
   for (const d of startsWithout(args.config)) rmSync(d, { recursive: true, force: true })
+  // The second attempt finds them there: still not the task's where it leaves them alone.
+  const theirs = (first.foreignOutputs ?? []).map((p) => [p, stampOf(p)] as const)
   // `timeout` bounds the task's whole run (schema.md), so the retry gets
   // what the first attempt left of it, not a fresh window.
   const {
@@ -961,12 +976,23 @@ export async function runSandboxed(args: SandboxedRunArgs): Promise<SandboxedRun
       ? args
       : { ...args, timeoutMs: Math.max(0, args.timeoutMs - ranMs) },
   )
+  const foreign = new Set([
+    ...theirs.filter(([p, at]) => at !== undefined && stampOf(p) === at).map(([p]) => p),
+    ...(second.foreignOutputs ?? []),
+  ])
   return {
     ...second,
+    ...(foreign.size > 0 ? { foreignOutputs: [...foreign] } : {}),
     durationMs: first.durationMs + second.durationMs,
     stdout: first.stdout + second.stdout,
     stderr: first.stderr + notice + second.stderr,
   }
+}
+
+/** What tells that `p` is the file it was; undefined where it is gone. */
+function stampOf(p: string): string | undefined {
+  const st = lstatOrAbsent(p)
+  return st === undefined ? undefined : `${st.ino}:${st.size}:${st.mtimeMs}`
 }
 
 /**
@@ -1654,8 +1680,9 @@ async function runSandboxedOnce(args: SandboxedRunArgs): Promise<AttemptResult> 
     throw err
   }
   let unstaged: unknown
+  let theirs: string[] = []
   try {
-    prepared.wrap.unstage?.()
+    theirs = prepared.wrap.unstage?.() ?? []
   } catch (err) {
     unstaged = err
   }
@@ -1702,6 +1729,13 @@ async function runSandboxedOnce(args: SandboxedRunArgs): Promise<AttemptResult> 
     stdout: ended.stdout,
     stderr: ended.stderr,
     violations: denials.violations,
+    ...(theirs.length === 0 || asksOutside(args.config)
+      ? {}
+      : {
+          foreignOutputs: theirs.map((p) =>
+            path.resolve(args.cwd, path.relative(baselines.cwd, p)),
+          ),
+        }),
     ...(typeof proc.signalCode === 'string' ? { signal: proc.signalCode } : {}),
     ...(timeout.timedOut() ? { timedOut: true } : {}),
     ...(timeout.sigkilled() ? { killedAfterGrace: true } : {}),

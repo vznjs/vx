@@ -109,6 +109,7 @@ import { graphCounts, memoGraph, type GraphMemo } from './graph-memo.js'
 import {
   askIgnoredOutputs,
   gatedOutputs,
+  readerLinks,
   rootOutputLinks,
   workspaceInputsReach,
 } from './stable-keys.js'
@@ -1124,10 +1125,9 @@ async function enumerateGit(
       : graphCounts(nodes, hashCache.folds, hashCache.graph)
   await applied
   await settleIgnored(gitFilesCache, enumeration)
-  gitFilesCache.outputLinks = rootOutputLinks(nodes, workspaceRoot, enumeration.links, [
-    ...enumeration.edited,
-    ...(enumeration.untracked ?? []),
-  ])
+  const loose = [...enumeration.edited, ...(enumeration.untracked ?? [])]
+  gitFilesCache.outputLinks = rootOutputLinks(nodes, workspaceRoot, enumeration.links, loose)
+  gitFilesCache.readerLinks = readerLinks(nodes, workspaceRoot, enumeration.links, loose)
   await warming
   mark('git enumeration')
   return { gitFilesCache, dependents, nestedDirsByProject: asked.nestedDirsByProject }

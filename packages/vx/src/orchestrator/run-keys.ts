@@ -52,7 +52,10 @@ const RUN_PARTS = memoParts<RunKeysArgs>({
   nestedDirsByProject: (dirs) => JSON.stringify([...dirs]),
   // Which outputs git ignores decides which a reader may see (`readableOutputs`).
   // `outputLinks`: whether a root output may be read (`rootOutputReach`).
-  gitFilesCache: (git) => [...[...git.ignoredOutputs].sort(), '', ...git.outputLinks].join('\0'),
+  gitFilesCache: (git) =>
+    [...[...git.ignoredOutputs].sort(), '', ...git.outputLinks, '', ...git.readerLinks]
+      .flat()
+      .join('\0'),
   // Folded into a config's key; a remembered graph's token names the
   // lock, not `.vx/workspace` or the variables.
   hashCache: (hc) =>

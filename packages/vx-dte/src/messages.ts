@@ -103,7 +103,7 @@ export interface RunOrder {
   trail?: true
   /** Nothing in the run reads its files, this machine included: one no remote can take is no failure. */
   spare?: true
-  outputs: { files: string[]; workspaceFiles: string[] }
+  outputs: { files: string[]; workspaceFiles: string[]; shared?: true }
   /** Its recorded peak: the worker starts it when that much is free. */
   cores: number
   memory: number
@@ -297,7 +297,10 @@ export const PART_LISTS = ['violations', 'changed', 'removed'] as const
 export type PartList = (typeof PART_LISTS)[number]
 
 /** A result as JSON carries it: its output stays in the cache entry, and a violation's time is a string. */
-export type WiredResult = Omit<ExecuteResult, 'violations' | 'outputs' | 'stdout' | 'stderr'> & {
+export type WiredResult = Omit<
+  ExecuteResult,
+  'violations' | 'outputs' | 'stdout' | 'stderr' | 'foreignOutputs'
+> & {
   violations?: (Omit<ExecuteResult['violations'][number], 'timestamp'> & { timestamp: string })[]
   /** The copy of its entry it saved (`DepOrder.copy`). */
   copy?: string

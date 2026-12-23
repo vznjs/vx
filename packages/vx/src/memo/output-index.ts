@@ -16,6 +16,7 @@ import type { Database } from 'bun:sqlite'
 import { inHashes, joinKeyRows, lazyStatement, isIndexFull } from '../index-db/index.js'
 import { lstatOrAbsent, modeMatches, statOrAbsent } from '../util/index.js'
 import { stampGrainMs, racyWindowMs } from './fs-clock.js'
+import { seeAll, type SeenBytes } from './share-bytes.js'
 import { STAT_FIELDS } from './stat-thread.js'
 import {
   lstatSync,
@@ -78,6 +79,10 @@ function secondOf(statMs: number, datedMs: number): boolean {
   return grain > 0 && datedMs >= statMs && datedMs - statMs < grain
 }
 
+/** Whether a file's mtime is the one its save or restore left it with. */
+const datedAt = (s: Stats, datedMs: number): boolean =>
+  Math.abs(s.mtimeMs - datedMs) < 1 || secondOf(s.mtimeMs, datedMs)
+
 /** Stats taken at a command's end; a link's carry its target then. */
 export type TakenStats = Stats & { linkTarget?: Uint8Array }
 
@@ -131,6 +136,8 @@ interface StampedRow extends OutputFileRow {
   stampMtimeMs?: number
   /** The bytes' hash, for a stamp taken in its own whole second (`stampUnstored`'s `racyKept`). */
   racyDigest?: number | bigint
+  /** Where times move by themselves (`timesMayMove`): the digest of the file's bytes as stamped. */
+  bytes?: string
 }
 
 /** The file a row names in this checkout. */
@@ -729,13 +736,15 @@ export class OutputIndex {
    * restore left the tree equal to the entry. `dated` holds the mtime a restore
    * left each file with. A file whose size, mode or mtime differs, or whose
    * whole-second ctime is still racy, stays unstamped, so a later write is
-   * never vouched for. Written with the snapshots in one transaction.
+   * never vouched for. Written with the snapshots in one transaction. `seen`:
+   * on a share whose times move by themselves, `seenOutputs`' answer.
    */
   recordOutputStamps(
     hash: string,
     projectDir: string,
     workspaceRoot: string,
     dated?: ReadonlyMap<string, number>,
+    seen?: ReadonlyMap<string, SeenBytes>,
   ): readonly OutputFileRow[] | undefined {
     if (!this.memo) return undefined
     const saved = this.saved.get(hash)
@@ -754,12 +763,12 @@ export class OutputIndex {
       try {
         // lstat: a link swapped into a file's place stats as its target, and
         // a stamp vouched for it on every later hit.
-        const s = lstatSync(abs)
-        const at = dated?.get(e.path) ?? e.mtimeMs
+        const s = seen === undefined ? lstatSync(abs) : seen.get(abs)?.st
+        if (s === undefined) continue
         if (
           s.size === e.size &&
           modeMatches(s.mode, e.mode) &&
-          (Math.abs(s.mtimeMs - at) < 1 || secondOf(s.mtimeMs, at)) &&
+          (seen !== undefined || datedAt(s, dated?.get(e.path) ?? e.mtimeMs)) &&
           // Git's racy-clean rule: on whole-second file systems a same-size
           // rewrite in the same second keeps every stamped field. Left
           // unstamped; a sub-second ctime is trusted.
@@ -776,7 +785,15 @@ export class OutputIndex {
       hash,
       rows.map((r): StampedRow => {
         const t = stamps.get(r.path)
-        return t === undefined ? r : { ...r, ino: t[0], ctimeMs: t[1], stampMtimeMs: t[2] }
+        if (t === undefined) return r
+        const bytes = seen?.get(rowPath(r.path, projectDir, workspaceRoot))?.digest
+        return {
+          ...r,
+          ino: t[0],
+          ctimeMs: t[1],
+          stampMtimeMs: t[2],
+          ...(bytes !== undefined ? { bytes } : {}),
+        }
       }),
     )
     if (saved === undefined || current !== undefined || saved.rows.length !== rows.length)
@@ -794,6 +811,20 @@ export class OutputIndex {
       )
     })
     return alike ? saved.rows : undefined
+  }
+
+  /** `hash`'s files as they are on a share: what `recordOutputStamps` stamps there. */
+  async seenOutputs(
+    hash: string,
+    projectDir: string,
+    workspaceRoot: string,
+    dated?: ReadonlyMap<string, number>,
+  ): Promise<ReadonlyMap<string, SeenBytes>> {
+    const files: [string, number][] = []
+    for (const e of this.saved.get(hash)?.rows ?? this.rowsOf(hash))
+      if (!e.path.endsWith('/') && e.mode !== LINK_MODE)
+        files.push([rowPath(e.path, projectDir, workspaceRoot), dated?.get(e.path) ?? e.mtimeMs])
+    return await seeAll(files, hash, datedAt)
   }
 
   /**
@@ -817,7 +848,7 @@ export class OutputIndex {
           s === undefined ||
           s.size !== r.size ||
           !modeMatches(s.mode, r.mode) ||
-          !(Math.abs(s.mtimeMs - r.mtimeMs) < 1 || secondOf(s.mtimeMs, r.mtimeMs)) ||
+          !datedAt(s, r.mtimeMs) ||
           !(stampGrainMs(s.ctimeMs) === 0 || s.ctimeMs < now - racyWindowMs(s.ctimeMs, 0))
         )
           return r
@@ -839,7 +870,8 @@ export class OutputIndex {
    * could start; one that differs now, or whose whole-second ctime is still
    * racy, stays unstamped and reads as moved. `racyKept` stamps a racy one
    * with its bytes' hash: an uncached task writes every run, so on a
-   * whole-second file system its dependant was never saved.
+   * whole-second file system its dependant was never saved. `seen`: as
+   * `recordOutputStamps`' own.
    */
   stampUnstored(
     hash: string,
@@ -848,6 +880,7 @@ export class OutputIndex {
     taken: ReadonlyMap<string, Stats>,
     wsTaken: ReadonlyMap<string, Stats>,
     racyKept = false,
+    seen?: ReadonlyMap<string, SeenBytes>,
   ): void {
     const rows: StampedRow[] = []
     const now = Date.now()
@@ -876,7 +909,7 @@ export class OutputIndex {
         mode: before.mode,
         mtimeMs: Math.floor(before.mtimeMs),
       }
-      const s = lstatOrAbsent(abs)
+      const s = seen === undefined ? lstatOrAbsent(abs) : seen.get(abs)?.st
       if (
         s !== undefined &&
         s.ino === before.ino &&
@@ -895,6 +928,8 @@ export class OutputIndex {
         row.ino = s.ino
         row.ctimeMs = Math.floor(s.ctimeMs)
         row.stampMtimeMs = s.mtimeMs
+        const bytes = seen?.get(abs)?.digest
+        if (bytes !== undefined) row.bytes = bytes
       }
       rows.push(row)
     }

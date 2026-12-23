@@ -1158,8 +1158,11 @@ after that task's key was taken — …``, naming the run's task that may
 have written it. A write in that moment's own tick is judged by its
 bytes. A branch switched and switched back while the task ran (`git checkout`,
 `git stash` and `git stash pop`) can leave every file as it was: where a folder the globs
-reach changed and git's `HEAD` or stash moved since the listing, the
-entry is withheld as for a new file. A write no window covers (a task writing into another project, an
+reach changed and git moved `HEAD` or the stash since the listing, the
+entry is withheld as for a new file. On an SMB share, whose client moves a
+file's times once by itself about a second after its last writer, a source
+saved just before the run is judged by its bytes for two seconds, and an
+output by its bytes throughout. A write no window covers (a task writing into another project, an
 editor) is found once the graph is done: one sweep `lstat`s every input
 under a save this run made, each file once and all at once on the thread
 pool (one at a time held the site's 9,603-task cold run's end ~105 ms,
@@ -1493,7 +1496,9 @@ Skipped when:
 
 A committed output the task rewrites starts from what git holds, as on a
 clean checkout: a command that appends to it (`cat x >> out/log`) writes the
-same file every run, cached, uncached or under `--no-cache`. An edit of your
+same file every run, cached, uncached or under `--no-cache`. A whole folder of
+them that is gone (`rm -rf dist`) comes back first, as an incremental tool's
+committed state file calls it built. An edit of your
 own is never written over: the next runs start from it too. Two saves land
 where vx cannot tell yours from the command's, and what vx writes over is
 then kept under `.vx/cache/committed/replaced/`, and a line names it once a
@@ -1508,6 +1513,10 @@ run shows that the command leaves the file alone:
 A save in the moment before the command starts stays where it is: the
 command starts from it, and that result is not saved.
 
+A save or a `git pull` while the task waits its turn stays too. Where the
+cache holds the task's result, the task runs instead: that result was made
+beside the older file.
+
 A line saved in a file the command itself writes, while it runs or while an
 attempt that a retry follows fails, is not told
 from its work, and the next build writes over it. So the last five versions
@@ -1519,8 +1528,13 @@ that vx wrote over of each such file are kept under
 When git puts a committed output back while its command runs
 (`git checkout dist`, a stash or a reset in another terminal), the result is
 not saved: git's version is not what these sources make. Git's index tells
-which files git wrote. A command that runs `git add` itself looks the same,
-so the second time in a row for one key is saved.
+which files git wrote; `git status` beside a build is told apart by when the
+index changed. A command that runs `git add` itself looks much the
+same: it is told by git coming after the file, twice in a row for one key.
+
+Git may also bring another version while the command runs (a branch switch, a
+pull) and the command writes on top of it. That result is not saved, and the
+next build starts from the file as it lies.
 
 A directory of this user's that withholds its own write (a task's
 `chmod 555 dist/ro`, which a hit restores too) gets owner write for the

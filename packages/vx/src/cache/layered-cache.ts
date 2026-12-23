@@ -266,6 +266,13 @@ export class LayeredCache implements CacheLayer {
   private readonly inflight = new Map<string, Promise<boolean>>()
   /** The run's: a task gives its slot away while it waits for a download. */
   lend?: (taskId: string, download: Promise<unknown>) => Promise<void>
+  /** Downloads tasks wait for, by task: one begun before its task had a slot lent none. */
+  private readonly downloading = new Map<string, Promise<unknown>>()
+  /** `taskId` has its slot now, and waits for the lookup begun before: it lends the slot too. */
+  async waitsWithSlot(taskId: string): Promise<void> {
+    const download = this.downloading.get(taskId)
+    if (download !== undefined) await this.lend?.(taskId, download)
+  }
 
   /**
    * Hashes whose local artifact came FROM a remote this run, mapped to how long
@@ -399,8 +406,16 @@ export class LayeredCache implements CacheLayer {
     // waits on the run's batch probe: a hit would pay two round trips before
     // its first byte.
     const pulled = this.awaitOrRun(hash, this.pullFromRemote(hash, ctx))
-    if (ctx !== undefined && this.lend !== undefined) await this.lend(ctx.taskId, pulled)
-    const ingested = await pulled
+    let ingested: boolean
+    if (ctx !== undefined && this.lend !== undefined) {
+      this.downloading.set(ctx.taskId, pulled)
+      try {
+        await this.lend(ctx.taskId, pulled)
+        ingested = await pulled
+      } finally {
+        this.downloading.delete(ctx.taskId)
+      }
+    } else ingested = await pulled
     if (!ingested) return null
 
     // Read past the local READ gate: the gate keeps PRE-EXISTING local entries
@@ -486,7 +501,9 @@ export class LayeredCache implements CacheLayer {
    * A pull the task waits on is given up when the rest of its body would take
    * longer than running the task (its stored duration, doubled for the save).
    * Only a key the batch probe sized and timed is judged, from its own pace so
-   * far.
+   * far. And only while the machine has room to run it now: 32 downloads each
+   * have a 32nd of the line, so all looked slower than their 8 s builds at once
+   * and stood in line to be built, where the line had them all in 19 s.
    */
   private async awaitOrRun(hash: string, pull: Promise<boolean>): Promise<boolean> {
     if (this.infos.has(hash) && !judged(this.infos.get(hash)!)) return pull
@@ -506,13 +523,27 @@ export class LayeredCache implements CacheLayer {
             ? Infinity
             : 0
           : ((info.size - dl.received) * elapsed) / dl.received
-      if (left > budget) {
+      if (left > budget && this.roomToRun(info.durationMs)) {
         dl.abandon()
         this.dropped.add(hash)
         await pull
         return false
       }
     }
+  }
+
+  /** When each task run in place of its download is over, by its stored time. */
+  private readonly runsUntil: number[] = []
+  /** The run's `concurrency`. */
+  places = Number.POSITIVE_INFINITY
+  private roomToRun(durationMs: number): boolean {
+    const now = runTime()
+    const free = this.runsUntil.findIndex((until) => until <= now)
+    if (free !== -1) this.runsUntil[free] = now + durationMs
+    else if (this.runsUntil.length < Math.min(this.places, os.availableParallelism()))
+      this.runsUntil.push(now + durationMs)
+    else return false
+    return true
   }
 
   private asRemote(hash: string, entry: CacheEntry): CacheEntry {

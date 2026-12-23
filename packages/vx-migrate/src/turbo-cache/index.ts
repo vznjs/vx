@@ -38,9 +38,11 @@ import {
   keychainToken,
   MAX_TIMER_MS,
   OutageBreaker,
+  Reach,
   refusal,
   remoteLabel,
   uploadDeadlineMs,
+  UploadGate,
   withRetry,
 } from '../remote-http.js'
 import { keyedByRef, readScopes, remoteScope, type RemoteScope } from './scope.js'
@@ -458,6 +460,12 @@ const BATCH_MAX = 100
 export class TurboRemoteCache implements RemoteCacheLayer {
   private disabled = false
   private readonly breaker = new OutageBreaker()
+  private readonly uploads = new UploadGate()
+  private readonly reach: Reach
+  /** Core's `answerMs`: how long a download may take to start (`Reach`). */
+  get answerMs(): number | undefined {
+    return this.disabled ? undefined : this.reach.answerMs
+  }
   /**
    * A `403` on an upload is a read-only token or server
    * (turborepo-remote-cache's `READ_ONLY` and its JWTs without the write
@@ -506,6 +514,7 @@ export class TurboRemoteCache implements RemoteCacheLayer {
     private readonly maxSignedBody: number = MAX_SIGNED_BODY,
   ) {
     this.key = config.signatureKey === undefined ? undefined : Buffer.from(config.signatureKey)
+    this.reach = new Reach(config.url, config.timeoutMs)
     this.endpoint = `${config.url}/v8/artifacts`
     this.token = config.token
     const team = config.teamId ?? config.teamSlug
@@ -674,12 +683,14 @@ export class TurboRemoteCache implements RemoteCacheLayer {
                 : { url: this.url(pathname), auth: true }
               sent = to
               const s = signal()
-              return this.fetchImpl(to.url, {
-                method,
-                headers: this.headers(extra, to.auth),
-                ...(init.body === undefined ? {} : { body: init.body }),
-                ...(s === undefined ? {} : { signal: s }),
-              })
+              return this.reach.hear(() =>
+                this.fetchImpl(to.url, {
+                  method,
+                  headers: this.headers(extra, to.auth),
+                  ...(init.body === undefined ? {} : { body: init.body }),
+                  ...(s === undefined ? {} : { signal: s }),
+                }),
+              )
             },
             this.config.retries,
             this.wait,
@@ -944,11 +955,13 @@ export class TurboRemoteCache implements RemoteCacheLayer {
       headers['x-artifact-tag'] = await artifactTag(this.key, hash, this.config.teamId ?? '', body)
     }
     const { uploadTimeoutMs } = this.config
-    const res = await this.request('PUT', `/${hash}`, {
-      body,
-      headers,
-      timeoutMs: uploadTimeoutMs === 0 ? 0 : uploadDeadlineMs(uploadTimeoutMs, body.size),
-    })
+    const res = await this.uploads.through(body.size, () =>
+      this.request('PUT', `/${hash}`, {
+        body,
+        headers,
+        timeoutMs: uploadTimeoutMs === 0 ? 0 : uploadDeadlineMs(uploadTimeoutMs, body.size),
+      }),
+    )
     if (res === undefined) return false
     // Turbo's client takes any 2xx (`error_for_status`); a server's 201 or
     // 204 stored the artifact and was counted a failed upload.
@@ -1144,17 +1157,22 @@ export function turboCache(options: TurboCacheOptions = {}): VxPlugin {
       if (config.oidc !== undefined) opened = { layer, warn: ctx.warn }
       return scope === 'key' ? keyedByRef(layer, ctx.refs) : layer
     },
-    async teardown() {
-      const run = opened
-      opened = undefined
-      await run?.layer
-        .revoke()
-        .catch((err: unknown) =>
-          run.warn(
-            `[vx] plugin '@vzn/vx-migrate': oidc: ${err instanceof Error ? err.message : String(err)}; the token expires on its own`,
-          ),
-        )
-    },
+    // Only for a token to revoke: under `vx watch` a cache plugin's teardown keeps the next save waiting for the uploads.
+    ...(options.oidc === undefined
+      ? {}
+      : {
+          async teardown() {
+            const run = opened
+            opened = undefined
+            await run?.layer
+              .revoke()
+              .catch((err: unknown) =>
+                run.warn(
+                  `[vx] plugin '@vzn/vx-migrate': oidc: ${err instanceof Error ? err.message : String(err)}; the token expires on its own`,
+                ),
+              )
+          },
+        }),
   })
 }
 

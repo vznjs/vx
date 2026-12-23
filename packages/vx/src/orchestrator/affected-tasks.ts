@@ -32,6 +32,7 @@ import {
 } from '../workspace/index.js'
 import { applyGraphStage } from './graph-stage.js'
 import { hasHook } from './plugin-host.js'
+import { readerLinks, throughReaderLinks } from './stable-keys.js'
 import type { VxPlugin } from './plugin.js'
 import { isDefaultBuild } from '../graph/index.js'
 import { relPosix } from '../util/index.js'
@@ -301,7 +302,8 @@ export function affectedRoots(
   // An unfolded dependency's outputs its key hashes move it all the same: the
   // reading the input-is-output refusal advises (`inputs.tasks: []`, files
   // over the dep's outputs).
-  for (const [up, id] of outputReaders(nodes, folded, workspaceRoot)) edge(up, id)
+  for (const [up, id] of outputReaders(nodes, folded, workspaceRoot, changes.links ?? []))
+    edge(up, id)
   let next = 0
   const seed = (is: (n: TaskNode) => boolean): void => {
     for (const n of nodes.values()) {
@@ -348,6 +350,7 @@ function outputReaders(
   nodes: ReadonlyMap<string, TaskNode>,
   folded: ReadonlyMap<string, readonly string[]>,
   workspaceRoot: string,
+  tracked: readonly string[],
 ): Array<[string, string]> {
   const leaving = leavingTasks(nodes, (id) => folded.get(id)!)
   if (leaving.size === 0) return []
@@ -417,6 +420,9 @@ function outputReaders(
     return found
   }
   const pairs: Array<[string, string]> = []
+  // A fresh clone holds no built folder: nothing in the diff leads through a
+  // link to one, so the link's own words say what it reads.
+  const links = readerLinks(nodes, workspaceRoot, tracked, [])
   for (const n of nodes.values()) {
     if (!leaving.has(n.id)) continue
     const rel = rels.get(n.id)!
@@ -426,7 +432,10 @@ function outputReaders(
     for (const read of at(n.config.inputs?.files, rel))
       for (const o of meets(read))
         if (o.rel === undefined || o.rel === rel || o.rel === '' || rel === '') writers.add(o.id)
-    for (const read of at(n.config.inputs?.workspaceFiles, ''))
+    const own = at(n.config.inputs?.files, rel)
+    for (const read of throughReaderLinks(own, links).slice(own.length))
+      for (const o of meets(read)) writers.add(o.id)
+    for (const read of at(throughReaderLinks(n.config.inputs?.workspaceFiles ?? [], links), ''))
       for (const o of meets(read)) writers.add(o.id)
     writers.delete(n.id)
     if (writers.size === 0) continue

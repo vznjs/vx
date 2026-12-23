@@ -52,6 +52,7 @@ export interface AffectedChanges {
   wide?: boolean
   nested?: readonly string[]
   dirLinks?: ReadonlySet<string>
+  links?: readonly string[]
   dirLinksIn?: ReadonlyMap<string, ReadonlySet<string>>
   untrackedIn?: ReadonlyMap<string, ReadonlySet<string>>
   untracked?: ReadonlySet<string>
@@ -152,6 +153,7 @@ export interface ArtifactTask {
   readonly env?: Readonly<Record<string, string | undefined>>
   readonly secret?: readonly string[]
   readonly others?: ReadonlySet<string>
+  readonly foreign?: readonly string[] | undefined
   readonly keep?: boolean
   readonly copy?: string
 }
@@ -856,6 +858,7 @@ export interface ExecuteRequest {
     readonly files: readonly string[]
     readonly workspaceFiles: readonly string[]
     readonly nestedDirs?: readonly string[]
+    readonly shared?: true
   }
   readonly command: string
   readonly forwardArgs: readonly string[]
@@ -882,6 +885,7 @@ type · `src/exec/executor.ts`
 ```ts
 export interface ExecuteResult extends RunResult {
   readonly violations: readonly SandboxViolation[]
+  readonly foreignOutputs?: readonly string[]
   readonly outputs?:
     | { kind: 'disk' }
     | { kind: 'deferred'; materialize: () => Promise<void> }
@@ -3296,6 +3300,7 @@ export interface SandboxedRunArgs {
   readonly keyNested?: readonly string[]
   readonly upstreamOutputs?: readonly string[]
   readonly ownedOutputs?: readonly string[]
+  readonly sharedOutputs?: true
   readonly outputOwners?: ExecuteSandbox['outputOwners']
   readonly keyedFiles?: readonly InputFile[]
   readonly inputFiles?: () => Promise<readonly string[]>
@@ -3313,6 +3318,7 @@ type · `src/sandbox/types.ts`
 ```ts
 export interface SandboxedRunResult extends RunResult {
   violations: SandboxViolation[]
+  foreignOutputs?: readonly string[]
 }
 ```
 

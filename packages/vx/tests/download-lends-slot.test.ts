@@ -129,6 +129,40 @@ it('builds start while others wait for their downloads, one at a time still', as
   expect(await readFile(path.join(root, 'packages/a/dist/o'), 'utf8')).toBe('1\n')
 }, 30_000)
 
+// Two downloads asked for while they stood in line held the one place, each to
+// its end or its time limit, and own1 and own2 stood idle behind them.
+it('a download begun before its task had a place lends that place too', async () => {
+  const both = path.join(root, 'both-asked')
+  await addProject(root, '0first', {
+    config: `export default { tasks: { build: {
+      exec: { command: 'n=0; while [ -e src/wait ] && [ ! -e ${both} ] && [ $n -lt 400 ]; do sleep 0.02; n=$((n+1)); done' },
+      inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true,
+    } } }`,
+    files: { 'src/a': '1\n' },
+  })
+  await fresh()
+  await writeFile(path.join(root, 'packages/0first/src/wait'), '')
+  let asked = 0
+  let sawBuilds = 0
+  slow = async () => {
+    if (++asked === 2) await writeFile(both, '')
+    const until = performance.now() + 2_500
+    while (performance.now() < until) {
+      const log = existsSync(logFile) ? await readFile(logFile, 'utf8') : ''
+      if (log.includes('-own1') && log.includes('-own2')) return void sawBuilds++
+      await Bun.sleep(5)
+    }
+  }
+  const r = await go()
+  expect(r.ok).toBe(true)
+  expect(existsSync(both)).toBe(true)
+  expect(sawBuilds).toBe(2)
+  const lines = (await readFile(logFile, 'utf8')).trim().split('\n')
+  expect(lines.length).toBe(4)
+  // Never two commands at once.
+  for (let i = 0; i < 4; i += 2) expect(lines[i + 1]).toBe(`-${lines[i]!.slice(1)}`)
+}, 30_000)
+
 it('a download that fails builds in a place of its own', async () => {
   await fresh()
   slow = async () => {

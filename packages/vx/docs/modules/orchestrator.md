@@ -696,7 +696,8 @@ one-shot handler mid-cleanup.
    the wait (another task's) is a moved input at the re-check: the save
    is withheld, never filed under bytes the command did not read
    (tests/prepared-key.test.ts). Its `cache.get` is asked in the wait
-   too, and step 3 awaits that answer.
+   too, and step 3 awaits that answer. While it downloads, the task's
+   slot is lent (`RunContext.waitsWithSlot`).
 2. `cleanArgs = { projectDir, outputs, nestedProjectDirs }` is
    prepared once.
 3. **If caching is on**: `cache.get(hash)`.
@@ -875,7 +876,8 @@ task's `outputs.workspaceFiles` alone: then the project's go and those of
 the projects these may name a file in (`deleteReached`). Else an edit
 during the first build of 1,000 packages that write to one root folder
 had git list each package again (2026-12-23). The next reader
-re-enumerates (one `git ls-files`) and hashes by content. A task on a
+re-enumerates and hashes by content: the dropped list again when no name
+in the project moved since (`standingListing`), else one `git ls-files`. A task on a
 remote executor wrote on its own disk and drops nothing (item 743:
 turborepo#13788, `tests/undeclared-writes.test.ts`). Any task that
 `mayWriteFingerprint` (`sandbox.md`) tells the run's
@@ -1248,6 +1250,7 @@ export interface SaveMissArgs {
   wsOutputs: readonly string[] // declared outputs.workspaceFiles
   ownOutputFiles?: string[] | undefined // an ADDITIVE task's own set, in place of the glob walk (item 588)
   ownWsOutputFiles?: string[] | undefined // the same for `workspaceFiles` (A-43)
+  foreignOutputs?: readonly string[] | undefined // `ExecuteResult.foreignOutputs`: kept out of the entry
   captured: readonly TaskInputComponent[] // Tier-3 rows from the pre-exec describe
   command: string
   durationMs: number
@@ -1259,6 +1262,7 @@ export interface SaveMissArgs {
   ranElsewhere?: boolean | undefined // another machine ran it: files the store's own entry laid keep that entry
   measure?: boolean | undefined // a telemetry sink listens: time the save, stat its artifact
   outputsMissing?: (() => boolean) | undefined // the attempt's outputs check asked again: only empty folders it refuses save nothing
+  writtenOver?: (() => string | undefined) | undefined // a committed output written over since the save was decided: said, nothing saved
 }
 export interface SaveFacts {
   saveMs?: number // the save's own time (pack, write, index)
@@ -1860,6 +1864,7 @@ export async function movedInput(
   cache: CacheLayer,
   commandFrom?: number, // the command's start on the file system's clock (`fsClockNow`), just after the describe
   byBytes?: (file: string, ctimeMs: number) => boolean, // `'mutable'`: true judges that write by bytes
+  alone?: (file: string, ctimeMs: number) => boolean, // no other command may have written it: a time an SMB share moved is judged by bytes
 ): Promise<string | undefined>
 // command-windows.ts: when each command of the run ran, and each restore or deferred fetch, and where it may write.
 export interface CommandWindows {
@@ -1927,7 +1932,9 @@ export interface UpfrontGroupKey {
   `VX_INPUTS_STABILITY_STRATEGY=mutable`, true when no other command
   that may write the file ran between the describe and that write,
   `command-windows.ts`; `vx watch` reads the same windows to tell a
-  user's write during a cycle from the run's own, `RunHandoff.commandWindows`) such a write is hashed and compared instead. Returns the
+  user's write during a cycle from the run's own, `RunHandoff.commandWindows`) such a write is hashed and compared instead. So is one an SMB
+  share may have dated by itself (`maySettle`, memo.md), where `alone`
+  answers that no other command may have written it. Returns the
   first moved path; execute-task then withholds the save.
 - `keyOf` — wraps a key derivation for `executeTask` and `plan()`: a
   throw (a runtime probe that exits non-zero, a refused `inputs.env`
@@ -4322,7 +4329,8 @@ can never drift on the stability gate.
 - `deriveStableKeys(args: DeriveStableKeysArgs): StableKey[]` — `StableKey`
   is `{ hash, node }`; topo walk deriving every task's key the
   same way execute-task does; returns stable+cacheable non-group tasks
-  with their keys. A persistent task is keyed as on the live path (the
+  with their keys (`fetchOnly`: also those that write inside another's
+  outputs, to download, not to restore, ahead). A persistent task is keyed as on the live path (the
   two paths must agree, item 727: a key only one path had gave its
   dependents a second key a `--force` run never saved under;
   `keyed-projects.test.ts` R4 compares them). Given `uncachedKeys`, it
@@ -5064,7 +5072,7 @@ export interface PrefetchArgs {
   remoteRead: boolean // the policy's remote-read axis; false returns at once
   remoteWrite: boolean // with reads off: hand the keys to probeBeforeUpload
   ended?: Promise<void> | undefined // the graph is done: a run that writes no remote starts no more pulls
-  held?: (ids: readonly string[], missed: readonly string[]) => void // once: the stable tasks a store holds, and those none does
+  held?: (ids: readonly string[], missed: readonly string[]) => void // once: the tasks a store holds, and those none does
   earlyHeld?: (hits: readonly StableKey[]) => void // the tasks below whose probes wait, held under the key asked before their writers ran
   spans?: Record<string, unknown>[] // --profile: the keys' derivation and the batch probe
 }
@@ -5081,7 +5089,9 @@ export function getContext(node: TaskNode, command: string): CacheGetContext
 ### Sequence
 
 1. `deriveStableKeys` — the pure-input keys of every stable task
-   (`orchestrator.md`); none, nothing to do.
+   (`orchestrator.md`), one that writes inside another's outputs too
+   (`fetchOnly`: a download lands in the store, not in the tree); none,
+   nothing to do.
 2. The keys the local store already holds (`localHasMany`) are dropped:
    a run the local cache answers makes no remote call.
 3. The hits the index kept from an earlier probe (`remoteKnown`, maybe
@@ -5107,7 +5117,9 @@ export function getContext(node: TaskNode, command: string): CacheGetContext
    With tasks whose probes wait for a writer (`earlyKeysLate`), their
    early keys are derived and fetched after this answer, leaving out all
    above a miss (`lateAbove`); `RunContext.earlyHeld` hands those a store
-   holds to `keyFor`, which then asks the command no more.
+   holds to `keyFor`, which then asks the command no more. `held` hears
+   as missed each cached task whose key folds a missed one's: left out,
+   a distributed run let a worker go that had work (24 tasks: 28 s, now 22 s).
 5. `concurrency` pumps drain the list through the layer's `prefetch`
    (the hash, the task id and its command); a rejected fetch is
    swallowed.

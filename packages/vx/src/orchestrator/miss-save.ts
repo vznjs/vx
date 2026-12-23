@@ -40,9 +40,11 @@ import {
   splitNegations,
   staticPrefix,
   statOrAbsent,
+  stripTrailingSlash,
   taskGlob,
 } from '../util/index.js'
 import { type Logger, warnOf } from '../report/index.js'
+import { atOrUnder } from '../sandbox/index.js'
 import type { OutputSet } from './attempt-outputs.js'
 
 /** A snapshot request for `recordOutputDirs`, taken at run end. */
@@ -211,6 +213,8 @@ export interface SaveMissArgs {
   ownOutputFiles?: string[] | undefined
   /** `ownOutputFiles` for `outputs.workspaceFiles` (A-43). */
   ownWsOutputFiles?: string[] | undefined
+  /** `ExecuteResult.foreignOutputs`: not the task's, so not its entry's. */
+  foreignOutputs?: readonly string[] | undefined
   /** The Tier-3 input fingerprint rows captured by the pre-exec describe. */
   captured: readonly TaskInputComponent[]
   command: string
@@ -234,6 +238,8 @@ export interface SaveMissArgs {
   measure?: boolean | undefined
   /** The attempt's outputs check, asked again (`missingOutputs`): whether it would refuse the disk now. */
   outputsMissing?: (() => boolean) | undefined
+  /** A committed output written over since the save was decided (absolute). */
+  writtenOver?: (() => string | undefined) | undefined
 }
 
 /** What a measured save cost, on the outcome once it lands. */
@@ -289,6 +295,30 @@ export function withSaveFacts(o: TaskOutcome, f: SaveFacts): TaskOutcome {
 }
 
 /**
+ * `tree` without what lies at or under `foreign`. With `folders`, one the task
+ * made and only others filled is an empty one of its own.
+ */
+export function without<T extends { files: string[]; emptyDirs: string[]; special?: string[] }>(
+  foreign: readonly string[] | undefined,
+  tree: T,
+  folders: boolean,
+): T {
+  if (foreign === undefined || foreign.length === 0) return tree
+  const theirs = (f: string): boolean => foreign.some((d) => atOrUnder(stripTrailingSlash(f), d))
+  const files = tree.files.filter((f) => !theirs(f))
+  const emptyDirs = new Set(tree.emptyDirs.filter((f) => !theirs(f)))
+  if (folders && files.length > 0)
+    for (const d of new Set(tree.files.filter(theirs).map(path.dirname)))
+      if (!theirs(d) && !files.some((f) => atOrUnder(f, d))) emptyDirs.add(d)
+  return {
+    ...tree,
+    files,
+    emptyDirs: [...emptyDirs].sort(),
+    ...(tree.special === undefined ? {} : { special: tree.special.filter((f) => !theirs(f)) }),
+  }
+}
+
+/**
  * `landed` settles when the entry is in the cache — at once without a lane —
  * with what it cost when `measure` asked.
  */
@@ -298,7 +328,8 @@ export async function saveMiss(
   const { node, cache, log } = a
   const endResolve = span('miss: resolve outputs')
   // An additive task owns only the files it wrote (item 588), no directory.
-  const tree =
+  const tree = without(
+    a.foreignOutputs,
     a.ownOutputFiles !== undefined
       ? { files: a.ownOutputFiles, emptyDirs: [], special: [] }
       : await resolveOutputTree({
@@ -311,9 +342,12 @@ export async function saveMiss(
             declared: node.config.inputs,
           },
           special: true,
-        })
+        }),
+    a.ownOutputFiles === undefined,
+  )
   const outputFiles = tree.files
-  const wsTree =
+  const wsTree = without(
+    a.foreignOutputs,
     a.ownWsOutputFiles !== undefined
       ? { files: a.ownWsOutputFiles, emptyDirs: [], special: [] }
       : await resolveWorkspaceOutputTree({
@@ -325,7 +359,9 @@ export async function saveMiss(
             declared: node.config.inputs,
           },
           special: true,
-        })
+        }),
+    a.ownWsOutputFiles === undefined,
+  )
   const wsOutputFiles = wsTree.files
   endResolve()
   // A FIFO, socket or device holds no bytes to store (opening a FIFO waits
@@ -473,6 +509,14 @@ export async function saveMiss(
         )
     }
   }
+  const over = a.writtenOver?.()
+  if (over !== undefined) {
+    warnOf(log)(
+      `[vx] ${node.id}: ${relPosix(a.workspaceRoot, over)} was changed as the task ended — the result stands, but is not saved`,
+    )
+    markWritten(a, outputFiles, wsOutputFiles)
+    return { landed: Promise.resolve({ unkeyed: true }), gone: true }
+  }
   const facts: SaveFacts = {}
   // Local writes off: the files' stats now, before the outcome lets a
   // dependant start; the save stamps only a file still as it was.
@@ -536,10 +580,18 @@ export async function saveMiss(
     // so the next hit can tell them from another entry's with the same
     // size and mtime (item 886).
     if (!kept) {
-      cache.memo.stampUnstored?.(a.hash, node.projectDir, a.workspaceRoot, taken!, wsTaken!)
+      const stamped = cache.memo.stampUnstored?.(
+        a.hash,
+        node.projectDir,
+        a.workspaceRoot,
+        taken!,
+        wsTaken!,
+      )
+      if (stamped !== undefined) await stamped
       return
     }
-    cache.memo.recordOutputStamps?.(a.hash, node.projectDir, a.workspaceRoot)
+    const stamped = cache.memo.recordOutputStamps?.(a.hash, node.projectDir, a.workspaceRoot)
+    if (stamped !== undefined) await stamped
     const compared = cache.memo.settleResaved?.(a.hash, node.projectDir, a.workspaceRoot)
     if (compared !== undefined) await compared
     // The directory snapshot behind the next hit's skip-restore, taken at
@@ -661,7 +713,7 @@ export async function markWrittenOutputs(
 ): Promise<{ thin: boolean; files: string[] }> {
   const { outputFiles, wsOutputFiles } = await resolveUnsaved(a)
   markWritten(a, outputFiles, wsOutputFiles)
-  a.cache.memo.stampUnstored?.(
+  const stamped = a.cache.memo.stampUnstored?.(
     a.hash,
     a.node.projectDir,
     a.workspaceRoot,
@@ -669,6 +721,7 @@ export async function markWrittenOutputs(
     statsOf(wsOutputFiles),
     true,
   )
+  if (stamped !== undefined) await stamped
   return {
     thin: thinOutputs(a, outputFiles, wsOutputFiles),
     files: [...outputFiles, ...wsOutputFiles],

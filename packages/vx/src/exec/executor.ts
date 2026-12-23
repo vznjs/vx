@@ -448,6 +448,8 @@ export interface ExecuteRequest {
     readonly workspaceFiles: readonly string[]
     /** Projects inside this one (relative to it, POSIX), which `files` never reaches. */
     readonly nestedDirs?: readonly string[]
+    /** Another task writes under them too (`exclusiveOutputs: false`): vx tells whose a file is by its change time. */
+    readonly shared?: true
   }
   readonly command: string
   /** Appended to `command`, shell-quoted, by the executor (forwarded CLI args). */
@@ -497,6 +499,12 @@ export interface ExecuteRequest {
 export interface ExecuteResult extends RunResult {
   /** Sandbox violations (empty when unsandboxed). */
   readonly violations: readonly SandboxViolation[]
+  /**
+   * Files and folders something else put under the outputs while the command
+   * ran (absolute), where the executor can tell: a save leaves them out. None
+   * for a task that may ask a program outside, which may write for it.
+   */
+  readonly foreignOutputs?: readonly string[]
   /**
    * Where the outputs are. Absent: `{kind:'disk'}`, in place under `cwd`.
    * `deferred`: not on disk; core calls `materialize()` lazily, at most once,

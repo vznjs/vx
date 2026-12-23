@@ -980,6 +980,20 @@ class GraphRun {
 
   private demote(id: string): void {
     this.demoted.add(id)
+    // A server held for an answer that waits for this task's end: it runs now,
+    // and waits for the server.
+    if (this.unanswered.size > 0) {
+      const below = new Set(this.nodes.get(id)!.deps)
+      for (const d of below) {
+        if (this.unanswered.delete(d) && this.heldReady.delete(d)) {
+          this.execReady.push(d)
+          this.readyAt.set(d, performance.now())
+        }
+        const n = this.nodes.get(d)
+        if (n !== undefined && (isGroupTask(n) || n.config.exec?.persistent !== undefined))
+          for (const m of n.deps) below.add(m)
+      }
+    }
     this.idleBelow(id, (p) => {
       this.idle.delete(p)
       if (this.dormant.delete(p)) {

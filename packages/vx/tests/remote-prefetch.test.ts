@@ -142,6 +142,31 @@ describe('startRemotePrefetch', () => {
   )
 
   it(
+    'pulls a task that writes inside the dist of another, and those above it',
+    async () => {
+      // Left to its own turn, each layer of packages waited for one answer.
+      for (const [name, deps] of [
+        ['a', ''],
+        ['b', `, 'a#build'`],
+      ] as const)
+        await addProject(root, name, {
+          files: { 'src/in.txt': name },
+          config: `export default { tasks: {
+            types: { exec: { command: 'mkdir -p dist/types; echo t > dist/types/t' }, cache: true,
+              inputs: { files: ['src/**'] }, outputs: { files: ['dist/types/**'] } },
+            build: { dependsOn: ['types'${deps}], exec: { command: 'mkdir -p dist; echo b > dist/b' }, cache: true,
+              inputs: { files: ['src/**'] }, outputs: { files: ['dist/**', '!dist/types/**'] } },
+          } }`,
+        })
+      const { rec } = await prefetchWith(4)
+      expect(
+        rec.prefetched.map(([, ctx]) => ctx?.taskId).toSorted((a, b) => (a! < b! ? -1 : 1)),
+      ).toEqual(['a#build', 'a#types', 'b#build', 'b#types'])
+    },
+    TIMEOUT,
+  )
+
+  it(
     'tells the layer the task id, its command and both kinds of declared output',
     async () => {
       // The context is what a pulled artifact's entry row is written from and
@@ -308,7 +333,7 @@ describe('startRemotePrefetch', () => {
   )
 
   it(
-    'keys that ask a command behind a build are pulled ahead at once, and never called missed',
+    'keys that ask a command behind a build are pulled ahead at once, and called missed only behind a miss',
     async () => {
       for (const i of [0, 1, 2]) {
         await addProject(root, `p${i}`, {
@@ -338,7 +363,7 @@ describe('startRemotePrefetch', () => {
       // Nothing above a miss is held: its commands are asked once, as it runs.
       expect(await prefetch(() => new Set())).toEqual({
         asked: [1],
-        calls: [[[], ['p0#build']]],
+        calls: [[[], ['p0#build', ...above]]],
         early: [],
       })
     },
@@ -374,6 +399,46 @@ describe('startRemotePrefetch', () => {
         if (before === undefined) delete process.env['VX_RUN_PLUGIN_TIMEOUT']
         else process.env['VX_RUN_PLUGIN_TIMEOUT'] = before
       }
+    },
+    TIMEOUT,
+  )
+
+  // Such a task's key reads none of the files the other writes in its folder:
+  // its download waits for no answer, and one behind a miss is a miss too.
+  it(
+    'tasks that share an output folder are pulled ahead at once, and told missed behind a miss',
+    async () => {
+      const task = (outputs: string, deps: string, extra = '') =>
+        `{ exec: { command: 'true' }, cache: true, dependsOn: ${deps},
+          inputs: { files: ['src/**']${extra} }, outputs: { files: ${outputs} } }`
+      const add = (name: string, tasks: string) =>
+        addProject(root, name, {
+          files: { 'src/in.txt': name },
+          config: `export default { tasks: { ${tasks} } }`,
+        })
+      for (const i of [0, 1])
+        await add(
+          `p${i}`,
+          `types: ${task(`['dist/types/**']`, '[]')},
+           build: ${task(`['dist/**', '!dist/types/**']`, i === 0 ? `['types']` : `['types', 'p0#build']`)}`,
+        )
+      // Its key folds no other's, and its command may answer otherwise once they ran.
+      await add(
+        'p2',
+        `build: ${task(`['out/**']`, `['p1#build']`, `, tasks: [], workspaceRuntime: ['echo v1']`)}`,
+      )
+      const prefetch = async (present: (hashes: readonly string[]) => Set<string>) => {
+        const missed: string[] = []
+        const { rec, handle } = await prefetchWith(4, present, (a) => ({
+          ...a,
+          held: (_, m) => missed.push(...m),
+        }))
+        await handle
+        return { asked: rec.probed[0]!.length, missed: missed.toSorted() }
+      }
+      const folded = ['p0#build', 'p0#types', 'p1#build', 'p1#types']
+      expect(await prefetch((hashes) => new Set(hashes))).toEqual({ asked: 4, missed: [] })
+      expect(await prefetch(() => new Set())).toEqual({ asked: 4, missed: folded })
     },
     TIMEOUT,
   )

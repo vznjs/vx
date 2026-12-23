@@ -54,7 +54,12 @@ export interface StoreMemo {
     holds?: (files: readonly string[]) => boolean,
     workspaceRoot?: string,
   ): Promise<void>
-  recordOutputStamps(hash: string, projectDir: string, workspaceRoot: string): void
+  // A promise where it must read the files (`timesMayMove`).
+  recordOutputStamps(
+    hash: string,
+    projectDir: string,
+    workspaceRoot: string,
+  ): Promise<void> | undefined
   // Another checkout re-saved the key since this one's save: this one's files
   // are stamped once the entry proves to hold their bytes. Undefined otherwise.
   settleResaved(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined
@@ -65,7 +70,7 @@ export interface StoreMemo {
     taken: ReadonlyMap<string, Stats>,
     wsTaken: ReadonlyMap<string, Stats>,
     racyKept?: boolean,
-  ): void // local writes off, or an uncached task: in memory only
+  ): Promise<void> | undefined // local writes off, or an uncached task: in memory only
   loadOutputDirsBatch(hashes: readonly string[]): Map<string, OutputDirRow[]>
   outputDirsCurrent(
     projectDir: string,
@@ -215,6 +220,7 @@ export function noticeClockStep(): void
 // The file's times are read before its first stamp, so Linux 6.13+ stamps
 // it from the fine clock: a write made before the call reads as before it.
 export function fsClockNow(dir: string): number
+export function bothClocksNow(dir: string, now?: () => number): { at: number; atMs: number } // one moment on both clocks
 // The dir a reader that makes no cache dir (a plan, `vx watch`'s opening
 // stamp) stamps in: the cache dir once made, else `.vx`. The stamp file
 // lives an instant, and a `git add -A` in the committed `.vx` failed on it.
@@ -318,6 +324,32 @@ export class StatThread {
 ### Tests
 
 `tests/warm-outputs.test.ts`.
+
+## `src/memo/share-bytes.ts` — files whose times move by themselves
+
+### Purpose
+
+Linux's SMB client shows its own time for a file until about a second after
+its last writer closed it, the server's after: mtime and ctime move once with
+nobody writing. On such a share a save plans, packs and stamps an output with
+the digest of its bytes, and a file whose times alone moved is judged by it.
+A source is judged by its bytes for two seconds after its own last write.
+
+### Public surface
+
+```ts
+export function timesMayMove(root: string): boolean // asked of the disk once a root
+// Whether a file last written at `was` and dated `now` may only have settled.
+export const maySettle: (abs: string, was: number | undefined, now: number) => boolean
+export function bytesDigest(): { add(chunk: Uint8Array): void; done(): string }
+export function fileDigest(abs: string): string | undefined
+export function readDigest(abs: string): Promise<string | undefined> // the same, off the thread
+export function notePacked(abs: string, key: string, digest: string): void
+```
+
+### Tests
+
+`tests/share-times.test.ts`.
 
 ## `src/memo/written.ts` — when a file's content was last written
 

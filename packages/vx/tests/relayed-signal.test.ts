@@ -176,16 +176,23 @@ process.exit(await c.exited)
 
   // One that loads a `.env` file and starts its command passes the stop on and
   // leaves at once: gone when the copy arrived, it was in no group.
-  it(
-    'a launcher that relays SIGINT and exits at once: the task gets its grace',
-    async () => {
+  // On a busy machine the copy took 69 ms, and vx read it as a second Ctrl-C.
+  it.each([
+    ['at once', "c.kill('SIGINT')"],
+    [
+      'its copy 0.3 s late',
+      "Bun.spawn(['sh', '-c', `sleep 0.3; kill -INT ${c.pid}`], { detached: true })",
+    ],
+  ])(
+    'a launcher that relays SIGINT and exits, %s: the task gets its grace',
+    async (_, relay) => {
       const dir = await workspace()
       const cmd = await launcher()
       await Bun.write(
         cmd[1]!,
         (await Bun.file(cmd[1]!).text()).replace(
           "c.kill('SIGINT')",
-          "{ c.kill('SIGINT'); process.exit(1) }",
+          `{ ${relay}; process.exit(1) }`,
         ),
       )
       const p = Bun.spawn({

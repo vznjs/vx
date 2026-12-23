@@ -49,7 +49,7 @@ describe('LocalMemo.warmOutputs', () => {
       outputFiles: files,
       entry: { taskId: 'proj#build', command: 'x', durationMs: 1, stdout: '' },
     })
-    cache.memo.recordOutputStamps(hash, dir, root)
+    void cache.memo.recordOutputStamps(hash, dir, root)
     cache.memo.folds.set('proj#build', 'probe', hash)
   }
   const warm = async (tasks: Array<[string, string]>, done = () => false): Promise<void> => {

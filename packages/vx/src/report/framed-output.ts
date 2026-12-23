@@ -1321,6 +1321,9 @@ function formatBlockFooter(o: TaskOutcome, colors: ColorSupport): string {
   // hit, probe and restore, not the stored exec time
   // (`TaskOutcome.cache.stored.durationMs`).
   if (neverStarted(o)) return ` ${paint('notRun', 'not run', colors)}`
+  // Nothing ran: `success` beside an edited prompt said its command had.
+  if (o.cache?.kept === true && o.status === 'success')
+    return ` ${paint(KEPT.color, KEPT.word, colors)}`
   const dur = paint('muted', `(${formatElapsed(o.durationMs)})`, colors)
   const tag = formatStatusTag(o, colors)
   return ` ${dur} ${tag}${flakyNote(o, colors)}`

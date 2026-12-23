@@ -144,6 +144,11 @@ export function local(options: LocalOptions = {}): DteAdapter {
           add = await adding()
         }
         if (add.code !== 0) throw new Error(`git worktree add: ${errorLine(add.err)}`)
+        // As docker(): the worker's HEAD is the checkout's own.
+        if (a.head !== undefined) {
+          const reset = await run(['git', 'reset', '-q', '--soft', a.head], dir, repoEnv(dir))
+          if (reset.code !== 0) throw new Error(`git reset: ${errorLine(reset.err)}`)
+        }
         // The workspace's own place in the checkout: from the worktree's root,
         // a workspace in a subdirectory of its repository had no
         // `.vx/workspace` above, and every worker exited.

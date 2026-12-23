@@ -103,6 +103,12 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
     outputs: {
       files: own(policy.outputs),
       workspaceFiles: own(policy.wsOutputs),
+      ...((node.addsToOutputsOf?.length ?? 0) +
+        (node.outputsAddedToBy?.length ?? 0) +
+        (node.outsideAdders?.length ?? 0) >
+      0
+        ? { shared: true as const }
+        : {}),
       ...(nestedDirs.length > 0 ? { nestedDirs: own(nestedDirs) } : {}),
     },
     ...(args.terminal === true ? { terminal: true as const } : {}),

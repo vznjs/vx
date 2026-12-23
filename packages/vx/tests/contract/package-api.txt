@@ -128,16 +128,17 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   trackedRecords(root: string, files: readonly string[]): string | undefined
   noteGitlinks(workspaceRoot: string, gitlinks: Iterable<string>): void
   committedIn(dir: string): (abs: string) => boolean
+  broughtSince(abs: string): boolean
   enumeratedAtMs: number | undefined
-    | { root: string; log: string; size: number; paths: readonly string[]; were: readonly string[] }
-    | undefined
-  noteGitMarks(root: string): void
+  noteGitMarks(root: string): Promise<void> | undefined
   switchedSince(sinceMs: number, dir: string): boolean
   ignoredOutputs: ReadonlySet<string>
   outputLinks: readonly string[]
+  readerLinks: ReadonlyMap<string, string>
   noteNew(asked: string, file: string): void
   knownNew(asked: string): string | undefined
   underIgnoredOutput(rel: string): boolean
+  namedIgnored(abs: string): boolean
   knownIgnored(abs: string): boolean
   noteIgnored(root: string, rels: readonly string[]): void
   setIgnored(root: string, paths: readonly string[]): void
@@ -185,9 +186,12 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     staged: Map<string, string>,
     index: { file: string; stamp: string } | undefined,
     filtered: ReadonlySet<string> = new Set(),
+    indexMoved = false,
   ): void
   isFiltered(abs: string): boolean
   indexMoved(): boolean
+  indexBegunAfter(st: Stats): boolean
+  indexAtRest(): number | undefined
   cleanAtListing(abs: string): string | undefined
   noteClean(clean: (abs: string) => string | undefined): void
   oidsFor(projectDir: string): ReadonlyMap<string, string> | undefined
@@ -209,7 +213,11 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     readonly string[],
     Map<(rel: string) => boolean, Map<Bun.Glob, number>>
   >()
+  noteListedAt(dir: string, atMs: number): void
+  lastListed(dir: string): { files: readonly string[]; atMs: number } | undefined
+  judgesAsAt(dir: string, atMs: number): boolean
   override set(key: string, value: readonly string[]): this
+  droppedAtMs(dir: string): number
   override delete(key: string): boolean
   override clear(): void
 }
@@ -806,6 +814,7 @@ export interface AffectedChanges {
   wide?: boolean
   nested?: readonly string[]
   dirLinks?: ReadonlySet<string>
+  links?: readonly string[]
   dirLinksIn?: ReadonlyMap<string, ReadonlySet<string>>
   untrackedIn?: ReadonlyMap<string, ReadonlySet<string>>
   untracked?: ReadonlySet<string>
@@ -872,6 +881,7 @@ export interface ArtifactTask {
   readonly env?: Readonly<Record<string, string | undefined>>
   readonly secret?: readonly string[]
   readonly others?: ReadonlySet<string>
+  readonly foreign?: readonly string[] | undefined
   readonly keep?: boolean
   readonly copy?: string
 }
@@ -963,6 +973,7 @@ export interface CacheKeyInput {
   upstreamIds?: ReadonlyMap<string, string>
   forwardArgs?: readonly string[]
   fileHashes?: ReadonlyMap<string, string>
+  linked?: ReadonlyMap<string, string>
   pluginParts?: ReadonlyArray<readonly [name: string, value: string]>
   platform?: string
   captureInto?: Array<{ kind: string; name: string; hash: string }>
@@ -1271,6 +1282,7 @@ export interface ExecuteRequest {
     readonly files: readonly string[]
     readonly workspaceFiles: readonly string[]
     readonly nestedDirs?: readonly string[]
+    readonly shared?: true
   }
   readonly command: string
   readonly forwardArgs: readonly string[]
@@ -1291,6 +1303,7 @@ export interface ExecuteRequest {
 == type ExecuteResult (src/exec/executor.ts)
 export interface ExecuteResult extends RunResult {
   readonly violations: readonly SandboxViolation[]
+  readonly foreignOutputs?: readonly string[]
   readonly outputs?:
     | { kind: 'disk' }
     | { kind: 'deferred'; materialize: () => Promise<void> }
@@ -2658,6 +2671,7 @@ export interface SandboxedRunArgs {
   readonly keyNested?: readonly string[]
   readonly upstreamOutputs?: readonly string[]
   readonly ownedOutputs?: readonly string[]
+  readonly sharedOutputs?: true
   readonly outputOwners?: ExecuteSandbox['outputOwners']
   readonly keyedFiles?: readonly InputFile[]
   readonly inputFiles?: () => Promise<readonly string[]>
@@ -2669,6 +2683,7 @@ export interface SandboxedRunArgs {
 == type SandboxedRunResult (src/sandbox/types.ts)
 export interface SandboxedRunResult extends RunResult {
   violations: SandboxViolation[]
+  foreignOutputs?: readonly string[]
 }
 == type SandboxFix (src/graph/outcome.ts)
 export interface SandboxFix {
@@ -2932,7 +2947,11 @@ export interface StoreMemo {
     holds?: (files: readonly string[]) => boolean,
     workspaceRoot?: string,
   ): Promise<void>
-  recordOutputStamps(hash: string, projectDir: string, workspaceRoot: string): void
+  recordOutputStamps(
+    hash: string,
+    projectDir: string,
+    workspaceRoot: string,
+  ): Promise<void> | undefined
   settleResaved(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined
   stampUnstored(
     hash: string,
@@ -2941,7 +2960,7 @@ export interface StoreMemo {
     taken: ReadonlyMap<string, Stats>,
     wsTaken: ReadonlyMap<string, Stats>,
     racyKept?: boolean,
-  ): void
+  ): Promise<void> | undefined
   loadOutputDirsBatch(hashes: readonly string[]): Map<string, OutputDirRow[]>
   outputDirsCurrent(
     projectDir: string,
@@ -3101,7 +3120,11 @@ export interface TaskMemo {
     holds?: (files: readonly string[]) => boolean,
     workspaceRoot?: string,
   ): Promise<void>
-  recordOutputStamps?(hash: string, projectDir: string, workspaceRoot: string): void
+  recordOutputStamps?(
+    hash: string,
+    projectDir: string,
+    workspaceRoot: string,
+  ): Promise<void> | undefined
   settleResaved?(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined
   stampUnstored?(
     hash: string,
@@ -3110,7 +3133,7 @@ export interface TaskMemo {
     taken: ReadonlyMap<string, Stats>,
     wsTaken: ReadonlyMap<string, Stats>,
     racyKept?: boolean,
-  ): void
+  ): Promise<void> | undefined
   loadOutputDirsBatch?(hashes: readonly string[]): Map<string, OutputDirRow[]>
   outputDirsCurrent?(
     projectDir: string,

@@ -1493,7 +1493,14 @@ directory takes what the task made, changed or removed in the staged one
 (same inode and time) is left alone, so a `git pull` or a save in that
 folder while the task runs stays (2026-12-23). A file saved in place is one file for both, so that save
 counts as the task's: replaced after it, the saved one comes back, and
-one the task removed goes. The directory stays the
+one the task removed goes. What others put there meanwhile stays on disk,
+until a hit or a run clears the outputs, and out of the task's entry (`foreignOutputs`): saved, each later
+hit brought it back old (2026-12-23).
+Where another task writes in the folder
+too (`sharedOutputs`), files are copied, not linked: a link made and
+dropped moves the change time by which vx tells whose a file is, so a
+renamed page stayed after a hit and one task's entry held the other's
+files (2026-12-23). The directory stays the
 folder it was: after a rename a server standing in it, or a
 watcher of it, held the old, deleted one (2026-12-22). If the task removed
 it and made none, the host's goes too; a missing host directory gets the

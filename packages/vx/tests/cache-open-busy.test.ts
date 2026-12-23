@@ -16,11 +16,15 @@ import { FILE_HASH_RACY_MS } from '../src/memo/index.js'
 
 const TIMEOUT = 30_000
 
+// Each holder waits as a vx does (`busy_timeout`): its commit met this open's
+// read and died "database is locked" (CI, 2026-12-23).
+
 /** Hold an EXCLUSIVE lock on `dbPath` for `ms` from another process; prints `held` once it has it. */
 function holder(dbPath: string, ms: number): ReturnType<typeof Bun.spawn> {
   const script = `
     import { Database } from 'bun:sqlite'
     const db = new Database(${JSON.stringify(dbPath)}, { create: true })
+    db.exec('PRAGMA busy_timeout = 5000')
     db.exec('BEGIN EXCLUSIVE')
     console.log('held')
     await Bun.sleep(${ms})
@@ -72,6 +76,7 @@ describe('opening the cache under another process’s lock', () => {
       const script = `
         import { Database } from 'bun:sqlite'
         const db = new Database(${JSON.stringify(path.join(cacheDir, 'cache.db'))}, { create: true })
+        db.exec('PRAGMA busy_timeout = 5000')
         db.exec('BEGIN IMMEDIATE')
         console.log('held')
         await Bun.sleep(1000)

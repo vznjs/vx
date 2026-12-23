@@ -16,6 +16,7 @@ import {
   underBases,
   type StampProbe,
 } from './output-index.js'
+import { seeAll, type SeenBytes, timesMayMove } from './share-bytes.js'
 import { STAT_FIELDS, StatThread } from './stat-thread.js'
 
 // About 1.3 ms of inserts per turn: a task's exit waits at most that.
@@ -52,7 +53,11 @@ export interface StoreMemo {
     holds?: (files: readonly string[]) => boolean,
     workspaceRoot?: string,
   ): Promise<void>
-  recordOutputStamps(hash: string, projectDir: string, workspaceRoot: string): void
+  recordOutputStamps(
+    hash: string,
+    projectDir: string,
+    workspaceRoot: string,
+  ): Promise<void> | undefined
   settleResaved(hash: string, projectDir: string, workspaceRoot: string): Promise<void> | undefined
   stampUnstored(
     hash: string,
@@ -61,7 +66,7 @@ export interface StoreMemo {
     taken: ReadonlyMap<string, Stats>,
     wsTaken: ReadonlyMap<string, Stats>,
     racyKept?: boolean,
-  ): void
+  ): Promise<void> | undefined
   loadOutputDirsBatch(hashes: readonly string[]): Map<string, OutputDirRow[]>
   outputDirsCurrent(
     projectDir: string,
@@ -139,7 +144,7 @@ export class LocalMemo implements StoreMemo {
    * `hashFile`, and `seen` told the ctime of the stat its digest came from
    * (the re-check's tie rule, `InputFact.ctimeMs`).
    */
-  hashFileSeen(filePath: string, seen: (ctimeMs: number) => void): Promise<string> {
+  hashFileSeen(filePath: string, seen: (ctimeMs: number, dev: number) => void): Promise<string> {
     return this.guard(() => this.files.hashFile(filePath, seen))
   }
 
@@ -323,11 +328,19 @@ export class LocalMemo implements StoreMemo {
     | undefined
 
   /** Stamp `hash`'s output rows once a save or restore left the tree equal to the entry. */
-  recordOutputStamps(hash: string, projectDir: string, workspaceRoot: string): void {
+  recordOutputStamps(
+    hash: string,
+    projectDir: string,
+    workspaceRoot: string,
+  ): Promise<void> | undefined {
     const dated = this.datedMtimes.get(hash)
     this.datedMtimes.delete(hash)
-    const own = this.outputs.recordOutputStamps(hash, projectDir, workspaceRoot, dated)
-    if (own !== undefined) this.resaved.set(hash, own)
+    const stamp = (seen?: ReadonlyMap<string, SeenBytes>): void => {
+      const own = this.outputs.recordOutputStamps(hash, projectDir, workspaceRoot, dated, seen)
+      if (own !== undefined) this.resaved.set(hash, own)
+    }
+    if (!timesMayMove(workspaceRoot)) return void stamp()
+    return this.outputs.seenOutputs(hash, projectDir, workspaceRoot, dated).then(stamp)
   }
 
   /** The rows this process saved of keys another checkout re-saved since, until `settleResaved`. */
@@ -360,8 +373,14 @@ export class LocalMemo implements StoreMemo {
     taken: ReadonlyMap<string, Stats>,
     wsTaken: ReadonlyMap<string, Stats>,
     racyKept?: boolean,
-  ): void {
-    this.outputs.stampUnstored(hash, projectDir, workspaceRoot, taken, wsTaken, racyKept)
+  ): Promise<void> | undefined {
+    const stamp = (seen?: ReadonlyMap<string, SeenBytes>): void =>
+      this.outputs.stampUnstored(hash, projectDir, workspaceRoot, taken, wsTaken, racyKept, seen)
+    if (!timesMayMove(workspaceRoot)) return void stamp()
+    return (async () => {
+      const files = [...taken, ...wsTaken].filter(([, was]) => was.isFile())
+      stamp(await seeAll(files, hash, (st, was) => st.mtimeMs === was.mtimeMs))
+    })()
   }
 
   /**

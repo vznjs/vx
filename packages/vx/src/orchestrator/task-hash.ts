@@ -5,6 +5,7 @@ import type { InputStability, TaskConfig } from '../config.js'
 import {
   type FoldMemo,
   FILE_HASH_RACY_MS,
+  maySettle,
   noticeClockStep,
   racyWindowMs,
   type StampProbe,
@@ -26,6 +27,8 @@ import {
   filesToken,
   foldHead,
   hashFileSeen,
+  linkedHasher,
+  type LinkedHasher,
   hashFilesOf,
   type InputListing,
   type CacheKeyInput,
@@ -61,6 +64,7 @@ import {
   UserError,
   xxh3hex,
   machineParallelism,
+  staticPrefix,
 } from '../util/index.js'
 import { VERSION } from '../version.js'
 import { outputsLeft } from './run-report.js'
@@ -546,8 +550,9 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
   // move at the re-check (a withheld save), never as content the key
   // did not fold matching it (a stale entry).
   const linkedDigests = new Map<string, string>()
-  const hashFile = async (f: string): Promise<string> => {
-    const digest = await args.cache.memo.hashFile(f)
+  const hasher = linkedHasher(args.cache.memo)
+  const hashFile: LinkedHasher = async (f, seen) => {
+    const digest = await hasher(f, seen)
     linkedDigests.set(f, digest)
     return digest
   }
@@ -564,9 +569,11 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
   // The key folds these same digests: asked again, each file was a second
   // lstat and memo lookup per miss (8,002 cold tasks: 160,000 of each), and
   // the key could fold bytes the facts the re-check compares never saw.
+  // Likewise what lies behind each link.
   const hash = await args.cache.key({
     ...input,
     fileHashes: new Map(sorted.map((f, i) => [f, digests[i]!])),
+    ...(behind.size > 0 ? { linked: behind } : {}),
   })
   // A file gone since the enumeration is no input: the task will not read it.
   // Link targets are real paths, and the workspace may be reached through a link.
@@ -711,7 +718,9 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
  * upstream's if the describe already saw it (`InputFact.ctimeMs`), else the
  * command's. `byBytes` (`strategy: 'mutable'`) judges a mid-command write by
  * content when it answers true: the task's own identical rewrite (tsdown's
- * package.json), unless another writer ran until then (command-windows.ts). A
+ * package.json), unless another writer ran until then (command-windows.ts), and
+ * so is one an SMB share may have dated by itself (`maySettle`), where `alone`
+ * says no other command may have written it. A
  * link's target (`InputFact.behind`) is followed again.
  */
 export async function movedInput(
@@ -719,6 +728,7 @@ export async function movedInput(
   cache: CacheLayer,
   commandFrom?: number,
   byBytes?: (file: string, ctimeMs: number) => boolean,
+  alone?: (file: string, ctimeMs: number) => boolean,
 ): Promise<string | undefined> {
   noticeClockStep()
   const suspects: InputFact[] = []
@@ -737,7 +747,8 @@ export async function movedInput(
     // Back since the key folded it gone.
     if (f.digest === ABSENT_INPUT) return f.path
     if (commandFrom !== undefined && writtenDuring(ctimeMs, commandFrom, f.ctimeMs)) {
-      if (byBytes?.(f.path, ctimeMs) !== true) return f.path
+      const settled = maySettle(f.path, f.ctimeMs, ctimeMs) && alone?.(f.path, ctimeMs) !== false
+      if (!settled && byBytes?.(f.path, ctimeMs) !== true) return f.path
       suspects.push(f)
       continue
     }
@@ -753,7 +764,7 @@ export async function movedInput(
   // A file behind it written during the command moved too, whatever it
   // holds now: edited and put back, its digest matched and the entry saved
   // the other content's output.
-  const hashFile = (file: string): Promise<string> => cache.memo.hashFile(file)
+  const hashFile = linkedHasher(cache.memo)
   // A network file system stamps on its server's clock, not the one
   // `commandFrom` is read on: there the digest alone judges. Local mounts
   // share the kernel's.
@@ -811,7 +822,8 @@ export async function movedWith(
     const ctimeMs = heldStat(f.path)?.ctimeMs
     if (ctimeMs !== undefined) {
       if (!writtenDuring(ctimeMs, commandFrom, f.ctimeMs)) continue
-      if (byBytes && (await cache.memo.hashFile(f.path).catch(() => undefined)) === f.digest)
+      const byDigest = byBytes || maySettle(f.path, f.ctimeMs, ctimeMs)
+      if (byDigest && (await cache.memo.hashFile(f.path).catch(() => undefined)) === f.digest)
         continue
     }
     out.push(f.path)
@@ -1200,12 +1212,33 @@ function goneStarts(args: ComputeHashArgs): ReadonlyMap<string, string> | undefi
   const { projectDir, id } = args.node
   const root = args.workspaceRoot
   const mine = committedOutputOids(config, projectDir, root, gone, run.stagedOids, true)
+  // A whole output folder is gone and an incremental tool's state file is
+  // not (`rm -rf dist`): it writes only what it thinks changed, and the save held
+  // that part. No one deletes a page of theirs that way.
+  const wiped = wipedFolders(config, projectDir, root)
   const held = new Map(
     [...(mine ?? [])].filter(
-      ([abs]) => !run.isFiltered(abs) && heldStat(abs) === undefined && wroteLast(root, id, abs),
+      ([abs]) =>
+        !run.isFiltered(abs) &&
+        heldStat(abs) === undefined &&
+        (wiped.some((dir) => abs.startsWith(dir + path.sep)) || wroteLast(root, id, abs)),
     ),
   )
   return held.size > 0 ? held : undefined
+}
+
+/** The folders of a task's outputs that are gone whole. */
+export function wipedFolders(config: TaskConfig, projectDir: string, root: string): string[] {
+  const under = (globs: readonly string[] | undefined, base: string): string[] =>
+    (globs ?? [])
+      .filter((g) => !g.startsWith('!'))
+      .map(staticPrefix)
+      .filter((p) => p !== '' && p !== '.')
+      .map((p) => path.resolve(base, p))
+  return [
+    ...under(config.outputs?.files, projectDir),
+    ...under(config.outputs?.workspaceFiles, root),
+  ].filter((dir) => heldStat(dir) === undefined)
 }
 
 /** The key part of each of `files` a run or a restore here left: what its command starts from. */
@@ -1221,7 +1254,21 @@ export function heldStarts(
     // Asked now, not at the run's start: a task's write since is no proof.
     const st = heldStat(abs)
     if (st === undefined || !isFileOrLink(st)) continue
-    const id = `${relPosix(workspaceRoot, abs)}\0${identityOf(st)}`
+    const rel = relPosix(workspaceRoot, abs)
+    const id = `${rel}\0${identityOf(st)}`
+    // Put back since the run looked (`git stash pop`): its bytes may be the task's.
+    if (!proven.has(id) && seenOf.get(run)?.has(id) === false) {
+      seenOf.get(run)!.add(id)
+      const oid = run.stagedOids.get(abs)
+      if (oid !== undefined) {
+        const again = notedCommitted(
+          workspaceRoot,
+          [{ ino: st.ino, ctimeMs: st.ctimeMs, rel, oid }],
+          new Set(),
+        )
+        if (again.has(rel)) proven.set(id, again.get(rel))
+      }
+    }
     if (!proven.has(id)) continue
     const own = proven.get(id)
     if (own !== undefined) held.set(abs, own)
@@ -1290,9 +1337,11 @@ const layered = (base: ReadonlyMap<string, string>, over: ReadonlyMap<string, st
   new Layered(base, over)
 
 /** By identity, the start the task had: a user's edit (`OwnStart`), or undefined for git's. */
-type Folded = ReadonlyMap<string, string | undefined>
+type Folded = Map<string, string | undefined>
 
 const foldedOf = new WeakMap<GitFilesCache, Folded>()
+/** Each file `foldedIdentities` asked about, as it was then. */
+const seenOf = new WeakMap<GitFilesCache, Set<string>>()
 
 /**
  * The `rel\0ino:ctime` of each of the run's changed tracked files, as it first
@@ -1313,6 +1362,7 @@ function foldedIdentities(
     if (st !== undefined && isFileOrLink(st))
       probes.push({ ino: st.ino, ctimeMs: st.ctimeMs, rel: relPosix(workspaceRoot, abs), oid })
   }
+  seenOf.set(run, new Set(probes.map((p) => `${p.rel}\0${identityOf(p)}`)))
   const moved = new Set<string>()
   const noted = notedCommitted(workspaceRoot, probes, moved)
   const ids = new Map<string, string | undefined>()

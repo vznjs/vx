@@ -8,6 +8,7 @@ import path from 'node:path'
 import { describe, expect, it } from 'bun:test'
 import type { RemoteCacheLayer } from '../src/cache/index.js'
 import type { TaskNode } from '../src/graph/index.js'
+import { RestoreDemoted } from '../src/graph/outcome.js'
 import { runGraph } from '../src/graph/scheduler.js'
 import { planRun, run } from './helpers/orchestrator.js'
 import { addProject, makeWorkspace, silentLogger } from './helpers/orchestrator-fixture.js'
@@ -52,6 +53,36 @@ it('a held server under an idle server settles', async () => {
     }),
   )
   expect(out).not.toBe(HUNG)
+})
+
+// `web#build`'s stored file is gone: it runs after all, and needs the server
+// that is held until it ends.
+it('a hit that must run lets go the server held for its answer', async () => {
+  const built = Promise.withResolvers<string[]>()
+  const ran: string[] = []
+  const out = await within(
+    2_000,
+    runGraph({
+      nodes: new Map([
+        node('api#dev', [], true),
+        node('web#build', ['api#dev']),
+        node('web#test', ['web#build', 'api#dev']),
+      ]),
+      concurrency: 2,
+      restoreTier: new Set(['web#build']),
+      heldServers: new Map([['api#dev', built.promise]]),
+      onFinish: (o) => {
+        if (o.node.id === 'web#build') built.resolve([])
+      },
+      execute: async (n) => {
+        ran.push(n.id)
+        if (n.id === 'web#build' && !ran.includes('api#dev')) throw new RestoreDemoted(n.id)
+        return { node: n, status: 'success', exitCode: 0, durationMs: 0 }
+      },
+    }),
+  )
+  expect(out).not.toBe(HUNG)
+  expect(ran).toEqual(['web#build', 'api#dev', 'web#build', 'web#test'])
 })
 
 it('every task a hit, one of them only on the remote', async () => {
@@ -314,6 +345,101 @@ it('a server beside one an uncached seed needs stays off for a cached test', asy
     expect(again).toContain('tests#e2e cache-hit')
     expect(again).toContain('db#seed success')
     expect(again).not.toContain('api#serve success')
+  } finally {
+    abort.abort()
+    await rm(fixture.root, { recursive: true, force: true })
+  }
+}, 30_000)
+
+// The test's key waits for `dist`: its build needs the server too, and on a
+// fresh checkout `dist` is not there yet.
+it.each([
+  ['its build uses too', `['api#dev']`],
+  ['only it uses', '[]'],
+])(
+  'a cached test that reads dist leaves off a server %s',
+  async (_, buildDeps) => {
+    const fixture = await makeWorkspace('vx-held-dist-')
+    const abort = new AbortController()
+    try {
+      await addProject(
+        fixture.root,
+        'api',
+        `export default { tasks: { dev: { exec: { command: 'echo READY; exec sleep 30', persistent: { readyWhen: 'READY' } }, inputs: { files: ['a'] } } } }`,
+      )
+      const web = await addProject(fixture.root, 'web', {
+        files: { 'src/a': '1' },
+        config: `export default { tasks: {
+        build: { dependsOn: ${buildDeps}, exec: { command: 'mkdir -p dist; cp src/a dist/a' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true },
+        test: { dependsOn: ['build', 'api#dev'], exec: { command: 'cat dist/a' },
+          inputs: { files: ['dist/**'], tasks: ['*', '^*', '!build'] }, outputs: { files: [] }, cache: true },
+      } }`,
+      })
+      const go = async (): Promise<string[]> => {
+        const r = await run({
+          cwd: fixture.root,
+          tasks: ['test'],
+          log: silentLogger(fixture),
+          signal: abort.signal,
+        })
+        expect(r.ok).toBe(true)
+        return r.outcomes.map((o) => `${o.node.id} ${o.status}`).sort()
+      }
+      const cached = ['web#build cache-hit', 'web#test cache-hit']
+      expect(await go()).toContain('api#dev success')
+      expect(await go()).toEqual(cached)
+      await rm(path.join(web, 'dist'), { recursive: true })
+      expect(await go()).toEqual(cached)
+      await writeFile(path.join(web, 'src', 'a'), '2')
+      expect(await go()).toEqual(['api#dev success', 'web#build success', 'web#test success'])
+    } finally {
+      abort.abort()
+      await rm(fixture.root, { recursive: true, force: true })
+    }
+  },
+  30_000,
+)
+
+// The task above waited for the server's answer and the test below it, and the
+// test for the server its build needs: every second run ended unsettled.
+it('a cached task above a build and its test of dist leaves their server off', async () => {
+  const fixture = await makeWorkspace('vx-held-above-hit-')
+  const abort = new AbortController()
+  try {
+    await addProject(
+      fixture.root,
+      'api',
+      `export default { tasks: { dev: { exec: { command: 'echo READY; exec sleep 30', persistent: { readyWhen: 'READY' } }, inputs: { files: ['a'] } } } }`,
+    )
+    const web = await addProject(fixture.root, 'web', {
+      files: { 'src/a': '1' },
+      config: `export default { tasks: {
+        build: { dependsOn: ['api#dev'], exec: { command: 'mkdir -p dist; cp src/a dist/a' },
+          inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true },
+        test: { dependsOn: ['build'], exec: { command: 'cat dist/a' },
+          inputs: { files: ['dist/**'], tasks: ['*', '^*', '!build'] }, outputs: { files: [] }, cache: true },
+        e2e: { dependsOn: ['api#dev', 'build', 'test'], exec: { command: 'cat src/a' },
+          inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true },
+      } }`,
+    })
+    const go = async (): Promise<string[]> => {
+      const r = await run({
+        cwd: fixture.root,
+        tasks: ['e2e'],
+        log: silentLogger(fixture),
+        signal: abort.signal,
+      })
+      expect(r.ok).toBe(true)
+      return r.outcomes.map((o) => `${o.node.id} ${o.status}`).sort()
+    }
+    const cached = ['web#build cache-hit', 'web#e2e cache-hit', 'web#test cache-hit']
+    expect(await go()).toContain('api#dev success')
+    expect(await go()).toEqual(cached)
+    await rm(path.join(web, 'dist'), { recursive: true })
+    expect(await go()).toEqual(cached)
+    await writeFile(path.join(web, 'src', 'a'), '2')
+    expect(await go()).toContain('web#e2e success')
   } finally {
     abort.abort()
     await rm(fixture.root, { recursive: true, force: true })

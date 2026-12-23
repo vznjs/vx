@@ -22,7 +22,7 @@ await mock.module('node:fs/promises', () => ({
     return real.unlink(p)
   },
 }))
-const { artifactTag, resolveTurboCacheConfig, TurboRemoteCache } =
+const { artifactTag, resolveTurboCacheConfig, turboCache, TurboRemoteCache } =
   await import('../src/turbo-cache/index.js')
 
 const KEY = 'k'.repeat(40)
@@ -60,4 +60,11 @@ it('an exit while a verified temp is being removed still takes it', async () => 
     started = undefined
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+// Under `vx watch` a cache plugin with a teardown keeps the next save waiting
+// for the last build's uploads: 4.1 s in place of 0.4 s.
+it('has a teardown only where it holds a token to revoke', () => {
+  expect(turboCache({ url: 'http://127.0.0.1:1' }).teardown).toBeUndefined()
+  expect(turboCache({ url: 'http://127.0.0.1:1', oidc: true }).teardown).toBeFunction()
 })
