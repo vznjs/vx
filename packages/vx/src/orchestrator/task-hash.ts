@@ -1255,6 +1255,9 @@ function goneStarts(args: ComputeHashArgs): ReadonlyMap<string, string> | undefi
     if (heldStat(abs) !== undefined) continue
     const back =
       removedLast(root, id, abs) || (beside && under(abs)) || (!shared && wroteLast(root, id, abs))
+    // Gone with its whole folder and not all this task's to lay: a tool's own
+    // record there would name files that are not. It starts from nothing.
+    if (!back && !beside && under(abs)) return undefined
     if (back && !run.isFiltered(abs)) held.set(abs, oid)
   }
   return held.size > 0 ? held : undefined
