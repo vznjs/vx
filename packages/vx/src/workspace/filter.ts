@@ -139,6 +139,16 @@ export function parseFilter(
   // it matched nothing and the hint named the filter as typed.
   const scoped = /^(.+)\[([^\]]*)\]$/.exec(s)
   let sinceViaDeps = false
+  // Right after a `*` the class reads as the folder's last letter: `*[main]`
+  // took every name ending in m, a, i or n and left the changed `web` out.
+  if (scoped !== null && scoped[2] !== '' && /^\.\/.*\*$/.test(scoped[1]!)) {
+    const at = raw.indexOf(s)
+    const braced = `{${scoped[1]!.slice(2)}}[${scoped[2]}]`
+    throw new UserError(
+      `filter "${raw}" ends in [${scoped[2]}] right after a *, which a path reads as letters, not a git ref. ` +
+        `A directory takes a git ref braced: did you mean ${raw.slice(0, at)}${braced}${raw.slice(at + s.length)}?`,
+    )
+  }
   if (scoped !== null && !scoped[1]!.startsWith('./') && scoped[1] !== '.') {
     s = scoped[1]!
     gitSince = scoped[2]!

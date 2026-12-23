@@ -426,6 +426,8 @@ Folders:
 - `./packages/kit/**` holds kit itself: a trailing `**` matches zero dirs.
 - `./packages/[abc]` is that directory: a path that names a project dir
   literally is read literally first.
+- `./packages/*[main]` is refused: a folder takes a git ref in braces,
+  `{./packages/*}[main]`.
 - A glob matches a package's real directory and follows no link.
 - With `packages/l -> ../ext/l`, `./packages/l` names l, while
   `./packages/*` and `./packages/l/**` leave it out (`./ext/*` holds it).
