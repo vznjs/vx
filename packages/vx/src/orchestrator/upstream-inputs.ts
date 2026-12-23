@@ -1073,7 +1073,8 @@ export class KeyedTasks {
     const switched = run.gitFilesCache?.switchedSince(run.runStartedAtMs, run.workspaceRoot)
     if ((await run.fingerprintWatch?.holds(switched)) === false) return []
     const under = this.closureOf(saves, (node) => this.folded(node))
-    const left = new Set<string>()
+    // A dependency folder a task built meanwhile, under a key that took its old files.
+    const left = new Set(await run.fingerprintWatch?.movedBuilt(saves.map((s) => s.args.node)))
     const askers = new Set<string>()
     for (const id of [...under, ...saves.map((s) => s.args.node.id)]) {
       const inputs = this.nodes.get(id)?.config.inputs

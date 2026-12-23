@@ -263,30 +263,45 @@ for (const [name, web] of [
     TIMEOUT,
   )
 
-it(
-  'a folder built in the run drops only what read it without depending on its builder',
-  async () => {
+// In a longer run the look a second after each save kept the entry.
+it.each([
+  ['a short run', '0'],
+  ['a run that goes on after both', '3'],
+])(
+  'a folder built in the run drops only what read it without depending on its builder: %s',
+  async (_, more) => {
     await overLib(
       "['made']",
       "cache: true, exec: { command: 'cat src/x > made' },",
       "inputs: { files: ['package.json'] },",
     )
+    const file = path.join(app, 'vx.config.mjs')
+    const config = await readFile(file, 'utf8')
+    await writeFile(
+      file,
+      config.replace('tasks: {', `tasks: { more: { exec: { command: 'sleep ${more}' } },`),
+    )
+    await lock(root)
+    const all = ['a#build', 'lib#make', 'a#more']
     const says = () => status.filter((l) => l.includes('dropped'))
-    expect(await statuses(['a#build', 'lib#make'])).toEqual({
+    expect(await statuses(all)).toEqual({
       'a#build': 'success',
       'lib#make': 'success',
+      'a#more': 'success',
     })
     expect(says()).toEqual([
       '[vx] a dependency folder another task builds changed during the run — the results stand, but the entries of a#build are dropped: their keys do not name the files they were built against',
     ])
-    expect(await statuses(['a#build', 'lib#make'])).toEqual({
+    expect(await statuses(all)).toEqual({
       'a#build': 'success',
       'lib#make': 'cache-hit',
+      'a#more': 'success',
     })
     expect(await out()).toBe('11')
-    expect(await statuses(['a#build', 'lib#make'])).toEqual({
+    expect(await statuses(all)).toEqual({
       'a#build': 'cache-hit',
       'lib#make': 'cache-hit',
+      'a#more': 'success',
     })
   },
   TIMEOUT,
