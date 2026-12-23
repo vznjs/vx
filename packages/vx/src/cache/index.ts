@@ -66,6 +66,7 @@ export {
   SharedLooks,
   throughLooks,
   cleanOutputs,
+  clearsDir,
   deferRemovals,
   committedFiles,
   committedPastOutputLinks,

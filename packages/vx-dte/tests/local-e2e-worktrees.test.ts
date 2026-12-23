@@ -116,7 +116,10 @@ for (const [name, files, cached] of [
     )
     const first = vx(['run', 'cg#build'], `cg-${name.replace(/\W+/g, '-')}-1`)
     const said = first.stdout.toString() + first.stderr.toString()
-    expect([first.exitCode, /changed after its key|untracked there/.test(said)]).toEqual([0, false])
+    expect([
+      first.exitCode,
+      /changed after its key|where it ran, but not in this one/.test(said),
+    ]).toEqual([0, false])
     const again = vx(['run', 'cg#build'], `cg-${name.replace(/\W+/g, '-')}-2`)
     expect([again.exitCode, /cg#build · linux\.small#/.test(again.stdout.toString())]).toEqual([
       0,

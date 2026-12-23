@@ -2705,6 +2705,15 @@ function pruneScope(base: string, outputs: readonly string[]): PruneScope {
   return scope
 }
 
+/**
+ * Whether a clean of `outputs` under `base` (both absolute) takes a directory
+ * it emptied: `dist` itself, only what is below it for `dist/**`.
+ */
+export function clearsDir(base: string, outputs: readonly string[]): (dir: string) => boolean {
+  const scope = pruneScope(base, outputs)
+  return (dir) => dir !== path.resolve(base) && inScope(dir, scope)
+}
+
 function inScope(dir: string, scope: PruneScope): boolean {
   return (
     scope.below.some((r) => dir.startsWith(r + path.sep)) ||

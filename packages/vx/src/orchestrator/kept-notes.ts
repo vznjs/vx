@@ -14,6 +14,7 @@ import { xxh3hex } from '../util/index.js'
 import type { TaskOutcome } from '../graph/index.js'
 import type { ExecuteArgs } from './execute-task.js'
 import { backdateOutputs } from './input-recheck.js'
+import { laidRows } from './laid-rows.js'
 import { taskPolicy } from './task-policy.js'
 
 interface RunNotes {
@@ -61,14 +62,19 @@ const STOPPED = new Set([124, 130, 143])
 /** A keeper's command ended: one that did not end by itself leaves its note to the next run. */
 export function keepNote(args: ExecuteArgs, hash: string, out: TaskOutcome): void {
   if (ended.has(args)) noteEnded(args)
-  const notes = args.run.keyedTasks && notesOf.get(args.run.keyedTasks)
-  if (notes === undefined) return
-  const file = fileOf(args)
-  if (!notes.written.has(file)) return
   const stopped =
     out.status === 'aborted' || out.timedOut === true || STOPPED.has(out.exitCode ?? 0)
   if (!stopped && (out.exitCode ?? 0) <= 128) return
-  notes.written.delete(file)
+  const notes = args.run.keyedTasks && notesOf.get(args.run.keyedTasks)
+  const file = fileOf(args)
+  if (notes?.written.delete(file) !== true) {
+    // Another machine ran it, and its files came here half written. An earlier
+    // run's note stands: this one laid its files beside what that one left.
+    if (laidRows(args.run.cache, args.node.id) === undefined || !taskPolicy(args).keepOutputs)
+      return
+    if (Number.isFinite(readNote(file)[0])) return
+    writeNote(file, [args.run.runStartedAtMs, hash])
+  }
   if (stopped) writeNote(file, [args.run.runStartedAtMs, hash, 'stopped'])
 }
 

@@ -29,6 +29,7 @@ export interface TaskNode {
   outputsAddedToBy?: string[] // dependants' output globs that add into this task's tree, those outside the run too
   outsideAdders?: TaskNode[] // those dependants outside the run (`markOutsideAdditions`): their entries tell an addition from a stray
   excludedUpstream?: TaskOutcome[] // dependencies --exclude-dependencies dropped, with their keys
+  excludedMakers?: string[] // of those, groups looked through, the tasks with outputs
   outputWalls?: readonly string[] // folders in projectDir its outputs never reach: nested projects and workspaces
 }
 

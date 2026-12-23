@@ -196,6 +196,8 @@ export class OutputGuard {
   private late: string | undefined
   /** The committed files `noteLeft` judged, as it found them; `bytes` where times move by themselves (`timesMayMove`). */
   private judged: ReadonlyMap<string, { id: string; bytes?: string | undefined }> = new Map()
+  /** What someone wrote here while the command ran elsewhere (`keptEdit`): theirs, never noted as the task's. */
+  private readonly keptEdits = new Set<string>()
   /** The ones of `held` that were not there (`goneStarts`), and one this command then did not write. */
   private readonly gone = new Set<string>()
   /** The ones that went with their whole folder or by this task's last pass, laid back as the command starts. */
@@ -205,6 +207,8 @@ export class OutputGuard {
   private asked: Unsure[] = []
   /** Copies of the files found, while `retries` can follow. */
   private readonly found: FoundOutputs
+  /** The committed outputs this attempt's clean laid as its command starts from them, each to its key part. */
+  starting: ReadonlyMap<string, string> | undefined
 
   constructor(
     private readonly args: ExecuteArgs,
@@ -268,6 +272,7 @@ export class OutputGuard {
         !(await this.cutShort(held))
       )
     this.committedKept = []
+    this.starting = undefined
     if (attempt > 1) this.putBackFound()
     // An additive task leaves what the tasks it adds to laid: their work.
     const laid = additive ? this.laidAbove() : undefined
@@ -282,6 +287,7 @@ export class OutputGuard {
         this.late = [...saved][0]
         held = new Map([...held].filter(([f]) => !saved.has(f)))
       }
+      this.starting = held
       args.run.gitFilesCache?.markOutputsChanged(
         node.projectDir,
         [...held.keys()].map((f) => relPosix(node.projectDir, f)),
@@ -809,7 +815,7 @@ export class OutputGuard {
         if (own !== undefined && noteAt(root, abs, st) === undefined)
           wrote.push({ abs, start: own, left: true, ...seen })
         // An edit put back after a retry: the task left the file alone.
-      } else if (abs === this.edited) left.push(relPosix(root, abs))
+      } else if (abs === this.edited || this.keptEdits.has(abs)) left.push(relPosix(root, abs))
       else
         wrote.push({
           abs,
@@ -839,9 +845,11 @@ export class OutputGuard {
    * The attempts are over. A committed file changed while a failed one ran
    * and written by none after it holds a user's edit, or what only a failing
    * command writes. One the task's last pass left alone gets that edit back;
-   * of another the edit is kept beside, as the pass is right without it.
+   * of another the edit is kept beside, as the pass is right without it. So it
+   * is of a task that ran `elsewhere`: bytes alike move nothing here, so
+   * nothing says whether the pass wrote the file.
    */
-  dropFound(): void {
+  dropFound(elsewhere = false): void {
     clearInterval(this.looking)
     const { run, node, log } = this.args
     const root = run.workspaceRoot
@@ -850,7 +858,10 @@ export class OutputGuard {
     for (const { file, copy, written } of this.found.undone()) {
       // The command writes it, so a save there is not told from its work.
       if (written) keepOverwritten(root, file, copy)
-      else if ((alone ??= leftAlone(root, node.id) ?? new Set()).has(relPosix(root, file))) {
+      else if (
+        !elsewhere &&
+        (alone ??= leftAlone(root, node.id) ?? new Set()).has(relPosix(root, file))
+      ) {
         copyFileSync(copy, file)
         this.edited = file
       } else aside.push(keepReplaced(root, file, copy))
@@ -1319,6 +1330,12 @@ export class OutputGuard {
       if (bytes === undefined || fileDigest(abs) !== bytes) return abs
     }
     return undefined
+  }
+
+  /** `file` is what someone wrote here while the command ran elsewhere, not what it made. */
+  keptEdit(file: string): void {
+    this.late ??= file
+    this.keptEdits.add(file)
   }
 
   /** The footer counted it `not saved` and nothing said why; `vx why` reads this line back. */

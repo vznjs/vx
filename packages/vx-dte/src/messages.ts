@@ -37,6 +37,18 @@ export interface DepOrder {
   outputs: { files: string[]; workspaceFiles: string[] }
   /** Projects nested in its project, workspace-relative: their files are none of its outputs. */
   nested: string[]
+  /** Workspace-relative files its run removed under its outputs: gone here too once its entry is laid. */
+  removed?: string[]
+}
+
+/** A committed output a task starts from other than its checkout holds it (`ToWorker`'s `start`). */
+export interface StartFile {
+  /** Workspace-relative. */
+  file: string
+  /** What it is on the run's machine: `exec` an executable, `gone` no file. */
+  as: 'file' | 'exec' | 'link' | 'gone'
+  /** Its bytes in base64 (a link's target); the next message of the same file goes on with them. */
+  bytes?: string
 }
 
 /**
@@ -73,8 +85,8 @@ export interface RunOrder {
    * changed that none of them names is no reason to save it under `runKey`.
    */
   keyedBy?: KeyedFiles[]
-  /** The files its `inputs.files` names one by one: a key holds one git ignores too. */
-  named?: string[]
+  /** Its inputs, when one names a file or folder outright: a key holds what lies there though git ignores it. */
+  named?: { files: string[]; workspaceFiles: string[] }
   /** Of `made`, the uncached ones whose files here are other than the ones the run took (`WiredResult.laid`). */
   differs?: string[]
   /** An uncached task's: what the tasks after it declare, of the files its outputs may be. */
@@ -125,6 +137,8 @@ export interface RunOrder {
 
 /** Files one or more tasks declare alike, each in its own of `projects` (workspace-relative). */
 export interface KeyedFiles {
+  /** Stands for more declarations than an order carries: any file of `projects`, ignored ones too. */
+  any?: true
   projects: string[]
   inputs: { files: string[]; workspaceFiles: string[] }
   outputs?: { files: string[]; workspaceFiles: string[] }
@@ -184,6 +198,10 @@ export type ToWorker =
     }
   /** Part of an order's `deps`, ahead of the batch whose order was too long for one frame. */
   | { type: 'deps'; task: string; deps: WiredDep[] }
+  /** The tracked files a sparse checkout left off the run's disk, so in none of its keys; after the welcome. */
+  | { type: 'absent'; files: string[] }
+  /** What a task's command starts from, ahead of its batch (`ExecuteRequest.editedOutputs`). */
+  | { type: 'start'; task: string; files: StartFile[] }
   | { type: 'cancel'; task: string }
   /** No task left in the run uses persistent task `task`: it stops here. */
   | { type: 'unserve'; task: string }
@@ -310,6 +328,8 @@ export type WiredResult = Omit<
   cpuShare?: number
   /** Workspace-relative files under its outputs the task removed (an upstream's, a committed one): this machine removes them too. */
   removed?: string[]
+  /** The uncached upstreams whose files here its failed run changed, put away since: they are made again. */
+  spoiled?: string[]
   /** A digest of the files `readBy` names that an uncached task left: two workers' copies of it may differ. */
   laid?: string
   /** A remote took the entry it names from that worker. */
