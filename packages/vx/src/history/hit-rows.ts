@@ -235,3 +235,14 @@ export function decodeHits(packed: Pick<PackedHits, 'keys' | 'nums'>): HitRows {
   const rare = JSON.parse(new TextDecoder().decode(raw.subarray(numEnd))) as HitRows['rare']
   return { n, nums, strs: (JSON.parse(packed.keys) as (string | null)[][]).flat(), rare }
 }
+
+/** Of the hits in `nums` (`encodeHits`), how many there are and how many restored their outputs. */
+export function countHits(nums: Uint8Array): { hits: number; restored: number } {
+  const raw = Bun.zstdDecompressSync(nums)
+  const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength)
+  const hits = view.getUint32(0, true)
+  let restored = 0
+  for (let i = 0; i < hits; i++)
+    if (view.getFloat64(4 + (i * WIDTH + HIT.restored) * 8, true) === 1) restored++
+  return { hits, restored }
+}
