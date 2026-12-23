@@ -148,3 +148,29 @@ it('a hook-exported GIT_DIR finds the top-level a plain git does', async () => {
     await rm(top, { recursive: true, force: true })
   }
 }, 30_000)
+
+// A git that may ask origin gets the shell's variables, but not beside a task:
+// `vx watch --affected` diffs again while its servers run.
+it('a git that asks origin loses the rest once a task has run', () => {
+  const src = path.resolve(import.meta.dir, '..', 'src')
+  const r = Bun.spawnSync({
+    cmd: [
+      process.execPath,
+      '-e',
+      `const { originGitEnv } = await import(${JSON.stringify(path.join(src, 'util', 'index.ts'))})
+const { runCommand } = await import(${JSON.stringify(path.join(src, 'exec', 'index.ts'))})
+const seen = () => { const e = originGitEnv(); return [e.VX_TEST_CANARY, e.GIT_CONFIG_NOSYSTEM, e.LC_ALL, e.GIT_TERMINAL_PROMPT] }
+const before = seen()
+await runCommand({ command: 'true', cwd: '/', env: {} })
+console.log(JSON.stringify([before, seen()]))`,
+    ],
+    env: { ...process.env, VX_TEST_CANARY: 'x', GIT_CONFIG_NOSYSTEM: '1', LC_ALL: 'de_DE.UTF-8' },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  })
+  expect(r.stderr.toString()).toBe('')
+  expect(JSON.parse(r.stdout.toString())).toEqual([
+    ['x', '1', 'C', '0'],
+    [null, '1', 'C', '0'],
+  ])
+})

@@ -19,6 +19,8 @@ import {
   isUserError,
   keysSorted,
   lstatOrAbsent,
+  originGitEnv,
+  outsideRepoEnv,
   parseCheckAttrOutput,
   relPosix,
   sameDir,
@@ -68,13 +70,12 @@ function spawnGit(
   args: string[],
   cwd: string,
   stdin?: Uint8Array,
+  env: Record<string, string> = originGitEnv(),
 ): Bun.Subprocess<Uint8Array | 'ignore', 'pipe', 'pipe'> {
   try {
     return Bun.spawn({
       cmd: [executablePath('git'), ...args],
-      // `ls-remote origin` asked for a username on the terminal, mid-run, for
-      // an origin wanting credentials: vx's git never prompts, as its fetch.
-      env: { ...gitEnv(), GIT_TERMINAL_PROMPT: '0' },
+      env,
       cwd,
       stdin: stdin ?? 'ignore',
       stdout: 'pipe',
@@ -126,6 +127,11 @@ export interface AffectedArgs {
    * -s`. A changed or untracked link is already a changed path.
    */
   links?: () => Promise<readonly string[] | null>
+  /**
+   * Links git ignores that a task's inputs name outright, asked only when
+   * something changed: git lists no such link, but the key reads through it.
+   */
+  ignoredLinks?: () => Promise<readonly string[]>
   /**
    * Tracked paths git does not look at on disk (assume-unchanged,
    * skip-worktree), from the run's enumeration; absent asks `git ls-files -v`.
@@ -210,13 +216,14 @@ async function drifted(
   >,
 ): Promise<boolean> {
   const extras = now.extras ?? {}
-  let projects: Readonly<Record<string, string>> | undefined = now.projects
+  let projects = now.projects
   if (!Bun.deepEquals(extras, was.extras)) {
     const as = await asOf()
-    projects = as?.asRecorded === true ? as.projects : undefined
-    if (projects === undefined) return false
-    const named = (r: Readonly<Record<string, string>>) => Object.keys(r).sort()
-    if (!Bun.deepEquals(named(extras), named(was.extras))) return true
+    if (as?.asRecorded === true) {
+      projects = as.projects
+      const named = (r: Readonly<Record<string, string>>) => Object.keys(r).sort()
+      if (!Bun.deepEquals(named(extras), named(was.extras))) return true
+    }
   }
   return names.some((n) => was.has(n) && (projects[n] || undefined) !== was.of(n))
 }
@@ -597,15 +604,19 @@ async function changedPaths(
   // killed write left beside any of these.
   const reviewCopies = new Set(projects.map((p) => path.join(p.dir, REVIEW_FILE)))
   const rootDir = path.resolve(args.workspaceRoot)
-  const changed = [...diffed.paths, ...untracked.filter((s) => !isInstalledPath(s))].filter((s) => {
+  const isReviewCopy = (s: string): boolean => {
     const own = s.replace(WRITE_TEMP, '')
-    return (
-      !VX_OWN.has(own) &&
+    return path.posix.basename(own) === REVIEW_FILE && reviewCopies.has(path.join(rootDir, own))
+  }
+  const lockedOnly = await submodulesWhere(args.workspaceRoot, diffed.gitlinks, isReviewCopy)
+  const changed = [...diffed.paths, ...untracked.filter((s) => !isInstalledPath(s))].filter(
+    (s) =>
+      !VX_OWN.has(s.replace(WRITE_TEMP, '')) &&
       !s.startsWith('.vx/cache/') &&
       !s.startsWith('.vx/tmp/') &&
-      (path.posix.basename(own) !== REVIEW_FILE || !reviewCopies.has(path.join(rootDir, own)))
-    )
-  })
+      !lockedOnly.has(s) &&
+      !isReviewCopy(s),
+  )
   const { dirLinks, behind } = await unseenChanges(
     args,
     changed,
@@ -616,7 +627,7 @@ async function changedPaths(
   )
   // The nested repositories git reports as one path: a gitlink, or an
   // untracked embedded repository (`dir/`, the only path git prints so).
-  const nested = new Set(diffed.gitlinks)
+  const nested = new Set([...diffed.gitlinks.keys()].filter((rel) => !lockedOnly.has(rel)))
   for (const rel of untracked) if (rel.endsWith('/')) nested.add(rel)
 
   // The base commit's `vx lock` record, read once and only when asked.
@@ -654,6 +665,51 @@ async function changedPaths(
 type Diff = Awaited<ReturnType<typeof changedPaths>>
 
 /**
+ * The submodules still at the base's commit whose every change is `expected`:
+ * git names a submodule as one path, whatever changed in it.
+ */
+async function submodulesWhere(
+  workspaceRoot: string,
+  /** Submodule → the commit the base holds. */
+  gitlinks: ReadonlyMap<string, string>,
+  expected: (rel: string) => boolean,
+): Promise<Set<string>> {
+  const out = new Set<string>()
+  await Promise.all(
+    [...gitlinks].map(async ([rel, commit]) => {
+      const dir = path.join(workspaceRoot, rel)
+      // Never initialised: git run there answers for the workspace.
+      if (absent(path.join(dir, '.git'))) return
+      const proc = spawnGit(
+        [
+          '--no-optional-locks',
+          'status',
+          '--porcelain=v2',
+          '--branch',
+          '-z',
+          '--no-renames',
+          '--untracked-files=all',
+          '--ignore-submodules=none',
+        ],
+        dir,
+        undefined,
+        outsideRepoEnv(),
+      )
+      const [text, exit] = await Promise.all([new Response(proc.stdout).text(), proc.exited])
+      if (exit !== 0) return
+      const lines = text.split('\0').filter((l) => l !== '')
+      const changes = lines.filter((l) => !l.startsWith('# '))
+      if (!lines.includes(`# branch.oid ${commit}`) || changes.length === 0) return
+      // `? <path>`, or `1 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <path>`; a
+      // conflict (`u`) is none of vx's files.
+      const paths = changes.map((l) => /^(?:\? |1 (?:\S+ ){7})(.*)$/s.exec(l)?.[1])
+      if (paths.every((p) => p !== undefined && expected(`${rel}/${p}`))) out.add(rel)
+    }),
+  )
+  return out
+}
+
+/**
  * Adds what the diff cannot list: links whose target moved, and paths git was
  * told not to look at. Returns the changed paths that are or were links to a
  * directory, and the links only their target moved (`behind`).
@@ -671,14 +727,16 @@ async function unseenChanges(
   // changed.
   let index: Promise<IndexEntry[]> | undefined
   const listIndex = () => (index ??= indexEntries(args.workspaceRoot))
-  const [links, flagged] = await Promise.all([
+  const [tracked, ignored, flagged] = await Promise.all([
     (async () =>
       (await args.links?.().catch(() => null)) ??
       (await listIndex()).filter((e) => e.mode === '120000').map((e) => e.path))(),
+    changed.length === 0 ? [] : (args.ignoredLinks?.().catch(() => []) ?? []),
     (async () =>
       (await args.flagged?.().catch(() => null)) ??
       (await listIndex()).filter((e) => e.flagged).map((e) => e.path))(),
   ])
+  const links = ignored.length === 0 ? tracked : [...new Set([...tracked, ...ignored])]
   const dirLinkSet = new Set<string>()
   // A link only its target moved: git's bytes for it did not change.
   const listed = new Set(changed)
@@ -961,6 +1019,11 @@ async function pathOwners(
   // own to move with the project, only its definition.
   const movedGroups = new Map<string, Set<string>>()
   const removedTasks = new Map<string, string[]>()
+  // A directory one lock holds and the other does not became a project, or
+  // stopped being one, though no file in it moved (a wider `workspaces` glob).
+  const rezoned = new Map<string, Uint8Array | null>()
+  /** Those the base's lock does not hold: new, whatever files the base had there. */
+  const joined = new Set<string>()
   const lockChanged = diffed.paths.includes(LOCKFILE_NAME) || untracked.includes(LOCKFILE_NAME)
   // The lock is what a run reads: an edit it did not move re-keys nothing.
   if (lockChanged) {
@@ -975,6 +1038,15 @@ async function pathOwners(
       (before !== null &&
         Object.hasOwn(before, dir) === Object.hasOwn(after, dir) &&
         JSON.stringify(keysSorted(before[dir])) === JSON.stringify(keysSorted(after[dir])))
+    if (before !== null && after !== null) {
+      for (const dir of Object.keys(after))
+        if (!Object.hasOwn(before, dir)) {
+          rezoned.set(`${dir}/package.json`, null)
+          joined.add(dir)
+        }
+      for (const dir of Object.keys(before))
+        if (!Object.hasOwn(after, dir)) rezoned.set(`${dir}/package.json`, new Uint8Array())
+    }
     for (const p of projects) {
       const key = lockKey(rootDir, p.dir)
       if (same(key)) continue
@@ -1051,8 +1123,10 @@ async function pathOwners(
   // A config or manifest that makes an existing directory a project took
   // files from the project above it.
   const markers = changed.filter((rel) => PROJECT_MARKERS.has(path.posix.basename(rel)))
-  if (markers.length > 0) {
+  if (markers.length > 0 || rezoned.size > 0) {
     const atBase = await gitBlobsAt(args.workspaceRoot, base, markers)
+    for (const [rel, bytes] of rezoned)
+      if (bytes !== null || !atBase.has(rel)) atBase.set(rel, bytes)
     // A config the base had in a directory that is no project now: its
     // dependants lost an upstream, which only the base's dependencies lock can
     // name. Without one, every project. A moved config (same bytes, new
@@ -1073,7 +1147,13 @@ async function pathOwners(
         if (!claimedOwned.has(name)) claimedOwned.set(name, gone)
       }
     }
-    for (const name of await parentsOfNewNested(args.workspaceRoot, base, atBase, projects)) {
+    for (const name of await parentsOfNewNested(
+      args.workspaceRoot,
+      base,
+      atBase,
+      joined,
+      projects,
+    )) {
       owned.add(name)
       addWhole(name)
     }
@@ -1252,6 +1332,7 @@ async function parentsOfNewNested(
   workspaceRoot: string,
   base: string,
   atBase: ReadonlyMap<string, Uint8Array | null>,
+  joined: ReadonlySet<string>,
   projects: readonly ProjectMeta[],
 ): Promise<Set<string>> {
   /** Each new project's folder, and the project above it. */
@@ -1261,7 +1342,7 @@ async function parentsOfNewNested(
   for (const [rel, bytes] of atBase) if (bytes !== null) existed.add(path.posix.dirname(rel))
   for (const rel of atBase.keys()) {
     const key = path.posix.dirname(rel)
-    if (existed.has(key)) continue
+    if (existed.has(key) && !joined.has(key)) continue
     const dir = path.resolve(workspaceRoot, key)
     if (dirToName.get(dir) === undefined) continue
     let parent: string | undefined
@@ -1331,7 +1412,8 @@ async function parentsOfRemovedNested(
       '--',
       `:(literal)${key}/`,
     ])
-    if (kept.length > 0) out.add(parent)
+    // A file deleted but not staged is still in the index.
+    if (kept.some((rel) => !absent(path.join(workspaceRoot, rel)))) out.add(parent)
   }
   return out
 }
@@ -1755,9 +1837,11 @@ async function gitDiffPaths(
   partial: Promise<boolean>,
   /** `core.autocrlf` converts (`gitConfigFacts`). */
   autocrlf: Promise<boolean>,
-): Promise<{ paths: string[]; gitlinks: string[]; links: string[] }> {
+): Promise<{ paths: string[]; gitlinks: Map<string, string>; links: string[] }> {
   const diff = (...revs: string[]) =>
     gitPaths(workspaceRoot, [
+      // Reaches the `git status` a diff runs in each submodule, which wrote its index.
+      '--no-optional-locks',
       '-c',
       'diff.autoRefreshIndex=false',
       // The key reads the worktree mode under `core.fileMode=false` and trusts
@@ -1769,6 +1853,9 @@ async function gitDiffPaths(
       'core.trustctime=true',
       '-c',
       'core.checkStat=default',
+      // A new file in a submodule: git asks the submodule's own status for it.
+      '-c',
+      'status.showUntrackedFiles=normal',
       'diff',
       '--no-renames',
       '--ignore-submodules=none',
@@ -1788,7 +1875,8 @@ async function gitDiffPaths(
       ? await Promise.all([diff(base, 'HEAD'), diff('HEAD')])
       : [await diff(base)]
   const paths: string[] = []
-  const gitlinks: string[] = []
+  /** Each to the commit the base holds. */
+  const gitlinks = new Map<string, string>()
   const links: string[] = []
   const seen = new Set<string>()
   const unread: { rel: string; oid: string; link: boolean }[] = []
@@ -1799,9 +1887,9 @@ async function gitDiffPaths(
       seen.add(rel)
       paths.push(rel)
       const head = fields[i]!
-      if (head.startsWith('160000 ', 1) || head.startsWith('160000 ', 8)) gitlinks.push(rel)
       if (head.startsWith('120000 ', 1) || head.startsWith('120000 ', 8)) links.push(rel)
       const [src, dst, oid, worktree, status] = head.slice(1).split(' ')
+      if (src === '160000' || dst === '160000') gitlinks.set(rel, oid!)
       if (status === 'M' && src === dst && /^0+$/.test(worktree!) && src !== '160000')
         unread.push({ rel, oid: oid!, link: src === '120000' })
     }
@@ -2483,7 +2571,7 @@ async function fetchOnce(workspaceRoot: string, args: string[]): Promise<boolean
         'origin',
         ...args,
       ],
-      env: { ...gitEnv(), GIT_TERMINAL_PROMPT: '0' },
+      env: originGitEnv(),
       cwd: workspaceRoot,
       stdin: 'ignore',
       stdout: 'ignore',

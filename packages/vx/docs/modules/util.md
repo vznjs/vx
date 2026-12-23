@@ -1770,7 +1770,13 @@ guard (`exec/kill-tree.ts`) and the port bridges (`sandbox/bridges.ts`)
 start with it. `gitEnv()` is what git reads (`GIT_*`,
 `XDG_CONFIG_HOME`) plus the essentials, in the `C` locale: vx reads
 git's messages, and a translated git failed `--affected`. Every `git`
-vx runs gets it (`tests/git-env.test.ts`). Not covered: the sandbox runtime's own network
+vx runs gets it (`tests/git-env.test.ts`). `outsideRepoEnv()` is the same
+less the variables that name a repository (`LOCAL_REPO_ENV`), for a git in
+another repository than vx's own. `originGitEnv()` is for a git that may ask
+origin or run a filter (`--affected`'s fetch and diff, a partial clone's
+missing blobs): the whole shell env, so a proxy, an ssh agent or a token
+variable works, until the first task starts (`noteTaskStart`, called by the
+runner), and `gitEnv()` from then on. Not covered: the sandbox runtime's own network
 bridges on Linux (`socat`, started by the library with its env).
 
 Elsewhere (musl, other systems) it returns `false`. It hides the

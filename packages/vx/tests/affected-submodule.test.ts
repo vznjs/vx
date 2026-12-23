@@ -3,7 +3,7 @@
 // parent's diff sees only the pointer, "modified content" and "untracked
 // content", and `.gitmodules` may ask git to hide all three. Probed end to
 // end; these rows pin what that row leaves undriven.
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, utimes, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
@@ -70,6 +70,41 @@ it('an edit inside a submodule selects its project', async () => {
 it('an untracked file inside a submodule selects its project', async () => {
   await writeFile(path.join(root, 'packages', 'sub', 'new.txt'), 'n\n')
   expect(await owners('HEAD')).toEqual(['sub'])
+})
+
+it('an untracked file inside a submodule selects it where git hides untracked files', async () => {
+  git('config', 'status.showUntrackedFiles', 'no')
+  sub('config', 'status.showUntrackedFiles', 'no')
+  await writeFile(path.join(root, 'packages', 'sub', 'new.txt'), 'n\n')
+  expect(await owners('HEAD')).toEqual(['sub'])
+})
+
+// `vx lock` writes a review copy beside each package, a submodule's too: git
+// names the submodule as one changed path, so the lock alone selected it.
+it('the review copy `vx lock` writes in a submodule selects nothing, anything beside it does', async () => {
+  const copy = path.join(root, 'packages', 'sub', 'vx.lock.json')
+  await writeFile(copy, '{}\n')
+  // Stat-dirty, which a git that takes the submodule's `index.lock` writes back.
+  const index = path.join(root, '.git/modules/packages/sub/index')
+  await utimes(path.join(root, 'packages', 'sub', 'f.txt'), 1e9, 1e9)
+  const before = await readFile(index)
+  expect(await owners('HEAD')).toEqual([])
+  expect((await readFile(index)).equals(before)).toBe(true)
+  await writeFile(path.join(root, 'packages', 'sub', 'f.txt'), '2\n')
+  expect(await owners('HEAD')).toEqual(['sub'])
+  sub('checkout', '-q', 'f.txt')
+  // Below no project it is a file like any other.
+  await mkdir(path.join(root, 'packages', 'sub', 'd'))
+  await writeFile(path.join(root, 'packages', 'sub', 'd', 'vx.lock.json'), '{}\n')
+  expect(await owners('HEAD')).toEqual(['sub'])
+  await rm(path.join(root, 'packages', 'sub', 'd'), { recursive: true })
+  // Committed there: edited, it is still the lock's own; the moved commit is not.
+  sub('add', '-A')
+  sub('commit', '-q', '-m', 'lock')
+  expect(await owners('HEAD')).toEqual(['sub'])
+  git('commit', '-q', '-a', '-m', 'bump')
+  await writeFile(copy, '{"a":1}\n')
+  expect(await owners('HEAD')).toEqual([])
 })
 
 it('a moved submodule pointer selects its project, committed or not', async () => {

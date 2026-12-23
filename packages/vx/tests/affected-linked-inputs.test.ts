@@ -169,6 +169,50 @@ it('a run selects an edit behind a link whose index OID is not trusted', async (
   expect(plan.tasks.map((t) => t.id)).toEqual(['c#build'])
 })
 
+// A setup step makes the link on every machine, so git ignores it: no listing
+// of git's names it, while the key reads through it.
+it('a run selects an edit behind a git-ignored link its inputs name', async () => {
+  const config = (files: string) =>
+    `export default { tasks: { build: { exec: { command: 'true' }, inputs: { files: [${files}] }, outputs: { files: [] }, cache: true } } }\n`
+  for (const [name, files] of [
+    ['c', "'src/own.txt', 'src/made.txt'"],
+    ['d', "'src/own.txt', 'made/x.txt'"],
+    // CONTROL: the same link, not named.
+    ['e', "'src/own.txt'"],
+  ] as const) {
+    await addProject(root, name, { config: config(files), files: { 'src/own.txt': name } })
+    await symlink('../../../shared/x.txt', path.join(root, `packages/${name}/src/made.txt`))
+    await mkdir(path.join(root, `packages/${name}/made`))
+    await symlink('../../../shared/x.txt', path.join(root, `packages/${name}/made/x.txt`))
+  }
+  await writeFile(path.join(root, '.gitignore'), 'made.txt\nmade/\n')
+  await lock(root)
+  commit()
+  const affected = () => {
+    const p = Bun.spawnSync({
+      cmd: [
+        process.execPath,
+        CORE_BIN,
+        'run',
+        'build',
+        '--affected=HEAD',
+        '--dry',
+        '--format',
+        'json',
+      ],
+      cwd: root,
+      env: { ...process.env, NO_COLOR: '1' },
+    })
+    expect(p.exitCode, p.stderr.toString()).toBe(0)
+    return (JSON.parse(p.stdout.toString()) as { tasks: { id: string }[] }).tasks.map((t) => t.id)
+  }
+  expect(affected()).toEqual([])
+  await writeFile(path.join(root, 'shared', 'd', 'y.txt'), 'Y2\n')
+  expect(affected()).toEqual([])
+  await writeFile(path.join(root, 'shared', 'x.txt'), 'V2\n')
+  expect(affected()).toEqual(['c#build', 'd#build'])
+})
+
 // `dist -> build`, `build` git-ignored, under the task's own `dist/**`: the
 // key reads the link's target string alone, but `--affected` counted the
 // build behind it as a change, so it picked the task on every run.
