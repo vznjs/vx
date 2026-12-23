@@ -1210,8 +1210,8 @@ interface LaidFile {
   readonly mtimeMs: number
   /** A copy's: with its mode changed, or its date put back, it is the task's. */
   ctimeMs?: number
-  /** A copy's with more than one name: how many, and the host's file it was made from. */
-  names?: { count: number; readonly src: string }
+  /** A copy's with more than one name: how many, and the host's. */
+  names?: { count: number; readonly src: string[] }
   /** A symlink's is another inode, and any file's is on overlayfs. */
   readonly host: { readonly ino: number; readonly birthtimeMs: number }
 }
@@ -1238,7 +1238,9 @@ function asLaid(at: string, laid: Laid): boolean {
   if (was.ctimeMs === undefined || is.ctimeMs === was.ctimeMs) return true
   // Another of its names removed moves its change time too: its bytes tell.
   const { names } = was
-  return names !== undefined && is.nlink < names.count && sameFile(at, is, names.src)
+  return (
+    names !== undefined && is.nlink < names.count && names.src.some((src) => sameFile(at, is, src))
+  )
 }
 
 /** Whether `src` has the mode and the bytes of `at`, whose stats are `is`. */
@@ -1602,6 +1604,7 @@ function copyOf(src: string, dst: string, laid: Laid, copies: Copies): boolean {
       // Its making moved the change time of the other names too.
       twin.file.ctimeMs = lstatSync(dst).ctimeMs
       twin.file.names!.count++
+      twin.file.names!.src.push(src)
       laid.set(dst, twin.file)
       return true
     }
@@ -1611,7 +1614,7 @@ function copyOf(src: string, dst: string, laid: Laid, copies: Copies): boolean {
     utimesSync(dst, st.atimeMs / 1000, st.mtimeMs / 1000 + 5e-7)
     const { ino, mtimeMs, ctimeMs } = lstatSync(dst)
     const host = { ino: st.ino, birthtimeMs: st.birthtimeMs }
-    const names = st.nlink > 1 ? { names: { count: 1, src } } : {}
+    const names = st.nlink > 1 ? { names: { count: 1, src: [src] } } : {}
     const file: LaidFile = { ino, mtimeMs, ctimeMs, host, ...names }
     laid.set(dst, file)
     if (st.nlink > 1) copies.set(st.ino, { at: dst, file })

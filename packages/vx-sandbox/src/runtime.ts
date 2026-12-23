@@ -955,6 +955,8 @@ export async function runSandboxed(args: SandboxedRunArgs): Promise<SandboxedRun
   // Outputs the command starts without, twice too: `cp -r public dist` went
   // into the first attempt's `dist`.
   for (const d of startsWithout(args.config)) rmSync(d, { recursive: true, force: true })
+  // The second attempt finds them there: still not the task's where it leaves them alone.
+  const theirs = (first.foreignOutputs ?? []).map((p) => [p, stampOf(p)] as const)
   // `timeout` bounds the task's whole run (schema.md), so the retry gets
   // what the first attempt left of it, not a fresh window.
   const {
@@ -969,12 +971,23 @@ export async function runSandboxed(args: SandboxedRunArgs): Promise<SandboxedRun
       ? args
       : { ...args, timeoutMs: Math.max(0, args.timeoutMs - ranMs) },
   )
+  const foreign = new Set([
+    ...theirs.filter(([p, at]) => at !== undefined && stampOf(p) === at).map(([p]) => p),
+    ...(second.foreignOutputs ?? []),
+  ])
   return {
     ...second,
+    ...(foreign.size > 0 ? { foreignOutputs: [...foreign] } : {}),
     durationMs: first.durationMs + second.durationMs,
     stdout: first.stdout + second.stdout,
     stderr: first.stderr + notice + second.stderr,
   }
+}
+
+/** What tells that `p` is the file it was; undefined where it is gone. */
+function stampOf(p: string): string | undefined {
+  const st = lstatOrAbsent(p)
+  return st === undefined ? undefined : `${st.ino}:${st.size}:${st.mtimeMs}`
 }
 
 /**

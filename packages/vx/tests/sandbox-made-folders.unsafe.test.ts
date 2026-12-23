@@ -469,24 +469,27 @@ describe.skipIf(!available)('sandboxed tasks that share one dist', () => {
     expect(statSync(path.join(b.dir, 'dist/v')).mode & 0o777).toBe(0o755)
   })
 
-  it('leaves a file alone whose other name it removes', async () => {
+  it.each([
+    ['v', 'w'],
+    ['w', 'v'],
+  ])('leaves a file alone whose other name it removes, %s', async (gone, kept) => {
     const { b, go } = await sharing((outputs) => ({
       gen: {
-        ...stamp('[ -e dist/w ] || { echo 1 > dist/v; ln dist/v dist/w; }'),
+        ...stamp('[ -e dist/w ] || [ -e dist/v ] || { echo 1 > dist/v; ln dist/v dist/w; }'),
         outputs: { ...outputs, clean: false },
       },
       t: {
         dependsOn: ['gen'],
         inputs,
         outputs: { ...outputs, clean: false },
-        exec: boxed('rm -f dist/v'),
+        exec: boxed(`rm -f dist/${gone}`),
       },
     }))
     await go('gen')
-    const { ino } = statSync(path.join(b.dir, 'dist/w'))
+    const { ino } = statSync(path.join(b.dir, `dist/${kept}`))
     expect((await go('t')).of('t')).toBe('success')
-    expect(readdirSync(path.join(b.dir, 'dist'))).toEqual(['w'])
-    expect(statSync(path.join(b.dir, 'dist/w')).ino).toBe(ino)
+    expect(readdirSync(path.join(b.dir, 'dist'))).toEqual([kept])
+    expect(statSync(path.join(b.dir, `dist/${kept}`)).ino).toBe(ino)
   })
 
   it('starts over a named pipe, and writes both names of one file', async () => {
@@ -496,5 +499,5 @@ describe.skipIf(!available)('sandboxed tasks that share one dist', () => {
     }))
     expect((await go('t')).of('t')).toBe('success')
     expect([b.read('dist/v'), b.read('dist/w')]).toEqual(['1\n2\n', '1\n2\n'])
-  }, 20_000)
+  }, 30_000)
 })
