@@ -42,6 +42,8 @@ export interface CacheKeyInput {
    * listed path skips `hashFile`; the key is the same either way.
    */
   fileHashes?: ReadonlyMap<string, string>
+  /** What lies behind each linked input (`behindLink`), when the caller has read it. */
+  linked?: ReadonlyMap<string, string>
   /**
    * A plugin's `key` stage material as sorted `[name, value]` pairs. Folded
    * only when non-empty, so a workspace without one keeps its keys.

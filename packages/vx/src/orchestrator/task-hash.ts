@@ -26,6 +26,8 @@ import {
   filesToken,
   foldHead,
   hashFileSeen,
+  linkedHasher,
+  type LinkedHasher,
   hashFilesOf,
   type InputListing,
   type CacheKeyInput,
@@ -546,8 +548,9 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
   // move at the re-check (a withheld save), never as content the key
   // did not fold matching it (a stale entry).
   const linkedDigests = new Map<string, string>()
-  const hashFile = async (f: string): Promise<string> => {
-    const digest = await args.cache.memo.hashFile(f)
+  const hasher = linkedHasher(args.cache.memo)
+  const hashFile: LinkedHasher = async (f, seen) => {
+    const digest = await hasher(f, seen)
     linkedDigests.set(f, digest)
     return digest
   }
@@ -564,9 +567,11 @@ export async function describeTaskInputs(args: ComputeHashArgs): Promise<{
   // The key folds these same digests: asked again, each file was a second
   // lstat and memo lookup per miss (8,002 cold tasks: 160,000 of each), and
   // the key could fold bytes the facts the re-check compares never saw.
+  // Likewise what lies behind each link.
   const hash = await args.cache.key({
     ...input,
     fileHashes: new Map(sorted.map((f, i) => [f, digests[i]!])),
+    ...(behind.size > 0 ? { linked: behind } : {}),
   })
   // A file gone since the enumeration is no input: the task will not read it.
   // Link targets are real paths, and the workspace may be reached through a link.
@@ -753,7 +758,7 @@ export async function movedInput(
   // A file behind it written during the command moved too, whatever it
   // holds now: edited and put back, its digest matched and the entry saved
   // the other content's output.
-  const hashFile = (file: string): Promise<string> => cache.memo.hashFile(file)
+  const hashFile = linkedHasher(cache.memo)
   // A network file system stamps on its server's clock, not the one
   // `commandFrom` is read on: there the digest alone judges. Local mounts
   // share the kernel's.
