@@ -793,6 +793,34 @@ it(
   TIMEOUT,
 )
 
+for (const [what, act, file, held] of [
+  ['taken from another branch', 'git checkout -q mate -- out/page', 'out/page', 'mate'],
+  ['changed by a pull that stops at a conflict', 'git merge -q mate || true', 'out/page', 'mate'],
+  ['added by a pull that stops at a conflict', 'git merge -q mate || true', 'out/new', 'mate'],
+] as const)
+  it(
+    `a page ${what} while an attempt fails stays so, and the task is not retried`,
+    async () => {
+      await adder(
+        ', retries: 1',
+        'cat src/a.txt >> out/list; if [ -f .tgit ]; then sh .tgit; rm .tgit; exit 1; fi',
+      )
+      git(root, 'checkout', '-q', '-b', 'mate')
+      await Bun.write(at(file), 'mate\n')
+      await Bun.write(at('note'), 'mate\n')
+      git(root, 'add', '-A')
+      git(root, 'commit', '-q', '-m', 'mate')
+      git(root, 'checkout', '-q', '-')
+      await Bun.write(at('note'), 'mine\n')
+      git(root, 'add', '-A')
+      git(root, 'commit', '-q', '-m', 'mine')
+      await Bun.write(at('.tgit'), `${act}\n`)
+      expect(build()).toContain(`r#build is not retried: git changed ${file}`)
+      expect(await readFile(at(file), 'utf8')).toBe(`${held}\n`)
+    },
+    TIMEOUT,
+  )
+
 for (const [what, act] of [
   ['taken from another branch', 'git checkout -q mate -- out/list'],
   ['merged by a pull that stops at a conflict', 'git merge -q mate || true'],

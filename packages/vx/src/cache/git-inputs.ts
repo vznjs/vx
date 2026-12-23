@@ -4468,8 +4468,14 @@ export function broughtByGit(
   for (let i = 0; i + 1 < fields.length; i += 2) staged.set(fields[i + 1]!, fields[i]!)
   return [...was.keys(), ...found].filter((abs) => {
     const rel = relPosix(workspaceRoot, abs)
-    if (staged.has(rel)) return staged.get(rel) === 'U'
-    if (oids.get(rel) === was.get(abs) || !moved(abs, oids.get(rel))) return false
+    const oid = oids.get(rel)
+    if (staged.has(rel))
+      return (
+        staged.get(rel) === 'U' ||
+        // A merge stopped elsewhere, or a page of another branch.
+        (oid !== undefined && oid !== was.get(abs) && ofACommit(abs, oid.replace(/^.*:/, '')))
+      )
+    if (oid === was.get(abs) || !moved(abs, oid)) return false
     return ![...gitlinks].some((g) => rel.startsWith(`${g}/`))
   })
 }
