@@ -124,6 +124,7 @@ export {
   type GitEnumeration,
   type BlobSizeMemo,
   broughtByGit,
+  ofACommit,
   indexOids,
   storedOids,
   writeBlobsTo,

@@ -4474,6 +4474,34 @@ export function broughtByGit(
   })
 }
 
+/**
+ * Whether the staged version `oid` of `abs` is of a commit, not of a `git add`:
+ * one of any branch holds it, or a merge, rebase or cherry-pick is under way.
+ */
+export function ofACommit(abs: string, oid: string): boolean {
+  const dir = path.dirname(abs)
+  const ask = (...args: string[]): string => {
+    const proc = Bun.spawnSync({
+      cmd: [executablePath('git'), ...args],
+      env: listingEnv(dir, dir),
+      cwd: dir,
+      stdout: 'pipe',
+      stderr: 'ignore',
+    })
+    return proc.exitCode === 0 ? proc.stdout.toString().trim() : ''
+  }
+  const gitDir = ask('rev-parse', '--absolute-git-dir')
+  if (
+    gitDir !== '' &&
+    ['MERGE_HEAD', 'REBASE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD'].some((f) =>
+      existsSync(path.join(gitDir, f)),
+    )
+  )
+    return true
+  const file = path.basename(abs)
+  return ask('log', '--all', '-1', '--format=%H', `--find-object=${oid}`, '--', file) !== ''
+}
+
 /** The ones of `files` (absolute) whose version in git's index is in no commit checked out: a `git add` put it there. */
 export function stagedOnly(workspaceRoot: string, files: Iterable<string>): Set<string> {
   const out = new Set<string>()

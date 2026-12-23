@@ -26,6 +26,7 @@ import {
   indexOids,
   writeIndexBlobs,
   broughtByGit,
+  ofACommit,
   liesAsRecorded,
   recordedByGit,
   stagedOnly,
@@ -1119,7 +1120,7 @@ export class OutputGuard {
     const out = new Set<string>()
     const { run } = this.args
     if (wrote.length === 0 || run.gitFilesCache?.indexMoved() !== true) return out
-    const added: string[] = []
+    const added = new Map<string, string>()
     for (const [abs, is] of await recordedByGit(run.workspaceRoot, wrote)) {
       const { was, own, git, now, born } = this.starts!.get(abs)!
       const had = now ?? git
@@ -1136,10 +1137,13 @@ export class OutputGuard {
         continue
       }
       out.add(abs)
-      if (is.oid !== had) added.push(abs)
+      if (is.oid !== had) added.set(abs, is.oid)
     }
-    // Staged by the command, which wrote on after it.
-    if (added.length > 0) for (const abs of stagedOnly(run.workspaceRoot, added)) out.delete(abs)
+    // Staged by the command, which wrote on after it, not taken from another
+    // branch (`git checkout branch -- file`) nor merged by a pull.
+    if (added.size > 0)
+      for (const abs of stagedOnly(run.workspaceRoot, added.keys()))
+        if (!ofACommit(abs, added.get(abs)!)) out.delete(abs)
     return out
   }
 

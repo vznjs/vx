@@ -766,3 +766,67 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a build that keeps its outputs and removes a committed one is not saved for who still has it',
+  async () => {
+    await adder(
+      '',
+      'rm -rf out; mkdir out; cp src/a.txt out/list; cp src/a.txt "out/$(cat src/a.txt)"',
+    )
+    const config = await readFile(at('vx.config.mjs'), 'utf8')
+    await Bun.write(
+      at('vx.config.mjs'),
+      config.replace("files: ['out/**']", "files: ['out/**'], clean: false"),
+    )
+    build()
+    git(root, 'add', '-A')
+    git(root, 'commit', '-q', '-m', 'built')
+    await Bun.write(at('src/a.txt'), 'b\n')
+    build()
+    build()
+    // As a colleague's clone has it: the committed pages, the new source.
+    git(root, 'checkout', '-q', '--', 'out')
+    build()
+    expect((await readdir(at('out'))).toSorted()).toEqual(['b', 'list'])
+  },
+  TIMEOUT,
+)
+
+for (const [what, act] of [
+  ['taken from another branch', 'git checkout -q mate -- out/list'],
+  ['merged by a pull that stops at a conflict', 'git merge -q mate || true'],
+] as const)
+  it(
+    `a page ${what} while a build runs is in no entry`,
+    async () => {
+      // The command stands in for the user first, then rewrites its own line in place.
+      await adder(
+        '',
+        'if [ -f .tgit ]; then sh .tgit; rm .tgit; fi; t=$(grep -v ^LIST out/list); echo "$t" > out/list; echo "LIST $(cat src/a.txt)" >> out/list',
+      )
+      await Bun.write(at('out/list'), 'top\n\n\n\nbase\nLIST a\n')
+      git(root, 'commit', '-q', '-am', 'lines')
+      git(root, 'checkout', '-q', '-b', 'mate')
+      await Bun.write(at('out/list'), 'theirs\n\n\n\nbase\nLIST a\n')
+      await Bun.write(at('note'), 'theirs\n')
+      git(root, 'add', '-A')
+      git(root, 'commit', '-q', '-m', 'mate')
+      git(root, 'checkout', '-q', '-')
+      await Bun.write(at('out/list'), 'top\n\n\n\nmine\n\n\nLIST a\n')
+      await Bun.write(at('note'), 'mine\n')
+      git(root, 'add', '-A')
+      git(root, 'commit', '-q', '-m', 'mine')
+      await Bun.write(at('src/a.txt'), 'b\n')
+      await Bun.write(at('.tgit'), `${act}\n`)
+      expect(build()).toContain('git changed out/list while it ran')
+      expect(await list()).toStartWith('theirs')
+      build()
+      expect(await list()).toStartWith('theirs')
+      git(root, 'checkout', '-q', '-f', 'HEAD', '--', '.')
+      await Bun.write(at('src/a.txt'), 'b\n')
+      build()
+      expect(await list()).toStartWith('top')
+    },
+    TIMEOUT,
+  )
