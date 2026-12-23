@@ -15,8 +15,8 @@ import { type ComputeHashArgs, describeTaskInputs } from './task-hash.js'
 import type { RunContext } from './execute-task.js'
 import type { KeyedTasks, ProbesMoved } from './upstream-inputs.js'
 
-/** The least time from a save to the look at what lies under it. */
-const SETTLE_AFTER_MS = 250
+/** The least time from a save to the look at what lies under it: a short run takes the end's alone. */
+const SETTLE_AFTER_MS = 1_000
 /** A look waits this many times what the last one took: 1 % of a run at most. */
 const SETTLE_SHARE = 100
 /** Probes are commands: they are asked again this seldom, on a run this long. */
