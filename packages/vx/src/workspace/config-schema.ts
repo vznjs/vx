@@ -2577,7 +2577,7 @@ const SANDBOX_FIELDS = new Set([
   'hermetic',
 ])
 const GRANT_PATH_FIELDS = ['read', 'write'] as const
-const GRANT_NAME_FIELDS = ['systemInfo', 'machLookup'] as const
+const GRANT_NAME_FIELDS = ['systemInfo', 'machLookup', 'machRegister'] as const
 const GRANT_BOOL_FIELDS = ['pty', 'gitConfig', 'writeRoot'] as const
 const GRANT_FIELDS = new Set<string>([
   ...GRANT_PATH_FIELDS,
@@ -2588,7 +2588,14 @@ const GRANT_FIELDS = new Set<string>([
   'unixSockets',
 ])
 const DENY_FIELDS = new Set(['network'])
-const IGNORE_FIELDS = new Set(['read', 'write', 'systemInfo', 'network'])
+const IGNORE_FIELDS = new Set([
+  'read',
+  'write',
+  'systemInfo',
+  'network',
+  'machLookup',
+  'operations',
+])
 
 function assertStringArray(v: unknown, where: string): void {
   if (!Array.isArray(v) || v.some((s) => typeof s !== 'string' || s.length === 0)) {
@@ -2731,10 +2738,9 @@ function validateSandbox(sandbox: unknown, where: string): void {
     if (typeof ignore !== 'object' || ignore === null || Array.isArray(ignore)) {
       throw new UserError(`${where}.sandbox.ignore must be an object`)
     }
-    // Only these reach the report's filter (`matchesIgnore`): a denial is
-    // classed read, write, systemInfo or network, and nothing else. Every
-    // grant name loaded here once, so `ignore.machLookup` silenced nothing
-    // and said so nowhere.
+    // Only these reach the report's filter (`matchesIgnore`): every grant
+    // name loaded here once, and one it does not read silenced nothing and
+    // said so nowhere.
     assertKnownFields(ignore, IGNORE_FIELDS, `${where}.sandbox.ignore`)
     const g = ignore as Record<string, unknown>
     // Patterns, not prefixes — `ignore` is vx's own filter over lines it

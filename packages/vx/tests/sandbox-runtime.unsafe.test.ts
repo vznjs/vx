@@ -1263,6 +1263,7 @@ describe.skipIf(!available)(`sandbox-runtime`, () => {
       unixSockets: `['/var/run/nothing.sock']`,
       localBinding: 'false',
       machLookup: '[]',
+      machRegister: '[]',
       pty: 'false',
       gitConfig: 'false',
       // `true` only in the root's own project (sandbox-write-root.unsafe.test.ts).

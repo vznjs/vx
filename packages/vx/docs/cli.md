@@ -6834,7 +6834,8 @@ reads why without the terminal.
 - `fixedIn`: the first later run where that task passed, so a replayed
   failure that is already fixed says so.
 - `sandboxFix`: the `exec.sandbox.allow` entries (`read`, `write`,
-  `network`, `systemInfo`, `machLookup`) that would have granted its denials.
+  `network`, `localBinding`, `unixSockets`, `systemInfo`, `machLookup`,
+  `machRegister`) that would have granted its denials.
 - `sandboxFix` holds the grants the terminal prints as `fix:`.
 - `withheld`: the credential paths it denied and left out, a store under
   home the sandbox denies (`security.md`).

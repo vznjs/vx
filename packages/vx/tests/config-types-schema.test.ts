@@ -174,6 +174,7 @@ const GRANTS = [
   'writeRoot',
   'localBinding',
   'machLookup',
+  'machRegister',
   'network',
   'pty',
   'read',
@@ -183,7 +184,9 @@ const GRANTS = [
 ] as const satisfies readonly Keys<SandboxGrants>[]
 const DENIALS = ['network'] as const satisfies readonly Keys<SandboxDenials>[]
 const IGNORES = [
+  'machLookup',
   'network',
+  'operations',
   'read',
   'systemInfo',
   'write',

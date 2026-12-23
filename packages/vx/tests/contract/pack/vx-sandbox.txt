@@ -13,6 +13,7 @@ src/hints.ts
 src/index.ts
 src/install.d.mts
 src/install.mjs
+src/mac-log.ts
 src/observe/source.sha256
 src/observe/vx-observe-arm64
 src/observe/vx-observe-x64

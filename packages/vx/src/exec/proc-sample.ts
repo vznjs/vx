@@ -52,6 +52,16 @@ export async function sampleTrees(
     }
     return out
   }
+  if (process.platform === 'darwin') {
+    const lib = macLibproc()
+    if (lib !== undefined) {
+      for (const root of roots) {
+        const usage = macTree(lib, root)
+        if (usage !== undefined) out.set(root, usage)
+      }
+      return out
+    }
+  }
   const table = process.platform === 'linux' ? await linuxTable() : await psTable()
   if (table === undefined) return out
   const children = new Map<number, number[]>()
@@ -232,7 +242,71 @@ class LinuxRss {
   }
 }
 
-/** macOS (and any non-Linux): one `ps` for the whole table. */
+type Libproc = {
+  rusage: (pid: number, into: BigUint64Array) => boolean
+  children: (pid: number, into: Int32Array) => void
+  /** A tick of its CPU counts in ms: 1e-6 on Intel, 125/3 of that on Apple silicon. */
+  tickMs: number
+}
+
+/** macOS's own process calls, loaded once; undefined where they are missing. */
+let libproc: Libproc | null | undefined
+function macLibproc(): Libproc | undefined {
+  if (libproc !== undefined) return libproc ?? undefined
+  try {
+    const { dlopen, FFIType, ptr } = require('bun:ffi') as typeof import('bun:ffi')
+    const { symbols } = dlopen('/usr/lib/libSystem.B.dylib', {
+      proc_pid_rusage: { args: [FFIType.i32, FFIType.i32, FFIType.ptr], returns: FFIType.i32 },
+      proc_listchildpids: { args: [FFIType.i32, FFIType.ptr, FFIType.i32], returns: FFIType.i32 },
+      mach_timebase_info: { args: [FFIType.ptr], returns: FFIType.i32 },
+    })
+    const base = new Uint32Array(2)
+    symbols.mach_timebase_info(ptr(base))
+    libproc = {
+      rusage: (pid, into) => symbols.proc_pid_rusage(pid, RUSAGE_V4, ptr(into)) === 0,
+      children: (pid, into) => void symbols.proc_listchildpids(pid, ptr(into), into.byteLength),
+      tickMs: base[0]! / base[1]! / 1e6,
+    }
+  } catch {
+    libproc = null
+  }
+  return libproc ?? undefined
+}
+
+/** `struct rusage_info_v4`, 296 bytes: a 16-byte id, then 64-bit counts. */
+const RUSAGE_V4 = 4
+const macUsage = new BigUint64Array(64)
+const macChildren = new Int32Array(4096)
+
+/**
+ * One tree's use, from the kernel's own counts. A process's footprint is
+ * what it alone adds: `ps` sizes added up counted a browser's program in
+ * each of its 17 processes (989 MB for 319), and took a `ps` a look.
+ */
+function macTree(lib: Libproc, root: number): TreeUsage | undefined {
+  let ticks = 0
+  let bytes = 0
+  let found = false
+  const stack = [root]
+  while (stack.length > 0) {
+    const pid = stack.pop()!
+    if (lib.rusage(pid, macUsage)) {
+      found = true
+      // User and system, its own and its reaped children's; the footprint.
+      ticks += Number(macUsage[2]! + macUsage[3]! + macUsage[12]! + macUsage[13]!)
+      bytes += Number(macUsage[9]!)
+    }
+    macChildren.fill(0)
+    lib.children(pid, macChildren)
+    for (const c of macChildren) {
+      if (c <= 0) break
+      stack.push(c)
+    }
+  }
+  return found ? { cpuMs: ticks * lib.tickMs, rssBytes: bytes } : undefined
+}
+
+/** Any other system, or a Mac without `libproc`: one `ps` for the whole table. */
 async function psTable(): Promise<Map<number, Proc> | undefined> {
   let text: string
   try {
@@ -342,8 +416,8 @@ export function watchedTrees(): number {
 /**
  * Watch a running tree until `stop`, which answers the most CPU and the
  * peak resident memory any look saw; none when no look landed (a task
- * shorter than one interval). The sandbox's answer on Linux, where the
- * wait never sees what bwrap's pid namespace used.
+ * shorter than one interval). The wait answers its largest process alone,
+ * and on Linux nothing of what bwrap's pid namespace used.
  */
 export function watchTree(pid: number): { stop(): TreeUsage | undefined } {
   const w = { cpuMs: 0, rssBytes: 0, looks: 0, share: 1, askedAt: 0 }

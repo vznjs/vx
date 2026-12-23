@@ -15,6 +15,8 @@ import {
   darwinAncestorRules,
   darwinGrantRules,
   darwinWallRules,
+  groupProfilePaths,
+  laidLinks,
   macProfileRules,
   sbplResolvedPath,
   seatbeltBrackets,
@@ -161,6 +163,20 @@ describe('macProfileRules, capability by capability', () => {
     ['an empty unixSockets list', { unixSockets: [] }, []],
     ['machLookup', { machLookup: ['com.x'] }, ['(allow mach-lookup (global-name "com.x"))']],
     [
+      'a mach service by the start of its name',
+      { machLookup: ['com.x.*'] },
+      ['(allow mach-lookup (global-name-regex #"^com\\.x\\."))'],
+    ],
+    // Its own processes look up the service a task offers.
+    [
+      'machRegister',
+      { machRegister: ['com.x', 'org.y.*'] },
+      [
+        '(allow mach-register mach-lookup (global-name "com.x"))',
+        '(allow mach-register mach-lookup (global-name-regex #"^org\\.y\\."))',
+      ],
+    ],
+    [
       'weakerNetworkIsolation',
       { weakerNetworkIsolation: true },
       ['(allow mach-lookup (global-name "com.apple.trustd.agent"))'],
@@ -185,11 +201,15 @@ describe('macProfileRules, capability by capability', () => {
     expect([
       refused({ systemInfo: ['hw")(allow default)("'] }),
       refused({ machLookup: ['com.x")'] }),
+      refused({ machLookup: ['*'] }),
+      refused({ machRegister: ['a*b'] }),
       refused({ unixSockets: ['/tmp/a"b.sock'] }),
       refused({ unixSockets: ['/tmp/../etc/x.sock'] }),
     ]).toEqual([
       `allow.systemInfo: 'hw")(allow default)("' is not a valid name — use only letters, digits, '.', '_' and '-'`,
       `allow.machLookup: 'com.x")' is not a valid name — use only letters, digits, '.', '_' and '-'`,
+      `allow.machLookup: '' is not a valid name — use only letters, digits, '.', '_' and '-'`,
+      `allow.machRegister: 'a*b' is not a valid name — use only letters, digits, '.', '_' and '-'`,
       `allow.unixSockets: '/tmp/a"b.sock' is not a valid path — it may hold no quote, backslash, control character or '..'`,
       `allow.unixSockets: '/tmp/../etc/x.sock' is not a valid path — it may hold no quote, backslash, control character or '..'`,
     ])
@@ -242,6 +262,70 @@ describe('darwinWallRules', () => {
       '(deny file-read-data (subpath "/w/out/c"))',
       '(deny file-write* (subpath "/w/out/c"))',
     ])
+  })
+
+  // macOS reads the profile in time that grows with the square of its
+  // rules: a root task beside 1,000 packages started 2 s later (12-22).
+  it('names walls beside each other in one rule, in patterns macOS takes', () => {
+    const walls = Array.from({ length: 120 }, (_, i) => `/w/packages/p${i}.js`)
+    // A folder a pattern may read another way keeps a rule each.
+    const odd = ['/w/packages/a+b', '/w/a^b/x', '/w/a^b/y', '/w/é/x', '/w/é/y', '/w/.git']
+    const rules = darwinWallRules(
+      {
+        allowRead: ['/w/**', '/w/packages/p3.js/src'],
+        allowWrite: [],
+        wallsReached: { read: [...walls, ...odd], write: [] },
+      },
+      [],
+    )
+    expect(rules.filter((r) => r.startsWith('(deny file-read-data (subpath')).toSorted()).toEqual(
+      odd.map((w) => `(deny file-read-data (subpath "${w}"))`).toSorted(),
+    )
+    const patterns = rules.flatMap((r) => /regex #"([^"]+)"/.exec(r)?.[1] ?? [])
+    expect(patterns).toHaveLength(2)
+    expect(patterns.every((re) => re.length < 1000)).toBe(true)
+    const shut = (f: string): boolean => patterns.some((re) => new RegExp(re).test(f))
+    expect(walls.filter((w) => !shut(w))).toEqual(['/w/packages/p3.js'])
+    expect(shut('/w/packages/p7.js/a/b')).toBe(true)
+    expect(
+      ['/w/packages', '/w/packages/p7.jsx', '/w/packages/p7xjs', '/w/x/p7.js'].some(shut),
+    ).toBe(false)
+  })
+
+  // The runtime names each wall in five rules of its own profile.
+  it("groups the runtime's own paths too, each still denied and no other", () => {
+    const names = Array.from({ length: 200 }, (_, i) => `/w/packages/p${i}`)
+    const odd = ['/w/packages/a+b', '/w/packages/é']
+    const profile = [
+      '(deny file-write*',
+      ...[...names, ...odd].map((p) => `  (subpath "${p}")`),
+      '  (with message "CMD64_x_END__y_SBX"))',
+      '(allow file-read*',
+      ...names.map((p) => `  (literal "${p}")`),
+      ')',
+      '(allow file-read* (subpath "/usr"))',
+    ].join('\n')
+    const out = groupProfilePaths(profile)
+    expect(out.split('\n').length).toBeLessThan(20)
+    expect(out).toContain('(subpath "/w/packages/a+b")\n  (subpath "/w/packages/é")')
+    expect(out).toEndWith('\n(allow file-read* (subpath "/usr"))')
+    const at = (part: string) =>
+      [...part.matchAll(/regex #"([^"]+)"/g)].map(([, re]) => {
+        expect(re!.length).toBeLessThan(1000)
+        return new RegExp(re!)
+      })
+    const [denied, allowed] = out.split('(allow file-read*\n').map(at) as [RegExp[], RegExp[]]
+    const hit = (all: RegExp[], p: string) => all.some((re) => re.test(p))
+    expect(names.every((p) => hit(denied, p) && hit(denied, `${p}/x`) && hit(allowed, p))).toBe(
+      true,
+    )
+    expect(hit(allowed, '/w/packages/p7/x')).toBe(false)
+    expect(hit(denied, '/w/packages/p200')).toBe(false)
+  })
+
+  it('CONTROL: a few paths stay as the runtime wrote them', () => {
+    const profile = '(deny file-write*\n  (subpath "/w/a")\n  (literal "/w/b")\n  (subpath "/w/c"))'
+    expect(groupProfilePaths(profile)).toBe(profile)
   })
 
   it('CONTROL: no wall reached is no rule', () => {
@@ -374,6 +458,18 @@ describe('the walls a darwin config reaches', () => {
       Object.defineProperty(process, 'platform', d)
     }
   }
+
+  // macOS asks for the link itself first: a grant naming one was refused.
+  it('a grant naming a link holds the link, read or write', async () => {
+    await writeFile(path.join(dir, 'src/f'), '')
+    await symlink('src/f', path.join(dir, 'lf'))
+    await symlink('src', path.join(dir, 'ld'))
+    const links = (allow: object) => [
+      ...laidLinks(asDarwin(() => resolveSandboxConfig({ allow }, dir, [], dir))),
+    ]
+    expect(links({ read: ['lf', 'ld/'] })).toEqual([path.join(dir, 'lf'), path.join(dir, 'ld')])
+    expect(links({ write: ['lf', 'ld/'] })).toEqual([path.join(dir, 'lf'), path.join(dir, 'ld')])
+  })
 
   it('a write-only glob reaches them; literal grants reach none', () => {
     const walls = [path.join(dir, 'packages/b'), path.join(dir, '.git')]

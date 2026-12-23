@@ -1342,10 +1342,12 @@ const jsString = (p: string): string => `'${printable(p.replace(/[\\']/g, '\\$&'
  * or undefined when every denial was a withheld credential path.
  */
 function sandboxFixLine(f: SandboxFix): string | undefined {
-  const fix = Object.entries(f as Record<string, string[]>).filter(
+  const fix = Object.entries(f as Record<string, string[] | true>).filter(
     ([k]) => k !== 'withheld' && k !== 'inputs' && k !== 'workspaceFiles',
   )
   if (fix.length === 0) return undefined
-  const parts = fix.map(([k, list]) => `${k}: [${list.map(jsString).join(', ')}]`)
+  const parts = fix.map(([k, list]) =>
+    list === true ? `${k}: true` : `${k}: [${list.map(jsString).join(', ')}]`,
+  )
   return `exec.sandbox.allow: { ${parts.join(', ')} }`
 }

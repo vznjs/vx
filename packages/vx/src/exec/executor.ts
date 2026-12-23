@@ -47,6 +47,7 @@ export interface ResolvedSandboxConfig {
   unixSockets?: true | readonly string[]
   localBinding?: boolean | readonly number[]
   machLookup?: readonly string[]
+  machRegister?: readonly string[]
   pty?: boolean
   gitConfig?: boolean
   /**
@@ -77,6 +78,8 @@ export interface ResolvedSandboxConfig {
     write?: readonly string[]
     systemInfo?: readonly string[]
     network?: readonly string[]
+    machLookup?: readonly string[]
+    operations?: readonly string[]
   }
 }
 
@@ -139,6 +142,8 @@ export interface SandboxViolation {
    * it is, never at the wall.
    */
   landed?: true
+  /** macOS: a config file the sandbox keeps read-only inside a write grant (`.git/hooks`). */
+  kept?: true
   ignorable?: readonly ('read' | 'write' | 'network' | 'systemInfo' | 'machLookup')[]
 }
 

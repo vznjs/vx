@@ -238,9 +238,19 @@ export function macProfileRules(c: ResolvedSandboxConfig): string[] {
     }
   }
   for (const name of c.machLookup ?? []) {
-    rules.push(`(allow mach-lookup (global-name "${sbplToken(name, 'allow.machLookup')}"))`)
+    rules.push(`(allow mach-lookup ${machService(name, 'allow.machLookup')})`)
+  }
+  // A service a task offers is for its own processes, which look it up.
+  for (const name of c.machRegister ?? []) {
+    rules.push(`(allow mach-register mach-lookup ${machService(name, 'allow.machRegister')})`)
   }
   return rules
+}
+
+/** A mach service by name, or by how its name starts (`org.example.*`). */
+function machService(name: string, field: string): string {
+  if (!name.endsWith('*')) return `(global-name "${sbplToken(name, field)}")`
+  return `(global-name-regex #"^${sbplToken(name.slice(0, -1), field).replaceAll('.', '\\.')}")`
 }
 
 /**
@@ -321,7 +331,9 @@ export function injectProfileRules(wrapped: string, rules: readonly string[]): s
       i = q + 5
       continue
     }
-    return `${wrapped.slice(0, q)}\n${rules.join('\n')}\n${wrapped.slice(q)}`
+    const start = anchor.index + anchor[0].length
+    const profile = groupProfilePaths(wrapped.slice(start, q))
+    return `${wrapped.slice(0, start)}${profile}\n${rules.join('\n')}\n${wrapped.slice(q)}`
   }
 }
 
@@ -418,6 +430,68 @@ function regexLiteral(p: string): string {
   return p.replace(/[.^$+{}()|*?[\]]/g, (ch) => `[${ch}]`)
 }
 
+/** macOS refuses the whole profile for a pattern over 1,025 bytes ("Error reading string"). */
+const PATTERN_CHARS = 900
+/** A path that reads the same in a pattern, one byte a character, and leaves room for others. */
+const PLAIN_PATH = /^[A-Za-z0-9._@/ -]{1,500}$/
+
+/** Paths of one directory as patterns, each ending in `tail`. */
+function patternsOf(dir: string, paths: readonly string[], tail: string): string[] {
+  const head = `^${dir === '/' ? '' : regexLiteral(dir)}/(`
+  const out: string[] = []
+  let names: string[] = []
+  let length = head.length
+  const close = (): void => {
+    if (names.length > 0) out.push(`${head}${names.join('|')})${tail}`)
+    names = []
+    length = head.length
+  }
+  for (const p of paths) {
+    const name = regexLiteral(path.basename(p))
+    if (length + name.length > PATTERN_CHARS) close()
+    names.push(name)
+    length += name.length + 1
+  }
+  close()
+  return out
+}
+
+/**
+ * A profile with the paths a rule lists beside each other as patterns.
+ * macOS reads the profile again at every start, in time that grows with
+ * the square of its paths: a root task beside 2,500 packages started 5 s
+ * later, each package named in five rules. The runtime writes a rule's
+ * paths one a line, any one of which matches.
+ */
+export function groupProfilePaths(profile: string): string {
+  const out: string[] = []
+  let run = new Map<string, string[]>()
+  const flush = (): void => {
+    for (const [key, all] of run) {
+      const [kind, dir] = [key.slice(0, 7), key.slice(7)]
+      if (all.length < 4) out.push(...all.map((p) => `  (${kind} "${p}")`))
+      else
+        for (const re of patternsOf(dir, all, kind === 'subpath' ? '(/|$)' : '$'))
+          out.push(`  (regex #"${re}")`)
+    }
+    run = new Map()
+  }
+  for (const line of profile.split('\n')) {
+    const m = /^ {2}\((subpath|literal) "(\/.+)"\)$/.exec(line)
+    if (m === null || !PLAIN_PATH.test(m[2]!)) {
+      flush()
+      out.push(line)
+      continue
+    }
+    const key = `${m[1]}${path.dirname(m[2]!)}`
+    const all = run.get(key)
+    if (all === undefined) run.set(key, [m[2]!])
+    else all.push(m[2]!)
+  }
+  flush()
+  return out.join('\n')
+}
+
 /**
  * macOS: the walls a glob grant reaches, denied at the profile's tail
  * (SBPL is last-match-wins). SRT re-emits a wall's deny after the allows
@@ -427,6 +501,9 @@ function regexLiteral(p: string): string {
  * task's or a baseline's (a linked dependency), is carved out: on Linux
  * too it binds. Reads deny the data, not the metadata, as SRT's own wall
  * denies do: a walk may still stat the directory.
+ *
+ * Walls beside each other share a pattern (`groupProfilePaths`): Intel,
+ * 1,000 walls, 963 ms with a rule each and 96 ms so.
  */
 export function darwinWallRules(
   c: Pick<ResolvedSandboxConfig, 'wallsReached' | 'allowRead' | 'allowWrite'>,
@@ -434,8 +511,16 @@ export function darwinWallRules(
 ): string[] {
   const rules: string[] = []
   const deny = (op: string, walls: readonly string[], literals: readonly string[]): void => {
+    const beside = new Map<string, string[]>()
     for (const w of walls) {
       const at = `(subpath "${sbplResolvedPath(w, 'wall')}")`
+      if (PLAIN_PATH.test(w) && !literals.some((l) => atOrUnder(l, w))) {
+        const dir = path.dirname(w)
+        const list = beside.get(dir)
+        if (list === undefined) beside.set(dir, [w])
+        else list.push(w)
+        continue
+      }
       const kept = literals
         .filter((l) => atOrUnder(l, w))
         .map((l) => `(require-not (subpath "${sbplResolvedPath(l, 'grant')}"))`)
@@ -445,6 +530,10 @@ export function darwinWallRules(
           : `(deny ${op} (require-all ${at} ${kept.join(' ')}))`,
       )
     }
+    for (const [dir, all] of beside)
+      if (all.length === 1) rules.push(`(deny ${op} (subpath "${all[0]}"))`)
+      else
+        for (const re of patternsOf(dir, all, '(/|$)')) rules.push(`(deny ${op} (regex #"${re}"))`)
   }
   // A baseline is a name the filesystem handed back, never a pattern: a
   // bracket in it does not make it a glob.

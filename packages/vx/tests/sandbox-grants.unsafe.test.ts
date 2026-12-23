@@ -2834,13 +2834,16 @@ describe('reportableViolations', () => {
   // Item 652: `ignore` was driven for writes only, so the classifier could
   // lose its read, system-info, sysctl-read and network arms with the suite
   // green. Each operation is silenced by its own list — and by no other.
-  const LISTS = ['read', 'write', 'systemInfo', 'network'] as const
+  const LISTS = ['read', 'write', 'systemInfo', 'network', 'machLookup', 'operations'] as const
   const OPS: Array<[string, string, (typeof LISTS)[number]]> = [
     ['file-read-data', `${PROJ}/r.ts`, 'read'],
     ['file-write-create', `${PROJ}/w.ts`, 'write'],
     ['system-info', 'vfs.a', 'systemInfo'],
     ['sysctl-read', 'kern.b', 'systemInfo'],
     ['network-outbound', 'example.com:443', 'network'],
+    ['mach-lookup', 'com.x.a', 'machLookup'],
+    ['mach-register', 'org.x.b', 'machLookup'],
+    ['iokit-open', 'SomeUserClient', 'operations'],
   ]
   for (const [op, target, list] of OPS) {
     it(`a seatbelt ${op} record is silenced by ignore.${list} and by no other list`, () => {
@@ -2848,7 +2851,11 @@ describe('reportableViolations', () => {
         reportableViolations([mac(op, target)], {
           within: PROJ,
           config: resolveSandboxConfig(
-            { ignore: Object.fromEntries(lists.map((l) => [l, [target]])) },
+            {
+              ignore: Object.fromEntries(
+                lists.map((l) => [l, l === 'operations' ? [`${op} ${target}`] : [target]]),
+              ),
+            },
             PROJ,
           ),
         }).length
@@ -2863,7 +2870,7 @@ describe('reportableViolations', () => {
   // block, so the guard that stops the list walk could go — and the walk
   // then throws on `undefined`, failing the task's whole report.
   it('keeps a record no ignore list can name, with an ignore block present', () => {
-    const v = mac('mach-lookup', 'com.apple.x')
+    const v = mac('iokit-open', 'com.apple.x')
     expect(
       lines(
         reportableViolations([v], {
@@ -2871,7 +2878,7 @@ describe('reportableViolations', () => {
           config: resolveSandboxConfig({ ignore: { read: ['*'] } }, PROJ),
         }),
       ),
-    ).toEqual(['bun(1) deny(1) mach-lookup com.apple.x'])
+    ).toEqual(['bun(1) deny(1) iokit-open com.apple.x'])
   })
 
   it('drops a sibling whose name merely begins with the project', () => {

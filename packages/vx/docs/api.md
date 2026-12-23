@@ -2768,6 +2768,7 @@ export interface ResolvedSandboxConfig {
   unixSockets?: true | readonly string[]
   localBinding?: boolean | readonly number[]
   machLookup?: readonly string[]
+  machRegister?: readonly string[]
   pty?: boolean
   gitConfig?: boolean
   rootWrite?: {
@@ -2785,6 +2786,8 @@ export interface ResolvedSandboxConfig {
     write?: readonly string[]
     systemInfo?: readonly string[]
     network?: readonly string[]
+    machLookup?: readonly string[]
+    operations?: readonly string[]
   }
 }
 ```
@@ -3314,6 +3317,9 @@ export interface SandboxFix {
   network?: string[]
   systemInfo?: string[]
   machLookup?: string[]
+  machRegister?: string[]
+  unixSockets?: string[]
+  localBinding?: true
   withheld?: string[]
 }
 ```
@@ -3331,6 +3337,7 @@ export interface SandboxGrants {
   unixSockets?: true | readonly string[]
   localBinding?: boolean | readonly number[]
   machLookup?: readonly string[]
+  machRegister?: readonly string[]
   pty?: boolean
   gitConfig?: boolean
   writeRoot?: boolean
@@ -3536,6 +3543,8 @@ export interface SandboxIgnore {
   write?: readonly string[]
   systemInfo?: readonly string[]
   network?: readonly string[]
+  machLookup?: readonly string[]
+  operations?: readonly string[]
 }
 ```
 
@@ -3682,6 +3691,7 @@ export interface SandboxViolation {
   opened?: 'read' | 'write'
   entry?: 'file' | 'dir' | 'missing'
   landed?: true
+  kept?: true
   ignorable?: readonly ('read' | 'write' | 'network' | 'systemInfo' | 'machLookup')[]
 }
 ```

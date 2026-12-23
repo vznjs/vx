@@ -221,8 +221,8 @@ describe('defineProject', () => {
               },
               ignore: {
                 write: [],
-                // @ts-expect-error `machLookup` cannot be ignored.
-                machLookup: [],
+                // @ts-expect-error `pty` cannot be ignored.
+                pty: [],
               },
             },
           },

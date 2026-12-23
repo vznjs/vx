@@ -4,14 +4,16 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import type { SandboxViolation } from '../src/exec/index.js'
 import {
+  keptOnMac,
   nestedWritesHint,
   othersOutputsHint,
+  reportableViolations,
   rootFileWriteHint,
   sandboxFix,
   type OutputOwner,
 } from '@vzn/vx-sandbox/testing'
 import { CREDENTIAL_STORES } from '@vzn/vx-sandbox/testing'
-import { homeSpelling } from '../src/sandbox/paths.js'
+import { homeSpelling, toRealPath } from '../src/sandbox/paths.js'
 import { refusedWrites } from '@vzn/vx-sandbox/testing'
 import { validateProjectConfig } from '../src/workspace/config-schema.js'
 
@@ -129,6 +131,20 @@ describe('sandboxFix', () => {
     })
   })
 
+  // macOS refuses the link itself; the fix named the target, granted already.
+  it('names the link macOS refused', () => {
+    const at = (p: string) => path.join(dir, p)
+    mkdirSync(at('a/src'), { recursive: true })
+    writeFileSync(at('a/src/f'), '')
+    symlinkSync('src/f', at('a/lf'))
+    const line = `cat(7) deny(1) file-read-metadata ${at('a/lf')}`
+    const [seen] = reportableViolations([{ line, timestamp: new Date() }], {
+      within: dir,
+      config: { allowRead: [], allowWrite: [] },
+    })
+    expect(sandboxFix([seen!], at('a'), dir)?.read).toEqual(['lf'])
+  })
+
   // A read through a link in a folder the sandbox lacks: the fix keyed the
   // target alone, so the link moved to another file replayed the old bytes.
   it('keys the link a read went through, not only its target', () => {
@@ -238,6 +254,51 @@ describe('sandboxFix', () => {
       ])
     },
   )
+
+  // macOS names no host in a socket's record: `remote:*` pasted as a host
+  // was refused by `vx lock`.
+  it("names a grant for a socket's record only where one follows from it", () => {
+    const at = (line: string, target: string) =>
+      sandboxFix([v(`deny(1) ${line} ${target}`, ['network'], target)], dir, dir)
+    expect(at('network-outbound', 'remote:*:443')).toBeUndefined()
+    expect(at('network-outbound', '/private/var/run/mDNSResponder')).toBeUndefined()
+    expect(at('network-outbound', '/tmp/db.sock')).toEqual({ unixSockets: ['/tmp/db.sock'] })
+    expect(at('network-outbound', path.join(dir, 'tmp/a.sock'))).toEqual({
+      unixSockets: ['tmp/a.sock'],
+    })
+    expect(at('network-outbound', 'remote:localhost:5432')).toEqual({ network: ['localhost:5432'] })
+    expect(at('network-bind', 'local:*:0')).toEqual({ localBinding: true })
+    expect(at('network-inbound', 'local:*:80')).toEqual({ localBinding: true })
+  })
+
+  it('names a service a task offers without its process id', () => {
+    const denial = (op: string, name: string) => v(`deny(1) ${op} ${name}`, ['machLookup'], name)
+    expect(
+      sandboxFix(
+        [denial('mach-register', 'org.x.Server.6672'), denial('mach-lookup', 'com.y.1')],
+        dir,
+        dir,
+      ),
+    ).toEqual({ machRegister: ['org.x.Server.*'], machLookup: ['com.y.1'] })
+  })
+
+  // `git init` in a granted folder was told to grant that folder again.
+  it('grants no write to a file the sandbox keeps, and says so', () => {
+    const p = path.join(toRealPath(dir), 'dist/g/.git/hooks/commit-msg.sample')
+    const denial = v(`deny(1) file-write-create ${p}`, ['write'], p)
+    const kept = (allowWrite: string[]) =>
+      keptOnMac([denial], { allowWrite }, dir).map((h) => [h.hint, h.line])
+    // CONTROL: with no grant there, the write is one to make.
+    expect(kept([])).toEqual([])
+    expect(sandboxFix([denial], dir, dir)?.write).toHaveLength(1)
+    expect(kept([path.join(toRealPath(dir), 'dist')])).toEqual([
+      [true, expect.stringMatching(/dist\/g\/\.git\/hooks\/commit-msg\.sample.*no grant makes/)],
+    ])
+    expect(sandboxFix([denial], dir, dir)).toBeUndefined()
+    // `.git/HEAD` marks a repository; a write grant covers it.
+    const head = v('deny(1) file-write-create x', ['write'], path.join(dir, 'dist/.git/HEAD'))
+    expect(keptOnMac([head], { allowWrite: [path.join(dir, 'dist')] }, dir)).toEqual([])
+  })
 
   it('grants the folder once a respelled negation takes it back', () => {
     const denial = v('deny(1) file-write-create', ['write'], path.join(dir, 'src/gen.js'))

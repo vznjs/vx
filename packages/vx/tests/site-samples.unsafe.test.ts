@@ -898,7 +898,7 @@ describe.each([
     const decl = /export interface SandboxGrants \{([\s\S]*?)\n\}/.exec(src)
     expect(decl).not.toBeNull()
     const keys = [...decl![1]!.matchAll(/^  (\w+)\?:/gm)].map((m) => m[1]!)
-    expect(keys.length).toBe(10)
+    expect(keys.length).toBe(11)
     for (const key of keys) expect(page).toContain('`' + key + '`')
   })
   it('it names `deny` and `ignore` beside `allow`', () => {

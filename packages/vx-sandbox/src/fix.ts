@@ -34,7 +34,10 @@ const {
   staticPrefix,
 } = sandboxHost
 
-type Kind = Exclude<keyof SandboxFix, 'withheld'>
+type Kind = NonNullable<SandboxViolation['ignorable']>[number]
+
+/** A record macOS's sandbox wrote itself; the proxy's (`deny network-outbound`) has no count. */
+const SEATBELT = /deny\(\d+\)/
 
 /** Where a fix is spelled from: the project's and the workspace root's canonical dirs. */
 interface Dirs {
@@ -553,14 +556,17 @@ export function sandboxFix(
   /** The project's other tasks' declared outputs: a write there is never a grant here. */
   others: readonly OutputOwner[] = [],
 ): SandboxFix | undefined {
-  const fix: Record<Kind | 'withheld', Set<string>> = {
+  const fix: Record<Exclude<keyof SandboxFix, 'localBinding'>, Set<string>> = {
     read: new Set(),
     write: new Set(),
     network: new Set(),
     systemInfo: new Set(),
     machLookup: new Set(),
+    machRegister: new Set(),
+    unixSockets: new Set(),
     withheld: new Set(),
   }
+  let localBinding = false
   // Canonical, as a violation's path is: macOS holds `/var` for `/private/var`.
   const dirs = { project: toRealPath(projectDir), root: toRealPath(workspaceRoot) }
   const outDirs = outputDirs(outputs, dirs)
@@ -640,6 +646,23 @@ export function sandboxFix(
     if (kind === undefined) continue
     // A host the deny list holds, or a malformed one, no allow grant admits.
     if (kind === 'network' && REFUSED_ANYWAY.test(v.line)) continue
+    // Seatbelt's record of a socket names no host: a port the task listens
+    // on, a Unix socket's path, or an address it leaves out (`remote:*:443`),
+    // which no grant can be written from.
+    if (kind === 'network' && SEATBELT.test(v.line)) {
+      if (v.target.startsWith('/')) {
+        // The resolver: opened, it would tell any host's name past the proxy.
+        if (v.target !== '/private/var/run/mDNSResponder')
+          fix.unixSockets.add(grantPath(v.path ?? v.target, dirs))
+      } else if (/\snetwork-(?:bind|inbound)\s/.test(v.line)) localBinding = true
+      else {
+        const port = /^remote:localhost:(\d+)$/.exec(v.target)?.[1]
+        if (port !== undefined) fix.network.add(`localhost:${port}`)
+      }
+      continue
+    }
+    // The task has the grant already: `keptOnMac`'s note says why it holds not.
+    if (v.kept === true) continue
     // A loopback host passes only an entry naming its port (task-proxy.ts),
     // reached as `localhost`; `0.0.0.0` or `::ffff:7f00:1` alone, a lock refused.
     if (kind === 'network' && LOOPBACK_REFUSED.test(v.line))
@@ -649,6 +672,9 @@ export function sandboxFix(
       fix.network.add(LED_HERE.exec(v.line)![1]!)
     else if (kind === 'network') fix.network.add(v.target.replace(/:\d+$/, ''))
     else if (kind === 'systemInfo') fix.systemInfo.add(v.target)
+    // The process id in a name offered is another each run.
+    else if (kind === 'machLookup' && /\smach-register\s/.test(v.line))
+      fix.machRegister.add(v.target.replace(/ \(.*\)$/, '').replace(/\.\d+$/, '.*'))
     else if (kind === 'machLookup') fix.machLookup.add(v.target.replace(/ \(.*\)$/, ''))
     else if (v.path === undefined) continue
     else if (isCredential(v.path, (stores ??= credentialStoresOf(os.homedir()))))
@@ -666,6 +692,11 @@ export function sandboxFix(
           ? undefined
           : path.join(v.via, path.relative(v.via, v.link).split(path.sep)[0]!)
       const own = grantFor(v.path, dirs, 'read')
+      // macOS: a grant naming the link grants what it leads to as well.
+      if (v.link !== undefined && SEATBELT.test(v.line)) {
+        fix.read.add(grantPath(v.link, dirs))
+        continue
+      }
       // The target the task already grants is no line of its own, nor a
       // host file outside the workspace and home, there inside already
       // (`/usr/bin/python3` of a venv's link): a grant that holds on one
@@ -767,8 +798,9 @@ export function sandboxFix(
     if (fix[k].has('.'))
       for (const g of fix[k]) if (g !== '.' && inProject(g) && covers('.', g)) fix[k].delete(g)
   const out: SandboxFix = {}
-  for (const k of Object.keys(fix) as (keyof SandboxFix)[])
+  for (const k of Object.keys(fix) as (keyof typeof fix)[])
     if (fix[k].size > 0) out[k] = [...new Set([...fix[k]].map(mask))].sort()
+  if (localBinding) out.localBinding = true
   return Object.keys(out).length > 0 ? out : undefined
 }
 

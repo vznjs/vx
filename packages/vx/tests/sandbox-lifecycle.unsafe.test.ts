@@ -477,20 +477,18 @@ describe.skipIf(!available || process.platform !== 'linux')('the runtime lifecyc
     }
   }, 30_000)
 
-  it("hands SRT the run's domain union and vx's default ignore list", async () => {
+  it("hands SRT the run's domain union", async () => {
     await resetSandbox()
     const spy = spyOn(SandboxManager, 'updateConfig')
     try {
       await initSandbox({ allowedDomains: ['a.test'], deniedDomains: ['ads.a.test'] })
       const cfg = spy.mock.calls.at(-1)?.[0] as {
         network?: { allowedDomains?: string[]; deniedDomains?: string[] }
-        ignoreViolations?: unknown
       }
       expect(cfg.network?.allowedDomains).toEqual(['a.test'])
       // A deny is each task's own front's: the run's proxy refusing it
       // refused one task's host to every task.
       expect(cfg.network?.deniedDomains).toEqual([])
-      expect(cfg.ignoreViolations).toEqual({ '*': ['kern.iossupportversion'] })
     } finally {
       spy.mockRestore()
     }
