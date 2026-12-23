@@ -84,6 +84,12 @@ export interface DeriveStableKeysArgs {
    * another's outputs counts too. Its key reads none of them.
    */
   fetchOnly?: boolean
+  /** Tasks that are over: what they write lies on disk, so a key that reads it can be taken. */
+  settled?: ReadonlySet<string>
+  /** Keys an earlier walk of this run made and found stable: not made again. */
+  known?: ReadonlyMap<string, string>
+  /** Filled with the tasks whose key an upstream may still change. */
+  unstable?: Set<string>
   /** Tasks whose probes are answered for each alone (`ComputeHashArgs.probesAfterWrites`). */
   probesAfterWrites?: ReadonlySet<string>
 }
@@ -388,7 +394,7 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
     (n) => hashInputs(args, n, []),
   )
   const keyById = args.keys ?? new Map<string, string>()
-  const unstableById = new Set<string>()
+  const unstableById = args.unstable ?? new Set<string>()
   // Transitive-upstream output producers in topo order, the stability gate's
   // inputs. The reach is transitive: a producer behind a no-output intermediate
   // still poisons the key.
@@ -460,6 +466,7 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
         const wideOfDep = wideById.get(dep)
         if (wideOfDep !== undefined) wideUnion.addAll(wideOfDep)
         if (wsOutputUpstreamById.get(dep) === true) wsOutputUpstream = true
+        if (args.settled?.has(dep) === true) continue
         const depOut = depNode.config.outputs
         if ((depOut?.files?.length ?? 0) > 0) outputs.add(depNode.projectName)
         if (rootOutputRead(depOut?.workspaceFiles)) wsOutputUpstream = true
@@ -496,7 +503,7 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
     let wsUnfoldedHere = false
     for (const dep of anyUnfolded ? node.deps : []) {
       const depNode = args.nodes.get(dep)
-      if (!depNode) continue
+      if (!depNode || args.settled?.has(dep) === true) continue
       const cached = depNode.config.cache === true
       // The cached twin: a formatter rewriting its own input ahead of a reader
       // that folds no key of it replayed seed B's build under seed A on the
@@ -587,7 +594,7 @@ export async function deriveStableKeys(args: DeriveStableKeysArgs): Promise<Stab
 
     let hash: string
     try {
-      hash = await computeTaskHash(hashInputs(args, node, upstream))
+      hash = args.known?.get(id) ?? (await computeTaskHash(hashInputs(args, node, upstream)))
     } catch (err) {
       // Asked before its writer ran, a probe may fail: it has no key yet.
       if (args.late === undefined) throw err
