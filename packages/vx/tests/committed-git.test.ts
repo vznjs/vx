@@ -2,7 +2,7 @@
 // a checkout, a filter), and what a user saves at its edges, stays right.
 
 import { existsSync, lstatSync } from 'node:fs'
-import { appendFile, chmod, readFile, rm } from 'node:fs/promises'
+import { appendFile, chmod, readdir, readFile, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it, spyOn } from 'bun:test'
 import { GitFilesCache, populateGitFilesCache } from '../src/cache/git-inputs.js'
@@ -741,6 +741,28 @@ it(
     expect(build()).toContain('git changed out/list while it ran')
     build()
     expect(await list()).toBe('b tail')
+  },
+  TIMEOUT,
+)
+
+it(
+  'a note a power cut left as zeros still tells the result from an edit',
+  async () => {
+    await adder('', 'cat src/a.txt >> out/list')
+    build()
+    expect(await list()).toBe('base a')
+    // ext4 keeps the size and dates of what it had not written yet.
+    const zero = async (file: string, from = 0): Promise<void> => {
+      const bytes = new Uint8Array(await Bun.file(file).arrayBuffer())
+      await Bun.write(file, bytes.fill(0, from))
+    }
+    await zero(at('out/list'), 5)
+    const notes = at('.vx/cache/committed')
+    for (const e of await readdir(notes, { withFileTypes: true }))
+      if (e.isFile()) await zero(path.join(notes, e.name))
+    await Bun.write(at('src/a.txt'), 'b\n')
+    build()
+    expect(await list()).toBe('base b')
   },
   TIMEOUT,
 )

@@ -275,6 +275,22 @@ export function noteCommitted(
   }
 }
 
+/**
+ * Whether a power cut took the bytes of the note on `f` (ext4 keeps the size
+ * and dates, and zeros), and the file's last ones with them: what lies there
+ * is still no user's edit. One that started from an edit has a copy of it.
+ */
+function lostNote(root: string, f: NoteProbe): boolean {
+  const file = noteOf(root, f.rel)
+  const st = lstatOrAbsent(file)
+  return (
+    st !== undefined &&
+    Math.floor(st.ctimeMs) >= Math.floor(f.ctimeMs) &&
+    lstatOrAbsent(copyOf(root, f.rel)) === undefined &&
+    readFileSync(file).every((b) => b === 0)
+  )
+}
+
 /** What says `f`'s bytes are a task's: a note on them, or a killed command that found others. */
 function heldNote(
   root: string,
@@ -285,6 +301,7 @@ function heldNote(
   try {
     if (note?.at === identityOf(f)) return note
     if (note !== undefined && note.bytes === bytesOf(path.join(root, f.rel))) return note
+    if (note === undefined && lostNote(root, f)) return { git: f.oid }
   } catch {
     return undefined
   }
