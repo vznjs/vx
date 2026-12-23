@@ -63,7 +63,7 @@ typedef long i64;
 #define ARCH 0xC000003Eu
 enum {
   NR_read = 0, NR_write = 1, NR_close = 3, NR_ioctl = 16, NR_pipe2 = 293, NR_clone = 56,
-  NR_execve = 59, NR_ptrace = 101, NR_exit = 60, NR_geteuid = 107, NR_getrandom = 318, NR_tkill = 200, NR_rt_sigaction = 13, NR_chdir = 80, NR_statx = 332, NR_newfstatat = 262, NR_stat = 4, NR_lstat = 6, NR_statfs = 137, NR_exit_group = 231, NR_wait4 = 61, NR_kill = 62, NR_tgkill = 234, NR_getpid = 39, NR_getrusage = 98,
+  NR_execve = 59, NR_ptrace = 101, NR_exit = 60, NR_geteuid = 107, NR_getrandom = 318, NR_tkill = 200, NR_rt_sigaction = 13, NR_chdir = 80, NR_statx = 332, NR_newfstatat = 262, NR_stat = 4, NR_lstat = 6, NR_statfs = 137, NR_exit_group = 231, NR_wait4 = 61, NR_kill = 62, NR_tgkill = 234, NR_getpid = 39, NR_setpgid = 109, NR_getrusage = 98,
   NR_prctl = 157, NR_seccomp = 317, NR_process_vm_readv = 310, NR_readlinkat = 267,
   NR_faccessat = 269, NR_faccessat2 = 439, NR_ppoll = 271, NR_rt_sigprocmask = 14, NR_rt_sigpending = 127,
   NR_signalfd4 = 289, NR_fcntl = 72, NR_openat = 257, NR_openat2 = 437,
@@ -81,7 +81,7 @@ enum {
 #define ARCH 0xC00000B7u
 enum {
   NR_read = 63, NR_write = 64, NR_close = 57, NR_ioctl = 29, NR_pipe2 = 59, NR_clone = 220,
-  NR_execve = 221, NR_ptrace = 117, NR_exit = 93, NR_geteuid = 175, NR_getrandom = 278, NR_tkill = 130, NR_rt_sigaction = 134, NR_chdir = 49, NR_statx = 291, NR_newfstatat = 79, NR_statfs = 43, NR_exit_group = 94, NR_wait4 = 260, NR_kill = 129, NR_tgkill = 131, NR_getpid = 172, NR_getrusage = 165,
+  NR_execve = 221, NR_ptrace = 117, NR_exit = 93, NR_geteuid = 175, NR_getrandom = 278, NR_tkill = 130, NR_rt_sigaction = 134, NR_chdir = 49, NR_statx = 291, NR_newfstatat = 79, NR_statfs = 43, NR_exit_group = 94, NR_wait4 = 260, NR_kill = 129, NR_tgkill = 131, NR_getpid = 172, NR_setpgid = 154, NR_getrusage = 165,
   NR_prctl = 167, NR_seccomp = 277, NR_process_vm_readv = 270, NR_readlinkat = 78,
   NR_faccessat = 48, NR_faccessat2 = 439, NR_ppoll = 73, NR_rt_sigprocmask = 135, NR_rt_sigpending = 136,
   NR_signalfd4 = 74, NR_fcntl = 25, NR_openat = 56, NR_openat2 = 437,
@@ -103,7 +103,8 @@ enum {
   R_OK = 4, X_OK = 1, F_OK = 0,
   ENOENT = 2, EPERM = 1, EINTR = 4, EIO = 5, ENOSPC = 28, EACCES = 13, EFAULT = 14, EINVAL = 22, EROFS = 30, ENOSYS = 38,
   SIGCHLD = 17, SIGCONT = 18, SIGTTOU = 22, SA_RESTART = 0x10000000,
-  ERESTARTSYS = 512,
+  ERESTARTSYS = 512, ERESTARTNOINTR = 513, ESRCH = 3,
+  PTRACE_TRACEME = 0, PTRACE_ATTACH = 16, PTRACE_INTERRUPT = 0x4207,
   PTRACE_CONT = 7, PTRACE_DETACH = 17, PTRACE_GETSIGINFO = 0x4202, PTRACE_SETSIGINFO = 0x4203,
   PTRACE_GETREGSET = 0x4204, PTRACE_SEIZE = 0x4206, PTRACE_LISTEN = 0x4208,
   PTRACE_O_FORKS = 2 | 4 | 8, PTRACE_O_EXEC = 16, PTRACE_EVENT_EXEC = 4, PTRACE_EVENT_STOP = 128,
@@ -279,6 +280,15 @@ struct prog {
   struct insn *f;
 };
 
+/* SIGCHLD, SIGUSR1, SIGUSR2, SIGALRM, SIGVTALRM, SIGPROF. Not the stop signals. */
+static const u8 CAUGHT[] = {17, 10, 12, 14, 26, 27};
+#define NCAUGHT ((int)sizeof CAUGHT)
+static int caught(int sig) {
+  for (int i = 0; i < NCAUGHT; i++)
+    if (CAUGHT[i] == sig) return 1;
+  return 0;
+}
+
 /* load arch; other arch: allow. load nr; x32: allow. a stat of a
  * descriptor (AT_EMPTY_PATH): allow. each call: notify. allow. */
 static int filter(struct insn *f) {
@@ -306,14 +316,23 @@ static int filter(struct insn *f) {
     at[m++] = n;
     f[n++] = (struct insn){0x45, 0, 0, AT_EMPTY_PATH};
   }
-  /* A SIGCHLD handler being set (`handler`); no other signal's, and no question. */
-  f[n++] = (struct insn){0x15, 0, 6, NR_rt_sigaction};
+  /* A handler being set (`handler`) for a signal that comes while a program works; no question. */
+  f[n++] = (struct insn){0x15, 0, (u8)(NCAUGHT + 6), NR_rt_sigaction};
   f[n++] = (struct insn){0x20, 0, 0, 16};
-  f[n++] = (struct insn){0x15, 0, 3, SIGCHLD};
+  for (int i = 0; i < NCAUGHT; i++) f[n++] = (struct insn){0x15, (u8)(NCAUGHT - i), 0, (u32)CAUGHT[i]};
+  f[n++] = (struct insn){0x06, 0, 0, RET_ALLOW};
   f[n++] = (struct insn){0x20, 0, 0, 24};
   f[n++] = (struct insn){0x15, 1, 0, 0};
   f[n++] = (struct insn){0x06, 0, 0, RET_USER_NOTIF};
   f[n++] = (struct insn){0x06, 0, 0, RET_ALLOW};
+  /* A tracer the task brings (`tracer`): traceme, attach, seize. */
+  f[n++] = (struct insn){0x15, 0, 6, NR_ptrace};
+  f[n++] = (struct insn){0x20, 0, 0, 16};
+  f[n++] = (struct insn){0x15, 3, 0, PTRACE_TRACEME};
+  f[n++] = (struct insn){0x15, 2, 0, PTRACE_ATTACH};
+  f[n++] = (struct insn){0x15, 1, 0, PTRACE_SEIZE};
+  f[n++] = (struct insn){0x06, 0, 0, RET_ALLOW};
+  f[n++] = (struct insn){0x06, 0, 0, RET_USER_NOTIF};
   for (int i = 0; i < NCALLS; i++)
     f[n++] = (struct insn){0x15, (u8)(NCALLS - i), 0, (u32)CALLS[i].nr};
   for (int j = 0; j < m; j++) {
@@ -335,7 +354,7 @@ static int filter(struct insn *f) {
  * sandboxed command may be refused one.
  */
 static void command(int tell, char **argv, char **envp, u64 *mask) {
-  struct insn f[15 + 4 * NCALLS];
+  struct insn f[39 + 4 * NCALLS];
   struct prog p = {(u16)filter(f), f};
   /* A kernel before 5.5 refuses CONTINUE without ending the notification,
    * and the call would wait for good. No probe for a reply's flag: a
@@ -842,14 +861,70 @@ static int broken_off(int pid) {
   u64 args[4] = {regs[0], regs[1], regs[2], regs[3]};
 #endif
   /* Only a call that comes to us again may keep the signal. */
-  if (nr == NR_rt_sigaction) return (int)args[0] == SIGCHLD && (u32)args[1] != 0;
+  if (nr == NR_rt_sigaction) return caught((int)args[0]) && (u32)args[1] != 0;
   const struct call *c = find(nr);
   if (c == 0) return 0;
   return !(c->kind == STAT && c->flags >= 0 && (args[c->flags] & AT_EMPTY_PATH));
 }
 
+/*
+ * A process has one tracer. A debugger, or the leak checker of a C test
+ * (`-fsanitize=address`), was refused one we had seized for its handler, so
+ * whoever asks for a process of ours gets it: it is stopped and let go, and
+ * the call goes on then. A process that offers itself is told to make its
+ * call again, which it does once it has stopped for us.
+ */
+static struct {
+  int pid;
+  u64 id;
+} asked[16];
+#define NASKED ((int)(sizeof asked / sizeof asked[0]))
+
+static int listener = -1;
+
+static void answer(u64 id, int error) {
+  static u8 rbuf[64];
+  struct reply *r = (struct reply *)rbuf;
+  memset(rbuf, 0, sizeof rbuf);
+  r->id = id;
+  if (error) r->error = -error;
+  else r->flags = 1;
+  S3(NR_ioctl, listener, NOTIF_SEND, r);
+}
+
+/* Lets `pid` go to who asked for it, or (gone) tells them to go on. */
+static int release(int pid, int gone) {
+  int was = 0;
+  for (int i = 0; i < NASKED; i++)
+    if (asked[i].pid == pid) {
+      if (!was && !gone) {
+        S4(NR_ptrace, PTRACE_DETACH, pid, 0, 0);
+        for (int k = 0; k < NHELD; k++)
+          if (helds[k].pid == pid && !helds[k].sent) S2(NR_tkill, pid, helds[k].sig);
+        forget(pid);
+      }
+      was = 1;
+      asked[i].pid = 0;
+      if (asked[i].id) answer(asked[i].id, 0);
+    }
+  return was;
+}
+
+/* Whether the ptrace call `q` is answered later or already. */
+static int tracer(const struct notif *q) {
+  int me = q->args[0] == PTRACE_TRACEME, pid = me ? (int)q->pid : (int)q->args[1];
+  int i = 0;
+  while (i < NASKED && asked[i].pid != 0) i++;
+  if (i == NASKED || S4(NR_ptrace, PTRACE_INTERRUPT, pid, 0, 0) != 0) return 0;
+  asked[i].pid = pid;
+  asked[i].id = me ? 0 : q->id;
+  if (me) answer(q->id, ERESTARTNOINTR);
+  return 1;
+}
+
 static void stopped(int pid, int status) {
   int sig = (status >> 8) & 0xff, event = status >> 16;
+  if (event == PTRACE_EVENT_STOP && release(pid, 0)) return;
   if (event == PTRACE_EVENT_EXEC) {
     /* An exec sets every handler back. */
     forget(pid);
@@ -904,9 +979,9 @@ static int machines(int pid, const char *path, u64 n) {
 }
 
 /* The errno `q` is answered with, 0 to let it through. */
-static int observe(int listener, const struct notif *q, int reads) {
+static int observe(int listener_, const struct notif *q, int reads) {
   if (q->nr == NR_rt_sigaction) {
-    if (S3(NR_ioctl, listener, NOTIF_ID_VALID, &q->id) == 0) handler(q);
+    if (S3(NR_ioctl, listener_, NOTIF_ID_VALID, &q->id) == 0) handler(q);
     return 0;
   }
   const struct call *c = find(q->nr);
@@ -1176,7 +1251,7 @@ static void main_(int argc, char **argv, char **envp) {
   int forked = (int)child;
   S3(NR_write, up[1], &forked, sizeof forked);
   /* The write end is the child's too until its exec: both ends close after the answer. */
-  int listener = -1, sent[2] = {-1, 0};
+  int sent[2] = {-1, 0};
   struct pollfd first[2] = {{tell[0], POLLIN, 0}, {signals, POLLIN, 0}};
   int status = 0;
   for (;;) {
@@ -1219,6 +1294,10 @@ static void main_(int argc, char **argv, char **envp) {
     if (fds[0].revents & POLLIN) {
       memset(qbuf, 0, sizeof qbuf);
       if (S3(NR_ioctl, listener, NOTIF_RECV, q) == 0) {
+        if (q->nr == NR_ptrace) {
+          if (!tracer(q)) answer(q->id, 0);
+          continue;
+        }
         if (sizeof out - used < CALL_CAP) flush();
         u64 from = used;
         int refused = observe(listener, q, reads);
@@ -1250,6 +1329,7 @@ static void main_(int argc, char **argv, char **envp) {
           continue;
         }
         forget((int)pid);
+        release((int)pid, 1);
         if (pid != child || told) continue;
         /* The command's lines are whole before its status is: vx reads
          * the report once the shell has the status. What it left running
@@ -1257,6 +1337,8 @@ static void main_(int argc, char **argv, char **envp) {
         used_cpu();
         flush();
         told = 1;
+        /* Out of the command's group: the shell asks it for what the command left. */
+        S2(NR_setpgid, 0, 0);
         int said[2] = {st, lost};
         S3(NR_write, up[1], said, sizeof said);
         S1(NR_close, up[1]);

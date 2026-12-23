@@ -33,7 +33,7 @@ const {
   repoRootOf,
   atOrUnder,
   grantAlternatives,
-  isMountableLiteral,
+  namedPath,
   namesDirectory,
   loopbackPorts,
   replacedBySandbox,
@@ -969,8 +969,10 @@ async function prepareOutputsForBind(
   outputs: readonly string[],
 ): Promise<Placeholder[]> {
   const placeholders: Placeholder[] = []
-  for (const g of outputs) {
-    const hasWildcard = !isMountableLiteral(g)
+  for (const grant of outputs) {
+    // `app/\[id\]/` names the folder `app/[id]/`.
+    const g = namedPath(grant) ?? grant
+    const hasWildcard = namedPath(grant) === undefined
     // A grant OUTSIDE the project is the user's own path — never joined
     // onto the project dir, which would create a literal `~` there. Its
     // directory is still created when the grant names one — a glob's
@@ -1042,8 +1044,9 @@ async function makeLinkTargets(
   let made = false
   for (const g of writes) {
     if (path.isAbsolute(g) || g.startsWith('~')) continue
-    if (isMountableLiteral(g) && !namesDirectory(g)) continue
-    const at = path.resolve(projectDir, isMountableLiteral(g) ? g : grantPrefix(g))
+    const named = namedPath(g)
+    if (named !== undefined && !namesDirectory(g)) continue
+    const at = path.resolve(projectDir, named ?? grantPrefix(g))
     if ((await stat(at).catch(() => undefined)) !== undefined) continue
     // The link may sit above the grant (`dist/types/` over `dist -> build`).
     if (!(await linkOnPath(projectDir, at))) continue

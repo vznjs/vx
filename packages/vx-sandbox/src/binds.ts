@@ -6,7 +6,6 @@
 import {
   existsSync,
   chmodSync,
-  constants,
   linkSync,
   lstatSync,
   mkdirSync,
@@ -20,15 +19,16 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { chmod, copyFile, utimes } from 'node:fs/promises'
 import path from 'node:path'
 import { rootConfigPaths } from './deny-scan.js'
+import { viewStage } from './tmp.js'
 import { sandboxHost } from '@vzn/vx'
 import type { ResolvedSandboxConfig, SandboxedRunArgs } from '@vzn/vx'
 
 const {
   atOrUnder,
   isMountableLiteral,
+  isUnderAny,
   localBindingOn,
   namedHead,
   sandboxReads,
@@ -83,7 +83,7 @@ export type TaskSandboxConfig = Omit<SrtTaskConfig, 'filesystem'> & {
  */
 export function bindableWrites(paths: readonly string[]): string[] {
   if (process.platform !== 'linux') return [...paths]
-  return unique(paths.filter((p) => !holdsGlobChar(p)).map(bindOf))
+  return unique(paths.filter((p) => !holdsBackslash(p)).map(bindOf))
 }
 
 /**
@@ -101,7 +101,7 @@ export function linkedWriteBinds(
   if (process.platform !== 'linux' || linked === undefined) return []
   const out: Array<readonly [string, string]> = []
   for (const { link, target } of linked) {
-    if (holdsGlobChar(target) || holdsGlobChar(link)) continue
+    if (holdsBackslash(target) || holdsBackslash(link)) continue
     // The grant names the link itself (`out.txt -> build/out.txt`): its
     // target's folder bound at the link's covered every file beside it, at
     // the project root the whole project, sources gone. The link is laid as
@@ -287,6 +287,9 @@ export function withRootWalls(
   return { wrapped: out + wrapped.slice(at), unmasked }
 }
 
+/** The projects of one folder beyond which it is shown as one mount. */
+const MANY_WALLS = 100
+
 /**
  * `allow.writeRoot`: a folder of many projects as ONE mount, a folder of vx's
  * own that holds an empty one per project. A wall a project took bwrap 2.4 s
@@ -301,15 +304,10 @@ function wallViews(
   const count = new Map<string, number>()
   for (const d of hidden) count.set(path.dirname(d), (count.get(path.dirname(d)) ?? 0) + 1)
   const views = new Map<string, string>()
-  const vx = nearestVx(root)
-  if (vx === undefined) return views
   for (const [dir, n] of count) {
-    if (n <= VIEW_FROM || dir === root || hidden.includes(dir)) continue
+    if (n <= MANY_WALLS || dir === root || hidden.includes(dir)) continue
     if (after.links.some((l) => atOrUnder(l, dir))) continue
-    const stage = viewStages.get(after.tag) ?? viewStage(vx, after.tag)
-    viewStages.set(after.tag, stage)
-    holdStage(stage)
-    const view = path.join(stage, `w${views.size}`)
+    const view = path.join(viewStage(after.tag), `w${views.size}`)
     const point = (at: string, folder: boolean): void => {
       const to = path.join(view, path.relative(dir, at))
       mkdirSync(folder ? to : path.dirname(to), { recursive: true })
@@ -432,7 +430,7 @@ export function withFolderModes(wrapped: string): string {
   const masks: { root: string; at: number; dirs: Set<string> }[] = []
   for (let i = 0; i < end; i++) {
     const op = words[i]![0]
-    const two = op === '--ro-bind' || op === '--bind' || op === '--dev-bind'
+    const two = op === '--ro-bind' || op === '--bind' || op === '--dev-bind' || op === '--symlink'
     if (!two && op !== '--tmpfs' && op !== '--dir') continue
     const w = words[i + (two ? 2 : 1)]
     if (w === undefined) break
@@ -473,7 +471,6 @@ function withDirs(wrapped: string, dirs: readonly string[]): string {
 }
 
 function bindOf(p: string): string {
-  if (!isMountableLiteral(p)) return p
   try {
     if (statSync(p).isDirectory()) return p
   } catch {
@@ -495,7 +492,7 @@ export function widenedEntries(paths: readonly string[]): Map<string, Set<string
   const out = new Map<string, Set<string>>()
   if (process.platform !== 'linux') return out
   for (const p of paths) {
-    if (holdsGlobChar(p) || bindOf(p) === p) continue
+    if (holdsBackslash(p) || bindOf(p) === p) continue
     const dir = toRealPath(path.dirname(p))
     if (out.has(dir)) continue
     try {
@@ -669,8 +666,6 @@ export function cutLinks(
 export function punchWritePaths(
   readPath: string,
   writePaths: readonly string[],
-  /** Whether a link child's real path may be bound; one it may not is dropped. */
-  reachable: (real: string) => boolean = () => true,
   /** Filled with the folders left whole (`MANY_ENTRIES`), but for `cwd` and above, where outputs are staged. */
   whole?: { readonly cwd: string; readonly dirs: Set<string> },
 ): string[] {
@@ -711,14 +706,13 @@ export function punchWritePaths(
         // ../b`) bound by its target granted what the whole grant never
         // did: bound unpunched, the link stays a link into the deny (item
         // 1006's glob hit, through the punch).
-        if (!reachable(toRealPath(child))) continue
         out.push(child)
         continue
       }
     } catch {
       // vanished between readdir and lstat: nothing to bind either way
     }
-    out.push(...punchWritePaths(child, under, reachable, whole))
+    out.push(...punchWritePaths(child, under, whole))
   }
   return out
 }
@@ -768,20 +762,17 @@ export function wholeFirst(wrapped: string, config: TaskSandboxConfig): string {
 const warnedGlob = new Set<string>()
 
 /**
- * SRT drops every Linux write path holding `[`, `]`, `*` or `?` (it reads
- * one as a glob, and a write path must be a path) or a backslash (Bun's
- * realpath refuses it; `bindableReads`), and no spelling keeps
- * it. Left in, the read grants were punched around a bind that never came,
- * the directory vanished from the task's view, its write read "Directory
- * nonexistent" with no word of the grant, and the refused write went
- * unreported, judged against it. Dropped from the binds instead, and said
- * once: the remedy is the deepest directory above it whose name holds none.
+ * SRT drops a Linux write path holding a backslash (Bun's realpath refused
+ * it; `bindableReads`), and no spelling keeps it: a `[`, `]`, `*` or `?`
+ * goes to it marked literal (`literalReadPaths`). Left in, the read grants
+ * were punched around a bind that never came, the directory vanished from
+ * the task's view, its write read "Directory nonexistent" with no word of
+ * the grant, and the refused write went unreported, judged against it.
+ * Dropped from the binds instead, and said once: the remedy is the deepest
+ * directory above it whose name holds none.
  */
-function holdsGlobChar(grant: string): boolean {
-  const stripped = srtStripped(grant)
-  const glob = wildcardAt(stripped)
-  const slash = stripped.indexOf('\\')
-  const at = glob === -1 ? slash : slash === -1 ? glob : Math.min(glob, slash)
+function holdsBackslash(grant: string): boolean {
+  const at = grant.indexOf('\\')
   if (at === -1) return false
   if (!warnedGlob.has(grant)) {
     warnedGlob.add(grant)
@@ -789,9 +780,9 @@ function holdsGlobChar(grant: string): boolean {
       kind: 'line',
       tone: 'warn',
       text:
-        `[vx] sandbox: the write grant ${grant} holds ${globChar(grant[at]!)}, and the Linux ` +
-        `sandbox mounts no write path that does, so a write under it is refused. Grant the ` +
-        `directory above it instead: ${grant.slice(0, grant.lastIndexOf(path.sep, at) + 1)}\n`,
+        `[vx] sandbox: the write grant ${grant} holds a backslash, and the Linux sandbox ` +
+        `mounts no write path that does, so a write under it is refused. Grant the directory ` +
+        `above it instead: ${grant.slice(0, grant.lastIndexOf(path.sep, at) + 1)}\n`,
     })
   }
   return true
@@ -800,8 +791,7 @@ function holdsGlobChar(grant: string): boolean {
 /** A trailing `/**` SRT strips before it asks whether a path is a glob. */
 const srtStripped = (grant: string): string => grant.replace(/\/\*\*$/, '')
 
-const globChar = (c: string): string =>
-  c === '[' || c === ']' ? 'a bracket' : c === '\\' ? 'a backslash' : `a ${c}`
+const globChar = (c: string): string => (c === '\\' ? 'a backslash' : `a ${c}`)
 
 /**
  * The files of `rels` (workspace-relative, as the task's inputs resolve)
@@ -839,8 +829,7 @@ export function keyedOutsideGrants(
       if (path.dirname(p) === p) return false
     }
   }
-  const ignore = config.ignore?.read ?? []
-  const globs = ignore.map((pat) => new Bun.Glob(pat))
+  const ignored = ignoresPath(config.ignore?.read ?? [])
   // A grant from the request's own baselines may be spelled from the root
   // as given, one from the config canonical: the file is asked both ways.
   const real = toRealPath(workspaceRoot)
@@ -848,7 +837,7 @@ export function keyedOutsideGrants(
   for (const rel of rels) {
     const abs = path.join(real, rel)
     if (reached(abs) || (real !== workspaceRoot && reached(path.join(workspaceRoot, rel)))) continue
-    if (ignore.includes(abs) || globs.some((g) => g.match(abs))) continue
+    if (ignored(abs)) continue
     // A grant is held canonical (`toRealPath`), so a linked input
     // (`babel.config.json -> ../../shared/…`) granted by its own name was
     // refused, and the fix line named the grant it had. Asked as the task
@@ -858,6 +847,19 @@ export function keyedOutsideGrants(
     out.push(abs)
   }
   return out
+}
+
+/**
+ * Whether an `ignore` list of paths covers a path: a pattern is matched
+ * as written and as a glob, and one that names a folder covers what is in
+ * it, as the same word does in a grant (`ignore: { read: ['secret/'] }`
+ * silenced nothing).
+ */
+export function ignoresPath(patterns: readonly string[]): (p: string) => boolean {
+  if (patterns.length === 0) return () => false
+  const names = new Set(patterns.map((p) => (p.length > 1 ? p.replace(/\/+$/, '') : p)))
+  const globs = [...names].filter((p) => /[*?[{\\!]/.test(p)).map((p) => new Bun.Glob(p))
+  return (p) => isUnderAny(p, names) || globs.some((g) => g.match(p))
 }
 
 /**
@@ -924,29 +926,16 @@ export function buildCustomConfig(
   // read grant above it is punched around it all the same.
   const punched = [...allowWrite, ...linkedWriteBinds(c.linkedWrites).map(([, at]) => at)]
   const reads = [...baselines.allowRead, ...c.allowRead]
-  // Asked only of a link a punch meets: a target under the deny anchor is
-  // bound only where some read grant already reaches it.
-  let fence: { denied: string[]; granted: string[] } | undefined
-  const reachable = (real: string): boolean => {
-    fence ??= { denied: denyRead.map(toRealPath), granted: reads.map(toRealPath) }
-    // A target above a grant is laid as the link it is (`punchedLinks`),
-    // which mounts nothing: behind it stands only what the grants bound.
-    // Dropped, `shared -> ../lib/shared` hid a granted `../lib/shared/s.json`.
-    return (
-      !fence.denied.some((d) => atOrUnder(real, d)) ||
-      fence.granted.some((g) => atOrUnder(real, g) || atOrUnder(g, real))
-    )
-  }
   const dir = baselines.dir ?? baselines.cwd
   const whole = dir === undefined ? undefined : { cwd: dir, dirs: new Set<string>() }
-  let allowRead = unique(reads.flatMap((r) => punchWritePaths(r, punched, reachable, whole)))
+  let allowRead = unique(reads.flatMap((r) => punchWritePaths(r, punched, whole)))
   const split = [
     ...punchedWriteGlobs(c.writeGlobs ?? [], c.allowRead, allowWrite, baselines.cwd).keys(),
   ]
   if (split.length > 0) {
     allowWrite.push(...split)
     punched.push(...split)
-    allowRead = unique(reads.flatMap((r) => punchWritePaths(r, punched, reachable, whole)))
+    allowRead = unique(reads.flatMap((r) => punchWritePaths(r, punched, whole)))
   }
 
   const custom: TaskSandboxConfig = {
@@ -1349,134 +1338,4 @@ function linkTree(from: string, to: string): void {
     else linkSync(src, dst)
   }
   chmodSync(to, statSync(from).mode & 0o7777)
-}
-
-/** Folders shown as a view: `[view, folder]`, and the grants left for the wrap. */
-export type ReadViews = { views: Array<[string, string]>; reads: string[]; stage?: string }
-
-const VIEW_FROM = 100
-
-/** A larger file is mounted in its view, not copied to it. */
-const COPIED_UP_TO = 1024 * 1024
-
-const viewStages = new Map<string, string>()
-
-function viewStage(vx: string, tag: string): string {
-  return path.join(vx, 'tmp', `${process.pid.toString(36)}-${tag}v`)
-}
-
-export function dropReadViews(tag: string): void {
-  const stage = viewStages.get(tag)
-  if (stage === undefined) return
-  viewStages.delete(tag)
-  rmSync(stage, { recursive: true, force: true })
-  dropStage(stage)
-}
-
-/**
- * Many granted files of one folder as ONE mount. bwrap's time grows by the
- * square of its mounts (2,000 files took 7 s) and it takes 9,000 words at
- * most, so a folder with more than `VIEW_FROM` granted files, and nothing
- * else granted or denied in it, is shown as a folder of vx's own that holds
- * a copy of each. Not a hard link: one more link is a change of the file to
- * vx's own checks, and a dependency's output "changed while the task ran".
- */
-export async function readViews(
-  reads: readonly string[],
-  others: readonly string[],
-  cwd: string,
-  tag: string,
-  /** The links the wrap lays, `[target, at]`: one in a view is laid there. */
-  links: ReadonlyArray<readonly [string, string]>,
-): Promise<ReadViews> {
-  const none = { views: [], reads: [...reads] }
-  if (reads.length <= VIEW_FROM) return none
-  const files: string[] = []
-  const rest: string[] = []
-  const laid = new Set(links.map(([, at]) => at))
-  for (const r of reads) (lstatOrAbsent(r)?.isFile() === true ? files : rest).push(r)
-  const count = new Map<string, number>()
-  for (const f of files)
-    for (let d = path.dirname(f); d !== path.dirname(d); d = path.dirname(d))
-      count.set(d, (count.get(d) ?? 0) + 1)
-  // A folder with a mount in or around it keeps its own.
-  const busy = new Set<string>([cwd])
-  for (const o of [...rest.filter((r) => !laid.has(r)), ...others, cwd])
-    for (let d = o; d !== path.dirname(d); d = path.dirname(d)) busy.add(d)
-  const tops = [...count]
-    .filter(([d, n]) => n > VIEW_FROM && !busy.has(d) && !rest.some((r) => atOrUnder(d, r)))
-    .map(([d]) => d)
-    .sort((a, b) => a.length - b.length)
-  const dirs: string[] = []
-  for (const d of tops) if (!dirs.some((t) => atOrUnder(d, t))) dirs.push(d)
-  const root = nearestVx(cwd)
-  if (dirs.length === 0 || root === undefined) return none
-  const stage = viewStage(root, tag)
-  const made = new Set<string>()
-  viewStages.set(tag, stage)
-  holdStage(stage)
-  try {
-    dirs.forEach((_, i) => mkdirSync(path.join(stage, String(i)), { recursive: true }))
-    const kept: string[] = []
-    const big: string[] = []
-    const copies: Array<() => Promise<void>> = []
-    for (const f of files) {
-      const i = dirs.findIndex((d) => atOrUnder(f, d))
-      if (i === -1) {
-        kept.push(f)
-        continue
-      }
-      const at = path.join(stage, String(i), path.relative(dirs[i]!, f))
-      const dir = path.dirname(at)
-      if (!made.has(dir)) mkdirSync(dir, { recursive: true })
-      made.add(dir)
-      const st = statSync(f)
-      if (st.size > COPIED_UP_TO) {
-        writeFileSync(at, '')
-        big.push(f)
-        continue
-      }
-      copies.push(async () => {
-        await copyFile(f, at, constants.COPYFILE_FICLONE)
-        await chmod(at, st.mode)
-        await utimes(at, st.atime, st.mtime)
-      })
-    }
-    const inView = new Set<string>()
-    for (const [target, link] of links) {
-      const i = dirs.findIndex((d) => atOrUnder(link, d))
-      if (i === -1 || inView.has(link)) continue
-      inView.add(link)
-      const at = path.join(stage, String(i), path.relative(dirs[i]!, link))
-      mkdirSync(path.dirname(at), { recursive: true })
-      symlinkSync(target, at)
-    }
-    for (let i = 0; i < copies.length; i += 64)
-      await Promise.all(copies.slice(i, i + 64).map((copy) => copy()))
-    return {
-      views: [
-        ...dirs.map((d, i): [string, string] => [path.join(stage, String(i)), d]),
-        ...big.map((f): [string, string] => [f, f]),
-      ],
-      reads: [...rest.filter((r) => !inView.has(r)), ...kept],
-      stage,
-    }
-  } catch {
-    rmSync(stage, { recursive: true, force: true })
-    return none
-  }
-}
-
-/** The views' mounts, last of bwrap's: each folder's parent is there by then. */
-export function withReadViews(wrapped: string, views: ReadViews['views']): string {
-  if (views.length === 0) return wrapped
-  // Before the masks close: a folder is made for each mount.
-  for (const w of wrapped.matchAll(SHELL_WORD))
-    if (w[0] === '--remount-ro' || w[0] === '--')
-      return (
-        wrapped.slice(0, w.index) +
-        views.map(([from, at]) => `--ro-bind ${shellQuote(from)} ${shellQuote(at)} `).join('') +
-        wrapped.slice(w.index)
-      )
-  throw new Error("vx: the sandbox's line ends in a way vx does not know, so the task is not run")
 }

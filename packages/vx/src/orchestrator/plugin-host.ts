@@ -46,6 +46,7 @@ import type {
   VxPlugin,
   ConfigContext,
 } from './plugin.js'
+import type { SandboxRuntime } from '../sandbox/index.js'
 import { skewNote } from '../workspace/index.js'
 import { describeValue } from './plugin.js'
 import { isBug, pluginThrew } from './plugin-throw.js'
@@ -115,16 +116,51 @@ function reading<T>(plugin: VxPlugin, hook: string, read: () => T): T {
   }
 }
 
-export function pluginFailure(plugin: VxPlugin, hook: string, err: unknown): UserError {
+export function pluginFailure(
+  plugin: VxPlugin,
+  hook: string,
+  err: unknown,
+  core?: string,
+): UserError {
   // Masked here: an embedder and a plugin's verb print it as they get it, and
   // the throw may quote a remote's reply or a header. A plugin's own error code
   // survives (cli.md § Error codes).
   return new UserError(
     maskedLine(
-      `plugin '${plugin.name}' failed in ${hook}: ${pluginThrew(err)}${isBug(err) ? skewNote(plugin.name) : ''}`,
+      `plugin '${plugin.name}' failed in ${hook}: ${pluginThrew(err)}${isBug(err) ? skewNote(plugin.name, core) : ''}`,
     ),
     errorCode(err) === 'VX_E_INTERNAL' ? 'VX_E_REFUSED' : errorCode(err),
   )
+}
+
+/**
+ * The declared sandbox plugin's runtime. One of another release than core
+ * calls internals core no longer has, and its bug reached the scheduler as
+ * vx's own ("internal error … is not a function"): it names both versions.
+ */
+export function sandboxOf(plugins: readonly VxPlugin[], core?: string): SandboxRuntime | undefined {
+  const plugin = plugins.find((p) => p.sandbox !== undefined)
+  if (plugin === undefined || skewNote(plugin.name, core) === '') return plugin?.sandbox
+  const named = (err: unknown): unknown =>
+    isBug(err) ? pluginFailure(plugin, 'sandbox', err, core) : err
+  return new Proxy(plugin.sandbox!, {
+    get(runtime, key) {
+      const value: unknown = Reflect.get(runtime, key)
+      if (typeof value !== 'function') return value
+      return (...args: unknown[]) => {
+        try {
+          const answer: unknown = Reflect.apply(value, runtime, args)
+          return answer instanceof Promise
+            ? answer.catch((err: unknown) => {
+                throw named(err)
+              })
+            : answer
+        } catch (err) {
+          throw named(err)
+        }
+      }
+    },
+  })
 }
 
 // --- Pipeline stages ---------------------------------------------------------

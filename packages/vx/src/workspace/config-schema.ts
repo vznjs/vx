@@ -2750,6 +2750,12 @@ function validateSandbox(sandbox: unknown, where: string): void {
       assertStringArray(g[f], `${where}.sandbox.ignore.${f}`)
       if (f === 'read' || f === 'write')
         assertOwnHome(g[f] as string[], `${where}.sandbox.ignore.${f}`)
+      const neg = (g[f] as string[]).find((p) => p.startsWith('!'))
+      if (neg !== undefined)
+        throw new UserError(
+          `${where}.sandbox.ignore.${f}: ${JSON.stringify(neg)} starts with '!', but \`ignore\` ` +
+            `excludes nothing: list only what the report should leave out`,
+        )
     }
   }
 }

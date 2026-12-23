@@ -30,3 +30,4 @@ src/tmp.ts
 src/trace.ts
 src/violations.ts
 types/index.d.ts
+src/views.ts

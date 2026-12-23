@@ -1932,6 +1932,9 @@ export class Orchestrator extends RunReport<Worker> {
         project: node === undefined ? '' : path.relative(this.o.root, node.projectDir),
         env,
         ...(unset.length === 0 ? {} : { unset }),
+        ...(req.sandbox === undefined || Object.keys(req.envDefine).length === 0
+          ? {}
+          : { defined: Object.keys(req.envDefine) }),
         ...('PATH' in req.envDefine || req.inputs?.env.some((e) => e.name === 'PATH') === true
           ? { path: true as const }
           : {}),

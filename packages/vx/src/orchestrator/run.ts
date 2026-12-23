@@ -1452,6 +1452,8 @@ async function runOnBus(
     // when a sink exists.
     const explainMiss =
       telemetry === undefined ? undefined : createMissExplainer(indexDb(prepared.localCache))
+    const endedIn = new Map<string, number>()
+    const ignoredIn = new Map<string, { ended: number; paths: Promise<string[]> }>()
     const lateProbes = probesAfterWrites(nodes, workspaceRoot)
     let ownSecrets: ProcessSecrets | undefined
     // The scheduler's fail-fast stop, as the retry loop of a task already
@@ -1491,7 +1493,16 @@ async function runOnBus(
       outputOwners: outputOwners(locked, workspaceRoot, nodes, prepared.keyOnly),
       nestedDirsOf: nestedOf,
       unkeyedIgnoredOf: unkeyedIgnoredOf(
-        ignoredUnder,
+        // Asked again once a task of that project has ended: it may have
+        // written there. A project per dependency per task was 5 s of 17.
+        (dir) => {
+          const ended = endedIn.get(dir) ?? 0
+          const known = ignoredIn.get(dir)
+          if (known?.ended === ended) return known.paths
+          const paths = ignoredUnder(dir)
+          ignoredIn.set(dir, { ended, paths })
+          return paths
+        },
         // Every locked project: one outside a scoped run's closure may
         // declare an output inside a dependency (`outputs.workspaceFiles`).
         async () =>
@@ -1905,6 +1916,7 @@ async function runOnBus(
           if (outrun.has(root)) o.serverOutrun = true
         }
         taint.settled(o)
+        endedIn.set(o.node.projectDir, (endedIn.get(o.node.projectDir) ?? 0) + 1)
         closure.settle(o)
         judgeFlaky(o)
         log.taskComplete(o.node, o)

@@ -3,6 +3,7 @@
 // `localBinding` ports to the host and relay in the host loopback ports its
 // `network` list names. Closed with the task (`closeTaskNet`).
 
+import { connect } from 'node:net'
 import path from 'node:path'
 import { closeSync, openSync, readFileSync, rmSync, unlinkSync, writeSync } from 'node:fs'
 import { startTaskProxy, type TaskProxy } from './task-proxy.js'
@@ -118,9 +119,6 @@ export async function ownProxy(
     denied: config.denyNetwork ?? [],
     runProxyPort: port!,
     token: token!,
-    throughProxy: ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy'].some(
-      (name) => (process.env[name] ?? '') !== '',
-    ),
     encodedCommand: key,
     refused: (line) => collecting.get(key)?.push({ line, timestamp: new Date() }),
   })
@@ -161,9 +159,9 @@ export function portDialScriptText(socat = tool('socat'), grep = tool('grep')): 
 h=$(printf %04X "$p")
 if ${grep} -qsE "^ *[0-9]+: 0{24}01000000:$h [0-9A-F]+:0{4} 0A" "$n/tcp6" &&
   ! ${grep} -qsE "^ *[0-9]+: (0100007F|0{8}):$h [0-9A-F]+:0{4} 0A" "$n/tcp"; then
-  exec ${socat} ${HOLD} - "TCP6:[::1]:$p"
+  exec ${socat} ${HOLD} FD:0,shut-down "TCP6:[::1]:$p"
 fi
-exec ${socat} ${HOLD} - "TCP4:127.0.0.1:$p"
+exec ${socat} ${HOLD} FD:0,shut-down "TCP4:127.0.0.1:$p"
 `
 }
 
@@ -340,11 +338,34 @@ function listening(v6: boolean): Set<string> {
   return held
 }
 
-/** The reached ports no server on this machine listens on yet; none where its tables cannot be read. */
-export function portsDown(ports: readonly number[]): number[] {
+/** The reached ports no server on this machine answers on yet; none where its tables cannot be read. */
+export async function portsDown(
+  ports: readonly number[],
+  held?: ReadonlySet<string>,
+): Promise<number[]> {
   if (ports.length === 0 || !procfsIsOwn()) return []
-  const held = listening(true)
-  return ports.filter((p) => !held.has(procNetPort(p)))
+  const listed = held ?? listening(true)
+  const up = await Promise.all(
+    // A port the kernel forwards (a Kubernetes NodePort) has no listener in the table.
+    ports.map(async (p) => listed.has(procNetPort(p)) || (await answers(p))),
+  )
+  return ports.filter((_, i) => !up[i])
+}
+
+/** Whether a connection to `port` on this machine opens. */
+async function answers(port: number): Promise<boolean> {
+  for (const hostname of ['127.0.0.1', '::1']) {
+    const opened = await new Promise<boolean>((resolve) => {
+      const socket = connect({ host: hostname, port, timeout: 1_000 })
+      const end = (up: boolean) => (): void => {
+        socket.destroy()
+        resolve(up)
+      }
+      socket.once('connect', end(true)).once('error', end(false)).once('timeout', end(false))
+    })
+    if (opened) return true
+  }
+  return false
 }
 
 /**
@@ -364,17 +385,25 @@ export function watchReached(tag: string, later: readonly number[]): readonly nu
     return []
   }
   const waiting = new Set(later)
-  const timer = setInterval(() => {
-    const down = new Set(portsDown([...waiting]))
+  let asking = false
+  let ended = false
+  const ask = async (): Promise<void> => {
+    if (asking) return
+    asking = true
+    const down = new Set(await portsDown([...waiting]))
+    asking = false
+    if (ended) return
     for (const p of waiting) {
       if (down.has(p)) continue
       waiting.delete(p)
       writeSync(fd, `${p}\n`)
     }
     if (waiting.size === 0) clearInterval(timer)
-  }, 100)
+  }
+  const timer = setInterval(() => void ask(), 100)
   timer.unref()
   hostBridges.get(tag)!.unwatch = () => {
+    ended = true
     clearInterval(timer)
     closeSync(fd)
     rmSync(file, { force: true })

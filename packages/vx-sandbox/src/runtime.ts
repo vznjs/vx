@@ -51,9 +51,7 @@ import {
   buildCustomConfig,
   type TaskSandboxConfig,
   linkedWriteBinds,
-  readViews,
   wholeFirst,
-  withReadViews,
   punchedLinks,
   cutReads,
   withPunchedLinks,
@@ -68,6 +66,7 @@ import {
   stagedOutputs,
   stageableGrants,
 } from './binds.js'
+import { type ReadViews, readViews, withReadViews } from './views.js'
 import { madeMandatoryDenies, mandatoryDenyHits, srtDefaultWritePaths } from './deny-scan.js'
 import {
   keptReadOnly,
@@ -115,6 +114,7 @@ import {
   bothSpellings,
   scopedDenyScan,
   hostHasIpv6,
+  SANDBOX_SET_ENV,
   type SrtTaskConfig,
   wrapForTask,
   runtimeBinds,
@@ -242,6 +242,23 @@ function javaToolOptionsFix(host: string | undefined, task: string | undefined):
 }
 
 /**
+ * The proxy variables the task's own `define` sets, over the sandbox's:
+ * axios opens its tunnel before nock or msw sees the request, so a test
+ * whose answers are mocked got the proxy's 403 and no setting of its own
+ * reached it (`NO_PROXY: '*'`). They open nothing: the proxy is the one way
+ * out whatever a program is told, and one told otherwise reaches no host.
+ * An empty `JAVA_TOOL_OPTIONS` takes SRT's agent out with it, which a small
+ * runtime (`jlink`) cannot load.
+ */
+function ownProxyVariables(define: Readonly<Record<string, string>> = {}): string {
+  let out = define['JAVA_TOOL_OPTIONS'] === '' ? 'unset JAVA_TOOL_OPTIONS; ' : ''
+  for (const [name, value] of Object.entries(define))
+    if (/^[A-Z_]*PROXY$/.test(name.toUpperCase()) && SANDBOX_SET_ENV.has(name.toUpperCase()))
+      out += `export ${name}=${shellQuote(value)}; `
+  return out
+}
+
+/**
  * The sandboxed form of a command: SRT's wrapper over the tagged command,
  * with vx's own seatbelt rules appended on macOS. This is the ENFORCEMENT
  * half of `runSandboxed`, shared with persistent tasks — a dev server is
@@ -252,7 +269,7 @@ function javaToolOptionsFix(host: string | undefined, task: string | undefined):
 export async function wrapSandboxedCommand(
   args: Pick<
     SandboxedRunArgs,
-    'command' | 'cwd' | 'forwardArgs' | 'config' | 'env' | 'ownedOutputs'
+    'command' | 'cwd' | 'forwardArgs' | 'config' | 'env' | 'envDefine' | 'ownedOutputs'
   > &
     Pick<SandboxedRunArgs, 'baseAllowRead' | 'baseDenyRead'> & {
       /** Report the command's refused reads to descriptor TRACE_FD (Linux; `traceFor`). */
@@ -296,10 +313,20 @@ export async function wrapSandboxedCommand(
   const { SandboxManager } = await loadSrt()
   const userCommand = withForwardArgs(args.command, args.forwardArgs)
 
-  const tag = xxh3hex(`${args.cwd}|${userCommand}|${process.hrtime.bigint()}`).slice(0, 16)
   ownTaskTmpRoot()
-  const tmp = taskTmpdir(tag)
-  mkdirSync(tmp, { mode: 0o700 })
+  let tag: string
+  let tmp: string
+  for (;;) {
+    tag = xxh3hex(`${args.cwd}|${userCommand}|${process.hrtime.bigint()}`).slice(0, 16)
+    tmp = taskTmpdir(tag)
+    try {
+      mkdirSync(tmp, { mode: 0o700 })
+      break
+    } catch (err) {
+      // Another task's, or one a `kill -9` left.
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
+    }
+  }
   trackTaskTmpdir(tmp)
   try {
     return await wrapIn(args, SandboxManager, userCommand, tag, tmp)
@@ -380,7 +407,7 @@ async function wrapIn(
   }${alsoTmp.map((name) => `export ${name}="$TMPDIR"; `).join('')}${javaToolOptionsFix(
     process.env['JAVA_TOOL_OPTIONS'],
     args.env['JAVA_TOOL_OPTIONS'],
-  )}${process.platform === 'linux' ? besideTheLine(userCommand, tag, tmp) : userCommand}`
+  )}${ownProxyVariables(args.envDefine)}${process.platform === 'linux' ? besideTheLine(userCommand, tag, tmp) : userCommand}`
   const taggedCommand = `: 'vx-${tag}'; ${inTmp}`
 
   const baselines = canonicalBaselines(args)
@@ -517,7 +544,7 @@ async function wrapIn(
   if (bridged) {
     hostBridges.set(tag, { ports, reach, procs: [] })
     writeFileSync(portDialScript(tag), portDialScriptText())
-    later = watchReached(tag, portsDown(reach))
+    later = watchReached(tag, await portsDown(reach))
   }
   const grouped =
     process.platform === 'linux'
@@ -567,12 +594,17 @@ async function wrapIn(
       throw err
     }
   }
-  const viewed =
+  const viewed: ReadViews =
     process.platform === 'linux'
       ? await readViews(
           allowRead,
-          [...filesystem.allowWrite, ...filesystem.denyRead, ...(filesystem.denyWrite ?? [])],
-          baselines.cwd,
+          {
+            writes: filesystem.allowWrite,
+            masks: [...filesystem.denyRead, ...(args.config.rootWrite?.walls ?? [])],
+            laidOver: linkedWriteBinds(args.config.linkedWrites).map(([, at]) => at),
+            entries: args.config.globEntries ?? [],
+            cwd: baselines.cwd,
+          },
           tag,
           links,
         )
@@ -659,20 +691,28 @@ async function wrapIn(
   // over it, and a grant spelled through it failed the task.
   const crossing = new Set(links.filter(([, at]) => leavesTop(at)).map(([, at]) => at))
   const bound = new Set(allowRead.filter((r) => !crossing.has(r)))
+  const linkedWrites = linkedWriteBinds(args.config.linkedWrites)
+  const boundAt = new Set(linkedWrites.map(([, at]) => at))
   const laid = links.filter(
-    ([, at], i) => !bound.has(at) && links.findIndex(([, a]) => a === at) === i,
+    ([, at], i) => !bound.has(at) && !boundAt.has(at) && links.findIndex(([, a]) => a === at) === i,
   )
+  // A mount below a link laid here (`write: ['dist/client/']` over `dist ->
+  // build`) made `dist` a folder, and bwrap refused the link over it. The
+  // link leads to the same mount at its real path.
+  const throughLaid = ([, at]: readonly [string, string]): boolean =>
+    laid.some(([, l]) => l !== at && atOrUnder(at, l))
+  const writesLaid = linkedWrites.filter((w) => !throughLaid(w))
   let rooted = wrapped
   let unmasked: string[] = []
   if (process.platform === 'linux' && args.config.rootWrite !== undefined) {
     try {
       ;({ wrapped: rooted, unmasked } = withRootWalls(wrapped, args.config.rootWrite, allowRead, {
         tag,
-        mounts: [...viewed.views.map(([, at]) => at), ...(args.config.globEntries ?? [])],
+        mounts: [...viewed.views.map((v) => v.at), ...(args.config.globEntries ?? [])],
         links: [
           ...laid.map(([, at]) => at),
           ...(args.config.linkedWrites ?? []).map((l) => l.link),
-        ],
+        ].filter((l) => !viewed.views.some((v) => atOrUnder(l, v.at))),
       }))
     } catch (err) {
       releaseBridges(tag)
@@ -687,7 +727,7 @@ async function wrapIn(
     )
     wrapped =
       (gitGranted ? 'GIT_DISCOVERY_ACROSS_FILESYSTEM=${GIT_DISCOVERY_ACROSS_FILESYSTEM-1} ' : '') +
-      `exec ${readOnlyMasks(withEntries(withCwd(withPunchedLinks(withLinkedWrites(rooted, linkedWriteBinds(args.config.linkedWrites)), laid), cwdDenied ? baselines.cwd : undefined), args.config.globEntries), scratch, args.config.rootWrite?.root)}`
+      `exec ${readOnlyMasks(withEntries(withCwd(withPunchedLinks(withLinkedWrites(rooted, writesLaid), laid), cwdDenied ? baselines.cwd : undefined), args.config.globEntries), scratch, args.config.rootWrite?.root)}`
   }
   // As root, bwrap lays read-only covers in the task's /proc (/proc/irq,
   // /proc/bus), and the kernel mounts no second /proc for the runtime's inner
@@ -709,7 +749,13 @@ async function wrapIn(
     spawnHostBridges(tag)
     if (ports.length > 0) await hostBridgesListen(ports, tag)
   }
-  wrapped = withReadViews(wrapped, viewed.views)
+  try {
+    wrapped = withReadViews(wrapped, viewed.views)
+  } catch (err) {
+    releaseBridges(tag)
+    afterCommand(SandboxManager)
+    throw err
+  }
   if (process.platform === 'linux') wrapped = withFolderModes(wrapped)
   const staged = stagedOutputs(wrapped, {
     cwd: baselines.cwd,
@@ -1359,8 +1405,12 @@ async function attemptDenials(
           baselines.denyRead.filter((d) => statOrAbsent(d)?.isDirectory() === true),
           failed,
           laidLinks(args.config),
+          args.config.rootWrite,
+          scratch,
         )
       : []
+  const inGit = (p: string): boolean =>
+    gitDataDirsOf(args.keyRoot ?? args.baseDenyRead[0]).some((d) => atOrUnder(p, d))
   const linuxViolations: SandboxViolation[] =
     process.platform === 'linux'
       ? [
@@ -1375,13 +1425,18 @@ async function attemptDenials(
           ...refused,
           ...refusedConnections(records.map((v) => v.line)),
           // A refusal already named above (a widened folder's) keeps its own line.
-          ...(failed
+          ...(failed || refused.some((v) => v.kept === true && !inGit(v.path!))
             ? keptReadOnly(
                 writeRecords,
                 prepared.wrap.kept,
                 args.cwd,
-                refused.flatMap((v) => (v.target === undefined ? [] : [v.target])),
-                args.config.rootWrite?.walls,
+                refused.flatMap((v) =>
+                  v.target === undefined || v.kept === true ? [] : [v.target],
+                ),
+                [
+                  ...(args.config.rootWrite?.walls ?? []),
+                  ...refused.flatMap((v) => (v.kept === true ? [v.path!] : [])),
+                ],
                 args.config.gitConfig === true,
               )
             : []),
@@ -1398,16 +1453,15 @@ async function attemptDenials(
       : []
   // A note never breaks a run.
   const othersRead = prepared.othersTraced
-    ? await othersOutputReadsNote(trace, args, prepared.startedAt).catch(() => undefined)
+    ? await othersOutputReadsNote(trace, args, prepared.startedAt, failed).catch(() => undefined)
     : undefined
   let unkeyedRead: SandboxViolation | undefined
   try {
     unkeyedRead = prepared.othersTraced ? unkeyedReadsNote(trace, args) : undefined
   } catch {}
-  let uncoveredRead: SandboxViolation | undefined
-  try {
-    uncoveredRead = prepared.othersTraced ? uncoveredReadsNote(trace, args) : undefined
-  } catch {}
+  const uncoveredRead = prepared.othersTraced
+    ? await uncoveredReadsNote(trace, args).catch(() => undefined)
+    : undefined
   if (straceLog) {
     // Listed until the unlink lands, as the run lock's taking (item 868).
     await unlink(straceLog).catch(() => undefined)

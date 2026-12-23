@@ -71,7 +71,9 @@ export function unlinkOnExit(file: string): void {
  * that names it outright still reaches it.
  */
 export function taskTmpdir(tag: string): string {
-  return path.join(taskTmpRoot(), `vx-task-${process.pid}-${tag}`)
+  // Short: Linux gives a socket's whole path 107 characters, and Go, pytest
+  // and Python put a test's name in the folders below.
+  return path.join(taskTmpRoot(), tag.slice(0, 8))
 }
 
 /**
@@ -89,7 +91,7 @@ export function argsProfileFile(tag: string): string {
  * whole temp dir writable into every task, so a task listed and read what
  * a concurrent one kept in its TMPDIR, or replaced its port bridge's
  * socket (L-10). With no variable naming a temp dir it is this user's own
- * `/tmp/vx-tasks-<uid>`: `/tmp/claude` is one directory for every user,
+ * `/tmp/vx-<uid>`: `/tmp/claude` is one directory for every user,
  * made 0755 by the first, and a second user's every sandboxed task was
  * refused on the first one's `vx-tasks`, which it could not remove.
  */
@@ -97,7 +99,7 @@ export function taskTmpRoot(): string {
   const named = process.env['CLAUDE_CODE_TMPDIR'] ?? process.env['CLAUDE_TMPDIR']
   if (named !== undefined && named !== '') return path.join(named, 'vx-tasks')
   const uid = process.getuid?.()
-  return uid === undefined ? '/tmp/vx-tasks' : `/tmp/vx-tasks-${uid}`
+  return uid === undefined ? '/tmp/vx-tasks' : `/tmp/vx-${uid}`
 }
 
 /**
@@ -136,6 +138,29 @@ export function ownTaskTmpRoot(): string {
 export function trackTaskTmpdir(dir: string): void {
   liveTaskTmpdirs.add(dir)
   hookExit()
+}
+
+/**
+ * Where the folders a task is shown in place of its own are built
+ * (`readViews`, `wallViews`): outside the workspace, where a root's own
+ * vitest, jest or eslint found the copies and ran them as tests. In the
+ * root no sandboxed task can read, removed with the task's bridges.
+ */
+export function viewStage(tag: string): string {
+  const stage = viewStageDir(tag)
+  if (liveTaskTmpdirs.has(stage)) return stage
+  ownTaskTmpRoot()
+  mkdirSync(stage, { mode: 0o700 })
+  trackTaskTmpdir(stage)
+  return stage
+}
+
+const viewStageDir = (tag: string): string => path.join(taskTmpRoot(), `vx-view-${tag}`)
+
+export function dropViews(tag: string): void {
+  const stage = viewStageDir(tag)
+  // One that will not go stays tracked, for the exit hook.
+  if (liveTaskTmpdirs.has(stage) && removeTaskTmpdir(stage)) liveTaskTmpdirs.delete(stage)
 }
 
 /**

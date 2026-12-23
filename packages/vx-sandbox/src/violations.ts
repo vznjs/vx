@@ -6,7 +6,7 @@
 
 import { existsSync, lstatSync, readlinkSync, statSync } from 'node:fs'
 import path from 'node:path'
-import { bindableReads, bindableWrites, cutLinks } from './binds.js'
+import { bindableReads, bindableWrites, cutLinks, globDir, ignoresPath } from './binds.js'
 import { keptByName } from './deny-scan.js'
 import { sandboxHost } from '@vzn/vx'
 import type { ResolvedSandboxConfig, SandboxViolation, SandboxedRunArgs } from '@vzn/vx'
@@ -718,6 +718,53 @@ export async function parseStraceViolations(
   const laid = laidLinks(args.config)
   const real = realPathOnce(false)
   const led = ledTo(text)
+  // `cat tool/../lib/f` with `lib/` granted and `tool/` not: the kernel
+  // looks for `tool` first. The path reads as `lib/f`, granted, so the miss
+  // was dropped, and a task with a fallback saved the wrong output.
+  const inBox = [
+    ...mounted,
+    ...laid,
+    ...(args.config.globEntries ?? []).map((p) => toRealPath(p)),
+    cwd,
+  ]
+  const leftBehind = (spelled: string): string | undefined => {
+    let at = '/'
+    for (const part of spelled.split('/')) {
+      if (part === '' || part === '.') continue
+      if (part !== '..') {
+        at = real(path.join(at, part))
+        continue
+      }
+      if (
+        denyAnchors.some((a) => atOrUnder(at, a)) &&
+        !isUnderAny(at, mounted) &&
+        !inBox.some((p) => atOrUnder(p, at)) &&
+        statOrAbsent(at)?.isDirectory() === true
+      )
+        return at
+      at = path.dirname(at)
+    }
+    return undefined
+  }
+  const passedThrough = (syscall: string, rawPath: string, folder: string): void => {
+    const key = `..|${folder}`
+    if (seen.has(key)) return
+    seen.add(key)
+    out.push({
+      line: `${syscall}(${printable(rawPath)}) = -1 ENOENT  [${printable(folder)}]`,
+      timestamp: new Date(),
+      target: folder,
+      path: folder,
+      ignorable: ['read'],
+      opened: 'read',
+    })
+  }
+  for (const m of text.matchAll(/^N "(.*)"$/gm)) {
+    const rawPath = cStringPath(m[1]!)
+    if (!rawPath.includes('/../') || !existsSync(path.dirname(path.normalize(rawPath)))) continue
+    const folder = leftBehind(rawPath)
+    if (folder !== undefined) passedThrough('open', rawPath, folder)
+  }
   const all = args.cwd === baselines.cwd ? tracedCalls(text, args) : undefined
   for (const { syscall, rawPath, errno, dir, read, writes } of all ??
     deniedCalls(text, baselines.cwd, true)) {
@@ -753,6 +800,17 @@ export async function parseStraceViolations(
           `${owner}, and vx runs as root, which in the sandbox may open its own private files only`
         if (!out.some((v) => v.line === line))
           out.push({ line, timestamp: new Date(), ignorable: ['read'] })
+        continue
+      }
+    }
+    // A folder the box lacks, passed through and left again.
+    if (errno === 'ENOENT' && read !== true && via === undefined && rawPath.includes('..')) {
+      const at = path.isAbsolute(rawPath) ? rawPath : `${dir ?? baselines.cwd}/${rawPath}`
+      const passed = existsSync(writes === true ? path.dirname(abs) : abs)
+        ? leftBehind(at)
+        : undefined
+      if (passed !== undefined) {
+        passedThrough(syscall, rawPath, passed)
         continue
       }
     }
@@ -963,8 +1021,12 @@ function matchesIgnore(
   for (const which of v.ignorable) {
     const listed = ignore[which]
     if (listed === undefined) continue
+    if (which === 'read' || which === 'write') {
+      if (ignoresPath(listed)(v.path ?? v.target)) return true
+      continue
+    }
     const patterns = proxy ? listed.map(hostKey) : listed
-    const subject = which === 'read' || which === 'write' ? (v.path ?? v.target) : v.target
+    const subject = v.target
     // An entry with no port is every port, as in `allow.network`.
     const host = proxy ? subject.replace(/:\d+$/, '') : subject
     if (
@@ -1110,7 +1172,8 @@ export function refusedWritesOutside(
     // canonicalizes to `anon_inode:[eventfd]`, which names no place.
     // One that landed is a violation already (`reportableViolations`).
     if (v.path === undefined || !path.isAbsolute(v.path) || !write || reported(v)) continue
-    if (v.landed === true) continue
+    // Nor one a wall kept: no grant opens that (`keptReadOnly`).
+    if (v.landed === true || v.kept === true) continue
     if (!skip.some((s) => atOrUnder(v.path!, s))) paths.add(v.path)
   }
   // `mkdir -p ~/.cache/tool` is refused at each directory on its way;
@@ -1276,9 +1339,11 @@ const PROXY_DENY_RE = /^deny network-outbound (\S+) \([^)]*\)$/
  * left a refusal the task named in its report.
  */
 function hostKey(target: string): string {
-  const colon = target.lastIndexOf(':')
-  const host = colon === -1 ? target : target.slice(0, colon)
-  return host.toLowerCase().replace(/\.$/, '') + (colon === -1 ? '' : target.slice(colon))
+  // A record holds an IPv6 address bare; a list names it in brackets.
+  return target
+    .toLowerCase()
+    .replace(/^\[([^\]]*)\]/, '$1')
+    .replace(/\.(?=:\d+$|$)/, '')
 }
 
 /**
@@ -1445,7 +1510,7 @@ function keptLines(
           keptLine(
             walled,
             cwd,
-            'under `allow.writeRoot`, as it keeps `.git`, `.vx` and the other projects there',
+            'under `allow.writeRoot`, as it keeps `.git`, `.vx`, the other projects and anything new beside them',
           ),
         ]),
     ...(rest.length === 0
@@ -1577,8 +1642,30 @@ export function refusedWrites(
   failed = false,
   /** The links a grant names, laid as they are (`laidLinks`). */
   laid: ReadonlySet<string> = new Set(),
+  /** `allow.writeRoot`'s root and walls: a write under a wall is refused, whatever binds the root. */
+  rootWrite?: { readonly root: string; readonly walls: readonly string[] },
+  /** The globs of `scratch` no bind holds: the mask over their folder takes any write (`readOnlyMasks`). */
+  unheld: readonly string[] = [],
 ): SandboxViolation[] {
   const real = realPathOnce()
+  // Above a wall the root is shown read-only, but for what was there.
+  const aboveWalls = new Set<string>()
+  for (const w of rootWrite?.walls ?? [])
+    for (let d = path.dirname(w); d !== rootWrite!.root && !aboveWalls.has(d); d = path.dirname(d))
+      aboveWalls.add(d)
+  const newAboveWalls = (abs: string): boolean => {
+    if (aboveWalls.size === 0) return false
+    let at = abs
+    for (let up = path.dirname(at); up !== at; at = up, up = path.dirname(at))
+      if (aboveWalls.has(up)) return !aboveWalls.has(at) && !exists(at)
+    return false
+  }
+  // A file outside the project beside what `../out/*.js` names fell in
+  // that folder's scratch, and was gone under a green run.
+  const maskOf = (p: string): string | undefined =>
+    denies.filter((d) => atOrUnder(p, d)).sort((a, b) => b.length - a.length)[0]
+  const unheldDirs = unheld.map((g) => real(globDir(g)))
+  const open = new Set(unheldDirs.flatMap((d) => maskOf(d) ?? []))
   const binds = new Set(writable.map((w) => real(absolutize(w))))
   const granted = new Set((widened?.granted ?? []).map((w) => real(absolutize(w))))
   const globs = writeGlobsOf(scratch)
@@ -1608,7 +1695,19 @@ export function refusedWrites(
   // a temp directory goes when the task removes it, an output never
   // does, and `out.log` under a `*.log` no bind held vanished with the
   // sandbox under a green run.
-  const left = new Map<string, { syscall: string; raw: string }>()
+  const left = new Map<string, { syscall: string; raw: string; uncovered: boolean }>()
+  const drop = (
+    syscall: string,
+    abs: string,
+    raw: string,
+    moveSource: boolean,
+    uncovered: boolean,
+  ): void => {
+    if (/^(?:unlink|rmdir)/.test(syscall)) left.delete(abs)
+    else if (moveSource && syscall.startsWith('rename')) {
+      for (const p of left.keys()) if (atOrUnder(p, abs)) left.delete(p)
+    } else if (!moveSource) left.set(abs, { syscall, raw, uncovered })
+  }
   // The paths a record changes the timestamps of. `touch` opens its file
   // for writing first and, refused, sets the times by path: GNU without
   // `-c` (`O_CREAT`), uutils even with it (Ubuntu 26.04's touch, CI's
@@ -1638,6 +1737,20 @@ export function refusedWrites(
   const mounted = new Set([...binds, ...readable.map((r) => real(absolutize(r)))])
   const links = new Map<string, string | null>()
   const shown = new Set(readable.map((r) => real(absolutize(r))))
+  // An uncovered write outside the project that landed in an open mask, but
+  // for a folder on the way to what a glob names.
+  const gone = (syscall: string, abs: string): boolean =>
+    open.size > 0 &&
+    (cwdReal === undefined || !atOrUnder(abs, cwdReal)) &&
+    open.has(maskOf(abs) ?? '') &&
+    !isUnderAny(abs, shown) &&
+    !(
+      syscall.startsWith('mkdir') &&
+      (unheldDirs.some((d) => atOrUnder(d, abs)) ||
+        unheld.some((g) => holdsMatchUnder(abs, g)) ||
+        inSandbox(abs, binds, readable) ||
+        (cwdReal !== undefined && atOrUnder(cwdReal, abs)))
+    )
   for (const record of records) {
     const m = /^deny (\S+) (\/.*)$/s.exec(record)
     if (m === null) continue
@@ -1656,7 +1769,10 @@ export function refusedWrites(
     const abs = NAME_SYSCALL.test(syscall)
       ? path.join(real(path.dirname(raw)), path.basename(raw))
       : real(raw)
-    const bound = heldBy(abs, binds, denies)
+    const walledOff =
+      rootWrite !== undefined &&
+      (rootWrite.walls.some((w) => atOrUnder(abs, w)) || newAboveWalls(abs))
+    const bound = !walledOff && heldBy(abs, binds, denies)
     // Written through a link the sandbox lacks: `dist -> build` at the
     // project root, `build/` granted. The write met ENOENT, and judged by
     // where it lands, granted, it failed the task with no line.
@@ -1674,9 +1790,12 @@ export function refusedWrites(
           }
     if (underGlob(abs, globs) && hid === undefined) {
       if (bound || OPEN_EITHER.test(syscall)) continue
-      if (/^(?:unlink|rmdir)/.test(syscall) || (moveSource && syscall.startsWith('rename')))
-        left.delete(abs)
-      else if (!(moveSource && syscall.startsWith('link'))) left.set(abs, { syscall, raw })
+      drop(syscall, abs, raw, moveSource, false)
+      continue
+    }
+    if (!bound && hid === undefined && gone(syscall, abs)) {
+      if (!TIMES.test(syscall) && !OPEN_EITHER.test(syscall))
+        drop(syscall, abs, raw, moveSource, true)
       continue
     }
     // A directory a write glob may still match beneath is the way to its
@@ -1690,6 +1809,9 @@ export function refusedWrites(
     // the bind: `mkdir -p node_modules/.cache/tool` under a grant of
     // `node_modules/.cache/` met EEXIST on `node_modules`, wrote nothing,
     // and the attempt failed a clean task (2026-10-03).
+    // So does a wall, and what lies above one.
+    if (syscall.startsWith('mkdir') && (aboveWalls.has(abs) || rootWrite?.walls.includes(abs)))
+      continue
     // So does one a read grant shows, or holds: `mkdir -p src` under
     // `read: ['src']` failed a clean task the same way (X-82).
     if (!bound && syscall.startsWith('mkdir') && inSandbox(abs, binds, readable)) continue
@@ -1748,6 +1870,7 @@ export function refusedWrites(
       path: abs,
       ignorable: ['write'],
       ...(bound && hid === undefined ? { landed: true as const } : {}),
+      ...(walledOff ? { kept: true as const } : {}),
       ...viaLink,
       // A link's source is read, and named for a read while it is there
       // (`sandboxFix`): its bytes reach the output with no open.
@@ -1769,10 +1892,11 @@ export function refusedWrites(
         : {}),
     })
   }
-  for (const [abs, { syscall, raw }] of left) {
+  for (const [abs, { syscall, raw, uncovered }] of left) {
     if (seen.has(`${syscall}|${abs}|`)) continue
     out.push({
-      line: `${syscall}(${raw}) = ${SCRATCH_LOST}  [${abs}]`,
+      ...(uncovered ? { landed: true as const } : {}),
+      line: `${syscall}(${raw}) = ${uncovered ? 'a write no grant covers' : SCRATCH_LOST}  [${abs}]`,
       timestamp: new Date(),
       target: abs,
       path: abs,

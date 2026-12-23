@@ -25,6 +25,7 @@ const {
   grantAlternatives,
   isMountableLiteral,
   wildcardAt,
+  namedHead,
   namedPath,
   toRealPath,
   homeSpelling,
@@ -319,6 +320,15 @@ export function resolveSandboxConfig(
   root = projectDir,
 ): ResolvedSandboxConfig {
   const resolve = (p: string): string => {
+    // `app/\[id\]/` names a folder a clean checkout may lack: scanned for as
+    // a pattern, it matched nothing and was never made. Linked away, it is
+    // judged where it leads, as any name is.
+    const named = process.platform === 'linux' && wildcardAt(p) !== -1 ? namedPath(p) : undefined
+    if (named !== undefined) {
+      const real = resolve(named)
+      const head = namedHead(real)
+      return head + real.slice(head.length).replace(/[[\]]/g, '\\$&')
+    }
     if (p.startsWith('~')) return toRealPath(path.join(os.homedir(), p.slice(1)))
     if (path.isAbsolute(p)) return toRealPath(p)
     return toRealPath(path.resolve(projectDir, p))
@@ -348,7 +358,9 @@ export function resolveSandboxConfig(
         // than itself: its folder, the project, was bound writable.
         const named = resolve(p)
         const real = lstatOrAbsent(named)?.isSymbolicLink() === true ? throughLinks(named) : named
-        assertWriteStaysHome(p, real, projectDir, walls)
+        if (process.platform === 'linux')
+          assertWriteStaysHome(namedPath(p) ?? p, namedPath(real) ?? real, projectDir, walls)
+        else assertWriteStaysHome(p, real, projectDir, walls)
         const link = linkSpelling(p, real, projectDir, root)
         // A grant naming a link to a file lays the link, as a read grant does.
         const file =
@@ -372,6 +384,19 @@ export function resolveSandboxConfig(
       foldersOnly,
     ),
   }
+  // A link a pattern matched is laid as the link beside its target, as one
+  // granted by name is: bound alone, it was a second file with that text.
+  if (process.platform === 'linux')
+    r.allowRead = [
+      ...new Set(
+        r.allowRead.map((p) => {
+          if (!atOrUnder(p, projectDir) || lstatOrAbsent(p)?.isSymbolicLink() !== true) return p
+          for (const l of readLinkSpellings(path.relative(projectDir, p), projectDir, false, root))
+            if (!linkedReads.some((o) => o.at === l.at)) linkedReads.push(l)
+          return toRealPath(p)
+        }),
+      ),
+    ]
   for (const g of foldersOnly) writeGlobGivesFolders(g, projectDir)
   if (pending.length > 0) r.pendingWrites = pending
   if (globs.length > 0) r.writeGlobs = globs
@@ -521,7 +546,8 @@ function expandGrants(
     const dir = m[1]!
     // A file `<d>/**` holds nothing to read: `config/**` over the file
     // `config` gave it, which inputs `config/**` do not key.
-    if (read && isMountableLiteral(dir) && statOrAbsent(dir)?.isDirectory() === false) return []
+    const file = read ? namedPath(dir) : undefined
+    if (file !== undefined && statOrAbsent(file)?.isDirectory() === false) return []
     if (process.platform === 'linux' || isMountableLiteral(dir)) return [{ p: dir, whole: true }]
     const named = namedPath(dir)
     const keep =
@@ -546,8 +572,9 @@ function expandGrants(
   }
   const out: string[] = []
   for (const { p, whole } of collapsed) {
-    if (isMountableLiteral(p)) {
-      out.push(p)
+    const named = namedPath(p)
+    if (named !== undefined) {
+      out.push(named)
       continue
     }
     // A collapsed `<d>/**` keeps its `/**` for the judges downstream
@@ -575,18 +602,12 @@ function expandGrants(
       // A hit that IS a wall, or lies inside one, was matched, not named:
       // `read: ['*']` in a root project bound `.git` and `.vx`, and
       // `packages/*` a nested project its key excludes (B-1). A grant that
-      // names a wall literally never reaches this loop and stays, and one
-      // spelled with escaped brackets names it as surely.
-      if (namedPath(p) === undefined && walls.some((w) => atOrUnder(real, w))) continue
+      // names a wall never reaches this loop and stays.
+      if (walls.some((w) => atOrUnder(real, w))) continue
       // A write hit that HOLDS a wall would bind it writable: `.*` in a root
       // project matched `.vx`, which holds the cache. A read hit is punched
       // around it instead (`punchWalls`).
-      if (
-        unmatched !== undefined &&
-        namedPath(p) === undefined &&
-        walls.some((w) => atOrUnder(w, real))
-      )
-        continue
+      if (unmatched !== undefined && walls.some((w) => atOrUnder(w, real))) continue
       // A file `<glob>/**` holds nothing to read (`collapsed` above).
       if (whole && read && !isDir(abs)) continue
       hits++
@@ -595,7 +616,7 @@ function expandGrants(
       // what is inside, as seatbelt's exact regex does. Bound, the hit was
       // the whole folder, and `inputs: ['src/*']` beside it keyed none of
       // what the task read there. `src/**` names the contents.
-      if (!whole && namedPath(p) === undefined && isDir(abs)) {
+      if (!whole && isDir(abs)) {
         entries?.push(abs)
         folders++
         continue

@@ -2591,6 +2591,7 @@ export interface SandboxedNode {
 export interface SandboxedRunArgs {
   command: string
   cwd: string
+  readonly envDefine?: Readonly<Record<string, string>>
   env: NodeJS.ProcessEnv
   forwardArgs?: readonly string[] | undefined
   onStdout?: (chunk: string) => void

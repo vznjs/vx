@@ -18,7 +18,7 @@ import { initSandbox, probeSandbox, resetSandbox } from '@vzn/vx-sandbox/testing
 import { pendingWriteGrants, resolveSandboxConfig } from '@vzn/vx-sandbox/testing'
 import { runSandboxed } from '@vzn/vx-sandbox/testing'
 import type { SandboxViolation } from '../src/exec/index.js'
-import { bindableWrites, buildCustomConfig, scratchWrites } from '@vzn/vx-sandbox/testing'
+import { buildCustomConfig, scratchWrites } from '@vzn/vx-sandbox/testing'
 import {
   deniedCalls,
   parseStraceViolations,
@@ -27,6 +27,7 @@ import {
   reportableViolations,
 } from '@vzn/vx-sandbox/testing'
 import { type RunSummary } from '../src/orchestrator/index.js'
+import { makeBox } from './helpers/box.js'
 import { run } from './helpers/orchestrator.js'
 import { vx } from './helpers/vx.js'
 // SRT's own strip and glob compiler: what a macOS grant covers is its answer.
@@ -41,6 +42,7 @@ import {
   expectOk,
   collectingLogger,
   makeWorkspace,
+  taskRoot,
 } from './helpers/sandbox-fixture.js'
 
 const available = await sandboxAvailable('sandbox-runtime tests')
@@ -1619,7 +1621,7 @@ describe.skipIf(!available)("a task's temp directory is its own", () => {
         } as never
         expect((await run({ cwd: root, tasks: ['w'], log })).outcomes[0]?.status).toBe('success')
         const used = (await readFile(path.join(dir, 'tmpdir.txt'), 'utf8')).trim()
-        expect(used).toContain('vx-task-')
+        expect(path.dirname(used)).toBe(taskRoot())
         expect(existsSync(used)).toBe(false)
         out.length = 0
         expect((await run({ cwd: root, tasks: ['r'], log })).outcomes[0]?.status).toBe('success')
@@ -1738,33 +1740,28 @@ describe('resolveSandboxConfig', () => {
     },
   )
 
-  // SRT drops every Linux write path holding a bracket, so the grant
-  // bound nothing and the task's write read only "a write no grant covers"
-  // beside the grant that named it.
+  // SRT drops every Linux write path it reads as a glob: a grant of
+  // `out/[id]/` bound nothing, and the write failed beside the grant that
+  // named it. vx binds it itself, there or made for the task.
   it.skipIf(process.platform !== 'linux')(
-    'says so when a write path holds a bracket, and names the directory above it',
+    'a write grant whose name holds a bracket, a star or a question mark is bound',
     async () => {
-      const root = realpathSync(await mkdtemp(path.join(os.tmpdir(), 'vx-sbx-bracket-')))
-      await mkdir(path.join(root, 'out', '[id]'), { recursive: true })
-      const said: string[] = []
-      const spy = spyOn(process.stderr, 'write').mockImplementation((chunk: unknown) => {
-        said.push(String(chunk))
-        return true
-      })
+      const box = await makeBox({ 'out/[id]/old': 'o', 's*r/q?/old': 'o' })
       try {
-        await mkdir(path.join(root, 'dist'))
-        judged({ allow: { read: ['.'], write: ['out/\\[id\\]/', 'dist/'] } }, root)
-        // Out of the binds, so the read grants keep the directory and the
-        // refused write is judged against no grant.
-        expect(bindableWrites([`${root}/out/[id]`, `${root}/dist`])).toEqual([`${root}/dist`])
-        expect(said.filter((l) => l.includes('holds a bracket'))).toEqual([
-          `[vx] sandbox: the write grant ${root}/out/[id] holds a bracket, and the Linux ` +
-            `sandbox mounts no write path that does, so a write under it is refused. Grant ` +
-            `the directory above it instead: ${root}/out/\n`,
+        const r = await box.task(
+          'echo a > "out/[id]/f" && echo b > "new/[slug]/f" && echo c > "s*r/q?/f"',
+          {
+            write: ['out/\\[id\\]/', 'new/\\[slug\\]/', 's\\*r/q\\?/'],
+          },
+        )
+        expect([r.status, r.lines]).toEqual(['success', []])
+        expect(['out/[id]/f', 'new/[slug]/f', 's*r/q?/f'].map((f) => box.read(f))).toEqual([
+          'a\n',
+          'b\n',
+          'c\n',
         ])
       } finally {
-        spy.mockRestore()
-        await rm(root, { recursive: true, force: true })
+        await rm(box.root, { recursive: true, force: true })
       }
     },
   )
@@ -2437,8 +2434,8 @@ describe('parseStraceViolations (the deny anchor and the dedup key)', () => {
       const ws = path.join(dir, 'ws')
       await mkdir(ws, { recursive: true })
       const log = path.join(dir, 'trace.log')
-      const grant = `${ws}/out*dir`
-      await writeFile(log, at(`${grant}/x`))
+      const grant = `${ws}/out\\dir`
+      await writeFile(log, at(`${ws}/out\\\\dir/x`))
       const produced = await parseStraceViolations(
         log,
         { command: 'x', cwd: ws, env: {}, config: { allowRead: [], allowWrite: [grant] } } as never,
