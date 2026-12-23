@@ -6610,6 +6610,7 @@
             ],
             "network": [
               "api.github.com",
+              "127.0.0.2:443",
               "*.actions.githubusercontent.com",
               "fulcio.sigstore.dev",
               "rekor.sigstore.dev",
@@ -6652,6 +6653,7 @@
             ],
             "network": [
               "api.github.com",
+              "127.0.0.2:443",
               "uploads.github.com"
             ],
             "machLookup": [
@@ -6854,6 +6856,7 @@
             ],
             "network": [
               "api.github.com",
+              "127.0.0.2:443",
               "*.actions.githubusercontent.com",
               "fulcio.sigstore.dev",
               "rekor.sigstore.dev",
@@ -6897,6 +6900,7 @@
             ],
             "network": [
               "api.github.com",
+              "127.0.0.2:443",
               "uploads.github.com"
             ],
             "machLookup": [
@@ -6981,7 +6985,8 @@
               "../../.git"
             ],
             "network": [
-              "api.github.com"
+              "api.github.com",
+              "127.0.0.2:443"
             ]
           }
         }
