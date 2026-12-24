@@ -2196,3 +2196,69 @@ it(
   },
   TIMEOUT,
 )
+
+// Read through the link, the page seemed there: each run laid git's for the first
+// task, took it away again and saved neither. A clean checkout holds it there too.
+it(
+  'overlapping outputs: a task is saved beside a committed folder that is now a link',
+  async () => {
+    const root = await additive({ prefix: 'vx-overlap-link-' })
+    const app = await addProject(root, 'app', {
+      files: { a: '1', b: 'folder' },
+      config: `const task = (command, file, dependsOn = []) => ({ dependsOn, cache: true,
+          exec: { command }, inputs: { files: [file] }, outputs: { files: ['dist/**'] } })
+        export default { tasks: {
+          docs: task('mkdir -p dist/v2; cat a > dist/v2/a; echo same > dist/v2/page', 'a'),
+          stamp: task('rm -rf dist/by; if [ $(cat b) = folder ]; then mkdir dist/by; ' +
+            'echo same > dist/by/page; else ln -s v2 dist/by; fi', 'b', ['docs']) } }`,
+    })
+    const built = async (): Promise<string[]> =>
+      (await run({ cwd: root, tasks: ['app#stamp'], log: silent })).outcomes.map((o) => o.status)
+    try {
+      await built()
+      gitInitCommit(root)
+      await writeFile(path.join(app, 'b'), 'link')
+      await built()
+      await writeFile(path.join(app, 'a'), '2')
+      for (let i = 0; i < 2; i++) await built()
+      // The second removes that page, which no hit does.
+      expect(await built()).toEqual(['cache-hit', 'success'])
+      expect(readFileSync(path.join(app, 'dist/by/a'), 'utf8')).toBe('2')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+  TIMEOUT,
+)
+
+// Its entry holds what a clean checkout's does.
+it(
+  'overlapping outputs: a page its task no longer writes comes back from behind a link',
+  async () => {
+    const root = await additive({ prefix: 'vx-overlap-own-link-' })
+    const app = await addProject(root, 'app', {
+      files: { a: 'folder' },
+      config: `const task = (command, files, dependsOn = []) => ({ dependsOn, cache: true,
+          exec: { command }, inputs: { files }, outputs: { files: ['dist/**'] } })
+        export default { tasks: {
+          docs: task('mkdir -p dist/v2; echo same > dist/v2/page; case $(cat a) in folder) mkdir -p dist/by; ' +
+            'echo same > dist/by/page;; link) rm -rf dist/by; ln -s v2 dist/by;; esac', ['a']),
+          stamp: task('echo s > dist/stamp', [], ['docs']) } }`,
+    })
+    const built = async (): Promise<string[]> =>
+      (await run({ cwd: root, tasks: ['app#stamp'], log: silent })).outcomes.map((o) => o.status)
+    try {
+      await built()
+      gitInitCommit(root)
+      await writeFile(path.join(app, 'a'), 'link')
+      await built()
+      await writeFile(path.join(app, 'a'), 'neither')
+      await built()
+      expect(await built()).toEqual(['cache-hit', 'cache-hit'])
+      expect(readdirSync(path.join(app, 'dist/by'))).toEqual(['page'])
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+  TIMEOUT,
+)

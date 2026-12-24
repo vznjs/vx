@@ -282,6 +282,11 @@ export class OutputGuard {
   private readonly putBack = new Set<string>()
   /** The ones of them the last pass removed: keyed so, one more removal is saved. */
   private readonly removedBefore = new Set<string>()
+  /**
+   * Committed files behind a link as the command was due, in a folder tasks share:
+   * no one deleted them, and git's version stays, as in a clean checkout.
+   */
+  private readonly behindLink = new Set<string>()
   /** The ones of `moved` that are staged: the command may have done it. */
   private staged: ReadonlySet<string> = new Set()
   private deleted: string | undefined
@@ -1034,8 +1039,10 @@ export class OutputGuard {
     const root = run.workspaceRoot
     const seen = new Map<string, boolean>()
     const inWay = new Set<string>()
+    const shared = (node.addsToOutputsOf?.length ?? 0) + (node.outputsAddedToBy?.length ?? 0) > 0
     for (const abs of held.keys()) {
       if (!wayBlocked(root, abs, seen)) continue
+      if (shared) this.behindLink.add(abs)
       let dir = path.dirname(abs)
       while (wayBlocked(root, dir, seen)) dir = path.dirname(dir)
       inWay.add(dir)
@@ -1106,7 +1113,9 @@ export class OutputGuard {
           const before = removedLast(root, taskId, abs)
           if (before) this.removedBefore.add(abs)
           const whole =
-            this.policy.keepOutputs || (inWiped(abs) ? beside || keepsFolder(abs, oid) : before)
+            this.policy.keepOutputs ||
+            this.behindLink.has(abs) ||
+            (inWiped(abs) ? beside || keepsFolder(abs, oid) : before)
           ;(whole ? this.putBack : this.gone).add(abs)
         }
     }
