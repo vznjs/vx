@@ -516,3 +516,25 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a page deleted with the record that names it is made again',
+  async () => {
+    await setUp(
+      `{ build: ${task('js', "inputs: { files: ['src/**'] },").replaceAll('.rec-', 'dist/.rec-').replace(', clean: false', '')} }`,
+    )
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    await run()
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'dist')
+    await src('one', 'v2')
+    await run()
+    await unlink(path.join(app, 'dist/two.js'))
+    await unlink(path.join(app, 'dist/.rec-js'))
+    for (let i = 0; i < 2; i++) {
+      await run()
+      expect([dist(), holds('one.js')]).toEqual([['.rec-js', 'one.js', 'two.js'], 'v2'])
+    }
+  },
+  TIMEOUT,
+)

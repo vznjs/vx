@@ -1340,6 +1340,13 @@ function goneStarts(args: ComputeHashArgs): ReadonlyMap<string, string> | undefi
     if (own !== undefined) held.set(abs, own)
     else if (!run.isFiltered(abs)) held.set(abs, oid)
   }
+  // A tool's record laid without a page it names has the tool leave that page
+  // out. With neither it starts from nothing for what is gone, and writes both.
+  if (
+    !shared &&
+    [...(mine?.keys() ?? [])].some((abs) => !held.has(abs) && heldStat(abs) === undefined)
+  )
+    for (const [abs, oid] of held) if (!keepsFolder(abs, oid)) held.delete(abs)
   return held.size > 0 ? held : undefined
 }
 
