@@ -487,7 +487,8 @@ add` under a clean filter (`core.autocrlf=true`, a `text` rule)
     `outputs: ['dist/**']`): followed, each build re-keyed its own task,
     which was saved only once its output stood (2026-12-12).
     A directory those outputs fill only in part keys its other files, and
-    keys as unbuilt while it holds none. An `inputs.workspaceFiles` link has no boundary and
+    keys as unbuilt while it holds none. Outputs at the root
+    (`workspaceFiles`) count the same. An `inputs.workspaceFiles` link has no boundary and
     is followed anywhere, a root task's included (a root `README.md` linked
     into a member). Retargeting a link
     changes the key, to equal bytes too; an edit behind it changes the

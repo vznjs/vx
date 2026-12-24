@@ -24,7 +24,9 @@ import {
   braceAlternatives,
   isLiteralPattern,
   normalizeGlob,
+  outputExcluded,
   outputMatcher,
+  takenElsewhere,
   relPosix,
   splitNegations,
   staticPrefix,
@@ -530,7 +532,7 @@ function outputsHere(bounds: LinkBounds): readonly OutputList[] {
       const { positive, negative } = splitNegations(files)
       const trees = anyTaskGlob(asTrees(positive))
       out.push({
-        matches: outputMatcher(files),
+        matches: ownMatcher(files, dir),
         trees: (rel) => trees(`${rel}/\0`),
         positive,
         negative,
@@ -594,6 +596,7 @@ function keyedWhole(bounds: LinkBounds, real: string, spelled: string): boolean 
   const owner = ownerOf(bounds.projects, real)
   if (owner !== undefined && owner.dir !== bounds.own) return false
   if (holdsProject(bounds.projects, real)) return false
+  if (mayHoldRootOutput(bounds, real)) return false
   const rels = [real, spelled]
     .filter((p) => within(bounds.own, p))
     .map((p) => relPosix(bounds.own, p))
@@ -642,6 +645,7 @@ function walkBehind(
         // `dist/a.js` under `dist/*.js`, reached through `dist -> build`.
         const own =
           ownOutput(bounds, child) ||
+          ownRootOutput(bounds, child, false) ||
           (spelled !== undefined && ownOutput(bounds, path.join(spelled, childRel)))
         if (!own && !foldedDeclares(bounds, child)) files.push(childRel)
       }
@@ -788,11 +792,64 @@ function outputSpellings(bounds: LinkBounds): readonly (readonly [string, string
 function owned(bounds: LinkBounds | undefined, p: string): boolean {
   if (bounds === undefined) return false
   const isDir = isDirAt(p)
-  if (ownOutput(bounds, p, isDir)) return true
+  if (ownOutput(bounds, p, isDir) || ownRootOutput(bounds, p, isDir)) return true
   return outputSpellings(bounds).some(
     ([real, spelled]) =>
       within(real, p) && ownOutput(bounds, path.join(spelled, path.relative(real, p)), isDir),
   )
+}
+
+/**
+ * What output globs over `base` name, less a file another repository keeps in
+ * git, which vx never takes for an output: an input behind a link.
+ */
+function ownMatcher(files: readonly string[], base: string): (rel: string) => boolean {
+  const matches = outputMatcher(files)
+  const taken = takenElsewhere(files, base)
+  return taken === undefined ? matches : (rel) => matches(rel) && !taken(rel)
+}
+
+interface RootOutputs {
+  /** The workspace root, resolved. */
+  readonly root: string
+  readonly matches: (rel: string) => boolean
+  readonly trees: (rel: string) => boolean
+  readonly positive: readonly string[]
+  readonly negative: readonly string[]
+}
+
+const rootOutputsOf = new WeakMap<LinkBounds, RootOutputs | null>()
+
+/** The task's own `outputs.workspaceFiles`, read once for a link: asked of each file behind it. */
+function rootOutputs(bounds: LinkBounds): RootOutputs | null {
+  let own = rootOutputsOf.get(bounds)
+  if (own !== undefined) return own
+  const files = bounds.run.task(bounds.taskId)?.config.outputs?.workspaceFiles ?? []
+  if (files.length === 0) own = null
+  else {
+    const { positive, negative } = splitNegations(files)
+    const tree = anyTaskGlob(asTrees(positive))
+    const root = realOr(bounds.root)
+    const never = outputExcluded(files, 'workspace')
+    const matches = ownMatcher(files, root)
+    own = {
+      root,
+      matches: (rel) => matches(rel) && !never(rel),
+      trees: (rel) => tree(`${rel}/\0`),
+      positive: positive.map(normalizeGlob),
+      negative,
+    }
+  }
+  rootOutputsOf.set(bounds, own)
+  return own
+}
+
+/** Whether one of the task's own `outputs.workspaceFiles` may name a path at or under `real`. */
+function mayHoldRootOutput(bounds: LinkBounds, real: string): boolean {
+  const own = rootOutputs(bounds)
+  if (own === null || !within(own.root, real)) return false
+  const rel = relPosix(own.root, real)
+  return rel === '' || own.positive.some(reaches(rel))
 }
 
 /**
@@ -802,16 +859,11 @@ function owned(bounds: LinkBounds | undefined, p: string): boolean {
  * it twice.
  */
 function ownRootOutput(bounds: LinkBounds | undefined, real: string, isDir: boolean): boolean {
-  if (bounds === undefined) return false
-  const files = bounds.run.task(bounds.taskId)?.config.outputs?.workspaceFiles ?? []
-  if (files.length === 0) return false
-  const root = realOr(bounds.root)
-  if (real === root || !within(root, real)) return false
-  const rel = relPosix(root, real)
-  if (outputMatcher(files)(rel)) return true
-  if (!isDir) return false
-  const { positive, negative } = splitNegations(files)
-  return anyTaskGlob(asTrees(positive))(`${rel}/\0`) && !negative.some(reaches(rel))
+  const own = bounds === undefined ? null : rootOutputs(bounds)
+  if (own === null || real === own.root || !within(own.root, real)) return false
+  const rel = relPosix(own.root, real)
+  if (own.matches(rel)) return true
+  return isDir && own.trees(rel) && !own.negative.some(reaches(rel))
 }
 
 /**
