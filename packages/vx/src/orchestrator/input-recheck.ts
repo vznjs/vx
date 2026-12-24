@@ -642,6 +642,35 @@ function leftToOneLook(m: MissRun): boolean {
   return (outputLooks.get(keyedTasks) ?? 0) > OUTPUT_LOOKS
 }
 
+/**
+ * The files (real paths) the entries of the tasks below this one hold: in a
+ * folder two tasks fill, which one made a file only its entry says. One that
+ * saved none is left out.
+ */
+export function upstreamMade(args: ExecuteArgs): ReadonlySet<string> {
+  const { memo } = args.run.cache
+  const out = new Set<string>()
+  const root = toRealPath(args.run.workspaceRoot)
+  const add = (by: TaskOutcome, rows: readonly OutputFileRow[]): void => {
+    const dir = toRealPath(by.node.projectDir)
+    for (const r of rows) out.add(outputPath(r, dir, root))
+  }
+  const unread: TaskOutcome[] = []
+  for (const by of args.run.closure?.of(args.upstream) ?? expandGroupUpstream(args.upstream)) {
+    if (!isPassStatus(by.status) || by.hash === undefined) continue
+    // Its entry holds what others left there too.
+    if (by.node.config.outputs?.clean === false) continue
+    const rows = memo.stampedRowsOf?.(by.hash)
+    if (rows !== undefined) add(by, rows)
+    else if (by.status !== 'success' || by.cache?.saved === true) unread.push(by)
+  }
+  if (unread.length > 0) {
+    const read = readRows(args.run, memo, unread)
+    for (const by of unread) add(by, read.get(by.hash!) ?? [])
+  }
+  return out
+}
+
 /** The first dependency's output here that is not as its task left it. */
 export function movedUpstreamOutput(
   args: ExecuteArgs,

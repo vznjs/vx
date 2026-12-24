@@ -35,7 +35,7 @@ import {
   type Uploaded,
 } from './layer.js'
 import { OutputMovedError } from './archive.js'
-import { RemoteLane, Stalled, type ResolvedRemote } from './remote-lane.js'
+import { RemoteLane, BrokeOff, Stalled, type ResolvedRemote } from './remote-lane.js'
 import {
   savedDownloadBudgetMs,
   teardownTimeoutMs,
@@ -87,7 +87,7 @@ function endsOnStop(
         .catch((err: unknown) => {
           throw stop || isCorruptArtifact(err) || !(err instanceof Error)
             ? err
-            : new Stalled(err.message, { cause: err })
+            : new BrokeOff(err.message, { cause: err })
         })
         .finally(() => timer?.clear())
       if (stop) controller.error(new Error('the run was stopped'))
@@ -578,13 +578,76 @@ export class LayeredCache implements CacheLayer {
     // `remoteSourced`. True still means the artifact is in local.
     if ((await this.local.has(hash)) === 'local') return true
     let absent = true
-    for (const lane of this.readable) {
-      const got = await this.pullFrom(lane, hash, ctx)
-      if (got === 'hit') return true
-      if (got !== 'none') absent = false
+    if (!(await this.takeTurn(hash))) return false
+    try {
+      for (const lane of this.readable) {
+        const got = await this.pullFrom(lane, hash, ctx)
+        if (got === 'hit') return true
+        if (got !== 'none') absent = false
+      }
+    } finally {
+      this.endTurn()
     }
     // Every remote answered it holds none: a hit the index kept is gone.
     if (absent) this.local.remoteHits.forget(hash)
+    return false
+  }
+
+  /** `cache.concurrency.download`, when the user set one. */
+  private atOnce = Number.POSITIVE_INFINITY
+  get downloadsAtOnce(): number {
+    return this.atOnce
+  }
+  set downloadsAtOnce(limit: number) {
+    this.atOnce = limit
+    for (const lane of this.lanes) lane.fewAtOnce = limit !== Number.POSITIVE_INFINITY
+  }
+  private pulling = 0
+  /** Downloads past the limit, first come first served; each told whether it may start. */
+  private readonly turns = new Map<string, (go: boolean) => void>()
+
+  /**
+   * Waits until `hash` may be downloaded; false when no remote holds it or its
+   * task gave it up (`awaitOrRun`). Past the limit a key no one asked for is
+   * asked first: a miss is one short answer, and the build behind it must not
+   * wait for the downloads of others.
+   */
+  private async takeTurn(hash: string): Promise<boolean> {
+    if (this.pulling < this.downloadsAtOnce) {
+      this.pulling++
+      return true
+    }
+    if (!this.infos.has(hash) && !(await this.heldByRemote(hash))) return false
+    if (this.pulling < this.downloadsAtOnce) {
+      this.pulling++
+      return true
+    }
+    return new Promise((resolve) => {
+      this.turns.set(hash, resolve)
+      const abandon = (): void => {
+        if (this.turns.delete(hash)) resolve(false)
+      }
+      this.downloads.set(hash, { start: runTime(), received: 0, abandon })
+    })
+  }
+
+  private endTurn(): void {
+    for (const [hash, start] of this.turns) {
+      // The turn goes from hand to hand: `pulling` stands.
+      this.turns.delete(hash)
+      this.downloads.delete(hash)
+      return start(true)
+    }
+    this.pulling--
+  }
+
+  private async heldByRemote(hash: string): Promise<boolean> {
+    for (const lane of this.readable) {
+      const info = await Promise.race([lane.has(hash), lane.whenStopped.then(() => null)])
+      if (info === null) continue
+      if (!this.infos.has(hash)) this.infos.set(hash, info)
+      return true
+    }
     return false
   }
 
@@ -650,6 +713,7 @@ export class LayeredCache implements CacheLayer {
       // Network bytes: a corrupt or truncated artifact is a miss, never a
       // crash. A corrupt local one is too (`Cache.restoreOutputs` drops it).
       lane.report('download', hash, err)
+      if (!fresh) lane.wentSilent(fetchStart, err)
       // Bad bytes there: the re-run's save sends good ones over them.
       if (isCorruptArtifact(err)) lane.distrust(hash)
       return err instanceof Stalled ? 'stalled' : 'failed'
@@ -657,6 +721,7 @@ export class LayeredCache implements CacheLayer {
       // A `getSaved` pull beside this one is not in the map; another `get`'s is.
       if (this.downloads.get(hash) === dl) this.downloads.delete(hash)
     }
+    lane.wentSilent(fetchStart)
     this.remoteSourced.set(hash, Math.round(performance.now() - fetchStart))
     const bytes = remoteBody.body instanceof Blob ? remoteBody.body.size : dl.received
     this.local.downloads.count++

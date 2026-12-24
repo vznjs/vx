@@ -694,6 +694,9 @@ export async function applyScheduleHooks(
   const sets: (ReadonlyMap<string, number> | undefined)[] = []
   const listeners: { plugin: VxPlugin; i: number; listener: () => void }[] = []
   const promised = new Set<Promise<void>>()
+  // Until every plugin has answered, a refine is part of the answer: handed
+  // on by itself it lacked what a later plugin still had to say.
+  let answered = false
   const refining = async (): Promise<void> => {
     while (promised.size > 0) await Promise.all(promised)
   }
@@ -733,7 +736,7 @@ export async function applyScheduleHooks(
         ctx.warn(`[vx] ${thrownMessage(err)}; refine ignored`)
         return
       }
-      run.refined(merged())
+      if (answered) run.refined(merged())
       for (const l of listeners) {
         if (l.i === i) continue
         try {
@@ -767,6 +770,7 @@ export async function applyScheduleHooks(
     if (weights !== undefined)
       sets[i] ??= reading(plugin, 'schedule', () => scheduleWeights(plugin, weights, nodes))
   }
+  answered = true
   return merged()
 }
 

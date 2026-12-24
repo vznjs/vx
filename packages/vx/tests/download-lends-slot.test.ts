@@ -16,8 +16,11 @@ let logFile: string
 const store = new Map<string, Uint8Array>()
 /** Waited out before a download answers. */
 let slow: () => Promise<void> = async () => {}
+/** Waited out before `has` answers. */
+let asked: () => Promise<void> = async () => {}
 const layer: RemoteCacheLayer = {
   async has(hash) {
+    await asked()
     return store.has(hash) ? {} : null
   },
   async get(hash) {
@@ -34,6 +37,7 @@ const layer: RemoteCacheLayer = {
 beforeEach(async () => {
   store.clear()
   slow = async () => {}
+  asked = async () => {}
   root = await makeWorkspace({ prefix: 'vx-lends-' })
   logFile = path.join(root, 'ran.log')
   for (const name of ['a', 'b', 'own1', 'own2'])
@@ -70,8 +74,8 @@ async function fresh(): Promise<void> {
     await appendFile(path.join(root, 'packages', name, 'src/a'), '2\n')
 }
 
-// Each waiting task lent its place, up to 64 of them, whatever the setting said.
-it('no more wait for a download than the limit lets, beside the ones with a place', async () => {
+// Each task downloaded its own beside the limit, up to 64 of them.
+it('no more downloads at once than the limit lets', async () => {
   const more = Array.from({ length: 12 }, (_, i) => `p${i}`)
   for (const name of more)
     await addProject(root, name, {
@@ -88,14 +92,13 @@ it('no more wait for a download than the limit lets, beside the ones with a plac
     await Bun.sleep(100)
     now--
   }
-  // The place itself, one lent, and four asked before their turn.
   for (const limit of [undefined, 1]) {
     await rm(path.join(root, '.vx/cache'), { recursive: true, force: true })
     most = 0
     const r = await go(undefined, limit)
     expect(r.outcomes.map((o) => o.status)).toEqual(Array(16).fill('cache-hit-remote'))
     if (limit === undefined) expect(most).toBeGreaterThan(8)
-    else expect(most).toBeLessThanOrEqual(6)
+    else expect(most).toBe(1)
   }
 })
 
@@ -127,6 +130,56 @@ it('builds start while others wait for their downloads, one at a time still', as
     'own2 success',
   ])
   expect(await readFile(path.join(root, 'packages/a/dist/o'), 'utf8')).toBe('1\n')
+}, 30_000)
+
+// Past the limit no place was lent, so the tasks behind downloaded in their
+// own places, and own1 and own2 waited for the downloads.
+it('builds start at once beside a limit of one download', async () => {
+  for (const name of ['c', 'd', 'e'])
+    await addProject(root, name, {
+      config: `export default { tasks: { build: {
+        exec: { command: 'cat src/a' }, inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true,
+      } } }`,
+      files: { 'src/a': '1\n' },
+    })
+  await fresh()
+  let ended = 0
+  let begun = 0
+  let begunBefore = 0
+  let builtBefore: string | undefined
+  slow = async () => {
+    begun++
+    const until = performance.now() + 5_000
+    while (ended === 0 && performance.now() < until) {
+      const log = existsSync(logFile) ? await readFile(logFile, 'utf8') : ''
+      if (log.includes('-own1') && log.includes('-own2')) break
+      await Bun.sleep(5)
+    }
+    if (ended++ > 0) return
+    begunBefore = begun
+    builtBefore = await readFile(logFile, 'utf8').catch(() => '')
+  }
+  const r = await go(undefined, 1)
+  expect(r.ok).toBe(true)
+  expect(builtBefore).toContain('-own1')
+  expect(builtBefore).toContain('-own2')
+  expect(begunBefore).toBe(1)
+  expect(ended).toBe(5)
+}, 30_000)
+
+it('a remote that never says whether it holds a key costs its build no wait past the time limit', async () => {
+  await fresh()
+  slow = () => Bun.sleep(1_000)
+  asked = () => new Promise(() => {})
+  const was = process.env['VX_RUN_PLUGIN_TIMEOUT']
+  process.env['VX_RUN_PLUGIN_TIMEOUT'] = '200ms'
+  try {
+    const r = await go(undefined, 1)
+    expect(r.ok).toBe(true)
+  } finally {
+    if (was === undefined) delete process.env['VX_RUN_PLUGIN_TIMEOUT']
+    else process.env['VX_RUN_PLUGIN_TIMEOUT'] = was
+  }
 }, 30_000)
 
 // Two downloads asked for while they stood in line held the one place, each to

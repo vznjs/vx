@@ -515,6 +515,92 @@ describe('LayeredCache', () => {
       ])
     })
 
+    // A few at a time, each download waited out the limit of its own.
+    it.each([
+      ['no answer', () => new Promise(() => {})],
+      ['an answer without an end', async () => ({ body: new Response(new ReadableStream()) })],
+    ])('two downloads in a row with %s: the server is waited for no more', async (_, answer) => {
+      let asked = 0
+      const hung = {
+        has: async () => ({}),
+        get: () => (asked++, answer()),
+        put: async () => {},
+      } as unknown as RemoteCacheLayer
+      const layered = layeredOver(local, hung, { onRemoteError: () => {} })
+      layered.downloadsAtOnce = 1
+      const all = (): Promise<unknown[]> =>
+        Promise.all(Array.from({ length: 10 }, (_, i) => layered.prefetch(`h-${i}`)))
+      expect(await withTimeout('50ms', all)).toEqual(Array(10).fill(false))
+      expect(asked).toBe(2)
+    })
+
+    it('a server that breaks bodies off answers still, and one key asked again counts once', async () => {
+      let asked = 0
+      const broken = {
+        has: async () => ({}),
+        get: async () => (
+          asked++,
+          {
+            body: new Response(
+              new ReadableStream({ pull: (c) => c.error(new Error('connection reset')) }),
+            ),
+          }
+        ),
+        put: async () => {},
+      } as unknown as RemoteCacheLayer
+      const resets = layeredOver(local, broken, { onRemoteError: () => {} })
+      resets.downloadsAtOnce = 1
+      await Promise.all(Array.from({ length: 6 }, (_, i) => resets.prefetch(`h-${i}`)))
+      expect(asked).toBe(6)
+
+      let others = 0
+      const oneStalls = {
+        has: async () => ({}),
+        get: (h: string) => (h === 'h-bad' ? new Promise(() => {}) : (others++, null)),
+        put: async () => {},
+      } as unknown as RemoteCacheLayer
+      const layered = layeredOver(local, oneStalls, { onRemoteError: () => {} })
+      layered.downloadsAtOnce = 1
+      await withTimeout('50ms', () => layered.getSaved('h-bad'))
+      await layered.prefetch('h-good')
+      expect(others).toBe(1)
+    })
+
+    // All under way went silent together, and the rest of the run was built again.
+    it('one pause of a server costs the downloads under way, not the rest', async () => {
+      let asked = 0
+      const pauses = {
+        has: async () => ({}),
+        get: () => (++asked > 4 ? Promise.resolve(null) : new Promise(() => {})),
+        put: async () => {},
+      } as unknown as RemoteCacheLayer
+      const layered = layeredOver(local, pauses, { onRemoteError: () => {} })
+      layered.downloadsAtOnce = 4
+      await withTimeout('50ms', () =>
+        Promise.all(Array.from({ length: 20 }, (_, i) => layered.prefetch(`h-${i}`))),
+      )
+      expect(asked).toBe(20)
+    })
+
+    // The run waits for the batch's answer before it ends.
+    it('a hasMany or a has that never answers', async () => {
+      const errors: Error[] = []
+      const hung = {
+        has: () => new Promise(() => {}),
+        hasMany: () => new Promise(() => {}),
+        get: async () => null,
+        put: async () => {},
+      } as unknown as RemoteCacheLayer
+      const layered = layeredOver(local, hung, { onRemoteError: (e) => errors.push(e) })
+      const both = (): Promise<unknown[]> =>
+        Promise.all([layered.remoteHasMany(['h-many']), layered.has('h-one')])
+      expect(await withTimeout('50ms', both)).toEqual([null, null])
+      expect(errors.map((e) => e.message).sort()).toEqual([
+        'probe h-one failed: has() did not answer within 50 ms (run.pluginTimeout) — degraded to a miss',
+        'probe of 1 artifact failed: hasMany() did not answer within 50 ms (run.pluginTimeout) — degraded to a miss',
+      ])
+    })
+
     // 300 changed tasks waited their 3 s in turn, a few at a time: a minute.
     it('a server no connection reaches is waited for once, until it is reached', async () => {
       let asked = 0

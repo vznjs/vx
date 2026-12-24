@@ -1600,6 +1600,34 @@ describe('dependencyReads binds only what the outputs take', () => {
     expect(await reads(['gen/**'])).toEqual({ reads: ['gen'], reported: ['gen'] })
   })
 
+  // Such a folder is bound without a walk; where a file in it is none, it is walked.
+  it('a folder named with no pattern is bound whole, an empty one too', async () => {
+    await mkdir(path.join(dir, 'bare'))
+    expect(await reads(['gen'])).toEqual({ reads: ['gen'], reported: ['gen'] })
+    expect(await reads(['bare/**'])).toEqual({ reads: ['bare'], reported: ['bare'] })
+    expect(await reads(['other.txt', 'gone/**'])).toEqual({ reads: ['other.txt'], reported: [] })
+  })
+
+  it("vx's own files in a folder are never bound", async () => {
+    await mkdir(path.join(dir, '.vx', 'out'), { recursive: true })
+    await writeFile(path.join(dir, '.vx', 'out', 'a'), '')
+    expect((await reads(['.vx/**'])).reads).toEqual([])
+    expect((await reads(['.vx/out/**'])).reads).toEqual([])
+    await writeFile(path.join(dir, 'gen', 'vx.lock.json'), '')
+    const at = (rel: string) => path.join(relPosix(root, dir), rel)
+    const shared = {
+      ...dep([]),
+      config: { exec: { command: 'true' }, outputs: { files: [], workspaceFiles: [at('gen/**')] } },
+    }
+    const r = await dependencyReads([shared], root)
+    expect(r.reads.map((p) => relPosix(dir, p)).sort()).toEqual([
+      'gen/js',
+      'gen/notes.txt',
+      'gen/out.js',
+      'gen/sub',
+    ])
+  })
+
   it('a file beside the outputs is left out, each output bound alone', async () => {
     expect(await reads(['gen/**/*.js'])).toEqual({
       reads: ['gen/js', 'gen/out.js', 'gen/sub/a.js'],

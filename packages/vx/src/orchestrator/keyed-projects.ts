@@ -135,6 +135,13 @@ export function readableDeps(
   keyOnly: ReadonlyMap<string, TaskNode> = new Map(),
 ): (node: TaskNode) => readonly TaskNode[] {
   const nodeOf = (id: string): TaskNode => nodes.get(id) ?? keyOnly.get(id)!
+  // Every task behind a group asks for its members: listed once a run.
+  const members = new Map<string, readonly FoldCandidate[]>()
+  const membersOf = (group: TaskNode): readonly FoldCandidate[] => {
+    let of = members.get(group.id)
+    if (of === undefined) members.set(group.id, (of = foldedDeps(group, nodeOf)))
+    return of
+  }
   return (root) => {
     const out = new Map<string, TaskNode>()
     const seen = new Set<string>()
@@ -144,7 +151,7 @@ export function readableDeps(
       if (seen.has(dep.id)) continue
       seen.add(dep.id)
       if (!isGroupTask(dep)) out.set(dep.id, dep)
-      else for (const { node } of foldedDeps(dep, nodeOf)) stack.push(node)
+      else for (const { node } of membersOf(dep)) stack.push(node)
     }
     return [...out.values()]
   }

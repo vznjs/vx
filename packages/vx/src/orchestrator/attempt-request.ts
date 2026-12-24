@@ -22,17 +22,17 @@ import type { MissRun } from './miss-run.js'
 import { serverSpec } from './task-process.js'
 import { describeTaskInputs, heldBlobs } from './task-hash.js'
 import { hashArgsOf } from './execute-args.js'
-import { movedUpstreamOutput } from './input-recheck.js'
+import { movedUpstreamOutput, upstreamMade } from './input-recheck.js'
 import { upstreamRows } from './hit-restore.js'
 
 export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteRequest> {
   const { args, policy, stream, secrets } = m
   const { node } = args
   const exec = policy.exec
-  // A remote executor enforces it where it runs the task. Armed before the
+  // A plugin's executor enforces it where it runs the task. Armed before the
   // streams' mask: its start holds the proxy's token, which the task's env
   // carries (`initSandbox`).
-  if (policy.sandboxed && args.executor.capabilities?.remote !== true) {
+  if (policy.sandboxed && local) {
     await args.run.armSandbox?.()
     secrets.refresh()
   }
@@ -208,6 +208,7 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
         )
       : { reads: [], claims: [] }
   const owners = args.run.outputOwners
+  let made: ReadonlySet<string> | undefined
   let ownersOf: Promise<{ root: string; owners: readonly OutputOwnerOf[] }> | undefined
   const sandbox = there
     ? {
@@ -233,6 +234,7 @@ export async function buildRequest(m: MissRun, local: boolean): Promise<ExecuteR
           // Asked before the spawn and again after it: walked once.
           outputOwners: () =>
             (ownersOf ??= owners(node).then((o) => ({ root: args.run.workspaceRoot, owners: o }))),
+          dependencyMade: (abs: string) => (made ??= upstreamMade(args)).has(abs),
           ...(unkeyed.length === 0 ? {} : { unkeyedReads: unkeyed }),
           ...(elsewhere.claims.length + uncovered.claims.length === 0
             ? {}
@@ -409,8 +411,9 @@ function grantedElsewhere(
   for (const d of readable) {
     const writes = d.config.exec?.sandbox?.allow?.write ?? []
     if (writes.length === 0) continue
-    const own = [...keyed, ...claimsOfTask(d)]
+    let own: Claim[] | undefined
     for (const w of writes) {
+      if (outputWhole(d, w)) continue
       const head = grantPrefix(w)
       const at = toRealPath(
         head.startsWith('~')
@@ -419,7 +422,7 @@ function grantedElsewhere(
       )
       if (at === root || !atOrUnder(at, root) || atOrUnder(home, at)) continue
       if (atOrUnder(toRealPath(d.projectDir), at)) continue
-      if (covered(at, own)) continue
+      if (covered(at, (own ??= [...keyed, ...claimsOfTask(d)]))) continue
       const tasks = open.get(at)
       if (tasks === undefined) open.set(at, new Set([d.id]))
       else tasks.add(d.id)
@@ -452,6 +455,18 @@ function grantedElsewhere(
     for (const c of near) noted.push({ ...c, path: at })
   }
   return { reads, claims: noted }
+}
+
+/**
+ * A write grant spelled as one of the task's outputs, a folder claimed whole
+ * with no `!` entry: its own, whatever its path resolves to. Nearly every
+ * grant is, and each task behind it resolved both.
+ */
+function outputWhole(d: Writer, grant: string): boolean {
+  const files = d.config.outputs?.files ?? []
+  if (grant.startsWith('~') || files.some((g) => g.startsWith('!'))) return false
+  const dir = grant.replace(/\/(?:\*\*)?$/, '')
+  return grantPrefix(grant) === dir && (files.includes(dir) || files.includes(`${dir}/**`))
 }
 
 /** The folders above `p`, nearest first. */

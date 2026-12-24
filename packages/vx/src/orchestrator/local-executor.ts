@@ -86,6 +86,9 @@ export function localExecutor(): TaskExecutor {
         ...(req.sandbox.outputOwners !== undefined
           ? { outputOwners: req.sandbox.outputOwners }
           : {}),
+        ...(req.sandbox.dependencyMade !== undefined
+          ? { dependencyMade: req.sandbox.dependencyMade }
+          : {}),
         ...(req.inputs !== undefined ? { keyedFiles: req.inputs.files } : {}),
         ...(req.sandbox.inputFiles !== undefined ? { inputFiles: req.sandbox.inputFiles } : {}),
         ...(req.sandbox.unkeyedReads !== undefined

@@ -10,6 +10,7 @@ import { accessSync, constants, existsSync, readdirSync, readFileSync } from 'no
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 
 /** A refusal the bin prints as one line: no stack. Its own class, not
  *  core's, so the bin runs where no vx is installed (M 2026-12-20). */
@@ -85,6 +86,21 @@ export async function setup(o) {
     const code = await sh(full)
     if (code !== 0) throw new InstallError(`\`${full.join(' ')}\` exited ${code}`)
   }
+  // Ubuntu updates itself in a machine's first minutes, holding apt's locks:
+  // an install failed at once with nothing wrong. apt waits for dpkg's lock
+  // when told to, but never for the lists', so an update is tried again.
+  const wait = ['-o', 'DPkg::Lock::Timeout=300']
+  /** @param {readonly string[]} argv */
+  const update = async (argv) => {
+    for (let tries = 1; ; tries++) {
+      try {
+        return await run(argv)
+      } catch (err) {
+        if (tries === 5) throw err
+      }
+      await (o.sleep ?? sleep)(5000 * tries)
+    }
+  }
   const missing = BINARIES.filter((b) => !has(b))
   if (missing.length > 0 && sudo.length > 0 && !has('sudo') && (has('apt-get') || has('apk')))
     throw new InstallError(
@@ -104,6 +120,7 @@ export async function setup(o) {
       'apt-get',
       'install',
       '-y',
+      ...wait,
       '--no-download',
       ...debs.map((f) => path.join(o.debs, f)),
     ])) === 0 &&
@@ -116,7 +133,7 @@ export async function setup(o) {
       // `apt-get update` before vx ran at all. Read past, never deleted: on a
       // dev machine those sources are the user's.
       const distro = '/etc/apt/sources.list.d/ubuntu.sources'
-      await run(
+      await update(
         existsSync(distro)
           ? [
               'apt-get',
@@ -136,6 +153,7 @@ export async function setup(o) {
         'apt-get',
         'install',
         '-y',
+        ...wait,
         '-o',
         `Dir::Cache::Archives=${o.debs}`,
         '-o',

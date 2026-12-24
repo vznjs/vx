@@ -146,6 +146,8 @@ export interface SandboxedRunArgs {
   readonly committedOutputs?: ReadonlyMap<string, string | undefined>
   /** `ExecuteSandbox.outputOwners`. */
   readonly outputOwners?: ExecuteSandbox['outputOwners']
+  /** `ExecuteSandbox.dependencyMade`. */
+  readonly dependencyMade?: ExecuteSandbox['dependencyMade']
   /** A cached task's keyed files (`TaskInputs.files`, workspace-relative), for the note on a hollow pass. */
   readonly keyedFiles?: readonly InputFile[]
   /** `ExecuteSandbox.inputFiles`: an uncached task's, for the same note. */

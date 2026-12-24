@@ -25,6 +25,8 @@ A sandboxed task failed. Its report names what it reached for, and the grant tha
 
 Paste, `vx lock`, run again. Repeat until the task is green.
 
+A grant is access, not an input. If the output depends on the file, add it to `inputs.files` too, so an edit to it runs the task again.
+
 <Takeaway>turn any sandbox report into the grant that ends it.</Takeaway>
 
 ## When the inputs are outside the grants
@@ -37,7 +39,7 @@ Inputs and grants are separate. One rule links them: every input lies inside a r
   ]}
 />
 
-Grant what the `fix:` line names. A grant is access only: it never makes a cached result stale.
+Grant what the `fix:` line names. A grant is access only.
 
 <Takeaway>inputs inside read grants, outputs inside write grants.</Takeaway>
 

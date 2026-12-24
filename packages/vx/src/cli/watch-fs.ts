@@ -436,6 +436,31 @@ function watchFolder(
   }
 }
 
+/** Tells every file of `root` in a folder not in `had`, or moved since `t` (epoch ms). */
+function tellNew(
+  root: string,
+  had: ReadonlySet<string>,
+  t: number,
+  listener: (filename: string) => void,
+  skips: (rel: string) => boolean,
+): void {
+  const walk = (rel: string): void => {
+    let entries: fs.Dirent[]
+    try {
+      entries = fs.readdirSync(path.join(root, rel), { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const e of entries) {
+      const child = rel === '' ? e.name : `${rel}/${e.name}`
+      if (e.isDirectory()) {
+        if (!skips(child)) walk(child)
+      } else if (!had.has(rel) || !modifiedBefore(path.join(root, child), t)) listener(child)
+    }
+  }
+  walk('')
+}
+
 function treeWatcher(
   root: string,
   listener: (filename: string) => void,
@@ -462,6 +487,7 @@ function treeWatcher(
       return false
     }
   }
+  const armedAt = Date.now()
   let closed = false
   let armed = false
   let warned = false
@@ -557,7 +583,12 @@ function treeWatcher(
         // The pool swaps the tree for its poller: a directory unwatched
         // missed every edit in it until a restart.
         if (onLimit !== undefined) {
+          // The poller's first look is only its baseline. Untold, a file in the
+          // folders made since, or one whose event the closed watches still
+          // held, read as one that never was when it was deleted later.
+          const had = new Set(watchers.keys())
           onLimit(code!)
+          tellNew(root, had, armedAt, listener, skips)
           return
         }
         ui.say(

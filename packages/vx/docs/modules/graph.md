@@ -674,8 +674,6 @@ export interface ScheduleOptions {
   prepare?: (node: TaskNode, upstream: TaskOutcome[]) => void
   /** Handed the run's `lend`: a task waiting for a download gives its slot to another meanwhile. */
   lends?: (lend: (id: string, download: Promise<unknown>) => Promise<void>) => void
-  /** Slots lent at once at most: the user's download limit, else 64. */
-  lendsAtOnce?: number | undefined
   /** True for an outcome whose dependents need nothing of what it still owes. */
   trails?: (outcome: TaskOutcome) => boolean
   /** The outcome of an exec-tier task settled in place, or undefined to dispatch it. */
@@ -931,7 +929,9 @@ When `priorities` is passed, `mergePriorities` scales those weights
 (by 2^20, the lowest of them, 0 at most, mapped to one step) to sort
 above the baseline for every covered node, a weight of 0 or below
 included, with the
-baseline as the tie-break inside the override set. Nothing in core
+baseline as the tie-break inside the override set. A group then ranks
+above every task: it runs nothing, and what waits for it goes by its
+own weight. Nothing in core
 computes one; it is the seam a scheduling-policy plugin
 (`@vzn/vx-history`) feeds.
 

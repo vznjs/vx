@@ -604,7 +604,7 @@ class WatchLoop {
     // it, and watch idled over stale output. One to a task the run was running
     // its re-check found; any other is heard here.
     const { heard: written, inWindow } = this.heardSinceRun(await args.initialRun.dirty)
-    const heard = this.hearPutBack(args.keptDirs) || written
+    const heard = this.hearPutBack(args.keptDirs, await args.initialRun.dirty) || written
     // Armed while the run waits on a server: its keys come when it returns.
     if (args.initial !== undefined) {
       if (!heard) {
@@ -831,7 +831,7 @@ class WatchLoop {
           if (initial.failed !== undefined)
             this.failedCycle(initial.failed, this.args.initialRun.from)
           const { keys } = initial
-          this.hearPutBack(initial.keptDirs)
+          this.hearPutBack(initial.keptDirs, await this.args.initialRun.dirty)
           if (initial.drifted !== undefined) drifted = driftLabel(initial.drifted)
           initial = undefined
           const inWindow = this.inWindowAtArm
@@ -1890,16 +1890,22 @@ class WatchLoop {
   }
 
   /**
-   * Files of `dirs` touched since the initial run started and as committed
-   * now: edited and put back while a task that failed may have read them. Git
-   * names none and no save checked them; the ctime no undo sets back tells. A
+   * Files of `dirs` touched since the initial run started: edited and put back
+   * while a task that failed may have read them. Git cannot tell and no save
+   * checked them; the ctime no undo sets back does. A
    * file the task itself wrote back looks the same, so it runs once more; one
    * that passed (a formatter) does not.
    */
-  private hearPutBack(dirs: ReadonlySet<string> | undefined): boolean {
+  private hearPutBack(
+    dirs: ReadonlySet<string> | undefined,
+    dirtyAtStart: ReadonlySet<string> | undefined,
+  ): boolean {
     if (dirs === undefined || dirs.size === 0 || this.stop.aborted) return false
     let heard = false
-    for (const abs of this.atArm?.tracked ?? []) {
+    // Of the files git does not track only a task's inputs, there from the
+    // start: a failing task's own report is one as well.
+    const own = [...(dirtyAtStart ?? [])].filter((abs) => this.isInputPath(abs))
+    for (const abs of new Set([...(this.atArm?.tracked ?? []), ...own])) {
       if (deepest(abs, dirs, this.workspaceRoot) === undefined || this.isDeclaredOutput(abs))
         continue
       const st = lstatOrAbsent(abs)

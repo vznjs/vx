@@ -92,8 +92,6 @@ export interface ScheduleOptions {
    * its slot to another meanwhile, and waits for a free one after it.
    */
   lends?: (lend: (id: string, download: Promise<unknown>) => Promise<void>) => void
-  /** Places lent at once at most: what the user lets download at once, else 64. */
-  lendsAtOnce?: number | undefined
   /**
    * True for an outcome whose dependants need nothing of what it still owes
    * (its files are on their way to this machine, and none of them reads this
@@ -316,8 +314,14 @@ class GraphRun {
         : options.restoreTier !== undefined && options.restoreTier.size > 0
           ? tieredReverseDepCount(nodes, options.restoreTier)
           : (options.reverseDeps?.() ?? computeReverseDepCount(nodes))
+    // A group runs nothing: ranked by a plugin's weights, or by none, it stood
+    // behind tasks that matter less than what waits for it.
+    const ranked = (weights: ReadonlyMap<string, number>): ((id: string) => number) => {
+      const of = mergePriorities(baseline, weights)
+      return (id) => (isGroupTask(nodes.get(id)!) ? Number.POSITIVE_INFINITY : of(id))
+    }
     const priority: (id: string) => number = options.priorities
-      ? mergePriorities(baseline, options.priorities)
+      ? ranked(options.priorities)
       : (id) => baseline.get(id) ?? 0
 
     this.restoreTier = options.restoreTier && new Set(options.restoreTier)
@@ -332,7 +336,7 @@ class GraphRun {
     )
     this.restoreReady = new ReadyHeap(priority)
     options.reprioritize?.((weights) => {
-      const merged = mergePriorities(baseline, weights)
+      const merged = ranked(weights)
       this.execReady.reprioritize(merged)
       this.restoreReady.reprioritize(merged)
     })
@@ -409,11 +413,7 @@ class GraphRun {
 
   private async lend(id: string, download: Promise<unknown>): Promise<void> {
     const leave = this.slots.get(id)
-    if (
-      leave === undefined ||
-      this.lent >= Math.min(LENT_AT_ONCE, this.options.lendsAtOnce ?? LENT_AT_ONCE)
-    )
-      return
+    if (leave === undefined || this.lent >= LENT_AT_ONCE) return
     this.slots.delete(id)
     this.lent++
     leave()

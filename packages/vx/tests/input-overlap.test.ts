@@ -133,6 +133,43 @@ describe('vx lock refuses inputs that read another task’s outputs', () => {
     await rm(dir, { recursive: true })
   })
 
+  // Only `inputs.files` names were looked for on disk.
+  it('passes a named file read from the root beside what a task generates', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'vx-literal-file-'))
+    await Bun.write(path.join(root, 'c/src/index.ts'), '')
+    await Bun.write(path.join(root, '[a]/src/index.ts'), '')
+    const dirs = { a: path.join(root, '[a]'), c: path.join(root, 'c'), g: path.join(root, 'g') }
+    const read = (name: string, gen: TaskConfig, of: 'c' | 'g') =>
+      refusal(
+        { c: {}, g: {}, [of]: { gen }, r: { check: wsTask([name], []) } },
+        undefined,
+        dirs,
+        root,
+      )
+    for (const [gen, of] of [
+      [wsTask([], ['c/src/**/*.gen.ts']), 'g'],
+      [task([], ['src/**/*.gen.ts']), 'c'],
+    ] as const) {
+      expect(read('c/src/index.ts', gen, of)).toBeNull()
+      // CONTROL: `c/src` is a folder, and `c/src/none.ts` no file.
+      expect(read('c/src', gen, of)).toMatch(/^r#check reads /)
+      expect(read('c/src/none.ts', gen, of)).toMatch(/^r#check reads /)
+    }
+    expect(read('c/src/index.ts', wsTask([], ['c/src/**']), 'g')).toMatch(/^r#check reads /)
+    // A folder a glob spells escaped: its file is the one the output writes.
+    const inA = (out: string) =>
+      refusal(
+        { a: { check: task(['src/index.ts'], []) }, g: { gen: wsTask([], [out]) } },
+        undefined,
+        dirs,
+        root,
+      )
+    expect(inA('\\[a\\]/src/**/*.gen.ts')).toBeNull()
+    for (const out of ['src/**', 'src/index.ts', 'src/*.ts', 'src'])
+      expect(inA(`\\[a\\]/${out}`)).toMatch(/^a#check reads /)
+    await rm(root, { recursive: true })
+  })
+
   // "or depend on app#build" was said to a task that already did.
   it('says a reader that depends on the writer does, and only the fix left', () => {
     const test = task(['**'], [], { dependsOn: ['build'] })
@@ -142,6 +179,34 @@ describe('vx lock refuses inputs that read another task’s outputs', () => {
         'Exclude it: add "!dist/**" to app#test\'s inputs.files, or leave ' +
         "app#build out of app#test's inputs.tasks, so its key hashes those bytes instead.",
     )
+  })
+
+  // `!lib/**` empties the `lib/**` of `{src,lib}/**`, a refusal of its own.
+  it('names the brace alternative to drop, not a take-back that empties it', () => {
+    const asked = (...inputs: string[]) =>
+      refusal(
+        app({ build: task(['x'], ['lib/**']), test: task(inputs, [], { dependsOn: ['build'] }) }),
+      )
+    expect(asked('{src,lib}/**')).toContain('Exclude it: drop its "lib/**", or leave app#build out')
+    expect(asked('{src,lib,lib/a}/**')).toContain('drop its "lib/**" and "lib/a/**", or leave')
+    // `**` still reads it once `lib/**` is gone.
+    expect(asked('{**,lib/**}')).toContain(
+      'drop its "lib/**" and add "!lib/**" to app#test\'s inputs.files, or leave',
+    )
+    // So does it beside an entry of its own.
+    expect(asked('**', 'lib/a/**')).toContain('drop its "lib/a/**" and add "!lib/**" to app#test')
+    expect(asked('{src/**,**}', '!lib/**')).toBeNull()
+    // `lib/keep` is a source the build hands back: never offered to drop.
+    const kept = (...inputs: string[]) =>
+      refusal(
+        app({
+          build: task(['x'], ['lib/**', '!lib/keep/**']),
+          test: task(inputs, [], { dependsOn: ['build'] }),
+        }),
+      )
+    expect(kept('{src,lib,lib/keep}/**')).toContain('Exclude it: drop its "lib/**", or leave')
+    expect(kept('{src,lib/keep}/**')).toBeNull()
+    expect(kept('**', 'lib/keep/**')).toContain('Exclude it: leave app#build out')
   })
 
   // `!dist/**` was named for an input `dist/**`, which that takes back whole:
@@ -1090,4 +1155,26 @@ it('a named file beside what another package generates may be read', async () =>
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+// "fold the dependency it reaches app#gen through" was said where that one
+// leaves app#gen out of its own key: folded, it changed nothing.
+it('names the dependency whose key brings the writer, or the writer itself', () => {
+  const app = (tasks?: string[]) => ({
+    app: {
+      gen: task(['src/**'], ['gen/**'], { exec: { command: 'x', remote: 'only' } }),
+      mid: task([], ['mid/**'], {
+        dependsOn: ['gen'],
+        inputs: { files: ['src/**'], ...(tasks === undefined ? {} : { tasks }) },
+      }),
+      check: task([], ['dist/**'], {
+        dependsOn: ['mid'],
+        inputs: { files: ['gen/**'], tasks: [] },
+      }),
+    },
+  })
+  expect(refusal(app())).toEndWith('Drop that entry, and fold app#mid into its inputs.tasks.')
+  expect(refusal(app([]))).toEndWith(
+    'Drop that entry, and depend on app#gen and fold it into its inputs.tasks.',
+  )
 })

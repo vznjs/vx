@@ -22,6 +22,8 @@ import type { ArtifactInfo, RemoteCacheLayer } from './layered-cache.js'
  * refusal, a bad answer or bad bytes come back the same.
  */
 export class Stalled extends Error {}
+/** A body that broke off (a reset, a plugin's pace floor): worth asking again as well, though its remote answers. */
+export class BrokeOff extends Stalled {}
 
 /** One remote, resolved: its wire and what the run's policy and its `access` let it do. */
 export interface ResolvedRemote {
@@ -203,20 +205,20 @@ export class RemoteLane {
 
   /**
    * `answer`, or a throw once `run.pluginTimeout` passes with none: a remote
-   * never breaks a run, and a `get` that never settled held its task and the
+   * never breaks a run, and a `get` or `has` that never settled held its task and the
    * run forever. It bounds the wait for an answer; the body's bytes are
    * bounded apart, by the time between them (`endsOnStop`). The throw is a
    * miss, said as every failure is; `'0ms'` bounds nothing. A layer whose server
    * is there names its own bound (`answerMs`): one that starts on the first
    * request answered after 4 s, and each hit asked meanwhile was run instead.
    */
-  private bounded<T>(answer: Promise<T>): Promise<T> {
+  private bounded<T>(method: string, answer: Promise<T>): Promise<T> {
     const ms = teardownTimeoutMs()
     if (ms === 0) return answer
     let timer: { clear: () => void } | undefined
     const late = new Promise<never>((_, reject) => {
       const say = (after: string): Stalled => {
-        const err = new Stalled(`get() did not answer within ${after} — degraded to a miss`)
+        const err = new Stalled(`${method}() did not answer within ${after} — degraded to a miss`)
         reject(err)
         return err
       }
@@ -236,6 +238,20 @@ export class RemoteLane {
 
   /** The answer waited out for a server no connection had reached. */
   private unreached: Stalled | undefined
+  /**
+   * Downloads that got no answer, or no end to one, each begun after the one
+   * before had failed: past a second, the server is gone until one lands. Only
+   * where the user limits them (`fewAtOnce`): there each of the rest waited as
+   * long again, where 64 at once are soon through. All under way at once go silent in one short pause: they count once.
+   */
+  fewAtOnce = false
+  private silent: { count: number; at: number; err: Stalled } | undefined
+  /** A download begun at `begun` (`performance.now()`) failed with `err`, or ended well with none. */
+  wentSilent(begun: number, err?: unknown): void {
+    if (!(err instanceof Stalled) || err instanceof BrokeOff) this.silent = undefined
+    else if (this.silent === undefined || begun >= this.silent.at)
+      this.silent = { count: (this.silent?.count ?? 0) + 1, at: performance.now(), err }
+  }
 
   get read(): boolean {
     return this.resolved.read
@@ -255,7 +271,10 @@ export class RemoteLane {
     if (this.absent.has(hash)) return null
     let found: unknown
     try {
-      found = await this.asked('has', () => this.remote.has(hash))
+      found = await this.bounded(
+        'has',
+        this.asked('has', () => this.remote.has(hash)),
+      )
     } catch (err) {
       this.report('probe', hash, err)
       return null
@@ -282,7 +301,10 @@ export class RemoteLane {
     if (remote.hasMany === undefined) return null
     let found: unknown
     try {
-      found = await this.asked('hasMany', () => remote.hasMany!(hashes))
+      found = await this.bounded(
+        'hasMany',
+        this.asked('hasMany', () => remote.hasMany!(hashes)),
+      )
     } catch (err) {
       this.report('probe', batchOf(hashes), err)
       return null
@@ -362,15 +384,26 @@ export class RemoteLane {
       this.report('download', hash, this.unreached)
       return this.unreached
     }
+    if (!fresh && this.fewAtOnce && this.silent !== undefined && this.silent.count > 1) {
+      this.report('download', hash, this.silent.err)
+      return this.silent.err
+    }
+    const begun = performance.now()
     let result: unknown
     try {
-      result = await this.bounded(this.asked('get', () => this.remote.get(hash)))
+      result = await this.bounded(
+        'get',
+        this.asked('get', () => this.remote.get(hash)),
+      )
     } catch (err) {
+      // Asked again and again, one entry that must come home would be a second by itself.
+      if (!fresh) this.wentSilent(begun, err)
       this.report('download', hash, err)
       return err instanceof Stalled ? err : undefined
     }
     if (result === undefined) return undefined
     if (!result) {
+      this.wentSilent(begun)
       // Gone, whatever a probe said: the re-run's save uploads it.
       this.held.delete(hash)
       return null

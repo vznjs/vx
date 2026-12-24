@@ -272,6 +272,7 @@ A token changes no file the task makes. Pass it, do not key on it:
 publish: {
   dependsOn: ['build'],
   exec: { command: 'npm publish', env: { passThrough: ['NPM_TOKEN'] } },
+  outputs: { files: [] },
 },
 ```
 

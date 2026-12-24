@@ -390,7 +390,7 @@ In `.vx/workspace.ts`, under `cache`:
 | `policy` | Which layers a run reads and writes, such as `'local:rw,remote:r'`. Same as `--cache-policy` or `VX_CACHE_POLICY`. | CI: every layer reads and writes. Off CI: the remote is read only |
 | `artifactCeiling` | The largest entry, unpacked, a remote stores or a hit unpacks. Same on every machine. `VX_CACHE_ARTIFACT_CEILING`. | `'1GiB'` |
 | `upload.failures` | Which runs keep a failed task's log and outputs in the remote: `'ci'`, `'local'` or `'always'`. | `'ci'` |
-| `concurrency.download` | Downloads at once, ahead of the tasks that need them. A task the run reaches first downloads its own beside them. `--cache-concurrency-download`. | min(96, max(cores × 3, 64)) |
+| `concurrency.download` | Downloads at once. Without a limit of yours, a task the run reaches first downloads its own beside them. `--cache-concurrency-download`. | min(96, max(cores × 3, 64)) |
 | `concurrency.upload` | Uploads at once, per remote. `--cache-concurrency-upload`. | min(96, max(cores × 3, 64)) |
 | `download` | Which results of tasks run on other machines land here. See [Remote execution](../remote-execution/). | `'all'` |
 

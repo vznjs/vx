@@ -219,6 +219,12 @@ export interface ExecuteSandbox {
    */
   readonly outputOwners?: () => Promise<{ root: string; owners: readonly OutputOwnerOf[] }>
   /**
+   * Whether a dependency's entry holds the file (a real path): in a folder
+   * two tasks fill, a read of it is no read of the other's. Only in this
+   * process, like `outputOwners`.
+   */
+  readonly dependencyMade?: (abs: string) => boolean
+  /**
    * The outputs git holds (absolute), as the command starts from them: one git or
    * an editor replaces meanwhile is kept, not the task's version of it, unless
    * it is the same text: the blob id beside it, where it starts as git has it.
