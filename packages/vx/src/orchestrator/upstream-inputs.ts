@@ -1658,8 +1658,13 @@ async function movedFile(
     if (oidOf(f)?.startsWith('120000:') ?? isLink(f)) {
       const { id } = k.args.node
       const laid = (dir: string, ms: number): boolean =>
-        k.args.run.commandWindows?.writerDuring(id, path.join(dir, '_'), ms - 1000, ms) !==
-        undefined
+        k.args.run.commandWindows?.writerDuring(
+          id,
+          path.join(dir, '_'),
+          // vx dates the outputs once the command is over; a coarse clock lags its start.
+          ms - 1000,
+          ms + FS_CLOCK_TICK_MS,
+        ) !== undefined
       if (await behindSince(f, id, from, reads, readFrom, laid)) return f
       askOids()
     }

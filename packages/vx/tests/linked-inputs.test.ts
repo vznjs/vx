@@ -34,6 +34,7 @@ const logger: Logger = {
 }
 
 beforeEach(async () => {
+  said = []
   root = await makeWorkspace({ prefix: 'vx-linked-' })
   outside = await mkdtemp(path.join(os.tmpdir(), 'vx-linked-outside-'))
   await mkdir(path.join(root, 'shared'), { recursive: true })
@@ -1529,6 +1530,41 @@ it.each([
     await writeFile(path.join(lib, 'own'), 'edited')
     expect((await ran()).toSorted()).toEqual(['lib', 'top', 'ui'])
     expect(await readFile(path.join(top, 'out.txt'), 'utf8')).toBe('editeduiedited')
+  },
+  TIMEOUT,
+)
+
+it(
+  'the last file behind a link, deleted while a task may write there, is no saved build',
+  async () => {
+    const project = (name: string, command: string, more: string): Promise<string> =>
+      addProject(root, name, {
+        files: { own: name },
+        config: `export default { tasks: { build: {
+          exec: { command: '${command}' }, inputs: { files: ['own', 'src/**'] }, ${more} } } }`,
+      })
+    const saved = `outputs: { files: ['out.txt'] }, cache: true`
+    const ui = await project('ui', 'cat own src/hand/f > out.txt', saved)
+    // Stands for the person who deletes the file, while a task runs that may
+    // write beside it. It fails: it leaves nothing there.
+    await project(
+      'rm',
+      'rm ../../hand/f',
+      `dependsOn: ['ui#build'], outputs: { files: [], workspaceFiles: ['hand/m*'], clean: false }`,
+    )
+    const top = await project(
+      'top',
+      'sleep 0.5; cat own ../ui/out.txt > out.txt',
+      `dependsOn: ['ui#build'], ${saved}`,
+    )
+    await mkdir(path.join(root, 'hand'))
+    await writeFile(path.join(root, 'hand/f'), 'by hand')
+    await mkdir(path.join(ui, 'src'))
+    await symlink('../../../hand', path.join(ui, 'src/hand'))
+    commit('all')
+    await run({ cwd: root, tasks: ['top#build', 'rm#build'], log: logger })
+    expect(await readFile(path.join(top, 'out.txt'), 'utf8')).toBe('topuiby hand')
+    expect(said.filter((l) => l.includes('top#build') && l.includes('not saved'))).toHaveLength(1)
   },
   TIMEOUT,
 )
