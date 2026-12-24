@@ -230,23 +230,28 @@ it('sends the last lines of a stopped task that fit, from a line’s start', () 
   expect(tail).toEqual(line('end\n'))
 })
 
-it('finds a file behind a link through links, and lists nothing outside the workspace', async () => {
+it('finds a file behind a link by each name links lead to it, and in no loop or whole disk', async () => {
   const ws = path.join(root, 'links')
   await fs.mkdir(path.join(ws, 'shared/node_modules'), { recursive: true })
   await fs.mkdir(path.join(ws, 'more'))
   await fs.writeFile(path.join(ws, 'more/x.txt'), '')
   await fs.writeFile(path.join(ws, 'shared/node_modules/y.txt'), '')
-  await fs.symlink('../more', path.join(ws, 'shared/m'))
+  await fs.symlink('../more', path.join(ws, 'shared/a'))
+  await fs.symlink('../more', path.join(ws, 'shared/b'))
   await fs.symlink('../shared', path.join(ws, 'shared/loop'))
-  await fs.symlink('/', path.join(ws, 'shared/away'))
   await fs.symlink('shared', path.join(ws, 'l'))
-  await fs.symlink(root, path.join(ws, 'out'))
-  const behind = (f: string) => firstBehind(ws, path.join(ws, f), (rel) => rel.endsWith('.txt'))
+  const outside = path.join(root, 'outside')
+  await fs.mkdir(outside)
+  await fs.writeFile(path.join(outside, 'x.txt'), '')
+  await fs.symlink(outside, path.join(ws, 'out'))
+  await fs.symlink('/', path.join(ws, 'away'))
+  const behind = (f: string, file: RegExp) =>
+    firstBehind(ws, path.join(ws, f), (rel) => file.test(rel))
+  expect(await behind('l', /^b\/x\.txt$/)).toBe('b/x.txt')
+  expect(await behind('l', /y\.txt$/)).toBeUndefined()
+  expect(await behind('shared', /x\.txt$/)).toBeUndefined()
+  expect(await behind('out', /x\.txt$/)).toBe('x.txt')
   read.length = 0
-  expect([await behind('l'), await behind('out'), await behind('shared')]).toEqual([
-    'm/x.txt',
-    undefined,
-    undefined,
-  ])
-  expect(read.map((d) => path.relative(ws, d)).sort()).toEqual(['more', 'shared'])
+  expect(await behind('away', /^no such file$/)).toBeUndefined()
+  expect(read.length).toBeLessThanOrEqual(100)
 })

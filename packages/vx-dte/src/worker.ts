@@ -961,7 +961,7 @@ async function serve(
         got = Promise.all([here, after]).then(async () => {
           const files = [...((await lie.get(d.task))?.keys() ?? [])]
           const under = over.filter((o) => o.at < at)
-          if (!restored.has(d.task) || !files.some((f) => under.some((o) => o.held(f)))) return
+          if (!files.some((f) => under.some((o) => o.held(f)))) return
           over.push({ at, held: names(d.project, d.outputs) })
           await restore()
         })

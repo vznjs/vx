@@ -197,6 +197,11 @@ it('builds an app from the last of two tasks that fill one committed folder', as
     await writeFile(at('app/src/a'), 'b')
     await run()
     expect(await readFile(at('app/out/2'), 'utf8')).toBe('new')
+    // The second one run by the same worker, not laid.
+    await sh([CORE_BIN, 'run', 'lib#one', '--force', '--cache-policy', 'local:rw,remote:'])
+    await writeFile(at('lib/src/2'), 'newer')
+    await run()
+    expect(await readFile(at('app/out/2'), 'utf8')).toBe('newer')
   })
 }, 60_000)
 
