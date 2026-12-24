@@ -137,7 +137,7 @@ it.each(['', 'its deletion committed first'])(
     const build = async (tree: string): Promise<string[]> => {
       const r = await vx(tree, ['run', 'packages/app#build'], { env })
       expect(r.code, r.text).toBe(0)
-      return readdirSync(path.join(at(tree), 'dist'))
+      return readdirSync(path.join(at(tree), 'dist')).toSorted()
     }
     const drop = async (tree: string, dist: boolean): Promise<string[]> => {
       gitIn(tree)('rm', '-q', path.join(at(tree), 'src/two'))
