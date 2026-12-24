@@ -2386,8 +2386,30 @@ function refuseOverlaps(
   // ignores unless the glob names the ignored path. Found from what each reader
   // leaves out, usually nothing: every reader against every output was N².
   const decoupled = new Map<Overlap, Set<TaskNode>>()
+  const decouple = (o: Overlap, reader: TaskNode): void => {
+    const list = decoupled.get(o)
+    if (list === undefined) decoupled.set(o, new Set([reader]))
+    else list.add(reader)
+  }
+  // A few reads a task are asked pair by pair: all that lies below each reader
+  // was 7 of 11 s for 6,000 packages reading their dependencies' `dist`.
+  let pairs = 0
+  for (const by of found.values()) for (const o of by.values()) pairs += o.readers.length
+  const few = pairs <= 8 * nodes.size
+  if (few && leaving.size > 0)
+    for (const by of found.values())
+      for (const o of by.values())
+        for (const reader of o.readers)
+          if (
+            leaving.has(reader.id) &&
+            reader.config.inputs !== undefined &&
+            !o.back(reader) &&
+            dependsOn(reader, o.writer) &&
+            !folds(reader, o.writer)
+          )
+            decouple(o, reader)
   const byWriter = new Map<string, Overlap[]>()
-  if (leaving.size > 0)
+  if (!few && leaving.size > 0)
     for (const by of found.values())
       for (const o of by.values()) {
         const list = byWriter.get(o.writer.id)
@@ -2401,15 +2423,13 @@ function refuseOverlaps(
     if (set === undefined) readersOf.set(o.readers, (set = new Set(o.readers)))
     return set.has(reader)
   }
-  for (const id of leaving) {
+  for (const id of few ? [] : leaving) {
     const reader = nodes.get(id)!
     if (reader.config.inputs === undefined) continue
     for (const w of leftOut(reader))
       for (const o of byWriter.get(w) ?? []) {
         if (!reads(o, reader) || o.back(reader)) continue
-        const list = decoupled.get(o)
-        if (list === undefined) decoupled.set(o, new Set([reader]))
-        else list.add(reader)
+        decouple(o, reader)
       }
   }
   const refuseLeft = (o: Overlap, reader: TaskNode, left: 'keyed' | 'folded' | 'neither'): void =>
@@ -2602,6 +2622,9 @@ function reachability(
   return {
     closure,
     reaches: (from, to) => {
+      // Kept short: a task over every package has them all as its next.
+      const near = next(from)
+      if (near.length <= 64 && nodes.has(to) && near.includes(to)) return true
       const times = asked.get(from) ?? 0
       asked.set(from, times + 1)
       // One task that reads every package's output asks once for each.

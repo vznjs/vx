@@ -1017,6 +1017,36 @@ it('answers a name anywhere in the repository, shared by 1,500 tasks, once per o
   }
 }, 60_000)
 
+// All that lies below each reader was gathered to find the three outputs it
+// reads: 7 of the 11 s `vx lock` took for 6,000 packages.
+it('asks a reader of its dependencies’ outputs about those alone', () => {
+  const work = (n: number): number => {
+    const projects: Record<string, Record<string, TaskConfig>> = {}
+    for (let i = 0; i < n; i++) {
+      const deps = [1, 2, 3].filter((d) => d <= i).map((d) => `p${i - d}`)
+      projects[`p${i}`] = {
+        build: task([], ['dist/**'], {
+          dependsOn: deps.map((d) => `${d}#build`),
+          inputs: { files: ['src/**'], workspaceFiles: deps.map((d) => `${d}/dist/**`), tasks: [] },
+        }),
+      }
+    }
+    let added = 0
+    const { add } = Set.prototype
+    Set.prototype.add = function (value) {
+      added++
+      return add.call(this, value)
+    }
+    try {
+      expect(refusal(projects)).toBeNull()
+    } finally {
+      Set.prototype.add = add
+    }
+    return added
+  }
+  expect(work(400) / work(200)).toBeLessThan(2.5)
+})
+
 // An `exec.remote: 'only'` task's files never come to this machine: a reader
 // keyed on their bytes alone kept one key for ever, and its first result.
 it('refuses a reader that keys files another machine keeps by their bytes', () => {
