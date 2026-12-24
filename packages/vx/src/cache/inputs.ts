@@ -49,6 +49,7 @@ import {
   slashBraceExpansions,
   splitNegations,
   staticPrefix,
+  fixedStart,
   statOrAbsent,
   stripTrailingSlash,
   tailText,
@@ -73,6 +74,7 @@ import {
   inOrder,
   listGitFiles,
   runGitLsFiles,
+  startingWith,
   underHeads,
 } from './git-inputs.js'
 import { FILE_HASH_RACY_MS, racyWindowMs, removalStarted } from '../memo/index.js'
@@ -260,7 +262,7 @@ function workspaceFilesToken(
   const unlisted = ignoredReach(plan.reach, snapshot, { dir: workspaceRoot, cache })
   const beside = unlisted.length === 0 ? '' : cache.unlistedRecords(workspaceRoot, unlisted)
   if (beside === undefined) return undefined
-  const digest = cache.declarationDigest(workspaceRoot, snapshot, key, plan.takes, plan.heads)
+  const digest = cache.declarationDigest(workspaceRoot, snapshot, key, plan.takes, plan.scan)
   return digest === undefined ? undefined : `\0ws\0${key}\0${digest}${beside}`
 }
 
@@ -270,6 +272,8 @@ interface WsPlan {
   reach: ReturnType<typeof reachOf>
   takes: (rel: string) => boolean
   heads: string[] | undefined
+  /** Where a path it takes can be (`scanPrefixes`), or null: anywhere. */
+  scan: string[] | null
 }
 
 const wsPlans = new Map<string, WsPlan>()
@@ -292,6 +296,7 @@ function wsPlanOf(declared: readonly string[] | undefined): WsPlan | undefined {
       reach: reachOf(positive),
       takes: (rel) => isPositive(rel) || mayHold(rel),
       heads: headsOf(positive),
+      scan: scanPrefixes(positive, []),
     }
   }
   if (plan !== undefined) {
@@ -3215,9 +3220,14 @@ function scanPrefixes(positive: readonly string[], ownOutputs: readonly string[]
   const prefixes: string[] = []
   for (const g of asTrees(globs)) {
     const p = staticPrefix(g)
-    if (p === '.' || p === '/' || path.isAbsolute(p) || p === '..' || p.startsWith('../'))
-      return null
-    prefixes.push(p)
+    if (p === '/' || path.isAbsolute(p) || p === '..' || p.startsWith('../')) return null
+    // `config/app*.json` starts further on than its folder, which may hold a
+    // file of every package's. A pattern that goes deeper takes any linked
+    // folder beside its own (`mayHoldMatch`).
+    const last = g.slice(p === '.' ? 0 : p.length + 1)
+    const start = last.includes('/') || last.includes('**') ? p : fixedStart(g)
+    if (start === '.' || start === '') return null
+    prefixes.push(start)
   }
   // A range is every path starting with its prefix: sorted, one a kept prefix
   // starts is in its range already (a literal's `x/**` beside `x`, or a
@@ -3404,8 +3414,11 @@ export function underRootGlobs(
   rels: readonly string[],
   globs: readonly string[],
 ): readonly string[] {
-  const heads = headsOf(globs.filter((g) => !g.startsWith('!')))
-  return heads === undefined ? rels : underHeads(rels, heads)
+  const scan = scanPrefixes(
+    globs.filter((g) => !g.startsWith('!')),
+    [],
+  )
+  return scan === null ? rels : startingWith(rels, scan)
 }
 
 /**

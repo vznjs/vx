@@ -11,6 +11,7 @@ import {
   jsString,
   anyTaskGlob,
   braceAlternatives,
+  fixedStart,
   GLOB_WILDCARDS,
   isLiteralPattern,
   literalPath,
@@ -586,6 +587,30 @@ function askIgnored(ask: IgnoreProbe, ignored: ReadonlySet<string>): boolean {
   )
 }
 
+const listings = new Map<string, { ctimeMs: number; names: readonly string[] }>()
+
+/**
+ * The plain files directly in `dir`, listed again only once the folder moved:
+ * one shared folder was listed for each task that globs in it. Read for a
+ * line about ignored files alone, never for a key.
+ */
+function filesIn(dir: string): readonly string[] | undefined {
+  try {
+    const { ctimeMs } = statSync(dir)
+    const held = listings.get(dir)
+    if (held?.ctimeMs === ctimeMs) return held.names
+    const names = readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+      e.isFile() ? [e.name] : [],
+    )
+    if (listings.size >= 256) listings.clear()
+    // Written just now, it may move again under the same stamp.
+    if (Date.now() - ctimeMs > 2_000) listings.set(dir, { ctimeMs, names })
+    return names
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * The files on disk a wildcard glob's last segment matches directly
  * (`.env*`, `config/*.json`) that the key left out, as `[abs, rel, glob]`:
@@ -622,19 +647,16 @@ export function ignoredByGlobs(
   const found: [string, string, string][] = []
   for (const glob of shallow) {
     const dir = glob.split('/').slice(0, -1).join('/')
-    let entries
-    try {
-      entries = readdirSync(path.join(base, dir), { withFileTypes: true })
-    } catch {
-      continue
-    }
+    const names = filesIn(path.join(base, dir))
+    if (names === undefined) continue
     const match = anyTaskGlob([glob])
-    for (const e of entries) {
-      if (!e.isFile()) continue
-      const rel = dir === '' ? e.name : `${dir}/${e.name}`
+    const start = fixedStart(glob).slice(dir === '' ? 0 : dir.length + 1)
+    for (const name of names) {
+      if (!name.startsWith(start)) continue
+      const rel = dir === '' ? name : `${dir}/${name}`
       if (!match(rel) || excluded(rel)) continue
       // vx's own review copy is in no key, whatever git says of it.
-      if (e.name === 'vx.lock.json' || e.name.startsWith('vx.lock.json.tmp-')) continue
+      if (name === 'vx.lock.json' || name.startsWith('vx.lock.json.tmp-')) continue
       const abs = path.join(base, rel)
       keyed ??= new Set(files.map((f) => f.path))
       // A link on the way is keyed as itself, with what lies behind it.

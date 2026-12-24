@@ -730,6 +730,7 @@ export const DOT_VX_GITATTRIBUTES =
 export function normalizeGlob(glob: string): string
 export function normalizeBunGlob(glob: string): string
 export function staticPrefix(glob: string): string
+export function fixedStart(glob: string): string
 export function mayWriteIn(glob: string, rel: string): boolean // may output `glob` leave a file in folder `rel`, both from the root
 export function grantPrefix(glob: string): string
 export function wholeSubtreePrefixes(globs: readonly string[]): string[] | null
@@ -841,6 +842,9 @@ that expands the grant sees a wildcard.
   deferral gate compares the strings raw (item 441). Shared by the
   deferral gate, the restore tier, the stable-key reach and the watch
   loop's output container.
+- `fixedStart(g)` — the characters every match starts with, past the last
+  whole component too (`config/app` of `config/app*.json`): where a scan of
+  a sorted listing begins.
 - `grantPrefix(g)` — `staticPrefix` in `Bun.Glob`'s alphabet, for a
   sandbox write grant: the sandbox baseline's directory, and the
   directory the empty-grant warning names.
@@ -2365,8 +2369,8 @@ export function ignoredInputLine(task: string, rel: string, glob: string): strin
 - `ignoredByGlobs`: the files on disk under `base` that an input glob's
   last segment matches directly (`.env*`, `config/*.json`; a `**` glob is
   asked nothing) and
-  `files` (root-relative) does not hold, one `readdir` per such glob, no
-  git. A run's miss passes its keyed files, so what is left is ignored;
+  `files` (root-relative) does not hold, one `stat` per such glob and one
+  `readdir` per folder until it moves, no git. A run's miss passes its keyed files, so what is left is ignored;
   `vx lock` passes the entries' literals and asks `checkIgnoreSync` of
   what is left. `ignoredInputLine` is the line both print.
 
