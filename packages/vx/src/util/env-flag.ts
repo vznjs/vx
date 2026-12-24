@@ -11,8 +11,8 @@ export function envFlagOn(v: string | undefined): boolean {
 /**
  * The variables a CI sets, with the provider each names, most specific first:
  * the first one on decides. The generic `CI` most set comes last; Azure
- * Pipelines, Jenkins and TeamCity set no `CI`, and a run that read `CI` alone
- * called their jobs laptops and never wrote the remote cache.
+ * Pipelines, Jenkins, TeamCity, AWS CodeBuild and Google Cloud Build set no
+ * `CI`, and a run that read `CI` alone called their jobs laptops and never wrote the remote cache.
  */
 const CI_PROVIDERS: ReadonlyArray<readonly [envVar: string, provider: string]> = [
   ['GITHUB_ACTIONS', 'github'],
@@ -22,6 +22,8 @@ const CI_PROVIDERS: ReadonlyArray<readonly [envVar: string, provider: string]> =
   ['TF_BUILD', 'azure'],
   ['JENKINS_URL', 'jenkins'],
   ['TEAMCITY_VERSION', 'teamcity'],
+  ['CODEBUILD_BUILD_ID', 'codebuild'],
+  ['BUILDER_OUTPUT', 'google-cloud-build'],
   ['CI', 'generic'],
 ]
 

@@ -4299,9 +4299,11 @@ export function captureWorkspaceIdentity(
   then counts every run. Never throws.
 - `detectCi(env)` — the provider matrix, first truthy variable wins
   (present and not `0` / `false`): `github`, `gitlab`, `buildkite`,
-  `circleci`, `azure`, `jenkins`, `teamcity`, and a bare `CI` as `generic`.
-  Azure's is `TF_BUILD`, Jenkins' `JENKINS_URL` and TeamCity's
-  `TEAMCITY_VERSION`; the list is util's `CI_PROVIDERS`.
+  `circleci`, `azure`, `jenkins`, `teamcity`,
+  `codebuild`, `google-cloud-build`, and a bare `CI` as `generic`.
+  Azure's is `TF_BUILD`, Jenkins' `JENKINS_URL`, TeamCity's
+  `TEAMCITY_VERSION`, AWS CodeBuild's `CODEBUILD_BUILD_ID` and Google Cloud
+  Build's `BUILDER_OUTPUT`; the list is util's `CI_PROVIDERS`.
 - `captureHostContext()` — hostname/os/arch.
 - `captureWorkspaceIdentity(root, originUrl?)` — the same id from any machine's
   checkout of the same repo: the `origin` remote URL normalized

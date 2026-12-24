@@ -283,6 +283,8 @@ describe('cache.scope', () => {
       'TF_BUILD',
       'JENKINS_URL',
       'TEAMCITY_VERSION',
+      'CODEBUILD_BUILD_ID',
+      'BUILDER_OUTPUT',
     ]
     const saved = Object.fromEntries(NAMES.map((n) => [n, process.env[n]]))
     const readOnly = async (env: Record<string, string>): Promise<unknown> => {
@@ -305,6 +307,8 @@ describe('cache.scope', () => {
         azure: await readOnly({ TF_BUILD: 'True' }),
         jenkins: await readOnly({ JENKINS_URL: 'https://ci.example/' }),
         teamcity: await readOnly({ TEAMCITY_VERSION: '2024.1' }),
+        codebuild: await readOnly({ CODEBUILD_BUILD_ID: 'app:b1e6661e' }),
+        cloudBuild: await readOnly({ BUILDER_OUTPUT: '/builder/outputs' }),
         ciFalse: await readOnly({ CI: 'false', JENKINS_URL: 'https://ci.example/' }),
       }).toEqual({
         laptop: true,
@@ -315,6 +319,8 @@ describe('cache.scope', () => {
         azure: false,
         jenkins: false,
         teamcity: false,
+        codebuild: false,
+        cloudBuild: false,
         ciFalse: false,
       })
     } finally {
