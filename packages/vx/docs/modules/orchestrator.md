@@ -4648,6 +4648,8 @@ export class FingerprintWatch {
   )
   wrote(): void
   moved(): readonly string[] | undefined
+  holds(): Promise<boolean> // asked beside the run before a save is settled; a move is left to the end look
+  asOf(at: number): FingerprintWatch // the same files since a killed run's start (`settleUnswept`)
   say(log: Logger): void
 }
 ```
