@@ -111,7 +111,12 @@ it('a file deleted from a folder that came in whole is a change; a write probe i
 })
 
 /** A cycle whose command writes the committed page, `back` putting the old one there again; what the next judgements find. */
-async function pageCycles(back: 'during' | 'after', byGit: boolean | 'locked', cycles = 1) {
+async function pageCycles(
+  back: 'during' | 'after',
+  byGit: boolean | 'locked',
+  cycles = 1,
+  edited = false,
+) {
   const page = path.join(root, 'page.html')
   await writeFile(page, 'old')
   const git = gitIn(root)
@@ -156,6 +161,11 @@ async function pageCycles(back: 'during' | 'after', byGit: boolean | 'locked', c
       await Bun.sleep(100)
       await old()
     }
+    if (edited) {
+      const src = path.join(root, 'src.txt')
+      await writeFile(src, `${i}`)
+      judge.pending.set(src, 'src.txt')
+    }
     found.push(judge.judge())
     // No change: the loop is idle, and the next save starts a cycle.
     if (found.at(-1) === undefined) judge.begin(fsClockNow(root))
@@ -179,6 +189,10 @@ it('a committed output taken back by a git command still at work is a change', a
 
 it('an output taken back every cycle starts one more, not a loop', async () => {
   expect(await pageCycles('during', true, 3)).toEqual(['page.html', undefined, 'page.html'])
+})
+
+it('an edit judged with the output lets git take it back again', async () => {
+  expect(await pageCycles('during', true, 3, true)).toEqual(Array(3).fill('page.html (+1 more)'))
 })
 
 // Counted a page, two that took turns started a cycle for ever: a `git status`

@@ -819,7 +819,7 @@ export class ChangeJudge {
     const live = firstIsFile === true ? liveFiles : liveDirs
     const more = (live > 0 ? live : goneCount) - 1
     const named = more > 0 ? `${first} (+${more} more)` : first
-    if (firstAbs === undefined || this.ctx.declaredOutput?.(firstAbs) !== true)
+    if (changed.length === 0 || changed.some((p) => this.ctx.declaredOutput?.(p) !== true))
       this.takenBack = false
     // A judgement that found nothing starts no cycle, so it breaks no streak. A
     // server's log stamped to the second rewrites the same bytes between its
