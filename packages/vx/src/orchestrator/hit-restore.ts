@@ -458,6 +458,12 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
     try {
       await noteKept(args, hash)
       if (!additive) {
+        // A file of a dependant that is not in this run stays: nothing here lays
+        // it again, and a committed record that names it stays too.
+        const outside = (node.outsideAdders ?? [])
+          .filter((a) => a.config.cache === true)
+          .map((a) => entriesHold(args, a))
+        const theirs = (abs: string): boolean => outside.some((holds) => holds(abs))
         sweepRestoreTemps(node.projectDir, outputs, cleanArgs.committed)
         sweepRestoreTemps(args.run.workspaceRoot, wsOutputs, wsCleanArgs.committed)
         if (outputs.length > 0) {
@@ -470,7 +476,9 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
           )
           respell(node.projectDir, foundRels, heldRels)
           const blocking = inTheWay(foundRels, heldRels)
-          staleRels = notHeld(foundRels, heldRels).filter((f) => !blocking.has(f))
+          staleRels = notHeld(foundRels, heldRels).filter(
+            (f) => !blocking.has(f) && !theirs(path.join(node.projectDir, f)),
+          )
           const dirs = splitDirs(node.projectDir, tree.emptyDirs, heldRels)
           staleDirs = dirs.stale
           if (blocking.size > 0 || dirs.blocking.length > 0) {
@@ -491,7 +499,9 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
           )
           respell(args.run.workspaceRoot, foundWsRels, heldWsRels)
           const blocking = inTheWay(foundWsRels, heldWsRels)
-          staleWsRels = notHeld(foundWsRels, heldWsRels).filter((f) => !blocking.has(f))
+          staleWsRels = notHeld(foundWsRels, heldWsRels).filter(
+            (f) => !blocking.has(f) && !theirs(path.join(args.run.workspaceRoot, f)),
+          )
           const dirs = splitDirs(args.run.workspaceRoot, tree.emptyDirs, heldWsRels)
           staleWsDirs = dirs.stale
           if (blocking.size > 0 || dirs.blocking.length > 0) {
@@ -731,9 +741,16 @@ export function upstreamOwns(args: ExecuteArgs): ((abs: string) => boolean) | un
   return heldFor(args)?.upstreams
 }
 
-/** Whether no task this one adds to made the file; undefined where it adds to none. */
-export function notUpstreams(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
-  return heldFor(args)?.notUpstreams
+/**
+ * Whether no task this one adds to made the file; undefined where it adds to none.
+ * One that git holds is never said to be free of them, but `gits`.
+ */
+export function notUpstreams(
+  args: ExecuteArgs,
+  gits = false,
+): ((abs: string) => boolean) | undefined {
+  const held = heldFor(args)
+  return gits ? held?.noneAbove : held?.notUpstreams
 }
 
 /** The tasks this one adds to that ran here this run; none where one of them was a hit. */
@@ -766,6 +783,8 @@ interface Held {
   readonly unsure: (abs: string) => boolean
   /** No upstream's: none holds it, and each that ran here found it and left it. */
   readonly notUpstreams: (abs: string) => boolean
+  /** As `notUpstreams`, for a file git holds too. */
+  readonly noneAbove: (abs: string) => boolean
   /** Held by an upstream, or by an entry of a dependant that adds to this task: never a stray. */
   readonly kept: (abs: string) => boolean
 }
@@ -1152,13 +1171,16 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
     if (f === undefined) left.set(d.node.id, (f = leftAloneBy(args, d)))
     return f
   }
+  const noneNames = (abs: string): boolean => named.every((n) => !n.holds(abs) || leftBy(n.d)(abs))
+  const rows = (abs: string): boolean => held.has(abs) || dirs.some((d) => abs.startsWith(d))
   return {
-    rows: (abs) => held.has(abs) || dirs.some((d) => abs.startsWith(d)),
+    rows,
     laid: (abs) => held.has(abs) || dirs.some((d) => abs.startsWith(d)) || byGlobs(abs),
     upstreams: (abs) => sure(abs) || byGlobs(abs),
     held: (abs) => sure(abs) || isAddition(abs) || byGlobs(abs),
     kept: (abs) => sure(abs) || byGlobs(abs) || (isAddition(abs) && addersHold(abs)),
-    notUpstreams: (abs) => !sure(abs) && named.every((n) => !n.holds(abs) || leftBy(n.d)(abs)),
+    notUpstreams: (abs) => !sure(abs) && noneNames(abs),
+    noneAbove: (abs) => !rows(abs) && noneNames(abs),
     unsure: (abs) => {
       if (sure(abs)) return false
       const naming = named.filter((n) => n.holds(abs))

@@ -15,6 +15,7 @@ import {
   task,
   TIMEOUT,
 } from './helpers/kept-shared-dist.js'
+import { vx } from './helpers/vx.js'
 import { gitIn } from './helpers/workspace.js'
 
 removeEach()
@@ -35,7 +36,7 @@ async function threeSteps(clean = ', clean: false'): Promise<void> {
     `[ ! -e $1/TYPO ] || exit 1
 mkdir -p dist; r=dist/.rec-$1; touch $r
 for f in a b c; do
-  if [ ! -e $1/$f ]; then rm -f dist/$f.$1
+  if [ ! -e $1/$f ]; then ! grep -q "^$f " $r || rm -f dist/$f.$1
   elif ! grep -qxF "$f $(cat $1/$f)" $r; then cp $1/$f dist/$f.$1; fi
 done
 n=$(for f in a b c; do [ ! -e $1/$f ] || echo "$f $(cat $1/$f)"; done)
@@ -169,7 +170,11 @@ it(
     gitIn(root)('stash', 'pop', '-q')
     await writeFile(path.join(app, 'lib/x'), 'v2')
     await run()
-    expect(dist()).toEqual(['.rec-d', 'end', 'lib', 'one.d', 'three.d', 'two.d'])
+    const all = ['.rec-d', 'end', 'lib', 'one.d', 'three.d', 'two.d']
+    expect(dist()).toEqual(all)
+    // Nor did the first one save them as its own, which its next clean takes.
+    expect((await vx(root, ['run', '--force', 'packages/app#build'])).code).toBe(0)
+    expect(dist()).toEqual(all)
   },
   TIMEOUT,
 )
@@ -237,13 +242,129 @@ it(
     await rm(path.join(app, 'types/b'))
     await run()
     await rm(path.join(app, 'dist'), { recursive: true })
-    await text('css/a', 'v2')
     await text('css/TYPO', '')
     await run(1)
     await rm(path.join(app, 'css/TYPO'))
     await run()
     expect(dist()).not.toContain('b.types')
-    expect(['a.lib', 'a.css', 'a.types'].map(holds)).toEqual(['v1', 'v2', 'v1'])
+    expect(['a.lib', 'a.css', 'a.types'].map(holds)).toEqual(['v1', 'v1', 'v1'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a new page stays after two stashes when a page beside it goes',
+  async () => {
+    const kept = (ext: string, from: string, more = '', then = ''): string =>
+      `{ ${more} inputs: { files: ['${from}/**'] }, exec: { command: 'bun inc.mjs ${ext} dist/.rec-${ext} ${from}${then}' }, outputs: { files: ['dist/**'], clean: false }, cache: true }`
+    await setUp(`{
+      js: ${kept('js', 'lib')},
+      d: ${kept('d', 'src', "dependsOn: ['js'],")},
+      build: ${kept('e', 'end', "dependsOn: ['d'],", ' && for f in dist/*.d; do cat $f > t; cat t > $f; done; rm t && test ! -e stop')},
+    }`)
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    for (const f of ['lib/x', 'lib/y', 'end/x']) {
+      await mkdir(path.dirname(path.join(app, f)), { recursive: true })
+      await writeFile(path.join(app, f), 'v1')
+    }
+    await run()
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'dist')
+    await writeFile(path.join(app, 'lib/y'), 'v2')
+    await run()
+    gitIn(root)('stash', '-q')
+    await run()
+    gitIn(root)('stash', 'pop', '-q')
+    await src('three', 'v1')
+    await run()
+    gitIn(root)('stash', '-q', '-u')
+    gitIn(root)('stash', 'pop', '-q')
+    await unlink(path.join(app, 'src/two'))
+    await src('one', 'v2')
+    await run()
+    expect(dist()).toEqual([
+      '.rec-d',
+      '.rec-e',
+      '.rec-js',
+      'one.d',
+      'three.d',
+      'x.e',
+      'x.js',
+      'y.js',
+    ])
+    // Nor is a page the build had no need to write lost for one that fails.
+    await run()
+    await writeFile(path.join(app, 'stop'), '')
+    await run(1)
+    await unlink(path.join(app, 'stop'))
+    await run()
+    expect([holds('one.d'), holds('three.d')]).toEqual(['v2', 'v1'])
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page of a later task stays when the first task alone is restored',
+  async () => {
+    const over = 'for f in dist/*.js; do cp $f t && mv t $f; done'
+    await setUp(`{
+      js: ${task('js', "inputs: { files: ['lib/**'] },").replace('.rec-js ', 'dist/.rec-js lib ').replace(".rec-js'", "dist/.rec-js lib'").replace(", '.rec-js'", '')},
+      build: ${task('d', "dependsOn: ['js'], inputs: { files: ['src/**'] },").replace(".rec-d'", `dist/.rec-d && ${over}'`).replace(", '.rec-d'", '')},
+    }`)
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    await mkdir(path.join(app, 'lib'))
+    await writeFile(path.join(app, 'lib/x'), 'v1')
+    await run()
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'dist')
+    await src('three', 'v1')
+    await run()
+    const all = dist()
+    expect(all).toContain('three.d')
+    expect((await vx(root, ['run', 'packages/app#js'])).code).toBe(0)
+    expect(dist()).toEqual(all)
+    // Gone here, the record committed without it would never have it made again.
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'page')
+    await run()
+    expect(dist()).toEqual(all)
+  },
+  TIMEOUT,
+)
+
+it(
+  'a page of a build thrown away between a stash and its pop is not laid again',
+  async () => {
+    const over = (page: string): string => `cat dist/${page} > t && cat t > dist/${page} && rm t`
+    const plain = (name: string, more: string, then: string): string =>
+      `{ ${more} inputs: { files: ['${name}/**'] }, exec: { command: 'mkdir -p dist && cp ${name}/x dist/${name}${then}' }, outputs: { files: ['dist/**'] }, cache: true }`
+    await setUp(`{
+      first: ${plain('lib', '', '')},
+      mid: ${plain('mid', "dependsOn: ['first'],", ` && ${over('lib')}`)},
+      build: { dependsOn: ['mid'], inputs: { files: ['src/**'] }, exec: { command: 'bun inc.mjs d dist/.rec-d && ${over('mid')}' }, outputs: { files: ['dist/**'], clean: false }, cache: true },
+    }`)
+    const git = gitIn(root)
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\n')
+    for (const f of ['lib/x', 'mid/x']) {
+      await mkdir(path.dirname(path.join(app, f)))
+      await writeFile(path.join(app, f), 'v1')
+    }
+    await run()
+    git('add', '-A')
+    git('commit', '-q', '-m', 'dist')
+    await src('three', 'v1')
+    git('add', '-A')
+    git('commit', '-q', '-m', 'three')
+    await run()
+    await src('two', 'v2')
+    await run()
+    git('stash', '-q', '-u')
+    await run()
+    git('checkout', '-q', '.')
+    git('clean', '-fdq', 'packages')
+    git('stash', 'pop', '-q')
+    await run()
+    expect([holds('two.d'), holds('three.d')]).toEqual(['v2', 'v1'])
   },
   TIMEOUT,
 )

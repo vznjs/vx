@@ -306,7 +306,8 @@ export class OutputGuard {
     // policy, as an exclusive task's clean does.
     // Laid again, a tool's record would name pages that are not there: ones git
     // holds none of (an edit of theirs popped from a stash), or that stay gone.
-    if (keepOutputs && attempt === 1 && held !== undefined)
+    // Not where a task before it took files away: what is there lacks pages too.
+    if (keepOutputs && attempt === 1 && held !== undefined && !additionsTaken(args))
       if (
         this.fromEdit(held) ||
         pageStaysGone({ node, ...args.run }, held, args.run.overlapping?.get(node.id) ?? [])
@@ -344,6 +345,11 @@ export class OutputGuard {
     if (held !== undefined && laid !== undefined)
       // What is not there no task laid, whatever its globs say.
       held = new Map([...held].filter(([f]) => !laid(f) || heldStat(f) === undefined))
+    const spared = cleans && !additionsTaken(args) ? await this.sparedPages(held) : undefined
+    // Nor does git's version go over one: this task's entry names each that git
+    // holds, whoever wrote it.
+    if (spared !== undefined && held !== undefined)
+      held = new Map([...held].filter(([f]) => !spared.named(f) || heldStat(f) === undefined))
     if (cleans && held !== undefined) {
       // The key folded what the command starts from (git's version, or an
       // edit of the user's), not the bytes an earlier build left: one that
@@ -388,21 +394,24 @@ export class OutputGuard {
       // that consumer's key unchanged while the file is gone from disk.
       const endClean = span('miss: clean outputs')
       const watch = upstreamWrites(args, attempt, node.projectDir)
-      const spared = await this.sparedPages(held)
       const cleanedRels = await cleanOutputs({
         ...cleanArgs,
         ...(spared === undefined
           ? {}
-          : { committed: (f: string) => cleanArgs.committed(f) || spared(f) }),
+          : { committed: (f: string) => cleanArgs.committed(f) || spared.page(f) }),
         beforeRun: true,
         kept: this.committedKept,
         written: watch.written,
       })
-      if (spared !== undefined) this.committedKept = this.committedKept.filter(cleanArgs.committed)
+      if (spared !== undefined) {
+        this.committedKept = this.committedKept.filter(cleanArgs.committed)
+        for (const f of await this.outputsNow())
+          if (!cleanArgs.committed(f) && spared.page(f)) this.spared.set(f, heldStat(f)?.ctimeMs)
+      }
       endClean()
       watch.say()
       args.run.gitFilesCache?.markOutputsChanged(node.projectDir, cleanedRels)
-      if (cleanedRels.length > 0) tookFiles(args)
+      if (cleanedRels.length > 0 && spared === undefined) tookFiles(args)
       this.committedBefore = this.checkCommitted(
         node.projectDir,
         cleanedRels,
@@ -545,11 +554,14 @@ export class OutputGuard {
     return { some, absent }
   }
 
+  /** The pages the clean left for a dependant (`sparedPages`), by change time. */
+  private readonly spared = new Map<string, number | undefined>()
+
   private fromEdit(held: ReadonlyMap<string, string>): boolean {
     const git = this.args.run.gitFilesCache
     return [...held].some(([abs, id]) => {
       const oid = git?.stagedOids.get(abs)
-      return oid !== undefined && oid !== id && heldStat(abs) !== undefined
+      return oid !== undefined && oid !== id
     })
   }
 
@@ -559,15 +571,18 @@ export class OutputGuard {
    */
   private async sparedPages(
     held?: ReadonlyMap<string, string>,
-  ): Promise<((f: string) => boolean) | undefined> {
+  ): Promise<{ page: (f: string) => boolean; named: (f: string) => boolean } | undefined> {
     const { node, run } = this.args
     const adders = (run.overlapping?.get(node.id) ?? []).filter(
       (a) => a.config.outputs?.clean === false,
     )
-    if (adders.length === 0 || !(await this.strayRecord(held))) return undefined
+    if (adders.length === 0) return undefined
+    if (!(held !== undefined && this.fromEdit(held)) && !(await this.strayRecord(held)))
+      return undefined
     const own = entriesHold(this.args, node, false)
     const theirs = adders.map((a) => entriesHold(this.args, a, false))
-    return (f) => !own(f) && theirs.some((names) => names(f))
+    const named = (f: string): boolean => theirs.some((names) => names(f))
+    return { named, page: (f) => !own(f) && named(f) }
   }
 
   /**
@@ -1418,6 +1433,13 @@ export class OutputGuard {
       if (wsFiles.some(added)) mine.ownWsOutputFiles = wsFiles.filter((f) => !added(f))
       return mine
     }
+    // Nor is a page its clean spared for a dependant its own.
+    if (this.spared.size > 0) {
+      const spared = (f: string): boolean =>
+        this.spared.has(f) && this.spared.get(f) === heldStat(f)?.ctimeMs
+      mine.ownOutputFiles = (await this.outputsNow()).filter((f) => !spared(f))
+      return mine
+    }
     const left = this.leftByOwnEntries()
     const removed = 'it removed a file it found under its outputs, which no hit puts back'
     if (this.stampedBefore !== undefined) {
@@ -1760,9 +1782,12 @@ export class OutputGuard {
     }
     // One a dependant wrote again is still this task's (`own`), and so is one
     // laid back in a folder that was gone, which the command had no need to write.
+    // Nor had it where git's version was not laid (`leftAsIs`).
+    const asIs = leftAsIs.get(args.run)?.has(node.id) === true
     const rewritten = (abs: string): boolean =>
       rowsAt(abs).length > 0 &&
-      (this.putBack.has(abs) || (this.policy.keepOutputs && notUpstreams(args)?.(abs) === true))
+      (this.putBack.has(abs) ||
+        (this.policy.keepOutputs && notUpstreams(args, asIs)?.(abs) === true))
     return {
       left: (abs) =>
         rowsAt(abs).some(([root, row]) => args.run.cache.memo.isOutputsCurrent(root, [row])) ||
