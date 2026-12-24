@@ -2074,10 +2074,13 @@ function reportWritten(
   files: readonly string[],
   w: NonNullable<Parameters<typeof cleanOutputs>[0]['written']>,
 ): void {
+  if (files.length === 0) return
+  const { windows } = w
+  if (windows.length === 0) return
   for (const f of files) {
     const at = lstatOrAbsent(f)?.mtimeMs
     if (at === undefined) continue
-    const i = w.windows.findIndex(([from, to]) => at >= from && at <= to)
+    const i = windows.findIndex(([from, to]) => at >= from && at <= to)
     if (i >= 0) w.onWritten(f, i)
   }
 }
@@ -2964,7 +2967,9 @@ function ignoredReach(
   let memo = reachMemo.get(listed)
   if (memo === undefined) reachMemo.set(listed, (memo = new Map()))
   const key = named.join('\0')
-  let left = memo.get(key)
+  const writes = ignoredIn?.cache?.undeclaredWrites ?? false
+  const known = memo.get(key)
+  let left = known?.writes === writes ? known.left : undefined
   if (left === undefined) {
     // A listed path under an otherwise ignored named directory (`gen/.gitkeep`)
     // must not answer for the whole of it.
@@ -2973,12 +2978,16 @@ function ignoredReach(
       cache === undefined
         ? undefined
         : (lit: string) => cache.newFilesIgnored(path.resolve(ignoredIn!.dir, lit))
-    memo.set(key, (left = unanswered(named, listed, newIgnored)))
+    left = unanswered(named, listed, newIgnored)
+    memo.set(key, { writes, left })
   }
   return left
 }
 
-const reachMemo = new WeakMap<readonly string[], Map<string, readonly string[]>>()
+const reachMemo = new WeakMap<
+  readonly string[],
+  Map<string, { writes: boolean; left: readonly string[] }>
+>()
 // A declaration's plan is memoized, so its entries are reckoned once.
 const outrightMemo = new WeakMap<object, string[]>()
 

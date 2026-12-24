@@ -49,6 +49,7 @@ import { type Logger, warnOf } from '../report/index.js'
 import { atOrUnder } from '../sandbox/index.js'
 import type { OutputSet } from './attempt-outputs.js'
 import { laidRows } from './laid-rows.js'
+import { forgetGroupVerdicts } from './task-policy.js'
 
 /** A snapshot request for `recordOutputDirs`, taken at run end. */
 export interface OutputDirSnapshot {
@@ -308,7 +309,10 @@ export function withSaveFacts(o: TaskOutcome, f: SaveFacts): TaskOutcome {
   )
     return o
   const cache = (o.cache ??= {})
-  if (f.unkeyed !== undefined) cache.unkeyed = true
+  if (f.unkeyed !== undefined) {
+    cache.unkeyed = true
+    forgetGroupVerdicts()
+  }
   if (f.driftedInput !== undefined) cache.driftedInput = f.driftedInput
   if (f.artifactBytes !== undefined) cache.artifactBytes = f.artifactBytes
   if (f.outputBytes !== undefined) cache.outputBytes = f.outputBytes

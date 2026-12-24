@@ -1278,11 +1278,12 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    * but the files git lists, so naming it is asking for its ignored files
    * too. A pattern that ignores only some names (`*.generated.js` in a
    * listed `src`) answers false. Asked once per directory per enumeration,
-   * and only where status named an ignored path under it.
+   * and only where status named an ignored path under it, or once a command may
+   * have written undeclared files.
    */
   newFilesIgnored(dir: string): boolean {
     const ig = this.ignored
-    if (ig === null || ig.paths.length === 0) return false
+    if (ig === null) return false
     // Asked once per project a run keys: `path.relative` was ~2 ms of
     // 1,601 (2026-11-07). Below a normalized root, a path with no `.`
     // segment and no doubled or trailing slash is its rest.
@@ -1301,7 +1302,7 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     const lo = lowerBoundOf(ig.paths, under)
     known = false
     const answered = ig.answered?.get(rel)
-    if (answered !== undefined) known = answered && ig.paths[lo]?.startsWith(under) === true
+    if (answered !== undefined) known = answered
     else if (ig.paths[lo]?.startsWith(under) === true) {
       // Every directory this question can be asked of, in one spawn: a
       // workspaceFiles glob per package (vueuse's `packages/core/**`) asked
@@ -1317,9 +1318,29 @@ export class GitFilesCache extends Map<string, readonly string[]> {
         }
       }
       known = newFilesIgnoredIn(ig.root, [rel]).size > 0
+    } else if (!this.undeclaredWrites) return false
+    else {
+      // On a fresh checkout nothing lies there as the run begins: the file a
+      // generator then made was in no key, and the first build came back for good.
+      const dirs = [...new Set([rel, ...(this.namedDirs?.() ?? [])])].filter(
+        (d) => !ig.asked.has(d) && !d.startsWith('../'),
+      )
+      this.namedDirs = undefined
+      const hit = checkIgnoreSync(ig.root, dirs.map(freshProbe))
+      if (hit !== null) for (const d of dirs) ig.asked.set(d, hit.has(freshProbe(d)))
+      // One it refuses, past a link, fails them all.
+      known = hit?.has(freshProbe(rel)) ?? newFilesIgnoredIn(ig.root, [rel]).size > 0
     }
     ig.asked.set(rel, known)
     return known
+  }
+
+  /** Every folder the run's tasks name outright, root-relative: asked of git in one go. */
+  namedDirs: (() => readonly string[]) | undefined
+
+  /** Whether a command that may write undeclared files ran: an answer from before it may not hold. */
+  get undeclaredWrites(): boolean {
+    return this.drops > 0
   }
 
   /**

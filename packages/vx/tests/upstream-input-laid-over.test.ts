@@ -27,7 +27,7 @@ const misnamed = (by: string, ...tasks: [string, TaskNode][]): boolean => {
   const nodes = new Map(tasks)
   const keyed = new KeyedTasks(nodes, 0, 0)
   keyed.changedElsewhere(nodes.get(`a#${by}`)!, ['a/gen/x'])
-  return keyed.keyedElsewhere(nodes.get('a#read')!, [], root)
+  return keyed.keyedElsewhere(nodes.get('a#read')!, () => [], root)
 }
 
 it('counts no change a cached task wrote over before the reader', () => {
@@ -52,5 +52,5 @@ it('counts a change made after a cached task wrote the file', () => {
   const nodes = new Map(tasks)
   const keyed = new KeyedTasks(nodes, 0, 0)
   for (const id of ['a#gen', 'a#late']) keyed.changedElsewhere(nodes.get(id)!, ['a/gen/x'])
-  expect(keyed.keyedElsewhere(nodes.get('a#read')!, [], root)).toBe(true)
+  expect(keyed.keyedElsewhere(nodes.get('a#read')!, () => [], root)).toBe(true)
 })

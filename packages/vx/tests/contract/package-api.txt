@@ -146,6 +146,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
   noteIgnored(root: string, rels: readonly string[]): void
   setIgnored(root: string, paths: readonly string[]): void
   newFilesIgnored(dir: string): boolean
+  namedDirs: (() => readonly string[]) | undefined
+  get undeclaredWrites(): boolean
   answerNewFilesIgnored(dirs: readonly string[], ignored: (dir: string) => boolean): void
   get undecodableNames(): ReadonlySet<string>
   markUndecodable(absPaths: readonly string[]): void

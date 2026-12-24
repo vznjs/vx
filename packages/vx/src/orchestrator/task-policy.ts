@@ -57,6 +57,50 @@ export interface TaskPolicy {
   readonly refresh: boolean
 }
 
+interface Verdict {
+  keylessBy: string | undefined
+  unkeyed: TaskOutcome | undefined
+}
+
+/** A group's verdict, once a run: each dependant walked every group below it, tasks times groups. */
+let groupVerdicts = new WeakMap<TaskOutcome, Verdict>()
+
+/** A task's outcome changed after it ended (a save that failed late): a group over it is looked through anew. */
+export function forgetGroupVerdicts(): void {
+  groupVerdicts = new WeakMap()
+}
+
+/** The first keyless and the first unkeyed task among `outcomes`, groups looked through. */
+function verdictOf(outcomes: readonly TaskOutcome[]): Verdict {
+  const sum = (members: readonly TaskOutcome[]): Verdict => {
+    const v: Verdict = { keylessBy: undefined, unkeyed: undefined }
+    for (const u of members) {
+      const g = u.groupUpstream === undefined ? undefined : groupVerdicts.get(u)
+      v.keylessBy ??=
+        g !== undefined
+          ? g.keylessBy
+          : (u.cache?.keylessBy ?? (isKeyless(u.node.config) ? u.node.id : undefined))
+      v.unkeyed ??= g !== undefined ? g.unkeyed : u.cache?.unkeyed === true ? u : undefined
+    }
+    return v
+  }
+  // Its own stack: a chain of groups may be 50,000 deep.
+  const stack = outcomes.filter((u) => u.groupUpstream !== undefined)
+  while (stack.length > 0) {
+    const u = stack.at(-1)!
+    const open = groupVerdicts.has(u)
+      ? []
+      : u.groupUpstream!.filter((m) => m.groupUpstream !== undefined && !groupVerdicts.has(m))
+    if (open.length > 0) {
+      stack.push(...open)
+      continue
+    }
+    if (!groupVerdicts.has(u)) groupVerdicts.set(u, sum(u.groupUpstream!))
+    stack.pop()
+  }
+  return sum(outcomes)
+}
+
 /**
  * The task with no `inputs` that `node`'s key folds, itself included: such
  * a key is this run's alone. Also the upstream outcomes that key folds.
@@ -64,7 +108,11 @@ export interface TaskPolicy {
 export function keylessOf(
   node: ExecuteArgs['node'],
   upstream: ExecuteArgs['upstream'],
-): { foldedTasks: TaskOutcome[]; keylessBy: string | undefined } {
+): {
+  foldedTasks: () => TaskOutcome[]
+  keylessBy: string | undefined
+  unkeyed: TaskOutcome | undefined
+} {
   const cfg = node.config
   const present = upstream.filter((u): u is TaskOutcome => u !== undefined)
   const folded = new Set(
@@ -76,13 +124,13 @@ export function keylessOf(
       standInsOf(node),
     ).map(([id]) => id),
   )
-  const foldedTasks = expandGroupUpstream(present.filter((u) => folded.has(u.node.id)))
-  const keylessBy = isKeyless(cfg)
-    ? node.id
-    : foldedTasks
-        .map((u) => u.cache?.keylessBy ?? (isKeyless(u.node.config) ? u.node.id : undefined))
-        .find((id) => id !== undefined)
-  return { foldedTasks, keylessBy }
+  const chosen = present.filter((u) => folded.has(u.node.id))
+  const first = verdictOf(chosen)
+  return {
+    foldedTasks: () => expandGroupUpstream(chosen),
+    keylessBy: isKeyless(cfg) ? node.id : first.keylessBy,
+    unkeyed: first.unkeyed,
+  }
 }
 
 export function taskPolicy(args: ExecuteArgs): TaskPolicy {
@@ -96,7 +144,7 @@ export function taskPolicy(args: ExecuteArgs): TaskPolicy {
   // A remote-only task never touches this machine's disk: restoring
   // node_modules onto a dev machine is what the field exists to prevent.
   const remoteOnly = args.remoteOnly === true
-  const { foldedTasks, keylessBy } = keylessOf(node, upstream)
+  const { foldedTasks, keylessBy, unkeyed: unkeyedUpstream } = keylessOf(node, upstream)
   const keyless = keylessBy !== undefined
   const reads =
     (policy.localRead || policy.remoteRead) &&
@@ -109,7 +157,6 @@ export function taskPolicy(args: ExecuteArgs): TaskPolicy {
   // under a key folding `gen`'s, and once `a.txt` was put back `use` hit
   // the edit's output. Only an upstream whose key this one folds: one read
   // by content (`tasks: []` and a file input) is judged by its bytes.
-  const unkeyedUpstream = foldedTasks.find((u) => u.cache?.unkeyed === true)
   const willSave =
     willWrite &&
     args.taintedUpstream !== true &&

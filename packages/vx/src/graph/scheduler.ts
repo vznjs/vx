@@ -404,6 +404,9 @@ class GraphRun {
     })
   }
 
+  /** How long a task that lent its slot then waited for a free one. */
+  private readonly requeuedMs = new Map<string, number>()
+
   private async lend(id: string, download: Promise<unknown>): Promise<void> {
     const leave = this.slots.get(id)
     if (
@@ -420,8 +423,10 @@ class GraphRun {
     this.tick()
     const hit = (await download.catch(() => undefined)) === true
     this.lent--
+    const since = performance.now()
     await new Promise<void>((resolve) => {
       const back = (): void => {
+        this.requeuedMs.set(id, Math.round(performance.now() - since))
         this.slots.set(id, this.lanes.take(id, false, false))
         if (!hit) this.track(id)
         resolve()
@@ -876,18 +881,19 @@ class GraphRun {
     const since = this.admitActive ? this.heldSince.get(id) : undefined
     const heldMs = since === undefined ? 0 : Math.max(1, Math.round(performance.now() - since))
     if (since !== undefined) this.heldSince.delete(id)
-    const withHold = (o: TaskOutcome): TaskOutcome =>
-      heldMs === 0 && queuedMs === 0
-        ? o
-        : {
-            ...o,
-            timing: {
-              ...o.timing,
-              ...(heldMs > 0 ? { admissionHeldMs: heldMs } : {}),
-              // An executor's own wait for a machine is queue time too.
-              ...(queuedMs > 0 ? { queuedMs: queuedMs + (o.timing?.queuedMs ?? 0) } : {}),
-            },
-          }
+    const withHold = (o: TaskOutcome): TaskOutcome => {
+      const waitedMs = queuedMs + (this.requeuedMs.get(id) ?? 0)
+      if (heldMs === 0 && waitedMs === 0) return o
+      return {
+        ...o,
+        timing: {
+          ...o.timing,
+          ...(heldMs > 0 ? { admissionHeldMs: heldMs } : {}),
+          // An executor's own wait for a machine is queue time too.
+          ...(waitedMs > 0 ? { queuedMs: waitedMs + (o.timing?.queuedMs ?? 0) } : {}),
+        },
+      }
+    }
     const lends = !alone && !restores && this.options.poolOf?.(id) === undefined
     if (lends) this.slots.set(id, leave)
     const free = (): void => {

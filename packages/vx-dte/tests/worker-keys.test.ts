@@ -76,20 +76,26 @@ it('saves no result built from an output two dependencies down another task chan
   expect(await replayed(['lib#tweak', 'app#build'])).toBe('built\n')
 }, 60_000)
 
-for (const [as, inputs] of [
+for (const [as, inputs, kept] of [
   ['by name', "'src/**', 'gen/v']"],
   ['by its folder', "'src/**', 'gen/**']"],
+  ['by its folder, kept by a .gitkeep', "'src/**', 'gen/**']", 'gen'],
+  ['by a folder above one kept by a .gitkeep', "'src/**', 'gen/**']", 'gen/sub'],
   ['from the root', "'src/**'], workspaceFiles: ['app/gen/**']"],
 ] as const)
   it(`saves no result that read an ignored file its inputs name ${as}, which an uncached task made`, async () => {
+    const at = kept ?? 'gen'
     await workspace({
       v: 'one\n',
-      '.gitignore': 'dist\ngen\n.vx/cache\n',
+      '.gitignore': kept
+        ? 'dist\n**/gen/**\n!**/gen/**/\n!.gitkeep\n.vx/cache\n'
+        : 'dist\ngen\n.vx/cache\n',
+      ...(kept ? { [`app/${kept}/.gitkeep`]: '' } : {}),
       'app/src/a': 'a',
       'app/vx.config.mjs': `export default { name: 'app', tasks: {
-      setup: ${task('mkdir -p gen && cat ../v > gen/v', "inputs: { files: ['src/**'] }")},
+      setup: ${task(`mkdir -p ${at} && cat ../v > ${at}/v`, "inputs: { files: ['src/**'] }")},
       build: ${task(
-        'mkdir -p dist && cat gen/v > dist/o',
+        `mkdir -p dist && cat ${at}/v > dist/o`,
         `dependsOn: ['setup'], ${CACHED.replace("'src/**'] }", `${inputs} }`)}`,
       )} } }`,
     })

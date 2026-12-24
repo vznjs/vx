@@ -67,12 +67,15 @@ interface Reach {
   closedTo: number
 }
 
+const inRoots = (w: Window, file: string): boolean =>
+  w.roots.some((d) => file === d || file.startsWith(d + path.sep))
+
 const mayHaveWritten = (w: Window, file: string, from: number, to: number): boolean =>
   w.from <= to &&
   w.to >= from &&
   (w.reach === 'workspace' ||
     (w.reach === 'project' && file.startsWith(w.projectDir + path.sep)) ||
-    w.roots.some((d) => file === d || file.startsWith(d + path.sep)))
+    inRoots(w, file))
 
 export function commandWindows(): CommandWindows {
   const windows: Window[] = []
@@ -137,11 +140,14 @@ export function commandWindows(): CommandWindows {
       }
     },
     writerDuring(self, file, from, to, asker) {
+      let may: string | undefined
       for (const w of windows) {
-        if (w.id === self || w.id === asker) continue
-        if (mayHaveWritten(w, file, from, to)) return w.id
+        if (w.id === self || w.id === asker || !mayHaveWritten(w, file, from, to)) continue
+        // One that declares it, before a check that merely runs in that folder.
+        if (inRoots(w, file)) return w.id
+        may ??= w.id
       }
-      return undefined
+      return may
     },
     writersDuring(file, from, to) {
       const ids = new Set<string>()

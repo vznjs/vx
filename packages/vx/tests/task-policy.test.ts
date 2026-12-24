@@ -3,6 +3,7 @@ import type { TaskConfig } from '../src/config.js'
 import type { CacheLayer } from '../src/cache/index.js'
 import type { TaskNode, TaskOutcome } from '../src/graph/index.js'
 import type { ExecuteArgs, RunContext } from '../src/orchestrator/execute-task.js'
+import { withSaveFacts } from '../src/orchestrator/miss-save.js'
 import { inputStabilityOf, taskPolicy } from '../src/orchestrator/task-policy.js'
 
 type ArgsOver = Partial<Omit<ExecuteArgs, 'run'>> & { run?: Partial<RunContext> }
@@ -217,5 +218,53 @@ describe('inputStabilityOf: the run, then the task, then the workspace', () => {
       strategy: 'unchecked',
       severity: 'error',
     })
+  })
+})
+
+describe('groups below a task', () => {
+  const task = (over: Partial<TaskOutcome> = {}, id = 'p#gen'): TaskOutcome =>
+    ({
+      node: node(cached, id),
+      exitCode: 0,
+      durationMs: 0,
+      status: 'success',
+      hash: 'h',
+      ...over,
+    }) as TaskOutcome
+  /** `n` groups on top of each other over `under`, counting the looks into them. */
+  const groups = (n: number, under: TaskOutcome): { top: TaskOutcome; looks: () => number } => {
+    let looks = 0
+    let top = under
+    for (let i = 0; i < n; i++) {
+      const members = [top]
+      top = task({}, `p#g${i}`)
+      Object.defineProperty(top, 'groupUpstream', {
+        get: () => (looks++, members),
+        enumerable: true,
+      })
+    }
+    return { top, looks: () => looks }
+  }
+  const policyOver = (top: TaskOutcome) => {
+    const n = node({ ...cached, dependsOn: [top.node.id] } as TaskConfig)
+    return taskPolicy(args({ upstream: [top] }, { ...n, deps: [top.node.id] }))
+  }
+
+  // Each build walked every group below it: packages times packages.
+  it('are looked through once a run, not once per task on them', () => {
+    const { top, looks } = groups(1_000, task())
+    policyOver(top)
+    const first = looks()
+    expect(first).toBeGreaterThan(0)
+    for (let i = 0; i < 100; i++) policyOver(top)
+    expect(looks() - first).toBeLessThan(1_000)
+  })
+
+  it('are looked through anew after a save below them failed late', () => {
+    const gen = task()
+    const { top } = groups(3, gen)
+    expect(policyOver(top).unkeyedUpstream).toBeUndefined()
+    withSaveFacts(gen, { unkeyed: true })
+    expect(policyOver(top).unkeyedUpstream?.node.id).toBe('p#gen')
   })
 })

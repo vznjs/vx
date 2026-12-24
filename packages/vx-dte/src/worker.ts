@@ -705,9 +705,11 @@ async function serve(
         ...m.named.workspaceFiles.map((g) => [fixedHead(g), ''] as const),
       ].flatMap(([h, dir]) => (h === '' ? [] : [path.posix.join(dir, h)])),
     )
+    await askNewIgnored(m.task, heads)
     for (const head of heads) {
       // Installed, it is the machine's, and thousands of files.
-      if (git.has(head) || trackedDirs.has(head) || /(^|\/)node_modules(\/|$)/.test(head)) continue
+      if (git.has(head) || /(^|\/)node_modules(\/|$)/.test(head)) continue
+      if (trackedDirs.has(head) && newIgnored.get(head) !== true) continue
       const st = statAt(path.join(opts.root, head))
       if (st === undefined) continue
       if (!st.isDirectory()) found.add(head)
@@ -751,6 +753,38 @@ async function serve(
     return out
   }
   let linked: Promise<string[]> | undefined
+
+  /** Where the commands that ran here may write, and which tasks' they were. */
+  const wroteIn = new Map<string, Set<string>>()
+  const noteWrites = (at: string | undefined, task: string): void => {
+    if (at !== undefined) wroteIn.set(at, (wroteIn.get(at) ?? new Set()).add(task))
+  }
+  /** Of folders git tracks a file in (`gen/.gitkeep`) and another task may write in: whether it ignores a new file there. */
+  const newIgnored = new Map<string, boolean>()
+  const askNewIgnored = async (task: string, heads: ReadonlySet<string>): Promise<void> => {
+    const ask = [...heads].filter(
+      (h) =>
+        trackedDirs.has(h) &&
+        !newIgnored.has(h) &&
+        [...wroteIn].some(([at, by]) => writesIn(at, h) && (by.size > 1 || !by.has(task))),
+    )
+    if (ask.length === 0 || (await answerNewIgnored(ask)) || ask.length === 1) return
+    // One past a link, which git refuses, fails them all.
+    await Promise.all(ask.map((h) => answerNewIgnored([h])))
+  }
+  const answerNewIgnored = async (ask: readonly string[]): Promise<boolean> => {
+    const p = Bun.spawn(['git', 'check-ignore', '-z', '--stdin'], {
+      cwd: opts.root,
+      stdin: new Blob([ask.map((h) => `${h}/${NEW_NAME}\0`).join('')]),
+      stdout: 'pipe',
+      stderr: 'ignore',
+    })
+    const [out, exit] = await Promise.all([new Response(p.stdout).text(), p.exited])
+    if (exit !== 0 && exit !== 1) return false
+    const hit = new Set(out.split('\0'))
+    for (const h of ask) newIgnored.set(h, hit.has(`${h}/${NEW_NAME}`))
+    return true
+  }
 
   /** The folders git tracks a file under. */
   const trackedDirs = new Set<string>()
@@ -1092,6 +1126,8 @@ async function serve(
         c.met = true
     }
     commands.add(command)
+    noteWrites(command.writes, m.task)
+    for (const sv of m.servers ?? []) noteWrites(sv.cwd, sv.task)
     undo.set(m.task, () => undone(m, upstream, found))
     // A write's ctime is the kernel's last tick, up to 10 ms back.
     const ranFrom = Date.now() - 10
@@ -1559,6 +1595,8 @@ interface Mark {
 
 /** How often the run queue is read: a test shard's spawns come and go within a second. */
 const CROWD_EVERY_MS = 200
+/** A name no ignore rule names, standing for a file a task may create. */
+const NEW_NAME = '__vx_probe__'
 /** A task's dependencies downloaded at once, as core's `cache.concurrency.download` at its least. */
 const DOWNLOADS_AT_ONCE = 64
 /** The share of the CPUs' time busy at which a Mac may be crowded. */
