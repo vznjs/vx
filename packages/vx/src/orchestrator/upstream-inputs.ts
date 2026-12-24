@@ -244,6 +244,8 @@ export class KeyedTasks {
   private readonly ranHere: TaskNode[] = []
   /** What each task changed on the machine that ran it, workspace-relative (`changedElsewhere`). */
   private readonly elsewhere = new Map<string, ReadonlySet<string>>()
+  /** The links `elsewhere` holds names through (`readerLinks`). */
+  private links: ReadonlyMap<string, string> | undefined
   /** The tasks `keyedElsewhere` said yes of. */
   private readonly misnamed = new Set<string>()
 
@@ -693,6 +695,7 @@ export class KeyedTasks {
     links?: ReadonlyMap<string, string>,
   ): void {
     this.elsewhere.set(node.id, new Set(namesThroughLinks(files, links)))
+    this.links = links
   }
 
   /**
@@ -756,7 +759,9 @@ export class KeyedTasks {
       const changers = [...this.allUnder(id)].flatMap((d) => this.elsewhere.get(d) ?? [])
       for (const f of its) if (changers.some((c) => c.has(f))) laid.add(f)
     }
-    return files.filter((f) => !laid.has(f))
+    // Its outputs name the file where it lies; `files` also as links name it.
+    const names = new Set(namesThroughLinks([...laid], this.links))
+    return files.filter((f) => !names.has(f))
   }
 
   /** Every task `id` waits for, directly or not. */
