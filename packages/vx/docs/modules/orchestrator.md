@@ -2628,6 +2628,7 @@ export interface WorkerRuntime {
   probe(command: string, dir: string, workspace: boolean, path?: string): Promise<string>
   sample(roots: readonly number[]): Promise<ReadonlyMap<number, TreeUsage>>
   rearm(sandboxes: readonly SandboxConfig[]): Promise<void>
+  projects(folders: readonly string[]): void
   stop(taskId: string): Promise<void>
   close(): Promise<void>
 }
@@ -2655,6 +2656,8 @@ export function workerRuntime(opts: {
   (dir, command), `sample` reads process trees. The floor and its sandbox arm on
   the first task or `rearm`. `tasks` names the tasks whose outputs lie here:
   an output that is a link into another's is refused, as where the graph is built.
+  `projects` names the folders that hold one (`projectFoldersOf`): a
+  `node_modules` there is installed, no output.
 - `isLocalExecutor(executor)` — whether it is core's own, by identity (a
   plugin may name its executor 'local'): core bounds a plugin's
   `execute` after the request's abort, never the local one's (H-14).

@@ -233,6 +233,9 @@ describe('package boundaries', () => {
       'outputsOverlap',
       'planRun',
       'prepareRun',
+      // Widened 2026-12-24: a worker loads no projects, so its run tells it which
+      // folders hold one.
+      'projectFoldersOf',
       'pruneOrphanPersistentNotes',
       'quoteTsLiteral',
       'reachDigests',

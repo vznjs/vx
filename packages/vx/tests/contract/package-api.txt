@@ -647,6 +647,8 @@ export function print(stream: StreamName, ...blocks: Block[]): void
 export function printable(s: string): string
 == function procfsIsOwn (src/util/procfs.ts)
 export function procfsIsOwn(): boolean
+== function projectFoldersOf (src/util/paths.ts)
+export function projectFoldersOf(globs: readonly string[]): string[]
 == function pruneOrphanPersistentNotes (src/workspace/migration.ts)
 export function pruneOrphanPersistentNotes(
   projects: readonly {
@@ -3468,6 +3470,7 @@ export interface WorkerRuntime {
     readonly nested: readonly string[]
     readonly sandbox?: SandboxConfig | undefined
   }): WriteReach
+  projects(folders: readonly string[]): void
   stop(taskId: string): Promise<void>
   close(): Promise<void>
 }

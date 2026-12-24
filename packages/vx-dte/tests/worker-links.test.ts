@@ -3,7 +3,7 @@
 import { expect, it } from 'bun:test'
 import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { CORE_BIN } from './local-e2e-fixture.js'
+import { CORE_BIN, DTE, LOCAL } from './local-e2e-fixture.js'
 import { namesPastLinks } from '../src/outputs.js'
 import { CACHED, commit, dte, root, sh, task, withStore, workspace } from './worker-fixture.js'
 
@@ -215,4 +215,40 @@ it('refuses an output that is a link into another task’s, as one machine does'
   await expect(dte('lib#link')).rejects.toThrow(
     'so the output "current" lands at "gen", inside lib#gen\'s "gen/**"',
   )
+}, 60_000)
+
+// A run learns the projects as it loads them, and a worker loads none: it
+// took the packages installed there for old outputs, and removed them.
+it('keeps what is installed in a package another task generates', async () => {
+  const has = 'cat ../sdk/node_modules/dep/v'
+  const gen = task(
+    `${has} > /dev/null && mkdir -p ../sdk/src && cat src/x > ../sdk/src/x`,
+    "inputs: { files: ['src/**'] }, outputs: { files: [], workspaceFiles: ['sdk/**', '!sdk/dist/**', '!sdk/{package.json,vx.config.mjs,own}'] }, cache: true",
+  )
+  const build = task(
+    `mkdir -p dist && ${has} > dist/dep && cat src/x own > dist/x`,
+    "dependsOn: ['lib#gen'], inputs: { files: ['own'] }, outputs: { files: ['dist/**'] }, cache: true",
+  )
+  const install = 'mkdir -p sdk/node_modules/dep && echo in > sdk/node_modules/dep/v'
+  await workspace({
+    '.gitignore': 'dist\nsdk/src\nnode_modules\n.vx/cache\n',
+    '.vx/workspace.mjs': `import { dte } from ${JSON.stringify(DTE)}
+import { local } from ${JSON.stringify(LOCAL)}
+export default { plugins: [dte({ workers: { linux: { machines: { small: { max: 1, cpu: 2, memory: '1GB' } } } }, adapter: local({ prepare: '${install}' }) })] }
+`,
+    'package.json': JSON.stringify({ name: 'ws', private: true, workspaces: ['lib', 'sdk'] }),
+    'lib/package.json': JSON.stringify({ name: 'lib' }),
+    'lib/src/x': 'one\n',
+    'lib/vx.config.mjs': `export default { name: 'lib', tasks: { gen: ${gen} } }`,
+    'sdk/own': 'a\n',
+    'sdk/package.json': JSON.stringify({ name: 'sdk' }),
+    'sdk/vx.config.mjs': `export default { name: 'sdk', tasks: { build: ${build} } }`,
+  })
+  await dte('sdk#build')
+  expect([await read('sdk/dist/dep'), await read('sdk/dist/x')]).toEqual(['in\n', 'one\na\n'])
+  // Its generated files laid there from the cache, not made.
+  await writeFile(path.join(root, 'sdk/own'), 'b\n')
+  await commit()
+  await dte('sdk#build')
+  expect([await read('sdk/dist/dep'), await read('sdk/dist/x')]).toEqual(['in\n', 'one\nb\n'])
 }, 60_000)

@@ -2561,6 +2561,17 @@ export interface ProjectEntry {
 }
 ```
 
+## `projectFoldersOf`
+
+function · `src/util/paths.ts`
+
+The folders the root globs `globs` start in that hold a project: what
+another machine, which loads no projects, passes to `setProjectRels`.
+
+```ts
+export function projectFoldersOf(globs: readonly string[]): string[]
+```
+
 ## `ProjectHookContext`
 
 type · `src/orchestrator/plugin.ts`
@@ -4621,6 +4632,7 @@ export interface WorkerRuntime {
     readonly nested: readonly string[]
     readonly sandbox?: SandboxConfig | undefined
   }): WriteReach
+  projects(folders: readonly string[]): void
   stop(taskId: string): Promise<void>
   close(): Promise<void>
 }

@@ -29,7 +29,7 @@ import {
   sweepMadeFolders,
   type WriteReach,
 } from '../sandbox/index.js'
-import { relPosix, rootedGlob } from '../util/index.js'
+import { relPosix, rootedGlob, setProjectRels } from '../util/index.js'
 import { localFloor, type LocalFloor } from './local-floor.js'
 
 /** A task's `exec.sandbox` as a worker receives it: built into walls on this machine. */
@@ -103,6 +103,11 @@ export interface WorkerRuntime {
     readonly nested: readonly string[]
     readonly sandbox?: SandboxConfig | undefined
   }): WriteReach
+  /**
+   * Folders that hold a project (`projectFoldersOf`), beside those named
+   * before: a `node_modules` there is installed, no output of a glob over it.
+   */
+  projects(folders: readonly string[]): void
   /** Stops server `taskId` if this started it. */
   stop(taskId: string): Promise<void>
   /** Stops its servers and the sandbox runtime it armed. */
@@ -149,7 +154,12 @@ export function workerRuntime(opts: {
   const floorFor = (sandboxes: readonly SandboxConfig[] = []): LocalFloor =>
     (floor ??= localFloor(sandboxes, opts.onServer))
   const probes = new Map<string, Promise<string>>()
+  const projects = new Set<string>()
   return {
+    projects(folders) {
+      for (const f of folders) projects.add(f)
+      setProjectRels(root, [...projects])
+    },
     declares(project, config, file, untracked = false) {
       const rel = relPosix(path.join(opts.root, project), path.join(opts.root, file))
       const inside = rel.startsWith('../') ? null : rel

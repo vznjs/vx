@@ -1564,6 +1564,7 @@ async function serve(
             await rt.rearm(m.sandboxes)
           }
           for (const t of m.tasks) {
+            if (t.projects !== undefined) rt.projects(t.projects)
             const sent = ahead.get(t.task)
             ahead.delete(t.task)
             const from = starting.get(t.task)
