@@ -310,3 +310,31 @@ it.each([
   },
   60_000,
 )
+
+it('saves no build that read what an earlier task left behind an output link to a file', async () => {
+  await workspace({
+    '.gitignore': '.vx/cache\nlib/o\n',
+    'lib/schema': 'one\n',
+    'lib/real/keep': '',
+    'lib/dist/keep': '',
+    'lib/vx.config.mjs': `export default { name: 'lib', tasks: { prep: ${task('cat schema > real/out')}, build: ${task(
+      'sleep 0.5; cat real/out > o || echo none > o',
+      `inputs: { files: ['real/**'] }, outputs: { files: ['o', 'dist/out'] }, cache: true`,
+    )} } }`,
+  })
+  await symlink('../real/out', path.join(root, 'lib/dist/out'))
+  await commit()
+  expect(await dte('lib#prep', 'lib#build')).toContain('`lib/real/out`')
+}, 60_000)
+
+it('saves no build that adds a file its inputs name behind the output link it makes', async () => {
+  await workspace({
+    '.gitignore': '.vx/cache\n',
+    'app/src/a': 'one\n',
+    'app/vx.config.mjs': `export default { name: 'app', tasks: { build: ${task(
+      'cat src/a > src/gen && ln -sfn src dist',
+      `inputs: { files: ['src/**'] }, outputs: { files: ['dist/gen'] }, cache: true`,
+    )} } }`,
+  })
+  expect(await dte('app#build')).toContain('`app/src/gen`')
+}, 60_000)
