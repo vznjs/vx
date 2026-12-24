@@ -49,6 +49,7 @@ import {
 import {
   leftUnder,
   names,
+  namesPastLinks,
   outputFiles,
   pruneDirs,
   realOf,
@@ -290,6 +291,12 @@ async function serve(
         .catch(() => new Map<string, Stamp>()),
     )
   }
+  /** What each task restored here declares: its entry may lay files over committed ones. */
+  const restored = new Map<string, Pick<RunOrder, 'project' | 'outputs'>>()
+  /** Those being laid now: a file there is still to come from the entry. */
+  const laying = new Map<string, Pick<RunOrder, 'project' | 'outputs'>>()
+  /** Tracked files each task's run here removed: its dependants find them gone as it left them. */
+  const goneBy = new Map<string, ReadonlySet<string>>()
   /** Tracked files this checkout holds otherwise than the commit. */
   const edits = shared(() => changedTracked(opts.root, base.commit))
   const committedIn = new Map<string, readonly string[]>()
@@ -922,6 +929,7 @@ async function serve(
               // Not before its turn: one laid earlier would spare what an older run left there.
               holds.set(d.key, names(d.project, d.outputs))
               if (d.removed !== undefined) removes.set(d.key, d.removed)
+              laying.set(d.task, { project: d.project, outputs: d.outputs })
               await clearFor(d)
               // A committed or upstream's file its run removed: this checkout has
               // it still, and it may stand where the entry holds another kind.
@@ -936,7 +944,10 @@ async function serve(
               `${d.task}'s entry ${d.key}, as the run has it, is in no cache this worker reads`,
             )
           lay(d.task, d.project, d.outputs)
+          goneBy.set(d.task, new Set(d.removed))
+          restored.set(d.task, { project: d.project, outputs: d.outputs })
         })
+        .finally(() => void laying.delete(d.task))
       present.set(d.key, got)
       all.set(d.key, got)
       // quiet: awaited below, where its error is the task's fault
@@ -990,6 +1001,15 @@ async function serve(
         return at === undefined ? [] : [names(at.project, at.outputs)]
       }),
     ]
+    /** The same by where each output lies, for one declared through a link (`dist -> build`). */
+    const upstreamPastLinks = (): ((file: string) => boolean)[] =>
+      [
+        ...m.deps,
+        ...(m.made ?? []).flatMap((id) => {
+          const at = placed.get(id)
+          return at === undefined ? [] : [at]
+        }),
+      ].map((d) => namesPastLinks(opts.root, d.project, d.outputs))
     // Its last run here (a retry, a copy made again) left its committed
     // outputs as it wrote them: this one starts from the commit's, as the first did.
     if (again) await putBack(opts.root, base.commit, committedOf(m, upstream))
@@ -1295,13 +1315,17 @@ async function serve(
       ...added.filter((f) => f === '.' || (since(f) && keyedFiles.input(m, f, 'untracked'))),
       // Named in its inputs, ignored by git, made by no task it depends on:
       // the run's machine, where it is absent, took the key without it.
-      ...(await unlisted(m, [own, ...upstream])),
+      ...(await unlisted(m, [own, ...upstream, ...upstreamPastLinks()])),
       // Committed, and left off the run's disk by its sparse checkout: the same.
       ...(await unkeyedHere(m)).filter((f) => !own(f)),
     ])
     const at = stampsOf(opts.root, raw)
     const changed = [...raw].filter(
-      (f) => !lies.some((was) => was.has(f) && sameStamp(was.get(f)!, at.get(f))),
+      (f) =>
+        !lies.some((was) => was.has(f) && sameStamp(was.get(f)!, at.get(f))) &&
+        // Gone, as an upstream's run left it here or its entry had it.
+        (at.has(f) ||
+          ![...m.deps.map((d) => d.task), ...(m.made ?? [])].some((id) => goneBy.get(id)?.has(f))),
     )
     // Nor is a dependency's output another task, or this one, changed here
     // the one its key names: core's `upstreamOutputsHeld`, for a run here.
@@ -1345,6 +1369,7 @@ async function serve(
     const removed = [...found.keys(), ...mine]
       .filter((f) => !now.has(f))
       .map((f) => path.relative(opts.root, f))
+    goneBy.set(m.task, new Set(removed))
     // A committed file reached through a linked output directory (`dist ->
     // build`): no key names it (git lists `build/logo.txt`), so an entry
     // holding it replayed the old bytes over a newer commit. Core saves no
@@ -1355,11 +1380,16 @@ async function serve(
     let unkeyed = false
     /** Whether another task's output lies in `f` as that task left it, or is still to: the run has it from there. */
     const anothers = async (f: string): Promise<boolean> => {
-      for (const [id, d] of placed) {
+      for (const [id, d] of [...laying, ...placed, ...restored]) {
         if (id === m.task || !names(d.project, d.outputs)(f)) continue
         const lay = await lie.get(id)
         const was = lay?.get(f)
-        if (lay === undefined || (was && sameStamp(was, stampsOf(opts.root, [f]).get(f))))
+        const is = stampsOf(opts.root, [f]).get(f)
+        if (
+          laying.has(id) ||
+          lay === undefined ||
+          (was ? sameStamp(was, is) : !is && goneBy.get(id)?.has(f) === true)
+        )
           return true
       }
       return false

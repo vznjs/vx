@@ -701,6 +701,16 @@ export function lowerBoundOf(paths: readonly string[], key: string): number {
   return lo
 }
 
+/** What git listed as the run began, root-relative. */
+export interface ListedAtStart {
+  /** The tracked links. */
+  readonly links: readonly string[]
+  /** The untracked and edited files; undefined when git did not say. */
+  readonly loose: readonly string[] | undefined
+  /** The ignored paths, a folder with its `/`. */
+  readonly ignored: readonly string[]
+}
+
 export class GitFilesCache extends Map<string, readonly string[]> {
   /**
    * vx's own directories inside the workspace (the run's cache directory),
@@ -1121,6 +1131,8 @@ export class GitFilesCache extends Map<string, readonly string[]> {
    * each such link and what it names, workspace-relative.
    */
   outputLinks: readonly string[] = []
+  /** The links, loose files and ignored paths git listed as the run began (`lateKeys`). */
+  listedAtStart: ListedAtStart | undefined
   /** Each link a reader may meet a dependency's outputs through, and what it names (`readerLinks`). */
   readerLinks: ReadonlyMap<string, string> = new Map()
   private ignoredHeads: { of: ReadonlySet<string>; heads: ReadonlySet<string> } | undefined

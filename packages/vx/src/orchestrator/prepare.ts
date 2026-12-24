@@ -1126,6 +1126,11 @@ async function enumerateGit(
   await applied
   await settleIgnored(gitFilesCache, enumeration)
   const loose = [...enumeration.edited, ...(enumeration.untracked ?? [])]
+  gitFilesCache.listedAtStart = {
+    links: enumeration.links,
+    loose: enumeration.untracked === null ? undefined : loose,
+    ignored: enumeration.ignored,
+  }
   gitFilesCache.outputLinks = rootOutputLinks(nodes, workspaceRoot, enumeration.links, loose)
   gitFilesCache.readerLinks = readerLinks(nodes, workspaceRoot, enumeration.links, loose)
   await warming

@@ -383,18 +383,16 @@ function foldedDeclares(bounds: LinkBounds | undefined, real: string): boolean {
  * keyed by its target string alone, an edit to an undeclared file behind it
  * replayed the old output.
  */
-function otherProject(bounds: LinkBounds | undefined, real: string): boolean {
+function otherProject(
+  bounds: LinkBounds | undefined,
+  real: string,
+  isDir = isDirAt(real),
+): boolean {
   if (bounds === undefined) return false
   const owner = ownerOf(bounds.projects, real)
   if (owner === undefined || owner.dir === bounds.own) return false
   const declared = reachOf(bounds.run, bounds.taskId).get(owner.dir)
   const rel = relPosix(owner.dir, real)
-  let isDir = false
-  try {
-    isDir = statSync(real).isDirectory()
-  } catch {
-    isDir = false
-  }
   if (declared?.some((d) => covers(d, rel, isDir)) === true) return true
   // Only `inputs.workspaceFiles` names it: no boundary to refuse.
   if (bounds.anywhere) return false
@@ -459,12 +457,14 @@ function otherProject(bounds: LinkBounds | undefined, real: string): boolean {
  * A task of the project at `dir`, reached by `dependsOn` alone, that
  * declares `rel`: the key would cover the link but for an `inputs.tasks`
  * that leaves it out, so "Depend on" would name an edge already there.
+ * With `written`, only one that declares it an output.
  */
 function cutDeclaring(
   bounds: LinkBounds,
   dir: string,
   rel: string,
   isDir: boolean,
+  written = false,
 ): string | undefined {
   const seen = new Set<string>([bounds.taskId])
   const stack = [...(bounds.run.task(bounds.taskId)?.order ?? [])]
@@ -474,7 +474,8 @@ function cutDeclaring(
     seen.add(id)
     const node = bounds.run.task(id)
     if (node === undefined) continue
-    const files = [spelled(node.config.inputs?.files), spelled(node.config.outputs?.files)]
+    const files = [spelled(node.config.outputs?.files)]
+    if (!written) files.push(spelled(node.config.inputs?.files))
     if (
       realOr(node.projectDir) === dir &&
       files.some((f) => covers({ task: id, field: 'inputs.files', files: f }, rel, isDir))
@@ -799,8 +800,11 @@ function owned(bounds: LinkBounds | undefined, p: string): boolean {
  * The links resolving `link`'s target passes through, at any component
  * (`a -> l2 -> v1.txt`, `s -> ../vendor/current/f.txt` with `current -> v1`),
  * `..` taken as the kernel takes it, after each link. The link itself is left out.
+ * Returns where it ends, there or not.
  */
-export function* linkHops(link: string): Generator<{ at: string; target: string; st: Stats }> {
+export function* linkHops(
+  link: string,
+): Generator<{ at: string; target: string; st: Stats }, string> {
   let rest: string[] = [path.basename(link)]
   let at = realOr(path.dirname(link))
   let first = true
@@ -822,7 +826,7 @@ export function* linkHops(link: string): Generator<{ at: string; target: string;
       }
       target = readlinkSync(next)
     } catch {
-      return
+      return path.join(next, ...rest)
     }
     // The link itself is the input, checked as its own file.
     if (!first) yield { at: next, target, st }
@@ -831,6 +835,7 @@ export function* linkHops(link: string): Generator<{ at: string; target: string;
     if (path.isAbsolute(target)) at = path.sep
     rest = [...target.split(path.sep), ...rest]
   }
+  return at
 }
 
 /** Notes each hop: one repointed and put back moves nothing realpath shows. */
@@ -839,6 +844,29 @@ function hopsOf(link: string, bounds: LinkBounds | undefined, into: Reached): vo
   // too (`dist` under `dist/**`).
   for (const { at, st } of linkHops(link))
     if (!owned(bounds, at)) into.set(at, { ctimeMs: st.ctimeMs, dev: st.dev })
+}
+
+/**
+ * Refuses a link to a folder of another project not there yet that a task run
+ * before this one writes (`gen` on a clean checkout). Told only once it was
+ * there, a build on another machine was saved before its refusal, and the next
+ * run replayed it.
+ */
+function refuseToCome(link: string, bounds: LinkBounds | undefined): void {
+  if (bounds === undefined || bounds.anywhere) return
+  const hops = linkHops(link)
+  let hop = hops.next()
+  while (hop.done !== true) hop = hops.next()
+  const real = hop.value
+  const owner = ownerOf(bounds.projects, real)
+  if (owner === undefined || owner.dir === bounds.own) return
+  const rel = relPosix(owner.dir, real)
+  // Not there, it may come as a file or as a folder.
+  const kinds = [false, true]
+  const folded = reachOf(bounds.run, bounds.taskId).get(owner.dir) ?? []
+  if (folded.some((d) => kinds.some((isDir) => covers(d, rel, isDir)))) return
+  const isDir = kinds.find((d) => cutDeclaring(bounds, owner.dir, rel, d, true) !== undefined)
+  if (isDir !== undefined) otherProject(bounds, real, isDir)
 }
 
 async function follow(
@@ -859,6 +887,7 @@ async function follow(
     real = realpathSync(link)
     st = statSync(real)
   } catch {
+    refuseToCome(link, bounds)
     return NOTHING_BEHIND
   }
   if (seen.has(real) || otherProject(bounds, real) || ownOutput(bounds, real, st.isDirectory()))
