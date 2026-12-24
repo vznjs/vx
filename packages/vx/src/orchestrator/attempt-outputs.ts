@@ -89,6 +89,7 @@ import {
   gitLeftAlone,
   gitWroteAgain,
   keepOverwritten,
+  keptIsGits,
 } from './committed-notes.js'
 import type { ExecuteArgs } from './execute-task.js'
 import { FoundOutputs, renamed } from './found-outputs.js'
@@ -310,7 +311,7 @@ export class OutputGuard {
     // Not where a task before it took files away: what is there lacks pages too.
     if (keepOutputs && attempt === 1 && held !== undefined && !additionsTaken(args))
       if (
-        this.fromEdit(held) ||
+        (await this.fromEdit(held)) ||
         pageStaysGone({ node, ...args.run }, held, args.run.overlapping?.get(node.id) ?? [])
       ) {
         held = undefined
@@ -558,12 +559,13 @@ export class OutputGuard {
   /** The pages the clean left for a dependant (`sparedPages`), by change time. */
   private readonly spared = new Map<string, number | undefined>()
 
-  private fromEdit(held: ReadonlyMap<string, string>): boolean {
+  private async fromEdit(held: ReadonlyMap<string, string>): Promise<boolean> {
     const git = this.args.run.gitFilesCache
-    return [...held].some(([abs, id]) => {
+    for (const [abs, id] of held) {
       const oid = git?.stagedOids.get(abs)
-      return oid !== undefined && oid !== id
-    })
+      if (oid !== undefined && oid !== id && !(await keptIsGits(this.args, abs, oid))) return true
+    }
+    return false
   }
 
   /**
@@ -578,7 +580,7 @@ export class OutputGuard {
       (a) => a.config.outputs?.clean === false,
     )
     if (adders.length === 0) return undefined
-    if (!(held !== undefined && this.fromEdit(held)) && !(await this.strayRecord(held)))
+    if (!(held !== undefined && (await this.fromEdit(held))) && !(await this.strayRecord(held)))
       return undefined
     const own = entriesHold(this.args, node, false)
     const theirs = adders.map((a) => entriesHold(this.args, a, false))
@@ -1010,6 +1012,12 @@ export class OutputGuard {
     if (starts === undefined || starts.size + this.passedBy.size === 0) return
     const root = this.args.run.workspaceRoot
     const before = leftAlone(root, this.args.node.id)
+    // A failed command that cleared its own folder: no person asked for a build from nothing.
+    if (!this.policy.keepOutputs && starts.size > 0) {
+      if (passed) noteWiped(root, this.args.node.id, false)
+      else if ([...starts.keys()].every((abs) => heldStat(abs) === undefined))
+        noteWiped(root, this.args.node.id, true)
+    }
     const left: string[] = []
     const removed: string[] = []
     const wrote: Parameters<typeof noteCommitted>[1][number][] = []

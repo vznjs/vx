@@ -1,8 +1,10 @@
 // The second half of kept-committed-dist.test.ts, in a file of its own for its time:
 // steps in a row over one committed `dist`, tried again, failed or popped.
+import { lstatSync, readdirSync } from 'node:fs'
 import { mkdir, readFile, rm, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'bun:test'
+import { keptIsGits, ownStart } from '../src/orchestrator/committed-notes.js'
 import {
   app,
   dist,
@@ -390,3 +392,46 @@ it(
   },
   TIMEOUT,
 )
+
+it(
+  'a failed build whose command clears its committed folder costs no more builds once it is right',
+  async () => {
+    await setUp(`{ build: { exec: { command: 'rm -rf dist; if grep -q error src/one; then exit 1; fi; mkdir dist; cp src/* dist/; echo x >> ../../runs' },
+      inputs: { files: ['src/**'] }, outputs: { files: ['dist/**'] }, cache: true } }`)
+    await writeFile(path.join(root, '.gitignore'), '.vx/cache/\n.vx/tmp/\nruns\n')
+    await run()
+    gitIn(root)('add', '-A')
+    gitIn(root)('commit', '-q', '-m', 'dist')
+    await run()
+    const runs = async () => (await readFile(path.join(root, 'runs'), 'utf8')).length / 2
+    for (const round of [1, 2, 3]) {
+      await src('one', 'error')
+      expect((await vx(root, ['run', 'build', '--all'])).code).not.toBe(0)
+      await src('one', `v${round + 1}`)
+      const before = await runs()
+      for (let i = 0; i < 3; i++) await run()
+      expect((await runs()) - before).toBe(1)
+    }
+  },
+  TIMEOUT,
+)
+
+it("the kept start of a file is no edit where it holds git's own bytes", async () => {
+  await setUp('{}')
+  const file = path.join(root, 'page')
+  const oid = (): string => gitIn(root)('hash-object', file).trim()
+  const memo = { hashFile: async (f: string) => gitIn(root)('hash-object', f).trim() }
+  // As git's listing leaves a file it wrote a moment ago: not named, not vouched for.
+  const git = { stagedOids: new Map(), cleanAtListing: () => undefined }
+  const args = { run: { workspaceRoot: root, cache: { memo }, gitFilesCache: git } }
+  await writeFile(file, 'page')
+  await ownStart(args as never, file, lstatSync(file), undefined, new Map())
+  const dir = path.join(root, '.vx/cache/committed')
+  const kept = path.join(
+    dir,
+    readdirSync(dir).find((f) => f.endsWith('.start'))!,
+  )
+  expect(await keptIsGits(args as never, file, oid())).toBe(true)
+  await writeFile(kept, 'typed')
+  expect(await keptIsGits(args as never, file, oid())).toBe(false)
+})

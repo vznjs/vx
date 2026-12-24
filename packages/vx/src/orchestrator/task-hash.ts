@@ -1308,7 +1308,8 @@ function goneStarts(args: ComputeHashArgs): ReadonlyMap<string, string> | undefi
   // source's page out: the command starts from nothing. Git's version of a part
   // brings a tool's record back without its pages; all of it, and a page the
   // tool had no need to write reads as one whose source is gone.
-  const fromNothing = !beside && !keeps && !shared && [...(mine?.keys() ?? [])].every(under)
+  const fromNothing =
+    !beside && !keeps && !shared && !wipedSince(root, id) && [...(mine?.keys() ?? [])].every(under)
   // What it wrote last is gone too, though `dist` is there: another step filled it since.
   const partGone =
     shared &&

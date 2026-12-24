@@ -359,6 +359,13 @@ function lostStart(root: string, f: NoteProbe): Pick<Note, 'start' | 'git'> | un
   return { start: { id: `kept ${kept}`, git: f.oid, kept } }
 }
 
+/** Whether the kept start of `abs` is git's `oid` itself: saved within its listing's grain, nothing vouched for it. */
+export async function keptIsGits(args: ExecuteArgs, abs: string, oid: string): Promise<boolean> {
+  const { cache, workspaceRoot } = args.run
+  const copy = copyOf(workspaceRoot, relPosix(workspaceRoot, abs))
+  return (await cache.memo.hashFile(copy).catch(() => null)) === oid
+}
+
 /** The start of the user's kept for `abs`, by the id it is keyed as. */
 export function keptStart(root: string, abs: string): string | undefined {
   const kept = keptBytes(root, relPosix(root, abs))
