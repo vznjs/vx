@@ -91,6 +91,58 @@ printf '%s' "$last" | sed "s#/src#$src#g; s#\\(/tmp\\)\\{0,1\\}/work#${dir}/work
   }
 }, 30_000)
 
+// A linked worktree's `.git` names a folder of the main checkout, which the
+// container did not have: every clone failed (2026-12-24).
+it('a worker starts from a linked worktree, whose git folder lies elsewhere', async () => {
+  const main = path.join(dir, 'main')
+  const root = path.join(dir, 'linked')
+  const bin = path.join(dir, 'bin-linked')
+  Bun.spawnSync(['mkdir', '-p', main, bin])
+  git(main, 'init', '-q')
+  await writeFile(path.join(main, 'f'), 'main\n')
+  git(main, 'add', '-A')
+  git(main, 'commit', '-qm', 'i')
+  git(main, 'worktree', 'add', '-q', '--detach', root)
+  await writeFile(path.join(root, 'f'), 'linked\n')
+  git(root, 'commit', '-qam', 'l')
+  await writeFile(path.join(root, 'f'), 'edited\n')
+  const out = path.join(dir, 'out-linked')
+  // The container's `/src` is a checkout git can't read there: not to be touched.
+  await writeFile(
+    path.join(bin, 'docker'),
+    `#!/bin/sh
+for a; do last=$a; done
+src=$(printf '%s\\n' "$@" | sed -n 's#^\\(.*\\):/src.git:ro$#\\1#p')
+printf '%s' "$last" | sed "s#/src.git#$src#g; s#/src#/nowhere#g; s#\\(/tmp\\)\\{0,1\\}/work#${dir}/work-linked#g; s#exec ./node_modules/.bin/vx dte worker#{ cat f; git rev-parse HEAD; } > ${out}#" | sh
+`,
+  )
+  await chmod(path.join(bin, 'docker'), 0o755)
+  const saved = process.env['PATH']
+  process.env['PATH'] = `${bin}:${saved}`
+  const head = Bun.spawnSync(['git', 'rev-parse', 'HEAD'], { cwd: root }).stdout.toString()
+  try {
+    const ended = Promise.withResolvers<string>()
+    await docker({ image: 'x' }).spawn({
+      id: 'small#1',
+      size: 'small',
+      max: 1,
+      cpu: 1,
+      memory: 1 << 30,
+      index: 1,
+      run: 'r1',
+      relay: 'http://127.0.0.1:1',
+      workspaceRoot: root,
+      ...(await snapshot(root)),
+      env: {},
+      exited: ended.resolve,
+    } as WorkerSpawn)
+    expect(await ended.promise).toBe('exited 0')
+    expect(await readFile(out, 'utf8')).toBe(`edited\n${head}`)
+  } finally {
+    process.env['PATH'] = saved
+  }
+}, 30_000)
+
 // `vx watch` runs again in one process: the next run's containers checked
 // out the first run's tree (2026-10-24).
 it('a worker of the next run checks out the tree as it is then', async () => {
