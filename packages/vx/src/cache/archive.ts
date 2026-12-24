@@ -1936,6 +1936,8 @@ class Extractor {
     if (inTree !== undefined) {
       await this.ensure(inTree)
       const tmp = path.join(inTree, path.basename(target))
+      // `outputs.files` and `outputs.workspaceFiles` may both name it.
+      if (lstatOrAbsent(tmp)?.isSymbolicLink() === true && readlinkSync(tmp) === to) return
       const tree = this.treeOf(target)!
       this.staged.push({
         staged: true,
