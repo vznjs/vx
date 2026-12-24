@@ -1335,11 +1335,14 @@ async function serve(
     // depends on, and put it back or added it: read as the committed one, its
     // result was the next run's hit.
     const theirs = command.beside ? await keyedFiles.committed(m) : []
-    const [edited, unnamed, added] = await Promise.all([
+    // One listing for both: git reads the whole index for each.
+    const read = command.beside ? keyedFiles.projects(m) : []
+    const [edited, listed] = await Promise.all([
       edits(),
-      untrackedUnder(opts.root, m, [own, ...cachedDeps]),
-      command.beside ? untrackedIn(opts.root, keyedFiles.projects(m)) : [],
+      untrackedIn(opts.root, [...new Set([m.project, ...read])]),
     ])
+    const unnamed = unheldUnder(m, listed, [own, ...cachedDeps])
+    const added = listed.filter((f) => f === '.' || read.some((p) => isUnder(f, p)))
     const since = (f: string): boolean =>
       !own(f) && !cachedDeps.some((of) => of(f)) && writtenSince(path.join(opts.root, f), ranFrom)
     // An output declared through a committed link (`dist -> build`) is listed
@@ -2160,10 +2163,23 @@ async function untrackedUnder(
   m: RunOrder,
   held: readonly ((file: string) => boolean)[],
 ): Promise<string[]> {
-  return (await untrackedIn(root, [m.project])).filter(
-    (f) => !held.some((h) => h(f)) && !m.nested.some((n) => f.startsWith(`${n}/`)),
-  )
+  return unheldUnder(m, await untrackedIn(root, [m.project]), held)
 }
+
+const isUnder = (file: string, dir: string): boolean => dir === '' || file.startsWith(`${dir}/`)
+
+/** Of `listed`, what is under `m`'s own project and no `held` names; a listing that failed (`.`) stays. */
+const unheldUnder = (
+  m: RunOrder,
+  listed: readonly string[],
+  held: readonly ((file: string) => boolean)[],
+): string[] =>
+  listed.filter(
+    (f) =>
+      (f === '.' || isUnder(f, m.project)) &&
+      !held.some((h) => h(f)) &&
+      !m.nested.some((n) => f.startsWith(`${n}/`)),
+  )
 
 /** Untracked files git does not ignore under folders `dirs`, workspace-relative. */
 async function untrackedIn(root: string, dirs: readonly string[]): Promise<string[]> {

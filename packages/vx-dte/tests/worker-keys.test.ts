@@ -226,3 +226,31 @@ it.each(['build', 'dist'])(
   },
   60_000,
 )
+
+// Each reads the repository's whole index: a third, for the projects its key
+// names, asked what the listing of its own had just walked past.
+it('lists the untracked files of a checkout twice for a task, once before it and once after', async () => {
+  const config = (name: string, extra: string): string =>
+    `export default { name: '${name}', tasks: { build: ${task('sleep 0.5; mkdir -p dist && cat src/a > dist/o', `${extra} ${CACHED}`)} } }`
+  const names = ['p1', 'p2', 'p3']
+  await workspace({
+    '.gitignore': 'dist\n.vx/cache\n',
+    'lib/src/a': 'one\n',
+    'lib/vx.config.mjs': config('lib', ''),
+    ...Object.fromEntries(
+      names.flatMap((n) => [
+        [`${n}/src/a`, `${n}\n`],
+        [`${n}/vx.config.mjs`, config(n, `dependsOn: ['lib#build'],`)],
+      ]),
+    ),
+  })
+  const trace = path.join(root, '.vx/cache/git.log')
+  await sh([CORE_BIN, 'run', ...names.map((n) => `${n}#build`)], {
+    VX_DTE_RUN: crypto.randomUUID(),
+    GIT_TRACE: trace,
+  })
+  const asked = (await read('.vx/cache/git.log'))
+    .split('\n')
+    .filter((l) => l.includes('built-in: git ls-files --others --exclude-standard -z --'))
+  expect(asked.length).toBe(8)
+}, 60_000)
