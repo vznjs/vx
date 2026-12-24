@@ -4696,6 +4696,34 @@ it('an uncached task read by many runs once on each worker, at the same time', a
   }
 })
 
+// An idle machine of another type made one too, and its tool was not there (2026-12-24).
+it('an uncached task gets its copy ahead only where a reader of it may run', async () => {
+  const readers = Array.from({ length: 12 }, (_, i) => `r${i}`)
+  const h = await harness(
+    new Map([node('g'), ...readers.map((r) => node(r, ['g']))]),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { placeOf: () => 'big' },
+  )
+  try {
+    const other = await h.worker(2, 'other', 'small')
+    const a = await h.worker(2, 'a', 'big')
+    const b = await h.worker(2, 'b', 'big')
+    const seen: string[] = []
+    void serving(other, seen)
+    const g = h.o.execute({ ...h.req('g'), platform: 'big' })
+    expect(await Promise.all([a.batches(), b.batches()])).toEqual([[['g']], [['g']]])
+    await a.finish('g', a.orders[0]!.runKey)
+    await b.finish('g', b.orders[0]!.runKey)
+    await g
+    expect(seen).toEqual([])
+  } finally {
+    await h.stop()
+  }
+})
+
 // A copy made the first worker's forgotten, so readers of other sets had it
 // made back there: 6 libraries and 18 apps took 105 runs (12-21).
 it('uncached tasks read in many sets each run at most once a worker', async () => {

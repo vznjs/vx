@@ -1683,11 +1683,17 @@ export class Orchestrator extends RunReport<Worker> {
           needed(nodes, r).has(id) &&
           [...upstream(nodes, r)].every((d) => running.has(d) || !p.has(d) || p.ended(d)),
       )
+      const places = waiting.map((r) => ({
+        need: this.o.need(r),
+        mine: this.inPlace(nodes.get(r)),
+      }))
       for (const a of idle) {
-        const cores = waiting.reduce((sum, r) => {
-          const need = this.o.need(r)
-          return takes(a, { need }) ? sum + Math.min(this.booking(need).cores, a.cores) : sum
-        }, 0)
+        // A copy where no reader may run is of no use, and its tool may not be there.
+        const cores = places.reduce(
+          (sum, { need, mine }) =>
+            mine(a) ? sum + Math.min(this.booking(need).cores, a.cores) : sum,
+          0,
+        )
         // What the workers making it already will take.
         let had = 0
         for (const w of this.workers.values())
@@ -1724,17 +1730,21 @@ export class Orchestrator extends RunReport<Worker> {
    */
   private pinnedAhead(nodes: ReadonlyMap<string, TaskNode> | undefined, id: string): boolean {
     if (nodes === undefined || this.kept.size === 0) return false
-    const node = nodes.get(id)
-    const place =
-      node === undefined || this.o.placeOf === undefined
-        ? (node?.platform ?? this.o.home)
-        : this.o.placeOf(node)
     // A worker of another place never takes it: its files there pin nothing.
-    const mine = (a: Worker): boolean => place === undefined || a.platform === place
+    const mine = this.inPlace(nodes.get(id))
     return [...needed(nodes, id)].some((d) => {
       const k = this.kept.get(d)
       return k !== undefined && this.holder(k, mine) !== undefined
     })
+  }
+
+  /** Whether a worker is of the type and platform `node` runs on, not yet handed over. */
+  private inPlace(node: TaskNode | undefined): (a: Worker) => boolean {
+    const place =
+      node === undefined || this.o.placeOf === undefined
+        ? (node?.platform ?? this.o.home)
+        : this.o.placeOf(node)
+    return (a) => place === undefined || a.platform === place
   }
 
   /** What `need` adds to `a`: its memory, and that of each server it starts there. */
