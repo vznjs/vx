@@ -534,6 +534,38 @@ describe('LayeredCache', () => {
       expect(asked).toBe(2)
     })
 
+    it('a server that breaks bodies off answers still, and one key asked again counts once', async () => {
+      let asked = 0
+      const broken = {
+        has: async () => ({}),
+        get: async () => (
+          asked++,
+          {
+            body: new Response(
+              new ReadableStream({ pull: (c) => c.error(new Error('connection reset')) }),
+            ),
+          }
+        ),
+        put: async () => {},
+      } as unknown as RemoteCacheLayer
+      const resets = layeredOver(local, broken, { onRemoteError: () => {} })
+      resets.downloadsAtOnce = 1
+      await Promise.all(Array.from({ length: 6 }, (_, i) => resets.prefetch(`h-${i}`)))
+      expect(asked).toBe(6)
+
+      let others = 0
+      const oneStalls = {
+        has: async () => ({}),
+        get: (h: string) => (h === 'h-bad' ? new Promise(() => {}) : (others++, null)),
+        put: async () => {},
+      } as unknown as RemoteCacheLayer
+      const layered = layeredOver(local, oneStalls, { onRemoteError: () => {} })
+      layered.downloadsAtOnce = 1
+      await withTimeout('50ms', () => layered.getSaved('h-bad'))
+      await layered.prefetch('h-good')
+      expect(others).toBe(1)
+    })
+
     // All under way went silent together, and the rest of the run was built again.
     it('one pause of a server costs the downloads under way, not the rest', async () => {
       let asked = 0

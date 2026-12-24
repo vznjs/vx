@@ -35,7 +35,7 @@ import {
   type Uploaded,
 } from './layer.js'
 import { OutputMovedError } from './archive.js'
-import { RemoteLane, Stalled, type ResolvedRemote } from './remote-lane.js'
+import { RemoteLane, BrokeOff, Stalled, type ResolvedRemote } from './remote-lane.js'
 import {
   savedDownloadBudgetMs,
   teardownTimeoutMs,
@@ -87,7 +87,7 @@ function endsOnStop(
         .catch((err: unknown) => {
           throw stop || isCorruptArtifact(err) || !(err instanceof Error)
             ? err
-            : new Stalled(err.message, { cause: err })
+            : new BrokeOff(err.message, { cause: err })
         })
         .finally(() => timer?.clear())
       if (stop) controller.error(new Error('the run was stopped'))
@@ -713,7 +713,7 @@ export class LayeredCache implements CacheLayer {
       // Network bytes: a corrupt or truncated artifact is a miss, never a
       // crash. A corrupt local one is too (`Cache.restoreOutputs` drops it).
       lane.report('download', hash, err)
-      lane.wentSilent(fetchStart, err)
+      if (!fresh) lane.wentSilent(fetchStart, err)
       // Bad bytes there: the re-run's save sends good ones over them.
       if (isCorruptArtifact(err)) lane.distrust(hash)
       return err instanceof Stalled ? 'stalled' : 'failed'

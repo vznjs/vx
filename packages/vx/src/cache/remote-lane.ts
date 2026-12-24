@@ -22,6 +22,8 @@ import type { ArtifactInfo, RemoteCacheLayer } from './layered-cache.js'
  * refusal, a bad answer or bad bytes come back the same.
  */
 export class Stalled extends Error {}
+/** A body that broke off (a reset, a plugin's pace floor): worth asking again as well, though its remote answers. */
+export class BrokeOff extends Stalled {}
 
 /** One remote, resolved: its wire and what the run's policy and its `access` let it do. */
 export interface ResolvedRemote {
@@ -246,7 +248,7 @@ export class RemoteLane {
   private silent: { count: number; at: number; err: Stalled } | undefined
   /** A download begun at `begun` (`performance.now()`) failed with `err`, or ended well with none. */
   wentSilent(begun: number, err?: unknown): void {
-    if (!(err instanceof Stalled)) this.silent = undefined
+    if (!(err instanceof Stalled) || err instanceof BrokeOff) this.silent = undefined
     else if (this.silent === undefined || begun >= this.silent.at)
       this.silent = { count: (this.silent?.count ?? 0) + 1, at: performance.now(), err }
   }
@@ -394,7 +396,8 @@ export class RemoteLane {
         this.asked('get', () => this.remote.get(hash)),
       )
     } catch (err) {
-      this.wentSilent(begun, err)
+      // Asked again and again, one entry that must come home would be a second by itself.
+      if (!fresh) this.wentSilent(begun, err)
       this.report('download', hash, err)
       return err instanceof Stalled ? err : undefined
     }
