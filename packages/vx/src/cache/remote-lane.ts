@@ -236,6 +236,16 @@ export class RemoteLane {
 
   /** The answer waited out for a server no connection had reached. */
   private unreached: Stalled | undefined
+  /**
+   * Downloads in a row that got no answer, or no end to one: past a second, the
+   * server is gone until one it began before lands. A few at a time
+   * (`cache.concurrency.download`), each of the rest waited as long again.
+   */
+  private silent: { count: number; err: Stalled } | undefined
+  /** A download failed with `err`, or ended well with none. */
+  wentSilent(err?: unknown): void {
+    this.silent = err instanceof Stalled ? { count: (this.silent?.count ?? 0) + 1, err } : undefined
+  }
 
   get read(): boolean {
     return this.resolved.read
@@ -368,6 +378,10 @@ export class RemoteLane {
       this.report('download', hash, this.unreached)
       return this.unreached
     }
+    if (!fresh && this.silent !== undefined && this.silent.count > 1) {
+      this.report('download', hash, this.silent.err)
+      return this.silent.err
+    }
     let result: unknown
     try {
       result = await this.bounded(
@@ -375,11 +389,13 @@ export class RemoteLane {
         this.asked('get', () => this.remote.get(hash)),
       )
     } catch (err) {
+      this.wentSilent(err)
       this.report('download', hash, err)
       return err instanceof Stalled ? err : undefined
     }
     if (result === undefined) return undefined
     if (!result) {
+      this.wentSilent()
       // Gone, whatever a probe said: the re-run's save uploads it.
       this.held.delete(hash)
       return null

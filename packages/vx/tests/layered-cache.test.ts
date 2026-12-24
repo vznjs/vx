@@ -515,6 +515,25 @@ describe('LayeredCache', () => {
       ])
     })
 
+    // A few at a time, each download waited out the limit of its own.
+    it.each([
+      ['no answer', () => new Promise(() => {})],
+      ['an answer without an end', async () => ({ body: new Response(new ReadableStream()) })],
+    ])('two downloads in a row with %s: the server is waited for no more', async (_, answer) => {
+      let asked = 0
+      const hung = {
+        has: async () => ({}),
+        get: () => (asked++, answer()),
+        put: async () => {},
+      } as unknown as RemoteCacheLayer
+      const layered = layeredOver(local, hung, { onRemoteError: () => {} })
+      layered.downloadsAtOnce = 1
+      const all = (): Promise<unknown[]> =>
+        Promise.all(Array.from({ length: 10 }, (_, i) => layered.prefetch(`h-${i}`)))
+      expect(await withTimeout('50ms', all)).toEqual(Array(10).fill(false))
+      expect(asked).toBe(2)
+    })
+
     // The run waits for the batch's answer before it ends.
     it('a hasMany or a has that never answers', async () => {
       const errors: Error[] = []

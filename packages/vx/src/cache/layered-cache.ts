@@ -706,6 +706,7 @@ export class LayeredCache implements CacheLayer {
       // Network bytes: a corrupt or truncated artifact is a miss, never a
       // crash. A corrupt local one is too (`Cache.restoreOutputs` drops it).
       lane.report('download', hash, err)
+      lane.wentSilent(err)
       // Bad bytes there: the re-run's save sends good ones over them.
       if (isCorruptArtifact(err)) lane.distrust(hash)
       return err instanceof Stalled ? 'stalled' : 'failed'
@@ -713,6 +714,7 @@ export class LayeredCache implements CacheLayer {
       // A `getSaved` pull beside this one is not in the map; another `get`'s is.
       if (this.downloads.get(hash) === dl) this.downloads.delete(hash)
     }
+    lane.wentSilent()
     this.remoteSourced.set(hash, Math.round(performance.now() - fetchStart))
     const bytes = remoteBody.body instanceof Blob ? remoteBody.body.size : dl.received
     this.local.downloads.count++
