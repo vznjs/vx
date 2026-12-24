@@ -212,6 +212,7 @@ src/orchestrator/upstream-inputs.ts
 src/orchestrator/upstream.ts
 src/orchestrator/watch-kept.ts
 src/orchestrator/worker-runtime.ts
+src/orchestrator/worktree-walls.ts
 src/report/events.ts
 src/report/forecast.ts
 src/report/framed-output.ts

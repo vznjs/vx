@@ -296,7 +296,7 @@ export function lockEntries(bytes: Uint8Array | null): Record<string, unknown> |
 /** The nested workspaces the lock on disk names, root-relative; none when there is no lock to read. */
 export function lockedNestedWorkspaces(root: string): string[] {
   try {
-    const text = readFileSync(lockfilePath(root), 'utf8')
+    const text = readFileSync(lockfilePath(root), 'utf8').replace(/^\uFEFF/, '')
     const header = JSON.parse(text.slice(0, text.indexOf('\n'))) as Decoded['header']
     return Array.isArray(header.nestedWorkspaces) ? (header.nestedWorkspaces as string[]) : []
   } catch {

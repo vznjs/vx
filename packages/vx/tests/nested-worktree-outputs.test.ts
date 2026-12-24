@@ -82,12 +82,18 @@ it(
     vx('run', 'gen')
     expect(await text('examples/demo/gen/own.ts')).toBe('by hand')
     expect(existsSync(path.join(root, 'a/gen/t'))).toBe(true)
-    // A worker, which plans nothing, reads the same from the lock.
+    git(root, 'worktree', 'add', '-q', '-b', 'feat', '.claude/worktrees/feat')
+    // A checkout of a branch with no workspace is an output like any folder.
+    git(root, 'worktree', 'add', '-q', '--orphan', '-b', 'pages', 'pages')
+    // A worker, which plans nothing, reads the same from the lock and from git.
+    const lock = path.join(root, '.vx/projects.lock')
+    await writeFile(lock, `\uFEFF${await readFile(lock, 'utf8')}`)
     setNestedWorkspaces(root, [])
     const take = (rel: string): boolean => restorableOutput(['**/gen/**'], 'workspace')(rel)
     expect(take('examples/demo/gen/own.ts')).toBe(true)
     await workerRuntime({ root }).close()
-    expect([take('examples/demo/gen/own.ts'), take('a/gen/t')]).toEqual([false, true])
+    const files = ['examples/demo', '.claude/worktrees/feat', 'pages', 'a']
+    expect(files.map((dir) => take(`${dir}/gen/t`))).toEqual([false, false, true, true])
   },
   TIMEOUT,
 )

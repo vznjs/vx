@@ -1,7 +1,7 @@
 // Shared setup for `run()` and `planRun()`: discovery, config load, graph
 // build, cache open. The caller owns `cache.close()`.
 
-import { existsSync, realpathSync } from 'node:fs'
+import { realpathSync } from 'node:fs'
 import path from 'node:path'
 import type { InputStability, WorkspaceConfig } from '../config.js'
 import {
@@ -44,7 +44,6 @@ import {
   startGitEnumeration,
   checkBlobSizes,
   lazyGitEnumeration,
-  worktreesUnder,
   DEFAULT_STORE,
   setLinkBounds,
   setLinkedOutputClash,
@@ -53,7 +52,6 @@ import { clockDir, measureFsClockLag } from '../memo/index.js'
 import {
   buildPackageGraph,
   computeNestedProjectDirs,
-  WORKSPACE_CONFIG_FILENAMES,
   workspaceMembers,
   findWorkspaceRoot,
   configuredBaseBranch,
@@ -124,6 +122,7 @@ import { createHashCache, type HashCache, setUnkeyedWriters } from './task-hash.
 import { type Logger, warnOf } from '../report/index.js'
 import type { CoreRunOptions, RunOptions } from './options.js'
 import { resolveSetting, runRules, settingEnv } from '../settings.js'
+import { worktreeWalls } from './worktree-walls.js'
 
 export interface PreparedRun {
   workspaceRoot: string
@@ -744,9 +743,7 @@ async function judgeRequests(options: CoreRunOptions, ws: Workspace, scope: Scop
   const nestedDirsByProject = computeNestedProjectDirs(projectMetas)
   const nestedWorkspaces = [
     ...(discoveryOf(projectMetas).walls ?? []),
-    ...worktreesUnder(ws.workspaceRoot, (dir) =>
-      WORKSPACE_CONFIG_FILENAMES.some((f) => existsSync(path.join(dir, f))),
-    ),
+    ...worktreeWalls(ws.workspaceRoot),
   ]
   setNestedWorkspaces(
     ws.workspaceRoot,
