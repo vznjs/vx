@@ -49,11 +49,13 @@ import {
   type ToOrchestrator,
   type WiredResult,
 } from './messages.js'
-import { ANY, filesOf, grouped, outright, mayRead, type TaskFiles } from './declared.js'
+import { ANY, filesOf, grouped, mayMeet, outright, mayRead, type TaskFiles } from './declared.js'
 import { Usage } from './usage.js'
 import {
   FEWEST_CORES,
   leaves,
+  serversOf,
+  sharesServer,
   otherCores,
   Planner,
   type Need,
@@ -198,9 +200,15 @@ interface Worker extends RecordedWorker {
 /** How far each frame moves a worker's `other`: a frame read as a task starts lags it. */
 const OTHER_WEIGHT = 0.25
 
-export interface OrchestratorOptions {
-  readonly me: Participant
+/** Which uncached tasks cannot run beside which dependants. */
+interface Places {
   readonly root: string
+  /** Whether `up` can't run where `dependant` does, by what it names (`exec.worker`, `exec.platforms`). */
+  readonly apart?: (up: TaskNode, dependant: TaskNode) => boolean
+}
+
+export interface OrchestratorOptions extends Places {
+  readonly me: Participant
   /** The tree of the run's tracked files (`tree.ts`). */
   readonly tree: string
   /** The tracked files a sparse checkout left off this disk. */
@@ -842,7 +850,7 @@ export class Orchestrator extends RunReport<Worker> {
       seen.add(t)
       if (
         (p.has(t) ? !p.ended(t) : nodes.get(t)?.config.exec?.command !== undefined) &&
-        needed(nodes, t).has(id)
+        needed(nodes, t, this.o).has(id)
       )
         return true
       stack.push(...(down.get(t) ?? []))
@@ -1046,7 +1054,7 @@ export class Orchestrator extends RunReport<Worker> {
     for (const id of this.waiting.keys()) {
       let made = false
       let lacks = false
-      for (const d of needed(nodes, id)) {
+      for (const d of needed(nodes, id, this.o)) {
         const k = this.kept.get(d)
         if (k === undefined || !uses(k.need)) continue
         if (k.workers.has(a.id)) made = true
@@ -1180,7 +1188,8 @@ export class Orchestrator extends RunReport<Worker> {
     const avoids = new Map<string, string>()
     for (const [id, job] of [...byId]) {
       if (nodes?.has(id) === true) job.up ??= upstream(nodes, id)
-      job.reads = this.kept.size === 0 ? [] : [...needed(nodes, id)].filter((d) => this.kept.has(d))
+      job.reads =
+        this.kept.size === 0 ? [] : [...needed(nodes, id, this.o)].filter((d) => this.kept.has(d))
       const why = this.uncopied(job)
       if (why !== undefined) {
         // Said on its stream too: a row's frame is what the task wrote, and a
@@ -1633,7 +1642,7 @@ export class Orchestrator extends RunReport<Worker> {
     // Failed there while the first run goes on: made again at once, it ran ten times a second.
     if (known !== undefined && (known.dead !== undefined || known.failed.has(a.id))) return false
     const up = upstream(this.o.nodes(), id)
-    for (const d of needed(this.o.nodes(), id))
+    for (const d of needed(this.o.nodes(), id, this.o))
       if (this.kept.get(d)?.workers.has(a.id) === false) return false
     this.place(
       a,
@@ -1680,18 +1689,28 @@ export class Orchestrator extends RunReport<Worker> {
         (r) =>
           p.has(r) &&
           !p.ended(r) &&
-          needed(nodes, r).has(id) &&
+          needed(nodes, r, this.o).has(id) &&
           [...upstream(nodes, r)].every((d) => running.has(d) || !p.has(d) || p.ended(d)),
       )
+      const places = waiting.map((r) => ({
+        need: this.o.need(r),
+        mine: this.inPlace(nodes.get(r)),
+      }))
       for (const a of idle) {
-        const cores = waiting.reduce((sum, r) => {
-          const need = this.o.need(r)
-          return takes(a, { need }) ? sum + Math.min(this.booking(need).cores, a.cores) : sum
-        }, 0)
+        // A copy where no reader may run is of no use, and its tool may not be there.
+        const cores = places.reduce(
+          (sum, { need, mine }) =>
+            mine(a) ? sum + Math.min(this.booking(need).cores, a.cores) : sum,
+          0,
+        )
         // What the workers making it already will take.
         let had = 0
         for (const w of this.workers.values())
-          if (w === on || w.busy.has(id) || this.kept.get(id)?.workers.has(w.id) === true)
+          if (
+            (w === on || w.busy.has(id) || this.kept.get(id)?.workers.has(w.id) === true) &&
+            // A machine of another type takes none of the readers that may run here.
+            places.some(({ mine }) => mine(a) && mine(w))
+          )
             had += w.cores
         if (cores > had && a.usedCores + Math.min(job.need.cores, a.cores) <= a.cores)
           this.copy(a, id, job, batches)
@@ -1724,17 +1743,21 @@ export class Orchestrator extends RunReport<Worker> {
    */
   private pinnedAhead(nodes: ReadonlyMap<string, TaskNode> | undefined, id: string): boolean {
     if (nodes === undefined || this.kept.size === 0) return false
-    const node = nodes.get(id)
+    // A worker of another place never takes it: its files there pin nothing.
+    const mine = this.inPlace(nodes.get(id))
+    return [...needed(nodes, id, this.o)].some((d) => {
+      const k = this.kept.get(d)
+      return k !== undefined && this.holder(k, mine) !== undefined
+    })
+  }
+
+  /** Whether a worker is of the type and platform `node` runs on, not yet handed over. */
+  private inPlace(node: TaskNode | undefined): (a: Worker) => boolean {
     const place =
       node === undefined || this.o.placeOf === undefined
         ? (node?.platform ?? this.o.home)
         : this.o.placeOf(node)
-    // A worker of another place never takes it: its files there pin nothing.
-    const mine = (a: Worker): boolean => place === undefined || a.platform === place
-    return [...needed(nodes, id)].some((d) => {
-      const k = this.kept.get(d)
-      return k !== undefined && this.holder(k, mine) !== undefined
-    })
+    return (a) => place === undefined || a.platform === place
   }
 
   /** What `need` adds to `a`: its memory, and that of each server it starts there. */
@@ -3805,14 +3828,14 @@ function sandboxConfigs(nodes: ReadonlyMap<string, TaskNode> | undefined): Sandb
 }
 
 /**
- * A task and an uncached upstream it `needed` where it runs, which `bound` says
+ * A task and an uncached upstream it `needed` where it runs, which `at` says
  * cannot run where the task does (its `exec.worker` or `exec.platforms`):
  * the task runs where the upstream ran, or runs it again where it runs
  * itself. Undefined when none.
  */
 export function apart(
   nodes: ReadonlyMap<string, TaskNode>,
-  bound: (upstream: TaskNode, dependant: TaskNode) => boolean,
+  at: Places,
 ): { upstream: string; dependant: string } | undefined {
   const runs = (n: TaskNode): boolean =>
     n.config.exec?.command !== undefined && n.config.exec.persistent === undefined
@@ -3838,7 +3861,7 @@ export function apart(
       seen.add(id)
       const d = nodes.get(id)
       if (d === undefined) continue
-      if (runs(d) && needed(nodes, id).has(u.id) && bound(u, d))
+      if (runs(d) && needed(nodes, id, at).has(u.id) && at.apart?.(u, d) === true)
         return { upstream: u.id, dependant: id }
       walk.push(...(below.get(id) ?? []))
     }
@@ -3867,14 +3890,46 @@ function upstream(nodes: ReadonlyMap<string, TaskNode> | undefined, id: string):
   return out
 }
 
+/** What `id` depends on with no cached task between. */
+function uncachedWay(nodes: ReadonlyMap<string, TaskNode>, id: string): ReadonlySet<string> {
+  const seen = new Set<string>()
+  const stack = [...(nodes.get(id)?.deps ?? [])]
+  while (stack.length > 0) {
+    const d = stack.pop()!
+    if (seen.has(d)) continue
+    seen.add(d)
+    const n = nodes.get(d)
+    if (n?.config.exec?.command === undefined || n.config.cache !== true)
+      stack.push(...(n?.deps ?? []))
+  }
+  return seen
+}
+
+/** Whether the inputs of `reader` may name an output of `up`: one that declares none may. */
+const mayName = (reader: TaskNode, up: TaskNode, root: string): boolean =>
+  reader.config.inputs === undefined ||
+  up.config.outputs === undefined ||
+  mayMeet(
+    root,
+    { project: path.relative(root, reader.projectDir), ...reader.config.inputs },
+    { project: path.relative(root, up.projectDir), ...up.config.outputs },
+  )
+
 /** Each graph's `needed`, walked once a task. */
 const neededBy = new WeakMap<ReadonlyMap<string, TaskNode>, Map<string, ReadonlySet<string>>>()
 
 /**
  * The uncached upstreams `id` needs to have run on its own worker (`leaves`),
- * and those they need there, each after its own dependencies.
+ * and those they need there, each after its own dependencies. One that
+ * `apart` keeps off that worker is not needed behind a cached task, whose
+ * files travel: a Linux bundle was refused for the setup of the Mac build
+ * before it (2026-12-24).
  */
-function needed(nodes: ReadonlyMap<string, TaskNode> | undefined, id: string): ReadonlySet<string> {
+function needed(
+  nodes: ReadonlyMap<string, TaskNode> | undefined,
+  id: string,
+  at: Places,
+): ReadonlySet<string> {
   const node = nodes?.get(id)
   if (nodes === undefined || node === undefined) return new Set()
   let memo = neededBy.get(nodes)
@@ -3883,11 +3938,23 @@ function needed(nodes: ReadonlyMap<string, TaskNode> | undefined, id: string): R
   if (had === undefined) {
     const up = upstream(nodes, id)
     const want = new Set<string>()
-    for (const d of up)
-      if (leaves(nodes, nodes.get(d)!, node)) {
-        want.add(d)
-        for (const n of needed(nodes, d)) want.add(n)
-      }
+    let near: ReadonlySet<string> | undefined
+    for (const d of up) {
+      const u = nodes.get(d)!
+      if (!leaves(nodes, u, node)) continue
+      if (
+        at.apart?.(u, node) === true &&
+        !(near ??= uncachedWay(nodes, id)).has(d) &&
+        !sharesServer(nodes, u, node) &&
+        // A server it uses starts beside it, and reads its own inputs there.
+        ![node, ...serversOf(nodes, id, true).map((sv) => nodes.get(sv)!)].some((n) =>
+          mayName(n, u, at.root),
+        )
+      )
+        continue
+      want.add(d)
+      for (const n of needed(nodes, d, at)) want.add(n)
+    }
     memo.set(id, (had = new Set([...up].filter((d) => want.has(d)))))
   }
   return had

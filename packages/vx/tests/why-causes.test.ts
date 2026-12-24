@@ -6,6 +6,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { Database } from 'bun:sqlite'
 import { describe, expect, it } from 'bun:test'
+import { workspaceWith } from './helpers/local-workspace.js'
 import { addProject, gitIn, makeWorkspace as makeWorkspaceRoot } from './helpers/workspace.js'
 import { writeEdges } from './helpers/plugin.js'
 import { ambiguousTask } from '../src/cli/help.js'
@@ -280,9 +281,71 @@ describe('vx why — a dependency output the key hashes', () => {
     },
     TIMEOUT,
   )
+
+  // An uncached generator saves no entry to tell its outputs by.
+  it.each([
+    ['files', "files: ['out/**']"],
+    ['workspaceFiles', "files: [], workspaceFiles: ['packages/app/out/**']"],
+  ])(
+    'names no writer for a file an uncached task declares in outputs.%s',
+    async (_, outputs) => {
+      const root = await makeWorkspace()
+      const appDir = path.join(root, 'packages', 'app')
+      try {
+        await writeFile(path.join(appDir, 'src.txt'), '1\n')
+        await writeFile(
+          path.join(appDir, 'vx.config.mjs'),
+          `export default { tasks: {
+            gen: { exec: { command: 'mkdir -p out; cat src.txt > out/x; sleep 0.1' }, inputs: { files: ['src.txt'] }, outputs: { ${outputs} } },
+            test: { dependsOn: ['gen'], exec: { command: 'cat out/x > res.txt' }, inputs: { files: ['out/**'], tasks: [] }, outputs: { files: ['res.txt'] }, cache: true },
+          } }`,
+        )
+        await vx(root, ['run', 'app#test'])
+        await writeFile(path.join(appDir, 'src.txt'), '2\n')
+        await vx(root, ['run', 'app#test'])
+        const r = await vx(root, ['why', 'app#test'])
+        expect(r.out).toContain('cache key changed: file packages/app/out/x')
+        expect(r.out).not.toContain('Changed during a run')
+        expect(r.out).not.toContain('re-keys it every run')
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+    TIMEOUT,
+  )
 })
 
 describe('vx why — a committed output its own task rewrites', () => {
+  it(
+    'still says so when a dependant declares the same file',
+    async () => {
+      const root = await makeWorkspace()
+      const appDir = path.join(root, 'packages', 'app')
+      const task = (on: string) => `{ dependsOn: [${on}], exec: { command: 'date +%s%N > out.txt' },
+        inputs: { files: ['src/**'] }, outputs: { files: ['out.txt'] }, cache: true }`
+      try {
+        await writeFile(
+          path.join(appDir, 'vx.config.mjs'),
+          `export default { tasks: { build: ${task('')}, 'build.prod': ${task("'build'")} } }`,
+        )
+        await writeFile(
+          path.join(root, '.vx/workspace.mjs'),
+          workspaceWith('run: { rules: { exclusiveOutputs: false } }'),
+        )
+        await writeFile(path.join(appDir, 'out.txt'), 'committed\n')
+        gitIn(root)('add', '-A')
+        await vx(root, ['run', 'app#build'])
+        await writeFile(path.join(appDir, 'out.txt'), 'hand edit\n')
+        await vx(root, ['run', 'app#build'])
+        const r = await vx(root, ['why', 'app#build'])
+        expect(r.out).toContain('`git checkout` it')
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+    TIMEOUT,
+  )
+
   // A hand edit to a committed output keys by its bytes; a command that
   // writes it differently each run then re-keyed itself forever, and the
   // advice said to give the write its own task or drop the file from

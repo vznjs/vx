@@ -83,6 +83,8 @@ describe('detectColors', () => {
     'TF_BUILD',
     'JENKINS_URL',
     'TEAMCITY_VERSION',
+    'CODEBUILD_BUILD_ID',
+    'BUILDER_OUTPUT',
   ]
   beforeEach(() => {
     delete process.env['NO_COLOR']

@@ -853,6 +853,10 @@ every task the one it runs depends on.
 - An uncached task whose `exec.worker` or `exec.platforms` rules out where
   its dependant runs refuses the run before a worker starts.
 - That refusal names both tasks: cache the upstream, or run both alike.
+- Not where a cached task stands between the two: its files travel. A
+  dependant whose inputs name the uncached task's outputs is still refused.
+- So is one where the dependant declares no `inputs`, or the uncached task no
+  `outputs`: what it reads is not known.
 - A task whose upload no remote took after three tries (a 429, a reset
   connection) is its worker's fault.
 - That worker takes no more tasks, and the task runs on another. A second
@@ -1144,8 +1148,8 @@ a worker's when it is done.
   since that loss is reported on its own.
 - Its number still reaches the receiver, carrying nothing, so the sends
   after it are not held up.
-- A worker asks GitHub for its `join` token for up to a minute, 20 tries;
-  every other token ask stops at 3 tries in 10 s.
+- A worker asks GitHub for its `join` token for up to a minute; every
+  other token ask stops after 10 s.
 - A worker whose OIDC token could not be checked (GitHub out of reach) is
   checked again for a minute, 2 s after each failed check, off the loop
   that reads the other workers.

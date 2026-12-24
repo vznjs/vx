@@ -915,6 +915,17 @@ export function noteRemoved(root: string, taskId: string, rels: readonly string[
   }
 }
 
+interface GoneNote {
+  readonly files: readonly string[]
+  readonly outputs: readonly string[]
+}
+
+function readGone(root: string, taskId: string): GoneNote {
+  const noted = JSON.parse(readFileSync(goneOf(root, taskId), 'utf8')) as GoneNote | string[]
+  // Up to 12-24 it named the files alone.
+  return Array.isArray(noted) ? { files: noted, outputs: [] } : noted
+}
+
 /** Whether any task has a note of `noteGone`'s, looked for once a run: most workspaces have none. */
 const goneNoted = new WeakMap<GitFilesCache, boolean>()
 function anyGone(root: string, git: GitFilesCache): boolean {
@@ -931,24 +942,38 @@ function anyGone(root: string, git: GitFilesCache): boolean {
 }
 
 /**
- * Notes the committed files (absolute) that were gone from `taskId`'s project,
- * its outputs aside, as it passed or was restored.
+ * Notes the committed files (absolute) that were gone from `taskId`'s project
+ * as it passed or was restored, and the committed `outputs` that still are:
+ * neither laid nor written, no page of its last pass's.
  */
 export function noteGone(
   root: string,
   taskId: string,
   files: readonly string[],
+  outputs: readonly string[],
   git: GitFilesCache,
 ): void {
-  if (files.length === 0 && !anyGone(root, git)) return
-  if (files.length > 0) goneNoted.set(git, true)
+  const none = files.length + outputs.length === 0
+  if (none && !anyGone(root, git)) return
+  if (!none) goneNoted.set(git, true)
   const file = goneOf(root, taskId)
   try {
-    if (files.length === 0) return rmSync(file, { force: true })
+    if (none) return rmSync(file, { force: true })
     mkdirSync(path.dirname(file), { recursive: true })
-    writeFileSync(file, JSON.stringify(files.map((f) => relPosix(root, f))))
+    const rels = (of: readonly string[]): string[] => of.map((f) => relPosix(root, f))
+    const noted: GoneNote = { files: rels(files), outputs: rels(outputs) }
+    writeFileSync(file, JSON.stringify(noted))
   } catch {
     // A tree vx cannot write.
+  }
+}
+
+/** The committed outputs (workspace-relative) that were not there as `taskId` last passed or was restored. */
+export function endedWithout(root: string, taskId: string): ReadonlySet<string> {
+  try {
+    return new Set(readGone(root, taskId).outputs)
+  } catch {
+    return new Set()
   }
 }
 
@@ -956,8 +981,9 @@ export function noteGone(
 export function cameBack(root: string, taskId: string, git: GitFilesCache | undefined): boolean {
   if (git === undefined || !anyGone(root, git)) return false
   try {
-    const rels = JSON.parse(readFileSync(goneOf(root, taskId), 'utf8')) as string[]
-    return rels.some((rel) => lstatOrAbsent(path.join(root, rel)) !== undefined)
+    return readGone(root, taskId).files.some(
+      (rel) => lstatOrAbsent(path.join(root, rel)) !== undefined,
+    )
   } catch {
     return false
   }

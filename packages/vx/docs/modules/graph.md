@@ -53,6 +53,8 @@ export interface BuildGraphOptions {
   // Every project's config (absolute); with `workspaceRoot`, an
   // `outputs.workspaceFiles` glob covering one is refused (`vx lock`).
   projectConfigs?: ReadonlyArray<{ name: string; configPath: string }>
+  // Every discovered project (`projects` may leave some out), for `checkGraph`.
+  packages?: Iterable<{ readonly dir: string }>
   // A refused `vx lock`: each bad `dependsOn` entry is pushed here and skipped,
   // and each input overlap pushed, not thrown.
   refusals?: UserError[]
@@ -89,8 +91,14 @@ export function checkGraph(
   nodes: Map<string, TaskNode>,
   workspaceRoot?: string,
   rules?: GraphRules, // `exclusiveOutputs`: edge-ordered overlap
-  refusals?: UserError[], // a refused `vx lock`: input overlaps pushed, not thrown
-  packageGraph?: PackageGraph, // names the packages a `^task` edge of a cycle passed through
+  // `refusals` (a refused `vx lock`): input overlaps pushed, not thrown; `packageGraph`: names
+  // the packages a `^task` edge of a cycle passed through; `projects`: an outer one's `files`
+  // outputs never reach into them, so reading there is no overlap
+  known?: {
+    refusals?: UserError[] | undefined
+    packageGraph?: PackageGraph
+    projects?: Iterable<{ readonly dir: string }>
+  },
 ): void // id keys, deps (a repeat dropped), cycle, output collisions, inputs reading outputs; `locked` skips the rules
 // Does `negatives` (an input list's `!` entries, `!` stripped) take back
 // every path `output` can select? (X-54)

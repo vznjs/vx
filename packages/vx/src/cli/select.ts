@@ -124,11 +124,28 @@ function ignoredLinkInputs(
       (rel) => isIgnored(rel) && lstatOrAbsent(path.join(root, rel))?.isSymbolicLink() === true,
     ),
   )
+  // One that holds ignored files alone is ignored too, as a key reads it.
+  const onlyIgnored = (rel: string): boolean => {
+    try {
+      return readdirSync(path.join(root, rel), { withFileTypes: true }).every(
+        (e) =>
+          isIgnored(`${rel}/${e.name}`) || (e.isDirectory() && onlyIgnored(`${rel}/${e.name}`)),
+      )
+    } catch {
+      return false
+    }
+  }
+  // The folders above each ignored path: no other is looked at.
+  const holders = new Set<string>()
+  for (const i of ignored ?? [])
+    for (let d = path.posix.dirname(i); d !== '.' && !holders.has(d); d = path.posix.dirname(d))
+      holders.add(d)
   // Of a folder git lists, its own listing names the links.
   const top = realpathOf(root)
   if (unseen !== undefined)
     for (const rel of wild) {
-      if (rel === '' || !isIgnored(rel) || links.has(rel)) continue
+      if (rel === '' || links.has(rel)) continue
+      if (!isIgnored(rel) && !(holders.has(rel) && onlyIgnored(rel))) continue
       for (const link of linksIn(path.join(root, rel))) {
         // One to a path git ignores (`dist/latest -> a.txt`) selects as little as that path.
         let target: string | undefined

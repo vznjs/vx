@@ -4,6 +4,8 @@ export { advise, type Fleets, type Play } from './advise.js'
 export {
   bookedCores,
   leaves,
+  serversOf,
+  sharesServer,
   FEWEST_CORES,
   spreadMs,
   WARM_UP_MS,

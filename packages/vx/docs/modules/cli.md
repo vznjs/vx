@@ -336,7 +336,7 @@ export async function watchedProjects(
 export interface ConfigSweep {
   workspaceWide: boolean
   workspaceInputs: string[]
-  outputs: Map<string, string[]>
+  outputs: Map<string, string[][]>
   inputs: Map<string, string[][]>
   uncached: Set<string>
   namedIgnored: string[]

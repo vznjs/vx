@@ -4701,6 +4701,57 @@ it('an uncached task read by many runs once on each worker, at the same time', a
   }
 })
 
+// An idle machine of another type made one too, and its tool was not there (2026-12-24).
+it('an uncached task gets its copy ahead only where a reader of it may run', async () => {
+  const readers = Array.from({ length: 12 }, (_, i) => `r${i}`)
+  const h = await harness(
+    new Map([node('g'), ...readers.map((r) => node(r, ['g']))]),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { placeOf: () => 'big' },
+  )
+  try {
+    const other = await h.worker(2, 'other', 'small')
+    const a = await h.worker(2, 'a', 'big')
+    const b = await h.worker(2, 'b', 'big')
+    const seen: string[] = []
+    void serving(other, seen)
+    const g = h.o.execute({ ...h.req('g'), platform: 'big' })
+    expect(await Promise.all([a.batches(), b.batches()])).toEqual([[['g']], [['g']]])
+    await a.finish('g', a.orders[0]!.runKey)
+    await b.finish('g', b.orders[0]!.runKey)
+    await g
+    expect(seen).toEqual([])
+  } finally {
+    await h.stop()
+  }
+})
+
+it('an uncached task gets a copy ahead for the readers of another type its worker takes none of', async () => {
+  const at = (type: string): string[] => Array.from({ length: 6 }, (_, i) => `${type}${i}`)
+  const h = await harness(
+    new Map([node('g'), ...[...at('big'), ...at('small')].map((r) => node(r, ['g']))]),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { placeOf: (n) => (n.id.startsWith('small') ? 'small' : 'big') },
+  )
+  try {
+    const big = await h.worker(8, 'b', 'big')
+    const small = await h.worker(4, 's', 'small')
+    const g = h.o.execute({ ...h.req('g'), platform: 'big' })
+    expect(await Promise.all([big.batches(), small.batches()])).toEqual([[['g']], [['g']]])
+    await big.finish('g', big.orders[0]!.runKey)
+    await small.finish('g', small.orders[0]!.runKey)
+    await g
+  } finally {
+    await h.stop()
+  }
+})
+
 // A copy made the first worker's forgotten, so readers of other sets had it
 // made back there: 6 libraries and 18 apps took 105 runs (12-21).
 it('uncached tasks read in many sets each run at most once a worker', async () => {
@@ -4924,6 +4975,7 @@ it('a copy that needs a migration has it run there first, then its server stops'
   }
 })
 
+const ANYWHERE_ELSE = { root: '/ws', apart: () => true }
 it('a task needs what a server it uses was set up with, and refuses a place without it', () => {
   const [, u] = uncached('u', ['web'])
   const nodes = new Map([
@@ -4932,13 +4984,72 @@ it('a task needs what a server it uses was set up with, and refuses a place with
     uncached('web', ['g'], SERVER),
     ['u', u] as const,
   ])
-  expect(apart(nodes, () => true)).toEqual({ upstream: 'g', dependant: 'u' })
+  expect(apart(nodes, ANYWHERE_ELSE)).toEqual({ upstream: 'g', dependant: 'u' })
   // Published from the worker that may: what follows it runs anywhere.
   const once = new Map([
     uncached('g', [], { worker: 'big' }, { outputs: { files: [] } }),
     uncached('u', ['g']),
   ])
-  expect(apart(once, () => true)).toBeUndefined()
+  expect(apart(once, ANYWHERE_ELSE)).toBeUndefined()
+})
+
+// A Linux bundle behind a cached Mac build was refused for the setup that
+// build alone reads (2026-12-24).
+it('a setup of another worker type is not needed behind the cached task that reads it', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'vx-dte-apart-'))
+  await mkdir(path.join(root, 'web'))
+  await symlink('../lib/gen', path.join(root, 'web', 'linked'))
+  await mkdir(path.join(root, 'app'))
+  await symlink(path.join(root, 'lib', 'gen'), path.join(root, 'app', 'whole'))
+  Bun.spawnSync(['git', 'init', '-q'], { cwd: root })
+  Bun.spawnSync(['git', 'add', '-A'], { cwd: root })
+  const at = {
+    root,
+    apart: (up: TaskNode, d: TaskNode) => up.config.exec?.worker !== d.config.exec?.worker,
+  }
+  const MAC = { worker: 'mac' }
+  const gen = (glob: string) => ({ outputs: { files: [glob] } })
+  const reads = (...workspaceFiles: string[]) => ({
+    cache: true,
+    inputs: { files: ['src/**'], workspaceFiles },
+  })
+  const run = (
+    bundle: Record<string, unknown>,
+    { setup = gen('gen/**'), build = { cache: true }, server = {} } = {},
+  ) => {
+    const nodes = [
+      uncached('setup', [], MAC, setup),
+      uncached('build', ['setup'], MAC, build),
+      uncached('web', ['build'], SERVER, { ...reads('lib/dist/**'), cache: false, ...server }),
+      uncached('bundle', ['web'], {}, bundle),
+    ].map(([id, n]) => {
+      const projectDir = path.join(root, id === 'bundle' ? 'web' : 'lib')
+      return [id, { ...n, projectDir }] as const
+    })
+    return apart(new Map(nodes), at)
+  }
+  const refused = { upstream: 'setup', dependant: 'bundle' }
+  try {
+    expect(run(reads('lib/dist/**'))).toBeUndefined()
+    // What may read the setup's files is refused still, however it says so.
+    for (const glob of [
+      'lib/gen/v',
+      'lib/**',
+      './lib/gen/**',
+      'web/linked/**',
+      'web/**',
+      'app/whole/**',
+    ])
+      expect(run(reads(glob))).toEqual(refused)
+    expect(run(reads('lib/gen/v'), { setup: gen('gen/') })).toEqual(refused)
+    expect(run(reads('lib/dist/**'), { setup: {} as never })).toEqual(refused)
+    expect(run({})).toEqual(refused)
+    expect(run(reads('lib/dist/**'), { server: reads('lib/gen/v') })).toEqual(refused)
+    // An uncached build's files don't travel: it is made beside the bundle, and its setup too.
+    expect(run(reads('lib/dist/**'), { build: { cache: false } })).toEqual(refused)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 // A dependant's sandbox list was walked on the orchestrator, so it waited

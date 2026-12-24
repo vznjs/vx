@@ -375,6 +375,66 @@ export function pnpmSynced(
   return named.has(name) ? pnpmRun(name) : undefined
 }
 
+/**
+ * `command` in the shell the repo has its scripts run by (`script-shell`), or
+ * undefined where that is sh: `src/{a,b}.ts` named one file in dash, green.
+ */
+export function inScriptShell(
+  command: string,
+  dir: string,
+  memo: Map<string, Owner>,
+): string | undefined {
+  const shell = scriptShell(dir, memo)
+  // Another one (`pwsh`, `fish`) reads none of this.
+  if (shell === undefined || !/^(?:[\w./-]*\/)?(?:bash|zsh|ksh)$/.test(shell)) return undefined
+  // Forwarded arguments are the script's text, as the manager appends them:
+  // `"$@"` where that means the same, else each quoted, no part's own `$1`.
+  const text =
+    command.startsWith('vx_script() {') || (plain(command) && endsInWord(command))
+      ? `${command} "$@"`
+      : `vx_a=; for vx_x do vx_a="$vx_a $(printf %q "$vx_x")"; done; set --; ` +
+        `eval ${shellQuote(command)}"$vx_a"`
+  return `${shell} -c ${shellQuote(text)} ${path.basename(shell)}`
+}
+
+/** `takesArgs`, and a brace list ends a word too: `src/{a,b}`. */
+const endsInWord = (command: string): boolean =>
+  takesArgs(command) || /\{[^\s{}]*(?:,|\.\.)[^\s{}]*\}$/.test(command)
+
+function scriptShell(dir: string, memo: Map<string, Owner>): string | undefined {
+  const { manager, at } = ownerOf(dir, memo)
+  // Bun and Yarn 2+ run a script by a shell of their own.
+  if (manager !== 'npm' && manager !== 'pnpm' && manager !== 'yarn') return undefined
+  if (manager === 'pnpm') {
+    const yaml = readIn(at, 'pnpm-workspace.yaml')
+    const files = [yaml, ...pnpmIncludes(yaml, 'scriptShell').map((file) => readIn(at, file))]
+    for (const text of files)
+      try {
+        const named = yamlRecord(text)?.['scriptShell']
+        if (typeof named === 'string') return named
+      } catch {}
+  }
+  const yarnrc = manager === 'yarn' ? readIn(at, '.yarnrc') : undefined
+  return /^\s*"?script-shell"?\s+"?([^"\n]+?)"?\s*$/m.exec(yarnrc ?? '')?.[1] ?? npmrcShell(dir, at)
+}
+
+/** As the repo's `.npmrc` sets it: beside the lockfile, or with none the nearest that does, up to the git root. */
+function npmrcShell(dir: string, at: string): string | undefined {
+  const inFile = (d: string): string | undefined => {
+    // As ini reads it: the last line counts, a `#` or `;` ends a bare value.
+    const lines = [...(readIn(d, '.npmrc') ?? '').matchAll(/^\s*script-shell\s*=\s*(.*)$/gm)]
+    const value = lines.at(-1)?.[1]
+    if (value === undefined) return undefined
+    return /^(["'])(.*?)\1/.exec(value)?.[2] ?? value.split(/[#;]/)[0]!.trim()
+  }
+  if (path.dirname(at) !== at) return inFile(at)
+  for (let d = dir; path.dirname(d) !== d; d = path.dirname(d)) {
+    const shell = inFile(d)
+    if (shell !== undefined || existsSync(path.join(d, '.git'))) return shell
+  }
+  return undefined
+}
+
 /** The scripts each pnpm workspace syncs after, read once per mapping (its `memo`). */
 const syncedBy = new WeakMap<Map<string, Owner>, Map<string, ReadonlySet<unknown>>>()
 

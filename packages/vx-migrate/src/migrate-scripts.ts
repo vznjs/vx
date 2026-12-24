@@ -39,6 +39,7 @@ import type { PackageMeta } from './packages.js'
 import { relPosix } from './paths.js'
 import {
   foldScriptHooks,
+  inScriptShell,
   pnpmSynced,
   type Owner,
   ownerOf,
@@ -973,7 +974,7 @@ export function migrateScripts(
   const root = metas.length > 1 ? workspaceRootOf(metas) : undefined
   const notes: string[] = []
   const lifecycleBuilds: [string, string, string][] = []
-  const syncedExecs: [Record<string, unknown>, string][] = []
+  const replaced: [Record<string, unknown>, string][] = []
   // The rest check the whole workspace (`lint: oxlint.`, `test: vitest`): `vx run
   // lint` found no project in remix, wagmi or element-plus. Such a script maps
   // onto the root, when it has no config of its own and no member declares the task, so `--all` never
@@ -1308,7 +1309,8 @@ export function migrateScripts(
         )
       }
       const exec: Record<string, unknown> = { command }
-      if (synced !== undefined) syncedExecs.push([exec, synced])
+      const runs = synced ?? inScriptShell(command, meta.dir, hookMemo)
+      if (runs !== undefined) replaced.push([exec, runs])
       const npm = npmEnv(
         synced ?? command,
         name,
@@ -1378,7 +1380,7 @@ export function migrateScripts(
   if (lerna !== undefined) notes.push(lernaNote(lerna))
   rootBinBuilds(projects, metas, root?.packageJson ?? outside)
   // Once the script's own words are read.
-  for (const [exec, run] of syncedExecs) exec['command'] = run
+  for (const [exec, run] of replaced) exec['command'] = run
   breakBuildCycles(projects, metas)
   pruneOrphanPersistentNotes(projects, PERSISTENT_TODO)
   return {

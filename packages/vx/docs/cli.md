@@ -6116,6 +6116,7 @@ a key that reads a dependency's outputs moves only when their bytes do.
   folds what git holds again.
 - An edit made outside a run, or after the asked run ended, names no
   task.
+- Nor does a file another task declares as its output, cached or not.
 - The history holds when tasks ran, not what they wrote. A hand edit
   made while another task ran names that task.
 
@@ -7287,10 +7288,12 @@ and a CI turns them on.
 
 - A CI (§ Output format › Colors): the CI output flow and remote cache
   writes. `GITHUB_ACTIONS`: its `::group::` framing (§ Output).
-- The run's `invocations` row records the CI provider, the first that is
-  on: `GITHUB_ACTIONS`, `GITLAB_CI`, `BUILDKITE`, `CIRCLECI`, `TF_BUILD`,
-  `JENKINS_URL`, `TEAMCITY_VERSION`, then `CI`.
-- They record as `azure`, `jenkins`, `teamcity` and `generic` for the last four.
+- The run's `invocations` row records the CI provider, the first that is on:
+  - `GITHUB_ACTIONS`, `GITLAB_CI`, `BUILDKITE`, `CIRCLECI`, `TF_BUILD`;
+  - `JENKINS_URL`, `TEAMCITY_VERSION`, `CODEBUILD_BUILD_ID`,
+    `BUILDER_OUTPUT`, then `CI`.
+- The last six record as `azure`, `jenkins`, `teamcity`, `codebuild`,
+  `google-cloud-build` and `generic`.
 - `GITHUB_STEP_SUMMARY`: core never reads it. The job summary is
   `@vzn/vx-ci`'s.
 - A sandboxed task's temp dir sits under `CLAUDE_CODE_TMPDIR`, else
@@ -7694,7 +7697,8 @@ pipe. Where vx's own output is plain, it strips the colours again.
 - `vx run 2> warn.log` writes no escapes to the file
   (`tests/warnings-stderr.test.ts`).
 - A CI is `CI`, `GITHUB_ACTIONS`, `GITLAB_CI`, `BUILDKITE`, `CIRCLECI`,
-  `TF_BUILD`, `JENKINS_URL` or `TEAMCITY_VERSION`.
+  `TF_BUILD`, `JENKINS_URL`, `TEAMCITY_VERSION`, `CODEBUILD_BUILD_ID` (AWS)
+  or `BUILDER_OUTPUT` (Google Cloud Build).
 - Set to anything but empty, `0`, `false`, `no` or `off` (any case). A CI
   log gets the terminal's colours, the CI output flow and remote cache writes.
 - Jenkins shows a colour code as text unless its AnsiColor plugin is on, which sets `TERM`: with `TERM` unset or `dumb`, vx is plain there.

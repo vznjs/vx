@@ -7,7 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { gitFiles } from '../src/cli/watch-filter.js'
 import { gitIn } from './helpers/workspace.js'
-import { afterEach, beforeEach, expect, it } from 'bun:test'
+import { afterEach, beforeEach, expect, it, spyOn } from 'bun:test'
 import { ChangeJudge } from '../src/cli/watch-judge.js'
 import { fsClockNow } from '../src/memo/index.js'
 import { commandWindows } from '../src/orchestrator/index.js'
@@ -108,6 +108,31 @@ it('a file deleted from a folder that came in whole is a change; a write probe i
   // CONTROL: vim's, in a folder there from the start.
   judge.pending.set(path.join(src, '4913'), 'src/4913')
   expect(judge.judge()).toBeUndefined()
+})
+
+it('a save that gives a file the text it had before its folder was moved away and back is a change', async () => {
+  const [dir, away] = [path.join(root, 'app'), path.join(root, 'away')]
+  const file = path.join(dir, 'a.txt')
+  await mkdir(dir)
+  await writeFile(file, '1')
+  const judge = judgeOf([dir, file])
+  for (const p of [dir, file]) judge.seed(p)
+  const heard = (abs: string): string | undefined => {
+    judge.pending.set(abs, path.relative(root, abs))
+    return judge.judge()
+  }
+  await writeFile(file, '2')
+  expect(heard(file)).toBe('app/a.txt')
+  // `git stash` after `git mv`: the folder's own events alone are told.
+  await rename(dir, away)
+  expect(heard(dir)).toBe('app')
+  await mkdir(dir)
+  await writeFile(file, '1')
+  expect(heard(dir)).toBe('app')
+  await writeFile(file, '2')
+  expect(heard(file)).toBe('app/a.txt')
+  // CONTROL: heard again with nothing written.
+  expect(heard(file)).toBeUndefined()
 })
 
 it('a folder put in place of another during the run, heard as the folder alone, runs again once the run names a file in it', async () => {
@@ -331,3 +356,42 @@ it.each([
     expect(ran).toBe(runs)
   },
 )
+
+// A folder of generated files deleted in each of 200 packages: 210 calls of git, no save heard meanwhile.
+it('asks git once an index what it tracks, not once a deleted output', async () => {
+  const git = gitIn(root)
+  git('config', 'user.email', 'a@b.c')
+  git('config', 'user.name', 'a')
+  await mkdir(path.join(root, 'dist'))
+  await writeFile(path.join(root, 'dist/page'), '1')
+  const judge = new ChangeJudge({
+    workspaceRoot: root,
+    armedAt: fsClockNow(root),
+    held: () => false,
+    uncached: () => new Set(),
+    existedAtArm: new Set(),
+    trackedAtArm: new Set(),
+    declaredOutput: () => true,
+  })
+  const waits = (rel: string): boolean => {
+    judge.pending.clear()
+    judge.pending.set(path.join(root, rel), rel)
+    return judge.committedOutputWaits()
+  }
+  git('add', 'dist')
+  git('commit', '-qm', 'page')
+  expect(waits('gen/0')).toBe(false)
+  const spawned = spyOn(Bun, 'spawnSync')
+  try {
+    for (let i = 1; i < 20; i++) expect(waits(`gen/${i}`)).toBe(false)
+    // A folder that holds a tracked file too.
+    expect([waits('dist/page'), waits('dist')]).toEqual([true, true])
+    expect(spawned).toHaveBeenCalledTimes(0)
+  } finally {
+    spawned.mockRestore()
+  }
+  await mkdir(path.join(root, 'gen'))
+  await writeFile(path.join(root, 'gen/1'), '1')
+  git('add', 'gen')
+  expect(waits('gen/1')).toBe(true)
+})

@@ -104,3 +104,30 @@ it('an editor saving over its rewrite mid-run still starts a cycle', async () =>
   await Bun.sleep(3 * SETTLE_MS)
   expect(await runs(f.log)).toBeLessThanOrEqual(sorted + 1)
 }, 40_000)
+
+// `build` reads what `gen` writes: one line per generated file said it was
+// rewritten in place by the task that reads it.
+it("another task's declared output is not named as a rewrite in place", async () => {
+  const f = await fixture(() => 'true')
+  const dir = path.dirname(path.dirname(f.src))
+  const log = `>> ${f.outside}/log`
+  await writeFile(
+    path.join(dir, 'vx.config.mjs'),
+    `export default { tasks: {
+      gen: { exec: { command: 'mkdir -p src/gen; for i in 1 2 3; do cat src/a.txt > src/gen/$i; done' },
+        inputs: { files: ['src/a.txt'] }, outputs: { files: ['src/gen/**'] } },
+      build: { dependsOn: ['gen'], exec: { command: 'echo run ${log}' },
+        inputs: { files: ['src/**'], tasks: [] }, outputs: { files: [] }, cache: true },
+    } }`,
+  )
+  watch = startWatch(f.root, ['--all'], {}, 'build')
+  const w = watch
+  await until(() => w.out().includes('watching '), 'the watching marker')
+  await until(async () => (await runs(f.log)) >= 1, 'the initial run')
+  await Bun.sleep(SETTLE_MS)
+  const before = await runs(f.log)
+  await writeFile(f.src, 'd\nc\n')
+  await until(async () => (await runs(f.log)) > before, 'the edit cycle')
+  await Bun.sleep(4 * SETTLE_MS)
+  expect(w.out()).not.toContain('is rewritten in place')
+}, 40_000)

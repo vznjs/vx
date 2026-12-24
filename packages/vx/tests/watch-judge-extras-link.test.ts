@@ -44,3 +44,38 @@ it('a recorded link pointed at an equal copy is a change', async () => {
     await rm(root, { recursive: true, force: true })
   }
 })
+
+it('a recorded copy installed again with the same bytes is no change, its folders heard one by one', async () => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'vx-judge-extras-same-')))
+  try {
+    expect(Bun.spawnSync(['git', 'init', '-q'], { cwd: root }).exitCode).toBe(0)
+    const dep = path.join(root, 'node_modules', 'dep')
+    const lib = path.join(dep, 'lib')
+    const install = async (): Promise<void> => {
+      await rm(dep, { recursive: true, force: true })
+      await mkdir(lib, { recursive: true })
+      await writeFile(path.join(lib, 'index.js'), 'same\n')
+    }
+    await install()
+    const src = path.join(root, 'src.txt')
+    await writeFile(src, '1')
+    const judge = new ChangeJudge({
+      workspaceRoot: root,
+      armedAt: fsClockNow(root),
+      held: () => false,
+      uncached: () => new Set(),
+      extras: () => [dep],
+      namedIgnored: () => [dep, lib],
+    })
+    judge.seed(src)
+    judge.seed(lib)
+    await writeFile(src, '2')
+    judge.pending.set(src, 'src.txt')
+    expect(judge.judge()).toBe('src.txt')
+    await install()
+    for (const p of [dep, lib]) judge.pending.set(p, path.relative(root, p))
+    expect(judge.judge()).toBeUndefined()
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

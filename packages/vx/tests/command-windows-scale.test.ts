@@ -8,6 +8,7 @@ import path from 'node:path'
 import { expect, it } from 'bun:test'
 import { workspaceReadsAt } from '../src/cache/index.js'
 import { GitFilesCache, populateGitFilesCache } from '../src/cache/git-inputs.js'
+import { makeWatchIgnore } from '../src/cli/watch-filter.js'
 import { commandWindows } from '../src/orchestrator/command-windows.js'
 import { gitIn, gitInitCommit, makeWorkspace } from './helpers/workspace.js'
 import { cpuClock } from './helpers/cpu-clock.js'
@@ -90,4 +91,29 @@ it('names the task that declares the file before one that runs beside it', () =>
   const now = Date.now()
   expect(w.writerDuring('app#build', '/ws/lib/src/g.txt', now, now)).toBe('g#gen')
   expect(w.writerDuring('app#build', '/ws/lib/src/other.txt', now, now)).toBe('lib#check')
+})
+
+// A branch switched back under `vx watch` with every package's output in
+// `out/<package>` at the root: each restored file asked every command and
+// every task's globs, 46 s for 2,000 packages.
+it('a file asks only the commands and outputs of its own folders', () => {
+  const n = 4_000
+  const names = Array.from({ length: n }, (_, i) => `p${i}`)
+  const w = commandWindows()
+  for (const p of names) w.open(`${p}#build`, `/ws/packages/${p}`, 'project', [`/ws/out/${p}`])()
+  const ignore = makeWatchIgnore(
+    '/ws/.vx/cache',
+    new Map([['/ws', names.map((p) => [`out/${p}/**`])]]),
+  )
+  const now = Date.now()
+  const cpu = cpuClock()
+  for (const p of names) {
+    expect(w.writersDuring(`/ws/out/${p}/a`, 0, now + 10)).toEqual([`${p}#build`])
+    expect(w.writerDuring('', `/ws/packages/${p}/a`, 0, now + 10)).toBe(`${p}#build`)
+    expect(ignore('/ws', `out/${p}/a`)).toBe(true)
+    expect(ignore('/ws', `out/${p}`, true)).toBe(true)
+    expect(ignore('/ws', `other/${p}`)).toBe(false)
+  }
+  // Each of them asked: 16 million a question, seconds.
+  expect(cpu()).toBeLessThan(2_000)
 })

@@ -252,7 +252,7 @@ const textOf = (file: string): Promise<string> =>
 /**
  * Everything the mapping reads: the root's and each package's
  * `turbo.json` / `turbo.jsonc`, every package manifest, the root's,
- * `.yarnrc.yml`, `.npmrc`, `pnpm-workspace.yaml` and the microfrontends configs.
+ * `.yarnrc.yml`, `.yarnrc`, `.npmrc`, `pnpm-workspace.yaml` and the microfrontends configs.
  */
 async function run(root: string, all: readonly ProjectMeta[]): Promise<AdoptionRun> {
   // Turborepo runs no script of a member without a name.
@@ -267,7 +267,9 @@ async function run(root: string, all: readonly ProjectMeta[]): Promise<AdoptionR
     textOf(path.join(root, '.yarnrc.yml')),
     textOf(path.join(root, 'package.json')),
     // Whether the manager runs `pre` / `post` hooks, so whether they fold.
-    Promise.all(['.npmrc', 'pnpm-workspace.yaml'].map((f) => textOf(path.join(root, f)))),
+    Promise.all(
+      ['.npmrc', '.yarnrc', 'pnpm-workspace.yaml'].map((f) => textOf(path.join(root, f))),
+    ),
   ])
   // The tsconfigs a `tsc` script reads are the mapping's inputs too.
   const tsc = onceReader()
