@@ -740,9 +740,12 @@ async function wrapIn(
     unmasked.push(...args.config.rootWrite.absent)
   }
   if (process.platform === 'linux' && /^\S*bwrap /.test(wrapped)) {
-    const gitGranted = [...args.config.allowRead, ...args.config.allowWrite].some((g) =>
-      g.split(/[\\/]/).includes('.git'),
-    )
+    // Grants are real paths: a `.git` that is a link is named by the link.
+    const gitGranted = [
+      ...args.config.allowRead,
+      ...args.config.allowWrite,
+      ...(args.config.linkedReads ?? []).map((l) => l.at),
+    ].some((g) => g.split(/[\\/]/).includes('.git'))
     wrapped =
       (gitGranted ? 'GIT_DISCOVERY_ACROSS_FILESYSTEM=${GIT_DISCOVERY_ACROSS_FILESYSTEM-1} ' : '') +
       `exec ${readOnlyMasks(withEntries(withCwd(withPunchedLinks(withLinkedWrites(rooted, writesLaid), laid), cwdDenied ? baselines.cwd : undefined), args.config.globEntries), scratch, args.config.rootWrite?.root)}`
