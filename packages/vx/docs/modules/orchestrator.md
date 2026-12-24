@@ -1236,6 +1236,7 @@ export function entryHolds(
   node: TaskNode,
   outputs: readonly string[],
   nestedProjectDirs: string[],
+  workspaceRoot: string, // for what the task wrote in another repository
 ): (files: readonly string[], rows: ReadonlyArray<{ path: string }>) => boolean
 export async function recordOutputDirSnapshots(
   cache: CacheLayer,
