@@ -357,6 +357,8 @@ class WatchLoop {
   /** The failed cycle's next timed retry (`retryLater`), and the wait before the one after. */
   private retryTimer: ReturnType<typeof setTimeout> | null = null
   private retryDelay = RETRY_FIRST_MS
+  /** Files whose change waits before it starts a cycle (`JudgeContext.resumeIn`). */
+  private readonly resumeTimers = new Map<string, ReturnType<typeof setTimeout>>()
   /** The run in flight, while one is. */
   private current: WatchCycle | undefined
   /** What stopped a cycle that waited on a server's readiness; the loop runs it next. */
@@ -546,6 +548,7 @@ class WatchLoop {
       extras: () => (this.extraFiles.size === 0 ? [] : [...this.extraFiles, ...this.extraTargets]),
       fenced: (ownDir, abs) => this.fenced(ownDir, abs),
       awaited: (abs) => this.ancestorNames.get(path.dirname(abs))?.has(path.basename(abs)) === true,
+      resumeIn: (abs, label, ms) => this.resumeIn(abs, label, ms),
       ...(this.atArm !== undefined
         ? { existedAtArm: this.atArm.listed, trackedAtArm: this.atArm.tracked }
         : {}),
@@ -642,6 +645,7 @@ class WatchLoop {
         if (this.debounceTimer) clearTimeout(this.debounceTimer)
         if (this.interruptTimer) clearTimeout(this.interruptTimer)
         if (this.retryTimer) clearTimeout(this.retryTimer)
+        for (const timer of this.resumeTimers.values()) clearTimeout(timer)
         // The aborted cycle is tearing its children down; resolve only once
         // it has returned, so the process never exits over a live child.
         await this.inFlight
@@ -772,6 +776,19 @@ class WatchLoop {
       },
       Math.min(wait, left),
     )
+  }
+
+  /** Judges `abs` again after `ms`, unless a cycle has built it since (`ChangeJudge.resume`). */
+  private resumeIn(abs: string, label: string, ms: number): void {
+    clearTimeout(this.resumeTimers.get(abs))
+    const fire = (): void => {
+      if (this.stop.aborted) return
+      // Heard under a cycle, it would stop one that waits on a server.
+      if (this.running) return this.resumeIn(abs, label, ms)
+      this.resumeTimers.delete(abs)
+      if (this.changes.resume(abs)) this.trigger(label, abs)
+    }
+    this.resumeTimers.set(abs, setTimeout(fire, ms))
   }
 
   /**

@@ -219,12 +219,18 @@ export interface JudgeContext {
   declaredOutput?(abs: string): boolean
   /** Whether a task's `inputs.files` names `abs`. */
   input?(abs: string): boolean
+  /** Hears `abs` once more (`ChangeJudge.resume`) after `ms`. */
+  resumeIn?(abs: string, label: string, ms: number): void
 }
 
 /** Runs in a row that find an input in another state and put back, before it is taken for a tool's write. */
 const TRIED_RUNS = 4
-/** How many cycles in a row write a `guess` before it is theirs: past the third, `judge` has named it. */
+/** How many cycles in a row write a `guess` before the next waits: past the third, `judge` has named it. */
 const GUESSED_CYCLES = 4
+/** Those next cycles' waits (ms). A person saves in one of them; written by every cycle still, it is the task's. */
+const GUESS_WAITS_MS = [1_000, 2_000, 4_000, 8_000]
+/** The cycles in a row after which a `guess` is the task's own. */
+const GUESSED_ROWS = GUESSED_CYCLES + GUESS_WAITS_MS.length
 /** No person undoes an edit faster (ms); a tool's half-written file stands for less. */
 const TRY_MS = 200
 
@@ -345,13 +351,43 @@ export class ChangeJudge {
   /** Each `guess`, by the cycles in a row that wrote it since. */
   private readonly guessed = new Map<string, number>()
 
-  /** Whether a changed `guess` is the task's own. One a cycle since left alone is a person's. */
-  private rewrittenGuess(abs: string, byUser: boolean): boolean {
+  /** The changed ones whose cycle waits (`GUESS_WAITS_MS`), and whether the wait is over. */
+  private readonly waiting = new Map<string, 'waits' | 'over'>()
+
+  /** The wait of `abs` is over: true when it still is a change to judge. */
+  resume(abs: string): boolean {
+    if (!this.waiting.has(abs)) return false
+    this.waiting.set(abs, 'over')
+    this.lastState.set(abs, UNSEEN)
+    return true
+  }
+
+  /**
+   * Whether a changed `guess` starts no cycle now. One a cycle since left alone
+   * is a person's. Saves during each of several builds look like the task's own
+   * writes: dropped after four, the last save stayed unbuilt with no word, so
+   * the next cycles only wait, each longer.
+   */
+  private rewrittenGuess(abs: string, label: string, byUser: boolean): boolean {
     const n = this.guessed.get(abs)
     if (n === undefined) return false
+    const over = this.waiting.get(abs) === 'over'
+    this.waiting.delete(abs)
+    if (over) return false
     const row = !byUser && this.writtenDuringLastCycle(abs) ? n + 1 : 0
     this.guessed.set(abs, row)
-    return row >= GUESSED_CYCLES
+    if (row < GUESSED_CYCLES) return false
+    const ms = GUESS_WAITS_MS[row - GUESSED_CYCLES]
+    if (ms !== undefined) {
+      this.waiting.set(abs, 'waits')
+      this.ctx.resumeIn?.(abs, label, ms)
+    } else if (row === GUESSED_ROWS)
+      ui.say(
+        'warn',
+        `vx watch: ${printable(label)} was written during ${row} cycles in a row, so it is taken for the task's own write and starts no more. If you saved it, save it again.\n`,
+        'out',
+      )
+    return true
   }
 
   /** `abs` moved under the initial run and stands as before: a run that moves it again ends the chain (`drifted`). */
@@ -911,7 +947,7 @@ export class ChangeJudge {
       // Read before `sameState` records over it: no command of the cycle can have written this one.
       const byUser = this.lastState.get(p) === UNSEEN
       if (this.sameState(p, ignored.has(p), spell)) continue
-      if (this.rewrittenGuess(p, byUser)) continue
+      if (this.rewrittenGuess(p, l, byUser)) continue
       changed.push(p)
       if (!fs.existsSync(p)) {
         goneCount++
@@ -965,9 +1001,12 @@ export class ChangeJudge {
     // changes, and an event can land after the judgement that read its write;
     // resetting on either, the storm ran on unnamed (macOS CI).
     if (firstAbs === undefined) return named
-    // One known as the task's own is not in `changed`, and stays known beside another file's edit.
-    for (const p of this.guessed.keys())
-      if (!changed.includes(p) && !this.writtenDuringLastCycle(p)) this.guessed.delete(p)
+    // Left alone by a cycle, its count starts over. One known as the task's own
+    // stays known, or two edits elsewhere and it ran for ever again; the next
+    // write says so anew, as it may be a person's.
+    for (const [p, row] of this.guessed)
+      if (!changed.includes(p) && !this.writtenDuringLastCycle(p))
+        this.guessed.set(p, row < GUESSED_ROWS ? 0 : GUESSED_ROWS - 1)
     this.begin(at)
     const byServer = this.ctx.held()
     if (!this.writtenDuringLastCycle(firstAbs, true)) {
