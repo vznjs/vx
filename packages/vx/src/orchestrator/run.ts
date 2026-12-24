@@ -1985,6 +1985,7 @@ async function runOnBus(
       },
       onFailFast: () => {
         failFast.abort()
+        cache.stopReads?.()
         // The servers too (`liveChildren` holds them until they exit): the
         // stop's, so not crashes nor kept for the session.
         stop.failFast()
