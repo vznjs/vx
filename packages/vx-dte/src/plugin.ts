@@ -689,7 +689,7 @@ export function dte(options: DteOptions = {}) {
       const bound = apart(graph, { root: ctx.workspaceRoot, apart: keptOff })
       if (bound !== undefined)
         throw new UserError(
-          `dte(): ${bound.dependant} runs on ${where(graph.get(bound.dependant)!)} and reads what uncached ${bound.upstream} leaves where it runs, which cannot be there: its exec.worker or exec.platforms say ${where(graph.get(bound.upstream)!)}. Cache ${bound.upstream}, or run both alike`,
+          `dte(): ${bound.dependant} runs on ${where(graph.get(bound.dependant)!)} and may read what uncached ${bound.upstream} leaves where it runs, which cannot be there: its exec.worker or exec.platforms say ${where(graph.get(bound.upstream)!)}. Cache ${bound.upstream}, or run both alike`,
         )
       // With no adapter every worker joins on its own, as the first type of
       // its platform: a task placed on another type waited for a worker no
