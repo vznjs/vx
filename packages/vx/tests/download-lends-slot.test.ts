@@ -241,3 +241,26 @@ it('a stop during downloads ends the run', async () => {
   expect((await go(abort.signal)).ok).toBe(false)
   expect(performance.now() - from).toBeLessThan(10_000)
 }, 30_000)
+
+for (const limit of [undefined, 1])
+  it(`the first failure under failFast ends the downloads too${limit === undefined ? '' : ', behind a limit'}`, async () => {
+    await fresh()
+    await addProject(root, 'own1', {
+      config: `export default { tasks: { build: { exec: { command: 'exit 3' },
+        inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true } } }`,
+      files: { 'src/a': '3\n' },
+    })
+    slow = () => Bun.sleep(20_000)
+    const from = performance.now()
+    const r = await run({
+      cwd: root,
+      tasks: ['build'],
+      log: quiet,
+      concurrency: 1,
+      failFast: true,
+      remoteCache: layer,
+      ...(limit === undefined ? {} : { downloadConcurrency: limit }),
+    })
+    expect(r.ok).toBe(false)
+    expect(performance.now() - from).toBeLessThan(3_000)
+  }, 30_000)

@@ -1778,6 +1778,18 @@ source mid-edit), resolves local specifiers by the rule above from the
 file's real directory (item 950), and lists an unresolvable one by the paths it
 names, so `vx watch` sees it come back.
 
+## `src/workspace/members.ts` — the package list
+
+```ts
+export function workspaceMembers(root: string): (dir: string) => boolean
+```
+
+Whether `pnpm-workspace.yaml`'s `packages`, else the `workspaces` of the
+root `package.json`, names a folder. An install fills the `node_modules`
+of those, so a root output over one leaves it alone (`committedPackages`).
+Read only when git tracks a `package.json` under a root output.
+Tests: `tests/workspace-members.test.ts`.
+
 ## `src/workspace/nested-dirs.ts` — project-boundary set
 
 ### Purpose

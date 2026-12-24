@@ -75,6 +75,7 @@ export {
   committedOutputOids,
   listInputsAhead,
   rootOutputHeads,
+  committedPackages,
   cleanWorkspaceOutputs,
   declaresInput,
   underRootGlobs,

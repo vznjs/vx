@@ -963,6 +963,7 @@
   "workspace-files.test.ts": 1672,
   "workspace-guard-bun.test.ts": 27,
   "workspace-load-messages.test.ts": 671,
+  "workspace-members.test.ts": 60,
   "workspace-output-config.test.ts": 203,
   "workspace-path-chars.test.ts": 1254,
   "workspace-root-file.test.ts": 812,
