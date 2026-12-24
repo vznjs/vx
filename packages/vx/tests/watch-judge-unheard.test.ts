@@ -290,12 +290,13 @@ it('inputs a run rewrites a cycle apart end the chain together', async () => {
 // rest after the second run, a tool that takes its time after the fourth.
 it.each([
   ['a person', false, false, 250, 4],
+  ['a person, after a first run that failed,', false, false, 250, 4],
   ['a tool', false, false, 0, 2],
   ['a server', true, false, 250, 2],
   ['a generator', false, true, 250, 2],
 ])(
   'an input %s moves and puts back in every run ends the chain',
-  async (_, held, output, stands, runs) => {
+  async (who, held, output, stands, runs) => {
     const a = path.join(root, 'a.txt')
     await writeFile(a, 'two')
     const judge = new ChangeJudge({
@@ -309,6 +310,8 @@ it.each([
       declaredOutput: () => output,
     })
     judge.seed(a)
+    // That run's marks take a save that stands for one put back.
+    if (who.includes('first run')) judge.putBack(a)
     let ran = 0
     do {
       ran++

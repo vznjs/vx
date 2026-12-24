@@ -46,26 +46,51 @@ describe('vx watch hears each edit once (e2e)', () => {
 
   // No watcher is armed during the first run and git names no file put back:
   // the failure stood until the next save.
-  it('a first run that failed on an edit since undone runs again', async () => {
+  it.each(['in git', 'not in git yet'])(
+    'a first run that failed on an edit since undone runs again, the file %s',
+    async (known) => {
+      const app = await addProject(root, 'app', {
+        config: `export default { tasks: { test: {
+        exec: { command: 'echo test >> ${log}; while [ ! -f ${outside}/go ]; do sleep 0.02; done; grep -q good src/a; s=$?; echo read >> ${log}; while [ ! -f ${outside}/end ]; do sleep 0.02; done; exit $s' },
+        inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true,
+      } } }\n`,
+        files: { 'src/a': 'good\n' },
+      })
+      gitIn(root)('add', '-A')
+      if (known !== 'in git') gitIn(root)('rm', '-q', '--cached', 'packages/app/src/a')
+      gitIn(root)('commit', '-q', '-m', 'x')
+      watch = startWatch(root, ['--all'], {}, 'test')
+      const w = watch
+      await until(async () => (await count('test')) === 1, 'the first run')
+      await writeFile(path.join(app, 'src/a'), 'bad\n')
+      await writeFile(path.join(outside, 'go'), '')
+      await until(async () => (await count('read')) === 1, 'its read')
+      await writeFile(path.join(app, 'src/a'), 'good\n')
+      await writeFile(path.join(outside, 'end'), '')
+      await until(async () => (await count('test')) === 2, 'the second run')
+      await until(() => /success .*app#test/.test(w.out()), 'its pass')
+    },
+    40_000,
+  )
+
+  it('a first run that failed and wrote its untracked report again runs once', async () => {
     const app = await addProject(root, 'app', {
       config: `export default { tasks: { test: {
-        exec: { command: 'echo test >> ${log}; while [ ! -f ${outside}/go ]; do sleep 0.02; done; grep -q good src/a; s=$?; echo read >> ${log}; while [ ! -f ${outside}/end ]; do sleep 0.02; done; exit $s' },
+        exec: { command: 'echo test >> ${log}; date +%s%N > report; date +%s%N > made; exit 1' },
         inputs: { files: ['src/**'] }, outputs: { files: [] }, cache: true,
       } } }\n`,
       files: { 'src/a': 'good\n' },
     })
     gitIn(root)('add', '-A')
     gitIn(root)('commit', '-q', '-m', 'x')
+    await writeFile(path.join(app, 'report'), 'yesterday\n')
+    // Past the racy window of the file just made.
+    await Bun.sleep(300)
     watch = startWatch(root, ['--all'], {}, 'test')
     const w = watch
-    await until(async () => (await count('test')) === 1, 'the first run')
-    await writeFile(path.join(app, 'src/a'), 'bad\n')
-    await writeFile(path.join(outside, 'go'), '')
-    await until(async () => (await count('read')) === 1, 'its read')
-    await writeFile(path.join(app, 'src/a'), 'good\n')
-    await writeFile(path.join(outside, 'end'), '')
-    await until(async () => (await count('test')) === 2, 'the second run')
-    await until(() => /success .*app#test/.test(w.out()), 'its pass')
+    await until(() => w.out().includes('watching '), 'the watching marker')
+    await Bun.sleep(3 * SETTLE_MS)
+    expect(await count('test')).toBe(1)
   }, 40_000)
 
   // `src/icons` leads through `node_modules/icons`, itself a link: with the
