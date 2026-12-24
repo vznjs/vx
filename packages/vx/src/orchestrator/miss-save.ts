@@ -238,8 +238,11 @@ export interface SaveMissArgs {
    * would also take the upstream's files the task adds beside.
    */
   ownOutputFiles?: string[] | undefined
+  /** The empty folders an additive task made. */
+  ownOutputDirs?: string[] | undefined
   /** `ownOutputFiles` for `outputs.workspaceFiles` (A-43). */
   ownWsOutputFiles?: string[] | undefined
+  ownWsOutputDirs?: string[] | undefined
   /** `ExecuteResult.foreignOutputs`: not the task's, so not its entry's. */
   foreignOutputs?: readonly string[] | undefined
   /** The Tier-3 input fingerprint rows captured by the pre-exec describe. */
@@ -261,6 +264,8 @@ export interface SaveMissArgs {
   deferSave?: ((save: () => Promise<void>, taskId: string) => Promise<boolean>) | undefined
   /** Another machine ran it: its files here may be the ones the cache's own entry laid. */
   ranElsewhere?: boolean | undefined
+  /** `outputs.clean: false`, its own or the workspace's (`TaskPolicy.keepOutputs`). */
+  keepsOutputs?: boolean | undefined
   /** Time the save and size its artifact, for a telemetry sink: one stat. */
   measure?: boolean | undefined
   /** The attempt's outputs check, asked again (`missingOutputs`): whether it would refuse the disk now. */
@@ -359,13 +364,13 @@ export async function saveMiss(
 ): Promise<{ landed: Promise<SaveFacts>; gone?: true }> {
   const { node, cache, log } = a
   const endResolve = span('miss: resolve outputs')
-  // An additive task owns only the files it wrote (item 588), no directory.
+  // An additive task owns only the files it wrote (item 588) and the empty folders it made.
   const own = laidOnly(a)
   const tree = own.project(
     without(
       a.foreignOutputs,
       a.ownOutputFiles !== undefined
-        ? { files: a.ownOutputFiles, emptyDirs: [], special: [] }
+        ? { files: a.ownOutputFiles, emptyDirs: a.ownOutputDirs ?? [], special: [] }
         : await resolveOutputTree({
             projectDir: node.projectDir,
             outputs: a.outputs,
@@ -385,7 +390,7 @@ export async function saveMiss(
     without(
       a.foreignOutputs,
       a.ownWsOutputFiles !== undefined
-        ? { files: a.ownWsOutputFiles, emptyDirs: [], special: [] }
+        ? { files: a.ownWsOutputFiles, emptyDirs: a.ownWsOutputDirs ?? [], special: [] }
         : await resolveWorkspaceOutputTree({
             workspaceRoot: a.workspaceRoot,
             outputs: a.wsOutputs,
@@ -705,9 +710,7 @@ function laidOnly(a: SaveMissArgs): {
   workspace: (tree: Tree) => Tree
 } {
   const rows =
-    a.ranElsewhere === true && a.node.config.outputs?.clean === false
-      ? laidRows(a.cache, a.node.id)
-      : undefined
+    a.ranElsewhere === true && a.keepsOutputs === true ? laidRows(a.cache, a.node.id) : undefined
   if (rows === undefined) return { project: (t) => t, workspace: (t) => t }
   const names = new Set(rows.map((r) => r.path.replace(/\/$/, '')))
   const only = (base: string, prefix: string) => (tree: Tree) => {

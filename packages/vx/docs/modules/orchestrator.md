@@ -1260,7 +1260,9 @@ export interface SaveMissArgs {
   outputs: readonly string[] // declared outputs.files
   wsOutputs: readonly string[] // declared outputs.workspaceFiles
   ownOutputFiles?: string[] | undefined // an ADDITIVE task's own set, in place of the glob walk (item 588)
+  ownOutputDirs?: string[] | undefined // the empty folders it made
   ownWsOutputFiles?: string[] | undefined // the same for `workspaceFiles` (A-43)
+  ownWsOutputDirs?: string[] | undefined
   foreignOutputs?: readonly string[] | undefined // `ExecuteResult.foreignOutputs`: kept out of the entry
   captured: readonly TaskInputComponent[] // Tier-3 rows from the pre-exec describe
   command: string
@@ -1271,6 +1273,7 @@ export interface SaveMissArgs {
   outputDirSnapshots?: OutputDirSnapshot[] | undefined // queued for the snapshots when present (`snapshotWhileRunning`)
   deferSave?: ((save: () => Promise<void>, taskId: string) => Promise<boolean>) | undefined // the run's save lane; resolves when the save settles, true when it landed
   ranElsewhere?: boolean | undefined // another machine ran it: files the store's own entry laid keep that entry
+  keepsOutputs?: boolean | undefined // `outputs.clean: false`, its own or the workspace's
   measure?: boolean | undefined // a telemetry sink listens: time the save, stat its artifact
   outputsMissing?: (() => boolean) | undefined // the attempt's outputs check asked again: only empty folders it refuses save nothing
   writtenOver?: (() => string | undefined) | undefined // a committed output written over since the save was decided: said, nothing saved

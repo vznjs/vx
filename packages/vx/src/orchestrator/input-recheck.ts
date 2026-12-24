@@ -43,7 +43,7 @@ import type { KeyedTasks } from './upstream-inputs.js'
 import type { Described } from './miss-inputs.js'
 import type { MissRun } from './miss-run.js'
 import { commandWriteReach } from '../sandbox/index.js'
-import { type InputFact, movedInput, movedWith } from './task-hash.js'
+import { type InputFact, keepsOutputs, movedInput, movedWith } from './task-hash.js'
 import { forgetUndeclaredWrites } from './task-process.js'
 import { expandGroupUpstream } from './upstream.js'
 
@@ -659,7 +659,7 @@ export function upstreamMade(args: ExecuteArgs): ReadonlySet<string> {
   for (const by of args.run.closure?.of(args.upstream) ?? expandGroupUpstream(args.upstream)) {
     if (!isPassStatus(by.status) || by.hash === undefined) continue
     // Its entry holds what others left there too.
-    if (by.node.config.outputs?.clean === false) continue
+    if (keepsOutputs(by.node, args.run.cleanOutputs)) continue
     const rows = memo.stampedRowsOf?.(by.hash)
     if (rows !== undefined) add(by, rows)
     else if (by.status !== 'success' || by.cache?.saved === true) unread.push(by)

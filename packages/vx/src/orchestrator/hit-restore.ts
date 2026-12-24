@@ -74,7 +74,7 @@ import { noteKept, noteOwnFiles, tookFiles } from './kept-notes.js'
 import { laidRows } from './laid-rows.js'
 import { entryHolds, isAddersMark, markAdders } from './miss-save.js'
 import { decodeOutputLog } from './output-log.js'
-import { goneOutputs, goneSources, heldStarts, heldStat } from './task-hash.js'
+import { goneOutputs, goneSources, heldStarts, heldStat, keepsOutputs } from './task-hash.js'
 import { taskPolicy } from './task-policy.js'
 import { expandGroupUpstream } from './upstream.js'
 
@@ -328,7 +328,15 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
           if (all.rels.length + all.wsRels.length > 0) {
             found = all
             skipRestore = false
-          }
+          } else if (
+            leftFolders(
+              args,
+              [...projTree.emptyDirs, ...wsTree.emptyDirs],
+              projExpected.map((e) => e.path),
+              wsExpected.map((e) => e.path),
+            ).length > 0
+          )
+            skipRestore = false
         }
         endStat()
         // The walk ran and proved the tree current (rows absent, or a
@@ -465,16 +473,35 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
     let leftovers: Leftovers | undefined
     // Those that block no rename: they go once the entry is laid.
     let after: Leftovers | undefined
+    // Empty ones the entry or an upstream holds stay as the last file in one goes.
+    const keptFolders = (): ReadonlySet<string> =>
+      new Set([
+        ...upstreamFolders(args),
+        ...heldRels
+          .filter((r) => r.endsWith('/'))
+          .map((r) => path.join(node.projectDir, r.slice(0, -1))),
+        ...heldWsRels
+          .filter((r) => r.endsWith('/'))
+          .map((r) => path.join(args.run.workspaceRoot, r.slice(0, -1))),
+      ])
+    let empties: readonly string[] = []
     const clearLeft = async ({ rels, wsRels }: Leftovers): Promise<void> => {
       const { committed } = cleanArgs
       if (rels.length > 0)
-        await cleanOutputPaths({ projectDir: node.projectDir, rels, outputs, committed })
+        await cleanOutputPaths({
+          projectDir: node.projectDir,
+          rels,
+          outputs,
+          committed,
+          keep: keptFolders(),
+        })
       if (wsRels.length > 0)
         await cleanOutputPaths({
           projectDir: args.run.workspaceRoot,
           rels: wsRels,
           outputs: wsOutputs,
           committed: wsCleanArgs.committed,
+          keep: keptFolders(),
         })
     }
     // The restore writes into the tree as a command would, and a write in a
@@ -565,6 +592,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
             rels: leftovers.rels.filter((r) => !inRows(path.join(node.projectDir, r))),
             wsRels: leftovers.wsRels.filter((r) => !inRows(path.join(args.run.workspaceRoot, r))),
           }
+        empties = [...(walked?.proj.emptyDirs ?? []), ...(walked?.ws.emptyDirs ?? [])]
         if (found === undefined && upstreamHeld(args) !== undefined) {
           const proj =
             walked?.proj ??
@@ -576,6 +604,7 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
             (wsOutputs.length > 0
               ? await resolveWorkspaceOutputTree({ ...walkArgs, ...wsCleanArgs })
               : undefined)
+          empties = [...(proj?.emptyDirs ?? []), ...(ws?.emptyDirs ?? [])]
           leftovers = joined(
             leftovers,
             strays(
@@ -708,7 +737,23 @@ export async function restoreHit(given: RestoreHitArgs): Promise<TaskOutcome> {
         )
         settleUnsure(args, unsure, (k) => alone.has(k))
       }
-      if (after !== undefined) await clearLeft(after)
+      if (after !== undefined) {
+        await clearLeft(after)
+        const left = leftFolders(args, empties, heldRels, heldWsRels)
+        const keep = keptFolders()
+        for (const [root, outs] of [
+          [node.projectDir, outputs],
+          [args.run.workspaceRoot, wsOutputs],
+        ] as const)
+          if (left.length > 0 && outs.length > 0)
+            await cleanOutputPaths({
+              projectDir: root,
+              rels: [],
+              outputs: outs,
+              emptyDirs: left.map((d) => relPosix(root, d)),
+              keep,
+            })
+      }
       if (staleRels.length + staleDirs.length + staleWsRels.length + staleWsDirs.length > 0)
         tookFiles(args)
       if (staleRels.length > 0 || staleDirs.length > 0) {
@@ -871,7 +916,23 @@ export function upstreamRows(args: ExecuteArgs): ((abs: string) => boolean) | un
   return heldFor(args)?.rows
 }
 
+/** Whether an empty folder is an upstream's; undefined when none can be told. */
+export function folderAbove(args: ExecuteArgs): ((abs: string) => boolean) | undefined {
+  return heldFor(args)?.folderAbove
+}
+
+/**
+ * The empty folders the upstreams this one adds to hold by their entries
+ * (absolute): one that ran here, by any of its entries.
+ */
+export function upstreamFolders(args: ExecuteArgs): ReadonlySet<string> {
+  return heldFor(args)?.folders ?? new Set()
+}
+
 interface Held {
+  readonly folders: ReadonlySet<string>
+  /** Whether an empty folder is an upstream's (absolute). */
+  readonly folderAbove: (abs: string) => boolean
   /** In a row of an upstream's entry of this run. */
   readonly rows: (abs: string) => boolean
   /** The names such rows have for it: other spellings too, on a Mac's disk. */
@@ -995,7 +1056,7 @@ function pagesOfPopped(
 ): ((abs: string) => boolean) | undefined {
   const { gitFilesCache: git, cache, workspaceRoot, overlapping } = args.run
   const keepers = (overlapping?.get(args.node.id) ?? []).filter(
-    (a) => a.config.cache === true && a.config.outputs?.clean === false,
+    (a) => a.config.cache === true && keepsOutputs(a, args.run.cleanOutputs),
   )
   if (git === undefined || git.stagedOids.size === 0 || keepers.length === 0) return undefined
   const names = keepers.map((a) => entriesHold(args, a, false))
@@ -1127,9 +1188,7 @@ export function keptAbove(args: ExecuteArgs, above: ReadonlySet<string>): (abs: 
   const holds = [...(seenOf.get(run)?.values() ?? [])]
     .filter(
       (o) =>
-        above.has(o.node.id) &&
-        !isCacheHit(o.status) &&
-        (o.node.config.outputs?.clean ?? run.cleanOutputs ?? true) === false,
+        above.has(o.node.id) && !isCacheHit(o.status) && keepsOutputs(o.node, run.cleanOutputs),
     )
     .map((o) =>
       o.node.config.cache === true
@@ -1200,12 +1259,23 @@ export async function sweepLanded(args: ExecuteArgs): Promise<void> {
     ...left.wsRels.map((r) => path.join(args.run.workspaceRoot, r)),
   ])
   if (taken.size > 0) sweptOf.set(args, taken)
+  const keep = new Set([
+    ...upstreamFolders(args),
+    ...rows
+      .filter((r) => r.path.endsWith('/'))
+      .map((r) =>
+        r.path.startsWith(prefix)
+          ? path.join(args.run.workspaceRoot, r.path.slice(prefix.length, -1))
+          : path.join(node.projectDir, r.path.slice(0, -1)),
+      ),
+  ])
   if (left.rels.length > 0)
     await cleanOutputPaths({
       projectDir: node.projectDir,
       rels: left.rels,
       outputs,
       committed: projCommitted,
+      keep,
     })
   if (left.wsRels.length > 0)
     await cleanOutputPaths({
@@ -1213,6 +1283,7 @@ export async function sweepLanded(args: ExecuteArgs): Promise<void> {
       rels: left.wsRels,
       outputs: wsOutputs,
       committed: wsCommitted,
+      keep,
     })
 }
 
@@ -1261,6 +1332,7 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
   )
   const read = args.run.cache.memo.loadOutputFilesBatch(hits.map((d) => d.hash!))
   const held = new Set<string>()
+  const folders = new Set<string>()
   const dirs: string[] = []
   // An upstream with no rows to ask (uncached, or it ran this run, whose
   // rows are saved at the run's end) holds whatever its globs name.
@@ -1275,6 +1347,7 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
     )
       continue
     if (!hits.includes(d) || rows === undefined || rows.length === 0) {
+      for (const f of foldersNamed(args, d.node)) folders.add(f)
       named.push({
         holds: globsHold(d.node.projectDir, args.run.workspaceRoot, d.node.config.outputs),
         d,
@@ -1286,6 +1359,7 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
       const rel = ws ? row.path.slice(WORKSPACE_OUTPUT_PREFIX.length) : row.path
       const at = path.join(ws ? args.run.workspaceRoot : d.node.projectDir, stripTrailingSlash(rel))
       held.add(at)
+      if (rel.endsWith('/')) folders.add(at)
       // A linked directory holds what lies under it. A plain one was empty
       // when it was saved: a file in it now is another task's.
       if (row.mode === LINK_MODE) dirs.push(at + path.sep)
@@ -1316,9 +1390,27 @@ function readUpstreamHeld(args: ExecuteArgs): Held | undefined {
     return f
   }
   const noneNames = (abs: string): boolean => named.every((n) => !n.holds(abs) || leftBy(n.d)(abs))
+  let own: ReadonlySet<string> | undefined
+  const folderAbove = (abs: string): boolean => {
+    if (namesOf(abs).length > 0) return true
+    const by = named.filter((n) => n.holds(abs))
+    if (by.length === 0) return false
+    // One that ran here cleared the folders it found first, unless it keeps its
+    // own: then this task's entries tell, and those of that one.
+    own ??= foldersNamed(args)
+    return (
+      !own.has(abs) ||
+      by.some(
+        ({ d }) =>
+          !keepsOutputs(d.node, args.run.cleanOutputs) || foldersNamed(args, d.node).has(abs),
+      )
+    )
+  }
   const rows = (abs: string): boolean =>
     namesOf(abs).length > 0 || dirs.some((d) => abs.startsWith(d))
   return {
+    folders,
+    folderAbove,
     rows,
     namesOf,
     laid: (abs) => namesOf(abs).length > 0 || dirs.some((d) => abs.startsWith(d)) || byGlobs(abs),
@@ -1343,7 +1435,7 @@ function leftAloneBy(args: ExecuteArgs, d: TaskOutcome): (abs: string) => boolea
   if (pre === undefined) return () => false
   // One that keeps its folder wrote its files in earlier runs: they stay its
   // own though a dependant wrote them again.
-  const keeps = (d.node.config.outputs?.clean ?? args.run.cleanOutputs ?? true) === false
+  const keeps = keepsOutputs(d.node, args.run.cleanOutputs)
   const own = entriesHold(args, d.node, !keeps)
   return (abs) => {
     const was = pre.get(abs)
@@ -1379,7 +1471,8 @@ export function entriesHold(
     const hashes = taskEntryHashes(args.run.cache, task.id)
     for (const entryRows of args.run.cache.memo.loadOutputFilesBatch(hashes).values()) {
       for (const row of entryRows) {
-        if (row.ino === undefined) continue
+        // A link's row has no inode: its target tells.
+        if (row.ino === undefined && row.mode !== LINK_MODE) continue
         const ws = row.path.startsWith(WORKSPACE_OUTPUT_PREFIX)
         const root = ws ? args.run.workspaceRoot : task.projectDir
         const rel = ws ? row.path.slice(WORKSPACE_OUTPUT_PREFIX.length) : row.path
@@ -1565,6 +1658,58 @@ const joined = (a: Leftovers, b: Leftovers): Leftovers => ({
   wsRels: [...new Set([...a.wsRels, ...b.wsRels])],
 })
 
+/** The empty folders the entries of a task hold (absolute). */
+export function foldersNamed(args: ExecuteArgs, task: TaskNode = args.node): Set<string> {
+  const { cache, workspaceRoot } = args.run
+  const out = new Set<string>()
+  const hashes = taskEntryHashes(cache, task.id)
+  for (const rows of cache.memo.loadOutputFilesBatch(hashes).values())
+    for (const { path: p } of rows) {
+      if (!p.endsWith('/')) continue
+      const ws = p.startsWith(WORKSPACE_OUTPUT_PREFIX)
+      const rel = (ws ? p.slice(WORKSPACE_OUTPUT_PREFIX.length) : p).slice(0, -1)
+      out.add(path.join(ws ? workspaceRoot : task.projectDir, rel))
+    }
+  return out
+}
+
+/**
+ * Whether a task adding to this one's outputs holds an empty folder: by its
+ * entries, and by its globs where `byGlobs` says so of it (one that is uncached).
+ */
+export function addersFolders(
+  args: ExecuteArgs,
+  byGlobs = (adder: TaskNode): boolean => adder.config.cache !== true,
+): (abs: string) => boolean {
+  const holds = (args.run.overlapping?.get(args.node.id) ?? []).map((a) => {
+    if (byGlobs(a)) return globsHold(a.projectDir, args.run.workspaceRoot, a.config.outputs)
+    const named = foldersNamed(args, a)
+    return (abs: string) => named.has(abs)
+  })
+  return (abs) => holds.some((h) => h(abs))
+}
+
+/**
+ * Of the empty folders a hit of an additive task found, those neither its entry,
+ * a task above nor one below holds: an earlier run's, as `strays` is for files.
+ */
+function leftFolders(
+  args: ExecuteArgs,
+  empties: readonly string[],
+  heldRels: readonly string[],
+  heldWsRels: readonly string[],
+): string[] {
+  const above = heldFor(args)?.folderAbove
+  if (above === undefined || empties.length === 0) return []
+  // On a Mac's disk another spelling of one just laid is that one.
+  const mine = new Set([
+    ...heldRels.map((r) => fold(path.join(args.node.projectDir, stripTrailingSlash(r)))),
+    ...heldWsRels.map((r) => fold(path.join(args.run.workspaceRoot, stripTrailingSlash(r)))),
+  ])
+  const below = addersFolders(args)
+  return empties.filter((d) => !mine.has(fold(d)) && !above(d) && !below(d))
+}
+
 /** Files an additive task's other entries left, project and workspace rels. */
 interface Leftovers {
   readonly rels: string[]
@@ -1679,7 +1824,7 @@ function hitOutcome(restore: RestoreHitArgs, restored: boolean): TaskOutcome {
   const { args, hash, hit, cacheOpStart, taskStartNs } = restore
   const { node, log } = args
   // Its outputs are whole again: a page a person deletes later stays away.
-  if (node.config.outputs?.clean === false && hit.exitCode === 0)
+  if (keepsOutputs(node, args.run.cleanOutputs) && hit.exitCode === 0)
     noteWiped(args.run.workspaceRoot, node.id, false)
   // Read here, once: a local entry reads its log from the index on access.
   const stored =

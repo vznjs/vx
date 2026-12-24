@@ -18,7 +18,9 @@ import {
   ownOutputsSince,
   ownWorkspaceOutputsSince,
   resolveOutputs,
+  resolveOutputTree,
   resolveWorkspaceOutputs,
+  resolveWorkspaceOutputTree,
   stampCommitted,
   stampOutputs,
   stampWorkspaceOutputs,
@@ -116,7 +118,12 @@ import {
   sweptAway,
   upstreamHeld,
   upstreamLaid,
+  addersFolders,
+  folderAbove,
+  foldersNamed,
+  upstreamFolders,
   upstreamOwns,
+  upstreamRows,
   upstreamUnsure,
 } from './hit-restore.js'
 import {
@@ -138,6 +145,7 @@ import {
   heldBlobs,
   heldStat,
   keepsFolder,
+  keepsOutputs,
   outputFolders,
   pageStaysGone,
   goneOutputs,
@@ -163,7 +171,9 @@ function lastHere(args: ExecuteArgs): string[] {
 /** The files a save stores as the task's own; absent fields mean all it declares. */
 export interface OwnOutputs {
   ownOutputFiles?: string[]
+  ownOutputDirs?: string[]
   ownWsOutputFiles?: string[]
+  ownWsOutputDirs?: string[]
 }
 
 /** How long a save waits for the git command that is putting its outputs back. */
@@ -224,6 +234,9 @@ export class OutputGuard {
   // an earlier run left goes before the first (`clearEarlierRun`).
   private stampedBefore: ReadonlyMap<string, OutputStamp> | undefined
   private wsStampedBefore: ReadonlyMap<string, OutputStamp> | undefined
+  /** The empty folders there with them: no work of its command's. */
+  private readonly emptyBefore = new Set<string>()
+  private readonly wsEmptyBefore = new Set<string>()
   /** A found file only an upstream with no entry may also own (`upstreamUnsure`). */
   private unsure: string | undefined
   /** Committed files a task before this one laid, with no note, as the command found them. */
@@ -370,7 +383,7 @@ export class OutputGuard {
     if (!keepOutputs && attempt === 1 && held !== undefined) {
       const outside = node.outsideAdders ?? []
       for (const a of [...(args.run.overlapping?.get(node.id) ?? []), ...outside]) {
-        if (a.config.cache !== true || a.config.outputs?.clean !== false) continue
+        if (a.config.cache !== true || !keepsOutputs(a, args.run.cleanOutputs)) continue
         // One not in this run lays no page with it: committed so, it named one that isn't there.
         if (!pageStaysGone({ node: a, ...args.run }, held, [], outside.includes(a))) continue
         // One of this task's own that that one wrote again is laid as ever.
@@ -483,15 +496,17 @@ export class OutputGuard {
     if (stamps && outputs.length > 0) {
       const endStamp = span('miss: stamp outputs')
       if (this.stampedBefore === undefined) {
-        this.stampedBefore = await stampOutputs(cleanArgs)
+        this.stampedBefore = await stampOutputs(cleanArgs, this.emptyBefore)
         this.keepFound(this.stampedBefore)
       } else {
+        const empty = new Set<string>()
         const rels = await this.dropFailedAdditions(
           node.projectDir,
           outputs,
           this.stampedBefore,
           cleanArgs.committed,
-          await ownOutputsSince(cleanArgs, this.stampedBefore),
+          await ownOutputsSince(cleanArgs, this.stampedBefore, undefined, undefined, empty),
+          { now: empty, before: this.emptyBefore },
           () => resolveOutputs(cleanArgs),
         )
         args.run.gitFilesCache?.markOutputsChanged(node.projectDir, rels)
@@ -545,15 +560,23 @@ export class OutputGuard {
       // glob clean deleted the upstream's files before this task, which
       // reads them, ran.
       if (this.wsStampedBefore === undefined) {
-        this.wsStampedBefore = await stampWorkspaceOutputs(wsCleanArgs)
+        this.wsStampedBefore = await stampWorkspaceOutputs(wsCleanArgs, this.wsEmptyBefore)
         this.keepFound(this.wsStampedBefore)
       } else {
+        const empty = new Set<string>()
         const rels = await this.dropFailedAdditions(
           args.run.workspaceRoot,
           wsOutputs,
           this.wsStampedBefore,
           wsCleanArgs.committed,
-          await ownWorkspaceOutputsSince(wsCleanArgs, this.wsStampedBefore),
+          await ownWorkspaceOutputsSince(
+            wsCleanArgs,
+            this.wsStampedBefore,
+            undefined,
+            undefined,
+            empty,
+          ),
+          { now: empty, before: this.wsEmptyBefore },
           () => resolveWorkspaceOutputs(wsCleanArgs),
         )
         args.run.gitFilesCache?.markWorkspaceOutputsChanged(args.run.workspaceRoot, rels)
@@ -738,8 +761,8 @@ export class OutputGuard {
     known = held,
   ): Promise<{ page: (f: string) => boolean; named: (f: string) => boolean } | undefined> {
     const { node, run } = this.args
-    const adders = (run.overlapping?.get(node.id) ?? []).filter(
-      (a) => a.config.outputs?.clean === false,
+    const adders = (run.overlapping?.get(node.id) ?? []).filter((a) =>
+      keepsOutputs(a, run.cleanOutputs),
     )
     if (adders.length === 0) return undefined
     if (!(held !== undefined && (await this.fromEdit(held))) && !(await this.strayRecord(known)))
@@ -1622,7 +1645,7 @@ export class OutputGuard {
     }
     const adders = [node, ...(run.overlapping?.get(node.id) ?? [])]
     for (const w of later) {
-      if ((w.config.outputs?.clean ?? run.cleanOutputs ?? true) === false) continue
+      if (keepsOutputs(w, run.cleanOutputs)) continue
       // One a task between them keeps, and has no need to write: its tool's record
       // names it still.
       const between = adders
@@ -1630,7 +1653,7 @@ export class OutputGuard {
           (a) =>
             a.id !== w.id &&
             a.config.cache === true &&
-            a.config.outputs?.clean === false &&
+            keepsOutputs(a, run.cleanOutputs) &&
             w.addsToOutputsOf?.includes(a.id) === true,
         )
         .map((a) => entriesHold(this.args, a, false))
@@ -1726,29 +1749,42 @@ export class OutputGuard {
       const found = [...(await this.outputsNow()), ...(await this.wsOutputsNow())]
       if (found.some((f) => unsure?.(f) === true && !mine(f))) return
     }
+    // An empty folder is an earlier run's too, but for one a task above made.
+    const keep = upstreamFolders(args)
+    const aboveIs = folderAbove(args)
+    const emptyOf = (root: string, dirs: readonly string[]): string[] =>
+      dirs.filter((d) => aboveIs?.(d) === false).map((d) => relPosix(root, d))
     if (outputs.length > 0) {
-      const rels = (await resolveOutputs(cleanArgs))
+      const tree = await resolveOutputTree(cleanArgs)
+      const rels = tree.files
         .filter((f) => !owned(f) && !spared(f))
         .map((f) => relPosix(node.projectDir, f))
-      if (rels.length > 0)
+      const emptyDirs = emptyOf(node.projectDir, tree.emptyDirs)
+      if (rels.length + emptyDirs.length > 0)
         await cleanOutputPaths({
           projectDir: node.projectDir,
           rels,
           outputs,
           committed: cleanArgs.committed,
+          emptyDirs,
+          keep,
         })
       run.gitFilesCache?.markOutputsChanged(node.projectDir, rels)
     }
     if (wsOutputs.length > 0) {
-      const rels = (await resolveWorkspaceOutputs(wsCleanArgs))
+      const tree = await resolveWorkspaceOutputTree(wsCleanArgs)
+      const rels = tree.files
         .filter((f) => !owned(f) && !spared(f))
         .map((f) => relPosix(run.workspaceRoot, f))
-      if (rels.length > 0)
+      const emptyDirs = emptyOf(run.workspaceRoot, tree.emptyDirs)
+      if (rels.length + emptyDirs.length > 0)
         await cleanOutputPaths({
           projectDir: run.workspaceRoot,
           rels,
           outputs: wsOutputs,
           committed: wsCleanArgs.committed,
+          emptyDirs,
+          keep,
         })
       run.gitFilesCache?.markWorkspaceOutputsChanged(run.workspaceRoot, rels)
     }
@@ -1829,8 +1865,20 @@ export class OutputGuard {
       // One popped with the record that names it is in step with that.
       const found = this.popped ? () => false : leftForAdders(this.args)
       const added = (f: string): boolean => !ours(f) && (theirs(f) || found(f))
-      if (files.some(added)) mine.ownOutputFiles = files.filter((f) => !added(f))
-      if (wsFiles.some(added)) mine.ownWsOutputFiles = wsFiles.filter((f) => !added(f))
+      const below = addersFolders(this.args, () => false)
+      const named = foldersNamed(this.args)
+      const folders = (dirs: readonly string[]): string[] =>
+        dirs.filter((d) => named.has(d) || !below(d))
+      if (files.some(added)) {
+        mine.ownOutputFiles = files.filter((f) => !added(f))
+        mine.ownOutputDirs = folders((await resolveOutputTree(this.cleanArgs)).emptyDirs)
+      }
+      if (wsFiles.some(added)) {
+        mine.ownWsOutputFiles = wsFiles.filter((f) => !added(f))
+        mine.ownWsOutputDirs = folders(
+          (await resolveWorkspaceOutputTree(this.wsCleanArgs)).emptyDirs,
+        )
+      }
       return mine
     }
     // Nor is a page its clean spared for a dependant its own.
@@ -1838,29 +1886,46 @@ export class OutputGuard {
       const spared = (f: string): boolean =>
         this.spared.has(f) && this.spared.get(f) === heldStat(f)?.ctimeMs
       mine.ownOutputFiles = (await this.outputsNow()).filter((f) => !spared(f))
+      mine.ownOutputDirs = (await resolveOutputTree(this.cleanArgs)).emptyDirs
       return mine
     }
     const left = this.leftByOwnEntries()
+    // One found empty is its own where it keeps its folder and an entry of its
+    // names it, or no task above or below can have made it.
+    const made = (now: ReadonlySet<string>, before: ReadonlySet<string>): string[] =>
+      [...now].filter((d) => !before.has(d) || isOwn(d)).sort()
+    let isOwn = (_d: string): boolean => false
+    if (this.policy.keepOutputs && this.emptyBefore.size + this.wsEmptyBefore.size > 0) {
+      const [rows, above] = [upstreamRows(this.args), folderAbove(this.args)]
+      const [named, below] = [foldersNamed(this.args), addersFolders(this.args, () => true)]
+      isOwn = (d) => (named.has(d) ? rows?.(d) !== true : above?.(d) === false && !below(d))
+    }
     const removed = 'it removed a file it found under its outputs, which no hit puts back'
     if (this.stampedBefore !== undefined) {
+      const empty = new Set<string>()
       const files = await ownOutputsSince(
         this.cleanArgs,
         this.stampedBefore,
         left.left,
         left.wasLeft,
+        empty,
       )
       if (files === undefined) return this.unsaved(removed)
       mine.ownOutputFiles = files
+      mine.ownOutputDirs = made(empty, this.emptyBefore)
     }
     if (this.wsStampedBefore !== undefined) {
+      const empty = new Set<string>()
       const files = await ownWorkspaceOutputsSince(
         this.wsCleanArgs,
         this.wsStampedBefore,
         left.left,
         left.wasLeft,
+        empty,
       )
       if (files === undefined) return this.unsaved(removed)
       mine.ownWsOutputFiles = files
+      mine.ownWsOutputDirs = made(empty, this.wsEmptyBefore)
     }
     // Saved without it, the entry would hold too little: a hit over a wiped
     // tree restored none of it, green (2026-12-03).
@@ -2261,12 +2326,24 @@ export class OutputGuard {
     before: ReadonlyMap<string, OutputStamp>,
     committed: (abs: string) => boolean,
     changed: string[] | undefined,
+    empty: { now: ReadonlySet<string>; before: ReadonlySet<string> },
     walk: () => Promise<string[]>,
   ): Promise<string[]> {
     const added = (changed ?? (await walk())).filter((f) => !before.has(f))
     const rels = added.map((f) => relPosix(root, f))
-    if (rels.length > 0)
-      await cleanOutputPaths({ projectDir: root, rels, outputs: outs, committed })
+    // Left there, an empty folder it made had `cp -r a dist/b` land in `dist/b/a`.
+    const emptyDirs = [...empty.now]
+      .filter((d) => !empty.before.has(d))
+      .map((d) => relPosix(root, d))
+    if (rels.length + emptyDirs.length > 0)
+      await cleanOutputPaths({
+        projectDir: root,
+        rels,
+        outputs: outs,
+        committed,
+        emptyDirs,
+        keep: empty.before,
+      })
     // A page git holds that was gone (`rm -rf dist`) and the failed attempt made:
     // left there, a tool's record names pages the clean above took.
     this.checkCommitted(root, rels, committed, before)

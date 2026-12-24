@@ -1712,12 +1712,15 @@ export interface OutputStamp {
   ino: number
   ctimeMs: number
 }
-export async function stampOutputs(args: {
-  projectDir: string
-  outputs: readonly string[]
-  nestedProjectDirs: string[]
-  inputs?: OwnInputs | undefined
-}): Promise<Map<string, OutputStamp>>
+export async function stampOutputs(
+  args: {
+    projectDir: string
+    outputs: readonly string[]
+    nestedProjectDirs: string[]
+    inputs?: OwnInputs | undefined
+  },
+  emptyDirs?: Set<string>, // takes the empty folders found (absolute); the same in the three below
+): Promise<Map<string, OutputStamp>>
 export async function ownOutputsSince(
   args: {
     projectDir: string
@@ -1728,18 +1731,19 @@ export async function ownOutputsSince(
   before: ReadonlyMap<string, OutputStamp>,
   mine?: (abs: string) => boolean,
   wasMine?: (abs: string, was: OutputStamp) => boolean,
+  emptyDirs?: Set<string>,
 ): Promise<string[] | undefined>
 // The same two for root-anchored `outputs.workspaceFiles` (A-43).
-export async function stampWorkspaceOutputs(args: {
-  workspaceRoot: string
-  outputs: readonly string[]
-  inputs?: OwnInputs | undefined
-}): Promise<Map<string, OutputStamp>>
+export async function stampWorkspaceOutputs(
+  args: { workspaceRoot: string; outputs: readonly string[]; inputs?: OwnInputs | undefined },
+  emptyDirs?: Set<string>,
+): Promise<Map<string, OutputStamp>>
 export async function ownWorkspaceOutputsSince(
   args: { workspaceRoot: string; outputs: readonly string[]; inputs?: OwnInputs | undefined },
   before: ReadonlyMap<string, OutputStamp>,
   mine?: (abs: string) => boolean,
   wasMine?: (abs: string, was: OutputStamp) => boolean,
+  emptyDirs?: Set<string>,
 ): Promise<string[] | undefined>
 // No clean deletes a committed file, so before a retry these tell which of
 // them a failed attempt touched: it is put back.

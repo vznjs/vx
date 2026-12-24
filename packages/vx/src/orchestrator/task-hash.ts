@@ -109,6 +109,15 @@ export interface HashCache {
 }
 
 /**
+ * Whether a task keeps its outputs (`outputs.clean: false`): its own setting,
+ * else the workspace's. Every reader asks here: one that read the task's alone
+ * cleared a `dist` the workspace said to keep.
+ */
+export function keepsOutputs(node: TaskNode, workspaceClean: boolean | undefined): boolean {
+  return (node.config.outputs?.clean ?? workspaceClean ?? true) === false
+}
+
+/**
  * The workspace `outputs.clean` after the config stage: a task without its own
  * runs under it, so its key folds it (`hashableConfig`). Beside `HashCache`,
  * which is the package's surface.
@@ -1239,11 +1248,11 @@ async function heldOutputs(
   // A file beside them that no run is known to have left (popped from a stash):
   // a tool that keeps its outputs finds all as they are, or its record names
   // pages of another version than the ones laid. So does one that adds to its.
-  const { config, addsToOutputsOf: above } = args.node
+  const { addsToOutputsOf: above } = args.node
   let left: ReadonlySet<string> | undefined
-  const keeps = (o: TaskOutcome): boolean =>
-    above!.includes(o.node.id) && o.node.config.outputs?.clean === false
-  if (config.outputs?.clean === false || (above !== undefined && upstreamOf(args).some(keeps)))
+  const all = args.hashCache === undefined ? undefined : workspaceClean.get(args.hashCache)
+  const keeps = (o: TaskOutcome): boolean => above!.includes(o.node.id) && keepsOutputs(o.node, all)
+  if (keepsOutputs(args.node, all) || (above !== undefined && upstreamOf(args).some(keeps)))
     for (const abs of found.keys())
       if (
         !held.has(abs) &&
@@ -1335,7 +1344,10 @@ function goneStarts(
   // this task's own pass removed.
   const others = [...(args.node.addsToOutputsOf ?? []), ...(args.node.outputsAddedToBy ?? [])]
   const shared = others.length > 0
-  const keeps = config.outputs.clean === false
+  const keeps = keepsOutputs(
+    args.node,
+    args.hashCache === undefined ? undefined : workspaceClean.get(args.hashCache),
+  )
   // Nor once a step it shares the folder with has passed: `dist` is half new.
   const half =
     keeps &&

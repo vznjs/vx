@@ -159,6 +159,8 @@ export const INVENTORY: Record<Verdict, string[]> = {
     'output-wipe-guard',
     'outputs-clean',
     'overlapping-outputs',
+    'additive-folders',
+    'keep-set-once',
     'parity-nx',
     'parity-nx-hashing',
     'parity-turbo',

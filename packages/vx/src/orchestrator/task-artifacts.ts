@@ -262,17 +262,36 @@ export function taskArtifacts(cache: CacheLayer, workspaceRoot: string): TaskArt
         task.upstreamHolds?.(path.join(root, rel)) !== true
       const rels = left.rels.filter(own(task.projectDir))
       const wsRels = left.wsRels.filter(own(workspaceRoot))
+      const keep = new Set(
+        entry.outputFiles
+          .filter((p) => p.endsWith('/'))
+          .map((p) =>
+            p.startsWith(prefix)
+              ? path.join(workspaceRoot, p.slice(prefix.length, -1))
+              : path.join(task.projectDir, p.slice(0, -1)),
+          ),
+      )
+      // Nor an empty folder a dependency holds, as the last file in it goes.
+      for (const [root, gone] of [
+        [task.projectDir, rels],
+        [workspaceRoot, wsRels],
+      ] as const)
+        for (const rel of gone)
+          for (let d = path.posix.dirname(rel); d !== '.'; d = path.posix.dirname(d))
+            if (task.upstreamHolds?.(path.join(root, d)) === true) keep.add(path.join(root, d))
       if (rels.length > 0)
         await cleanOutputPaths({
           projectDir: task.projectDir,
           rels,
           outputs: task.outputs.files,
+          keep,
         })
       if (wsRels.length > 0)
         await cleanOutputPaths({
           projectDir: workspaceRoot,
           rels: wsRels,
           outputs: task.outputs.workspaceFiles,
+          keep,
         })
       return decodeOutputLog(entry.stdout)
     },
