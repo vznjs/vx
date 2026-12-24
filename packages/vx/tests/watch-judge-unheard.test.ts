@@ -234,3 +234,22 @@ it('two outputs taken back in turns start one more cycle, not a loop', async () 
   }
   expect(found).toEqual(['a.html', undefined])
 })
+
+// A generator an uncached build reads from empties its folder every run. Two
+// pages saved a cycle apart took turns: each was forgotten as the other ran.
+it('inputs a run rewrites a cycle apart end the chain together', async () => {
+  const [a, b] = [path.join(root, 'a.txt'), path.join(root, 'b.txt')]
+  await writeFile(a, 'a')
+  await writeFile(b, 'b')
+  const judge = judgeOf([a, b])
+  judge.seed(a)
+  judge.seed(b)
+  const cycle = (moved: string[]): string | undefined => {
+    judge.drifted(moved)
+    for (const p of moved) judge.pending.set(p, path.basename(p))
+    return judge.judge()
+  }
+  expect([cycle([a]), cycle([a, b]), cycle([a, b])]).toEqual(['a.txt', 'b.txt', undefined])
+  // The chain has ended: a run that moves one again starts another.
+  expect(cycle([a])).toBe('a.txt')
+})
