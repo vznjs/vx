@@ -226,12 +226,15 @@ export function orderDefaultBuilds(
   const second = [...writers.keys()].filter((i) => i > 0 && writers[i] === writers[i - 1])
   for (const row of new Set(below.values()))
     for (const i of second) if (has(row, i)) add(row, i - 1)
+  const inCircle = (w: TaskNode, build: TaskNode): boolean =>
+    w.projectName === build.projectName && !w.deps.includes(build.id)
   const writersOf = new Map<string, Bits>()
   for (const [i, w] of writers.entries()) {
     const under = below.get(w.id)
     for (const build of writes[i]!) {
-      // One that waits for the build has its own look at the files.
-      if (under !== undefined && has(under, bitOf.get(build.id)!)) continue
+      // One that waits for the build has its own look at the files: not one its
+      // package's circle has wait, beside which every other task keyed the old ones.
+      if (under !== undefined && has(under, bitOf.get(build.id)!) && !inCircle(w, build)) continue
       const own = writersOf.get(build.id) ?? new Uint32Array(words)
       add(own, i)
       writersOf.set(build.id, own)

@@ -19,6 +19,7 @@ import { lstatSync, readlinkSync, type Stats, statSync } from 'node:fs'
 import path from 'node:path'
 import {
   foldedDeps,
+  isDefaultBuild,
   isGroupTask,
   isPassStatus,
   type TaskNode,
@@ -133,6 +134,13 @@ interface Keyed {
   added?: (quick?: boolean) => string | undefined
   /** The last file `addedOf` found new to the task's globs. */
   addedFile?: string
+  /**
+   * A default `build`: its inputs that a task started after its key writes, as
+   * they were then, with the key's own time (`rewriting`).
+   */
+  rewritten?: { by: string; at: number; digests: ReadonlyMap<string, string> }[]
+  /** An input rewritten so, and back at the bytes its key folds. */
+  heldOver?: string
   /**
    * A file its key did not fold, found just before its command
    * (`MissRun.addedBefore`): gone again by a dependant's save, no listing
@@ -543,9 +551,80 @@ export class KeyedTasks {
       )
     }
     if (lists.length > 0) await Promise.all(lists)
+    await this.rewriting(args)
     // Kept apart from `dirty`: another dependant's sweep may drop the task.
     if (seen !== undefined) this.seenBy.set(args.node.id, seen)
     return seen?.file
+  }
+
+  /**
+   * In a circle of packages a default `build` is keyed on what a task after it
+   * writes: `gen` waits for `^build`, which waits, round the circle, for the
+   * `build` of its own package. With the generated file in git every run rewrote
+   * an input of a key it had, and nothing was ever saved. The same bytes put
+   * back are the ones every task before the writer read.
+   */
+  private async rewriting(args: ExecuteArgs): Promise<void> {
+    const { node, run } = args
+    const files = node.config.outputs?.files ?? []
+    if (files.length === 0) return
+    if (this.defaultBuilds === undefined) {
+      this.defaultBuilds = new Map()
+      for (const n of this.nodeAt)
+        if (isDefaultBuild(n.config))
+          this.defaultBuilds.set(n.projectName, [
+            ...(this.defaultBuilds.get(n.projectName) ?? []),
+            n.id,
+          ])
+    }
+    const own = this.defaultBuilds.get(node.projectName)
+    if (own === undefined) return
+    const writes = outputMatcher(files)
+    for (const id of own) {
+      // One that waits for this task has no key yet.
+      const k = this.keyed.get(id)
+      if (k === undefined || !this.isFolded(id)) continue
+      const { at } = k
+      k.files ??= ownInputs(k.args, k.atMs)
+      const its = (await k.files).files.filter((f) => writes(relPosix(node.projectDir, f)))
+      if (its.length === 0) continue
+      // Moved before this task began: no later bytes answer for that.
+      if ((await movedSince(k, args, ctimesOnce(run.workspaceRoot))) !== undefined) continue
+      const digests = new Map<string, string>()
+      for (const f of its) {
+        const digest = await run.cache.memo.hashFile(f).catch(() => undefined)
+        if (digest !== undefined) digests.set(f, digest)
+      }
+      ;(k.rewritten ??= []).push({ by: node.id, at, digests })
+    }
+  }
+  private defaultBuilds: Map<string, string[]> | undefined
+
+  /**
+   * The tasks whose key folds `k`'s that may have run while a task of
+   * `k.rewritten` wrote: neither before it nor after it.
+   */
+  private besideWriters(k: Keyed): ReadonlySet<string> {
+    const known = this.beside.get(k)
+    if (known?.writers === k.rewritten!.length) return known.ids
+    const ids = new Set<string>()
+    const over = this.builtOver([k.args.node.id])
+    for (const { by } of k.rewritten!) {
+      const before = this.allUnder(by)
+      const after = this.above(by)
+      for (const id of over.keys()) if (id !== by && !before.has(id) && !after.has(id)) ids.add(id)
+    }
+    this.beside.set(k, { writers: k.rewritten!.length, ids })
+    return ids
+  }
+  private readonly beside = new Map<Keyed, { writers: number; ids: ReadonlySet<string> }>()
+
+  /** Whether task `id`, or one its key folds, may have read `k.heldOver` while it was written. */
+  private readBeside(k: Keyed, id: string): boolean {
+    if (k.heldOver === undefined) return false
+    const beside = this.besideWriters(k)
+    if (beside.size === 0) return false
+    return beside.has(id) || [...this.allUnder(id)].some((d) => beside.has(d))
   }
 
   /**
@@ -645,6 +724,11 @@ export class KeyedTasks {
     }
     const found = await movedInputOf(k, args, ctimeOf, reads)
     if (found !== undefined) return found
+    if (k.heldOver !== undefined) {
+      // Not dropped: the next dependant may be one that read it.
+      if (!this.readBeside(k, args.node.id)) return undefined
+      return { task: id, file: k.heldOver, sinceMs: k.atMs, ownWrite: false }
+    }
     // Unmoved as of `from`, and nothing that may write there opened since,
     // the awaits included (a window opening then marked it before this
     // drop): the next write in contract opens a window, which marks it again.
@@ -662,7 +746,9 @@ export class KeyedTasks {
   async movedFor(id: string, args: ExecuteArgs): Promise<MovedInput | undefined> {
     const k = this.keyed.get(id)
     if (k === undefined || k.args.node.config.exec?.persistent !== undefined) return undefined
-    return movedInputOf(k, args, ctimesOnce(args.run.workspaceRoot))
+    const found = await movedInputOf(k, args, ctimesOnce(args.run.workspaceRoot))
+    if (found !== undefined || !this.readBeside(k, args.node.id)) return found
+    return { task: id, file: k.heldOver!, sinceMs: k.atMs, ownWrite: false }
   }
 
   /**
@@ -828,6 +914,7 @@ export class KeyedTasks {
         continue
       const sweep = movedSince(k, k.args, ctimesOnce(k.args.run.workspaceRoot))
       if ((typeof sweep === 'object' ? await sweep : sweep) !== undefined) moved.add(i)
+      else if (k.heldOver !== undefined && this.besideWriters(k).size > 0) moved.add(i)
     }
     if (moved.size === 0) return []
     return kept.filter(({ node }) => {
@@ -949,11 +1036,13 @@ export class KeyedTasks {
     const ctimeOf = ctimesOnce(this.root())
     const reads = dirReads()
     const moved = new Map<string, { file: string; sinceMs: number }>()
+    const held: Keyed[] = []
     for (const k of swept) {
       const id = k.args.node.id
       const sweep = movedSince(k, k.args, ctimeOf, reads)
       const file = typeof sweep === 'object' ? await sweep : sweep
       if (file !== undefined) moved.set(id, { file, sinceMs: k.atMs })
+      else if (k.heldOver !== undefined) held.push(k)
     }
     const late = new Set<string>()
     const looks = new SharedLooks(() => false)
@@ -966,8 +1055,17 @@ export class KeyedTasks {
     }
     end()
     if (outcomes !== undefined) await this.sweepOutputs(run, log, outcomes, gone, removed)
-    if (moved.size === 0) return removed
     const over = this.builtOver(moved.keys())
+    // One that read a file while it was rewritten, with what is built on it.
+    for (const k of held) {
+      const beside = this.besideWriters(k)
+      if (beside.size === 0) continue
+      const task = k.args.node.id
+      if (!moved.has(task)) moved.set(task, { file: k.heldOver!, sinceMs: k.atMs })
+      for (const id of [...beside, ...this.builtOver(beside).keys()])
+        if (!over.has(id)) over.set(id, task)
+    }
+    if (moved.size === 0) return removed
     const dropped = new Map<string, string[]>()
     for (const { args, hash } of this.savedHere) {
       if (gone.has(hash)) continue
@@ -1160,6 +1258,7 @@ export class KeyedTasks {
       if (k === undefined || k.args.node.config.inputs === undefined || left.has(id)) continue
       const sweep = movedSince(k, k.args, ctimeOf, reads)
       if ((typeof sweep === 'object' ? await sweep : sweep) !== undefined) left.add(id)
+      else if (k.heldOver !== undefined && this.besideWriters(k).size > 0) left.add(id)
       // Beside the scheduler: never long on its thread.
       if (performance.now() - from > SETTLE_SLICE_MS) {
         await new Promise((resolve) => setImmediate(resolve))
@@ -1500,7 +1599,14 @@ async function movedFile(
       continue
     }
     // A link's time is its target's too, which is judged behind it.
-    if (ctimeMs > from && !((lstatNow(f)?.ctimeMs ?? Infinity) <= from && isLink(f))) return f
+    if (ctimeMs > from && !((lstatNow(f)?.ctimeMs ?? Infinity) <= from && isLink(f))) {
+      const was = k.rewritten?.findLast((r) => r.at === k.at && r.digests.has(f))?.digests.get(f)
+      if (was === undefined || (await cache.memo.hashFile(f).catch(() => undefined)) !== was)
+        return f
+      askOids()
+      k.heldOver = f
+      continue
+    }
     // Git's list says what is a link: only a file it has no id for is asked.
     if (oidOf(f)?.startsWith('120000:') ?? isLink(f)) {
       if (await behindSince(f, k.args.node.id, from, reads, readFrom)) return f
