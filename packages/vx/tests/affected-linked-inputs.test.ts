@@ -179,11 +179,18 @@ it('a run selects an edit behind a git-ignored link its inputs name', async () =
     ['d', "'src/own.txt', 'made/x.txt'"],
     // CONTROL: the same link, not named.
     ['e', "'src/own.txt'"],
+    // A folder on the way that is the link, or a link a wildcard finds.
+    ['f', "'made/v/x.txt'"],
+    ['g', "'made/v/**'"],
+    ['h', "'{src,made}/**'"],
+    ['i', "'made/*.txt'"],
+    ['j', "'made/v/d/**'"],
   ] as const) {
     await addProject(root, name, { config: config(files), files: { 'src/own.txt': name } })
     await symlink('../../../shared/x.txt', path.join(root, `packages/${name}/src/made.txt`))
     await mkdir(path.join(root, `packages/${name}/made`))
     await symlink('../../../shared/x.txt', path.join(root, `packages/${name}/made/x.txt`))
+    await symlink('../../../shared', path.join(root, `packages/${name}/made/v`))
   }
   await writeFile(path.join(root, '.gitignore'), 'made.txt\nmade/\n')
   await lock(root)
@@ -208,9 +215,11 @@ it('a run selects an edit behind a git-ignored link its inputs name', async () =
   }
   expect(affected()).toEqual([])
   await writeFile(path.join(root, 'shared', 'd', 'y.txt'), 'Y2\n')
-  expect(affected()).toEqual([])
+  // `f` names one file behind the link: a moved link to a folder counts as the folder.
+  expect(affected()).toEqual(['f#build', 'g#build', 'h#build', 'j#build'])
+  gitIn(root)('checkout', '-q', '--', '.')
   await writeFile(path.join(root, 'shared', 'x.txt'), 'V2\n')
-  expect(affected()).toEqual(['c#build', 'd#build'])
+  expect(affected()).toEqual(['c#build', 'd#build', 'f#build', 'g#build', 'h#build', 'i#build'])
 })
 
 // `dist -> build`, `build` git-ignored, under the task's own `dist/**`: the
