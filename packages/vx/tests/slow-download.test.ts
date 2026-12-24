@@ -1,7 +1,7 @@
 // A remote hit whose body would take longer than running the task is given
 // up, and the task runs here. The batch probe's size and stored duration
 // are the judge's facts; a key the remote did not size or time is awaited.
-import { rm } from 'node:fs/promises'
+import { rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, it, spyOn } from 'bun:test'
@@ -148,6 +148,52 @@ it.each([
       expect(pulled).toBeGreaterThan(8)
     } finally {
       cores.mockRestore()
+      await rm(fx.root, { recursive: true, force: true })
+    }
+  },
+  TIMEOUT,
+)
+
+// `vx watch` runs once per save in one process: each save waited anew for a
+// server out of reach.
+it(
+  'a remote that gave a run no answer is not waited for by the next one',
+  async () => {
+    const fx = await makeWorkspace('vx-out-of-reach-')
+    try {
+      await addProject(fx.root, 'app', { files: { 'src/in.txt': '0' }, config: CFG })
+      let up = false
+      let asked = 0
+      const answer = async (): Promise<null> => {
+        if (!up) throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })
+        return null
+      }
+      const remoteCache: RemoteCacheLayer = {
+        endpoint: `mem://${fx.root}`,
+        has: answer,
+        get: () => (asked++, answer()),
+        put: async () => void (await answer()),
+      }
+      const log = silentLogger(fx)
+      const askedBySave = async (n: number): Promise<number> => {
+        asked = 0
+        await writeFile(path.join(fx.root, 'packages/app/src/in.txt'), `${n}`)
+        const r = await run({
+          cwd: fx.root,
+          tasks: ['build'],
+          log,
+          remoteCache,
+        })
+        expect(r.outcomes.map((o) => o.status)).toEqual(['success'])
+        return asked
+      }
+      expect(await askedBySave(1)).toBe(1)
+      expect(await askedBySave(2)).toBe(0)
+      up = true
+      // The save's upload gets through, so the next run asks.
+      expect(await askedBySave(3)).toBe(0)
+      expect(await askedBySave(4)).toBe(1)
+    } finally {
       await rm(fx.root, { recursive: true, force: true })
     }
   },
