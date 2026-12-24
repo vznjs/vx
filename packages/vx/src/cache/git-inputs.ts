@@ -184,6 +184,15 @@ interface HeadMove {
   before: string
   after: string
   said: string
+  /** To the second; undefined where the log is in the ref tables. */
+  atMs?: number
+}
+
+/** Whether a move of `HEAD` wrote files: a commit records what lies there, an amend's and a merge's too. */
+function wroteFiles({ before, after, said }: HeadMove): boolean {
+  if (/^commit( \((amend|merge|cherry-pick|initial)\))?:/.test(said)) return false
+  // `git stash` and `git reset --hard` put files back and leave HEAD.
+  return before !== after || said.startsWith('reset:')
 }
 
 /** The moves in the lines of `HEAD`'s log past `from`. */
@@ -192,7 +201,14 @@ function movesPast(log: string, from: number): HeadMove[] {
   for (const line of readFileSync(log).subarray(from).toString().split('\n')) {
     if (line === '') continue
     const [before, after] = line.split(' ', 2)
-    moves.push({ before: before!, after: after!, said: line.slice(line.indexOf('\t') + 1) })
+    const tab = line.indexOf('\t')
+    const at = /> (\d+) [+-]\d{4}$/.exec(tab < 0 ? line : line.slice(0, tab))
+    moves.push({
+      before: before!,
+      after: after!,
+      said: line.slice(tab + 1),
+      ...(at === null ? {} : { atMs: Number(at[1]) * 1000 }),
+    })
   }
   return moves
 }
@@ -238,14 +254,10 @@ function movesInTables(root: string, known: number | undefined): HeadMove[] | un
 /** The files (relative to `root`) that differ between the commits `HEAD` moved through. */
 function movedBetween(root: string, moves: readonly HeadMove[]): 'all' | readonly string[] {
   const files = new Set<string>()
-  for (const { before, after, said } of moves) {
-    // A commit records what lies there; an amend and a merge's too.
-    if (/^commit( \((amend|merge|cherry-pick|initial)\))?:/.test(said)) continue
-    if (before === after) {
-      // `git stash` and `git reset --hard` put files back and leave HEAD.
-      if (said.startsWith('reset:')) return 'all'
-      continue
-    }
+  for (const move of moves) {
+    if (!wroteFiles(move)) continue
+    const { before, after } = move
+    if (before === after) return 'all'
     const proc = Bun.spawnSync({
       cmd: [
         executablePath('git'),
@@ -1175,6 +1187,28 @@ export class GitFilesCache extends Map<string, readonly string[]> {
     const rel = relPosix(marks.root, dir)
     return files.some((f) => rel === '' || f.startsWith(`${rel}/`))
   }
+
+  /**
+   * When git may have had files there that lie there neither at the run's start
+   * nor now: from one move of `HEAD` to a later one, or since a stash, which its
+   * `pop` ends with no line. Undefined for one move, such as a pull.
+   */
+  awaySince(sinceMs: number, dir: string): { from: number; to: number } | undefined {
+    if (!this.switchedSince(sinceMs, dir)) return undefined
+    const { root, log, size, tables, logged } = this.marks!
+    if (size < 0 && !tables) return undefined
+    const moves = tables ? movesInTables(root, logged) : movesPast(log, size)
+    if (moves === undefined) return { from: -Infinity, to: Infinity }
+    const wrote = moves.filter(wroteFiles)
+    const stashed = wrote.some((m) => m.before === m.after)
+    if (wrote.length < 2 && !stashed) return undefined
+    const at = wrote.map((m) => m.atMs)
+    if (at.some((ms) => ms === undefined)) return { from: -Infinity, to: Infinity }
+    // Each is dated to the second, once its files are written.
+    const ms = at as number[]
+    return { from: Math.min(...ms) - 1000, to: stashed ? Infinity : Math.max(...ms) + 1000 }
+  }
+
   /**
    * The declared outputs (root-relative globs) git ignores whole, asked
    * once per run beside the enumeration: no key reads them, so a reader

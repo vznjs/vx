@@ -1284,7 +1284,10 @@ outside the run (`bun install` in another terminal) is caught at the
 run's end: every entry the run saved is dropped, since any command may
 have read the new install. So is a file the lockfile names but does not
 pin (a patch) edited and installed during the run, and a lockfile put
-back by a switch of branch and back, with an install between.
+back by a switch of branch and back, with an install between. A switch
+and back, or a stash, while a task that declares an `inputs.runtime` or
+`workspaceRuntime` command ran drops that task's entry too: the command
+answers as before, and the build may have run another version.
 
 A miss that ran here and saves **nothing** — it failed, the cache
 policy writes nothing (`--cache-policy=local:r,remote:r`), it built on a
@@ -2460,7 +2463,8 @@ until 2026-11-23 it pruned none, a miss saved the emptied `dist/old` as
 an output and a stray tree there made every later hit restore), so a task whose
 output changed shape — `dist/out` a directory one run and a file the
 next — restores either entry over the other's tree; a stray the globs
-do not cover, or an empty directory where the entry holds a file, that
+do not cover, or a directory that holds something where the entry holds a
+file or a link (an empty one is taken away), that
 stands in an entry's way fails the restore naming it, not as a corrupt
 artifact (item 1094). A directory on the way that is a
 symbolic link OUT of the project (a `dist` made a link after the entry

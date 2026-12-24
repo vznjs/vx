@@ -1430,3 +1430,40 @@ describe('a runtime probe that reads an upstream output', () => {
     TIMEOUT,
   )
 })
+
+// The probe is asked again at the run's end, when git has put its pin file
+// back: the build made with the other version was saved under this one's key.
+it.each([
+  ['there and back', ['git checkout -q main', 'git checkout -q next'], '2', 'success'],
+  ['stashed and popped', ['git stash -q', 'git stash pop -q'], '3', 'success'],
+  // One move ends where the run's end asks again, and the pin is the same there.
+  ['moved on once', ['git checkout -q same', ':'], '2', 'cache-hit'],
+])(
+  'a branch switch during a build that asks a tool version: %s',
+  async (_, [away, back], pin, second) => {
+    await addProject(root, 'app', {
+      files: { 'src/a': 'a' },
+      config: `export default { tasks: { build: {
+        exec: { command: 'cd ../.. && ${away} && cp pin packages/app/out && ${back}' },
+        inputs: { files: ['src/**'], workspaceRuntime: ['cat pin'] },
+        outputs: { files: ['out'] }, cache: true,
+      } } }`,
+    })
+    await writeFile(path.join(root, '.gitignore'), 'out\n.vx/cache\n.vx/tmp\nnode_modules\n')
+    await writeFile(path.join(root, 'pin'), '1')
+    commit()
+    const git = gitIn(root)
+    git('branch', '-m', 'main')
+    git('checkout', '-q', '-b', 'next')
+    await writeFile(path.join(root, 'pin'), '2')
+    commit()
+    git('checkout', '-q', '-b', 'same')
+    await writeFile(path.join(root, 'other'), 'x')
+    commit()
+    git('checkout', '-q', 'next')
+    if (pin === '3') await writeFile(path.join(root, 'pin'), '3')
+    expect((await runTask('build')).outcomes[0]!.status).toBe('success')
+    expect((await runTask('build')).outcomes[0]!.status).toBe(second as never)
+  },
+  TIMEOUT,
+)

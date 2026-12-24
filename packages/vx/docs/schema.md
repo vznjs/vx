@@ -1689,6 +1689,7 @@ Default: `[]`, no commands.
 - `--affected` never asks the command: a new answer selects no task. Name the file that decides it too, `workspaceFiles: ['.nvmrc']`.
 - A version manager's shim (nvm, Volta, mise, asdf) picks its version by the directory it runs in.
 - So a project with its own `.nvmrc`, `.tool-versions` or Volta pin needs `runtime: ['node -v']`. At the root, the probe answers the root's version, and a change to the project's pin replays the old output.
+- A build that ran while git switched to another branch and back is not saved: it may have run the other branch's version.
 - The rest is as in `runtime`: `sh -c`, run every time the key is needed, `vx lock` keeps the text, a non-zero exit or no answer within the task's timeout fails the task.
 - `runtime: ['node -v']` and `workspaceRuntime: ['node -v']` never collide in the key: each field has its own space.
 
